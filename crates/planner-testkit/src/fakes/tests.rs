@@ -1,0 +1,865 @@
+//! Tests of the fakes: the contracts business tests rely on.
+
+use planner_data::capabilities::{
+    CentralScope, ICreateRepository, IDeleteRepository, IReadRepository, IUpdateRepository,
+};
+use planner_data::error::{DataError, ForeignKeyKind};
+use planner_data::guard::IInstanceGuard;
+use planner_data::migrator::{
+    CatalogueDescription, CatalogueKind, ISchemaMigrator, MigrationChecksum, MigrationDescription,
+    MigrationKind, MigrationStatus, SchemaState, SchemaTarget,
+};
+use planner_data::page::{LockMode, Order, PageRequest};
+use planner_data::photo_store::{IPhotoStore, PhotoFileName};
+use planner_data::provisioner::IProjectProvisioner;
+use planner_data::repositories::{
+    BoardCardFilter, IBlockingRepository, IBoardCardRepository, IProjectRoleRepository,
+    ITokenRepository, IUserRepository, IWorkItemRepository, IWorkItemTagRepository, ProjectFilter,
+    TokenGrantFilter, UserFilter, WorkItemFilter,
+};
+use planner_data::source::IDataSource;
+use planner_domain::entities::{
+    Blocking, BoardCard, NewBoard, NewComment, NewProject, NewProjectRole, NewToken, NewUser,
+    NewWorkItem, ParentRef, TokenGrant, WorkItemTag,
+};
+use planner_domain::enums::{CommentKind, ProjectState, Role, TokenLevel, WorkItemKind};
+use planner_domain::ids::{ProjectId, UserId, WorkItemId};
+use planner_domain::time::UtcDateTime;
+use planner_domain::values::{
+    CliDeviceId, ExpiryDays, IdpSubject, LongText, Name200, PhotoKey, ProjectName, TagName, Title,
+    TokenSecretHash,
+};
+
+use super::*;
+
+fn page<K>(after: Option<K>, limit: u16, order: Order) -> PageRequest<K> {
+    PageRequest {
+        after,
+        limit,
+        order,
+    }
+}
+
+fn new_user(subject: &str, admin: bool) -> NewUser {
+    NewUser::from_idp(
+        IdpSubject::new(subject).expect("subject"),
+        Some(subject),
+        None,
+        admin,
+    )
+}
+
+fn project_name() -> ProjectName {
+    ProjectName::new("alpha").expect("project name")
+}
+
+fn catalogue(migrations: u16) -> CatalogueDescription {
+    CatalogueDescription {
+        expected_version: migrations,
+        migrations: (1..=migrations)
+            .map(|number| MigrationDescription {
+                number,
+                name: "m",
+                app_version: "0.1.0",
+                steps: 1,
+                checksum: MigrationChecksum([0; 32]),
+            })
+            .collect(),
+    }
+}
+
+/// A project database provisioned in `data`.
+async fn provisioned(data: &FakeData) -> ProjectName {
+    let project = project_name();
+    FakeProjectProvisioner::new(data, catalogue(2))
+        .create(&project, UtcDateTime::now())
+        .await
+        .expect("provision");
+    project
+}
+
+fn work_item(kind: WorkItemKind, parent: Option<ParentRef>) -> NewWorkItem {
+    NewWorkItem::new(
+        kind,
+        Title::new("title").expect("title"),
+        LongText::new("description").expect("description"),
+        parent,
+        None,
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("work item")
+}
+
+#[tokio::test]
+async fn keyset_pagination_follows_r1() {
+    let data = FakeData::new();
+    let users = FakeUserRepository::new(&data);
+    let mut ids = Vec::new();
+    for i in 0..5 {
+        ids.push(
+            users
+                .create(None, &CentralScope, &new_user(&format!("u{i}"), false))
+                .await
+                .expect("create"),
+        );
+    }
+    let first = users
+        .list(
+            None,
+            &CentralScope,
+            &UserFilter {},
+            &page(None, 2, Order::Asc),
+        )
+        .await
+        .expect("list");
+    assert_eq!(
+        first.items.iter().map(|u| u.id).collect::<Vec<_>>(),
+        ids[..2]
+    );
+    assert_eq!(first.next, Some(ids[1]));
+    let last = users
+        .list(
+            None,
+            &CentralScope,
+            &UserFilter {},
+            &page(Some(ids[3]), 2, Order::Asc),
+        )
+        .await
+        .expect("list");
+    assert_eq!(last.items.len(), 1);
+    assert_eq!(last.next, None);
+    let desc = users
+        .list(
+            None,
+            &CentralScope,
+            &UserFilter {},
+            &page(Some(ids[2]), 5, Order::Desc),
+        )
+        .await
+        .expect("list");
+    assert_eq!(
+        desc.items.iter().map(|u| u.id).collect::<Vec<_>>(),
+        [ids[1], ids[0]]
+    );
+    let refused = users
+        .list(
+            None,
+            &CentralScope,
+            &UserFilter {},
+            &page(None, 0, Order::Asc),
+        )
+        .await;
+    assert!(matches!(
+        refused,
+        Err(DataError::InvalidInput {
+            column: "limit",
+            ..
+        })
+    ));
+}
+
+#[tokio::test]
+async fn update_and_delete_report_absent_rows() {
+    let data = FakeData::new();
+    let projects = FakeProjectRepository::new(&data);
+    let id = projects
+        .create(None, &CentralScope, &NewProject::new(project_name()))
+        .await
+        .expect("create");
+    let mut project = projects
+        .get(None, &CentralScope, &id)
+        .await
+        .expect("get")
+        .expect("present");
+    project.activate().expect("activate");
+    assert!(
+        projects
+            .update(None, &CentralScope, &project)
+            .await
+            .expect("update")
+    );
+    let filter = ProjectFilter {
+        state: Some(ProjectState::Active),
+    };
+    let active = projects
+        .list(None, &CentralScope, &filter, &page(None, 10, Order::Asc))
+        .await
+        .expect("list");
+    assert_eq!(active.items, [project.clone()]);
+    assert!(
+        projects
+            .delete(None, &CentralScope, &id)
+            .await
+            .expect("delete")
+    );
+    assert!(
+        !projects
+            .update(None, &CentralScope, &project)
+            .await
+            .expect("update")
+    );
+    assert!(
+        !projects
+            .delete(None, &CentralScope, &id)
+            .await
+            .expect("delete")
+    );
+    assert!(
+        !projects
+            .exists(None, &CentralScope, &id)
+            .await
+            .expect("exists")
+    );
+}
+
+#[tokio::test]
+async fn unique_and_foreign_keys_are_enforced() {
+    let data = FakeData::new();
+    let users = FakeUserRepository::new(&data);
+    let roles = FakeProjectRoleRepository::new(&data);
+    let projects = FakeProjectRepository::new(&data);
+    let user = users
+        .create(None, &CentralScope, &new_user("a", false))
+        .await
+        .expect("create");
+    assert!(matches!(
+        users
+            .create(None, &CentralScope, &new_user("a", false))
+            .await,
+        Err(DataError::UniqueViolation {
+            constraint: "uq_users_idp_subject"
+        })
+    ));
+    let missing = roles
+        .create(
+            None,
+            &CentralScope,
+            &NewProjectRole::new(ProjectId::new(9), user, Role::Owner),
+        )
+        .await;
+    assert!(matches!(
+        missing,
+        Err(DataError::ForeignKeyViolation {
+            constraint: "fk_project_roles_project",
+            kind: ForeignKeyKind::Missing
+        })
+    ));
+    let project = projects
+        .create(None, &CentralScope, &NewProject::new(project_name()))
+        .await
+        .expect("project");
+    roles
+        .create(
+            None,
+            &CentralScope,
+            &NewProjectRole::new(project, user, Role::Owner),
+        )
+        .await
+        .expect("role");
+    assert_eq!(
+        roles.list_owners(None, project).await.expect("owners"),
+        [user]
+    );
+    // ON DELETE CASCADE from projects.
+    projects
+        .delete(None, &CentralScope, &project)
+        .await
+        .expect("delete");
+    assert_eq!(
+        roles
+            .find_by_project_user(None, project, user)
+            .await
+            .expect("find"),
+        None
+    );
+}
+
+#[tokio::test]
+async fn transactions_stage_commit_and_roll_back() {
+    let data = FakeData::new();
+    let source = FakeDataSource::new(&data);
+    let users = FakeUserRepository::new(&data);
+
+    let mut tx = source.begin().await.expect("begin");
+    let id = users
+        .create(Some(&mut tx), &CentralScope, &new_user("a", false))
+        .await
+        .expect("create");
+    assert!(
+        users
+            .exists(Some(&mut tx), &CentralScope, &id)
+            .await
+            .expect("exists")
+    );
+    assert!(
+        !users
+            .exists(None, &CentralScope, &id)
+            .await
+            .expect("exists")
+    );
+    source.rollback(tx).await.expect("rollback");
+    assert!(
+        !users
+            .exists(None, &CentralScope, &id)
+            .await
+            .expect("exists")
+    );
+
+    let mut tx = source.begin().await.expect("begin");
+    let id = users
+        .create(Some(&mut tx), &CentralScope, &new_user("b", false))
+        .await
+        .expect("create");
+    source.commit(tx).await.expect("commit");
+    assert!(
+        users
+            .exists(None, &CentralScope, &id)
+            .await
+            .expect("exists")
+    );
+
+    // A write that interleaves with an autocommit write is a snapshot conflict.
+    let mut tx = source.begin().await.expect("begin");
+    users
+        .create(Some(&mut tx), &CentralScope, &new_user("c", false))
+        .await
+        .expect("create");
+    users
+        .create(None, &CentralScope, &new_user("d", false))
+        .await
+        .expect("create");
+    assert!(matches!(source.commit(tx).await, Err(DataError::Retryable)));
+}
+
+#[tokio::test]
+async fn injected_errors_are_returned_once_each() {
+    let data = FakeData::new();
+    let source = FakeDataSource::new(&data);
+    let users = FakeUserRepository::new(&data);
+    source.fail_next(DataError::PoolExhausted);
+    assert!(matches!(
+        source.begin().await,
+        Err(DataError::PoolExhausted)
+    ));
+    assert!(source.begin().await.is_ok());
+    users.fail_next(DataError::Retryable);
+    users.fail_next(DataError::NotFound);
+    let id = UserId::new(1).expect("id");
+    assert!(matches!(
+        users.get(None, &CentralScope, &id).await,
+        Err(DataError::Retryable)
+    ));
+    assert!(matches!(
+        users.exists(None, &CentralScope, &id).await,
+        Err(DataError::NotFound)
+    ));
+    assert!(
+        !users
+            .exists(None, &CentralScope, &id)
+            .await
+            .expect("exists")
+    );
+}
+
+#[tokio::test]
+async fn tokens_are_read_with_their_grants_and_revoked_once() {
+    let data = FakeData::new();
+    let source = FakeDataSource::new(&data);
+    let user = FakeUserRepository::new(&data)
+        .create(None, &CentralScope, &new_user("a", false))
+        .await
+        .expect("user");
+    let project = FakeProjectRepository::new(&data)
+        .create(None, &CentralScope, &NewProject::new(project_name()))
+        .await
+        .expect("project");
+    let tokens = FakeTokenRepository::new(&data);
+    let grants = FakeTokenGrantRepository::new(&data);
+    let grant = TokenGrant {
+        project,
+        level: TokenLevel::Read,
+    };
+    let new = NewToken::issue(
+        user,
+        TokenSecretHash::new([1; 32]),
+        CliDeviceId::new("abcdefghijklmnopqrstuvwx").expect("device"),
+        UtcDateTime::now(),
+        ExpiryDays::default(),
+        vec![grant],
+    )
+    .expect("token");
+    let id = tokens
+        .create(None, &CentralScope, &new)
+        .await
+        .expect("create");
+    for g in new.grants(id) {
+        grants.create(None, &CentralScope, &g).await.expect("grant");
+    }
+    let token = tokens
+        .find_by_secret_hash(None, &TokenSecretHash::new([1; 32]))
+        .await
+        .expect("find")
+        .expect("present");
+    assert_eq!(token.grants(), [grant]);
+    let listed = grants
+        .list(
+            None,
+            &CentralScope,
+            &TokenGrantFilter { token: id },
+            &page(None, 10, Order::Asc),
+        )
+        .await
+        .expect("list");
+    assert_eq!(listed.items, [grant]);
+    let mut tx = source.begin().await.expect("begin");
+    assert_eq!(
+        tokens
+            .revoke_all_of_user(&mut tx, user)
+            .await
+            .expect("revoke"),
+        [id]
+    );
+    assert_eq!(
+        tokens
+            .revoke_all_of_user(&mut tx, user)
+            .await
+            .expect("revoke"),
+        []
+    );
+    source.commit(tx).await.expect("commit");
+}
+
+#[tokio::test]
+async fn user_search_and_admin_lock() {
+    let data = FakeData::new();
+    let source = FakeDataSource::new(&data);
+    let users = FakeUserRepository::new(&data);
+    let b = users
+        .create(None, &CentralScope, &new_user("Bruno", true))
+        .await
+        .expect("create");
+    let a = users
+        .create(None, &CentralScope, &new_user("alberto", false))
+        .await
+        .expect("create");
+    let hits = users
+        .search_by_display_name(None, "R", 10)
+        .await
+        .expect("search");
+    assert_eq!(
+        hits,
+        [
+            (a, Some("alberto".to_owned())),
+            (b, Some("Bruno".to_owned()))
+        ]
+    );
+    let mut tx = source.begin().await.expect("begin");
+    let admins = users
+        .lock_admins(&mut tx, LockMode::Shared)
+        .await
+        .expect("lock");
+    assert_eq!(admins.iter().map(|u| u.id).collect::<Vec<_>>(), [b]);
+}
+
+#[tokio::test]
+async fn project_repositories_need_the_provisioned_database() {
+    let data = FakeData::new();
+    let settings = FakeProjectSettingsRepository::new(&data);
+    let project = project_name();
+    assert!(matches!(
+        settings.get(None, &project, &()).await,
+        Err(DataError::Other(_))
+    ));
+    let provisioner = FakeProjectProvisioner::new(&data, catalogue(2));
+    provisioner
+        .create(&project, UtcDateTime::now())
+        .await
+        .expect("create");
+    let mut row = settings
+        .get(None, &project, &())
+        .await
+        .expect("get")
+        .expect("settings row");
+    row.desc = Some(LongText::new("about").expect("text"));
+    assert!(settings.update(None, &project, &row).await.expect("update"));
+    provisioner.revoke_grants(&project).await.expect("revoke");
+    assert!(settings.get(None, &project, &()).await.is_err());
+    provisioner.drop_database(&project).await.expect("drop");
+    let migrator = FakeSchemaMigrator::new(&data, catalogue(0), catalogue(2));
+    assert_eq!(
+        migrator
+            .inspect(&SchemaTarget::Project(project))
+            .await
+            .expect("inspect"),
+        SchemaState::Absent
+    );
+}
+
+/// A User Story and its Task in `project`.
+async fn parent_and_child(
+    items: &FakeWorkItemRepository,
+    project: &ProjectName,
+) -> (WorkItemId, WorkItemId) {
+    let parent = items
+        .create(None, project, &work_item(WorkItemKind::UserStory, None))
+        .await
+        .expect("parent");
+    let child = items
+        .create(
+            None,
+            project,
+            &work_item(
+                WorkItemKind::Task,
+                Some(ParentRef {
+                    id: parent,
+                    kind: WorkItemKind::UserStory,
+                }),
+            ),
+        )
+        .await
+        .expect("child");
+    (parent, child)
+}
+
+#[tokio::test]
+async fn work_item_parent_rules_of_the_schema() {
+    let data = FakeData::new();
+    let project = provisioned(&data).await;
+    let items = FakeWorkItemRepository::new(&data);
+    let (parent, child) = parent_and_child(&items, &project).await;
+    let missing_parent = items
+        .create(
+            None,
+            &project,
+            &work_item(
+                WorkItemKind::Task,
+                Some(ParentRef {
+                    id: WorkItemId::new(99).expect("id"),
+                    kind: WorkItemKind::UserStory,
+                }),
+            ),
+        )
+        .await;
+    assert!(matches!(
+        missing_parent,
+        Err(DataError::ForeignKeyViolation {
+            constraint: "fk_work_items_parent",
+            kind: ForeignKeyKind::Missing
+        })
+    ));
+    // RESTRICT: the parent still has a child.
+    assert!(matches!(
+        items.delete(None, &project, &parent).await,
+        Err(DataError::ForeignKeyViolation {
+            kind: ForeignKeyKind::Referenced,
+            ..
+        })
+    ));
+
+    let mut stored = items
+        .get(None, &project, &child)
+        .await
+        .expect("get")
+        .expect("child");
+    stored.close(UtcDateTime::now()).expect("close");
+    assert!(items.update(None, &project, &stored).await.expect("update"));
+    let open = WorkItemFilter {
+        open_only: true,
+        ..WorkItemFilter::default()
+    };
+    let listed = items
+        .list(None, &project, &open, &page(None, 10, Order::Asc))
+        .await
+        .expect("list");
+    assert_eq!(
+        listed.items.iter().map(|w| w.id).collect::<Vec<_>>(),
+        [parent]
+    );
+
+    items
+        .clear_parent_of_children(None, &project, parent)
+        .await
+        .expect("clear");
+    assert!(items.delete(None, &project, &parent).await.expect("delete"));
+}
+
+#[tokio::test]
+async fn work_item_deletion_cascades() {
+    let data = FakeData::new();
+    let project = provisioned(&data).await;
+    let items = FakeWorkItemRepository::new(&data);
+    let comments = FakeCommentRepository::new(&data);
+    let blockings = FakeBlockingRepository::new(&data);
+    let tags = FakeTagRepository::new(&data);
+    let item_tags = FakeWorkItemTagRepository::new(&data);
+    let (_, child) = parent_and_child(&items, &project).await;
+
+    let issue = items
+        .create(None, &project, &work_item(WorkItemKind::Issue, None))
+        .await
+        .expect("issue");
+    let link = Blocking::new((issue, WorkItemKind::Issue), child).expect("link");
+    blockings
+        .create(None, &project, &link)
+        .await
+        .expect("blocking");
+    assert!(
+        blockings
+            .is_reachable(None, &project, issue, child)
+            .await
+            .expect("reach")
+    );
+    assert!(
+        !blockings
+            .is_reachable(None, &project, child, issue)
+            .await
+            .expect("reach")
+    );
+    let tag = tags
+        .create(
+            None,
+            &project,
+            &planner_domain::entities::NewTag::new(
+                TagName::new("ui").expect("tag"),
+                None,
+                None,
+                None,
+            ),
+        )
+        .await
+        .expect("tag");
+    item_tags
+        .create(None, &project, &WorkItemTag::new(child, tag))
+        .await
+        .expect("assign");
+    let comment = comments
+        .create(
+            None,
+            &project,
+            &NewComment::new(
+                child,
+                CommentKind::Note,
+                LongText::new("note").expect("text"),
+                UserId::new(1).expect("id"),
+                UtcDateTime::now(),
+            ),
+        )
+        .await
+        .expect("comment");
+
+    assert!(items.delete(None, &project, &child).await.expect("delete"));
+    assert!(
+        !comments
+            .exists(None, &project, &comment)
+            .await
+            .expect("exists")
+    );
+    assert!(
+        !blockings
+            .exists(None, &project, &link.key())
+            .await
+            .expect("exists")
+    );
+    assert_eq!(
+        item_tags
+            .list_tags_of_work_item(None, &project, child)
+            .await
+            .expect("tags"),
+        []
+    );
+}
+
+#[tokio::test]
+async fn boards_are_read_with_columns_and_cards_paged() {
+    let data = FakeData::new();
+    let project = provisioned(&data).await;
+    let boards = FakeBoardRepository::new(&data);
+    let columns = FakeBoardColumnRepository::new(&data);
+    let cards = FakeBoardCardRepository::new(&data);
+    let items = FakeWorkItemRepository::new(&data);
+
+    let new = NewBoard::new(Name200::new("Main").expect("name"), []).expect("board");
+    let board = boards.create(None, &project, &new).await.expect("board");
+    // Readable only once its fixed columns exist.
+    assert!(boards.get(None, &project, &board).await.is_err());
+    let mut ids = Vec::new();
+    for column in new.columns(board) {
+        ids.push(
+            columns
+                .create(None, &project, &column)
+                .await
+                .expect("column"),
+        );
+    }
+    let read = boards
+        .get(None, &project, &board)
+        .await
+        .expect("get")
+        .expect("board");
+    assert_eq!(read.columns().iter().map(|c| c.id).collect::<Vec<_>>(), ids);
+    let duplicate = NewBoard::new(Name200::new("MAIN").expect("name"), []).expect("board");
+    assert!(matches!(
+        boards.create(None, &project, &duplicate).await,
+        Err(DataError::UniqueViolation {
+            constraint: "uq_boards_name"
+        })
+    ));
+
+    let open = ids[0];
+    let mut wiids = Vec::new();
+    for _ in 0..3 {
+        wiids.push(
+            items
+                .create(None, &project, &work_item(WorkItemKind::Task, None))
+                .await
+                .expect("item"),
+        );
+    }
+    cards
+        .append(None, &project, open, 1, &wiids)
+        .await
+        .expect("append");
+    assert_eq!(
+        cards.max_position(None, &project, open).await.expect("max"),
+        Some(3)
+    );
+    cards
+        .renumber(None, &project, open, &[wiids[2], wiids[0], wiids[1]])
+        .await
+        .expect("renumber");
+    let filter = BoardCardFilter::default();
+    let first = cards
+        .page_after(None, &project, open, &filter, None, 2)
+        .await
+        .expect("page");
+    assert_eq!(
+        first.items.iter().map(BoardCard::wiid).collect::<Vec<_>>(),
+        [wiids[2], wiids[0]]
+    );
+    assert_eq!(first.next, Some(wiids[0]));
+    let rest = cards
+        .page_after(None, &project, open, &filter, first.next, 2)
+        .await
+        .expect("page");
+    assert_eq!(
+        rest.items.iter().map(BoardCard::wiid).collect::<Vec<_>>(),
+        [wiids[1]]
+    );
+    assert_eq!(rest.next, None);
+    let stale = cards
+        .page_after(None, &project, ids[1], &filter, Some(wiids[0]), 2)
+        .await;
+    assert!(matches!(stale, Err(DataError::NotFound)));
+
+    // CASCADE from boards to columns and cards.
+    assert!(boards.delete(None, &project, &board).await.expect("delete"));
+    assert_eq!(
+        cards.max_position(None, &project, open).await.expect("max"),
+        None
+    );
+}
+
+#[tokio::test]
+async fn migrator_records_the_migration_history() {
+    let data = FakeData::new();
+    let migrator = FakeSchemaMigrator::new(&data, catalogue(1), catalogue(1));
+    let at = UtcDateTime::now();
+    assert_eq!(
+        migrator
+            .inspect(&SchemaTarget::Central)
+            .await
+            .expect("inspect"),
+        SchemaState::Empty
+    );
+    assert_eq!(
+        migrator.catalogue(CatalogueKind::Central).expected_version,
+        1
+    );
+    migrator.bootstrap(at).await.expect("bootstrap");
+    migrator
+        .start_migration(&SchemaTarget::Central, 1, at)
+        .await
+        .expect("start");
+    migrator
+        .run_step(&SchemaTarget::Central, 1, 0, at)
+        .await
+        .expect("step");
+    migrator
+        .complete_migration(&SchemaTarget::Central, 1, at)
+        .await
+        .expect("complete");
+    let SchemaState::Versioned(schema) = migrator
+        .inspect(&SchemaTarget::Central)
+        .await
+        .expect("inspect")
+    else {
+        panic!("not versioned");
+    };
+    assert_eq!((schema.version, schema.step), (1, 0));
+    assert_eq!(schema.history[0].kind, MigrationKind::Migration);
+    assert_eq!(schema.history[0].status, MigrationStatus::Applied);
+    assert!(
+        migrator
+            .start_migration(&SchemaTarget::Central, 2, at)
+            .await
+            .is_err()
+    );
+
+    let project = provisioned(&data).await;
+    let SchemaState::Versioned(schema) = migrator
+        .inspect(&SchemaTarget::Project(project))
+        .await
+        .expect("inspect")
+    else {
+        panic!("not versioned");
+    };
+    assert_eq!(schema.version, 2);
+    assert!(
+        schema
+            .history
+            .iter()
+            .all(|r| r.kind == MigrationKind::Baseline)
+    );
+}
+
+#[tokio::test]
+async fn photo_store_keeps_files_in_memory() {
+    let store = FakePhotoStore::new();
+    let key = PhotoKey::new([7; 16]);
+    assert!(matches!(
+        store.write(&key, &[]).await,
+        Err(DataError::InvalidInput { .. })
+    ));
+    store.write(&key, b"jpeg").await.expect("write");
+    assert_eq!(
+        store.read(&key).await.expect("read").as_deref(),
+        Some(&b"jpeg"[..])
+    );
+    assert!(store.touch(&key).await.expect("touch"));
+    store.insert(&PhotoFileName::Temporary(key), b"x", UtcDateTime::now());
+    assert_eq!(store.list().await.expect("list").len(), 2);
+    assert!(
+        store
+            .delete(&PhotoFileName::Photo(key))
+            .await
+            .expect("delete")
+    );
+    assert!(!store.touch(&key).await.expect("touch"));
+}
+
+#[tokio::test]
+async fn instance_guard_acquires_releases_and_loses() {
+    let guard = FakeInstanceGuard::new();
+    guard.set_held_elsewhere(true);
+    assert!(guard.acquire().await.expect("acquire").is_none());
+    guard.set_held_elsewhere(false);
+    let mut lock = guard.acquire().await.expect("acquire").expect("lock");
+    assert!(guard.acquire().await.expect("acquire").is_none());
+    assert!(guard.lose(DataError::Retryable));
+    assert!(matches!(guard.lost(&mut lock).await, DataError::Retryable));
+    drop(lock);
+    assert!(guard.acquire().await.expect("acquire").is_some());
+}

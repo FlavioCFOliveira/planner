@@ -12,6 +12,8 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+planner-data.workspace = true
+planner-domain.workspace = true
 sqlx.workspace = true
 testcontainers.workspace = true
 tokio = { workspace = true, features = ["sync"] }

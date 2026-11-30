@@ -1801,6 +1801,8 @@ dependencies = [
 name = "planner-testkit"
 version = "0.1.0"
 dependencies = [
+ "planner-data",
+ "planner-domain",
  "sqlx",
  "testcontainers",
  "tokio",
