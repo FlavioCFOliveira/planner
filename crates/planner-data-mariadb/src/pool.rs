@@ -115,10 +115,6 @@ pub struct ProvisioningConnection {
 
 impl ProvisioningConnection {
     /// The sqlx connection, for the provisioner of this crate.
-    #[expect(
-        dead_code,
-        reason = "used by the provisioner, implemented by a later task"
-    )]
     pub(crate) fn inner_mut(&mut self) -> &mut MySqlConnection {
         &mut self.inner
     }
