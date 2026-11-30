@@ -14,8 +14,9 @@
 //! methods. A failure is `DataError::InvalidInput { table, column, rule }` and no statement is
 //! issued. Uniqueness, foreign keys and multi-row rules are left to the database.
 //!
-//! The rules are public so that the schema integration test can compare them with
-//! `information_schema` ([`CENTRAL_TABLES`], [`PROJECT_TABLES`]).
+//! The rules are generated from the committed schema dumps (architecture.md CG6); they are
+//! public so that the schema integration test can match the live tables and `CHECK`s by name
+//! ([`CENTRAL_TABLES`], [`PROJECT_TABLES`]); the dump check (CG4) covers the rest.
 
 use planner_data::error::DataError;
 use sqlx::types::time::{Date, PrimitiveDateTime};
