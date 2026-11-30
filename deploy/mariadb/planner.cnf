@@ -1,0 +1,10 @@
+# MariaDB 11.8 server settings required by planner
+# (docs/technical-spec/database-schema.md#required-server-settings).
+# Session settings (time_zone, innodb_lock_wait_timeout) are set by planner on every connection.
+[mariadbd]
+sql_mode = STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION
+max_allowed_packet = 64M
+innodb_snapshot_isolation = ON
+max_connections = 151
+table_definition_cache = 8000
+table_open_cache = 8000
