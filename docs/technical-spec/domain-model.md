@@ -280,6 +280,7 @@ pub struct Board {
 }
 pub struct BoardColumn {
     pub id: BoardColumnId,
+    board: BoardId,                    // `board_id`; accessor `board()`
     pub kind: BoardColumnKind,
     position: Option<u8>,              // `position`: 1…n for the tag columns in order, None for open/closed
 }
@@ -295,6 +296,7 @@ pub struct NewBoardColumn { board: BoardId, kind: BoardColumnKind, position: Opt
 | `add_tag_column(tag, index)` | Returns `NewBoardColumn`, the tag column to create at `index`, with position `index` + 1, and the existing columns whose position changed (id, new position). `index` counts from 0 among the tag columns and accepts `0..=n`, where n is the number of tag columns; n appends after the last one. The tag columns from `index` on move up one position; the business layer updates each returned column through `IBoardColumnRepository::update`. Refuses a tag that already defines a column of the board, a board that already has 50 tag columns, and `index` > n. | FR-KBN-003, FR-KBN-020, FR-KBN-023, FR-KBN-024 |
 | `remove_tag_column(column)` | Removes a tag column; the tag columns after it move down one position. Returns the existing columns whose position changed (id, new position); the business layer deletes the column and updates each returned one. Refuses `open` and `closed` (FR-KBN-002). A column not on the board is not found: `NOT_FOUND`, 404 ([web-api.md](web-api.md#status-mapping)); no requirement applies. (U, 2026-11-30) | FR-KBN-002, FR-KBN-003 |
 | `reorder_tag_columns(order)` | Sets the order of the tag columns and their positions 1…n. Returns the columns whose position changed (id, new position); the business layer updates each one. Refuses any `order` that is not a permutation of the board's tag column ids. | FR-KBN-002, FR-KBN-023 |
+| `BoardColumn::restore(id, board, kind, position)` | Rebuilds a stored column; the data layer's rebuild path for `BoardColumn` (DM4). (U, 2026-11-30) | LA8 |
 | `restore(id, name, open, tags, closed)` | Rebuilds a stored board: `open`, the tag columns (id, tag, `position`) in `position` order, `closed`. Refuses a repeated tag (DM4). | LA8, FR-KBN-002, FR-KBN-020 |
 
 The removal of a column whose tag is deleted is a database cascade, not a `Board` operation (FR-KBN-017).
