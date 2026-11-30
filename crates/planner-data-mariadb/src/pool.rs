@@ -93,10 +93,6 @@ pub struct MigrationConnection {
 
 impl MigrationConnection {
     /// The sqlx connection, for the migrator of this crate.
-    #[expect(
-        dead_code,
-        reason = "used by the migrator, implemented by a later task"
-    )]
     pub(crate) fn inner_mut(&mut self) -> &mut MySqlConnection {
         &mut self.inner
     }
