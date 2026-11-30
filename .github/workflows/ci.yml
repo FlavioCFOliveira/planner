@@ -50,11 +50,22 @@ jobs:
           --health-interval 5s --health-timeout 5s --health-retries 30
     env:
       DATABASE_URL: mysql://root:ci-root@127.0.0.1:3306/planner
+      # Accounts of deploy/sql/accounts.sql; the GRANT steps of the central catalogue name the
+      # runtime account (O9, D19). CI-only values.
+      PLANNER_DB_RUNTIME_HOST: "%"
+      PLANNER_DB_RUNTIME_USER: planner_runtime
+      PLANNER_DB_RUNTIME_PASSWORD: ci-runtime
+      PLANNER_DB_PROVISIONING_USER: planner_provisioning
+      PLANNER_DB_PROVISIONING_PASSWORD: ci-provisioning
+      PLANNER_DB_MIGRATION_USER: planner_migration
+      PLANNER_DB_MIGRATION_PASSWORD: ci-migration
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - run: cargo install sqlx-cli --version 0.9.1 --no-default-features --features mysql,rustls --locked
+      # Central schema for the offline query check (DA3): accounts script, then the migrations.
+      - run: make sqlx-schema MARIADB_ROOT_CLIENT="docker exec -i ${{ job.services.mariadb.id }} mariadb -uroot -pci-root"
       - run: cargo sqlx prepare --workspace --check
 
   cli-e2e:
