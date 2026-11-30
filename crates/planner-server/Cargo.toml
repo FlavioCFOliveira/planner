@@ -1,0 +1,30 @@
+[package]
+name = "planner-server"
+description = "planner server binary"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "planner-server"
+path = "src/main.rs"
+
+[dependencies]
+planner-domain.workspace = true
+planner-business-contracts.workspace = true
+planner-business.workspace = true
+planner-data.workspace = true
+planner-data-mariadb.workspace = true
+planner-data-fs.workspace = true
+planner-web.workspace = true
+planner-api-types.workspace = true
+clap.workspace = true
+
+[dev-dependencies]
+assert_cmd.workspace = true
+serde_json.workspace = true
