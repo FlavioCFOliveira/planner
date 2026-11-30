@@ -37,7 +37,7 @@ Start with [architecture.md](architecture.md), then [layered-architecture.md](la
 - **Requirement language.** RFC 2119 / RFC 8174 key words, in capitals only.
 - **Decisions.** Each subject file states the decisions in force for its subject, with rationale and decider. There is no separate decision log. Decider key: **U** = the user, 2026-11-23 (2026-11-24 for the decisions of [layered-architecture.md](layered-architecture.md)). **B** = a Claude proposal accepted by the user on 2026-11-23 (including defaults proposed with a user decision).
 - **Open questions.** Technical open questions are numbered `TOQ-NNN` in [open-questions.md](open-questions.md). Numbers are never reused. Functional open questions (`OQ-NNN`) are kept in [../functional-spec/open-questions.md](../functional-spec/open-questions.md).
-- **Sources.** Each claim about a technology cites an entry in the [source register](database-schema.md#sources) as `[Sn]`. A claim confirmed by local test cites its local-test entry (`[S22]`, `[S48]`, `[S58]`, `[S65]`). A claim confirmed by neither an official source nor a test is marked **unverified** and listed in [open-questions.md](open-questions.md).
+- **Sources.** Each claim about a technology cites an entry in the [source register](database-schema.md#sources) as `[Sn]`. A claim confirmed by local test cites its local-test entry (`[S22]`, `[S48]`, `[S58]`, `[S65]`, `[S74]`). A claim confirmed by neither an official source nor a test is marked **unverified** and listed in [open-questions.md](open-questions.md).
 - **Naming.** Functional field names (for example `desc`) are API names. Where a database column differs, the mapping is stated in [domain-model.md](domain-model.md).
 
 ## Status

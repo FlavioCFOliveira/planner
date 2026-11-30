@@ -73,7 +73,7 @@ Problem members: `type` omitted (it then means `about:blank` [S38 §3.1]), `titl
 | Token request not received over HTTPS | 403 | `HTTPS_REQUIRED` |
 | Project not visible to the caller (no `read`), or entity absent | 404 | `NOT_FOUND`. A project the caller cannot read is indistinguishable from a missing one, so project names do not leak. |
 | Business-rule refusal ([below](#business-rule-codes)) | 409 | rule code |
-| Duplicate key 1062 [S26] | 409 | code of the unique index ([below](#business-rule-codes)), else `DUPLICATE` |
+| Duplicate key 1062 [S26] | 409 | code of the unique index or, for a primary key (`PRIMARY`), of the table's primary key ([below](#business-rule-codes); [layered-architecture.md](layered-architecture.md#errors)), else `DUPLICATE` |
 | FK `RESTRICT` 1451 [S26] | 409 | `SPR_HAS_ITEMS` / `REL_HAS_ITEMS` by FK name, else `IN_USE` |
 | Referenced row missing 1452 [S26] | 422 | `REFERENCE_NOT_FOUND` |
 | Rate limit | 429 | `RATE_LIMITED`, with `Retry-After` [S42] |

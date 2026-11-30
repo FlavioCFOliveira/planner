@@ -241,10 +241,10 @@ LA19, LA22. Each `<Table>Repository` of an implementation crate checks, before a
 |-------|--------------------------|
 | Required column present and, for text, not empty | `work_items.title` and `work_items.description` NOT NULL with `<> ''` |
 | Optional text never `''` (NULL instead) | `project_settings.description` `IS NULL OR <> ''` |
-| Maximum length, in the unit the column counts (characters for `VARCHAR`/`TEXT` columns [S10]) | `work_items.title` `VARCHAR(200)`; `tokens.deviceid` `CHAR(24)` |
+| Maximum length, in the unit the column counts: characters for `VARCHAR`/`CHAR`, bytes for `TEXT`/`MEDIUMTEXT`, whose length prefix counts bytes [S10, S73] | `work_items.title` `VARCHAR(200)`; `tokens.deviceid` `CHAR(24)`; `work_items.description` `MEDIUMTEXT` ≤ 16,777,215 bytes (D7); `schema_migrations.last_error` `TEXT` ≤ 65,535 bytes |
 | Numeric range of the column type | `SMALLINT UNSIGNED` ids ≤ 65,535; `MEDIUMINT UNSIGNED` ≤ 16,777,215 |
 | `ENUM` membership | `work_items.kind`, `projects.state` |
-| Format of row-local `CHECK` constraints | `ck_tokens_deviceid` (`^[A-Za-z0-9]{24}$`); tag name patterns; boolean `IN (0,1)` (D12) |
+| Format of row-local `CHECK` constraints, matched against the whole value, with no trailing newline (D28) | `ck_tokens_deviceid` (`[A-Za-z0-9]{24}`); tag name patterns; boolean `IN (0,1)` (D12) |
 | Rules between columns of the same row | `ck_sprints_dates` (`enddt` ≥ `startdt`); `ck_work_items_parent_pair` (`parent_kind` set exactly when `parent_id` is set); `ck_work_items_hierarchy`; `ck_work_items_sprint_kind`, `ck_work_items_release_kind` |
 | Pagination | `limit` ≥ 1 |
 | Photo files (`PhotoStore`) | key is 32 lowercase hex characters; in list and delete, a file name is a key or a key followed by `.tmp`; content not empty |
@@ -319,7 +319,7 @@ The MariaDB implementation maps 1062 to `UniqueViolation`, 1451/1452 to `Foreign
 
 | `DataError` | Business layer |
 |-------------|----------------|
-| `UniqueViolation`, `ForeignKeyViolation` | The requirement code of the constraint, or the generic code ([web-api.md](web-api.md#status-mapping)). These are the only declarative refusals a client receives. |
+| `UniqueViolation`, `ForeignKeyViolation` | The requirement code of the constraint, or the generic code ([web-api.md](web-api.md#status-mapping)). A primary key is always named `PRIMARY` in MariaDB [S75], so `UniqueViolation { constraint: "PRIMARY" }` maps to the code of that table's primary key where [web-api.md](web-api.md#business-rule-codes) names one (`work_item_tags` → `TAG_ALREADY_APPLIED`, `blockings` → `WI_LINK_EXISTS`), otherwise `DUPLICATE`; the business layer knows the table from the repository it called (U, 2026-11-30). These are the only declarative refusals a client receives. |
 | `InvalidInput`, `CheckViolation`, `Other` (including 1264) | `INTERNAL`, ERROR log (LA22). |
 | `Retryable` | L4 retry; `RETRY_EXHAUSTED` when exhausted. |
 | `PoolExhausted` | `POOL_EXHAUSTED`. |

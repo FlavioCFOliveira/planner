@@ -30,6 +30,7 @@ Decider key: [README.md](README.md#conventions). **[S22]** = local test on Maria
 | D11 | Project database name = `planner_` + project name, at most 58 characters. | The identifier limit is 64 characters [S12]. FR-PRJ-005 caps the name at 50. | B |
 | D12 | Boolean columns are `TINYINT UNSIGNED` (1 byte) with `CHECK (col IN (0,1))`. Every numeric column is `UNSIGNED`: no column holds negative values. | `BOOL` is a synonym for signed `TINYINT(1)` and does not restrict the range by itself [S20]; `UNSIGNED` states that no negative value is meaningful and doubles the positive range at the same size. | B |
 | D13 | Every `REGEXP` in a CHECK starts with `(?-i)`. | `REGEXP` is case-insensitive except on binary strings. `(?-i)` forces a case-sensitive match [S17]. | B |
+| D28 | A `REGEXP` in a CHECK that must match the whole value ends with `(?!.)` under `(?s)`, never with `$`: `(?-i)(?s)^…(?!.)`. `ck_users_idp_subject` needs no anchor at the end, because `[^ -~]` refuses a newline anywhere. | By default `^` and `$` mean `\A` and `\Z`, and `\Z` also matches before a newline at the end of the subject [S72], so `^…$` accepts a value ending in a newline [S74]. With `(?s)` the dot matches newline characters, so the negative lookahead `(?!.)` holds only at the absolute end [S72, S74]. `\z` would also anchor there [S72], but a backslash in a string literal must be doubled unless `NO_BACKSLASH_ESCAPES` is set [S72], so the stored pattern would depend on the `sql_mode` of the migration session; `(?!.)` needs no backslash. | U (2026-11-30) |
 | D14 | `CHECK` is used for row-local rules. An expression that evaluates to NULL passes. | A row is rejected only when an expression returns false. NULL acceptance is shown by example [S3]. | B |
 | D15 | Each database has a `schema_version` table and a `schema_migrations` history table (D21). Migrations run over the central database and every project database. | Project databases are created at runtime (FR-PRJ-002) and must stay structurally identical. | B |
 | D16 | Migrations run automatically at server startup, before requests are accepted: the initial setup of an empty database and every pending migration, sequentially, from the database's version to the binary's, whatever the number of application versions skipped. Each migration is a list of idempotent steps; `schema_version` records the version and the completed step, so a re-run resumes ([Schema versioning](#schema-versioning)). | The application, not the operator, owns schema changes (U, 2026-11-24). DDL commits implicitly [S13], so a migration cannot be one transaction; D20 makes each step transactional instead. | U |
@@ -107,7 +108,7 @@ CREATE TABLE projects (
   state ENUM('provisioning','active','deleting') NOT NULL,
   PRIMARY KEY (id),
   UNIQUE KEY uq_projects_name (name),
-  CONSTRAINT ck_projects_name CHECK (name REGEXP '(?-i)^[a-z][a-z0-9_]{0,49}$')
+  CONSTRAINT ck_projects_name CHECK (name REGEXP '(?-i)(?s)^[a-z][a-z0-9_]{0,49}(?!.)')
 ) ENGINE=InnoDB;
 
 CREATE TABLE project_roles (
@@ -134,7 +135,7 @@ CREATE TABLE tokens (
   UNIQUE KEY uq_tokens_secret_hash (secret_hash),
   KEY ix_tokens_user (user_id),
   CONSTRAINT fk_tokens_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE RESTRICT,
-  CONSTRAINT ck_tokens_deviceid CHECK (deviceid REGEXP '(?-i)^[A-Za-z0-9]{24}$'),
+  CONSTRAINT ck_tokens_deviceid CHECK (deviceid REGEXP '(?-i)(?s)^[A-Za-z0-9]{24}(?!.)'),
   CONSTRAINT ck_tokens_expiry   CHECK (expiresdt > issueddt),
   CONSTRAINT ck_tokens_revoked  CHECK (revoked IN (0,1))
 ) ENGINE=InnoDB;
@@ -175,7 +176,7 @@ CREATE TABLE audit_log (
   KEY ix_audit_log_entity (entity, entityid),
   KEY ix_audit_log_createddt (createddt),
   CONSTRAINT ck_audit_log_deviceid
-    CHECK (deviceid = 'GUI' OR deviceid REGEXP '(?-i)^[A-Za-z0-9]{24}$')
+    CHECK (deviceid = 'GUI' OR deviceid REGEXP '(?-i)(?s)^[A-Za-z0-9]{24}(?!.)')
 ) ENGINE=InnoDB;
 ```
 
@@ -307,8 +308,8 @@ CREATE TABLE tags (
   description MEDIUMTEXT NULL,
   PRIMARY KEY (id),
   UNIQUE KEY uq_tags_name_value (name, value),
-  CONSTRAINT ck_tags_name  CHECK (name REGEXP '(?-i)^[a-z0-9_-]{1,50}$'),
-  CONSTRAINT ck_tags_value CHECK (value = '' OR value REGEXP '(?-i)^[a-z0-9_-]{1,50}$'),
+  CONSTRAINT ck_tags_name  CHECK (name REGEXP '(?-i)(?s)^[a-z0-9_-]{1,50}(?!.)'),
+  CONSTRAINT ck_tags_value CHECK (value = '' OR value REGEXP '(?-i)(?s)^[a-z0-9_-]{1,50}(?!.)'),
   CONSTRAINT ck_tags_description CHECK (description IS NULL OR description <> '')
 ) ENGINE=InnoDB;
 
@@ -384,7 +385,7 @@ CREATE TABLE audit_log (
   KEY ix_audit_log_entity (entity, entityid),
   KEY ix_audit_log_createddt (createddt),
   CONSTRAINT ck_audit_log_deviceid
-    CHECK (deviceid = 'GUI' OR deviceid REGEXP '(?-i)^[A-Za-z0-9]{24}$')
+    CHECK (deviceid = 'GUI' OR deviceid REGEXP '(?-i)(?s)^[A-Za-z0-9]{24}(?!.)')
 ) ENGINE=InnoDB;
 ```
 
@@ -582,3 +583,7 @@ Consulted 2026-11-23. Documentation pages describe current releases. Version-spe
 | S69 | The Cargo Book, "The rust-version field" (a bare version number with at least one component; on an unsupported toolchain Cargo reports an error for all targets of the package; opt-out with `--ignore-rust-version`) and "Workspaces", `[workspace.package]` (`edition` and `rust-version` among the inheritable keys; inherited with `{key}.workspace = true`), consulted 2026-11-30: <https://doc.rust-lang.org/cargo/reference/rust-version.html>, <https://doc.rust-lang.org/cargo/reference/workspaces.html#the-package-table> |
 | S70 | Clippy documentation, "Lint Configuration", `msrv` ("The minimum rust version that the project supports. Defaults to the `rust-version` field in `Cargo.toml`"), consulted 2026-11-30: <https://doc.rust-lang.org/clippy/lint_configuration.html#msrv> |
 | S71 | Rust release channel manifest for 1.100.0 published (`channel-rust-1.100.0.toml.sha256`), consulted 2026-11-30: <https://static.rust-lang.org/dist/channel-rust-1.100.0.toml.sha256>; Docker Hub, official image `rust`, tag `1.100.0-slim-trixie` (last updated 2026-11-28): <https://hub.docker.com/_/rust/tags?name=1.100.0-slim-trixie> |
+| S72 | MariaDB, "PCRE - Perl Compatible Regular Expressions" (MariaDB uses PCRE2; by default `^` and `$` mean `\A`, `\Z` and `\z`; `\Z` also matches before a newline at the end of the subject, `\z` only at the end; `(?s)` dotall mode, dot matches newline characters; negative look-ahead `(?!…)`; backslashes in patterns doubled unless `NO_BACKSLASH_ESCAPES`), consulted 2026-11-30: <https://mariadb.com/docs/server/reference/sql-functions/string-functions/regular-expressions-functions/pcre> |
+| S73 | MariaDB, "Data Type Storage Requirements" (`TEXT` len + 2 bytes, `MEDIUMTEXT` len + 3 bytes, len = the actual length in bytes of the value), "TEXT" and "MEDIUMTEXT" (maximum 65,535 and 16,777,215, "less if the value contains multi-byte characters"; the length prefix counts bytes), "VARCHAR" (M is the maximum length in characters), consulted 2026-11-30: <https://mariadb.com/docs/server/reference/data-types/data-type-storage-requirements>, <https://mariadb.com/docs/server/reference/data-types/string-data-types/text>, <https://mariadb.com/docs/server/reference/data-types/string-data-types/mediumtext>, <https://mariadb.com/docs/server/reference/data-types/string-data-types/varchar> |
+| S74 | Local test on MariaDB 11.8.9 (dev container), 2026-11-30, reported by the coordinator: `CONCAT('abc',CHAR(10)) REGEXP '^[a-z]+$'` = 1; `'abc' REGEXP '(?-i)(?s)^[a-z]+(?!.)'` = 1; the same pattern on `'abc'` followed by a newline = 0, on `'ABC'` = 0, and on a value with a newline in the middle = 0. |
+| S75 | MariaDB, "CREATE TABLE", PRIMARY KEY (a name given for the index is ignored; the name of the index is always `PRIMARY`), consulted 2026-11-30: <https://mariadb.com/docs/server/reference/sql-statements/data-definition/create/create-table> |
