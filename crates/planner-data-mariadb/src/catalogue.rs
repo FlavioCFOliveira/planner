@@ -38,6 +38,10 @@ use sha2::{Digest, Sha256};
 /// [`CENTRAL_CATALOGUE`].
 pub const CENTRAL_SCHEMA_VERSION: u16 = 1;
 
+/// The project schema version this binary expects (D23): the number of the last migration of
+/// [`PROJECT_CATALOGUE`].
+pub const PROJECT_SCHEMA_VERSION: u16 = 1;
+
 /// Placeholder of the project name in project-catalogue templates.
 pub const PROJECT_PLACEHOLDER: &str = "{project}";
 
@@ -421,6 +425,221 @@ const CENTRAL_MIGRATION_1: &[Step] = &[
     grant(SELECT_INSERT, "`planner`.`audit_log`"),
     grant(SELECT, "`planner`.`schema_version`"),
 ];
+
+/// The project catalogue (every database `planner_<project>`).
+pub static PROJECT_CATALOGUE: &[CatalogueMigration] = &[CatalogueMigration {
+    number: 1,
+    name: "initial",
+    app_version: "0.1.0",
+    steps: PROJECT_MIGRATION_1,
+}];
+
+/// Migration 1 of the project catalogue: the initial schema and the `project_settings` row
+/// (database-schema.md Project database `planner_<project>`), tables in creation order.
+const PROJECT_MIGRATION_1: &[Step] = &[
+    ddl(
+        r"CREATE TABLE IF NOT EXISTS `planner_{project}`.`project_settings` (
+  id          TINYINT UNSIGNED NOT NULL PRIMARY KEY,
+  description MEDIUMTEXT NULL,
+  CONSTRAINT ck_project_settings_single CHECK (id = 1),
+  CONSTRAINT ck_project_settings_description CHECK (description IS NULL OR description <> '')
+) ENGINE=InnoDB",
+    ),
+    ddl(r"CREATE TABLE IF NOT EXISTS `planner_{project}`.`sprints` (
+  id            SMALLINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  name          VARCHAR(200) COLLATE utf8mb4_uca1400_nopad_ai_ci NOT NULL,
+  goal          MEDIUMTEXT NULL,
+  startdt       DATE NOT NULL,
+  enddt         DATE NOT NULL,
+  state         ENUM('planned','active','closed') NOT NULL DEFAULT 'planned',
+  active_marker TINYINT UNSIGNED AS (IF(state = 'active', 1, NULL)) PERSISTENT,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_sprints_name (name),
+  UNIQUE KEY uq_sprints_one_active (active_marker),
+  CONSTRAINT ck_sprints_name  CHECK (name <> ''),
+  CONSTRAINT ck_sprints_goal  CHECK (goal IS NULL OR goal <> ''),
+  CONSTRAINT ck_sprints_dates CHECK (enddt >= startdt)
+) ENGINE=InnoDB"),
+    ddl(
+        r"CREATE TABLE IF NOT EXISTS `planner_{project}`.`releases` (
+  id          SMALLINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  name        VARCHAR(200) COLLATE utf8mb4_uca1400_nopad_ai_ci NOT NULL,
+  description MEDIUMTEXT NULL,
+  plandt      DATE NULL,
+  releaseddt  DATE NULL,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_releases_name (name),
+  CONSTRAINT ck_releases_name CHECK (name <> ''),
+  CONSTRAINT ck_releases_description CHECK (description IS NULL OR description <> '')
+) ENGINE=InnoDB",
+    ),
+    ddl(
+        r"CREATE TABLE IF NOT EXISTS `planner_{project}`.`work_items` (
+  id    MEDIUMINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  kind        ENUM('epic','feature','userstory','task','defect','refactoring','spike','issue') NOT NULL,
+  title       VARCHAR(200) NOT NULL,
+  description MEDIUMTEXT NOT NULL,
+  parent_id MEDIUMINT UNSIGNED NULL,
+  parent_kind ENUM('epic','feature','userstory','task','defect','refactoring','spike','issue') NULL,
+  planstart   DATE NULL,
+  planend     DATE NULL,
+  starteddt   DATETIME    NULL,
+  closeddt    DATETIME    NULL,
+  sprint_id   SMALLINT UNSIGNED NULL,
+  release_id  SMALLINT UNSIGNED NULL,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_work_items_id_kind (id, kind),
+  KEY ix_work_items_parent  (parent_id, parent_kind, closeddt),
+  KEY ix_work_items_sprint  (sprint_id, closeddt),
+  KEY ix_work_items_release (release_id, closeddt),
+  CONSTRAINT fk_work_items_parent FOREIGN KEY (parent_id, parent_kind)
+    REFERENCES `planner_{project}`.`work_items` (id, kind) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT fk_work_items_sprint  FOREIGN KEY (sprint_id)  REFERENCES `planner_{project}`.`sprints` (id)
+    ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT fk_work_items_release FOREIGN KEY (release_id) REFERENCES `planner_{project}`.`releases` (id)
+    ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT ck_work_items_title       CHECK (title <> ''),
+  CONSTRAINT ck_work_items_description CHECK (description <> ''),
+  CONSTRAINT ck_work_items_parent_pair
+    CHECK ((parent_id IS NULL) = (parent_kind IS NULL)),
+  CONSTRAINT ck_work_items_hierarchy CHECK (
+       parent_kind IS NULL
+    OR (kind = 'feature'   AND parent_kind = 'epic')
+    OR (kind = 'userstory' AND parent_kind = 'feature')
+    OR (kind = 'task'      AND parent_kind IN ('userstory','defect','refactoring','spike'))),
+  CONSTRAINT ck_work_items_sprint_kind  CHECK (sprint_id  IS NULL OR kind NOT IN ('epic','feature')),
+  CONSTRAINT ck_work_items_release_kind CHECK (release_id IS NULL OR kind <> 'issue')
+) ENGINE=InnoDB",
+    ),
+    ddl(
+        r"CREATE TABLE IF NOT EXISTS `planner_{project}`.`blockings` (
+  blocker_id MEDIUMINT UNSIGNED NOT NULL,
+  blocker_kind ENUM('epic','feature','userstory','task','defect','refactoring','spike','issue')
+               NOT NULL DEFAULT 'issue',
+  blocked_id MEDIUMINT UNSIGNED NOT NULL,
+  PRIMARY KEY (blocker_id, blocked_id),
+  KEY ix_blockings_blocker (blocker_id, blocker_kind),
+  KEY ix_blockings_blocked (blocked_id),
+  CONSTRAINT fk_blockings_blocker FOREIGN KEY (blocker_id, blocker_kind)
+    REFERENCES `planner_{project}`.`work_items` (id, kind) ON DELETE CASCADE ON UPDATE RESTRICT,
+  CONSTRAINT fk_blockings_blocked FOREIGN KEY (blocked_id)
+    REFERENCES `planner_{project}`.`work_items` (id) ON DELETE CASCADE ON UPDATE RESTRICT,
+  CONSTRAINT ck_blockings_blocker_is_issue CHECK (blocker_kind = 'issue'),
+  CONSTRAINT ck_blockings_not_self         CHECK (blocker_id <> blocked_id)
+) ENGINE=InnoDB",
+    ),
+    ddl(r"CREATE TABLE IF NOT EXISTS `planner_{project}`.`tags` (
+  id     SMALLINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  name        VARCHAR(50) CHARACTER SET ascii COLLATE ascii_nopad_bin NOT NULL,
+  value       VARCHAR(50) CHARACTER SET ascii COLLATE ascii_nopad_bin NOT NULL DEFAULT '',
+  color       MEDIUMINT UNSIGNED NULL,
+  description MEDIUMTEXT NULL,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_tags_name_value (name, value),
+  CONSTRAINT ck_tags_name  CHECK (name REGEXP '(?-i)(?s)^[a-z0-9_-]{1,50}(?!.)'),
+  CONSTRAINT ck_tags_value CHECK (value = '' OR value REGEXP '(?-i)(?s)^[a-z0-9_-]{1,50}(?!.)'),
+  CONSTRAINT ck_tags_description CHECK (description IS NULL OR description <> '')
+) ENGINE=InnoDB"),
+    ddl(
+        r"CREATE TABLE IF NOT EXISTS `planner_{project}`.`work_item_tags` (
+  work_item_id MEDIUMINT UNSIGNED NOT NULL,
+  tag_id  SMALLINT UNSIGNED NOT NULL,
+  PRIMARY KEY (work_item_id, tag_id),
+  KEY ix_work_item_tags_tag (tag_id),
+  CONSTRAINT fk_work_item_tags_wi  FOREIGN KEY (work_item_id) REFERENCES `planner_{project}`.`work_items` (id) ON DELETE CASCADE,
+  CONSTRAINT fk_work_item_tags_tag FOREIGN KEY (tag_id)       REFERENCES `planner_{project}`.`tags` (id)       ON DELETE CASCADE
+) ENGINE=InnoDB",
+    ),
+    ddl(
+        r"CREATE TABLE IF NOT EXISTS `planner_{project}`.`comments` (
+  id           INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  work_item_id MEDIUMINT UNSIGNED NOT NULL,
+  kind         ENUM('HYPOTHESIS','TEST','FINDING','DECISION','PROGRESS','UPDATE','NOTE','QUESTION',
+                    'FOLLOW-UP','BLOCKER','HANDOFF','ASSUMPTION','RISK','REVIEW','DEBT') NOT NULL,
+  text         MEDIUMTEXT NOT NULL,
+  author_id MEDIUMINT UNSIGNED NOT NULL,
+  createddt    DATETIME    NOT NULL,
+  editeddt     DATETIME    NULL,
+  PRIMARY KEY (id),
+  KEY ix_comments_work_item (work_item_id),
+  CONSTRAINT fk_comments_work_item FOREIGN KEY (work_item_id) REFERENCES `planner_{project}`.`work_items` (id) ON DELETE CASCADE,
+  CONSTRAINT ck_comments_text CHECK (text <> '')
+) ENGINE=InnoDB",
+    ),
+    ddl(r"CREATE TABLE IF NOT EXISTS `planner_{project}`.`boards` (
+  id   SMALLINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  name VARCHAR(200) COLLATE utf8mb4_uca1400_nopad_ai_ci NOT NULL,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_boards_name (name),
+  CONSTRAINT ck_boards_name CHECK (name <> '')
+) ENGINE=InnoDB"),
+    ddl(
+        r"CREATE TABLE IF NOT EXISTS `planner_{project}`.`board_columns` (
+  id         SMALLINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  board_id   SMALLINT UNSIGNED NOT NULL,
+  kind       ENUM('open','tag','closed') NOT NULL,
+  tag_id SMALLINT UNSIGNED NULL,
+  position    TINYINT UNSIGNED NULL,
+  fixed_kind TINYINT UNSIGNED AS (IF(kind <> 'tag', kind + 0, NULL)) PERSISTENT,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_board_columns_tag   (board_id, tag_id),
+  UNIQUE KEY uq_board_columns_fixed (board_id, fixed_kind),
+  KEY ix_board_columns_tag (tag_id),
+  CONSTRAINT fk_board_columns_board FOREIGN KEY (board_id) REFERENCES `planner_{project}`.`boards` (id) ON DELETE CASCADE,
+  CONSTRAINT fk_board_columns_tag   FOREIGN KEY (tag_id)   REFERENCES `planner_{project}`.`tags` (id)   ON DELETE CASCADE,
+  CONSTRAINT ck_board_columns_tag      CHECK ((kind = 'tag') = (tag_id IS NOT NULL)),
+  CONSTRAINT ck_board_columns_position CHECK ((kind = 'tag') = (position IS NOT NULL))
+) ENGINE=InnoDB",
+    ),
+    ddl(
+        r"CREATE TABLE IF NOT EXISTS `planner_{project}`.`board_cards` (
+  column_id    SMALLINT UNSIGNED NOT NULL,
+  work_item_id MEDIUMINT UNSIGNED NOT NULL,
+  position     INT UNSIGNED NOT NULL,
+  PRIMARY KEY (column_id, work_item_id),
+  KEY ix_board_cards_order (column_id, position),
+  KEY ix_board_cards_work_item (work_item_id),
+  CONSTRAINT fk_board_cards_column    FOREIGN KEY (column_id)    REFERENCES `planner_{project}`.`board_columns` (id) ON DELETE CASCADE,
+  CONSTRAINT fk_board_cards_work_item FOREIGN KEY (work_item_id) REFERENCES `planner_{project}`.`work_items` (id)    ON DELETE CASCADE
+) ENGINE=InnoDB",
+    ),
+    ddl(
+        r"CREATE TABLE IF NOT EXISTS `planner_{project}`.`audit_log` (
+  id        INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  createddt DATETIME    NOT NULL,
+  user_id MEDIUMINT UNSIGNED NOT NULL,
+  deviceid  VARCHAR(24) CHARACTER SET ascii COLLATE ascii_nopad_bin NOT NULL,
+  action    ENUM('create','modify','delete') NOT NULL,
+  entity    ENUM('workitem','comment','tag','board','sprint','release','project') NOT NULL,
+  entityid  INT UNSIGNED NOT NULL,
+  PRIMARY KEY (id),
+  KEY ix_audit_log_entity (entity, entityid),
+  KEY ix_audit_log_createddt (createddt),
+  CONSTRAINT ck_audit_log_deviceid
+    CHECK (deviceid = 'GUI' OR deviceid REGEXP '(?-i)(?s)^[A-Za-z0-9]{24}(?!.)')
+) ENGINE=InnoDB",
+    ),
+    // The default row (database-schema.md Catalogue); a re-run leaves an existing row unchanged.
+    Step::Dml {
+        statements: &[
+            "INSERT INTO `planner_{project}`.`project_settings` (id) VALUES (1) \
+                       ON DUPLICATE KEY UPDATE id = id",
+        ],
+    },
+];
+
+/// `CREATE DATABASE IF NOT EXISTS` of the project database, with the D3 defaults
+/// (database-schema.md Project database; D11).
+///
+/// The name is embedded only from a validated [`ProjectName`] (DA2): at most 50 characters
+/// (FR-PRJ-005), so `planner_<name>` stays within the 58 characters of D11.
+#[must_use]
+pub fn create_database_statement(project: &ProjectName) -> String {
+    format!(
+        "CREATE DATABASE IF NOT EXISTS `planner_{}` CHARACTER SET utf8mb4 COLLATE utf8mb4_nopad_bin",
+        project.as_str()
+    )
+}
 
 /// A DDL step without guard.
 const fn ddl(statement: &'static str) -> Step {
