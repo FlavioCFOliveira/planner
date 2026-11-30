@@ -32,6 +32,18 @@ docker compose -f dev/compose.yaml down           # stop (add -v to drop the dat
 
 Server configuration: copy [`dev/planner.env.example`](dev/planner.env.example) to `dev/planner.env` (git-ignored). The variables are documented in [operations.md](docs/technical-spec/operations.md#configuration).
 
+Database accounts: once, after the first start of MariaDB, create the three accounts with [`deploy/sql/accounts.sql`](deploy/sql/accounts.sql) ([operations.md](docs/technical-spec/operations.md#deployment)), taking their names, passwords and host (`PLANNER_DB_RUNTIME_HOST`) from `dev/planner.env`. Re-running it is harmless.
+
+```sh
+set -a; . dev/planner.env; set +a
+docker compose -f dev/compose.yaml exec -T mariadb mariadb -uroot -pdev-root \
+  --init-command="SET @account_host='$PLANNER_DB_RUNTIME_HOST', \
+    @runtime_user='$PLANNER_DB_RUNTIME_USER', @runtime_password='$PLANNER_DB_RUNTIME_PASSWORD', \
+    @provisioning_user='$PLANNER_DB_PROVISIONING_USER', @provisioning_password='$PLANNER_DB_PROVISIONING_PASSWORD', \
+    @migration_user='$PLANNER_DB_MIGRATION_USER', @migration_password='$PLANNER_DB_MIGRATION_PASSWORD'" \
+  < deploy/sql/accounts.sql
+```
+
 ## Gate commands
 
 The same commands run in CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)); `make gates` runs the first five in order.
