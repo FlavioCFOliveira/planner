@@ -88,7 +88,8 @@ pub enum EntityError {
     },
     /// Removing the `open` or the `closed` column (FR-KBN-002).
     BoardFixedColumn(BoardColumnId),
-    /// A column that is not on the board (FR-KBN-016).
+    /// A column that is not on the board: a not-found condition, not a rule, so
+    /// [`EntityError::requirement`] is `None` (the business layer reports `NOT_FOUND`).
     BoardColumnNotOnBoard(BoardColumnId),
     /// A tag column order that is not a permutation of the board's tag columns (FR-KBN-023).
     BoardOrderNotPermutation,
@@ -108,8 +109,9 @@ pub enum EntityError {
     TokenWithoutGrant,
     /// Two grants of one token for the same project (FR-AUTH-006).
     TokenDuplicateGrant(ProjectId),
-    /// `issueddt` plus the expiry days is past the largest representable date-time
-    /// (FR-AUTH-002).
+    /// Technical guard, not a functional rule: `issueddt` plus the expiry days is past the
+    /// largest representable [`UtcDateTime`]. With 1–365 days it cannot occur in practice;
+    /// [`EntityError::requirement`] is `None` and the business layer maps it to `INTERNAL`.
     TokenExpiryOutOfRange,
     /// Revoking a token that is already revoked (FR-AUTH-028).
     TokenAlreadyRevoked,
@@ -118,10 +120,15 @@ pub enum EntityError {
 }
 
 impl EntityError {
-    /// The requirement or decision id of the refused rule.
+    /// The requirement id of the refused rule or, where no functional requirement applies, the
+    /// technical decision id (DM2, DM6, SE2).
+    ///
+    /// `None` when no rule was broken: [`EntityError::BoardColumnNotOnBoard`] (not found) and
+    /// [`EntityError::TokenExpiryOutOfRange`] (technical guard). The business layer maps those
+    /// two by variant.
     #[must_use]
-    pub const fn requirement(&self) -> &'static str {
-        match self {
+    pub const fn requirement(&self) -> Option<&'static str> {
+        Some(match self {
             Self::WorkItemParentNotAllowed { .. } => "FR-WI-016",
             Self::WorkItemSprintNotAllowed(_) => "FR-SPR-011",
             Self::WorkItemReleaseNotAllowed(_) => "FR-REL-007",
@@ -138,7 +145,7 @@ impl EntityError {
                 "FR-KBN-023"
             }
             Self::BoardFixedColumn(_) => "FR-KBN-002",
-            Self::BoardColumnNotOnBoard(_) => "FR-KBN-016",
+            Self::BoardColumnNotOnBoard(_) | Self::TokenExpiryOutOfRange => return None,
             Self::UserAlreadyDeactivated => "FR-IDN-028",
             Self::UserNotDeactivated => "FR-IDN-029",
             Self::ProjectInvalidTransition {
@@ -148,10 +155,9 @@ impl EntityError {
             Self::ProjectInvalidTransition { .. } => "DM2",
             Self::TokenWithoutGrant => "DM6",
             Self::TokenDuplicateGrant(_) => "FR-AUTH-006",
-            Self::TokenExpiryOutOfRange => "FR-AUTH-002",
             Self::TokenAlreadyRevoked => "FR-AUTH-028",
             Self::SessionTouchBeforeCreation => "SE2",
-        }
+        })
     }
 }
 
@@ -223,30 +229,27 @@ impl fmt::Display for EntityError {
                 f.write_str("session touched before its creation")?;
             }
         }
-        write!(f, " ({})", self.requirement())
+        match self.requirement() {
+            Some(requirement) => write!(f, " ({requirement})"),
+            None => Ok(()),
+        }
     }
 }
 
 impl Error for EntityError {}
 
-/// Checks the parent pair against [`WorkItemKind::may_have_parent_of`] (FR-WI-016) and returns
-/// the parent id.
+/// Checks the parent pair against [`WorkItemKind::may_have_parent_of`] (FR-WI-016, BR-WI-014,
+/// BR-WI-016) and returns the parent.
 const fn check_parent(
     kind: WorkItemKind,
-    parent: Option<(WorkItemId, WorkItemKind)>,
-) -> Result<Option<WorkItemId>, EntityError> {
+    parent: Option<ParentRef>,
+) -> Result<Option<ParentRef>, EntityError> {
     match parent {
-        None => Ok(None),
-        Some((id, parent_kind)) => {
-            if kind.may_have_parent_of(parent_kind) {
-                Ok(Some(id))
-            } else {
-                Err(EntityError::WorkItemParentNotAllowed {
-                    kind,
-                    parent: parent_kind,
-                })
-            }
-        }
+        Some(p) if !kind.may_have_parent_of(p.kind) => Err(EntityError::WorkItemParentNotAllowed {
+            kind,
+            parent: p.kind,
+        }),
+        _ => Ok(parent),
     }
 }
 
@@ -296,6 +299,18 @@ fn truncate_idp_value(value: Option<&str>) -> Option<String> {
 // Project database
 // ---------------------------------------------------------------------------------------------
 
+/// The parent of a Work Item: its id and its kind (DM7); columns `parent_id`, `parent_kind`.
+///
+/// The business layer supplies `kind` from the parent it reads under an S lock (FR-CLS-002,
+/// FR-CLS-005), so the data layer writes and validates `parent_kind` without a query (LA19).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ParentRef {
+    /// The parent's id; column `parent_id`.
+    pub id: WorkItemId,
+    /// The parent's kind; column `parent_kind`.
+    pub kind: WorkItemKind,
+}
+
 /// A Work Item not yet stored: the [`WorkItem`] without its id (DM3), built by
 /// [`NewWorkItem::new`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -303,7 +318,7 @@ pub struct NewWorkItem {
     kind: WorkItemKind,
     title: Title,
     desc: LongText,
-    parent: Option<WorkItemId>,
+    parent: Option<ParentRef>,
     planstart: Option<UtcDate>,
     planend: Option<UtcDate>,
     starteddt: Option<UtcDateTime>,
@@ -312,8 +327,8 @@ pub struct NewWorkItem {
 }
 
 impl NewWorkItem {
-    /// An open Work Item, with no `closeddt` (FR-WI-006, FR-WI-013). `parent` is the parent's id
-    /// and kind.
+    /// An open Work Item, with no `closeddt` (FR-WI-006, FR-WI-013). `parent` is a
+    /// [`ParentRef`] (DM7).
     ///
     /// Refuses a parent pair outside [`WorkItemKind::may_have_parent_of`] (FR-WI-016), a Sprint
     /// for an Epic or a Feature (FR-SPR-011) and a Release for an Issue (FR-REL-007). Date order
@@ -326,7 +341,7 @@ impl NewWorkItem {
         kind: WorkItemKind,
         title: Title,
         desc: LongText,
-        parent: Option<(WorkItemId, WorkItemKind)>,
+        parent: Option<ParentRef>,
         planstart: Option<UtcDate>,
         planend: Option<UtcDate>,
         starteddt: Option<UtcDateTime>,
@@ -367,9 +382,9 @@ impl NewWorkItem {
         &self.desc
     }
 
-    /// The parent; column `parent_id`.
+    /// The parent; columns `parent_id`, `parent_kind` (DM7).
     #[must_use]
-    pub const fn parent(&self) -> Option<WorkItemId> {
+    pub const fn parent(&self) -> Option<ParentRef> {
         self.parent
     }
 
@@ -421,7 +436,7 @@ pub struct WorkItem {
     pub title: Title,
     /// Description; column `description` (FR-WI-025).
     pub desc: LongText,
-    parent: Option<WorkItemId>,
+    parent: Option<ParentRef>,
     /// Planned start date.
     pub planstart: Option<UtcDate>,
     /// Planned end date.
@@ -446,7 +461,7 @@ impl WorkItem {
         kind: WorkItemKind,
         title: Title,
         desc: LongText,
-        parent: Option<WorkItemId>,
+        parent: Option<ParentRef>,
         planstart: Option<UtcDate>,
         planend: Option<UtcDate>,
         starteddt: Option<UtcDateTime>,
@@ -475,9 +490,10 @@ impl WorkItem {
         self.kind
     }
 
-    /// The parent; column `parent_id`. Changes only through [`WorkItem::set_parent`].
+    /// The parent; columns `parent_id`, `parent_kind` (DM7). Changes only through
+    /// [`WorkItem::set_parent`].
     #[must_use]
-    pub const fn parent(&self) -> Option<WorkItemId> {
+    pub const fn parent(&self) -> Option<ParentRef> {
         self.parent
     }
 
@@ -499,13 +515,10 @@ impl WorkItem {
         self.release
     }
 
-    /// Sets, changes or clears the parent; `parent` is the new parent's id and kind
+    /// Sets, changes or clears the parent; `parent` is the new parent's [`ParentRef`] (DM7)
     /// (FR-WI-022). Refuses a pair outside [`WorkItemKind::may_have_parent_of`] (FR-WI-016).
     /// The closed-parent rule (FR-CLS-005) is checked by the business layer.
-    pub const fn set_parent(
-        &mut self,
-        parent: Option<(WorkItemId, WorkItemKind)>,
-    ) -> Result<(), EntityError> {
+    pub const fn set_parent(&mut self, parent: Option<ParentRef>) -> Result<(), EntityError> {
         match check_parent(self.kind, parent) {
             Ok(parent) => {
                 self.parent = parent;
@@ -1179,8 +1192,8 @@ impl NewBoardColumn {
         self.tag
     }
 
-    /// The zero-based index of the new column among the board's tag columns (FR-KBN-023):
-    /// `0` puts it first, the number of existing tag columns puts it last.
+    /// The index of the new column among the board's tag columns, in `0..=n` where n is the
+    /// number of tag columns before the insert (FR-KBN-023): `0` puts it first, n appends it.
     #[must_use]
     pub const fn index(&self) -> usize {
         self.index
@@ -1245,12 +1258,14 @@ impl Board {
             .unwrap_or_default()
     }
 
-    /// The tag column to create for `tag` at the zero-based `index` among the tag columns
-    /// (FR-KBN-003, FR-KBN-023); the board itself is unchanged until it is read back.
+    /// The tag column to create for `tag` at `index` (FR-KBN-003, FR-KBN-023); the board itself
+    /// is unchanged until it is read back.
+    ///
+    /// `index` counts from 0 among the tag columns and accepts `0..=n`, where n is the number of
+    /// tag columns: `0` puts the column first, n appends it after the last one.
     ///
     /// Refuses a tag that already defines a column of the board (FR-KBN-020), a board that
-    /// already has [`MAX_TAG_COLUMNS`] tag columns (FR-KBN-024), and an `index` past the last
-    /// tag column, that is greater than the number of tag columns (FR-KBN-023).
+    /// already has [`MAX_TAG_COLUMNS`] tag columns (FR-KBN-024), and `index` > n (FR-KBN-023).
     pub fn add_tag_column(&self, tag: TagId, index: usize) -> Result<NewBoardColumn, EntityError> {
         let tag_columns = self.tag_columns();
         check_new_tag(tag_columns, tag)?;
@@ -1270,8 +1285,8 @@ impl Board {
         })
     }
 
-    /// Removes a tag column (FR-KBN-016). Refuses `open` and `closed` (FR-KBN-002) and a column
-    /// not on the board.
+    /// Removes a tag column (FR-KBN-003). Refuses `open` and `closed` (FR-KBN-002). A column
+    /// not on the board is not found ([`EntityError::BoardColumnNotOnBoard`], no requirement).
     pub fn remove_tag_column(&mut self, column: BoardColumnId) -> Result<(), EntityError> {
         let Some(position) = self.columns.iter().position(|c| c.id == column) else {
             return Err(EntityError::BoardColumnNotOnBoard(column));
@@ -2043,8 +2058,10 @@ impl NewToken {
     /// `expiry` (FR-AUTH-002, FR-AUTH-003), not revoked; `grants` are fixed from now on
     /// (FR-AUTH-007). A `GUI` device is unrepresentable (FR-AUTH-023).
     ///
-    /// Refuses an empty `grants` (DM6), two grants for one project (FR-AUTH-006), and an expiry
-    /// past the largest representable date-time.
+    /// Refuses an empty `grants` (DM6) and two grants for one project (FR-AUTH-006). Technical
+    /// guard, not a functional rule: refuses `issueddt` + `expiry` past the largest
+    /// representable [`UtcDateTime`] ([`EntityError::TokenExpiryOutOfRange`], mapped to
+    /// `INTERNAL`); with 1–365 days this cannot occur in practice.
     pub fn issue(
         user: UserId,
         secret_hash: TokenSecretHash,
