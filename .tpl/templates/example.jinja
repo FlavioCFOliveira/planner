@@ -1,0 +1,17 @@
+{#
+  A worked example of what a template receives. Run it with:
+
+      tpl render example --table <table>
+
+  It walks the columns of the table named by --table and depends on nothing
+  a particular schema carries, so it renders against any table of any
+  supported server.
+#}
+// {{ table.name | pascal }}: {{ table.columns | length }} column(s), read from
+// the database {{ database.name }}.
+pub struct {{ table.name | pascal }} {
+{%- for column in table.columns %}
+    /// {{ column.column_type }}{% if column is nullable %}, nullable{% endif %}
+    pub {{ column.name | snake }}: (),
+{%- endfor %}
+}

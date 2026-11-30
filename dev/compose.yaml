@@ -6,8 +6,9 @@ services:
   mariadb:
     image: mariadb:11.8
     environment:
+      # No MARIADB_DATABASE: deploy/sql/accounts.sql creates `planner` with the D3 collation
+      # (docs/technical-spec/operations.md O12).
       MARIADB_ROOT_PASSWORD: dev-root
-      MARIADB_DATABASE: planner
     ports:
       # Host port: PLANNER_DEV_DB_PORT overrides 3306 when it is taken on the host.
       - "${PLANNER_DEV_DB_PORT:-3306}:3306"

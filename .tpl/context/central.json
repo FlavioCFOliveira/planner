@@ -1,0 +1,4307 @@
+{
+  "schema_version": 1,
+  "source": "server",
+  "data": {
+    "database": {
+      "name": "planner",
+      "charset": "utf8mb4",
+      "collation": "utf8mb4_nopad_bin",
+      "provider": "mariadb",
+      "server": {
+        "version": "11.8.9-MariaDB-ubu2404",
+        "series": "11.8",
+        "standing": "supported"
+      },
+      "tables": [
+        {
+          "name": "audit_log",
+          "table_type": "BASE TABLE",
+          "engine": "InnoDB",
+          "collation": "utf8mb4_nopad_bin",
+          "comment": "",
+          "columns": [
+            {
+              "name": "id",
+              "table_name": "audit_log",
+              "position": 1,
+              "column_type": "mediumint(8) unsigned",
+              "data_type": "mediumint",
+              "precision": 8,
+              "scale": 0,
+              "length": null,
+              "unsigned": true,
+              "charset": null,
+              "collation": null,
+              "values": null,
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": true,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "createddt",
+              "table_name": "audit_log",
+              "position": 2,
+              "column_type": "datetime",
+              "data_type": "datetime",
+              "precision": 0,
+              "scale": null,
+              "length": null,
+              "unsigned": false,
+              "charset": null,
+              "collation": null,
+              "values": null,
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "user_id",
+              "table_name": "audit_log",
+              "position": 3,
+              "column_type": "mediumint(8) unsigned",
+              "data_type": "mediumint",
+              "precision": 8,
+              "scale": 0,
+              "length": null,
+              "unsigned": true,
+              "charset": null,
+              "collation": null,
+              "values": null,
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "deviceid",
+              "table_name": "audit_log",
+              "position": 4,
+              "column_type": "varchar(24)",
+              "data_type": "varchar",
+              "precision": null,
+              "scale": null,
+              "length": 24,
+              "unsigned": false,
+              "charset": "ascii",
+              "collation": "ascii_nopad_bin",
+              "values": null,
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "action",
+              "table_name": "audit_log",
+              "position": 5,
+              "column_type": "enum('create','modify','delete')",
+              "data_type": "enum",
+              "precision": null,
+              "scale": null,
+              "length": 6,
+              "unsigned": false,
+              "charset": "utf8mb4",
+              "collation": "utf8mb4_nopad_bin",
+              "values": [
+                "create",
+                "modify",
+                "delete"
+              ],
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "entity",
+              "table_name": "audit_log",
+              "position": 6,
+              "column_type": "enum('project','user','role','token')",
+              "data_type": "enum",
+              "precision": null,
+              "scale": null,
+              "length": 7,
+              "unsigned": false,
+              "charset": "utf8mb4",
+              "collation": "utf8mb4_nopad_bin",
+              "values": [
+                "project",
+                "user",
+                "role",
+                "token"
+              ],
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "entityid",
+              "table_name": "audit_log",
+              "position": 7,
+              "column_type": "mediumint(8) unsigned",
+              "data_type": "mediumint",
+              "precision": 8,
+              "scale": 0,
+              "length": null,
+              "unsigned": true,
+              "charset": null,
+              "collation": null,
+              "values": null,
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            }
+          ],
+          "indexes": [
+            {
+              "name": "PRIMARY",
+              "unique": true,
+              "columns": [
+                {
+                  "name": "id",
+                  "direction": "A",
+                  "prefix_length": null
+                }
+              ],
+              "type": "BTREE",
+              "comment": "",
+              "ignored": false
+            },
+            {
+              "name": "ix_audit_log_createddt",
+              "unique": false,
+              "columns": [
+                {
+                  "name": "createddt",
+                  "direction": "A",
+                  "prefix_length": null
+                }
+              ],
+              "type": "BTREE",
+              "comment": "",
+              "ignored": false
+            },
+            {
+              "name": "ix_audit_log_entity",
+              "unique": false,
+              "columns": [
+                {
+                  "name": "entity",
+                  "direction": "A",
+                  "prefix_length": null
+                },
+                {
+                  "name": "entityid",
+                  "direction": "A",
+                  "prefix_length": null
+                }
+              ],
+              "type": "BTREE",
+              "comment": "",
+              "ignored": false
+            }
+          ],
+          "primary_key": {
+            "name": "PRIMARY",
+            "unique": true,
+            "columns": [
+              {
+                "name": "id",
+                "direction": "A",
+                "prefix_length": null
+              }
+            ],
+            "type": "BTREE",
+            "comment": "",
+            "ignored": false
+          },
+          "foreign_keys": [],
+          "referenced_by": [],
+          "triggers": [],
+          "check_constraints": [
+            {
+              "name": "ck_audit_log_deviceid",
+              "level": "Table",
+              "clause": "`deviceid` = 'GUI' or `deviceid` regexp '(?-i)(?s)^[A-Za-z0-9]{24}(?!.)'"
+            }
+          ]
+        },
+        {
+          "name": "project_roles",
+          "table_type": "BASE TABLE",
+          "engine": "InnoDB",
+          "collation": "utf8mb4_nopad_bin",
+          "comment": "",
+          "columns": [
+            {
+              "name": "id",
+              "table_name": "project_roles",
+              "position": 1,
+              "column_type": "mediumint(8) unsigned",
+              "data_type": "mediumint",
+              "precision": 8,
+              "scale": 0,
+              "length": null,
+              "unsigned": true,
+              "charset": null,
+              "collation": null,
+              "values": null,
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": true,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "project_id",
+              "table_name": "project_roles",
+              "position": 2,
+              "column_type": "smallint(5) unsigned",
+              "data_type": "smallint",
+              "precision": 5,
+              "scale": 0,
+              "length": null,
+              "unsigned": true,
+              "charset": null,
+              "collation": null,
+              "values": null,
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "user_id",
+              "table_name": "project_roles",
+              "position": 3,
+              "column_type": "mediumint(8) unsigned",
+              "data_type": "mediumint",
+              "precision": 8,
+              "scale": 0,
+              "length": null,
+              "unsigned": true,
+              "charset": null,
+              "collation": null,
+              "values": null,
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "role",
+              "table_name": "project_roles",
+              "position": 4,
+              "column_type": "enum('owner','member','viewer')",
+              "data_type": "enum",
+              "precision": null,
+              "scale": null,
+              "length": 6,
+              "unsigned": false,
+              "charset": "utf8mb4",
+              "collation": "utf8mb4_nopad_bin",
+              "values": [
+                "owner",
+                "member",
+                "viewer"
+              ],
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            }
+          ],
+          "indexes": [
+            {
+              "name": "PRIMARY",
+              "unique": true,
+              "columns": [
+                {
+                  "name": "id",
+                  "direction": "A",
+                  "prefix_length": null
+                }
+              ],
+              "type": "BTREE",
+              "comment": "",
+              "ignored": false
+            },
+            {
+              "name": "ix_project_roles_user",
+              "unique": false,
+              "columns": [
+                {
+                  "name": "user_id",
+                  "direction": "A",
+                  "prefix_length": null
+                }
+              ],
+              "type": "BTREE",
+              "comment": "",
+              "ignored": false
+            },
+            {
+              "name": "uq_project_roles",
+              "unique": true,
+              "columns": [
+                {
+                  "name": "project_id",
+                  "direction": "A",
+                  "prefix_length": null
+                },
+                {
+                  "name": "user_id",
+                  "direction": "A",
+                  "prefix_length": null
+                }
+              ],
+              "type": "BTREE",
+              "comment": "",
+              "ignored": false
+            }
+          ],
+          "primary_key": {
+            "name": "PRIMARY",
+            "unique": true,
+            "columns": [
+              {
+                "name": "id",
+                "direction": "A",
+                "prefix_length": null
+              }
+            ],
+            "type": "BTREE",
+            "comment": "",
+            "ignored": false
+          },
+          "foreign_keys": [
+            {
+              "name": "fk_project_roles_project",
+              "columns": [
+                {
+                  "column": "project_id",
+                  "referenced_column": "id"
+                }
+              ],
+              "referenced_table": {
+                "name": "projects",
+                "table_type": "BASE TABLE",
+                "engine": "InnoDB",
+                "collation": "utf8mb4_nopad_bin",
+                "comment": "",
+                "columns": [
+                  {
+                    "name": "id",
+                    "table_name": "projects",
+                    "position": 1,
+                    "column_type": "smallint(5) unsigned",
+                    "data_type": "smallint",
+                    "precision": 5,
+                    "scale": 0,
+                    "length": null,
+                    "unsigned": true,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": true,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "name",
+                    "table_name": "projects",
+                    "position": 2,
+                    "column_type": "varchar(50)",
+                    "data_type": "varchar",
+                    "precision": null,
+                    "scale": null,
+                    "length": 50,
+                    "unsigned": false,
+                    "charset": "ascii",
+                    "collation": "ascii_nopad_bin",
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "state",
+                    "table_name": "projects",
+                    "position": 3,
+                    "column_type": "enum('provisioning','active','deleting')",
+                    "data_type": "enum",
+                    "precision": null,
+                    "scale": null,
+                    "length": 12,
+                    "unsigned": false,
+                    "charset": "utf8mb4",
+                    "collation": "utf8mb4_nopad_bin",
+                    "values": [
+                      "provisioning",
+                      "active",
+                      "deleting"
+                    ],
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  }
+                ],
+                "indexes": [
+                  {
+                    "name": "PRIMARY",
+                    "unique": true,
+                    "columns": [
+                      {
+                        "name": "id",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  },
+                  {
+                    "name": "uq_projects_name",
+                    "unique": true,
+                    "columns": [
+                      {
+                        "name": "name",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  }
+                ],
+                "primary_key": {
+                  "name": "PRIMARY",
+                  "unique": true,
+                  "columns": [
+                    {
+                      "name": "id",
+                      "direction": "A",
+                      "prefix_length": null
+                    }
+                  ],
+                  "type": "BTREE",
+                  "comment": "",
+                  "ignored": false
+                },
+                "foreign_keys": [],
+                "referenced_by": [
+                  "project_roles",
+                  "token_grants"
+                ],
+                "triggers": [],
+                "check_constraints": [
+                  {
+                    "name": "ck_projects_name",
+                    "level": "Table",
+                    "clause": "`name` regexp '(?-i)(?s)^[a-z][a-z0-9_]{0,49}(?!.)'"
+                  }
+                ]
+              },
+              "referenced_key": "PRIMARY",
+              "match_option": "NONE",
+              "on_update": "RESTRICT",
+              "on_delete": "CASCADE"
+            },
+            {
+              "name": "fk_project_roles_user",
+              "columns": [
+                {
+                  "column": "user_id",
+                  "referenced_column": "id"
+                }
+              ],
+              "referenced_table": {
+                "name": "users",
+                "table_type": "BASE TABLE",
+                "engine": "InnoDB",
+                "collation": "utf8mb4_nopad_bin",
+                "comment": "",
+                "columns": [
+                  {
+                    "name": "id",
+                    "table_name": "users",
+                    "position": 1,
+                    "column_type": "mediumint(8) unsigned",
+                    "data_type": "mediumint",
+                    "precision": 8,
+                    "scale": 0,
+                    "length": null,
+                    "unsigned": true,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": true,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "idp_subject",
+                    "table_name": "users",
+                    "position": 2,
+                    "column_type": "varchar(255)",
+                    "data_type": "varchar",
+                    "precision": null,
+                    "scale": null,
+                    "length": 255,
+                    "unsigned": false,
+                    "charset": "ascii",
+                    "collation": "ascii_nopad_bin",
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "name",
+                    "table_name": "users",
+                    "position": 3,
+                    "column_type": "varchar(64)",
+                    "data_type": "varchar",
+                    "precision": null,
+                    "scale": null,
+                    "length": 64,
+                    "unsigned": false,
+                    "charset": "utf8mb4",
+                    "collation": "utf8mb4_nopad_bin",
+                    "values": null,
+                    "nullable": true,
+                    "default": {
+                      "kind": "null"
+                    },
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "email",
+                    "table_name": "users",
+                    "position": 4,
+                    "column_type": "varchar(64)",
+                    "data_type": "varchar",
+                    "precision": null,
+                    "scale": null,
+                    "length": 64,
+                    "unsigned": false,
+                    "charset": "utf8mb4",
+                    "collation": "utf8mb4_nopad_bin",
+                    "values": null,
+                    "nullable": true,
+                    "default": {
+                      "kind": "null"
+                    },
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "displayname",
+                    "table_name": "users",
+                    "position": 5,
+                    "column_type": "varchar(200)",
+                    "data_type": "varchar",
+                    "precision": null,
+                    "scale": null,
+                    "length": 200,
+                    "unsigned": false,
+                    "charset": "utf8mb4",
+                    "collation": "utf8mb4_nopad_bin",
+                    "values": null,
+                    "nullable": true,
+                    "default": {
+                      "kind": "null"
+                    },
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "photo_key",
+                    "table_name": "users",
+                    "position": 6,
+                    "column_type": "binary(16)",
+                    "data_type": "binary",
+                    "precision": null,
+                    "scale": null,
+                    "length": 16,
+                    "unsigned": false,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": true,
+                    "default": {
+                      "kind": "null"
+                    },
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "is_admin",
+                    "table_name": "users",
+                    "position": 7,
+                    "column_type": "tinyint(3) unsigned",
+                    "data_type": "tinyint",
+                    "precision": 3,
+                    "scale": 0,
+                    "length": null,
+                    "unsigned": true,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": {
+                      "kind": "literal",
+                      "value": "0"
+                    },
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "is_deactivated",
+                    "table_name": "users",
+                    "position": 8,
+                    "column_type": "tinyint(3) unsigned",
+                    "data_type": "tinyint",
+                    "precision": 3,
+                    "scale": 0,
+                    "length": null,
+                    "unsigned": true,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": {
+                      "kind": "literal",
+                      "value": "0"
+                    },
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  }
+                ],
+                "indexes": [
+                  {
+                    "name": "PRIMARY",
+                    "unique": true,
+                    "columns": [
+                      {
+                        "name": "id",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  },
+                  {
+                    "name": "uq_users_idp_subject",
+                    "unique": true,
+                    "columns": [
+                      {
+                        "name": "idp_subject",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  }
+                ],
+                "primary_key": {
+                  "name": "PRIMARY",
+                  "unique": true,
+                  "columns": [
+                    {
+                      "name": "id",
+                      "direction": "A",
+                      "prefix_length": null
+                    }
+                  ],
+                  "type": "BTREE",
+                  "comment": "",
+                  "ignored": false
+                },
+                "foreign_keys": [],
+                "referenced_by": [
+                  "project_roles",
+                  "sessions",
+                  "tokens"
+                ],
+                "triggers": [],
+                "check_constraints": [
+                  {
+                    "name": "ck_users_displayname",
+                    "level": "Table",
+                    "clause": "`displayname` is null or `displayname` <> ''"
+                  },
+                  {
+                    "name": "ck_users_idp_subject",
+                    "level": "Table",
+                    "clause": "`idp_subject` <> '' and !(`idp_subject` regexp '(?-i)[^ -~]|^ | $')"
+                  },
+                  {
+                    "name": "ck_users_is_admin",
+                    "level": "Table",
+                    "clause": "`is_admin` in (0,1)"
+                  },
+                  {
+                    "name": "ck_users_is_deactivated",
+                    "level": "Table",
+                    "clause": "`is_deactivated` in (0,1)"
+                  }
+                ]
+              },
+              "referenced_key": "PRIMARY",
+              "match_option": "NONE",
+              "on_update": "RESTRICT",
+              "on_delete": "RESTRICT"
+            }
+          ],
+          "referenced_by": [],
+          "triggers": [],
+          "check_constraints": []
+        },
+        {
+          "name": "projects",
+          "table_type": "BASE TABLE",
+          "engine": "InnoDB",
+          "collation": "utf8mb4_nopad_bin",
+          "comment": "",
+          "columns": [
+            {
+              "name": "id",
+              "table_name": "projects",
+              "position": 1,
+              "column_type": "smallint(5) unsigned",
+              "data_type": "smallint",
+              "precision": 5,
+              "scale": 0,
+              "length": null,
+              "unsigned": true,
+              "charset": null,
+              "collation": null,
+              "values": null,
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": true,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "name",
+              "table_name": "projects",
+              "position": 2,
+              "column_type": "varchar(50)",
+              "data_type": "varchar",
+              "precision": null,
+              "scale": null,
+              "length": 50,
+              "unsigned": false,
+              "charset": "ascii",
+              "collation": "ascii_nopad_bin",
+              "values": null,
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "state",
+              "table_name": "projects",
+              "position": 3,
+              "column_type": "enum('provisioning','active','deleting')",
+              "data_type": "enum",
+              "precision": null,
+              "scale": null,
+              "length": 12,
+              "unsigned": false,
+              "charset": "utf8mb4",
+              "collation": "utf8mb4_nopad_bin",
+              "values": [
+                "provisioning",
+                "active",
+                "deleting"
+              ],
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            }
+          ],
+          "indexes": [
+            {
+              "name": "PRIMARY",
+              "unique": true,
+              "columns": [
+                {
+                  "name": "id",
+                  "direction": "A",
+                  "prefix_length": null
+                }
+              ],
+              "type": "BTREE",
+              "comment": "",
+              "ignored": false
+            },
+            {
+              "name": "uq_projects_name",
+              "unique": true,
+              "columns": [
+                {
+                  "name": "name",
+                  "direction": "A",
+                  "prefix_length": null
+                }
+              ],
+              "type": "BTREE",
+              "comment": "",
+              "ignored": false
+            }
+          ],
+          "primary_key": {
+            "name": "PRIMARY",
+            "unique": true,
+            "columns": [
+              {
+                "name": "id",
+                "direction": "A",
+                "prefix_length": null
+              }
+            ],
+            "type": "BTREE",
+            "comment": "",
+            "ignored": false
+          },
+          "foreign_keys": [],
+          "referenced_by": [
+            {
+              "table": {
+                "name": "project_roles",
+                "table_type": "BASE TABLE",
+                "engine": "InnoDB",
+                "collation": "utf8mb4_nopad_bin",
+                "comment": "",
+                "columns": [
+                  {
+                    "name": "id",
+                    "table_name": "project_roles",
+                    "position": 1,
+                    "column_type": "mediumint(8) unsigned",
+                    "data_type": "mediumint",
+                    "precision": 8,
+                    "scale": 0,
+                    "length": null,
+                    "unsigned": true,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": true,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "project_id",
+                    "table_name": "project_roles",
+                    "position": 2,
+                    "column_type": "smallint(5) unsigned",
+                    "data_type": "smallint",
+                    "precision": 5,
+                    "scale": 0,
+                    "length": null,
+                    "unsigned": true,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "user_id",
+                    "table_name": "project_roles",
+                    "position": 3,
+                    "column_type": "mediumint(8) unsigned",
+                    "data_type": "mediumint",
+                    "precision": 8,
+                    "scale": 0,
+                    "length": null,
+                    "unsigned": true,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "role",
+                    "table_name": "project_roles",
+                    "position": 4,
+                    "column_type": "enum('owner','member','viewer')",
+                    "data_type": "enum",
+                    "precision": null,
+                    "scale": null,
+                    "length": 6,
+                    "unsigned": false,
+                    "charset": "utf8mb4",
+                    "collation": "utf8mb4_nopad_bin",
+                    "values": [
+                      "owner",
+                      "member",
+                      "viewer"
+                    ],
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  }
+                ],
+                "indexes": [
+                  {
+                    "name": "PRIMARY",
+                    "unique": true,
+                    "columns": [
+                      {
+                        "name": "id",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  },
+                  {
+                    "name": "ix_project_roles_user",
+                    "unique": false,
+                    "columns": [
+                      {
+                        "name": "user_id",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  },
+                  {
+                    "name": "uq_project_roles",
+                    "unique": true,
+                    "columns": [
+                      {
+                        "name": "project_id",
+                        "direction": "A",
+                        "prefix_length": null
+                      },
+                      {
+                        "name": "user_id",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  }
+                ],
+                "primary_key": {
+                  "name": "PRIMARY",
+                  "unique": true,
+                  "columns": [
+                    {
+                      "name": "id",
+                      "direction": "A",
+                      "prefix_length": null
+                    }
+                  ],
+                  "type": "BTREE",
+                  "comment": "",
+                  "ignored": false
+                },
+                "foreign_keys": [
+                  "projects",
+                  "users"
+                ],
+                "referenced_by": [],
+                "triggers": [],
+                "check_constraints": []
+              },
+              "key": {
+                "name": "fk_project_roles_project",
+                "columns": [
+                  {
+                    "column": "project_id",
+                    "referenced_column": "id"
+                  }
+                ],
+                "referenced_table": "projects",
+                "referenced_key": "PRIMARY",
+                "match_option": "NONE",
+                "on_update": "RESTRICT",
+                "on_delete": "CASCADE"
+              }
+            },
+            {
+              "table": {
+                "name": "token_grants",
+                "table_type": "BASE TABLE",
+                "engine": "InnoDB",
+                "collation": "utf8mb4_nopad_bin",
+                "comment": "",
+                "columns": [
+                  {
+                    "name": "token_id",
+                    "table_name": "token_grants",
+                    "position": 1,
+                    "column_type": "mediumint(8) unsigned",
+                    "data_type": "mediumint",
+                    "precision": 8,
+                    "scale": 0,
+                    "length": null,
+                    "unsigned": true,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "project_id",
+                    "table_name": "token_grants",
+                    "position": 2,
+                    "column_type": "smallint(5) unsigned",
+                    "data_type": "smallint",
+                    "precision": 5,
+                    "scale": 0,
+                    "length": null,
+                    "unsigned": true,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "level",
+                    "table_name": "token_grants",
+                    "position": 3,
+                    "column_type": "enum('read','read+write')",
+                    "data_type": "enum",
+                    "precision": null,
+                    "scale": null,
+                    "length": 10,
+                    "unsigned": false,
+                    "charset": "utf8mb4",
+                    "collation": "utf8mb4_nopad_bin",
+                    "values": [
+                      "read",
+                      "read+write"
+                    ],
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  }
+                ],
+                "indexes": [
+                  {
+                    "name": "PRIMARY",
+                    "unique": true,
+                    "columns": [
+                      {
+                        "name": "token_id",
+                        "direction": "A",
+                        "prefix_length": null
+                      },
+                      {
+                        "name": "project_id",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  },
+                  {
+                    "name": "ix_token_grants_project",
+                    "unique": false,
+                    "columns": [
+                      {
+                        "name": "project_id",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  }
+                ],
+                "primary_key": {
+                  "name": "PRIMARY",
+                  "unique": true,
+                  "columns": [
+                    {
+                      "name": "token_id",
+                      "direction": "A",
+                      "prefix_length": null
+                    },
+                    {
+                      "name": "project_id",
+                      "direction": "A",
+                      "prefix_length": null
+                    }
+                  ],
+                  "type": "BTREE",
+                  "comment": "",
+                  "ignored": false
+                },
+                "foreign_keys": [
+                  "projects",
+                  "tokens"
+                ],
+                "referenced_by": [],
+                "triggers": [],
+                "check_constraints": []
+              },
+              "key": {
+                "name": "fk_token_grants_project",
+                "columns": [
+                  {
+                    "column": "project_id",
+                    "referenced_column": "id"
+                  }
+                ],
+                "referenced_table": "projects",
+                "referenced_key": "PRIMARY",
+                "match_option": "NONE",
+                "on_update": "RESTRICT",
+                "on_delete": "CASCADE"
+              }
+            }
+          ],
+          "triggers": [],
+          "check_constraints": [
+            {
+              "name": "ck_projects_name",
+              "level": "Table",
+              "clause": "`name` regexp '(?-i)(?s)^[a-z][a-z0-9_]{0,49}(?!.)'"
+            }
+          ]
+        },
+        {
+          "name": "schema_migrations",
+          "table_type": "BASE TABLE",
+          "engine": "InnoDB",
+          "collation": "utf8mb4_nopad_bin",
+          "comment": "",
+          "columns": [
+            {
+              "name": "version",
+              "table_name": "schema_migrations",
+              "position": 1,
+              "column_type": "smallint(5) unsigned",
+              "data_type": "smallint",
+              "precision": 5,
+              "scale": 0,
+              "length": null,
+              "unsigned": true,
+              "charset": null,
+              "collation": null,
+              "values": null,
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "name",
+              "table_name": "schema_migrations",
+              "position": 2,
+              "column_type": "varchar(100)",
+              "data_type": "varchar",
+              "precision": null,
+              "scale": null,
+              "length": 100,
+              "unsigned": false,
+              "charset": "utf8mb4",
+              "collation": "utf8mb4_nopad_bin",
+              "values": null,
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "app_version",
+              "table_name": "schema_migrations",
+              "position": 3,
+              "column_type": "varchar(32)",
+              "data_type": "varchar",
+              "precision": null,
+              "scale": null,
+              "length": 32,
+              "unsigned": false,
+              "charset": "utf8mb4",
+              "collation": "utf8mb4_nopad_bin",
+              "values": null,
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "checksum",
+              "table_name": "schema_migrations",
+              "position": 4,
+              "column_type": "char(64)",
+              "data_type": "char",
+              "precision": null,
+              "scale": null,
+              "length": 64,
+              "unsigned": false,
+              "charset": "utf8mb4",
+              "collation": "utf8mb4_nopad_bin",
+              "values": null,
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "kind",
+              "table_name": "schema_migrations",
+              "position": 5,
+              "column_type": "enum('migration','baseline')",
+              "data_type": "enum",
+              "precision": null,
+              "scale": null,
+              "length": 9,
+              "unsigned": false,
+              "charset": "utf8mb4",
+              "collation": "utf8mb4_nopad_bin",
+              "values": [
+                "migration",
+                "baseline"
+              ],
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "status",
+              "table_name": "schema_migrations",
+              "position": 6,
+              "column_type": "enum('running','applied','failed')",
+              "data_type": "enum",
+              "precision": null,
+              "scale": null,
+              "length": 7,
+              "unsigned": false,
+              "charset": "utf8mb4",
+              "collation": "utf8mb4_nopad_bin",
+              "values": [
+                "running",
+                "applied",
+                "failed"
+              ],
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "attempts",
+              "table_name": "schema_migrations",
+              "position": 7,
+              "column_type": "smallint(5) unsigned",
+              "data_type": "smallint",
+              "precision": 5,
+              "scale": 0,
+              "length": null,
+              "unsigned": true,
+              "charset": null,
+              "collation": null,
+              "values": null,
+              "nullable": false,
+              "default": {
+                "kind": "literal",
+                "value": "1"
+              },
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "startdt",
+              "table_name": "schema_migrations",
+              "position": 8,
+              "column_type": "datetime",
+              "data_type": "datetime",
+              "precision": 0,
+              "scale": null,
+              "length": null,
+              "unsigned": false,
+              "charset": null,
+              "collation": null,
+              "values": null,
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "finishdt",
+              "table_name": "schema_migrations",
+              "position": 9,
+              "column_type": "datetime",
+              "data_type": "datetime",
+              "precision": 0,
+              "scale": null,
+              "length": null,
+              "unsigned": false,
+              "charset": null,
+              "collation": null,
+              "values": null,
+              "nullable": true,
+              "default": {
+                "kind": "null"
+              },
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "last_error",
+              "table_name": "schema_migrations",
+              "position": 10,
+              "column_type": "text",
+              "data_type": "text",
+              "precision": null,
+              "scale": null,
+              "length": 65535,
+              "unsigned": false,
+              "charset": "utf8mb4",
+              "collation": "utf8mb4_nopad_bin",
+              "values": null,
+              "nullable": true,
+              "default": {
+                "kind": "null"
+              },
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            }
+          ],
+          "indexes": [
+            {
+              "name": "PRIMARY",
+              "unique": true,
+              "columns": [
+                {
+                  "name": "version",
+                  "direction": "A",
+                  "prefix_length": null
+                }
+              ],
+              "type": "BTREE",
+              "comment": "",
+              "ignored": false
+            }
+          ],
+          "primary_key": {
+            "name": "PRIMARY",
+            "unique": true,
+            "columns": [
+              {
+                "name": "version",
+                "direction": "A",
+                "prefix_length": null
+              }
+            ],
+            "type": "BTREE",
+            "comment": "",
+            "ignored": false
+          },
+          "foreign_keys": [],
+          "referenced_by": [],
+          "triggers": [],
+          "check_constraints": []
+        },
+        {
+          "name": "schema_version",
+          "table_type": "BASE TABLE",
+          "engine": "InnoDB",
+          "collation": "utf8mb4_nopad_bin",
+          "comment": "",
+          "columns": [
+            {
+              "name": "id",
+              "table_name": "schema_version",
+              "position": 1,
+              "column_type": "tinyint(3) unsigned",
+              "data_type": "tinyint",
+              "precision": 3,
+              "scale": 0,
+              "length": null,
+              "unsigned": true,
+              "charset": null,
+              "collation": null,
+              "values": null,
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "version",
+              "table_name": "schema_version",
+              "position": 2,
+              "column_type": "smallint(5) unsigned",
+              "data_type": "smallint",
+              "precision": 5,
+              "scale": 0,
+              "length": null,
+              "unsigned": true,
+              "charset": null,
+              "collation": null,
+              "values": null,
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "step",
+              "table_name": "schema_version",
+              "position": 3,
+              "column_type": "smallint(5) unsigned",
+              "data_type": "smallint",
+              "precision": 5,
+              "scale": 0,
+              "length": null,
+              "unsigned": true,
+              "charset": null,
+              "collation": null,
+              "values": null,
+              "nullable": false,
+              "default": {
+                "kind": "literal",
+                "value": "0"
+              },
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "applieddt",
+              "table_name": "schema_version",
+              "position": 4,
+              "column_type": "datetime",
+              "data_type": "datetime",
+              "precision": 0,
+              "scale": null,
+              "length": null,
+              "unsigned": false,
+              "charset": null,
+              "collation": null,
+              "values": null,
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            }
+          ],
+          "indexes": [
+            {
+              "name": "PRIMARY",
+              "unique": true,
+              "columns": [
+                {
+                  "name": "id",
+                  "direction": "A",
+                  "prefix_length": null
+                }
+              ],
+              "type": "BTREE",
+              "comment": "",
+              "ignored": false
+            }
+          ],
+          "primary_key": {
+            "name": "PRIMARY",
+            "unique": true,
+            "columns": [
+              {
+                "name": "id",
+                "direction": "A",
+                "prefix_length": null
+              }
+            ],
+            "type": "BTREE",
+            "comment": "",
+            "ignored": false
+          },
+          "foreign_keys": [],
+          "referenced_by": [],
+          "triggers": [],
+          "check_constraints": [
+            {
+              "name": "ck_schema_version_single",
+              "level": "Table",
+              "clause": "`id` = 1"
+            }
+          ]
+        },
+        {
+          "name": "sessions",
+          "table_type": "BASE TABLE",
+          "engine": "InnoDB",
+          "collation": "utf8mb4_nopad_bin",
+          "comment": "",
+          "columns": [
+            {
+              "name": "id_hash",
+              "table_name": "sessions",
+              "position": 1,
+              "column_type": "binary(32)",
+              "data_type": "binary",
+              "precision": null,
+              "scale": null,
+              "length": 32,
+              "unsigned": false,
+              "charset": null,
+              "collation": null,
+              "values": null,
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "user_id",
+              "table_name": "sessions",
+              "position": 2,
+              "column_type": "mediumint(8) unsigned",
+              "data_type": "mediumint",
+              "precision": 8,
+              "scale": 0,
+              "length": null,
+              "unsigned": true,
+              "charset": null,
+              "collation": null,
+              "values": null,
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "csrf_token",
+              "table_name": "sessions",
+              "position": 3,
+              "column_type": "binary(32)",
+              "data_type": "binary",
+              "precision": null,
+              "scale": null,
+              "length": 32,
+              "unsigned": false,
+              "charset": null,
+              "collation": null,
+              "values": null,
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "createddt",
+              "table_name": "sessions",
+              "position": 4,
+              "column_type": "datetime",
+              "data_type": "datetime",
+              "precision": 0,
+              "scale": null,
+              "length": null,
+              "unsigned": false,
+              "charset": null,
+              "collation": null,
+              "values": null,
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "lastseendt",
+              "table_name": "sessions",
+              "position": 5,
+              "column_type": "datetime",
+              "data_type": "datetime",
+              "precision": 0,
+              "scale": null,
+              "length": null,
+              "unsigned": false,
+              "charset": null,
+              "collation": null,
+              "values": null,
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            }
+          ],
+          "indexes": [
+            {
+              "name": "PRIMARY",
+              "unique": true,
+              "columns": [
+                {
+                  "name": "id_hash",
+                  "direction": "A",
+                  "prefix_length": null
+                }
+              ],
+              "type": "BTREE",
+              "comment": "",
+              "ignored": false
+            },
+            {
+              "name": "ix_sessions_created",
+              "unique": false,
+              "columns": [
+                {
+                  "name": "createddt",
+                  "direction": "A",
+                  "prefix_length": null
+                }
+              ],
+              "type": "BTREE",
+              "comment": "",
+              "ignored": false
+            },
+            {
+              "name": "ix_sessions_lastseen",
+              "unique": false,
+              "columns": [
+                {
+                  "name": "lastseendt",
+                  "direction": "A",
+                  "prefix_length": null
+                }
+              ],
+              "type": "BTREE",
+              "comment": "",
+              "ignored": false
+            },
+            {
+              "name": "ix_sessions_user",
+              "unique": false,
+              "columns": [
+                {
+                  "name": "user_id",
+                  "direction": "A",
+                  "prefix_length": null
+                }
+              ],
+              "type": "BTREE",
+              "comment": "",
+              "ignored": false
+            }
+          ],
+          "primary_key": {
+            "name": "PRIMARY",
+            "unique": true,
+            "columns": [
+              {
+                "name": "id_hash",
+                "direction": "A",
+                "prefix_length": null
+              }
+            ],
+            "type": "BTREE",
+            "comment": "",
+            "ignored": false
+          },
+          "foreign_keys": [
+            {
+              "name": "fk_sessions_user",
+              "columns": [
+                {
+                  "column": "user_id",
+                  "referenced_column": "id"
+                }
+              ],
+              "referenced_table": {
+                "name": "users",
+                "table_type": "BASE TABLE",
+                "engine": "InnoDB",
+                "collation": "utf8mb4_nopad_bin",
+                "comment": "",
+                "columns": [
+                  {
+                    "name": "id",
+                    "table_name": "users",
+                    "position": 1,
+                    "column_type": "mediumint(8) unsigned",
+                    "data_type": "mediumint",
+                    "precision": 8,
+                    "scale": 0,
+                    "length": null,
+                    "unsigned": true,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": true,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "idp_subject",
+                    "table_name": "users",
+                    "position": 2,
+                    "column_type": "varchar(255)",
+                    "data_type": "varchar",
+                    "precision": null,
+                    "scale": null,
+                    "length": 255,
+                    "unsigned": false,
+                    "charset": "ascii",
+                    "collation": "ascii_nopad_bin",
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "name",
+                    "table_name": "users",
+                    "position": 3,
+                    "column_type": "varchar(64)",
+                    "data_type": "varchar",
+                    "precision": null,
+                    "scale": null,
+                    "length": 64,
+                    "unsigned": false,
+                    "charset": "utf8mb4",
+                    "collation": "utf8mb4_nopad_bin",
+                    "values": null,
+                    "nullable": true,
+                    "default": {
+                      "kind": "null"
+                    },
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "email",
+                    "table_name": "users",
+                    "position": 4,
+                    "column_type": "varchar(64)",
+                    "data_type": "varchar",
+                    "precision": null,
+                    "scale": null,
+                    "length": 64,
+                    "unsigned": false,
+                    "charset": "utf8mb4",
+                    "collation": "utf8mb4_nopad_bin",
+                    "values": null,
+                    "nullable": true,
+                    "default": {
+                      "kind": "null"
+                    },
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "displayname",
+                    "table_name": "users",
+                    "position": 5,
+                    "column_type": "varchar(200)",
+                    "data_type": "varchar",
+                    "precision": null,
+                    "scale": null,
+                    "length": 200,
+                    "unsigned": false,
+                    "charset": "utf8mb4",
+                    "collation": "utf8mb4_nopad_bin",
+                    "values": null,
+                    "nullable": true,
+                    "default": {
+                      "kind": "null"
+                    },
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "photo_key",
+                    "table_name": "users",
+                    "position": 6,
+                    "column_type": "binary(16)",
+                    "data_type": "binary",
+                    "precision": null,
+                    "scale": null,
+                    "length": 16,
+                    "unsigned": false,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": true,
+                    "default": {
+                      "kind": "null"
+                    },
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "is_admin",
+                    "table_name": "users",
+                    "position": 7,
+                    "column_type": "tinyint(3) unsigned",
+                    "data_type": "tinyint",
+                    "precision": 3,
+                    "scale": 0,
+                    "length": null,
+                    "unsigned": true,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": {
+                      "kind": "literal",
+                      "value": "0"
+                    },
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "is_deactivated",
+                    "table_name": "users",
+                    "position": 8,
+                    "column_type": "tinyint(3) unsigned",
+                    "data_type": "tinyint",
+                    "precision": 3,
+                    "scale": 0,
+                    "length": null,
+                    "unsigned": true,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": {
+                      "kind": "literal",
+                      "value": "0"
+                    },
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  }
+                ],
+                "indexes": [
+                  {
+                    "name": "PRIMARY",
+                    "unique": true,
+                    "columns": [
+                      {
+                        "name": "id",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  },
+                  {
+                    "name": "uq_users_idp_subject",
+                    "unique": true,
+                    "columns": [
+                      {
+                        "name": "idp_subject",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  }
+                ],
+                "primary_key": {
+                  "name": "PRIMARY",
+                  "unique": true,
+                  "columns": [
+                    {
+                      "name": "id",
+                      "direction": "A",
+                      "prefix_length": null
+                    }
+                  ],
+                  "type": "BTREE",
+                  "comment": "",
+                  "ignored": false
+                },
+                "foreign_keys": [],
+                "referenced_by": [
+                  "project_roles",
+                  "sessions",
+                  "tokens"
+                ],
+                "triggers": [],
+                "check_constraints": [
+                  {
+                    "name": "ck_users_displayname",
+                    "level": "Table",
+                    "clause": "`displayname` is null or `displayname` <> ''"
+                  },
+                  {
+                    "name": "ck_users_idp_subject",
+                    "level": "Table",
+                    "clause": "`idp_subject` <> '' and !(`idp_subject` regexp '(?-i)[^ -~]|^ | $')"
+                  },
+                  {
+                    "name": "ck_users_is_admin",
+                    "level": "Table",
+                    "clause": "`is_admin` in (0,1)"
+                  },
+                  {
+                    "name": "ck_users_is_deactivated",
+                    "level": "Table",
+                    "clause": "`is_deactivated` in (0,1)"
+                  }
+                ]
+              },
+              "referenced_key": "PRIMARY",
+              "match_option": "NONE",
+              "on_update": "RESTRICT",
+              "on_delete": "RESTRICT"
+            }
+          ],
+          "referenced_by": [],
+          "triggers": [],
+          "check_constraints": [
+            {
+              "name": "ck_sessions_seen",
+              "level": "Table",
+              "clause": "`lastseendt` >= `createddt`"
+            }
+          ]
+        },
+        {
+          "name": "token_grants",
+          "table_type": "BASE TABLE",
+          "engine": "InnoDB",
+          "collation": "utf8mb4_nopad_bin",
+          "comment": "",
+          "columns": [
+            {
+              "name": "token_id",
+              "table_name": "token_grants",
+              "position": 1,
+              "column_type": "mediumint(8) unsigned",
+              "data_type": "mediumint",
+              "precision": 8,
+              "scale": 0,
+              "length": null,
+              "unsigned": true,
+              "charset": null,
+              "collation": null,
+              "values": null,
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "project_id",
+              "table_name": "token_grants",
+              "position": 2,
+              "column_type": "smallint(5) unsigned",
+              "data_type": "smallint",
+              "precision": 5,
+              "scale": 0,
+              "length": null,
+              "unsigned": true,
+              "charset": null,
+              "collation": null,
+              "values": null,
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "level",
+              "table_name": "token_grants",
+              "position": 3,
+              "column_type": "enum('read','read+write')",
+              "data_type": "enum",
+              "precision": null,
+              "scale": null,
+              "length": 10,
+              "unsigned": false,
+              "charset": "utf8mb4",
+              "collation": "utf8mb4_nopad_bin",
+              "values": [
+                "read",
+                "read+write"
+              ],
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            }
+          ],
+          "indexes": [
+            {
+              "name": "PRIMARY",
+              "unique": true,
+              "columns": [
+                {
+                  "name": "token_id",
+                  "direction": "A",
+                  "prefix_length": null
+                },
+                {
+                  "name": "project_id",
+                  "direction": "A",
+                  "prefix_length": null
+                }
+              ],
+              "type": "BTREE",
+              "comment": "",
+              "ignored": false
+            },
+            {
+              "name": "ix_token_grants_project",
+              "unique": false,
+              "columns": [
+                {
+                  "name": "project_id",
+                  "direction": "A",
+                  "prefix_length": null
+                }
+              ],
+              "type": "BTREE",
+              "comment": "",
+              "ignored": false
+            }
+          ],
+          "primary_key": {
+            "name": "PRIMARY",
+            "unique": true,
+            "columns": [
+              {
+                "name": "token_id",
+                "direction": "A",
+                "prefix_length": null
+              },
+              {
+                "name": "project_id",
+                "direction": "A",
+                "prefix_length": null
+              }
+            ],
+            "type": "BTREE",
+            "comment": "",
+            "ignored": false
+          },
+          "foreign_keys": [
+            {
+              "name": "fk_token_grants_project",
+              "columns": [
+                {
+                  "column": "project_id",
+                  "referenced_column": "id"
+                }
+              ],
+              "referenced_table": {
+                "name": "projects",
+                "table_type": "BASE TABLE",
+                "engine": "InnoDB",
+                "collation": "utf8mb4_nopad_bin",
+                "comment": "",
+                "columns": [
+                  {
+                    "name": "id",
+                    "table_name": "projects",
+                    "position": 1,
+                    "column_type": "smallint(5) unsigned",
+                    "data_type": "smallint",
+                    "precision": 5,
+                    "scale": 0,
+                    "length": null,
+                    "unsigned": true,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": true,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "name",
+                    "table_name": "projects",
+                    "position": 2,
+                    "column_type": "varchar(50)",
+                    "data_type": "varchar",
+                    "precision": null,
+                    "scale": null,
+                    "length": 50,
+                    "unsigned": false,
+                    "charset": "ascii",
+                    "collation": "ascii_nopad_bin",
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "state",
+                    "table_name": "projects",
+                    "position": 3,
+                    "column_type": "enum('provisioning','active','deleting')",
+                    "data_type": "enum",
+                    "precision": null,
+                    "scale": null,
+                    "length": 12,
+                    "unsigned": false,
+                    "charset": "utf8mb4",
+                    "collation": "utf8mb4_nopad_bin",
+                    "values": [
+                      "provisioning",
+                      "active",
+                      "deleting"
+                    ],
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  }
+                ],
+                "indexes": [
+                  {
+                    "name": "PRIMARY",
+                    "unique": true,
+                    "columns": [
+                      {
+                        "name": "id",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  },
+                  {
+                    "name": "uq_projects_name",
+                    "unique": true,
+                    "columns": [
+                      {
+                        "name": "name",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  }
+                ],
+                "primary_key": {
+                  "name": "PRIMARY",
+                  "unique": true,
+                  "columns": [
+                    {
+                      "name": "id",
+                      "direction": "A",
+                      "prefix_length": null
+                    }
+                  ],
+                  "type": "BTREE",
+                  "comment": "",
+                  "ignored": false
+                },
+                "foreign_keys": [],
+                "referenced_by": [
+                  "project_roles",
+                  "token_grants"
+                ],
+                "triggers": [],
+                "check_constraints": [
+                  {
+                    "name": "ck_projects_name",
+                    "level": "Table",
+                    "clause": "`name` regexp '(?-i)(?s)^[a-z][a-z0-9_]{0,49}(?!.)'"
+                  }
+                ]
+              },
+              "referenced_key": "PRIMARY",
+              "match_option": "NONE",
+              "on_update": "RESTRICT",
+              "on_delete": "CASCADE"
+            },
+            {
+              "name": "fk_token_grants_token",
+              "columns": [
+                {
+                  "column": "token_id",
+                  "referenced_column": "id"
+                }
+              ],
+              "referenced_table": {
+                "name": "tokens",
+                "table_type": "BASE TABLE",
+                "engine": "InnoDB",
+                "collation": "utf8mb4_nopad_bin",
+                "comment": "",
+                "columns": [
+                  {
+                    "name": "id",
+                    "table_name": "tokens",
+                    "position": 1,
+                    "column_type": "mediumint(8) unsigned",
+                    "data_type": "mediumint",
+                    "precision": 8,
+                    "scale": 0,
+                    "length": null,
+                    "unsigned": true,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": true,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "user_id",
+                    "table_name": "tokens",
+                    "position": 2,
+                    "column_type": "mediumint(8) unsigned",
+                    "data_type": "mediumint",
+                    "precision": 8,
+                    "scale": 0,
+                    "length": null,
+                    "unsigned": true,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "secret_hash",
+                    "table_name": "tokens",
+                    "position": 3,
+                    "column_type": "binary(32)",
+                    "data_type": "binary",
+                    "precision": null,
+                    "scale": null,
+                    "length": 32,
+                    "unsigned": false,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "deviceid",
+                    "table_name": "tokens",
+                    "position": 4,
+                    "column_type": "char(24)",
+                    "data_type": "char",
+                    "precision": null,
+                    "scale": null,
+                    "length": 24,
+                    "unsigned": false,
+                    "charset": "ascii",
+                    "collation": "ascii_nopad_bin",
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "issueddt",
+                    "table_name": "tokens",
+                    "position": 5,
+                    "column_type": "datetime",
+                    "data_type": "datetime",
+                    "precision": 0,
+                    "scale": null,
+                    "length": null,
+                    "unsigned": false,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "expiresdt",
+                    "table_name": "tokens",
+                    "position": 6,
+                    "column_type": "datetime",
+                    "data_type": "datetime",
+                    "precision": 0,
+                    "scale": null,
+                    "length": null,
+                    "unsigned": false,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "revoked",
+                    "table_name": "tokens",
+                    "position": 7,
+                    "column_type": "tinyint(3) unsigned",
+                    "data_type": "tinyint",
+                    "precision": 3,
+                    "scale": 0,
+                    "length": null,
+                    "unsigned": true,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": {
+                      "kind": "literal",
+                      "value": "0"
+                    },
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  }
+                ],
+                "indexes": [
+                  {
+                    "name": "PRIMARY",
+                    "unique": true,
+                    "columns": [
+                      {
+                        "name": "id",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  },
+                  {
+                    "name": "ix_tokens_user",
+                    "unique": false,
+                    "columns": [
+                      {
+                        "name": "user_id",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  },
+                  {
+                    "name": "uq_tokens_secret_hash",
+                    "unique": true,
+                    "columns": [
+                      {
+                        "name": "secret_hash",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  }
+                ],
+                "primary_key": {
+                  "name": "PRIMARY",
+                  "unique": true,
+                  "columns": [
+                    {
+                      "name": "id",
+                      "direction": "A",
+                      "prefix_length": null
+                    }
+                  ],
+                  "type": "BTREE",
+                  "comment": "",
+                  "ignored": false
+                },
+                "foreign_keys": [
+                  "users"
+                ],
+                "referenced_by": [
+                  "token_grants"
+                ],
+                "triggers": [],
+                "check_constraints": [
+                  {
+                    "name": "ck_tokens_deviceid",
+                    "level": "Table",
+                    "clause": "`deviceid` regexp '(?-i)(?s)^[A-Za-z0-9]{24}(?!.)'"
+                  },
+                  {
+                    "name": "ck_tokens_expiry",
+                    "level": "Table",
+                    "clause": "`expiresdt` > `issueddt`"
+                  },
+                  {
+                    "name": "ck_tokens_revoked",
+                    "level": "Table",
+                    "clause": "`revoked` in (0,1)"
+                  }
+                ]
+              },
+              "referenced_key": "PRIMARY",
+              "match_option": "NONE",
+              "on_update": "RESTRICT",
+              "on_delete": "CASCADE"
+            }
+          ],
+          "referenced_by": [],
+          "triggers": [],
+          "check_constraints": []
+        },
+        {
+          "name": "tokens",
+          "table_type": "BASE TABLE",
+          "engine": "InnoDB",
+          "collation": "utf8mb4_nopad_bin",
+          "comment": "",
+          "columns": [
+            {
+              "name": "id",
+              "table_name": "tokens",
+              "position": 1,
+              "column_type": "mediumint(8) unsigned",
+              "data_type": "mediumint",
+              "precision": 8,
+              "scale": 0,
+              "length": null,
+              "unsigned": true,
+              "charset": null,
+              "collation": null,
+              "values": null,
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": true,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "user_id",
+              "table_name": "tokens",
+              "position": 2,
+              "column_type": "mediumint(8) unsigned",
+              "data_type": "mediumint",
+              "precision": 8,
+              "scale": 0,
+              "length": null,
+              "unsigned": true,
+              "charset": null,
+              "collation": null,
+              "values": null,
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "secret_hash",
+              "table_name": "tokens",
+              "position": 3,
+              "column_type": "binary(32)",
+              "data_type": "binary",
+              "precision": null,
+              "scale": null,
+              "length": 32,
+              "unsigned": false,
+              "charset": null,
+              "collation": null,
+              "values": null,
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "deviceid",
+              "table_name": "tokens",
+              "position": 4,
+              "column_type": "char(24)",
+              "data_type": "char",
+              "precision": null,
+              "scale": null,
+              "length": 24,
+              "unsigned": false,
+              "charset": "ascii",
+              "collation": "ascii_nopad_bin",
+              "values": null,
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "issueddt",
+              "table_name": "tokens",
+              "position": 5,
+              "column_type": "datetime",
+              "data_type": "datetime",
+              "precision": 0,
+              "scale": null,
+              "length": null,
+              "unsigned": false,
+              "charset": null,
+              "collation": null,
+              "values": null,
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "expiresdt",
+              "table_name": "tokens",
+              "position": 6,
+              "column_type": "datetime",
+              "data_type": "datetime",
+              "precision": 0,
+              "scale": null,
+              "length": null,
+              "unsigned": false,
+              "charset": null,
+              "collation": null,
+              "values": null,
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "revoked",
+              "table_name": "tokens",
+              "position": 7,
+              "column_type": "tinyint(3) unsigned",
+              "data_type": "tinyint",
+              "precision": 3,
+              "scale": 0,
+              "length": null,
+              "unsigned": true,
+              "charset": null,
+              "collation": null,
+              "values": null,
+              "nullable": false,
+              "default": {
+                "kind": "literal",
+                "value": "0"
+              },
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            }
+          ],
+          "indexes": [
+            {
+              "name": "PRIMARY",
+              "unique": true,
+              "columns": [
+                {
+                  "name": "id",
+                  "direction": "A",
+                  "prefix_length": null
+                }
+              ],
+              "type": "BTREE",
+              "comment": "",
+              "ignored": false
+            },
+            {
+              "name": "ix_tokens_user",
+              "unique": false,
+              "columns": [
+                {
+                  "name": "user_id",
+                  "direction": "A",
+                  "prefix_length": null
+                }
+              ],
+              "type": "BTREE",
+              "comment": "",
+              "ignored": false
+            },
+            {
+              "name": "uq_tokens_secret_hash",
+              "unique": true,
+              "columns": [
+                {
+                  "name": "secret_hash",
+                  "direction": "A",
+                  "prefix_length": null
+                }
+              ],
+              "type": "BTREE",
+              "comment": "",
+              "ignored": false
+            }
+          ],
+          "primary_key": {
+            "name": "PRIMARY",
+            "unique": true,
+            "columns": [
+              {
+                "name": "id",
+                "direction": "A",
+                "prefix_length": null
+              }
+            ],
+            "type": "BTREE",
+            "comment": "",
+            "ignored": false
+          },
+          "foreign_keys": [
+            {
+              "name": "fk_tokens_user",
+              "columns": [
+                {
+                  "column": "user_id",
+                  "referenced_column": "id"
+                }
+              ],
+              "referenced_table": {
+                "name": "users",
+                "table_type": "BASE TABLE",
+                "engine": "InnoDB",
+                "collation": "utf8mb4_nopad_bin",
+                "comment": "",
+                "columns": [
+                  {
+                    "name": "id",
+                    "table_name": "users",
+                    "position": 1,
+                    "column_type": "mediumint(8) unsigned",
+                    "data_type": "mediumint",
+                    "precision": 8,
+                    "scale": 0,
+                    "length": null,
+                    "unsigned": true,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": true,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "idp_subject",
+                    "table_name": "users",
+                    "position": 2,
+                    "column_type": "varchar(255)",
+                    "data_type": "varchar",
+                    "precision": null,
+                    "scale": null,
+                    "length": 255,
+                    "unsigned": false,
+                    "charset": "ascii",
+                    "collation": "ascii_nopad_bin",
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "name",
+                    "table_name": "users",
+                    "position": 3,
+                    "column_type": "varchar(64)",
+                    "data_type": "varchar",
+                    "precision": null,
+                    "scale": null,
+                    "length": 64,
+                    "unsigned": false,
+                    "charset": "utf8mb4",
+                    "collation": "utf8mb4_nopad_bin",
+                    "values": null,
+                    "nullable": true,
+                    "default": {
+                      "kind": "null"
+                    },
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "email",
+                    "table_name": "users",
+                    "position": 4,
+                    "column_type": "varchar(64)",
+                    "data_type": "varchar",
+                    "precision": null,
+                    "scale": null,
+                    "length": 64,
+                    "unsigned": false,
+                    "charset": "utf8mb4",
+                    "collation": "utf8mb4_nopad_bin",
+                    "values": null,
+                    "nullable": true,
+                    "default": {
+                      "kind": "null"
+                    },
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "displayname",
+                    "table_name": "users",
+                    "position": 5,
+                    "column_type": "varchar(200)",
+                    "data_type": "varchar",
+                    "precision": null,
+                    "scale": null,
+                    "length": 200,
+                    "unsigned": false,
+                    "charset": "utf8mb4",
+                    "collation": "utf8mb4_nopad_bin",
+                    "values": null,
+                    "nullable": true,
+                    "default": {
+                      "kind": "null"
+                    },
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "photo_key",
+                    "table_name": "users",
+                    "position": 6,
+                    "column_type": "binary(16)",
+                    "data_type": "binary",
+                    "precision": null,
+                    "scale": null,
+                    "length": 16,
+                    "unsigned": false,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": true,
+                    "default": {
+                      "kind": "null"
+                    },
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "is_admin",
+                    "table_name": "users",
+                    "position": 7,
+                    "column_type": "tinyint(3) unsigned",
+                    "data_type": "tinyint",
+                    "precision": 3,
+                    "scale": 0,
+                    "length": null,
+                    "unsigned": true,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": {
+                      "kind": "literal",
+                      "value": "0"
+                    },
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "is_deactivated",
+                    "table_name": "users",
+                    "position": 8,
+                    "column_type": "tinyint(3) unsigned",
+                    "data_type": "tinyint",
+                    "precision": 3,
+                    "scale": 0,
+                    "length": null,
+                    "unsigned": true,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": {
+                      "kind": "literal",
+                      "value": "0"
+                    },
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  }
+                ],
+                "indexes": [
+                  {
+                    "name": "PRIMARY",
+                    "unique": true,
+                    "columns": [
+                      {
+                        "name": "id",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  },
+                  {
+                    "name": "uq_users_idp_subject",
+                    "unique": true,
+                    "columns": [
+                      {
+                        "name": "idp_subject",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  }
+                ],
+                "primary_key": {
+                  "name": "PRIMARY",
+                  "unique": true,
+                  "columns": [
+                    {
+                      "name": "id",
+                      "direction": "A",
+                      "prefix_length": null
+                    }
+                  ],
+                  "type": "BTREE",
+                  "comment": "",
+                  "ignored": false
+                },
+                "foreign_keys": [],
+                "referenced_by": [
+                  "project_roles",
+                  "sessions",
+                  "tokens"
+                ],
+                "triggers": [],
+                "check_constraints": [
+                  {
+                    "name": "ck_users_displayname",
+                    "level": "Table",
+                    "clause": "`displayname` is null or `displayname` <> ''"
+                  },
+                  {
+                    "name": "ck_users_idp_subject",
+                    "level": "Table",
+                    "clause": "`idp_subject` <> '' and !(`idp_subject` regexp '(?-i)[^ -~]|^ | $')"
+                  },
+                  {
+                    "name": "ck_users_is_admin",
+                    "level": "Table",
+                    "clause": "`is_admin` in (0,1)"
+                  },
+                  {
+                    "name": "ck_users_is_deactivated",
+                    "level": "Table",
+                    "clause": "`is_deactivated` in (0,1)"
+                  }
+                ]
+              },
+              "referenced_key": "PRIMARY",
+              "match_option": "NONE",
+              "on_update": "RESTRICT",
+              "on_delete": "RESTRICT"
+            }
+          ],
+          "referenced_by": [
+            {
+              "table": {
+                "name": "token_grants",
+                "table_type": "BASE TABLE",
+                "engine": "InnoDB",
+                "collation": "utf8mb4_nopad_bin",
+                "comment": "",
+                "columns": [
+                  {
+                    "name": "token_id",
+                    "table_name": "token_grants",
+                    "position": 1,
+                    "column_type": "mediumint(8) unsigned",
+                    "data_type": "mediumint",
+                    "precision": 8,
+                    "scale": 0,
+                    "length": null,
+                    "unsigned": true,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "project_id",
+                    "table_name": "token_grants",
+                    "position": 2,
+                    "column_type": "smallint(5) unsigned",
+                    "data_type": "smallint",
+                    "precision": 5,
+                    "scale": 0,
+                    "length": null,
+                    "unsigned": true,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "level",
+                    "table_name": "token_grants",
+                    "position": 3,
+                    "column_type": "enum('read','read+write')",
+                    "data_type": "enum",
+                    "precision": null,
+                    "scale": null,
+                    "length": 10,
+                    "unsigned": false,
+                    "charset": "utf8mb4",
+                    "collation": "utf8mb4_nopad_bin",
+                    "values": [
+                      "read",
+                      "read+write"
+                    ],
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  }
+                ],
+                "indexes": [
+                  {
+                    "name": "PRIMARY",
+                    "unique": true,
+                    "columns": [
+                      {
+                        "name": "token_id",
+                        "direction": "A",
+                        "prefix_length": null
+                      },
+                      {
+                        "name": "project_id",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  },
+                  {
+                    "name": "ix_token_grants_project",
+                    "unique": false,
+                    "columns": [
+                      {
+                        "name": "project_id",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  }
+                ],
+                "primary_key": {
+                  "name": "PRIMARY",
+                  "unique": true,
+                  "columns": [
+                    {
+                      "name": "token_id",
+                      "direction": "A",
+                      "prefix_length": null
+                    },
+                    {
+                      "name": "project_id",
+                      "direction": "A",
+                      "prefix_length": null
+                    }
+                  ],
+                  "type": "BTREE",
+                  "comment": "",
+                  "ignored": false
+                },
+                "foreign_keys": [
+                  "projects",
+                  "tokens"
+                ],
+                "referenced_by": [],
+                "triggers": [],
+                "check_constraints": []
+              },
+              "key": {
+                "name": "fk_token_grants_token",
+                "columns": [
+                  {
+                    "column": "token_id",
+                    "referenced_column": "id"
+                  }
+                ],
+                "referenced_table": "tokens",
+                "referenced_key": "PRIMARY",
+                "match_option": "NONE",
+                "on_update": "RESTRICT",
+                "on_delete": "CASCADE"
+              }
+            }
+          ],
+          "triggers": [],
+          "check_constraints": [
+            {
+              "name": "ck_tokens_deviceid",
+              "level": "Table",
+              "clause": "`deviceid` regexp '(?-i)(?s)^[A-Za-z0-9]{24}(?!.)'"
+            },
+            {
+              "name": "ck_tokens_expiry",
+              "level": "Table",
+              "clause": "`expiresdt` > `issueddt`"
+            },
+            {
+              "name": "ck_tokens_revoked",
+              "level": "Table",
+              "clause": "`revoked` in (0,1)"
+            }
+          ]
+        },
+        {
+          "name": "users",
+          "table_type": "BASE TABLE",
+          "engine": "InnoDB",
+          "collation": "utf8mb4_nopad_bin",
+          "comment": "",
+          "columns": [
+            {
+              "name": "id",
+              "table_name": "users",
+              "position": 1,
+              "column_type": "mediumint(8) unsigned",
+              "data_type": "mediumint",
+              "precision": 8,
+              "scale": 0,
+              "length": null,
+              "unsigned": true,
+              "charset": null,
+              "collation": null,
+              "values": null,
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": true,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "idp_subject",
+              "table_name": "users",
+              "position": 2,
+              "column_type": "varchar(255)",
+              "data_type": "varchar",
+              "precision": null,
+              "scale": null,
+              "length": 255,
+              "unsigned": false,
+              "charset": "ascii",
+              "collation": "ascii_nopad_bin",
+              "values": null,
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "name",
+              "table_name": "users",
+              "position": 3,
+              "column_type": "varchar(64)",
+              "data_type": "varchar",
+              "precision": null,
+              "scale": null,
+              "length": 64,
+              "unsigned": false,
+              "charset": "utf8mb4",
+              "collation": "utf8mb4_nopad_bin",
+              "values": null,
+              "nullable": true,
+              "default": {
+                "kind": "null"
+              },
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "email",
+              "table_name": "users",
+              "position": 4,
+              "column_type": "varchar(64)",
+              "data_type": "varchar",
+              "precision": null,
+              "scale": null,
+              "length": 64,
+              "unsigned": false,
+              "charset": "utf8mb4",
+              "collation": "utf8mb4_nopad_bin",
+              "values": null,
+              "nullable": true,
+              "default": {
+                "kind": "null"
+              },
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "displayname",
+              "table_name": "users",
+              "position": 5,
+              "column_type": "varchar(200)",
+              "data_type": "varchar",
+              "precision": null,
+              "scale": null,
+              "length": 200,
+              "unsigned": false,
+              "charset": "utf8mb4",
+              "collation": "utf8mb4_nopad_bin",
+              "values": null,
+              "nullable": true,
+              "default": {
+                "kind": "null"
+              },
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "photo_key",
+              "table_name": "users",
+              "position": 6,
+              "column_type": "binary(16)",
+              "data_type": "binary",
+              "precision": null,
+              "scale": null,
+              "length": 16,
+              "unsigned": false,
+              "charset": null,
+              "collation": null,
+              "values": null,
+              "nullable": true,
+              "default": {
+                "kind": "null"
+              },
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "is_admin",
+              "table_name": "users",
+              "position": 7,
+              "column_type": "tinyint(3) unsigned",
+              "data_type": "tinyint",
+              "precision": 3,
+              "scale": 0,
+              "length": null,
+              "unsigned": true,
+              "charset": null,
+              "collation": null,
+              "values": null,
+              "nullable": false,
+              "default": {
+                "kind": "literal",
+                "value": "0"
+              },
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "is_deactivated",
+              "table_name": "users",
+              "position": 8,
+              "column_type": "tinyint(3) unsigned",
+              "data_type": "tinyint",
+              "precision": 3,
+              "scale": 0,
+              "length": null,
+              "unsigned": true,
+              "charset": null,
+              "collation": null,
+              "values": null,
+              "nullable": false,
+              "default": {
+                "kind": "literal",
+                "value": "0"
+              },
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            }
+          ],
+          "indexes": [
+            {
+              "name": "PRIMARY",
+              "unique": true,
+              "columns": [
+                {
+                  "name": "id",
+                  "direction": "A",
+                  "prefix_length": null
+                }
+              ],
+              "type": "BTREE",
+              "comment": "",
+              "ignored": false
+            },
+            {
+              "name": "uq_users_idp_subject",
+              "unique": true,
+              "columns": [
+                {
+                  "name": "idp_subject",
+                  "direction": "A",
+                  "prefix_length": null
+                }
+              ],
+              "type": "BTREE",
+              "comment": "",
+              "ignored": false
+            }
+          ],
+          "primary_key": {
+            "name": "PRIMARY",
+            "unique": true,
+            "columns": [
+              {
+                "name": "id",
+                "direction": "A",
+                "prefix_length": null
+              }
+            ],
+            "type": "BTREE",
+            "comment": "",
+            "ignored": false
+          },
+          "foreign_keys": [],
+          "referenced_by": [
+            {
+              "table": {
+                "name": "project_roles",
+                "table_type": "BASE TABLE",
+                "engine": "InnoDB",
+                "collation": "utf8mb4_nopad_bin",
+                "comment": "",
+                "columns": [
+                  {
+                    "name": "id",
+                    "table_name": "project_roles",
+                    "position": 1,
+                    "column_type": "mediumint(8) unsigned",
+                    "data_type": "mediumint",
+                    "precision": 8,
+                    "scale": 0,
+                    "length": null,
+                    "unsigned": true,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": true,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "project_id",
+                    "table_name": "project_roles",
+                    "position": 2,
+                    "column_type": "smallint(5) unsigned",
+                    "data_type": "smallint",
+                    "precision": 5,
+                    "scale": 0,
+                    "length": null,
+                    "unsigned": true,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "user_id",
+                    "table_name": "project_roles",
+                    "position": 3,
+                    "column_type": "mediumint(8) unsigned",
+                    "data_type": "mediumint",
+                    "precision": 8,
+                    "scale": 0,
+                    "length": null,
+                    "unsigned": true,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "role",
+                    "table_name": "project_roles",
+                    "position": 4,
+                    "column_type": "enum('owner','member','viewer')",
+                    "data_type": "enum",
+                    "precision": null,
+                    "scale": null,
+                    "length": 6,
+                    "unsigned": false,
+                    "charset": "utf8mb4",
+                    "collation": "utf8mb4_nopad_bin",
+                    "values": [
+                      "owner",
+                      "member",
+                      "viewer"
+                    ],
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  }
+                ],
+                "indexes": [
+                  {
+                    "name": "PRIMARY",
+                    "unique": true,
+                    "columns": [
+                      {
+                        "name": "id",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  },
+                  {
+                    "name": "ix_project_roles_user",
+                    "unique": false,
+                    "columns": [
+                      {
+                        "name": "user_id",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  },
+                  {
+                    "name": "uq_project_roles",
+                    "unique": true,
+                    "columns": [
+                      {
+                        "name": "project_id",
+                        "direction": "A",
+                        "prefix_length": null
+                      },
+                      {
+                        "name": "user_id",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  }
+                ],
+                "primary_key": {
+                  "name": "PRIMARY",
+                  "unique": true,
+                  "columns": [
+                    {
+                      "name": "id",
+                      "direction": "A",
+                      "prefix_length": null
+                    }
+                  ],
+                  "type": "BTREE",
+                  "comment": "",
+                  "ignored": false
+                },
+                "foreign_keys": [
+                  "projects",
+                  "users"
+                ],
+                "referenced_by": [],
+                "triggers": [],
+                "check_constraints": []
+              },
+              "key": {
+                "name": "fk_project_roles_user",
+                "columns": [
+                  {
+                    "column": "user_id",
+                    "referenced_column": "id"
+                  }
+                ],
+                "referenced_table": "users",
+                "referenced_key": "PRIMARY",
+                "match_option": "NONE",
+                "on_update": "RESTRICT",
+                "on_delete": "RESTRICT"
+              }
+            },
+            {
+              "table": {
+                "name": "sessions",
+                "table_type": "BASE TABLE",
+                "engine": "InnoDB",
+                "collation": "utf8mb4_nopad_bin",
+                "comment": "",
+                "columns": [
+                  {
+                    "name": "id_hash",
+                    "table_name": "sessions",
+                    "position": 1,
+                    "column_type": "binary(32)",
+                    "data_type": "binary",
+                    "precision": null,
+                    "scale": null,
+                    "length": 32,
+                    "unsigned": false,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "user_id",
+                    "table_name": "sessions",
+                    "position": 2,
+                    "column_type": "mediumint(8) unsigned",
+                    "data_type": "mediumint",
+                    "precision": 8,
+                    "scale": 0,
+                    "length": null,
+                    "unsigned": true,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "csrf_token",
+                    "table_name": "sessions",
+                    "position": 3,
+                    "column_type": "binary(32)",
+                    "data_type": "binary",
+                    "precision": null,
+                    "scale": null,
+                    "length": 32,
+                    "unsigned": false,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "createddt",
+                    "table_name": "sessions",
+                    "position": 4,
+                    "column_type": "datetime",
+                    "data_type": "datetime",
+                    "precision": 0,
+                    "scale": null,
+                    "length": null,
+                    "unsigned": false,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "lastseendt",
+                    "table_name": "sessions",
+                    "position": 5,
+                    "column_type": "datetime",
+                    "data_type": "datetime",
+                    "precision": 0,
+                    "scale": null,
+                    "length": null,
+                    "unsigned": false,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  }
+                ],
+                "indexes": [
+                  {
+                    "name": "PRIMARY",
+                    "unique": true,
+                    "columns": [
+                      {
+                        "name": "id_hash",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  },
+                  {
+                    "name": "ix_sessions_created",
+                    "unique": false,
+                    "columns": [
+                      {
+                        "name": "createddt",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  },
+                  {
+                    "name": "ix_sessions_lastseen",
+                    "unique": false,
+                    "columns": [
+                      {
+                        "name": "lastseendt",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  },
+                  {
+                    "name": "ix_sessions_user",
+                    "unique": false,
+                    "columns": [
+                      {
+                        "name": "user_id",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  }
+                ],
+                "primary_key": {
+                  "name": "PRIMARY",
+                  "unique": true,
+                  "columns": [
+                    {
+                      "name": "id_hash",
+                      "direction": "A",
+                      "prefix_length": null
+                    }
+                  ],
+                  "type": "BTREE",
+                  "comment": "",
+                  "ignored": false
+                },
+                "foreign_keys": [
+                  "users"
+                ],
+                "referenced_by": [],
+                "triggers": [],
+                "check_constraints": [
+                  {
+                    "name": "ck_sessions_seen",
+                    "level": "Table",
+                    "clause": "`lastseendt` >= `createddt`"
+                  }
+                ]
+              },
+              "key": {
+                "name": "fk_sessions_user",
+                "columns": [
+                  {
+                    "column": "user_id",
+                    "referenced_column": "id"
+                  }
+                ],
+                "referenced_table": "users",
+                "referenced_key": "PRIMARY",
+                "match_option": "NONE",
+                "on_update": "RESTRICT",
+                "on_delete": "RESTRICT"
+              }
+            },
+            {
+              "table": {
+                "name": "tokens",
+                "table_type": "BASE TABLE",
+                "engine": "InnoDB",
+                "collation": "utf8mb4_nopad_bin",
+                "comment": "",
+                "columns": [
+                  {
+                    "name": "id",
+                    "table_name": "tokens",
+                    "position": 1,
+                    "column_type": "mediumint(8) unsigned",
+                    "data_type": "mediumint",
+                    "precision": 8,
+                    "scale": 0,
+                    "length": null,
+                    "unsigned": true,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": true,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "user_id",
+                    "table_name": "tokens",
+                    "position": 2,
+                    "column_type": "mediumint(8) unsigned",
+                    "data_type": "mediumint",
+                    "precision": 8,
+                    "scale": 0,
+                    "length": null,
+                    "unsigned": true,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "secret_hash",
+                    "table_name": "tokens",
+                    "position": 3,
+                    "column_type": "binary(32)",
+                    "data_type": "binary",
+                    "precision": null,
+                    "scale": null,
+                    "length": 32,
+                    "unsigned": false,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "deviceid",
+                    "table_name": "tokens",
+                    "position": 4,
+                    "column_type": "char(24)",
+                    "data_type": "char",
+                    "precision": null,
+                    "scale": null,
+                    "length": 24,
+                    "unsigned": false,
+                    "charset": "ascii",
+                    "collation": "ascii_nopad_bin",
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "issueddt",
+                    "table_name": "tokens",
+                    "position": 5,
+                    "column_type": "datetime",
+                    "data_type": "datetime",
+                    "precision": 0,
+                    "scale": null,
+                    "length": null,
+                    "unsigned": false,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "expiresdt",
+                    "table_name": "tokens",
+                    "position": 6,
+                    "column_type": "datetime",
+                    "data_type": "datetime",
+                    "precision": 0,
+                    "scale": null,
+                    "length": null,
+                    "unsigned": false,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "revoked",
+                    "table_name": "tokens",
+                    "position": 7,
+                    "column_type": "tinyint(3) unsigned",
+                    "data_type": "tinyint",
+                    "precision": 3,
+                    "scale": 0,
+                    "length": null,
+                    "unsigned": true,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": {
+                      "kind": "literal",
+                      "value": "0"
+                    },
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  }
+                ],
+                "indexes": [
+                  {
+                    "name": "PRIMARY",
+                    "unique": true,
+                    "columns": [
+                      {
+                        "name": "id",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  },
+                  {
+                    "name": "ix_tokens_user",
+                    "unique": false,
+                    "columns": [
+                      {
+                        "name": "user_id",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  },
+                  {
+                    "name": "uq_tokens_secret_hash",
+                    "unique": true,
+                    "columns": [
+                      {
+                        "name": "secret_hash",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  }
+                ],
+                "primary_key": {
+                  "name": "PRIMARY",
+                  "unique": true,
+                  "columns": [
+                    {
+                      "name": "id",
+                      "direction": "A",
+                      "prefix_length": null
+                    }
+                  ],
+                  "type": "BTREE",
+                  "comment": "",
+                  "ignored": false
+                },
+                "foreign_keys": [
+                  "users"
+                ],
+                "referenced_by": [
+                  "token_grants"
+                ],
+                "triggers": [],
+                "check_constraints": [
+                  {
+                    "name": "ck_tokens_deviceid",
+                    "level": "Table",
+                    "clause": "`deviceid` regexp '(?-i)(?s)^[A-Za-z0-9]{24}(?!.)'"
+                  },
+                  {
+                    "name": "ck_tokens_expiry",
+                    "level": "Table",
+                    "clause": "`expiresdt` > `issueddt`"
+                  },
+                  {
+                    "name": "ck_tokens_revoked",
+                    "level": "Table",
+                    "clause": "`revoked` in (0,1)"
+                  }
+                ]
+              },
+              "key": {
+                "name": "fk_tokens_user",
+                "columns": [
+                  {
+                    "column": "user_id",
+                    "referenced_column": "id"
+                  }
+                ],
+                "referenced_table": "users",
+                "referenced_key": "PRIMARY",
+                "match_option": "NONE",
+                "on_update": "RESTRICT",
+                "on_delete": "RESTRICT"
+              }
+            }
+          ],
+          "triggers": [],
+          "check_constraints": [
+            {
+              "name": "ck_users_displayname",
+              "level": "Table",
+              "clause": "`displayname` is null or `displayname` <> ''"
+            },
+            {
+              "name": "ck_users_idp_subject",
+              "level": "Table",
+              "clause": "`idp_subject` <> '' and !(`idp_subject` regexp '(?-i)[^ -~]|^ | $')"
+            },
+            {
+              "name": "ck_users_is_admin",
+              "level": "Table",
+              "clause": "`is_admin` in (0,1)"
+            },
+            {
+              "name": "ck_users_is_deactivated",
+              "level": "Table",
+              "clause": "`is_deactivated` in (0,1)"
+            }
+          ]
+        }
+      ],
+      "views": [],
+      "routines": []
+    }
+  }
+}

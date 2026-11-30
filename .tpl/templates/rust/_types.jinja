@@ -1,0 +1,29 @@
+{#
+  The column-to-Rust-type mapping this project owns.
+
+  `tpl` registers no `rust_type` filter: whether DECIMAL becomes a third-party
+  decimal type, an f64 or a String is this project's decision, and it is made
+  here. Edit it.
+
+  Import it by its full name — a template name is literal, so the `.jinja` is
+  written out:
+
+      {% import "rust/_types.jinja" as types %}
+      {{ types.of(column) }}
+#}
+{% macro of(column) -%}
+{%- set mapped -%}
+    {%- if column.data_type in ["tinyint", "smallint", "mediumint", "int", "year"] -%}
+        {%- if column.unsigned -%}u32{%- else -%}i32{%- endif -%}
+    {%- elif column.data_type == "bigint" -%}
+        {%- if column.unsigned -%}u64{%- else -%}i64{%- endif -%}
+    {%- elif column.data_type in ["float", "double"] -%}f64
+    {%- elif column.data_type == "decimal" -%}String
+    {%- elif column.data_type in ["bit", "binary", "varbinary", "tinyblob", "blob", "mediumblob", "longblob"] -%}Vec<u8>
+    {%- elif column.data_type in ["date", "time", "datetime", "timestamp"] -%}String
+    {%- elif column.data_type == "bool" -%}bool
+    {%- else -%}String
+    {%- endif -%}
+{%- endset -%}
+{%- if column is nullable -%}Option<{{ mapped }}>{%- else -%}{{ mapped }}{%- endif -%}
+{%- endmacro %}
