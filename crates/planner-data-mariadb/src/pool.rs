@@ -16,6 +16,7 @@ use sqlx::mysql::{
 };
 
 use crate::config::{DbAccount, MariaDbConfig, SslMode};
+use crate::error_map::map_error;
 
 /// Pool acquire timeout (architecture.md DA7): past it, the request fails with
 /// [`DataError::PoolExhausted`].
@@ -53,10 +54,6 @@ pub struct RuntimePool {
 
 impl RuntimePool {
     /// The sqlx pool, for the repositories and the data source of this crate.
-    #[expect(
-        dead_code,
-        reason = "used by the data source and repositories, later tasks"
-    )]
     pub(crate) fn inner(&self) -> &MySqlPool {
         &self.inner
     }
@@ -209,9 +206,4 @@ async fn apply_session_settings(conn: &mut MySqlConnection) -> Result<(), sqlx::
         .execute(&mut *conn)
         .await?;
     Ok(())
-}
-
-/// Driver error to `DataError`.
-fn map_error(error: sqlx::Error) -> DataError {
-    DataError::Other(Box::new(error))
 }

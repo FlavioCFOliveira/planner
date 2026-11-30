@@ -5,4 +5,4 @@
 
 pub mod mariadb;
 
-pub use mariadb::{MariaDb, start_mariadb};
+pub use mariadb::{TestMariaDb, start_mariadb};

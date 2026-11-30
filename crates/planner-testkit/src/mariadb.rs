@@ -20,13 +20,13 @@ const SERVER_ARGS: [&str; 6] = [
 ];
 
 /// A running MariaDB 11.8 container. The container stops when this value is dropped.
-pub struct MariaDb {
+pub struct TestMariaDb {
     container: ContainerAsync<GenericImage>,
     host: String,
     port: u16,
 }
 
-impl MariaDb {
+impl TestMariaDb {
     /// Host on which the container's port 3306 is published.
     #[must_use]
     pub fn host(&self) -> &str {
@@ -61,7 +61,7 @@ impl MariaDb {
 ///
 /// Panics when the container engine is unavailable or the container does not become ready:
 /// test support fails the test loudly.
-pub async fn start_mariadb() -> MariaDb {
+pub async fn start_mariadb() -> TestMariaDb {
     let container = GenericImage::new("mariadb", "11.8")
         .with_exposed_port(ContainerPort::Tcp(3306))
         .with_wait_for(WaitFor::log(
@@ -81,7 +81,7 @@ pub async fn start_mariadb() -> MariaDb {
         .get_host_port_ipv4(3306)
         .await
         .expect("container port 3306");
-    MariaDb {
+    TestMariaDb {
         container,
         host,
         port,
