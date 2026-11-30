@@ -1,0 +1,85 @@
+# Quality gates of planner (docs/technical-spec/testing.md; layered-architecture.md LA17).
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  RUST_BACKTRACE: "1"
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny@0.22.0
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo deny check
+
+  test:
+    # Docker is available on ubuntu runners: testcontainers starts MariaDB 11.8 (T5).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace
+
+  sqlx:
+    runs-on: ubuntu-latest
+    services:
+      mariadb:
+        image: mariadb:11.8
+        env:
+          MARIADB_ROOT_PASSWORD: ci-root
+          MARIADB_DATABASE: planner
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 5s --health-timeout 5s --health-retries 30
+    env:
+      DATABASE_URL: mysql://root:ci-root@127.0.0.1:3306/planner
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo install sqlx-cli --version 0.9.1 --no-default-features --features mysql,rustls --locked
+      - run: cargo sqlx prepare --workspace --check
+
+  cli-e2e:
+    # CLI end-to-end tests (T3) against the built server binary; Linux only (T8).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build -p planner-server
+      - run: cargo test -p planner-cli
+        env:
+          PLANNER_E2E_SERVER_BIN: ${{ github.workspace }}/target/debug/planner-server
+
+  cli:
+    # CLI build and server-free tests on macOS and Windows (T8, FR-CLI-007). Every end-to-end
+    # test of planner-cli/tests sits in a module named `e2e`.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build -p planner-cli
+      - run: "cargo test -p planner-cli -- --skip e2e::"
