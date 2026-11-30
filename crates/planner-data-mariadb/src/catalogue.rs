@@ -260,12 +260,20 @@ impl<'a> RenderContext<'a> {
         runtime_user: &'a str,
         runtime_host: &'a str,
     ) -> Result<Self, TemplateError> {
-        check_account_part(runtime_user, "runtime_user")?;
-        check_account_part(runtime_host, "runtime_host")?;
         let project = match target {
             SchemaTarget::Central => None,
             SchemaTarget::Project(project) => Some(project),
         };
+        Self::with_project(project, runtime_user, runtime_host)
+    }
+
+    fn with_project(
+        project: Option<&'a ProjectName>,
+        runtime_user: &'a str,
+        runtime_host: &'a str,
+    ) -> Result<Self, TemplateError> {
+        check_account_part(runtime_user, "runtime_user")?;
+        check_account_part(runtime_host, "runtime_host")?;
         Ok(Self {
             project,
             runtime_user,
@@ -626,6 +634,44 @@ const PROJECT_MIGRATION_1: &[Step] = &[
                        ON DUPLICATE KEY UPDATE id = id",
         ],
     },
+    // Runtime grants (database-schema.md Privileges); nothing on `schema_migrations`.
+    grant(
+        SELECT_INSERT_UPDATE_DELETE,
+        "`planner_{project}`.`project_settings`",
+    ),
+    grant(SELECT_INSERT_UPDATE_DELETE, "`planner_{project}`.`sprints`"),
+    grant(
+        SELECT_INSERT_UPDATE_DELETE,
+        "`planner_{project}`.`releases`",
+    ),
+    grant(
+        SELECT_INSERT_UPDATE_DELETE,
+        "`planner_{project}`.`work_items`",
+    ),
+    grant(
+        SELECT_INSERT_UPDATE_DELETE,
+        "`planner_{project}`.`blockings`",
+    ),
+    grant(SELECT_INSERT_UPDATE_DELETE, "`planner_{project}`.`tags`"),
+    grant(
+        SELECT_INSERT_UPDATE_DELETE,
+        "`planner_{project}`.`work_item_tags`",
+    ),
+    grant(
+        SELECT_INSERT_UPDATE_DELETE,
+        "`planner_{project}`.`comments`",
+    ),
+    grant(SELECT_INSERT_UPDATE_DELETE, "`planner_{project}`.`boards`"),
+    grant(
+        SELECT_INSERT_UPDATE_DELETE,
+        "`planner_{project}`.`board_columns`",
+    ),
+    grant(
+        SELECT_INSERT_UPDATE_DELETE,
+        "`planner_{project}`.`board_cards`",
+    ),
+    grant(SELECT_INSERT, "`planner_{project}`.`audit_log`"),
+    grant(SELECT, "`planner_{project}`.`schema_version`"),
 ];
 
 /// `CREATE DATABASE IF NOT EXISTS` of the project database, with the D3 defaults
@@ -639,6 +685,38 @@ pub fn create_database_statement(project: &ProjectName) -> String {
         "CREATE DATABASE IF NOT EXISTS `planner_{}` CHARACTER SET utf8mb4 COLLATE utf8mb4_nopad_bin",
         project.as_str()
     )
+}
+
+/// The MariaDB error a `REVOKE` returns when the account holds no grant on the table
+/// (`ER_NONEXISTING_TABLE_GRANT`). `ProjectProvisioner` ignores it, so revoking is idempotent.
+pub const REVOKE_MISSING_GRANT_ERROR: u16 = 1147;
+
+/// The exact inverse of every runtime GRANT step of [`PROJECT_CATALOGUE`] on the database of
+/// `project`, in reverse order: one `REVOKE <privileges> ON <table> FROM
+/// '<runtime_user>'@'<runtime_host>'` per GRANT, for `ProjectProvisioner` (database-schema.md
+/// Privileges: table grants survive `DROP DATABASE`). A statement that fails with
+/// [`REVOKE_MISSING_GRANT_ERROR`] is to be ignored.
+///
+/// The project name is embedded only from a validated [`ProjectName`] (DA2).
+pub fn revoke_statements(
+    project: &ProjectName,
+    runtime_user: &str,
+    runtime_host: &str,
+) -> Result<Vec<String>, TemplateError> {
+    let context = RenderContext::with_project(Some(project), runtime_user, runtime_host)?;
+    PROJECT_CATALOGUE
+        .iter()
+        .rev()
+        .flat_map(|migration| migration.steps.iter().rev())
+        .filter_map(|step| match step {
+            Step::Grant { privileges, object } => Some(format!(
+                "REVOKE {privileges} ON {object} FROM \
+                 '{RUNTIME_USER_PLACEHOLDER}'@'{RUNTIME_HOST_PLACEHOLDER}'"
+            )),
+            Step::Ddl { .. } | Step::Dml { .. } => None,
+        })
+        .map(|template| context.substitute(&template))
+        .collect()
 }
 
 /// A DDL step without guard.
