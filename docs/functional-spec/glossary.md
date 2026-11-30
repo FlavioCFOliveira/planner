@@ -1,7 +1,7 @@
 ---
 title: Glossary
 status: draft
-last-reviewed: 2026-11-23
+last-reviewed: 2026-11-30
 related: [README.md]
 ---
 
@@ -180,6 +180,10 @@ The REST application integration interface exposed by the server.
 ### WEBSITE (GUI)
 
 The graphical user interface exposed by the server.
+
+### Whitespace
+
+Any character that has the Unicode `White_Space` property. Leading and trailing whitespace is removed from text values entered by users before validation and storage (FR-PLT-006). See [overview.md](overview.md).
 
 ### Work Item (WI)
 

@@ -1,1 +1,48 @@
-//! `MariaDb`: the MariaDB implementation of `IDataBackend`.
+//! `MariaDb`: the MariaDB implementation of `IDataBackend`, and `DataSource`, its `IDataSource`
+//! over the runtime pool (LA3, DA1).
+
+use planner_data::backend::IDataBackend;
+use planner_data::error::DataError;
+use planner_data::source::IDataSource;
+use sqlx::{MySql, Transaction};
+
+use crate::error_map::map_error;
+use crate::pool::RuntimePool;
+
+/// The MariaDB backend (LA3). Its transaction is the sqlx MySQL transaction, the only sqlx type
+/// a public signature of this crate names (LA25).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct MariaDb;
+
+impl IDataBackend for MariaDb {
+    type Tx<'c> = Transaction<'c, MySql>;
+}
+
+/// Begins, commits and rolls back transactions on the runtime pool (DA1). A transaction may span
+/// any number of repositories and both kinds of database.
+#[derive(Debug, Clone)]
+pub struct DataSource {
+    pool: RuntimePool,
+}
+
+impl DataSource {
+    /// A data source over `pool`.
+    #[must_use]
+    pub fn new(pool: RuntimePool) -> Self {
+        Self { pool }
+    }
+}
+
+impl IDataSource<MariaDb> for DataSource {
+    async fn begin(&self) -> Result<Transaction<'static, MySql>, DataError> {
+        self.pool.inner().begin().await.map_err(map_error)
+    }
+
+    async fn commit(&self, tx: Transaction<'static, MySql>) -> Result<(), DataError> {
+        tx.commit().await.map_err(map_error)
+    }
+
+    async fn rollback(&self, tx: Transaction<'static, MySql>) -> Result<(), DataError> {
+        tx.rollback().await.map_err(map_error)
+    }
+}

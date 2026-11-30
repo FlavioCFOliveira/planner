@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "INSERT INTO `planner`.`project_roles` (`project_id`, `user_id`, `role`) VALUES (?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "ce8515c84ed814abe6d5e187d9e89bd3288eceafbe85c6398c291a242df15e74"
+}

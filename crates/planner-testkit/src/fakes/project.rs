@@ -1,0 +1,1809 @@
+//! Fakes of the repositories of the project databases `planner_<project>`. A call on a project
+//! whose database does not exist, or whose runtime grants are revoked, fails with
+//! `DataError::Other`, as the server refuses it.
+
+use std::collections::{BTreeSet, VecDeque};
+
+use planner_data::capabilities::{
+    ICreateRepository, IDeleteRepository, IRepository, IUpdateRepository,
+};
+use planner_data::error::DataError;
+use planner_data::page::{LockMode, Page};
+use planner_data::repositories::{
+    BlockingFilter, BoardCardFilter, BoardColumnFilter, BoardFilter, CommentFilter,
+    IBlockingRepository, IBoardCardRepository, IBoardColumnRepository, IBoardRepository,
+    ICommentRepository, IProjectAuditLogRepository, IProjectSettingsRepository, IReleaseRepository,
+    ISprintRepository, ITagRepository, IWorkItemRepository, IWorkItemTagRepository,
+    ProjectAuditLogFilter, ProjectSettingsFilter, ReleaseFilter, SprintFilter, TagFilter,
+    WorkItemFilter, WorkItemTagFilter,
+};
+use planner_domain::entities::{
+    AuditEntry, Blocking, BlockingKey, Board, BoardCard, BoardCardKey, BoardColumn, Comment,
+    NewAuditEntry, NewBoard, NewBoardColumn, NewComment, NewRelease, NewSprint, NewTag,
+    NewWorkItem, ProjectSettings, Release, Sprint, Tag, WorkItem, WorkItemTag, WorkItemTagKey,
+};
+use planner_domain::enums::{BoardColumnKind, ProjectAuditEntity, SprintState};
+use planner_domain::ids::{
+    AuditEntryId, BoardColumnId, BoardId, CommentId, ReleaseId, SprintId, TagId, WorkItemId,
+};
+use planner_domain::values::{ProjectName, TagName, TagValue};
+
+use super::central::{clone_rows, insert_audit};
+use super::state::{
+    BoardRow, ProjectDb, State, check_work_item_references, delete_board, delete_board_column,
+    delete_tag, delete_work_item, is_issue, require, restrict, same_name, small, unique,
+};
+use super::view::{View, check_limit, impl_read};
+use super::{FakeBackend, FakeData, Faults, Tx, fake_common, other};
+
+/// Declares a fake project repository struct with its `new` and `fail_next`.
+macro_rules! fake_repository {
+    ($(#[$meta:meta])* $name:ident) => {
+        $(#[$meta])*
+        #[derive(Debug, Clone)]
+        pub struct $name {
+            data: FakeData,
+            faults: Faults,
+        }
+
+        fake_common!($name);
+    };
+}
+
+// --- project_settings ------------------------------------------------------------------------
+
+fake_repository!(
+    /// Fake of [`IProjectSettingsRepository`] (`planner_<project>`.`project_settings`): the row
+    /// `id = 1` written by [`super::FakeProjectProvisioner`].
+    FakeProjectSettingsRepository
+);
+
+impl IRepository for FakeProjectSettingsRepository {
+    type Scope = ProjectName;
+    type Id = ();
+    type Entity = ProjectSettings;
+    type Filter = ProjectSettingsFilter;
+}
+
+impl View for FakeProjectSettingsRepository {
+    type Key = ();
+    const TABLE: &'static str = "project_settings";
+
+    fn key((): &()) {}
+
+    fn id((): &()) {}
+
+    fn rows(state: &State, scope: &ProjectName) -> Result<Vec<((), ProjectSettings)>, DataError> {
+        Ok(state
+            .project(scope)?
+            .settings
+            .iter()
+            .map(|s| ((), s.clone()))
+            .collect())
+    }
+
+    fn matches(_: &State, _: &ProjectName, _: &ProjectSettings, _: &ProjectSettingsFilter) -> bool {
+        true
+    }
+}
+
+impl_read!(FakeProjectSettingsRepository);
+
+impl IUpdateRepository<FakeBackend> for FakeProjectSettingsRepository {
+    async fn update(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        scope: &ProjectName,
+        entity: &ProjectSettings,
+    ) -> Result<bool, DataError> {
+        self.faults.check()?;
+        self.data.write(tx, |state| {
+            let db = state.project_mut(scope)?;
+            match db.settings.as_mut() {
+                Some(stored) => {
+                    // Mutable: description (R6).
+                    stored.desc.clone_from(&entity.desc);
+                    Ok(true)
+                }
+                None => Ok(false),
+            }
+        })
+    }
+}
+
+impl IProjectSettingsRepository<FakeBackend> for FakeProjectSettingsRepository {}
+
+// --- sprints ---------------------------------------------------------------------------------
+
+fake_repository!(
+    /// Fake of [`ISprintRepository`] (`planner_<project>`.`sprints`).
+    FakeSprintRepository
+);
+
+impl IRepository for FakeSprintRepository {
+    type Scope = ProjectName;
+    type Id = SprintId;
+    type Entity = Sprint;
+    type Filter = SprintFilter;
+}
+
+impl View for FakeSprintRepository {
+    type Key = SprintId;
+    const TABLE: &'static str = "sprints";
+
+    fn key(id: &SprintId) -> SprintId {
+        *id
+    }
+
+    fn id(key: &SprintId) -> SprintId {
+        *key
+    }
+
+    fn rows(state: &State, scope: &ProjectName) -> Result<Vec<(SprintId, Sprint)>, DataError> {
+        Ok(clone_rows(&state.project(scope)?.sprints.rows))
+    }
+
+    fn matches(_: &State, _: &ProjectName, _: &Sprint, _: &SprintFilter) -> bool {
+        true
+    }
+}
+
+impl_read!(FakeSprintRepository);
+
+/// `uq_sprints_name` and `uq_sprints_one_active` for `sprint`, ignoring the row `id`.
+fn check_sprint_keys(
+    db: &ProjectDb,
+    id: Option<SprintId>,
+    sprint: &Sprint,
+) -> Result<(), DataError> {
+    let others = || db.sprints.rows.values().filter(move |s| Some(s.id) != id);
+    if others().any(|s| same_name(s.name().as_str(), sprint.name().as_str())) {
+        return Err(unique("uq_sprints_name"));
+    }
+    if sprint.state() == SprintState::Active && others().any(|s| s.state() == SprintState::Active) {
+        return Err(unique("uq_sprints_one_active"));
+    }
+    Ok(())
+}
+
+impl ICreateRepository<FakeBackend> for FakeSprintRepository {
+    type New = NewSprint;
+
+    async fn create(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        scope: &ProjectName,
+        new: &NewSprint,
+    ) -> Result<SprintId, DataError> {
+        self.faults.check()?;
+        self.data.write(tx, |state| {
+            let db = state.project_mut(scope)?;
+            let probe = Sprint::restore(
+                SprintId::new(0),
+                new.name().clone(),
+                new.goal().cloned(),
+                new.startdt(),
+                new.enddt(),
+                new.state(),
+            );
+            check_sprint_keys(db, None, &probe)?;
+            let id = db.sprints.next_id(|n| small(n).map(SprintId::new))?;
+            db.sprints.rows.insert(
+                id,
+                Sprint::restore(
+                    id,
+                    new.name().clone(),
+                    new.goal().cloned(),
+                    new.startdt(),
+                    new.enddt(),
+                    new.state(),
+                ),
+            );
+            Ok(id)
+        })
+    }
+}
+
+impl IUpdateRepository<FakeBackend> for FakeSprintRepository {
+    async fn update(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        scope: &ProjectName,
+        entity: &Sprint,
+    ) -> Result<bool, DataError> {
+        self.faults.check()?;
+        self.data.write(tx, |state| {
+            let db = state.project_mut(scope)?;
+            if !db.sprints.rows.contains_key(&entity.id) {
+                return Ok(false);
+            }
+            check_sprint_keys(db, Some(entity.id), entity)?;
+            // Mutable: name, goal, startdt, enddt, state (R6): every column but the id.
+            db.sprints.rows.insert(entity.id, entity.clone());
+            Ok(true)
+        })
+    }
+}
+
+impl IDeleteRepository<FakeBackend> for FakeSprintRepository {
+    async fn delete(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        scope: &ProjectName,
+        id: &SprintId,
+    ) -> Result<bool, DataError> {
+        self.faults.check()?;
+        self.data.write(tx, |state| {
+            let db = state.project_mut(scope)?;
+            if !db.sprints.rows.contains_key(id) {
+                return Ok(false);
+            }
+            let referenced = db.work_items.rows.values().any(|w| w.sprint() == Some(*id));
+            restrict(referenced, "fk_work_items_sprint")?;
+            db.sprints.rows.remove(id);
+            Ok(true)
+        })
+    }
+}
+
+impl ISprintRepository<FakeBackend> for FakeSprintRepository {
+    async fn get_active(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+    ) -> Result<Option<Sprint>, DataError> {
+        self.faults.check()?;
+        self.data.read(tx, |state| {
+            Ok(state
+                .project(project)?
+                .sprints
+                .rows
+                .values()
+                .find(|s| s.state() == SprintState::Active)
+                .cloned())
+        })
+    }
+
+    async fn list_all(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+    ) -> Result<Vec<Sprint>, DataError> {
+        self.faults.check()?;
+        self.data.read(tx, |state| {
+            Ok(state
+                .project(project)?
+                .sprints
+                .rows
+                .values()
+                .cloned()
+                .collect())
+        })
+    }
+}
+
+// --- releases --------------------------------------------------------------------------------
+
+fake_repository!(
+    /// Fake of [`IReleaseRepository`] (`planner_<project>`.`releases`).
+    FakeReleaseRepository
+);
+
+impl IRepository for FakeReleaseRepository {
+    type Scope = ProjectName;
+    type Id = ReleaseId;
+    type Entity = Release;
+    type Filter = ReleaseFilter;
+}
+
+impl View for FakeReleaseRepository {
+    type Key = ReleaseId;
+    const TABLE: &'static str = "releases";
+
+    fn key(id: &ReleaseId) -> ReleaseId {
+        *id
+    }
+
+    fn id(key: &ReleaseId) -> ReleaseId {
+        *key
+    }
+
+    fn rows(state: &State, scope: &ProjectName) -> Result<Vec<(ReleaseId, Release)>, DataError> {
+        Ok(clone_rows(&state.project(scope)?.releases.rows))
+    }
+
+    fn matches(_: &State, _: &ProjectName, _: &Release, _: &ReleaseFilter) -> bool {
+        true
+    }
+}
+
+impl_read!(FakeReleaseRepository);
+
+/// `uq_releases_name` for `name`, ignoring the row `id`.
+fn check_release_name(db: &ProjectDb, id: Option<ReleaseId>, name: &str) -> Result<(), DataError> {
+    if db
+        .releases
+        .rows
+        .values()
+        .any(|r| Some(r.id) != id && same_name(r.name().as_str(), name))
+    {
+        Err(unique("uq_releases_name"))
+    } else {
+        Ok(())
+    }
+}
+
+impl ICreateRepository<FakeBackend> for FakeReleaseRepository {
+    type New = NewRelease;
+
+    async fn create(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        scope: &ProjectName,
+        new: &NewRelease,
+    ) -> Result<ReleaseId, DataError> {
+        self.faults.check()?;
+        self.data.write(tx, |state| {
+            let db = state.project_mut(scope)?;
+            check_release_name(db, None, new.name().as_str())?;
+            let id = db.releases.next_id(|n| small(n).map(ReleaseId::new))?;
+            db.releases.rows.insert(
+                id,
+                Release::restore(
+                    id,
+                    new.name().clone(),
+                    new.desc().cloned(),
+                    new.plandt(),
+                    new.releaseddt(),
+                ),
+            );
+            Ok(id)
+        })
+    }
+}
+
+impl IUpdateRepository<FakeBackend> for FakeReleaseRepository {
+    async fn update(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        scope: &ProjectName,
+        entity: &Release,
+    ) -> Result<bool, DataError> {
+        self.faults.check()?;
+        self.data.write(tx, |state| {
+            let db = state.project_mut(scope)?;
+            if !db.releases.rows.contains_key(&entity.id) {
+                return Ok(false);
+            }
+            check_release_name(db, Some(entity.id), entity.name().as_str())?;
+            // Mutable: name, description, plandt, releaseddt (R6): every column but the id.
+            db.releases.rows.insert(entity.id, entity.clone());
+            Ok(true)
+        })
+    }
+}
+
+impl IDeleteRepository<FakeBackend> for FakeReleaseRepository {
+    async fn delete(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        scope: &ProjectName,
+        id: &ReleaseId,
+    ) -> Result<bool, DataError> {
+        self.faults.check()?;
+        self.data.write(tx, |state| {
+            let db = state.project_mut(scope)?;
+            if !db.releases.rows.contains_key(id) {
+                return Ok(false);
+            }
+            let referenced = db
+                .work_items
+                .rows
+                .values()
+                .any(|w| w.release() == Some(*id));
+            restrict(referenced, "fk_work_items_release")?;
+            db.releases.rows.remove(id);
+            Ok(true)
+        })
+    }
+}
+
+impl IReleaseRepository<FakeBackend> for FakeReleaseRepository {
+    async fn list_all(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+    ) -> Result<Vec<Release>, DataError> {
+        self.faults.check()?;
+        self.data.read(tx, |state| {
+            Ok(state
+                .project(project)?
+                .releases
+                .rows
+                .values()
+                .cloned()
+                .collect())
+        })
+    }
+}
+
+// --- work_items ------------------------------------------------------------------------------
+
+fake_repository!(
+    /// Fake of [`IWorkItemRepository`] (`planner_<project>`.`work_items`). Deleting a Work Item
+    /// that still has children fails (`fk_work_items_parent`, `RESTRICT`); its blockings, tag
+    /// assignments, comments and board cards are deleted with it (`CASCADE`).
+    FakeWorkItemRepository
+);
+
+impl IRepository for FakeWorkItemRepository {
+    type Scope = ProjectName;
+    type Id = WorkItemId;
+    type Entity = WorkItem;
+    type Filter = WorkItemFilter;
+}
+
+/// Whether `item` meets `filter` (the conditions of `_model.jinja`).
+fn work_item_matches(item: &WorkItem, filter: &WorkItemFilter) -> bool {
+    filter.sprint.is_none_or(|s| item.sprint() == Some(s))
+        && filter.release.is_none_or(|r| item.release() == Some(r))
+        && filter
+            .parent
+            .is_none_or(|p| item.parent().is_some_and(|parent| parent.id == p))
+        && filter.kind.is_none_or(|k| item.kind() == k)
+        && (!filter.open_only || item.closeddt().is_none())
+}
+
+impl View for FakeWorkItemRepository {
+    type Key = WorkItemId;
+    const TABLE: &'static str = "work_items";
+
+    fn key(id: &WorkItemId) -> WorkItemId {
+        *id
+    }
+
+    fn id(key: &WorkItemId) -> WorkItemId {
+        *key
+    }
+
+    fn rows(state: &State, scope: &ProjectName) -> Result<Vec<(WorkItemId, WorkItem)>, DataError> {
+        Ok(clone_rows(&state.project(scope)?.work_items.rows))
+    }
+
+    fn matches(_: &State, _: &ProjectName, item: &WorkItem, filter: &WorkItemFilter) -> bool {
+        work_item_matches(item, filter)
+    }
+}
+
+impl_read!(FakeWorkItemRepository);
+
+impl ICreateRepository<FakeBackend> for FakeWorkItemRepository {
+    type New = NewWorkItem;
+
+    async fn create(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        scope: &ProjectName,
+        new: &NewWorkItem,
+    ) -> Result<WorkItemId, DataError> {
+        self.faults.check()?;
+        self.data.write(tx, |state| {
+            let db = state.project_mut(scope)?;
+            let id = db.work_items.next_id(WorkItemId::new)?;
+            let item = WorkItem::restore(
+                id,
+                new.kind(),
+                new.title().clone(),
+                new.desc().clone(),
+                new.parent(),
+                new.planstart(),
+                new.planend(),
+                new.starteddt(),
+                new.closeddt(),
+                new.sprint(),
+                new.release(),
+            );
+            check_work_item_references(db, &item)?;
+            db.work_items.rows.insert(id, item);
+            Ok(id)
+        })
+    }
+}
+
+impl IUpdateRepository<FakeBackend> for FakeWorkItemRepository {
+    async fn update(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        scope: &ProjectName,
+        entity: &WorkItem,
+    ) -> Result<bool, DataError> {
+        self.faults.check()?;
+        self.data.write(tx, |state| {
+            let db = state.project_mut(scope)?;
+            let Some(stored) = db.work_items.rows.get(&entity.id) else {
+                return Ok(false);
+            };
+            // Mutable: every column but the id and the kind (R6).
+            let item = WorkItem::restore(
+                entity.id,
+                stored.kind(),
+                entity.title.clone(),
+                entity.desc.clone(),
+                entity.parent(),
+                entity.planstart,
+                entity.planend,
+                entity.starteddt,
+                entity.closeddt(),
+                entity.sprint(),
+                entity.release(),
+            );
+            check_work_item_references(db, &item)?;
+            db.work_items.rows.insert(entity.id, item);
+            Ok(true)
+        })
+    }
+}
+
+impl IDeleteRepository<FakeBackend> for FakeWorkItemRepository {
+    async fn delete(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        scope: &ProjectName,
+        id: &WorkItemId,
+    ) -> Result<bool, DataError> {
+        self.faults.check()?;
+        self.data
+            .write(tx, |state| delete_work_item(state.project_mut(scope)?, *id))
+    }
+}
+
+/// The ids of the open Work Items of `project` meeting `select`, in ascending id.
+fn open_work_items(
+    state: &State,
+    project: &ProjectName,
+    select: impl Fn(&WorkItem) -> bool,
+) -> Result<Vec<WorkItemId>, DataError> {
+    Ok(state
+        .project(project)?
+        .work_items
+        .rows
+        .values()
+        .filter(|w| w.closeddt().is_none() && select(w))
+        .map(|w| w.id)
+        .collect())
+}
+
+impl IWorkItemRepository<FakeBackend> for FakeWorkItemRepository {
+    async fn lock_open_children(
+        &self,
+        tx: &mut Tx<'_>,
+        project: &ProjectName,
+        parent: WorkItemId,
+        _: LockMode,
+    ) -> Result<Vec<WorkItemId>, DataError> {
+        self.faults.check()?;
+        self.data.read(Some(tx), |state| {
+            open_work_items(state, project, |w| {
+                w.parent().is_some_and(|p| p.id == parent)
+            })
+        })
+    }
+
+    async fn lock_open_of_sprint(
+        &self,
+        tx: &mut Tx<'_>,
+        project: &ProjectName,
+        sprint: SprintId,
+        _: LockMode,
+    ) -> Result<Vec<WorkItemId>, DataError> {
+        self.faults.check()?;
+        self.data.read(Some(tx), |state| {
+            open_work_items(state, project, |w| w.sprint() == Some(sprint))
+        })
+    }
+
+    async fn lock_open_of_release(
+        &self,
+        tx: &mut Tx<'_>,
+        project: &ProjectName,
+        release: ReleaseId,
+        _: LockMode,
+    ) -> Result<Vec<WorkItemId>, DataError> {
+        self.faults.check()?;
+        self.data.read(Some(tx), |state| {
+            open_work_items(state, project, |w| w.release() == Some(release))
+        })
+    }
+
+    async fn list_all(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        filter: &WorkItemFilter,
+    ) -> Result<Vec<WorkItem>, DataError> {
+        self.faults.check()?;
+        self.data.read(tx, |state| {
+            Ok(state
+                .project(project)?
+                .work_items
+                .rows
+                .values()
+                .filter(|w| work_item_matches(w, filter))
+                .cloned()
+                .collect())
+        })
+    }
+
+    async fn clear_parent_of_children(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        parent: WorkItemId,
+    ) -> Result<(), DataError> {
+        self.faults.check()?;
+        self.data.write(tx, |state| {
+            let db = state.project_mut(project)?;
+            for item in db.work_items.rows.values_mut() {
+                if item.parent().is_some_and(|p| p.id == parent) {
+                    item.set_parent(None)
+                        .map_err(|e| other(format!("clear parent: {e}")))?;
+                }
+            }
+            Ok(())
+        })
+    }
+}
+
+// --- blockings -------------------------------------------------------------------------------
+
+fake_repository!(
+    /// Fake of [`IBlockingRepository`] (`planner_<project>`.`blockings`). The blocker must be an
+    /// existing Issue (`fk_blockings_blocker`) and the blocked Work Item must exist
+    /// (`fk_blockings_blocked`).
+    FakeBlockingRepository
+);
+
+impl IRepository for FakeBlockingRepository {
+    type Scope = ProjectName;
+    type Id = BlockingKey;
+    type Entity = Blocking;
+    type Filter = BlockingFilter;
+}
+
+impl View for FakeBlockingRepository {
+    type Key = (WorkItemId, WorkItemId);
+    const TABLE: &'static str = "blockings";
+
+    fn key(id: &BlockingKey) -> (WorkItemId, WorkItemId) {
+        (id.blocker, id.blocked)
+    }
+
+    fn id(key: &(WorkItemId, WorkItemId)) -> BlockingKey {
+        BlockingKey {
+            blocker: key.0,
+            blocked: key.1,
+        }
+    }
+
+    fn rows(
+        state: &State,
+        scope: &ProjectName,
+    ) -> Result<Vec<((WorkItemId, WorkItemId), Blocking)>, DataError> {
+        Ok(clone_rows(&state.project(scope)?.blockings.rows))
+    }
+
+    fn matches(_: &State, _: &ProjectName, link: &Blocking, filter: &BlockingFilter) -> bool {
+        filter
+            .involving
+            .is_none_or(|w| link.blocker() == w || link.blocked() == w)
+    }
+}
+
+impl_read!(FakeBlockingRepository);
+
+impl ICreateRepository<FakeBackend> for FakeBlockingRepository {
+    type New = Blocking;
+
+    async fn create(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        scope: &ProjectName,
+        new: &Blocking,
+    ) -> Result<BlockingKey, DataError> {
+        self.faults.check()?;
+        self.data.write(tx, |state| {
+            let db = state.project_mut(scope)?;
+            let key = Self::key(&new.key());
+            db.blockings.check_primary(&key)?;
+            require(is_issue(db, new.blocker()), "fk_blockings_blocker")?;
+            require(
+                db.work_items.rows.contains_key(&new.blocked()),
+                "fk_blockings_blocked",
+            )?;
+            db.blockings.rows.insert(key, *new);
+            Ok(new.key())
+        })
+    }
+}
+
+impl IDeleteRepository<FakeBackend> for FakeBlockingRepository {
+    async fn delete(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        scope: &ProjectName,
+        id: &BlockingKey,
+    ) -> Result<bool, DataError> {
+        self.faults.check()?;
+        self.data.write(tx, |state| {
+            Ok(state
+                .project_mut(scope)?
+                .blockings
+                .rows
+                .remove(&Self::key(id))
+                .is_some())
+        })
+    }
+}
+
+impl IBlockingRepository<FakeBackend> for FakeBlockingRepository {
+    async fn lock_open_blockers(
+        &self,
+        tx: &mut Tx<'_>,
+        project: &ProjectName,
+        blocked: WorkItemId,
+        _: LockMode,
+    ) -> Result<Vec<WorkItemId>, DataError> {
+        self.faults.check()?;
+        self.data.read(Some(tx), |state| {
+            let db = state.project(project)?;
+            Ok(db
+                .blockings
+                .rows
+                .keys()
+                .filter(|&&(_, b)| b == blocked)
+                .map(|&(blocker, _)| blocker)
+                .filter(|blocker| {
+                    db.work_items
+                        .rows
+                        .get(blocker)
+                        .is_some_and(|w| w.closeddt().is_none())
+                })
+                .collect())
+        })
+    }
+
+    async fn is_reachable(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        from: WorkItemId,
+        to: WorkItemId,
+    ) -> Result<bool, DataError> {
+        self.faults.check()?;
+        self.data.read(tx, |state| {
+            let db = state.project(project)?;
+            // The recursive CTE: the Work Items blocked by `from`, then those they block, …
+            let mut reached = BTreeSet::new();
+            let mut queue = VecDeque::from([from]);
+            while let Some(blocker) = queue.pop_front() {
+                for &(_, blocked) in db.blockings.rows.keys().filter(|&&(b, _)| b == blocker) {
+                    if reached.insert(blocked) {
+                        queue.push_back(blocked);
+                    }
+                }
+            }
+            Ok(reached.contains(&to))
+        })
+    }
+}
+
+// --- tags ------------------------------------------------------------------------------------
+
+fake_repository!(
+    /// Fake of [`ITagRepository`] (`planner_<project>`.`tags`). Deleting a tag deletes its
+    /// assignments and its board columns with their cards (`CASCADE`).
+    FakeTagRepository
+);
+
+impl IRepository for FakeTagRepository {
+    type Scope = ProjectName;
+    type Id = TagId;
+    type Entity = Tag;
+    type Filter = TagFilter;
+}
+
+impl View for FakeTagRepository {
+    type Key = TagId;
+    const TABLE: &'static str = "tags";
+
+    fn key(id: &TagId) -> TagId {
+        *id
+    }
+
+    fn id(key: &TagId) -> TagId {
+        *key
+    }
+
+    fn rows(state: &State, scope: &ProjectName) -> Result<Vec<(TagId, Tag)>, DataError> {
+        Ok(clone_rows(&state.project(scope)?.tags.rows))
+    }
+
+    fn matches(_: &State, _: &ProjectName, _: &Tag, _: &TagFilter) -> bool {
+        true
+    }
+}
+
+impl_read!(FakeTagRepository);
+
+/// `uq_tags_name_value` for `name` and `value`, ignoring the row `id`.
+fn check_tag_key(
+    db: &ProjectDb,
+    id: Option<TagId>,
+    name: &TagName,
+    value: Option<&TagValue>,
+) -> Result<(), DataError> {
+    if db
+        .tags
+        .rows
+        .values()
+        .any(|t| Some(t.id) != id && t.name == *name && t.value.as_ref() == value)
+    {
+        Err(unique("uq_tags_name_value"))
+    } else {
+        Ok(())
+    }
+}
+
+impl ICreateRepository<FakeBackend> for FakeTagRepository {
+    type New = NewTag;
+
+    async fn create(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        scope: &ProjectName,
+        new: &NewTag,
+    ) -> Result<TagId, DataError> {
+        self.faults.check()?;
+        self.data.write(tx, |state| {
+            let db = state.project_mut(scope)?;
+            check_tag_key(db, None, new.name(), new.value())?;
+            let id = db.tags.next_id(|n| small(n).map(TagId::new))?;
+            db.tags.rows.insert(
+                id,
+                Tag {
+                    id,
+                    name: new.name().clone(),
+                    value: new.value().cloned(),
+                    color: new.color(),
+                    desc: new.desc().cloned(),
+                },
+            );
+            Ok(id)
+        })
+    }
+}
+
+impl IUpdateRepository<FakeBackend> for FakeTagRepository {
+    async fn update(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        scope: &ProjectName,
+        entity: &Tag,
+    ) -> Result<bool, DataError> {
+        self.faults.check()?;
+        self.data.write(tx, |state| {
+            let db = state.project_mut(scope)?;
+            if !db.tags.rows.contains_key(&entity.id) {
+                return Ok(false);
+            }
+            check_tag_key(db, Some(entity.id), &entity.name, entity.value.as_ref())?;
+            // Mutable: name, value, color, description (R6): every column but the id.
+            db.tags.rows.insert(entity.id, entity.clone());
+            Ok(true)
+        })
+    }
+}
+
+impl IDeleteRepository<FakeBackend> for FakeTagRepository {
+    async fn delete(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        scope: &ProjectName,
+        id: &TagId,
+    ) -> Result<bool, DataError> {
+        self.faults.check()?;
+        self.data
+            .write(tx, |state| Ok(delete_tag(state.project_mut(scope)?, *id)))
+    }
+}
+
+impl ITagRepository<FakeBackend> for FakeTagRepository {
+    async fn find_by_name_value(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        name: &TagName,
+        value: Option<&TagValue>,
+    ) -> Result<Option<Tag>, DataError> {
+        self.faults.check()?;
+        self.data.read(tx, |state| {
+            Ok(state
+                .project(project)?
+                .tags
+                .rows
+                .values()
+                .find(|t| t.name == *name && t.value.as_ref() == value)
+                .cloned())
+        })
+    }
+}
+
+// --- work_item_tags --------------------------------------------------------------------------
+
+fake_repository!(
+    /// Fake of [`IWorkItemTagRepository`] (`planner_<project>`.`work_item_tags`).
+    FakeWorkItemTagRepository
+);
+
+impl IRepository for FakeWorkItemTagRepository {
+    type Scope = ProjectName;
+    type Id = WorkItemTagKey;
+    type Entity = WorkItemTag;
+    type Filter = WorkItemTagFilter;
+}
+
+impl View for FakeWorkItemTagRepository {
+    type Key = (WorkItemId, TagId);
+    const TABLE: &'static str = "work_item_tags";
+
+    fn key(id: &WorkItemTagKey) -> (WorkItemId, TagId) {
+        (id.wiid, id.tag)
+    }
+
+    fn id(key: &(WorkItemId, TagId)) -> WorkItemTagKey {
+        WorkItemTagKey {
+            wiid: key.0,
+            tag: key.1,
+        }
+    }
+
+    fn rows(
+        state: &State,
+        scope: &ProjectName,
+    ) -> Result<Vec<((WorkItemId, TagId), WorkItemTag)>, DataError> {
+        Ok(clone_rows(&state.project(scope)?.work_item_tags.rows))
+    }
+
+    fn matches(_: &State, _: &ProjectName, link: &WorkItemTag, filter: &WorkItemTagFilter) -> bool {
+        filter.wiid.is_none_or(|w| link.wiid() == w) && filter.tag.is_none_or(|t| link.tag() == t)
+    }
+}
+
+impl_read!(FakeWorkItemTagRepository);
+
+impl ICreateRepository<FakeBackend> for FakeWorkItemTagRepository {
+    type New = WorkItemTag;
+
+    async fn create(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        scope: &ProjectName,
+        new: &WorkItemTag,
+    ) -> Result<WorkItemTagKey, DataError> {
+        self.faults.check()?;
+        self.data.write(tx, |state| {
+            let db = state.project_mut(scope)?;
+            let key = Self::key(&new.key());
+            db.work_item_tags.check_primary(&key)?;
+            require(
+                db.work_items.rows.contains_key(&new.wiid()),
+                "fk_work_item_tags_wi",
+            )?;
+            require(
+                db.tags.rows.contains_key(&new.tag()),
+                "fk_work_item_tags_tag",
+            )?;
+            db.work_item_tags.rows.insert(key, *new);
+            Ok(new.key())
+        })
+    }
+}
+
+impl IDeleteRepository<FakeBackend> for FakeWorkItemTagRepository {
+    async fn delete(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        scope: &ProjectName,
+        id: &WorkItemTagKey,
+    ) -> Result<bool, DataError> {
+        self.faults.check()?;
+        self.data.write(tx, |state| {
+            Ok(state
+                .project_mut(scope)?
+                .work_item_tags
+                .rows
+                .remove(&Self::key(id))
+                .is_some())
+        })
+    }
+}
+
+impl IWorkItemTagRepository<FakeBackend> for FakeWorkItemTagRepository {
+    async fn list_work_items_of_tag(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        tag: TagId,
+    ) -> Result<Vec<WorkItemId>, DataError> {
+        self.faults.check()?;
+        self.data.read(tx, |state| {
+            Ok(state
+                .project(project)?
+                .work_item_tags
+                .rows
+                .keys()
+                .filter(|&&(_, t)| t == tag)
+                .map(|&(wiid, _)| wiid)
+                .collect())
+        })
+    }
+
+    async fn list_tags_of_work_item(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        wiid: WorkItemId,
+    ) -> Result<Vec<TagId>, DataError> {
+        self.faults.check()?;
+        self.data.read(tx, |state| {
+            Ok(state
+                .project(project)?
+                .work_item_tags
+                .rows
+                .keys()
+                .filter(|&&(w, _)| w == wiid)
+                .map(|&(_, tag)| tag)
+                .collect())
+        })
+    }
+}
+
+// --- comments --------------------------------------------------------------------------------
+
+fake_repository!(
+    /// Fake of [`ICommentRepository`] (`planner_<project>`.`comments`).
+    FakeCommentRepository
+);
+
+impl IRepository for FakeCommentRepository {
+    type Scope = ProjectName;
+    type Id = CommentId;
+    type Entity = Comment;
+    type Filter = CommentFilter;
+}
+
+impl View for FakeCommentRepository {
+    type Key = CommentId;
+    const TABLE: &'static str = "comments";
+
+    fn key(id: &CommentId) -> CommentId {
+        *id
+    }
+
+    fn id(key: &CommentId) -> CommentId {
+        *key
+    }
+
+    fn rows(state: &State, scope: &ProjectName) -> Result<Vec<(CommentId, Comment)>, DataError> {
+        Ok(clone_rows(&state.project(scope)?.comments.rows))
+    }
+
+    fn matches(_: &State, _: &ProjectName, comment: &Comment, filter: &CommentFilter) -> bool {
+        filter.work_item.is_none_or(|w| comment.wiid() == w)
+    }
+}
+
+impl_read!(FakeCommentRepository);
+
+impl ICreateRepository<FakeBackend> for FakeCommentRepository {
+    type New = NewComment;
+
+    async fn create(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        scope: &ProjectName,
+        new: &NewComment,
+    ) -> Result<CommentId, DataError> {
+        self.faults.check()?;
+        self.data.write(tx, |state| {
+            let db = state.project_mut(scope)?;
+            require(
+                db.work_items.rows.contains_key(&new.wiid()),
+                "fk_comments_work_item",
+            )?;
+            let id = db
+                .comments
+                .next_id(|n| Ok::<_, std::convert::Infallible>(CommentId::new(n)))?;
+            db.comments.rows.insert(
+                id,
+                Comment::restore(
+                    id,
+                    new.wiid(),
+                    new.kind(),
+                    new.text().clone(),
+                    new.author(),
+                    new.createddt(),
+                    new.editeddt(),
+                ),
+            );
+            Ok(id)
+        })
+    }
+}
+
+impl IUpdateRepository<FakeBackend> for FakeCommentRepository {
+    async fn update(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        scope: &ProjectName,
+        entity: &Comment,
+    ) -> Result<bool, DataError> {
+        self.faults.check()?;
+        self.data.write(tx, |state| {
+            let db = state.project_mut(scope)?;
+            let Some(stored) = db.comments.rows.get_mut(&entity.id) else {
+                return Ok(false);
+            };
+            // Mutable: text, editeddt (R6).
+            *stored = Comment::restore(
+                entity.id,
+                stored.wiid(),
+                stored.kind(),
+                entity.text().clone(),
+                stored.author(),
+                stored.createddt(),
+                entity.editeddt(),
+            );
+            Ok(true)
+        })
+    }
+}
+
+impl IDeleteRepository<FakeBackend> for FakeCommentRepository {
+    async fn delete(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        scope: &ProjectName,
+        id: &CommentId,
+    ) -> Result<bool, DataError> {
+        self.faults.check()?;
+        self.data.write(tx, |state| {
+            Ok(state.project_mut(scope)?.comments.rows.remove(id).is_some())
+        })
+    }
+}
+
+impl ICommentRepository<FakeBackend> for FakeCommentRepository {}
+
+// --- boards ----------------------------------------------------------------------------------
+
+fake_repository!(
+    /// Fake of [`IBoardRepository`] (`planner_<project>`.`boards`). Boards are read with their
+    /// columns; `create` and `update` write only the board row, so a board is readable once its
+    /// open and closed columns exist ([`FakeBoardColumnRepository`]). Deleting a board deletes
+    /// its columns and their cards (`CASCADE`).
+    FakeBoardRepository
+);
+
+impl IRepository for FakeBoardRepository {
+    type Scope = ProjectName;
+    type Id = BoardId;
+    type Entity = Board;
+    type Filter = BoardFilter;
+}
+
+/// The board `id` with its columns.
+///
+/// # Errors
+///
+/// `DataError::Other` when its open or closed column is missing, or a tag column has no
+/// position, as the MariaDB implementation reports an inconsistent row.
+fn board_entity(db: &ProjectDb, id: BoardId, row: &BoardRow) -> Result<Board, DataError> {
+    let mut open = None;
+    let mut closed = None;
+    let mut tags = Vec::new();
+    for column in db.board_columns.rows.values().filter(|c| c.board() == id) {
+        match (column.kind, column.position()) {
+            (BoardColumnKind::Open, None) => open = Some(column.id),
+            (BoardColumnKind::Closed, None) => closed = Some(column.id),
+            (BoardColumnKind::Tag(tag), Some(position)) => tags.push((column.id, tag, position)),
+            _ => return Err(other(format!("board {}: inconsistent column", id.get()))),
+        }
+    }
+    let (Some(open), Some(closed)) = (open, closed) else {
+        return Err(other(format!(
+            "board {}: a board without its open and closed columns",
+            id.get()
+        )));
+    };
+    Board::restore(id, row.name.clone(), open, tags, closed)
+        .map_err(|e| other(format!("board {}: {e}", id.get())))
+}
+
+impl View for FakeBoardRepository {
+    type Key = BoardId;
+    const TABLE: &'static str = "boards";
+
+    fn key(id: &BoardId) -> BoardId {
+        *id
+    }
+
+    fn id(key: &BoardId) -> BoardId {
+        *key
+    }
+
+    fn rows(state: &State, scope: &ProjectName) -> Result<Vec<(BoardId, Board)>, DataError> {
+        let db = state.project(scope)?;
+        db.boards
+            .rows
+            .iter()
+            .map(|(id, row)| Ok((*id, board_entity(db, *id, row)?)))
+            .collect()
+    }
+
+    fn matches(_: &State, _: &ProjectName, _: &Board, _: &BoardFilter) -> bool {
+        true
+    }
+}
+
+impl_read!(FakeBoardRepository);
+
+/// `uq_boards_name` for `name`, ignoring the row `id`.
+fn check_board_name(db: &ProjectDb, id: Option<BoardId>, name: &str) -> Result<(), DataError> {
+    if db
+        .boards
+        .rows
+        .iter()
+        .any(|(i, row)| Some(*i) != id && same_name(row.name.as_str(), name))
+    {
+        Err(unique("uq_boards_name"))
+    } else {
+        Ok(())
+    }
+}
+
+impl ICreateRepository<FakeBackend> for FakeBoardRepository {
+    type New = NewBoard;
+
+    async fn create(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        scope: &ProjectName,
+        new: &NewBoard,
+    ) -> Result<BoardId, DataError> {
+        self.faults.check()?;
+        self.data.write(tx, |state| {
+            let db = state.project_mut(scope)?;
+            check_board_name(db, None, new.name().as_str())?;
+            let id = db.boards.next_id(|n| small(n).map(BoardId::new))?;
+            db.boards.rows.insert(
+                id,
+                BoardRow {
+                    name: new.name().clone(),
+                },
+            );
+            Ok(id)
+        })
+    }
+}
+
+impl IUpdateRepository<FakeBackend> for FakeBoardRepository {
+    async fn update(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        scope: &ProjectName,
+        entity: &Board,
+    ) -> Result<bool, DataError> {
+        self.faults.check()?;
+        self.data.write(tx, |state| {
+            let db = state.project_mut(scope)?;
+            if !db.boards.rows.contains_key(&entity.id) {
+                return Ok(false);
+            }
+            check_board_name(db, Some(entity.id), entity.name.as_str())?;
+            // Mutable: name (R6). The columns are not written.
+            db.boards.rows.insert(
+                entity.id,
+                BoardRow {
+                    name: entity.name.clone(),
+                },
+            );
+            Ok(true)
+        })
+    }
+}
+
+impl IDeleteRepository<FakeBackend> for FakeBoardRepository {
+    async fn delete(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        scope: &ProjectName,
+        id: &BoardId,
+    ) -> Result<bool, DataError> {
+        self.faults.check()?;
+        self.data
+            .write(tx, |state| Ok(delete_board(state.project_mut(scope)?, *id)))
+    }
+}
+
+impl IBoardRepository<FakeBackend> for FakeBoardRepository {}
+
+// --- board_columns ---------------------------------------------------------------------------
+
+fake_repository!(
+    /// Fake of [`IBoardColumnRepository`] (`planner_<project>`.`board_columns`). Deleting a
+    /// column deletes its cards (`CASCADE`).
+    FakeBoardColumnRepository
+);
+
+impl IRepository for FakeBoardColumnRepository {
+    type Scope = ProjectName;
+    type Id = BoardColumnId;
+    type Entity = BoardColumn;
+    type Filter = BoardColumnFilter;
+}
+
+impl View for FakeBoardColumnRepository {
+    type Key = BoardColumnId;
+    const TABLE: &'static str = "board_columns";
+
+    fn key(id: &BoardColumnId) -> BoardColumnId {
+        *id
+    }
+
+    fn id(key: &BoardColumnId) -> BoardColumnId {
+        *key
+    }
+
+    fn rows(
+        state: &State,
+        scope: &ProjectName,
+    ) -> Result<Vec<(BoardColumnId, BoardColumn)>, DataError> {
+        Ok(clone_rows(&state.project(scope)?.board_columns.rows))
+    }
+
+    fn matches(
+        _: &State,
+        _: &ProjectName,
+        column: &BoardColumn,
+        filter: &BoardColumnFilter,
+    ) -> bool {
+        filter.board.is_none_or(|b| column.board() == b)
+    }
+}
+
+impl_read!(FakeBoardColumnRepository);
+
+impl ICreateRepository<FakeBackend> for FakeBoardColumnRepository {
+    type New = NewBoardColumn;
+
+    async fn create(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        scope: &ProjectName,
+        new: &NewBoardColumn,
+    ) -> Result<BoardColumnId, DataError> {
+        self.faults.check()?;
+        self.data.write(tx, |state| {
+            let db = state.project_mut(scope)?;
+            let same_board = || {
+                db.board_columns
+                    .rows
+                    .values()
+                    .filter(|c| c.board() == new.board())
+            };
+            match new.kind() {
+                BoardColumnKind::Tag(_) => {
+                    if same_board().any(|c| c.kind == new.kind()) {
+                        return Err(unique("uq_board_columns_tag"));
+                    }
+                }
+                BoardColumnKind::Open | BoardColumnKind::Closed => {
+                    if same_board().any(|c| c.kind == new.kind()) {
+                        return Err(unique("uq_board_columns_fixed"));
+                    }
+                }
+            }
+            require(
+                db.boards.rows.contains_key(&new.board()),
+                "fk_board_columns_board",
+            )?;
+            if let BoardColumnKind::Tag(tag) = new.kind() {
+                require(db.tags.rows.contains_key(&tag), "fk_board_columns_tag")?;
+            }
+            let id = db
+                .board_columns
+                .next_id(|n| small(n).map(BoardColumnId::new))?;
+            db.board_columns.rows.insert(
+                id,
+                BoardColumn::restore(id, new.board(), new.kind(), new.position()),
+            );
+            Ok(id)
+        })
+    }
+}
+
+impl IUpdateRepository<FakeBackend> for FakeBoardColumnRepository {
+    async fn update(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        scope: &ProjectName,
+        entity: &BoardColumn,
+    ) -> Result<bool, DataError> {
+        self.faults.check()?;
+        self.data.write(tx, |state| {
+            let db = state.project_mut(scope)?;
+            let Some(stored) = db.board_columns.rows.get_mut(&entity.id) else {
+                return Ok(false);
+            };
+            // Mutable: position (R6).
+            *stored =
+                BoardColumn::restore(stored.id, stored.board(), stored.kind, entity.position());
+            Ok(true)
+        })
+    }
+}
+
+impl IDeleteRepository<FakeBackend> for FakeBoardColumnRepository {
+    async fn delete(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        scope: &ProjectName,
+        id: &BoardColumnId,
+    ) -> Result<bool, DataError> {
+        self.faults.check()?;
+        self.data.write(tx, |state| {
+            Ok(delete_board_column(state.project_mut(scope)?, *id))
+        })
+    }
+}
+
+impl IBoardColumnRepository<FakeBackend> for FakeBoardColumnRepository {
+    async fn list_columns_of_tag(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        tag: TagId,
+    ) -> Result<Vec<(BoardId, BoardColumnId)>, DataError> {
+        self.faults.check()?;
+        self.data.read(tx, |state| {
+            Ok(state
+                .project(project)?
+                .board_columns
+                .rows
+                .values()
+                .filter(|c| c.kind == BoardColumnKind::Tag(tag))
+                .map(|c| (c.board(), c.id))
+                .collect())
+        })
+    }
+}
+
+// --- board_cards -----------------------------------------------------------------------------
+
+fake_repository!(
+    /// Fake of [`IBoardCardRepository`] (`planner_<project>`.`board_cards`).
+    FakeBoardCardRepository
+);
+
+impl IRepository for FakeBoardCardRepository {
+    type Scope = ProjectName;
+    type Id = BoardCardKey;
+    type Entity = BoardCard;
+    type Filter = BoardCardFilter;
+}
+
+/// Whether `card` meets `filter`; the Sprint and Release conditions read its Work Item.
+fn card_matches(db: &ProjectDb, card: &BoardCard, filter: &BoardCardFilter) -> bool {
+    let item = || db.work_items.rows.get(&card.wiid());
+    filter.column.is_none_or(|c| card.column() == c)
+        && filter.wiid.is_none_or(|w| card.wiid() == w)
+        && filter
+            .sprint
+            .is_none_or(|s| item().is_some_and(|w| w.sprint() == Some(s)))
+        && filter
+            .release
+            .is_none_or(|r| item().is_some_and(|w| w.release() == Some(r)))
+}
+
+impl View for FakeBoardCardRepository {
+    type Key = (BoardColumnId, WorkItemId);
+    const TABLE: &'static str = "board_cards";
+
+    fn key(id: &BoardCardKey) -> (BoardColumnId, WorkItemId) {
+        (id.column, id.wiid)
+    }
+
+    fn id(key: &(BoardColumnId, WorkItemId)) -> BoardCardKey {
+        BoardCardKey {
+            column: key.0,
+            wiid: key.1,
+        }
+    }
+
+    fn rows(
+        state: &State,
+        scope: &ProjectName,
+    ) -> Result<Vec<((BoardColumnId, WorkItemId), BoardCard)>, DataError> {
+        Ok(clone_rows(&state.project(scope)?.board_cards.rows))
+    }
+
+    fn matches(
+        state: &State,
+        scope: &ProjectName,
+        card: &BoardCard,
+        filter: &BoardCardFilter,
+    ) -> bool {
+        state
+            .project(scope)
+            .is_ok_and(|db| card_matches(db, card, filter))
+    }
+}
+
+impl_read!(FakeBoardCardRepository);
+
+/// Inserts `card` after the `PRIMARY` and foreign-key checks.
+fn insert_card(db: &mut ProjectDb, card: BoardCard) -> Result<(), DataError> {
+    let key = (card.column(), card.wiid());
+    db.board_cards.check_primary(&key)?;
+    require(
+        db.board_columns.rows.contains_key(&card.column()),
+        "fk_board_cards_column",
+    )?;
+    require(
+        db.work_items.rows.contains_key(&card.wiid()),
+        "fk_board_cards_work_item",
+    )?;
+    db.board_cards.rows.insert(key, card);
+    Ok(())
+}
+
+impl ICreateRepository<FakeBackend> for FakeBoardCardRepository {
+    type New = BoardCard;
+
+    async fn create(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        scope: &ProjectName,
+        new: &BoardCard,
+    ) -> Result<BoardCardKey, DataError> {
+        self.faults.check()?;
+        self.data.write(tx, |state| {
+            insert_card(state.project_mut(scope)?, *new)?;
+            Ok(new.key())
+        })
+    }
+}
+
+impl IUpdateRepository<FakeBackend> for FakeBoardCardRepository {
+    async fn update(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        scope: &ProjectName,
+        entity: &BoardCard,
+    ) -> Result<bool, DataError> {
+        self.faults.check()?;
+        self.data.write(tx, |state| {
+            let db = state.project_mut(scope)?;
+            let Some(stored) = db.board_cards.rows.get_mut(&Self::key(&entity.key())) else {
+                return Ok(false);
+            };
+            // Mutable: position (R6).
+            stored.set_position(entity.position());
+            Ok(true)
+        })
+    }
+}
+
+impl IDeleteRepository<FakeBackend> for FakeBoardCardRepository {
+    async fn delete(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        scope: &ProjectName,
+        id: &BoardCardKey,
+    ) -> Result<bool, DataError> {
+        self.faults.check()?;
+        self.data.write(tx, |state| {
+            Ok(state
+                .project_mut(scope)?
+                .board_cards
+                .rows
+                .remove(&Self::key(id))
+                .is_some())
+        })
+    }
+}
+
+impl IBoardCardRepository<FakeBackend> for FakeBoardCardRepository {
+    async fn max_position(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        column: BoardColumnId,
+    ) -> Result<Option<u32>, DataError> {
+        self.faults.check()?;
+        self.data.read(tx, |state| {
+            Ok(state
+                .project(project)?
+                .board_cards
+                .rows
+                .values()
+                .filter(|c| c.column() == column)
+                .map(BoardCard::position)
+                .max())
+        })
+    }
+
+    async fn append(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        column: BoardColumnId,
+        first_position: u32,
+        wiids: &[WorkItemId],
+    ) -> Result<(), DataError> {
+        self.faults.check()?;
+        self.data.write(tx, |state| {
+            let db = state.project_mut(project)?;
+            let mut position = first_position;
+            for wiid in wiids {
+                insert_card(db, BoardCard::new(column, *wiid, position))?;
+                position = position
+                    .checked_add(1)
+                    .ok_or_else(|| other("board card position out of range"))?;
+            }
+            Ok(())
+        })
+    }
+
+    async fn renumber(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        column: BoardColumnId,
+        wiids: &[WorkItemId],
+    ) -> Result<(), DataError> {
+        self.faults.check()?;
+        self.data.write(tx, |state| {
+            let db = state.project_mut(project)?;
+            for (position, wiid) in (1u32..).zip(wiids) {
+                if let Some(card) = db.board_cards.rows.get_mut(&(column, *wiid)) {
+                    card.set_position(position);
+                }
+            }
+            Ok(())
+        })
+    }
+
+    async fn page_after(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        column: BoardColumnId,
+        filter: &BoardCardFilter,
+        after: Option<WorkItemId>,
+        limit: u16,
+    ) -> Result<Page<BoardCard, WorkItemId>, DataError> {
+        self.faults.check()?;
+        check_limit(Self::TABLE, limit)?;
+        self.data.read(tx, |state| {
+            let db = state.project(project)?;
+            let cursor = match after {
+                Some(wiid) => {
+                    let card = db
+                        .board_cards
+                        .rows
+                        .get(&(column, wiid))
+                        .ok_or(DataError::NotFound)?;
+                    Some((card.position(), wiid))
+                }
+                None => None,
+            };
+            let mut cards: Vec<BoardCard> = db
+                .board_cards
+                .rows
+                .values()
+                .filter(|c| c.column() == column && card_matches(db, c, filter))
+                .filter(|c| cursor.is_none_or(|cur| (c.position(), c.wiid()) > cur))
+                .copied()
+                .collect();
+            cards.sort_by_key(|c| (c.position(), c.wiid()));
+            cards.truncate(usize::from(limit));
+            let next = if cards.len() == usize::from(limit) {
+                cards.last().map(BoardCard::wiid)
+            } else {
+                None
+            };
+            Ok(Page { items: cards, next })
+        })
+    }
+}
+
+// --- audit_log (project) ---------------------------------------------------------------------
+
+fake_repository!(
+    /// Fake of [`IProjectAuditLogRepository`] (`planner_<project>`.`audit_log`).
+    FakeProjectAuditLogRepository
+);
+
+impl IRepository for FakeProjectAuditLogRepository {
+    type Scope = ProjectName;
+    type Id = AuditEntryId;
+    type Entity = AuditEntry<ProjectAuditEntity>;
+    type Filter = ProjectAuditLogFilter;
+}
+
+impl View for FakeProjectAuditLogRepository {
+    type Key = AuditEntryId;
+    const TABLE: &'static str = "audit_log";
+
+    fn key(id: &AuditEntryId) -> AuditEntryId {
+        *id
+    }
+
+    fn id(key: &AuditEntryId) -> AuditEntryId {
+        *key
+    }
+
+    fn rows(
+        state: &State,
+        scope: &ProjectName,
+    ) -> Result<Vec<(AuditEntryId, AuditEntry<ProjectAuditEntity>)>, DataError> {
+        Ok(clone_rows(&state.project(scope)?.audit_log.rows))
+    }
+
+    fn matches(
+        _: &State,
+        _: &ProjectName,
+        _: &AuditEntry<ProjectAuditEntity>,
+        _: &ProjectAuditLogFilter,
+    ) -> bool {
+        true
+    }
+}
+
+impl_read!(FakeProjectAuditLogRepository);
+
+impl ICreateRepository<FakeBackend> for FakeProjectAuditLogRepository {
+    type New = NewAuditEntry<ProjectAuditEntity>;
+
+    async fn create(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        scope: &ProjectName,
+        new: &NewAuditEntry<ProjectAuditEntity>,
+    ) -> Result<AuditEntryId, DataError> {
+        self.faults.check()?;
+        self.data.write(tx, |state| {
+            insert_audit(&mut state.project_mut(scope)?.audit_log, new)
+        })
+    }
+}
+
+impl IProjectAuditLogRepository<FakeBackend> for FakeProjectAuditLogRepository {
+    async fn create_many(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        entries: &[NewAuditEntry<ProjectAuditEntity>],
+    ) -> Result<(), DataError> {
+        self.faults.check()?;
+        self.data.write(tx, |state| {
+            let db = state.project_mut(project)?;
+            for new in entries {
+                insert_audit(&mut db.audit_log, new)?;
+            }
+            Ok(())
+        })
+    }
+}

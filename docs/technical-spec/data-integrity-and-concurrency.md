@@ -17,7 +17,7 @@ Row-local rules are declarative ([database-schema.md](database-schema.md)). A ru
 |---|------|
 | L1 | Every check that decides whether a write is allowed reads with a locking read: `SELECT … FOR UPDATE` (X) or `SELECT … LOCK IN SHARE MODE` (S) [S15]. The check and the write run in one transaction. A plain consistent read never decides a write. |
 | L2 | A transaction that changes the state another rule depends on takes X on that row. A transaction whose validity depends on a row's state takes at least S on it. |
-| L3 | Global lock order, to reduce deadlocks. Central rows first: `planner`.`projects` rows → `users` rows → `project_roles` rows → `tokens` rows → `sessions` rows; then project rows: Sprint/Release rows → Work Item rows → `board_columns` rows → `project_settings` row. Rows of one table are locked by ascending primary key. A transaction that needs X on a row locks it X at its first lock, never S first and X later: two holders of S both waiting for X would deadlock. (Extension to central rows: U. Ordering within the central tables: B.) |
+| L3 | Global lock order, to reduce deadlocks. Central rows first: `planner`.`projects` rows → `users` rows → `project_roles` rows → `tokens` rows → `sessions` rows; then project rows: Sprint/Release rows → Work Item rows → `boards` rows → `board_columns` rows → `project_settings` row. Rows of one table are locked by ascending primary key. A transaction that needs X on a row locks it X at its first lock, never S first and X later: two holders of S both waiting for X would deadlock. (Extension to central rows: U. Ordering within the central tables: B. `boards` before `board_columns`: U, 2026-11-30.) |
 | L4 | On deadlock (error 1213), snapshot conflict (error 1020, `ER_CHECKREAD`, raised when `innodb_snapshot_isolation=ON` [S14]) or lock wait timeout (error 1205, after the 5 s session `innodb_lock_wait_timeout` of [database-schema.md](database-schema.md#required-server-settings)) [S26], the business layer rolls back the whole transaction and retries it, at most 3 times; the data layer reports these errors as `DataError::Retryable` ([layered-architecture.md](layered-architecture.md#errors)). A 1205 rolls back only the statement [S14], so the explicit rollback is required. Delay before retry *n* (full jitter): uniform in [0, 10·4ⁿ⁻¹] ms, that is up to 10, 40 and 160 ms. When the retries are exhausted the request fails with HTTP 503 ([web-api.md](web-api.md#errors)). (U) |
 | L5 | The audit entries of an operation (FR-AUD-002, FR-AUD-014) are inserted in the operation's transaction, all with one `createddt`. |
 | L6 | A transaction that holds row locks awaits nothing but the database: no IdP call, no file I/O, no client I/O. Locks and pool connections are then held only for database time. (B) |
@@ -68,6 +68,7 @@ Every write to a project re-checks the caller's permission in the write's own tr
 | FR-IDN-018: no deactivation of a last owner | App | X on every `projects` row where the user is `owner`, ascending `id`. X on the user. |
 | FR-ACC-016 / FR-IDN-020: last active administrator | App | X on all `users` rows with `is_admin = 1`. |
 | FR-ACC-012: first administrator, at any login of the configured `sub` | App ([security.md](security.md#first-administrator)) | X on the user's row (when the profile exists). S on all `users` rows with `is_admin = 1`; none exist, so the read locks the gap and blocks a concurrent grant [S48]. A first-login insert is serialised by `uq_users_idp_subject`. |
+| FR-KBN-024: at most 50 tag columns; adding, removing or reordering a board's columns (FR-KBN-003, FR-KBN-016, FR-KBN-023) | App ([domain-model.md](domain-model.md#board-aggregate-with-columns) `Board`) | X on the `boards` row (`FOR UPDATE`) before reading its columns, so concurrent column changes of one board serialise. (U, 2026-11-30) |
 | FR-KBN-021 / FR-KBN-015: append at bottom, reorder | App | X on the `board_columns` row before computing `MAX(position) + 1` or renumbering. |
 | FR-AUD-006 / BR-AUD-001 | Decl. (privileges) | none |
 
@@ -78,7 +79,7 @@ Insertions under a parent, Sprint or Release take S on that row. A close or stat
 Requirements: FR-WI-020, FR-WI-021, FR-WI-024, FR-AUD-014. One transaction:
 
 1. X on the WI. S on its Sprint and Release. Refuse if either is frozen (FR-WI-024).
-2. Read, with locks, for the audit: the children ids, the comment ids, and the WIs at the other end of each blocking link.
+2. Read, with locks, for the audit, through the generic `IReadRepository::list_locked(tx, scope, filter, mode)` ([layered-architecture.md](layered-architecture.md#capability-traits) R5): every child, open and closed (`IWorkItemRepository`, `WorkItemFilter { parent }`); the comments (`ICommentRepository`, `CommentFilter { work_item }`); the blocking links in both directions (`IBlockingRepository`, `BlockingFilter { involving }`), whose other end gives each counterpart. (U, 2026-11-30)
 3. `UPDATE work_items SET parent_id = NULL, parent_kind = NULL WHERE parent_id = ?`. This step is required: the parent FK is `ON DELETE RESTRICT` ([database-schema.md](database-schema.md#project-database-planner_project)).
 4. `DELETE` the WI. FK cascades remove its comments, blocking links, tag assignments and board cards.
 5. Insert the audit entries: `delete` for the WI and each comment; `modify` for each child and each blocking counterpart.
@@ -117,7 +118,7 @@ Creation (FR-PRJ-008, FR-ACC-015):
 Deletion (FR-PRJ-009, FR-AUD-013):
 
 1. Central transaction: X on the `projects` row, `state='deleting'`, audit `delete` `project`, `delete` `role` per role, and `modify` `token` per token with a grant for the project (FR-AUD-014). The audit entries are written here because the decision is irreversible from this point, and recovery does not know the actor.
-2. `REVOKE` the application's grants on the project database. `DROP DATABASE IF EXISTS planner_<name>`.
+2. `REVOKE` the application's grants on the project database ([Privileges](database-schema.md#privileges)). `DROP DATABASE IF EXISTS planner_<name>`.
 3. Central transaction: `DELETE` the `projects` row. Cascades remove roles and token grants (FR-AUTH-020).
 
 Recovery: a project left in `provisioning` is rolled back (revoke any grants, drop its database if it exists, delete the row, no audit entry). A project left in `deleting` is completed from step 2. Every step is idempotent. Recovery runs at server startup, before requests are accepted ([architecture.md](architecture.md#startup-sequence)). One server instance runs at a time (U), so every project found in `provisioning` or `deleting` at startup belongs to a crashed sequence; no cross-instance coordination exists.
@@ -126,7 +127,7 @@ Recovery: a project left in `provisioning` is rolled back (revoke any grants, dr
 
 | Operation | Transaction content |
 |-----------|---------------------|
-| User deactivation (FR-IDN-010, FR-IDN-012, FR-IDN-014) | Locks per [the enforcement table](#rule-enforcement), in L3 order. Set `is_deactivated`; delete all the user's `project_roles`; set `revoked = 1` on all the user's tokens; delete all the user's `sessions` (U). Audit: `modify` `user`; `delete` `role` per role removed; `modify` `token` per token revoked (FR-AUD-014; mapping in [database-schema.md](database-schema.md#central-database-planner)). Session deletion is not audited. |
+| User deactivation (FR-IDN-010, FR-IDN-012, FR-IDN-014) | Locks per [the enforcement table](#rule-enforcement), in L3 order. Set `is_deactivated`; delete all the user's `project_roles`; set `revoked = 1` on the user's tokens not yet revoked (`ITokenRepository::revoke_all_of_user` in the deactivation transaction, which locks those tokens and returns their ids, [layered-architecture.md](layered-architecture.md#repository-catalogue); FR-AUTH-028 does not apply); delete all the user's `sessions` (U). Audit: `modify` `user`; `delete` `role` per role removed; `modify` `token` per token revoked (FR-AUD-014; mapping in [database-schema.md](database-schema.md#central-database-planner)). Session deletion is not audited. |
 | Logout | Delete the session row. Not audited. |
 | Photo replacement | File and row order in [architecture.md](architecture.md#user-photo-storage). |
 | Card move (UC-KBN-001) | Tag changes (FR-KBN-008…012, FR-KBN-019), close or reopen with their checks (FR-KBN-013, FR-KBN-014), card maintenance. One `modify` `workitem` entry. |

@@ -1,7 +1,7 @@
 ---
 title: CLI authentication and DEVICE-ID
 status: draft
-last-reviewed: 2026-11-23
+last-reviewed: 2026-11-30
 related: [cli.md, actors-and-roles.md, users-and-identity.md, audit-log.md]
 ---
 
@@ -23,6 +23,7 @@ The CLI authenticates with a token issued on the WEBSITE on behalf of the authen
 - FR-AUTH-004: The system SHALL allow the user to revoke a token at any time.
 - FR-AUTH-005: The system SHALL allow a user to have several active tokens at the same time and to revoke each one individually.
 - FR-AUTH-017: Tokens SHALL be issued, listed and revoked only on the WEBSITE.
+- FR-AUTH-028: IF a request would revoke a token that is already revoked, THEN the system SHALL refuse it.
 
 ### Permissions
 
@@ -87,6 +88,7 @@ Acceptance criteria:
 - Given a token issued for device `A`, when a request presents that token with device `B`, then the server rejects it.
 - Given a token issued with the default expiry, then its `expiresdt` is its `issueddt` plus 30 days; when it is presented after `expiresdt`, then the server rejects it as expired.
 - Given a revoked token, when it is presented, then the server rejects it.
+- Given a revoked token, when its user tries to revoke it again on the WEBSITE, then the request is refused (FR-AUTH-028).
 - Given a `read+write` token for a project where the user's role was later changed to `viewer`, when the token is used to modify a Work Item, then the request is rejected.
 - Given a `read+write` token held by a `member`, when it is used to configure a Kanban board, then the request is rejected, because board configuration requires the `owner` role.
 - Given a device with no `DEVICE-ID`, when the CLI runs, then it generates a `DEVICE-ID` matching `[A-Za-z0-9]{24}`.

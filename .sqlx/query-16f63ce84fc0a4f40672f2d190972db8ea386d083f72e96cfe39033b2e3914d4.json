@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "DELETE FROM `planner`.`project_roles` WHERE `user_id` = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "16f63ce84fc0a4f40672f2d190972db8ea386d083f72e96cfe39033b2e3914d4"
+}

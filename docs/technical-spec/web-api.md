@@ -73,13 +73,13 @@ Problem members: `type` omitted (it then means `about:blank` [S38 §3.1]), `titl
 | Token request not received over HTTPS | 403 | `HTTPS_REQUIRED` |
 | Project not visible to the caller (no `read`), or entity absent | 404 | `NOT_FOUND`. A project the caller cannot read is indistinguishable from a missing one, so project names do not leak. |
 | Business-rule refusal ([below](#business-rule-codes)) | 409 | rule code |
-| Duplicate key 1062 [S26] | 409 | code of the unique index ([below](#business-rule-codes)), else `DUPLICATE` |
+| Duplicate key 1062 [S26] | 409 | code of the unique index or, for a primary key (`PRIMARY`), of the table's primary key ([below](#business-rule-codes); [layered-architecture.md](layered-architecture.md#errors)), else `DUPLICATE` |
 | FK `RESTRICT` 1451 [S26] | 409 | `SPR_HAS_ITEMS` / `REL_HAS_ITEMS` by FK name, else `IN_USE` |
 | Referenced row missing 1452 [S26] | 422 | `REFERENCE_NOT_FOUND` |
 | Rate limit | 429 | `RATE_LIMITED`, with `Retry-After` [S42] |
 | Deadlock 1213, snapshot conflict 1020 or lock wait timeout 1205 [S26], after the L4 retries | 503 | `RETRY_EXHAUSTED`, with `Retry-After: 1` |
 | No pool connection within 2 s (DA7) | 503 | `POOL_EXHAUSTED`, with `Retry-After: 1` (code: B) |
-| Auto-increment exhausted: error 167, SQLSTATE 22003 [S48] ([database-schema.md](database-schema.md#decisions) D2) | 500 | `ID_SPACE_EXHAUSTED` |
+| Auto-increment exhausted: error 167, SQLSTATE 22003 [S48] ([database-schema.md](database-schema.md#decisions) D2), reported as `DataError::IdSpaceExhausted` ([layered-architecture.md](layered-architecture.md#errors)) | 500 | `ID_SPACE_EXHAUSTED` |
 | Any other failure, including a refusal by the data layer's input validation, a CHECK violation 4025 or an out-of-range value 1264 [S26]: each is a defect, logged at ERROR ([layered-architecture.md](layered-architecture.md#decisions) LA22; U, 2026-11-30) | 500 | `INTERNAL` |
 
 ### Business-rule codes
@@ -95,6 +95,8 @@ Problem members: `type` omitted (it then means `about:blank` [S38 §3.1]), `titl
 | FR-CLS-004 | `CLS_LINK_TO_CLOSED_ITEM` | service |
 | FR-CLS-005 | `CLS_NEW_PARENT_CLOSED` | service |
 | FR-CLS-006 | `CLS_REOPEN_FROZEN` | service |
+| FR-CLS-007 | `CLS_ALREADY_CLOSED` | service (type check) |
+| FR-CLS-008 | `CLS_NOT_CLOSED` | service (type check) |
 | FR-WI-010 | `WI_KIND_IMMUTABLE` | service |
 | FR-WI-016 | `WI_PARENT_NOT_ALLOWED` | service (type check); CHECK as safety net |
 | FR-WI-009 | `WI_BLOCKER_NOT_ISSUE`, `WI_SELF_BLOCK` | service (type check); CHECK as safety net |
@@ -123,11 +125,15 @@ Problem members: `type` omitted (it then means `about:blank` [S38 §3.1]), `titl
 | FR-TAG-007 | `TAG_DUPLICATE` | `uq_tags_name_value` |
 | FR-KBN-020 | `KBN_DUPLICATE_COLUMN` | `uq_board_columns_tag` |
 | FR-KBN-022 | `KBN_NAME_TAKEN` | `uq_boards_name` |
+| FR-KBN-024 | `KBN_TOO_MANY_COLUMNS` | service (type check) |
 | FR-KBN-013, FR-KBN-014 | the `CLS_*` code of the failed rule | service |
 | FR-KBN-021 (position bound) | `KBN_POSITION_EXHAUSTED` | service ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#board-card-maintenance)) |
 | FR-ACC-002 (already a member) | `ACC_ALREADY_MEMBER` | `uq_project_roles` |
 | FR-ACC-014 | `ACC_LAST_OWNER` | service |
 | FR-ACC-018 | `ACC_NO_PROFILE` | service |
+| FR-IDN-028 | `IDN_ALREADY_DEACTIVATED` | service (type check) |
+| FR-IDN-029 | `IDN_NOT_DEACTIVATED` | service (type check) |
+| FR-AUTH-028 | `AUTH_ALREADY_REVOKED` | service (type check) |
 | FR-IDN-006 (decoder limits) | `IMAGE_TOO_LARGE` | `image::Limits` ([architecture.md](architecture.md#user-photo-storage)) |
 | FR-KBN-015 (board column page cursor) | `BOARD_CURSOR_STALE` | service |
 

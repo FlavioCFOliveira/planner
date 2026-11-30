@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "INSERT INTO `planner`.`audit_log` (`createddt`, `user_id`, `deviceid`, `action`, `entity`, `entityid`) SELECT j.`createddt`, j.`user_id`, j.`deviceid`, j.`action`, j.`entity`, j.`entityid` FROM JSON_TABLE(?, '$[*]' COLUMNS ( `n` FOR ORDINALITY, `createddt` DATETIME PATH '$.createddt' ERROR ON EMPTY ERROR ON ERROR, `user_id` MEDIUMINT UNSIGNED PATH '$.user_id' ERROR ON EMPTY ERROR ON ERROR, `deviceid` VARCHAR(255) PATH '$.deviceid' ERROR ON EMPTY ERROR ON ERROR, `action` VARCHAR(255) PATH '$.action' ERROR ON EMPTY ERROR ON ERROR, `entity` VARCHAR(255) PATH '$.entity' ERROR ON EMPTY ERROR ON ERROR, `entityid` MEDIUMINT UNSIGNED PATH '$.entityid' ERROR ON EMPTY ERROR ON ERROR )) AS j ORDER BY j.`n`",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "3e364576c2e7f901d1da18f6c8cfce47d6885a95163f6a6ad940c8d55f5c0e5d"
+}

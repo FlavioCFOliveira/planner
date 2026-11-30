@@ -1,0 +1,31 @@
+{
+  "db_name": "MySQL",
+  "query": "SELECT t.`id` AS `id: u32` FROM `planner`.`audit_log` AS t WHERE t.`id` = ?",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id: u32",
+        "type_info": {
+          "type": "Int24",
+          "flags": "NOT_NULL | PRIMARY_KEY | UNSIGNED | AUTO_INCREMENT",
+          "collation": 63,
+          "max_size": 8
+        },
+        "origin": {
+          "Table": {
+            "table": "planner.audit_log",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "fd5a8752c7157d9abee73be3f3c92877b8d1d59e2d77b9e4c5e9c501d0268de2"
+}

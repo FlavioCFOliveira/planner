@@ -1,7 +1,7 @@
 ---
 title: Users and identity
 status: draft
-last-reviewed: 2026-11-23
+last-reviewed: 2026-11-30
 related: [actors-and-roles.md, cli-authentication.md, multi-project.md]
 ---
 
@@ -39,6 +39,7 @@ planner delegates registration and login to an external Identity Provider and ke
 ### Deactivation
 
 - FR-IDN-010: The system SHALL allow a platform administrator to deactivate a user.
+- FR-IDN-028: IF a request would deactivate a user who is already deactivated, THEN the system SHALL refuse it.
 - FR-IDN-011: The system SHALL NOT allow users to be deleted.
 - FR-IDN-018: IF a request would deactivate a user who is the last `owner` of any project, THEN the system SHALL refuse it until another `owner` exists in each such project (FR-ACC-014).
 - FR-IDN-019: WHEN a platform administrator is deactivated, the system SHALL keep the user's platform administrator status.
@@ -47,6 +48,7 @@ planner delegates registration and login to an external Identity Provider and ke
 - FR-IDN-013: WHEN a user is deactivated, the comments and audit log entries attributed to the user SHALL remain attributed to the user.
 - FR-IDN-014: WHILE a user is deactivated, the system SHALL NOT allow the user to log in to the WEBSITE or to issue tokens.
 - FR-IDN-015: The system SHALL allow a platform administrator to reactivate a deactivated user.
+- FR-IDN-029: IF a request would reactivate a user who is active (not deactivated), THEN the system SHALL refuse it.
 - FR-IDN-016: WHEN a user is reactivated, the system SHALL NOT restore the user's previous project roles or tokens.
 
 ## Business Rules
@@ -81,6 +83,8 @@ User profile:
 - Given a user, when they set a `displayname` of 201 characters, then the request is refused.
 - Given a user, when they set a `name` of 65 characters, or a valid `email` of 65 characters, then the request is refused; when they set a `name` of 64 characters, then it is accepted.
 - Given a person whose IdP `name` is 70 characters long and whose IdP `email` is absent, when they log in for the first time, then the login succeeds, the profile `name` holds the first 64 characters of the IdP `name`, and the profile `email` is absent.
+- Given a deactivated user, when an administrator tries to deactivate the user again, then the request is refused (FR-IDN-028).
+- Given an active user, when an administrator tries to reactivate the user, then the request is refused (FR-IDN-029).
 
 ## Glossary References
 

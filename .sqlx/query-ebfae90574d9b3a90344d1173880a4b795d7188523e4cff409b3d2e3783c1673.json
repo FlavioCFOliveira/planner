@@ -1,0 +1,31 @@
+{
+  "db_name": "MySQL",
+  "query": "SELECT g.`token_id` AS `token_id: u32` FROM `planner`.`token_grants` AS g WHERE g.`project_id` = ? ORDER BY g.`token_id` ASC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "token_id: u32",
+        "type_info": {
+          "type": "Int24",
+          "flags": "NOT_NULL | PRIMARY_KEY | UNSIGNED | NO_DEFAULT_VALUE",
+          "collation": 63,
+          "max_size": 8
+        },
+        "origin": {
+          "Table": {
+            "table": "planner.token_grants",
+            "name": "token_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "ebfae90574d9b3a90344d1173880a4b795d7188523e4cff409b3d2e3783c1673"
+}

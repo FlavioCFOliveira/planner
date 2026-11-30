@@ -1,0 +1,648 @@
+//! `WorkItemRepository` on the real storage (task #45; DA3, T2, LA16, LA19; BR-CLS-001,
+//! FR-SPR-009, FR-REL-005, FR-WI-021).
+
+#![allow(
+    clippy::too_many_lines,
+    reason = "each test is one storage scenario, read top to bottom"
+)]
+
+mod support_repo;
+
+use planner_data::capabilities::{
+    ICreateRepository, IDeleteRepository, IReadRepository, IUpdateRepository,
+};
+use planner_data::error::ForeignKeyKind;
+use planner_data::page::{LockMode, Order, PageRequest};
+use planner_data::repositories::{IWorkItemRepository, WorkItemFilter};
+use planner_data_mariadb::repositories::project::WorkItemRepository;
+use planner_data_mariadb::validation::{RULE_DATE_RANGE, RULE_LIMIT};
+use planner_domain::entities::{NewWorkItem, ParentRef, WorkItem};
+use planner_domain::enums::WorkItemKind;
+use planner_domain::ids::{ReleaseId, SprintId, WorkItemId};
+use planner_domain::values::{LongText, Title};
+use support_repo::{
+    Env, MEDIUMINT_MAX, assert_fk, assert_invalid, assert_other, create_release, create_sprint,
+    database, date, dt, new_work_item, set_auto_increment,
+};
+
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "every caller passes it where an `Option<ParentRef>` is expected"
+)]
+fn parent(id: WorkItemId, kind: WorkItemKind) -> Option<ParentRef> {
+    Some(ParentRef { id, kind })
+}
+
+fn ids(items: &[WorkItem]) -> Vec<WorkItemId> {
+    items.iter().map(|w| w.id).collect()
+}
+
+fn page(after: Option<WorkItemId>, limit: u16, order: Order) -> PageRequest<WorkItemId> {
+    PageRequest {
+        after,
+        limit,
+        order,
+    }
+}
+
+fn restore(
+    id: WorkItemId,
+    kind: WorkItemKind,
+    parent: Option<ParentRef>,
+    sprint: Option<SprintId>,
+    release: Option<ReleaseId>,
+) -> WorkItem {
+    WorkItem::restore(
+        id,
+        kind,
+        Title::new("t").expect("valid"),
+        LongText::new("d").expect("valid"),
+        parent,
+        None,
+        None,
+        None,
+        None,
+        sprint,
+        release,
+    )
+}
+
+#[tokio::test]
+async fn read_create_update_delete_filters_and_list_all() {
+    let (env, p) = Env::project().await;
+    let repo = WorkItemRepository::new(env.pool.clone());
+    let sprint = create_sprint(&env, &p, "S").await;
+    let release = create_release(&env, &p, "R").await;
+    let create = |new: NewWorkItem| {
+        let repo = repo.clone();
+        let p = p.clone();
+        async move { repo.create(None, &p, &new).await.expect("create") }
+    };
+
+    let epic = create(new_work_item(
+        WorkItemKind::Epic,
+        "epic",
+        None,
+        None,
+        Some(release),
+    ))
+    .await;
+    let feature = create(new_work_item(
+        WorkItemKind::Feature,
+        "feature",
+        parent(epic, WorkItemKind::Epic),
+        None,
+        None,
+    ))
+    .await;
+    let story = create(new_work_item(
+        WorkItemKind::UserStory,
+        "story",
+        parent(feature, WorkItemKind::Feature),
+        Some(sprint),
+        Some(release),
+    ))
+    .await;
+    let full = NewWorkItem::new(
+        WorkItemKind::Task,
+        Title::new(&"T".repeat(200)).expect("200 characters"),
+        LongText::new("ação 日本").expect("valid"),
+        parent(story, WorkItemKind::UserStory),
+        Some(date(2026, 12, 1)),
+        Some(date(2026, 12, 9)),
+        Some(dt(2026, 12, 1, 8, 30, 0)),
+        Some(sprint),
+        None,
+    )
+    .expect("valid");
+    let task = create(full.clone()).await;
+    let issue = create(new_work_item(
+        WorkItemKind::Issue,
+        "issue",
+        None,
+        Some(sprint),
+        None,
+    ))
+    .await;
+
+    let got = repo
+        .get(None, &p, &task)
+        .await
+        .expect("get")
+        .expect("exists");
+    assert_eq!(got.kind(), WorkItemKind::Task);
+    assert_eq!(got.title.as_str(), "T".repeat(200));
+    assert_eq!(got.desc.as_str(), "ação 日本");
+    assert_eq!(got.parent(), parent(story, WorkItemKind::UserStory));
+    assert_eq!(
+        (got.planstart, got.planend, got.starteddt),
+        (full.planstart(), full.planend(), full.starteddt())
+    );
+    assert_eq!(
+        (got.closeddt(), got.sprint(), got.release()),
+        (None, Some(sprint), None)
+    );
+    let missing = WorkItemId::new(9_999).expect("in range");
+    assert!(repo.get(None, &p, &missing).await.expect("get").is_none());
+    assert!(repo.exists(None, &p, &issue).await.expect("exists"));
+    assert!(!repo.exists(None, &p, &missing).await.expect("exists"));
+
+    // Foreign keys.
+    assert_fk(
+        repo.create(
+            None,
+            &p,
+            &new_work_item(WorkItemKind::Task, "t", None, Some(SprintId::new(99)), None),
+        )
+        .await,
+        "fk_work_items_sprint",
+        ForeignKeyKind::Missing,
+    );
+    assert_fk(
+        repo.create(
+            None,
+            &p,
+            &new_work_item(
+                WorkItemKind::Task,
+                "t",
+                None,
+                None,
+                Some(ReleaseId::new(99)),
+            ),
+        )
+        .await,
+        "fk_work_items_release",
+        ForeignKeyKind::Missing,
+    );
+    // The composite parent key (id, kind) must exist: a wrong kind is a missing parent.
+    assert_fk(
+        repo.create(
+            None,
+            &p,
+            &new_work_item(
+                WorkItemKind::Task,
+                "t",
+                parent(feature, WorkItemKind::UserStory),
+                None,
+                None,
+            ),
+        )
+        .await,
+        "fk_work_items_parent",
+        ForeignKeyKind::Missing,
+    );
+
+    // Update through the domain methods, then close and reopen.
+    let mut changed = got.clone();
+    changed.title = Title::new("renamed").expect("valid");
+    changed.set_sprint(None).expect("sprint");
+    changed.set_release(Some(release)).expect("release");
+    changed.close(dt(2026, 12, 10, 17, 0, 0)).expect("close");
+    assert!(repo.update(None, &p, &changed).await.expect("update"));
+    assert!(
+        repo.update(None, &p, &changed)
+            .await
+            .expect("unchanged update")
+    );
+    assert_eq!(
+        repo.get(None, &p, &task).await.expect("get").as_ref(),
+        Some(&changed)
+    );
+    let mut reopened = changed.clone();
+    reopened.reopen().expect("reopen");
+    assert!(repo.update(None, &p, &reopened).await.expect("reopen"));
+    assert!(repo.update(None, &p, &changed).await.expect("close again"));
+    assert!(
+        !repo
+            .update(
+                None,
+                &p,
+                &restore(missing, WorkItemKind::Task, None, None, None)
+            )
+            .await
+            .expect("update missing")
+    );
+
+    // Filters (task is closed, in the Release, no Sprint).
+    let filtered = |filter: WorkItemFilter| {
+        let repo = repo.clone();
+        let p = p.clone();
+        async move {
+            ids(&repo
+                .list(None, &p, &filter, &page(None, 50, Order::Asc))
+                .await
+                .expect("list")
+                .items)
+        }
+    };
+    assert_eq!(
+        filtered(WorkItemFilter {
+            sprint: Some(sprint),
+            ..WorkItemFilter::default()
+        })
+        .await,
+        [story, issue]
+    );
+    assert_eq!(
+        filtered(WorkItemFilter {
+            release: Some(release),
+            ..WorkItemFilter::default()
+        })
+        .await,
+        [epic, story, task]
+    );
+    assert_eq!(
+        filtered(WorkItemFilter {
+            release: Some(release),
+            open_only: true,
+            ..WorkItemFilter::default()
+        })
+        .await,
+        [epic, story]
+    );
+    assert_eq!(
+        filtered(WorkItemFilter {
+            parent: Some(story),
+            ..WorkItemFilter::default()
+        })
+        .await,
+        [task]
+    );
+    assert_eq!(
+        filtered(WorkItemFilter {
+            kind: Some(WorkItemKind::Issue),
+            ..WorkItemFilter::default()
+        })
+        .await,
+        [issue]
+    );
+    assert_eq!(
+        filtered(WorkItemFilter {
+            open_only: true,
+            ..WorkItemFilter::default()
+        })
+        .await,
+        [epic, feature, story, issue]
+    );
+
+    // Pages and list_all.
+    let first = repo
+        .list(
+            None,
+            &p,
+            &WorkItemFilter::default(),
+            &page(None, 2, Order::Asc),
+        )
+        .await
+        .expect("page");
+    assert_eq!(
+        (ids(&first.items), first.next),
+        (vec![epic, feature], Some(feature))
+    );
+    let desc = repo
+        .list(
+            None,
+            &p,
+            &WorkItemFilter::default(),
+            &page(Some(story), 5, Order::Desc),
+        )
+        .await
+        .expect("page");
+    assert_eq!((ids(&desc.items), desc.next), (vec![feature, epic], None));
+    assert_invalid(
+        repo.list(
+            None,
+            &p,
+            &WorkItemFilter::default(),
+            &page(None, 0, Order::Asc),
+        )
+        .await,
+        "work_items",
+        "limit",
+        RULE_LIMIT,
+    );
+    assert_eq!(
+        ids(&repo
+            .list_all(None, &p, &WorkItemFilter::default())
+            .await
+            .expect("all")),
+        [epic, feature, story, task, issue]
+    );
+    assert_eq!(
+        ids(&repo
+            .list_all(
+                None,
+                &p,
+                &WorkItemFilter {
+                    sprint: Some(sprint),
+                    open_only: true,
+                    ..WorkItemFilter::default()
+                }
+            )
+            .await
+            .expect("all")),
+        [story, issue]
+    );
+
+    // Delete: a parent with children is referenced; clearing the children's parent frees it.
+    assert_fk(
+        repo.delete(None, &p, &feature).await,
+        "fk_work_items_parent",
+        ForeignKeyKind::Referenced,
+    );
+    repo.clear_parent_of_children(None, &p, feature)
+        .await
+        .expect("clear parent");
+    assert_eq!(
+        repo.get(None, &p, &story)
+            .await
+            .expect("get")
+            .expect("exists")
+            .parent(),
+        None
+    );
+    assert!(repo.delete(None, &p, &feature).await.expect("delete"));
+    assert!(!repo.delete(None, &p, &feature).await.expect("delete again"));
+}
+
+#[tokio::test]
+async fn locking_methods_and_transactions() {
+    let (env, p) = Env::project().await;
+    let repo = WorkItemRepository::new(env.pool.clone());
+    let sprint = create_sprint(&env, &p, "S").await;
+    let release = create_release(&env, &p, "R").await;
+    let story = repo
+        .create(
+            None,
+            &p,
+            &new_work_item(
+                WorkItemKind::UserStory,
+                "s",
+                None,
+                Some(sprint),
+                Some(release),
+            ),
+        )
+        .await
+        .expect("create");
+    let mut children = Vec::new();
+    for _ in 0..3 {
+        children.push(
+            repo.create(
+                None,
+                &p,
+                &new_work_item(
+                    WorkItemKind::Task,
+                    "t",
+                    parent(story, WorkItemKind::UserStory),
+                    Some(sprint),
+                    Some(release),
+                ),
+            )
+            .await
+            .expect("create"),
+        );
+    }
+    // Close the middle child: the lock methods return open Work Items only.
+    let mut closed_child = repo
+        .get(None, &p, &children[1])
+        .await
+        .expect("get")
+        .expect("exists");
+    closed_child.close(dt(2026, 12, 1, 0, 0, 0)).expect("close");
+    assert!(repo.update(None, &p, &closed_child).await.expect("update"));
+
+    let mut tx = env.begin().await;
+    assert_eq!(
+        repo.lock_open_children(&mut tx, &p, story, LockMode::Shared)
+            .await
+            .expect("children"),
+        [children[0], children[2]]
+    );
+    assert_eq!(
+        repo.lock_open_of_sprint(&mut tx, &p, sprint, LockMode::Exclusive)
+            .await
+            .expect("of sprint"),
+        [story, children[0], children[2]]
+    );
+    assert_eq!(
+        repo.lock_open_of_release(&mut tx, &p, release, LockMode::Shared)
+            .await
+            .expect("of release"),
+        [story, children[0], children[2]]
+    );
+    support_repo::assert_empty(
+        &repo
+            .lock_open_children(&mut tx, &p, children[0], LockMode::Exclusive)
+            .await
+            .expect("no children"),
+    );
+    assert_eq!(
+        ids(&repo
+            .list_locked(
+                &mut tx,
+                &p,
+                &WorkItemFilter {
+                    parent: Some(story),
+                    ..WorkItemFilter::default()
+                },
+                LockMode::Exclusive
+            )
+            .await
+            .expect("list locked")),
+        children,
+        "parent selects every child, open and closed"
+    );
+    assert!(
+        repo.get_locked(&mut tx, &p, &story, LockMode::Exclusive)
+            .await
+            .expect("get locked")
+            .is_some()
+    );
+    repo.clear_parent_of_children(Some(&mut tx), &p, story)
+        .await
+        .expect("clear in tx");
+    support_repo::assert_empty(
+        &repo
+            .list_all(
+                Some(&mut tx),
+                &p,
+                &WorkItemFilter {
+                    parent: Some(story),
+                    ..WorkItemFilter::default()
+                },
+            )
+            .await
+            .expect("all"),
+    );
+    env.rollback(tx).await;
+    assert_eq!(
+        ids(&repo
+            .list_all(
+                None,
+                &p,
+                &WorkItemFilter {
+                    parent: Some(story),
+                    ..WorkItemFilter::default()
+                }
+            )
+            .await
+            .expect("all")),
+        children,
+        "rolled back"
+    );
+}
+
+#[tokio::test]
+async fn column_and_row_rules_are_checked_before_any_statement() {
+    let (env, p) = Env::project().await;
+    let repo = WorkItemRepository::new(env.pool.clone());
+    let closed = WorkItemRepository::new(env.closed_pool().await);
+    let sprint = create_sprint(&env, &p, "S").await;
+    let release = create_release(&env, &p, "R").await;
+    let epic = repo
+        .create(
+            None,
+            &p,
+            &new_work_item(WorkItemKind::Epic, "e", None, None, None),
+        )
+        .await
+        .expect("create");
+    let task = repo
+        .create(
+            None,
+            &p,
+            &new_work_item(WorkItemKind::Task, "t", None, None, None),
+        )
+        .await
+        .expect("create");
+
+    // DATE / DATETIME boundaries.
+    let mut bounds = repo
+        .get(None, &p, &task)
+        .await
+        .expect("get")
+        .expect("exists");
+    bounds.planstart = Some(date(1000, 1, 1));
+    bounds.planend = Some(date(9999, 12, 31));
+    bounds.starteddt = Some(dt(1000, 1, 1, 0, 0, 0));
+    bounds.close(dt(9999, 12, 31, 23, 59, 59)).expect("close");
+    assert!(repo.update(None, &p, &bounds).await.expect("bounds"));
+    assert_eq!(
+        repo.get(None, &p, &task).await.expect("get").as_ref(),
+        Some(&bounds)
+    );
+
+    // Rows the domain constructors refuse but `restore` builds: the row rules refuse them.
+    let epic_in_sprint = restore(epic, WorkItemKind::Epic, None, Some(sprint), None);
+    let issue_in_release = restore(task, WorkItemKind::Issue, None, None, Some(release));
+    let wrong_parent = restore(
+        task,
+        WorkItemKind::Task,
+        parent(epic, WorkItemKind::Epic),
+        None,
+        None,
+    );
+    let mut early = repo
+        .get(None, &p, &task)
+        .await
+        .expect("get")
+        .expect("exists");
+    early.planstart = Some(date(999, 12, 31));
+    let mut early_start = repo
+        .get(None, &p, &task)
+        .await
+        .expect("get")
+        .expect("exists");
+    early_start.starteddt = Some(dt(999, 1, 1, 0, 0, 0));
+    for r in [&repo, &closed] {
+        assert_invalid(
+            r.update(None, &p, &epic_in_sprint).await,
+            "work_items",
+            "sprint_id",
+            "ck_work_items_sprint_kind",
+        );
+        assert_invalid(
+            r.update(None, &p, &issue_in_release).await,
+            "work_items",
+            "release_id",
+            "ck_work_items_release_kind",
+        );
+        assert_invalid(
+            r.update(None, &p, &wrong_parent).await,
+            "work_items",
+            "parent_kind",
+            "ck_work_items_hierarchy",
+        );
+        assert_invalid(
+            r.update(None, &p, &early).await,
+            "work_items",
+            "planstart",
+            RULE_DATE_RANGE,
+        );
+        assert_invalid(
+            r.update(None, &p, &early_start).await,
+            "work_items",
+            "starteddt",
+            RULE_DATE_RANGE,
+        );
+    }
+    assert_other(closed.get(None, &p, &task).await);
+}
+
+#[tokio::test]
+async fn mediumint_ids_above_255_round_trip() {
+    let (env, p) = Env::project().await;
+    let repo = WorkItemRepository::new(env.pool.clone());
+    set_auto_increment(&env, &database(&p), "work_items", MEDIUMINT_MAX - 1).await;
+    let story = repo
+        .create(
+            None,
+            &p,
+            &new_work_item(WorkItemKind::UserStory, "s", None, None, None),
+        )
+        .await
+        .expect("create");
+    let task = repo
+        .create(
+            None,
+            &p,
+            &new_work_item(
+                WorkItemKind::Task,
+                "t",
+                parent(story, WorkItemKind::UserStory),
+                None,
+                None,
+            ),
+        )
+        .await
+        .expect("create");
+    assert_eq!(
+        (story.get(), task.get()),
+        (MEDIUMINT_MAX - 1, MEDIUMINT_MAX)
+    );
+    let got = repo
+        .get(None, &p, &task)
+        .await
+        .expect("get")
+        .expect("exists");
+    assert_eq!(got.parent(), parent(story, WorkItemKind::UserStory));
+    let page = repo
+        .list(
+            None,
+            &p,
+            &WorkItemFilter::default(),
+            &page(None, 1, Order::Asc),
+        )
+        .await
+        .expect("list");
+    assert_eq!((ids(&page.items), page.next), (vec![story], Some(story)));
+    let mut tx = env.begin().await;
+    assert_eq!(
+        repo.lock_open_children(&mut tx, &p, story, LockMode::Shared)
+            .await
+            .expect("children"),
+        [task]
+    );
+    env.rollback(tx).await;
+}

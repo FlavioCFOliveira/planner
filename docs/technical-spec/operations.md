@@ -23,19 +23,23 @@ Build artefacts, deployment, configuration, observability and backup of the serv
 | O6 | The OCI image sets `PLANNER_LISTEN_ADDR=0.0.0.0:8080` in its environment. The Linux binary keeps the default `127.0.0.1:8080`. The operator MAY override either. | With the loopback default, the port the image exposes is unreachable from outside the container. | U (2026-11-30) |
 | O7 | The OCI image keeps the loopback default of `PLANNER_TRUSTED_PROXIES`. When running the container, the operator MUST set it to the reverse proxy's address. | A broad default range is rejected: any host in it could spoof `X-Forwarded-For`. | U (2026-11-30) |
 | O8 | Licence allow-list of the build, checked by `cargo-deny` 0.22.0 `[licenses] allow` (a dependency whose licence expression none of these satisfies fails the check) [S67]: `MIT`, `Apache-2.0`, `BSD-2-Clause`, `BSD-3-Clause`, `ISC`, `Unicode-3.0`, `Zlib`, `CDLA-Permissive-2.0`. | `CDLA-Permissive-2.0` is the licence of `webpki-roots` 1.0.x (Mozilla CA bundle data), which `sqlx` 0.9.1 pulls through feature `tls-rustls` (= `tls-rustls-ring` → `tls-rustls-ring-webpki`) [S66]. | U (2026-11-30) |
+| O9 | The operator script that creates the three accounts (runtime, migration, provisioning) takes the account host as a parameter, with no default. The operator restricts it to the planner server's address. The runbook documents it. | Each account accepts connections only from the planner server. | U (2026-11-30) |
+| O10 | Development environment (`dev/compose.yaml`, MariaDB container published only on the host's loopback address `127.0.0.1`, port 3307; no other host address is bound) and the `planner-testkit` test container (ephemeral, local; [testing.md](testing.md#decisions) T5) only: the three accounts use host `'%'` and `PLANNER_DB_RUNTIME_HOST=%`. Production follows O9. | Connections reach either container through the Docker bridge, whose address is not fixed (Compose can change it; each test container is new), so no fixed host can be named. | U (2026-11-30) |
+| O11 | The server refuses to start when `PLANNER_DB_RUNTIME_USER` or `PLANNER_DB_RUNTIME_HOST` contains `'`, `\` or a control character. Enforced in two places: `planner-server` checks both values when it loads the configuration and refuses to start; the data layer (`planner-data-mariadb`) checks them again whenever it renders a GRANT or REVOKE template, and refuses to render. (Placement: U, 2026-11-30.) | Both are substituted into the text of GRANT and REVOKE steps (D27), which take no bound parameters, so these characters could break or alter the statement. | U (2026-11-30) |
+| O12 | No MariaDB service creates `planner`: the development Compose file and the CI MariaDB service do not set `MARIADB_DATABASE`. `planner` is created only by the operator script, with the D3 `CREATE DATABASE` statement ([database-schema.md](database-schema.md#decisions)). | A database pre-created by the image takes the server default collation `utf8mb4_uca1400_ai_ci`, not D3's, and its tables inherit it; the committed schema dumps record these collations ([architecture.md](architecture.md#code-generation) CG3, CG4). | U (2026-11-30) |
 
 ## Packaging
 
 | Artefact | Content |
 |----------|---------|
-| OCI image | The server binary; runs as a non-root user; exposes the listen port (O6); the photo directory is a mounted volume. |
+| OCI image | The server binary; runs as a non-root user; exposes the listen port (O6); the photo directory is a mounted volume. The builder stage installs `tpl` 0.1.3 and verifies it against the SHA-256 hash pinned in the `Dockerfile` before building ([architecture.md](architecture.md#code-generation) CG1, CG5). |
 | Linux binary | The server binary, plus an example systemd unit that sets `Restart=on-failure`, which restarts on a non-zero exit [S47] (the startup sequence relies on it, [architecture.md](architecture.md#startup-sequence)), reads an `EnvironmentFile` [S47], and runs as a dedicated user owning the photo directory. |
 | CLI | The `planner` binary ([cli.md](cli.md)). Distribution channels are not specified. |
 
 ## Deployment
 
 1. MariaDB ≥ 11.8 with the [required server settings](database-schema.md#required-server-settings).
-2. The operator creates the database `planner` and the three accounts with the account-level grants of [database-schema.md](database-schema.md#privileges). Nothing else: at first start the application performs the initial setup (tables, indexes, runtime grants, default rows) through the migration account, and at every later start it applies the pending migrations ([database-schema.md](database-schema.md#schema-versioning), D16, D19).
+2. The operator creates the database `planner` and the three accounts, with the host of O9 and the account-level grants of [database-schema.md](database-schema.md#privileges). Nothing else: at first start the application performs the initial setup (tables, indexes, runtime grants, default rows) through the migration account, and at every later start it applies the pending migrations ([database-schema.md](database-schema.md#schema-versioning), D16, D19).
 3. A reverse proxy terminates TLS and forwards to `PLANNER_LISTEN_ADDR`, appending `X-Forwarded-For` and setting `X-Forwarded-Proto` ([security.md](security.md#reverse-proxy-and-client-address)). `PLANNER_TRUSTED_PROXIES` lists the proxy's address (O7). The proxy does not expose `/health` and `/ready` publicly.
 4. An OIDC client registered at the provider with redirect URI `PLANNER_PUBLIC_URL/auth/callback`.
 5. Start the server. Migrations and recovery run before it listens.
@@ -50,7 +54,8 @@ Every value the server reads. "Secret" values accept the `_FILE` form (O5). Defa
 | `PLANNER_PUBLIC_URL` | Public `https` origin; OIDC redirect base and `Origin` check | required | SE1, SE3 |
 | `PLANNER_TRUSTED_PROXIES` | CIDR list | `127.0.0.1/32,::1/128` (B) | SE6, O7 |
 | `PLANNER_DB_HOST`, `PLANNER_DB_PORT` | MariaDB address | required; `3306` | NFR-ARCH-004 |
-| `PLANNER_DB_RUNTIME_USER`, `PLANNER_DB_RUNTIME_PASSWORD` (secret) | Runtime account | required | D17 |
+| `PLANNER_DB_RUNTIME_USER`, `PLANNER_DB_RUNTIME_PASSWORD` (secret) | Runtime account | required | D17, O11 (user) |
+| `PLANNER_DB_RUNTIME_HOST` | Host part of the runtime account, as created by the operator (O9; development and test container: O10); used in GRANT and REVOKE ([database-schema.md](database-schema.md#privileges)) | required (U, 2026-11-30) | D19, D27, O9, O10, O11 |
 | `PLANNER_DB_PROVISIONING_USER`, `PLANNER_DB_PROVISIONING_PASSWORD` (secret) | Provisioning account | required | D17 |
 | `PLANNER_DB_MIGRATION_USER`, `PLANNER_DB_MIGRATION_PASSWORD` (secret) | Migration account | required | D17 |
 | `PLANNER_DB_POOL_MAX` | Pool maximum | `32` (B) | DA5 |
@@ -108,14 +113,14 @@ Every migration run writes structured lines (O2) with `target = "planner::migrat
 | `app_version` | the running binary's version |
 | `from_version`, `target_version` | the database's version when the run started and the version expected |
 | `migration`, `migration_name`, `migration_app_version` | the failing migration |
-| `step`, `steps_total`, `step_kind` | the failing step (`ddl`, `grant`, `dml`) |
+| `step`, `steps_total`, `step_kind` | the failing step; `step_kind` is `ddl`, `grant` or `dml`, and is omitted when the step does not exist in the catalogue (U, 2026-11-30) |
 | `statement` | the SQL text of the failing statement (catalogue SQL is static and contains no secret) |
 | `db_error_code`, `sqlstate`, `db_message` | from the MariaDB error [S26] |
 | `transaction` | `rolled_back` (DML), `statement_reversed` (atomic DDL), or `not_transactional` (GRANT, idempotent) |
 | `state_left` | `version` and `step` now recorded in `schema_version` |
 | `remediation` | fixed text: the step is pending and the next start retries it; fix the cause reported in `db_message` (privileges, data rejected by the step, server settings), then restart |
 
-The same summary (code, SQLSTATE, message, step) is stored in `schema_migrations.last_error` when possible. The process then exits non-zero (D22). The log line is written before exit, so it is the last line of the run.
+The same summary (code, SQLSTATE, message, step) is stored in `schema_migrations.last_error` when possible, truncated to the column's 65,535 bytes ([database-schema.md](database-schema.md#history-d21)); this line keeps the full text. The process then exits non-zero (D22). The log line is written before exit, so it is the last line of the run.
 
 ## Backup and restore
 

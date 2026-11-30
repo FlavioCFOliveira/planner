@@ -9,7 +9,7 @@ related: [domain-model.md, data-integrity-and-concurrency.md, architecture.md, s
 
 ## Overview
 
-Persistence is MariaDB (NFR-ARCH-004). It uses one central database, `planner` (FR-PRJ-003), and one database per project, `planner_<project>` (FR-PRJ-002, FR-PRJ-004). Access is through sqlx with hand-written SQL ([architecture.md](architecture.md#database-access)).
+Persistence is MariaDB (NFR-ARCH-004). It uses one central database, `planner` (FR-PRJ-003), and one database per project, `planner_<project>` (FR-PRJ-002, FR-PRJ-004). Access is through sqlx with explicit SQL, no ORM ([architecture.md](architecture.md#decisions) A3).
 
 ## Decisions
 
@@ -30,6 +30,7 @@ Decider key: [README.md](README.md#conventions). **[S22]** = local test on Maria
 | D11 | Project database name = `planner_` + project name, at most 58 characters. | The identifier limit is 64 characters [S12]. FR-PRJ-005 caps the name at 50. | B |
 | D12 | Boolean columns are `TINYINT UNSIGNED` (1 byte) with `CHECK (col IN (0,1))`. Every numeric column is `UNSIGNED`: no column holds negative values. | `BOOL` is a synonym for signed `TINYINT(1)` and does not restrict the range by itself [S20]; `UNSIGNED` states that no negative value is meaningful and doubles the positive range at the same size. | B |
 | D13 | Every `REGEXP` in a CHECK starts with `(?-i)`. | `REGEXP` is case-insensitive except on binary strings. `(?-i)` forces a case-sensitive match [S17]. | B |
+| D28 | A `REGEXP` in a CHECK that must match the whole value ends with `(?!.)` under `(?s)`, never with `$`: `(?-i)(?s)^…(?!.)`. `ck_users_idp_subject` needs no anchor at the end, because `[^ -~]` refuses a newline anywhere. | By default `^` and `$` mean `\A` and `\Z`, and `\Z` also matches before a newline at the end of the subject [S72], so `^…$` accepts a value ending in a newline [S74]. With `(?s)` the dot matches newline characters, so the negative lookahead `(?!.)` holds only at the absolute end [S72, S74]. `\z` would also anchor there [S72], but a backslash in a string literal must be doubled unless `NO_BACKSLASH_ESCAPES` is set [S72], so the stored pattern would depend on the `sql_mode` of the migration session; `(?!.)` needs no backslash. | U (2026-11-30) |
 | D14 | `CHECK` is used for row-local rules. An expression that evaluates to NULL passes. | A row is rejected only when an expression returns false. NULL acceptance is shown by example [S3]. | B |
 | D15 | Each database has a `schema_version` table and a `schema_migrations` history table (D21). Migrations run over the central database and every project database. | Project databases are created at runtime (FR-PRJ-002) and must stay structurally identical. | B |
 | D16 | Migrations run automatically at server startup, before requests are accepted: the initial setup of an empty database and every pending migration, sequentially, from the database's version to the binary's, whatever the number of application versions skipped. Each migration is a list of idempotent steps; `schema_version` records the version and the completed step, so a re-run resumes ([Schema versioning](#schema-versioning)). | The application, not the operator, owns schema changes (U, 2026-11-24). DDL commits implicitly [S13], so a migration cannot be one transaction; D20 makes each step transactional instead. | U |
@@ -41,7 +42,9 @@ Decider key: [README.md](README.md#conventions). **[S22]** = local test on Maria
 | D23 | The binary declares explicitly the schema version it expects, one constant per catalogue: `CENTRAL_SCHEMA_VERSION` and `PROJECT_SCHEMA_VERSION`. From it and the version found in a database, the application computes the pending migrations (`found + 1 ..= expected`) and their order (ascending number). | The expected version is a stated fact of each release, not a value inferred at runtime. | U (2026-11-24) |
 | D24 | The schema check runs at startup, exactly once per process, before the listener starts. No schema check or migration runs afterwards (requests, periodic tasks and `/ready` never re-check). If the schema cannot be evolved to the expected version, or any error occurs while evolving it, the startup fails with an explicit, detailed log (D22). | One controlled point of change; a running server never alters its own schema. | U (2026-11-24) |
 | D25 | Backups are the operator's responsibility, not the application's. Every migration assumes the operator took a backup beforehand; the application neither takes nor verifies one. | User's decision; the application has no access to the database host's files ([operations.md](operations.md#backup-and-restore)). | U (2026-11-24) |
-| D19 | The migration account issues the runtime account's table-level grants as migration steps, in `planner` (including the initial schema) and in every project database. | Table privileges other than `CREATE` can be granted only on existing tables [S13]; the account that creates a table is the one able to grant on it at that moment. One account owns every schema change. | U |
+| D19 | The migration account issues the runtime account's table-level grants (account named as in [Privileges](#privileges)) as migration steps, in `planner` (including the initial schema) and in every project database. | Table privileges other than `CREATE` can be granted only on existing tables [S13]; the account that creates a table is the one able to grant on it at that moment. One account owns every schema change. | U |
+| D26 | Initial setup of an empty central database runs the catalogue migrations. The migrator first bootstraps the database: `CREATE TABLE IF NOT EXISTS` for `schema_version` and `schema_migrations`, then the row `id = 1, version = 0, step = 0` in `schema_version` if absent. It then runs migrations 1 … expected step by step, like any migration, recording one `kind = 'migration'` row with its checksum per migration. `kind = 'baseline'` rows are written only by project provisioning ([Project creation](#project-creation)). A database whose only tables are `schema_version` and/or `schema_migrations`, with no `schema_version` row, is a bootstrap in progress: the migrator completes the bootstrap, idempotently, and continues with migration 1. Any other state without a `schema_version` row is unknown and refused (D22). | One code path builds and evolves the central schema, and every central history row is checksum-compared. A crash during the bootstrap is resumed like a crash in any step. | U (2026-11-30) |
+| D27 | A migration's checksum is the SHA-256 of the template text of its steps, before configured values are substituted. A configured value appears in the template as a placeholder, e.g. `'{runtime_user}'@'{runtime_host}'` for the runtime account in GRANT steps. | The checksum is identical on every installation, and changing a configured value, such as the runtime account name or host, is not a `checksum_mismatch`. | U (2026-11-30) |
 
 ### Required server settings
 
@@ -53,7 +56,7 @@ Decider key: [README.md](README.md#conventions). **[S22]** = local test on Maria
 | `innodb_snapshot_isolation` | Default `ON` since 11.6.2 [S14]. Kept. | The application retries on error 1020 ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#locking-protocol)). |
 | `innodb_lock_wait_timeout` (session) | `5` seconds, set by the server on every connection. Global default 50; Global and Session scope, dynamic [S14]. | A request waits at most 5 s for a row lock; error 1205 is then retried under L4 ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#locking-protocol)). 50 s would hold a request far beyond NFR-PERF-003. (U) |
 | `max_connections` | ≥ runtime pool maximum + 3. Default 151 [S11]. | The pool ([architecture.md](architecture.md#database-access)), the instance guard connection, and one migration and one provisioning connection. The default covers the default pool of 32. |
-| `table_definition_cache`, `table_open_cache` | Each ≥ the number of tables on the instance (13 per project + 8 central). Defaults 400 and 2,000 [S11]. (B) | NFR-PERF-001 requires ≥ 500 projects, that is ≥ 6,508 tables. Below that, table metadata is evicted and reloaded under normal traffic, against NFR-PERF-003. The performance test confirms the values ([testing.md](testing.md#performance-test)). |
+| `table_definition_cache`, `table_open_cache` | Each ≥ the number of tables on the instance (14 per project + 9 central, counting `schema_version` and `schema_migrations` in each database). Defaults 400 and 2,000 [S11]. (B) | NFR-PERF-001 requires ≥ 500 projects, that is ≥ 7,009 tables. Below that, table metadata is evicted and reloaded under normal traffic, against NFR-PERF-003. The performance test confirms the values ([testing.md](testing.md#performance-test)). |
 
 ## Central database `planner`
 
@@ -72,8 +75,8 @@ CREATE TABLE schema_migrations (
   version     SMALLINT UNSIGNED NOT NULL PRIMARY KEY,   -- migration number
   name        VARCHAR(100)      NOT NULL,               -- catalogue name, e.g. 'add_board_limits'
   app_version VARCHAR(32)       NOT NULL,               -- release that introduced it (SemVer)
-  checksum    CHAR(64)          NOT NULL,               -- SHA-256 hex of the migration's steps
-  kind        ENUM('migration','baseline') NOT NULL,    -- baseline: schema built at this version by setup or provisioning
+  checksum    CHAR(64)          NOT NULL,               -- SHA-256 hex of the steps' template text (D27)
+  kind        ENUM('migration','baseline') NOT NULL,    -- baseline: schema built at this version by provisioning (D26)
   status      ENUM('running','applied','failed') NOT NULL,
   attempts    SMALLINT UNSIGNED NOT NULL DEFAULT 1,
   startdt     DATETIME          NOT NULL,               -- UTC, start of the last attempt
@@ -92,6 +95,8 @@ CREATE TABLE users (
   is_deactivated TINYINT UNSIGNED NOT NULL DEFAULT 0,
   PRIMARY KEY (id),
   UNIQUE KEY uq_users_idp_subject (idp_subject),
+  CONSTRAINT ck_users_idp_subject
+    CHECK (idp_subject <> '' AND idp_subject NOT REGEXP '(?-i)[^ -~]|^ | $'),
   CONSTRAINT ck_users_displayname    CHECK (displayname IS NULL OR displayname <> ''),
   CONSTRAINT ck_users_is_admin       CHECK (is_admin IN (0,1)),
   CONSTRAINT ck_users_is_deactivated CHECK (is_deactivated IN (0,1))
@@ -103,7 +108,7 @@ CREATE TABLE projects (
   state ENUM('provisioning','active','deleting') NOT NULL,
   PRIMARY KEY (id),
   UNIQUE KEY uq_projects_name (name),
-  CONSTRAINT ck_projects_name CHECK (name REGEXP '(?-i)^[a-z][a-z0-9_]{0,49}$')
+  CONSTRAINT ck_projects_name CHECK (name REGEXP '(?-i)(?s)^[a-z][a-z0-9_]{0,49}(?!.)')
 ) ENGINE=InnoDB;
 
 CREATE TABLE project_roles (
@@ -130,7 +135,7 @@ CREATE TABLE tokens (
   UNIQUE KEY uq_tokens_secret_hash (secret_hash),
   KEY ix_tokens_user (user_id),
   CONSTRAINT fk_tokens_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE RESTRICT,
-  CONSTRAINT ck_tokens_deviceid CHECK (deviceid REGEXP '(?-i)^[A-Za-z0-9]{24}$'),
+  CONSTRAINT ck_tokens_deviceid CHECK (deviceid REGEXP '(?-i)(?s)^[A-Za-z0-9]{24}(?!.)'),
   CONSTRAINT ck_tokens_expiry   CHECK (expiresdt > issueddt),
   CONSTRAINT ck_tokens_revoked  CHECK (revoked IN (0,1))
 ) ENGINE=InnoDB;
@@ -171,7 +176,7 @@ CREATE TABLE audit_log (
   KEY ix_audit_log_entity (entity, entityid),
   KEY ix_audit_log_createddt (createddt),
   CONSTRAINT ck_audit_log_deviceid
-    CHECK (deviceid = 'GUI' OR deviceid REGEXP '(?-i)^[A-Za-z0-9]{24}$')
+    CHECK (deviceid = 'GUI' OR deviceid REGEXP '(?-i)(?s)^[A-Za-z0-9]{24}(?!.)')
 ) ENGINE=InnoDB;
 ```
 
@@ -180,7 +185,7 @@ Column notes (central):
 | Column | Note |
 |--------|------|
 | `users.id` | The user `id` of FR-IDN-025, used for every external reference to a user (FR-IDN-026). |
-| `users.idp_subject` | The IdP user id (FR-IDN-003, BR-IDN-001): the OIDC `sub`, at most 255 ASCII characters and unique within its issuer [S21]. There is one IdP (FR-IDN-001), so the issuer is server configuration, not a per-row column: storing it would repeat the same value in every row. FR-ACC-012's configuration value is a `sub` of that issuer. It is internal and never returned by project-level operations, user search or token reads (FR-IDN-027). Supporting several IdPs later would need an issuer column and a migration. |
+| `users.idp_subject` | The IdP user id (FR-IDN-003, BR-IDN-001): the OIDC `sub`, unique within its issuer [S21]; 1–255 characters in 0x20–0x7E with no space at either end ([domain-model.md](domain-model.md#decisions) DM1). `ck_users_idp_subject` repeats DM1 (empty value; a character outside the range; a space at either end), as for the other machine identifiers; the data layer mirrors it (LA19). The length limit is `VARCHAR(255)`. There is one IdP (FR-IDN-001), so the issuer is server configuration, not a per-row column: storing it would repeat the same value in every row. FR-ACC-012's configuration value is a `sub` of that issuer. It is internal and never returned by project-level operations, user search or token reads (FR-IDN-027). Supporting several IdPs later would need an issuer column and a migration. |
 | `users.name`, `email` | `VARCHAR(64)`, the FR-IDN-022 maximum. At profile creation the application truncates an IdP value to its first 64 code points and keeps an absent value NULL (FR-IDN-023). It applies no other validation, so there is no `<> ''` CHECK. FR-IDN-022 is applied by the application on planner edits. |
 | `users.photo_key` | Key of the photo file (decision U): a random 128-bit value generated by planner on each upload, `BINARY(16)`. The file is named from it, and a new upload changes the key ([architecture.md](architecture.md#user-photo-storage)). |
 | `users.is_admin` | Administrator status survives deactivation (FR-IDN-019). |
@@ -303,8 +308,8 @@ CREATE TABLE tags (
   description MEDIUMTEXT NULL,
   PRIMARY KEY (id),
   UNIQUE KEY uq_tags_name_value (name, value),
-  CONSTRAINT ck_tags_name  CHECK (name REGEXP '(?-i)^[a-z0-9_-]{1,50}$'),
-  CONSTRAINT ck_tags_value CHECK (value = '' OR value REGEXP '(?-i)^[a-z0-9_-]{1,50}$'),
+  CONSTRAINT ck_tags_name  CHECK (name REGEXP '(?-i)(?s)^[a-z0-9_-]{1,50}(?!.)'),
+  CONSTRAINT ck_tags_value CHECK (value = '' OR value REGEXP '(?-i)(?s)^[a-z0-9_-]{1,50}(?!.)'),
   CONSTRAINT ck_tags_description CHECK (description IS NULL OR description <> '')
 ) ENGINE=InnoDB;
 
@@ -380,7 +385,7 @@ CREATE TABLE audit_log (
   KEY ix_audit_log_entity (entity, entityid),
   KEY ix_audit_log_createddt (createddt),
   CONSTRAINT ck_audit_log_deviceid
-    CHECK (deviceid = 'GUI' OR deviceid REGEXP '(?-i)^[A-Za-z0-9]{24}$')
+    CHECK (deviceid = 'GUI' OR deviceid REGEXP '(?-i)(?s)^[A-Za-z0-9]{24}(?!.)')
 ) ENGINE=InnoDB;
 ```
 
@@ -406,23 +411,25 @@ ENUM columns used in a composite FK (`kind`/`parent_kind`, `kind`/`blocker_kind`
 
 ## Privileges
 
-Three accounts (D17). Each is a separate credential in the server configuration ([operations.md](operations.md#configuration)).
+Three accounts (D17). Each is a separate credential in the server configuration ([operations.md](operations.md#configuration)). The operator creates them, restricted to the planner server's host ([operations.md](operations.md#decisions) O9). Every GRANT and REVOKE template names the runtime account `'{runtime_user}'@'{runtime_host}'`, filled from `PLANNER_DB_RUNTIME_USER` and `PLANNER_DB_RUNTIME_HOST` (D27; U, 2026-11-30).
 
 | Account | Grants | Used by |
 |---------|--------|---------|
 | Runtime | In `planner`, per table: `SELECT, INSERT, UPDATE, DELETE` on `users`, `projects`, `project_roles`, `tokens`, `token_grants`, `sessions`; `SELECT, INSERT` on `audit_log`; `SELECT` on `schema_version`. Granted by migration steps in `planner` (D19). In each `planner_<project>`, per table, granted by the provisioning account at creation and by migration steps for tables added later: `SELECT, INSERT, UPDATE, DELETE` on every table except `audit_log`, `schema_version` and `schema_migrations`; `SELECT, INSERT` on `audit_log`; `SELECT` on `schema_version`; nothing on `schema_migrations` (in either database). | The connection pool, which serves every request; the instance guard ([architecture.md](architecture.md#startup-sequence)), which needs no privilege [S48]. |
-| Provisioning | On `` `planner\_%`.* ``: `CREATE, DROP, SELECT, INSERT, UPDATE, DELETE` `WITH GRANT OPTION`. | Project creation, deletion and recovery ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#project-provisioning-and-deletion)). A connection is opened for each sequence and closed after it. |
-| Migration | On `planner`.* and on `` `planner\_%`.* ``: `CREATE, ALTER, DROP, INDEX`, and `SELECT, INSERT, UPDATE, DELETE` `WITH GRANT OPTION`. | Startup migration only, including the runtime grants on the tables it creates (D19). The connection is closed before requests are accepted ([Schema versioning](#schema-versioning)). |
+| Provisioning | On `` `planner\_%`.* ``: `CREATE, ALTER, DROP, SELECT, INSERT, UPDATE, DELETE` `WITH GRANT OPTION`. | Project creation, deletion and recovery ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#project-provisioning-and-deletion)). A connection is opened for each sequence and closed after it. |
+| Migration | On `planner`.* and on `` `planner\_%`.* ``: `CREATE, ALTER, DROP`, and `SELECT, INSERT, UPDATE, DELETE` `WITH GRANT OPTION`. No `INDEX` (U, 2026-11-30). | Startup migration only, including the runtime grants on the tables it creates (D19). The connection is closed before requests are accepted ([Schema versioning](#schema-versioning)). |
 
 Why each privilege is needed [S13, S23]:
 
 | Privilege | Account | Reason |
 |-----------|---------|--------|
 | `CREATE` (database level) | Provisioning | `CREATE DATABASE`. At database level it also grants `CREATE` on every table of the database, so `CREATE TABLE` needs nothing more. Indexes declared inside `CREATE TABLE` need only `CREATE`, not `INDEX`. |
+| `ALTER` (database level) | Provisioning | Provisioning replays every step of the project catalogue ([Project creation](#project-creation)), so it runs the `ALTER TABLE` steps of later migrations, including `ADD INDEX` and `DROP INDEX` (D20). `ALTER` permits `ALTER TABLE`, and indexes added with `ALTER TABLE` need `ALTER`, not `INDEX` [S13]. (U, 2026-11-30) |
 | `DROP` (database level) | Provisioning | `DROP DATABASE` on deletion and recovery. |
 | `SELECT, INSERT, UPDATE, DELETE` `WITH GRANT OPTION` | Provisioning | A grantor needs `GRANT OPTION` and every privilege it grants. `REVOKE` needs the same. `INSERT` also writes the `schema_version`, `schema_migrations` (baseline) and `project_settings` rows of a new project. |
 | `REFERENCES` | none | Documented as unused [S13]. FKs need no privilege of their own. |
-| `CREATE, ALTER, DROP, INDEX` | Migration | `CREATE TABLE`, `ALTER TABLE` (including `ADD INDEX`) and `DROP TABLE` in migration steps ([Schema versioning](#schema-versioning)). |
+| `CREATE, ALTER, DROP` | Migration | `CREATE TABLE`, `ALTER TABLE` (including `ADD INDEX` and `DROP INDEX`, which need `ALTER`, not `INDEX` [S13]) and `DROP TABLE` in migration steps ([Schema versioning](#schema-versioning)). (Reason corrected: U, 2026-11-30) |
+| `INDEX` | none | `INDEX` permits `CREATE INDEX` [S13], which D20 excludes from migration steps; indexes are added with `ALTER TABLE … ADD INDEX`, which needs `ALTER` [S13]. Not granted: least privilege. (U, 2026-11-30) |
 | `SELECT, INSERT, UPDATE, DELETE` `WITH GRANT OPTION` | Migration | Data migrations; reading and writing `schema_version` and `schema_migrations`; granting the runtime account its table-level privileges on tables a migration creates, which needs `GRANT OPTION` and the privileges granted [S13]. |
 
 Consequences:
@@ -435,13 +442,19 @@ Consequences:
 
 ## Schema versioning
 
-Decisions D15, D16, D19, D20, D21, D22. The startup order is in [architecture.md](architecture.md#startup-sequence); the layers in [layered-architecture.md](layered-architecture.md#other-data-layer-interfaces): `planner-server` triggers the run at startup, the business layer's Maintenance unit orders it and logs it, and `ISchemaMigrator` (data layer) executes the steps.
+Decisions D15, D16, D19, D20, D21, D22, D26, D27. The startup order is in [architecture.md](architecture.md#startup-sequence); the layers in [layered-architecture.md](layered-architecture.md#other-data-layer-interfaces): `planner-server` triggers the run at startup, the business layer's Maintenance unit orders it and logs it, and `ISchemaMigrator` (data layer) executes the steps.
 
 ### Catalogue
 
-- Two catalogues are embedded in the server binary: one for the central database, one for project databases. Each is an ordered list of migrations numbered 1, 2, 3… without gaps. Migration 1 of each catalogue is the initial schema: every table, index, runtime grant and default row (for a project, the `project_settings` row id 1).
+- Two catalogues are embedded in the server binary: one for the central database, one for project databases. Each is an ordered list of migrations numbered 1, 2, 3… without gaps. Migration 1 of each catalogue is the initial schema: every table other than `schema_version` and `schema_migrations` (created by the migrator, D26), every index, runtime grant and default row (for a project, the `project_settings` row id 1).
 - Each migration carries its number, a name, the application version (SemVer) of the release that introduced it, and its steps. A release adds zero or more migrations at the end of each catalogue.
-- The catalogue is append-only. A migration, once released, is never edited, reordered or removed. Its checksum (SHA-256 of its steps' text) is recorded at application and compared at every start.
+- The catalogue is append-only. A migration, once released, is never edited, reordered or removed. Its checksum (D27) is recorded at application and compared at every start.
+- Checksum byte layout (D27), as implemented by `CatalogueMigration::checksum` in `crates/planner-data-mariadb/src/catalogue.rs`. SHA-256 over, for each step in order:
+  1. its kind tag, `DDL`, `GRANT` or `DML`;
+  2. for a DDL step with an `information_schema` guard: `constraint_absent`, the table name, the constraint name;
+  3. each statement template, in order, placeholders not substituted. A GRANT step's template is `GRANT <privileges> ON <object> TO '{runtime_user}'@'{runtime_host}'`.
+
+  Each element of 1–3 is its UTF-8 text followed by one `0x00` byte; each step ends with one `0x1E` byte. Templates never contain either byte. The migration number, name and application version are not hashed. `schema_migrations.checksum` holds the digest as 64 lowercase hexadecimal digits. The layout is frozen: any change to it changes the checksum of every applied migration, which is a `checksum_mismatch` ([Detection](#detection)) on every installation. (U, 2026-11-30)
 - The schema version a binary expects is declared explicitly in its source, one constant per catalogue (D23). It is independent of the application version. A unit test fails the build when a constant differs from the number of the last migration of its catalogue, or when a catalogue's numbers are not 1, 2, 3… without gaps.
 - Pending migrations for a database at version *v* (with *v* < expected) are the catalogue entries *v* + 1 … expected, run in ascending number, one after the other; migration *n* + 1 starts only after migration *n* is `applied`.
 
@@ -453,8 +466,11 @@ Before applying the first pending migration of the run, the application logs `mi
 
 | State found | Action |
 |-------------|--------|
-| Database empty (no table) | Initial setup: apply the catalogue from migration 1. Central only; a project database is never empty after provisioning. |
-| `schema_version` absent but other tables present | Refuse: unknown state. Log and exit (D22). |
+| Database empty (no table) | Initial setup (D26): bootstrap `schema_version` and `schema_migrations`, then apply migrations 1 … expected. Central only; a project database is never empty after provisioning. |
+| Bootstrap in progress: the only tables are `schema_version` and/or `schema_migrations`, and `schema_version` has no row (D26) | Complete the bootstrap idempotently, then apply migrations 1 … expected. |
+| Any other state with no `schema_version` row (`schema_version` absent or empty, other tables present) | Refuse: unknown state. Log and exit (D22). |
+| Central database absent: `planner` does not exist (`inspect` returns `Absent`) | Refuse: unknown state. Log `migration_refused` with `database` = `planner`, reason `unknown_state`, and a remediation naming the missing operator step: create the database `planner` ([operations.md](operations.md#deployment) step 2). Exit (D22). The application never creates `planner`. (U, 2026-11-30) |
+| Project database absent: `planner_<project>` does not exist for a project that is `active` in `planner` (`inspect` returns `Absent`) | Refuse: unknown state. Log `migration_refused` with `database` = `planner_<project>` and reason `unknown_state` ([operations.md](operations.md#migration-log)), and exit (D22). (U, 2026-11-30) |
 | `version` < expected, or `step` > 0 | Apply the pending migrations sequentially, resuming at `step` of migration `version + 1`, until `version` = expected. Every intermediate migration runs, in order, whatever the number of releases skipped. |
 | `version` = expected, `step` = 0 | Nothing to do. |
 | `version` > expected | Refuse: the database is newer than the binary. Log and exit (D22). |
@@ -477,7 +493,8 @@ Completion of a migration, in one transaction: `version = version + 1, step = 0`
 
 - When a migration starts, its `schema_migrations` row is inserted with `status = 'running'` in a transaction (or, on a resumed attempt, `attempts + 1` and a new `startdt`).
 - On failure, the migrator rolls back the open transaction, then in a new transaction sets `status = 'failed'` and `last_error` (the summary of [operations.md](operations.md#migration-log)). If that write itself fails, only the log records the failure.
-- The initial setup and project provisioning build the schema of the current version and record one row per catalogue migration with `kind = 'baseline'`, `status = 'applied'`, so a database's history always lists every migration up to its version. Baseline rows are not checksum-compared, because their steps were not run individually.
+- `last_error` holds at most 65,535 bytes (`TEXT`). The Maintenance unit truncates the summary on a UTF-8 character boundary to at most 65,535 bytes before calling `ISchemaMigrator` to record the failure; `ISchemaMigrator` refuses a longer value with `DataError::InvalidInput`, like any other input (LA19). The full summary stays in the `migration_failed` log line. (U, 2026-11-30)
+- Project provisioning replays the steps of the project catalogue up to the current version ([Project creation](#project-creation)) and records one row per catalogue migration with `kind = 'baseline'`, `status = 'applied'`, so a database's history always lists every migration up to its version. A baseline row means the database was created at this version without per-migration history. Baseline rows are not checksum-compared, because they record the creation of the database, not the application of a migration to an existing database. (U, 2026-11-30) The initial setup of the central database runs the migrations and records `kind = 'migration'` rows (D26).
 - The runtime account has no privilege on `schema_migrations`. The migration and provisioning accounts write it under their database-level grants ([Privileges](#privileges)).
 
 ### Failure (D22)
@@ -488,7 +505,7 @@ Completion of a migration, in one transaction: `version = version + 1, step = 0`
 
 ### Project creation
 
-Provisioning builds the schema of the current version directly, writes `version` = expected, `step` = 0, and the baseline history rows. A test proves that a project database built this way equals one migrated from migration 1 ([testing.md](testing.md#integration-tests)).
+Provisioning creates the database and the `schema_version` and `schema_migrations` tables, then replays every step of the project catalogue, migrations 1 … expected, in order: the same D20 statements a migration runs, with no `schema_version` update and no `schema_migrations` row per step or migration. It then writes `version` = expected, `step` = 0, and the baseline history rows ([History](#history-d21)), in one transaction. (U, 2026-11-30) A test proves that a project database built this way equals one migrated from migration 1 ([testing.md](testing.md#integration-tests)).
 
 ## Deviations from the brief
 
@@ -518,7 +535,7 @@ Consulted 2026-11-23. Documentation pages describe current releases. Version-spe
 | S10 | MariaDB, "VARCHAR", "TEXT", "MEDIUMTEXT", "CHAR_LENGTH": under <https://mariadb.com/docs/server/reference/data-types/string-data-types/> and <https://mariadb.com/docs/server/reference/sql-functions/string-functions/char_length> |
 | S11 | MariaDB, "Server System Variables" (`max_allowed_packet`, `sql_mode`, `time_zone`): <https://mariadb.com/docs/server/server-management/variables-and-modes/server-system-variables> |
 | S12 | MariaDB, "Identifier Names": <https://mariadb.com/docs/server/reference/sql-structure/sql-language-structure/identifier-names> |
-| S13 | MariaDB, "GRANT", "DROP DATABASE", "CREATE DATABASE", "SQL statements that cause an implicit commit": under <https://mariadb.com/docs/server/reference/sql-statements/> |
+| S13 | MariaDB, "GRANT" (table privileges, consulted 2026-11-30: `ALTER` changes the structure of an existing table with `ALTER TABLE`; `INDEX` creates an index with `CREATE INDEX`; without `INDEX`, indexes can be created in `CREATE TABLE` with `CREATE` and with `ALTER TABLE` with `ALTER`), "DROP DATABASE", "CREATE DATABASE", "SQL statements that cause an implicit commit": under <https://mariadb.com/docs/server/reference/sql-statements/> |
 | S14 | MariaDB, "InnoDB System Variables" (`innodb_snapshot_isolation`, `innodb_autoinc_lock_mode`, `innodb_lock_wait_timeout`: Global and Session, dynamic, default 50, a timeout rolls back the statement, not the transaction): <https://mariadb.com/docs/server/server-usage/storage-engines/innodb/innodb-system-variables> |
 | S15 | MariaDB, "SELECT" (locking clauses): <https://mariadb.com/docs/server/reference/sql-statements/data-manipulation/selecting-data/select> |
 | S16 | MariaDB, "Generated Columns": <https://mariadb.com/docs/server/reference/sql-statements/data-definition/create/generated-columns> |
@@ -526,7 +543,7 @@ Consulted 2026-11-23. Documentation pages describe current releases. Version-spe
 | S18 | MariaDB, "UNIQUE" (InnoDB schema design): <https://mariadb.com/docs/storage-engines/innodb/schema-design/indexes/unique/> |
 | S19 | MariaDB, "ENUM": <https://mariadb.com/docs/server/reference/data-types/string-data-types/enum> |
 | S20 | MariaDB, "BOOLEAN": <https://mariadb.com/docs/server/reference/data-types/numeric-data-types/boolean> |
-| S21 | OpenID Connect Core 1.0, §2 (`iss`, `sub`), §3.1.2.1 (`nonce` OPTIONAL in the code flow), §3.1.3.7 (ID Token validation), §5.4 (scope claims returned from the UserInfo Endpoint when an Access Token is issued), §5.7, §9 (default client authentication `client_secret_basic`): <https://openid.net/specs/openid-connect-core-1_0.html> |
+| S21 | OpenID Connect Core 1.0 incorporating errata set 2 (2023-12-15), consulted 2026-11-30: §2 (`iss`; `sub`: at most 255 ASCII characters, case-sensitive, no other character rule), §5.1 and §5.7 (`sub`: no character rule), §3.1.2.1 (`nonce` OPTIONAL in the code flow), §3.1.3.7 (ID Token validation), §5.4 (scope claims returned from the UserInfo Endpoint when an Access Token is issued), §5.7, §9 (default client authentication `client_secret_basic`): <https://openid.net/specs/openid-connect-core-1_0.html> |
 | S22 | Local test on MariaDB 11.8.9, 2026-11-23, reported by the coordinator. Results: the error 1901 CHECK/FK restriction; ENUM composite FKs enforced; `IF()` generated column and `uq_sprints_one_active`; `DATETIME` vs `TIMESTAMP` under `time_zone`; `\_` in `GRANT`; table-level grants persist after `DROP DATABASE`; `utf8mb4_uca1400_nopad_ai_ci` equalities; auto-increment persists across restart (max id 4 deleted, restart, next id 5). Both DDL scripts in this file load without error. Also confirmed: the hierarchy CHECK rejects task→epic, `s1` is rejected against `S1`, and a second simple `frontend` tag is rejected. |
 | S23 | MariaDB, "REVOKE" (requires `GRANT OPTION` and the privileges revoked): <https://mariadb.com/docs/server/reference/sql-statements/account-management-sql-statements/revoke> |
 | S24 | MariaDB, "ALTER TABLE" (`IF [NOT] EXISTS` clauses) and "CREATE INDEX": <https://mariadb.com/docs/server/reference/sql-statements/data-definition/alter/alter-table> |
@@ -572,3 +589,19 @@ Consulted 2026-11-23. Documentation pages describe current releases. Version-spe
 | S65 | Local test with cargo-deny 0.22.0 on the planner workspace, 2026-11-30, reported by the coordinator. A direct dependency on `sqlx` added to `planner-business` made `cargo deny check bans` fail with `error[banned]: crate 'sqlx = 0.9.1' is explicitly banned` and `warning[unmatched-wrapper]: direct parent 'planner-business = 0.1.0' of banned crate 'sqlx = 0.9.1' was not marked as a wrapper`. After reverting it, the check accepted `planner-data-mariadb`, a workspace member listed in `wrappers`, as direct parent of `sqlx`, and the indirect path `planner-server` → `planner-data-mariadb` → `sqlx`. |
 | S66 | crates.io API, consulted 2026-11-30: `testcontainers` 0.28.0 depends on `bollard` ^0.21.0 with features `buildkit_providerless`, `time` (<https://crates.io/api/v1/crates/testcontainers/0.28.0/dependencies>); `bollard` 0.21.1 feature `buildkit_providerless` enables `tonic` and `bollard-buildkit-proto` (<https://crates.io/api/v1/crates/bollard/0.21.1>); `bollard-buildkit-proto` 0.8.1 depends on `tonic` ^0.14 with default features (<https://crates.io/api/v1/crates/bollard-buildkit-proto/0.8.1/dependencies>); `tonic` 0.14.9 default features include `router` = `dep:axum` (`axum` ^0.8) (<https://crates.io/api/v1/crates/tonic/0.14.9>); `sqlx` 0.9.1 feature `tls-rustls` = `tls-rustls-ring` → `tls-rustls-ring-webpki` → `sqlx-core/_tls-rustls-ring-webpki`, which enables `webpki-roots` ^1 (<https://crates.io/api/v1/crates/sqlx/0.9.1>, <https://crates.io/api/v1/crates/sqlx-core/0.9.1>); `webpki-roots` 1.0.0 to 1.0.12 licensed `CDLA-Permissive-2.0` (<https://crates.io/api/v1/crates/webpki-roots>). |
 | S67 | cargo-deny `[licenses]` configuration (`allow`: the licences explicitly allowed; a crate fails when none of them satisfies its licence expression; SPDX short identifiers), consulted 2026-11-30: <https://embarkstudios.github.io/cargo-deny/checks/licenses/cfg.html> |
+| S68 | MariaDB, "DO" (executes the expressions and returns no result), consulted 2026-11-30: <https://mariadb.com/docs/server/reference/sql-statements/stored-routine-statements/do> |
+| S69 | The Cargo Book, "The rust-version field" (a bare version number with at least one component; on an unsupported toolchain Cargo reports an error for all targets of the package; opt-out with `--ignore-rust-version`) and "Workspaces", `[workspace.package]` (`edition` and `rust-version` among the inheritable keys; inherited with `{key}.workspace = true`), consulted 2026-11-30: <https://doc.rust-lang.org/cargo/reference/rust-version.html>, <https://doc.rust-lang.org/cargo/reference/workspaces.html#the-package-table> |
+| S70 | Clippy documentation, "Lint Configuration", `msrv` ("The minimum rust version that the project supports. Defaults to the `rust-version` field in `Cargo.toml`"), consulted 2026-11-30: <https://doc.rust-lang.org/clippy/lint_configuration.html#msrv> |
+| S71 | Rust release channel manifest for 1.100.0 published (`channel-rust-1.100.0.toml.sha256`), consulted 2026-11-30: <https://static.rust-lang.org/dist/channel-rust-1.100.0.toml.sha256>; Docker Hub, official image `rust`, tag `1.100.0-slim-trixie` (last updated 2026-11-28): <https://hub.docker.com/_/rust/tags?name=1.100.0-slim-trixie> |
+| S72 | MariaDB, "PCRE - Perl Compatible Regular Expressions" (MariaDB uses PCRE2; by default `^` and `$` mean `\A`, `\Z` and `\z`; `\Z` also matches before a newline at the end of the subject, `\z` only at the end; `(?s)` dotall mode, dot matches newline characters; negative look-ahead `(?!…)`; backslashes in patterns doubled unless `NO_BACKSLASH_ESCAPES`), consulted 2026-11-30: <https://mariadb.com/docs/server/reference/sql-functions/string-functions/regular-expressions-functions/pcre> |
+| S73 | MariaDB, "Data Type Storage Requirements" (`TEXT` len + 2 bytes, `MEDIUMTEXT` len + 3 bytes, len = the actual length in bytes of the value), "TEXT" and "MEDIUMTEXT" (maximum 65,535 and 16,777,215, "less if the value contains multi-byte characters"; the length prefix counts bytes), "VARCHAR" (M is the maximum length in characters), consulted 2026-11-30: <https://mariadb.com/docs/server/reference/data-types/data-type-storage-requirements>, <https://mariadb.com/docs/server/reference/data-types/string-data-types/text>, <https://mariadb.com/docs/server/reference/data-types/string-data-types/mediumtext>, <https://mariadb.com/docs/server/reference/data-types/string-data-types/varchar> |
+| S74 | Local test on MariaDB 11.8.9 (dev container), 2026-11-30, reported by the coordinator: `CONCAT('abc',CHAR(10)) REGEXP '^[a-z]+$'` = 1; `'abc' REGEXP '(?-i)(?s)^[a-z]+(?!.)'` = 1; the same pattern on `'abc'` followed by a newline = 0, on `'ABC'` = 0, and on a value with a newline in the middle = 0. |
+| S75 | MariaDB, "CREATE TABLE", PRIMARY KEY (a name given for the index is ignored; the name of the index is always `PRIMARY`), consulted 2026-11-30: <https://mariadb.com/docs/server/reference/sql-statements/data-definition/create/create-table> |
+| S76 | tpl v0.1.3, consulted 2026-11-30: GitHub release `v0.1.3`, published 2026-11-06, the latest release on that date; assets `tpl-v0.1.3-x86_64-unknown-linux-musl.tar.gz`, `tpl-v0.1.3-aarch64-unknown-linux-musl.tar.gz`, `tpl-v0.1.3-x86_64-apple-darwin.tar.gz`, `tpl-v0.1.3-aarch64-apple-darwin.tar.gz`, `tpl-skill-v0.1.3.tar.gz` and `SHA256SUMS`, which covers every archive; archives not signed (<https://github.com/FlavioCFOliveira/tpl/releases/tag/v0.1.3>). README: the four targets, manual install verified with `sha256sum -c`, MiniJinja templates under `.tpl/templates/`, MIT licence (<https://github.com/FlavioCFOliveira/tpl>). No Windows asset. |
+| S77 | `tpl help --format json` of the installed tpl 0.1.3, 2026-11-30: `init` (creates `.tpl/.cfg` at mode 0600, `.tpl/.gitignore`, `.tpl/templates/`); `schema` (read-only session, every query a `SELECT` against `INFORMATION_SCHEMA`); `schema dump` (whole database as one JSON document, read back by `render --context`; `--direct` reads the database even when cached; `--no-cache` stores nothing in the cache); `render` (one template per run, output on stdout; `--context PATH` reads a dump, uses no database entry and no cache, excludes `-d` and `--direct`; `--table`; `--set KEY=VALUE` adds a string variable; exit 65 on a syntax, render or malformed-context error, 66 on a missing template or object); `version` (prints `tpl <version>`); context variables `database`, `table`, `vars`, `tpl`, `now` (render time); the documented template filters and functions (registered and inherited), none of which parses JSON. |
+| S78 | tpl specification at tag `v0.1.3`, consulted 2026-11-30: `specification/context-document.md` (`database.server` = `version`, `series`, `standing`; column `length` = character maximum length, octet length not carried; `ENUM` `values` in declaration order; `now` the only documented source of run-to-run variation) and `specification/catalogue-coverage.md` (table counters, sizes, timestamps, `AUTO_INCREMENT` value and index cardinality not carried; `CHECK` constraints carried as `name`, `level`, `clause`; triggers, views and routines carry `definer`, `sql_mode`, `collation_connection`): <https://github.com/FlavioCFOliveira/tpl/tree/v0.1.3/specification> |
+| S79 | Local test with tpl 0.1.3 on MariaDB 11.8.9 (dev container), 2026-11-30, on the central schema built by the catalogue: `schema dump --direct --no-cache` writes `{"schema_version":1,"source":"server","data":{"database":…}}` with `server.version` `11.8.9-MariaDB-ubu2404`; two such dumps are byte-identical; `CHECK` clauses are SQL text as normalised by the server (``"`is_admin` in (0,1)"``); a `utf8mb4` `TEXT` column has `length` 65535; `render --context` succeeds in a `.tpl` project with no `.cfg`; a template imports another template of `.tpl/templates/` with `{% import %}`; `--table` naming a table absent from the context exits 66. |
+| S80 | The Cargo Book, "Build Scripts" (outputs in `OUT_DIR`, no file modified outside it; `rerun-if-changed` on a directory scans the whole directory; a non-zero exit halts the build and shows the script's output), consulted 2026-11-30: <https://doc.rust-lang.org/cargo/reference/build-scripts.html> |
+| S81 | MariaDB, "UPDATE" (single-table syntax; "The `RETURNING` clause is available from MariaDB 13.0"), consulted 2026-11-30: <https://mariadb.com/docs/server/reference/sql-statements/data-manipulation/changing-deleting-data/update> |
+| S82 | testcontainers 0.28.0 documentation, `ContainerAsync` ("Containers have a custom destructor that removes them as soon as they go out of scope") and `ImageExt::with_label` ("Adds the specified label to the container"; `org.testcontainers.*` keys reserved), consulted 2026-11-30: <https://docs.rs/testcontainers/0.28.0/testcontainers/core/struct.ContainerAsync.html>, <https://docs.rs/testcontainers/0.28.0/testcontainers/core/trait.ImageExt.html> |
+| S83 | The Rust Reference, "Static items" ("Static items do not call `drop` at the end of the program"), consulted 2026-11-30: <https://doc.rust-lang.org/reference/items/static-items.html> |

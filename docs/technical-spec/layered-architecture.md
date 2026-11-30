@@ -87,7 +87,7 @@ Dotted edges are those of the test-only crate `planner-testkit`; every server cr
 | LA16 | Each layer is tested in isolation: repositories and the photo store against their real storage; business with fake repositories plus MariaDB integration for concurrency; presentation with fake services ([testing.md](testing.md)). | Each layer's contract is proven without the others; locks still need the real server (T2). | U |
 | LA17 | The dependency rules between crates are written in [Dependency rules](#dependency-rules) and checked automatically in CI. A forbidden dependency fails the build. | LA1 is enforced by machine, not by review alone. | U |
 | LA18 | The CLI is not organised in layers. It shares the WEB API's JSON types through `planner-api-types`. | The CLI is only a client of the application. One contract crate makes server and CLI diverge at compile time, not in production. | U |
-| LA19 | The data layer validates every input before it reaches storage, never assuming the other layers deliver valid data: the constraints of the column and of the row it writes, and the pagination parameters ([Data validation](#data-validation)). Uniqueness and foreign keys stay enforced by the database and are reported as `DataError`, without prior queries. The rules are defined in each implementation crate from that product's schema; an integration test compares them with the live schema. | Persistence safety belongs to the layer that persists; each storage product has its own physical limits. | U |
+| LA19 | The data layer validates every input before it reaches storage, never assuming the other layers deliver valid data: the constraints of the column and of the row it writes, and the pagination parameters ([Data validation](#data-validation)). Uniqueness and foreign keys stay enforced by the database and are reported as `DataError`, without prior queries. The rules are defined in each implementation crate from that product's schema; in `planner-data-mariadb` they are generated at build time from the committed schema dumps, whose agreement with the catalogues CI checks ([architecture.md](architecture.md#code-generation) CG4, CG6). | Persistence safety belongs to the layer that persists; each storage product has its own physical limits. | U (generation: 2026-11-30) |
 | LA20 | At startup the application wires the layers with a dependency-injection container: `Container` in `planner-server`, a typed, hand-written module that is the only place where implementations are registered and constructed. Resolution is checked at compile time: a missing dependency does not compile. | The user's requirement of a DI container; static resolution keeps LA3 and fails at build, never at runtime. | U |
 | LA21 | `planner-domain` belongs to the business layer: it is the business model. The data and presentation layers use its types (read fields, pass values) but only the business layer constructs them from input. | The constructors enforce functional rules (**T** invariants), which are business validation; no code sits outside a layer. | U |
 | LA22 | The business layer validates every field rule and refuses with `VALIDATION_FAILED` (400). A refusal that still comes from the data layer (`DataError::InvalidInput`) or from the database (`DataError::CheckViolation`, error 4025; out-of-range value, error 1264) is a defect of the business layer, which let invalid data through. The business layer maps it to `INTERNAL` (500) and logs it at ERROR with what the error names: table, column and rule for `InvalidInput`, the constraint for `CheckViolation`, the driver error otherwise ([Errors](#errors)). Clients never rely on it for validation messages. | The business layer owns validation messages; a refusal by the data layer or by a `CHECK` means a business validation is missing. The data-layer checks and the `CHECK` constraints are safety nets. | U (2026-11-24; extended to 4025 and 1264: 2026-11-30) |
@@ -95,6 +95,7 @@ Dotted edges are those of the test-only crate `planner-testkit`; every server cr
 | LA24 | Test code: the crate `planner-testkit` holds the shared test support ([Crates](#crates)) and is only ever a dev-dependency. Integration tests that cross layers (business with the MariaDB repositories for concurrency, locking and retry; migrations through the Maintenance unit; end-to-end tests that build `Container`; the `cargo metadata` architecture test) live in `planner-server/tests`. The CLI end-to-end tests (T3) live in `planner-cli/tests` and depend on no server crate other than `planner-testkit` ([testing.md](testing.md#end-to-end-cli-tests)). The fake `IIdentityProvider` and the binding of the controlled clock to the business clock interface are test code of `planner-business` itself (`#[cfg(test)]` modules and its tests), because both interfaces are internal to it; `planner-testkit` does not depend on `planner-business`. The dependency rules apply to dev-dependencies, with the exceptions stated in [Dependency rules](#dependency-rules). | One copy of each fake and of the database setup. Tests that cross layers sit in the only crate allowed to see every layer, so no production crate gains an edge for testing. | U (2026-11-30) |
 | LA25 | `sqlx` is a dependency of `planner-data-mariadb` only (and of the test-only `planner-testkit`, LA24). `planner-data-mariadb` exposes `MariaDbConfig`, a type of plain values; `Container` builds it from the configuration and passes it to the crate, which builds the pool and the provisioning and migration connections. `planner-server` names no `sqlx` type. | No `sqlx` type crosses the data-layer boundary, so another storage product changes the container only (LA20). | U (2026-11-30) |
 | LA26 | The external-crate bans of [Dependency rules](#dependency-rules) apply to the **direct** dependencies of each planner crate, normal and dev. An external crate that depends on a banned crate is allowed and is listed as an extra `wrappers` entry in `deny.toml`: `tonic` for `axum`. | A transitive ban cannot hold: `testcontainers` 0.28.0, mandated by T5, enables the `bollard` 0.21.1 feature `buildkit_providerless`, which pulls `tonic` 0.14 with its default features, and the default feature `router` depends on `axum` 0.8 [S66]. `planner-testkit` therefore reaches `axum`. | U (2026-11-30) |
+| LA27 | `IUpdateRepository::update` takes the entity already changed by its domain methods and writes its mutable columns ([R6](#capability-traits)). There is no patch type. | Every change goes through the domain methods that enforce the **T** invariants ([domain-model.md](domain-model.md#decisions) DM2); the data layer validates the whole row (LA19). | U (2026-11-30) |
 
 ## Layer boundaries
 
@@ -128,9 +129,9 @@ The pre-login cookie's content (PKCE verifier, `state`, `nonce`, expiry) is prod
 |-------|-------|----------|
 | `planner-domain` | business | The types of [domain-model.md](domain-model.md): ids, enums, value objects with their constructors (**T** invariants), entities. No I/O. |
 | `planner-business-contracts` | business (interfaces) | Every `I<Unit>Service`, the registry `IServices`, the input DTOs, the output types, `Caller`, `BusinessError` and its codes. No backend parameter appears in any contract. |
-| `planner-business` | business (implementation) | Every `<Unit>Service`, the internal components, `IIdentityProvider` and its implementation `IdentityProvider` (`openidconnect`), the `Services<B, P>` registry implementation. Generic over `B: IDataBackend` and `P: IPhotoStore`. |
-| `planner-data` | data (interfaces) | `IDataBackend`, `IDataSource`, the capability traits, every `I<Table>Repository`, `IPhotoStore`, `IProjectProvisioner`, `ISchemaMigrator`, `IInstanceGuard`, `DataError`, `PageRequest`, `Page`, `LockMode`. |
-| `planner-data-mariadb` | data (implementation) | The MariaDB backend type `MariaDb`, every `<Table>Repository` with its input validation, the provisioner, migrator and instance guard, the migration catalogues, the pool (DA1…DA9), the error mapping. `MariaDbConfig` (LA25): the configurable database values of [operations.md](operations.md#configuration) (`PLANNER_DB_*`: address, the three accounts' credentials, pool maximum, TLS mode and CA file) as plain values, the TLS mode as an enum of this crate; the fixed values of DA7 and DA8 are constants of this crate. Another database would be another crate, `planner-data-<product>`, implementing the same traits. |
+| `planner-business` | business (implementation) | Every `<Unit>Service`, the internal components, `IIdentityProvider` and its implementation `IdentityProvider` (`openidconnect`), the `Services<B, P>` registry implementation. Generic over `B: IDataBackend` and `P: IPhotoStore`. Includes the code its `build.rs` generates ([architecture.md](architecture.md#code-generation) CG5, CG7). |
+| `planner-data` | data (interfaces) | `IDataBackend`, `IDataSource`, the capability traits, every `I<Table>Repository`, `IPhotoStore`, `IProjectProvisioner`, `ISchemaMigrator`, `IInstanceGuard`, `DataError`, `ForeignKeyKind`, `PageRequest`, `Page`, `LockMode`. |
+| `planner-data-mariadb` | data (implementation) | The MariaDB backend type `MariaDb`, every `<Table>Repository` with its input validation, the provisioner, migrator and instance guard, the migration catalogues, the pool (DA1…DA9), the error mapping. Includes the code its `build.rs` generates ([architecture.md](architecture.md#code-generation) CG5, CG6). `MariaDbConfig` (LA25): the configurable database values of [operations.md](operations.md#configuration) (`PLANNER_DB_*`: address, the three accounts' credentials, the runtime account host, pool maximum, TLS mode and CA file) as plain values, the TLS mode as an enum of this crate; the fixed values of DA7 and DA8 are constants of this crate. Another database would be another crate, `planner-data-<product>`, implementing the same traits. |
 | `planner-data-fs` | data (implementation) | `PhotoStore`, the file-system implementation of `IPhotoStore` over `PLANNER_PHOTO_DIR`. |
 | `planner-web` | presentation | axum routers for `/api/v1` and the WEBSITE, the HTTP protocol mechanisms, templates, static assets. Generic over `S: IServices`. |
 | `planner-api-types` | presentation (shared with the CLI) | serde types of the WEB API's request and response bodies and problem details. No logic. |
@@ -195,9 +196,9 @@ pub trait ICreateRepository<B: IDataBackend>: IRepository {
 }
 
 pub trait IUpdateRepository<B: IDataBackend>: IRepository {
-    type Patch;
+    /// Writes the mutable columns of the row identified by the entity's id from `entity` (R6).
     /// Returns false when no row has this id.
-    fn update(&self, tx: Option<&mut B::Tx<'_>>, scope: &Self::Scope, id: &Self::Id, patch: &Self::Patch)
+    fn update(&self, tx: Option<&mut B::Tx<'_>>, scope: &Self::Scope, entity: &Self::Entity)
         -> impl Future<Output = Result<bool, DataError>> + Send;
 }
 
@@ -211,7 +212,7 @@ pub trait IDeleteRepository<B: IDataBackend>: IRepository {
 pub trait IWorkItemRepository<B: IDataBackend>:
     IRepository<Scope = ProjectName, Id = WorkItemId, Entity = WorkItem, Filter = WorkItemFilter>
     + IReadRepository<B> + ICreateRepository<B, New = NewWorkItem>
-    + IUpdateRepository<B, Patch = WorkItemPatch> + IDeleteRepository<B>
+    + IUpdateRepository<B> + IDeleteRepository<B>
 {
     fn lock_open_children(&self, tx: &mut B::Tx<'_>, project: &ProjectName,
                           parent: WorkItemId, mode: LockMode)
@@ -229,28 +230,28 @@ Rules:
 | R3 | Composite keys use a key struct as `Id` (e.g. `BlockingKey { blocker, blocked }`). |
 | R4 | A specific method exists only when a business operation needs it. It returns facts (rows, ids, counts, a boolean such as reachability); it never decides whether an operation is allowed. |
 | R5 | Locks are taken only when the business layer asks for them, through `get_locked`, `list_locked` or a specific locking method. Rows are returned in ascending primary key so that the business layer can respect L3. |
-| R6 | `create` returns the new id. Columns set by the system (`createddt`, `editeddt`, `closeddt`) are values in `New` or `Patch` computed by the business layer, so the clock is a business concern and the repository writes what it is given, after validating it. |
-| R7 | Every `create`, `update`, specific write method and `list` validates its input before issuing SQL ([Data validation](#data-validation)). |
+| R6 | `create` takes the `New<Entity>` built by the domain constructor and returns the new id ([domain-model.md](domain-model.md#decisions) DM3). `update` takes the entity already changed by its domain methods and writes its mutable columns; there is no free-form patch type, so every change goes through the domain methods (DM2, LA27). Columns that no domain method changes (for example `work_items.kind`, `comments.author_id`) are not written by `update`. Columns set by the system (`createddt`, `editeddt`, `closeddt`) are values in the `New` value or the entity, computed by the business layer, so the clock is a business concern and the repository writes what it is given, after validating it. |
+| R7 | Every `create`, `update`, specific write method and `list` validates its input before issuing SQL ([Data validation](#data-validation)). `create` and `update` validate the whole row they write, so rules between columns of the same row are always checked with every column present. |
 
 ### Data validation
 
-LA19, LA22. Each `<Table>Repository` of an implementation crate checks, before any statement, every value it is about to write or use as a parameter. The rules are those of its own product's schema ([database-schema.md](database-schema.md) for MariaDB) and are defined in that crate.
+LA19, LA22. Each `<Table>Repository` of an implementation crate checks, before any statement, every value it is about to write or use as a parameter. A write receives a whole row (`New<Entity>` or the entity, R6), so the checks apply to the whole row: the rules between columns (for example `ck_work_items_sprint_kind`, `ck_sprints_dates`) never lack a column that a partial update would have left out. The rules are those of its own product's schema ([database-schema.md](database-schema.md) for MariaDB) and are defined in that crate; the MariaDB rules are generated (CG6).
 
 | Check | Example (MariaDB schema) |
 |-------|--------------------------|
 | Required column present and, for text, not empty | `work_items.title` and `work_items.description` NOT NULL with `<> ''` |
 | Optional text never `''` (NULL instead) | `project_settings.description` `IS NULL OR <> ''` |
-| Maximum length, in the unit the column counts (characters for `VARCHAR`/`TEXT` columns [S10]) | `work_items.title` `VARCHAR(200)`; `tokens.deviceid` `CHAR(24)` |
+| Maximum length, in the unit the column counts: characters for `VARCHAR`/`CHAR`, bytes for `TEXT`/`MEDIUMTEXT`, whose length prefix counts bytes [S10, S73] | `work_items.title` `VARCHAR(200)`; `tokens.deviceid` `CHAR(24)`; `work_items.description` `MEDIUMTEXT` ≤ 16,777,215 bytes (D7); `schema_migrations.last_error` `TEXT` ≤ 65,535 bytes |
 | Numeric range of the column type | `SMALLINT UNSIGNED` ids ≤ 65,535; `MEDIUMINT UNSIGNED` ≤ 16,777,215 |
 | `ENUM` membership | `work_items.kind`, `projects.state` |
-| Format of row-local `CHECK` constraints | `ck_tokens_deviceid` (`^[A-Za-z0-9]{24}$`); tag name patterns; boolean `IN (0,1)` (D12) |
+| Format of row-local `CHECK` constraints, matched against the whole value, with no trailing newline (D28) | `ck_tokens_deviceid` (`[A-Za-z0-9]{24}`); tag name patterns; boolean `IN (0,1)` (D12) |
 | Rules between columns of the same row | `ck_sprints_dates` (`enddt` ≥ `startdt`); `ck_work_items_parent_pair` (`parent_kind` set exactly when `parent_id` is set); `ck_work_items_hierarchy`; `ck_work_items_sprint_kind`, `ck_work_items_release_kind` |
 | Pagination | `limit` ≥ 1 |
-| Photo files (`PhotoStore`) | key is 32 lowercase hex characters; content not empty |
+| Photo files (`PhotoStore`) | key is 32 lowercase hex characters; in list and delete, a file name is a key or a key followed by `.tmp`; content not empty |
 
 A failure returns `DataError::InvalidInput { table, column, rule }` and issues no statement. Uniqueness, foreign keys and multi-row rules are not pre-checked: the database enforces them and the driver error is mapped ([Errors](#errors)).
 
-The data integration tests read the live schema from `information_schema` and fail when a column's nullability, type, length or `CHECK` is not mirrored by its repository's rules ([testing.md](testing.md#layer-tests)).
+The rules are generated from the committed dumps, and CI checks the dumps against the schema the catalogues build ([architecture.md](architecture.md#code-generation) CG4); this replaces a comparison of the rules with `information_schema` ([testing.md](testing.md#layer-tests)).
 
 ### Repository catalogue
 
@@ -261,36 +262,43 @@ Capabilities: **R** read, **C** create, **U** update, **D** delete. The specific
 | `users` | `IUserRepository` | central | R C U | find by `idp_subject`; lock all administrators (`is_admin = 1`); search by name to display (`LIMIT` given by the caller, [web-api.md](web-api.md#user-search)); list all `photo_key` values (photo sweep) |
 | `projects` | `IProjectRepository` | central | R C U D | find by name; list by `state` |
 | `project_roles` | `IProjectRoleRepository` | central | R C U D | get/lock by (`project_id`, `user_id`) including the gap lock of a missing row; list owners of a project; list projects where a user is owner; delete all of a user |
-| `tokens` | `ITokenRepository` | central | R C U | find by `secret_hash`; revoke all of a user |
+| `tokens` | `ITokenRepository` | central | R C U | find by `secret_hash`; revoke all of a user (`revoke_all_of_user`): sets `revoked = 1` only on the user's tokens not yet revoked and returns their ids in ascending order, one audit entry each (FR-IDN-012, FR-AUD-014, DM5; U, 2026-11-30). It takes `tx: &mut B::Tx`, not optional, like the locking reads (LA4): `SELECT … FOR UPDATE` of those tokens, then `UPDATE`, in the business layer's transaction, so the lock is one the business layer asked for (R5). `UPDATE … RETURNING` exists only from MariaDB 13.0 [S81], above the 11.8 minimum (D1). (U, 2026-11-30) |
 | `token_grants` | `ITokenGrantRepository` | central | R C | list by token; list tokens granted on a project |
-| `sessions` | `ISessionRepository` | central | R C U D | touch `lastseendt`; delete all of a user; delete expired by idle and absolute limits |
-| `audit_log` (central) | `ICentralAuditLogRepository` | central | R C | create many with one `createddt` (L5) |
+| `sessions` | `ISessionRepository` | central | R C U D | touch `lastseendt`: `UPDATE … SET lastseendt = ? WHERE id_hash = ? AND createddt <= ?`, the new `lastseendt` bound in both places, so `ck_sessions_seen` is guarded in SQL; no row matched (the session is absent, or its `createddt` is later than the new value) means the touch is refused; a touch with the unchanged value matches (U, 2026-11-30); delete all of a user; delete expired by idle and absolute limits |
+| `audit_log` (central) | `ICentralAuditLogRepository` | central | R C | create many with one `createddt` (L5): the business layer's audit writer supplies the single `createddt` (**S**, [domain-model.md](domain-model.md#auditentry)); the data layer writes the values it is given |
 | `project_settings` | `IProjectSettingsRepository` | project | R U | (the X lock on id 1 is `get_locked`) |
 | `sprints` | `ISprintRepository` | project | R C U D | get the active Sprint |
 | `releases` | `IReleaseRepository` | project | R C U D | — |
-| `work_items` | `IWorkItemRepository` | project | R C U D | lock open children; lock open WIs of a Sprint / Release; clear the parent of all children of a WI |
-| `blockings` | `IBlockingRepository` | project | R C D | lock open blocking Issues of a WI; list counterparts of a WI; reachability from one WI to another (`WITH RECURSIVE`, FR-WI-023) |
+| `work_items` | `IWorkItemRepository` | project | R C U D | `WorkItemFilter { parent }` (all children, for `list_locked` in [Work Item deletion](data-integrity-and-concurrency.md#work-item-deletion)); lock open children; lock open WIs of a Sprint / Release; clear the parent of all children of a WI |
+| `blockings` | `IBlockingRepository` | project | R C D | `BlockingFilter { involving }` (links where the WI is blocker or blocked, for `list_locked` in Work Item deletion); lock open blocking Issues of a WI; reachability from one WI to another (`WITH RECURSIVE`, FR-WI-023) |
 | `tags` | `ITagRepository` | project | R C U D | find by (`name`, `value`) |
 | `work_item_tags` | `IWorkItemTagRepository` | project | R C D | list WIs carrying a tag; list tags of a WI |
-| `comments` | `ICommentRepository` | project | R C U D | list ids of a WI |
-| `boards` | `IBoardRepository` | project | R C U D | — |
+| `comments` | `ICommentRepository` | project | R C U D | `CommentFilter { work_item }` (for `list_locked` in Work Item deletion); no specific method |
+| `boards` | `IBoardRepository` | project | R C U D | none: the X lock on the board before a column change ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#rule-enforcement), FR-KBN-024) is `get_locked` with `LockMode::Exclusive` |
 | `board_columns` | `IBoardColumnRepository` | project | R C U D | list columns defined by a tag |
 | `board_cards` | `IBoardCardRepository` | project | R C U D | `MAX(position)` of a column; append; renumber a column; page by `(position, work_item_id)` after a card (`ix_board_cards_order`) |
-| `audit_log` (project) | `IProjectAuditLogRepository` | project | R C | create many with one `createddt` (L5) |
+| `audit_log` (project) | `IProjectAuditLogRepository` | project | R C | create many with one `createddt` (L5): the business layer's audit writer supplies the single `createddt` (**S**, [domain-model.md](domain-model.md#auditentry)); the data layer writes the values it is given |
 
 `audit_log` has no update or delete on any trait, matching the privileges of FR-AUD-006.
+
+The link tables use the domain types of [domain-model.md](domain-model.md#link-tables) as `Entity` and their key structs as `Id` (R3): `blockings` `Blocking` / `BlockingKey`, `work_item_tags` `WorkItemTag` / `WorkItemTagKey`, `board_cards` `BoardCard` / `BoardCardKey`. Their `create` takes the entity itself, whose key the business layer supplies (DM3), and returns its key.
+
+Aggregates are read whole and written per table (U, 2026-11-30):
+
+- `ITokenRepository` returns `Token` with its grants; its `create` takes `NewToken` and writes only the `tokens` row. `ITokenGrantRepository` has `Entity` `TokenGrant`, `Id` `TokenGrantKey` (R3) and `New` `NewTokenGrant`; the business layer creates each grant from `NewToken::grants` in the same transaction.
+- `IBoardRepository` returns `Board` with its columns; its `create` and `update` write only the `boards` row. Under the X lock on the board, the business layer writes the columns through `IBoardColumnRepository` (`Entity` `BoardColumn`, `New` `NewBoardColumn`): `create` for `NewBoard::columns` and `add_tag_column`, `delete` after `remove_tag_column`, `update` of `position` after any column change ([domain-model.md](domain-model.md#board-aggregate-with-columns)).
 
 ### Other data-layer interfaces
 
 | Interface | Operations | Used by |
 |-----------|------------|---------|
 | `IDataSource<B>` | `begin`, `commit`, `rollback` | every business unit |
-| `IPhotoStore` | write a file atomically under a key (temporary file, flush, rename); read by key; set a file's modification time to now; list files with name and modification time; delete a file. Implemented by `PhotoStore` in `planner-data-fs` ([architecture.md](architecture.md#user-photo-storage)) | Identity unit (upload, removal), Maintenance unit (sweep), presentation through the Identity unit (serving) |
-| `IProjectProvisioner<B>` | create the project database with its tables, `schema_version` row, baseline `schema_migrations` rows, `project_settings` row and grants; revoke the grants; drop the database (`IF EXISTS`); each step idempotent | Projects unit, Maintenance unit (recovery) |
-| `ISchemaMigrator<B>` | inspect a database (empty, version, step, history, checksums); run one step of the embedded catalogue in its transaction (D20); record history (D21); return a structured error naming database, migration, step, statement and driver error. The catalogues are MariaDB SQL, so they live in `planner-data-mariadb` | Maintenance unit (startup): decides the order of databases and migrations, stops on the first failure, writes the [migration log](operations.md#migration-log) ([database-schema.md](database-schema.md#schema-versioning)) |
-| `IInstanceGuard<B>` | acquire the instance lock and hold it for the process lifetime; report its loss | Maintenance unit (startup) |
+| `IPhotoStore` | write a file atomically under a key (temporary file `<key>.tmp` in the photo directory, flush, rename); read by key; set a file's modification time to now; list files (`<key>` and `<key>.tmp`) with name and modification time, skipping any other file name (U, 2026-11-30); delete a file (`<key>` or `<key>.tmp`). Implemented by `PhotoStore` in `planner-data-fs` ([architecture.md](architecture.md#user-photo-storage)) | Identity unit (upload, removal), Maintenance unit (sweep), presentation through the Identity unit (serving) |
+| `IProjectProvisioner<B>` | create the project database: the database, `schema_version` and `schema_migrations`, then a replay of the project catalogue's steps up to the expected version (tables, `project_settings` row, grants), then the `schema_version` row and baseline `schema_migrations` rows ([database-schema.md](database-schema.md#project-creation)); revoke the grants; drop the database (`IF EXISTS`); each step idempotent | Projects unit, Maintenance unit (recovery) |
+| `ISchemaMigrator<B>` | `inspect` a database and return its `SchemaState`: `Empty` (no table); `BootstrapInProgress` (only `schema_version` and/or `schema_migrations`, no `schema_version` row, D26); `Unversioned` (other tables present, no `schema_version` row); `Versioned` (`version`, `step`, `applieddt`, history with checksums); `Absent` (the database does not exist, [database-schema.md](database-schema.md#detection)); `bootstrap` the central database (D26: `CREATE TABLE IF NOT EXISTS` of `schema_version` and `schema_migrations`, then the row `id = 1, version = 0, step = 0` if absent; idempotent); run one step of the embedded catalogue in its transaction (D20); record history (D21; a `last_error` longer than 65,535 bytes is refused with `DataError::InvalidInput`, LA19); return a structured error naming database, migration, step, step kind (`Option<StepKind>`: `None` when the step does not exist in the catalogue, returned as an error, never a panic; U, 2026-11-30), statement and driver error. The catalogues are MariaDB SQL, so they live in `planner-data-mariadb` | Maintenance unit (startup): decides the order of databases and migrations, stops on the first failure, writes the [migration log](operations.md#migration-log) with the full failure summary, truncates the summary on a UTF-8 character boundary to at most 65,535 bytes before recording it as `last_error` ([database-schema.md](database-schema.md#history-d21); U, 2026-11-30) ([database-schema.md](database-schema.md#schema-versioning)) |
+| `IInstanceGuard<B>` | acquire the instance lock and hold it for the process lifetime; `lost`: a future that runs `DO 1` on the guard connection every 5 s and completes when the lock is lost; no task is spawned ([architecture.md](architecture.md#decisions) A10) | Maintenance unit (startup; on a reported loss, stops the server) |
 
-The provisioner, migrator and instance guard use the provisioning and migration connections of DA1, not the pool.
+The provisioner and migrator use the provisioning and migration connections of DA1, not the pool. The instance guard uses its own dedicated runtime-account connection, outside the pool, held for the process lifetime ([architecture.md](architecture.md#startup-sequence) step 2).
 
 ### Errors
 
@@ -299,22 +307,29 @@ pub enum DataError {
     InvalidInput { table: &'static str, column: &'static str, rule: &'static str }, // LA19
     NotFound,                                   // a row or file the operation required is absent
     UniqueViolation { constraint: &'static str },
-    ForeignKeyViolation { constraint: &'static str },
+    ForeignKeyViolation { constraint: &'static str, kind: ForeignKeyKind },
     CheckViolation { constraint: &'static str },
     Retryable,                                  // deadlock, snapshot conflict, lock wait timeout (L4)
     PoolExhausted,                              // DA7
+    IdSpaceExhausted { table: &'static str },   // error 167: the table's AUTO_INCREMENT counter is exhausted (D2)
     Other(Box<dyn std::error::Error + Send + Sync>),
+}
+
+pub enum ForeignKeyKind {
+    Referenced,                                 // the row is still referenced (RESTRICT)
+    Missing,                                    // the referenced row does not exist
 }
 ```
 
-The MariaDB implementation maps 1062 to `UniqueViolation`, 1451/1452 to `ForeignKeyViolation`, 4025 to `CheckViolation`, 1213, 1020 and 1205 to `Retryable`, and every other driver error, including 1264 (out-of-range value), to `Other` [S26]. Constraint names are those of [database-schema.md](database-schema.md).
+The MariaDB implementation maps 1062 to `UniqueViolation`, 1451 to `ForeignKeyViolation` with `kind: Referenced`, 1452 to `ForeignKeyViolation` with `kind: Missing` (U, 2026-11-30), 4025 to `CheckViolation`, 1213, 1020 and 1205 to `Retryable`, 167 to `IdSpaceExhausted` with the table of the repository that issued the insert (U, 2026-11-30), and every other driver error, including 1264 (out-of-range value), to `Other` [S26]. Constraint names are those of [database-schema.md](database-schema.md).
 
 | `DataError` | Business layer |
 |-------------|----------------|
-| `UniqueViolation`, `ForeignKeyViolation` | The requirement code of the constraint, or the generic code ([web-api.md](web-api.md#status-mapping)). These are the only declarative refusals a client receives. |
+| `UniqueViolation`, `ForeignKeyViolation` | The requirement code of the constraint, or the generic code ([web-api.md](web-api.md#status-mapping)): `Referenced` → the FK's code (`SPR_HAS_ITEMS`, `REL_HAS_ITEMS`), else `IN_USE`; `Missing` → `REFERENCE_NOT_FOUND`. A primary key is always named `PRIMARY` in MariaDB [S75], so `UniqueViolation { constraint: "PRIMARY" }` maps to the code of that table's primary key where [web-api.md](web-api.md#business-rule-codes) names one (`work_item_tags` → `TAG_ALREADY_APPLIED`, `blockings` → `WI_LINK_EXISTS`), otherwise `DUPLICATE`; the business layer knows the table from the repository it called (U, 2026-11-30). The mapping is generated ([architecture.md](architecture.md#code-generation) CG7). These are the only declarative refusals a client receives. |
 | `InvalidInput`, `CheckViolation`, `Other` (including 1264) | `INTERNAL`, ERROR log (LA22). |
 | `Retryable` | L4 retry; `RETRY_EXHAUSTED` when exhausted. |
 | `PoolExhausted` | `POOL_EXHAUSTED`. |
+| `IdSpaceExhausted` | `ID_SPACE_EXHAUSTED` ([web-api.md](web-api.md#status-mapping)). (U, 2026-11-30) |
 | `NotFound` | Decided by the operation. |
 
 ## Business layer

@@ -11,6 +11,3 @@ pub mod photo_store;
 pub mod provisioner;
 pub mod repositories;
 pub mod source;
-
-// Dependency edges of the crate graph (layered-architecture.md LA9), used from sprint 3 on.
-use planner_domain as _;

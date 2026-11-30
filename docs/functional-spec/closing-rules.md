@@ -1,7 +1,7 @@
 ---
 title: Closing rules
 status: draft
-last-reviewed: 2026-11-23
+last-reviewed: 2026-11-30
 related: [work-items.md, kanban-boards.md, sprints.md, releases.md, cli.md]
 ---
 
@@ -23,6 +23,8 @@ The rules apply wherever the action is requested: the WEBSITE, Kanban boards and
 - FR-CLS-004: IF a request would add a blocking link from an open Issue to a closed Work Item, THEN the system SHALL refuse it.
 - FR-CLS-005: IF a request would set the `parent` of an open Work Item to a closed Work Item, THEN the system SHALL refuse it.
 - FR-CLS-006: IF a request would reopen a Work Item that is assigned to a closed Sprint or to a released Release, THEN the system SHALL refuse it ([sprints.md](sprints.md), [releases.md](releases.md)).
+- FR-CLS-007: IF a request would close a Work Item that is already closed, THEN the system SHALL refuse it and SHALL leave its `closeddt` unchanged (FR-WI-007).
+- FR-CLS-008: IF a request would reopen a Work Item that is open, THEN the system SHALL refuse it (FR-WI-008).
 
 ## Business Rules
 
@@ -60,6 +62,8 @@ Acceptance criteria:
 - Given an open Task and a closed User Story, when a user sets the User Story as the Task's parent, then the request is refused.
 - Given a closed Task assigned to a closed Sprint, when a user reopens the Task, then the request is refused.
 - Given a closed Task assigned to a released Release, when a user reopens the Task, then the request is refused.
+- Given a closed Task, when a user tries to close it again, then the request is refused and its `closeddt` is unchanged (FR-CLS-007).
+- Given an open Task, when a user tries to reopen it, then the request is refused (FR-CLS-008).
 
 ## Dependencies
 

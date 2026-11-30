@@ -3,6 +3,7 @@ name = "planner-api-types"
 description = "planner WEB API serde types shared by the server and the CLI"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true

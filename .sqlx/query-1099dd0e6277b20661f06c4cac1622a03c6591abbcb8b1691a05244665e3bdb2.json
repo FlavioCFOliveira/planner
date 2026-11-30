@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "UPDATE `planner`.`users` SET `name` = ?, `email` = ?, `displayname` = ?, `photo_key` = ?, `is_admin` = ?, `is_deactivated` = ? WHERE `id` = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "1099dd0e6277b20661f06c4cac1622a03c6591abbcb8b1691a05244665e3bdb2"
+}

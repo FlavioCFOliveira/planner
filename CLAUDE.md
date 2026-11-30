@@ -22,3 +22,18 @@ Client/server, both in **Rust**:
 - **Client** — the **CLI**, client of the WEB API.
 
 **The CLI is COMPLETELY AI-agent-oriented.** Its entire architecture — from command structure to how the help is organised — must be designed and optimised to be operated by AI agents such as Claude Code. Treat AI agents as the primary user of the CLI in every design decision.
+
+## Development workflow (default)
+
+Carry out the planned development in iterations of three phases, **PLANNING → IMPLEMENTATION → TESTS**, converging the work efforts of each delivery:
+
+- **PLANNING** — analyse what is to be delivered and which operations (or pieces of work) are technically or functionally close, so they are joined into a single work effort. Prepare everything the next phase needs so that it happens in **one pass** (including resolving spec gaps with the user first). Goal: recognise the scope of the work to be produced.
+- **IMPLEMENTATION** — write all the code needed to deliver what was asked, based on the previous phase, in **one single moment of writing code**. Goal: produce the code that achieves the work objective.
+- **TESTS** — check that what is delivered matches what was asked, running the tests needed for that confirmation. Choose the tests suited to the validation sought, **not the whole codebase**. Goal: confirm the quality of the delivered work.
+
+## Subagents
+
+- **All work happens inside a subagent, never in the main conversation**: code, tests, fixes and spec edits — even small ones — are delegated to an agent. The main conversation only coordinates: planning, questions and decisions with the user, roadmap (rmp) state, and reviewing reports and verifying results.
+- **You are not authorised to run more than one subagent at a time.** Launch a subagent only when no other subagent is running. The count includes subagents launched by subagents (forks, children): a subagent never launches other subagents, and every brief given to a subagent says so explicitly.
+- Running subagents in parallel requires the user's **explicit** authorisation, given for the work in progress. Never infer it from context, from earlier authorisations, or from the nature of the task.
+- That authorisation is **always revoked automatically** when the work in progress ends; from then on the one-at-a-time rule applies again until the user explicitly authorises otherwise.

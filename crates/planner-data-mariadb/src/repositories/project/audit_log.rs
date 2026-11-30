@@ -1,0 +1,185 @@
+//! `ProjectAuditLogRepository`: `planner_<project>`.`audit_log` (R C). No update or delete
+//! exists (FR-AUD-006, LA5).
+
+use planner_data::capabilities::{ICreateRepository, IReadRepository, IRepository};
+use planner_data::error::DataError;
+use planner_data::page::{LockMode, Page, PageRequest};
+use planner_data::repositories::{IProjectAuditLogRepository, ProjectAuditLogFilter};
+use planner_domain::entities::{AuditEntry, NewAuditEntry};
+use planner_domain::enums::{AuditAction, ProjectAuditEntity};
+use planner_domain::ids::{AuditEntryId, UserId};
+use planner_domain::values::{DeviceId, ProjectName};
+use sqlx::AssertSqlSafe;
+
+use super::mapping::{self, Tx, run};
+use crate::backend::MariaDb;
+use crate::pool::RuntimePool;
+use crate::repositories::base::project::audit_log as base;
+use crate::repositories::base::project_database;
+
+const TABLE: &str = "audit_log";
+
+/// Rows per `INSERT` of `create_many`: 6 parameters per row stay far below the 65,535
+/// placeholders of one prepared statement. An operation's entries fit one statement.
+const CHUNK: usize = 1_000;
+
+/// The MariaDB `IProjectAuditLogRepository` (LA2).
+#[derive(Debug, Clone)]
+pub struct ProjectAuditLogRepository {
+    pool: RuntimePool,
+}
+
+impl ProjectAuditLogRepository {
+    /// A repository running autocommit statements on `pool` (LA4).
+    #[must_use]
+    pub fn new(pool: RuntimePool) -> Self {
+        Self { pool }
+    }
+}
+
+fn entity(row: &base::Row) -> Result<AuditEntry<ProjectAuditEntity>, DataError> {
+    Ok(AuditEntry::restore(
+        AuditEntryId::new(row.id),
+        mapping::datetime(TABLE, row.createddt)?,
+        UserId::new(row.user_id).map_err(mapping::corrupt)?,
+        DeviceId::new(&row.deviceid).map_err(mapping::corrupt)?,
+        AuditAction::from_db_str(&row.action)
+            .ok_or_else(|| mapping::unknown_literal(TABLE, "action", &row.action))?,
+        ProjectAuditEntity::from_db_str(&row.entity)
+            .ok_or_else(|| mapping::unknown_literal(TABLE, "entity", &row.entity))?,
+        row.entityid,
+    ))
+}
+
+const fn key(id: AuditEntryId) -> base::Key {
+    base::Key { id: id.get() }
+}
+
+fn new_row(new: &NewAuditEntry<ProjectAuditEntity>) -> base::NewRef<'_> {
+    base::NewRef {
+        createddt: new.createddt().get(),
+        user_id: new.user().get(),
+        deviceid: new.deviceid().as_str(),
+        action: new.action().as_db_str(),
+        entity: new.entity().as_db_str(),
+        entityid: new.entityid(),
+    }
+}
+
+impl IRepository for ProjectAuditLogRepository {
+    type Scope = ProjectName;
+    type Id = AuditEntryId;
+    type Entity = AuditEntry<ProjectAuditEntity>;
+    type Filter = ProjectAuditLogFilter;
+}
+
+impl IReadRepository<MariaDb> for ProjectAuditLogRepository {
+    async fn get(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        scope: &ProjectName,
+        id: &AuditEntryId,
+    ) -> Result<Option<AuditEntry<ProjectAuditEntity>>, DataError> {
+        base::get(tx, &self.pool, scope, key(*id))
+            .await?
+            .map(|row| entity(&row))
+            .transpose()
+    }
+
+    async fn exists(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        scope: &ProjectName,
+        id: &AuditEntryId,
+    ) -> Result<bool, DataError> {
+        base::exists(tx, &self.pool, scope, key(*id)).await
+    }
+
+    async fn list(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        scope: &ProjectName,
+        _filter: &ProjectAuditLogFilter,
+        page: &PageRequest<AuditEntryId>,
+    ) -> Result<Page<AuditEntry<ProjectAuditEntity>, AuditEntryId>, DataError> {
+        let page = mapping::page_request(page, |id| key(*id));
+        let rows = base::list(tx, &self.pool, scope, &base::Filter, &page).await?;
+        mapping::page(rows, |row| entity(&row), |k| Ok(AuditEntryId::new(k.id)))
+    }
+
+    async fn get_locked(
+        &self,
+        tx: &mut Tx<'_>,
+        scope: &ProjectName,
+        id: &AuditEntryId,
+        mode: LockMode,
+    ) -> Result<Option<AuditEntry<ProjectAuditEntity>>, DataError> {
+        base::get_locked(tx, scope, key(*id), mode)
+            .await?
+            .map(|row| entity(&row))
+            .transpose()
+    }
+
+    async fn list_locked(
+        &self,
+        tx: &mut Tx<'_>,
+        scope: &ProjectName,
+        _filter: &ProjectAuditLogFilter,
+        mode: LockMode,
+    ) -> Result<Vec<AuditEntry<ProjectAuditEntity>>, DataError> {
+        base::list_locked(tx, scope, &base::Filter, mode)
+            .await?
+            .iter()
+            .map(entity)
+            .collect()
+    }
+}
+
+impl ICreateRepository<MariaDb> for ProjectAuditLogRepository {
+    type New = NewAuditEntry<ProjectAuditEntity>;
+
+    async fn create(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        scope: &ProjectName,
+        new: &NewAuditEntry<ProjectAuditEntity>,
+    ) -> Result<AuditEntryId, DataError> {
+        let id = base::create(tx, &self.pool, scope, &new_row(new)).await?;
+        Ok(AuditEntryId::new(id))
+    }
+}
+
+impl IProjectAuditLogRepository<MariaDb> for ProjectAuditLogRepository {
+    async fn create_many(
+        &self,
+        mut tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        entries: &[NewAuditEntry<ProjectAuditEntity>],
+    ) -> Result<(), DataError> {
+        let rows: Vec<base::NewRef<'_>> = entries.iter().map(new_row).collect();
+        // Every row is validated before the first statement (R7), so a refusal inserts nothing.
+        rows.iter().try_for_each(base::NewRef::validate)?;
+        let db = project_database(project);
+        // One multi-row `INSERT` (L5); project SQL is built at runtime (DA3), so the `VALUES`
+        // list has one group per entry, inserted (and numbered) in slice order.
+        for chunk in rows.chunks(CHUNK) {
+            let values = vec!["(?, ?, ?, ?, ?, ?)"; chunk.len()].join(", ");
+            let mut query = sqlx::query(AssertSqlSafe(format!(
+                "INSERT INTO {db}.`audit_log` \
+                 (`createddt`, `user_id`, `deviceid`, `action`, `entity`, `entityid`) \
+                 VALUES {values}"
+            )));
+            for row in chunk {
+                query = query
+                    .bind(row.createddt)
+                    .bind(row.user_id)
+                    .bind(row.deviceid)
+                    .bind(row.action)
+                    .bind(row.entity)
+                    .bind(row.entityid);
+            }
+            run!(query, execute, tx.as_deref_mut(), self.pool, insert "audit_log")?;
+        }
+        Ok(())
+    }
+}

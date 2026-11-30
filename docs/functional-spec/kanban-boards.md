@@ -1,7 +1,7 @@
 ---
 title: Kanban boards
 status: draft
-last-reviewed: 2026-11-23
+last-reviewed: 2026-11-30
 related: [tags.md, closing-rules.md, work-items.md, project-views.md, actors-and-roles.md, cli.md]
 ---
 
@@ -22,6 +22,7 @@ Kanban boards arrange a project's Work Items in columns. They behave in every re
 - FR-KBN-023: Users with the `owner` role and platform administrators SHALL set the order of a board's intermediate columns.
 - FR-KBN-016: Board configuration (creating, changing and deleting boards and their columns) is a project setting; only users with the `owner` role and platform administrators SHALL be able to perform it ([actors-and-roles.md](actors-and-roles.md)).
 - FR-KBN-020: IF a request would give a board two columns defined by the same tag, THEN the system SHALL refuse it.
+- FR-KBN-024: A board SHALL have at most 50 tag columns (the intermediate columns of FR-KBN-003), in addition to the `open` and `closed` columns. IF a request would give a board more than 50 tag columns, THEN the system SHALL refuse it.
 - FR-KBN-017: WHEN the tag that defines a column is deleted, the system SHALL remove that column from its board ([tags.md](tags.md)). WHEN that tag is edited, the column SHALL remain.
 
 ### Column contents
@@ -80,6 +81,7 @@ Acceptance criteria:
 - Given an open Work Item tagged `doing` and `review`, then its card appears in both columns; when it is moved from `doing` to `closed`, then it loses `doing`, keeps `review` and is closed.
 - Given a closed Task whose parent User Story is closed, when its card is moved to `open`, then the move is refused.
 - Given a board with a column defined by `doing`, when the owner adds a second column defined by `doing`, then the request is refused.
+- Given a board with 50 tag columns besides `open` and `closed`, when the owner adds a 51st tag column, then the request is refused (FR-KBN-024).
 - Given a column with three cards, when a fourth card is moved into it, then it is placed at the bottom, and no audit entry with `entity` `board` is appended.
 - Given a column with three cards, when a `member` manually moves the bottom card to the top, then an entry with `action` `modify` and `entity` `board` is appended.
 - Given a user with the `member` role, when they add a column to a board, then the request is refused.
@@ -95,7 +97,7 @@ Board:
 | Field | Description | Required |
 |-------|-------------|----------|
 | `name` | Name of the board, 1 to 200 characters, unique within the project, ignoring letter case and diacritics (FR-KBN-022). | Yes |
-| Intermediate columns | Ordered list of tags, each defining one column; no tag twice. | No |
+| Intermediate columns | Ordered list of tags, each defining one column; no tag twice (FR-KBN-020); at most 50 (FR-KBN-024). | No |
 
 ## Dependencies
 

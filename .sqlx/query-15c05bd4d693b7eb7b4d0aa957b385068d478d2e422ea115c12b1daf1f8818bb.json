@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "UPDATE `planner`.`tokens` SET `revoked` = ? WHERE `id` = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "15c05bd4d693b7eb7b4d0aa957b385068d478d2e422ea115c12b1daf1f8818bb"
+}
