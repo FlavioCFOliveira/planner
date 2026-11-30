@@ -19,6 +19,7 @@ macro_rules! run {
     };
 }
 
+mod audit_log;
 mod mapping;
 mod project_roles;
 mod projects;
@@ -36,6 +37,7 @@ fn reborrow<'a, 'c>(tx: &'a mut Option<&mut Tx<'c>>) -> Option<&'a mut Tx<'c>> {
     tx.as_mut().map(|tx| &mut **tx)
 }
 
+pub use audit_log::CentralAuditLogRepository;
 pub use project_roles::ProjectRoleRepository;
 pub use projects::ProjectRepository;
 pub use sessions::SessionRepository;
