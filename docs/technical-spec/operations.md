@@ -26,12 +26,13 @@ Build artefacts, deployment, configuration, observability and backup of the serv
 | O9 | The operator script that creates the three accounts (runtime, migration, provisioning) takes the account host as a parameter, with no default. The operator restricts it to the planner server's address. The runbook documents it. | Each account accepts connections only from the planner server. | U (2026-11-30) |
 | O10 | Development environment only (`dev/compose.yaml`, MariaDB container published only on the local machine, port 3307): the three accounts use host `'%'` and `PLANNER_DB_RUNTIME_HOST=%`. Production follows O9. | Connections reach the container through the Docker bridge, whose address Compose can change, so no fixed host can be named. | U (2026-11-30) |
 | O11 | The server refuses to start when `PLANNER_DB_RUNTIME_USER` or `PLANNER_DB_RUNTIME_HOST` contains `'`, `\` or a control character. | Both are substituted into the text of GRANT and REVOKE steps (D27), which take no bound parameters, so these characters could break or alter the statement. | U (2026-11-30) |
+| O12 | No MariaDB service creates `planner`: the development Compose file and the CI MariaDB service do not set `MARIADB_DATABASE`. `planner` is created only by the operator script, with the D3 `CREATE DATABASE` statement ([database-schema.md](database-schema.md#decisions)). | A database pre-created by the image takes the server default collation `utf8mb4_uca1400_ai_ci`, not D3's, and its tables inherit it; the committed schema dumps record these collations ([architecture.md](architecture.md#code-generation) CG3, CG4). | U (2026-11-30) |
 
 ## Packaging
 
 | Artefact | Content |
 |----------|---------|
-| OCI image | The server binary; runs as a non-root user; exposes the listen port (O6); the photo directory is a mounted volume. |
+| OCI image | The server binary; runs as a non-root user; exposes the listen port (O6); the photo directory is a mounted volume. The builder stage installs `tpl` 0.1.3 and verifies its checksum before building ([architecture.md](architecture.md#code-generation) CG1, CG5). |
 | Linux binary | The server binary, plus an example systemd unit that sets `Restart=on-failure`, which restarts on a non-zero exit [S47] (the startup sequence relies on it, [architecture.md](architecture.md#startup-sequence)), reads an `EnvironmentFile` [S47], and runs as a dedicated user owning the photo directory. |
 | CLI | The `planner` binary ([cli.md](cli.md)). Distribution channels are not specified. |
 
