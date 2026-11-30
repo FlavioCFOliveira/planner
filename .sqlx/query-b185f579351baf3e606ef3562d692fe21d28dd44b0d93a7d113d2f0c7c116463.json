@@ -1,0 +1,31 @@
+{
+  "db_name": "MySQL",
+  "query": "SELECT t.`photo_key` AS `photo_key!` FROM `planner`.`users` AS t WHERE t.`photo_key` IS NOT NULL ORDER BY t.`id` ASC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "photo_key!",
+        "type_info": {
+          "type": "String",
+          "flags": "BINARY",
+          "collation": 63,
+          "max_size": 16
+        },
+        "origin": {
+          "Table": {
+            "table": "planner.users",
+            "name": "photo_key"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "b185f579351baf3e606ef3562d692fe21d28dd44b0d93a7d113d2f0c7c116463"
+}

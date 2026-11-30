@@ -1,0 +1,302 @@
+//! `UserRepository`: `planner`.`users` (R C U).
+
+use planner_data::capabilities::{
+    CentralScope, ICreateRepository, IReadRepository, IRepository, IUpdateRepository,
+};
+use planner_data::error::DataError;
+use planner_data::page::{LockMode, Page, PageRequest};
+use planner_data::repositories::{IUserRepository, UserFilter};
+use planner_domain::entities::{NewUser, User};
+use planner_domain::ids::UserId;
+use planner_domain::values::{IdpSubject, Name200, PhotoKey};
+
+use super::Tx;
+use super::mapping::{self, bytes, flag, stored};
+use crate::backend::MariaDb;
+use crate::error_map::map_error;
+use crate::pool::RuntimePool;
+use crate::repositories::base::central::users::{self as base, Key, NewRef, Row, RowRef};
+use crate::validation::{self, Value, central::USERS};
+
+/// The MariaDB repository of `planner`.`users`.
+#[derive(Debug, Clone)]
+pub struct UserRepository {
+    pool: RuntimePool,
+}
+
+impl UserRepository {
+    /// A repository running autocommit statements on `pool` (LA4).
+    #[must_use]
+    pub fn new(pool: RuntimePool) -> Self {
+        Self { pool }
+    }
+}
+
+/// The row key of `id`.
+fn key(id: UserId) -> Key {
+    Key { id: id.get() }
+}
+
+/// The user id of a stored `MEDIUMINT` value.
+fn user_id(id: u32) -> Result<UserId, DataError> {
+    stored(USERS.table, "id", UserId::new(id))
+}
+
+/// The user stored in `row` (LA8, DM4).
+fn entity(row: Row) -> Result<User, DataError> {
+    let t = USERS.table;
+    Ok(User::restore(
+        user_id(row.id)?,
+        stored(t, "idp_subject", IdpSubject::new(&row.idp_subject))?,
+        row.name,
+        row.email,
+        row.displayname
+            .as_deref()
+            .map(|name| stored(t, "displayname", Name200::new(name)))
+            .transpose()?,
+        row.photo_key
+            .as_deref()
+            .map(|key| bytes(t, "photo_key", key).map(PhotoKey::new))
+            .transpose()?,
+        flag(t, "is_admin", row.is_admin)?,
+        flag(t, "is_deactivated", row.is_deactivated)?,
+    ))
+}
+
+/// The row of `user`, to write.
+fn row_ref(user: &User) -> RowRef<'_> {
+    RowRef {
+        id: user.id.get(),
+        idp_subject: user.idp().as_str(),
+        name: user.name(),
+        email: user.email(),
+        displayname: user.displayname.as_ref().map(Name200::as_str),
+        photo_key: user.photo.as_ref().map(|key| key.as_bytes().as_slice()),
+        is_admin: u8::from(user.is_admin()),
+        is_deactivated: u8::from(user.is_deactivated()),
+    }
+}
+
+/// The `LIKE` pattern of the user search (web-api.md User search): `%` + `term` + `%`, with
+/// `!`, `%` and `_` of the term each prefixed by the escape character `!`.
+fn like_pattern(term: &str) -> String {
+    let mut pattern = String::with_capacity(term.len() + 2);
+    pattern.push('%');
+    for c in term.chars() {
+        if matches!(c, '!' | '%' | '_') {
+            pattern.push('!');
+        }
+        pattern.push(c);
+    }
+    pattern.push('%');
+    pattern
+}
+
+impl IRepository for UserRepository {
+    type Scope = CentralScope;
+    type Id = UserId;
+    type Entity = User;
+    type Filter = UserFilter;
+}
+
+impl IReadRepository<MariaDb> for UserRepository {
+    async fn get(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        _scope: &CentralScope,
+        id: &UserId,
+    ) -> Result<Option<User>, DataError> {
+        base::get(tx, &self.pool, key(*id))
+            .await?
+            .map(entity)
+            .transpose()
+    }
+
+    async fn exists(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        _scope: &CentralScope,
+        id: &UserId,
+    ) -> Result<bool, DataError> {
+        base::exists(tx, &self.pool, key(*id)).await
+    }
+
+    async fn list(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        _scope: &CentralScope,
+        _filter: &UserFilter,
+        page: &PageRequest<UserId>,
+    ) -> Result<Page<User, UserId>, DataError> {
+        let request = mapping::request(page, |id| key(*id));
+        let rows = base::list(tx, &self.pool, &base::Filter, &request).await?;
+        mapping::page(rows, entity, |k| user_id(k.id))
+    }
+
+    async fn get_locked(
+        &self,
+        tx: &mut Tx<'_>,
+        _scope: &CentralScope,
+        id: &UserId,
+        mode: LockMode,
+    ) -> Result<Option<User>, DataError> {
+        base::get_locked(tx, key(*id), mode)
+            .await?
+            .map(entity)
+            .transpose()
+    }
+
+    async fn list_locked(
+        &self,
+        tx: &mut Tx<'_>,
+        _scope: &CentralScope,
+        _filter: &UserFilter,
+        mode: LockMode,
+    ) -> Result<Vec<User>, DataError> {
+        base::list_locked(tx, &base::Filter, mode)
+            .await?
+            .into_iter()
+            .map(entity)
+            .collect()
+    }
+}
+
+impl ICreateRepository<MariaDb> for UserRepository {
+    type New = NewUser;
+
+    async fn create(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        _scope: &CentralScope,
+        new: &NewUser,
+    ) -> Result<UserId, DataError> {
+        let photo = new.photo();
+        let row = NewRef {
+            idp_subject: new.idp().as_str(),
+            name: new.name(),
+            email: new.email(),
+            displayname: new.displayname().map(Name200::as_str),
+            photo_key: photo.as_ref().map(|key| key.as_bytes().as_slice()),
+            is_admin: u8::from(new.is_admin()),
+            is_deactivated: u8::from(new.is_deactivated()),
+        };
+        user_id(base::create(tx, &self.pool, &row).await?)
+    }
+}
+
+impl IUpdateRepository<MariaDb> for UserRepository {
+    async fn update(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        _scope: &CentralScope,
+        entity: &User,
+    ) -> Result<bool, DataError> {
+        base::update(tx, &self.pool, &row_ref(entity)).await
+    }
+}
+
+impl IUserRepository<MariaDb> for UserRepository {
+    async fn find_by_idp_subject(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        subject: &IdpSubject,
+    ) -> Result<Option<User>, DataError> {
+        validation::check(&USERS, "idp_subject", Value::Text(subject.as_str()))?;
+        let query = sqlx::query_as!(
+            Row,
+            "SELECT t.`id`, t.`idp_subject`, t.`name`, t.`email`, t.`displayname`, \
+             t.`photo_key`, t.`is_admin`, t.`is_deactivated` \
+             FROM `planner`.`users` AS t WHERE t.`idp_subject` = ?",
+            subject.as_str()
+        );
+        run!(query, tx, self.pool, fetch_optional)?
+            .map(entity)
+            .transpose()
+    }
+
+    async fn lock_admins(&self, tx: &mut Tx<'_>, mode: LockMode) -> Result<Vec<User>, DataError> {
+        // `users` has no index on `is_admin`: the locking read scans the primary key, so it
+        // locks every row it reads and the gaps between them, including an empty result's
+        // (data-integrity-and-concurrency.md Rule enforcement, [S48]).
+        let rows = match mode {
+            LockMode::Exclusive => {
+                sqlx::query_as!(
+                    Row,
+                    "SELECT t.`id`, t.`idp_subject`, t.`name`, t.`email`, t.`displayname`, \
+                     t.`photo_key`, t.`is_admin`, t.`is_deactivated` \
+                     FROM `planner`.`users` AS t WHERE t.`is_admin` = 1 \
+                     ORDER BY t.`id` ASC FOR UPDATE"
+                )
+                .fetch_all(&mut **tx)
+                .await
+            }
+            LockMode::Shared => {
+                sqlx::query_as!(
+                    Row,
+                    "SELECT t.`id`, t.`idp_subject`, t.`name`, t.`email`, t.`displayname`, \
+                     t.`photo_key`, t.`is_admin`, t.`is_deactivated` \
+                     FROM `planner`.`users` AS t WHERE t.`is_admin` = 1 \
+                     ORDER BY t.`id` ASC LOCK IN SHARE MODE"
+                )
+                .fetch_all(&mut **tx)
+                .await
+            }
+        }
+        .map_err(map_error)?;
+        rows.into_iter().map(entity).collect()
+    }
+
+    async fn search_by_display_name(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        term: &str,
+        limit: u16,
+    ) -> Result<Vec<(UserId, Option<String>)>, DataError> {
+        validation::check_limit(&USERS, limit)?;
+        let pattern = like_pattern(term);
+        // The SQL of web-api.md User search, with the LIMIT given by the caller. `idp_subject`,
+        // `name` and `email` are never selected (FR-IDN-027).
+        let query = sqlx::query!(
+            "SELECT id AS `id: u32`, COALESCE(displayname, name) AS display \
+             FROM `planner`.`users` \
+             WHERE is_deactivated = 0 \
+               AND (   name        COLLATE utf8mb4_uca1400_ai_ci LIKE ? ESCAPE '!' \
+                    OR displayname COLLATE utf8mb4_uca1400_ai_ci LIKE ? ESCAPE '!' \
+                    OR email       COLLATE utf8mb4_uca1400_ai_ci LIKE ? ESCAPE '!') \
+             ORDER BY COALESCE(displayname, name, '') COLLATE utf8mb4_uca1400_ai_ci, id \
+             LIMIT ?",
+            pattern,
+            pattern,
+            pattern,
+            limit
+        );
+        run!(query, tx, self.pool, fetch_all)?
+            .into_iter()
+            .map(|row| Ok((user_id(row.id)?, row.display)))
+            .collect()
+    }
+
+    async fn list_photo_keys(&self, tx: Option<&mut Tx<'_>>) -> Result<Vec<PhotoKey>, DataError> {
+        let query = sqlx::query_scalar!(
+            "SELECT t.`photo_key` AS `photo_key!` FROM `planner`.`users` AS t \
+             WHERE t.`photo_key` IS NOT NULL ORDER BY t.`id` ASC"
+        );
+        run!(query, tx, self.pool, fetch_all)?
+            .iter()
+            .map(|key| bytes(USERS.table, "photo_key", key).map(PhotoKey::new))
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::like_pattern;
+
+    #[test]
+    fn like_pattern_escapes_the_like_metacharacters_with_bang() {
+        assert_eq!(like_pattern("ana"), "%ana%");
+        assert_eq!(like_pattern("a_b%c!d"), "%a!_b!%c!!d%");
+        assert_eq!(like_pattern("José"), "%José%");
+        assert_eq!(like_pattern(r"a\b"), r"%a\b%");
+    }
+}
