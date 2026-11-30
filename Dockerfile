@@ -2,21 +2,21 @@
 
 FROM rust:1.100.0-slim-trixie AS builder
 # tpl v0.1.3 for the build-time code generation (architecture.md CG1, CG5), verified against the
-# release's SHA256SUMS before it is put on PATH.
+# SHA-256 pinned here (not read from the release) before it is put on PATH.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/* \
     && case "$(uname -m)" in \
-         x86_64|aarch64) arch="$(uname -m)" ;; \
+         x86_64) arch=x86_64; sum=8819fe74894e3bfa37e53c6e8ed90e9e39f4d67345c6e39729636a5d8db13e60 ;; \
+         aarch64) arch=aarch64; sum=6be5ce812fd445c25e073943d8bb0c862e0aae96d1cb8f70d8963216cbed28f7 ;; \
          *) echo "tpl v0.1.3 has no release for $(uname -m)" >&2; exit 1 ;; \
        esac \
     && archive="tpl-v0.1.3-${arch}-unknown-linux-musl.tar.gz" \
     && cd /tmp \
     && curl -fsSLO "https://github.com/FlavioCFOliveira/tpl/releases/download/v0.1.3/${archive}" \
-    && curl -fsSLO https://github.com/FlavioCFOliveira/tpl/releases/download/v0.1.3/SHA256SUMS \
-    && grep " ${archive}\$" SHA256SUMS | sha256sum -c - \
+    && echo "${sum}  ${archive}" | sha256sum -c - \
     && tar -xzf "${archive}" -C /usr/local/bin tpl \
-    && rm -f "${archive}" SHA256SUMS \
+    && rm -f "${archive}" \
     && tpl version
 WORKDIR /src
 COPY . .
