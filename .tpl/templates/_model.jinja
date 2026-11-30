@@ -20,7 +20,10 @@
                                               the table itself); `{db}` in s is the
                                               qualified database name, `t` the table.
     "required": true makes the field mandatory; otherwise it is optional and an absent
-    value drops the condition.
+    value drops the condition. A third form,
+      {"field": f, "flag": s}              -- a `bool` field: true adds the condition s
+                                              (no `?`), false drops it,
+    is never required.
 
   Tables absent from both maps (`schema_version`, `schema_migrations`) belong to the
   migrator and the provisioner (LA6): they get validation rules and row structs, no
@@ -108,6 +111,8 @@
       {"field": "sprint", "column": "sprint_id"},
       {"field": "release", "column": "release_id"},
       {"field": "parent", "column": "parent_id"},
+      {"field": "kind", "column": "kind"},
+      {"field": "open_only", "flag": "t.`closeddt` IS NULL"},
     ],
   },
   "blockings": {

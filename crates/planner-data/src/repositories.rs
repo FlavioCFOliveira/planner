@@ -16,7 +16,7 @@ use planner_domain::entities::{
     ProjectSettings, Release, Session, Sprint, Tag, Token, TokenGrant, TokenGrantKey, User,
     WorkItem, WorkItemTag, WorkItemTagKey,
 };
-use planner_domain::enums::{PlatformAuditEntity, ProjectAuditEntity, ProjectState};
+use planner_domain::enums::{PlatformAuditEntity, ProjectAuditEntity, ProjectState, WorkItemKind};
 use planner_domain::ids::{
     AuditEntryId, BoardColumnId, BoardId, CommentId, ProjectId, ProjectRoleId, ReleaseId, SprintId,
     TagId, TokenId, UserId, WorkItemId,
@@ -394,6 +394,10 @@ pub struct WorkItemFilter {
     pub release: Option<ReleaseId>,
     /// Only children of this Work Item.
     pub parent: Option<WorkItemId>,
+    /// Only Work Items of this kind.
+    pub kind: Option<WorkItemKind>,
+    /// Only open Work Items (`closeddt` NULL) when true; false selects open and closed ones.
+    pub open_only: bool,
 }
 
 /// Repository of `planner_<project>`.`work_items` (R C U D).
@@ -433,6 +437,15 @@ pub trait IWorkItemRepository<B: IDataBackend>:
         release: ReleaseId,
         mode: LockMode,
     ) -> impl Future<Output = Result<Vec<WorkItemId>, DataError>> + Send;
+
+    /// Every Work Item matching `filter`, in ascending id, unpaginated: the Gantt view needs
+    /// every element (web-api.md Pagination; FR-VIEW-003…010).
+    fn list_all(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        project: &ProjectName,
+        filter: &WorkItemFilter,
+    ) -> impl Future<Output = Result<Vec<WorkItem>, DataError>> + Send;
 
     /// Clears `parent_id` and `parent_kind` of every child of `parent` (FR-WI-021,
     /// data-integrity-and-concurrency.md Work Item deletion step 3).

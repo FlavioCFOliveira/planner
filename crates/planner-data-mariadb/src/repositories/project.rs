@@ -1,1 +1,12 @@
 //! Repositories of the per-project `planner_<project>` databases.
+//!
+//! Each `<Table>Repository` implements its `I<Table>Repository` of planner-data for the
+//! [`MariaDb`](crate::backend::MariaDb) backend on the generated base of its table
+//! (`repositories::base`): by hand are only the row-to-domain mapping and the specific
+//! methods (R4). SQL names `` `planner_<project>`.`<table>` `` and is checked at runtime (DA2,
+//! DA3).
+
+mod mapping;
+mod work_items;
+
+pub use work_items::WorkItemRepository;

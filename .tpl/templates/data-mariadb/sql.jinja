@@ -63,6 +63,11 @@ ORDER BY {% for k in pk %}t.{{ k | quote }} {{ dir }}{% if not loop.last %}, {% 
 {%- endmacro -%}
 {#- Filter conditions (R2). -#}
 {%- for f in spec.filter -%}
+  {%- if f.flag is defined -%}
+    {%- set ns.fields = ns.fields + [{"name": f.field, "flag": f.flag}] -%}
+    {%- set ns.conds = ns.conds + ["(? = 0 OR " ~ f.flag ~ ")"] -%}
+    {%- set ns.cbinds = ns.cbinds + ["filter." ~ f.field] -%}
+  {%- else -%}
   {%- if f.column is defined -%}
     {%- set fcol = column(table.name, f.column) -%}
     {%- set fsql = "t." ~ (f.column | quote) ~ " = ?" -%}
@@ -82,6 +87,7 @@ ORDER BY {% for k in pk %}t.{{ k | quote }} {{ dir }}{% if not loop.last %}, {% 
   {%- else -%}
     {%- set ns.conds = ns.conds + ["(? IS NULL OR " ~ fsql ~ ")"] -%}
     {%- for i in range(fbinds + 1) -%}{%- set ns.cbinds = ns.cbinds + ["filter." ~ f.field] -%}{%- endfor -%}
+  {%- endif -%}
   {%- endif -%}
 {%- endfor -%}
 {%- set filter_lt = "<'a>" if ns.filter_ref else "" -%}
@@ -131,8 +137,13 @@ match tx {
 {%- if ns.fields %}
 pub struct Filter{{ filter_lt }} {
 {%- for f in ns.fields %}
+{%- if f.flag is defined %}
+    /// When true, only rows where {{ f.flag }}; false drops the condition.
+    pub {{ f.name }}: bool,
+{%- else %}
     /// Rows matching `{{ f.name }}`{{ "" if f.required else "; `None` drops the condition" }}.
     pub {{ f.name }}: {{ types.borrowed_base(f.col) if f.required else "Option<" ~ types.borrowed_base(f.col) ~ ">" }},
+{%- endif %}
 {%- endfor %}
 }
 {%- else %}
