@@ -31,6 +31,7 @@ Decider key: [README.md](README.md#conventions). Source ids `[Sn]` refer to the 
 | DM4 | `restore(..)` is the data layer's only way to rebuild a stored entity (LA8). It validates nothing beyond the types: a stored row already satisfies the **D** constraints. Sole exception: `Board::restore` builds the column order and refuses a repeated tag ([Board](#board-aggregate-with-columns)). | FR-KBN-002 is held by the shape of `Board`, which every constructor builds; FR-KBN-020 is checked in the same pass. | U (2026-11-30) |
 | DM5 | A method that changes a state refuses to repeat it: `close` of a closed Work Item (FR-CLS-007), `reopen` of an open one (FR-CLS-008), `deactivate` of a deactivated user (FR-IDN-028), `reactivate` of an active one (FR-IDN-029), `revoke` of a revoked token (FR-AUTH-028). The other transitions already refuse their repetition: `Sprint::activate`/`close` (FR-SPR-007), `Release::release` (FR-REL-019), `Project::activate`/`start_deletion` (DM2). | The user decided that a repetition is an error; the requirements cited record it. | U (2026-11-30) |
 | DM6 | Three creation rules with no functional requirement: a comment's `kind` is fixed at creation; a token is issued with at least one grant; a Release is always created unreleased. | No requirement allows a `kind` change, a token without projects, or a release date at creation. | U (2026-11-30) |
+| DM7 | `WorkItem.parent` and `NewWorkItem` carry `Option<ParentRef>`, where `ParentRef { id: WorkItemId, kind: WorkItemKind }`, not the id alone. The business layer supplies `kind` from the parent it already reads under an S lock ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#rule-enforcement), FR-CLS-002, FR-CLS-005). `NewWorkItem::new` and `set_parent` check `may_have_parent_of` (BR-WI-014, BR-WI-016). | `work_items` stores `parent_kind` (composite FK, `ck_work_items_hierarchy`, `ck_work_items_parent_pair`), so the data layer writes and validates it (LA19) from the entity, without an extra query. | U (2026-11-30) |
 
 ## Primitive and identifier types
 
@@ -107,7 +108,7 @@ An optional text that is empty after trimming becomes `None` and is stored as NU
 
 ## Construction and change
 
-DM2–DM4 apply to every entity below. Each entity lists its operations: the creation constructor, then the methods that change it. A private field has a read accessor of the same name. A refused operation returns `EntityError`, which names the requirement, and changes nothing. Checks marked **S** are made by the business layer around the call.
+DM2–DM4 apply to every entity below. Each entity lists its operations: the creation constructor, then the methods that change it. A private field has a read accessor of the same name. A refused operation returns `EntityError`, which names the requirement, and changes nothing. Where no functional requirement applies, it names the technical decision instead: `Project::activate` DM2 (`start_deletion` FR-PRJ-009), an empty token grant list DM6, `Session::touch` SE2. Checks marked **S** are made by the business layer around the call.
 
 ## Entities — project database
 
@@ -119,7 +120,7 @@ pub struct WorkItem {
     kind: WorkItemKind,                // no setter (FR-WI-010)
     pub title: Title,
     pub desc: LongText,                // column `description`
-    parent: Option<WorkItemId>,        // `parent_id`; `parent_kind` is a persistence-only copy of the parent's kind
+    parent: Option<ParentRef>,         // `parent_id`, `parent_kind` (DM7)
     pub planstart: Option<UtcDate>,
     pub planend: Option<UtcDate>,
     pub starteddt: Option<UtcDateTime>,
@@ -127,14 +128,15 @@ pub struct WorkItem {
     sprint: Option<SprintId>,          // `sprint_id`
     release: Option<ReleaseId>,        // `release_id`
 }
+pub struct ParentRef { pub id: WorkItemId, pub kind: WorkItemKind }
 ```
 
 Tags (`work_item_tags`), blocking links (`blockings`), comments and board cards are associations. They are loaded separately.
 
 | Operation | Effect; **T** refusal | Source |
 |-----------|-----------------------|--------|
-| `NewWorkItem::new(kind, title, desc, parent, planstart, planend, starteddt, sprint, release)` | Open: no `closeddt`. `parent` is the parent's id and kind. Refuses a parent pair outside `may_have_parent_of`, a Sprint for an Epic or Feature, and a Release for an Issue. | FR-WI-003, FR-WI-005, FR-WI-006, FR-WI-013, FR-WI-016, FR-SPR-011, FR-REL-007 |
-| `set_parent(Option<(WorkItemId, WorkItemKind)>)` | Sets, changes or clears `parent`. Refuses a pair outside `may_have_parent_of`. | FR-WI-022, FR-WI-016 |
+| `NewWorkItem::new(kind, title, desc, parent, planstart, planend, starteddt, sprint, release)` | Open: no `closeddt`. `parent` is a `ParentRef` (DM7). Refuses a parent pair outside `may_have_parent_of`, a Sprint for an Epic or Feature, and a Release for an Issue. | FR-WI-003, FR-WI-005, FR-WI-006, FR-WI-013, FR-WI-016, FR-SPR-011, FR-REL-007 |
+| `set_parent(Option<ParentRef>)` | Sets, changes or clears `parent`. Refuses a pair outside `may_have_parent_of`. | FR-WI-022, FR-WI-016, DM7 |
 | `set_sprint(Option<SprintId>)` | Assigns, moves or removes. Refuses a Sprint for an Epic or Feature. | FR-SPR-010, FR-SPR-011, FR-SPR-012 |
 | `set_release(Option<ReleaseId>)` | Assigns, moves or removes. Refuses a Release for an Issue. | FR-REL-006, FR-REL-007 |
 | `close(at)` | `closeddt` = `at`, the UTC date-time of the close operation. Refuses a closed Work Item, leaving `closeddt` unchanged. | FR-WI-007, FR-CLS-007 |
@@ -282,8 +284,8 @@ pub struct BoardColumn { pub id: BoardColumnId, pub kind: BoardColumnKind }
 | Operation | Effect; **T** refusal | Source |
 |-----------|-----------------------|--------|
 | `NewBoard::new(name, tags)` | Columns `open`, one per tag in the given order, `closed`. Refuses a tag given twice and more than 50 tags. | FR-KBN-002, FR-KBN-003, FR-KBN-020, FR-KBN-022, FR-KBN-023, FR-KBN-024 |
-| `add_tag_column(tag, index)` | Returns `NewBoardColumn`, the tag column to create at `index` among the tag columns. Refuses a tag that already defines a column of the board, a board that already has 50 tag columns, and an `index` past the last tag column. | FR-KBN-003, FR-KBN-020, FR-KBN-023, FR-KBN-024 |
-| `remove_tag_column(column)` | Removes a tag column. Refuses `open`, `closed` and a column not on the board. | FR-KBN-002, FR-KBN-016 |
+| `add_tag_column(tag, index)` | Returns `NewBoardColumn`, the tag column to create at `index`. `index` counts from 0 among the tag columns and accepts `0..=n`, where n is the number of tag columns; n appends after the last one. Refuses a tag that already defines a column of the board, a board that already has 50 tag columns, and `index` > n. | FR-KBN-003, FR-KBN-020, FR-KBN-023, FR-KBN-024 |
+| `remove_tag_column(column)` | Removes a tag column. Refuses `open` and `closed` (FR-KBN-002). A column not on the board is not found: `NOT_FOUND`, 404 ([web-api.md](web-api.md#status-mapping)); no requirement applies. (U, 2026-11-30) | FR-KBN-002, FR-KBN-003 |
 | `reorder_tag_columns(order)` | Sets the order of the tag columns. Refuses any `order` that is not a permutation of the board's tag column ids. | FR-KBN-002, FR-KBN-023 |
 | `restore(id, name, open, tags, closed)` | Rebuilds a stored board: `open`, the tag columns in `position` order, `closed`. Refuses a repeated tag (DM4). | LA8, FR-KBN-002, FR-KBN-020 |
 
@@ -401,7 +403,7 @@ pub struct ProjectRole { pub id: ProjectRoleId, project: ProjectId, user: UserId
 | Operation | Effect; **T** refusal | Source |
 |-----------|-----------------------|--------|
 | `NewProject::new(name)` | State `provisioning`. | FR-PRJ-005, FR-PRJ-008; [creation](data-integrity-and-concurrency.md#project-provisioning-and-deletion) step 1 |
-| `Project::activate()` | `provisioning → active`; refuses any other current state. | [creation](data-integrity-and-concurrency.md#project-provisioning-and-deletion) step 3 |
+| `Project::activate()` | `provisioning → active`; refuses any other current state. | DM2; [creation](data-integrity-and-concurrency.md#project-provisioning-and-deletion) step 3 |
 | `Project::start_deletion()` | `active → deleting`; refuses any other current state. | FR-PRJ-009; [deletion](data-integrity-and-concurrency.md#project-provisioning-and-deletion) step 1 |
 | `NewProjectRole::new(project, user, role)` | No rule beyond the types. `project` and `user` never change; `role` changes in place ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#other-composite-operations), Role change). | FR-ACC-002, FR-ACC-009, FR-ACC-015 |
 
@@ -434,7 +436,7 @@ pub struct TokenGrant { pub project: ProjectId, pub level: TokenLevel }
 
 | Operation | Effect; **T** refusal | Source |
 |-----------|-----------------------|--------|
-| `NewToken::issue(user, secret_hash, deviceid, issueddt, expiry, grants)` | `issueddt` is the UTC date-time of issue; `expiresdt` = `issueddt` + `expiry` (`ExpiryDays`); not revoked. Refuses an empty `grants` and two grants for one project. | DM6, FR-AUTH-002, FR-AUTH-003, FR-AUTH-006, FR-AUTH-007, FR-AUTH-009, FR-AUTH-023, FR-AUTH-025 |
+| `NewToken::issue(user, secret_hash, deviceid, issueddt, expiry, grants)` | `issueddt` is the UTC date-time of issue; `expiresdt` = `issueddt` + `expiry` (`ExpiryDays`); not revoked. Refuses an empty `grants` and two grants for one project. Technical guard, not a functional rule: refuses `issueddt` + `expiry` past the largest representable `UtcDateTime` (`TokenExpiryOutOfRange`); with 1–365 days this cannot occur in practice, and the business layer maps it to `INTERNAL`. | DM6, FR-AUTH-002, FR-AUTH-003, FR-AUTH-006, FR-AUTH-007, FR-AUTH-009, FR-AUTH-023, FR-AUTH-025 |
 | `revoke()` | `revoked` = true. Refuses a revoked token. Deactivation revokes only the user's tokens not yet revoked, so FR-AUTH-028 never refuses it. | FR-AUTH-004, FR-AUTH-028, FR-IDN-012 |
 
 `TokenGrant` is a value inside the aggregate with no rule of its own; one level per project is checked by `NewToken::issue`. No method adds or removes a grant (FR-AUTH-007); grants of a deleted project go by database cascade (FR-AUTH-020).
@@ -463,14 +465,14 @@ pub struct Session {
 
 | Operation | Effect; **T** refusal | Source |
 |-----------|-----------------------|--------|
-| `Session::new(id_hash, user, csrf_token, at)` | `createddt` = `lastseendt` = `at`, the UTC date-time of login. | decision U ([security.md](security.md#website-sessions)), DM3 |
-| `touch(at)` | `lastseendt` = `at`, the UTC date-time of the request. Refuses `at` < `createddt`. | decision U ([security.md](security.md#website-sessions), per request) |
+| `Session::new(id_hash, user, csrf_token, at)` | `createddt` = `lastseendt` = `at`, the UTC date-time of login. | [SE2](security.md#website-sessions), DM3 |
+| `touch(at)` | `lastseendt` = `at`, the UTC date-time of the request. Refuses `at` < `createddt`. | [SE2](security.md#website-sessions) (per request) |
 
 | Invariant | Source | Where |
 |-----------|--------|-------|
 | Expires after the idle or the absolute timeout | decision U ([security.md](security.md#website-sessions)) | S (per request) |
 | No session for a deactivated user | FR-IDN-014 | S (deleted in the deactivation transaction; login refused) |
-| `lastseendt ≥ createddt` | — | T (`new`, `touch`), D (CHECK) |
+| `lastseendt ≥ createddt` | SE2 | T (`new`, `touch`), D (`ck_sessions_seen`) |
 
 ## Entity-relationship diagrams
 
