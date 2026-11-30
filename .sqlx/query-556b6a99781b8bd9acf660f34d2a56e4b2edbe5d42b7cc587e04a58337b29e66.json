@@ -1,0 +1,99 @@
+{
+  "db_name": "MySQL",
+  "query": "SELECT t.`id_hash`, t.`user_id`, t.`csrf_token`, t.`createddt`, t.`lastseendt` FROM `planner`.`sessions` AS t WHERE (? IS NULL OR t.`user_id` = ?) AND t.`id_hash` > ? ORDER BY t.`id_hash` ASC LIMIT ?",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id_hash",
+        "type_info": {
+          "type": "String",
+          "flags": "NOT_NULL | PRIMARY_KEY | BINARY | NO_DEFAULT_VALUE",
+          "collation": 63,
+          "max_size": 32
+        },
+        "origin": {
+          "Table": {
+            "table": "planner.sessions",
+            "name": "id_hash"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "user_id",
+        "type_info": {
+          "type": "Int24",
+          "flags": "NOT_NULL | MULTIPLE_KEY | UNSIGNED | NO_DEFAULT_VALUE",
+          "collation": 63,
+          "max_size": 8
+        },
+        "origin": {
+          "Table": {
+            "table": "planner.sessions",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "csrf_token",
+        "type_info": {
+          "type": "String",
+          "flags": "NOT_NULL | BINARY | NO_DEFAULT_VALUE",
+          "collation": 63,
+          "max_size": 32
+        },
+        "origin": {
+          "Table": {
+            "table": "planner.sessions",
+            "name": "csrf_token"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "createddt",
+        "type_info": {
+          "type": "Datetime",
+          "flags": "NOT_NULL | MULTIPLE_KEY | BINARY | NO_DEFAULT_VALUE",
+          "collation": 63,
+          "max_size": 19
+        },
+        "origin": {
+          "Table": {
+            "table": "planner.sessions",
+            "name": "createddt"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "lastseendt",
+        "type_info": {
+          "type": "Datetime",
+          "flags": "NOT_NULL | MULTIPLE_KEY | BINARY | NO_DEFAULT_VALUE",
+          "collation": 63,
+          "max_size": 19
+        },
+        "origin": {
+          "Table": {
+            "table": "planner.sessions",
+            "name": "lastseendt"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "556b6a99781b8bd9acf660f34d2a56e4b2edbe5d42b7cc587e04a58337b29e66"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "INSERT INTO `planner`.`token_grants` (`token_id`, `project_id`, `level`) VALUES (?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "51a67d621e5819ea75f24c503ff1ba15f73f40f66b3de0d98e9e39668130de4d"
+}

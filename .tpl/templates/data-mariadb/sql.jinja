@@ -1,0 +1,334 @@
+{#-
+  SQL of the capability operations of one table (architecture.md CG6, layered-architecture.md
+  Capability traits R1, R5, R6, R7), included into `repositories::base::<db>::<table>` next to
+  data-mariadb/row. Render with --table <name> --set db=central|project.
+
+  Only the operations the table's Caps allow (_model.jinja) exist; a table without a
+  repository renders nothing. Every name is fully qualified (DA2). Central SQL is checked at
+  compile time with the `query!` family against `.sqlx/`; project SQL names the database
+  chosen at runtime, so it uses the runtime-checked `query` functions (DA3).
+
+  Each operation takes `tx: Option<&mut Transaction>` and runs in it, or in autocommit on a
+  pooled connection when it is `None` (LA4); locking reads take the transaction itself (L1).
+  Driver errors are mapped by `error_map` (LA13). `create` and `update` validate the whole row
+  and `list` its `limit` before any statement (R7, LA19).
+-#}
+{%- import "_model.jinja" as model -%}
+{%- import "data-mariadb/_types.jinja" as types -%}
+{%- if table is undefined %}{{ fail("render data-mariadb/sql with --table <name>") }}{% endif -%}
+{%- if vars.db not in ["central", "project"] %}{{ fail("render data-mariadb/sql with --set db=central|project") }}{% endif -%}
+{%- set dbmodel = model.central if vars.db == "central" else model.project -%}
+{%- if table.name in dbmodel -%}
+{%- set spec = dbmodel[table.name] -%}
+{%- set central = vars.db == "central" -%}
+{%- set dbq = "`planner`" if central else "{db}" -%}
+{%- set rules = "crate::validation::" ~ vars.db ~ "::" ~ (table.name | upper_snake) -%}
+{%- set err = "::planner_data::error::DataError" -%}
+{%- set txp = "tx: Option<&mut ::sqlx::Transaction<'_, ::sqlx::MySql>>,\n    pool: &crate::pool::RuntimePool," -%}
+{%- set ltxp = "tx: &mut ::sqlx::Transaction<'_, ::sqlx::MySql>," -%}
+{%- set projp = "" if central else "\n    project: &::planner_domain::values::ProjectName," -%}
+{%- set pk = table.primary_key.columns | map(attribute="name") | list -%}
+{%- set ns = namespace(ai=none, key_copy=true, row_ref=false, new_ref=false, filter_ref=false, required=false, conds=[], cbinds=[], fields=[]) -%}
+{%- for c in table.columns if c.generated is none -%}
+  {%- if c is auto_increment -%}{%- set ns.ai = c -%}{%- endif -%}
+  {%- if types.borrows(c) == "ref" -%}
+    {%- set ns.row_ref = true -%}
+    {%- if c is not auto_increment -%}{%- set ns.new_ref = true -%}{%- endif -%}
+  {%- endif -%}
+{%- endfor -%}
+{%- for k in pk -%}
+  {%- if types.kind(column(table.name, k)) == "bytes" -%}{%- set ns.key_copy = false -%}{%- endif -%}
+{%- endfor -%}
+{%- set keyp = "key: Key" if ns.key_copy else "key: &Key" -%}
+{%- set selns = namespace(cols=[], ins=[], qins=[], marks=[]) -%}
+{%- for c in table.columns if c.generated is none -%}
+  {%- set selns.cols = selns.cols + ["t." ~ (c.name | quote)] -%}
+  {%- if c is not auto_increment -%}
+    {%- set selns.ins = selns.ins + [c.name] -%}
+    {%- set selns.qins = selns.qins + [c.name | quote] -%}
+    {%- set selns.marks = selns.marks + ["?"] -%}
+  {%- endif -%}
+{%- endfor -%}
+{%- set select = "SELECT " ~ (selns.cols | join(", ")) ~ " FROM " ~ dbq ~ "." ~ (table.name | quote) ~ " AS t" -%}
+{%- set pkns = namespace(where=[], binds=[], order=[], plain=[]) -%}
+{%- for k in pk -%}
+  {%- set pkns.where = pkns.where + ["t." ~ (k | quote) ~ " = ?"] -%}
+  {%- set pkns.plain = pkns.plain + [(k | quote) ~ " = ?"] -%}
+  {%- set pkns.binds = pkns.binds + [types.key_bind(column(table.name, k), "key." ~ k)] -%}
+{%- endfor -%}
+{%- set by_key = pkns.where | join(" AND ") -%}
+{%- set by_key_plain = pkns.plain | join(" AND ") -%}
+{%- macro order_by(dir) -%}
+ORDER BY {% for k in pk %}t.{{ k | quote }} {{ dir }}{% if not loop.last %}, {% endif %}{% endfor %}
+{%- endmacro -%}
+{#- Filter conditions (R2). -#}
+{%- for f in spec.filter -%}
+  {%- if f.column is defined -%}
+    {%- set fcol = column(table.name, f.column) -%}
+    {%- set fsql = "t." ~ (f.column | quote) ~ " = ?" -%}
+    {%- set fbinds = 1 -%}
+  {%- else -%}
+    {%- set fcol = column(f.type_table if f.type_table is defined else table.name, f.type_column) -%}
+    {%- set fsql = f.sql | replace("{db}", dbq) -%}
+    {%- set fbinds = f.binds -%}
+  {%- endif -%}
+  {%- set required = f.required is defined and f.required -%}
+  {%- if types.borrows(fcol) == "ref" -%}{%- set ns.filter_ref = true -%}{%- endif -%}
+  {%- if required -%}{%- set ns.required = true -%}{%- endif -%}
+  {%- set ns.fields = ns.fields + [{"name": f.field, "col": fcol, "required": required}] -%}
+  {%- if required -%}
+    {%- set ns.conds = ns.conds + [fsql] -%}
+    {%- for i in range(fbinds) -%}{%- set ns.cbinds = ns.cbinds + ["filter." ~ f.field] -%}{%- endfor -%}
+  {%- else -%}
+    {%- set ns.conds = ns.conds + ["(? IS NULL OR " ~ fsql ~ ")"] -%}
+    {%- for i in range(fbinds + 1) -%}{%- set ns.cbinds = ns.cbinds + ["filter." ~ f.field] -%}{%- endfor -%}
+  {%- endif -%}
+{%- endfor -%}
+{%- set filter_lt = "<'a>" if ns.filter_ref else "" -%}
+{%- set filter_arg = ("filter: &Filter" ~ ("<'_>" if ns.filter_ref else "")) if ns.conds else "_filter: &Filter" -%}
+{#- Keyset conditions after a cursor `after` (R1). -#}
+{%- macro after_cond(op) -%}
+{%- if pk | length == 1 -%}t.{{ pk[0] | quote }} {{ op }} ?
+{%- elif pk | length == 2 -%}(t.{{ pk[0] | quote }} {{ op }} ? OR (t.{{ pk[0] | quote }} = ? AND t.{{ pk[1] | quote }} {{ op }} ?))
+{%- else -%}{{ fail("data-mariadb/sql: keyset pages need a key of one or two columns: " ~ table.name) }}
+{%- endif -%}
+{%- endmacro -%}
+{%- set abinds = [] -%}
+{%- if pk | length == 1 -%}
+  {%- set abinds = [types.key_bind(column(table.name, pk[0]), "after." ~ pk[0])] -%}
+{%- else -%}
+  {%- set abinds = [types.key_bind(column(table.name, pk[0]), "after." ~ pk[0]), types.key_bind(column(table.name, pk[0]), "after." ~ pk[0]), types.key_bind(column(table.name, pk[1]), "after." ~ pk[1])] -%}
+{%- endif -%}
+{%- macro where_clause(conds) -%}
+{%- if conds %} WHERE {{ conds | join(" AND ") }}{% endif -%}
+{%- endmacro -%}
+{#- A statement value: `kind` "row" decodes `Row`, "plain" returns rows or a result. -#}
+{%- macro query(kind, sql, binds) -%}
+{%- if central -%}
+  {%- if kind == "row" -%}::sqlx::query_as!(Row, "{{ sql }}"{% for b in binds %}, {{ b }}{% endfor %})
+  {%- else -%}::sqlx::query!("{{ sql }}"{% for b in binds %}, {{ b }}{% endfor %})
+  {%- endif -%}
+{%- else -%}
+  {%- if kind == "row" -%}::sqlx::query_as::<_, Row>(::sqlx::AssertSqlSafe(::std::format!("{{ sql }}")))
+  {%- else -%}::sqlx::query(::sqlx::AssertSqlSafe(::std::format!("{{ sql }}")))
+  {%- endif -%}
+  {%- for b in binds %}.bind({{ b }}){% endfor -%}
+{%- endif -%}
+{%- endmacro -%}
+{#- Runs `query` with `method` in `tx`, or on the pool when it is `None`. -#}
+{%- macro run(method) -%}
+match tx {
+        Some(tx) => query.{{ method }}(&mut **tx).await,
+        None => query.{{ method }}(pool.inner()).await,
+    }
+    .map_err(crate::error_map::map_error)
+{%- endmacro -%}
+{%- if "R" in spec.caps %}
+
+/// The conditions of a `list` or `list_locked` of `{{ table.name }}` (R2): the `Filter` of
+/// `{{ spec.repository }}` with column values.{% if not ns.fields %} `{{ table.name }}` has none.{% endif %}
+#[derive(Debug, Clone{{ ", Default" if not ns.required }}, PartialEq, Eq)]
+{%- if ns.fields %}
+pub struct Filter{{ filter_lt }} {
+{%- for f in ns.fields %}
+    /// Rows matching `{{ f.name }}`{{ "" if f.required else "; `None` drops the condition" }}.
+    pub {{ f.name }}: {{ types.borrowed_base(f.col) if f.required else "Option<" ~ types.borrowed_base(f.col) ~ ">" }},
+{%- endfor %}
+}
+{%- else %}
+pub struct Filter;
+{%- endif %}
+
+/// The row of `{{ table.name }}` with this key.
+pub async fn get(
+    {{ txp }}{{ projp }}
+    {{ keyp }},
+) -> Result<Option<Row>, {{ err }}> {
+{%- if not central %}
+    let db = crate::repositories::base::project_database(project);
+{%- endif %}
+    let query = {{ query("row", select ~ " WHERE " ~ by_key, pkns.binds) }};
+    {{ run("fetch_optional") }}
+}
+
+/// Whether a row of `{{ table.name }}` has this key.
+pub async fn exists(
+    {{ txp }}{{ projp }}
+    {{ keyp }},
+) -> Result<bool, {{ err }}> {
+{%- if not central %}
+    let db = crate::repositories::base::project_database(project);
+{%- endif %}
+    let query = {{ query("plain", "SELECT t." ~ (pk[0] | quote) ~ " FROM " ~ dbq ~ "." ~ (table.name | quote) ~ " AS t WHERE " ~ by_key, pkns.binds) }};
+    let found = {{ run("fetch_optional") }}?;
+    Ok(found.is_some())
+}
+
+/// A keyset page of the rows of `{{ table.name }}` matching `filter`, in key order (R1): at most
+/// `page.limit` rows after `page.after`; `next` is the key of the last row of a full page.
+/// Refuses `limit` = 0 (LA19).
+pub async fn list(
+    {{ txp }}{{ projp }}
+    {{ filter_arg }},
+    page: &::planner_data::page::PageRequest<Key>,
+) -> Result<::planner_data::page::Page<Row, Key>, {{ err }}> {
+    crate::validation::check_limit(&{{ rules }}, page.limit)?;
+{%- if not central %}
+    let db = crate::repositories::base::project_database(project);
+{%- endif %}
+    let rows = match (&page.after, page.order) {
+        (None, ::planner_data::page::Order::Asc) => {
+            let query = {{ query("row", select ~ where_clause(ns.conds) ~ " " ~ order_by("ASC") ~ " LIMIT ?", ns.cbinds + ["page.limit"]) }};
+            {{ run("fetch_all") | indent(8) }}
+        }
+        (Some(after), ::planner_data::page::Order::Asc) => {
+            let query = {{ query("row", select ~ where_clause(ns.conds + [after_cond(">")]) ~ " " ~ order_by("ASC") ~ " LIMIT ?", ns.cbinds + abinds + ["page.limit"]) }};
+            {{ run("fetch_all") | indent(8) }}
+        }
+        (None, ::planner_data::page::Order::Desc) => {
+            let query = {{ query("row", select ~ where_clause(ns.conds) ~ " " ~ order_by("DESC") ~ " LIMIT ?", ns.cbinds + ["page.limit"]) }};
+            {{ run("fetch_all") | indent(8) }}
+        }
+        (Some(after), ::planner_data::page::Order::Desc) => {
+            let query = {{ query("row", select ~ where_clause(ns.conds + [after_cond("<")]) ~ " " ~ order_by("DESC") ~ " LIMIT ?", ns.cbinds + abinds + ["page.limit"]) }};
+            {{ run("fetch_all") | indent(8) }}
+        }
+    }?;
+    let next = if rows.len() == usize::from(page.limit) {
+        rows.last().map(Row::key)
+    } else {
+        None
+    };
+    Ok(::planner_data::page::Page { items: rows, next })
+}
+
+/// The row of `{{ table.name }}` with this key, read with a `mode` lock (L1, R5).
+pub async fn get_locked(
+    {{ ltxp }}{{ projp }}
+    {{ keyp }},
+    mode: ::planner_data::page::LockMode,
+) -> Result<Option<Row>, {{ err }}> {
+{%- if not central %}
+    let db = crate::repositories::base::project_database(project);
+{%- endif %}
+    match mode {
+        ::planner_data::page::LockMode::Exclusive => {
+            let query = {{ query("row", select ~ " WHERE " ~ by_key ~ " FOR UPDATE", pkns.binds) }};
+            query.fetch_optional(&mut **tx).await
+        }
+        ::planner_data::page::LockMode::Shared => {
+            let query = {{ query("row", select ~ " WHERE " ~ by_key ~ " LOCK IN SHARE MODE", pkns.binds) }};
+            query.fetch_optional(&mut **tx).await
+        }
+    }
+    .map_err(crate::error_map::map_error)
+}
+
+/// Every row of `{{ table.name }}` matching `filter`, read with a `mode` lock, in ascending key (L1,
+/// L3, R5).
+pub async fn list_locked(
+    {{ ltxp }}{{ projp }}
+    {{ filter_arg }},
+    mode: ::planner_data::page::LockMode,
+) -> Result<Vec<Row>, {{ err }}> {
+{%- if not central %}
+    let db = crate::repositories::base::project_database(project);
+{%- endif %}
+    match mode {
+        ::planner_data::page::LockMode::Exclusive => {
+            let query = {{ query("row", select ~ where_clause(ns.conds) ~ " " ~ order_by("ASC") ~ " FOR UPDATE", ns.cbinds) }};
+            query.fetch_all(&mut **tx).await
+        }
+        ::planner_data::page::LockMode::Shared => {
+            let query = {{ query("row", select ~ where_clause(ns.conds) ~ " " ~ order_by("ASC") ~ " LOCK IN SHARE MODE", ns.cbinds) }};
+            query.fetch_all(&mut **tx).await
+        }
+    }
+    .map_err(crate::error_map::map_error)
+}
+{%- endif %}
+{%- if "C" in spec.caps %}
+{%- set insert = "INSERT INTO " ~ dbq ~ "." ~ (table.name | quote) ~ " (" ~ (selns.qins | join(", ")) ~ ") VALUES (" ~ (selns.marks | join(", ")) ~ ")" %}
+{%- if ns.ai is not none %}
+
+/// Inserts `new` into `{{ table.name }}` after validating it (R7) and returns its `{{ ns.ai.name }}` (R6,
+/// DM3).
+pub async fn create(
+    {{ txp }}{{ projp }}
+    new: &NewRef{{ "<'_>" if ns.new_ref }},
+) -> Result<{{ types.owned_base(ns.ai) }}, {{ err }}> {
+    new.validate()?;
+{%- if not central %}
+    let db = crate::repositories::base::project_database(project);
+{%- endif %}
+{%- set ins_ns = namespace(b=[]) %}
+{%- for c in selns.ins %}{% set ins_ns.b = ins_ns.b + ["new." ~ c] %}{% endfor %}
+    let query = {{ query("plain", insert, ins_ns.b) }};
+    let done = {{ run("execute") }}?;
+    crate::repositories::base::inserted_id(done.last_insert_id())
+}
+{%- else %}
+
+/// Inserts `row` into `{{ table.name }}` after validating it (R7). The business layer supplies the key
+/// (DM3).
+pub async fn create(
+    {{ txp }}{{ projp }}
+    row: &RowRef{{ "<'_>" if ns.row_ref }},
+) -> Result<(), {{ err }}> {
+    row.validate()?;
+{%- if not central %}
+    let db = crate::repositories::base::project_database(project);
+{%- endif %}
+{%- set ins_ns = namespace(b=[]) %}
+{%- for c in selns.ins %}{% set ins_ns.b = ins_ns.b + ["row." ~ c] %}{% endfor %}
+    let query = {{ query("plain", insert, ins_ns.b) }};
+    {{ run("execute") }}?;
+    Ok(())
+}
+{%- endif %}
+{%- endif %}
+{%- if "U" in spec.caps %}
+{%- if not spec.mutable %}{{ fail("data-mariadb/sql: " ~ table.name ~ " has U but no mutable column in _model.jinja") }}{% endif %}
+{%- set upd = namespace(set=[], b=[], doc=[]) %}
+{%- for m in spec.mutable %}
+  {%- set mc = column(table.name, m) %}
+  {%- if mc.generated is not none or mc is auto_increment or m in pk %}{{ fail("data-mariadb/sql: " ~ table.name ~ "." ~ m ~ " cannot be a mutable column") }}{% endif %}
+  {%- set upd.set = upd.set + [(m | quote) ~ " = ?"] %}
+  {%- set upd.b = upd.b + ["row." ~ m] %}
+{%- endfor %}
+{%- for k in pk %}{% set upd.b = upd.b + ["row." ~ k] %}{% endfor %}
+{%- set upd.doc = [] %}
+{%- for m in spec.mutable %}{% set upd.doc = upd.doc + ["`" ~ m ~ "`"] %}{% endfor %}
+
+/// Writes the mutable columns of `{{ table.name }}` ({{ upd.doc | join(", ") }}) of the row with the key of
+/// `row`, after validating the whole row (R6, R7, LA27). Returns false when no row has this
+/// key.
+pub async fn update(
+    {{ txp }}{{ projp }}
+    row: &RowRef{{ "<'_>" if ns.row_ref }},
+) -> Result<bool, {{ err }}> {
+    row.validate()?;
+{%- if not central %}
+    let db = crate::repositories::base::project_database(project);
+{%- endif %}
+    let query = {{ query("plain", "UPDATE " ~ dbq ~ "." ~ (table.name | quote) ~ " SET " ~ (upd.set | join(", ")) ~ " WHERE " ~ by_key_plain, upd.b) }};
+    let done = {{ run("execute") }}?;
+    Ok(done.rows_affected() > 0)
+}
+{%- endif %}
+{%- if "D" in spec.caps %}
+
+/// Deletes the row of `{{ table.name }}` with this key. Returns false when no row has this key.
+pub async fn delete(
+    {{ txp }}{{ projp }}
+    {{ keyp }},
+) -> Result<bool, {{ err }}> {
+{%- if not central %}
+    let db = crate::repositories::base::project_database(project);
+{%- endif %}
+    let query = {{ query("plain", "DELETE FROM " ~ dbq ~ "." ~ (table.name | quote) ~ " WHERE " ~ by_key_plain, pkns.binds) }};
+    let done = {{ run("execute") }}?;
+    Ok(done.rows_affected() > 0)
+}
+{%- endif %}
+{%- endif %}

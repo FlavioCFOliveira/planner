@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "INSERT INTO `planner`.`tokens` (`user_id`, `secret_hash`, `deviceid`, `issueddt`, `expiresdt`, `revoked`) VALUES (?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "dc930b04e0db155431ef6d1589ce7dfa4de2ce69814dc9e6f7b13183595ba5ff"
+}

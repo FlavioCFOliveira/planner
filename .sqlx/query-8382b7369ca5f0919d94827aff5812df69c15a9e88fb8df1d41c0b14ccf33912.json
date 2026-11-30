@@ -1,0 +1,31 @@
+{
+  "db_name": "MySQL",
+  "query": "SELECT t.`id` FROM `planner`.`users` AS t WHERE t.`id` = ?",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": {
+          "type": "Int24",
+          "flags": "NOT_NULL | PRIMARY_KEY | UNSIGNED | AUTO_INCREMENT",
+          "collation": 63,
+          "max_size": 8
+        },
+        "origin": {
+          "Table": {
+            "table": "planner.users",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "8382b7369ca5f0919d94827aff5812df69c15a9e88fb8df1d41c0b14ccf33912"
+}

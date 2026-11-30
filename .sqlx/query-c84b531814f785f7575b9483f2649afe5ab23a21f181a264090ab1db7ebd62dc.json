@@ -1,0 +1,65 @@
+{
+  "db_name": "MySQL",
+  "query": "SELECT t.`token_id`, t.`project_id`, t.`level` FROM `planner`.`token_grants` AS t WHERE t.`token_id` = ? ORDER BY t.`token_id` ASC, t.`project_id` ASC LOCK IN SHARE MODE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "token_id",
+        "type_info": {
+          "type": "Int24",
+          "flags": "NOT_NULL | PRIMARY_KEY | UNSIGNED | NO_DEFAULT_VALUE",
+          "collation": 63,
+          "max_size": 8
+        },
+        "origin": {
+          "Table": {
+            "table": "planner.token_grants",
+            "name": "token_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "project_id",
+        "type_info": {
+          "type": "Short",
+          "flags": "NOT_NULL | PRIMARY_KEY | MULTIPLE_KEY | UNSIGNED | NO_DEFAULT_VALUE",
+          "collation": 63,
+          "max_size": 5
+        },
+        "origin": {
+          "Table": {
+            "table": "planner.token_grants",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "level",
+        "type_info": {
+          "type": "String",
+          "flags": "NOT_NULL | BINARY | ENUM | NO_DEFAULT_VALUE",
+          "collation": 224,
+          "max_size": 40
+        },
+        "origin": {
+          "Table": {
+            "table": "planner.token_grants",
+            "name": "level"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "c84b531814f785f7575b9483f2649afe5ab23a21f181a264090ab1db7ebd62dc"
+}

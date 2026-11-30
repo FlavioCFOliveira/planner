@@ -1,0 +1,212 @@
+{#-
+  Template inputs that the schema dumps do not carry (architecture.md Code generation CG8,
+  TOQ-030 a). Imported by the other templates:
+
+      {% import "_model.jinja" as model %}
+
+  `central` and `project` hold, per table of that database that has a repository
+  (layered-architecture.md Repository catalogue, LA6):
+
+  * `repository`: the interface of planner-data.
+  * `caps`: the capabilities, letters of "RCUD" (R read, C create, U update, D delete).
+  * `mutable`: the columns `update` writes (R6, LA27): those a domain method of
+    domain-model.md changes. Empty when `caps` has no U.
+  * `filter`: the conditions of `list` and `list_locked` (R2), one per field of the
+    `<Table>Filter` struct of planner-data. A condition is either
+      {"field": f, "column": c}            -- t.`c` = ?, typed as column c, or
+      {"field": f, "sql": s, "binds": n, "type_table": tt, "type_column": tc}
+                                           -- s holds n `?`, each bound to the field,
+                                              typed as column tc of table tt (default:
+                                              the table itself); `{db}` in s is the
+                                              qualified database name, `t` the table.
+    "required": true makes the field mandatory; otherwise it is optional and an absent
+    value drops the condition.
+
+  Tables absent from both maps (`schema_version`, `schema_migrations`) belong to the
+  migrator and the provisioner (LA6): they get validation rules and row structs, no
+  repository SQL.
+
+  `codes` holds, per database, table and constraint, the code and requirement of
+  web-api.md Business-rule codes for the constraints that have one; every other
+  `UNIQUE`/`PRIMARY` violation is `DUPLICATE` and every other foreign-key violation follows
+  web-api.md Status mapping. Read by the business-layer templates (CG7).
+-#}
+
+{%- set central = {
+  "users": {
+    "repository": "IUserRepository",
+    "caps": "RCU",
+    "mutable": ["name", "email", "displayname", "photo_key", "is_admin", "is_deactivated"],
+    "filter": [],
+  },
+  "projects": {
+    "repository": "IProjectRepository",
+    "caps": "RCUD",
+    "mutable": ["state"],
+    "filter": [{"field": "state", "column": "state"}],
+  },
+  "project_roles": {
+    "repository": "IProjectRoleRepository",
+    "caps": "RCUD",
+    "mutable": ["role"],
+    "filter": [
+      {"field": "project", "column": "project_id"},
+      {"field": "user", "column": "user_id"},
+    ],
+  },
+  "tokens": {
+    "repository": "ITokenRepository",
+    "caps": "RCU",
+    "mutable": ["revoked"],
+    "filter": [{"field": "user", "column": "user_id"}],
+  },
+  "token_grants": {
+    "repository": "ITokenGrantRepository",
+    "caps": "RC",
+    "mutable": [],
+    "filter": [{"field": "token", "column": "token_id", "required": true}],
+  },
+  "sessions": {
+    "repository": "ISessionRepository",
+    "caps": "RCUD",
+    "mutable": ["lastseendt"],
+    "filter": [{"field": "user", "column": "user_id"}],
+  },
+  "audit_log": {
+    "repository": "ICentralAuditLogRepository",
+    "caps": "RC",
+    "mutable": [],
+    "filter": [],
+  },
+} -%}
+
+{%- set project = {
+  "project_settings": {
+    "repository": "IProjectSettingsRepository",
+    "caps": "RU",
+    "mutable": ["description"],
+    "filter": [],
+  },
+  "sprints": {
+    "repository": "ISprintRepository",
+    "caps": "RCUD",
+    "mutable": ["name", "goal", "startdt", "enddt", "state"],
+    "filter": [],
+  },
+  "releases": {
+    "repository": "IReleaseRepository",
+    "caps": "RCUD",
+    "mutable": ["name", "description", "plandt", "releaseddt"],
+    "filter": [],
+  },
+  "work_items": {
+    "repository": "IWorkItemRepository",
+    "caps": "RCUD",
+    "mutable": ["title", "description", "parent_id", "parent_kind", "planstart", "planend",
+                "starteddt", "closeddt", "sprint_id", "release_id"],
+    "filter": [
+      {"field": "sprint", "column": "sprint_id"},
+      {"field": "release", "column": "release_id"},
+      {"field": "parent", "column": "parent_id"},
+    ],
+  },
+  "blockings": {
+    "repository": "IBlockingRepository",
+    "caps": "RCD",
+    "mutable": [],
+    "filter": [
+      {"field": "involving", "sql": "(t.`blocker_id` = ? OR t.`blocked_id` = ?)", "binds": 2,
+       "type_column": "blocker_id"},
+    ],
+  },
+  "tags": {
+    "repository": "ITagRepository",
+    "caps": "RCUD",
+    "mutable": ["name", "value", "color", "description"],
+    "filter": [],
+  },
+  "work_item_tags": {
+    "repository": "IWorkItemTagRepository",
+    "caps": "RCD",
+    "mutable": [],
+    "filter": [
+      {"field": "wiid", "column": "work_item_id"},
+      {"field": "tag", "column": "tag_id"},
+    ],
+  },
+  "comments": {
+    "repository": "ICommentRepository",
+    "caps": "RCUD",
+    "mutable": ["text", "editeddt"],
+    "filter": [{"field": "work_item", "column": "work_item_id"}],
+  },
+  "boards": {
+    "repository": "IBoardRepository",
+    "caps": "RCUD",
+    "mutable": ["name"],
+    "filter": [],
+  },
+  "board_columns": {
+    "repository": "IBoardColumnRepository",
+    "caps": "RCUD",
+    "mutable": ["position"],
+    "filter": [{"field": "board", "column": "board_id"}],
+  },
+  "board_cards": {
+    "repository": "IBoardCardRepository",
+    "caps": "RCUD",
+    "mutable": ["position"],
+    "filter": [
+      {"field": "column", "column": "column_id"},
+      {"field": "wiid", "column": "work_item_id"},
+      {"field": "sprint", "binds": 1, "type_table": "work_items", "type_column": "sprint_id",
+       "sql": "EXISTS (SELECT 1 FROM {db}.`work_items` AS w WHERE w.`id` = t.`work_item_id` AND w.`sprint_id` = ?)"},
+      {"field": "release", "binds": 1, "type_table": "work_items", "type_column": "release_id",
+       "sql": "EXISTS (SELECT 1 FROM {db}.`work_items` AS w WHERE w.`id` = t.`work_item_id` AND w.`release_id` = ?)"},
+    ],
+  },
+  "audit_log": {
+    "repository": "IProjectAuditLogRepository",
+    "caps": "RC",
+    "mutable": [],
+    "filter": [],
+  },
+} -%}
+
+{#- web-api.md Business-rule codes. A foreign-key code applies to error 1451 (row still
+    referenced); 1452 is REFERENCE_NOT_FOUND (web-api.md Status mapping). -#}
+{%- set codes = {
+  "central": {
+    "project_roles": {
+      "uq_project_roles": {"code": "ACC_ALREADY_MEMBER", "requirement": "FR-ACC-002"},
+    },
+  },
+  "project": {
+    "sprints": {
+      "uq_sprints_one_active": {"code": "SPR_ALREADY_ACTIVE", "requirement": "FR-SPR-008"},
+      "uq_sprints_name": {"code": "SPR_NAME_TAKEN", "requirement": "FR-SPR-016"},
+    },
+    "releases": {
+      "uq_releases_name": {"code": "REL_NAME_TAKEN", "requirement": "FR-REL-012"},
+    },
+    "work_items": {
+      "fk_work_items_sprint": {"code": "SPR_HAS_ITEMS", "requirement": "FR-SPR-021"},
+      "fk_work_items_release": {"code": "REL_HAS_ITEMS", "requirement": "FR-REL-016"},
+    },
+    "blockings": {
+      "PRIMARY": {"code": "WI_LINK_EXISTS", "requirement": "FR-WI-017"},
+    },
+    "tags": {
+      "uq_tags_name_value": {"code": "TAG_DUPLICATE", "requirement": "FR-TAG-007"},
+    },
+    "work_item_tags": {
+      "PRIMARY": {"code": "TAG_ALREADY_APPLIED", "requirement": "FR-TAG-006"},
+    },
+    "boards": {
+      "uq_boards_name": {"code": "KBN_NAME_TAKEN", "requirement": "FR-KBN-022"},
+    },
+    "board_columns": {
+      "uq_board_columns_tag": {"code": "KBN_DUPLICATE_COLUMN", "requirement": "FR-KBN-020"},
+    },
+  },
+} -%}

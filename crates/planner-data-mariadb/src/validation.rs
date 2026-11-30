@@ -1,18 +1,24 @@
 //! Input validation against the MariaDB schema (layered-architecture.md Data validation, LA19,
 //! LA22, R7).
 //!
-//! One static [`TableRules`] per table of database-schema.md mirrors each column's nullability,
-//! type, length (in the unit the column counts), numeric range, `ENUM` members and row-local
-//! `CHECK`, and names the rules between columns of the same row. The repositories call
-//! [`check`] / [`check_row`], the same-row functions and [`check_limit`] before any statement; a
-//! failure is `DataError::InvalidInput { table, column, rule }` and no statement is issued.
-//! Uniqueness, foreign keys and multi-row rules are left to the database.
+//! The rules are generated at build time by tpl from the committed schema dumps (architecture.md
+//! Code generation CG5, CG6): one static [`TableRules`] per table, in [`central`] and
+//! [`project`], mirrors each column's nullability, type, length (in the unit the column counts),
+//! numeric range, `ENUM` members and the row `CHECK`s of the generated shapes (`IN (0,1)`,
+//! `<> ''`, `IS NULL OR … <> ''`). Every other `CHECK` is a row check enforced by the
+//! hand-written function named after the constraint in `central_checks` or
+//! `project_checks` (CG9); the generated code calls it, so a missing one does not compile.
 //!
-//! The tables are public so that the schema integration test can compare them with
-//! `information_schema`.
+//! The generated `validate` of each row struct calls [`check_column`] and [`row_check`] before
+//! any statement; [`check`], [`check_row`] and [`check_limit`] serve the hand-written specific
+//! methods. A failure is `DataError::InvalidInput { table, column, rule }` and no statement is
+//! issued. Uniqueness, foreign keys and multi-row rules are left to the database.
+//!
+//! The rules are public so that the schema integration test can compare them with
+//! `information_schema` ([`CENTRAL_TABLES`], [`PROJECT_TABLES`]).
 
 use planner_data::error::DataError;
-use planner_domain::time::{UtcDate, UtcDateTime};
+use sqlx::types::time::{Date, PrimitiveDateTime};
 
 /// Rule: a `NOT NULL` column received NULL.
 pub const RULE_NOT_NULL: &str = "NOT NULL";
@@ -132,64 +138,7 @@ impl ColumnType {
     }
 }
 
-/// A row-local text format of a `CHECK` (D13: every `REGEXP` is case-sensitive).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Pattern {
-    /// `ck_users_idp_subject`: `<> ''` and `NOT REGEXP '(?-i)[^ -~]|^ | $'` (characters
-    /// 0x20–0x7E, no space at either end).
-    IdpSubject,
-    /// `ck_projects_name`: `^[a-z][a-z0-9_]{0,49}$`.
-    ProjectName,
-    /// `ck_tokens_deviceid`: `^[A-Za-z0-9]{24}$`.
-    CliDeviceId,
-    /// `ck_audit_log_deviceid`: `= 'GUI'` or `^[A-Za-z0-9]{24}$`.
-    AuditDeviceId,
-    /// `ck_tags_name`: `^[a-z0-9_-]{1,50}$`.
-    TagName,
-    /// `ck_tags_value`: `= ''` or `^[a-z0-9_-]{1,50}$`.
-    TagValue,
-}
-
-impl Pattern {
-    /// Whether `text` matches the format. The anchors match the whole text: a trailing newline,
-    /// which PCRE's `$` would tolerate, is refused.
-    #[must_use]
-    pub fn matches(self, text: &str) -> bool {
-        match self {
-            Self::IdpSubject => {
-                !text.is_empty()
-                    && text.bytes().all(|b| (b' '..=b'~').contains(&b))
-                    && !text.starts_with(' ')
-                    && !text.ends_with(' ')
-            }
-            Self::ProjectName => {
-                let mut bytes = text.bytes();
-                bytes.next().is_some_and(|b| b.is_ascii_lowercase())
-                    && text.len() <= 50
-                    && bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
-            }
-            Self::CliDeviceId => is_cli_device_id(text),
-            Self::AuditDeviceId => text == "GUI" || is_cli_device_id(text),
-            Self::TagName => is_tag_token(text),
-            Self::TagValue => text.is_empty() || is_tag_token(text),
-        }
-    }
-}
-
-/// `^[A-Za-z0-9]{24}$`.
-fn is_cli_device_id(text: &str) -> bool {
-    text.len() == 24 && text.bytes().all(|b| b.is_ascii_alphanumeric())
-}
-
-/// `^[a-z0-9_-]{1,50}$`.
-fn is_tag_token(text: &str) -> bool {
-    (1..=50).contains(&text.len())
-        && text
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
-}
-
-/// The condition of a row-local `CHECK` on one column (D14: NULL passes).
+/// The condition of a generated row `CHECK` on one column (CG9; D14: NULL passes).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CheckKind {
     /// `col <> ''`.
@@ -198,15 +147,9 @@ pub enum CheckKind {
     NullOrNotEmpty,
     /// `col IN (0,1)` (D12).
     Boolean,
-    /// `col = 1`.
-    EqualsOne,
-    /// `col = '<literal>'`.
-    Equals(&'static str),
-    /// A text format.
-    Pattern(Pattern),
 }
 
-/// A named row-local `CHECK` on one column.
+/// A named generated `CHECK` on one column.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ColumnCheck {
     /// Constraint name as in database-schema.md.
@@ -226,7 +169,7 @@ pub struct ColumnRule {
     pub nullable: bool,
     /// Whether the column is a `PERSISTENT` generated column, never written.
     pub generated: bool,
-    /// The row-local `CHECK` on this column alone, if any.
+    /// The generated `CHECK` on this column alone, if any.
     pub check: Option<ColumnCheck>,
 }
 
@@ -237,7 +180,8 @@ pub struct TableRules {
     pub table: &'static str,
     /// Every column, in declaration order.
     pub columns: &'static [ColumnRule],
-    /// The `CHECK`s between columns of the same row, each enforced by a function of this module.
+    /// The other `CHECK`s of the table, each enforced by the hand-written function of the same
+    /// name in `central_checks` or `project_checks` (CG9).
     pub row_checks: &'static [&'static str],
 }
 
@@ -261,9 +205,9 @@ pub enum Value<'a> {
     /// An unsigned integer: integer columns.
     Unsigned(u64),
     /// A `DATE` value.
-    Date(UtcDate),
+    Date(Date),
     /// A `DATETIME` value.
-    DateTime(UtcDateTime),
+    DateTime(PrimitiveDateTime),
 }
 
 /// Checks `value` against column `column` of `table`.
@@ -271,16 +215,30 @@ pub enum Value<'a> {
 /// # Errors
 ///
 /// `DataError::InvalidInput` naming the table, the column and the broken rule: a constraint
-/// name for a `CHECK`, otherwise one of the `RULE_*` constants.
+/// name for a `CHECK`, otherwise one of the `RULE_*` constants ([`RULE_UNKNOWN_COLUMN`] when
+/// the table has no such column).
 pub fn check(
     table: &'static TableRules,
     column: &'static str,
     value: Value<'_>,
 ) -> Result<(), DataError> {
-    let refuse = |rule: &'static str| invalid(table, column, rule);
-    let Some(rule) = table.column(column) else {
-        return Err(refuse(RULE_UNKNOWN_COLUMN));
-    };
+    match table.column(column) {
+        Some(rule) => check_column(table, rule, value),
+        None => Err(invalid(table, column, RULE_UNKNOWN_COLUMN)),
+    }
+}
+
+/// Checks `value` against `rule`, a column of `table`.
+///
+/// # Errors
+///
+/// As [`check`].
+pub fn check_column(
+    table: &'static TableRules,
+    rule: &'static ColumnRule,
+    value: Value<'_>,
+) -> Result<(), DataError> {
+    let refuse = |broken: &'static str| invalid(table, rule.name, broken);
     if rule.generated {
         return Err(refuse(RULE_GENERATED));
     }
@@ -319,12 +277,12 @@ pub fn check(
             }
         }
         (ColumnType::Date, Value::Date(date)) => {
-            if !in_date_range(date.get().year()) {
+            if !in_date_range(date.year()) {
                 return Err(refuse(RULE_DATE_RANGE));
             }
         }
         (ColumnType::DateTime, Value::DateTime(datetime)) => {
-            if !in_date_range(datetime.get().year()) {
+            if !in_date_range(datetime.year()) {
                 return Err(refuse(RULE_DATE_RANGE));
             }
         }
@@ -350,6 +308,20 @@ pub fn check_row(
         .try_for_each(|&(column, value)| check(table, column, value))
 }
 
+/// The outcome of the row check `constraint` of `table` (CG9): `outcome` is the result of its
+/// hand-written function, whose error names the column the refusal is reported on.
+///
+/// # Errors
+///
+/// `DataError::InvalidInput` on that column, with `constraint` as the rule.
+pub fn row_check(
+    table: &'static TableRules,
+    constraint: &'static str,
+    outcome: Result<(), &'static str>,
+) -> Result<(), DataError> {
+    outcome.map_err(|column| invalid(table, column, constraint))
+}
+
 /// Checks a page `limit` of a `list` on `table` (R1): at least 1.
 ///
 /// # Errors
@@ -361,165 +333,6 @@ pub fn check_limit(table: &'static TableRules, limit: u16) -> Result<(), DataErr
         Err(invalid(table, LIMIT_COLUMN, RULE_LIMIT))
     } else {
         Ok(())
-    }
-}
-
-/// `ck_sprints_dates`: `enddt >= startdt`.
-///
-/// # Errors
-///
-/// `InvalidInput` on `sprints.enddt` when `end` is before `start`.
-pub fn sprints_dates(start: UtcDate, end: UtcDate) -> Result<(), DataError> {
-    ensure(end >= start, &SPRINTS, "enddt", "ck_sprints_dates")
-}
-
-/// `ck_tokens_expiry`: `expiresdt > issueddt`.
-///
-/// # Errors
-///
-/// `InvalidInput` on `tokens.expiresdt` when `expires` is not after `issued`.
-pub fn tokens_expiry(issued: UtcDateTime, expires: UtcDateTime) -> Result<(), DataError> {
-    ensure(expires > issued, &TOKENS, "expiresdt", "ck_tokens_expiry")
-}
-
-/// `ck_sessions_seen`: `lastseendt >= createddt`.
-///
-/// # Errors
-///
-/// `InvalidInput` on `sessions.lastseendt` when `lastseen` is before `created`.
-pub fn sessions_seen(created: UtcDateTime, lastseen: UtcDateTime) -> Result<(), DataError> {
-    ensure(
-        lastseen >= created,
-        &SESSIONS,
-        "lastseendt",
-        "ck_sessions_seen",
-    )
-}
-
-/// `ck_work_items_parent_pair`: `parent_kind` is set exactly when `parent_id` is set.
-///
-/// # Errors
-///
-/// `InvalidInput` on `work_items.parent_kind` when only one of the two is set.
-pub fn work_items_parent_pair(
-    parent_id: Option<u32>,
-    parent_kind: Option<&str>,
-) -> Result<(), DataError> {
-    ensure(
-        parent_id.is_none() == parent_kind.is_none(),
-        &WORK_ITEMS,
-        "parent_kind",
-        "ck_work_items_parent_pair",
-    )
-}
-
-/// `ck_work_items_hierarchy` (BR-WI-014, BR-WI-016): no parent, or feature under epic, user
-/// story under feature, task under user story, defect, refactoring or spike.
-///
-/// # Errors
-///
-/// `InvalidInput` on `work_items.parent_kind` for any other pair.
-pub fn work_items_hierarchy(kind: &str, parent_kind: Option<&str>) -> Result<(), DataError> {
-    let allowed = match parent_kind {
-        None => true,
-        Some(parent) => matches!(
-            (kind, parent),
-            ("feature", "epic")
-                | ("userstory", "feature")
-                | ("task", "userstory" | "defect" | "refactoring" | "spike")
-        ),
-    };
-    ensure(
-        allowed,
-        &WORK_ITEMS,
-        "parent_kind",
-        "ck_work_items_hierarchy",
-    )
-}
-
-/// `ck_work_items_sprint_kind`: `sprint_id IS NULL OR kind NOT IN ('epic','feature')`.
-///
-/// # Errors
-///
-/// `InvalidInput` on `work_items.sprint_id` when an epic or feature is assigned to a Sprint.
-pub fn work_items_sprint_kind(kind: &str, sprint_id: Option<u16>) -> Result<(), DataError> {
-    ensure(
-        sprint_id.is_none() || !matches!(kind, "epic" | "feature"),
-        &WORK_ITEMS,
-        "sprint_id",
-        "ck_work_items_sprint_kind",
-    )
-}
-
-/// `ck_work_items_release_kind`: `release_id IS NULL OR kind <> 'issue'`.
-///
-/// # Errors
-///
-/// `InvalidInput` on `work_items.release_id` when an issue is assigned to a Release.
-pub fn work_items_release_kind(kind: &str, release_id: Option<u16>) -> Result<(), DataError> {
-    ensure(
-        release_id.is_none() || kind != "issue",
-        &WORK_ITEMS,
-        "release_id",
-        "ck_work_items_release_kind",
-    )
-}
-
-/// `ck_board_columns_tag`: `(kind = 'tag') = (tag_id IS NOT NULL)`.
-///
-/// # Errors
-///
-/// `InvalidInput` on `board_columns.tag_id` when `tag_id` is not set exactly for `tag`.
-pub fn board_columns_tag(kind: &str, tag_id: Option<u16>) -> Result<(), DataError> {
-    ensure(
-        (kind == "tag") == tag_id.is_some(),
-        &BOARD_COLUMNS,
-        "tag_id",
-        "ck_board_columns_tag",
-    )
-}
-
-/// `ck_board_columns_position`: `(kind = 'tag') = (position IS NOT NULL)`.
-///
-/// # Errors
-///
-/// `InvalidInput` on `board_columns.position` when `position` is not set exactly for `tag`.
-pub fn board_columns_position(kind: &str, position: Option<u8>) -> Result<(), DataError> {
-    ensure(
-        (kind == "tag") == position.is_some(),
-        &BOARD_COLUMNS,
-        "position",
-        "ck_board_columns_position",
-    )
-}
-
-/// `ck_blockings_not_self`: `blocker_id <> blocked_id`. (`ck_blockings_blocker_is_issue` is the
-/// row-local check of `blocker_kind`, applied by [`check`].)
-///
-/// # Errors
-///
-/// `InvalidInput` on `blockings.blocked_id` when `blocker_id` equals `target_id`
-/// (the `blocked_id` value).
-pub fn blockings_not_self(blocker_id: u32, target_id: u32) -> Result<(), DataError> {
-    ensure(
-        blocker_id != target_id,
-        &BLOCKINGS,
-        "blocked_id",
-        "ck_blockings_not_self",
-    )
-}
-
-/// `Ok` when `holds`, otherwise `InvalidInput` on `table.column` naming `rule`.
-fn ensure(
-    holds: bool,
-    table: &'static TableRules,
-    column: &'static str,
-    rule: &'static str,
-) -> Result<(), DataError> {
-    if holds {
-        Ok(())
-    } else {
-        Err(invalid(table, column, rule))
     }
 }
 
@@ -561,565 +374,618 @@ fn passes(kind: CheckKind, value: Value<'_>) -> bool {
     match (kind, value) {
         (CheckKind::NotEmpty | CheckKind::NullOrNotEmpty, Value::Text(text)) => !text.is_empty(),
         (CheckKind::Boolean, Value::Unsigned(n)) => n <= 1,
-        (CheckKind::EqualsOne, Value::Unsigned(n)) => n == 1,
-        (CheckKind::Equals(literal), Value::Text(text)) => text == literal,
-        (CheckKind::Pattern(pattern), Value::Text(text)) => pattern.matches(text),
-        // NULL passes every CHECK (D14); any other pairing is a defect of the tables.
+        // NULL passes every CHECK (D14); any other pairing is a defect of the rules.
         (_, Value::Null) => true,
         _ => false,
     }
 }
 
 // ---------------------------------------------------------------------------------------------
-// Rule tables (database-schema.md)
+// Generated rules (architecture.md CG5, CG6)
 // ---------------------------------------------------------------------------------------------
 
-/// A plain column: no generated value, no row-local check.
-const fn col(name: &'static str, ty: ColumnType, nullable: bool) -> ColumnRule {
-    ColumnRule {
-        name,
-        ty,
-        nullable,
-        generated: false,
-        check: None,
-    }
+/// The rules of the central database `planner`, one static per table named after it in upper
+/// case (`USERS`, `AUDIT_LOG`, …), and `TABLES`.
+pub mod central {
+    include!(concat!(env!("OUT_DIR"), "/tpl/central/rules.rs"));
 }
 
-/// A column with a row-local check.
-const fn col_ck(
-    name: &'static str,
-    ty: ColumnType,
-    nullable: bool,
-    constraint: &'static str,
-    kind: CheckKind,
-) -> ColumnRule {
-    ColumnRule {
-        name,
-        ty,
-        nullable,
-        generated: false,
-        check: Some(ColumnCheck { constraint, kind }),
-    }
+/// The rules of a project database `planner_<project>`, one static per table named after it in
+/// upper case (`WORK_ITEMS`, `AUDIT_LOG`, …), and `TABLES`.
+pub mod project {
+    include!(concat!(env!("OUT_DIR"), "/tpl/project/rules.rs"));
 }
-
-/// A `PERSISTENT` generated column.
-const fn generated(name: &'static str, ty: ColumnType) -> ColumnRule {
-    ColumnRule {
-        name,
-        ty,
-        nullable: true,
-        generated: true,
-        check: None,
-    }
-}
-
-use ColumnType::{
-    Binary, Char, Date, DateTime, Enum, IntUnsigned, MediumIntUnsigned, MediumText,
-    SmallIntUnsigned, Text, TinyIntUnsigned, Varchar,
-};
-
-/// Members of the Work Item kind `ENUM` (`work_items.kind`, `parent_kind`,
-/// `blockings.blocker_kind`).
-pub const WORK_ITEM_KINDS: &[&str] = &[
-    "epic",
-    "feature",
-    "userstory",
-    "task",
-    "defect",
-    "refactoring",
-    "spike",
-    "issue",
-];
-
-/// Members of `audit_log.action` (both databases).
-pub const AUDIT_ACTIONS: &[&str] = &["create", "modify", "delete"];
-
-/// `schema_version` (central and project databases).
-pub static SCHEMA_VERSION: TableRules = TableRules {
-    table: "schema_version",
-    columns: &[
-        col_ck(
-            "id",
-            TinyIntUnsigned,
-            false,
-            "ck_schema_version_single",
-            CheckKind::EqualsOne,
-        ),
-        col("version", SmallIntUnsigned, false),
-        col("step", SmallIntUnsigned, false),
-        col("applieddt", DateTime, false),
-    ],
-    row_checks: &[],
-};
-
-/// `schema_migrations` (central and project databases).
-pub static SCHEMA_MIGRATIONS: TableRules = TableRules {
-    table: "schema_migrations",
-    columns: &[
-        col("version", SmallIntUnsigned, false),
-        col("name", Varchar(100), false),
-        col("app_version", Varchar(32), false),
-        col("checksum", Char(64), false),
-        col("kind", Enum(&["migration", "baseline"]), false),
-        col("status", Enum(&["running", "applied", "failed"]), false),
-        col("attempts", SmallIntUnsigned, false),
-        col("startdt", DateTime, false),
-        col("finishdt", DateTime, true),
-        col("last_error", Text, true),
-    ],
-    row_checks: &[],
-};
-
-/// `planner`.`users`.
-pub static USERS: TableRules = TableRules {
-    table: "users",
-    columns: &[
-        col("id", MediumIntUnsigned, false),
-        col_ck(
-            "idp_subject",
-            Varchar(255),
-            false,
-            "ck_users_idp_subject",
-            CheckKind::Pattern(Pattern::IdpSubject),
-        ),
-        col("name", Varchar(64), true),
-        col("email", Varchar(64), true),
-        col_ck(
-            "displayname",
-            Varchar(200),
-            true,
-            "ck_users_displayname",
-            CheckKind::NullOrNotEmpty,
-        ),
-        col("photo_key", Binary(16), true),
-        col_ck(
-            "is_admin",
-            TinyIntUnsigned,
-            false,
-            "ck_users_is_admin",
-            CheckKind::Boolean,
-        ),
-        col_ck(
-            "is_deactivated",
-            TinyIntUnsigned,
-            false,
-            "ck_users_is_deactivated",
-            CheckKind::Boolean,
-        ),
-    ],
-    row_checks: &[],
-};
-
-/// `planner`.`projects`.
-pub static PROJECTS: TableRules = TableRules {
-    table: "projects",
-    columns: &[
-        col("id", SmallIntUnsigned, false),
-        col_ck(
-            "name",
-            Varchar(50),
-            false,
-            "ck_projects_name",
-            CheckKind::Pattern(Pattern::ProjectName),
-        ),
-        col(
-            "state",
-            Enum(&["provisioning", "active", "deleting"]),
-            false,
-        ),
-    ],
-    row_checks: &[],
-};
-
-/// `planner`.`project_roles`.
-pub static PROJECT_ROLES: TableRules = TableRules {
-    table: "project_roles",
-    columns: &[
-        col("id", MediumIntUnsigned, false),
-        col("project_id", SmallIntUnsigned, false),
-        col("user_id", MediumIntUnsigned, false),
-        col("role", Enum(&["owner", "member", "viewer"]), false),
-    ],
-    row_checks: &[],
-};
-
-/// `planner`.`tokens`.
-pub static TOKENS: TableRules = TableRules {
-    table: "tokens",
-    columns: &[
-        col("id", MediumIntUnsigned, false),
-        col("user_id", MediumIntUnsigned, false),
-        col("secret_hash", Binary(32), false),
-        col_ck(
-            "deviceid",
-            Char(24),
-            false,
-            "ck_tokens_deviceid",
-            CheckKind::Pattern(Pattern::CliDeviceId),
-        ),
-        col("issueddt", DateTime, false),
-        col("expiresdt", DateTime, false),
-        col_ck(
-            "revoked",
-            TinyIntUnsigned,
-            false,
-            "ck_tokens_revoked",
-            CheckKind::Boolean,
-        ),
-    ],
-    row_checks: &["ck_tokens_expiry"],
-};
-
-/// `planner`.`token_grants`.
-pub static TOKEN_GRANTS: TableRules = TableRules {
-    table: "token_grants",
-    columns: &[
-        col("token_id", MediumIntUnsigned, false),
-        col("project_id", SmallIntUnsigned, false),
-        col("level", Enum(&["read", "read+write"]), false),
-    ],
-    row_checks: &[],
-};
-
-/// `planner`.`sessions`.
-pub static SESSIONS: TableRules = TableRules {
-    table: "sessions",
-    columns: &[
-        col("id_hash", Binary(32), false),
-        col("user_id", MediumIntUnsigned, false),
-        col("csrf_token", Binary(32), false),
-        col("createddt", DateTime, false),
-        col("lastseendt", DateTime, false),
-    ],
-    row_checks: &["ck_sessions_seen"],
-};
-
-/// `planner`.`audit_log`.
-pub static CENTRAL_AUDIT_LOG: TableRules = TableRules {
-    table: "audit_log",
-    columns: &[
-        col("id", MediumIntUnsigned, false),
-        col("createddt", DateTime, false),
-        col("user_id", MediumIntUnsigned, false),
-        col_ck(
-            "deviceid",
-            Varchar(24),
-            false,
-            "ck_audit_log_deviceid",
-            CheckKind::Pattern(Pattern::AuditDeviceId),
-        ),
-        col("action", Enum(AUDIT_ACTIONS), false),
-        col("entity", Enum(&["project", "user", "role", "token"]), false),
-        col("entityid", MediumIntUnsigned, false),
-    ],
-    row_checks: &[],
-};
-
-/// `planner_<project>`.`project_settings`.
-pub static PROJECT_SETTINGS: TableRules = TableRules {
-    table: "project_settings",
-    columns: &[
-        col_ck(
-            "id",
-            TinyIntUnsigned,
-            false,
-            "ck_project_settings_single",
-            CheckKind::EqualsOne,
-        ),
-        col_ck(
-            "description",
-            MediumText,
-            true,
-            "ck_project_settings_description",
-            CheckKind::NullOrNotEmpty,
-        ),
-    ],
-    row_checks: &[],
-};
-
-/// `planner_<project>`.`sprints`.
-pub static SPRINTS: TableRules = TableRules {
-    table: "sprints",
-    columns: &[
-        col("id", SmallIntUnsigned, false),
-        col_ck(
-            "name",
-            Varchar(200),
-            false,
-            "ck_sprints_name",
-            CheckKind::NotEmpty,
-        ),
-        col_ck(
-            "goal",
-            MediumText,
-            true,
-            "ck_sprints_goal",
-            CheckKind::NullOrNotEmpty,
-        ),
-        col("startdt", Date, false),
-        col("enddt", Date, false),
-        col("state", Enum(&["planned", "active", "closed"]), false),
-        generated("active_marker", TinyIntUnsigned),
-    ],
-    row_checks: &["ck_sprints_dates"],
-};
-
-/// `planner_<project>`.`releases`.
-pub static RELEASES: TableRules = TableRules {
-    table: "releases",
-    columns: &[
-        col("id", SmallIntUnsigned, false),
-        col_ck(
-            "name",
-            Varchar(200),
-            false,
-            "ck_releases_name",
-            CheckKind::NotEmpty,
-        ),
-        col_ck(
-            "description",
-            MediumText,
-            true,
-            "ck_releases_description",
-            CheckKind::NullOrNotEmpty,
-        ),
-        col("plandt", Date, true),
-        col("releaseddt", Date, true),
-    ],
-    row_checks: &[],
-};
-
-/// `planner_<project>`.`work_items`.
-pub static WORK_ITEMS: TableRules = TableRules {
-    table: "work_items",
-    columns: &[
-        col("id", MediumIntUnsigned, false),
-        col("kind", Enum(WORK_ITEM_KINDS), false),
-        col_ck(
-            "title",
-            Varchar(200),
-            false,
-            "ck_work_items_title",
-            CheckKind::NotEmpty,
-        ),
-        col_ck(
-            "description",
-            MediumText,
-            false,
-            "ck_work_items_description",
-            CheckKind::NotEmpty,
-        ),
-        col("parent_id", MediumIntUnsigned, true),
-        col("parent_kind", Enum(WORK_ITEM_KINDS), true),
-        col("planstart", Date, true),
-        col("planend", Date, true),
-        col("starteddt", DateTime, true),
-        col("closeddt", DateTime, true),
-        col("sprint_id", SmallIntUnsigned, true),
-        col("release_id", SmallIntUnsigned, true),
-    ],
-    row_checks: &[
-        "ck_work_items_parent_pair",
-        "ck_work_items_hierarchy",
-        "ck_work_items_sprint_kind",
-        "ck_work_items_release_kind",
-    ],
-};
-
-/// `planner_<project>`.`blockings`.
-pub static BLOCKINGS: TableRules = TableRules {
-    table: "blockings",
-    columns: &[
-        col("blocker_id", MediumIntUnsigned, false),
-        col_ck(
-            "blocker_kind",
-            Enum(WORK_ITEM_KINDS),
-            false,
-            "ck_blockings_blocker_is_issue",
-            CheckKind::Equals("issue"),
-        ),
-        col("blocked_id", MediumIntUnsigned, false),
-    ],
-    row_checks: &["ck_blockings_not_self"],
-};
-
-/// `planner_<project>`.`tags`.
-pub static TAGS: TableRules = TableRules {
-    table: "tags",
-    columns: &[
-        col("id", SmallIntUnsigned, false),
-        col_ck(
-            "name",
-            Varchar(50),
-            false,
-            "ck_tags_name",
-            CheckKind::Pattern(Pattern::TagName),
-        ),
-        col_ck(
-            "value",
-            Varchar(50),
-            false,
-            "ck_tags_value",
-            CheckKind::Pattern(Pattern::TagValue),
-        ),
-        col("color", MediumIntUnsigned, true),
-        col_ck(
-            "description",
-            MediumText,
-            true,
-            "ck_tags_description",
-            CheckKind::NullOrNotEmpty,
-        ),
-    ],
-    row_checks: &[],
-};
-
-/// `planner_<project>`.`work_item_tags`.
-pub static WORK_ITEM_TAGS: TableRules = TableRules {
-    table: "work_item_tags",
-    columns: &[
-        col("work_item_id", MediumIntUnsigned, false),
-        col("tag_id", SmallIntUnsigned, false),
-    ],
-    row_checks: &[],
-};
-
-/// `planner_<project>`.`comments`.
-pub static COMMENTS: TableRules = TableRules {
-    table: "comments",
-    columns: &[
-        col("id", IntUnsigned, false),
-        col("work_item_id", MediumIntUnsigned, false),
-        col(
-            "kind",
-            Enum(&[
-                "HYPOTHESIS",
-                "TEST",
-                "FINDING",
-                "DECISION",
-                "PROGRESS",
-                "UPDATE",
-                "NOTE",
-                "QUESTION",
-                "FOLLOW-UP",
-                "BLOCKER",
-                "HANDOFF",
-                "ASSUMPTION",
-                "RISK",
-                "REVIEW",
-                "DEBT",
-            ]),
-            false,
-        ),
-        col_ck(
-            "text",
-            MediumText,
-            false,
-            "ck_comments_text",
-            CheckKind::NotEmpty,
-        ),
-        col("author_id", MediumIntUnsigned, false),
-        col("createddt", DateTime, false),
-        col("editeddt", DateTime, true),
-    ],
-    row_checks: &[],
-};
-
-/// `planner_<project>`.`boards`.
-pub static BOARDS: TableRules = TableRules {
-    table: "boards",
-    columns: &[
-        col("id", SmallIntUnsigned, false),
-        col_ck(
-            "name",
-            Varchar(200),
-            false,
-            "ck_boards_name",
-            CheckKind::NotEmpty,
-        ),
-    ],
-    row_checks: &[],
-};
-
-/// `planner_<project>`.`board_columns`.
-pub static BOARD_COLUMNS: TableRules = TableRules {
-    table: "board_columns",
-    columns: &[
-        col("id", SmallIntUnsigned, false),
-        col("board_id", SmallIntUnsigned, false),
-        col("kind", Enum(&["open", "tag", "closed"]), false),
-        col("tag_id", SmallIntUnsigned, true),
-        col("position", TinyIntUnsigned, true),
-        generated("fixed_kind", TinyIntUnsigned),
-    ],
-    row_checks: &["ck_board_columns_tag", "ck_board_columns_position"],
-};
-
-/// `planner_<project>`.`board_cards`.
-pub static BOARD_CARDS: TableRules = TableRules {
-    table: "board_cards",
-    columns: &[
-        col("column_id", SmallIntUnsigned, false),
-        col("work_item_id", MediumIntUnsigned, false),
-        col("position", IntUnsigned, false),
-    ],
-    row_checks: &[],
-};
-
-/// `planner_<project>`.`audit_log`.
-pub static PROJECT_AUDIT_LOG: TableRules = TableRules {
-    table: "audit_log",
-    columns: &[
-        col("id", IntUnsigned, false),
-        col("createddt", DateTime, false),
-        col("user_id", MediumIntUnsigned, false),
-        col_ck(
-            "deviceid",
-            Varchar(24),
-            false,
-            "ck_audit_log_deviceid",
-            CheckKind::Pattern(Pattern::AuditDeviceId),
-        ),
-        col("action", Enum(AUDIT_ACTIONS), false),
-        col(
-            "entity",
-            Enum(&[
-                "workitem", "comment", "tag", "board", "sprint", "release", "project",
-            ]),
-            false,
-        ),
-        col("entityid", IntUnsigned, false),
-    ],
-    row_checks: &[],
-};
 
 /// Every table of the central database `planner`.
-pub static CENTRAL_TABLES: &[&TableRules] = &[
-    &SCHEMA_VERSION,
-    &SCHEMA_MIGRATIONS,
-    &USERS,
-    &PROJECTS,
-    &PROJECT_ROLES,
-    &TOKENS,
-    &TOKEN_GRANTS,
-    &SESSIONS,
-    &CENTRAL_AUDIT_LOG,
-];
-
+pub use central::TABLES as CENTRAL_TABLES;
 /// Every table of a project database `planner_<project>`.
-pub static PROJECT_TABLES: &[&TableRules] = &[
-    &SCHEMA_VERSION,
-    &SCHEMA_MIGRATIONS,
-    &PROJECT_SETTINGS,
-    &SPRINTS,
-    &RELEASES,
-    &WORK_ITEMS,
-    &BLOCKINGS,
-    &TAGS,
-    &WORK_ITEM_TAGS,
-    &COMMENTS,
-    &BOARDS,
-    &BOARD_COLUMNS,
-    &BOARD_CARDS,
-    &PROJECT_AUDIT_LOG,
-];
+pub use project::TABLES as PROJECT_TABLES;
+
+// ---------------------------------------------------------------------------------------------
+// Hand-written row checks (architecture.md CG9)
+// ---------------------------------------------------------------------------------------------
+//
+// One function per `CHECK` the templates do not generate, named after the constraint. It takes
+// the table's generated `CheckRow` and returns `Err(column)`, the column the refusal is
+// reported on, when the row breaks the constraint. NULL passes (D14). Every `REGEXP` is
+// case-sensitive (D13) and matches the whole value, a trailing newline included (D28).
+
+/// `Ok` when `holds`, otherwise `Err(column)`.
+fn holds(holds: bool, column: &'static str) -> Result<(), &'static str> {
+    if holds { Ok(()) } else { Err(column) }
+}
+
+/// `(?-i)(?s)^[A-Za-z0-9]{24}(?!.)`.
+fn is_cli_device_id(text: &str) -> bool {
+    text.len() == 24 && text.bytes().all(|b| b.is_ascii_alphanumeric())
+}
+
+/// `(?-i)(?s)^[a-z0-9_-]{1,50}(?!.)`.
+fn is_tag_token(text: &str) -> bool {
+    (1..=50).contains(&text.len())
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+}
+
+/// Row checks of the central database `planner`. Left out with the central repository bases
+/// under the cfg `planner_no_central_sql` (build.rs).
+#[cfg(not(planner_no_central_sql))]
+#[allow(
+    dead_code,
+    reason = "called by the generated `validate`, used by the repositories (tasks #32–#34)"
+)]
+pub(crate) mod central_checks {
+    use super::{holds, is_cli_device_id};
+    use crate::repositories::base::central::{
+        audit_log, projects, schema_version, sessions, tokens, users,
+    };
+
+    /// `ck_audit_log_deviceid`: `deviceid = 'GUI' OR deviceid REGEXP '^[A-Za-z0-9]{24}$'`.
+    pub(crate) fn ck_audit_log_deviceid(row: &audit_log::CheckRow<'_>) -> Result<(), &'static str> {
+        holds(
+            row.deviceid == "GUI" || is_cli_device_id(row.deviceid),
+            "deviceid",
+        )
+    }
+
+    /// `ck_projects_name`: `name REGEXP '^[a-z][a-z0-9_]{0,49}$'`.
+    pub(crate) fn ck_projects_name(row: &projects::CheckRow<'_>) -> Result<(), &'static str> {
+        let mut bytes = row.name.bytes();
+        holds(
+            bytes.next().is_some_and(|b| b.is_ascii_lowercase())
+                && row.name.len() <= 50
+                && bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'),
+            "name",
+        )
+    }
+
+    /// `ck_schema_version_single`: `id = 1`.
+    pub(crate) fn ck_schema_version_single(
+        row: &schema_version::CheckRow,
+    ) -> Result<(), &'static str> {
+        holds(row.id == 1, "id")
+    }
+
+    /// `ck_sessions_seen`: `lastseendt >= createddt`.
+    pub(crate) fn ck_sessions_seen(row: &sessions::CheckRow<'_>) -> Result<(), &'static str> {
+        holds(row.lastseendt >= row.createddt, "lastseendt")
+    }
+
+    /// `ck_tokens_deviceid`: `deviceid REGEXP '^[A-Za-z0-9]{24}$'`.
+    pub(crate) fn ck_tokens_deviceid(row: &tokens::CheckRow<'_>) -> Result<(), &'static str> {
+        holds(is_cli_device_id(row.deviceid), "deviceid")
+    }
+
+    /// `ck_tokens_expiry`: `expiresdt > issueddt`.
+    pub(crate) fn ck_tokens_expiry(row: &tokens::CheckRow<'_>) -> Result<(), &'static str> {
+        holds(row.expiresdt > row.issueddt, "expiresdt")
+    }
+
+    /// `ck_users_idp_subject`: `idp_subject <> '' AND idp_subject NOT REGEXP
+    /// '(?-i)[^ -~]|^ | $'`: characters 0x20–0x7E, no space at either end.
+    pub(crate) fn ck_users_idp_subject(row: &users::CheckRow<'_>) -> Result<(), &'static str> {
+        let text = row.idp_subject;
+        holds(
+            !text.is_empty()
+                && text.bytes().all(|b| (b' '..=b'~').contains(&b))
+                && !text.starts_with(' ')
+                && !text.ends_with(' '),
+            "idp_subject",
+        )
+    }
+}
+
+/// Row checks of a project database `planner_<project>`.
+#[allow(
+    dead_code,
+    reason = "called by the generated `validate`, used by the repositories (tasks #34–#39)"
+)]
+pub(crate) mod project_checks {
+    use super::{holds, is_cli_device_id, is_tag_token};
+    use crate::repositories::base::project::{
+        audit_log, blockings, board_columns, project_settings, schema_version, sprints, tags,
+        work_items,
+    };
+
+    /// `ck_audit_log_deviceid`: `deviceid = 'GUI' OR deviceid REGEXP '^[A-Za-z0-9]{24}$'`.
+    pub(crate) fn ck_audit_log_deviceid(row: &audit_log::CheckRow<'_>) -> Result<(), &'static str> {
+        holds(
+            row.deviceid == "GUI" || is_cli_device_id(row.deviceid),
+            "deviceid",
+        )
+    }
+
+    /// `ck_blockings_blocker_is_issue`: `blocker_kind = 'issue'`.
+    pub(crate) fn ck_blockings_blocker_is_issue(
+        row: &blockings::CheckRow<'_>,
+    ) -> Result<(), &'static str> {
+        holds(row.blocker_kind == "issue", "blocker_kind")
+    }
+
+    /// `ck_blockings_not_self`: `blocker_id <> blocked_id`.
+    pub(crate) fn ck_blockings_not_self(row: &blockings::CheckRow<'_>) -> Result<(), &'static str> {
+        holds(row.blocker_id != row.blocked_id, "blocked_id")
+    }
+
+    /// `ck_board_columns_position`: `(kind = 'tag') = (position IS NOT NULL)`.
+    pub(crate) fn ck_board_columns_position(
+        row: &board_columns::CheckRow<'_>,
+    ) -> Result<(), &'static str> {
+        holds((row.kind == "tag") == row.position.is_some(), "position")
+    }
+
+    /// `ck_board_columns_tag`: `(kind = 'tag') = (tag_id IS NOT NULL)`.
+    pub(crate) fn ck_board_columns_tag(
+        row: &board_columns::CheckRow<'_>,
+    ) -> Result<(), &'static str> {
+        holds((row.kind == "tag") == row.tag_id.is_some(), "tag_id")
+    }
+
+    /// `ck_project_settings_single`: `id = 1`.
+    pub(crate) fn ck_project_settings_single(
+        row: &project_settings::CheckRow<'_>,
+    ) -> Result<(), &'static str> {
+        holds(row.id == 1, "id")
+    }
+
+    /// `ck_schema_version_single`: `id = 1`.
+    pub(crate) fn ck_schema_version_single(
+        row: &schema_version::CheckRow,
+    ) -> Result<(), &'static str> {
+        holds(row.id == 1, "id")
+    }
+
+    /// `ck_sprints_dates`: `enddt >= startdt`.
+    pub(crate) fn ck_sprints_dates(row: &sprints::CheckRow<'_>) -> Result<(), &'static str> {
+        holds(row.enddt >= row.startdt, "enddt")
+    }
+
+    /// `ck_tags_name`: `name REGEXP '^[a-z0-9_-]{1,50}$'`.
+    pub(crate) fn ck_tags_name(row: &tags::CheckRow<'_>) -> Result<(), &'static str> {
+        holds(is_tag_token(row.name), "name")
+    }
+
+    /// `ck_tags_value`: `value = '' OR value REGEXP '^[a-z0-9_-]{1,50}$'`.
+    pub(crate) fn ck_tags_value(row: &tags::CheckRow<'_>) -> Result<(), &'static str> {
+        holds(row.value.is_empty() || is_tag_token(row.value), "value")
+    }
+
+    /// `ck_work_items_hierarchy` (BR-WI-014, BR-WI-016): no parent, or feature under epic, user
+    /// story under feature, task under user story, defect, refactoring or spike.
+    pub(crate) fn ck_work_items_hierarchy(
+        row: &work_items::CheckRow<'_>,
+    ) -> Result<(), &'static str> {
+        let allowed = match row.parent_kind {
+            None => true,
+            Some(parent) => matches!(
+                (row.kind, parent),
+                ("feature", "epic")
+                    | ("userstory", "feature")
+                    | ("task", "userstory" | "defect" | "refactoring" | "spike")
+            ),
+        };
+        holds(allowed, "parent_kind")
+    }
+
+    /// `ck_work_items_parent_pair`: `(parent_id IS NULL) = (parent_kind IS NULL)`.
+    pub(crate) fn ck_work_items_parent_pair(
+        row: &work_items::CheckRow<'_>,
+    ) -> Result<(), &'static str> {
+        holds(
+            row.parent_id.is_none() == row.parent_kind.is_none(),
+            "parent_kind",
+        )
+    }
+
+    /// `ck_work_items_release_kind`: `release_id IS NULL OR kind <> 'issue'`.
+    pub(crate) fn ck_work_items_release_kind(
+        row: &work_items::CheckRow<'_>,
+    ) -> Result<(), &'static str> {
+        holds(
+            row.release_id.is_none() || row.kind != "issue",
+            "release_id",
+        )
+    }
+
+    /// `ck_work_items_sprint_kind`: `sprint_id IS NULL OR kind NOT IN ('epic','feature')`.
+    pub(crate) fn ck_work_items_sprint_kind(
+        row: &work_items::CheckRow<'_>,
+    ) -> Result<(), &'static str> {
+        holds(
+            row.sprint_id.is_none() || !matches!(row.kind, "epic" | "feature"),
+            "sprint_id",
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::repositories::base::central::{schema_version, users};
+    use crate::repositories::base::project::{blockings, board_columns, tags, work_items};
+
+    /// `result` as text: "ok" or the error, for comparisons.
+    fn outcome(result: Result<(), DataError>) -> String {
+        result.map_or_else(|e| format!("{e:?}"), |()| "ok".to_owned())
+    }
+
+    /// The text of the `InvalidInput` of `table.column` and `rule`.
+    fn refused(table: &'static str, column: &'static str, rule: &'static str) -> String {
+        format!(
+            "{:?}",
+            DataError::InvalidInput {
+                table,
+                column,
+                rule
+            }
+        )
+    }
+
+    fn user<'a>() -> users::NewRef<'a> {
+        users::NewRef {
+            idp_subject: "sub-1",
+            name: None,
+            email: None,
+            displayname: None,
+            photo_key: None,
+            is_admin: 0,
+            is_deactivated: 0,
+        }
+    }
+
+    fn task<'a>() -> work_items::NewRef<'a> {
+        work_items::NewRef {
+            kind: "task",
+            title: "Write the tests",
+            description: "d",
+            parent_id: None,
+            parent_kind: None,
+            planstart: None,
+            planend: None,
+            starteddt: None,
+            closeddt: None,
+            sprint_id: None,
+            release_id: None,
+        }
+    }
+
+    #[test]
+    fn every_table_of_both_dumps_has_rules() {
+        let names: Vec<_> = CENTRAL_TABLES.iter().map(|t| t.table).collect();
+        assert_eq!(
+            names,
+            [
+                "audit_log",
+                "project_roles",
+                "projects",
+                "schema_migrations",
+                "schema_version",
+                "sessions",
+                "token_grants",
+                "tokens",
+                "users",
+            ]
+        );
+        assert_eq!(PROJECT_TABLES.len(), 14);
+    }
+
+    #[test]
+    fn column_rules_follow_the_dumps() {
+        let rule = |t: &'static TableRules, c| t.column(c).map(|r| (r.ty, r.nullable, r.generated));
+        assert_eq!(
+            rule(&central::USERS, "idp_subject"),
+            Some((ColumnType::Varchar(255), false, false))
+        );
+        assert_eq!(
+            rule(&central::USERS, "photo_key"),
+            Some((ColumnType::Binary(16), true, false))
+        );
+        assert_eq!(
+            rule(&central::SCHEMA_MIGRATIONS, "last_error"),
+            Some((ColumnType::Text, true, false))
+        );
+        assert_eq!(
+            rule(&project::WORK_ITEMS, "description"),
+            Some((ColumnType::MediumText, false, false))
+        );
+        assert_eq!(
+            rule(&project::SPRINTS, "active_marker"),
+            Some((ColumnType::TinyIntUnsigned, true, true))
+        );
+        assert_eq!(
+            project::AUDIT_LOG.column("entity").map(|r| r.ty),
+            Some(ColumnType::Enum(&[
+                "workitem", "comment", "tag", "board", "sprint", "release", "project"
+            ]))
+        );
+    }
+
+    #[test]
+    fn simple_checks_are_column_rules_and_the_others_row_checks() {
+        let check = |t: &'static TableRules, c| t.column(c).and_then(|r| r.check);
+        assert_eq!(
+            check(&central::USERS, "is_admin"),
+            Some(ColumnCheck {
+                constraint: "ck_users_is_admin",
+                kind: CheckKind::Boolean
+            })
+        );
+        assert_eq!(
+            check(&central::USERS, "displayname").map(|c| c.kind),
+            Some(CheckKind::NullOrNotEmpty)
+        );
+        assert_eq!(
+            check(&project::WORK_ITEMS, "title").map(|c| c.kind),
+            Some(CheckKind::NotEmpty)
+        );
+        assert_eq!(central::USERS.row_checks, ["ck_users_idp_subject"]);
+        assert_eq!(
+            central::TOKENS.row_checks,
+            ["ck_tokens_deviceid", "ck_tokens_expiry"]
+        );
+        assert_eq!(
+            project::WORK_ITEMS.row_checks,
+            [
+                "ck_work_items_hierarchy",
+                "ck_work_items_parent_pair",
+                "ck_work_items_release_kind",
+                "ck_work_items_sprint_kind",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_valid_row_passes() {
+        assert_eq!(outcome(user().validate()), "ok");
+        assert_eq!(outcome(task().validate()), "ok");
+    }
+
+    #[test]
+    fn column_rules_refuse_with_table_column_and_rule() {
+        let long = "x".repeat(65);
+        let cases = [
+            (
+                users::NewRef {
+                    name: Some(&long),
+                    ..user()
+                },
+                refused("users", "name", RULE_MAX_LENGTH),
+            ),
+            (
+                users::NewRef {
+                    is_admin: 2,
+                    ..user()
+                },
+                refused("users", "is_admin", "ck_users_is_admin"),
+            ),
+            (
+                users::NewRef {
+                    displayname: Some(""),
+                    ..user()
+                },
+                refused("users", "displayname", "ck_users_displayname"),
+            ),
+            (
+                users::NewRef {
+                    photo_key: Some(&[0; 17]),
+                    ..user()
+                },
+                refused("users", "photo_key", RULE_MAX_LENGTH),
+            ),
+        ];
+        for (row, expected) in cases {
+            assert_eq!(outcome(row.validate()), expected, "{row:?}");
+        }
+        // 64 multibyte characters fit VARCHAR(64), which counts characters.
+        let accents = "é".repeat(64);
+        assert_eq!(
+            outcome(
+                users::NewRef {
+                    name: Some(&accents),
+                    ..user()
+                }
+                .validate()
+            ),
+            "ok"
+        );
+    }
+
+    #[test]
+    fn the_key_is_checked_on_update() {
+        let row = users::RowRef {
+            id: 16_777_216,
+            idp_subject: "sub-1",
+            name: None,
+            email: None,
+            displayname: None,
+            photo_key: None,
+            is_admin: 0,
+            is_deactivated: 0,
+        };
+        assert_eq!(outcome(row.validate()), refused("users", "id", RULE_RANGE));
+        assert_eq!(
+            outcome(
+                users::RowRef {
+                    id: 16_777_215,
+                    ..row
+                }
+                .validate()
+            ),
+            "ok"
+        );
+    }
+
+    #[test]
+    fn enum_members_are_checked() {
+        let row = work_items::NewRef {
+            kind: "story",
+            ..task()
+        };
+        assert_eq!(
+            outcome(row.validate()),
+            refused("work_items", "kind", RULE_ENUM)
+        );
+    }
+
+    #[test]
+    fn row_checks_refuse_on_their_column() {
+        let cases = [
+            (
+                work_items::NewRef {
+                    parent_id: Some(1),
+                    ..task()
+                },
+                refused("work_items", "parent_kind", "ck_work_items_parent_pair"),
+            ),
+            (
+                work_items::NewRef {
+                    parent_id: Some(1),
+                    parent_kind: Some("epic"),
+                    ..task()
+                },
+                refused("work_items", "parent_kind", "ck_work_items_hierarchy"),
+            ),
+            (
+                work_items::NewRef {
+                    kind: "epic",
+                    sprint_id: Some(1),
+                    ..task()
+                },
+                refused("work_items", "sprint_id", "ck_work_items_sprint_kind"),
+            ),
+            (
+                work_items::NewRef {
+                    kind: "issue",
+                    release_id: Some(1),
+                    ..task()
+                },
+                refused("work_items", "release_id", "ck_work_items_release_kind"),
+            ),
+        ];
+        for (row, expected) in cases {
+            assert_eq!(outcome(row.validate()), expected, "{row:?}");
+        }
+        let link = blockings::RowRef {
+            blocker_id: 3,
+            blocker_kind: "task",
+            blocked_id: 4,
+        };
+        assert_eq!(
+            outcome(link.validate()),
+            refused("blockings", "blocker_kind", "ck_blockings_blocker_is_issue")
+        );
+        let column = board_columns::NewRef {
+            board_id: 1,
+            kind: "open",
+            tag_id: None,
+            position: Some(1),
+        };
+        assert_eq!(
+            outcome(column.validate()),
+            refused("board_columns", "position", "ck_board_columns_position")
+        );
+        let version = schema_version::RowRef {
+            id: 2,
+            version: 1,
+            step: 0,
+            applieddt: Date::from_ordinal_date(2026, 1).unwrap().midnight(),
+        };
+        assert_eq!(
+            outcome(version.validate()),
+            refused("schema_version", "id", "ck_schema_version_single")
+        );
+        assert_eq!(
+            outcome(
+                schema_version::RowRef {
+                    applieddt: PrimitiveDateTime::MIN,
+                    ..version
+                }
+                .validate()
+            ),
+            refused("schema_version", "applieddt", RULE_DATE_RANGE)
+        );
+    }
+
+    #[test]
+    fn patterns_match_the_whole_value() {
+        let user_with = |idp_subject| users::NewRef {
+            idp_subject,
+            ..user()
+        };
+        for bad in ["", " sub", "sub ", "sub\n", "s\u{e9}"] {
+            assert_eq!(
+                outcome(user_with(bad).validate()),
+                refused("users", "idp_subject", "ck_users_idp_subject"),
+                "{bad:?}"
+            );
+        }
+        let tag = |name, value| tags::NewRef {
+            name,
+            value,
+            color: None,
+            description: None,
+        };
+        assert_eq!(outcome(tag("front-end_2", "").validate()), "ok");
+        assert_eq!(
+            outcome(tag("Front", "").validate()),
+            refused("tags", "name", "ck_tags_name")
+        );
+        assert_eq!(
+            outcome(tag("front", "v1\n").validate()),
+            refused("tags", "value", "ck_tags_value")
+        );
+    }
+
+    #[test]
+    fn limit_zero_is_refused() {
+        assert_eq!(
+            outcome(check_limit(&project::WORK_ITEMS, 0)),
+            refused("work_items", LIMIT_COLUMN, RULE_LIMIT)
+        );
+        assert_eq!(outcome(check_limit(&project::WORK_ITEMS, 1)), "ok");
+    }
+
+    #[test]
+    fn check_by_name_refuses_unknown_and_generated_columns() {
+        assert_eq!(
+            outcome(check(&project::SPRINTS, "nope", Value::Null)),
+            refused("sprints", "nope", RULE_UNKNOWN_COLUMN)
+        );
+        assert_eq!(
+            outcome(check(
+                &project::SPRINTS,
+                "active_marker",
+                Value::Unsigned(1)
+            )),
+            refused("sprints", "active_marker", RULE_GENERATED)
+        );
+        assert_eq!(
+            outcome(check_row(
+                &project::SPRINTS,
+                &[("name", Value::Text("S1")), ("goal", Value::Text(""))]
+            )),
+            refused("sprints", "goal", "ck_sprints_goal")
+        );
+    }
+}

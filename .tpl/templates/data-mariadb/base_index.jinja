@@ -1,0 +1,22 @@
+{#-
+  Repository bases of every table of one database (architecture.md CG6), included as
+  `repositories::base::<db>`: one module per table holding data-mariadb/row and, for a table
+  with a repository (_model.jinja), data-mariadb/sql. Render without --table, with
+  --set db=central|project.
+-#}
+{%- import "_model.jinja" as model -%}
+{%- if vars.db not in ["central", "project"] %}{{ fail("render data-mariadb/base_index with --set db=central|project") }}{% endif -%}
+{%- set dbmodel = model.central if vars.db == "central" else model.project -%}
+{%- for name in dbmodel %}
+{%- if name not in (database.tables | map(attribute="name") | list) %}{{ fail("_model.jinja names " ~ name ~ ", absent from the " ~ vars.db ~ " dump") }}{% endif %}
+{%- endfor %}
+{%- for t in database.tables %}
+
+/// `{{ t.name }}`{% if t.name in dbmodel %}: row structs and the SQL of `{{ dbmodel[t.name].repository }}` ({{ dbmodel[t.name].caps }}){% else %}: row structs only (no repository, LA6){% endif %}.
+pub mod {{ t.name }} {
+    include!(concat!(env!("OUT_DIR"), "/tpl/{{ vars.db }}/row/{{ t.name }}.rs"));
+{%- if t.name in dbmodel %}
+    include!(concat!(env!("OUT_DIR"), "/tpl/{{ vars.db }}/sql/{{ t.name }}.rs"));
+{%- endif %}
+}
+{%- endfor %}

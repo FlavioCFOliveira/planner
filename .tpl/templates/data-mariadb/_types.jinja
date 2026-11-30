@@ -1,0 +1,96 @@
+{#-
+  Column mappings of planner-data-mariadb (architecture.md CG6). Imported as
+
+      {% import "data-mariadb/_types.jinja" as types %}
+
+  `kind` classifies a column; every other macro derives from it. A column type with no
+  mapping stops the render instead of producing wrong code. Every numeric column is
+  UNSIGNED (database-schema.md D12), so a signed one has no mapping.
+-#}
+
+{%- macro kind(c) -%}
+{%- if c.data_type == "tinyint" and c.unsigned -%}u8
+{%- elif c.data_type == "smallint" and c.unsigned -%}u16
+{%- elif c.data_type in ["mediumint", "int"] and c.unsigned -%}u32
+{%- elif c.data_type == "bigint" and c.unsigned -%}u64
+{%- elif c.data_type in ["varchar", "char", "text", "mediumtext", "enum"] -%}text
+{%- elif c.data_type == "binary" -%}bytes
+{%- elif c.data_type == "date" -%}date
+{%- elif c.data_type == "datetime" -%}datetime
+{%- else -%}{{ fail("data-mariadb/_types: no Rust mapping for " ~ c.table_name ~ "." ~ c.name ~ " (" ~ c.column_type ~ ")") }}
+{%- endif -%}
+{%- endmacro -%}
+
+{#- Whether the column's write type borrows ("ref") or is a plain value (""). -#}
+{%- macro borrows(c) -%}
+{%- if kind(c) in ["text", "bytes"] -%}ref{%- endif -%}
+{%- endmacro -%}
+
+{#- The owned type of a non-NULL value: read rows, keys. -#}
+{%- macro owned_base(c) -%}
+{%- set k = kind(c) -%}
+{%- if k == "text" -%}String
+{%- elif k == "bytes" -%}Vec<u8>
+{%- elif k == "date" -%}::sqlx::types::time::Date
+{%- elif k == "datetime" -%}::sqlx::types::time::PrimitiveDateTime
+{%- else -%}{{ k }}
+{%- endif -%}
+{%- endmacro -%}
+
+{#- The owned type of the column, `Option` when it admits NULL. -#}
+{%- macro owned(c) -%}
+{%- if c is nullable -%}Option<{{ owned_base(c) }}>{%- else -%}{{ owned_base(c) }}{%- endif -%}
+{%- endmacro -%}
+
+{#- The borrowed type of a non-NULL value, with lifetime 'a: written rows, filters. -#}
+{%- macro borrowed_base(c) -%}
+{%- set k = kind(c) -%}
+{%- if k == "text" -%}&'a str
+{%- elif k == "bytes" -%}&'a [u8]
+{%- else -%}{{ owned_base(c) }}
+{%- endif -%}
+{%- endmacro -%}
+
+{#- The borrowed type of the column, `Option` when it admits NULL. -#}
+{%- macro borrowed(c) -%}
+{%- if c is nullable -%}Option<{{ borrowed_base(c) }}>{%- else -%}{{ borrowed_base(c) }}{%- endif -%}
+{%- endmacro -%}
+
+{#- The `validation::Value` of `place`, a borrowed value of column `c`. -#}
+{%- macro value(c, place) -%}
+{%- set k = kind(c) -%}
+{%- if k in ["u8", "u16", "u32", "u64"] -%}
+  {%- if c is nullable -%}{{ place }}.map_or(crate::validation::Value::Null, |v| crate::validation::Value::Unsigned(u64::from(v)))
+  {%- else -%}crate::validation::Value::Unsigned(u64::from({{ place }}))
+  {%- endif -%}
+{%- else -%}
+  {%- set variant = {"text": "Text", "bytes": "Bytes", "date": "Date", "datetime": "DateTime"}[k] -%}
+  {%- if c is nullable -%}{{ place }}.map_or(crate::validation::Value::Null, crate::validation::Value::{{ variant }})
+  {%- else -%}crate::validation::Value::{{ variant }}({{ place }})
+  {%- endif -%}
+{%- endif -%}
+{%- endmacro -%}
+
+{#- The `validation::ColumnType` of the column (database-schema.md types; length in the unit
+    the column counts: characters for VARCHAR/CHAR, bytes for TEXT/MEDIUMTEXT/BINARY). -#}
+{%- macro column_type(c) -%}
+{%- set t = c.data_type -%}
+{%- if t in ["tinyint", "smallint", "mediumint", "int"] and c.unsigned -%}
+  {{- {"tinyint": "TinyIntUnsigned", "smallint": "SmallIntUnsigned", "mediumint": "MediumIntUnsigned", "int": "IntUnsigned"}[t] -}}
+{%- elif t == "varchar" -%}Varchar({{ c.length }})
+{%- elif t == "char" -%}Char({{ c.length }})
+{%- elif t == "binary" -%}Binary({{ c.length }})
+{%- elif t == "text" -%}Text
+{%- elif t == "mediumtext" -%}MediumText
+{%- elif t == "date" -%}Date
+{%- elif t == "datetime" -%}DateTime
+{%- elif t == "enum" -%}Enum(&[{% for v in c.values %}{{ v | json }}{% if not loop.last %}, {% endif %}{% endfor %}])
+{%- else -%}{{ fail("data-mariadb/_types: no validation type for " ~ c.table_name ~ "." ~ c.name ~ " (" ~ c.column_type ~ ")") }}
+{%- endif -%}
+{%- endmacro -%}
+
+{#- The expression binding `place`, a value of column `c` held by a key (owned): a slice for
+    bytes, the value itself otherwise. -#}
+{%- macro key_bind(c, place) -%}
+{%- if kind(c) == "bytes" -%}{{ place }}.as_slice(){%- else -%}{{ place }}{%- endif -%}
+{%- endmacro -%}

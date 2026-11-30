@@ -21,7 +21,12 @@ MARIADB_ROOT_CLIENT ?= docker compose -f dev/compose.yaml exec -T mariadb mariad
 # Load the central schema into the database of DATABASE_URL for the offline query checks (DA3):
 # first the accounts script as root, so the runtime account named by the GRANT steps exists (O9,
 # D19), then the catalogue migrations. Needs the PLANNER_DB_* account variables of
-# dev/planner.env and DATABASE_URL. Idempotent.
+# dev/planner.env and DATABASE_URL. Idempotent. The schema tooling is built with
+# PLANNER_NO_CENTRAL_SQL=1, which leaves the compile-time checked central SQL out of
+# planner-data-mariadb (its build.rs): that SQL is checked against the schema this target builds,
+# so it cannot be required to build it.
+NO_CENTRAL_SQL := PLANNER_NO_CENTRAL_SQL=1
+
 sqlx-schema:
 	$(MARIADB_ROOT_CLIENT) \
 	  --init-command="SET @account_host='$$PLANNER_DB_RUNTIME_HOST', \
@@ -29,7 +34,7 @@ sqlx-schema:
 	    @provisioning_user='$$PLANNER_DB_PROVISIONING_USER', @provisioning_password='$$PLANNER_DB_PROVISIONING_PASSWORD', \
 	    @migration_user='$$PLANNER_DB_MIGRATION_USER', @migration_password='$$PLANNER_DB_MIGRATION_PASSWORD'" \
 	  < deploy/sql/accounts.sql
-	cargo run -p planner-data-mariadb --example setup_central_schema
+	$(NO_CENTRAL_SQL) cargo run -p planner-data-mariadb --example setup_central_schema
 
 # Regenerate the offline query metadata in .sqlx/ (needs DATABASE_URL and a running MariaDB).
 sqlx-prepare: sqlx-schema
@@ -51,13 +56,13 @@ TPL_PROJECT_ENTRY ?= project
 TPL_CONTEXT_DIR ?= .tpl/context
 
 tpl-context: sqlx-schema
-	cargo run -p planner-data-mariadb --example setup_reference_project -- create $(TPL_REFERENCE_PROJECT)
+	$(NO_CENTRAL_SQL) cargo run -p planner-data-mariadb --example setup_reference_project -- create $(TPL_REFERENCE_PROJECT)
 	mkdir -p $(TPL_CONTEXT_DIR)
 	tpl -d $(TPL_CENTRAL_ENTRY) schema dump --direct --no-cache --pretty > $(TPL_CONTEXT_DIR)/central.json.tmp
 	mv $(TPL_CONTEXT_DIR)/central.json.tmp $(TPL_CONTEXT_DIR)/central.json
 	tpl -d $(TPL_PROJECT_ENTRY) schema dump --direct --no-cache --pretty > $(TPL_CONTEXT_DIR)/project.json.tmp
 	mv $(TPL_CONTEXT_DIR)/project.json.tmp $(TPL_CONTEXT_DIR)/project.json
-	cargo run -p planner-data-mariadb --example setup_reference_project -- drop $(TPL_REFERENCE_PROJECT)
+	$(NO_CENTRAL_SQL) cargo run -p planner-data-mariadb --example setup_reference_project -- drop $(TPL_REFERENCE_PROJECT)
 
 # Dump check (CG4): rebuilds the dumps into a temporary directory and compares each with its
 # committed copy as JSON values, after removing data.database.server (the server release).
