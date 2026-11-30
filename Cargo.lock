@@ -1768,6 +1768,7 @@ version = "0.1.0"
 dependencies = [
  "planner-data",
  "planner-domain",
+ "planner-testkit",
  "sha2 0.10.9",
  "sqlx",
  "tokio",
