@@ -1,0 +1,117 @@
+{
+  "realm": "planner",
+  "enabled": true,
+  "sslRequired": "external",
+  "registrationAllowed": false,
+  "loginWithEmailAllowed": false,
+  "components": {
+    "org.keycloak.userprofile.UserProfileProvider": [
+      {
+        "providerId": "declarative-user-profile",
+        "subComponents": {},
+        "config": {
+          "kc.user.profile.config": [
+            "{\"unmanagedAttributePolicy\": \"ENABLED\", \"attributes\": [{\"name\": \"username\", \"displayName\": \"${username}\", \"validations\": {\"length\": {\"min\": 3, \"max\": 255}, \"username-prohibited-characters\": {}, \"up-username-not-idn-homograph\": {}}, \"permissions\": {\"view\": [\"admin\", \"user\"], \"edit\": [\"admin\", \"user\"]}, \"multivalued\": false}, {\"name\": \"email\", \"displayName\": \"${email}\", \"validations\": {\"email\": {}, \"length\": {\"max\": 255}}, \"permissions\": {\"view\": [\"admin\", \"user\"], \"edit\": [\"admin\", \"user\"]}, \"multivalued\": false}, {\"name\": \"firstName\", \"displayName\": \"${firstName}\", \"validations\": {\"length\": {\"max\": 255}, \"person-name-prohibited-characters\": {}}, \"permissions\": {\"view\": [\"admin\", \"user\"], \"edit\": [\"admin\", \"user\"]}, \"multivalued\": false}, {\"name\": \"lastName\", \"displayName\": \"${lastName}\", \"validations\": {\"length\": {\"max\": 255}, \"person-name-prohibited-characters\": {}}, \"permissions\": {\"view\": [\"admin\", \"user\"], \"edit\": [\"admin\", \"user\"]}, \"multivalued\": false}], \"groups\": [{\"name\": \"user-metadata\", \"displayHeader\": \"User metadata\", \"displayDescription\": \"Attributes, which refer to user metadata\"}]}"
+          ]
+        }
+      }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "planner",
+      "name": "planner (dev)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "dev-secret",
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": [
+        "https://localhost:8443/auth/callback"
+      ],
+      "webOrigins": [
+        "https://localhost:8443"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "https://localhost:8443/*"
+      },
+      "defaultClientScopes": [
+        "profile",
+        "email"
+      ],
+      "optionalClientScopes": []
+    }
+  ],
+  "users": [
+    {
+      "id": "0b9f6c1e-4d2a-4f3b-8a7e-1c5d9e2f3a41",
+      "username": "admin1",
+      "enabled": true,
+      "firstName": "Admin",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "admin1-pass",
+          "temporary": false
+        }
+      ],
+      "requiredActions": [],
+      "lastName": "One",
+      "email": "admin1@planner.test",
+      "emailVerified": true
+    },
+    {
+      "id": "5a7c2e94-8b1d-4c6f-9e3a-2d4b6f8a0c12",
+      "username": "ana",
+      "enabled": true,
+      "firstName": "Ana",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "ana-pass",
+          "temporary": false
+        }
+      ],
+      "requiredActions": [],
+      "lastName": "Silva",
+      "email": "ana@planner.test",
+      "emailVerified": true
+    },
+    {
+      "id": "9d3e5f71-2a6c-4b8d-8f1e-3c5a7b9d1e23",
+      "username": "bruno",
+      "enabled": true,
+      "firstName": "Bruno",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "bruno-pass",
+          "temporary": false
+        }
+      ],
+      "requiredActions": [],
+      "lastName": "Costa",
+      "email": "bruno@planner.test",
+      "emailVerified": true
+    },
+    {
+      "id": "c4e6a8b0-1d3f-4a5c-9b7e-4d6f8a0c2e34",
+      "username": "long-name",
+      "enabled": true,
+      "firstName": "Maximiliano Bartolomeu Constantino Fernandes de Albuquerque Sousa Lobo",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "long-name-pass",
+          "temporary": false
+        }
+      ],
+      "requiredActions": []
+    }
+  ]
+}
