@@ -62,7 +62,7 @@ pub(super) async fn by_token(
 ) -> Result<Vec<TokenGrant>, DataError> {
     let query = sqlx::query_as!(
         Row,
-        "SELECT g.`token_id`, g.`project_id`, g.`level` FROM `planner`.`token_grants` AS g \
+        "SELECT g.`token_id` AS `token_id: u32`, g.`project_id`, g.`level` FROM `planner`.`token_grants` AS g \
          WHERE g.`token_id` = ? ORDER BY g.`project_id` ASC",
         token
     );

@@ -93,7 +93,7 @@ async fn grants_of_many(
     json.push(']');
     let query = sqlx::query_as!(
         GrantRow,
-        "SELECT g.`token_id`, g.`project_id`, g.`level` FROM `planner`.`token_grants` AS g \
+        "SELECT g.`token_id` AS `token_id: u32`, g.`project_id`, g.`level` FROM `planner`.`token_grants` AS g \
          WHERE g.`token_id` IN (SELECT j.`id` FROM JSON_TABLE(?, '$[*]' \
            COLUMNS (`id` MEDIUMINT UNSIGNED PATH '$' ERROR ON EMPTY ERROR ON ERROR)) AS j) \
          ORDER BY g.`token_id` ASC, g.`project_id` ASC",
@@ -283,7 +283,7 @@ impl ITokenRepository<MariaDb> for TokenRepository {
         validation::check(&TOKENS, "secret_hash", Value::Bytes(hash))?;
         let query = sqlx::query_as!(
             Row,
-            "SELECT t.`id`, t.`user_id`, t.`secret_hash`, t.`deviceid`, t.`issueddt`, \
+            "SELECT t.`id` AS `id: u32`, t.`user_id` AS `user_id: u32`, t.`secret_hash`, t.`deviceid`, t.`issueddt`, \
              t.`expiresdt`, t.`revoked` FROM `planner`.`tokens` AS t \
              WHERE t.`secret_hash` = ?",
             hash

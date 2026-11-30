@@ -207,7 +207,7 @@ impl IProjectRoleRepository<MariaDb> for ProjectRoleRepository {
         check_project_user(project, user)?;
         let query = sqlx::query_as!(
             Row,
-            "SELECT t.`id`, t.`project_id`, t.`user_id`, t.`role` \
+            "SELECT t.`id` AS `id: u32`, t.`project_id`, t.`user_id` AS `user_id: u32`, t.`role` \
              FROM `planner`.`project_roles` AS t \
              WHERE t.`project_id` = ? AND t.`user_id` = ?",
             project.get(),
@@ -234,7 +234,7 @@ impl IProjectRoleRepository<MariaDb> for ProjectRoleRepository {
             LockMode::Exclusive => {
                 sqlx::query_as!(
                     Row,
-                    "SELECT t.`id`, t.`project_id`, t.`user_id`, t.`role` \
+                    "SELECT t.`id` AS `id: u32`, t.`project_id`, t.`user_id` AS `user_id: u32`, t.`role` \
                      FROM `planner`.`project_roles` AS t FORCE INDEX (`uq_project_roles`) \
                      WHERE t.`project_id` = ? AND t.`user_id` = ? FOR UPDATE",
                     project.get(),
@@ -246,7 +246,7 @@ impl IProjectRoleRepository<MariaDb> for ProjectRoleRepository {
             LockMode::Shared => {
                 sqlx::query_as!(
                     Row,
-                    "SELECT t.`id`, t.`project_id`, t.`user_id`, t.`role` \
+                    "SELECT t.`id` AS `id: u32`, t.`project_id`, t.`user_id` AS `user_id: u32`, t.`role` \
                      FROM `planner`.`project_roles` AS t FORCE INDEX (`uq_project_roles`) \
                      WHERE t.`project_id` = ? AND t.`user_id` = ? LOCK IN SHARE MODE",
                     project.get(),

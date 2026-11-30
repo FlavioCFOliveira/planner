@@ -1,0 +1,150 @@
+{
+  "db_name": "MySQL",
+  "query": "SELECT t.`id` AS `id: u32`, t.`idp_subject`, t.`name`, t.`email`, t.`displayname`, t.`photo_key`, t.`is_admin`, t.`is_deactivated` FROM `planner`.`users` AS t WHERE t.`is_admin` = 1 ORDER BY t.`id` ASC FOR UPDATE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id: u32",
+        "type_info": {
+          "type": "Int24",
+          "flags": "NOT_NULL | PRIMARY_KEY | UNSIGNED | AUTO_INCREMENT",
+          "collation": 63,
+          "max_size": 8
+        },
+        "origin": {
+          "Table": {
+            "table": "planner.users",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "idp_subject",
+        "type_info": {
+          "type": "VarString",
+          "flags": "NOT_NULL | UNIQUE_KEY | BINARY | NO_DEFAULT_VALUE",
+          "collation": 224,
+          "max_size": 1020
+        },
+        "origin": {
+          "Table": {
+            "table": "planner.users",
+            "name": "idp_subject"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "name",
+        "type_info": {
+          "type": "VarString",
+          "flags": "BINARY",
+          "collation": 224,
+          "max_size": 256
+        },
+        "origin": {
+          "Table": {
+            "table": "planner.users",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "email",
+        "type_info": {
+          "type": "VarString",
+          "flags": "BINARY",
+          "collation": 224,
+          "max_size": 256
+        },
+        "origin": {
+          "Table": {
+            "table": "planner.users",
+            "name": "email"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "displayname",
+        "type_info": {
+          "type": "VarString",
+          "flags": "BINARY",
+          "collation": 224,
+          "max_size": 800
+        },
+        "origin": {
+          "Table": {
+            "table": "planner.users",
+            "name": "displayname"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "photo_key",
+        "type_info": {
+          "type": "String",
+          "flags": "BINARY",
+          "collation": 63,
+          "max_size": 16
+        },
+        "origin": {
+          "Table": {
+            "table": "planner.users",
+            "name": "photo_key"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "is_admin",
+        "type_info": {
+          "type": "Tiny",
+          "flags": "NOT_NULL | UNSIGNED",
+          "collation": 63,
+          "max_size": 3
+        },
+        "origin": {
+          "Table": {
+            "table": "planner.users",
+            "name": "is_admin"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "is_deactivated",
+        "type_info": {
+          "type": "Tiny",
+          "flags": "NOT_NULL | UNSIGNED",
+          "collation": 63,
+          "max_size": 3
+        },
+        "origin": {
+          "Table": {
+            "table": "planner.users",
+            "name": "is_deactivated"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "85cddaa174a77ee8b122cf74b38b78fa6695d14b3e45de9047d8d61eb8523350"
+}

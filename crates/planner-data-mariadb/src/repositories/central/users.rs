@@ -204,7 +204,7 @@ impl IUserRepository<MariaDb> for UserRepository {
         validation::check(&USERS, "idp_subject", Value::Text(subject.as_str()))?;
         let query = sqlx::query_as!(
             Row,
-            "SELECT t.`id`, t.`idp_subject`, t.`name`, t.`email`, t.`displayname`, \
+            "SELECT t.`id` AS `id: u32`, t.`idp_subject`, t.`name`, t.`email`, t.`displayname`, \
              t.`photo_key`, t.`is_admin`, t.`is_deactivated` \
              FROM `planner`.`users` AS t WHERE t.`idp_subject` = ?",
             subject.as_str()
@@ -222,7 +222,7 @@ impl IUserRepository<MariaDb> for UserRepository {
             LockMode::Exclusive => {
                 sqlx::query_as!(
                     Row,
-                    "SELECT t.`id`, t.`idp_subject`, t.`name`, t.`email`, t.`displayname`, \
+                    "SELECT t.`id` AS `id: u32`, t.`idp_subject`, t.`name`, t.`email`, t.`displayname`, \
                      t.`photo_key`, t.`is_admin`, t.`is_deactivated` \
                      FROM `planner`.`users` AS t WHERE t.`is_admin` = 1 \
                      ORDER BY t.`id` ASC FOR UPDATE"
@@ -233,7 +233,7 @@ impl IUserRepository<MariaDb> for UserRepository {
             LockMode::Shared => {
                 sqlx::query_as!(
                     Row,
-                    "SELECT t.`id`, t.`idp_subject`, t.`name`, t.`email`, t.`displayname`, \
+                    "SELECT t.`id` AS `id: u32`, t.`idp_subject`, t.`name`, t.`email`, t.`displayname`, \
                      t.`photo_key`, t.`is_admin`, t.`is_deactivated` \
                      FROM `planner`.`users` AS t WHERE t.`is_admin` = 1 \
                      ORDER BY t.`id` ASC LOCK IN SHARE MODE"

@@ -40,9 +40,19 @@
   {%- if types.kind(column(table.name, k)) == "bytes" -%}{%- set ns.key_copy = false -%}{%- endif -%}
 {%- endfor -%}
 {%- set keyp = "key: Key" if ns.key_copy else "key: &Key" -%}
+{#- A selected column. sqlx 0.9.1 decodes a MEDIUMINT UNSIGNED column of a central `query!` as
+    `u8` (FINDING on #45), so the compile-time checked central SQL overrides it to `u32`; project
+    SQL is runtime-checked and decodes by column name, so it is left as is. -#}
+{%- macro sel(c) -%}
+  {%- if central and c.data_type == "mediumint" and c.unsigned -%}
+    t.{{ c.name | quote }} AS `{{ c.name }}: u32`
+  {%- else -%}
+    t.{{ c.name | quote }}
+  {%- endif -%}
+{%- endmacro -%}
 {%- set selns = namespace(cols=[], ins=[], qins=[], marks=[]) -%}
 {%- for c in table.columns if c.generated is none -%}
-  {%- set selns.cols = selns.cols + ["t." ~ (c.name | quote)] -%}
+  {%- set selns.cols = selns.cols + [sel(c)] -%}
   {%- if c is not auto_increment -%}
     {%- set selns.ins = selns.ins + [c.name] -%}
     {%- set selns.qins = selns.qins + [c.name | quote] -%}
@@ -170,7 +180,7 @@ pub async fn exists(
 {%- if not central %}
     let db = crate::repositories::base::project_database(project);
 {%- endif %}
-    let query = {{ query("plain", "SELECT t." ~ (pk[0] | quote) ~ " FROM " ~ dbq ~ "." ~ (table.name | quote) ~ " AS t WHERE " ~ by_key, pkns.binds) }};
+    let query = {{ query("plain", "SELECT " ~ sel(column(table.name, pk[0])) ~ " FROM " ~ dbq ~ "." ~ (table.name | quote) ~ " AS t WHERE " ~ by_key, pkns.binds) }};
     let found = {{ run("fetch_optional") }}?;
     Ok(found.is_some())
 }
