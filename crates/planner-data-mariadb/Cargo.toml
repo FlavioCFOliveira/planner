@@ -15,3 +15,4 @@ workspace = true
 planner-domain.workspace = true
 planner-data.workspace = true
 sqlx.workspace = true
+sha2.workspace = true
