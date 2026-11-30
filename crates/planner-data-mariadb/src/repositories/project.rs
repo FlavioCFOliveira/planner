@@ -6,6 +6,7 @@
 //! methods (R4). SQL names `` `planner_<project>`.`<table>` `` and is checked at runtime (DA2,
 //! DA3).
 
+mod audit_log;
 mod blockings;
 mod board_cards;
 mod board_columns;
@@ -19,6 +20,7 @@ mod tags;
 mod work_item_tags;
 mod work_items;
 
+pub use audit_log::ProjectAuditLogRepository;
 pub use blockings::BlockingRepository;
 pub use board_cards::BoardCardRepository;
 pub use board_columns::BoardColumnRepository;
