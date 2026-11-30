@@ -36,6 +36,7 @@ flowchart LR
 | A9 | The server is organised in three layers, data, business and presentation, with an absolute ban on crossing responsibilities. | [layered-architecture.md](layered-architecture.md) (LA1…LA25). | U (2026-11-24) |
 | A7 | The CLI is a separate Rust binary using clap 4.6.9 [S28, S32]. | [cli.md](cli.md). | B |
 | A8 | Libraries [S28]: `time` 0.3.55 for dates and date-times; `openidconnect` 4.1.0 for OIDC; `reqwest` 0.13.5 with `rustls` for the CLI's HTTP and the server's IdP calls; `image` 0.25.10 for photos; `governor` 0.10.4 for rate limiting. | sqlx maps `time::Date` to `DATE` and `time::PrimitiveDateTime` to `DATETIME` [S29], matching D6. Choices per library: [security.md](security.md), [cli.md](cli.md), [below](#user-photo-storage). | U |
+| A10 | Loss of the instance guard is detected by a background task that runs `DO 1` [S68] on the guard connection every 5 s. An error on that connection means the lock is lost: `IInstanceGuard` reports the loss, and the Maintenance unit stops the server (it stops accepting requests and exits). | The `GET_LOCK` lock is released when its connection terminates [S25], so a failed connection means a second instance could start. | U (2026-11-30) |
 
 ## Components
 
@@ -70,8 +71,8 @@ Components and their layers. Responsibilities, interfaces and crates in [layered
 The steps are run by the business layer's Maintenance unit, which `planner-server` calls before starting the listener; the database-specific steps go through the data-layer interfaces `IInstanceGuard`, `ISchemaMigrator` and `IProjectProvisioner` ([layered-architecture.md](layered-architecture.md#other-data-layer-interfaces)). The server accepts no request until every step succeeds. A failing step ends the process with a non-zero exit code; the process supervisor restarts it, and the next start resumes (D16, recovery idempotence).
 
 1. Read and validate the configuration ([operations.md](operations.md#configuration)).
-2. **Instance guard.** Open a dedicated runtime-account connection, outside the pool, and run `SELECT GET_LOCK('planner.instance', 1)`; no privilege is needed [S48]. Result 1: continue, and keep this connection open for the process lifetime. Result 0 (timed out) or NULL: exit with an error naming a second instance. `GET_LOCK` names are server-wide and the lock is released when the connection terminates, normally or not [S25]. If the guard connection is lost while running, the server stops accepting requests and exits, because the lock is gone. (Guard and its behaviour: B, under the user's delegation.)
-3. Open the migration connection. Set up `planner` if it is empty, or migrate it sequentially to the binary's version, including the runtime grants on new tables ([database-schema.md](database-schema.md#schema-versioning), D16, D19…D22).
+2. **Instance guard.** Open a dedicated runtime-account connection, outside the pool, and run `SELECT GET_LOCK('planner.instance', 1)`; no privilege is needed [S48]. Result 1: continue, and keep this connection open for the process lifetime. Result 0 (timed out) or NULL: exit with an error naming a second instance. `GET_LOCK` names are server-wide and the lock is released when the connection terminates, normally or not [S25]. Loss of the lock while running is detected and handled by A10. (Guard and its behaviour: B, under the user's delegation; loss detection: A10.)
+3. Open the migration connection. If `planner` is empty, create `schema_version` and `schema_migrations` and run migrations 1 … expected (D26); otherwise migrate it sequentially to the binary's version. Both include the runtime grants on new tables ([database-schema.md](database-schema.md#schema-versioning), D16, D19…D22).
 4. Open the pool. Recover projects left in `provisioning` or `deleting` ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#project-provisioning-and-deletion)). Recovery runs after step 3 because its code reads `projects` at the current schema, and before step 5 so that no half-created or half-dropped database is migrated.
 5. Migrate every project database sequentially to the binary's version, ascending `projects.id`. The first failure stops the startup (D22).
 6. Close the migration connection. Check that every database is at the binary's expected version (D23). This is the only schema check of the process lifetime (D24).
@@ -103,7 +104,7 @@ A task in the server process runs every hour (U; interval: B) and once at startu
 | Part | Action | Source |
 |------|--------|--------|
 | Session purge | `DELETE` sessions whose `lastseendt` is older than the idle timeout; `DELETE` sessions whose `createddt` is older than the absolute timeout. | [security.md](security.md#website-sessions) |
-| Photo sweep | Delete every file in the photo directory whose name is not the hex of a current `users.photo_key` and whose modification time is older than `PLANNER_PHOTO_DELETE_DELAY` (default 48 h). | [below](#user-photo-storage) |
+| Photo sweep | Delete every file in the photo directory named `<key>` or `<key>.tmp` whose name is not the hex of a current `users.photo_key` and whose modification time is older than `PLANNER_PHOTO_DELETE_DELAY` (default 48 h). A file with any other name is skipped by `IPhotoStore` listing and never touched (U, 2026-11-30). | [below](#user-photo-storage) |
 
 ## User photo storage
 
@@ -123,8 +124,8 @@ Layers: the business layer (Identity and Maintenance units) decides and processe
 
 Replacement order. Files are never deleted in the request; the [photo sweep](#periodic-tasks) deletes unreferenced files once they are older than the delay. A crash therefore leaves at most an unreferenced file and never a key without a file, and nothing but the filesystem and `users.photo_key` records what is pending.
 
-1. Generate the new key. Write the processed image to a temporary file in the photo directory, flush it to disk, and rename it to the new key's name. Its modification time is now, so the sweep cannot delete it before step 3 commits.
+1. Generate the new key. Write the processed image to the temporary file `<key>.tmp` in the photo directory itself, so that the rename is atomic, flush it to disk, and rename it to the new key's name. (Temporary name: U, 2026-11-30.) Its modification time is now, so the sweep cannot delete it before step 3 commits.
 2. Set the old file's modification time to now. The old file is still referenced, so this is harmless if the request fails; after step 3 it starts the delay.
 3. In one transaction: set `users.photo_key` to the new key; insert the audit entry. Commit.
 
-Removal of a photo: step 2 for the current file, then commit `photo_key = NULL` with its audit entry. A replaced or removed file thus survives at least `PLANNER_PHOTO_DELETE_DELAY` after the change, which keeps it available to a backup taken in that window ([operations.md](operations.md#backup-and-restore)). Temporary files left by a crash are swept by the same rule. (Mechanism: U; modification-time marking and order: B.)
+Removal of a photo: step 2 for the current file, then commit `photo_key = NULL` with its audit entry. A replaced or removed file thus survives at least `PLANNER_PHOTO_DELETE_DELAY` after the change, which keeps it available to a backup taken in that window ([operations.md](operations.md#backup-and-restore)). Temporary files (`<key>.tmp`) left by a crash are swept by the same rule: name not a current `photo_key`, modification time older than the delay. (Mechanism: U; modification-time marking and order: B.)

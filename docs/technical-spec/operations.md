@@ -23,6 +23,7 @@ Build artefacts, deployment, configuration, observability and backup of the serv
 | O6 | The OCI image sets `PLANNER_LISTEN_ADDR=0.0.0.0:8080` in its environment. The Linux binary keeps the default `127.0.0.1:8080`. The operator MAY override either. | With the loopback default, the port the image exposes is unreachable from outside the container. | U (2026-11-30) |
 | O7 | The OCI image keeps the loopback default of `PLANNER_TRUSTED_PROXIES`. When running the container, the operator MUST set it to the reverse proxy's address. | A broad default range is rejected: any host in it could spoof `X-Forwarded-For`. | U (2026-11-30) |
 | O8 | Licence allow-list of the build, checked by `cargo-deny` 0.22.0 `[licenses] allow` (a dependency whose licence expression none of these satisfies fails the check) [S67]: `MIT`, `Apache-2.0`, `BSD-2-Clause`, `BSD-3-Clause`, `ISC`, `Unicode-3.0`, `Zlib`, `CDLA-Permissive-2.0`. | `CDLA-Permissive-2.0` is the licence of `webpki-roots` 1.0.x (Mozilla CA bundle data), which `sqlx` 0.9.1 pulls through feature `tls-rustls` (= `tls-rustls-ring` → `tls-rustls-ring-webpki`) [S66]. | U (2026-11-30) |
+| O9 | The operator script that creates the three accounts (runtime, migration, provisioning) takes the account host as a parameter, with no default. The operator restricts it to the planner server's address. The runbook documents it. | Each account accepts connections only from the planner server. | U (2026-11-30) |
 
 ## Packaging
 
@@ -35,7 +36,7 @@ Build artefacts, deployment, configuration, observability and backup of the serv
 ## Deployment
 
 1. MariaDB ≥ 11.8 with the [required server settings](database-schema.md#required-server-settings).
-2. The operator creates the database `planner` and the three accounts with the account-level grants of [database-schema.md](database-schema.md#privileges). Nothing else: at first start the application performs the initial setup (tables, indexes, runtime grants, default rows) through the migration account, and at every later start it applies the pending migrations ([database-schema.md](database-schema.md#schema-versioning), D16, D19).
+2. The operator creates the database `planner` and the three accounts, with the host of O9 and the account-level grants of [database-schema.md](database-schema.md#privileges). Nothing else: at first start the application performs the initial setup (tables, indexes, runtime grants, default rows) through the migration account, and at every later start it applies the pending migrations ([database-schema.md](database-schema.md#schema-versioning), D16, D19).
 3. A reverse proxy terminates TLS and forwards to `PLANNER_LISTEN_ADDR`, appending `X-Forwarded-For` and setting `X-Forwarded-Proto` ([security.md](security.md#reverse-proxy-and-client-address)). `PLANNER_TRUSTED_PROXIES` lists the proxy's address (O7). The proxy does not expose `/health` and `/ready` publicly.
 4. An OIDC client registered at the provider with redirect URI `PLANNER_PUBLIC_URL/auth/callback`.
 5. Start the server. Migrations and recovery run before it listens.
@@ -51,6 +52,7 @@ Every value the server reads. "Secret" values accept the `_FILE` form (O5). Defa
 | `PLANNER_TRUSTED_PROXIES` | CIDR list | `127.0.0.1/32,::1/128` (B) | SE6, O7 |
 | `PLANNER_DB_HOST`, `PLANNER_DB_PORT` | MariaDB address | required; `3306` | NFR-ARCH-004 |
 | `PLANNER_DB_RUNTIME_USER`, `PLANNER_DB_RUNTIME_PASSWORD` (secret) | Runtime account | required | D17 |
+| `PLANNER_DB_RUNTIME_HOST` | Host part of the runtime account, as created by the operator (O9); used in GRANT and REVOKE ([database-schema.md](database-schema.md#privileges)) | required (U, 2026-11-30) | D19, D27, O9 |
 | `PLANNER_DB_PROVISIONING_USER`, `PLANNER_DB_PROVISIONING_PASSWORD` (secret) | Provisioning account | required | D17 |
 | `PLANNER_DB_MIGRATION_USER`, `PLANNER_DB_MIGRATION_PASSWORD` (secret) | Migration account | required | D17 |
 | `PLANNER_DB_POOL_MAX` | Pool maximum | `32` (B) | DA5 |

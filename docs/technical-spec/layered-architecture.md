@@ -130,7 +130,7 @@ The pre-login cookie's content (PKCE verifier, `state`, `nonce`, expiry) is prod
 | `planner-business-contracts` | business (interfaces) | Every `I<Unit>Service`, the registry `IServices`, the input DTOs, the output types, `Caller`, `BusinessError` and its codes. No backend parameter appears in any contract. |
 | `planner-business` | business (implementation) | Every `<Unit>Service`, the internal components, `IIdentityProvider` and its implementation `IdentityProvider` (`openidconnect`), the `Services<B, P>` registry implementation. Generic over `B: IDataBackend` and `P: IPhotoStore`. |
 | `planner-data` | data (interfaces) | `IDataBackend`, `IDataSource`, the capability traits, every `I<Table>Repository`, `IPhotoStore`, `IProjectProvisioner`, `ISchemaMigrator`, `IInstanceGuard`, `DataError`, `PageRequest`, `Page`, `LockMode`. |
-| `planner-data-mariadb` | data (implementation) | The MariaDB backend type `MariaDb`, every `<Table>Repository` with its input validation, the provisioner, migrator and instance guard, the migration catalogues, the pool (DA1…DA9), the error mapping. `MariaDbConfig` (LA25): the configurable database values of [operations.md](operations.md#configuration) (`PLANNER_DB_*`: address, the three accounts' credentials, pool maximum, TLS mode and CA file) as plain values, the TLS mode as an enum of this crate; the fixed values of DA7 and DA8 are constants of this crate. Another database would be another crate, `planner-data-<product>`, implementing the same traits. |
+| `planner-data-mariadb` | data (implementation) | The MariaDB backend type `MariaDb`, every `<Table>Repository` with its input validation, the provisioner, migrator and instance guard, the migration catalogues, the pool (DA1…DA9), the error mapping. `MariaDbConfig` (LA25): the configurable database values of [operations.md](operations.md#configuration) (`PLANNER_DB_*`: address, the three accounts' credentials, the runtime account host, pool maximum, TLS mode and CA file) as plain values, the TLS mode as an enum of this crate; the fixed values of DA7 and DA8 are constants of this crate. Another database would be another crate, `planner-data-<product>`, implementing the same traits. |
 | `planner-data-fs` | data (implementation) | `PhotoStore`, the file-system implementation of `IPhotoStore` over `PLANNER_PHOTO_DIR`. |
 | `planner-web` | presentation | axum routers for `/api/v1` and the WEBSITE, the HTTP protocol mechanisms, templates, static assets. Generic over `S: IServices`. |
 | `planner-api-types` | presentation (shared with the CLI) | serde types of the WEB API's request and response bodies and problem details. No logic. |
@@ -246,7 +246,7 @@ LA19, LA22. Each `<Table>Repository` of an implementation crate checks, before a
 | Format of row-local `CHECK` constraints | `ck_tokens_deviceid` (`^[A-Za-z0-9]{24}$`); tag name patterns; boolean `IN (0,1)` (D12) |
 | Rules between columns of the same row | `ck_sprints_dates` (`enddt` ≥ `startdt`); `ck_work_items_parent_pair` (`parent_kind` set exactly when `parent_id` is set); `ck_work_items_hierarchy`; `ck_work_items_sprint_kind`, `ck_work_items_release_kind` |
 | Pagination | `limit` ≥ 1 |
-| Photo files (`PhotoStore`) | key is 32 lowercase hex characters; content not empty |
+| Photo files (`PhotoStore`) | key is 32 lowercase hex characters; in list and delete, a file name is a key or a key followed by `.tmp`; content not empty |
 
 A failure returns `DataError::InvalidInput { table, column, rule }` and issues no statement. Uniqueness, foreign keys and multi-row rules are not pre-checked: the database enforces them and the driver error is mapped ([Errors](#errors)).
 
@@ -285,12 +285,12 @@ Capabilities: **R** read, **C** create, **U** update, **D** delete. The specific
 | Interface | Operations | Used by |
 |-----------|------------|---------|
 | `IDataSource<B>` | `begin`, `commit`, `rollback` | every business unit |
-| `IPhotoStore` | write a file atomically under a key (temporary file, flush, rename); read by key; set a file's modification time to now; list files with name and modification time; delete a file. Implemented by `PhotoStore` in `planner-data-fs` ([architecture.md](architecture.md#user-photo-storage)) | Identity unit (upload, removal), Maintenance unit (sweep), presentation through the Identity unit (serving) |
+| `IPhotoStore` | write a file atomically under a key (temporary file `<key>.tmp` in the photo directory, flush, rename); read by key; set a file's modification time to now; list files (`<key>` and `<key>.tmp`) with name and modification time, skipping any other file name (U, 2026-11-30); delete a file (`<key>` or `<key>.tmp`). Implemented by `PhotoStore` in `planner-data-fs` ([architecture.md](architecture.md#user-photo-storage)) | Identity unit (upload, removal), Maintenance unit (sweep), presentation through the Identity unit (serving) |
 | `IProjectProvisioner<B>` | create the project database with its tables, `schema_version` row, baseline `schema_migrations` rows, `project_settings` row and grants; revoke the grants; drop the database (`IF EXISTS`); each step idempotent | Projects unit, Maintenance unit (recovery) |
 | `ISchemaMigrator<B>` | inspect a database (empty, version, step, history, checksums); run one step of the embedded catalogue in its transaction (D20); record history (D21); return a structured error naming database, migration, step, statement and driver error. The catalogues are MariaDB SQL, so they live in `planner-data-mariadb` | Maintenance unit (startup): decides the order of databases and migrations, stops on the first failure, writes the [migration log](operations.md#migration-log) ([database-schema.md](database-schema.md#schema-versioning)) |
-| `IInstanceGuard<B>` | acquire the instance lock and hold it for the process lifetime; report its loss | Maintenance unit (startup) |
+| `IInstanceGuard<B>` | acquire the instance lock and hold it for the process lifetime; detect its loss with `DO 1` on the guard connection every 5 s and report it ([architecture.md](architecture.md#decisions) A10) | Maintenance unit (startup; on a reported loss, stops the server) |
 
-The provisioner, migrator and instance guard use the provisioning and migration connections of DA1, not the pool.
+The provisioner and migrator use the provisioning and migration connections of DA1, not the pool. The instance guard uses its own dedicated runtime-account connection, outside the pool, held for the process lifetime ([architecture.md](architecture.md#startup-sequence) step 2).
 
 ### Errors
 

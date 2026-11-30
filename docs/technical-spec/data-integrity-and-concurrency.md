@@ -117,7 +117,7 @@ Creation (FR-PRJ-008, FR-ACC-015):
 Deletion (FR-PRJ-009, FR-AUD-013):
 
 1. Central transaction: X on the `projects` row, `state='deleting'`, audit `delete` `project`, `delete` `role` per role, and `modify` `token` per token with a grant for the project (FR-AUD-014). The audit entries are written here because the decision is irreversible from this point, and recovery does not know the actor.
-2. `REVOKE` the application's grants on the project database. `DROP DATABASE IF EXISTS planner_<name>`.
+2. `REVOKE` the application's grants on the project database ([Privileges](database-schema.md#privileges)). `DROP DATABASE IF EXISTS planner_<name>`.
 3. Central transaction: `DELETE` the `projects` row. Cascades remove roles and token grants (FR-AUTH-020).
 
 Recovery: a project left in `provisioning` is rolled back (revoke any grants, drop its database if it exists, delete the row, no audit entry). A project left in `deleting` is completed from step 2. Every step is idempotent. Recovery runs at server startup, before requests are accepted ([architecture.md](architecture.md#startup-sequence)). One server instance runs at a time (U), so every project found in `provisioning` or `deleting` at startup belongs to a crashed sequence; no cross-instance coordination exists.

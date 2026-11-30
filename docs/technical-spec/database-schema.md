@@ -41,7 +41,9 @@ Decider key: [README.md](README.md#conventions). **[S22]** = local test on Maria
 | D23 | The binary declares explicitly the schema version it expects, one constant per catalogue: `CENTRAL_SCHEMA_VERSION` and `PROJECT_SCHEMA_VERSION`. From it and the version found in a database, the application computes the pending migrations (`found + 1 ..= expected`) and their order (ascending number). | The expected version is a stated fact of each release, not a value inferred at runtime. | U (2026-11-24) |
 | D24 | The schema check runs at startup, exactly once per process, before the listener starts. No schema check or migration runs afterwards (requests, periodic tasks and `/ready` never re-check). If the schema cannot be evolved to the expected version, or any error occurs while evolving it, the startup fails with an explicit, detailed log (D22). | One controlled point of change; a running server never alters its own schema. | U (2026-11-24) |
 | D25 | Backups are the operator's responsibility, not the application's. Every migration assumes the operator took a backup beforehand; the application neither takes nor verifies one. | User's decision; the application has no access to the database host's files ([operations.md](operations.md#backup-and-restore)). | U (2026-11-24) |
-| D19 | The migration account issues the runtime account's table-level grants as migration steps, in `planner` (including the initial schema) and in every project database. | Table privileges other than `CREATE` can be granted only on existing tables [S13]; the account that creates a table is the one able to grant on it at that moment. One account owns every schema change. | U |
+| D19 | The migration account issues the runtime account's table-level grants (account named as in [Privileges](#privileges)) as migration steps, in `planner` (including the initial schema) and in every project database. | Table privileges other than `CREATE` can be granted only on existing tables [S13]; the account that creates a table is the one able to grant on it at that moment. One account owns every schema change. | U |
+| D26 | Initial setup of an empty central database runs the catalogue migrations. The migrator first bootstraps the database: `CREATE TABLE IF NOT EXISTS` for `schema_version` and `schema_migrations`, then the row `id = 1, version = 0, step = 0` in `schema_version` if absent. It then runs migrations 1 … expected step by step, like any migration, recording one `kind = 'migration'` row with its checksum per migration. `kind = 'baseline'` rows are written only by project provisioning ([Project creation](#project-creation)). A database whose only tables are `schema_version` and/or `schema_migrations`, with no `schema_version` row, is a bootstrap in progress: the migrator completes the bootstrap, idempotently, and continues with migration 1. Any other state without a `schema_version` row is unknown and refused (D22). | One code path builds and evolves the central schema, and every central history row is checksum-compared. A crash during the bootstrap is resumed like a crash in any step. | U (2026-11-30) |
+| D27 | A migration's checksum is the SHA-256 of the template text of its steps, before configured values are substituted. A configured value appears in the template as a placeholder, e.g. `'{runtime_user}'@'{runtime_host}'` for the runtime account in GRANT steps. | The checksum is identical on every installation, and changing a configured value, such as the runtime account name or host, is not a `checksum_mismatch`. | U (2026-11-30) |
 
 ### Required server settings
 
@@ -53,7 +55,7 @@ Decider key: [README.md](README.md#conventions). **[S22]** = local test on Maria
 | `innodb_snapshot_isolation` | Default `ON` since 11.6.2 [S14]. Kept. | The application retries on error 1020 ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#locking-protocol)). |
 | `innodb_lock_wait_timeout` (session) | `5` seconds, set by the server on every connection. Global default 50; Global and Session scope, dynamic [S14]. | A request waits at most 5 s for a row lock; error 1205 is then retried under L4 ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#locking-protocol)). 50 s would hold a request far beyond NFR-PERF-003. (U) |
 | `max_connections` | ≥ runtime pool maximum + 3. Default 151 [S11]. | The pool ([architecture.md](architecture.md#database-access)), the instance guard connection, and one migration and one provisioning connection. The default covers the default pool of 32. |
-| `table_definition_cache`, `table_open_cache` | Each ≥ the number of tables on the instance (13 per project + 8 central). Defaults 400 and 2,000 [S11]. (B) | NFR-PERF-001 requires ≥ 500 projects, that is ≥ 6,508 tables. Below that, table metadata is evicted and reloaded under normal traffic, against NFR-PERF-003. The performance test confirms the values ([testing.md](testing.md#performance-test)). |
+| `table_definition_cache`, `table_open_cache` | Each ≥ the number of tables on the instance (14 per project + 9 central, counting `schema_version` and `schema_migrations` in each database). Defaults 400 and 2,000 [S11]. (B) | NFR-PERF-001 requires ≥ 500 projects, that is ≥ 7,009 tables. Below that, table metadata is evicted and reloaded under normal traffic, against NFR-PERF-003. The performance test confirms the values ([testing.md](testing.md#performance-test)). |
 
 ## Central database `planner`
 
@@ -72,8 +74,8 @@ CREATE TABLE schema_migrations (
   version     SMALLINT UNSIGNED NOT NULL PRIMARY KEY,   -- migration number
   name        VARCHAR(100)      NOT NULL,               -- catalogue name, e.g. 'add_board_limits'
   app_version VARCHAR(32)       NOT NULL,               -- release that introduced it (SemVer)
-  checksum    CHAR(64)          NOT NULL,               -- SHA-256 hex of the migration's steps
-  kind        ENUM('migration','baseline') NOT NULL,    -- baseline: schema built at this version by setup or provisioning
+  checksum    CHAR(64)          NOT NULL,               -- SHA-256 hex of the steps' template text (D27)
+  kind        ENUM('migration','baseline') NOT NULL,    -- baseline: schema built at this version by provisioning (D26)
   status      ENUM('running','applied','failed') NOT NULL,
   attempts    SMALLINT UNSIGNED NOT NULL DEFAULT 1,
   startdt     DATETIME          NOT NULL,               -- UTC, start of the last attempt
@@ -406,7 +408,7 @@ ENUM columns used in a composite FK (`kind`/`parent_kind`, `kind`/`blocker_kind`
 
 ## Privileges
 
-Three accounts (D17). Each is a separate credential in the server configuration ([operations.md](operations.md#configuration)).
+Three accounts (D17). Each is a separate credential in the server configuration ([operations.md](operations.md#configuration)). The operator creates them, restricted to the planner server's host ([operations.md](operations.md#decisions) O9). Every GRANT and REVOKE template names the runtime account `'{runtime_user}'@'{runtime_host}'`, filled from `PLANNER_DB_RUNTIME_USER` and `PLANNER_DB_RUNTIME_HOST` (D27; U, 2026-11-30).
 
 | Account | Grants | Used by |
 |---------|--------|---------|
@@ -435,13 +437,13 @@ Consequences:
 
 ## Schema versioning
 
-Decisions D15, D16, D19, D20, D21, D22. The startup order is in [architecture.md](architecture.md#startup-sequence); the layers in [layered-architecture.md](layered-architecture.md#other-data-layer-interfaces): `planner-server` triggers the run at startup, the business layer's Maintenance unit orders it and logs it, and `ISchemaMigrator` (data layer) executes the steps.
+Decisions D15, D16, D19, D20, D21, D22, D26, D27. The startup order is in [architecture.md](architecture.md#startup-sequence); the layers in [layered-architecture.md](layered-architecture.md#other-data-layer-interfaces): `planner-server` triggers the run at startup, the business layer's Maintenance unit orders it and logs it, and `ISchemaMigrator` (data layer) executes the steps.
 
 ### Catalogue
 
-- Two catalogues are embedded in the server binary: one for the central database, one for project databases. Each is an ordered list of migrations numbered 1, 2, 3… without gaps. Migration 1 of each catalogue is the initial schema: every table, index, runtime grant and default row (for a project, the `project_settings` row id 1).
+- Two catalogues are embedded in the server binary: one for the central database, one for project databases. Each is an ordered list of migrations numbered 1, 2, 3… without gaps. Migration 1 of each catalogue is the initial schema: every table other than `schema_version` and `schema_migrations` (created by the migrator, D26), every index, runtime grant and default row (for a project, the `project_settings` row id 1).
 - Each migration carries its number, a name, the application version (SemVer) of the release that introduced it, and its steps. A release adds zero or more migrations at the end of each catalogue.
-- The catalogue is append-only. A migration, once released, is never edited, reordered or removed. Its checksum (SHA-256 of its steps' text) is recorded at application and compared at every start.
+- The catalogue is append-only. A migration, once released, is never edited, reordered or removed. Its checksum (D27) is recorded at application and compared at every start.
 - The schema version a binary expects is declared explicitly in its source, one constant per catalogue (D23). It is independent of the application version. A unit test fails the build when a constant differs from the number of the last migration of its catalogue, or when a catalogue's numbers are not 1, 2, 3… without gaps.
 - Pending migrations for a database at version *v* (with *v* < expected) are the catalogue entries *v* + 1 … expected, run in ascending number, one after the other; migration *n* + 1 starts only after migration *n* is `applied`.
 
@@ -453,8 +455,9 @@ Before applying the first pending migration of the run, the application logs `mi
 
 | State found | Action |
 |-------------|--------|
-| Database empty (no table) | Initial setup: apply the catalogue from migration 1. Central only; a project database is never empty after provisioning. |
-| `schema_version` absent but other tables present | Refuse: unknown state. Log and exit (D22). |
+| Database empty (no table) | Initial setup (D26): bootstrap `schema_version` and `schema_migrations`, then apply migrations 1 … expected. Central only; a project database is never empty after provisioning. |
+| Bootstrap in progress: the only tables are `schema_version` and/or `schema_migrations`, and `schema_version` has no row (D26) | Complete the bootstrap idempotently, then apply migrations 1 … expected. |
+| Any other state with no `schema_version` row (`schema_version` absent or empty, other tables present) | Refuse: unknown state. Log and exit (D22). |
 | `version` < expected, or `step` > 0 | Apply the pending migrations sequentially, resuming at `step` of migration `version + 1`, until `version` = expected. Every intermediate migration runs, in order, whatever the number of releases skipped. |
 | `version` = expected, `step` = 0 | Nothing to do. |
 | `version` > expected | Refuse: the database is newer than the binary. Log and exit (D22). |
@@ -477,7 +480,7 @@ Completion of a migration, in one transaction: `version = version + 1, step = 0`
 
 - When a migration starts, its `schema_migrations` row is inserted with `status = 'running'` in a transaction (or, on a resumed attempt, `attempts + 1` and a new `startdt`).
 - On failure, the migrator rolls back the open transaction, then in a new transaction sets `status = 'failed'` and `last_error` (the summary of [operations.md](operations.md#migration-log)). If that write itself fails, only the log records the failure.
-- The initial setup and project provisioning build the schema of the current version and record one row per catalogue migration with `kind = 'baseline'`, `status = 'applied'`, so a database's history always lists every migration up to its version. Baseline rows are not checksum-compared, because their steps were not run individually.
+- Project provisioning builds the schema of the current version directly and records one row per catalogue migration with `kind = 'baseline'`, `status = 'applied'`, so a database's history always lists every migration up to its version. Baseline rows are not checksum-compared, because their steps were not run individually. The initial setup of the central database runs the migrations and records `kind = 'migration'` rows (D26).
 - The runtime account has no privilege on `schema_migrations`. The migration and provisioning accounts write it under their database-level grants ([Privileges](#privileges)).
 
 ### Failure (D22)
@@ -572,3 +575,4 @@ Consulted 2026-11-23. Documentation pages describe current releases. Version-spe
 | S65 | Local test with cargo-deny 0.22.0 on the planner workspace, 2026-11-30, reported by the coordinator. A direct dependency on `sqlx` added to `planner-business` made `cargo deny check bans` fail with `error[banned]: crate 'sqlx = 0.9.1' is explicitly banned` and `warning[unmatched-wrapper]: direct parent 'planner-business = 0.1.0' of banned crate 'sqlx = 0.9.1' was not marked as a wrapper`. After reverting it, the check accepted `planner-data-mariadb`, a workspace member listed in `wrappers`, as direct parent of `sqlx`, and the indirect path `planner-server` → `planner-data-mariadb` → `sqlx`. |
 | S66 | crates.io API, consulted 2026-11-30: `testcontainers` 0.28.0 depends on `bollard` ^0.21.0 with features `buildkit_providerless`, `time` (<https://crates.io/api/v1/crates/testcontainers/0.28.0/dependencies>); `bollard` 0.21.1 feature `buildkit_providerless` enables `tonic` and `bollard-buildkit-proto` (<https://crates.io/api/v1/crates/bollard/0.21.1>); `bollard-buildkit-proto` 0.8.1 depends on `tonic` ^0.14 with default features (<https://crates.io/api/v1/crates/bollard-buildkit-proto/0.8.1/dependencies>); `tonic` 0.14.9 default features include `router` = `dep:axum` (`axum` ^0.8) (<https://crates.io/api/v1/crates/tonic/0.14.9>); `sqlx` 0.9.1 feature `tls-rustls` = `tls-rustls-ring` → `tls-rustls-ring-webpki` → `sqlx-core/_tls-rustls-ring-webpki`, which enables `webpki-roots` ^1 (<https://crates.io/api/v1/crates/sqlx/0.9.1>, <https://crates.io/api/v1/crates/sqlx-core/0.9.1>); `webpki-roots` 1.0.0 to 1.0.12 licensed `CDLA-Permissive-2.0` (<https://crates.io/api/v1/crates/webpki-roots>). |
 | S67 | cargo-deny `[licenses]` configuration (`allow`: the licences explicitly allowed; a crate fails when none of them satisfies its licence expression; SPDX short identifiers), consulted 2026-11-30: <https://embarkstudios.github.io/cargo-deny/checks/licenses/cfg.html> |
+| S68 | MariaDB, "DO" (executes the expressions and returns no result), consulted 2026-11-30: <https://mariadb.com/docs/server/reference/sql-statements/stored-routine-statements/do> |
