@@ -364,6 +364,14 @@ pub trait ISprintRepository<B: IDataBackend>:
         tx: Option<&mut B::Tx<'_>>,
         project: &ProjectName,
     ) -> impl Future<Output = Result<Option<Sprint>, DataError>> + Send;
+
+    /// Every Sprint, in ascending id, unpaginated: the Gantt view needs every element
+    /// (web-api.md Pagination; FR-VIEW-003…010).
+    fn list_all(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        project: &ProjectName,
+    ) -> impl Future<Output = Result<Vec<Sprint>, DataError>> + Send;
 }
 
 // --- releases --------------------------------------------------------------------------------
@@ -380,6 +388,13 @@ pub trait IReleaseRepository<B: IDataBackend>:
     + IUpdateRepository<B>
     + IDeleteRepository<B>
 {
+    /// Every Release, in ascending id, unpaginated: the Gantt view needs every element
+    /// (web-api.md Pagination; FR-VIEW-003…010).
+    fn list_all(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        project: &ProjectName,
+    ) -> impl Future<Output = Result<Vec<Release>, DataError>> + Send;
 }
 
 // --- work_items ------------------------------------------------------------------------------

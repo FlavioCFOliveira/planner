@@ -9,12 +9,18 @@
 mod blockings;
 mod comments;
 mod mapping;
+mod project_settings;
+mod releases;
+mod sprints;
 mod tags;
 mod work_item_tags;
 mod work_items;
 
 pub use blockings::BlockingRepository;
 pub use comments::CommentRepository;
+pub use project_settings::ProjectSettingsRepository;
+pub use releases::ReleaseRepository;
+pub use sprints::SprintRepository;
 pub use tags::TagRepository;
 pub use work_item_tags::WorkItemTagRepository;
 pub use work_items::WorkItemRepository;
