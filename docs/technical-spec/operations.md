@@ -32,7 +32,7 @@ Build artefacts, deployment, configuration, observability and backup of the serv
 
 | Artefact | Content |
 |----------|---------|
-| OCI image | The server binary; runs as a non-root user; exposes the listen port (O6); the photo directory is a mounted volume. The builder stage installs `tpl` 0.1.3 and verifies its checksum before building ([architecture.md](architecture.md#code-generation) CG1, CG5). |
+| OCI image | The server binary; runs as a non-root user; exposes the listen port (O6); the photo directory is a mounted volume. The builder stage installs `tpl` 0.1.3 and verifies it against the SHA-256 hash pinned in the `Dockerfile` before building ([architecture.md](architecture.md#code-generation) CG1, CG5). |
 | Linux binary | The server binary, plus an example systemd unit that sets `Restart=on-failure`, which restarts on a non-zero exit [S47] (the startup sequence relies on it, [architecture.md](architecture.md#startup-sequence)), reads an `EnvironmentFile` [S47], and runs as a dedicated user owning the photo directory. |
 | CLI | The `planner` binary ([cli.md](cli.md)). Distribution channels are not specified. |
 
