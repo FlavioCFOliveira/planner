@@ -1125,12 +1125,32 @@ pub struct BoardColumn {
     pub id: BoardColumnId,
     /// Kind: `open`, a tag, or `closed` (FR-KBN-002, FR-KBN-003).
     pub kind: BoardColumnKind,
+    position: Option<u8>,
+}
+
+impl BoardColumn {
+    /// The position; column `position`: 1…n for the tag columns in order, `None` for `open` and
+    /// `closed` (FR-KBN-023). Changes only through the [`Board`] methods.
+    #[must_use]
+    pub const fn position(&self) -> Option<u8> {
+        self.position
+    }
+}
+
+/// The position of the tag column at `index` (0-based) among the tag columns: `index + 1`.
+/// Refuses an index whose position does not fit the column (FR-KBN-024 bounds it at
+/// [`MAX_TAG_COLUMNS`]).
+fn tag_position(index: usize) -> Result<u8, EntityError> {
+    index
+        .checked_add(1)
+        .and_then(|p| u8::try_from(p).ok())
+        .ok_or(EntityError::BoardTooManyTagColumns)
 }
 
 /// A board not yet stored: the [`Board`] without its ids (DM3), built by [`NewBoard::new`].
 ///
 /// Its columns are `open`, one tag column per entry of [`NewBoard::tags`] in that order, and
-/// `closed` (FR-KBN-002); they are created with the board in the same transaction.
+/// `closed` (FR-KBN-002); [`NewBoard::columns`] gives them once the board has its id.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewBoard {
     name: Name200,
@@ -1169,14 +1189,45 @@ impl NewBoard {
     pub fn tags(&self) -> &[TagId] {
         &self.tags
     }
+
+    /// The columns to create once `create` has returned the board's id `board`: `open` (no
+    /// position), each tag at positions 1…n in order, `closed` (no position) (FR-KBN-002,
+    /// FR-KBN-023). The business layer creates each one.
+    #[must_use]
+    pub fn columns(&self, board: BoardId) -> Vec<NewBoardColumn> {
+        let mut columns = Vec::with_capacity(self.tags.len() + 2);
+        columns.push(NewBoardColumn {
+            board,
+            kind: BoardColumnKind::Open,
+            position: None,
+        });
+        // `new` admits at most MAX_TAG_COLUMNS (50) tags, so every position fits `u8`.
+        columns.extend(
+            self.tags
+                .iter()
+                .zip(1..=u8::MAX)
+                .map(|(tag, position)| NewBoardColumn {
+                    board,
+                    kind: BoardColumnKind::Tag(*tag),
+                    position: Some(position),
+                }),
+        );
+        columns.push(NewBoardColumn {
+            board,
+            kind: BoardColumnKind::Closed,
+            position: None,
+        });
+        columns
+    }
 }
 
-/// A tag column not yet stored, returned by [`Board::add_tag_column`] (DM3).
+/// A board column not yet stored (DM3), from [`NewBoard::columns`] or
+/// [`Board::add_tag_column`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NewBoardColumn {
     board: BoardId,
-    tag: TagId,
-    index: usize,
+    kind: BoardColumnKind,
+    position: Option<u8>,
 }
 
 impl NewBoardColumn {
@@ -1186,23 +1237,16 @@ impl NewBoardColumn {
         self.board
     }
 
-    /// The tag defining the column; column `tag_id`.
-    #[must_use]
-    pub const fn tag(&self) -> TagId {
-        self.tag
-    }
-
-    /// The index of the new column among the board's tag columns, in `0..=n` where n is the
-    /// number of tag columns before the insert (FR-KBN-023): `0` puts it first, n appends it.
-    #[must_use]
-    pub const fn index(&self) -> usize {
-        self.index
-    }
-
-    /// The kind: always [`BoardColumnKind::Tag`] of [`NewBoardColumn::tag`].
+    /// The kind; columns `kind` and `tag_id`.
     #[must_use]
     pub const fn kind(&self) -> BoardColumnKind {
-        BoardColumnKind::Tag(self.tag)
+        self.kind
+    }
+
+    /// The position; column `position`: 1…n for a tag column, `None` for `open` and `closed`.
+    #[must_use]
+    pub const fn position(&self) -> Option<u8> {
+        self.position
     }
 }
 
@@ -1217,29 +1261,36 @@ pub struct Board {
 }
 
 impl Board {
-    /// Rebuilds a stored board (LA8, DM4): `open`, the tag columns in `position` order, then
-    /// `closed`, so the shape of FR-KBN-002 always holds. Refuses a repeated tag (FR-KBN-020).
+    /// Rebuilds a stored board (LA8, DM4): `open`, the tag columns `(id, tag, position)` in
+    /// `position` order, then `closed`, so the shape of FR-KBN-002 always holds. Refuses a
+    /// repeated tag (FR-KBN-020).
     pub fn restore(
         id: BoardId,
         name: Name200,
         open: BoardColumnId,
-        tags: impl IntoIterator<Item = (BoardColumnId, TagId)>,
+        tags: impl IntoIterator<Item = (BoardColumnId, TagId, u8)>,
         closed: BoardColumnId,
     ) -> Result<Self, EntityError> {
-        let mut columns = vec![BoardColumn {
+        let mut tags: Vec<(BoardColumnId, TagId, u8)> = tags.into_iter().collect();
+        tags.sort_by_key(|&(_, _, position)| position);
+        let mut columns = Vec::with_capacity(tags.len() + 2);
+        columns.push(BoardColumn {
             id: open,
             kind: BoardColumnKind::Open,
-        }];
-        for (column, tag) in tags {
+            position: None,
+        });
+        for (column, tag, position) in tags {
             check_new_tag(&columns, tag)?;
             columns.push(BoardColumn {
                 id: column,
                 kind: BoardColumnKind::Tag(tag),
+                position: Some(position),
             });
         }
         columns.push(BoardColumn {
             id: closed,
             kind: BoardColumnKind::Closed,
+            position: None,
         });
         Ok(Self { id, name, columns })
     }
@@ -1258,15 +1309,36 @@ impl Board {
             .unwrap_or_default()
     }
 
-    /// The tag column to create for `tag` at `index` (FR-KBN-003, FR-KBN-023); the board itself
-    /// is unchanged until it is read back.
+    /// The tag columns, mutable.
+    fn tag_columns_mut(&mut self) -> &mut [BoardColumn] {
+        let end = self.columns.len().saturating_sub(1);
+        self.columns.get_mut(1..end).unwrap_or_default()
+    }
+
+    /// Gives the tag columns from `from` (0-based among the tag columns) on the position
+    /// `index + 1 + shift`, where `index` is their index among the tag columns.
+    fn renumber_tag_columns(&mut self, from: usize, shift: usize) -> Result<(), EntityError> {
+        for (index, column) in self.tag_columns_mut().iter_mut().enumerate().skip(from) {
+            column.position = Some(tag_position(index + shift)?);
+        }
+        Ok(())
+    }
+
+    /// The tag column to create for `tag` at `index`, with position `index + 1` (FR-KBN-003,
+    /// FR-KBN-023). The tag columns from `index` on move up one position; the business layer
+    /// creates the returned column and updates them. The new column is not part of this board
+    /// until it is read back.
     ///
     /// `index` counts from 0 among the tag columns and accepts `0..=n`, where n is the number of
     /// tag columns: `0` puts the column first, n appends it after the last one.
     ///
     /// Refuses a tag that already defines a column of the board (FR-KBN-020), a board that
     /// already has [`MAX_TAG_COLUMNS`] tag columns (FR-KBN-024), and `index` > n (FR-KBN-023).
-    pub fn add_tag_column(&self, tag: TagId, index: usize) -> Result<NewBoardColumn, EntityError> {
+    pub fn add_tag_column(
+        &mut self,
+        tag: TagId,
+        index: usize,
+    ) -> Result<NewBoardColumn, EntityError> {
         let tag_columns = self.tag_columns();
         check_new_tag(tag_columns, tag)?;
         if tag_columns.len() >= MAX_TAG_COLUMNS {
@@ -1278,31 +1350,39 @@ impl Board {
                 tag_columns: tag_columns.len(),
             });
         }
+        let position = tag_position(index)?;
+        // Checked before any change: the shifted positions fit, as the column count is below
+        // MAX_TAG_COLUMNS.
+        tag_position(tag_columns.len())?;
+        self.renumber_tag_columns(index, 1)?;
         Ok(NewBoardColumn {
             board: self.id,
-            tag,
-            index,
+            kind: BoardColumnKind::Tag(tag),
+            position: Some(position),
         })
     }
 
-    /// Removes a tag column (FR-KBN-003). Refuses `open` and `closed` (FR-KBN-002). A column
-    /// not on the board is not found ([`EntityError::BoardColumnNotOnBoard`], no requirement).
+    /// Removes a tag column (FR-KBN-003); the tag columns after it move down one position. The
+    /// business layer deletes the column and updates them. Refuses `open` and `closed`
+    /// (FR-KBN-002). A column not on the board is not found
+    /// ([`EntityError::BoardColumnNotOnBoard`], no requirement).
     pub fn remove_tag_column(&mut self, column: BoardColumnId) -> Result<(), EntityError> {
-        let Some(position) = self.columns.iter().position(|c| c.id == column) else {
-            return Err(EntityError::BoardColumnNotOnBoard(column));
+        let Some(at) = self.tag_columns().iter().position(|c| c.id == column) else {
+            return Err(if self.columns.iter().any(|c| c.id == column) {
+                EntityError::BoardFixedColumn(column)
+            } else {
+                EntityError::BoardColumnNotOnBoard(column)
+            });
         };
-        match self.columns.get(position).map(|c| c.kind) {
-            Some(BoardColumnKind::Tag(_)) => {
-                self.columns.remove(position);
-                Ok(())
-            }
-            _ => Err(EntityError::BoardFixedColumn(column)),
-        }
+        // `at` indexes the tag columns, which start after `open`.
+        self.columns.remove(at + 1);
+        self.renumber_tag_columns(at, 0)
     }
 
-    /// Sets the order of the tag columns (FR-KBN-023); `open` and `closed` stay first and last
-    /// (FR-KBN-002). Refuses any `order` that is not a permutation of the board's tag column
-    /// ids.
+    /// Sets the order of the tag columns and their positions 1…n (FR-KBN-023); `open` and
+    /// `closed` stay first and last (FR-KBN-002). The business layer updates each column whose
+    /// position changed. Refuses any `order` that is not a permutation of the board's tag
+    /// column ids.
     pub fn reorder_tag_columns(&mut self, order: &[BoardColumnId]) -> Result<(), EntityError> {
         let tag_columns = self.tag_columns();
         if order.len() != tag_columns.len() {
@@ -1313,7 +1393,10 @@ impl Board {
         for (i, id) in order.iter().enumerate() {
             let repeated = order.get(..i).is_some_and(|seen| seen.contains(id));
             match tag_columns.iter().find(|c| c.id == *id) {
-                Some(column) if !repeated => reordered.push(*column),
+                Some(column) if !repeated => reordered.push(BoardColumn {
+                    position: Some(tag_position(i)?),
+                    ..*column
+                }),
                 _ => return Err(EntityError::BoardOrderNotPermutation),
             }
         }
@@ -2042,6 +2125,43 @@ pub struct TokenGrant {
     pub level: TokenLevel,
 }
 
+/// Key of a `token_grants` row (R3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TokenGrantKey {
+    /// The token; column `token_id`.
+    pub token: TokenId,
+    /// The project; column `project_id`.
+    pub project: ProjectId,
+}
+
+/// A `token_grants` row not yet stored, from [`NewToken::grants`] (DM3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NewTokenGrant {
+    token: TokenId,
+    project: ProjectId,
+    level: TokenLevel,
+}
+
+impl NewTokenGrant {
+    /// The token; column `token_id`.
+    #[must_use]
+    pub const fn token(&self) -> TokenId {
+        self.token
+    }
+
+    /// The project; column `project_id`.
+    #[must_use]
+    pub const fn project(&self) -> ProjectId {
+        self.project
+    }
+
+    /// The level; column `level`.
+    #[must_use]
+    pub const fn level(&self) -> TokenLevel {
+        self.level
+    }
+}
+
 /// A token not yet stored: the [`Token`] without its id (DM3), built by [`NewToken::issue`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewToken {
@@ -2133,10 +2253,19 @@ impl NewToken {
         false
     }
 
-    /// The grants, at least one, one per project.
+    /// The grants to create once `create` has returned the token's id `token`: one
+    /// [`NewTokenGrant`] per grant validated by [`NewToken::issue`] (at least one, one per
+    /// project; FR-AUTH-006, FR-AUTH-007). The business layer creates each one.
     #[must_use]
-    pub fn grants(&self) -> &[TokenGrant] {
-        &self.grants
+    pub fn grants(&self, token: TokenId) -> Vec<NewTokenGrant> {
+        self.grants
+            .iter()
+            .map(|grant| NewTokenGrant {
+                token,
+                project: grant.project,
+                level: grant.level,
+            })
+            .collect()
     }
 }
 
