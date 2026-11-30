@@ -262,18 +262,18 @@ Capabilities: **R** read, **C** create, **U** update, **D** delete. The specific
 | `users` | `IUserRepository` | central | R C U | find by `idp_subject`; lock all administrators (`is_admin = 1`); search by name to display (`LIMIT` given by the caller, [web-api.md](web-api.md#user-search)); list all `photo_key` values (photo sweep) |
 | `projects` | `IProjectRepository` | central | R C U D | find by name; list by `state` |
 | `project_roles` | `IProjectRoleRepository` | central | R C U D | get/lock by (`project_id`, `user_id`) including the gap lock of a missing row; list owners of a project; list projects where a user is owner; delete all of a user |
-| `tokens` | `ITokenRepository` | central | R C U | find by `secret_hash`; revoke all of a user |
+| `tokens` | `ITokenRepository` | central | R C U | find by `secret_hash`; revoke all of a user: sets `revoked = 1` only on the user's tokens not yet revoked and returns their ids in ascending order, one audit entry each (FR-IDN-012, FR-AUD-014, DM5; U, 2026-11-30) |
 | `token_grants` | `ITokenGrantRepository` | central | R C | list by token; list tokens granted on a project |
 | `sessions` | `ISessionRepository` | central | R C U D | touch `lastseendt`; delete all of a user; delete expired by idle and absolute limits |
 | `audit_log` (central) | `ICentralAuditLogRepository` | central | R C | create many with one `createddt` (L5) |
 | `project_settings` | `IProjectSettingsRepository` | project | R U | (the X lock on id 1 is `get_locked`) |
 | `sprints` | `ISprintRepository` | project | R C U D | get the active Sprint |
 | `releases` | `IReleaseRepository` | project | R C U D | — |
-| `work_items` | `IWorkItemRepository` | project | R C U D | lock open children; lock open WIs of a Sprint / Release; clear the parent of all children of a WI |
-| `blockings` | `IBlockingRepository` | project | R C D | lock open blocking Issues of a WI; list counterparts of a WI; reachability from one WI to another (`WITH RECURSIVE`, FR-WI-023) |
+| `work_items` | `IWorkItemRepository` | project | R C U D | `WorkItemFilter { parent }` (all children, for `list_locked` in [Work Item deletion](data-integrity-and-concurrency.md#work-item-deletion)); lock open children; lock open WIs of a Sprint / Release; clear the parent of all children of a WI |
+| `blockings` | `IBlockingRepository` | project | R C D | `BlockingFilter { involving }` (links where the WI is blocker or blocked, for `list_locked` in Work Item deletion); lock open blocking Issues of a WI; reachability from one WI to another (`WITH RECURSIVE`, FR-WI-023) |
 | `tags` | `ITagRepository` | project | R C U D | find by (`name`, `value`) |
 | `work_item_tags` | `IWorkItemTagRepository` | project | R C D | list WIs carrying a tag; list tags of a WI |
-| `comments` | `ICommentRepository` | project | R C U D | list ids of a WI |
+| `comments` | `ICommentRepository` | project | R C U D | `CommentFilter { work_item }` (for `list_locked` in Work Item deletion); no specific method |
 | `boards` | `IBoardRepository` | project | R C U D | none: the X lock on the board before a column change ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#rule-enforcement), FR-KBN-024) is `get_locked` with `LockMode::Exclusive` |
 | `board_columns` | `IBoardColumnRepository` | project | R C U D | list columns defined by a tag |
 | `board_cards` | `IBoardCardRepository` | project | R C U D | `MAX(position)` of a column; append; renumber a column; page by `(position, work_item_id)` after a card (`ix_board_cards_order`) |
@@ -282,6 +282,11 @@ Capabilities: **R** read, **C** create, **U** update, **D** delete. The specific
 `audit_log` has no update or delete on any trait, matching the privileges of FR-AUD-006.
 
 The link tables use the domain types of [domain-model.md](domain-model.md#link-tables) as `Entity` and their key structs as `Id` (R3): `blockings` `Blocking` / `BlockingKey`, `work_item_tags` `WorkItemTag` / `WorkItemTagKey`, `board_cards` `BoardCard` / `BoardCardKey`. Their `create` takes the entity itself, whose key the business layer supplies (DM3), and returns its key.
+
+Aggregates are read whole and written per table (U, 2026-11-30):
+
+- `ITokenRepository` returns `Token` with its grants; its `create` takes `NewToken` and writes only the `tokens` row. `ITokenGrantRepository` has `Entity` `TokenGrant`, `Id` `TokenGrantKey` (R3) and `New` `NewTokenGrant`; the business layer creates each grant from `NewToken::grants` in the same transaction.
+- `IBoardRepository` returns `Board` with its columns; its `create` and `update` write only the `boards` row. Under the X lock on the board, the business layer writes the columns through `IBoardColumnRepository` (`Entity` `BoardColumn`, `New` `NewBoardColumn`): `create` for `NewBoard::columns` and `add_tag_column`, `delete` after `remove_tag_column`, `update` of `position` after any column change ([domain-model.md](domain-model.md#board-aggregate-with-columns)).
 
 ### Other data-layer interfaces
 

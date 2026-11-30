@@ -79,7 +79,7 @@ Insertions under a parent, Sprint or Release take S on that row. A close or stat
 Requirements: FR-WI-020, FR-WI-021, FR-WI-024, FR-AUD-014. One transaction:
 
 1. X on the WI. S on its Sprint and Release. Refuse if either is frozen (FR-WI-024).
-2. Read, with locks, for the audit: the children ids, the comment ids, and the WIs at the other end of each blocking link.
+2. Read, with locks, for the audit, through the generic `IReadRepository::list_locked(tx, scope, filter, mode)` ([layered-architecture.md](layered-architecture.md#capability-traits) R5): every child, open and closed (`IWorkItemRepository`, `WorkItemFilter { parent }`); the comments (`ICommentRepository`, `CommentFilter { work_item }`); the blocking links in both directions (`IBlockingRepository`, `BlockingFilter { involving }`), whose other end gives each counterpart. (U, 2026-11-30)
 3. `UPDATE work_items SET parent_id = NULL, parent_kind = NULL WHERE parent_id = ?`. This step is required: the parent FK is `ON DELETE RESTRICT` ([database-schema.md](database-schema.md#project-database-planner_project)).
 4. `DELETE` the WI. FK cascades remove its comments, blocking links, tag assignments and board cards.
 5. Insert the audit entries: `delete` for the WI and each comment; `modify` for each child and each blocking counterpart.
@@ -127,7 +127,7 @@ Recovery: a project left in `provisioning` is rolled back (revoke any grants, dr
 
 | Operation | Transaction content |
 |-----------|---------------------|
-| User deactivation (FR-IDN-010, FR-IDN-012, FR-IDN-014) | Locks per [the enforcement table](#rule-enforcement), in L3 order. Set `is_deactivated`; delete all the user's `project_roles`; set `revoked = 1` on all the user's tokens; delete all the user's `sessions` (U). Audit: `modify` `user`; `delete` `role` per role removed; `modify` `token` per token revoked (FR-AUD-014; mapping in [database-schema.md](database-schema.md#central-database-planner)). Session deletion is not audited. |
+| User deactivation (FR-IDN-010, FR-IDN-012, FR-IDN-014) | Locks per [the enforcement table](#rule-enforcement), in L3 order. Set `is_deactivated`; delete all the user's `project_roles`; set `revoked = 1` on the user's tokens not yet revoked (`ITokenRepository::revoke_all_of_user`, which returns their ids; FR-AUTH-028 does not apply); delete all the user's `sessions` (U). Audit: `modify` `user`; `delete` `role` per role removed; `modify` `token` per token revoked (FR-AUD-014; mapping in [database-schema.md](database-schema.md#central-database-planner)). Session deletion is not audited. |
 | Logout | Delete the session row. Not audited. |
 | Photo replacement | File and row order in [architecture.md](architecture.md#user-photo-storage). |
 | Card move (UC-KBN-001) | Tag changes (FR-KBN-008…012, FR-KBN-019), close or reopen with their checks (FR-KBN-013, FR-KBN-014), card maintenance. One `modify` `workitem` entry. |

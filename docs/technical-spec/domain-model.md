@@ -278,16 +278,24 @@ pub struct Board {
     pub name: Name200,
     columns: Vec<BoardColumn>,         // always [Open, Tag.., Closed]
 }
-pub struct BoardColumn { pub id: BoardColumnId, pub kind: BoardColumnKind }
+pub struct BoardColumn {
+    pub id: BoardColumnId,
+    pub kind: BoardColumnKind,
+    position: Option<u8>,              // `position`: 1…n for the tag columns in order, None for open/closed
+}
+pub struct NewBoardColumn { board: BoardId, kind: BoardColumnKind, position: Option<u8> }
 ```
+
+`IBoardRepository` writes only the `boards` row. Every column write is made by the business layer through `IBoardColumnRepository`, in the same transaction and under the X lock on the `boards` row ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#rule-enforcement)), from values the `Board` methods produce: `create` takes a `NewBoardColumn`, `delete` the removed column's id, and `update` a `BoardColumn` whose `position` a method changed. `position` therefore changes only through the `Board` methods. (U, 2026-11-30)
 
 | Operation | Effect; **T** refusal | Source |
 |-----------|-----------------------|--------|
 | `NewBoard::new(name, tags)` | Columns `open`, one per tag in the given order, `closed`. Refuses a tag given twice and more than 50 tags. | FR-KBN-002, FR-KBN-003, FR-KBN-020, FR-KBN-022, FR-KBN-023, FR-KBN-024 |
-| `add_tag_column(tag, index)` | Returns `NewBoardColumn`, the tag column to create at `index`. `index` counts from 0 among the tag columns and accepts `0..=n`, where n is the number of tag columns; n appends after the last one. Refuses a tag that already defines a column of the board, a board that already has 50 tag columns, and `index` > n. | FR-KBN-003, FR-KBN-020, FR-KBN-023, FR-KBN-024 |
-| `remove_tag_column(column)` | Removes a tag column. Refuses `open` and `closed` (FR-KBN-002). A column not on the board is not found: `NOT_FOUND`, 404 ([web-api.md](web-api.md#status-mapping)); no requirement applies. (U, 2026-11-30) | FR-KBN-002, FR-KBN-003 |
-| `reorder_tag_columns(order)` | Sets the order of the tag columns. Refuses any `order` that is not a permutation of the board's tag column ids. | FR-KBN-002, FR-KBN-023 |
-| `restore(id, name, open, tags, closed)` | Rebuilds a stored board: `open`, the tag columns in `position` order, `closed`. Refuses a repeated tag (DM4). | LA8, FR-KBN-002, FR-KBN-020 |
+| `NewBoard::columns(board)` | After `create` returns the board's id: the `NewBoardColumn` values `open` (no position), each tag at positions 1…n in order, `closed` (no position). The business layer creates each one. | FR-KBN-002, FR-KBN-023 |
+| `add_tag_column(tag, index)` | Returns `NewBoardColumn`, the tag column to create at `index`, with position `index` + 1. `index` counts from 0 among the tag columns and accepts `0..=n`, where n is the number of tag columns; n appends after the last one. The tag columns from `index` on move up one position; the business layer updates them. Refuses a tag that already defines a column of the board, a board that already has 50 tag columns, and `index` > n. | FR-KBN-003, FR-KBN-020, FR-KBN-023, FR-KBN-024 |
+| `remove_tag_column(column)` | Removes a tag column; the tag columns after it move down one position, and the business layer deletes the column and updates them. Refuses `open` and `closed` (FR-KBN-002). A column not on the board is not found: `NOT_FOUND`, 404 ([web-api.md](web-api.md#status-mapping)); no requirement applies. (U, 2026-11-30) | FR-KBN-002, FR-KBN-003 |
+| `reorder_tag_columns(order)` | Sets the order of the tag columns and their positions 1…n; the business layer updates each column whose position changed. Refuses any `order` that is not a permutation of the board's tag column ids. | FR-KBN-002, FR-KBN-023 |
+| `restore(id, name, open, tags, closed)` | Rebuilds a stored board: `open`, the tag columns (id, tag, `position`) in `position` order, `closed`. Refuses a repeated tag (DM4). | LA8, FR-KBN-002, FR-KBN-020 |
 
 The removal of a column whose tag is deleted is a database cascade, not a `Board` operation (FR-KBN-017).
 
@@ -297,7 +305,7 @@ The removal of a column whose tag is deleted is a database cascade, not a `Board
 | First column `open`, last column `closed`, exactly one of each | FR-KBN-002 | T (every constructor builds both; no method removes or moves them), D (`fixed_kind`), S (created in the same transaction) |
 | No tag twice | FR-KBN-020 | T, D |
 | At most 50 tag columns | FR-KBN-024 | T (`NewBoard::new`, `add_tag_column`, on the board as read) |
-| Order of the intermediate columns | FR-KBN-023 | T (`reorder_tag_columns`), D (`position`) |
+| Order of the intermediate columns | FR-KBN-023 | T (`add_tag_column`, `remove_tag_column`, `reorder_tag_columns`: positions 1…n in order), D (`position`) |
 | Column contents follow FR-KBN-004…006; persisted order; append at bottom | FR-KBN-015, FR-KBN-021 | S ([board card maintenance](data-integrity-and-concurrency.md#board-card-maintenance)) |
 
 ### ProjectSettings
@@ -432,14 +440,19 @@ pub struct Token {
     grants: Vec<TokenGrant>,           // fixed at issue (FR-AUTH-007)
 }
 pub struct TokenGrant { pub project: ProjectId, pub level: TokenLevel }
+pub struct NewTokenGrant { token: TokenId, project: ProjectId, level: TokenLevel } // token_grants row
+pub struct TokenGrantKey { pub token: TokenId, pub project: ProjectId }
 ```
+
+`ITokenRepository::create` writes only the `tokens` row and returns the id. In the same transaction the business layer creates each grant with `ITokenGrantRepository::create` ([layered-architecture.md](layered-architecture.md#repository-catalogue), LA6). (U, 2026-11-30)
 
 | Operation | Effect; **T** refusal | Source |
 |-----------|-----------------------|--------|
 | `NewToken::issue(user, secret_hash, deviceid, issueddt, expiry, grants)` | `issueddt` is the UTC date-time of issue; `expiresdt` = `issueddt` + `expiry` (`ExpiryDays`); not revoked. Refuses an empty `grants` and two grants for one project. Technical guard, not a functional rule: refuses `issueddt` + `expiry` past the largest representable `UtcDateTime` (`TokenExpiryOutOfRange`); with 1–365 days this cannot occur in practice, and the business layer maps it to `INTERNAL`. | DM6, FR-AUTH-002, FR-AUTH-003, FR-AUTH-006, FR-AUTH-007, FR-AUTH-009, FR-AUTH-023, FR-AUTH-025 |
+| `NewToken::grants(token)` | After `create` returns the token's id: one `NewTokenGrant` per grant validated by `issue`, for the business layer to create. | FR-AUTH-006, FR-AUTH-007 |
 | `revoke()` | `revoked` = true. Refuses a revoked token. Deactivation revokes only the user's tokens not yet revoked, so FR-AUTH-028 never refuses it. | FR-AUTH-004, FR-AUTH-028, FR-IDN-012 |
 
-`TokenGrant` is a value inside the aggregate with no rule of its own; one level per project is checked by `NewToken::issue`. No method adds or removes a grant (FR-AUTH-007); grants of a deleted project go by database cascade (FR-AUTH-020).
+`TokenGrant` is a value inside the aggregate with no rule of its own; at least one grant and one level per project are checked by `NewToken::issue`, and `NewTokenGrant` values come only from `NewToken::grants`. No method adds or removes a grant (FR-AUTH-007); grants of a deleted project go by database cascade (FR-AUTH-020).
 
 | Invariant | Source | Where |
 |-----------|--------|-------|
