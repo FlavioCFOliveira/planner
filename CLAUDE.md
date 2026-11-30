@@ -22,3 +22,9 @@ Client/server, both in **Rust**:
 - **Client** — the **CLI**, client of the WEB API.
 
 **The CLI is COMPLETELY AI-agent-oriented.** Its entire architecture — from command structure to how the help is organised — must be designed and optimised to be operated by AI agents such as Claude Code. Treat AI agents as the primary user of the CLI in every design decision.
+
+## Subagents
+
+- **You are not authorised to run more than one subagent at a time.** Launch a subagent only when no other subagent is running.
+- Running subagents in parallel requires the user's **explicit** authorisation, given for the work in progress. Never infer it from context, from earlier authorisations, or from the nature of the task.
+- That authorisation is **always revoked automatically** when the work in progress ends; from then on the one-at-a-time rule applies again until the user explicitly authorises otherwise.
