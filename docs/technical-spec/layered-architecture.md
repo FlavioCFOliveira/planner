@@ -264,8 +264,8 @@ Capabilities: **R** read, **C** create, **U** update, **D** delete. The specific
 | `project_roles` | `IProjectRoleRepository` | central | R C U D | get/lock by (`project_id`, `user_id`) including the gap lock of a missing row; list owners of a project; list projects where a user is owner; delete all of a user |
 | `tokens` | `ITokenRepository` | central | R C U | find by `secret_hash`; revoke all of a user (`revoke_all_of_user`): sets `revoked = 1` only on the user's tokens not yet revoked and returns their ids in ascending order, one audit entry each (FR-IDN-012, FR-AUD-014, DM5; U, 2026-11-30). It takes `tx: &mut B::Tx`, not optional, like the locking reads (LA4): `SELECT … FOR UPDATE` of those tokens, then `UPDATE`, in the business layer's transaction, so the lock is one the business layer asked for (R5). `UPDATE … RETURNING` exists only from MariaDB 13.0 [S81], above the 11.8 minimum (D1). (U, 2026-11-30) |
 | `token_grants` | `ITokenGrantRepository` | central | R C | list by token; list tokens granted on a project |
-| `sessions` | `ISessionRepository` | central | R C U D | touch `lastseendt`; delete all of a user; delete expired by idle and absolute limits |
-| `audit_log` (central) | `ICentralAuditLogRepository` | central | R C | create many with one `createddt` (L5) |
+| `sessions` | `ISessionRepository` | central | R C U D | touch `lastseendt`: `UPDATE … SET lastseendt = ? WHERE id_hash = ? AND createddt <= ?`, the new `lastseendt` bound in both places, so `ck_sessions_seen` is guarded in SQL; no row matched (the session is absent, or its `createddt` is later than the new value) means the touch is refused; a touch with the unchanged value matches (U, 2026-11-30); delete all of a user; delete expired by idle and absolute limits |
+| `audit_log` (central) | `ICentralAuditLogRepository` | central | R C | create many with one `createddt` (L5): the business layer's audit writer supplies the single `createddt` (**S**, [domain-model.md](domain-model.md#auditentry)); the data layer writes the values it is given |
 | `project_settings` | `IProjectSettingsRepository` | project | R U | (the X lock on id 1 is `get_locked`) |
 | `sprints` | `ISprintRepository` | project | R C U D | get the active Sprint |
 | `releases` | `IReleaseRepository` | project | R C U D | — |
@@ -277,7 +277,7 @@ Capabilities: **R** read, **C** create, **U** update, **D** delete. The specific
 | `boards` | `IBoardRepository` | project | R C U D | none: the X lock on the board before a column change ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#rule-enforcement), FR-KBN-024) is `get_locked` with `LockMode::Exclusive` |
 | `board_columns` | `IBoardColumnRepository` | project | R C U D | list columns defined by a tag |
 | `board_cards` | `IBoardCardRepository` | project | R C U D | `MAX(position)` of a column; append; renumber a column; page by `(position, work_item_id)` after a card (`ix_board_cards_order`) |
-| `audit_log` (project) | `IProjectAuditLogRepository` | project | R C | create many with one `createddt` (L5) |
+| `audit_log` (project) | `IProjectAuditLogRepository` | project | R C | create many with one `createddt` (L5): the business layer's audit writer supplies the single `createddt` (**S**, [domain-model.md](domain-model.md#auditentry)); the data layer writes the values it is given |
 
 `audit_log` has no update or delete on any trait, matching the privileges of FR-AUD-006.
 
@@ -294,7 +294,7 @@ Aggregates are read whole and written per table (U, 2026-11-30):
 |-----------|------------|---------|
 | `IDataSource<B>` | `begin`, `commit`, `rollback` | every business unit |
 | `IPhotoStore` | write a file atomically under a key (temporary file `<key>.tmp` in the photo directory, flush, rename); read by key; set a file's modification time to now; list files (`<key>` and `<key>.tmp`) with name and modification time, skipping any other file name (U, 2026-11-30); delete a file (`<key>` or `<key>.tmp`). Implemented by `PhotoStore` in `planner-data-fs` ([architecture.md](architecture.md#user-photo-storage)) | Identity unit (upload, removal), Maintenance unit (sweep), presentation through the Identity unit (serving) |
-| `IProjectProvisioner<B>` | create the project database with its tables, `schema_version` row, baseline `schema_migrations` rows, `project_settings` row and grants; revoke the grants; drop the database (`IF EXISTS`); each step idempotent | Projects unit, Maintenance unit (recovery) |
+| `IProjectProvisioner<B>` | create the project database: the database, `schema_version` and `schema_migrations`, then a replay of the project catalogue's steps up to the expected version (tables, `project_settings` row, grants), then the `schema_version` row and baseline `schema_migrations` rows ([database-schema.md](database-schema.md#project-creation)); revoke the grants; drop the database (`IF EXISTS`); each step idempotent | Projects unit, Maintenance unit (recovery) |
 | `ISchemaMigrator<B>` | `inspect` a database and return its `SchemaState`: `Empty` (no table); `BootstrapInProgress` (only `schema_version` and/or `schema_migrations`, no `schema_version` row, D26); `Unversioned` (other tables present, no `schema_version` row); `Versioned` (`version`, `step`, `applieddt`, history with checksums); `Absent` (the database does not exist, [database-schema.md](database-schema.md#detection)); `bootstrap` the central database (D26: `CREATE TABLE IF NOT EXISTS` of `schema_version` and `schema_migrations`, then the row `id = 1, version = 0, step = 0` if absent; idempotent); run one step of the embedded catalogue in its transaction (D20); record history (D21); return a structured error naming database, migration, step, statement and driver error. The catalogues are MariaDB SQL, so they live in `planner-data-mariadb` | Maintenance unit (startup): decides the order of databases and migrations, stops on the first failure, writes the [migration log](operations.md#migration-log) ([database-schema.md](database-schema.md#schema-versioning)) |
 | `IInstanceGuard<B>` | acquire the instance lock and hold it for the process lifetime; `lost`: a future that runs `DO 1` on the guard connection every 5 s and completes when the lock is lost; no task is spawned ([architecture.md](architecture.md#decisions) A10) | Maintenance unit (startup; on a reported loss, stops the server) |
 
@@ -311,6 +311,7 @@ pub enum DataError {
     CheckViolation { constraint: &'static str },
     Retryable,                                  // deadlock, snapshot conflict, lock wait timeout (L4)
     PoolExhausted,                              // DA7
+    IdSpaceExhausted { table: &'static str },   // error 167: the table's AUTO_INCREMENT counter is exhausted (D2)
     Other(Box<dyn std::error::Error + Send + Sync>),
 }
 
@@ -320,7 +321,7 @@ pub enum ForeignKeyKind {
 }
 ```
 
-The MariaDB implementation maps 1062 to `UniqueViolation`, 1451 to `ForeignKeyViolation` with `kind: Referenced`, 1452 to `ForeignKeyViolation` with `kind: Missing` (U, 2026-11-30), 4025 to `CheckViolation`, 1213, 1020 and 1205 to `Retryable`, and every other driver error, including 1264 (out-of-range value), to `Other` [S26]. Constraint names are those of [database-schema.md](database-schema.md).
+The MariaDB implementation maps 1062 to `UniqueViolation`, 1451 to `ForeignKeyViolation` with `kind: Referenced`, 1452 to `ForeignKeyViolation` with `kind: Missing` (U, 2026-11-30), 4025 to `CheckViolation`, 1213, 1020 and 1205 to `Retryable`, 167 to `IdSpaceExhausted` with the table of the repository that issued the insert (U, 2026-11-30), and every other driver error, including 1264 (out-of-range value), to `Other` [S26]. Constraint names are those of [database-schema.md](database-schema.md).
 
 | `DataError` | Business layer |
 |-------------|----------------|
@@ -328,6 +329,7 @@ The MariaDB implementation maps 1062 to `UniqueViolation`, 1451 to `ForeignKeyVi
 | `InvalidInput`, `CheckViolation`, `Other` (including 1264) | `INTERNAL`, ERROR log (LA22). |
 | `Retryable` | L4 retry; `RETRY_EXHAUSTED` when exhausted. |
 | `PoolExhausted` | `POOL_EXHAUSTED`. |
+| `IdSpaceExhausted` | `ID_SPACE_EXHAUSTED` ([web-api.md](web-api.md#status-mapping)). (U, 2026-11-30) |
 | `NotFound` | Decided by the operation. |
 
 ## Business layer

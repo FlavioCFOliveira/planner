@@ -416,18 +416,20 @@ Three accounts (D17). Each is a separate credential in the server configuration 
 | Account | Grants | Used by |
 |---------|--------|---------|
 | Runtime | In `planner`, per table: `SELECT, INSERT, UPDATE, DELETE` on `users`, `projects`, `project_roles`, `tokens`, `token_grants`, `sessions`; `SELECT, INSERT` on `audit_log`; `SELECT` on `schema_version`. Granted by migration steps in `planner` (D19). In each `planner_<project>`, per table, granted by the provisioning account at creation and by migration steps for tables added later: `SELECT, INSERT, UPDATE, DELETE` on every table except `audit_log`, `schema_version` and `schema_migrations`; `SELECT, INSERT` on `audit_log`; `SELECT` on `schema_version`; nothing on `schema_migrations` (in either database). | The connection pool, which serves every request; the instance guard ([architecture.md](architecture.md#startup-sequence)), which needs no privilege [S48]. |
-| Provisioning | On `` `planner\_%`.* ``: `CREATE, DROP, SELECT, INSERT, UPDATE, DELETE` `WITH GRANT OPTION`. | Project creation, deletion and recovery ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#project-provisioning-and-deletion)). A connection is opened for each sequence and closed after it. |
-| Migration | On `planner`.* and on `` `planner\_%`.* ``: `CREATE, ALTER, DROP, INDEX`, and `SELECT, INSERT, UPDATE, DELETE` `WITH GRANT OPTION`. | Startup migration only, including the runtime grants on the tables it creates (D19). The connection is closed before requests are accepted ([Schema versioning](#schema-versioning)). |
+| Provisioning | On `` `planner\_%`.* ``: `CREATE, ALTER, DROP, SELECT, INSERT, UPDATE, DELETE` `WITH GRANT OPTION`. | Project creation, deletion and recovery ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#project-provisioning-and-deletion)). A connection is opened for each sequence and closed after it. |
+| Migration | On `planner`.* and on `` `planner\_%`.* ``: `CREATE, ALTER, DROP`, and `SELECT, INSERT, UPDATE, DELETE` `WITH GRANT OPTION`. No `INDEX` (U, 2026-11-30). | Startup migration only, including the runtime grants on the tables it creates (D19). The connection is closed before requests are accepted ([Schema versioning](#schema-versioning)). |
 
 Why each privilege is needed [S13, S23]:
 
 | Privilege | Account | Reason |
 |-----------|---------|--------|
 | `CREATE` (database level) | Provisioning | `CREATE DATABASE`. At database level it also grants `CREATE` on every table of the database, so `CREATE TABLE` needs nothing more. Indexes declared inside `CREATE TABLE` need only `CREATE`, not `INDEX`. |
+| `ALTER` (database level) | Provisioning | Provisioning replays every step of the project catalogue ([Project creation](#project-creation)), so it runs the `ALTER TABLE` steps of later migrations, including `ADD INDEX` and `DROP INDEX` (D20). `ALTER` permits `ALTER TABLE`, and indexes added with `ALTER TABLE` need `ALTER`, not `INDEX` [S13]. (U, 2026-11-30) |
 | `DROP` (database level) | Provisioning | `DROP DATABASE` on deletion and recovery. |
 | `SELECT, INSERT, UPDATE, DELETE` `WITH GRANT OPTION` | Provisioning | A grantor needs `GRANT OPTION` and every privilege it grants. `REVOKE` needs the same. `INSERT` also writes the `schema_version`, `schema_migrations` (baseline) and `project_settings` rows of a new project. |
 | `REFERENCES` | none | Documented as unused [S13]. FKs need no privilege of their own. |
-| `CREATE, ALTER, DROP, INDEX` | Migration | `CREATE TABLE`, `ALTER TABLE` (including `ADD INDEX`) and `DROP TABLE` in migration steps ([Schema versioning](#schema-versioning)). |
+| `CREATE, ALTER, DROP` | Migration | `CREATE TABLE`, `ALTER TABLE` (including `ADD INDEX` and `DROP INDEX`, which need `ALTER`, not `INDEX` [S13]) and `DROP TABLE` in migration steps ([Schema versioning](#schema-versioning)). (Reason corrected: U, 2026-11-30) |
+| `INDEX` | none | `INDEX` permits `CREATE INDEX` [S13], which D20 excludes from migration steps; indexes are added with `ALTER TABLE … ADD INDEX`, which needs `ALTER` [S13]. Not granted: least privilege. (U, 2026-11-30) |
 | `SELECT, INSERT, UPDATE, DELETE` `WITH GRANT OPTION` | Migration | Data migrations; reading and writing `schema_version` and `schema_migrations`; granting the runtime account its table-level privileges on tables a migration creates, which needs `GRANT OPTION` and the privileges granted [S13]. |
 
 Consequences:
@@ -447,6 +449,12 @@ Decisions D15, D16, D19, D20, D21, D22, D26, D27. The startup order is in [archi
 - Two catalogues are embedded in the server binary: one for the central database, one for project databases. Each is an ordered list of migrations numbered 1, 2, 3… without gaps. Migration 1 of each catalogue is the initial schema: every table other than `schema_version` and `schema_migrations` (created by the migrator, D26), every index, runtime grant and default row (for a project, the `project_settings` row id 1).
 - Each migration carries its number, a name, the application version (SemVer) of the release that introduced it, and its steps. A release adds zero or more migrations at the end of each catalogue.
 - The catalogue is append-only. A migration, once released, is never edited, reordered or removed. Its checksum (D27) is recorded at application and compared at every start.
+- Checksum byte layout (D27), as implemented by `CatalogueMigration::checksum` in `crates/planner-data-mariadb/src/catalogue.rs`. SHA-256 over, for each step in order:
+  1. its kind tag, `DDL`, `GRANT` or `DML`;
+  2. for a DDL step with an `information_schema` guard: `constraint_absent`, the table name, the constraint name;
+  3. each statement template, in order, placeholders not substituted. A GRANT step's template is `GRANT <privileges> ON <object> TO '{runtime_user}'@'{runtime_host}'`.
+
+  Each element of 1–3 is its UTF-8 text followed by one `0x00` byte; each step ends with one `0x1E` byte. Templates never contain either byte. The migration number, name and application version are not hashed. `schema_migrations.checksum` holds the digest as 64 lowercase hexadecimal digits. The layout is frozen: any change to it changes the checksum of every applied migration, which is a `checksum_mismatch` ([Detection](#detection)) on every installation. (U, 2026-11-30)
 - The schema version a binary expects is declared explicitly in its source, one constant per catalogue (D23). It is independent of the application version. A unit test fails the build when a constant differs from the number of the last migration of its catalogue, or when a catalogue's numbers are not 1, 2, 3… without gaps.
 - Pending migrations for a database at version *v* (with *v* < expected) are the catalogue entries *v* + 1 … expected, run in ascending number, one after the other; migration *n* + 1 starts only after migration *n* is `applied`.
 
@@ -485,7 +493,7 @@ Completion of a migration, in one transaction: `version = version + 1, step = 0`
 
 - When a migration starts, its `schema_migrations` row is inserted with `status = 'running'` in a transaction (or, on a resumed attempt, `attempts + 1` and a new `startdt`).
 - On failure, the migrator rolls back the open transaction, then in a new transaction sets `status = 'failed'` and `last_error` (the summary of [operations.md](operations.md#migration-log)). If that write itself fails, only the log records the failure.
-- Project provisioning builds the schema of the current version directly and records one row per catalogue migration with `kind = 'baseline'`, `status = 'applied'`, so a database's history always lists every migration up to its version. Baseline rows are not checksum-compared, because their steps were not run individually. The initial setup of the central database runs the migrations and records `kind = 'migration'` rows (D26).
+- Project provisioning replays the steps of the project catalogue up to the current version ([Project creation](#project-creation)) and records one row per catalogue migration with `kind = 'baseline'`, `status = 'applied'`, so a database's history always lists every migration up to its version. A baseline row means the database was created at this version without per-migration history. Baseline rows are not checksum-compared, because they record the creation of the database, not the application of a migration to an existing database. (U, 2026-11-30) The initial setup of the central database runs the migrations and records `kind = 'migration'` rows (D26).
 - The runtime account has no privilege on `schema_migrations`. The migration and provisioning accounts write it under their database-level grants ([Privileges](#privileges)).
 
 ### Failure (D22)
@@ -496,7 +504,7 @@ Completion of a migration, in one transaction: `version = version + 1, step = 0`
 
 ### Project creation
 
-Provisioning builds the schema of the current version directly, writes `version` = expected, `step` = 0, and the baseline history rows. A test proves that a project database built this way equals one migrated from migration 1 ([testing.md](testing.md#integration-tests)).
+Provisioning creates the database and the `schema_version` and `schema_migrations` tables, then replays every step of the project catalogue, migrations 1 … expected, in order: the same D20 statements a migration runs, with no `schema_version` update and no `schema_migrations` row per step or migration. It then writes `version` = expected, `step` = 0, and the baseline history rows ([History](#history-d21)), in one transaction. (U, 2026-11-30) A test proves that a project database built this way equals one migrated from migration 1 ([testing.md](testing.md#integration-tests)).
 
 ## Deviations from the brief
 
@@ -526,7 +534,7 @@ Consulted 2026-11-23. Documentation pages describe current releases. Version-spe
 | S10 | MariaDB, "VARCHAR", "TEXT", "MEDIUMTEXT", "CHAR_LENGTH": under <https://mariadb.com/docs/server/reference/data-types/string-data-types/> and <https://mariadb.com/docs/server/reference/sql-functions/string-functions/char_length> |
 | S11 | MariaDB, "Server System Variables" (`max_allowed_packet`, `sql_mode`, `time_zone`): <https://mariadb.com/docs/server/server-management/variables-and-modes/server-system-variables> |
 | S12 | MariaDB, "Identifier Names": <https://mariadb.com/docs/server/reference/sql-structure/sql-language-structure/identifier-names> |
-| S13 | MariaDB, "GRANT", "DROP DATABASE", "CREATE DATABASE", "SQL statements that cause an implicit commit": under <https://mariadb.com/docs/server/reference/sql-statements/> |
+| S13 | MariaDB, "GRANT" (table privileges, consulted 2026-11-30: `ALTER` changes the structure of an existing table with `ALTER TABLE`; `INDEX` creates an index with `CREATE INDEX`; without `INDEX`, indexes can be created in `CREATE TABLE` with `CREATE` and with `ALTER TABLE` with `ALTER`), "DROP DATABASE", "CREATE DATABASE", "SQL statements that cause an implicit commit": under <https://mariadb.com/docs/server/reference/sql-statements/> |
 | S14 | MariaDB, "InnoDB System Variables" (`innodb_snapshot_isolation`, `innodb_autoinc_lock_mode`, `innodb_lock_wait_timeout`: Global and Session, dynamic, default 50, a timeout rolls back the statement, not the transaction): <https://mariadb.com/docs/server/server-usage/storage-engines/innodb/innodb-system-variables> |
 | S15 | MariaDB, "SELECT" (locking clauses): <https://mariadb.com/docs/server/reference/sql-statements/data-manipulation/selecting-data/select> |
 | S16 | MariaDB, "Generated Columns": <https://mariadb.com/docs/server/reference/sql-statements/data-definition/create/generated-columns> |

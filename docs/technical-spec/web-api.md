@@ -79,7 +79,7 @@ Problem members: `type` omitted (it then means `about:blank` [S38 §3.1]), `titl
 | Rate limit | 429 | `RATE_LIMITED`, with `Retry-After` [S42] |
 | Deadlock 1213, snapshot conflict 1020 or lock wait timeout 1205 [S26], after the L4 retries | 503 | `RETRY_EXHAUSTED`, with `Retry-After: 1` |
 | No pool connection within 2 s (DA7) | 503 | `POOL_EXHAUSTED`, with `Retry-After: 1` (code: B) |
-| Auto-increment exhausted: error 167, SQLSTATE 22003 [S48] ([database-schema.md](database-schema.md#decisions) D2) | 500 | `ID_SPACE_EXHAUSTED` |
+| Auto-increment exhausted: error 167, SQLSTATE 22003 [S48] ([database-schema.md](database-schema.md#decisions) D2), reported as `DataError::IdSpaceExhausted` ([layered-architecture.md](layered-architecture.md#errors)) | 500 | `ID_SPACE_EXHAUSTED` |
 | Any other failure, including a refusal by the data layer's input validation, a CHECK violation 4025 or an out-of-range value 1264 [S26]: each is a defect, logged at ERROR ([layered-architecture.md](layered-architecture.md#decisions) LA22; U, 2026-11-30) | 500 | `INTERNAL` |
 
 ### Business-rule codes
