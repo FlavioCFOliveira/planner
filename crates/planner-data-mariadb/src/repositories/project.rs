@@ -7,8 +7,14 @@
 //! DA3).
 
 mod blockings;
+mod comments;
 mod mapping;
+mod tags;
+mod work_item_tags;
 mod work_items;
 
 pub use blockings::BlockingRepository;
+pub use comments::CommentRepository;
+pub use tags::TagRepository;
+pub use work_item_tags::WorkItemTagRepository;
 pub use work_items::WorkItemRepository;

@@ -1,0 +1,226 @@
+//! `TagRepository`: `planner_<project>`.`tags` (R C U D).
+//!
+//! A simple tag has no value: the domain's `None` is stored as `''` (`value` is `NOT NULL
+//! DEFAULT ''`, so that `uq_tags_name_value` also holds for simple tags) and read back as
+//! `None`. `color` is the 24-bit RGB value in `MEDIUMINT UNSIGNED`.
+
+use planner_data::capabilities::{
+    ICreateRepository, IDeleteRepository, IReadRepository, IRepository, IUpdateRepository,
+};
+use planner_data::error::DataError;
+use planner_data::page::{LockMode, Page, PageRequest};
+use planner_data::repositories::{ITagRepository, TagFilter};
+use planner_domain::entities::{NewTag, Tag};
+use planner_domain::ids::TagId;
+use planner_domain::values::{Color, LongText, ProjectName, TagName, TagValue};
+use sqlx::AssertSqlSafe;
+
+use super::mapping::{self, Tx, run};
+use crate::backend::MariaDb;
+use crate::pool::RuntimePool;
+use crate::repositories::base::project::tags as base;
+use crate::repositories::base::project_database;
+use crate::validation::{self, Value};
+
+/// The stored `value` of a simple tag.
+const NO_VALUE: &str = "";
+
+/// The MariaDB `ITagRepository` (LA2).
+#[derive(Debug, Clone)]
+pub struct TagRepository {
+    pool: RuntimePool,
+}
+
+impl TagRepository {
+    /// A repository running autocommit statements on `pool` (LA4).
+    #[must_use]
+    pub fn new(pool: RuntimePool) -> Self {
+        Self { pool }
+    }
+}
+
+fn entity(row: &base::Row) -> Result<Tag, DataError> {
+    let value = if row.value == NO_VALUE {
+        None
+    } else {
+        Some(TagValue::new(&row.value).map_err(mapping::corrupt)?)
+    };
+    Ok(Tag {
+        id: TagId::new(row.id),
+        name: TagName::new(&row.name).map_err(mapping::corrupt)?,
+        value,
+        color: row
+            .color
+            .map(Color::from_rgb)
+            .transpose()
+            .map_err(mapping::corrupt)?,
+        desc: row
+            .description
+            .as_deref()
+            .map(LongText::new)
+            .transpose()
+            .map_err(mapping::corrupt)?,
+    })
+}
+
+/// The stored `value` of `value`.
+fn stored_value(value: Option<&TagValue>) -> &str {
+    value.map_or(NO_VALUE, TagValue::as_str)
+}
+
+const fn key(id: TagId) -> base::Key {
+    base::Key { id: id.get() }
+}
+
+fn row(tag: &Tag) -> base::RowRef<'_> {
+    base::RowRef {
+        id: tag.id.get(),
+        name: tag.name.as_str(),
+        value: stored_value(tag.value.as_ref()),
+        color: tag.color.map(Color::rgb),
+        description: tag.desc.as_ref().map(LongText::as_str),
+    }
+}
+
+fn new_row(new: &NewTag) -> base::NewRef<'_> {
+    base::NewRef {
+        name: new.name().as_str(),
+        value: stored_value(new.value()),
+        color: new.color().map(Color::rgb),
+        description: new.desc().map(LongText::as_str),
+    }
+}
+
+impl IRepository for TagRepository {
+    type Scope = ProjectName;
+    type Id = TagId;
+    type Entity = Tag;
+    type Filter = TagFilter;
+}
+
+impl IReadRepository<MariaDb> for TagRepository {
+    async fn get(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        scope: &ProjectName,
+        id: &TagId,
+    ) -> Result<Option<Tag>, DataError> {
+        base::get(tx, &self.pool, scope, key(*id))
+            .await?
+            .map(|row| entity(&row))
+            .transpose()
+    }
+
+    async fn exists(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        scope: &ProjectName,
+        id: &TagId,
+    ) -> Result<bool, DataError> {
+        base::exists(tx, &self.pool, scope, key(*id)).await
+    }
+
+    async fn list(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        scope: &ProjectName,
+        _filter: &TagFilter,
+        page: &PageRequest<TagId>,
+    ) -> Result<Page<Tag, TagId>, DataError> {
+        let page = mapping::page_request(page, |id| key(*id));
+        let rows = base::list(tx, &self.pool, scope, &base::Filter, &page).await?;
+        mapping::page(rows, |row| entity(&row), |k| Ok(TagId::new(k.id)))
+    }
+
+    async fn get_locked(
+        &self,
+        tx: &mut Tx<'_>,
+        scope: &ProjectName,
+        id: &TagId,
+        mode: LockMode,
+    ) -> Result<Option<Tag>, DataError> {
+        base::get_locked(tx, scope, key(*id), mode)
+            .await?
+            .map(|row| entity(&row))
+            .transpose()
+    }
+
+    async fn list_locked(
+        &self,
+        tx: &mut Tx<'_>,
+        scope: &ProjectName,
+        _filter: &TagFilter,
+        mode: LockMode,
+    ) -> Result<Vec<Tag>, DataError> {
+        base::list_locked(tx, scope, &base::Filter, mode)
+            .await?
+            .iter()
+            .map(entity)
+            .collect()
+    }
+}
+
+impl ICreateRepository<MariaDb> for TagRepository {
+    type New = NewTag;
+
+    async fn create(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        scope: &ProjectName,
+        new: &NewTag,
+    ) -> Result<TagId, DataError> {
+        let id = base::create(tx, &self.pool, scope, &new_row(new)).await?;
+        Ok(TagId::new(id))
+    }
+}
+
+impl IUpdateRepository<MariaDb> for TagRepository {
+    async fn update(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        scope: &ProjectName,
+        entity: &Tag,
+    ) -> Result<bool, DataError> {
+        base::update(tx, &self.pool, scope, &row(entity)).await
+    }
+}
+
+impl IDeleteRepository<MariaDb> for TagRepository {
+    async fn delete(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        scope: &ProjectName,
+        id: &TagId,
+    ) -> Result<bool, DataError> {
+        base::delete(tx, &self.pool, scope, key(*id)).await
+    }
+}
+
+impl ITagRepository<MariaDb> for TagRepository {
+    async fn find_by_name_value(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        name: &TagName,
+        value: Option<&TagValue>,
+    ) -> Result<Option<Tag>, DataError> {
+        let value = stored_value(value);
+        let rules = &validation::project::TAGS;
+        validation::check(rules, "name", Value::Text(name.as_str()))?;
+        validation::check(rules, "value", Value::Text(value))?;
+        let db = project_database(project);
+        // `uq_tags_name_value`.
+        let row = run!(
+            sqlx::query_as::<_, base::Row>(AssertSqlSafe(format!(
+                "SELECT t.`id`, t.`name`, t.`value`, t.`color`, t.`description` \
+                 FROM {db}.`tags` AS t WHERE t.`name` = ? AND t.`value` = ?"
+            )))
+            .bind(name.as_str())
+            .bind(value),
+            fetch_optional,
+            tx,
+            self.pool
+        )?;
+        row.as_ref().map(entity).transpose()
+    }
+}
