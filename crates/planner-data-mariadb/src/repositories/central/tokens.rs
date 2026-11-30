@@ -15,7 +15,7 @@ use planner_domain::ids::{TokenId, UserId};
 use planner_domain::values::{CliDeviceId, TokenSecretHash};
 
 use super::mapping::{self, bytes, datetime, flag, stored};
-use super::{Tx, reborrow, token_grants};
+use super::{Tx, token_grants};
 use crate::backend::MariaDb;
 use crate::error_map::map_error;
 use crate::pool::RuntimePool;
@@ -167,6 +167,20 @@ impl TokenRepository {
         optional_entity(Some(tx), &self.pool, row).await
     }
 
+    /// The token whose `secret_hash` is `hash` (already validated), with its grants, both read
+    /// in `tx`.
+    async fn find_in(&self, tx: &mut Tx<'_>, hash: &[u8]) -> Result<Option<Token>, DataError> {
+        let query = sqlx::query_as!(
+            Row,
+            "SELECT t.`id` AS `id: u32`, t.`user_id` AS `user_id: u32`, t.`secret_hash`, t.`deviceid`, t.`issueddt`, \
+             t.`expiresdt`, t.`revoked` FROM `planner`.`tokens` AS t \
+             WHERE t.`secret_hash` = ?",
+            hash
+        );
+        let row = query.fetch_optional(&mut **tx).await.map_err(map_error)?;
+        optional_entity(Some(tx), &self.pool, row).await
+    }
+
     /// A page of tokens with their grants, all read in `tx`.
     async fn list_in(
         &self,
@@ -306,20 +320,21 @@ impl IUpdateRepository<MariaDb> for TokenRepository {
 impl ITokenRepository<MariaDb> for TokenRepository {
     async fn find_by_secret_hash(
         &self,
-        mut tx: Option<&mut Tx<'_>>,
+        tx: Option<&mut Tx<'_>>,
         secret_hash: &TokenSecretHash,
     ) -> Result<Option<Token>, DataError> {
         let hash = secret_hash.as_bytes().as_slice();
         validation::check(&TOKENS, "secret_hash", Value::Bytes(hash))?;
-        let query = sqlx::query_as!(
-            Row,
-            "SELECT t.`id` AS `id: u32`, t.`user_id` AS `user_id: u32`, t.`secret_hash`, t.`deviceid`, t.`issueddt`, \
-             t.`expiresdt`, t.`revoked` FROM `planner`.`tokens` AS t \
-             WHERE t.`secret_hash` = ?",
-            hash
-        );
-        let row = run!(query, reborrow(&mut tx), self.pool, fetch_optional)?;
-        optional_entity(tx, &self.pool, row).await
+        // As `get`: the token and its grants in one read-only transaction when the caller has
+        // none; the hash is checked first, so a refused input issues no statement (LA19).
+        if let Some(tx) = tx {
+            self.find_in(tx, hash).await
+        } else {
+            let mut ro = self.pool.begin_read_only().await?;
+            let token = self.find_in(&mut ro, hash).await?;
+            ro.commit().await.map_err(map_error)?;
+            Ok(token)
+        }
     }
 
     async fn revoke_all_of_user(

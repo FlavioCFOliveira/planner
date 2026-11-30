@@ -248,7 +248,7 @@ async fn failing_dml_step_leaves_data_and_step_unchanged_and_is_recorded() {
     assert_eq!(error.database, target);
     assert_eq!(error.migration, 1);
     assert_eq!(error.step, dml);
-    assert_eq!(error.step_kind, StepKind::Dml);
+    assert_eq!(error.step_kind, Some(StepKind::Dml));
     assert_eq!(error.statement, statements[0].replace("{project}", "fail"));
     assert_eq!(error.db_error_code, Some(1364));
     assert_eq!(error.sqlstate.as_deref(), Some("HY000"));
@@ -346,7 +346,7 @@ async fn dml_step_is_rolled_back_when_its_counter_update_fails() {
         .run_step(&target, 1, dml, UtcDateTime::now())
         .await
         .expect_err("the counter update misses");
-    assert_eq!(error.step_kind, StepKind::Dml);
+    assert_eq!(error.step_kind, Some(StepKind::Dml));
     assert_eq!(error.db_error_code, None);
     assert!(
         error.statement.contains("schema_version"),
@@ -735,6 +735,7 @@ async fn undeclared_migration_or_step_is_a_step_error_not_a_panic() {
         .expect_err("migration 999 is not in the catalogue");
     assert_eq!(error.database, target);
     assert_eq!((error.migration, error.step), (999, 0));
+    assert_eq!(error.step_kind, None);
     assert!(error.statement.is_empty(), "{}", error.statement);
     assert_eq!(
         (error.db_error_code, error.sqlstate.as_deref()),
@@ -748,6 +749,7 @@ async fn undeclared_migration_or_step_is_a_step_error_not_a_panic() {
         .await
         .expect_err("migration 1 has no such step");
     assert_eq!((error.migration, error.step), (1, steps));
+    assert_eq!(error.step_kind, None);
     assert!(error.statement.is_empty(), "{}", error.statement);
     assert!(
         error.message.contains(&format!("no step {steps}")),

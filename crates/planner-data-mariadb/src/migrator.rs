@@ -49,7 +49,7 @@ const SCHEMA_MIGRATIONS_TABLE: &str = "schema_migrations";
 ///
 /// `run_step` on a migration or step that is not in the catalogue of the target issues no
 /// statement and returns a [`MigrationStepError`] with an empty `statement`, no driver code and
-/// `step_kind` [`StepKind::Ddl`] (a step that does not exist has no kind; the message says so).
+/// no `step_kind` (a step that does not exist has no kind; the message says so).
 #[derive(Debug)]
 pub struct SchemaMigrator {
     connection: Mutex<MigrationConnection>,
@@ -223,7 +223,7 @@ impl ISchemaMigrator<MariaDb> for SchemaMigrator {
                 target,
                 migration,
                 step,
-                kind: StepKind::Ddl,
+                kind: None,
             }
             .error(String::new(), None, message)
         };
@@ -244,7 +244,7 @@ impl ISchemaMigrator<MariaDb> for SchemaMigrator {
             target,
             migration,
             step,
-            kind: definition.kind(),
+            kind: Some(definition.kind()),
         };
         let statements = RenderContext::new(target, &self.runtime_user, &self.runtime_host)
             .and_then(|context| definition.render(&context))
@@ -517,7 +517,8 @@ struct StepAt<'a> {
     target: &'a SchemaTarget,
     migration: u16,
     step: u16,
-    kind: StepKind,
+    /// `None` for a step that is not in the catalogue.
+    kind: Option<StepKind>,
 }
 
 impl StepAt<'_> {

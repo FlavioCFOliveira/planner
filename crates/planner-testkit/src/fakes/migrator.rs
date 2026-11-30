@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use planner_data::error::DataError;
 use planner_data::migrator::{
     CatalogueDescription, CatalogueKind, ISchemaMigrator, MigrationHistoryRow, MigrationKind,
-    MigrationStatus, MigrationStepError, SchemaState, SchemaTarget, StepKind, VersionedSchema,
+    MigrationStatus, MigrationStepError, SchemaState, SchemaTarget, VersionedSchema,
 };
 use planner_domain::time::UtcDateTime;
 
@@ -225,7 +225,8 @@ impl ISchemaMigrator<FakeBackend> for FakeSchemaMigrator {
             database: target.clone(),
             migration,
             step,
-            step_kind: StepKind::Ddl,
+            // The fake holds no step definitions, so it reports no kind.
+            step_kind: None,
             statement: String::new(),
             db_error_code: None,
             sqlstate: None,

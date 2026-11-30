@@ -154,8 +154,9 @@ pub struct MigrationStepError {
     pub migration: u16,
     /// The 0-based index of the failing step.
     pub step: u16,
-    /// The kind of the failing step.
-    pub step_kind: StepKind,
+    /// The kind of the failing step; `None` when the step is not in the catalogue (operations.md
+    /// Migration log: `step_kind` is then omitted).
+    pub step_kind: Option<StepKind>,
     /// The SQL text of the failing statement.
     pub statement: String,
     /// The driver error code, when the database returned one.

@@ -452,7 +452,7 @@ async fn mediumint_ids_above_255_round_trip() {
 
 #[tokio::test]
 async fn aggregate_reads_without_a_transaction_end_their_read_only_transaction() {
-    // NC5 (task #163): `get` and `list` with `tx = None` read the token and its grants in one
+    // NC5 (task #163): `get`, `list` and `find_by_secret_hash` with `tx = None` read the token and its grants in one
     // read-only transaction. It must end before the connection goes back to the pool: with a
     // single pooled connection, a later autocommit write runs on that same connection.
     let env = Env::central_with_pool_max(std::num::NonZeroU32::MIN).await;
@@ -481,6 +481,19 @@ async fn aggregate_reads_without_a_transaction_end_their_read_only_transaction()
         .expect("list");
     assert_eq!(ids(&listed.items), [t1]);
     assert_eq!(listed.items[0].grants().len(), 1);
+
+    let found = repo
+        .find_by_secret_hash(None, &TokenSecretHash::new([1; 32]))
+        .await
+        .expect("find")
+        .expect("exists");
+    assert_eq!((found.id, found.grants().len()), (t1, 1));
+    assert!(
+        repo.find_by_secret_hash(None, &TokenSecretHash::new([9; 32]))
+            .await
+            .expect("find missing")
+            .is_none()
+    );
 
     let t2 = repo
         .create(None, &S, &new_token(u, 2, at, &[(p, TokenLevel::Read)]))
