@@ -1309,25 +1309,44 @@ impl Board {
             .unwrap_or_default()
     }
 
-    /// The tag columns, mutable.
-    fn tag_columns_mut(&mut self) -> &mut [BoardColumn] {
-        let end = self.columns.len().saturating_sub(1);
-        self.columns.get_mut(1..end).unwrap_or_default()
-    }
-
-    /// Gives the tag columns from `from` (0-based among the tag columns) on the position
-    /// `index + 1 + shift`, where `index` is their index among the tag columns.
-    fn renumber_tag_columns(&mut self, from: usize, shift: usize) -> Result<(), EntityError> {
-        for (index, column) in self.tag_columns_mut().iter_mut().enumerate().skip(from) {
+    /// `tags` with the tag columns from `from` (0-based) on at position `index + 1 + shift`,
+    /// where `index` is their index in `tags`. Changes nothing on refusal.
+    fn renumbered(
+        tags: &[BoardColumn],
+        from: usize,
+        shift: usize,
+    ) -> Result<Vec<BoardColumn>, EntityError> {
+        let mut renumbered = tags.to_vec();
+        for (index, column) in renumbered.iter_mut().enumerate().skip(from) {
             column.position = Some(tag_position(index + shift)?);
         }
-        Ok(())
+        Ok(renumbered)
+    }
+
+    /// Replaces the tag columns with `tags` and returns those that existed before with another
+    /// position, with their new position, in column order.
+    fn replace_tag_columns(&mut self, tags: Vec<BoardColumn>) -> Vec<BoardColumn> {
+        let old = self.tag_columns();
+        let moved = tags
+            .iter()
+            .filter(|new| {
+                old.iter()
+                    .any(|column| column.id == new.id && column.position != new.position)
+            })
+            .copied()
+            .collect();
+        let mut columns = Vec::with_capacity(tags.len() + 2);
+        columns.extend(self.columns.first().copied());
+        columns.extend(tags);
+        columns.extend(self.columns.last().copied());
+        self.columns = columns;
+        moved
     }
 
     /// The tag column to create for `tag` at `index`, with position `index + 1` (FR-KBN-003,
-    /// FR-KBN-023). The tag columns from `index` on move up one position; the business layer
-    /// creates the returned column and updates them. The new column is not part of this board
-    /// until it is read back.
+    /// FR-KBN-023), and the existing columns whose position changed: the tag columns from
+    /// `index` on move up one position. The business layer creates the new column and updates
+    /// the moved ones. The new column is not part of this board until it is read back.
     ///
     /// `index` counts from 0 among the tag columns and accepts `0..=n`, where n is the number of
     /// tag columns: `0` puts the column first, n appends it after the last one.
@@ -1338,7 +1357,7 @@ impl Board {
         &mut self,
         tag: TagId,
         index: usize,
-    ) -> Result<NewBoardColumn, EntityError> {
+    ) -> Result<(NewBoardColumn, Vec<BoardColumn>), EntityError> {
         let tag_columns = self.tag_columns();
         check_new_tag(tag_columns, tag)?;
         if tag_columns.len() >= MAX_TAG_COLUMNS {
@@ -1351,22 +1370,24 @@ impl Board {
             });
         }
         let position = tag_position(index)?;
-        // Checked before any change: the shifted positions fit, as the column count is below
-        // MAX_TAG_COLUMNS.
-        tag_position(tag_columns.len())?;
-        self.renumber_tag_columns(index, 1)?;
-        Ok(NewBoardColumn {
+        let tags = Self::renumbered(tag_columns, index, 1)?;
+        let moved = self.replace_tag_columns(tags);
+        let new = NewBoardColumn {
             board: self.id,
             kind: BoardColumnKind::Tag(tag),
             position: Some(position),
-        })
+        };
+        Ok((new, moved))
     }
 
-    /// Removes a tag column (FR-KBN-003); the tag columns after it move down one position. The
-    /// business layer deletes the column and updates them. Refuses `open` and `closed`
-    /// (FR-KBN-002). A column not on the board is not found
-    /// ([`EntityError::BoardColumnNotOnBoard`], no requirement).
-    pub fn remove_tag_column(&mut self, column: BoardColumnId) -> Result<(), EntityError> {
+    /// Removes a tag column (FR-KBN-003) and returns the columns whose position changed: the
+    /// tag columns after it move down one position. The business layer deletes the column and
+    /// updates the moved ones. Refuses `open` and `closed` (FR-KBN-002). A column not on the
+    /// board is not found ([`EntityError::BoardColumnNotOnBoard`], no requirement).
+    pub fn remove_tag_column(
+        &mut self,
+        column: BoardColumnId,
+    ) -> Result<Vec<BoardColumn>, EntityError> {
         let Some(at) = self.tag_columns().iter().position(|c| c.id == column) else {
             return Err(if self.columns.iter().any(|c| c.id == column) {
                 EntityError::BoardFixedColumn(column)
@@ -1374,35 +1395,34 @@ impl Board {
                 EntityError::BoardColumnNotOnBoard(column)
             });
         };
-        // `at` indexes the tag columns, which start after `open`.
-        self.columns.remove(at + 1);
-        self.renumber_tag_columns(at, 0)
+        let mut tags = self.tag_columns().to_vec();
+        tags.remove(at);
+        let tags = Self::renumbered(&tags, at, 0)?;
+        Ok(self.replace_tag_columns(tags))
     }
 
     /// Sets the order of the tag columns and their positions 1…n (FR-KBN-023); `open` and
-    /// `closed` stay first and last (FR-KBN-002). The business layer updates each column whose
-    /// position changed. Refuses any `order` that is not a permutation of the board's tag
-    /// column ids.
-    pub fn reorder_tag_columns(&mut self, order: &[BoardColumnId]) -> Result<(), EntityError> {
+    /// `closed` stay first and last (FR-KBN-002). Returns the columns whose position changed,
+    /// for the business layer to update. Refuses any `order` that is not a permutation of the
+    /// board's tag column ids.
+    pub fn reorder_tag_columns(
+        &mut self,
+        order: &[BoardColumnId],
+    ) -> Result<Vec<BoardColumn>, EntityError> {
         let tag_columns = self.tag_columns();
         if order.len() != tag_columns.len() {
             return Err(EntityError::BoardOrderNotPermutation);
         }
-        let mut reordered = Vec::with_capacity(self.columns.len());
-        reordered.extend(self.columns.first().copied());
+        let mut reordered = Vec::with_capacity(order.len());
         for (i, id) in order.iter().enumerate() {
             let repeated = order.get(..i).is_some_and(|seen| seen.contains(id));
             match tag_columns.iter().find(|c| c.id == *id) {
-                Some(column) if !repeated => reordered.push(BoardColumn {
-                    position: Some(tag_position(i)?),
-                    ..*column
-                }),
+                Some(column) if !repeated => reordered.push(*column),
                 _ => return Err(EntityError::BoardOrderNotPermutation),
             }
         }
-        reordered.extend(self.columns.last().copied());
-        self.columns = reordered;
-        Ok(())
+        let tags = Self::renumbered(&reordered, 0, 0)?;
+        Ok(self.replace_tag_columns(tags))
     }
 }
 
