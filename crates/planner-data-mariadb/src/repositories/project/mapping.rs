@@ -85,3 +85,7 @@ pub(super) fn page<R, K, E, I>(
         next: page.next.map(id).transpose()?,
     })
 }
+
+/// The transaction of the backend, named through the trait so that its lifetime binds as in
+/// the capability-trait declarations (a lifetime inside a projection is early-bound).
+pub(super) type Tx<'c> = <crate::backend::MariaDb as planner_data::backend::IDataBackend>::Tx<'c>;

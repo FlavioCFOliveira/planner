@@ -6,7 +6,9 @@
 //! methods (R4). SQL names `` `planner_<project>`.`<table>` `` and is checked at runtime (DA2,
 //! DA3).
 
+mod blockings;
 mod mapping;
 mod work_items;
 
+pub use blockings::BlockingRepository;
 pub use work_items::WorkItemRepository;
