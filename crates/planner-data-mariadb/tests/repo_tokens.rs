@@ -449,3 +449,68 @@ async fn mediumint_ids_above_255_round_trip() {
     );
     env.commit(tx).await;
 }
+
+#[tokio::test]
+async fn aggregate_reads_without_a_transaction_end_their_read_only_transaction() {
+    // NC5 (task #163): `get` and `list` with `tx = None` read the token and its grants in one
+    // read-only transaction. It must end before the connection goes back to the pool: with a
+    // single pooled connection, a later autocommit write runs on that same connection.
+    let env = Env::central_with_pool_max(std::num::NonZeroU32::MIN).await;
+    let repo = TokenRepository::new(env.pool.clone());
+    let u = create_user(&env, "u").await;
+    let p = create_project(&env, "p").await;
+    let at = dt(2026, 11, 30, 10, 0, 0);
+    let t1 = issue(&env, &new_token(u, 1, at, &[(p, TokenLevel::Read)])).await;
+
+    let got = repo.get(None, &S, &t1).await.expect("get").expect("exists");
+    assert_eq!(got.grants().len(), 1);
+    assert!(
+        repo.get(None, &S, &TokenId::new(9_999).expect("in range"))
+            .await
+            .expect("get missing")
+            .is_none()
+    );
+    let listed = repo
+        .list(
+            None,
+            &S,
+            &TokenFilter::default(),
+            &page(None, 5, Order::Asc),
+        )
+        .await
+        .expect("list");
+    assert_eq!(ids(&listed.items), [t1]);
+    assert_eq!(listed.items[0].grants().len(), 1);
+
+    let t2 = repo
+        .create(None, &S, &new_token(u, 2, at, &[(p, TokenLevel::Read)]))
+        .await
+        .expect("autocommit write after the read-only reads");
+    assert!(repo.get(None, &S, &t2).await.expect("get").is_some());
+}
+
+#[tokio::test]
+async fn exhausted_id_space_names_the_table() {
+    // G1 (task #163): error 167 on the insert is `IdSpaceExhausted { table: "tokens" }`.
+    let env = Env::central().await;
+    let repo = TokenRepository::new(env.pool.clone());
+    let u = create_user(&env, "u").await;
+    let p = create_project(&env, "p").await;
+    support_repo::set_auto_increment(&env, "planner", "tokens", support_repo::MEDIUMINT_MAX).await;
+    let at = dt(2026, 11, 30, 10, 0, 0);
+    let last = repo
+        .create(None, &S, &new_token(u, 1, at, &[(p, TokenLevel::Read)]))
+        .await
+        .expect("last id");
+    assert_eq!(last.get(), support_repo::MEDIUMINT_MAX);
+    let result = repo
+        .create(None, &S, &new_token(u, 2, at, &[(p, TokenLevel::Read)]))
+        .await;
+    assert!(
+        matches!(
+            result,
+            Err(planner_data::error::DataError::IdSpaceExhausted { table: "tokens" })
+        ),
+        "{result:?}"
+    );
+}

@@ -104,6 +104,47 @@ async fn columns_of_range(
     )
 }
 
+impl BoardRepository {
+    /// The board `id` with its columns, both read in `tx`.
+    async fn get_in(
+        &self,
+        tx: &mut Tx<'_>,
+        scope: &ProjectName,
+        id: BoardId,
+    ) -> Result<Option<Board>, DataError> {
+        let Some(row) = base::get(Some(&mut *tx), &self.pool, scope, key(id)).await? else {
+            return Ok(None);
+        };
+        let columns = columns_of_range(Some(tx), &self.pool, scope, row.id, row.id).await?;
+        entity(&row, &columns).map(Some)
+    }
+
+    /// A page of boards with their columns, all read in `tx`.
+    async fn list_in(
+        &self,
+        tx: &mut Tx<'_>,
+        scope: &ProjectName,
+        page: &PageRequest<BoardId>,
+    ) -> Result<Page<Board, BoardId>, DataError> {
+        let request = mapping::page_request(page, |id| key(*id));
+        let rows = base::list(Some(&mut *tx), &self.pool, scope, &base::Filter, &request).await?;
+        // Without a filter, a keyset page holds every board between its first and last id, so
+        // one range read gives the columns of the whole page.
+        let ids = rows.items.iter().map(|r| r.id);
+        let columns = match (ids.clone().min(), ids.max()) {
+            (Some(first), Some(last)) => {
+                columns_of_range(Some(tx), &self.pool, scope, first, last).await?
+            }
+            _ => Vec::new(),
+        };
+        mapping::page(
+            rows,
+            |row| entity(&row, &columns),
+            |k| Ok(BoardId::new(k.id)),
+        )
+    }
+}
+
 impl IRepository for BoardRepository {
     type Scope = ProjectName;
     type Id = BoardId;
@@ -114,15 +155,20 @@ impl IRepository for BoardRepository {
 impl IReadRepository<MariaDb> for BoardRepository {
     async fn get(
         &self,
-        mut tx: Option<&mut Tx<'_>>,
+        tx: Option<&mut Tx<'_>>,
         scope: &ProjectName,
         id: &BoardId,
     ) -> Result<Option<Board>, DataError> {
-        let Some(row) = base::get(tx.as_deref_mut(), &self.pool, scope, key(*id)).await? else {
-            return Ok(None);
-        };
-        let columns = columns_of_range(tx, &self.pool, scope, row.id, row.id).await?;
-        entity(&row, &columns).map(Some)
+        // Without a caller transaction, the board and its columns are read in one read-only
+        // transaction, so a board deleted between the two reads is not seen without its columns.
+        if let Some(tx) = tx {
+            self.get_in(tx, scope, *id).await
+        } else {
+            let mut ro = self.pool.begin_read_only().await?;
+            let board = self.get_in(&mut ro, scope, *id).await?;
+            ro.commit().await.map_err(crate::error_map::map_error)?;
+            Ok(board)
+        }
     }
 
     async fn exists(
@@ -136,34 +182,22 @@ impl IReadRepository<MariaDb> for BoardRepository {
 
     async fn list(
         &self,
-        mut tx: Option<&mut Tx<'_>>,
+        tx: Option<&mut Tx<'_>>,
         scope: &ProjectName,
         _filter: &BoardFilter,
         page: &PageRequest<BoardId>,
     ) -> Result<Page<Board, BoardId>, DataError> {
-        let request = mapping::page_request(page, |id| key(*id));
-        let rows = base::list(
-            tx.as_deref_mut(),
-            &self.pool,
-            scope,
-            &base::Filter,
-            &request,
-        )
-        .await?;
-        // Without a filter, a keyset page holds every board between its first and last id, so
-        // one range read gives the columns of the whole page.
-        let ids = rows.items.iter().map(|r| r.id);
-        let columns = match (ids.clone().min(), ids.max()) {
-            (Some(first), Some(last)) => {
-                columns_of_range(tx, &self.pool, scope, first, last).await?
-            }
-            _ => Vec::new(),
-        };
-        mapping::page(
-            rows,
-            |row| entity(&row, &columns),
-            |k| Ok(BoardId::new(k.id)),
-        )
+        // As `get`: one read-only transaction when the caller has none. The page is checked
+        // first, so a refused `limit` issues no statement (LA19, R1).
+        crate::validation::check_limit(&crate::validation::project::BOARDS, page.limit)?;
+        if let Some(tx) = tx {
+            self.list_in(tx, scope, page).await
+        } else {
+            let mut ro = self.pool.begin_read_only().await?;
+            let boards = self.list_in(&mut ro, scope, page).await?;
+            ro.commit().await.map_err(crate::error_map::map_error)?;
+            Ok(boards)
+        }
     }
 
     async fn get_locked(

@@ -248,7 +248,7 @@ impl ICentralAuditLogRepository<MariaDb> for CentralAuditLogRepository {
              ORDER BY j.`n`",
             json
         );
-        run!(query, tx, self.pool, execute)?;
+        run!(query, tx, self.pool, execute, insert "audit_log")?;
         Ok(())
     }
 }

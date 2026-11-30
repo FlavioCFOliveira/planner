@@ -192,10 +192,17 @@ impl ISessionRepository<MariaDb> for SessionRepository {
         let hash = id.as_bytes().as_slice();
         validation::check(&SESSIONS, "id_hash", Value::Bytes(hash))?;
         validation::check(&SESSIONS, "lastseendt", Value::DateTime(lastseendt.get()))?;
+        // `ck_sessions_seen` is guarded in the statement (layered-architecture.md Repository
+        // catalogue): a session created after `lastseendt` is not matched, so the touch is
+        // refused (false) instead of failing on the CHECK. sqlx sets CLIENT_FOUND_ROWS by default
+        // (`MySqlConnectOptions::found_rows`), so `rows_affected` counts matched rows and a touch
+        // with the unchanged value still returns true.
         let query = sqlx::query!(
-            "UPDATE `planner`.`sessions` SET `lastseendt` = ? WHERE `id_hash` = ?",
+            "UPDATE `planner`.`sessions` SET `lastseendt` = ? \
+             WHERE `id_hash` = ? AND `createddt` <= ?",
             lastseendt.get(),
-            hash
+            hash,
+            lastseendt.get()
         );
         Ok(run!(query, tx, self.pool, execute)?.rows_affected() > 0)
     }

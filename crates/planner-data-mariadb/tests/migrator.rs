@@ -719,3 +719,74 @@ async fn provisioned_project_equals_one_migrated_from_migration_1() {
         built_dump
     );
 }
+
+#[tokio::test]
+async fn undeclared_migration_or_step_is_a_step_error_not_a_panic() {
+    // NC4 (task #163): the migrator refuses, it does not panic, and issues no statement.
+    let set = TestMariaDb::fresh_set().await;
+    let config = config(&set);
+    let migrator = migrator(&config).await;
+    setup_central(&migrator).await;
+    let target = SchemaTarget::Central;
+
+    let error = migrator
+        .run_step(&target, 999, 0, UtcDateTime::now())
+        .await
+        .expect_err("migration 999 is not in the catalogue");
+    assert_eq!(error.database, target);
+    assert_eq!((error.migration, error.step), (999, 0));
+    assert!(error.statement.is_empty(), "{}", error.statement);
+    assert_eq!(
+        (error.db_error_code, error.sqlstate.as_deref()),
+        (None, None)
+    );
+    assert!(error.message.contains("migration 999"), "{}", error.message);
+
+    let steps = steps_of(&migrator, &target, 1);
+    let error = migrator
+        .run_step(&target, 1, steps, UtcDateTime::now())
+        .await
+        .expect_err("migration 1 has no such step");
+    assert_eq!((error.migration, error.step), (1, steps));
+    assert!(error.statement.is_empty(), "{}", error.statement);
+    assert!(
+        error.message.contains(&format!("no step {steps}")),
+        "{}",
+        error.message
+    );
+
+    // Nothing was run: the schema is still at its expected version.
+    let schema = versioned(&migrator, &target).await;
+    assert_eq!((schema.version, schema.step), (CENTRAL_SCHEMA_VERSION, 0));
+}
+
+#[tokio::test]
+async fn over_long_failure_summary_is_recorded_cut_on_a_character_boundary() {
+    // NC1 (task #163): `last_error` is TEXT (65,535 bytes); D21 requires the failure to be
+    // recorded, so a longer summary is cut on a UTF-8 boundary instead of failing with 1406.
+    let set = TestMariaDb::fresh_set().await;
+    let config = config(&set);
+    let migrator = migrator(&config).await;
+    setup_central(&migrator).await;
+    let target = SchemaTarget::Central;
+
+    let summary = "é".repeat(40_000); // 80,000 bytes
+    migrator
+        .record_failure(&target, 1, &summary)
+        .await
+        .expect("record_failure");
+    let row = &versioned(&migrator, &target).await.history[0];
+    assert_eq!(row.status, MigrationStatus::Failed);
+    let stored = row.last_error.as_deref().expect("last_error recorded");
+    assert_eq!(stored.len(), 65_534);
+    assert!(summary.starts_with(stored));
+
+    // A summary that fits is stored unchanged.
+    let fits = "x".repeat(65_535);
+    migrator
+        .record_failure(&target, 1, &fits)
+        .await
+        .expect("record_failure");
+    let row = &versioned(&migrator, &target).await.history[0];
+    assert_eq!(row.last_error.as_deref(), Some(fits.as_str()));
+}

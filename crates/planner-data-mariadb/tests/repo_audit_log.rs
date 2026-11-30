@@ -8,6 +8,7 @@
 mod support_repo;
 
 use planner_data::capabilities::{CentralScope, ICreateRepository, IReadRepository};
+use planner_data::error::DataError;
 use planner_data::page::{LockMode, Order, PageRequest};
 use planner_data::repositories::{CentralAuditLogFilter, ICentralAuditLogRepository};
 use planner_data_mariadb::repositories::central::CentralAuditLogRepository;
@@ -325,4 +326,38 @@ async fn mediumint_values_above_255_round_trip() {
         let stored = repo.get(None, &S, &id).await.expect("get").expect("exists");
         assert_eq!((stored.user(), stored.entityid()), (new.user(), entityid));
     }
+}
+
+#[tokio::test]
+async fn exhausted_id_space_names_the_table() {
+    // G1 (task #163): error 167 on an insert is `IdSpaceExhausted` with the table of the
+    // repository, on the generated `create` and on the hand-written `create_many`.
+    let env = Env::central().await;
+    let repo = CentralAuditLogRepository::new(env.pool.clone());
+    // At the top of the `INT UNSIGNED` range, MariaDB 11.8 refuses the next insert with 167.
+    support_repo::set_auto_increment(&env, "planner", "audit_log", u32::MAX).await;
+    let at = dt(2026, 11, 30, 9, 30, 0);
+    let new = entry(
+        at,
+        "GUI",
+        AuditAction::Create,
+        PlatformAuditEntity::Project,
+        1,
+    );
+    let result = repo.create(None, &S, &new).await;
+    assert!(
+        matches!(
+            result,
+            Err(DataError::IdSpaceExhausted { table: "audit_log" })
+        ),
+        "{result:?}"
+    );
+    let result = repo.create_many(None, &[new]).await;
+    assert!(
+        matches!(
+            result,
+            Err(DataError::IdSpaceExhausted { table: "audit_log" })
+        ),
+        "{result:?}"
+    );
 }

@@ -270,7 +270,10 @@ pub trait ISessionRepository<B: IDataBackend>:
     + IUpdateRepository<B>
     + IDeleteRepository<B>
 {
-    /// Sets `lastseendt` of the session. Returns false when no session has this id.
+    /// Sets `lastseendt` of the session, only while it is not earlier than the session's
+    /// `createddt` (`ck_sessions_seen`, guarded in the statement). Returns false, and changes
+    /// nothing, when no session has this id or its `createddt` is later than `lastseendt`; a
+    /// touch with the unchanged value returns true.
     fn touch(
         &self,
         tx: Option<&mut B::Tx<'_>>,

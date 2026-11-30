@@ -20,9 +20,7 @@ use planner_domain::entities::Session;
 use planner_domain::ids::UserId;
 use planner_domain::time::UtcDateTime;
 use planner_domain::values::SessionIdHash;
-use support_repo::{
-    Env, assert_check, assert_fk, assert_invalid, assert_other, assert_unique, create_user, dt,
-};
+use support_repo::{Env, assert_fk, assert_invalid, assert_other, assert_unique, create_user, dt};
 
 const S: CentralScope = CentralScope;
 
@@ -120,10 +118,38 @@ async fn read_create_update_delete_and_specific_methods() {
             .map(|s| s.lastseendt()),
         Some(later)
     );
-    // touch writes one column, so the row rule is the database's: 4025 → CheckViolation.
-    assert_check(
-        repo.touch(None, &hash(3), dt(2026, 11, 29, 0, 0, 0)).await,
-        "ck_sessions_seen",
+    // G3 (task #163): `ck_sessions_seen` is guarded in the statement. A `lastseendt` earlier
+    // than `createddt` matches no row: refused (false), nothing changed, no CheckViolation.
+    assert!(
+        !repo
+            .touch(None, &hash(3), dt(2026, 11, 29, 0, 0, 0))
+            .await
+            .expect("touch before createddt")
+    );
+    assert_eq!(
+        repo.get(None, &S, &hash(3))
+            .await
+            .expect("get")
+            .map(|s| s.lastseendt()),
+        Some(later)
+    );
+    // The boundary: `lastseendt` equal to `createddt` matches.
+    assert!(
+        repo.touch(None, &hash(3), at)
+            .await
+            .expect("touch at createddt")
+    );
+    assert_eq!(
+        repo.get(None, &S, &hash(3))
+            .await
+            .expect("get")
+            .map(|s| s.lastseendt()),
+        Some(at)
+    );
+    assert!(
+        repo.touch(None, &hash(3), later)
+            .await
+            .expect("touch again")
     );
 
     // Pages on the BINARY(32) key, filter by user.

@@ -73,22 +73,36 @@ EXECUTE stmt;
 DEALLOCATE PREPARE stmt;
 
 -- Provisioning: every project database `planner_<project>`. `\_` matches a literal underscore,
--- so `planner\_%` does not match `planner` itself.
-SET @sql = CONCAT('GRANT CREATE, DROP, SELECT, INSERT, UPDATE, DELETE ON `planner\_%`.* TO ',
+-- so `planner\_%` does not match `planner` itself. ALTER: provisioning replays the project
+-- catalogue, including its `ALTER TABLE` steps (database-schema.md Privileges).
+SET @sql = CONCAT('GRANT CREATE, ALTER, DROP, SELECT, INSERT, UPDATE, DELETE ON `planner\_%`.* TO ',
                   QUOTE(@provisioning_user), '@', QUOTE(@account_host), ' WITH GRANT OPTION');
 PREPARE stmt FROM @sql;
 EXECUTE stmt;
 DEALLOCATE PREPARE stmt;
 
--- Migration: the central database and every project database.
-SET @sql = CONCAT('GRANT CREATE, ALTER, DROP, INDEX, SELECT, INSERT, UPDATE, DELETE ON `planner`.* TO ',
+-- Migration: the central database and every project database. No INDEX: migration steps add
+-- indexes with `ALTER TABLE ... ADD INDEX`, which needs ALTER (database-schema.md Privileges).
+SET @sql = CONCAT('GRANT CREATE, ALTER, DROP, SELECT, INSERT, UPDATE, DELETE ON `planner`.* TO ',
                   QUOTE(@migration_user), '@', QUOTE(@account_host), ' WITH GRANT OPTION');
 PREPARE stmt FROM @sql;
 EXECUTE stmt;
 DEALLOCATE PREPARE stmt;
 
-SET @sql = CONCAT('GRANT CREATE, ALTER, DROP, INDEX, SELECT, INSERT, UPDATE, DELETE ON `planner\_%`.* TO ',
+SET @sql = CONCAT('GRANT CREATE, ALTER, DROP, SELECT, INSERT, UPDATE, DELETE ON `planner\_%`.* TO ',
                   QUOTE(@migration_user), '@', QUOTE(@account_host), ' WITH GRANT OPTION');
+PREPARE stmt FROM @sql;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
+
+-- An account created by an earlier version of this script held INDEX: remove it. REVOKE of a
+-- privilege the database-level grant does not hold succeeds, so a re-run changes nothing.
+SET @sql = CONCAT('REVOKE INDEX ON `planner`.* FROM ', QUOTE(@migration_user), '@', QUOTE(@account_host));
+PREPARE stmt FROM @sql;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
+
+SET @sql = CONCAT('REVOKE INDEX ON `planner\_%`.* FROM ', QUOTE(@migration_user), '@', QUOTE(@account_host));
 PREPARE stmt FROM @sql;
 EXECUTE stmt;
 DEALLOCATE PREPARE stmt;

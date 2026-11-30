@@ -284,3 +284,114 @@ async fn table_grants_survive_drop_database_without_revoke() {
     assert_eq!(table_grant_rows(&mut root, PROJECT_DB).await, 0);
     provisioner.close().await.expect("close the provisioner");
 }
+
+/// The database-level privileges of `user`@`host`, as `(database, privilege, grantable)`
+/// sorted, from `information_schema.SCHEMA_PRIVILEGES`.
+async fn schema_privileges(
+    root: &mut sqlx::MySqlConnection,
+    user: &str,
+    host: &str,
+) -> Vec<(String, String, String)> {
+    let mut rows: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT TABLE_SCHEMA, PRIVILEGE_TYPE, IS_GRANTABLE \
+         FROM information_schema.SCHEMA_PRIVILEGES WHERE GRANTEE = ?",
+    )
+    .bind(format!("'{user}'@'{host}'"))
+    .fetch_all(&mut *root)
+    .await
+    .expect("read SCHEMA_PRIVILEGES");
+    rows.sort();
+    rows
+}
+
+/// `(database, privilege, "YES")` for each of `privileges`, sorted.
+fn expected(database: &str, privileges: &[&str]) -> Vec<(String, String, String)> {
+    let mut rows: Vec<_> = privileges
+        .iter()
+        .map(|p| (database.to_owned(), (*p).to_owned(), "YES".to_owned()))
+        .collect();
+    rows.sort();
+    rows
+}
+
+#[tokio::test]
+async fn provisioning_and_migration_accounts_hold_exactly_the_documented_privileges() {
+    // G2 (task #163; database-schema.md Privileges): provisioning has ALTER on `planner\_%`;
+    // the migration account has no INDEX. Every grant is WITH GRANT OPTION, so each
+    // privilege reads as grantable.
+    let set = TestMariaDb::fresh_set().await;
+    let mut root = root(&set).await;
+    let projects = r"planner\_%";
+
+    let provisioning =
+        schema_privileges(&mut root, &set.provisioning.user, &set.account_host).await;
+    assert_eq!(
+        provisioning,
+        expected(
+            projects,
+            &[
+                "CREATE", "ALTER", "DROP", "SELECT", "INSERT", "UPDATE", "DELETE"
+            ]
+        )
+    );
+
+    let migration = schema_privileges(&mut root, &set.migration.user, &set.account_host).await;
+    let migration_privileges = [
+        "CREATE", "ALTER", "DROP", "SELECT", "INSERT", "UPDATE", "DELETE",
+    ];
+    let mut both = expected("planner", &migration_privileges);
+    both.extend(expected(projects, &migration_privileges));
+    both.sort();
+    assert_eq!(migration, both);
+    assert!(
+        migration
+            .iter()
+            .all(|(_, privilege, _)| privilege != "INDEX")
+    );
+
+    // The runtime account holds no database-level privilege (D19).
+    assert_eq!(
+        schema_privileges(&mut root, &set.runtime.user, &set.account_host).await,
+        []
+    );
+}
+
+#[tokio::test]
+async fn provisioning_may_alter_and_migration_adds_indexes_with_alter_only() {
+    // G2 (task #163): ALTER permits `ALTER TABLE ... ADD INDEX` / `DROP INDEX` [S13]; without
+    // INDEX, `CREATE INDEX` is refused (D20 excludes it from migration steps).
+    let set = TestMariaDb::fresh_set().await;
+    build_schemas(&set).await;
+
+    let mut provisioning = connect(&set, &set.provisioning).await;
+    exec(
+        &mut provisioning,
+        "ALTER TABLE `planner_priv`.`audit_log` ADD INDEX ix_probe (deviceid)",
+    )
+    .await;
+    exec(
+        &mut provisioning,
+        "ALTER TABLE `planner_priv`.`audit_log` DROP INDEX ix_probe",
+    )
+    .await;
+
+    let mut migration = connect(&set, &set.migration).await;
+    for database in DATABASES {
+        exec(
+            &mut migration,
+            &format!("ALTER TABLE `{database}`.`audit_log` ADD INDEX ix_probe (deviceid)"),
+        )
+        .await;
+        exec(
+            &mut migration,
+            &format!("ALTER TABLE `{database}`.`audit_log` DROP INDEX ix_probe"),
+        )
+        .await;
+        let sql = format!("CREATE INDEX ix_probe ON `{database}`.`audit_log` (deviceid)");
+        assert_eq!(
+            try_exec(&mut migration, &sql).await,
+            Some(TABLE_ACCESS_DENIED),
+            "{sql}"
+        );
+    }
+}

@@ -41,6 +41,12 @@ pub enum DataError {
     Retryable,
     /// No pooled connection within the acquire timeout (DA7).
     PoolExhausted,
+    /// The `AUTO_INCREMENT` counter of `table` is exhausted: no id is left for a new row
+    /// (database-schema.md D2; MariaDB error 167).
+    IdSpaceExhausted {
+        /// Table of the repository that issued the insert.
+        table: &'static str,
+    },
     /// Any other error, including an out-of-range value.
     Other(Box<dyn Error + Send + Sync>),
 }
@@ -85,6 +91,9 @@ impl fmt::Display for DataError {
             }
             Self::Retryable => f.write_str("retryable transaction conflict"),
             Self::PoolExhausted => f.write_str("connection pool exhausted"),
+            Self::IdSpaceExhausted { table } => {
+                write!(f, "id space of table {table} exhausted")
+            }
             Self::Other(source) => write!(f, "data layer error: {source}"),
         }
     }

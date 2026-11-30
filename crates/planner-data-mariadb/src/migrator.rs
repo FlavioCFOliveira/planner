@@ -35,6 +35,7 @@ use crate::catalogue::{
 use crate::config::MariaDbConfig;
 use crate::error_map::map_error;
 use crate::pool::MigrationConnection;
+use crate::validation::{self, TableRules, Value};
 
 /// Name of the version table (D15).
 const SCHEMA_VERSION_TABLE: &str = "schema_version";
@@ -46,11 +47,9 @@ const SCHEMA_MIGRATIONS_TABLE: &str = "schema_migrations";
 /// The connection is serialised by an async mutex: the trait takes `&self`, and the Maintenance
 /// unit calls the operations one after the other.
 ///
-/// # Panics
-///
-/// `run_step` panics when the migration or the step is not in the catalogue of the target: the
-/// caller runs only what [`ISchemaMigrator::catalogue`] declares, and a [`MigrationStepError`]
-/// cannot describe a step that does not exist.
+/// `run_step` on a migration or step that is not in the catalogue of the target issues no
+/// statement and returns a [`MigrationStepError`] with an empty `statement`, no driver code and
+/// `step_kind` [`StepKind::Ddl`] (a step that does not exist has no kind; the message says so).
 #[derive(Debug)]
 pub struct SchemaMigrator {
     connection: Mutex<MigrationConnection>,
@@ -187,6 +186,8 @@ impl ISchemaMigrator<MariaDb> for SchemaMigrator {
     ) -> Result<(), DataError> {
         let database = database_name(target);
         let entry = find_migration(target, migration).ok_or_else(|| unknown(target, migration))?;
+        let checksum = entry.checksum_hex();
+        check_history_row(history_rules(target), entry, &checksum, at)?;
         let mut guard = self.connection.lock().await;
         let mut tx = guard.inner_mut().begin().await.map_err(map_error)?;
         sqlx::query(AssertSqlSafe(format!(
@@ -200,7 +201,7 @@ impl ISchemaMigrator<MariaDb> for SchemaMigrator {
         .bind(entry.number)
         .bind(entry.name)
         .bind(entry.app_version)
-        .bind(entry.checksum_hex())
+        .bind(checksum)
         .bind(at.get())
         .execute(&mut *tx)
         .await
@@ -215,19 +216,30 @@ impl ISchemaMigrator<MariaDb> for SchemaMigrator {
         step: u16,
         at: UtcDateTime,
     ) -> Result<(), MigrationStepError> {
-        let entry = find_migration(target, migration).unwrap_or_else(|| {
-            panic!(
-                "run_step: migration {migration} is not in the catalogue of {}; the caller runs \
-                 only the migrations that catalogue() declares",
+        // A step the catalogue does not declare is a defect of the caller, reported as a step
+        // error rather than a panic; it has no kind and no statement.
+        let undeclared = |message: String| {
+            StepAt {
+                target,
+                migration,
+                step,
+                kind: StepKind::Ddl,
+            }
+            .error(String::new(), None, message)
+        };
+        let entry = find_migration(target, migration).ok_or_else(|| {
+            undeclared(format!(
+                "migration {migration} is not in the catalogue of {}",
                 database_name(target)
-            )
-        });
-        let definition = entry.steps.get(usize::from(step)).unwrap_or_else(|| {
-            panic!(
-                "run_step: migration {migration} has no step {step}; the caller runs only the \
-                 steps that catalogue() declares"
-            )
-        });
+            ))
+        })?;
+        let definition = entry.steps.get(usize::from(step)).ok_or_else(|| {
+            undeclared(format!(
+                "migration {migration} of {} has no step {step} (it has {})",
+                database_name(target),
+                entry.steps.len()
+            ))
+        })?;
         let at_step = StepAt {
             target,
             migration,
@@ -356,6 +368,13 @@ impl ISchemaMigrator<MariaDb> for SchemaMigrator {
         summary: &str,
     ) -> Result<(), DataError> {
         let database = database_name(target);
+        // D21 requires the failure to be recorded, so a summary longer than `last_error` holds
+        // (TEXT, 65,535 bytes) is cut on a UTF-8 boundary rather than refused; the full text is
+        // in the `migration_failed` log line (operations.md Migration log).
+        let summary = truncate_bytes(summary, LAST_ERROR_MAX_BYTES);
+        let rules = history_rules(target);
+        validation::check(rules, "version", Value::Unsigned(migration.into()))?;
+        validation::check(rules, "last_error", Value::Text(summary))?;
         let mut guard = self.connection.lock().await;
         // D21: a new transaction, after run_step rolled back its own.
         let mut tx = guard.inner_mut().begin().await.map_err(map_error)?;
@@ -414,6 +433,44 @@ pub(crate) fn bookkeeping_tables(database: &str) -> [String; 2] {
 ) ENGINE=InnoDB"
         ),
     ]
+}
+
+/// `schema_migrations.last_error` is `TEXT`: at most 65,535 bytes (database-schema.md D21;
+/// layered-architecture.md Data validation).
+const LAST_ERROR_MAX_BYTES: usize = 65_535;
+
+/// The longest prefix of `text` of at most `max` bytes that ends on a character boundary.
+fn truncate_bytes(text: &str, max: usize) -> &str {
+    &text[..text.floor_char_boundary(max)]
+}
+
+/// The generated rules of `schema_migrations` in `target`'s database (LA19, CG6).
+fn history_rules(target: &SchemaTarget) -> &'static TableRules {
+    match target {
+        SchemaTarget::Central => &validation::central::SCHEMA_MIGRATIONS,
+        SchemaTarget::Project(_) => &validation::project::SCHEMA_MIGRATIONS,
+    }
+}
+
+/// Checks the values of a `schema_migrations` row for `migration`, before any statement (LA19):
+/// `version`, `name` (`VARCHAR(100)`), `app_version` (`VARCHAR(32)`), `checksum` (`CHAR(64)`)
+/// and `startdt`. Shared with the baseline rows of project provisioning.
+pub(crate) fn check_history_row(
+    rules: &'static TableRules,
+    migration: &CatalogueMigration,
+    checksum: &str,
+    startdt: UtcDateTime,
+) -> Result<(), DataError> {
+    validation::check_row(
+        rules,
+        &[
+            ("version", Value::Unsigned(migration.number.into())),
+            ("name", Value::Text(migration.name)),
+            ("app_version", Value::Text(migration.app_version)),
+            ("checksum", Value::Text(checksum)),
+            ("startdt", Value::DateTime(startdt.get())),
+        ],
+    )
 }
 
 /// The catalogue migrations of `target`'s kind.
@@ -710,3 +767,82 @@ impl fmt::Display for StateMismatch {
 }
 
 impl Error for StateMismatch {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::validation::RULE_MAX_LENGTH;
+
+    fn refused_column(result: Result<(), DataError>) -> Option<(&'static str, &'static str)> {
+        match result.err()? {
+            DataError::InvalidInput { column, rule, .. } => Some((column, rule)),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn truncation_keeps_whole_characters() {
+        assert_eq!(truncate_bytes("abc", 5), "abc");
+        assert_eq!(truncate_bytes("abc", 2), "ab");
+        // "é" is 2 bytes: a cut inside it falls back to the previous boundary.
+        assert_eq!(truncate_bytes("aé", 2), "a");
+        let long = "é".repeat(40_000);
+        let cut = truncate_bytes(&long, LAST_ERROR_MAX_BYTES);
+        assert_eq!(cut.len(), 65_534);
+        assert!(long.starts_with(cut));
+    }
+
+    #[test]
+    fn history_rows_are_checked_against_the_column_lengths() {
+        let at = UtcDateTime::now();
+        let valid = &CENTRAL_CATALOGUE[0];
+        for rules in [
+            &validation::central::SCHEMA_MIGRATIONS,
+            &validation::project::SCHEMA_MIGRATIONS,
+        ] {
+            assert!(check_history_row(rules, valid, &valid.checksum_hex(), at).is_ok());
+            let long_name = CatalogueMigration {
+                name: "n".repeat(101).leak(),
+                ..*valid
+            };
+            assert_eq!(
+                refused_column(check_history_row(
+                    rules,
+                    &long_name,
+                    &valid.checksum_hex(),
+                    at
+                )),
+                Some(("name", RULE_MAX_LENGTH))
+            );
+            let long_version = CatalogueMigration {
+                app_version: "1".repeat(33).leak(),
+                ..*valid
+            };
+            assert_eq!(
+                refused_column(check_history_row(
+                    rules,
+                    &long_version,
+                    &valid.checksum_hex(),
+                    at
+                )),
+                Some(("app_version", RULE_MAX_LENGTH))
+            );
+            assert_eq!(
+                refused_column(check_history_row(rules, valid, &"0".repeat(65), at)),
+                Some(("checksum", RULE_MAX_LENGTH))
+            );
+        }
+    }
+
+    #[test]
+    fn last_error_holds_at_most_the_text_length() {
+        let rules = &validation::central::SCHEMA_MIGRATIONS;
+        let fits = "x".repeat(LAST_ERROR_MAX_BYTES);
+        assert!(validation::check(rules, "last_error", Value::Text(&fits)).is_ok());
+        let over = "x".repeat(LAST_ERROR_MAX_BYTES + 1);
+        assert_eq!(
+            refused_column(validation::check(rules, "last_error", Value::Text(&over))),
+            Some(("last_error", RULE_MAX_LENGTH))
+        );
+    }
+}

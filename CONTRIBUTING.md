@@ -29,7 +29,7 @@ docker compose -f dev/compose.yaml down           # stop (add -v to drop the dat
 
 | Service | Address | Credentials |
 |---------|---------|-------------|
-| MariaDB | `127.0.0.1:3306` (set `PLANNER_DEV_DB_PORT` to publish another host port) | `root` / `dev-root`; database `planner` created by the accounts script below |
+| MariaDB | `127.0.0.1:3307`, published on the loopback address only (set `PLANNER_DEV_DB_PORT` to publish another host port) | `root` / `dev-root`; database `planner` created by the accounts script below |
 | Keycloak | `http://localhost:8180` (admin console: `/admin`) | admin `admin` / `admin`; realm `planner` users `admin1`, `ana`, `bruno`, `long-name`, each with password `<user>-pass` |
 
 Server configuration: copy [`dev/planner.env.example`](dev/planner.env.example) to `dev/planner.env` (git-ignored). The variables are documented in [operations.md](docs/technical-spec/operations.md#configuration).
@@ -106,7 +106,7 @@ The same commands run in CI ([`.github/workflows/ci.yml`](.github/workflows/ci.y
 | CI workflow | `actionlint .github/workflows/ci.yml` | — |
 | OCI image | `docker build -t planner:dev .` | — |
 
-Builds never need a database: [`.cargo/config.toml`](.cargo/config.toml) sets `SQLX_OFFLINE=true`. The two `sqlx` targets and the two `tpl-context` targets need a running MariaDB and `DATABASE_URL`, for example `export DATABASE_URL=mysql://root:dev-root@127.0.0.1:3306/planner`.
+Builds never need a database: [`.cargo/config.toml`](.cargo/config.toml) sets `SQLX_OFFLINE=true`. The two `sqlx` targets and the two `tpl-context` targets need a running MariaDB and `DATABASE_URL`, for example `export DATABASE_URL=mysql://root:dev-root@127.0.0.1:3307/planner`.
 
 ## Crates
 

@@ -238,3 +238,75 @@ async fn read_create_update_delete_with_columns() {
             .items,
     );
 }
+
+#[tokio::test]
+async fn aggregate_reads_without_a_transaction_end_their_read_only_transaction() {
+    // NC5 (task #163): `get` and `list` with `tx = None` read the board and its columns in one
+    // read-only transaction, which ends before the connection goes back to the pool: with a
+    // single pooled connection, a later autocommit write runs on that same connection.
+    let env = Env::central_with_pool_max(std::num::NonZeroU32::MIN).await;
+    let p = env.provision("p").await;
+    let repo = BoardRepository::new(env.pool.clone());
+    let ta = create_tag(&env, &p, "ta").await;
+    let b1 = create_board(&env, &p, "Board", &[ta]).await;
+
+    let got = repo.get(None, &p, &b1).await.expect("get").expect("exists");
+    assert_eq!(got.columns().len(), 3);
+    assert!(
+        repo.get(None, &p, &BoardId::new(999))
+            .await
+            .expect("get missing")
+            .is_none()
+    );
+    let listed = repo
+        .list(None, &p, &BoardFilter {}, &page(None, 5, Order::Asc))
+        .await
+        .expect("list");
+    assert_eq!(listed.items, [got]);
+
+    let mut renamed = listed.items[0].clone();
+    renamed.name = Name200::new("Renamed").expect("valid");
+    assert!(
+        repo.update(None, &p, &renamed)
+            .await
+            .expect("autocommit write after the read-only reads")
+    );
+    assert_eq!(
+        repo.get(None, &p, &b1)
+            .await
+            .expect("get")
+            .map(|b| b.name.as_str().to_owned()),
+        Some("Renamed".to_owned())
+    );
+}
+
+#[tokio::test]
+async fn exhausted_id_space_names_the_table() {
+    // G1 (task #163): error 167 on the insert is `IdSpaceExhausted { table: "boards" }`.
+    let (env, p) = Env::project().await;
+    let repo = BoardRepository::new(env.pool.clone());
+    support_repo::set_auto_increment(&env, &support_repo::database(&p), "boards", 65_535).await;
+    let last = repo
+        .create(
+            None,
+            &p,
+            &NewBoard::new(Name200::new("Last").expect("valid"), []).expect("valid"),
+        )
+        .await
+        .expect("last id");
+    assert_eq!(last, BoardId::new(65_535));
+    let result = repo
+        .create(
+            None,
+            &p,
+            &NewBoard::new(Name200::new("Over").expect("valid"), []).expect("valid"),
+        )
+        .await;
+    assert!(
+        matches!(
+            result,
+            Err(planner_data::error::DataError::IdSpaceExhausted { table: "boards" })
+        ),
+        "{result:?}"
+    );
+}

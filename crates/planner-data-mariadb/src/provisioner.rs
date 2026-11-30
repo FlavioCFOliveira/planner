@@ -22,8 +22,9 @@ use crate::catalogue::{
 };
 use crate::config::MariaDbConfig;
 use crate::error_map::map_error;
-use crate::migrator::{bookkeeping_tables, database_name};
+use crate::migrator::{bookkeeping_tables, check_history_row, database_name};
 use crate::pool::ProvisioningConnection;
+use crate::validation::{self, Value};
 
 /// The project provisioner over one provisioning connection (DA1).
 ///
@@ -62,6 +63,29 @@ impl IProjectProvisioner<MariaDb> for ProjectProvisioner {
     async fn create(&self, project: &ProjectName, at: UtcDateTime) -> Result<(), DataError> {
         let target = SchemaTarget::Project(project.clone());
         let database = database_name(&target);
+        let migrations = PROJECT_CATALOGUE
+            .iter()
+            .filter(|migration| migration.number <= PROJECT_SCHEMA_VERSION);
+        // The bookkeeping values are checked before the first statement (LA19), so a refusal
+        // creates nothing.
+        validation::check(
+            &validation::project::SCHEMA_VERSION,
+            "version",
+            Value::Unsigned(PROJECT_SCHEMA_VERSION.into()),
+        )?;
+        validation::check(
+            &validation::project::SCHEMA_VERSION,
+            "applieddt",
+            Value::DateTime(at.get()),
+        )?;
+        for migration in migrations.clone() {
+            check_history_row(
+                &validation::project::SCHEMA_MIGRATIONS,
+                migration,
+                &migration.checksum_hex(),
+                at,
+            )?;
+        }
         let context = RenderContext::new(&target, &self.runtime_user, &self.runtime_host)
             .map_err(|error| DataError::Other(Box::new(error)))?;
         let mut guard = self.connection.lock().await;
@@ -75,9 +99,6 @@ impl IProjectProvisioner<MariaDb> for ProjectProvisioner {
 
         // The schema of the expected version, built from the catalogue steps (Project creation):
         // tables, the `project_settings` row and the runtime grants.
-        let migrations = PROJECT_CATALOGUE
-            .iter()
-            .filter(|migration| migration.number <= PROJECT_SCHEMA_VERSION);
         for migration in migrations.clone() {
             for step in migration.steps {
                 let statements = step

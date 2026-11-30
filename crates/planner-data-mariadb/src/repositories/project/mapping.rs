@@ -14,6 +14,9 @@ use sqlx::types::time::{Date, PrimitiveDateTime};
 
 /// Runs `$query` with `$method` in the transaction `$tx` when it is `Some`, otherwise on a
 /// pooled connection of `$pool` (LA4), and maps the driver error (LA13).
+///
+/// With `insert $table`, the statement is an `INSERT` into `$table`, whose exhausted
+/// `AUTO_INCREMENT` counter maps to `IdSpaceExhausted` (D2).
 macro_rules! run {
     ($query:expr, $method:ident, $tx:expr, $pool:expr) => {{
         let query = $query;
@@ -22,6 +25,14 @@ macro_rules! run {
             None => query.$method($pool.inner()).await,
         }
         .map_err(crate::error_map::map_error)
+    }};
+    ($query:expr, $method:ident, $tx:expr, $pool:expr, insert $table:expr) => {{
+        let query = $query;
+        match $tx {
+            Some(tx) => query.$method(&mut **tx).await,
+            None => query.$method($pool.inner()).await,
+        }
+        .map_err(|error| crate::error_map::map_insert_error($table, error))
     }};
 }
 pub(super) use run;

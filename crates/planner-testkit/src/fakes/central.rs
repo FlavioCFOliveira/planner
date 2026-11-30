@@ -1098,7 +1098,14 @@ impl ISessionRepository<FakeBackend> for FakeSessionRepository {
     ) -> Result<bool, DataError> {
         self.faults.check()?;
         self.data.write(tx, |state| {
-            let Some(stored) = state.central.sessions.rows.get_mut(id.as_bytes()) else {
+            // As the MariaDB statement: a session created after `lastseendt` is not matched.
+            let Some(stored) = state
+                .central
+                .sessions
+                .rows
+                .get_mut(id.as_bytes())
+                .filter(|stored| stored.createddt() <= lastseendt)
+            else {
                 return Ok(false);
             };
             *stored = session_seen(stored, lastseendt);

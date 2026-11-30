@@ -58,6 +58,22 @@ impl RuntimePool {
         &self.inner
     }
 
+    /// Begins a read-only transaction on a pooled connection, for an aggregate read with no
+    /// caller transaction: its statements read one snapshot (REPEATABLE READ, the server
+    /// default), so the parts of the aggregate are consistent with each other.
+    ///
+    /// # Errors
+    ///
+    /// The mapped driver error, including `PoolExhausted` (DA7).
+    pub(crate) async fn begin_read_only(
+        &self,
+    ) -> Result<sqlx::Transaction<'static, sqlx::MySql>, DataError> {
+        self.inner
+            .begin_with("START TRANSACTION READ ONLY")
+            .await
+            .map_err(map_error)
+    }
+
     /// Closes the pool: waits for the connections in use to return, then closes every
     /// connection.
     pub async fn close(&self) {

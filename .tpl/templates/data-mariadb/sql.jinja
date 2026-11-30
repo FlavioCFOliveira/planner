@@ -273,7 +273,7 @@ pub async fn list_locked(
 {%- if ns.ai is not none %}
 
 /// Inserts `new` into `{{ table.name }}` after validating it (R7) and returns its `{{ ns.ai.name }}` (R6,
-/// DM3).
+/// DM3). An exhausted `AUTO_INCREMENT` counter is `IdSpaceExhausted` (D2).
 pub async fn create(
     {{ txp }}{{ projp }}
     new: &NewRef{{ "<'_>" if ns.new_ref }},
@@ -285,7 +285,11 @@ pub async fn create(
 {%- set ins_ns = namespace(b=[]) %}
 {%- for c in selns.ins %}{% set ins_ns.b = ins_ns.b + ["new." ~ c] %}{% endfor %}
     let query = {{ query("plain", insert, ins_ns.b) }};
-    let done = {{ run("execute") }}?;
+    let done = match tx {
+        Some(tx) => query.execute(&mut **tx).await,
+        None => query.execute(pool.inner()).await,
+    }
+    .map_err(|error| crate::error_map::map_insert_error("{{ table.name }}", error))?;
     crate::repositories::base::inserted_id(done.last_insert_id())
 }
 {%- else %}

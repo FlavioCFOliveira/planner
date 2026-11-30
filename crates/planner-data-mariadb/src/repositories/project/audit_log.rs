@@ -178,7 +178,7 @@ impl IProjectAuditLogRepository<MariaDb> for ProjectAuditLogRepository {
                     .bind(row.entity)
                     .bind(row.entityid);
             }
-            run!(query, execute, tx.as_deref_mut(), self.pool)?;
+            run!(query, execute, tx.as_deref_mut(), self.pool, insert "audit_log")?;
         }
         Ok(())
     }

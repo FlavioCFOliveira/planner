@@ -463,8 +463,9 @@ mod tests {
             statements.last().map(String::as_str),
             Some("SET @sql = NULL")
         );
-        // Check block, CREATE DATABASE, 6 × (SET, PREPARE, EXECUTE, DEALLOCATE), final SET.
-        assert_eq!(statements.len(), 2 + 6 * 4 + 1);
+        // Check block, CREATE DATABASE, 8 × (SET, PREPARE, EXECUTE, DEALLOCATE): 3 CREATE USER,
+        // 3 GRANT, 2 REVOKE INDEX; final SET.
+        assert_eq!(statements.len(), 2 + 8 * 4 + 1);
         assert!(statements.iter().all(|s| !s.contains("DELIMITER")));
     }
 

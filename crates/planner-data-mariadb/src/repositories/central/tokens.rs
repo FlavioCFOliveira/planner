@@ -160,6 +160,29 @@ async fn revoke_all(tx: &mut Tx<'_>, user: u32) -> Result<Vec<TokenId>, DataErro
     ids.into_iter().map(token_id).collect()
 }
 
+impl TokenRepository {
+    /// The token `id` with its grants, both read in `tx`.
+    async fn get_in(&self, tx: &mut Tx<'_>, id: TokenId) -> Result<Option<Token>, DataError> {
+        let row = base::get(Some(&mut *tx), &self.pool, key(id)).await?;
+        optional_entity(Some(tx), &self.pool, row).await
+    }
+
+    /// A page of tokens with their grants, all read in `tx`.
+    async fn list_in(
+        &self,
+        tx: &mut Tx<'_>,
+        filter: &TokenFilter,
+        page: &PageRequest<TokenId>,
+    ) -> Result<Page<Token, TokenId>, DataError> {
+        let request = mapping::request(page, |id| key(*id));
+        let rows = base::list(Some(&mut *tx), &self.pool, &self::filter(filter), &request).await?;
+        Ok(Page {
+            items: entities(Some(tx), &self.pool, &rows.items).await?,
+            next: rows.next.map(|k| token_id(k.id)).transpose()?,
+        })
+    }
+}
+
 impl IRepository for TokenRepository {
     type Scope = CentralScope;
     type Id = TokenId;
@@ -170,12 +193,20 @@ impl IRepository for TokenRepository {
 impl IReadRepository<MariaDb> for TokenRepository {
     async fn get(
         &self,
-        mut tx: Option<&mut Tx<'_>>,
+        tx: Option<&mut Tx<'_>>,
         _scope: &CentralScope,
         id: &TokenId,
     ) -> Result<Option<Token>, DataError> {
-        let row = base::get(reborrow(&mut tx), &self.pool, key(*id)).await?;
-        optional_entity(tx, &self.pool, row).await
+        // Without a caller transaction, the token and its grants are read in one read-only
+        // transaction, so the two reads see the same snapshot.
+        if let Some(tx) = tx {
+            self.get_in(tx, *id).await
+        } else {
+            let mut ro = self.pool.begin_read_only().await?;
+            let token = self.get_in(&mut ro, *id).await?;
+            ro.commit().await.map_err(map_error)?;
+            Ok(token)
+        }
     }
 
     async fn exists(
@@ -189,23 +220,22 @@ impl IReadRepository<MariaDb> for TokenRepository {
 
     async fn list(
         &self,
-        mut tx: Option<&mut Tx<'_>>,
+        tx: Option<&mut Tx<'_>>,
         _scope: &CentralScope,
         filter: &TokenFilter,
         page: &PageRequest<TokenId>,
     ) -> Result<Page<Token, TokenId>, DataError> {
-        let request = mapping::request(page, |id| key(*id));
-        let rows = base::list(
-            reborrow(&mut tx),
-            &self.pool,
-            &self::filter(filter),
-            &request,
-        )
-        .await?;
-        Ok(Page {
-            items: entities(tx, &self.pool, &rows.items).await?,
-            next: rows.next.map(|k| token_id(k.id)).transpose()?,
-        })
+        // As `get`: one read-only transaction when the caller has none. The page is checked
+        // first, so a refused `limit` issues no statement (LA19, R1).
+        validation::check_limit(&TOKENS, page.limit)?;
+        if let Some(tx) = tx {
+            self.list_in(tx, filter, page).await
+        } else {
+            let mut ro = self.pool.begin_read_only().await?;
+            let tokens = self.list_in(&mut ro, filter, page).await?;
+            ro.commit().await.map_err(map_error)?;
+            Ok(tokens)
+        }
     }
 
     async fn get_locked(
