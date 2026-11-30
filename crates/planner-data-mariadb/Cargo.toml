@@ -20,4 +20,5 @@ tokio = { workspace = true, features = ["sync", "time"] }
 
 [dev-dependencies]
 planner-testkit.workspace = true
+time.workspace = true
 tokio = { workspace = true, features = ["macros", "rt"] }

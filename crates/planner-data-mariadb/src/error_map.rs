@@ -197,6 +197,56 @@ mod tests {
     }
 
     #[test]
+    fn deadlock_snapshot_conflict_and_lock_wait_timeout_are_retryable() {
+        let retryable = format!("{:?}", Some(DataError::Retryable));
+        assert_eq!(
+            mapped(
+                1213,
+                "Deadlock found when trying to get lock; try restarting transaction"
+            ),
+            retryable
+        );
+        assert_eq!(
+            mapped(1020, "Record has changed since last read in table 'users'"),
+            retryable
+        );
+        assert_eq!(
+            mapped(
+                1205,
+                "Lock wait timeout exceeded; try restarting transaction"
+            ),
+            retryable
+        );
+    }
+
+    #[test]
+    fn out_of_range_value_is_other() {
+        // 1264 (and any unlisted number) is not attributed: `map_error` returns `Other`.
+        assert_eq!(
+            mapped(1264, "Out of range value for column 'entityid' at row 1"),
+            "None"
+        );
+        assert_eq!(
+            format!(
+                "{:?}",
+                map_error(sqlx::Error::Protocol("unexpected packet".into()))
+            ),
+            format!(
+                "{:?}",
+                DataError::Other(Box::new(sqlx::Error::Protocol("unexpected packet".into())))
+            )
+        );
+    }
+
+    #[test]
+    fn pool_timeout_is_pool_exhausted() {
+        assert!(matches!(
+            map_error(sqlx::Error::PoolTimedOut),
+            DataError::PoolExhausted
+        ));
+    }
+
+    #[test]
     fn foreign_key_1452_is_missing() {
         assert_eq!(
             mapped(

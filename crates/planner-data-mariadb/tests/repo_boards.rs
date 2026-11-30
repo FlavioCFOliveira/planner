@@ -1,0 +1,240 @@
+//! `BoardRepository` on the real storage (task #45; DA3, T2, LA16, LA19; FR-KBN-024).
+
+#![allow(
+    clippy::too_many_lines,
+    reason = "each test is one storage scenario, read top to bottom"
+)]
+
+mod support_repo;
+
+use planner_data::capabilities::{
+    ICreateRepository, IDeleteRepository, IReadRepository, IUpdateRepository,
+};
+use planner_data::page::{LockMode, Order, PageRequest};
+use planner_data::repositories::{BoardColumnFilter, BoardFilter};
+use planner_data_mariadb::repositories::project::{BoardColumnRepository, BoardRepository};
+use planner_data_mariadb::validation::RULE_LIMIT;
+use planner_domain::entities::{Board, NewBoard};
+use planner_domain::enums::BoardColumnKind;
+use planner_domain::ids::{BoardId, TagId};
+use planner_domain::values::{Name200, ProjectName};
+use support_repo::{Env, assert_invalid, assert_other, assert_unique, create_tag};
+
+fn kinds(board: &Board) -> Vec<(BoardColumnKind, Option<u8>)> {
+    board
+        .columns()
+        .iter()
+        .map(|c| (c.kind, c.position()))
+        .collect()
+}
+
+fn page(after: Option<BoardId>, limit: u16, order: Order) -> PageRequest<BoardId> {
+    PageRequest {
+        after,
+        limit,
+        order,
+    }
+}
+
+/// Creates the board row and its columns in one transaction, as the business layer does.
+async fn create_board(env: &Env, p: &ProjectName, name: &str, tags: &[TagId]) -> BoardId {
+    let boards = BoardRepository::new(env.pool.clone());
+    let columns = BoardColumnRepository::new(env.pool.clone());
+    let new = NewBoard::new(Name200::new(name).expect("valid"), tags.iter().copied())
+        .expect("valid board");
+    let mut tx = env.begin().await;
+    let id = boards
+        .create(Some(&mut tx), p, &new)
+        .await
+        .expect("create board");
+    for column in new.columns(id) {
+        columns
+            .create(Some(&mut tx), p, &column)
+            .await
+            .expect("create column");
+    }
+    env.commit(tx).await;
+    id
+}
+
+#[tokio::test]
+async fn read_create_update_delete_with_columns() {
+    let (env, p) = Env::project().await;
+    let repo = BoardRepository::new(env.pool.clone());
+    let columns = BoardColumnRepository::new(env.pool.clone());
+    let (ta, tb, tc) = (
+        create_tag(&env, &p, "ta").await,
+        create_tag(&env, &p, "tb").await,
+        create_tag(&env, &p, "tc").await,
+    );
+
+    let b1 = create_board(&env, &p, "Board", &[ta, tb]).await;
+    let b2 = create_board(&env, &p, "Plain", &[]).await;
+    let b3 = create_board(&env, &p, "Third", &[tc]).await;
+
+    let got = repo.get(None, &p, &b1).await.expect("get").expect("exists");
+    assert_eq!(got.name.as_str(), "Board");
+    assert_eq!(
+        kinds(&got),
+        [
+            (BoardColumnKind::Open, None),
+            (BoardColumnKind::Tag(ta), Some(1)),
+            (BoardColumnKind::Tag(tb), Some(2)),
+            (BoardColumnKind::Closed, None)
+        ]
+    );
+    assert!(got.columns().iter().all(|c| c.board() == b1));
+    assert_eq!(
+        kinds(&repo.get(None, &p, &b2).await.expect("get").expect("exists")),
+        [
+            (BoardColumnKind::Open, None),
+            (BoardColumnKind::Closed, None)
+        ]
+    );
+    assert!(
+        repo.get(None, &p, &BoardId::new(999))
+            .await
+            .expect("get")
+            .is_none()
+    );
+    assert!(repo.exists(None, &p, &b3).await.expect("exists"));
+    assert!(
+        !repo
+            .exists(None, &p, &BoardId::new(999))
+            .await
+            .expect("exists")
+    );
+
+    // Name unique ignoring case and accents.
+    assert_unique(
+        repo.create(
+            None,
+            &p,
+            &NewBoard::new(Name200::new("BOÁRD").expect("valid"), []).expect("valid"),
+        )
+        .await,
+        "uq_boards_name",
+    );
+
+    // Rename (update writes the board row) and add a tag column under the X lock (FR-KBN-024).
+    let mut tx = env.begin().await;
+    let mut locked = repo
+        .get_locked(&mut tx, &p, &b1, LockMode::Exclusive)
+        .await
+        .expect("get locked")
+        .expect("exists");
+    assert_eq!(locked, got);
+    locked.name = Name200::new("Renamed").expect("valid");
+    assert!(
+        repo.update(Some(&mut tx), &p, &locked)
+            .await
+            .expect("update")
+    );
+    let (new_column, moved) = locked.add_tag_column(tc, 0).expect("add column");
+    columns
+        .create(Some(&mut tx), &p, &new_column)
+        .await
+        .expect("create column");
+    for column in &moved {
+        assert!(
+            columns
+                .update(Some(&mut tx), &p, column)
+                .await
+                .expect("move column")
+        );
+    }
+    env.commit(tx).await;
+    let after = repo.get(None, &p, &b1).await.expect("get").expect("exists");
+    assert_eq!(after.name.as_str(), "Renamed");
+    assert_eq!(
+        kinds(&after),
+        [
+            (BoardColumnKind::Open, None),
+            (BoardColumnKind::Tag(tc), Some(1)),
+            (BoardColumnKind::Tag(ta), Some(2)),
+            (BoardColumnKind::Tag(tb), Some(3)),
+            (BoardColumnKind::Closed, None)
+        ]
+    );
+    assert!(
+        repo.update(None, &p, &after)
+            .await
+            .expect("unchanged update")
+    );
+    let ghost = Board::restore(
+        BoardId::new(999),
+        Name200::new("ghost").expect("valid"),
+        got.columns()[0].id,
+        [],
+        got.columns()[3].id,
+    )
+    .expect("valid");
+    assert!(!repo.update(None, &p, &ghost).await.expect("update missing"));
+
+    // Pages, each board with its columns.
+    let first = repo
+        .list(None, &p, &BoardFilter {}, &page(None, 2, Order::Asc))
+        .await
+        .expect("page");
+    assert_eq!(
+        first.items.iter().map(|b| b.id).collect::<Vec<_>>(),
+        [b1, b2]
+    );
+    assert_eq!(first.next, Some(b2));
+    assert_eq!(first.items[0], after);
+    let desc = repo
+        .list(None, &p, &BoardFilter {}, &page(None, 5, Order::Desc))
+        .await
+        .expect("page");
+    assert_eq!(
+        desc.items
+            .iter()
+            .map(|b| (b.id, b.columns().len()))
+            .collect::<Vec<_>>(),
+        [(b3, 3), (b2, 2), (b1, 5)]
+    );
+    assert_eq!(desc.next, None);
+    let closed = BoardRepository::new(env.closed_pool().await);
+    for r in [&repo, &closed] {
+        assert_invalid(
+            r.list(None, &p, &BoardFilter {}, &page(None, 0, Order::Asc))
+                .await,
+            "boards",
+            "limit",
+            RULE_LIMIT,
+        );
+    }
+    assert_other(closed.get(None, &p, &b1).await);
+
+    let mut tx = env.begin().await;
+    let locked_all = repo
+        .list_locked(&mut tx, &p, &BoardFilter {}, LockMode::Shared)
+        .await
+        .expect("list locked");
+    assert_eq!(
+        locked_all.iter().map(|b| b.id).collect::<Vec<_>>(),
+        [b1, b2, b3]
+    );
+    assert_eq!(locked_all[0], after);
+    env.rollback(tx).await;
+
+    // Delete cascades to the columns.
+    assert!(repo.delete(None, &p, &b3).await.expect("delete"));
+    assert!(!repo.delete(None, &p, &b3).await.expect("delete again"));
+    support_repo::assert_empty(
+        &columns
+            .list(
+                None,
+                &p,
+                &BoardColumnFilter { board: Some(b3) },
+                &PageRequest {
+                    after: None,
+                    limit: 10,
+                    order: Order::Asc,
+                },
+            )
+            .await
+            .expect("columns")
+            .items,
+    );
+}
