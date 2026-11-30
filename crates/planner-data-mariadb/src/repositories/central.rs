@@ -22,12 +22,23 @@ macro_rules! run {
 mod mapping;
 mod project_roles;
 mod projects;
+mod sessions;
+mod token_grants;
+mod tokens;
 mod users;
 
 /// The transaction of the backend, named through `IDataBackend` so that the lifetimes of the
 /// implementations match those of the trait declarations (`B::Tx<'_>`).
 type Tx<'c> = <crate::backend::MariaDb as planner_data::backend::IDataBackend>::Tx<'c>;
 
+/// `tx` reborrowed for one more statement of the same method.
+fn reborrow<'a, 'c>(tx: &'a mut Option<&mut Tx<'c>>) -> Option<&'a mut Tx<'c>> {
+    tx.as_mut().map(|tx| &mut **tx)
+}
+
 pub use project_roles::ProjectRoleRepository;
 pub use projects::ProjectRepository;
+pub use sessions::SessionRepository;
+pub use token_grants::TokenGrantRepository;
+pub use tokens::TokenRepository;
 pub use users::UserRepository;

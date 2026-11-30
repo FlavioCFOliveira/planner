@@ -6,6 +6,8 @@ use std::fmt;
 
 use planner_data::error::DataError;
 use planner_data::page::{Page, PageRequest};
+use planner_domain::time::UtcDateTime;
+use sqlx::types::time::PrimitiveDateTime;
 
 /// A stored value that its domain type refuses.
 ///
@@ -71,6 +73,16 @@ pub(super) fn known<T>(
     value: Option<T>,
 ) -> Result<T, DataError> {
     value.ok_or_else(|| refused(table, column))
+}
+
+/// A stored `DATETIME` of `table.column` as a UTC date-time. The connection runs with
+/// `time_zone = '+00:00'` and the columns hold whole seconds (D6).
+pub(super) fn datetime(
+    table: &'static str,
+    column: &'static str,
+    value: PrimitiveDateTime,
+) -> Result<UtcDateTime, DataError> {
+    known(table, column, UtcDateTime::from_whole_seconds(value))
 }
 
 /// A stored boolean `TINYINT` of `table.column` (D12: `0` or `1`).

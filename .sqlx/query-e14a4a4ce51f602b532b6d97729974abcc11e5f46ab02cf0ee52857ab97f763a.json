@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "DELETE FROM `planner`.`sessions` WHERE `lastseendt` < ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "e14a4a4ce51f602b532b6d97729974abcc11e5f46ab02cf0ee52857ab97f763a"
+}
