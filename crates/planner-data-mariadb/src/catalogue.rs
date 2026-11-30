@@ -738,3 +738,339 @@ const SELECT: &str = "SELECT";
 const fn grant(privileges: &'static str, object: &'static str) -> Step {
     Step::Grant { privileges, object }
 }
+
+#[cfg(test)]
+mod tests {
+    //! Catalogue integrity (D23) and the step lint of testing.md Migrations (D20, [S62], [S13]).
+
+    use super::*;
+
+    /// Leading keywords of the DDL statements MariaDB documents as atomic since 10.6.1 [S62].
+    /// `DROP TABLE` and `DROP VIEW` are atomic for one object only, checked separately.
+    const ATOMIC_DDL: [&str; 8] = [
+        "CREATE TABLE",
+        "ALTER TABLE",
+        "RENAME TABLE",
+        "DROP TABLE",
+        "CREATE TRIGGER",
+        "DROP TRIGGER",
+        "CREATE VIEW",
+        "DROP VIEW",
+    ];
+
+    /// Leading keywords a DML step may use: plain data statements, none of which commits
+    /// implicitly [S13].
+    const DML_KEYWORDS: [&str; 5] = ["INSERT", "UPDATE", "DELETE", "REPLACE", "SELECT"];
+
+    /// `sql` with string literals, quoted identifiers and comments replaced by a space, so
+    /// keywords and `;` can be searched without false matches.
+    fn code_only(sql: &str) -> String {
+        let mut out = String::with_capacity(sql.len());
+        let mut chars = sql.chars().peekable();
+        while let Some(c) = chars.next() {
+            match c {
+                '\'' | '"' | '`' => {
+                    // A doubled quote inside the literal is an escaped quote; it is skipped as
+                    // the end of one literal and the start of the next.
+                    for inner in chars.by_ref() {
+                        if inner == c {
+                            break;
+                        }
+                    }
+                    out.push(' ');
+                }
+                '-' if chars.peek() == Some(&'-') => {
+                    for inner in chars.by_ref() {
+                        if inner == '\n' {
+                            break;
+                        }
+                    }
+                    out.push(' ');
+                }
+                '#' => {
+                    for inner in chars.by_ref() {
+                        if inner == '\n' {
+                            break;
+                        }
+                    }
+                    out.push(' ');
+                }
+                '/' if chars.peek() == Some(&'*') => {
+                    chars.next();
+                    let mut previous = ' ';
+                    for inner in chars.by_ref() {
+                        if previous == '*' && inner == '/' {
+                            break;
+                        }
+                        previous = inner;
+                    }
+                    out.push(' ');
+                }
+                _ => out.push(c),
+            }
+        }
+        out
+    }
+
+    /// The upper-case words of `sql` outside literals and comments, separated by one space.
+    fn words(sql: &str) -> String {
+        code_only(sql)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_ascii_uppercase()
+    }
+
+    /// Why `statement` is not a valid DDL step statement, or `None`.
+    fn ddl_violation(statement: &str) -> Option<String> {
+        if code_only(statement).contains(';') {
+            return Some("more than one statement (a `;` outside literals)".to_owned());
+        }
+        let words = words(statement);
+        if words.starts_with("CREATE OR REPLACE") {
+            return Some("CREATE OR REPLACE is not atomic".to_owned());
+        }
+        let Some(keyword) = ATOMIC_DDL
+            .iter()
+            .find(|keyword| words == **keyword || words.starts_with(&format!("{keyword} ")))
+        else {
+            return Some(format!("not an atomic DDL statement: {words:.40}"));
+        };
+        if (*keyword == "DROP TABLE" || *keyword == "DROP VIEW") && words.contains(',') {
+            return Some(format!("{keyword} of more than one object"));
+        }
+        None
+    }
+
+    /// Why `statement` cannot be part of a DML step, or `None`.
+    fn dml_violation(statement: &str) -> Option<String> {
+        if code_only(statement).contains(';') {
+            return Some("more than one statement (a `;` outside literals)".to_owned());
+        }
+        let words = words(statement);
+        let first = words.split(' ').next().unwrap_or_default();
+        if DML_KEYWORDS.contains(&first) {
+            None
+        } else {
+            Some(format!("may commit implicitly or is not DML: {first}"))
+        }
+    }
+
+    fn catalogues() -> [(&'static str, &'static [CatalogueMigration], u16); 2] {
+        [
+            ("central", CENTRAL_CATALOGUE, CENTRAL_SCHEMA_VERSION),
+            ("project", PROJECT_CATALOGUE, PROJECT_SCHEMA_VERSION),
+        ]
+    }
+
+    #[test]
+    fn expected_versions_equal_the_last_migration_numbers() {
+        for (name, catalogue, expected) in catalogues() {
+            let last = catalogue.last().map(|migration| migration.number);
+            assert_eq!(last, Some(expected), "{name} catalogue");
+        }
+    }
+
+    #[test]
+    fn migration_numbers_are_one_to_n_without_gaps() {
+        for (name, catalogue, _) in catalogues() {
+            let numbers: Vec<u16> = catalogue.iter().map(|migration| migration.number).collect();
+            let expected: Vec<u16> = (1..=u16::try_from(catalogue.len()).expect("fits")).collect();
+            assert_eq!(numbers, expected, "{name} catalogue");
+        }
+    }
+
+    #[test]
+    fn every_migration_has_steps_a_name_and_an_app_version() {
+        for (name, catalogue, _) in catalogues() {
+            for migration in catalogue {
+                assert!(!migration.steps.is_empty(), "{name} {}", migration.number);
+                assert!(!migration.name.is_empty(), "{name} {}", migration.number);
+                let parts: Vec<&str> = migration.app_version.split('.').collect();
+                assert!(
+                    parts.len() == 3 && parts.iter().all(|part| part.parse::<u32>().is_ok()),
+                    "{name} {}: app_version {} is not SemVer",
+                    migration.number,
+                    migration.app_version
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn every_ddl_step_is_one_atomic_statement() {
+        for (name, catalogue, _) in catalogues() {
+            for migration in catalogue {
+                for (index, step) in migration.steps.iter().enumerate() {
+                    if let Step::Ddl { statement, .. } = step {
+                        assert_eq!(
+                            ddl_violation(statement),
+                            None,
+                            "{name} migration {} step {index}",
+                            migration.number
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn no_dml_step_commits_implicitly() {
+        for (name, catalogue, _) in catalogues() {
+            for migration in catalogue {
+                for (index, step) in migration.steps.iter().enumerate() {
+                    if let Step::Dml { statements } = step {
+                        assert!(!statements.is_empty(), "{name} {index}: empty DML step");
+                        for statement in *statements {
+                            assert_eq!(
+                                dml_violation(statement),
+                                None,
+                                "{name} migration {} step {index}",
+                                migration.number
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_grant_step_renders_to_one_grant_statement() {
+        let project = ProjectName::new("lint").expect("valid name");
+        let target = SchemaTarget::Project(project);
+        for (name, catalogue, _) in catalogues() {
+            let target = if name == "central" {
+                &SchemaTarget::Central
+            } else {
+                &target
+            };
+            let context = RenderContext::new(target, "rt", "%").expect("valid account");
+            for migration in catalogue {
+                for step in migration.steps {
+                    if let Step::Grant { .. } = step {
+                        let statements = step.render(&context).expect("renders");
+                        assert_eq!(statements.len(), 1);
+                        assert!(statements[0].starts_with("GRANT "), "{}", statements[0]);
+                        assert!(!code_only(&statements[0]).contains(';'));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_lint_rejects_its_counter_examples() {
+        for bad in [
+            "CREATE TABLE a (id INT); CREATE TABLE b (id INT)",
+            "CREATE TABLE a (id INT);",
+            "CREATE INDEX ix ON a (id)",
+            "CREATE OR REPLACE TABLE a (id INT)",
+            "DROP TABLE a, b",
+            "DROP VIEW IF EXISTS v1, v2",
+            "TRUNCATE TABLE a",
+            "INSERT INTO a VALUES (1)",
+            "GRANT SELECT ON a TO 'u'@'h'",
+        ] {
+            assert!(ddl_violation(bad).is_some(), "accepted as DDL: {bad}");
+        }
+        for good in [
+            "CREATE TABLE IF NOT EXISTS a (c VARCHAR(5) CHECK (c <> ';'))",
+            "ALTER TABLE a ADD INDEX ix (c) -- trailing comment; with a semicolon",
+            "DROP TABLE IF EXISTS a",
+            "create table a (id int)",
+        ] {
+            assert_eq!(ddl_violation(good), None, "{good}");
+        }
+        for bad in [
+            "CREATE TABLE a (id INT)",
+            "TRUNCATE TABLE a",
+            "COMMIT",
+            "BEGIN",
+            "START TRANSACTION",
+            "LOCK TABLES a WRITE",
+            "GRANT SELECT ON a TO 'u'@'h'",
+            "INSERT INTO a VALUES (1); DROP TABLE a",
+            "SET autocommit = 1",
+        ] {
+            assert!(dml_violation(bad).is_some(), "accepted as DML: {bad}");
+        }
+        for good in [
+            "INSERT INTO a (id, c) VALUES (1, 'x;y') ON DUPLICATE KEY UPDATE id = id",
+            "UPDATE a SET c = 'commit' WHERE id = 1",
+            "delete from a where id = 1",
+        ] {
+            assert_eq!(dml_violation(good), None, "{good}");
+        }
+    }
+
+    #[test]
+    fn the_checksum_covers_the_template_not_the_runtime_account() {
+        // D27: the same checksum for every runtime account name and host, while the rendered
+        // GRANT statements differ.
+        for (name, catalogue, _) in catalogues() {
+            let project = ProjectName::new("sum").expect("valid name");
+            let target = if name == "central" {
+                SchemaTarget::Central
+            } else {
+                SchemaTarget::Project(project)
+            };
+            let first = RenderContext::new(&target, "planner_runtime", "%").expect("valid");
+            let second = RenderContext::new(&target, "other_runtime", "10.0.0.5").expect("valid");
+            for migration in catalogue {
+                let before = migration.checksum();
+                let grants: Vec<&Step> = migration
+                    .steps
+                    .iter()
+                    .filter(|step| matches!(step, Step::Grant { .. }))
+                    .collect();
+                assert!(
+                    !grants.is_empty(),
+                    "{name} {}: no GRANT step",
+                    migration.number
+                );
+                for step in grants {
+                    assert_ne!(
+                        step.render(&first).expect("renders"),
+                        step.render(&second).expect("renders")
+                    );
+                    assert!(
+                        step.templates()[0].contains("'{runtime_user}'@'{runtime_host}'"),
+                        "{:?}",
+                        step.templates()
+                    );
+                }
+                assert_eq!(migration.checksum(), before);
+                assert_eq!(migration.checksum_hex().len(), 64);
+            }
+        }
+    }
+
+    #[test]
+    fn the_checksum_changes_with_the_template_text() {
+        const CHANGED: &[Step] = &[grant(SELECT, "`planner`.`users`")];
+        const ORIGINAL: &[Step] = &[grant(SELECT_INSERT, "`planner`.`users`")];
+        let migration = |steps| CatalogueMigration {
+            number: 1,
+            name: "x",
+            app_version: "0.1.0",
+            steps,
+        };
+        assert_ne!(
+            migration(CHANGED).checksum(),
+            migration(ORIGINAL).checksum()
+        );
+        assert_eq!(
+            migration(ORIGINAL).checksum(),
+            migration(ORIGINAL).checksum()
+        );
+        // Name and application version are not part of the checksum (D27: the steps' text).
+        let renamed = CatalogueMigration {
+            name: "y",
+            app_version: "9.9.9",
+            ..migration(ORIGINAL)
+        };
+        assert_eq!(renamed.checksum(), migration(ORIGINAL).checksum());
+    }
+}
