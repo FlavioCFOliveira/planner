@@ -3,6 +3,7 @@ name = "planner-cli"
 description = "planner CLI: AI-agent-oriented client of the WEB API"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true

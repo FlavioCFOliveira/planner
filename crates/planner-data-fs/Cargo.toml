@@ -3,6 +3,7 @@ name = "planner-data-fs"
 description = "planner file-system data layer implementation (photo store)"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
