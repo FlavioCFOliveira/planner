@@ -130,7 +130,7 @@ The pre-login cookie's content (PKCE verifier, `state`, `nonce`, expiry) is prod
 | `planner-domain` | business | The types of [domain-model.md](domain-model.md): ids, enums, value objects with their constructors (**T** invariants), entities. No I/O. |
 | `planner-business-contracts` | business (interfaces) | Every `I<Unit>Service`, the registry `IServices`, the input DTOs, the output types, `Caller`, `BusinessError` and its codes. No backend parameter appears in any contract. |
 | `planner-business` | business (implementation) | Every `<Unit>Service`, the internal components, `IIdentityProvider` and its implementation `IdentityProvider` (`openidconnect`), the `Services<B, P>` registry implementation. Generic over `B: IDataBackend` and `P: IPhotoStore`. Includes the code its `build.rs` generates ([architecture.md](architecture.md#code-generation) CG5, CG7). |
-| `planner-data` | data (interfaces) | `IDataBackend`, `IDataSource`, the capability traits, every `I<Table>Repository`, `IPhotoStore`, `IProjectProvisioner`, `ISchemaMigrator`, `IInstanceGuard`, `DataError`, `PageRequest`, `Page`, `LockMode`. |
+| `planner-data` | data (interfaces) | `IDataBackend`, `IDataSource`, the capability traits, every `I<Table>Repository`, `IPhotoStore`, `IProjectProvisioner`, `ISchemaMigrator`, `IInstanceGuard`, `DataError`, `ForeignKeyKind`, `PageRequest`, `Page`, `LockMode`. |
 | `planner-data-mariadb` | data (implementation) | The MariaDB backend type `MariaDb`, every `<Table>Repository` with its input validation, the provisioner, migrator and instance guard, the migration catalogues, the pool (DA1…DA9), the error mapping. Includes the code its `build.rs` generates ([architecture.md](architecture.md#code-generation) CG5, CG6). `MariaDbConfig` (LA25): the configurable database values of [operations.md](operations.md#configuration) (`PLANNER_DB_*`: address, the three accounts' credentials, the runtime account host, pool maximum, TLS mode and CA file) as plain values, the TLS mode as an enum of this crate; the fixed values of DA7 and DA8 are constants of this crate. Another database would be another crate, `planner-data-<product>`, implementing the same traits. |
 | `planner-data-fs` | data (implementation) | `PhotoStore`, the file-system implementation of `IPhotoStore` over `PLANNER_PHOTO_DIR`. |
 | `planner-web` | presentation | axum routers for `/api/v1` and the WEBSITE, the HTTP protocol mechanisms, templates, static assets. Generic over `S: IServices`. |
@@ -307,19 +307,24 @@ pub enum DataError {
     InvalidInput { table: &'static str, column: &'static str, rule: &'static str }, // LA19
     NotFound,                                   // a row or file the operation required is absent
     UniqueViolation { constraint: &'static str },
-    ForeignKeyViolation { constraint: &'static str },
+    ForeignKeyViolation { constraint: &'static str, kind: ForeignKeyKind },
     CheckViolation { constraint: &'static str },
     Retryable,                                  // deadlock, snapshot conflict, lock wait timeout (L4)
     PoolExhausted,                              // DA7
     Other(Box<dyn std::error::Error + Send + Sync>),
 }
+
+pub enum ForeignKeyKind {
+    Referenced,                                 // the row is still referenced (RESTRICT)
+    Missing,                                    // the referenced row does not exist
+}
 ```
 
-The MariaDB implementation maps 1062 to `UniqueViolation`, 1451/1452 to `ForeignKeyViolation`, 4025 to `CheckViolation`, 1213, 1020 and 1205 to `Retryable`, and every other driver error, including 1264 (out-of-range value), to `Other` [S26]. Constraint names are those of [database-schema.md](database-schema.md).
+The MariaDB implementation maps 1062 to `UniqueViolation`, 1451 to `ForeignKeyViolation` with `kind: Referenced`, 1452 to `ForeignKeyViolation` with `kind: Missing` (U, 2026-11-30), 4025 to `CheckViolation`, 1213, 1020 and 1205 to `Retryable`, and every other driver error, including 1264 (out-of-range value), to `Other` [S26]. Constraint names are those of [database-schema.md](database-schema.md).
 
 | `DataError` | Business layer |
 |-------------|----------------|
-| `UniqueViolation`, `ForeignKeyViolation` | The requirement code of the constraint, or the generic code ([web-api.md](web-api.md#status-mapping)). A primary key is always named `PRIMARY` in MariaDB [S75], so `UniqueViolation { constraint: "PRIMARY" }` maps to the code of that table's primary key where [web-api.md](web-api.md#business-rule-codes) names one (`work_item_tags` → `TAG_ALREADY_APPLIED`, `blockings` → `WI_LINK_EXISTS`), otherwise `DUPLICATE`; the business layer knows the table from the repository it called (U, 2026-11-30). The mapping is generated ([architecture.md](architecture.md#code-generation) CG7). These are the only declarative refusals a client receives. |
+| `UniqueViolation`, `ForeignKeyViolation` | The requirement code of the constraint, or the generic code ([web-api.md](web-api.md#status-mapping)): `Referenced` → the FK's code (`SPR_HAS_ITEMS`, `REL_HAS_ITEMS`), else `IN_USE`; `Missing` → `REFERENCE_NOT_FOUND`. A primary key is always named `PRIMARY` in MariaDB [S75], so `UniqueViolation { constraint: "PRIMARY" }` maps to the code of that table's primary key where [web-api.md](web-api.md#business-rule-codes) names one (`work_item_tags` → `TAG_ALREADY_APPLIED`, `blockings` → `WI_LINK_EXISTS`), otherwise `DUPLICATE`; the business layer knows the table from the repository it called (U, 2026-11-30). The mapping is generated ([architecture.md](architecture.md#code-generation) CG7). These are the only declarative refusals a client receives. |
 | `InvalidInput`, `CheckViolation`, `Other` (including 1264) | `INTERNAL`, ERROR log (LA22). |
 | `Retryable` | L4 retry; `RETRY_EXHAUSTED` when exhausted. |
 | `PoolExhausted` | `POOL_EXHAUSTED`. |
