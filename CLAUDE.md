@@ -23,6 +23,14 @@ Client/server, both in **Rust**:
 
 **The CLI is COMPLETELY AI-agent-oriented.** Its entire architecture — from command structure to how the help is organised — must be designed and optimised to be operated by AI agents such as Claude Code. Treat AI agents as the primary user of the CLI in every design decision.
 
+## Development workflow (default)
+
+Carry out the planned development in iterations of three phases, **PLANNING → IMPLEMENTATION → TESTS**, converging the work efforts of each delivery:
+
+- **PLANNING** — analyse what is to be delivered and which operations (or pieces of work) are technically or functionally close, so they are joined into a single work effort. Prepare everything the next phase needs so that it happens in **one pass** (including resolving spec gaps with the user first). Goal: recognise the scope of the work to be produced.
+- **IMPLEMENTATION** — write all the code needed to deliver what was asked, based on the previous phase, in **one single moment of writing code**. Goal: produce the code that achieves the work objective.
+- **TESTS** — check that what is delivered matches what was asked, running the tests needed for that confirmation. Choose the tests suited to the validation sought, **not the whole codebase**. Goal: confirm the quality of the delivered work.
+
 ## Subagents
 
 - **You are not authorised to run more than one subagent at a time.** Launch a subagent only when no other subagent is running.
