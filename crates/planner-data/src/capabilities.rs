@@ -76,8 +76,9 @@ pub trait IReadRepository<B: IDataBackend>: IRepository {
 
 /// Create capability.
 pub trait ICreateRepository<B: IDataBackend>: IRepository {
-    /// The values of a new row, including the system columns computed by the business layer
-    /// (R6).
+    /// The `New<Entity>` built by the domain constructor, or the entity itself where the business
+    /// layer supplies the key; it carries the system columns computed by the business layer (R6,
+    /// DM3).
     type New;
 
     /// Inserts a row after validating `new` (R7) and returns its id (R6).
@@ -89,19 +90,17 @@ pub trait ICreateRepository<B: IDataBackend>: IRepository {
     ) -> impl Future<Output = Result<Self::Id, DataError>> + Send;
 }
 
-/// Update capability.
+/// Update capability. There is no patch type: every change goes through the domain methods
+/// (LA27).
 pub trait IUpdateRepository<B: IDataBackend>: IRepository {
-    /// The columns to change, including the system columns computed by the business layer (R6).
-    type Patch;
-
-    /// Updates the row with this id after validating `patch` (R7). Returns false when no row has
-    /// this id.
+    /// Writes the mutable columns of the row identified by the entity's id from `entity`, after
+    /// validating the whole row (R6, R7). Columns that no domain method changes are not written.
+    /// Returns false when no row has this id.
     fn update(
         &self,
         tx: Option<&mut B::Tx<'_>>,
         scope: &Self::Scope,
-        id: &Self::Id,
-        patch: &Self::Patch,
+        entity: &Self::Entity,
     ) -> impl Future<Output = Result<bool, DataError>> + Send;
 }
 

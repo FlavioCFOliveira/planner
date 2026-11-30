@@ -129,6 +129,8 @@ pub enum SchemaState {
     Unversioned,
     /// A `schema_version` row exists.
     Versioned(VersionedSchema),
+    /// The project database does not exist (database-schema.md Detection).
+    Absent,
 }
 
 /// Kind of a migration step (D20).
@@ -184,8 +186,8 @@ impl Error for MigrationStepError {}
 /// The schema migrator, run on the migration connection, not the pool (DA1). The catalogues are
 /// SQL of the storage product, so they live in its implementation crate.
 pub trait ISchemaMigrator<B: IDataBackend>: Send + Sync {
-    /// The facts of `target`: empty, bootstrap in progress, unversioned, or its `version`,
-    /// `step` and history with checksums.
+    /// The facts of `target`: empty, bootstrap in progress, unversioned, its `version`, `step`
+    /// and history with checksums, or absent (a project database that does not exist).
     fn inspect(
         &self,
         target: &SchemaTarget,
