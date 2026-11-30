@@ -1,6 +1,7 @@
 //! MariaDB 11.8 test container with the required server settings (testing.md T5,
 //! `deploy/mariadb/planner.cnf`), and the fresh database set of testing.md › Integration tests.
 
+use std::collections::HashMap;
 use std::collections::hash_map::RandomState;
 use std::fmt::Write as _;
 use std::hash::{BuildHasher, Hasher};
@@ -8,6 +9,11 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use sqlx::{AssertSqlSafe, Connection, MySqlConnection};
+use testcontainers::bollard::errors::Error as DockerError;
+use testcontainers::bollard::query_parameters::{
+    ListContainersOptionsBuilder, RemoveContainerOptionsBuilder,
+};
+use testcontainers::core::client::docker_client_instance;
 use testcontainers::core::wait::LogWaitStrategy;
 use testcontainers::core::{ContainerPort, WaitFor};
 use testcontainers::runners::AsyncRunner;
@@ -27,6 +33,13 @@ pub const ACCOUNT_HOST: &str = "%";
 /// Label set on every container started by this crate, so leftover containers can be found
 /// (`docker ps -a --filter label=planner-testkit`).
 pub const CONTAINER_LABEL: &str = "planner-testkit";
+
+/// Value of [`CONTAINER_LABEL`] on the MariaDB containers.
+const CONTAINER_LABEL_VALUE: &str = "mariadb";
+
+/// Label holding the id of the test process that started the container, so a later test
+/// process can tell a leftover container from one in use ([`start_mariadb`]).
+pub const PID_LABEL: &str = "planner-testkit-pid";
 
 /// User names of the three accounts (operations.md O9).
 const RUNTIME_USER: &str = "planner_runtime";
@@ -98,7 +111,8 @@ impl TestMariaDb {
     ///
     /// The returned [`DbSet`] holds the container's lock until it is dropped, so tests of one
     /// binary that use the database run one at a time. The container is not removed when the
-    /// binary exits (a static is never dropped); it carries the label [`CONTAINER_LABEL`].
+    /// binary exits (a static is never dropped): the next [`start_mariadb`] of any test process
+    /// removes it.
     ///
     /// # Panics
     ///
@@ -300,21 +314,28 @@ fn random_password() -> String {
 
 /// Starts a MariaDB 11.8 container configured with the required server settings.
 ///
+/// First removes the leftover containers of earlier test processes: those labelled
+/// [`CONTAINER_LABEL`]`=mariadb` whose [`PID_LABEL`] names a process that no longer exists, or
+/// that carry no [`PID_LABEL`] (started before the label existed). The new container carries
+/// both labels, with the id of this process.
+///
 /// The entrypoint prints `ready for connections` once for its temporary initialisation server
 /// and once for the final server, so readiness waits for the second occurrence.
 ///
 /// # Panics
 ///
-/// Panics when the container engine is unavailable or the container does not become ready:
-/// test support fails the test loudly.
+/// Panics when the container engine is unavailable, a leftover container cannot be removed, or
+/// the container does not become ready: test support fails the test loudly.
 pub async fn start_mariadb() -> TestMariaDb {
+    remove_stale_containers().await;
     let container = GenericImage::new("mariadb", "11.8")
         .with_exposed_port(ContainerPort::Tcp(3306))
         .with_wait_for(WaitFor::log(
             LogWaitStrategy::stderr("ready for connections").with_times(2),
         ))
         .with_env_var("MARIADB_ROOT_PASSWORD", ROOT_PASSWORD)
-        .with_label(CONTAINER_LABEL, "mariadb")
+        .with_label(CONTAINER_LABEL, CONTAINER_LABEL_VALUE)
+        .with_label(PID_LABEL, std::process::id().to_string())
         .with_cmd(SERVER_ARGS)
         .start()
         .await
@@ -335,9 +356,102 @@ pub async fn start_mariadb() -> TestMariaDb {
     }
 }
 
+/// Removes the containers labelled [`CONTAINER_LABEL`]`=mariadb` whose owning test process no
+/// longer exists (see [`start_mariadb`]).
+///
+/// # Panics
+///
+/// Panics when the containers cannot be listed or a removal fails for a reason other than the
+/// container being already gone or being removed (another test process reaping it at the same
+/// time).
+async fn remove_stale_containers() {
+    let docker = docker_client_instance()
+        .await
+        .expect("connect to the container engine");
+    let filters = HashMap::from([(
+        "label",
+        vec![format!("{CONTAINER_LABEL}={CONTAINER_LABEL_VALUE}")],
+    )]);
+    let options = ListContainersOptionsBuilder::new()
+        .all(true)
+        .filters(&filters)
+        .build();
+    let containers = docker
+        .list_containers(Some(options))
+        .await
+        .expect("list the planner-testkit containers");
+
+    for container in containers {
+        let Some(id) = container.id else { continue };
+        let owner = container
+            .labels
+            .as_ref()
+            .and_then(|labels| labels.get(PID_LABEL))
+            .map(String::as_str);
+        if !is_stale(owner) {
+            continue;
+        }
+        let options = RemoveContainerOptionsBuilder::new()
+            .force(true)
+            .v(true)
+            .build();
+        match docker.remove_container(&id, Some(options)).await {
+            // 404: already removed; 409: removal already in progress.
+            Ok(())
+            | Err(DockerError::DockerResponseServerError {
+                status_code: 404 | 409,
+                ..
+            }) => {}
+            Err(e) => panic!("remove the stale test container {id}: {e}"),
+        }
+    }
+}
+
+/// Whether a container whose [`PID_LABEL`] is `owner` is a leftover: no label, a value that is
+/// not a process id, or a process that no longer exists. This process is never stale.
+fn is_stale(owner: Option<&str>) -> bool {
+    match owner.map(str::parse::<u32>) {
+        Some(Ok(pid)) => pid != std::process::id() && !process_exists(pid),
+        None | Some(Err(_)) => true,
+    }
+}
+
+/// Whether a process with id `pid` exists on this host.
+#[cfg(target_os = "linux")]
+fn process_exists(pid: u32) -> bool {
+    std::path::Path::new(&format!("/proc/{pid}")).exists()
+}
+
+/// Whether a process with id `pid` exists on this host (`ps -p` succeeds for any user's process).
+#[cfg(all(unix, not(target_os = "linux")))]
+fn process_exists(pid: u32) -> bool {
+    std::process::Command::new("ps")
+        .args(["-p", &pid.to_string()])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+/// Without a portable check, every owner is taken to exist: nothing is removed.
+#[cfg(not(unix))]
+fn process_exists(_pid: u32) -> bool {
+    true
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{ACCOUNTS_SQL, random_password, split_script};
+    use super::{ACCOUNTS_SQL, is_stale, random_password, split_script};
+
+    #[test]
+    fn stale_owner_detection() {
+        assert!(is_stale(None));
+        assert!(is_stale(Some("not-a-pid")));
+        assert!(!is_stale(Some(&std::process::id().to_string())));
+        // Above the Linux pid_max limit (2^22): no such process.
+        #[cfg(unix)]
+        assert!(is_stale(Some("4294967295")));
+    }
 
     #[test]
     fn accounts_sql_splits_into_its_statements() {
