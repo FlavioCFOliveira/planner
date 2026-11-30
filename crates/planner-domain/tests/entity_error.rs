@@ -13,7 +13,7 @@ const CASES: [(EntityError, Option<&str>, &str); 26] = [
             parent: WorkItemKind::Epic,
         },
         Some("FR-WI-016"),
-        "a task cannot have a epic parent (FR-WI-016)",
+        "a task cannot have an epic parent (FR-WI-016)",
     ),
     (
         EntityError::WorkItemSprintNotAllowed(WorkItemKind::Feature),
@@ -23,7 +23,7 @@ const CASES: [(EntityError, Option<&str>, &str); 26] = [
     (
         EntityError::WorkItemReleaseNotAllowed(WorkItemKind::Issue),
         Some("FR-REL-007"),
-        "a issue cannot join a release (FR-REL-007)",
+        "an issue cannot join a release (FR-REL-007)",
     ),
     (
         EntityError::WorkItemAlreadyClosed,

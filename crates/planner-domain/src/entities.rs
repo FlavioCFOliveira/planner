@@ -161,25 +161,51 @@ impl EntityError {
     }
 }
 
+/// The English indefinite article for a lower-case kind literal ("an epic", "a task").
+fn article(word: &str) -> &'static str {
+    if word.starts_with(['a', 'e', 'i', 'o', 'u']) {
+        "an"
+    } else {
+        "a"
+    }
+}
+
 impl fmt::Display for EntityError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::WorkItemParentNotAllowed { kind, parent } => write!(
                 f,
-                "a {} cannot have a {} parent",
+                "{} {} cannot have {} {} parent",
+                article(kind.as_db_str()),
                 kind.as_db_str(),
+                article(parent.as_db_str()),
                 parent.as_db_str()
             )?,
             Self::WorkItemSprintNotAllowed(kind) => {
-                write!(f, "a {} cannot join a sprint", kind.as_db_str())?;
+                write!(
+                    f,
+                    "{} {} cannot join a sprint",
+                    article(kind.as_db_str()),
+                    kind.as_db_str()
+                )?;
             }
             Self::WorkItemReleaseNotAllowed(kind) => {
-                write!(f, "a {} cannot join a release", kind.as_db_str())?;
+                write!(
+                    f,
+                    "{} {} cannot join a release",
+                    article(kind.as_db_str()),
+                    kind.as_db_str()
+                )?;
             }
             Self::WorkItemAlreadyClosed => f.write_str("work item is already closed")?,
             Self::WorkItemNotClosed => f.write_str("work item is not closed")?,
             Self::BlockerNotIssue(kind) => {
-                write!(f, "a {} cannot block a work item", kind.as_db_str())?;
+                write!(
+                    f,
+                    "{} {} cannot block a work item",
+                    article(kind.as_db_str()),
+                    kind.as_db_str()
+                )?;
             }
             Self::SelfBlock => f.write_str("a work item cannot block itself")?,
             Self::SprintInvalidTransition { from, to } => write!(
