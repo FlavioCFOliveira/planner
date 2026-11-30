@@ -7,6 +7,9 @@
 //! DA3).
 
 mod blockings;
+mod board_cards;
+mod board_columns;
+mod boards;
 mod comments;
 mod mapping;
 mod project_settings;
@@ -17,6 +20,9 @@ mod work_item_tags;
 mod work_items;
 
 pub use blockings::BlockingRepository;
+pub use board_cards::BoardCardRepository;
+pub use board_columns::BoardColumnRepository;
+pub use boards::BoardRepository;
 pub use comments::CommentRepository;
 pub use project_settings::ProjectSettingsRepository;
 pub use releases::ReleaseRepository;
