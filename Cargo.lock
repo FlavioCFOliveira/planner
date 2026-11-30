@@ -1734,6 +1734,9 @@ dependencies = [
 [[package]]
 name = "planner-domain"
 version = "0.1.0"
+dependencies = [
+ "time",
+]
 
 [[package]]
 name = "planner-server"
