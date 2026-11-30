@@ -1,7 +1,7 @@
 ---
 title: Security
 status: draft
-last-reviewed: 2026-11-23
+last-reviewed: 2026-11-30
 related: [architecture.md, database-schema.md, data-integrity-and-concurrency.md, web-api.md, cli.md, operations.md, ../functional-spec/users-and-identity.md, ../functional-spec/cli-authentication.md, ../functional-spec/actors-and-roles.md]
 ---
 
@@ -126,7 +126,7 @@ Idle keys are evicted by `retain_recent` [S50], called by the hourly task, which
 
 | Aspect | Rule |
 |--------|------|
-| Listener | Plain HTTP on `PLANNER_LISTEN_ADDR`, an internal interface. |
+| Listener | Plain HTTP on `PLANNER_LISTEN_ADDR`, an internal interface; with the OCI image ([operations.md](operations.md#decisions) O6) this holds only if the operator does not publish the port publicly. |
 | Trusted proxies | `PLANNER_TRUSTED_PROXIES`: list of CIDR ranges. |
 | Client IP | If the TCP peer is trusted: walk `X-Forwarded-For` from right to left, skipping trusted addresses; the first untrusted address is the client IP; if none, the peer. If the peer is not trusted: `X-Forwarded-For` and `X-Forwarded-Proto` are ignored and the client IP is the peer. Used for rate limiting and logs. (B) |
 | Scheme | The last `X-Forwarded-Proto` value from a trusted peer; `http` otherwise. Used for the HTTPS check on tokens. |

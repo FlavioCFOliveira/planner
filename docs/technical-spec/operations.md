@@ -1,7 +1,7 @@
 ---
 title: Operations
 status: draft
-last-reviewed: 2026-11-24
+last-reviewed: 2026-11-30
 related: [architecture.md, security.md, database-schema.md, testing.md]
 ---
 
@@ -20,12 +20,14 @@ Build artefacts, deployment, configuration, observability and backup of the serv
 | O3 | `/health` and `/ready` endpoints. | Supervisor and proxy checks. | U |
 | O4 | Backup: physical instance-wide backup with mariadb-backup plus a copy of the photo directory, run by the operator. The application takes no backup and checks none; every upgrade that brings migrations assumes the operator took a backup before starting the new version ([database-schema.md](database-schema.md#decisions) D25). | One consistent point in time for `planner` and every `planner_<project>` ([below](#backup-and-restore)). | U |
 | O5 | Configuration from environment variables. A secret may instead be read from a file named by the same variable with suffix `_FILE`. | Works unchanged in OCI (env, mounted secrets) and systemd (`EnvironmentFile`). | B |
+| O6 | The OCI image sets `PLANNER_LISTEN_ADDR=0.0.0.0:8080` in its environment. The Linux binary keeps the default `127.0.0.1:8080`. The operator MAY override either. | With the loopback default, the port the image exposes is unreachable from outside the container. | U (2026-11-30) |
+| O7 | The OCI image keeps the loopback default of `PLANNER_TRUSTED_PROXIES`. When running the container, the operator MUST set it to the reverse proxy's address. | A broad default range is rejected: any host in it could spoof `X-Forwarded-For`. | U (2026-11-30) |
 
 ## Packaging
 
 | Artefact | Content |
 |----------|---------|
-| OCI image | The server binary; runs as a non-root user; exposes the listen port; the photo directory is a mounted volume. |
+| OCI image | The server binary; runs as a non-root user; exposes the listen port (O6); the photo directory is a mounted volume. |
 | Linux binary | The server binary, plus an example systemd unit that sets `Restart=on-failure`, which restarts on a non-zero exit [S47] (the startup sequence relies on it, [architecture.md](architecture.md#startup-sequence)), reads an `EnvironmentFile` [S47], and runs as a dedicated user owning the photo directory. |
 | CLI | The `planner` binary ([cli.md](cli.md)). Distribution channels are not specified. |
 
@@ -33,7 +35,7 @@ Build artefacts, deployment, configuration, observability and backup of the serv
 
 1. MariaDB ≥ 11.8 with the [required server settings](database-schema.md#required-server-settings).
 2. The operator creates the database `planner` and the three accounts with the account-level grants of [database-schema.md](database-schema.md#privileges). Nothing else: at first start the application performs the initial setup (tables, indexes, runtime grants, default rows) through the migration account, and at every later start it applies the pending migrations ([database-schema.md](database-schema.md#schema-versioning), D16, D19).
-3. A reverse proxy terminates TLS and forwards to `PLANNER_LISTEN_ADDR`, appending `X-Forwarded-For` and setting `X-Forwarded-Proto` ([security.md](security.md#reverse-proxy-and-client-address)). The proxy does not expose `/health` and `/ready` publicly.
+3. A reverse proxy terminates TLS and forwards to `PLANNER_LISTEN_ADDR`, appending `X-Forwarded-For` and setting `X-Forwarded-Proto` ([security.md](security.md#reverse-proxy-and-client-address)). `PLANNER_TRUSTED_PROXIES` lists the proxy's address (O7). The proxy does not expose `/health` and `/ready` publicly.
 4. An OIDC client registered at the provider with redirect URI `PLANNER_PUBLIC_URL/auth/callback`.
 5. Start the server. Migrations and recovery run before it listens.
 
@@ -43,9 +45,9 @@ Every value the server reads. "Secret" values accept the `_FILE` form (O5). Defa
 
 | Variable | Meaning | Default | Source |
 |----------|---------|---------|--------|
-| `PLANNER_LISTEN_ADDR` | Internal HTTP listen address | `127.0.0.1:8080` (B) | SE6 |
+| `PLANNER_LISTEN_ADDR` | Internal HTTP listen address | `127.0.0.1:8080` (B); OCI image: O6 | SE6, O6 |
 | `PLANNER_PUBLIC_URL` | Public `https` origin; OIDC redirect base and `Origin` check | required | SE1, SE3 |
-| `PLANNER_TRUSTED_PROXIES` | CIDR list | `127.0.0.1/32,::1/128` (B) | SE6 |
+| `PLANNER_TRUSTED_PROXIES` | CIDR list | `127.0.0.1/32,::1/128` (B) | SE6, O7 |
 | `PLANNER_DB_HOST`, `PLANNER_DB_PORT` | MariaDB address | required; `3306` | NFR-ARCH-004 |
 | `PLANNER_DB_RUNTIME_USER`, `PLANNER_DB_RUNTIME_PASSWORD` (secret) | Runtime account | required | D17 |
 | `PLANNER_DB_PROVISIONING_USER`, `PLANNER_DB_PROVISIONING_PASSWORD` (secret) | Provisioning account | required | D17 |
