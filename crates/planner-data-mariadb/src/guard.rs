@@ -45,7 +45,7 @@ impl InstanceGuard {
 }
 
 /// The held instance lock: the guard connection, kept open for the process lifetime. Dropping
-/// it closes the connection, which releases the lock [S25].
+/// it closes the connection, which releases the lock \[S25\].
 #[derive(Debug)]
 pub struct InstanceLock {
     connection: MySqlConnection,

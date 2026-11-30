@@ -89,7 +89,7 @@ impl CatalogueMigration {
 
 /// A condition checked in `information_schema` before a DDL statement that has no
 /// `IF [NOT] EXISTS` form, such as `ADD CONSTRAINT` (database-schema.md Steps and transactions,
-/// [S24]). The statement runs only when the condition holds; otherwise the step is a no-op.
+/// \[S24\]). The statement runs only when the condition holds; otherwise the step is a no-op.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DdlGuard {
     /// No constraint named `constraint` exists on `table` of the target database.
@@ -126,7 +126,7 @@ impl DdlGuard {
 /// One migration step (D20).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Step {
-    /// Exactly one atomic, idempotent DDL statement ([S62]).
+    /// Exactly one atomic, idempotent DDL statement (\[S62\]).
     Ddl {
         /// The statement template.
         statement: &'static str,
@@ -143,7 +143,7 @@ pub enum Step {
         object: &'static str,
     },
     /// Data statements, run with the `schema_version` update in one transaction. None of them
-    /// may commit implicitly ([S13]).
+    /// may commit implicitly (\[S13\]).
     Dml {
         /// The statement templates, in order.
         statements: &'static [&'static str],
@@ -741,11 +741,11 @@ const fn grant(privileges: &'static str, object: &'static str) -> Step {
 
 #[cfg(test)]
 mod tests {
-    //! Catalogue integrity (D23) and the step lint of testing.md Migrations (D20, [S62], [S13]).
+    //! Catalogue integrity (D23) and the step lint of testing.md Migrations (D20, \[S62\], \[S13\]).
 
     use super::*;
 
-    /// Leading keywords of the DDL statements MariaDB documents as atomic since 10.6.1 [S62].
+    /// Leading keywords of the DDL statements MariaDB documents as atomic since 10.6.1 \[S62\].
     /// `DROP TABLE` and `DROP VIEW` are atomic for one object only, checked separately.
     const ATOMIC_DDL: [&str; 8] = [
         "CREATE TABLE",
@@ -759,7 +759,7 @@ mod tests {
     ];
 
     /// Leading keywords a DML step may use: plain data statements, none of which commits
-    /// implicitly [S13].
+    /// implicitly \[S13\].
     const DML_KEYWORDS: [&str; 5] = ["INSERT", "UPDATE", "DELETE", "REPLACE", "SELECT"];
 
     /// `sql` with string literals, quoted identifiers and comments replaced by a space, so
