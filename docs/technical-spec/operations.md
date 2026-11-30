@@ -120,7 +120,7 @@ Every migration run writes structured lines (O2) with `target = "planner::migrat
 | `state_left` | `version` and `step` now recorded in `schema_version` |
 | `remediation` | fixed text: the step is pending and the next start retries it; fix the cause reported in `db_message` (privileges, data rejected by the step, server settings), then restart |
 
-The same summary (code, SQLSTATE, message, step) is stored in `schema_migrations.last_error` when possible. The process then exits non-zero (D22). The log line is written before exit, so it is the last line of the run.
+The same summary (code, SQLSTATE, message, step) is stored in `schema_migrations.last_error` when possible, truncated to the column's 65,535 bytes ([database-schema.md](database-schema.md#history-d21)); this line keeps the full text. The process then exits non-zero (D22). The log line is written before exit, so it is the last line of the run.
 
 ## Backup and restore
 
