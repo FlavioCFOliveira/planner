@@ -16,3 +16,6 @@ planner-domain.workspace = true
 planner-data.workspace = true
 time.workspace = true
 tokio = { workspace = true, features = ["rt"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt"] }
