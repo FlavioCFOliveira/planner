@@ -22,6 +22,7 @@ Build artefacts, deployment, configuration, observability and backup of the serv
 | O5 | Configuration from environment variables. A secret may instead be read from a file named by the same variable with suffix `_FILE`. | Works unchanged in OCI (env, mounted secrets) and systemd (`EnvironmentFile`). | B |
 | O6 | The OCI image sets `PLANNER_LISTEN_ADDR=0.0.0.0:8080` in its environment. The Linux binary keeps the default `127.0.0.1:8080`. The operator MAY override either. | With the loopback default, the port the image exposes is unreachable from outside the container. | U (2026-11-30) |
 | O7 | The OCI image keeps the loopback default of `PLANNER_TRUSTED_PROXIES`. When running the container, the operator MUST set it to the reverse proxy's address. | A broad default range is rejected: any host in it could spoof `X-Forwarded-For`. | U (2026-11-30) |
+| O8 | Licence allow-list of the build, checked by `cargo-deny` 0.22.0 `[licenses] allow` (a dependency whose licence expression none of these satisfies fails the check) [S67]: `MIT`, `Apache-2.0`, `BSD-2-Clause`, `BSD-3-Clause`, `ISC`, `Unicode-3.0`, `Zlib`, `CDLA-Permissive-2.0`. | `CDLA-Permissive-2.0` is the licence of `webpki-roots` 1.0.x (Mozilla CA bundle data), which `sqlx` 0.9.1 pulls through feature `tls-rustls` (= `tls-rustls-ring` → `tls-rustls-ring-webpki`) [S66]. | U (2026-11-30) |
 
 ## Packaging
 

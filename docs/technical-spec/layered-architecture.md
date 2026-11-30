@@ -94,6 +94,7 @@ Dotted edges are those of the test-only crate `planner-testkit`; every server cr
 | LA23 | The presentation layer's HTTP protocol mechanisms are a closed list ([below](#http-protocol-mechanisms)). Any check or refusal not on the list is business. | Removes the open-ended notion of "transport-level"; no case is left to interpretation. | U |
 | LA24 | Test code: the crate `planner-testkit` holds the shared test support ([Crates](#crates)) and is only ever a dev-dependency. Integration tests that cross layers (business with the MariaDB repositories for concurrency, locking and retry; migrations through the Maintenance unit; end-to-end tests that build `Container`; the `cargo metadata` architecture test) live in `planner-server/tests`. The CLI end-to-end tests (T3) live in `planner-cli/tests` and depend on no server crate other than `planner-testkit` ([testing.md](testing.md#end-to-end-cli-tests)). The fake `IIdentityProvider` and the binding of the controlled clock to the business clock interface are test code of `planner-business` itself (`#[cfg(test)]` modules and its tests), because both interfaces are internal to it; `planner-testkit` does not depend on `planner-business`. The dependency rules apply to dev-dependencies, with the exceptions stated in [Dependency rules](#dependency-rules). | One copy of each fake and of the database setup. Tests that cross layers sit in the only crate allowed to see every layer, so no production crate gains an edge for testing. | U (2026-11-30) |
 | LA25 | `sqlx` is a dependency of `planner-data-mariadb` only (and of the test-only `planner-testkit`, LA24). `planner-data-mariadb` exposes `MariaDbConfig`, a type of plain values; `Container` builds it from the configuration and passes it to the crate, which builds the pool and the provisioning and migration connections. `planner-server` names no `sqlx` type. | No `sqlx` type crosses the data-layer boundary, so another storage product changes the container only (LA20). | U (2026-11-30) |
+| LA26 | The external-crate bans of [Dependency rules](#dependency-rules) apply to the **direct** dependencies of each planner crate, normal and dev. An external crate that depends on a banned crate is allowed and is listed as an extra `wrappers` entry in `deny.toml`: `tonic` for `axum`. | A transitive ban cannot hold: `testcontainers` 0.28.0, mandated by T5, enables the `bollard` 0.21.1 feature `buildkit_providerless`, which pulls `tonic` 0.14 with its default features, and the default feature `router` depends on `axum` 0.8 [S66]. `planner-testkit` therefore reaches `axum`. | U (2026-11-30) |
 
 ## Layer boundaries
 
@@ -427,10 +428,10 @@ The CLI is a client of the WEB API, not a layered application (LA18). It depends
 
 ## Dependency rules
 
-Allowed dependencies between planner crates, normal and dev alike. Every edge not listed, normal or dev, is forbidden, except the dev-dependency edges allowed below the table (LA24).
+Allowed dependencies between planner crates, normal and dev alike. Every edge not listed, normal or dev, is forbidden, except the dev-dependency edges allowed below the table (LA24). The external crates in the last column are forbidden as direct dependencies, normal or dev, of that crate; a transitive path is not forbidden (LA26).
 
-| Crate | May depend on (planner crates) | Must not depend on (external crates) |
-|-------|--------------------------------|---------------------------------------|
+| Crate | May depend on (planner crates) | Must not depend on directly (external crates) |
+|-------|--------------------------------|-----------------------------------------------|
 | `planner-domain` | — | `sqlx`, `axum`, `askama`, `reqwest`, `openidconnect`, `image` |
 | `planner-business-contracts` | `planner-domain` | `sqlx`, `axum`, `askama`, `openidconnect`, `image` |
 | `planner-business` | `planner-domain`, `planner-business-contracts`, `planner-data` | `sqlx`, `axum`, `askama` |
@@ -450,13 +451,13 @@ Dev-dependency exceptions (LA24):
 - `planner-server` MAY take any planner crate as a dev-dependency. Its external-crate bans apply to dev-dependencies too, so its tests reach the database through `planner-testkit`, not through `sqlx`.
 - `planner-testkit` is never a normal dependency of any crate.
 
-`sqlx` is allowed only in `planner-data-mariadb` (LA25) and in `planner-testkit`, whose MariaDB setup (accounts, required settings, a fresh database set per test) runs SQL from the test process; `testcontainers` (T5) is a dependency of `planner-testkit`. `openidconnect` and `image` are allowed only in `planner-business`; `axum` and `askama` only in `planner-web` and `planner-server`.
+Direct dependencies of planner crates (LA26): `sqlx` is allowed only in `planner-data-mariadb` (LA25) and in `planner-testkit`, whose MariaDB setup (accounts, required settings, a fresh database set per test) runs SQL from the test process; `testcontainers` (T5) is a dependency of `planner-testkit`. `openidconnect` and `image` are allowed only in `planner-business`; `axum` and `askama` only in `planner-web` and `planner-server`.
 
 Enforcement in CI (LA17):
 
 | Check | Mechanism |
 |-------|-----------|
-| External crates | `cargo-deny` 0.22.0 `[bans]` entries with `wrappers`: a `wrappers` list names the crates allowed a direct dependency on the banned crate, and every transitive dependency on it is denied [S61]. Example: `deny = [{ crate = "sqlx", wrappers = ["planner-data-mariadb", "planner-testkit"] }]`. `[graph] exclude-dev` is not set: set to `true`, it removes every dev-dependency from the checked graph [S61]. That a workspace member is accepted as a wrapper is **unverified**: the documentation does not say ([TOQ-028](open-questions.md)). If it is not, the `cargo metadata` test below also checks the external crates of this table. |
+| External crates | `cargo-deny` 0.22.0 `[bans]` entries with `wrappers`: a `wrappers` list names the crates allowed a direct dependency on the banned crate, and every other direct parent of it is denied [S61]. Example: `deny = [{ crate = "sqlx", wrappers = ["planner-data-mariadb", "planner-testkit"] }]`. Workspace members are accepted as wrappers, and an indirect path through a wrapper (`planner-server` → `planner-data-mariadb` → `sqlx`) is accepted; a direct dependency on `sqlx` from `planner-business` fails with `error[banned]` [S65]. External crates that reach a banned crate are extra wrappers (LA26). `[graph] exclude-dev` is not set: set to `true`, it removes every dev-dependency from the checked graph [S61]. The `cargo metadata` test below does not check external crates. |
 | Planner crates | An architecture test in the workspace reads `cargo metadata --format-version 1` and fails when an edge between planner crates is not allowed above. It distinguishes the edge kind by the dependency's `kind` field (`null` for a normal dependency, `"dev"`, `"build"`) [S63]: a normal edge is checked against the table, a dev edge against the table and the dev-dependency exceptions. |
 | Implementation names | The same test fails when an implementation type of a data or business crate is referenced outside its own crate and `planner-server`, including `planner-server/tests` (LA20, LA24). |
 
