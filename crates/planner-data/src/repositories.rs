@@ -206,10 +206,12 @@ pub trait ITokenRepository<B: IDataBackend>:
     ) -> impl Future<Output = Result<Option<Token>, DataError>> + Send;
 
     /// Sets `revoked = 1` on the tokens of `user` not yet revoked and returns their ids in
-    /// ascending order (FR-IDN-012, FR-AUD-014).
+    /// ascending order (FR-IDN-012, FR-AUD-014). It locks those tokens (`SELECT … FOR UPDATE`)
+    /// before the `UPDATE`, so it takes the business layer's transaction, not optional, like the
+    /// locking reads (LA4, R5).
     fn revoke_all_of_user(
         &self,
-        tx: Option<&mut B::Tx<'_>>,
+        tx: &mut B::Tx<'_>,
         user: UserId,
     ) -> impl Future<Output = Result<Vec<TokenId>, DataError>> + Send;
 }

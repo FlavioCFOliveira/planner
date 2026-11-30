@@ -1123,12 +1123,36 @@ impl Release {
 pub struct BoardColumn {
     /// Id, unique within the project.
     pub id: BoardColumnId,
+    board: BoardId,
     /// Kind: `open`, a tag, or `closed` (FR-KBN-002, FR-KBN-003).
     pub kind: BoardColumnKind,
     position: Option<u8>,
 }
 
 impl BoardColumn {
+    /// Rebuilds a stored column (LA8, DM4); the data layer's rebuild path for a column read
+    /// without its board. Validates nothing beyond the types.
+    #[must_use]
+    pub const fn restore(
+        id: BoardColumnId,
+        board: BoardId,
+        kind: BoardColumnKind,
+        position: Option<u8>,
+    ) -> Self {
+        Self {
+            id,
+            board,
+            kind,
+            position,
+        }
+    }
+
+    /// The board; column `board_id`.
+    #[must_use]
+    pub const fn board(&self) -> BoardId {
+        self.board
+    }
+
     /// The position; column `position`: 1…n for the tag columns in order, `None` for `open` and
     /// `closed` (FR-KBN-023). Changes only through the [`Board`] methods.
     #[must_use]
@@ -1276,6 +1300,7 @@ impl Board {
         let mut columns = Vec::with_capacity(tags.len() + 2);
         columns.push(BoardColumn {
             id: open,
+            board: id,
             kind: BoardColumnKind::Open,
             position: None,
         });
@@ -1283,12 +1308,14 @@ impl Board {
             check_new_tag(&columns, tag)?;
             columns.push(BoardColumn {
                 id: column,
+                board: id,
                 kind: BoardColumnKind::Tag(tag),
                 position: Some(position),
             });
         }
         columns.push(BoardColumn {
             id: closed,
+            board: id,
             kind: BoardColumnKind::Closed,
             position: None,
         });

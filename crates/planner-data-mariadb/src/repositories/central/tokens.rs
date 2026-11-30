@@ -294,18 +294,10 @@ impl ITokenRepository<MariaDb> for TokenRepository {
 
     async fn revoke_all_of_user(
         &self,
-        tx: Option<&mut Tx<'_>>,
+        tx: &mut Tx<'_>,
         user: UserId,
     ) -> Result<Vec<TokenId>, DataError> {
         validation::check(&TOKENS, "user_id", Value::Unsigned(user.get().into()))?;
-        if let Some(tx) = tx {
-            return revoke_all(tx, user.get()).await;
-        }
-        // The read and the update must see the same rows: without a caller transaction they
-        // run in one of their own.
-        let mut own = self.pool.inner().begin().await.map_err(map_error)?;
-        let ids = revoke_all(&mut own, user.get()).await?;
-        own.commit().await.map_err(map_error)?;
-        Ok(ids)
+        revoke_all(tx, user.get()).await
     }
 }

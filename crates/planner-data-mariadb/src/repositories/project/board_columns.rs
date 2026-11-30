@@ -11,10 +11,10 @@ use planner_data::capabilities::{
 use planner_data::error::DataError;
 use planner_data::page::{LockMode, Page, PageRequest};
 use planner_data::repositories::{BoardColumnFilter, IBoardColumnRepository};
-use planner_domain::entities::{Board, BoardColumn, NewBoardColumn};
+use planner_domain::entities::{BoardColumn, NewBoardColumn};
 use planner_domain::enums::BoardColumnKind;
 use planner_domain::ids::{BoardColumnId, BoardId, TagId};
-use planner_domain::values::{Name200, ProjectName};
+use planner_domain::values::ProjectName;
 use sqlx::AssertSqlSafe;
 
 use super::mapping::{self, Tx, run};
@@ -25,11 +25,6 @@ use crate::repositories::base::project_database;
 use crate::validation::{self, Value};
 
 const TABLE: &str = "board_columns";
-
-/// The `board_id` of a column row that `update` builds: `BoardColumn` does not carry its
-/// board. `board_id` is not written by `update` (only `position` is mutable, `_model.jinja`)
-/// and no row check reads it, so this value only passes the column's range check.
-const UNWRITTEN_BOARD_ID: u16 = 0;
 
 /// The MariaDB `IBoardColumnRepository` (LA2).
 #[derive(Debug, Clone)]
@@ -45,35 +40,25 @@ impl BoardColumnRepository {
     }
 }
 
-/// The domain column of a stored row.
-///
-/// planner-domain gives `BoardColumn` no constructor: `Board::restore` is the only way to
-/// rebuild one (domain-model.md DM4). The column is therefore taken from a board restored with
-/// this column alone (as `open` and `closed` too, for a tag column); the board itself, whose
-/// name is a placeholder, is discarded.
+/// The domain column of a stored row (`BoardColumn::restore`, DM4). A `kind` without its
+/// `tag_id`, or a `position` that does not match the kind, breaks a row check and is reported as
+/// inconsistent.
 fn entity(row: &base::Row) -> Result<BoardColumn, DataError> {
-    let id = BoardColumnId::new(row.id);
     let kind = BoardColumnKind::from_db_str(&row.kind, row.tag_id.map(TagId::new))
         .ok_or_else(|| mapping::inconsistent(TABLE, "kind and tag_id (ck_board_columns_tag)"))?;
-    let tags = match (kind, row.position) {
-        (BoardColumnKind::Tag(tag), Some(position)) => vec![(id, tag, position)],
-        (BoardColumnKind::Open | BoardColumnKind::Closed, None) => Vec::new(),
-        _ => {
-            return Err(mapping::inconsistent(
-                TABLE,
-                "kind and position (ck_board_columns_position)",
-            ));
-        }
-    };
-    let placeholder = Name200::new("column").map_err(mapping::corrupt)?;
-    let board = Board::restore(BoardId::new(row.board_id), placeholder, id, tags, id)
-        .map_err(mapping::corrupt)?;
-    board
-        .columns()
-        .iter()
-        .find(|column| column.kind == kind)
-        .copied()
-        .ok_or_else(|| mapping::inconsistent(TABLE, "column not rebuilt"))
+    match (kind, row.position) {
+        (BoardColumnKind::Tag(_), Some(_))
+        | (BoardColumnKind::Open | BoardColumnKind::Closed, None) => Ok(BoardColumn::restore(
+            BoardColumnId::new(row.id),
+            BoardId::new(row.board_id),
+            kind,
+            row.position,
+        )),
+        _ => Err(mapping::inconsistent(
+            TABLE,
+            "kind and position (ck_board_columns_position)",
+        )),
+    }
 }
 
 const fn key(id: BoardColumnId) -> base::Key {
@@ -184,7 +169,7 @@ impl IUpdateRepository<MariaDb> for BoardColumnRepository {
     ) -> Result<bool, DataError> {
         let row = base::RowRef {
             id: entity.id.get(),
-            board_id: UNWRITTEN_BOARD_ID,
+            board_id: entity.board().get(),
             kind: entity.kind.as_db_str(),
             tag_id: entity.kind.tag_id().map(TagId::get),
             position: entity.position(),
