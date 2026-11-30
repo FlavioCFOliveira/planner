@@ -29,6 +29,8 @@ pub enum DataError {
     ForeignKeyViolation {
         /// Constraint name as in database-schema.md.
         constraint: &'static str,
+        /// Which side of the reference made the write impossible.
+        kind: ForeignKeyKind,
     },
     /// A CHECK constraint refused the write.
     CheckViolation {
@@ -43,6 +45,19 @@ pub enum DataError {
     Other(Box<dyn Error + Send + Sync>),
 }
 
+/// Why a FOREIGN KEY constraint refused a write.
+///
+/// The business layer maps the two cases to different refusals (web-api.md Status mapping): a
+/// row that is still referenced (e.g. `SPR_HAS_ITEMS`) versus a reference to a row that does not
+/// exist (`REFERENCE_NOT_FOUND`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ForeignKeyKind {
+    /// The row being deleted or updated is still referenced by a child row (MariaDB 1451).
+    Referenced,
+    /// The row being written references a parent row that does not exist (MariaDB 1452).
+    Missing,
+}
+
 impl fmt::Display for DataError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -55,9 +70,16 @@ impl fmt::Display for DataError {
             Self::UniqueViolation { constraint } => {
                 write!(f, "unique constraint {constraint} violated")
             }
-            Self::ForeignKeyViolation { constraint } => {
-                write!(f, "foreign key constraint {constraint} violated")
-            }
+            Self::ForeignKeyViolation { constraint, kind } => match kind {
+                ForeignKeyKind::Referenced => write!(
+                    f,
+                    "foreign key constraint {constraint} violated: row is still referenced"
+                ),
+                ForeignKeyKind::Missing => write!(
+                    f,
+                    "foreign key constraint {constraint} violated: referenced row is missing"
+                ),
+            },
             Self::CheckViolation { constraint } => {
                 write!(f, "check constraint {constraint} violated")
             }

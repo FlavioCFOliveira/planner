@@ -1,12 +1,13 @@
 //! Mapping of driver errors to `DataError` (layered-architecture.md Errors, LA13).
 //!
-//! 1062 → `UniqueViolation`, 1451/1452 → `ForeignKeyViolation`, 4025 → `CheckViolation`,
+//! 1062 → `UniqueViolation`, 1451 → `ForeignKeyViolation` with `ForeignKeyKind::Referenced`,
+//! 1452 → `ForeignKeyViolation` with `ForeignKeyKind::Missing`, 4025 → `CheckViolation`,
 //! 1213/1020/1205 → `Retryable`, pool acquire timeout → `PoolExhausted` (DA7), every other error,
 //! including 1264 (out-of-range value), → `Other` (database-schema.md S26). The constraint name
 //! is parsed from the server message and returned as the `&'static str` of the constraint
 //! catalogue generated from the schema dumps (architecture.md CG6).
 
-use planner_data::error::DataError;
+use planner_data::error::{DataError, ForeignKeyKind};
 use sqlx::mysql::MySqlDatabaseError;
 
 /// `ER_DUP_ENTRY`: duplicate key.
@@ -60,15 +61,21 @@ fn map_number(number: u16, message: &str) -> Option<DataError> {
         ER_DUP_ENTRY => duplicate_key_name(message)
             .and_then(|name| known([central::UNIQUE, project::UNIQUE], name))
             .map(|constraint| DataError::UniqueViolation { constraint }),
-        ER_ROW_IS_REFERENCED_2 | ER_NO_REFERENCED_ROW_2 => backquoted_constraint_name(message)
-            .and_then(|name| known([central::FOREIGN_KEY, project::FOREIGN_KEY], name))
-            .map(|constraint| DataError::ForeignKeyViolation { constraint }),
+        ER_ROW_IS_REFERENCED_2 => foreign_key(message, ForeignKeyKind::Referenced),
+        ER_NO_REFERENCED_ROW_2 => foreign_key(message, ForeignKeyKind::Missing),
         ER_CONSTRAINT_FAILED => backquoted_constraint_name(message)
             .and_then(|name| known([central::CHECK, project::CHECK], name))
             .map(|constraint| DataError::CheckViolation { constraint }),
         ER_LOCK_DEADLOCK | ER_CHECKREAD | ER_LOCK_WAIT_TIMEOUT => Some(DataError::Retryable),
         _ => None,
     }
+}
+
+/// The `ForeignKeyViolation` of a 1451/1452 message whose constraint is in either catalogue.
+fn foreign_key(message: &str, kind: ForeignKeyKind) -> Option<DataError> {
+    backquoted_constraint_name(message)
+        .and_then(|name| known([central::FOREIGN_KEY, project::FOREIGN_KEY], name))
+        .map(|constraint| DataError::ForeignKeyViolation { constraint, kind })
 }
 
 /// `Other` keeping the driver error as source.
@@ -151,7 +158,8 @@ mod tests {
             format!(
                 "{:?}",
                 Some(DataError::ForeignKeyViolation {
-                    constraint: "fk_work_items_sprint"
+                    constraint: "fk_work_items_sprint",
+                    kind: ForeignKeyKind::Referenced,
                 })
             )
         );
@@ -170,9 +178,55 @@ mod tests {
     }
 
     #[test]
+    fn foreign_key_1451_is_referenced() {
+        assert_eq!(
+            mapped(
+                1451,
+                "Cannot delete or update a parent row: a foreign key constraint fails \
+                 (`planner_p`.`work_items`, CONSTRAINT `fk_work_items_sprint` FOREIGN KEY \
+                 (`sprint_id`) REFERENCES `sprints` (`id`))"
+            ),
+            format!(
+                "{:?}",
+                Some(DataError::ForeignKeyViolation {
+                    constraint: "fk_work_items_sprint",
+                    kind: ForeignKeyKind::Referenced,
+                })
+            )
+        );
+    }
+
+    #[test]
+    fn foreign_key_1452_is_missing() {
+        assert_eq!(
+            mapped(
+                1452,
+                "Cannot add or update a child row: a foreign key constraint fails \
+                 (`planner_p`.`work_items`, CONSTRAINT `fk_work_items_sprint` FOREIGN KEY \
+                 (`sprint_id`) REFERENCES `sprints` (`id`))"
+            ),
+            format!(
+                "{:?}",
+                Some(DataError::ForeignKeyViolation {
+                    constraint: "fk_work_items_sprint",
+                    kind: ForeignKeyKind::Missing,
+                })
+            )
+        );
+    }
+
+    #[test]
     fn unknown_constraint_names_are_not_attributed() {
         assert_eq!(
             mapped(1062, "Duplicate entry 'a' for key 'uq_unknown'"),
+            "None"
+        );
+        assert_eq!(
+            mapped(
+                1452,
+                "Cannot add or update a child row: a foreign key constraint fails \
+                 (`planner_p`.`t`, CONSTRAINT `fk_unknown` FOREIGN KEY (`x`) REFERENCES `u` (`id`))"
+            ),
             "None"
         );
         assert_eq!(
