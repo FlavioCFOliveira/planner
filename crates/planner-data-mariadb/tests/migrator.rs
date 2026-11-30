@@ -7,6 +7,7 @@
 
 mod schema_support;
 
+use planner_data::error::DataError;
 use planner_data::migrator::{
     ISchemaMigrator, MigrationKind, MigrationStatus, SchemaState, SchemaTarget, StepKind,
     VersionedSchema,
@@ -763,32 +764,42 @@ async fn undeclared_migration_or_step_is_a_step_error_not_a_panic() {
 }
 
 #[tokio::test]
-async fn over_long_failure_summary_is_recorded_cut_on_a_character_boundary() {
-    // NC1 (task #163): `last_error` is TEXT (65,535 bytes); D21 requires the failure to be
-    // recorded, so a longer summary is cut on a UTF-8 boundary instead of failing with 1406.
+async fn over_long_failure_summary_is_refused_before_any_statement() {
+    // NC1 (task #163): `last_error` is TEXT (65,535 bytes). A longer summary is refused with
+    // `InvalidInput` (LA19) and the row is left as it was; the Maintenance unit truncates the
+    // summary before calling (database-schema.md D21).
     let set = TestMariaDb::fresh_set().await;
     let config = config(&set);
     let migrator = migrator(&config).await;
     setup_central(&migrator).await;
     let target = SchemaTarget::Central;
+    let before = versioned(&migrator, &target).await.history[0].clone();
+    assert_eq!(before.status, MigrationStatus::Applied);
 
-    let summary = "é".repeat(40_000); // 80,000 bytes
-    migrator
-        .record_failure(&target, 1, &summary)
+    let over = "é".repeat(32_768); // 65,536 bytes
+    let error = migrator
+        .record_failure(&target, 1, &over)
         .await
-        .expect("record_failure");
-    let row = &versioned(&migrator, &target).await.history[0];
-    assert_eq!(row.status, MigrationStatus::Failed);
-    let stored = row.last_error.as_deref().expect("last_error recorded");
-    assert_eq!(stored.len(), 65_534);
-    assert!(summary.starts_with(stored));
+        .expect_err("an over-long summary is refused");
+    assert!(
+        matches!(
+            error,
+            DataError::InvalidInput {
+                column: "last_error",
+                ..
+            }
+        ),
+        "{error:?}"
+    );
+    assert_eq!(versioned(&migrator, &target).await.history[0], before);
 
-    // A summary that fits is stored unchanged.
+    // A summary of exactly 65,535 bytes fits and is stored unchanged.
     let fits = "x".repeat(65_535);
     migrator
         .record_failure(&target, 1, &fits)
         .await
         .expect("record_failure");
     let row = &versioned(&migrator, &target).await.history[0];
+    assert_eq!(row.status, MigrationStatus::Failed);
     assert_eq!(row.last_error.as_deref(), Some(fits.as_str()));
 }

@@ -368,10 +368,8 @@ impl ISchemaMigrator<MariaDb> for SchemaMigrator {
         summary: &str,
     ) -> Result<(), DataError> {
         let database = database_name(target);
-        // D21 requires the failure to be recorded, so a summary longer than `last_error` holds
-        // (TEXT, 65,535 bytes) is cut on a UTF-8 boundary rather than refused; the full text is
-        // in the `migration_failed` log line (operations.md Migration log).
-        let summary = truncate_bytes(summary, LAST_ERROR_MAX_BYTES);
+        // `last_error` is TEXT (65,535 bytes): a longer summary is refused like any other input
+        // (LA19). The Maintenance unit truncates it before calling (database-schema.md D21).
         let rules = history_rules(target);
         validation::check(rules, "version", Value::Unsigned(migration.into()))?;
         validation::check(rules, "last_error", Value::Text(summary))?;
@@ -433,15 +431,6 @@ pub(crate) fn bookkeeping_tables(database: &str) -> [String; 2] {
 ) ENGINE=InnoDB"
         ),
     ]
-}
-
-/// `schema_migrations.last_error` is `TEXT`: at most 65,535 bytes (database-schema.md D21;
-/// layered-architecture.md Data validation).
-const LAST_ERROR_MAX_BYTES: usize = 65_535;
-
-/// The longest prefix of `text` of at most `max` bytes that ends on a character boundary.
-fn truncate_bytes(text: &str, max: usize) -> &str {
-    &text[..text.floor_char_boundary(max)]
 }
 
 /// The generated rules of `schema_migrations` in `target`'s database (LA19, CG6).
@@ -782,18 +771,6 @@ mod tests {
     }
 
     #[test]
-    fn truncation_keeps_whole_characters() {
-        assert_eq!(truncate_bytes("abc", 5), "abc");
-        assert_eq!(truncate_bytes("abc", 2), "ab");
-        // "é" is 2 bytes: a cut inside it falls back to the previous boundary.
-        assert_eq!(truncate_bytes("aé", 2), "a");
-        let long = "é".repeat(40_000);
-        let cut = truncate_bytes(&long, LAST_ERROR_MAX_BYTES);
-        assert_eq!(cut.len(), 65_534);
-        assert!(long.starts_with(cut));
-    }
-
-    #[test]
     fn history_rows_are_checked_against_the_column_lengths() {
         let at = UtcDateTime::now();
         let valid = &CENTRAL_CATALOGUE[0];
@@ -838,9 +815,10 @@ mod tests {
     #[test]
     fn last_error_holds_at_most_the_text_length() {
         let rules = &validation::central::SCHEMA_MIGRATIONS;
-        let fits = "x".repeat(LAST_ERROR_MAX_BYTES);
+        // TEXT: at most 65,535 bytes (database-schema.md D21).
+        let fits = "x".repeat(65_535);
         assert!(validation::check(rules, "last_error", Value::Text(&fits)).is_ok());
-        let over = "x".repeat(LAST_ERROR_MAX_BYTES + 1);
+        let over = "x".repeat(65_536);
         assert_eq!(
             refused_column(validation::check(rules, "last_error", Value::Text(&over))),
             Some(("last_error", RULE_MAX_LENGTH))

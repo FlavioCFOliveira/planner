@@ -233,6 +233,11 @@ pub trait ISchemaMigrator<B: IDataBackend>: Send + Sync {
 
     /// Records the failure of `migration` (D21): `status = 'failed'` and `last_error` =
     /// `summary`.
+    ///
+    /// # Errors
+    ///
+    /// `DataError::InvalidInput` when `summary` is longer than `last_error` holds (`TEXT`,
+    /// 65,535 bytes), before any statement (LA19). The caller truncates it beforehand.
     fn record_failure(
         &self,
         target: &SchemaTarget,
