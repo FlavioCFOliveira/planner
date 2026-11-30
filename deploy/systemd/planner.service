@@ -1,0 +1,25 @@
+# Example systemd unit for the planner server (docs/technical-spec/operations.md#packaging).
+# Install the binary at /usr/local/bin/planner-server and the configuration at
+# /etc/planner/planner.env (see dev/planner.env.example for every variable).
+
+[Unit]
+Description=planner server
+Documentation=https://github.com/FlavioCFOliveira/planner
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=planner
+Group=planner
+EnvironmentFile=/etc/planner/planner.env
+# Photo directory owned by the service user: /var/lib/planner/photos.
+StateDirectory=planner/photos
+Environment=PLANNER_PHOTO_DIR=/var/lib/planner/photos
+ExecStart=/usr/local/bin/planner-server
+# The startup sequence relies on a restart after a non-zero exit (architecture.md#startup-sequence).
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target
