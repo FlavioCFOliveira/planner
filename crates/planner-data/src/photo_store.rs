@@ -26,7 +26,7 @@ pub struct PhotoFile {
 }
 
 /// The photo files in the photo directory (architecture.md User photo storage). Implemented by
-/// `PhotoStore` in `planner-data-fs`.
+/// the file-system crate of the data layer, `planner-data-fs`.
 ///
 /// No call is made while a transaction holds locks (L6).
 pub trait IPhotoStore: Send + Sync {
