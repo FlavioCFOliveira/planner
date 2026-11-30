@@ -33,6 +33,7 @@ Carry out the planned development in iterations of three phases, **PLANNING → 
 
 ## Subagents
 
+- **All work happens inside a subagent, never in the main conversation**: code, tests, fixes and spec edits — even small ones — are delegated to an agent. The main conversation only coordinates: planning, questions and decisions with the user, roadmap (rmp) state, and reviewing reports and verifying results.
 - **You are not authorised to run more than one subagent at a time.** Launch a subagent only when no other subagent is running.
 - Running subagents in parallel requires the user's **explicit** authorisation, given for the work in progress. Never infer it from context, from earlier authorisations, or from the nature of the task.
 - That authorisation is **always revoked automatically** when the work in progress ends; from then on the one-at-a-time rule applies again until the user explicitly authorises otherwise.
