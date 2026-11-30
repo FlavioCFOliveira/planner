@@ -12,8 +12,9 @@
 use planner_domain::entities::{
     AuditEntry, Blocking, BlockingKey, Board, BoardCard, BoardCardKey, BoardColumn, Comment,
     NewAuditEntry, NewBoard, NewBoardColumn, NewComment, NewProject, NewProjectRole, NewRelease,
-    NewSprint, NewTag, NewToken, NewUser, NewWorkItem, Project, ProjectRole, ProjectSettings,
-    Release, Session, Sprint, Tag, Token, TokenGrant, User, WorkItem, WorkItemTag, WorkItemTagKey,
+    NewSprint, NewTag, NewToken, NewTokenGrant, NewUser, NewWorkItem, Project, ProjectRole,
+    ProjectSettings, Release, Session, Sprint, Tag, Token, TokenGrant, TokenGrantKey, User,
+    WorkItem, WorkItemTag, WorkItemTagKey,
 };
 use planner_domain::enums::{PlatformAuditEntity, ProjectAuditEntity, ProjectState};
 use planner_domain::ids::{
@@ -189,7 +190,8 @@ pub struct TokenFilter {
     pub user: Option<UserId>,
 }
 
-/// Repository of `planner`.`tokens` (R C U). The entity carries its grants.
+/// Repository of `planner`.`tokens` (R C U). The entity is read with its grants; `create` and
+/// `update` write only the `tokens` row ([`ITokenGrantRepository`] writes the grants).
 pub trait ITokenRepository<B: IDataBackend>:
     IRepository<Scope = CentralScope, Id = TokenId, Entity = Token, Filter = TokenFilter>
     + IReadRepository<B>
@@ -203,13 +205,13 @@ pub trait ITokenRepository<B: IDataBackend>:
         secret_hash: &TokenSecretHash,
     ) -> impl Future<Output = Result<Option<Token>, DataError>> + Send;
 
-    /// Sets `revoked = 1` on every token of `user` and returns the number of rows changed
-    /// (FR-IDN-012).
+    /// Sets `revoked = 1` on the tokens of `user` not yet revoked and returns their ids in
+    /// ascending order (FR-IDN-012, FR-AUD-014).
     fn revoke_all_of_user(
         &self,
         tx: Option<&mut B::Tx<'_>>,
         user: UserId,
-    ) -> impl Future<Output = Result<u64, DataError>> + Send;
+    ) -> impl Future<Output = Result<Vec<TokenId>, DataError>> + Send;
 }
 
 // --- token_grants ----------------------------------------------------------------------------
@@ -222,18 +224,16 @@ pub struct TokenGrantFilter {
     pub token: TokenId,
 }
 
-/// Repository of `planner`.`token_grants` (R C). Grants are fixed at issue (FR-AUTH-007).
-///
-/// The domain model defines no key struct and no creation type for this table: `Id` is the
-/// primary key (`token_id`, `project_id`) and `New` the token with one of its grants.
+/// Repository of `planner`.`token_grants` (R C). Grants are fixed at issue (FR-AUTH-007); the
+/// business layer creates each one from `NewToken::grants` in the token's transaction.
 pub trait ITokenGrantRepository<B: IDataBackend>:
     IRepository<
         Scope = CentralScope,
-        Id = (TokenId, ProjectId),
+        Id = TokenGrantKey,
         Entity = TokenGrant,
         Filter = TokenGrantFilter,
     > + IReadRepository<B>
-    + ICreateRepository<B, New = (TokenId, TokenGrant)>
+    + ICreateRepository<B, New = NewTokenGrant>
 {
     /// The grants of `token`, in ascending project id.
     fn list_by_token(
@@ -332,8 +332,7 @@ pub struct ProjectSettingsFilter {}
 /// Repository of `planner_<project>`.`project_settings` (R U). The X lock on id 1, the
 /// serialisation point of FR-WI-023, is `get_locked`.
 ///
-/// The table has the single row `id = 1` and the domain model defines no key type for it, so
-/// `Id` is `()`: the only value names that row.
+/// The table has the single row `id = 1`, so `Id` is `()`: its only value names that row.
 pub trait IProjectSettingsRepository<B: IDataBackend>:
     IRepository<
         Scope = ProjectName,
@@ -385,7 +384,8 @@ pub trait IReleaseRepository<B: IDataBackend>:
 
 // --- work_items ------------------------------------------------------------------------------
 
-/// Conditions of a `work_items` list (web-api.md Resource map, FR-VIEW-006).
+/// Conditions of a `work_items` list (web-api.md Resource map, FR-VIEW-006). `parent` selects
+/// every child, open and closed, for `list_locked` in Work Item deletion.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WorkItemFilter {
     /// Only Work Items assigned to this Sprint.
@@ -449,10 +449,9 @@ pub trait IWorkItemRepository<B: IDataBackend>:
 /// Conditions of a `blockings` list.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BlockingFilter {
-    /// Only links whose blocker is this Work Item.
-    pub blocker: Option<WorkItemId>,
-    /// Only links whose blocked Work Item is this one.
-    pub blocked: Option<WorkItemId>,
+    /// Only links where this Work Item is the blocker or the blocked one (for `list_locked` in
+    /// Work Item deletion, whose other end gives each counterpart).
+    pub involving: Option<WorkItemId>,
 }
 
 /// Repository of `planner_<project>`.`blockings` (R C D). `create` takes the link itself and
@@ -470,15 +469,6 @@ pub trait IBlockingRepository<B: IDataBackend>:
         project: &ProjectName,
         blocked: WorkItemId,
         mode: LockMode,
-    ) -> impl Future<Output = Result<Vec<WorkItemId>, DataError>> + Send;
-
-    /// The Work Items at the other end of every blocking link of `wiid`, as blocker or as
-    /// blocked, in ascending id (FR-AUD-014).
-    fn list_counterparts(
-        &self,
-        tx: Option<&mut B::Tx<'_>>,
-        project: &ProjectName,
-        wiid: WorkItemId,
     ) -> impl Future<Output = Result<Vec<WorkItemId>, DataError>> + Send;
 
     /// Whether `to` is reachable from `from` by following links from blocker to blocked
@@ -561,11 +551,11 @@ pub trait IWorkItemTagRepository<B: IDataBackend>:
 /// Conditions of a `comments` list.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CommentFilter {
-    /// Only comments of this Work Item (FR-CMT-002).
-    pub wiid: Option<WorkItemId>,
+    /// Only comments of this Work Item (FR-CMT-002; `list_locked` in Work Item deletion).
+    pub work_item: Option<WorkItemId>,
 }
 
-/// Repository of `planner_<project>`.`comments` (R C U D).
+/// Repository of `planner_<project>`.`comments` (R C U D). No specific method.
 pub trait ICommentRepository<B: IDataBackend>:
     IRepository<Scope = ProjectName, Id = CommentId, Entity = Comment, Filter = CommentFilter>
     + IReadRepository<B>
@@ -573,13 +563,6 @@ pub trait ICommentRepository<B: IDataBackend>:
     + IUpdateRepository<B>
     + IDeleteRepository<B>
 {
-    /// The ids of the comments of `wiid`, in ascending id (FR-AUD-014).
-    fn list_ids_of_work_item(
-        &self,
-        tx: Option<&mut B::Tx<'_>>,
-        project: &ProjectName,
-        wiid: WorkItemId,
-    ) -> impl Future<Output = Result<Vec<CommentId>, DataError>> + Send;
 }
 
 // --- boards ----------------------------------------------------------------------------------
@@ -588,8 +571,9 @@ pub trait ICommentRepository<B: IDataBackend>:
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BoardFilter {}
 
-/// Repository of `planner_<project>`.`boards` (R C U D). The entity carries its columns. The
-/// X lock on the board before a column change (FR-KBN-024) is `get_locked` with
+/// Repository of `planner_<project>`.`boards` (R C U D). The entity is read with its columns;
+/// `create` and `update` write only the `boards` row ([`IBoardColumnRepository`] writes the
+/// columns). The X lock on the board before a column change (FR-KBN-024) is `get_locked` with
 /// [`LockMode::Exclusive`].
 pub trait IBoardRepository<B: IDataBackend>:
     IRepository<Scope = ProjectName, Id = BoardId, Entity = Board, Filter = BoardFilter>
@@ -609,7 +593,10 @@ pub struct BoardColumnFilter {
     pub board: Option<BoardId>,
 }
 
-/// Repository of `planner_<project>`.`board_columns` (R C U D).
+/// Repository of `planner_<project>`.`board_columns` (R C U D). Under the X lock on the board,
+/// the business layer creates the columns of `NewBoard::columns` and `Board::add_tag_column`,
+/// deletes a column after `Board::remove_tag_column`, and updates the `position` of each column
+/// a `Board` method moved.
 pub trait IBoardColumnRepository<B: IDataBackend>:
     IRepository<
         Scope = ProjectName,
