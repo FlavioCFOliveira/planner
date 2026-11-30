@@ -1,8 +1,10 @@
 //! Value objects with their constructors enforcing the **T** invariants (domain-model.md Value
 //! objects; LA10, LA21).
 //!
-//! Text constructors trim the input first (FR-PLT-006) and count lengths in Unicode code points
-//! unless stated otherwise. An invalid value cannot exist in memory: every constructor returns a
+//! Text constructors, except [`IdpSubject::new`] (DM1), trim the input first (FR-PLT-006) and
+//! count lengths in Unicode code points unless stated otherwise. Trimming uses [`str::trim`],
+//! whose whitespace is exactly the characters with the Unicode `White_Space` property, the
+//! definition of FR-PLT-006. An invalid value cannot exist in memory: every constructor returns a
 //! [`ValueError`] naming the violated requirement.
 
 use std::error::Error;
@@ -481,24 +483,32 @@ impl Default for ExpiryDays {
 }
 
 text_value!(
-    /// OIDC `sub` of the single configured issuer: ASCII, at most 255 characters (FR-IDN-001,
-    /// FR-IDN-003).
+    /// OIDC `sub` of the single configured issuer: 1–255 characters, each in 0x20–0x7E
+    /// (printable ASCII and space), with no space as first or last character (FR-IDN-001,
+    /// FR-IDN-003, DM1).
     IdpSubject
 );
 
 impl IdpSubject {
-    /// Checks ASCII and ≤ 255 characters. The input is **not** trimmed: values copied from the
-    /// Identity Provider are exempt from FR-PLT-006, and the subject is an exact key
-    /// (BR-IDN-001).
+    /// Checks 1–255 characters, each in 0x20–0x7E, with no space at either end (DM1). The input
+    /// is **not** trimmed: values copied from the Identity Provider are exempt from FR-PLT-006,
+    /// and the subject is an exact, case-sensitive key (BR-IDN-001). The empty value and any
+    /// control character are refused.
     pub fn new(input: &str) -> Result<Self, ValueError> {
-        const REQUIREMENT: &str = "FR-IDN-001, FR-IDN-003";
-        if !input.is_ascii() {
+        const REQUIREMENT: &str = "FR-IDN-001, FR-IDN-003, DM1";
+        let bytes = input.as_bytes();
+        if bytes.is_empty() {
+            Err(ValueError::new("IdpSubject", ValueRule::Missing, "DM1"))
+        } else if !bytes.iter().all(|b| matches!(b, 0x20..=0x7E))
+            || bytes.first() == Some(&b' ')
+            || bytes.last() == Some(&b' ')
+        {
             Err(ValueError::new(
                 "IdpSubject",
                 ValueRule::Malformed,
                 REQUIREMENT,
             ))
-        } else if input.len() > 255 {
+        } else if bytes.len() > 255 {
             Err(ValueError::new(
                 "IdpSubject",
                 ValueRule::TooLong,
