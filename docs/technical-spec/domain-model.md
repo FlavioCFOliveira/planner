@@ -2,7 +2,7 @@
 title: Domain model
 status: draft
 last-reviewed: 2026-11-30
-related: [database-schema.md, data-integrity-and-concurrency.md, security.md, ../functional-spec/work-items.md, ../functional-spec/glossary.md]
+related: [layered-architecture.md, database-schema.md, data-integrity-and-concurrency.md, security.md, ../functional-spec/work-items.md, ../functional-spec/glossary.md]
 ---
 
 # Domain model
@@ -18,6 +18,19 @@ Invariant placement key, used in every table below:
 | **T** | Type | Enforced by a constructor or by the type's shape. An invalid value cannot exist in memory. |
 | **D** | Database | A declarative constraint (PK, UNIQUE, FK, CHECK, ENUM) rejects it. |
 | **S** | Service | Checked by the business layer inside the writing transaction, under the locks given in [data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#rule-enforcement), taken through the repositories ([layered-architecture.md](layered-architecture.md)). |
+
+## Decisions
+
+Decider key: [README.md](README.md#conventions). Source ids `[Sn]` refer to the [source register](database-schema.md#sources).
+
+| # | Decision | Rationale | By |
+|---|----------|-----------|----|
+| DM1 | `IdpSubject` holds 1 to 255 characters, each in 0x20–0x7E (printable ASCII and space), with no space as first or last character. The input is not trimmed. Any other value, including the empty string and any control character, is refused, and the login fails ([security.md](security.md#oidc-login) step 4). | OIDC Core limits `sub` to 255 ASCII characters and makes it case-sensitive; it states no rule on space, control characters or the empty value [S21 §2, §5.1, §5.7]. The printable range without edge spaces is therefore planner's own rule. Not trimmed: values from the Identity Provider are exempt from FR-PLT-006. | U (2026-11-30) |
+| DM2 | Every state change that the requirements need is a creation constructor or a method of the entity. A field whose rule involves another field, the entity's state or a system-set value is private and changes only through a method that enforces the rule (**T**). The business layer never calls `restore` to create or change an entity. | No entity can be created or changed in breach of a **T** invariant. | U (2026-11-30) |
+| DM3 | Where the database assigns the id (`AUTO_INCREMENT`, [database-schema.md](database-schema.md#decisions) D2), the creation constructor builds `New<Entity>`: the entity without its id, with private fields and read accessors. It is the `New` type of `ICreateRepository::create`, which returns the id ([layered-architecture.md](layered-architecture.md#capability-traits) R6, LA8). The constructors and `New<Entity>` types live in `planner-domain`. `Session` and the [link types](#link-tables), whose keys the business layer supplies, are created as themselves. | The id does not exist before the insert (D2), so a constructor cannot return the entity itself. | U (2026-11-30) |
+| DM4 | `restore(..)` is the data layer's only way to rebuild a stored entity (LA8). It validates nothing beyond the types: a stored row already satisfies the **D** constraints. Sole exception: `Board::restore` builds the column order and refuses a repeated tag ([Board](#board-aggregate-with-columns)). | FR-KBN-002 is held by the shape of `Board`, which every constructor builds; FR-KBN-020 is checked in the same pass. | U (2026-11-30) |
+| DM5 | A method that changes a state refuses to repeat it: `close` of a closed Work Item (FR-CLS-007), `reopen` of an open one (FR-CLS-008), `deactivate` of a deactivated user (FR-IDN-028), `reactivate` of an active one (FR-IDN-029), `revoke` of a revoked token (FR-AUTH-028). The other transitions already refuse their repetition: `Sprint::activate`/`close` (FR-SPR-007), `Release::release` (FR-REL-019), `Project::activate`/`start_deletion` (DM2). | The user decided that a repetition is an error; the requirements cited record it. | U (2026-11-30) |
+| DM6 | Three creation rules with no functional requirement: a comment's `kind` is fixed at creation; a token is issued with at least one grant; a Release is always created unreleased. | No requirement allows a `kind` change, a token without projects, or a release date at creation. | U (2026-11-30) |
 
 ## Primitive and identifier types
 
@@ -68,7 +81,7 @@ impl WorkItemKind {
 
 ## Value objects
 
-All text value objects receive the input after trimming (FR-PLT-006). Lengths are in Unicode code points unless stated otherwise. The constructor returns an error on violation (**T**). The database repeats each rule where noted.
+All text value objects except `IdpSubject` (DM1) receive the input after trimming (FR-PLT-006). Lengths are in Unicode code points unless stated otherwise. The constructor returns an error on violation (**T**). The database repeats each rule where noted.
 
 | Type | Rule | Source | DB |
 |------|------|--------|----|
@@ -84,13 +97,17 @@ All text value objects receive the input after trimming (FR-PLT-006). Lengths ar
 | `DeviceId` | `enum DeviceId { Gui, Device(CliDeviceId) }`. Literal `GUI` for `Gui`. | FR-AUTH-015, FR-AUTH-016, FR-AUD-005 | CHECK |
 | `Email` | 1–64 code points, WHATWG "valid e-mail address" | FR-IDN-022 (planner edits only) | `VARCHAR(64)` |
 | `ExpiryDays` | Integer 1–365, default 30 | FR-AUTH-002, FR-AUTH-003 | `expiresdt > issueddt` only |
-| `IdpSubject` | OIDC `sub`, ASCII, ≤ 255; the single issuer is server configuration | FR-IDN-001, FR-IDN-003; [database-schema.md](database-schema.md#central-database-planner) | `VARCHAR(255)` ascii, UNIQUE |
+| `IdpSubject` | OIDC `sub`: 1–255 characters in 0x20–0x7E, no space at either end, not trimmed (DM1). The single issuer is server configuration. | FR-IDN-001, FR-IDN-003, DM1; [database-schema.md](database-schema.md#central-database-planner) | `VARCHAR(255)` ascii, UNIQUE, CHECK |
 | `PhotoKey` | `[u8; 16]`, random, generated by planner on each upload | decision U ([architecture.md](architecture.md#user-photo-storage)) | `BINARY(16)` |
 | `TokenSecretHash` | `[u8; 32]`, SHA-256 of the secret | FR-AUTH-001, NFR-SEC-001 | `BINARY(32)` UNIQUE |
 | `TokenSecret` | `^plnr_[A-Za-z0-9_-]{43}$`; exists only in memory, at issue and per request | decision U ([security.md](security.md#cli-tokens)) | not stored |
 | `SessionIdHash` | `[u8; 32]`, SHA-256 of the session cookie value | decision U ([security.md](security.md#website-sessions)) | `BINARY(32)` PK |
 
 An optional text that is empty after trimming becomes `None` and is stored as NULL, never `''` (FR-PLT-006). Optional text columns carry `CHECK (col IS NULL OR col <> '')`.
+
+## Construction and change
+
+DM2–DM4 apply to every entity below. Each entity lists its operations: the creation constructor, then the methods that change it. A private field has a read accessor of the same name. A refused operation returns `EntityError`, which names the requirement, and changes nothing. Checks marked **S** are made by the business layer around the call.
 
 ## Entities — project database
 
@@ -102,32 +119,41 @@ pub struct WorkItem {
     kind: WorkItemKind,                // no setter (FR-WI-010)
     pub title: Title,
     pub desc: LongText,                // column `description`
-    pub parent: Option<WorkItemId>,    // `parent_id`; `parent_kind` is a persistence-only copy of the parent's kind
+    parent: Option<WorkItemId>,        // `parent_id`; `parent_kind` is a persistence-only copy of the parent's kind
     pub planstart: Option<UtcDate>,
     pub planend: Option<UtcDate>,
     pub starteddt: Option<UtcDateTime>,
     closeddt: Option<UtcDateTime>,     // changed only by close/reopen (FR-WI-007, FR-WI-008, FR-WI-013)
-    pub sprint: Option<SprintId>,      // `sprint_id`
-    pub release: Option<ReleaseId>,    // `release_id`
+    sprint: Option<SprintId>,          // `sprint_id`
+    release: Option<ReleaseId>,        // `release_id`
 }
 ```
 
 Tags (`work_item_tags`), blocking links (`blockings`), comments and board cards are associations. They are loaded separately.
+
+| Operation | Effect; **T** refusal | Source |
+|-----------|-----------------------|--------|
+| `NewWorkItem::new(kind, title, desc, parent, planstart, planend, starteddt, sprint, release)` | Open: no `closeddt`. `parent` is the parent's id and kind. Refuses a parent pair outside `may_have_parent_of`, a Sprint for an Epic or Feature, and a Release for an Issue. | FR-WI-003, FR-WI-005, FR-WI-006, FR-WI-013, FR-WI-016, FR-SPR-011, FR-REL-007 |
+| `set_parent(Option<(WorkItemId, WorkItemKind)>)` | Sets, changes or clears `parent`. Refuses a pair outside `may_have_parent_of`. | FR-WI-022, FR-WI-016 |
+| `set_sprint(Option<SprintId>)` | Assigns, moves or removes. Refuses a Sprint for an Epic or Feature. | FR-SPR-010, FR-SPR-011, FR-SPR-012 |
+| `set_release(Option<ReleaseId>)` | Assigns, moves or removes. Refuses a Release for an Issue. | FR-REL-006, FR-REL-007 |
+| `close(at)` | `closeddt` = `at`, the UTC date-time of the close operation. Refuses a closed Work Item, leaving `closeddt` unchanged. | FR-WI-007, FR-CLS-007 |
+| `reopen()` | Clears `closeddt`. Refuses an open Work Item. | FR-WI-008, FR-CLS-008 |
 
 | Invariant | Source | Where |
 |-----------|--------|-------|
 | `kind`, `title` and `desc` are present and valid | FR-WI-005, FR-WI-025 | T, D |
 | `kind` is immutable | FR-WI-010 | T (no setter), S, D (FK `ON UPDATE RESTRICT` while children exist) |
 | `closeddt` is set only by the system | FR-WI-006, FR-WI-007, FR-WI-013 | T (private field) |
-| The parent/child pair is allowed. No parent for epic, issue, defect, refactoring or spike. | BR-WI-014, BR-WI-016, FR-WI-016 | T (`may_have_parent_of`), D (composite FK + CHECK) |
+| The parent/child pair is allowed. No parent for epic, issue, defect, refactoring or spike. | BR-WI-014, BR-WI-016, FR-WI-016 | T (`may_have_parent_of` in `NewWorkItem::new` and `set_parent`), D (composite FK + CHECK) |
 | Strict tree, no cycles | BR-WI-015 | D (follows from the kind ranks) |
 | The parent exists in the same project | FR-WI-015 | D (FK) |
 | Date order is not validated | FR-WI-014 | none, by design |
-| Sprint and Release kind rules | FR-SPR-011, FR-REL-007 | T, D (CHECK) |
+| Sprint and Release kind rules | FR-SPR-011, FR-REL-007 | T (`NewWorkItem::new`, `set_sprint`, `set_release`), D (CHECK) |
 | Closing rules, reopen rules, parent and blocker state | BR-CLS-001, BR-CLS-002, FR-CLS-002…006 | S |
 | Assignment frozen for a closed Sprint or released Release | FR-SPR-020, FR-REL-015 | S |
 | Deletion refused when frozen | FR-WI-024 | S |
-| Blocking: only Issues block, no self-link, no cycle, open Issue → closed WI refused | FR-WI-009, FR-WI-023, FR-CLS-004 | S (blocker kind, not-self, cycle, state), D (blocker kind, not-self; safety net, [layered-architecture.md](layered-architecture.md#decisions) LA22) |
+| Blocking: only Issues block, no self-link, no cycle, open Issue → closed WI refused | FR-WI-009, FR-WI-023, FR-CLS-004 | T (blocker kind, not-self: [`Blocking::new`](#link-tables)), S (cycle, state), D (blocker kind, not-self; safety net, [layered-architecture.md](layered-architecture.md#decisions) LA22) |
 
 ### Comment
 
@@ -135,19 +161,28 @@ Tags (`work_item_tags`), blocking links (`blockings`), comments and board cards 
 pub struct Comment {
     pub id: CommentId,
     wiid: WorkItemId,                  // `work_item_id`, fixed
-    pub kind: CommentKind,
-    pub text: LongText,
+    kind: CommentKind,
+    text: LongText,                    // changed only by edit() (FR-CMT-008)
     author: UserId,                    // `author_id`, set from the acting user (FR-CMT-011)
     createddt: UtcDateTime,
     editeddt: Option<UtcDateTime>,     // set on each edit (FR-CMT-008)
 }
 ```
 
+| Operation | Effect; **T** refusal | Source |
+|-----------|-----------------------|--------|
+| `NewComment::new(wiid, kind, text, author, createddt)` | `author` is the acting user; `createddt` is the UTC date-time of creation; no `editeddt`. | FR-CMT-004, FR-CMT-005, FR-CMT-011 |
+| `edit(text, at)` | Replaces `text`; `editeddt` = `at`, the UTC date-time of the edit. | FR-CMT-008 |
+
+`kind` is fixed at creation; no method changes it (DM6).
+
 | Invariant | Source | Where |
 |-----------|--------|-------|
 | `wiid`, `kind` and `text` are present | FR-CMT-005 | T, D |
+| `kind` is fixed at creation | DM6 | T (private field, no setter) |
 | Belongs to one Work Item of the same project | FR-CMT-002 | D (FK) |
 | `author` is immutable and never taken from the request | FR-CMT-011 | T |
+| Every edit sets `editeddt` | FR-CMT-008 | T (private `text`; `edit`) |
 | Edit and delete rights (author while `member`/`owner`, `owner`, admin) | FR-CMT-006, FR-CMT-007, FR-CMT-010 | S |
 | Deleted with its Work Item | FR-CMT-009 | D (cascade) |
 
@@ -163,6 +198,12 @@ pub struct Tag {
 }
 ```
 
+| Operation | Effect; **T** refusal | Source |
+|-----------|-----------------------|--------|
+| `NewTag::new(name, value, color, desc)` | No rule beyond the value types. | FR-TAG-002, FR-TAG-012…015 |
+
+Every field is editable (FR-TAG-009) and its rules are those of its type, so the fields stay public.
+
 | Invariant | Source | Where |
 |-----------|--------|-------|
 | Character set and lengths of `name` and `value`; `color` form | FR-TAG-012…015 | T, D |
@@ -175,22 +216,30 @@ pub struct Tag {
 ```rust
 pub struct Sprint {
     pub id: SprintId,
-    pub name: Name200,
-    pub goal: Option<LongText>,
-    pub startdt: UtcDate,
-    pub enddt: UtcDate,
+    name: Name200,
+    goal: Option<LongText>,
+    startdt: UtcDate,
+    enddt: UtcDate,
     state: SprintState,                // transitions only via activate()/close()
 }
 ```
 
+| Operation | Effect; **T** refusal | Source |
+|-----------|-----------------------|--------|
+| `NewSprint::new(name, goal, startdt, enddt)` | State `planned`. Refuses `enddt` < `startdt`. | FR-SPR-003, FR-SPR-006, FR-SPR-015, FR-SPR-017 |
+| `rename(name)`, `set_goal(goal)` | Refuse a closed Sprint. | FR-SPR-022 |
+| `set_dates(startdt, enddt)` | Sets both dates. Refuses a closed Sprint and `enddt` < `startdt`. | FR-SPR-017, FR-SPR-022 |
+| `activate()` | `planned → active`; refuses any other current state. | FR-SPR-007 |
+| `close()` | `active → closed`; refuses any other current state. | FR-SPR-007 |
+
 | Invariant | Source | Where |
 |-----------|--------|-------|
-| `name`, `startdt` and `enddt` are present; `enddt ≥ startdt` | FR-SPR-003, FR-SPR-017 | T, D |
+| `name`, `startdt` and `enddt` are present; `enddt ≥ startdt` | FR-SPR-003, FR-SPR-017 | T (`NewSprint::new`, `set_dates`), D |
 | Name unique, ignoring case and diacritics | FR-SPR-016 | D (collation, [database-schema.md](database-schema.md#decisions) D5) |
 | Created as `planned`. Only `planned→active` and `active→closed`. | FR-SPR-006, FR-SPR-007 | T (methods), S |
 | At most one active Sprint | BR-SPR-001, FR-SPR-008 | D (`active_marker`) |
 | Closes only when all assigned WIs are closed | FR-SPR-009 | S |
-| Closed means fully frozen and not deletable | FR-SPR-022, FR-SPR-023 | S |
+| Closed means fully frozen and not deletable | FR-SPR-022, FR-SPR-023 | T (edit methods refuse a closed Sprint), S (deletion) |
 | Not deletable while WIs are assigned | FR-SPR-021 | D (FK RESTRICT) |
 
 ### Release
@@ -198,19 +247,25 @@ pub struct Sprint {
 ```rust
 pub struct Release {
     pub id: ReleaseId,
-    pub name: Name200,
-    pub desc: Option<LongText>,        // column `description`
-    pub plandt: Option<UtcDate>,
+    name: Name200,
+    desc: Option<LongText>,            // column `description`
+    plandt: Option<UtcDate>,
     releaseddt: Option<UtcDate>,       // set once via release(); never cleared
 }
 ```
+
+| Operation | Effect; **T** refusal | Source |
+|-----------|-----------------------|--------|
+| `NewRelease::new(name, desc, plandt)` | Always unreleased: takes no `releaseddt`. | FR-REL-004, FR-REL-010, FR-REL-011, FR-REL-013, DM6 |
+| `rename(name)`, `set_desc(desc)`, `set_plandt(plandt)` | Refuse a released Release. | FR-REL-019 |
+| `release(date)` | `releaseddt` = `date`. Refuses a released Release. | FR-REL-013, FR-REL-019 |
 
 | Invariant | Source | Where |
 |-----------|--------|-------|
 | `name` is present and unique, ignoring case and diacritics | FR-REL-011, FR-REL-012 | T, D |
 | Release only when all assigned WIs are closed | FR-REL-005 | S |
 | `releaseddt` ≤ current UTC date | FR-REL-018 | S (a CHECK cannot use the current date) |
-| A released Release is frozen, not deletable and not un-releasable | FR-REL-014, FR-REL-019, FR-REL-020 | T (no clear method), S |
+| A released Release is frozen, not deletable and not un-releasable | FR-REL-014, FR-REL-019, FR-REL-020 | T (edit methods and `release` refuse a released Release; no method clears `releaseddt`), S (deletion) |
 | Not deletable while WIs are assigned | FR-REL-016 | D (FK RESTRICT) |
 
 ### Board (aggregate with columns)
@@ -224,12 +279,23 @@ pub struct Board {
 pub struct BoardColumn { pub id: BoardColumnId, pub kind: BoardColumnKind }
 ```
 
+| Operation | Effect; **T** refusal | Source |
+|-----------|-----------------------|--------|
+| `NewBoard::new(name, tags)` | Columns `open`, one per tag in the given order, `closed`. Refuses a tag given twice and more than 50 tags. | FR-KBN-002, FR-KBN-003, FR-KBN-020, FR-KBN-022, FR-KBN-023, FR-KBN-024 |
+| `add_tag_column(tag, index)` | Returns `NewBoardColumn`, the tag column to create at `index` among the tag columns. Refuses a tag that already defines a column of the board, a board that already has 50 tag columns, and an `index` past the last tag column. | FR-KBN-003, FR-KBN-020, FR-KBN-023, FR-KBN-024 |
+| `remove_tag_column(column)` | Removes a tag column. Refuses `open`, `closed` and a column not on the board. | FR-KBN-002, FR-KBN-016 |
+| `reorder_tag_columns(order)` | Sets the order of the tag columns. Refuses any `order` that is not a permutation of the board's tag column ids. | FR-KBN-002, FR-KBN-023 |
+| `restore(id, name, open, tags, closed)` | Rebuilds a stored board: `open`, the tag columns in `position` order, `closed`. Refuses a repeated tag (DM4). | LA8, FR-KBN-002, FR-KBN-020 |
+
+The removal of a column whose tag is deleted is a database cascade, not a `Board` operation (FR-KBN-017).
+
 | Invariant | Source | Where |
 |-----------|--------|-------|
 | Name present and unique, ignoring case and diacritics | FR-KBN-022 | T, D |
-| First column `open`, last column `closed`, exactly one of each | FR-KBN-002 | T (constructor builds both), D (`fixed_kind`), S (created in the same transaction) |
+| First column `open`, last column `closed`, exactly one of each | FR-KBN-002 | T (every constructor builds both; no method removes or moves them), D (`fixed_kind`), S (created in the same transaction) |
 | No tag twice | FR-KBN-020 | T, D |
-| Order of the intermediate columns | FR-KBN-023 | D (`position`) |
+| At most 50 tag columns | FR-KBN-024 | T (`NewBoard::new`, `add_tag_column`, on the board as read) |
+| Order of the intermediate columns | FR-KBN-023 | T (`reorder_tag_columns`), D (`position`) |
 | Column contents follow FR-KBN-004…006; persisted order; append at bottom | FR-KBN-015, FR-KBN-021 | S ([board card maintenance](data-integrity-and-concurrency.md#board-card-maintenance)) |
 
 ### ProjectSettings
@@ -238,23 +304,56 @@ pub struct BoardColumn { pub id: BoardColumnId, pub kind: BoardColumnKind }
 pub struct ProjectSettings { pub desc: Option<LongText> }  // project_settings.description, row id = 1
 ```
 
-Only an `owner` or an administrator may edit it (FR-PRJ-010). Edits are audited as `project` in the project log (FR-AUD-015). Both are **S**.
+The row is created by project provisioning ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#project-provisioning-and-deletion)), never by the business layer. Only an `owner` or an administrator may edit it (FR-PRJ-010). Edits are audited as `project` in the project log (FR-AUD-015). Both are **S**.
 
 ### AuditEntry
 
 ```rust
 pub struct AuditEntry<E> {            // E = ProjectAuditEntity | PlatformAuditEntity
     pub id: AuditEntryId,
-    pub createddt: UtcDateTime,
-    pub user: UserId,                  // `user_id`
-    pub deviceid: DeviceId,
-    pub action: AuditAction,
-    pub entity: E,
-    pub entityid: u32,                 // id of the entity named by `entity` (INT in projects, MEDIUMINT centrally)
+    createddt: UtcDateTime,
+    user: UserId,                      // `user_id`
+    deviceid: DeviceId,
+    action: AuditAction,
+    entity: E,
+    entityid: u32,                     // id of the entity named by `entity` (INT in projects, MEDIUMINT centrally)
 }
 ```
 
-The type exposes no update or delete operation (FR-AUD-006). Server privileges enforce the same rule (**D**, [database-schema.md](database-schema.md#privileges)). FR-AUD-004 holds by construction: no field holds changed data.
+| Operation | Effect; **T** refusal | Source |
+|-----------|-----------------------|--------|
+| `NewAuditEntry::new(createddt, user, deviceid, action, entity, entityid)` | No rule beyond the types. One `createddt` per operation is **S** ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#locking-protocol) L5). | FR-AUD-002, FR-AUD-005, FR-AUD-007, FR-AUD-014 |
+
+Every field is private and no method changes it, so an entry is immutable in memory (FR-AUD-006). The repositories expose no update or delete, and server privileges enforce the same rule (**D**, [database-schema.md](database-schema.md#privileges)). FR-AUD-004 holds by construction: no field holds changed data.
+
+### Link tables
+
+Link types are created as themselves: the business layer supplies the key (DM3). Each is the `Entity` of its repository, and its key struct is the `Id` ([layered-architecture.md](layered-architecture.md#capability-traits) R3).
+
+```rust
+pub struct Blocking { blocker: WorkItemId, blocked: WorkItemId }          // blockings; blocker_kind is a persistence-only copy, always 'issue'
+pub struct BlockingKey { pub blocker: WorkItemId, pub blocked: WorkItemId }
+pub struct WorkItemTag { wiid: WorkItemId, tag: TagId }                  // work_item_tags (work_item_id, tag_id)
+pub struct WorkItemTagKey { pub wiid: WorkItemId, pub tag: TagId }
+pub struct BoardCard { column: BoardColumnId, wiid: WorkItemId, position: u32 } // board_cards (column_id, work_item_id, position)
+pub struct BoardCardKey { pub column: BoardColumnId, pub wiid: WorkItemId }
+```
+
+| Operation | Effect; **T** refusal | Source |
+|-----------|-----------------------|--------|
+| `Blocking::new(blocker, blocked)` | `blocker` is the blocking Work Item's id and kind. Refuses a blocker that is not an Issue, and `blocker` = `blocked`. | FR-WI-009, FR-WI-017 |
+| `WorkItemTag::new(wiid, tag)` | No rule beyond the types. | FR-TAG-005 |
+| `BoardCard::new(column, wiid, position)` | `position` is computed by the business layer (`MAX(position) + 1`). | FR-KBN-021 |
+| `BoardCard::set_position(position)` | Manual reorder: the business layer renumbers the column `1…n`. | FR-KBN-015 |
+
+Each type has `key()`, returning its key struct, and `restore(..)` (DM4). No method changes a key: a move or a re-tag deletes one row and creates another.
+
+| Invariant | Source | Where |
+|-----------|--------|-------|
+| Only an Issue blocks; no self-link | FR-WI-009 | T (`Blocking::new`), D (CHECK) |
+| No duplicate link, tag assignment or card | FR-WI-017, FR-TAG-006, BR-TAG-001 | D (PK) |
+| No blocking cycle; open Issue → closed WI refused | FR-WI-023, FR-CLS-004 | S |
+| Position within `INT UNSIGNED` | FR-KBN-021 | S (`KBN_POSITION_EXHAUSTED`, [data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#board-card-maintenance)) |
 
 ## Entities — central database
 
@@ -264,8 +363,8 @@ The type exposes no update or delete operation (FR-AUD-006). Server privileges e
 pub struct User {
     pub id: UserId,
     idp: IdpSubject,                   // immutable key (FR-IDN-003, BR-IDN-001); internal, no getter on API/CLI paths (FR-IDN-027)
-    pub name: Option<String>,          // IdP value truncated to 64 code points (FR-IDN-023); edits take Name64
-    pub email: Option<String>,         // IdP value truncated to 64 code points; edits take Email
+    name: Option<String>,              // IdP value truncated to 64 code points (FR-IDN-023), or a Name64 edit
+    email: Option<String>,             // IdP value truncated to 64 code points, or an Email edit
     pub displayname: Option<Name200>,
     pub photo: Option<PhotoKey>,       // `photo_key`
     is_admin: bool,
@@ -273,13 +372,22 @@ pub struct User {
 }
 ```
 
+| Operation | Effect; **T** refusal | Source |
+|-----------|-----------------------|--------|
+| `NewUser::from_idp(idp, name, email, is_admin)` | Profile at first login. `name` and `email` are the IdP values, truncated to their first 64 code points; an absent value stays absent. No `displayname`, no `photo`, not deactivated. `is_admin` is true only under the [first-administrator rule](security.md#first-administrator). | FR-IDN-004, FR-IDN-006, FR-IDN-017, FR-IDN-023, FR-ACC-012 |
+| `set_name(Option<Name64>)`, `set_email(Option<Email>)` | Planner edit of `name`, `email`. | FR-IDN-007, FR-IDN-008, FR-IDN-022 |
+| `set_admin(bool)` | Grants or removes administrator status. | FR-ACC-013 |
+| `deactivate()` | `is_deactivated` = true; `is_admin` unchanged. Refuses a deactivated user. | FR-IDN-010, FR-IDN-019, FR-IDN-028 |
+| `reactivate()` | `is_deactivated` = false. Restores no role or token. Refuses an active user. | FR-IDN-015, FR-IDN-016, FR-IDN-029 |
+
 | Invariant | Source | Where |
 |-----------|--------|-------|
 | One profile per IdP identity | FR-IDN-003 | D (UNIQUE) |
 | `id` is assigned at creation, increasing, never changed or reused; it is the only external designation of the user (comment `author`, audit `user`, membership, search) | FR-IDN-025, FR-IDN-026 | D (`AUTO_INCREMENT`, D2), S (no update path) |
 | The IdP subject is never exposed by project-level operations, user search or token reads | FR-IDN-027 | T (private field; response types carry `UserId` and display name only) |
 | Never deleted | FR-IDN-011 | S (no delete path), D (FK RESTRICT from roles and tokens) |
-| Planner edits validated; IdP values only truncated to 64 code points | FR-IDN-022, FR-IDN-023 | T (edit commands, profile creation), D (`VARCHAR(64)`) |
+| Planner edits validated; IdP values only truncated to 64 code points | FR-IDN-022, FR-IDN-023 | T (`set_name`, `set_email`, `NewUser::from_idp`), D (`VARCHAR(64)`) |
+| Administrator status survives deactivation | FR-IDN-019 | T (`deactivate`) |
 | Last active administrator kept | FR-ACC-016, FR-IDN-020 | S |
 | Deactivation: refused for the last owner; revokes tokens and removes roles | FR-IDN-012, FR-IDN-018 | S |
 
@@ -290,9 +398,19 @@ pub struct Project { pub id: ProjectId, name: ProjectName, state: ProjectState }
 pub struct ProjectRole { pub id: ProjectRoleId, project: ProjectId, user: UserId, pub role: Role }
 ```
 
+| Operation | Effect; **T** refusal | Source |
+|-----------|-----------------------|--------|
+| `NewProject::new(name)` | State `provisioning`. | FR-PRJ-005, FR-PRJ-008; [creation](data-integrity-and-concurrency.md#project-provisioning-and-deletion) step 1 |
+| `Project::activate()` | `provisioning → active`; refuses any other current state. | [creation](data-integrity-and-concurrency.md#project-provisioning-and-deletion) step 3 |
+| `Project::start_deletion()` | `active → deleting`; refuses any other current state. | FR-PRJ-009; [deletion](data-integrity-and-concurrency.md#project-provisioning-and-deletion) step 1 |
+| `NewProjectRole::new(project, user, role)` | No rule beyond the types. `project` and `user` never change; `role` changes in place ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#other-composite-operations), Role change). | FR-ACC-002, FR-ACC-009, FR-ACC-015 |
+
+Recovery deletes a project left in `provisioning` or `deleting`; that is a row deletion, not a state change.
+
 | Invariant | Source | Where |
 |-----------|--------|-------|
 | Name valid and unique on the platform | FR-PRJ-005, FR-PRJ-006 | T, D |
+| State changes only `provisioning → active → deleting` | [data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#project-provisioning-and-deletion) | T (methods) |
 | One role per user per project | FR-ACC-002 | D (UNIQUE) |
 | Roles only for existing profiles | FR-ACC-018 | D (FK) |
 | At least one owner; one named at creation | FR-ACC-014, FR-ACC-015 | S |
@@ -314,11 +432,20 @@ pub struct Token {
 pub struct TokenGrant { pub project: ProjectId, pub level: TokenLevel }
 ```
 
+| Operation | Effect; **T** refusal | Source |
+|-----------|-----------------------|--------|
+| `NewToken::issue(user, secret_hash, deviceid, issueddt, expiry, grants)` | `issueddt` is the UTC date-time of issue; `expiresdt` = `issueddt` + `expiry` (`ExpiryDays`); not revoked. Refuses an empty `grants` and two grants for one project. | DM6, FR-AUTH-002, FR-AUTH-003, FR-AUTH-006, FR-AUTH-007, FR-AUTH-009, FR-AUTH-023, FR-AUTH-025 |
+| `revoke()` | `revoked` = true. Refuses a revoked token. Deactivation revokes only the user's tokens not yet revoked, so FR-AUTH-028 never refuses it. | FR-AUTH-004, FR-AUTH-028, FR-IDN-012 |
+
+`TokenGrant` is a value inside the aggregate with no rule of its own; one level per project is checked by `NewToken::issue`. No method adds or removes a grant (FR-AUTH-007); grants of a deleted project go by database cascade (FR-AUTH-020).
+
 | Invariant | Source | Where |
 |-----------|--------|-------|
 | Has an expiry; expiry is 1–365 days | FR-AUTH-002, FR-AUTH-003 | T, D (`expiresdt > issueddt`) |
+| `issueddt` and `expiresdt` are never edited | FR-AUTH-026 | T (private fields, no setter) |
 | Bound to one valid device id | FR-AUTH-009, FR-AUTH-023 | T, D |
-| One level per project | FR-AUTH-006 | D (PK) |
+| One level per project | FR-AUTH-006 | T (`NewToken::issue`), D (PK) |
+| At least one grant | DM6 | T (`NewToken::issue`) |
 | Effective permission = grant ∩ role (administrators: the grant) | FR-AUTH-008, FR-AUTH-022 | S (per request) |
 | Deactivated users cannot issue tokens | FR-IDN-014 | S |
 
@@ -334,11 +461,16 @@ pub struct Session {
 }
 ```
 
+| Operation | Effect; **T** refusal | Source |
+|-----------|-----------------------|--------|
+| `Session::new(id_hash, user, csrf_token, at)` | `createddt` = `lastseendt` = `at`, the UTC date-time of login. | decision U ([security.md](security.md#website-sessions)), DM3 |
+| `touch(at)` | `lastseendt` = `at`, the UTC date-time of the request. Refuses `at` < `createddt`. | decision U ([security.md](security.md#website-sessions), per request) |
+
 | Invariant | Source | Where |
 |-----------|--------|-------|
 | Expires after the idle or the absolute timeout | decision U ([security.md](security.md#website-sessions)) | S (per request) |
 | No session for a deactivated user | FR-IDN-014 | S (deleted in the deactivation transaction; login refused) |
-| `lastseendt ≥ createddt` | — | D (CHECK) |
+| `lastseendt ≥ createddt` | — | T (`new`, `touch`), D (CHECK) |
 
 ## Entity-relationship diagrams
 

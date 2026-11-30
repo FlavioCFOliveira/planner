@@ -95,6 +95,8 @@ Problem members: `type` omitted (it then means `about:blank` [S38 §3.1]), `titl
 | FR-CLS-004 | `CLS_LINK_TO_CLOSED_ITEM` | service |
 | FR-CLS-005 | `CLS_NEW_PARENT_CLOSED` | service |
 | FR-CLS-006 | `CLS_REOPEN_FROZEN` | service |
+| FR-CLS-007 | `CLS_ALREADY_CLOSED` | service (type check) |
+| FR-CLS-008 | `CLS_NOT_CLOSED` | service (type check) |
 | FR-WI-010 | `WI_KIND_IMMUTABLE` | service |
 | FR-WI-016 | `WI_PARENT_NOT_ALLOWED` | service (type check); CHECK as safety net |
 | FR-WI-009 | `WI_BLOCKER_NOT_ISSUE`, `WI_SELF_BLOCK` | service (type check); CHECK as safety net |
@@ -123,11 +125,15 @@ Problem members: `type` omitted (it then means `about:blank` [S38 §3.1]), `titl
 | FR-TAG-007 | `TAG_DUPLICATE` | `uq_tags_name_value` |
 | FR-KBN-020 | `KBN_DUPLICATE_COLUMN` | `uq_board_columns_tag` |
 | FR-KBN-022 | `KBN_NAME_TAKEN` | `uq_boards_name` |
+| FR-KBN-024 | `KBN_TOO_MANY_COLUMNS` | service (type check) |
 | FR-KBN-013, FR-KBN-014 | the `CLS_*` code of the failed rule | service |
 | FR-KBN-021 (position bound) | `KBN_POSITION_EXHAUSTED` | service ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#board-card-maintenance)) |
 | FR-ACC-002 (already a member) | `ACC_ALREADY_MEMBER` | `uq_project_roles` |
 | FR-ACC-014 | `ACC_LAST_OWNER` | service |
 | FR-ACC-018 | `ACC_NO_PROFILE` | service |
+| FR-IDN-028 | `IDN_ALREADY_DEACTIVATED` | service (type check) |
+| FR-IDN-029 | `IDN_NOT_DEACTIVATED` | service (type check) |
+| FR-AUTH-028 | `AUTH_ALREADY_REVOKED` | service (type check) |
 | FR-IDN-006 (decoder limits) | `IMAGE_TOO_LARGE` | `image::Limits` ([architecture.md](architecture.md#user-photo-storage)) |
 | FR-KBN-015 (board column page cursor) | `BOARD_CURSOR_STALE` | service |
 

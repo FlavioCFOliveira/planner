@@ -1,7 +1,7 @@
 ---
 title: Work Items
 status: draft
-last-reviewed: 2026-11-23
+last-reviewed: 2026-11-30
 related: [closing-rules.md, tags.md, comments.md, sprints.md, releases.md, project-views.md, kanban-boards.md]
 ---
 
@@ -34,9 +34,9 @@ The Work Item (WI) is the central entity of planner. Every Work Item has a type,
 - FR-WI-011: `planstart` and `planend` SHALL be calendar dates without a time of day, interpreted as UTC dates (FR-PLT-005) and persisted in UTC ([NFR-DATA-001](overview.md#non-functional-requirements)).
 - FR-WI-012: `starteddt` SHALL be a date and time entered by the user, in UTC and persisted in UTC ([NFR-DATA-001](overview.md#non-functional-requirements)); the user SHALL be able to set, change and clear it.
 - FR-WI-006: The `closeddt` of a Work Item SHALL be empty while the Work Item is open.
-- FR-WI-007: WHEN a Work Item is closed, the system SHALL set its `closeddt` to the UTC date and time of the close operation, persisted in UTC ([NFR-DATA-001](overview.md#non-functional-requirements)).
+- FR-WI-007: WHEN a Work Item is closed, the system SHALL set its `closeddt` to the UTC date and time of the close operation, persisted in UTC ([NFR-DATA-001](overview.md#non-functional-requirements)). Closing a Work Item that is already closed is refused (FR-CLS-007 in [closing-rules.md](closing-rules.md)).
 - FR-WI-013: The system SHALL NOT allow a user to enter or edit `closeddt`.
-- FR-WI-008: WHEN a Work Item is reopened, the system SHALL clear its `closeddt`.
+- FR-WI-008: WHEN a Work Item is reopened, the system SHALL clear its `closeddt`. Reopening a Work Item that is open is refused (FR-CLS-008 in [closing-rules.md](closing-rules.md)).
 - FR-WI-014: The system SHALL NOT validate the relative order of a Work Item's dates. For example, `planstart` may be later than `planend`, and `starteddt` may be later than `closeddt`.
 
 ### Hierarchy

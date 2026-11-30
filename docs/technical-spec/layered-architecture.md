@@ -95,6 +95,7 @@ Dotted edges are those of the test-only crate `planner-testkit`; every server cr
 | LA24 | Test code: the crate `planner-testkit` holds the shared test support ([Crates](#crates)) and is only ever a dev-dependency. Integration tests that cross layers (business with the MariaDB repositories for concurrency, locking and retry; migrations through the Maintenance unit; end-to-end tests that build `Container`; the `cargo metadata` architecture test) live in `planner-server/tests`. The CLI end-to-end tests (T3) live in `planner-cli/tests` and depend on no server crate other than `planner-testkit` ([testing.md](testing.md#end-to-end-cli-tests)). The fake `IIdentityProvider` and the binding of the controlled clock to the business clock interface are test code of `planner-business` itself (`#[cfg(test)]` modules and its tests), because both interfaces are internal to it; `planner-testkit` does not depend on `planner-business`. The dependency rules apply to dev-dependencies, with the exceptions stated in [Dependency rules](#dependency-rules). | One copy of each fake and of the database setup. Tests that cross layers sit in the only crate allowed to see every layer, so no production crate gains an edge for testing. | U (2026-11-30) |
 | LA25 | `sqlx` is a dependency of `planner-data-mariadb` only (and of the test-only `planner-testkit`, LA24). `planner-data-mariadb` exposes `MariaDbConfig`, a type of plain values; `Container` builds it from the configuration and passes it to the crate, which builds the pool and the provisioning and migration connections. `planner-server` names no `sqlx` type. | No `sqlx` type crosses the data-layer boundary, so another storage product changes the container only (LA20). | U (2026-11-30) |
 | LA26 | The external-crate bans of [Dependency rules](#dependency-rules) apply to the **direct** dependencies of each planner crate, normal and dev. An external crate that depends on a banned crate is allowed and is listed as an extra `wrappers` entry in `deny.toml`: `tonic` for `axum`. | A transitive ban cannot hold: `testcontainers` 0.28.0, mandated by T5, enables the `bollard` 0.21.1 feature `buildkit_providerless`, which pulls `tonic` 0.14 with its default features, and the default feature `router` depends on `axum` 0.8 [S66]. `planner-testkit` therefore reaches `axum`. | U (2026-11-30) |
+| LA27 | `IUpdateRepository::update` takes the entity already changed by its domain methods and writes its mutable columns ([R6](#capability-traits)). There is no patch type. | Every change goes through the domain methods that enforce the **T** invariants ([domain-model.md](domain-model.md#decisions) DM2); the data layer validates the whole row (LA19). | U (2026-11-30) |
 
 ## Layer boundaries
 
@@ -195,9 +196,9 @@ pub trait ICreateRepository<B: IDataBackend>: IRepository {
 }
 
 pub trait IUpdateRepository<B: IDataBackend>: IRepository {
-    type Patch;
+    /// Writes the mutable columns of the row identified by the entity's id from `entity` (R6).
     /// Returns false when no row has this id.
-    fn update(&self, tx: Option<&mut B::Tx<'_>>, scope: &Self::Scope, id: &Self::Id, patch: &Self::Patch)
+    fn update(&self, tx: Option<&mut B::Tx<'_>>, scope: &Self::Scope, entity: &Self::Entity)
         -> impl Future<Output = Result<bool, DataError>> + Send;
 }
 
@@ -211,7 +212,7 @@ pub trait IDeleteRepository<B: IDataBackend>: IRepository {
 pub trait IWorkItemRepository<B: IDataBackend>:
     IRepository<Scope = ProjectName, Id = WorkItemId, Entity = WorkItem, Filter = WorkItemFilter>
     + IReadRepository<B> + ICreateRepository<B, New = NewWorkItem>
-    + IUpdateRepository<B, Patch = WorkItemPatch> + IDeleteRepository<B>
+    + IUpdateRepository<B> + IDeleteRepository<B>
 {
     fn lock_open_children(&self, tx: &mut B::Tx<'_>, project: &ProjectName,
                           parent: WorkItemId, mode: LockMode)
@@ -229,12 +230,12 @@ Rules:
 | R3 | Composite keys use a key struct as `Id` (e.g. `BlockingKey { blocker, blocked }`). |
 | R4 | A specific method exists only when a business operation needs it. It returns facts (rows, ids, counts, a boolean such as reachability); it never decides whether an operation is allowed. |
 | R5 | Locks are taken only when the business layer asks for them, through `get_locked`, `list_locked` or a specific locking method. Rows are returned in ascending primary key so that the business layer can respect L3. |
-| R6 | `create` returns the new id. Columns set by the system (`createddt`, `editeddt`, `closeddt`) are values in `New` or `Patch` computed by the business layer, so the clock is a business concern and the repository writes what it is given, after validating it. |
-| R7 | Every `create`, `update`, specific write method and `list` validates its input before issuing SQL ([Data validation](#data-validation)). |
+| R6 | `create` takes the `New<Entity>` built by the domain constructor and returns the new id ([domain-model.md](domain-model.md#decisions) DM3). `update` takes the entity already changed by its domain methods and writes its mutable columns; there is no free-form patch type, so every change goes through the domain methods (DM2, LA27). Columns that no domain method changes (for example `work_items.kind`, `comments.author_id`) are not written by `update`. Columns set by the system (`createddt`, `editeddt`, `closeddt`) are values in the `New` value or the entity, computed by the business layer, so the clock is a business concern and the repository writes what it is given, after validating it. |
+| R7 | Every `create`, `update`, specific write method and `list` validates its input before issuing SQL ([Data validation](#data-validation)). `create` and `update` validate the whole row they write, so rules between columns of the same row are always checked with every column present. |
 
 ### Data validation
 
-LA19, LA22. Each `<Table>Repository` of an implementation crate checks, before any statement, every value it is about to write or use as a parameter. The rules are those of its own product's schema ([database-schema.md](database-schema.md) for MariaDB) and are defined in that crate.
+LA19, LA22. Each `<Table>Repository` of an implementation crate checks, before any statement, every value it is about to write or use as a parameter. A write receives a whole row (`New<Entity>` or the entity, R6), so the checks apply to the whole row: the rules between columns (for example `ck_work_items_sprint_kind`, `ck_sprints_dates`) never lack a column that a partial update would have left out. The rules are those of its own product's schema ([database-schema.md](database-schema.md) for MariaDB) and are defined in that crate.
 
 | Check | Example (MariaDB schema) |
 |-------|--------------------------|
@@ -273,12 +274,14 @@ Capabilities: **R** read, **C** create, **U** update, **D** delete. The specific
 | `tags` | `ITagRepository` | project | R C U D | find by (`name`, `value`) |
 | `work_item_tags` | `IWorkItemTagRepository` | project | R C D | list WIs carrying a tag; list tags of a WI |
 | `comments` | `ICommentRepository` | project | R C U D | list ids of a WI |
-| `boards` | `IBoardRepository` | project | R C U D | — |
+| `boards` | `IBoardRepository` | project | R C U D | none: the X lock on the board before a column change ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#rule-enforcement), FR-KBN-024) is `get_locked` with `LockMode::Exclusive` |
 | `board_columns` | `IBoardColumnRepository` | project | R C U D | list columns defined by a tag |
 | `board_cards` | `IBoardCardRepository` | project | R C U D | `MAX(position)` of a column; append; renumber a column; page by `(position, work_item_id)` after a card (`ix_board_cards_order`) |
 | `audit_log` (project) | `IProjectAuditLogRepository` | project | R C | create many with one `createddt` (L5) |
 
 `audit_log` has no update or delete on any trait, matching the privileges of FR-AUD-006.
+
+The link tables use the domain types of [domain-model.md](domain-model.md#link-tables) as `Entity` and their key structs as `Id` (R3): `blockings` `Blocking` / `BlockingKey`, `work_item_tags` `WorkItemTag` / `WorkItemTagKey`, `board_cards` `BoardCard` / `BoardCardKey`. Their `create` takes the entity itself, whose key the business layer supplies (DM3), and returns its key.
 
 ### Other data-layer interfaces
 
@@ -287,7 +290,7 @@ Capabilities: **R** read, **C** create, **U** update, **D** delete. The specific
 | `IDataSource<B>` | `begin`, `commit`, `rollback` | every business unit |
 | `IPhotoStore` | write a file atomically under a key (temporary file `<key>.tmp` in the photo directory, flush, rename); read by key; set a file's modification time to now; list files (`<key>` and `<key>.tmp`) with name and modification time, skipping any other file name (U, 2026-11-30); delete a file (`<key>` or `<key>.tmp`). Implemented by `PhotoStore` in `planner-data-fs` ([architecture.md](architecture.md#user-photo-storage)) | Identity unit (upload, removal), Maintenance unit (sweep), presentation through the Identity unit (serving) |
 | `IProjectProvisioner<B>` | create the project database with its tables, `schema_version` row, baseline `schema_migrations` rows, `project_settings` row and grants; revoke the grants; drop the database (`IF EXISTS`); each step idempotent | Projects unit, Maintenance unit (recovery) |
-| `ISchemaMigrator<B>` | inspect a database (empty, version, step, history, checksums); run one step of the embedded catalogue in its transaction (D20); record history (D21); return a structured error naming database, migration, step, statement and driver error. The catalogues are MariaDB SQL, so they live in `planner-data-mariadb` | Maintenance unit (startup): decides the order of databases and migrations, stops on the first failure, writes the [migration log](operations.md#migration-log) ([database-schema.md](database-schema.md#schema-versioning)) |
+| `ISchemaMigrator<B>` | `inspect` a database and return its `SchemaState`: `Empty` (no table); `BootstrapInProgress` (only `schema_version` and/or `schema_migrations`, no `schema_version` row, D26); `Unversioned` (other tables present, no `schema_version` row); `Versioned` (`version`, `step`, `applieddt`, history with checksums); `Absent` (the project database does not exist, [database-schema.md](database-schema.md#detection)); `bootstrap` the central database (D26: `CREATE TABLE IF NOT EXISTS` of `schema_version` and `schema_migrations`, then the row `id = 1, version = 0, step = 0` if absent; idempotent); run one step of the embedded catalogue in its transaction (D20); record history (D21); return a structured error naming database, migration, step, statement and driver error. The catalogues are MariaDB SQL, so they live in `planner-data-mariadb` | Maintenance unit (startup): decides the order of databases and migrations, stops on the first failure, writes the [migration log](operations.md#migration-log) ([database-schema.md](database-schema.md#schema-versioning)) |
 | `IInstanceGuard<B>` | acquire the instance lock and hold it for the process lifetime; detect its loss with `DO 1` on the guard connection every 5 s and report it ([architecture.md](architecture.md#decisions) A10) | Maintenance unit (startup; on a reported loss, stops the server) |
 
 The provisioner and migrator use the provisioning and migration connections of DA1, not the pool. The instance guard uses its own dedicated runtime-account connection, outside the pool, held for the process lifetime ([architecture.md](architecture.md#startup-sequence) step 2).
