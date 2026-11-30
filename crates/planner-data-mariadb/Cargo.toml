@@ -16,4 +16,4 @@ planner-domain.workspace = true
 planner-data.workspace = true
 sqlx.workspace = true
 sha2.workspace = true
-tokio = { workspace = true, features = ["sync"] }
+tokio = { workspace = true, features = ["sync", "time"] }

@@ -152,7 +152,7 @@ pub async fn open_provisioning(
 }
 
 /// Opens one connection of `account`, outside the pool, with the session settings.
-async fn open_single(
+pub(crate) async fn open_single(
     config: &MariaDbConfig,
     account: &DbAccount,
 ) -> Result<MySqlConnection, DataError> {
