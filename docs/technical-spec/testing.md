@@ -1,7 +1,7 @@
 ---
 title: Testing
 status: draft
-last-reviewed: 2026-11-23
+last-reviewed: 2026-11-30
 related: [architecture.md, data-integrity-and-concurrency.md, database-schema.md, security.md, web-api.md, cli.md, ../functional-spec/overview.md]
 ---
 
@@ -21,15 +21,36 @@ Four levels, each against what it can prove. Acceptance criteria of the function
 | T4 | A performance test verifies NFR-PERF-001…005. | The targets are measured, not assumed; DA5, DA6 and the table-cache settings depend on it. | B (from NFR-PERF-003, NFR-PERF-005) |
 | T5 | Integration tests start MariaDB with `testcontainers` 0.28.0, `GenericImage::new("mariadb", "11.8")` and `AsyncRunner::start` [S56]; a Docker-compatible engine is required on the test host. | `testcontainers-modules` 0.15.0 depends on `testcontainers` ^0.27 [S56], so the generic image of the current release is used. | U (generic image: B) |
 | T6 | Load generator: k6 2.4.0 [S57]. A threshold `p(95)<200` on the simple-operation requests is the pass criterion: a failed threshold ends k6 with a non-zero exit code [S57]. | Automated pass or fail in CI. | U |
+| T7 | Each server layer is tested in isolation ([below](#layer-tests)), in addition to T1…T3. | [layered-architecture.md](layered-architecture.md) LA16. | U (2026-11-24) |
 
 
 ## Unit tests
 
 Every value object constructor (valid, boundary, invalid: for example `Title` of 200 and 201 code points, `TagName` with upper case), `WorkItemKind` rule functions against BR-WI-014 and FR-SPR-011/FR-REL-007, `Sprint` transitions (FR-SPR-007), token secret format, `Color` parsing and formatting (FR-TAG-015), and the effective-permission table ([security.md](security.md#authorisation)).
 
+## Layer tests
+
+| Layer | Test | Proves |
+|-------|------|--------|
+| Data | Every `<Table>Repository` of `planner-data-mariadb` against MariaDB 11.8 (T2, T5): each capability method, pagination (`after`, `limit`, `order`, `next`), `exists`, locking methods, driver-error mapping to `DataError`. Input validation (LA19): for every column rule a valid, boundary and invalid value, the invalid one refused with `InvalidInput` and no statement issued; a schema test compares each repository's rules with `information_schema`. `PhotoStore` against a temporary directory: atomic write, read, modification time, listing, deletion, key validation. | The data layer honours its interface on the real storage and refuses invalid input itself. |
+| Business | Unit tests of every `<Unit>Service` with fake `I*Repository`, `IDataSource`, `IPhotoStore` and `IIdentityProvider` implementations and a controlled clock; the `IIdentityProvider` fake and the clock binding are test code of `planner-business` (LA24): validation, permission table, rules, audit entries, retry on `Retryable`, `InvalidInput`, `CheckViolation` and `Other` mapped to `INTERNAL` with an ERROR log (LA22), error codes. Concurrency and locking stay in the integration tests below, with the MariaDB repositories. | The business rules without a database. |
+| Presentation | Tests of `planner-web` with fake `I*Service` implementations behind `IServices`: routing, transport parsing, `BusinessError` to status and problem details, templates, cookies, CSRF transport checks, rate limits. | The presentation maps and renders only, with no rule of its own. |
+| Architecture | The dependency check of [layered-architecture.md](layered-architecture.md#dependency-rules): `cargo deny check bans`, the `cargo metadata` edge test over normal and dev edges, and the check that implementation types are named only in their crate, in the DI container and in `planner-server/tests`. One test builds the `Container` against the test database and serves a request. | No crate crosses a layer boundary, in production or test code; the wiring is complete. |
+
+Where tests live (LA24):
+
+| Test | Location | Test support |
+|------|----------|--------------|
+| Unit tests (T1) | `planner-domain` | — |
+| Data layer | `planner-data-mariadb`, `planner-data-fs` | `planner-testkit`: MariaDB container (T5), fixtures |
+| Business layer | `planner-business` | `planner-testkit`: fakes of the `planner-data` interfaces, controlled clock, fixtures. In `planner-business`'s own test code: the fake `IIdentityProvider` and the clock binding |
+| Presentation layer | `planner-web` | `planner-testkit`: fakes of `I<Unit>Service` and `IServices` |
+| Tests that cross layers: business with the MariaDB repositories (concurrency, locking, retry), migrations through the Maintenance unit, end-to-end tests that build `Container`; the `cargo metadata` architecture test | `planner-server/tests` | `planner-testkit`: MariaDB container, fixtures |
+| CLI end-to-end tests (T3) | `planner-cli/tests` | `planner-testkit` only: test database and token rows ([below](#end-to-end-cli-tests)) |
+
 ## Integration tests
 
-Each test runs against a fresh database set on MariaDB 11.8 with the [required settings](database-schema.md#required-server-settings) and the three accounts.
+Each test runs against a fresh database set on MariaDB 11.8 with the [required settings](database-schema.md#required-server-settings) and the three accounts, set up by `planner-testkit`. A test confined to the data layer lives in its data crate; a test that crosses layers lives in `planner-server/tests` ([above](#layer-tests), LA24).
 
 | Area | Proves |
 |------|--------|
@@ -38,7 +59,7 @@ Each test runs against a fresh database set on MariaDB 11.8 with the [required s
 | Rules | Every row of the [enforcement table](data-integrity-and-concurrency.md#rule-enforcement) and every problem `code` of [web-api.md](web-api.md#business-rule-codes). |
 | Concurrency | Two connections race on: last owner removal (FR-ACC-014); last administrator (FR-ACC-016); second active Sprint (FR-SPR-008); reverse blocking links (FR-WI-023); close vs. child create (BR-CLS-001, FR-CLS-002); card append in one column (FR-KBN-021); role removal vs. write ([permission check](data-integrity-and-concurrency.md#permission-check-in-writes)); deactivation vs. write with the user's token. Each race ends with exactly the outcome one serial order allows. |
 | Retry | A forced deadlock (1213) and a lock wait timeout (1205) are retried and succeed; four consecutive conflicts end in 503 `RETRY_EXHAUSTED` (L4). Pool exhaustion ends in 503 `POOL_EXHAUSTED` after 2 s. |
-| Migrations | A run interrupted after each step resumes and ends at the same schema as an uninterrupted run (D16). A database at a newer version stops startup. |
+| Migrations | Initial setup of an empty `planner`. A database at every past version (1 … expected − 1) migrates sequentially to the expected version and equals a freshly set-up one (`information_schema` comparison). A project database built by provisioning equals one migrated from migration 1. A run interrupted after each step resumes and ends at the same schema as an uninterrupted run (D16). A failing DML step leaves data and `step` unchanged (D20). A failure writes `migration_failed` with every field of [operations.md](operations.md#migration-log), sets `schema_migrations.status = 'failed'`, and exits non-zero (D22). A newer database, a database with tables but no `schema_version`, and a changed checksum are refused with `migration_refused`. The expected-version constants equal the last migration numbers and the catalogues have no gaps (D23). After startup, no schema query or migration statement is issued (D24). `migration_backup_assumed` precedes the first applied migration and is absent when nothing is pending (D25). A lint over the catalogues rejects a DDL step with more than one statement or a statement outside the atomic list, and a DML step containing a statement that commits implicitly. |
 | Recovery | Projects left in `provisioning` and `deleting` at each step are rolled back or completed at startup. |
 | Instance guard | A second server process against the same database instance refuses to start (A1). |
 | Sessions | Idle and absolute timeouts; logout and deactivation delete sessions; CSRF token and `Origin` refusals. |
@@ -51,7 +72,7 @@ Each test runs against a fresh database set on MariaDB 11.8 with the [required s
 
 ## End-to-end CLI tests
 
-The CLI binary runs against a test server whose tokens are inserted directly in the test database (token issue is WEBSITE-only, FR-AUTH-017). Cases: every command of the [command map](cli.md#command-map) once; `planner schema` matches the parser; each exit code class; JSON on stdout and stderr only; device mismatch refused (FR-AUTH-010); `PLANNER_TOKEN` override; exit code 8 for an unreadable configuration and for a configuration file readable by others (mode bits on Linux and macOS, DACL on Windows). The test server listens on loopback and the CLI connects over `http://127.0.0.1`, which both sides accept for loopback ([cli.md](cli.md#configuration-and-credentials), [security.md](security.md#cli-tokens)); a non-loopback `http` URL is refused. The suite runs on Linux, macOS and Windows (FR-CLI-007).
+The tests live in `planner-cli/tests` and depend on no server crate other than `planner-testkit` (LA24). They start the already-built `planner-server` binary against a test database set up by `planner-testkit`, and run the CLI binary against it; tokens are inserted directly in the test database through `planner-testkit` (token issue is WEBSITE-only, FR-AUTH-017). The server binary is built before the tests run: the test job runs `cargo build -p planner-server` and then `cargo test -p planner-cli`, passing the server binary's path in the environment variable `PLANNER_E2E_SERVER_BIN`; a test fails when the variable is absent. Cargo's `CARGO_BIN_EXE_<name>` is not used: the documentation does not say that it covers a binary of another package, and artifact dependencies (`-Z bindeps`), which would, are unstable and nightly-only [S64]. Cases: every command of the [command map](cli.md#command-map) once; `planner schema` matches the parser; each exit code class; JSON on stdout and stderr only; device mismatch refused (FR-AUTH-010); `PLANNER_TOKEN` override; exit code 8 for an unreadable configuration and for a configuration file readable by others (mode bits on Linux and macOS, DACL on Windows). The test server listens on loopback and the CLI connects over `http://127.0.0.1`, which both sides accept for loopback ([cli.md](cli.md#configuration-and-credentials), [security.md](security.md#cli-tokens)); a non-loopback `http` URL is refused. The suite runs on Linux, macOS and Windows (FR-CLI-007).
 
 ## Performance test
 

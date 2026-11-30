@@ -1,7 +1,7 @@
 ---
 title: Domain model
 status: draft
-last-reviewed: 2026-11-23
+last-reviewed: 2026-11-30
 related: [database-schema.md, data-integrity-and-concurrency.md, security.md, ../functional-spec/work-items.md, ../functional-spec/glossary.md]
 ---
 
@@ -9,7 +9,7 @@ related: [database-schema.md, data-integrity-and-concurrency.md, security.md, ..
 
 ## Overview
 
-These are the server's domain types, at modelling level, in Rust (NFR-ARCH-002). The model's only crate is `time` 0.3.55, behind `UtcDate` and `UtcDateTime` ([architecture.md](architecture.md#decisions) A8). Column definitions are in [database-schema.md](database-schema.md). Locks and multi-row rules are in [data-integrity-and-concurrency.md](data-integrity-and-concurrency.md).
+These are the server's domain types, at modelling level, in Rust (NFR-ARCH-002). The model's only crate is `time` 0.3.55, behind `UtcDate` and `UtcDateTime` ([architecture.md](architecture.md#decisions) A8). The types live in the `planner-domain` crate, which belongs to the business layer. The data and presentation layers use the types; only the business layer constructs them from input and validates functional rules. The data layer separately validates what it writes against the storage schema ([layered-architecture.md](layered-architecture.md) LA8, LA10, LA19, LA21). Column definitions are in [database-schema.md](database-schema.md). Locks and multi-row rules are in [data-integrity-and-concurrency.md](data-integrity-and-concurrency.md).
 
 Invariant placement key, used in every table below:
 
@@ -17,7 +17,7 @@ Invariant placement key, used in every table below:
 |------|-------|---------|
 | **T** | Type | Enforced by a constructor or by the type's shape. An invalid value cannot exist in memory. |
 | **D** | Database | A declarative constraint (PK, UNIQUE, FK, CHECK, ENUM) rejects it. |
-| **S** | Service | Checked by the application inside the writing transaction, under the locks given in [data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#rule-enforcement). |
+| **S** | Service | Checked by the business layer inside the writing transaction, under the locks given in [data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#rule-enforcement), taken through the repositories ([layered-architecture.md](layered-architecture.md)). |
 
 ## Primitive and identifier types
 
@@ -127,7 +127,7 @@ Tags (`work_item_tags`), blocking links (`blockings`), comments and board cards 
 | Closing rules, reopen rules, parent and blocker state | BR-CLS-001, BR-CLS-002, FR-CLS-002…006 | S |
 | Assignment frozen for a closed Sprint or released Release | FR-SPR-020, FR-REL-015 | S |
 | Deletion refused when frozen | FR-WI-024 | S |
-| Blocking: only Issues block, no self-link, no cycle, open Issue → closed WI refused | FR-WI-009, FR-WI-023, FR-CLS-004 | D (blocker kind, not-self), S (cycle, state) |
+| Blocking: only Issues block, no self-link, no cycle, open Issue → closed WI refused | FR-WI-009, FR-WI-023, FR-CLS-004 | S (blocker kind, not-self, cycle, state), D (blocker kind, not-self; safety net, [layered-architecture.md](layered-architecture.md#decisions) LA22) |
 
 ### Comment
 

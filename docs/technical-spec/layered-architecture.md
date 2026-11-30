@@ -1,0 +1,490 @@
+---
+title: Layered architecture
+status: draft
+last-reviewed: 2026-11-30
+related: [README.md, architecture.md, domain-model.md, database-schema.md, data-integrity-and-concurrency.md, security.md, web-api.md, cli.md, testing.md]
+---
+
+# Layered architecture
+
+## Overview
+
+The server is organised in three layers. Each layer has one distinct responsibility, and the separation is absolute: clear, specific, without ambiguity and without special cases. No line of code exists in a layer other than the one its purpose belongs to, and no layer crosses into another layer's responsibility. Code that performs an operation outside its layer is a defect, whatever its convenience.
+
+| Layer | Responsibility |
+|-------|----------------|
+| **Data** | Every read and write of persisted data: the database (CRUD, paginated lists and searches, existence checks, locking reads, provisioning, migrations, instance guard) and the photo files. It validates every input against what its storage accepts and never trusts the other layers. Interfaces separate from implementations, one implementation crate per storage product. |
+| **Business** | Every application operation: the domain model, validation of functional rules, permission checks, business rules, transactions (including transactions that span repositories and databases), retries, audit entries, orchestration of the data layer, photo processing, and the calls to the Identity Provider. Interfaces separate from implementations. |
+| **Presentation** (application layer) | Exposure of the business functionality through interfaces: the WEB API and the WEBSITE; and the application's startup, where the dependency-injection container wires the layers. It holds only the logic needed to receive a request, hand it to the business layer and render the result. |
+
+Every crate of the server belongs to exactly one layer ([Crates](#crates)). Every responsibility has exactly one layer ([Layer boundaries](#layer-boundaries), [Placement of existing mechanisms](#placement-of-existing-mechanisms)). Where a list is closed (the presentation's HTTP protocol mechanisms, the data layer's validations), anything not on it belongs to the business layer, and adding to it is a change of this specification.
+
+The CLI is a client of the WEB API and is **not** part of the server's layers ([below](#cli)). `planner-testkit` is test code, never part of a server binary, and belongs to no layer (LA24).
+
+Source ids `[Sn]` refer to the [source register](database-schema.md#sources). Decider key: [README.md](README.md#conventions). Every decision in this file was taken by the user on 2026-11-24 (**U**) unless marked otherwise.
+
+```mermaid
+flowchart TB
+    subgraph presentation[Presentation]
+        server[planner-server<br/>binary, DI container]
+        web[planner-web<br/>WEB API + WEBSITE]
+        apitypes[planner-api-types]
+    end
+    subgraph business[Business]
+        contracts[planner-business-contracts<br/>I*Service, IServices]
+        bimpl[planner-business<br/>*Service, IIdentityProvider]
+        domain[planner-domain<br/>domain model]
+    end
+    subgraph data[Data]
+        dtraits[planner-data<br/>I*Repository, IPhotoStore, IDataBackend]
+        mariadb[planner-data-mariadb<br/>MariaDB implementations]
+        fs[planner-data-fs<br/>photo file implementation]
+    end
+    cli[planner-cli<br/>client, not layered]
+    testkit[planner-testkit<br/>test-only, dev-dependency only]
+
+    server --> web
+    server --> bimpl
+    server --> mariadb
+    server --> fs
+    web --> contracts
+    web --> apitypes
+    web --> domain
+    bimpl --> contracts
+    bimpl --> dtraits
+    bimpl --> domain
+    contracts --> domain
+    mariadb --> dtraits
+    fs --> dtraits
+    dtraits --> domain
+    cli --> apitypes
+    testkit -.-> contracts
+    testkit -.-> dtraits
+    testkit -.-> domain
+```
+
+Dotted edges are those of the test-only crate `planner-testkit`; every server crate MAY take it as a dev-dependency ([Dependency rules](#dependency-rules)).
+
+## Decisions
+
+| # | Decision | Rationale | By |
+|---|----------|-----------|----|
+| LA1 | Three layers (data, business, presentation) with an absolute ban on crossing responsibilities, no ambiguity and no special cases. | Clear separation of responsibilities; every rule is enforced once, in one place. | U |
+| LA2 | Interface + implementation in the data and business layers. An interface is a Rust trait named `I<Name>`; its implementation is a struct named `<Name>` (e.g. `IWorkItemRepository` / `WorkItemRepository`, `IWorkItemService` / `WorkItemService`). | The user's naming convention. Interfaces abstract the implementation so that another storage product can be added as another implementation crate. | U |
+| LA3 | Abstraction by generics over a backend trait (`IDataBackend`) with associated types, not by trait objects. Static dispatch. | Compile-time check that a repository and a transaction belong to the same backend; the transaction type stays concrete in each implementation. Traits with `async fn` or return-position `impl Trait` are not object-safe in Rust, so `dyn` would need an extra crate [S60]. | U |
+| LA4 | Every repository method takes `tx: Option<&mut B::Tx>`. `Some` runs the statement in that transaction; `None` runs it in autocommit on a pooled connection held by the repository. Locking reads take `&mut B::Tx` (not optional), since a lock outside a transaction is meaningless (L1). | The user's requirement that every method can run in the context of a transaction when one is given. | U |
+| LA5 | The common repository structure is a set of generic **capability traits** (read, create, update, delete). Each `I<Table>Repository` inherits the capabilities its table allows and adds its specific methods. A forbidden operation does not exist on the trait. | Same base structure everywhere; append-only tables (`audit_log`, FR-AUD-006) cannot expose update or delete. | U |
+| LA6 | Every table that the business layer reads or writes has exactly one repository, including link tables. A table used only by a data-layer interface belongs to that interface (`schema_version` and `schema_migrations` belong to `ISchemaMigrator` and `IProjectProvisioner`). The two `audit_log` tables have two repositories: `ICentralAuditLogRepository` and `IProjectAuditLogRepository`. | The user's "one repository per table", stated as a rule without exception: the business layer never touches the technical tables, so they need no repository. The two audit tables have different columns. | U |
+| LA7 | Project-database repositories receive the project per call (`&ProjectName`). The repository instance is unique and holds no per-project state. | One transaction can touch `planner` and `planner_<project>` together (DA1); fully qualified names (DA2). | U |
+| LA8 | Repositories take and return the domain types of [domain-model.md](domain-model.md). SQL row structs are private to the implementation crate. | One model for the whole server; the database shape does not leak into the business layer. | U |
+| LA9 | Crates: `planner-domain`, `planner-business-contracts`, `planner-business` (business); `planner-data`, `planner-data-mariadb`, `planner-data-fs` (data); `planner-web`, `planner-api-types`, `planner-server` (presentation); `planner-cli` (client); `planner-testkit` (test-only, LA24) ([below](#crates)). | The presentation crate depends only on the business contracts and domain and cannot name a repository: the compiler enforces the boundary. | U |
+| LA10 | Validation of functional rules happens in the business layer. The presentation layer parses only the transport format (JSON, form, query string, path) into input DTOs of primitive types, and never constructs a domain value object from input. The data layer separately validates its inputs against its storage (LA19). | Validation is an application operation; persistence safety is the data layer's own duty. | U |
+| LA11 | The data layer performs every read and write of persisted data: the database and the photo files (`IPhotoStore`, implemented in `planner-data-fs`). The Identity Provider is not persistence: the business layer calls it through its internal interface `IIdentityProvider`, implemented with `openidconnect` in `planner-business`. The business layer performs no persistence I/O. | One rule: persistence is data. (Revises the earlier choice of direct file access from the business layer.) | U |
+| LA12 | Database-specific DDL operations (provisioning, migrations, instance guard) are data-layer interfaces implemented per backend. Their orchestration (provisioning and deletion sequences, recovery, startup order, periodic tasks) is business. | DDL is backend-specific; the sequences are application rules ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#project-provisioning-and-deletion)). | U |
+| LA13 | Errors: the data implementation maps driver and validation errors to a neutral `DataError`. The business layer, which owns the transaction, performs the L4 retry and returns a `BusinessError` carrying `code` and `requirement`. The presentation layer only maps `BusinessError` to HTTP status and problem details, or to an HTML page. | Each layer handles only what it owns; error codes are business vocabulary ([web-api.md](web-api.md#errors)). | U |
+| LA14 | Business units follow the functional areas ([below](#business-units)), each with an `I<Unit>Service`. Shared rules are internal business components. | Units match the functional specification, so a requirement maps to one unit. | U |
+| LA15 | The presentation layer receives the services through a registry trait `IServices` (one associated type per service) and is generic over `S: IServices`. The registry is built by the DI container (LA20). | Static dispatch, consistent with LA3. | U |
+| LA16 | Each layer is tested in isolation: repositories and the photo store against their real storage; business with fake repositories plus MariaDB integration for concurrency; presentation with fake services ([testing.md](testing.md)). | Each layer's contract is proven without the others; locks still need the real server (T2). | U |
+| LA17 | The dependency rules between crates are written in [Dependency rules](#dependency-rules) and checked automatically in CI. A forbidden dependency fails the build. | LA1 is enforced by machine, not by review alone. | U |
+| LA18 | The CLI is not organised in layers. It shares the WEB API's JSON types through `planner-api-types`. | The CLI is only a client of the application. One contract crate makes server and CLI diverge at compile time, not in production. | U |
+| LA19 | The data layer validates every input before it reaches storage, never assuming the other layers deliver valid data: the constraints of the column and of the row it writes, and the pagination parameters ([Data validation](#data-validation)). Uniqueness and foreign keys stay enforced by the database and are reported as `DataError`, without prior queries. The rules are defined in each implementation crate from that product's schema; an integration test compares them with the live schema. | Persistence safety belongs to the layer that persists; each storage product has its own physical limits. | U |
+| LA20 | At startup the application wires the layers with a dependency-injection container: `Container` in `planner-server`, a typed, hand-written module that is the only place where implementations are registered and constructed. Resolution is checked at compile time: a missing dependency does not compile. | The user's requirement of a DI container; static resolution keeps LA3 and fails at build, never at runtime. | U |
+| LA21 | `planner-domain` belongs to the business layer: it is the business model. The data and presentation layers use its types (read fields, pass values) but only the business layer constructs them from input. | The constructors enforce functional rules (**T** invariants), which are business validation; no code sits outside a layer. | U |
+| LA22 | The business layer validates every field rule and refuses with `VALIDATION_FAILED` (400). A refusal that still comes from the data layer (`DataError::InvalidInput`) or from the database (`DataError::CheckViolation`, error 4025; out-of-range value, error 1264) is a defect of the business layer, which let invalid data through. The business layer maps it to `INTERNAL` (500) and logs it at ERROR with what the error names: table, column and rule for `InvalidInput`, the constraint for `CheckViolation`, the driver error otherwise ([Errors](#errors)). Clients never rely on it for validation messages. | The business layer owns validation messages; a refusal by the data layer or by a `CHECK` means a business validation is missing. The data-layer checks and the `CHECK` constraints are safety nets. | U (2026-11-24; extended to 4025 and 1264: 2026-11-30) |
+| LA23 | The presentation layer's HTTP protocol mechanisms are a closed list ([below](#http-protocol-mechanisms)). Any check or refusal not on the list is business. | Removes the open-ended notion of "transport-level"; no case is left to interpretation. | U |
+| LA24 | Test code: the crate `planner-testkit` holds the shared test support ([Crates](#crates)) and is only ever a dev-dependency. Integration tests that cross layers (business with the MariaDB repositories for concurrency, locking and retry; migrations through the Maintenance unit; end-to-end tests that build `Container`; the `cargo metadata` architecture test) live in `planner-server/tests`. The CLI end-to-end tests (T3) live in `planner-cli/tests` and depend on no server crate other than `planner-testkit` ([testing.md](testing.md#end-to-end-cli-tests)). The fake `IIdentityProvider` and the binding of the controlled clock to the business clock interface are test code of `planner-business` itself (`#[cfg(test)]` modules and its tests), because both interfaces are internal to it; `planner-testkit` does not depend on `planner-business`. The dependency rules apply to dev-dependencies, with the exceptions stated in [Dependency rules](#dependency-rules). | One copy of each fake and of the database setup. Tests that cross layers sit in the only crate allowed to see every layer, so no production crate gains an edge for testing. | U (2026-11-30) |
+| LA25 | `sqlx` is a dependency of `planner-data-mariadb` only (and of the test-only `planner-testkit`, LA24). `planner-data-mariadb` exposes `MariaDbConfig`, a type of plain values; `Container` builds it from the configuration and passes it to the crate, which builds the pool and the provisioning and migration connections. `planner-server` names no `sqlx` type. | No `sqlx` type crosses the data-layer boundary, so another storage product changes the container only (LA20). | U (2026-11-30) |
+
+## Layer boundaries
+
+| Layer | Contains | Never contains |
+|-------|----------|----------------|
+| Data | SQL; mapping between rows and domain types; transactions as objects (begin, commit, rollback); locking reads; queries that compute facts (existence, counts, `MAX(position)`, recursive reachability); validation of inputs against storage (LA19); driver-error mapping to `DataError`; DDL for provisioning and migrations; the instance guard; reading, writing, listing and deleting photo files. | Any decision whether an operation is allowed; permission checks; functional-rule validation; retries; audit decisions; image decoding or processing; IdP calls; HTTP. A method returns facts or refuses invalid input; the business layer decides what facts mean. |
+| Business | The domain model and its constructors; functional-rule validation; permission checks; every rule of [data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#rule-enforcement) marked "App"; choice of what to lock, in L3 order; opening and committing transactions across repositories and databases; L4 retries; audit entries (L5); board card maintenance; provisioning, deletion and recovery sequences; startup and periodic-task logic; session and token validation; OIDC login logic and IdP calls (`IIdentityProvider`); first-administrator rule; photo decoding and processing, and the decision of which file to keep or delete; user search result shaping; view models (including Gantt data). | SQL or any `sqlx` type; any file system access; HTTP types, status codes, headers, cookies; HTML or templates; JSON serialisation of the API. |
+| Presentation | Routing; the [HTTP protocol mechanisms](#http-protocol-mechanisms); extraction of raw credentials (cookie value, `Authorization` value, `X-Device-Id`, CSRF field or header) and hand-over to the Authentication unit; JSON and form (de)serialisation; mapping `BusinessError` to status and problem details; askama templates, htmx fragments, rendering the Gantt SVG from the business view model; redirects; the DI container, configuration loading, process startup and the scheduler of periodic tasks (`planner-server`). | Any business rule or functional validation; any permission decision; any call to a repository, the photo store or the database; transactions; IdP calls. |
+
+### HTTP protocol mechanisms
+
+The complete list of checks and refusals the presentation layer performs (LA23). Each needs only the HTTP request and the server configuration, never stored data.
+
+| # | Mechanism | Source |
+|---|-----------|--------|
+| P1 | Client IP and scheme from trusted proxies (`X-Forwarded-For`, `X-Forwarded-Proto`). | SE6, [security.md](security.md#reverse-proxy-and-client-address) |
+| P2 | In-memory rate limiting per IP and per token id, `429` with `Retry-After`. | SE5, [security.md](security.md#rate-limiting) |
+| P3 | Refusal of a token request that did not arrive over HTTPS (403 `HTTPS_REQUIRED`), with the loopback exception. | [security.md](security.md#cli-tokens) |
+| P4 | The `Origin` check of state-changing WEBSITE requests (CSRF step 3, 403 `CSRF_REJECTED`). | [security.md](security.md#csrf) |
+| P5 | Request body size limits per route (including the 2 MiB photo upload limit). | [architecture.md](architecture.md#user-photo-storage) |
+| P6 | Parsing of the HTTP request: method, route, headers, `Authorization: Bearer` scheme, body format; a malformed request is refused (400, or 401 for a malformed `Authorization` header) without calling the business layer. | [web-api.md](web-api.md), [security.md](security.md#cli-tokens) |
+| P7 | Request id: accept from a trusted proxy or generate; attach to the response and logs. | [operations.md](operations.md#observability) |
+| P8 | Cookie attributes (`__Host-` prefix, `HttpOnly`, `Secure`, `SameSite=Lax`, `Max-Age`) and the encryption of the pre-login cookie with `PLANNER_COOKIE_KEY`. | [security.md](security.md#website-sessions), [security.md](security.md#pre-login-cookie) |
+| P9 | `/health` and `/ready` responses ( `/ready` asks the business layer whether startup completed and the pool answers). | O3 |
+
+The pre-login cookie's content (PKCE verifier, `state`, `nonce`, expiry) is produced and checked by the business layer; P8 only seals and unseals it.
+
+## Crates
+
+| Crate | Layer | Contents |
+|-------|-------|----------|
+| `planner-domain` | business | The types of [domain-model.md](domain-model.md): ids, enums, value objects with their constructors (**T** invariants), entities. No I/O. |
+| `planner-business-contracts` | business (interfaces) | Every `I<Unit>Service`, the registry `IServices`, the input DTOs, the output types, `Caller`, `BusinessError` and its codes. No backend parameter appears in any contract. |
+| `planner-business` | business (implementation) | Every `<Unit>Service`, the internal components, `IIdentityProvider` and its implementation `IdentityProvider` (`openidconnect`), the `Services<B, P>` registry implementation. Generic over `B: IDataBackend` and `P: IPhotoStore`. |
+| `planner-data` | data (interfaces) | `IDataBackend`, `IDataSource`, the capability traits, every `I<Table>Repository`, `IPhotoStore`, `IProjectProvisioner`, `ISchemaMigrator`, `IInstanceGuard`, `DataError`, `PageRequest`, `Page`, `LockMode`. |
+| `planner-data-mariadb` | data (implementation) | The MariaDB backend type `MariaDb`, every `<Table>Repository` with its input validation, the provisioner, migrator and instance guard, the migration catalogues, the pool (DA1…DA9), the error mapping. `MariaDbConfig` (LA25): the configurable database values of [operations.md](operations.md#configuration) (`PLANNER_DB_*`: address, the three accounts' credentials, pool maximum, TLS mode and CA file) as plain values, the TLS mode as an enum of this crate; the fixed values of DA7 and DA8 are constants of this crate. Another database would be another crate, `planner-data-<product>`, implementing the same traits. |
+| `planner-data-fs` | data (implementation) | `PhotoStore`, the file-system implementation of `IPhotoStore` over `PLANNER_PHOTO_DIR`. |
+| `planner-web` | presentation | axum routers for `/api/v1` and the WEBSITE, the HTTP protocol mechanisms, templates, static assets. Generic over `S: IServices`. |
+| `planner-api-types` | presentation (shared with the CLI) | serde types of the WEB API's request and response bodies and problem details. No logic. |
+| `planner-server` | presentation | The binary: configuration, the DI container ([below](#dependency-injection-container)), startup, the scheduler, the listener. |
+| `planner-cli` | client, not layered | The CLI ([cli.md](cli.md)). |
+| `planner-testkit` | test-only, not layered (LA24) | Fakes of every `planner-data` interface (`IDataSource`, the repositories, `IPhotoStore`, `IProjectProvisioner`, `ISchemaMigrator`, `IInstanceGuard`) and of every `planner-business-contracts` interface (`I<Unit>Service`, `IServices`); the MariaDB 11.8 container setup of [testing.md](testing.md#decisions) T5, with the required settings and the three accounts; fixtures; a controlled clock. Fakes of the interfaces internal to `planner-business` (`IIdentityProvider`, the clock) are not here: they are test code of `planner-business` (LA24). |
+
+## Data layer
+
+### Backend and connection object
+
+```rust
+// planner-data
+pub trait IDataBackend: Send + Sync + 'static {
+    type Tx<'c>: Send;                       // a transaction on one connection
+}
+
+/// The connection object the business layer uses to open transactions
+/// spanning any number of repositories and both kinds of database (DA1).
+pub trait IDataSource<B: IDataBackend>: Send + Sync {
+    fn begin(&self) -> impl Future<Output = Result<B::Tx<'static>, DataError>> + Send;
+    fn commit(&self, tx: B::Tx<'static>) -> impl Future<Output = Result<(), DataError>> + Send;
+    fn rollback(&self, tx: B::Tx<'static>) -> impl Future<Output = Result<(), DataError>> + Send;
+}
+```
+
+Signatures in this file are at modelling level: they fix the shape and the rules, not every lifetime. Trait methods are declared `fn … -> impl Future<Output = …> + Send` rather than `async fn`: a public trait with a bare `async fn` cannot state that its futures are `Send` [S60]. The server needs `Send` futures because they run on tokio's multi-threaded runtime.
+
+### Capability traits
+
+Every repository is built from these traits, in `planner-data`. `Scope` is `CentralScope` (a unit type) for tables of `planner` and `ProjectName` for tables of `planner_<project>` (LA7), so central and project repositories have the same shape.
+
+```rust
+pub enum LockMode { Shared, Exclusive }       // LOCK IN SHARE MODE / FOR UPDATE (L1)
+pub enum Order { Asc, Desc }
+pub struct PageRequest<K> { pub after: Option<K>, pub limit: u16, pub order: Order }
+pub struct Page<T, K> { pub items: Vec<T>, pub next: Option<K> }
+
+pub trait IRepository {
+    type Scope; type Id; type Entity; type Filter;
+}
+
+pub trait IReadRepository<B: IDataBackend>: IRepository {
+    fn get(&self, tx: Option<&mut B::Tx<'_>>, scope: &Self::Scope, id: &Self::Id)
+        -> impl Future<Output = Result<Option<Self::Entity>, DataError>> + Send;
+    fn exists(&self, tx: Option<&mut B::Tx<'_>>, scope: &Self::Scope, id: &Self::Id)
+        -> impl Future<Output = Result<bool, DataError>> + Send;
+    fn list(&self, tx: Option<&mut B::Tx<'_>>, scope: &Self::Scope,
+            filter: &Self::Filter, page: &PageRequest<Self::Id>)
+        -> impl Future<Output = Result<Page<Self::Entity, Self::Id>, DataError>> + Send;
+    fn get_locked(&self, tx: &mut B::Tx<'_>, scope: &Self::Scope, id: &Self::Id, mode: LockMode)
+        -> impl Future<Output = Result<Option<Self::Entity>, DataError>> + Send;
+    fn list_locked(&self, tx: &mut B::Tx<'_>, scope: &Self::Scope,
+                   filter: &Self::Filter, mode: LockMode)
+        -> impl Future<Output = Result<Vec<Self::Entity>, DataError>> + Send;
+}
+
+pub trait ICreateRepository<B: IDataBackend>: IRepository {
+    type New;
+    fn create(&self, tx: Option<&mut B::Tx<'_>>, scope: &Self::Scope, new: &Self::New)
+        -> impl Future<Output = Result<Self::Id, DataError>> + Send;
+}
+
+pub trait IUpdateRepository<B: IDataBackend>: IRepository {
+    type Patch;
+    /// Returns false when no row has this id.
+    fn update(&self, tx: Option<&mut B::Tx<'_>>, scope: &Self::Scope, id: &Self::Id, patch: &Self::Patch)
+        -> impl Future<Output = Result<bool, DataError>> + Send;
+}
+
+pub trait IDeleteRepository<B: IDataBackend>: IRepository {
+    /// Returns false when no row has this id.
+    fn delete(&self, tx: Option<&mut B::Tx<'_>>, scope: &Self::Scope, id: &Self::Id)
+        -> impl Future<Output = Result<bool, DataError>> + Send;
+}
+
+// Example: a table that allows full CRUD, plus its specific methods.
+pub trait IWorkItemRepository<B: IDataBackend>:
+    IRepository<Scope = ProjectName, Id = WorkItemId, Entity = WorkItem, Filter = WorkItemFilter>
+    + IReadRepository<B> + ICreateRepository<B, New = NewWorkItem>
+    + IUpdateRepository<B, Patch = WorkItemPatch> + IDeleteRepository<B>
+{
+    fn lock_open_children(&self, tx: &mut B::Tx<'_>, project: &ProjectName,
+                          parent: WorkItemId, mode: LockMode)
+        -> impl Future<Output = Result<Vec<WorkItemId>, DataError>> + Send;
+    // … further specific methods
+}
+```
+
+Rules:
+
+| # | Rule |
+|---|------|
+| R1 | `list` implements the keyset pagination of [web-api.md](web-api.md#pagination): it returns at most `limit` items after `after` in `order`, and `next` as defined there. It refuses `limit` = 0 (LA19). The functional bounds (default 50, maximum 200) are business validation. |
+| R2 | `Filter` is a per-table struct of the conditions the business layer needs (e.g. by Sprint, by kind, open only). A search (e.g. user search, FR-ACC-019) is a specific method, because its order and result shape differ from `list`. |
+| R3 | Composite keys use a key struct as `Id` (e.g. `BlockingKey { blocker, blocked }`). |
+| R4 | A specific method exists only when a business operation needs it. It returns facts (rows, ids, counts, a boolean such as reachability); it never decides whether an operation is allowed. |
+| R5 | Locks are taken only when the business layer asks for them, through `get_locked`, `list_locked` or a specific locking method. Rows are returned in ascending primary key so that the business layer can respect L3. |
+| R6 | `create` returns the new id. Columns set by the system (`createddt`, `editeddt`, `closeddt`) are values in `New` or `Patch` computed by the business layer, so the clock is a business concern and the repository writes what it is given, after validating it. |
+| R7 | Every `create`, `update`, specific write method and `list` validates its input before issuing SQL ([Data validation](#data-validation)). |
+
+### Data validation
+
+LA19, LA22. Each `<Table>Repository` of an implementation crate checks, before any statement, every value it is about to write or use as a parameter. The rules are those of its own product's schema ([database-schema.md](database-schema.md) for MariaDB) and are defined in that crate.
+
+| Check | Example (MariaDB schema) |
+|-------|--------------------------|
+| Required column present and, for text, not empty | `work_items.title` and `work_items.description` NOT NULL with `<> ''` |
+| Optional text never `''` (NULL instead) | `project_settings.description` `IS NULL OR <> ''` |
+| Maximum length, in the unit the column counts (characters for `VARCHAR`/`TEXT` columns [S10]) | `work_items.title` `VARCHAR(200)`; `tokens.deviceid` `CHAR(24)` |
+| Numeric range of the column type | `SMALLINT UNSIGNED` ids ≤ 65,535; `MEDIUMINT UNSIGNED` ≤ 16,777,215 |
+| `ENUM` membership | `work_items.kind`, `projects.state` |
+| Format of row-local `CHECK` constraints | `ck_tokens_deviceid` (`^[A-Za-z0-9]{24}$`); tag name patterns; boolean `IN (0,1)` (D12) |
+| Rules between columns of the same row | `ck_sprints_dates` (`enddt` ≥ `startdt`); `ck_work_items_parent_pair` (`parent_kind` set exactly when `parent_id` is set); `ck_work_items_hierarchy`; `ck_work_items_sprint_kind`, `ck_work_items_release_kind` |
+| Pagination | `limit` ≥ 1 |
+| Photo files (`PhotoStore`) | key is 32 lowercase hex characters; content not empty |
+
+A failure returns `DataError::InvalidInput { table, column, rule }` and issues no statement. Uniqueness, foreign keys and multi-row rules are not pre-checked: the database enforces them and the driver error is mapped ([Errors](#errors)).
+
+The data integration tests read the live schema from `information_schema` and fail when a column's nullability, type, length or `CHECK` is not mirrored by its repository's rules ([testing.md](testing.md#layer-tests)).
+
+### Repository catalogue
+
+Capabilities: **R** read, **C** create, **U** update, **D** delete. The specific methods listed are those the rules of [data-integrity-and-concurrency.md](data-integrity-and-concurrency.md) and [security.md](security.md) already require. Implementation MAY add others under R4.
+
+| Table | Interface | Scope | Caps | Specific methods (minimum) |
+|-------|-----------|-------|------|----------------------------|
+| `users` | `IUserRepository` | central | R C U | find by `idp_subject`; lock all administrators (`is_admin = 1`); search by name to display (`LIMIT` given by the caller, [web-api.md](web-api.md#user-search)); list all `photo_key` values (photo sweep) |
+| `projects` | `IProjectRepository` | central | R C U D | find by name; list by `state` |
+| `project_roles` | `IProjectRoleRepository` | central | R C U D | get/lock by (`project_id`, `user_id`) including the gap lock of a missing row; list owners of a project; list projects where a user is owner; delete all of a user |
+| `tokens` | `ITokenRepository` | central | R C U | find by `secret_hash`; revoke all of a user |
+| `token_grants` | `ITokenGrantRepository` | central | R C | list by token; list tokens granted on a project |
+| `sessions` | `ISessionRepository` | central | R C U D | touch `lastseendt`; delete all of a user; delete expired by idle and absolute limits |
+| `audit_log` (central) | `ICentralAuditLogRepository` | central | R C | create many with one `createddt` (L5) |
+| `project_settings` | `IProjectSettingsRepository` | project | R U | (the X lock on id 1 is `get_locked`) |
+| `sprints` | `ISprintRepository` | project | R C U D | get the active Sprint |
+| `releases` | `IReleaseRepository` | project | R C U D | — |
+| `work_items` | `IWorkItemRepository` | project | R C U D | lock open children; lock open WIs of a Sprint / Release; clear the parent of all children of a WI |
+| `blockings` | `IBlockingRepository` | project | R C D | lock open blocking Issues of a WI; list counterparts of a WI; reachability from one WI to another (`WITH RECURSIVE`, FR-WI-023) |
+| `tags` | `ITagRepository` | project | R C U D | find by (`name`, `value`) |
+| `work_item_tags` | `IWorkItemTagRepository` | project | R C D | list WIs carrying a tag; list tags of a WI |
+| `comments` | `ICommentRepository` | project | R C U D | list ids of a WI |
+| `boards` | `IBoardRepository` | project | R C U D | — |
+| `board_columns` | `IBoardColumnRepository` | project | R C U D | list columns defined by a tag |
+| `board_cards` | `IBoardCardRepository` | project | R C U D | `MAX(position)` of a column; append; renumber a column; page by `(position, work_item_id)` after a card (`ix_board_cards_order`) |
+| `audit_log` (project) | `IProjectAuditLogRepository` | project | R C | create many with one `createddt` (L5) |
+
+`audit_log` has no update or delete on any trait, matching the privileges of FR-AUD-006.
+
+### Other data-layer interfaces
+
+| Interface | Operations | Used by |
+|-----------|------------|---------|
+| `IDataSource<B>` | `begin`, `commit`, `rollback` | every business unit |
+| `IPhotoStore` | write a file atomically under a key (temporary file, flush, rename); read by key; set a file's modification time to now; list files with name and modification time; delete a file. Implemented by `PhotoStore` in `planner-data-fs` ([architecture.md](architecture.md#user-photo-storage)) | Identity unit (upload, removal), Maintenance unit (sweep), presentation through the Identity unit (serving) |
+| `IProjectProvisioner<B>` | create the project database with its tables, `schema_version` row, baseline `schema_migrations` rows, `project_settings` row and grants; revoke the grants; drop the database (`IF EXISTS`); each step idempotent | Projects unit, Maintenance unit (recovery) |
+| `ISchemaMigrator<B>` | inspect a database (empty, version, step, history, checksums); run one step of the embedded catalogue in its transaction (D20); record history (D21); return a structured error naming database, migration, step, statement and driver error. The catalogues are MariaDB SQL, so they live in `planner-data-mariadb` | Maintenance unit (startup): decides the order of databases and migrations, stops on the first failure, writes the [migration log](operations.md#migration-log) ([database-schema.md](database-schema.md#schema-versioning)) |
+| `IInstanceGuard<B>` | acquire the instance lock and hold it for the process lifetime; report its loss | Maintenance unit (startup) |
+
+The provisioner, migrator and instance guard use the provisioning and migration connections of DA1, not the pool.
+
+### Errors
+
+```rust
+pub enum DataError {
+    InvalidInput { table: &'static str, column: &'static str, rule: &'static str }, // LA19
+    NotFound,                                   // a row or file the operation required is absent
+    UniqueViolation { constraint: &'static str },
+    ForeignKeyViolation { constraint: &'static str },
+    CheckViolation { constraint: &'static str },
+    Retryable,                                  // deadlock, snapshot conflict, lock wait timeout (L4)
+    PoolExhausted,                              // DA7
+    Other(Box<dyn std::error::Error + Send + Sync>),
+}
+```
+
+The MariaDB implementation maps 1062 to `UniqueViolation`, 1451/1452 to `ForeignKeyViolation`, 4025 to `CheckViolation`, 1213, 1020 and 1205 to `Retryable`, and every other driver error, including 1264 (out-of-range value), to `Other` [S26]. Constraint names are those of [database-schema.md](database-schema.md).
+
+| `DataError` | Business layer |
+|-------------|----------------|
+| `UniqueViolation`, `ForeignKeyViolation` | The requirement code of the constraint, or the generic code ([web-api.md](web-api.md#status-mapping)). These are the only declarative refusals a client receives. |
+| `InvalidInput`, `CheckViolation`, `Other` (including 1264) | `INTERNAL`, ERROR log (LA22). |
+| `Retryable` | L4 retry; `RETRY_EXHAUSTED` when exhausted. |
+| `PoolExhausted` | `POOL_EXHAUSTED`. |
+| `NotFound` | Decided by the operation. |
+
+## Business layer
+
+### Contracts
+
+```rust
+// planner-business-contracts
+pub trait IWorkItemService: Send + Sync {
+    fn close(&self, caller: &Caller, project: &str, id: u32)
+        -> impl Future<Output = Result<WorkItem, BusinessError>> + Send;
+    // …
+}
+
+pub trait IServices: Send + Sync + 'static {
+    type Projects: IProjectService;  type Access: IAccessService;
+    type Identity: IIdentityService; type Authentication: IAuthenticationService;
+    type WorkItems: IWorkItemService; type Comments: ICommentService;
+    type Tags: ITagService;           type Sprints: ISprintService;
+    type Releases: IReleaseService;   type Boards: IBoardService;
+    type Views: IViewService;         type Audit: IAuditService;
+    type Maintenance: IMaintenanceService;
+    fn projects(&self) -> &Self::Projects;
+    // … one accessor per service
+}
+```
+
+- Inputs are primitive DTOs (LA10). Outputs are domain types or view models defined in the contracts.
+- `Caller` identifies who acts: a session user, or a token with its user, grants and device. The presentation layer obtains it only from the Authentication unit and passes it unchanged; it never constructs one.
+- `BusinessError` carries the `code` and `requirement` of [web-api.md](web-api.md#errors) and a kind (validation, not found, conflict, forbidden, unauthenticated, unavailable, internal) from which the presentation layer derives the status.
+
+### Business units
+
+| Unit | Interface | Functional area | Repositories and resources |
+|------|-----------|-----------------|----------------------------|
+| Projects | `IProjectService` | [multi-project.md](../functional-spec/multi-project.md): create, delete, settings | projects, project_roles, token_grants, project_settings, both audit logs; `IProjectProvisioner` |
+| Access | `IAccessService` | [actors-and-roles.md](../functional-spec/actors-and-roles.md): roles, administrators, user search | users, project_roles, projects, central audit log |
+| Identity | `IIdentityService` | [users-and-identity.md](../functional-spec/users-and-identity.md): profiles, OIDC login, first administrator, deactivation, photos | users, project_roles, tokens, sessions, projects, central audit log; `IIdentityProvider`; `IPhotoStore` |
+| Authentication | `IAuthenticationService` | [cli-authentication.md](../functional-spec/cli-authentication.md) and WEBSITE sessions: authenticate a session (with CSRF token for state-changing requests) or a token, issue and revoke tokens, logout | sessions, tokens, token_grants, users, project_roles, central audit log |
+| WorkItems | `IWorkItemService` | [work-items.md](../functional-spec/work-items.md), [closing-rules.md](../functional-spec/closing-rules.md): CRUD, hierarchy, close and reopen, blocking links, tag application | work_items, blockings, work_item_tags, sprints, releases, project_settings, board_columns, board_cards, comments, project audit log |
+| Comments | `ICommentService` | [comments.md](../functional-spec/comments.md) | comments, work_items, project audit log |
+| Tags | `ITagService` | [tags.md](../functional-spec/tags.md) | tags, work_item_tags, board_columns, board_cards, project audit log |
+| Sprints | `ISprintService` | [sprints.md](../functional-spec/sprints.md) | sprints, work_items, project audit log |
+| Releases | `IReleaseService` | [releases.md](../functional-spec/releases.md) | releases, work_items, project audit log |
+| Boards | `IBoardService` | [kanban-boards.md](../functional-spec/kanban-boards.md): boards, columns, card pages, card move | boards, board_columns, board_cards, work_items, work_item_tags, tags, project audit log |
+| Views | `IViewService` | [project-views.md](../functional-spec/project-views.md): Gantt and other views (view models only) | sprints, releases, work_items |
+| Audit | `IAuditService` | [audit-log.md](../functional-spec/audit-log.md): reading the logs | both audit logs |
+| Maintenance | `IMaintenanceService` | startup sequence, recovery, periodic tasks ([architecture.md](architecture.md#startup-sequence)) | projects, sessions, users; `IInstanceGuard`, `ISchemaMigrator`, `IProjectProvisioner`, `IPhotoStore` |
+
+Every unit that serves a project-scoped operation, read or write, also uses projects, users, project_roles and tokens for the permission check ([security.md](security.md#authorisation)); a write runs it under locks ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#permission-check-in-writes)).
+
+### Internal components
+
+Shared rules are components inside `planner-business`, used by the units and not exposed in the contracts:
+
+| Component | Content |
+|-----------|---------|
+| Permission check | [Permission check in writes](data-integrity-and-concurrency.md#permission-check-in-writes) and the effective-permission table of [security.md](security.md#authorisation). |
+| Closing rules | BR-CLS-001/002, FR-CLS-002…006, used by WorkItems and Boards (card move). |
+| Card maintenance | [Board card maintenance](data-integrity-and-concurrency.md#board-card-maintenance), used by every unit that moves a WI into or out of a column. |
+| Audit writer | Builds the entries of an operation with one `createddt` (L5). |
+| Transaction runner | Begins, commits or rolls back through `IDataSource`; on `DataError::Retryable` rolls back and re-runs the whole operation per L4; on exhaustion returns `RETRY_EXHAUSTED`; maps `InvalidInput`, `CheckViolation` and `Other` to `INTERNAL` with an ERROR log (LA22). |
+| Identity provider | `IIdentityProvider` / `IdentityProvider`: discovery or explicit endpoints, authorization URL with PKCE, code exchange, ID Token validation, UserInfo ([security.md](security.md#oidc-login)). An interface so that business tests use a fake. |
+| Photo processing | Format detection, decoding limits, centre crop, resize and WebP encoding with `image` ([architecture.md](architecture.md#user-photo-storage)); the bytes produced are stored through `IPhotoStore`. |
+| Clock | The current UTC instant as `UtcDateTime`, injected so tests control it. Its test binding, like the fake `IIdentityProvider`, is test code of `planner-business` (LA24). |
+
+### Transactions
+
+- The business layer opens the transaction, passes it as `Some(&mut tx)` to every repository involved, and commits. One transaction MAY span several repositories and both kinds of database (DA1).
+- Every write runs in a transaction (L1). Reads that decide nothing MAY run with `None`.
+- The business layer chooses what to lock and in what order (L3), through the repositories' locking methods.
+- L6 applies: no `IPhotoStore` call and no IdP call while a transaction holds locks. Photo files are written through `IPhotoStore` before the transaction ([architecture.md](architecture.md#user-photo-storage)), and IdP calls complete before the login transaction begins.
+
+### Implementations
+
+```rust
+// planner-business
+pub struct WorkItemService<B: IDataBackend, D, W, /* … repositories */> { /* … */ }
+impl<B, D: IDataSource<B>, W: IWorkItemRepository<B>, /* … */> IWorkItemService
+    for WorkItemService<B, D, W, /* … */> { /* … */ }
+
+pub struct Services<B: IDataBackend, P: IPhotoStore> { /* one <Unit>Service per unit */ }
+impl<B: IDataBackend, P: IPhotoStore> IServices for Services<B, P> { /* … */ }
+```
+
+## Presentation layer
+
+- `planner-web` is generic over `S: IServices`. A handler applies the [HTTP protocol mechanisms](#http-protocol-mechanisms), extracts the transport input, calls `IAuthenticationService` with the raw credential to obtain a `Caller`, calls one service operation with primitive DTOs, and renders the result or maps the `BusinessError`.
+- The WEB API and the WEBSITE call the same services (A6), so every rule is enforced once.
+- WEBSITE-only operations (W5) exist only as WEBSITE routes; the business layer additionally refuses them for a token `Caller` (FR-AUTH-024), so the rule does not depend on routing alone.
+- Photos are served by asking the Identity unit for the bytes; the presentation layer never reads the photo directory.
+
+### Dependency-injection container
+
+LA20. `planner-server` contains the module `container`, whose `Container` is the only production code in the workspace that names implementation types (`MariaDb`, `MariaDbConfig`, `<Table>Repository`, `PhotoStore`, `IdentityProvider`, `<Unit>Service`, `Services`). The tests in `planner-server/tests` MAY also name them to build their graphs (LA24).
+
+| Aspect | Rule |
+|--------|------|
+| Registration | Every implementation is constructed in `Container` and nowhere else, from the configuration ([operations.md](operations.md#configuration)). The database values reach `planner-data-mariadb` as a `MariaDbConfig` (LA25). Each instance is created once and shared (`Arc`) by every component that depends on it. |
+| Resolution | Each constructor receives its dependencies as typed parameters, so the graph is checked by the compiler: a missing or mismatched dependency does not compile. No runtime lookup by type or name exists. |
+| Order | The container builds the graph in the order of the [startup sequence](architecture.md#startup-sequence): instance guard and migrator first (steps 2–3), then the pool, the repositories, the photo store, the identity provider and the services (step 4 onwards). No pool connection is opened before the instance guard and the central migration succeed. |
+| Output | `Services<MariaDb, PhotoStore>`, passed to `planner-web` as `S: IServices`, and the Maintenance service handle used by the startup and the scheduler. |
+| Swapping an implementation | Another storage product or a test double is wired by changing the container only; no other crate changes. |
+| Tests | Business and presentation tests build their own small graphs with the fakes of `planner-testkit`; they do not use `Container`. One test in `planner-server/tests` builds `Container` against the test database and starts the server (E2E, [testing.md](testing.md)). |
+
+`planner-server`, beyond the container, holds only: configuration loading, the call to `IMaintenanceService` startup, the scheduler that calls the periodic tasks, and the listener.
+
+## CLI
+
+The CLI is a client of the WEB API, not a layered application (LA18). It depends on `planner-api-types` and on no other planner crate; its end-to-end tests also dev-depend on `planner-testkit` (LA24). Its structure is in [cli.md](cli.md).
+
+## Dependency rules
+
+Allowed dependencies between planner crates, normal and dev alike. Every edge not listed, normal or dev, is forbidden, except the dev-dependency edges allowed below the table (LA24).
+
+| Crate | May depend on (planner crates) | Must not depend on (external crates) |
+|-------|--------------------------------|---------------------------------------|
+| `planner-domain` | — | `sqlx`, `axum`, `askama`, `reqwest`, `openidconnect`, `image` |
+| `planner-business-contracts` | `planner-domain` | `sqlx`, `axum`, `askama`, `openidconnect`, `image` |
+| `planner-business` | `planner-domain`, `planner-business-contracts`, `planner-data` | `sqlx`, `axum`, `askama` |
+| `planner-data` | `planner-domain` | `sqlx`, `axum`, `askama`, `openidconnect`, `image` |
+| `planner-data-mariadb` | `planner-domain`, `planner-data` | `axum`, `askama`, `openidconnect`, `image` |
+| `planner-data-fs` | `planner-domain`, `planner-data` | `sqlx`, `axum`, `askama`, `openidconnect`, `image` |
+| `planner-web` | `planner-domain`, `planner-business-contracts`, `planner-api-types` | `sqlx`, `openidconnect`, `image` |
+| `planner-api-types` | — | everything except `serde` and its format crates |
+| `planner-server` | every server crate | `sqlx` |
+| `planner-cli` | `planner-api-types` | every other planner crate; `sqlx`, `axum`, `askama` |
+| `planner-testkit` | `planner-domain`, `planner-data`, `planner-business-contracts` | `axum`, `askama`, `openidconnect`, `image` |
+
+Dev-dependency exceptions (LA24):
+
+- Every server crate MAY take `planner-testkit` as a dev-dependency.
+- `planner-cli` MAY take `planner-testkit` as a dev-dependency, and no other planner crate, for the CLI end-to-end tests (T3).
+- `planner-server` MAY take any planner crate as a dev-dependency. Its external-crate bans apply to dev-dependencies too, so its tests reach the database through `planner-testkit`, not through `sqlx`.
+- `planner-testkit` is never a normal dependency of any crate.
+
+`sqlx` is allowed only in `planner-data-mariadb` (LA25) and in `planner-testkit`, whose MariaDB setup (accounts, required settings, a fresh database set per test) runs SQL from the test process; `testcontainers` (T5) is a dependency of `planner-testkit`. `openidconnect` and `image` are allowed only in `planner-business`; `axum` and `askama` only in `planner-web` and `planner-server`.
+
+Enforcement in CI (LA17):
+
+| Check | Mechanism |
+|-------|-----------|
+| External crates | `cargo-deny` 0.22.0 `[bans]` entries with `wrappers`: a `wrappers` list names the crates allowed a direct dependency on the banned crate, and every transitive dependency on it is denied [S61]. Example: `deny = [{ crate = "sqlx", wrappers = ["planner-data-mariadb", "planner-testkit"] }]`. `[graph] exclude-dev` is not set: set to `true`, it removes every dev-dependency from the checked graph [S61]. That a workspace member is accepted as a wrapper is **unverified**: the documentation does not say ([TOQ-028](open-questions.md)). If it is not, the `cargo metadata` test below also checks the external crates of this table. |
+| Planner crates | An architecture test in the workspace reads `cargo metadata --format-version 1` and fails when an edge between planner crates is not allowed above. It distinguishes the edge kind by the dependency's `kind` field (`null` for a normal dependency, `"dev"`, `"build"`) [S63]: a normal edge is checked against the table, a dev edge against the table and the dev-dependency exceptions. |
+| Implementation names | The same test fails when an implementation type of a data or business crate is referenced outside its own crate and `planner-server`, including `planner-server/tests` (LA20, LA24). |
+
+## Placement of existing mechanisms
+
+| Mechanism | Layer | Notes |
+|-----------|-------|-------|
+| Domain invariants **T** ([domain-model.md](domain-model.md)) | business (`planner-domain` constructors, called by business) | LA10, LA21 |
+| Storage constraints (columns, row `CHECK`s) | data validates before SQL; database enforces | LA19 |
+| Declarative invariants **D** | database, reported through data → business | PK, UNIQUE and FK: `DataError` constraint name → requirement code. `CHECK` and column range: safety net behind the business validation; a violation is a defect (LA22) |
+| Service invariants **S** | business | under locks taken through repositories |
+| Locking reads L1–L3 | data executes, business decides | R5 |
+| Retry L4 | business | transaction runner |
+| Audit entries L5 | business decides, data writes | audit writer |
+| Permission check in writes | business | internal component |
+| Board card maintenance | business | internal component |
+| Cycle detection FR-WI-023 | data computes reachability, business refuses | R4 |
+| Pagination parameters | presentation parses, business validates the functional bounds, data refuses `limit` = 0 and executes | R1 |
+| User search `more` flag | data returns up to 21 rows, business returns 20 and `more` | [web-api.md](web-api.md#user-search) |
+| Project provisioning, deletion, recovery | business orchestrates, data executes DDL | LA12 |
+| Migrations, instance guard | data executes, Maintenance unit orders the steps | LA12 |
+| Startup sequence, periodic tasks | business (Maintenance); `planner-server` builds the container, calls and schedules | LA20 |
+| OIDC login | presentation: redirects, sealing the pre-login cookie (P8); business: PKCE, `state`, `nonce`, code exchange and ID Token validation through `IIdentityProvider`, profile creation, first administrator | LA11 |
+| Session and token validation | business (Authentication); presentation extracts raw values (P6) and sets cookie attributes (P8) | |
+| CSRF | presentation: `SameSite` (P8), `Origin` (P4); business: synchronizer token against the stored session | LA23 |
+| Rate limiting, client address, HTTPS check for tokens | presentation (P2, P1, P3) | LA23 |
+| Photos | presentation: body size limit (P5); business: format, decode limits, processing, replacement order, sweep decisions; data: file writes, reads, modification times, listing, deletion (`IPhotoStore`) | LA11 |
+| Problem details, status mapping | presentation | LA13 |
+| Data validation failure, `CHECK` violation (4025), out-of-range value (1264) | business maps to `INTERNAL` and logs at ERROR | LA22 |
+| Gantt SVG | business: view model; presentation: SVG rendering | |
+| Wiring of implementations | presentation (`Container` in `planner-server`) | LA20 |

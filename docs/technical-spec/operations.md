@@ -1,7 +1,7 @@
 ---
 title: Operations
 status: draft
-last-reviewed: 2026-11-23
+last-reviewed: 2026-11-24
 related: [architecture.md, security.md, database-schema.md, testing.md]
 ---
 
@@ -18,7 +18,7 @@ Build artefacts, deployment, configuration, observability and backup of the serv
 | O1 | Two artefacts: an OCI image, and a Linux binary with an example systemd unit. | Container and bare-host deployments. Static assets and templates are inside the binary (A4, A5), so each artefact is self-contained. | U |
 | O2 | Logs: structured JSON to stdout via `tracing`, with a request id. No metrics endpoint. | The container runtime or journald collects stdout. tracing-subscriber's `Json` formatter emits newline-delimited JSON (crate features `fmt`, `json`, `std`) [S33]. | U |
 | O3 | `/health` and `/ready` endpoints. | Supervisor and proxy checks. | U |
-| O4 | Backup: physical instance-wide backup with mariadb-backup plus a copy of the photo directory, run by the operator. | One consistent point in time for `planner` and every `planner_<project>` ([below](#backup-and-restore)). | U |
+| O4 | Backup: physical instance-wide backup with mariadb-backup plus a copy of the photo directory, run by the operator. The application takes no backup and checks none; every upgrade that brings migrations assumes the operator took a backup before starting the new version ([database-schema.md](database-schema.md#decisions) D25). | One consistent point in time for `planner` and every `planner_<project>` ([below](#backup-and-restore)). | U |
 | O5 | Configuration from environment variables. A secret may instead be read from a file named by the same variable with suffix `_FILE`. | Works unchanged in OCI (env, mounted secrets) and systemd (`EnvironmentFile`). | B |
 
 ## Packaging
@@ -32,7 +32,7 @@ Build artefacts, deployment, configuration, observability and backup of the serv
 ## Deployment
 
 1. MariaDB ≥ 11.8 with the [required server settings](database-schema.md#required-server-settings).
-2. The operator creates the database `planner` and the three accounts with the account-level grants of [database-schema.md](database-schema.md#privileges). The migration account then creates the tables and grants the runtime account its table privileges at first start (D19).
+2. The operator creates the database `planner` and the three accounts with the account-level grants of [database-schema.md](database-schema.md#privileges). Nothing else: at first start the application performs the initial setup (tables, indexes, runtime grants, default rows) through the migration account, and at every later start it applies the pending migrations ([database-schema.md](database-schema.md#schema-versioning), D16, D19).
 3. A reverse proxy terminates TLS and forwards to `PLANNER_LISTEN_ADDR`, appending `X-Forwarded-For` and setting `X-Forwarded-Proto` ([security.md](security.md#reverse-proxy-and-client-address)). The proxy does not expose `/health` and `/ready` publicly.
 4. An OIDC client registered at the provider with redirect URI `PLANNER_PUBLIC_URL/auth/callback`.
 5. Start the server. Migrations and recovery run before it listens.
@@ -83,9 +83,42 @@ Fixed values, not configuration: pool acquire timeout 2 s (DA7); session `innodb
 | `/ready` | 200 after the startup sequence completed and while a pool connection answers `SELECT 1`; 503 otherwise. No authentication. | U (condition: B) |
 | Metrics | None. | U |
 
+### Migration log
+
+Every migration run writes structured lines (O2) with `target = "planner::migration"`. (U, 2026-11-24: clear and explicit failure log; fields: B.)
+
+| Event | Level | Fields |
+|-------|-------|--------|
+| `migration_plan` | INFO | database, current `version` and `step`, expected version, list of pending migrations (number, name, app version) |
+| `migration_started` / `migration_applied` | INFO | database, migration number and name, app version, attempt, duration in ms (applied) |
+| `migration_step` | DEBUG | database, migration, step index / total, step kind, duration in ms |
+| `migration_failed` | ERROR | see below |
+| `migration_backup_assumed` | WARN | databases and migrations about to run; text: the operator is assumed to have taken a backup (D25) |
+| `migration_refused` | ERROR | database, reason (`unknown_state`, `database_newer`, `checksum_mismatch`, `evolution_impossible`), found and expected versions, migration number and both checksums when relevant, remediation |
+| `schema_check_complete` | INFO | every database with its final version, expected versions, total duration in ms |
+
+`migration_failed` carries, in one line:
+
+| Field | Content |
+|-------|---------|
+| `database` | `planner` or `planner_<project>` |
+| `app_version` | the running binary's version |
+| `from_version`, `target_version` | the database's version when the run started and the version expected |
+| `migration`, `migration_name`, `migration_app_version` | the failing migration |
+| `step`, `steps_total`, `step_kind` | the failing step (`ddl`, `grant`, `dml`) |
+| `statement` | the SQL text of the failing statement (catalogue SQL is static and contains no secret) |
+| `db_error_code`, `sqlstate`, `db_message` | from the MariaDB error [S26] |
+| `transaction` | `rolled_back` (DML), `statement_reversed` (atomic DDL), or `not_transactional` (GRANT, idempotent) |
+| `state_left` | `version` and `step` now recorded in `schema_version` |
+| `remediation` | fixed text: the step is pending and the next start retries it; fix the cause reported in `db_message` (privileges, data rejected by the step, server settings), then restart |
+
+The same summary (code, SQLSTATE, message, step) is stored in `schema_migrations.last_error` when possible. The process then exits non-zero (D22). The log line is written before exit, so it is the last line of the run.
+
 ## Backup and restore
 
-Executed by the operator (O4).
+Executed by the operator (O4). The application is not responsible for backups (D25).
+
+Before upgrading planner to a release that may carry migrations, the operator MUST take a backup (steps below). The new binary migrates at its first start without asking; if a migration fails, the database stays at its last completed step (D20), and returning to the previous release requires restoring that backup, because migrations are not reversible and an older binary refuses a newer database (D22).
 
 Backup:
 

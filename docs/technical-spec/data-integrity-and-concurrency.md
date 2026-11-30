@@ -1,7 +1,7 @@
 ---
 title: Data integrity and concurrency
 status: draft
-last-reviewed: 2026-11-23
+last-reviewed: 2026-11-30
 related: [database-schema.md, domain-model.md, architecture.md, security.md, web-api.md, open-questions.md, ../functional-spec/closing-rules.md, ../functional-spec/kanban-boards.md, ../functional-spec/audit-log.md]
 ---
 
@@ -9,7 +9,7 @@ related: [database-schema.md, domain-model.md, architecture.md, security.md, web
 
 ## Overview
 
-Row-local rules are declarative ([database-schema.md](database-schema.md)). A rule that spans rows is enforced by the application, in the same transaction as the write, under explicit row locks. Two concurrent requests therefore cannot both pass a check that only one of them may pass. One connection reaches every database by fully qualified names, so one InnoDB transaction can lock and write rows of `planner` and of a `planner_<project>` together ([architecture.md](architecture.md#database-access)). Source ids `[Sn]` refer to the [source register](database-schema.md#sources). Decider key: [README.md](README.md#conventions).
+Row-local rules are declarative ([database-schema.md](database-schema.md)). A rule that spans rows is enforced by the application's business layer, in the same transaction as the write, under explicit row locks that it takes through the repositories' locking methods; the data layer executes the locking reads and never decides whether a write is allowed ([layered-architecture.md](layered-architecture.md#placement-of-existing-mechanisms)). "App" below means the business layer. Two concurrent requests therefore cannot both pass a check that only one of them may pass. One connection reaches every database by fully qualified names, so one InnoDB transaction can lock and write rows of `planner` and of a `planner_<project>` together ([architecture.md](architecture.md#database-access)). Source ids `[Sn]` refer to the [source register](database-schema.md#sources). Decider key: [README.md](README.md#conventions).
 
 ## Locking protocol
 
@@ -18,7 +18,7 @@ Row-local rules are declarative ([database-schema.md](database-schema.md)). A ru
 | L1 | Every check that decides whether a write is allowed reads with a locking read: `SELECT … FOR UPDATE` (X) or `SELECT … LOCK IN SHARE MODE` (S) [S15]. The check and the write run in one transaction. A plain consistent read never decides a write. |
 | L2 | A transaction that changes the state another rule depends on takes X on that row. A transaction whose validity depends on a row's state takes at least S on it. |
 | L3 | Global lock order, to reduce deadlocks. Central rows first: `planner`.`projects` rows → `users` rows → `project_roles` rows → `tokens` rows → `sessions` rows; then project rows: Sprint/Release rows → Work Item rows → `board_columns` rows → `project_settings` row. Rows of one table are locked by ascending primary key. A transaction that needs X on a row locks it X at its first lock, never S first and X later: two holders of S both waiting for X would deadlock. (Extension to central rows: U. Ordering within the central tables: B.) |
-| L4 | On deadlock (error 1213), snapshot conflict (error 1020, `ER_CHECKREAD`, raised when `innodb_snapshot_isolation=ON` [S14]) or lock wait timeout (error 1205, after the 5 s session `innodb_lock_wait_timeout` of [database-schema.md](database-schema.md#required-server-settings)) [S26], the application rolls back the whole transaction and retries it, at most 3 times. A 1205 rolls back only the statement [S14], so the explicit rollback is required. Delay before retry *n* (full jitter): uniform in [0, 10·4ⁿ⁻¹] ms, that is up to 10, 40 and 160 ms. When the retries are exhausted the request fails with HTTP 503 ([web-api.md](web-api.md#errors)). (U) |
+| L4 | On deadlock (error 1213), snapshot conflict (error 1020, `ER_CHECKREAD`, raised when `innodb_snapshot_isolation=ON` [S14]) or lock wait timeout (error 1205, after the 5 s session `innodb_lock_wait_timeout` of [database-schema.md](database-schema.md#required-server-settings)) [S26], the business layer rolls back the whole transaction and retries it, at most 3 times; the data layer reports these errors as `DataError::Retryable` ([layered-architecture.md](layered-architecture.md#errors)). A 1205 rolls back only the statement [S14], so the explicit rollback is required. Delay before retry *n* (full jitter): uniform in [0, 10·4ⁿ⁻¹] ms, that is up to 10, 40 and 160 ms. When the retries are exhausted the request fails with HTTP 503 ([web-api.md](web-api.md#errors)). (U) |
 | L5 | The audit entries of an operation (FR-AUD-002, FR-AUD-014) are inserted in the operation's transaction, all with one `createddt`. |
 | L6 | A transaction that holds row locks awaits nothing but the database: no IdP call, no file I/O, no client I/O. Locks and pool connections are then held only for database time. (B) |
 
@@ -52,8 +52,8 @@ Every write to a project re-checks the caller's permission in the write's own tr
 | FR-CLS-005: no parent set to a closed WI | App | X on the child. S on the new parent. |
 | FR-CLS-006 / FR-WI-024: no reopen or delete in a closed Sprint or released Release | App | S on the WI's Sprint and Release. X on the WI. |
 | FR-WI-023: no blocking cycle | App: `WITH RECURSIVE` over `blockings` from the blocked id, looking for the blocker | X on `project_settings` (id 1), the per-project serialisation point for link insertion. Two concurrent inserts (A→B, B→A) would otherwise both pass. |
-| BR-WI-014/015/016, FR-WI-016 | Decl. (composite FK + CHECK) | none beyond the implicit FK check |
-| FR-SPR-011, FR-REL-007 | Decl. (CHECK) | none |
+| BR-WI-014/015/016, FR-WI-016 | App (type check, refusal code per [web-api.md](web-api.md#business-rule-codes)); Decl. (composite FK + CHECK) as safety net ([layered-architecture.md](layered-architecture.md#decisions) LA22) | none beyond the implicit FK check |
+| FR-SPR-011, FR-REL-007 | App (type check, refusal code per [web-api.md](web-api.md#business-rule-codes)); Decl. (CHECK) as safety net (LA22) | none |
 | FR-SPR-008 / BR-SPR-001 | Decl. (`uq_sprints_one_active`) | none. A duplicate-key error maps to refusal. |
 | FR-SPR-007: state transitions | App | X on the Sprint. |
 | FR-SPR-009 / BR-SPR-002: close only when all assigned WIs are closed | App | X on the Sprint. S on assigned open WIs (`ix_work_items_sprint`). |
@@ -98,7 +98,7 @@ Requirements: FR-TAG-010, FR-KBN-017, FR-AUD-014. One transaction:
 Invariant: the `board_cards` rows of every column equal the contents defined by FR-KBN-004…006.
 
 - Cards are maintained eagerly, in the transaction of every change that moves a WI into or out of a column: WI create or delete, close or reopen, tag applied or removed, column added or removed, card move (UC-KBN-001).
-- A WI entering a column is inserted at `MAX(position) + 1` (FR-KBN-021). A WI leaving a column has its row deleted. The positions of other cards are unchanged.
+- A WI entering a column is inserted at `MAX(position) + 1` (FR-KBN-021). The business layer reads `MAX(position)` of the column under the X lock on its `board_columns` row ([Rule enforcement](#rule-enforcement)) and refuses the operation with `KBN_POSITION_EXHAUSTED` ([web-api.md](web-api.md#business-rule-codes)) when the next position would exceed 4,294,967,295, the maximum of `board_cards.position` (`INT UNSIGNED`, [database-schema.md](database-schema.md#project-database-planner_project)). The data layer's range check (LA19) and strict mode are safety nets behind this check (LA22). (U, 2026-11-30) A WI leaving a column has its row deleted. The positions of other cards are unchanged.
 - When a column is added, the matching WIs already present are appended in ascending `id`. When a column is removed, WIs that newly qualify for `open` are appended there in ascending `id`. FR-KBN-021 does not order simultaneous entries, so this order is a technical choice.
 - Creating a board inserts its `open` and `closed` columns, and their cards in ascending `id`, in the same transaction.
 - A manual reorder (FR-KBN-015) rewrites positions within one column. It is audited as `modify` `board`. Automatic placement records no `board` entry (FR-KBN-015, FR-KBN-021).

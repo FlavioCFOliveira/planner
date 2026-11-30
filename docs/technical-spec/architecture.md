@@ -1,8 +1,8 @@
 ---
 title: Architecture
 status: draft
-last-reviewed: 2026-11-23
-related: [README.md, database-schema.md, data-integrity-and-concurrency.md, security.md, web-api.md, cli.md, operations.md, ../functional-spec/overview.md]
+last-reviewed: 2026-11-30
+related: [README.md, layered-architecture.md, database-schema.md, data-integrity-and-concurrency.md, security.md, web-api.md, cli.md, operations.md, ../functional-spec/overview.md]
 ---
 
 # Architecture
@@ -29,24 +29,27 @@ flowchart LR
 |---|----------|-----------|----|
 | A1 | Exactly one server instance runs against a database instance. Running several is not supported. | Removes cross-instance coordination from crash recovery, migrations and rate limiting. NFR-PERF-002 (200 req/s) is within one process's reach; the performance test confirms it ([testing.md](testing.md#performance-test)). | U |
 | A2 | Web framework: axum 0.8.9 on tokio 1.54.1 [S28, S30]. | axum works with tokio and hyper and uses `tower::Service` as middleware, so request id, timeouts and rate limiting are layers, not framework features [S30]. | U |
-| A3 | Database access: sqlx 0.9.1, MySQL driver, hand-written SQL [S28, S29]. No ORM. | sqlx lists MariaDB as supported [S29]. Hand-written SQL keeps the locking reads of [data-integrity-and-concurrency.md](data-integrity-and-concurrency.md) explicit. | U |
+| A3 | Database access: sqlx 0.9.1, MySQL driver, hand-written SQL [S28, S29]. No ORM. | sqlx lists MariaDB as supported [S29]. Hand-written SQL keeps the locking reads of [data-integrity-and-concurrency.md](data-integrity-and-concurrency.md) explicit. sqlx is used only by the MariaDB data-layer crate, and by the test-only crate `planner-testkit` for test database setup ([layered-architecture.md](layered-architecture.md#dependency-rules), LA24, LA25). | U |
 | A4 | WEBSITE: server-side HTML with askama 0.16.1 templates and htmx 4.0.2; Kanban drag and drop with vendored SortableJS 1.15.7; Gantt chart rendered by the server as SVG [S28, S31, S34, S35]. | askama compiles templates into the binary at build time [S31], so template errors fail the build. No JavaScript build toolchain is needed. htmx 4.0.2 is the newest release; npm still marks 2.0.11 `latest` until 2027 [S34]. | U |
 | A5 | Static assets (htmx, SortableJS, CSS) are vendored files embedded in the server binary and served by it. | One artefact to deploy ([operations.md](operations.md#packaging)); no CDN dependency. | U |
-| A6 | The WEBSITE calls the server's service layer in-process. It is not a client of `/api/v1`. | `/api/v1` is token-authenticated ([web-api.md](web-api.md#authentication)); WEBSITE requests are session-authenticated ([security.md](security.md#website-sessions)). Both reach the same services, so every rule is enforced once. | B |
+| A6 | The WEBSITE calls the business layer in-process, through the same service interfaces as the WEB API. It is not a client of `/api/v1`. | `/api/v1` is token-authenticated ([web-api.md](web-api.md#authentication)); WEBSITE requests are session-authenticated ([security.md](security.md#website-sessions)). Both reach the same services, so every rule is enforced once ([layered-architecture.md](layered-architecture.md#presentation-layer)). | B |
+| A9 | The server is organised in three layers, data, business and presentation, with an absolute ban on crossing responsibilities. | [layered-architecture.md](layered-architecture.md) (LA1…LA25). | U (2026-11-24) |
 | A7 | The CLI is a separate Rust binary using clap 4.6.9 [S28, S32]. | [cli.md](cli.md). | B |
 | A8 | Libraries [S28]: `time` 0.3.55 for dates and date-times; `openidconnect` 4.1.0 for OIDC; `reqwest` 0.13.5 with `rustls` for the CLI's HTTP and the server's IdP calls; `image` 0.25.10 for photos; `governor` 0.10.4 for rate limiting. | sqlx maps `time::Date` to `DATE` and `time::PrimitiveDateTime` to `DATETIME` [S29], matching D6. Choices per library: [security.md](security.md), [cli.md](cli.md), [below](#user-photo-storage). | U |
 
 ## Components
 
-| Component | Responsibility |
-|-----------|----------------|
-| Domain | Types and invariants of [domain-model.md](domain-model.md). No I/O. |
-| Services | One function per use case. Opens the transaction, runs the [permission check](data-integrity-and-concurrency.md#permission-check-in-writes), takes the locks, enforces the rules, writes the audit entries (L5). |
-| Persistence | SQL per table, over the pool ([below](#database-access)). |
-| WEB API | axum routes under `/api/v1`: JSON in and out, token authentication, mapping to problem details ([web-api.md](web-api.md)). |
-| WEBSITE | axum routes rendering askama templates; htmx fragments; sessions, CSRF and OIDC login ([security.md](security.md)). |
-| Photo store | Files in the photo directory ([below](#user-photo-storage)). |
-| Startup | Instance guard, migrations, recovery ([below](#startup-sequence)). |
+Components and their layers. Responsibilities, interfaces and crates in [layered-architecture.md](layered-architecture.md).
+
+| Component | Layer | Crate | Responsibility |
+|-----------|-------|-------|----------------|
+| Domain | business | `planner-domain` | Types and invariants of [domain-model.md](domain-model.md). No I/O. Constructed from input only by the business layer (LA21). |
+| Repositories | data | `planner-data` (interfaces), `planner-data-mariadb` (MariaDB) | CRUD, paginated lists, existence checks and locking reads per table, over the pool ([below](#database-access)), each validating its input against the schema (LA19); provisioning, migration and instance-guard DDL. |
+| Photo store | data | `planner-data` (`IPhotoStore`), `planner-data-fs` | Photo files in the photo directory ([below](#user-photo-storage)). |
+| Services | business | `planner-business-contracts` (interfaces), `planner-business` | One unit per functional area. Validates input, opens the transaction, runs the [permission check](data-integrity-and-concurrency.md#permission-check-in-writes), takes the locks, enforces the rules, retries (L4), writes the audit entries (L5); photo processing; IdP calls through `IIdentityProvider`; startup, recovery and periodic tasks. |
+| WEB API | presentation | `planner-web`, `planner-api-types` | axum routes under `/api/v1`: JSON in and out, token extraction, mapping to problem details ([web-api.md](web-api.md)). |
+| WEBSITE | presentation | `planner-web` | axum routes rendering askama templates; htmx fragments; session cookie, CSRF transport checks, OIDC redirects ([security.md](security.md)). |
+| Server binary | presentation | `planner-server` | Configuration, the dependency-injection container that wires the layers (LA20), startup and scheduling calls to the business layer, listener. |
 
 ## Database access
 
@@ -64,14 +67,14 @@ flowchart LR
 
 ## Startup sequence
 
-The server accepts no request until every step succeeds. A failing step ends the process with a non-zero exit code; the process supervisor restarts it, and the next start resumes (D16, recovery idempotence).
+The steps are run by the business layer's Maintenance unit, which `planner-server` calls before starting the listener; the database-specific steps go through the data-layer interfaces `IInstanceGuard`, `ISchemaMigrator` and `IProjectProvisioner` ([layered-architecture.md](layered-architecture.md#other-data-layer-interfaces)). The server accepts no request until every step succeeds. A failing step ends the process with a non-zero exit code; the process supervisor restarts it, and the next start resumes (D16, recovery idempotence).
 
 1. Read and validate the configuration ([operations.md](operations.md#configuration)).
 2. **Instance guard.** Open a dedicated runtime-account connection, outside the pool, and run `SELECT GET_LOCK('planner.instance', 1)`; no privilege is needed [S48]. Result 1: continue, and keep this connection open for the process lifetime. Result 0 (timed out) or NULL: exit with an error naming a second instance. `GET_LOCK` names are server-wide and the lock is released when the connection terminates, normally or not [S25]. If the guard connection is lost while running, the server stops accepting requests and exits, because the lock is gone. (Guard and its behaviour: B, under the user's delegation.)
-3. Open the migration connection. Migrate `planner` to the binary's version, including the runtime grants on new tables ([database-schema.md](database-schema.md#schema-versioning), D19).
+3. Open the migration connection. Set up `planner` if it is empty, or migrate it sequentially to the binary's version, including the runtime grants on new tables ([database-schema.md](database-schema.md#schema-versioning), D16, D19…D22).
 4. Open the pool. Recover projects left in `provisioning` or `deleting` ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#project-provisioning-and-deletion)). Recovery runs after step 3 because its code reads `projects` at the current schema, and before step 5 so that no half-created or half-dropped database is migrated.
-5. Migrate every project database, ascending `projects.id`.
-6. Close the migration connection. Check that every database is at the binary's version.
+5. Migrate every project database sequentially to the binary's version, ascending `projects.id`. The first failure stops the startup (D22).
+6. Close the migration connection. Check that every database is at the binary's expected version (D23). This is the only schema check of the process lifetime (D24).
 7. Run the [periodic tasks](#periodic-tasks) once.
 8. Start the listener and report ready ([operations.md](operations.md#observability)).
 
@@ -95,7 +98,7 @@ Not supported (A1). Each item below would have to change first:
 
 ## Periodic tasks
 
-A task in the server process runs every hour (U; interval: B) and once at startup (step 7). Each part is idempotent, so a crash mid-run is repaired by the next run.
+A task in the server process runs every hour (U; interval: B) and once at startup (step 7). `planner-server` schedules it; its parts are operations of the Maintenance unit ([layered-architecture.md](layered-architecture.md#business-units)). Each part is idempotent, so a crash mid-run is repaired by the next run.
 
 | Part | Action | Source |
 |------|--------|--------|
@@ -115,6 +118,8 @@ Requirement: FR-IDN-006, FR-IDN-007. Decisions U unless marked.
 | Access | Served by the server to any WEBSITE session and to any valid token (FR-AUTH-027), at the route in [web-api.md](web-api.md#resource-map). Never served from the directory by the reverse proxy. |
 | Who may change it | The user, and administrators, through the WEBSITE only (FR-IDN-007). Audited as `modify` `user`. |
 | Missing file | A key whose file is absent is served as "no photo" (404), never as an error page. |
+
+Layers: the business layer (Identity and Maintenance units) decides and processes; every file operation below (write, rename, modification time, listing, deletion) is an `IPhotoStore` call to the data layer ([layered-architecture.md](layered-architecture.md#other-data-layer-interfaces)).
 
 Replacement order. Files are never deleted in the request; the [photo sweep](#periodic-tasks) deletes unreferenced files once they are older than the delay. A crash therefore leaves at most an unreferenced file and never a key without a file, and nothing but the filesystem and `users.photo_key` records what is pending.
 

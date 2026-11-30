@@ -1,7 +1,7 @@
 ---
 title: CLI
 status: draft
-last-reviewed: 2026-11-23
+last-reviewed: 2026-11-24
 related: [web-api.md, security.md, architecture.md, ../functional-spec/cli.md, ../functional-spec/cli-authentication.md]
 ---
 
@@ -9,7 +9,7 @@ related: [web-api.md, security.md, architecture.md, ../functional-spec/cli.md, .
 
 ## Overview
 
-The `planner` binary is a client of [`/api/v1`](web-api.md) whose primary user is an AI agent (NFR-USE-001, NFR-USE-002). It runs on Linux, macOS and Windows (FR-CLI-007). Every design choice below favours predictable, machine-readable behaviour over interactive convenience. Source ids `[Sn]` refer to the [source register](database-schema.md#sources). Decider key: [README.md](README.md#conventions).
+The `planner` binary is a client of [`/api/v1`](web-api.md) whose primary user is an AI agent (NFR-USE-001, NFR-USE-002). It is not organised in layers; it uses the WEB API's JSON types from the shared `planner-api-types` crate and depends on no other planner crate ([layered-architecture.md](layered-architecture.md#cli)). It runs on Linux, macOS and Windows (FR-CLI-007). Every design choice below favours predictable, machine-readable behaviour over interactive convenience. Source ids `[Sn]` refer to the [source register](database-schema.md#sources). Decider key: [README.md](README.md#conventions).
 
 ## Decisions
 

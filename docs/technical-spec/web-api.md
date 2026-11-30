@@ -1,7 +1,7 @@
 ---
 title: WEB API
 status: draft
-last-reviewed: 2026-11-23
+last-reviewed: 2026-11-30
 related: [architecture.md, security.md, cli.md, data-integrity-and-concurrency.md, database-schema.md, ../functional-spec/cli.md, ../functional-spec/cli-authentication.md, ../functional-spec/actors-and-roles.md]
 ---
 
@@ -67,7 +67,7 @@ Problem members: `type` omitted (it then means `about:blank` [S38 §3.1]), `titl
 | Situation | Status | `code` |
 |-----------|--------|--------|
 | Malformed JSON, unknown member, bad parameter | 400 | `INVALID_REQUEST` |
-| Field rule (type-level **T**), CHECK violation 4025 or out-of-range 1264 [S26] | 400 | `VALIDATION_FAILED` |
+| Field rule, refused by the business layer's validation (U, 2026-11-30) | 400 | `VALIDATION_FAILED` |
 | Missing or invalid token, device mismatch (FR-AUTH-011) | 401 | `TOKEN_MISSING`, `TOKEN_INVALID`, `TOKEN_EXPIRED`, `TOKEN_REVOKED`, `DEVICE_MISMATCH` |
 | Insufficient level or role | 403 | `FORBIDDEN` |
 | Token request not received over HTTPS | 403 | `HTTPS_REQUIRED` |
@@ -80,9 +80,11 @@ Problem members: `type` omitted (it then means `about:blank` [S38 §3.1]), `titl
 | Deadlock 1213, snapshot conflict 1020 or lock wait timeout 1205 [S26], after the L4 retries | 503 | `RETRY_EXHAUSTED`, with `Retry-After: 1` |
 | No pool connection within 2 s (DA7) | 503 | `POOL_EXHAUSTED`, with `Retry-After: 1` (code: B) |
 | Auto-increment exhausted: error 167, SQLSTATE 22003 [S48] ([database-schema.md](database-schema.md#decisions) D2) | 500 | `ID_SPACE_EXHAUSTED` |
-| Any other failure | 500 | `INTERNAL` |
+| Any other failure, including a refusal by the data layer's input validation, a CHECK violation 4025 or an out-of-range value 1264 [S26]: each is a defect, logged at ERROR ([layered-architecture.md](layered-architecture.md#decisions) LA22; U, 2026-11-30) | 500 | `INTERNAL` |
 
 ### Business-rule codes
+
+"service" in the column *Raised by* means the business layer ([layered-architecture.md](layered-architecture.md)). Codes are produced by the business layer as `BusinessError`; the presentation layer maps them to status and problem details and never raises a business-rule code itself.
 
 | Requirement | `code` | Raised by |
 |-------------|--------|-----------|
@@ -94,22 +96,22 @@ Problem members: `type` omitted (it then means `about:blank` [S38 §3.1]), `titl
 | FR-CLS-005 | `CLS_NEW_PARENT_CLOSED` | service |
 | FR-CLS-006 | `CLS_REOPEN_FROZEN` | service |
 | FR-WI-010 | `WI_KIND_IMMUTABLE` | service |
-| FR-WI-016 | `WI_PARENT_NOT_ALLOWED` | type, CHECK |
-| FR-WI-009 | `WI_BLOCKER_NOT_ISSUE`, `WI_SELF_BLOCK` | type, CHECK |
+| FR-WI-016 | `WI_PARENT_NOT_ALLOWED` | service (type check); CHECK as safety net |
+| FR-WI-009 | `WI_BLOCKER_NOT_ISSUE`, `WI_SELF_BLOCK` | service (type check); CHECK as safety net |
 | FR-WI-017 (link already present) | `WI_LINK_EXISTS` | PK of `blockings` |
 | FR-WI-023 | `WI_BLOCKING_CYCLE` | service |
 | FR-WI-024 | `WI_DELETE_FROZEN` | service |
 | FR-SPR-007 | `SPR_INVALID_TRANSITION` | service |
 | FR-SPR-008 | `SPR_ALREADY_ACTIVE` | `uq_sprints_one_active` |
 | FR-SPR-009 | `SPR_OPEN_ITEMS` | service |
-| FR-SPR-011 | `SPR_KIND_NOT_ALLOWED` | type, CHECK |
+| FR-SPR-011 | `SPR_KIND_NOT_ALLOWED` | service (type check); CHECK as safety net |
 | FR-SPR-016 | `SPR_NAME_TAKEN` | `uq_sprints_name` |
 | FR-SPR-020 | `SPR_ASSIGNMENT_FROZEN` | service |
 | FR-SPR-021 | `SPR_HAS_ITEMS` | FK `fk_work_items_sprint` |
 | FR-SPR-022 | `SPR_FROZEN` | service |
 | FR-SPR-023 | `SPR_DELETE_CLOSED` | service |
 | FR-REL-005 | `REL_OPEN_ITEMS` | service |
-| FR-REL-007 | `REL_KIND_NOT_ALLOWED` | type, CHECK |
+| FR-REL-007 | `REL_KIND_NOT_ALLOWED` | service (type check); CHECK as safety net |
 | FR-REL-012 | `REL_NAME_TAKEN` | `uq_releases_name` |
 | FR-REL-014 | `REL_UNRELEASE` | service |
 | FR-REL-015 | `REL_ASSIGNMENT_FROZEN` | service |
@@ -122,14 +124,14 @@ Problem members: `type` omitted (it then means `about:blank` [S38 §3.1]), `titl
 | FR-KBN-020 | `KBN_DUPLICATE_COLUMN` | `uq_board_columns_tag` |
 | FR-KBN-022 | `KBN_NAME_TAKEN` | `uq_boards_name` |
 | FR-KBN-013, FR-KBN-014 | the `CLS_*` code of the failed rule | service |
-| FR-KBN-021 (position bound) | `KBN_POSITION_EXHAUSTED` | 1264 on `board_cards.position` ([database-schema.md](database-schema.md#project-database-planner_project)) |
+| FR-KBN-021 (position bound) | `KBN_POSITION_EXHAUSTED` | service ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#board-card-maintenance)) |
 | FR-ACC-002 (already a member) | `ACC_ALREADY_MEMBER` | `uq_project_roles` |
 | FR-ACC-014 | `ACC_LAST_OWNER` | service |
 | FR-ACC-018 | `ACC_NO_PROFILE` | service |
 | FR-IDN-006 (decoder limits) | `IMAGE_TOO_LARGE` | `image::Limits` ([architecture.md](architecture.md#user-photo-storage)) |
 | FR-KBN-015 (board column page cursor) | `BOARD_CURSOR_STALE` | service |
 
-A rule that is both declarative and checked by the service reports the same code either way. Field rules that are not refusals of a state transition (for example FR-SPR-017, FR-WI-025) are `VALIDATION_FAILED` entries carrying their requirement.
+A rule enforced by a PK, UNIQUE or FK constraint reports the same code whether the service refuses it or the database raises 1062, 1451 or 1452 [S26]. A rule backed by a CHECK or a column range is always refused by the service; the database refusal is a defect (`INTERNAL`, [above](#status-mapping)). Field rules that are not refusals of a state transition (for example FR-SPR-017, FR-WI-025) are `VALIDATION_FAILED` entries carrying their requirement.
 
 ## Resource map
 
