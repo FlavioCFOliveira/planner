@@ -411,6 +411,15 @@ const CENTRAL_MIGRATION_1: &[Step] = &[
   CONSTRAINT ck_audit_log_deviceid
     CHECK (deviceid = 'GUI' OR deviceid REGEXP '(?-i)(?s)^[A-Za-z0-9]{24}(?!.)')
 ) ENGINE=InnoDB"),
+    // Runtime grants (D19, database-schema.md Privileges); nothing on `schema_migrations`.
+    grant(SELECT_INSERT_UPDATE_DELETE, "`planner`.`users`"),
+    grant(SELECT_INSERT_UPDATE_DELETE, "`planner`.`projects`"),
+    grant(SELECT_INSERT_UPDATE_DELETE, "`planner`.`project_roles`"),
+    grant(SELECT_INSERT_UPDATE_DELETE, "`planner`.`tokens`"),
+    grant(SELECT_INSERT_UPDATE_DELETE, "`planner`.`token_grants`"),
+    grant(SELECT_INSERT_UPDATE_DELETE, "`planner`.`sessions`"),
+    grant(SELECT_INSERT, "`planner`.`audit_log`"),
+    grant(SELECT, "`planner`.`schema_version`"),
 ];
 
 /// A DDL step without guard.
@@ -419,4 +428,16 @@ const fn ddl(statement: &'static str) -> Step {
         statement,
         guard: None,
     }
+}
+
+/// Runtime privileges on a table the runtime account reads and writes.
+const SELECT_INSERT_UPDATE_DELETE: &str = "SELECT, INSERT, UPDATE, DELETE";
+/// Runtime privileges on an `audit_log` table: append-only (FR-AUD-006).
+const SELECT_INSERT: &str = "SELECT, INSERT";
+/// Runtime privileges on a `schema_version` table.
+const SELECT: &str = "SELECT";
+
+/// A runtime GRANT step.
+const fn grant(privileges: &'static str, object: &'static str) -> Step {
+    Step::Grant { privileges, object }
 }
