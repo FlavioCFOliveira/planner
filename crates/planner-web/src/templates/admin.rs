@@ -40,8 +40,6 @@ pub struct AdminProjectsPage<'a> {
 pub struct AdminProjectRows<'a> {
     /// A page of projects.
     pub page: &'a ResultPage<ReadableProject, ProjectId>,
-    /// The session's synchronizer token.
-    pub csrf_token: &'a str,
 }
 
 /// `fragments/admin_project_row.html`: one project, the response to `POST /admin/projects`;
@@ -51,8 +49,6 @@ pub struct AdminProjectRows<'a> {
 pub struct AdminProjectRow<'a> {
     /// The project.
     pub item: &'a ReadableProject,
-    /// The session's synchronizer token.
-    pub csrf_token: &'a str,
 }
 
 /// `fragments/admin_project_form.html`: the create form of `/admin/projects/new`: the name

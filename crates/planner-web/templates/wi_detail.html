@@ -9,6 +9,7 @@
 {% include "fragments/wi_tags.html" %}
 {%- let blocked_by = detail.blocked_by.as_slice() %}
 {%- let blocks = detail.blocks.as_slice() %}
+{%- let can_block = detail.can_block %}
 {% include "fragments/wi_blocks.html" %}
 <section class="wi-children">
 <h2>Children</h2>

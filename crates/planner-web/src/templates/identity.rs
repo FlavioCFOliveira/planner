@@ -4,9 +4,10 @@
 //! web-api.md W7).
 //!
 //! The structs borrow the business outputs `ProfileView` and `UserCard` as the Identity unit
-//! returns them (LA28; business-outputs.md Users and profiles). The templates read `name`,
-//! `email`, `displayname` and `has_photo` only; the `IdP` subject is never rendered
-//! (FR-IDN-027). The photo and its removal render only when `has_photo` is set.
+//! returns them (LA28; business-outputs.md Users and profiles). `ProfileView` carries no domain
+//! `User`, so the `IdP` subject cannot be rendered (FR-IDN-027): the templates read `user`,
+//! `name`, `email`, `displayname` and `has_photo`. The photo and its removal render only when
+//! `has_photo` is set; the file input has no `accept` attribute (LA29).
 
 use std::fmt;
 
@@ -34,7 +35,8 @@ impl fmt::Display for ProfilePath {
     }
 }
 
-/// `profile.html`: the profile page of `/profile` or `/admin/users/{id}`: the profile block
+/// `profile.html`: the profile page of `/profile` or `/admin/users/{id}`, titled with the name
+/// to display or `User #<id>` (LA32; FR-IDN-021, FR-IDN-030): the profile block
 /// (`fragments/profile.html`) and the photo block (`fragments/photo.html`).
 #[derive(Debug, Template)]
 #[template(path = "profile.html")]

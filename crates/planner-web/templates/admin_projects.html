@@ -2,7 +2,6 @@
 {%- block title %}Projects (administration) - planner{% endblock -%}
 {%- block content %}
 <h1>Projects</h1>
-{%- let csrf_token = caller.csrf_token.as_str() %}
 <p class="toolbar"><button type="button" hx-get="/admin/projects/new" hx-target="#admin-project-form-slot" hx-swap="innerHTML">New project</button></p>
 <div id="admin-project-form-slot"></div>
 <table class="projects">

@@ -29,7 +29,6 @@
 <details class="confirm">
 <summary>Remove administrator</summary>
 <form hx-delete="/admin/users/{{ view.user.id.get() }}/admin" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 <button type="submit" class="danger">Remove administrator status</button>
 </form>
 </details>

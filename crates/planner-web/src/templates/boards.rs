@@ -1,4 +1,4 @@
-//! The board list, the Kanban board view, its cards and column pages, and the board create and
+//! The board list and its item fragments, the Kanban board view, its cards and column pages, and the board create and
 //! configuration fragments (FR-KBN-001…024, UC-KBN-001; web-api.md Board column pages, W7).
 //!
 //! The structs borrow the business outputs as the services return them (LA28). The card lists
@@ -11,9 +11,9 @@ use std::fmt;
 
 use askama::Template;
 use planner_business_contracts::dto::{
-    BoardCardView, BoardView, CallerContext, FilterOptions, ProjectContext, ResultPage,
+    BoardCardView, BoardView, CallerContext, FilterOptions, ProjectContext, ResultPage, TagOptions,
 };
-use planner_domain::entities::{Board, Tag};
+use planner_domain::entities::Board;
 use planner_domain::ids::{BoardColumnId, BoardId, ReleaseId, SprintId, WorkItemId};
 use planner_domain::values::ProjectName;
 
@@ -77,8 +77,8 @@ impl fmt::Display for ColumnCardsUrl<'_> {
     }
 }
 
-/// `boards.html`: the boards of `/projects/{p}/boards`; "New board" loading `…/boards/new`
-/// when `can_manage_settings` (FR-KBN-001, FR-KBN-016).
+/// `boards.html`: the boards of `/projects/{p}/boards`, paged with "Load more"; "New board"
+/// loading `…/boards/new` when `can_manage_settings` (FR-KBN-001, FR-KBN-016; web-api.md W3).
 #[derive(Debug, Template)]
 #[template(path = "boards.html")]
 pub struct BoardsPage<'a> {
@@ -86,8 +86,19 @@ pub struct BoardsPage<'a> {
     pub caller: &'a CallerContext,
     /// The project and the caller's rights on it.
     pub project: &'a ProjectContext,
-    /// The project's boards.
-    pub boards: &'a [Board],
+    /// The first page of the project's boards.
+    pub page: &'a ResultPage<Board, BoardId>,
+}
+
+/// `fragments/board_items.html`: the items of a following page of boards, with the pager item
+/// (web-api.md W7 Pages); `boards.html` includes it for the first page.
+#[derive(Debug, Template)]
+#[template(path = "fragments/board_items.html")]
+pub struct BoardItems<'a> {
+    /// The project and the caller's rights on it.
+    pub project: &'a ProjectContext,
+    /// A page of boards.
+    pub page: &'a ResultPage<Board, BoardId>,
 }
 
 /// `board.html`: the board of `/projects/{p}/boards/{id}`: the Sprint and Release filters
@@ -148,8 +159,9 @@ pub struct ColumnCards<'a> {
 pub struct BoardNew<'a> {
     /// The project and the caller's rights on it.
     pub project: &'a ProjectContext,
-    /// The project's tags: the choices of a new tag column (FR-KBN-003).
-    pub tags: &'a [Tag],
+    /// Every tag of the project, unpaged: the choices of a new tag column
+    /// (business-outputs.md `TagOptions`; FR-KBN-003).
+    pub tags: &'a TagOptions,
     /// The session's synchronizer token.
     pub csrf_token: &'a str,
 }
@@ -168,15 +180,16 @@ pub struct BoardConfig<'a> {
     pub project: &'a ProjectContext,
     /// The board with its columns.
     pub board: &'a Board,
-    /// The project's tags: they name the tag columns and are the choices of a new one
-    /// (FR-KBN-003).
-    pub tags: &'a [Tag],
+    /// Every tag of the project, unpaged: they name the tag columns and are the choices of a
+    /// new one (business-outputs.md `TagOptions`; FR-KBN-003, FR-KBN-023).
+    pub tags: &'a TagOptions,
     /// The session's synchronizer token.
     pub csrf_token: &'a str,
 }
 
 crate::render_size!(
     BoardsPage<'_>,
+    BoardItems<'_>,
     BoardPage<'_>,
     CardFragment<'_>,
     ColumnCards<'_>,

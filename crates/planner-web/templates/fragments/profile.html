@@ -1,12 +1,11 @@
-{%- let user = profile.user %}
 <section class="profile">
 <dl>
 <dt>Name</dt>
-<dd>{% if let Some(name) = user.name() %}{{ name }}{% else %}<span class="muted">not set</span>{% endif %}</dd>
+<dd>{% if let Some(name) = profile.name %}{{ name }}{% else %}<span class="muted">not set</span>{% endif %}</dd>
 <dt>E-mail</dt>
-<dd>{% if let Some(email) = user.email() %}{{ email }}{% else %}<span class="muted">not set</span>{% endif %}</dd>
+<dd>{% if let Some(email) = profile.email %}{{ email }}{% else %}<span class="muted">not set</span>{% endif %}</dd>
 <dt>Display name</dt>
-<dd>{% if let Some(displayname) = user.displayname %}{{ displayname.as_str() }}{% else %}<span class="muted">not set</span>{% endif %}</dd>
+<dd>{% if let Some(displayname) = profile.displayname %}{{ displayname.as_str() }}{% else %}<span class="muted">not set</span>{% endif %}</dd>
 </dl>
 <p class="toolbar"><button type="button" class="secondary" hx-get="{{ base }}/edit" hx-target="closest .profile" hx-swap="outerHTML">Edit</button></p>
 </section>

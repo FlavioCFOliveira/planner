@@ -19,7 +19,6 @@
 <details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/{{ project.name.as_str() }}/releases/{{ view.release.id.get() }}" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 <button type="submit" class="danger">Delete this Release</button>
 </form>
 </details>

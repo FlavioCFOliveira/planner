@@ -10,18 +10,17 @@
 <ol class="board-config-columns" data-tag-cols>
 {%- for column in board.columns() %}
 {%- if let Some(tag_id) = column.kind.tag_id() %}
-<li><input type="hidden" name="tag" value="{{ tag_id.get() }}">{% for t in tags %}{% if column.kind.tag_id().as_ref() == Some(t.id) %}{% call m::tag(t) %}{% endcall %}{% endif %}{% endfor +%} {%+ call m::tag_col_buttons() %}{% endcall %}</li>
+<li><input type="hidden" name="tag" value="{{ tag_id.get() }}">{% for t in tags.tags %}{% if column.kind.tag_id().as_ref() == Some(t.id) %}{% call m::tag(t) %}{% endcall %}{% endif %}{% endfor +%} {%+ call m::tag_col_buttons() %}{% endcall %}</li>
 {%- endif %}
 {%- endfor %}
 </ol>
 <p class="muted">closed</p>
-{% call m::tag_col_add(tags) %}{% endcall %}
+{% call m::tag_col_add(tags.tags) %}{% endcall %}
 <p class="toolbar"><button type="submit">Save</button></p>
 </form>
 <details class="confirm">
 <summary>Delete this board</summary>
 <form hx-delete="/projects/{{ project.name.as_str() }}/boards/{{ board.id.get() }}" hx-swap="none">
-<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 <button type="submit" class="danger">Delete</button>
 </form>
 </details>

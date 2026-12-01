@@ -32,7 +32,6 @@
 <details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/{{ project.name.as_str() }}/workitems/{{ detail.item.id.get() }}" hx-target="closest .wi-summary" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 <button type="submit" class="danger">Delete this Work Item</button>
 </form>
 </details>

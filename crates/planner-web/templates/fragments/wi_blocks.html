@@ -9,7 +9,6 @@
 <li><a href="/projects/{{ project.name.as_str() }}/workitems/{{ issue.get() }}">#{{ issue.get() }}</a>
 {%- if project.can_write %}
 <form hx-delete="/projects/{{ project.name.as_str() }}/workitems/{{ issue.get() }}/blocks/{{ wiid.get() }}" hx-target="closest .wi-blocks" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 <button type="submit" class="link">Remove</button>
 </form>
 {%- endif %}
@@ -34,7 +33,6 @@
 <li><a href="/projects/{{ project.name.as_str() }}/workitems/{{ blocked.get() }}">#{{ blocked.get() }}</a>
 {%- if project.can_write %}
 <form hx-delete="/projects/{{ project.name.as_str() }}/workitems/{{ wiid.get() }}/blocks/{{ blocked.get() }}" hx-target="closest .wi-blocks" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 <button type="submit" class="link">Remove</button>
 </form>
 {%- endif %}
@@ -42,7 +40,7 @@
 {%- endfor %}
 </ul>
 {%- endif %}
-{%- if project.can_write %}
+{%- if can_block %}
 <form method="post" data-block-url="/projects/{{ project.name.as_str() }}/workitems/{{ wiid.get() }}/blocks/{blocked_id}" data-block-role="blocker" hx-target="closest .wi-blocks" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 <label for="wi-blocks-{{ wiid.get() }}">Blocked Work Item id</label>

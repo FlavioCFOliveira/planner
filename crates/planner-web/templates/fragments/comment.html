@@ -12,7 +12,6 @@
 <details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/{{ project.name.as_str() }}/comments/{{ view.comment.id.get() }}" hx-target="closest li" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 <button type="submit" class="danger">Delete this comment</button>
 </form>
 </details>

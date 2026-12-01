@@ -9,7 +9,6 @@
 <li>{% call m::tag(t) %}{% endcall %}
 {%- if project.can_write %}
 <form hx-delete="/projects/{{ project.name.as_str() }}/workitems/{{ wiid.get() }}/tags/{{ t.id.get() }}" hx-target="closest .wi-tags" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 <button type="submit" class="link">Remove</button>
 </form>
 {%- endif %}
@@ -21,7 +20,7 @@
 <details class="tag-apply">
 <summary>Apply a tag</summary>
 <ul class="tags">
-{%- for t in project_tags %}
+{%- for t in tag_options.tags %}
 {%- if !crate::templates::work_items::is_applied(tags, t.id) %}
 <li><form hx-put="/projects/{{ project.name.as_str() }}/workitems/{{ wiid.get() }}/tags/{{ t.id.get() }}" hx-target="closest .wi-tags" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">

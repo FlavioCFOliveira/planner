@@ -1,5 +1,13 @@
 <div class="error" role="alert">
-<p><strong>Error {{+ status }}</strong>: <span class="code">{{ code }}</span>
-{%+ if let Some(req) = requirement %} (<span class="requirement">{{ req }}</span>){% endif %}</p>
+<p><strong>Error {{+ status }}</strong>: {{+ detail }}</p>
+{%- if crate::templates::layout::FieldError::listed_for(code) && !fields.is_empty() %}
+<ul class="field-errors">
+{%- for f in fields %}
+<li><span class="field">{{ f.field }}</span>: {%+ if let Some(text) = f.message() %}{{ text }}{% else %}<span class="code">{{ f.code }}</span>{% endif %}{% if let Some(req) = f.requirement +%} (<span class="requirement">{{ req }}</span>){% endif %}</li>
+{%- endfor %}
+</ul>
+{%- endif %}
+<p><span class="code">{{ code }}</span>
+{%- if let Some(req) = requirement +%} (<span class="requirement">{{ req }}</span>){% endif %}</p>
 <p class="muted">Request id: <span class="request-id">{{ request_id }}</span></p>
 </div>

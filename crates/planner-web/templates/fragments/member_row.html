@@ -16,7 +16,6 @@
 <details class="confirm">
 <summary>Remove</summary>
 <form hx-delete="/projects/{{ project.name.as_str() }}/members/{{ member.user.id.get() }}" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 <button type="submit" class="danger">Remove this member</button>
 </form>
 </details>

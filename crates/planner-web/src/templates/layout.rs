@@ -4,10 +4,44 @@
 //! project page also has a `project: &ProjectContext` field, which `nav_project.html` reads.
 //! The structs borrow the business outputs as the services return them (LA28). The error
 //! templates take primitives only, so they do not depend on `BusinessError`: one struct serves
-//! every status of web-api.md Status mapping and `CSRF_REJECTED`.
+//! every status of web-api.md Status mapping and `CSRF_REJECTED`. The error fragment shows the
+//! `detail`, the refused fields of a `VALIDATION_FAILED` refusal with the text of the
+//! [`messages`](super::messages) catalogue, then the `code`, the `requirement` and the request
+//! id (web-api.md WEBSITE routes, Refusals).
 
 use askama::Template;
 use planner_business_contracts::dto::{CallerContext, ProjectContext};
+
+/// The problem `code` of a field-rule refusal (web-api.md Status mapping).
+pub const VALIDATION_FAILED: &str = "VALIDATION_FAILED";
+
+/// One refused field of a `VALIDATION_FAILED` refusal: an item of the problem's `errors`
+/// (web-api.md Errors).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FieldError<'a> {
+    /// The refused field.
+    pub field: &'a str,
+    /// The field error's `code`.
+    pub code: &'a str,
+    /// The field error's requirement id, when one applies.
+    pub requirement: Option<&'a str>,
+}
+
+impl FieldError<'_> {
+    /// The text shown for this field: the [`messages`](super::messages) catalogue entry for
+    /// `code` and `requirement`, or `None` when the catalogue has none.
+    #[must_use]
+    pub fn message(&self) -> Option<&'static str> {
+        super::messages::field_message(self.code, self.requirement)
+    }
+
+    /// True when the problem `code` is `VALIDATION_FAILED`, the only refusal that lists fields
+    /// (web-api.md WEBSITE routes, Refusals).
+    #[must_use]
+    pub fn listed_for(code: &str) -> bool {
+        code == VALIDATION_FAILED
+    }
+}
 
 /// `layout.html`: the document shell of every page (security.md CSRF step 2 and SE7;
 /// architecture.md A5).
@@ -43,6 +77,11 @@ pub struct NavProject<'a> {
 pub struct ErrorPage<'a> {
     /// The HTTP status.
     pub status: u16,
+    /// The `BusinessError`'s `detail`, one human sentence (web-api.md Errors).
+    pub detail: &'a str,
+    /// The refused fields of a `VALIDATION_FAILED` refusal, in order; empty otherwise
+    /// (web-api.md Errors, WEBSITE routes Refusals).
+    pub fields: &'a [FieldError<'a>],
     /// The problem `code` (web-api.md Errors).
     pub code: &'a str,
     /// The requirement id, when one applies (web-api.md Errors).
@@ -58,6 +97,11 @@ pub struct ErrorPage<'a> {
 pub struct ErrorFragment<'a> {
     /// The HTTP status.
     pub status: u16,
+    /// The `BusinessError`'s `detail`, one human sentence (web-api.md Errors).
+    pub detail: &'a str,
+    /// The refused fields of a `VALIDATION_FAILED` refusal, in order; empty otherwise
+    /// (web-api.md Errors, WEBSITE routes Refusals).
+    pub fields: &'a [FieldError<'a>],
     /// The problem `code` (web-api.md Errors).
     pub code: &'a str,
     /// The requirement id, when one applies (web-api.md Errors).

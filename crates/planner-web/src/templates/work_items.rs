@@ -11,7 +11,8 @@ use std::fmt;
 
 use askama::Template;
 use planner_business_contracts::dto::{
-    CallerContext, CommentView, FilterOptions, ProjectContext, ResultPage, WorkItemDetail,
+    CallerContext, CommentView, FilterOptions, ProjectContext, ResultPage, TagOptions,
+    WorkItemDetail,
 };
 use planner_domain::entities::{Tag, WorkItem};
 use planner_domain::enums::WorkItemKind;
@@ -161,8 +162,9 @@ pub struct WorkItemDetailPage<'a> {
     pub children: &'a ResultPage<WorkItem, WorkItemId>,
     /// The first page of its comments (FR-CMT-002).
     pub comments: &'a ResultPage<CommentView, CommentId>,
-    /// The project's tags: the choices of "Apply a tag" (FR-TAG-005).
-    pub project_tags: &'a [Tag],
+    /// Every tag of the project, unpaged: the choices of "Apply a tag" (business-outputs.md
+    /// `TagOptions`; FR-TAG-005).
+    pub tag_options: &'a TagOptions,
 }
 
 impl WorkItemDetailPage<'_> {
@@ -242,14 +244,16 @@ pub struct WorkItemTags<'a> {
     pub wiid: WorkItemId,
     /// The tags applied to it (`WorkItemDetail::tags`).
     pub tags: &'a [Tag],
-    /// The project's tags.
-    pub project_tags: &'a [Tag],
+    /// Every tag of the project, unpaged: the choices of "Apply a tag" (business-outputs.md
+    /// `TagOptions`; FR-TAG-005).
+    pub tag_options: &'a TagOptions,
     /// The session's synchronizer token.
     pub csrf_token: &'a str,
 }
 
 /// `fragments/wi_blocks.html`: the Work Item's blocking links, the response to `PUT` and
-/// `DELETE …/blocks/{blocked_id}` (FR-WI-009, FR-WI-017, FR-WI-023).
+/// `DELETE …/blocks/{blocked_id}` (FR-WI-009, FR-WI-017, FR-WI-023). The "Blocked by" add form
+/// renders with `can_write`; the "Blocks" add form only with `can_block` (LA29).
 ///
 /// Each add form carries the `PUT /projects/{p}/workitems/{id}/blocks/{blocked_id}` URL
 /// template in `data-block-url` and the role of the shown Work Item in `data-block-role`
@@ -265,6 +269,9 @@ pub struct WorkItemBlocks<'a> {
     pub blocked_by: &'a [WorkItemId],
     /// The Work Items it blocks (`WorkItemDetail::blocks`).
     pub blocks: &'a [WorkItemId],
+    /// `WorkItemDetail::can_block`: `can_write`, and the Work Item is an Issue; shows the
+    /// "Blocks" add form (LA29; FR-WI-009).
+    pub can_block: bool,
     /// The session's synchronizer token.
     pub csrf_token: &'a str,
 }

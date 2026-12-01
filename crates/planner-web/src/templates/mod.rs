@@ -8,6 +8,7 @@ pub mod filters;
 pub mod gantt;
 pub mod identity;
 pub mod layout;
+pub mod messages;
 pub mod planning;
 pub mod projects;
 pub mod tags;

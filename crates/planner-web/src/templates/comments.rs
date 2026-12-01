@@ -120,8 +120,6 @@ pub struct Comments<'a> {
     pub wiid: WorkItemId,
     /// The first page of comments.
     pub page: &'a ResultPage<CommentView, CommentId>,
-    /// The session's synchronizer token.
-    pub csrf_token: &'a str,
 }
 
 /// `fragments/comment_items.html`: the comments of a following page, with the pager item
@@ -135,8 +133,6 @@ pub struct CommentItems<'a> {
     pub wiid: WorkItemId,
     /// A page of comments.
     pub page: &'a ResultPage<CommentView, CommentId>,
-    /// The session's synchronizer token.
-    pub csrf_token: &'a str,
 }
 
 /// `fragments/comment.html`: one comment, the response to `POST …/comments`,
@@ -150,8 +146,6 @@ pub struct CommentFragment<'a> {
     pub project: &'a ProjectContext,
     /// The comment with its author and flags.
     pub view: &'a CommentView,
-    /// The session's synchronizer token.
-    pub csrf_token: &'a str,
 }
 
 /// `fragments/comment_form.html`: the create form of `…/workitems/{id}/comments/new`, with the

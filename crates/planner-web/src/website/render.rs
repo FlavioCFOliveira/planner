@@ -295,6 +295,8 @@ mod tests {
     fn error_fragment_is_retargeted_to_the_error_area() {
         let template = ErrorFragment {
             status: 409,
+            detail: "A Sprint is already active.",
+            fields: &[],
             code: "SPRINT_ALREADY_ACTIVE",
             requirement: Some("FR-SPR-008"),
             request_id: "r1",
