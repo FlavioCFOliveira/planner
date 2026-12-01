@@ -134,6 +134,10 @@ pre,
   font-size: 0.9rem;
 }
 
+.nav-user {
+  font-size: 0.9rem;
+}
+
 .nav-project {
   padding: 0.5rem 1rem;
   border-bottom: 1px solid var(--line);
