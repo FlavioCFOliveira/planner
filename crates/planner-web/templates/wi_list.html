@@ -1,5 +1,5 @@
 {%- extends "layout.html" -%}
-{%- block title %}Work Items - {{ project.name.as_str() }} - planner{% endblock -%}
+{%- block title %}Work Items - {{+ project.name.as_str() +}} - planner{% endblock -%}
 {%- block nav %}{% include "nav_project.html" %}{% endblock -%}
 {%- block content %}
 <h1>Work Items</h1>

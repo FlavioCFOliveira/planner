@@ -1,0 +1,52 @@
+{%- if let Some(wi) = item %}
+<form class="wi-summary wi-form" hx-patch="/projects/{{ project.name.as_str() }}/workitems/{{ wi.id.get() }}" hx-target="this" hx-swap="outerHTML">
+<h2>Edit #{{ wi.id.get() +}} {{+ wi.kind().as_db_str() }}</h2>
+{%- else %}
+<form class="wi-form" hx-post="/projects/{{ project.name.as_str() }}/workitems" hx-target="#wi-rows" hx-swap="afterbegin">
+<h2>New Work Item</h2>
+<label for="wi-kind">Kind</label>
+<select id="wi-kind" name="kind">
+<option value="">Choose a kind</option>
+{%- for (kind, _) in crate::templates::work_items::WORK_ITEM_KINDS %}
+<option value="{{ kind.as_db_str() }}">{{ kind.as_db_str() }}</option>
+{%- endfor %}
+</select>
+<details class="help">
+<summary>Kinds</summary>
+<dl>
+{%- for (kind, definition) in crate::templates::work_items::WORK_ITEM_KINDS %}
+<dt>{{ kind.as_db_str() }}</dt>
+<dd>{{ definition }}</dd>
+{%- endfor %}
+</dl>
+</details>
+{%- endif %}
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<label for="wi-title">Title</label>
+<input type="text" id="wi-title" name="title" value="{% if let Some(wi) = item %}{{ wi.title.as_str() }}{% endif %}">
+<label for="wi-desc">Description</label>
+<textarea id="wi-desc" name="desc" rows="6">{% if let Some(wi) = item %}{{ wi.desc.as_str() }}{% endif %}</textarea>
+<label for="wi-parent">Parent id</label>
+<input type="text" id="wi-parent" name="parent" inputmode="numeric" value="{% if let Some(wi) = item %}{% if let Some(parent) = wi.parent() %}{{ parent.id.get() }}{% endif %}{% endif %}">
+<label for="wi-planstart">Planned start</label>
+<input type="date" id="wi-planstart" name="planstart" value="{% if let Some(wi) = item %}{{ wi.planstart|utc_date }}{% endif %}">
+<label for="wi-planend">Planned end</label>
+<input type="date" id="wi-planend" name="planend" value="{% if let Some(wi) = item %}{{ wi.planend|utc_date }}{% endif %}">
+<label for="wi-starteddt">Started (UTC)</label>
+<input type="text" id="wi-starteddt" name="starteddt" value="{% if let Some(wi) = item %}{{ wi.starteddt|utc_datetime }}{% endif %}">
+<label for="wi-sprint">Sprint</label>
+<select id="wi-sprint" name="sprint">
+<option value="">None</option>
+{%- for s in sprints %}
+<option value="{{ s.sprint.id.get() }}"{% if self.is_sprint(s.sprint.id) +%} selected{% endif %}>{{ s.sprint.name().as_str() }}</option>
+{%- endfor %}
+</select>
+<label for="wi-release">Release</label>
+<select id="wi-release" name="release">
+<option value="">None</option>
+{%- for r in releases %}
+<option value="{{ r.release.id.get() }}"{% if self.is_release(r.release.id) +%} selected{% endif %}>{{ r.release.name().as_str() }}</option>
+{%- endfor %}
+</select>
+<p class="toolbar"><button type="submit">Save</button></p>
+</form>

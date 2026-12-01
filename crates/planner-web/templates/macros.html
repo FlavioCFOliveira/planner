@@ -39,3 +39,14 @@
 <li class="pager"><button type="button" class="secondary" hx-get="{{ url }}" hx-vals='{"after": "{{ key.get() }}"}' hx-target="closest li" hx-swap="outerHTML">Load more</button><span class="htmx-indicator muted"> Loading…</span></li>
 {%- endif -%}
 {%- endmacro -%}
+
+{#- A colour swatch: an SVG square filled with the colour's `#RRGGBB` (FR-TAG-015); a `fill`
+    attribute, not a `style`, so the SE7 policy holds. -#}
+{%- macro swatch(color) -%}
+<svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="{{ color }}"/></svg>
+{%- endmacro -%}
+
+{#- A tag: its swatch when it has a colour, then `name`, or `name::value` for a scoped tag. -#}
+{%- macro tag(t) -%}
+<span class="tag">{% if let Some(color) = t.color %}{% call swatch(color) %}{% endcall %}{% endif %}{{ t.name.as_str() }}{% if let Some(value) = t.value %}::{{ value.as_str() }}{% endif %}</span>
+{%- endmacro -%}

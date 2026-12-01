@@ -1,0 +1,26 @@
+{%- extends "layout.html" -%}
+{%- block title %}#{{ detail.item.id.get() +}} {{+ detail.item.title.as_str() +}} - {{+ project.name.as_str() +}} - planner{% endblock -%}
+{%- block nav %}{% include "nav_project.html" %}{% endblock -%}
+{%- block content %}
+{%- let csrf_token = caller.csrf_token.as_str() %}
+{%- let wiid = detail.item.id %}
+{% include "fragments/wi_summary.html" %}
+{%- let tags = detail.tags.as_slice() %}
+{% include "fragments/wi_tags.html" %}
+{%- let blocked_by = detail.blocked_by.as_slice() %}
+{%- let blocks = detail.blocks.as_slice() %}
+{% include "fragments/wi_blocks.html" %}
+<section class="wi-children">
+<h2>Children</h2>
+<table class="workitems">
+<thead><tr><th>Id</th><th>Kind</th><th>Title</th><th>Parent</th><th>Sprint</th><th>Release</th><th>Planned start</th><th>Planned end</th><th>State</th><th>Closed</th></tr></thead>
+<tbody>
+{%- let page = children %}
+{%- let filters = self.child_filters() %}
+{% include "fragments/wi_rows.html" %}
+</tbody>
+</table>
+</section>
+{%- let page = comments %}
+{% include "fragments/comments.html" %}
+{%- endblock %}

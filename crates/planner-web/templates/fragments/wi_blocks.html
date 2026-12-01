@@ -1,0 +1,53 @@
+<section class="wi-blocks">
+<h2>Blocking links</h2>
+<h3>Blocked by</h3>
+{%- if blocked_by.is_empty() %}
+<p class="muted">None.</p>
+{%- else %}
+<ul>
+{%- for issue in blocked_by %}
+<li><a href="/projects/{{ project.name.as_str() }}/workitems/{{ issue.get() }}">#{{ issue.get() }}</a>
+{%- if project.can_write %}
+<form hx-delete="/projects/{{ project.name.as_str() }}/workitems/{{ issue.get() }}/blocks/{{ wiid.get() }}" hx-target="closest .wi-blocks" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<button type="submit" class="link">Remove</button>
+</form>
+{%- endif %}
+</li>
+{%- endfor %}
+</ul>
+{%- endif %}
+{%- if project.can_write %}
+<form method="post" data-block-url="/projects/{{ project.name.as_str() }}/workitems/{id}/blocks/{{ wiid.get() }}" data-block-role="blocked" hx-target="closest .wi-blocks" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<label for="wi-blocked-by-{{ wiid.get() }}">Blocking Issue id</label>
+<input type="text" id="wi-blocked-by-{{ wiid.get() }}" name="wiid" inputmode="numeric">
+<button type="submit" class="secondary">Add</button>
+</form>
+{%- endif %}
+<h3>Blocks</h3>
+{%- if blocks.is_empty() %}
+<p class="muted">None.</p>
+{%- else %}
+<ul>
+{%- for blocked in blocks %}
+<li><a href="/projects/{{ project.name.as_str() }}/workitems/{{ blocked.get() }}">#{{ blocked.get() }}</a>
+{%- if project.can_write %}
+<form hx-delete="/projects/{{ project.name.as_str() }}/workitems/{{ wiid.get() }}/blocks/{{ blocked.get() }}" hx-target="closest .wi-blocks" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<button type="submit" class="link">Remove</button>
+</form>
+{%- endif %}
+</li>
+{%- endfor %}
+</ul>
+{%- endif %}
+{%- if project.can_write %}
+<form method="post" data-block-url="/projects/{{ project.name.as_str() }}/workitems/{{ wiid.get() }}/blocks/{blocked_id}" data-block-role="blocker" hx-target="closest .wi-blocks" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<label for="wi-blocks-{{ wiid.get() }}">Blocked Work Item id</label>
+<input type="text" id="wi-blocks-{{ wiid.get() }}" name="wiid" inputmode="numeric">
+<button type="submit" class="secondary">Add</button>
+</form>
+{%- endif %}
+</section>
