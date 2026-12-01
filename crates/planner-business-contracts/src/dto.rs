@@ -7,7 +7,7 @@
 //! layer; a flag reflects only the caller's rights and the item's own state (LA29). No output
 //! carries the `IdP` subject (FR-IDN-027): a user appears as [`UserRef`].
 
-use planner_domain::entities::{AuditEntry, Comment, Release, Sprint, Tag, User, WorkItem};
+use planner_domain::entities::{AuditEntry, Comment, Release, Sprint, Tag, WorkItem};
 use planner_domain::enums::{BoardColumnKind, Role, TokenLevel};
 use planner_domain::ids::{
     BoardColumnId, BoardId, ReleaseId, SprintId, TokenId, UserId, WorkItemId,
@@ -23,8 +23,8 @@ use planner_domain::values::{CliDeviceId, ExpiryDays, Name200, ProjectName, Titl
 ///
 /// Distinct from `planner_data::Page`, which the presentation layer cannot name
 /// (layered-architecture.md, Dependency rules). Every list output is a `ResultPage`, except the
-/// board read, the Gantt view model, the user searches, the token issue choices and the filter
-/// options.
+/// board read, the Gantt view model, the user searches, the token issue choices, the filter
+/// options and the tag options.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResultPage<T, K> {
     /// The items of the page, in the order of the list (web-api.md W3).
@@ -133,6 +133,9 @@ pub struct WorkItemDetail {
     pub can_close: bool,
     /// `can_write`, and the Work Item is closed (LA29; FR-WI-008, FR-CLS-008).
     pub can_reopen: bool,
+    /// `can_write`, and the Work Item is an Issue; the Blocks form appears only then
+    /// (LA29; FR-WI-009).
+    pub can_block: bool,
 }
 
 /// Item of the comment list of one Work Item, `ResultPage<CommentView, CommentId>`
@@ -196,6 +199,15 @@ pub struct FilterOptions {
     pub sprints: Vec<SprintOption>,
     /// Every Release of the project (FR-VIEW-006, FR-KBN-018).
     pub releases: Vec<ReleaseOption>,
+}
+
+/// Every tag of the project, unpaged, for the "Apply a tag" control of the Work Item detail and
+/// the tag columns of the board create and configuration forms (FR-TAG-005, FR-KBN-003,
+/// FR-KBN-023). The tag and board list pages are paged instead.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TagOptions {
+    /// Every tag of the project (FR-TAG-005, FR-KBN-003, FR-KBN-023).
+    pub tags: Vec<Tag>,
 }
 
 /// One Sprint option of a filter (FR-VIEW-006, FR-KBN-018).
@@ -482,10 +494,19 @@ pub struct UserCard {
 
 /// A profile, shown at `/profile` (own) or `/admin/users/{id}` (administrator)
 /// (FR-IDN-006, FR-IDN-007, FR-IDN-022).
+///
+/// It does not carry the domain `User`, whose `IdP` subject must not be exposed (FR-IDN-027).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProfileView {
-    /// The user whose profile is shown (FR-IDN-006, FR-IDN-007, FR-IDN-022).
-    pub user: User,
+    /// The user `id` and name to display; the page title uses the name to display, or
+    /// `User #<id>` (LA32; FR-IDN-021, FR-IDN-030).
+    pub user: UserRef,
+    /// The profile `name` the page shows and edits (FR-IDN-006, FR-IDN-007, FR-IDN-022).
+    pub name: Option<String>,
+    /// The profile `email` the page shows and edits (FR-IDN-006, FR-IDN-007, FR-IDN-022).
+    pub email: Option<String>,
+    /// The profile `displayname` the page shows and edits (FR-IDN-006, FR-IDN-007, FR-IDN-022).
+    pub displayname: Option<Name200>,
     /// True when the profile has a photo; the photo and its "Remove photo" control are shown
     /// only then (FR-IDN-006, FR-IDN-007).
     pub has_photo: bool,
