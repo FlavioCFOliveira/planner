@@ -13,6 +13,15 @@ use askama::Template;
 use planner_business_contracts::dto::{AdminUserView, CallerContext, ReadableProject, ResultPage};
 use planner_domain::ids::{ProjectId, UserId};
 
+/// The id of the project create form: the `form` the `/admin/user-search` fragment binds its
+/// checkboxes to (`UserSearch::form`).
+pub const PROJECT_ADD_FORM: &str = "admin-project-add";
+
+/// The field of the picked owners: `POST /admin/projects` sends `name` and the repeated field
+/// `owner` (user ids), the `UserSearch::field` of `/admin/user-search` (web-api.md Request
+/// bodies; FR-ACC-015).
+pub const OWNER_FIELD: &str = "owner";
+
 /// `admin_projects.html`: every project, for `/admin/projects`; "New project" loading
 /// `/admin/projects/new` (FR-ACC-007, FR-PRJ-008).
 #[derive(Debug, Template)]
@@ -48,8 +57,9 @@ pub struct AdminProjectRow<'a> {
 
 /// `fragments/admin_project_form.html`: the create form of `/admin/projects/new`: the name
 /// and the owner picker, which searches `/admin/user-search?q=` and receives the user search
-/// fragment with checkboxes bound to this form (`admin-project-add`); posted to
-/// `/admin/projects` (FR-ACC-015, FR-ACC-021, FR-PRJ-008).
+/// fragment with checkboxes named [`OWNER_FIELD`] bound to this form ([`PROJECT_ADD_FORM`]);
+/// posted to `/admin/projects` as `name` and the repeated `owner` (FR-ACC-015, FR-ACC-021,
+/// FR-PRJ-008).
 #[derive(Debug, Template)]
 #[template(path = "fragments/admin_project_form.html")]
 pub struct AdminProjectForm<'a> {

@@ -1,15 +1,15 @@
 <section class="admin-project-new">
 <h2>New project</h2>
-<form id="admin-project-add" hx-post="/admin/projects" hx-target="#admin-project-rows" hx-swap="afterbegin">
+<form id="{{ crate::templates::admin::PROJECT_ADD_FORM }}" hx-post="/admin/projects" hx-target="#admin-project-rows" hx-swap="afterbegin">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 <label for="admin-project-name">Name</label>
 <input type="text" id="admin-project-name" name="name" autocomplete="off">
 </form>
 {#- The owner search sits outside the form, so its GET never carries the form's token. The
-    `/admin/user-search` response is the user search fragment with checkboxes bound to
-    `admin-project-add` (`form` attribute). -#}
+    `/admin/user-search` response is the user search fragment with checkboxes named `owner`
+    (`admin::OWNER_FIELD`) bound to this form (`form` attribute): the repeated `owner` field. -#}
 <label for="admin-project-owner-search">Owners: find a user</label>
 <input type="search" id="admin-project-owner-search" name="q" autocomplete="off" hx-get="/admin/user-search" hx-trigger="input changed delay:300ms" hx-target="#admin-project-owner-results">
 <div id="admin-project-owner-results"></div>
-<p class="toolbar"><button type="submit" form="admin-project-add">Create</button></p>
+<p class="toolbar"><button type="submit" form="{{ crate::templates::admin::PROJECT_ADD_FORM }}">Create</button></p>
 </section>
