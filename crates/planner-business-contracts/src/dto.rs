@@ -511,3 +511,420 @@ pub struct ProfileView {
     /// only then (FR-IDN-006, FR-IDN-007).
     pub has_photo: bool,
 }
+
+// ---------------------------------------------------------------------------------------------
+// Outputs not rendered by the WEBSITE
+// ---------------------------------------------------------------------------------------------
+//
+// The WEBSITE login redirects rather than renders (security.md, OIDC login): these outputs
+// carry the values the business layer produces and the presentation layer only places in a
+// redirect or a cookie (P8). They are outside LA28, which governs the rendered outputs.
+
+/// The start of a WEBSITE login, `GET /auth/login` (security.md, OIDC login, step 2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoginRedirect {
+    /// The authorization endpoint URL with `response_type`, `scope`, `client_id`,
+    /// `redirect_uri`, `state`, `nonce`, `code_challenge` and `code_challenge_method`
+    /// (security.md, OIDC login, step 2).
+    pub authorization_url: String,
+    /// The content of the pre-login cookie (`state`, `nonce`, PKCE verifier, expiry), produced
+    /// by the business layer; the presentation layer only seals it (P8; security.md,
+    /// Pre-login cookie).
+    pub prelogin: String,
+}
+
+/// The session created by a successful login, `GET /auth/callback` (security.md, OIDC login,
+/// step 6; Website sessions).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoginSession {
+    /// The session id, 32 CSPRNG bytes in base64url without padding: the cookie value
+    /// (security.md, Website sessions).
+    pub session_id: String,
+    /// The cookie `Max-Age` in seconds: the remaining absolute lifetime of the session
+    /// (security.md SE2, Website sessions).
+    pub max_age: u32,
+}
+
+// ---------------------------------------------------------------------------------------------
+// Input DTOs
+// ---------------------------------------------------------------------------------------------
+//
+// LA10: the presentation layer parses only the transport format (JSON, form, query string,
+// path) into these DTOs of primitive types and never constructs a domain value from input; the
+// business layer validates every rule and refuses with `VALIDATION_FAILED` (LA22). A required
+// member is an `Option` so that its absence reaches the business layer, which refuses it with
+// `REQUIRED` (web-api.md Field-error codes). In a PATCH DTO an omitted member is `None`
+// (unchanged) and an optional member cleared with `null` is `Some(None)` (web-api.md
+// Representation, Update). Dates, date-times, colours, kinds, roles and levels are the strings
+// the request carries; the business layer parses them (web-api.md WEBSITE routes, Request
+// bodies). Path parameters are passed to the operations as primitives, not as DTOs.
+
+/// A page request of a keyset list: `after`, `limit`, `order` (web-api.md W3, Pagination).
+///
+/// `limit` defaults to 50; above 200 the business layer refuses it with `VALIDATION_FAILED`,
+/// field `limit`, `OUT_OF_RANGE`, requirement W3. `order` is `asc` (default) or `desc`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PageInput<K> {
+    /// The key after which the page starts, exclusive (web-api.md Pagination).
+    pub after: Option<K>,
+    /// The number of items asked for (web-api.md Pagination).
+    pub limit: Option<u32>,
+    /// `asc` or `desc` (web-api.md Pagination).
+    pub order: Option<String>,
+}
+
+impl<K> Default for PageInput<K> {
+    fn default() -> Self {
+        Self {
+            after: None,
+            limit: None,
+            order: None,
+        }
+    }
+}
+
+/// The Sprint and Release filters of the boards and the Gantt chart (FR-VIEW-006, FR-KBN-018;
+/// the `sprint` and `release` parameters of web-api.md Resource map).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FilterInput {
+    /// The Sprint id to filter by.
+    pub sprint: Option<u16>,
+    /// The Release id to filter by.
+    pub release: Option<u16>,
+}
+
+/// The Work Item list request: `sprint`, `release`, `parent`, `after`, `limit`, `order`
+/// (FR-VIEW-002, FR-VIEW-006, FR-WI-015; web-api.md Resource map).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WorkItemListInput {
+    /// The Sprint id to filter by (FR-VIEW-006).
+    pub sprint: Option<u16>,
+    /// The Release id to filter by (FR-VIEW-006).
+    pub release: Option<u16>,
+    /// The parent Work Item id: the children of that Work Item (FR-WI-015).
+    pub parent: Option<u32>,
+    /// The page (web-api.md Pagination).
+    pub page: PageInput<u32>,
+}
+
+/// The next card page of a board column: `sprint`, `release`, `after` (a `wiid`), `limit`
+/// (FR-KBN-015, FR-KBN-018; web-api.md Board column pages).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CardPageInput {
+    /// The Sprint id to filter by (FR-KBN-018).
+    pub sprint: Option<u16>,
+    /// The Release id to filter by (FR-KBN-018).
+    pub release: Option<u16>,
+    /// The `wiid` of the card after which the page starts (web-api.md Board column pages).
+    pub after: Option<u32>,
+    /// The number of cards asked for (web-api.md Pagination).
+    pub limit: Option<u32>,
+}
+
+/// `PATCH /projects/{p}` (`desc`): the project settings (FR-PRJ-010, FR-ACC-008).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[allow(
+    clippy::option_option,
+    reason = "PATCH: omitted is unchanged, null clears (web-api.md Representation)"
+)]
+pub struct ProjectSettingsPatch {
+    /// The project description (FR-PRJ-010).
+    pub desc: Option<Option<String>>,
+}
+
+/// `POST /admin/projects` (`name`, owner user ids): a new project (FR-PRJ-005, FR-PRJ-008,
+/// FR-ACC-015).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NewProjectInput {
+    /// The project name (FR-PRJ-005, FR-PRJ-006).
+    pub name: Option<String>,
+    /// The user ids of the initial owners, at least one (FR-ACC-015, FR-ACC-018).
+    pub owners: Vec<u32>,
+}
+
+/// `POST /projects/{p}/members` (`user`, `role`) (FR-ACC-009, FR-ACC-018).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NewMemberInput {
+    /// The user id (FR-IDN-026).
+    pub user: Option<u32>,
+    /// `owner`, `member` or `viewer` (FR-ACC-002).
+    pub role: Option<String>,
+}
+
+/// `PATCH /projects/{p}/members/{user_id}` (`role`) (FR-ACC-009, FR-ACC-014).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MemberPatch {
+    /// `owner`, `member` or `viewer` (FR-ACC-002).
+    pub role: Option<String>,
+}
+
+/// `POST /projects/{p}/workitems`: a new Work Item (FR-WI-002…005, FR-WI-025; work-items.md
+/// Inputs / Outputs). `id` and `closeddt` are not input (FR-WI-003, FR-WI-013).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NewWorkItemInput {
+    /// The kind (FR-WI-001, FR-WI-005).
+    pub kind: Option<String>,
+    /// The title (FR-WI-005, FR-WI-025).
+    pub title: Option<String>,
+    /// The description (FR-WI-005, FR-WI-025).
+    pub desc: Option<String>,
+    /// The parent Work Item id (FR-WI-015, FR-WI-016, FR-CLS-002).
+    pub parent: Option<u32>,
+    /// The planned start date, `YYYY-MM-DD` (FR-WI-011).
+    pub planstart: Option<String>,
+    /// The planned end date, `YYYY-MM-DD` (FR-WI-011).
+    pub planend: Option<String>,
+    /// The start date-time, UTC (FR-WI-012).
+    pub starteddt: Option<String>,
+    /// The Sprint id (FR-WI-018, FR-SPR-011, FR-SPR-020).
+    pub sprint: Option<u16>,
+    /// The Release id (FR-WI-019, FR-REL-007, FR-REL-015).
+    pub release: Option<u16>,
+}
+
+/// `PATCH /projects/{p}/workitems/{id}` (FR-WI-022). `kind` is accepted so that a change is
+/// refused with `WI_KIND_IMMUTABLE` (FR-WI-010).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[allow(
+    clippy::option_option,
+    reason = "PATCH: omitted is unchanged, null clears (web-api.md Representation)"
+)]
+pub struct WorkItemPatch {
+    /// The kind; any change is refused (FR-WI-010).
+    pub kind: Option<String>,
+    /// The title (FR-WI-025).
+    pub title: Option<String>,
+    /// The description (FR-WI-025).
+    pub desc: Option<String>,
+    /// The parent Work Item id, or cleared (FR-WI-022, FR-WI-016, FR-CLS-005).
+    pub parent: Option<Option<u32>>,
+    /// The planned start date (FR-WI-011).
+    pub planstart: Option<Option<String>>,
+    /// The planned end date (FR-WI-011).
+    pub planend: Option<Option<String>>,
+    /// The start date-time (FR-WI-012).
+    pub starteddt: Option<Option<String>>,
+    /// The Sprint id, or cleared (FR-WI-018, FR-SPR-012, FR-SPR-020).
+    pub sprint: Option<Option<u16>>,
+    /// The Release id, or cleared (FR-WI-019, FR-REL-015).
+    pub release: Option<Option<u16>>,
+}
+
+/// `POST /projects/{p}/workitems/{id}/comments` (FR-CMT-004, FR-CMT-005). `author` is not
+/// input (FR-CMT-011).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NewCommentInput {
+    /// The comment type (FR-CMT-003, BR-CMT-001).
+    pub kind: Option<String>,
+    /// The text (FR-CMT-005, FR-CMT-012).
+    pub text: Option<String>,
+}
+
+/// `PATCH /projects/{p}/comments/{id}`: the text (FR-CMT-006, FR-CMT-008).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CommentPatch {
+    /// The text (FR-CMT-012).
+    pub text: Option<String>,
+}
+
+/// `POST /projects/{p}/tags`: a new tag (FR-TAG-002, FR-TAG-012…015).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NewTagInput {
+    /// The name (FR-TAG-002, FR-TAG-012, FR-TAG-014).
+    pub name: Option<String>,
+    /// The description (FR-TAG-002).
+    pub desc: Option<String>,
+    /// The colour, `#RRGGBB` (FR-TAG-013, FR-TAG-015).
+    pub color: Option<String>,
+    /// The sub-value of a scoped tag (FR-TAG-004, FR-TAG-012, FR-TAG-014).
+    pub value: Option<String>,
+}
+
+/// `PATCH /projects/{p}/tags/{id}` (FR-TAG-009).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[allow(
+    clippy::option_option,
+    reason = "PATCH: omitted is unchanged, null clears (web-api.md Representation)"
+)]
+pub struct TagPatch {
+    /// The name (FR-TAG-012, FR-TAG-014).
+    pub name: Option<String>,
+    /// The description.
+    pub desc: Option<Option<String>>,
+    /// The colour (FR-TAG-013, FR-TAG-015).
+    pub color: Option<Option<String>>,
+    /// The sub-value (FR-TAG-014).
+    pub value: Option<Option<String>>,
+}
+
+/// `POST /projects/{p}/sprints`: a new Sprint (FR-SPR-003, FR-SPR-017, FR-SPR-024).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NewSprintInput {
+    /// The name (FR-SPR-003, FR-SPR-016, FR-SPR-024).
+    pub name: Option<String>,
+    /// The goal (FR-SPR-024).
+    pub goal: Option<String>,
+    /// The start date, `YYYY-MM-DD` (FR-SPR-003, FR-SPR-024).
+    pub startdt: Option<String>,
+    /// The end date, `YYYY-MM-DD` (FR-SPR-003, FR-SPR-017, FR-SPR-024).
+    pub enddt: Option<String>,
+}
+
+/// `PATCH /projects/{p}/sprints/{id}` (FR-SPR-022). `state` changes only through activate and
+/// close (FR-SPR-007).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[allow(
+    clippy::option_option,
+    reason = "PATCH: omitted is unchanged, null clears (web-api.md Representation)"
+)]
+pub struct SprintPatch {
+    /// The name (FR-SPR-016, FR-SPR-024).
+    pub name: Option<String>,
+    /// The goal (FR-SPR-024).
+    pub goal: Option<Option<String>>,
+    /// The start date (FR-SPR-017, FR-SPR-024).
+    pub startdt: Option<String>,
+    /// The end date (FR-SPR-017, FR-SPR-024).
+    pub enddt: Option<String>,
+}
+
+/// `POST /projects/{p}/releases`: a new, unreleased Release (FR-REL-010, FR-REL-011,
+/// FR-REL-021; DM6).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NewReleaseInput {
+    /// The name (FR-REL-011, FR-REL-012, FR-REL-021).
+    pub name: Option<String>,
+    /// The description (FR-REL-021).
+    pub desc: Option<String>,
+    /// The planned date, `YYYY-MM-DD` (FR-REL-017, FR-REL-021).
+    pub plandt: Option<String>,
+}
+
+/// `PATCH /projects/{p}/releases/{id}` (FR-REL-019). `releaseddt` is accepted so that clearing
+/// it is refused with `REL_UNRELEASE` (FR-REL-014) and changing it on a released Release with
+/// `REL_FROZEN` (FR-REL-019).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[allow(
+    clippy::option_option,
+    reason = "PATCH: omitted is unchanged, null clears (web-api.md Representation)"
+)]
+pub struct ReleasePatch {
+    /// The name (FR-REL-012, FR-REL-021).
+    pub name: Option<String>,
+    /// The description (FR-REL-021).
+    pub desc: Option<Option<String>>,
+    /// The planned date (FR-REL-017, FR-REL-021).
+    pub plandt: Option<Option<String>>,
+    /// The release date (FR-REL-014, FR-REL-019).
+    pub releaseddt: Option<Option<String>>,
+}
+
+/// `POST /projects/{p}/releases/{id}/release` (`releaseddt`) (FR-REL-004, FR-REL-005,
+/// FR-REL-013, FR-REL-018).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReleaseInput {
+    /// The release date, `YYYY-MM-DD` (FR-REL-013, FR-REL-017, FR-REL-018).
+    pub releaseddt: Option<String>,
+}
+
+/// `POST /projects/{p}/boards`: a new board with its ordered tag columns (FR-KBN-003,
+/// FR-KBN-016, FR-KBN-020, FR-KBN-022, FR-KBN-024).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NewBoardInput {
+    /// The name (FR-KBN-022).
+    pub name: Option<String>,
+    /// The tag ids of the intermediate columns, in column order (FR-KBN-003, FR-KBN-023).
+    pub tags: Vec<u16>,
+}
+
+/// `PATCH /projects/{p}/boards/{id}` (`name`, ordered column tags) (FR-KBN-003, FR-KBN-016,
+/// FR-KBN-022, FR-KBN-023).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BoardPatch {
+    /// The name (FR-KBN-022).
+    pub name: Option<String>,
+    /// The tag ids of the intermediate columns, in the new column order (FR-KBN-003,
+    /// FR-KBN-020, FR-KBN-023, FR-KBN-024).
+    pub tags: Option<Vec<u16>>,
+}
+
+/// `POST /projects/{p}/boards/{id}/moves` (`wiid`, `from`, `to` column ids) (UC-KBN-001,
+/// FR-KBN-007…014).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CardMoveInput {
+    /// The Work Item of the card.
+    pub wiid: Option<u32>,
+    /// The source column id (FR-KBN-007).
+    pub from: Option<u16>,
+    /// The target column id (FR-KBN-007).
+    pub to: Option<u16>,
+}
+
+/// `PUT /projects/{p}/boards/{id}/columns/{column_id}/order` (ordered `wiid` list)
+/// (FR-KBN-015, FR-KBN-025).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ColumnOrderInput {
+    /// The cards named, in their new relative order (FR-KBN-025).
+    pub wiids: Vec<u32>,
+}
+
+/// `PATCH /profile` and `PATCH /admin/users/{id}` (`name`, `email`, `displayname`)
+/// (FR-IDN-006, FR-IDN-007, FR-IDN-022).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[allow(
+    clippy::option_option,
+    reason = "PATCH: omitted is unchanged, null clears (web-api.md Representation)"
+)]
+pub struct ProfilePatch {
+    /// The profile `name` (FR-IDN-022).
+    pub name: Option<Option<String>>,
+    /// The profile `email` (FR-IDN-022).
+    pub email: Option<Option<String>>,
+    /// The profile `displayname` (FR-IDN-006, FR-IDN-022).
+    pub displayname: Option<Option<String>>,
+}
+
+/// `PUT /profile/photo` and `PUT /admin/users/{id}/photo`: the uploaded file of the field
+/// `photo` (FR-IDN-006; architecture.md, User photo storage).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PhotoInput {
+    /// The file content; its type is decided by content (architecture.md, User photo storage).
+    pub content: Vec<u8>,
+}
+
+/// `POST /tokens` (`deviceid`, `expiry`, repeated `project`/`level` pairs) (FR-AUTH-001…009,
+/// FR-AUTH-023; web-api.md WEBSITE routes, Request bodies).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TokenIssueInput {
+    /// The `DEVICE-ID` the token is for (FR-AUTH-009, FR-AUTH-023).
+    pub deviceid: Option<String>,
+    /// The expiry in whole days, 1–365; absent means the default, 30 (FR-AUTH-002,
+    /// FR-AUTH-003).
+    pub expiry: Option<String>,
+    /// One pair per listed project, in order (FR-AUTH-006).
+    pub grants: Vec<TokenGrantInput>,
+}
+
+/// One `project`/`level` pair of [`TokenIssueInput`]; an empty `level` leaves the project
+/// uncovered and the business layer ignores the pair (web-api.md WEBSITE routes, Request
+/// bodies).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TokenGrantInput {
+    /// The project name (FR-AUTH-006).
+    pub project: String,
+    /// `read`, `read+write`, or empty (FR-AUTH-006).
+    pub level: String,
+}
+
+/// `GET /auth/callback`: the unsealed pre-login cookie and the callback parameters
+/// (security.md, OIDC login, step 3).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LoginCallbackInput {
+    /// The content of the pre-login cookie, as [`LoginRedirect::prelogin`] produced it; `None`
+    /// when the cookie is absent or fails decryption (P8).
+    pub prelogin: Option<String>,
+    /// The `state` parameter.
+    pub state: Option<String>,
+    /// The `code` parameter.
+    pub code: Option<String>,
+}
