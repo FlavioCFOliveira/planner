@@ -12,13 +12,22 @@
 //! parameter of the helpers: P7 attaches it to every log line of the request through the
 //! request's span (operations.md, Observability), so the event carries it whenever the
 //! render runs inside that span.
+//!
+//! Every error response, a refusal rendered by [`error_fragment`] or the 500 of a failed render,
+//! carries `HX-Retarget: #errors` and `HX-Reswap: innerHTML`, so htmx swaps it into the fixed
+//! error area of `layout.html` and leaves the request's own target untouched (web-api.md WEBSITE
+//! routes, Refusals). `innerHTML` keeps the `#errors` element itself in place whatever `hx-swap`
+//! the request carried.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use askama::Template;
 use axum::body::Body;
+use axum::http::HeaderName;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::Response;
+
+use crate::templates::layout::ErrorFragment;
 
 /// The SE7 policy, set on every WEBSITE response (security.md, Content Security Policy).
 pub const CONTENT_SECURITY_POLICY: &str =
@@ -26,6 +35,18 @@ pub const CONTENT_SECURITY_POLICY: &str =
 
 /// `Content-Type` of every rendered template.
 const TEXT_HTML: &str = "text/html; charset=utf-8";
+
+/// `HX-Retarget` value of an error response: the error area of `layout.html` (W7 Refusals).
+const ERRORS_TARGET: &str = "#errors";
+
+/// `HX-Reswap` value of an error response: replace the content of the error area.
+const ERRORS_SWAP: &str = "innerHTML";
+
+/// The htmx 4 response header that replaces the swap target ([S86]).
+static HX_RETARGET: HeaderName = HeaderName::from_static("hx-retarget");
+
+/// The htmx 4 response header that replaces the swap style.
+static HX_RESWAP: HeaderName = HeaderName::from_static("hx-reswap");
 
 /// Body of the 500 response to a failed render: static, so it cannot fail itself.
 const RENDER_FAILED_BODY: &str = "Internal Server Error";
@@ -77,12 +98,21 @@ pub fn page<T: Template + RenderSize>(status: StatusCode, template: &T) -> Respo
     html(status, template)
 }
 
-/// An htmx fragment: `template` rendered with `status`, as `text/html; charset=utf-8`.
-///
-/// A refusal is the error fragment with the status of web-api.md Status mapping, which htmx 4
-/// swaps (W7). A render error is logged at ERROR and returns 500 with a static body.
+/// An htmx fragment: `template` rendered with `status`, as `text/html; charset=utf-8`; the
+/// success response of a write (W7). A refusal goes through [`error_fragment`]. A render error
+/// is logged at ERROR and returns 500 with a static body.
 pub fn fragment<T: Template + RenderSize>(status: StatusCode, template: &T) -> Response {
     html(status, template)
+}
+
+/// A refusal for an htmx request: the error fragment with `status` (web-api.md Status
+/// mapping), retargeted to `#errors` (W7 Refusals). A render error is logged at ERROR and
+/// returns 500 with a static body, retargeted too.
+#[must_use]
+pub fn error_fragment(status: StatusCode, template: &ErrorFragment<'_>) -> Response {
+    let mut response = html(status, template);
+    retarget_to_errors(&mut response);
+    response
 }
 
 /// 200 with an empty body: the response to a deletion, which htmx swaps in (W7).
@@ -124,7 +154,15 @@ fn render_failed(template: &'static str, error: &askama::Error) -> Response {
         header::CONTENT_TYPE,
         HeaderValue::from_static("text/plain; charset=utf-8"),
     );
+    retarget_to_errors(&mut response);
     response
+}
+
+/// Sets `HX-Retarget: #errors` and `HX-Reswap: innerHTML` on an error response (W7 Refusals).
+fn retarget_to_errors(response: &mut Response) {
+    let headers = response.headers_mut();
+    headers.insert(HX_RETARGET.clone(), HeaderValue::from_static(ERRORS_TARGET));
+    headers.insert(HX_RESWAP.clone(), HeaderValue::from_static(ERRORS_SWAP));
 }
 
 /// A response with `status`, `body` and the SE7 `Content-Security-Policy` header.
