@@ -1,0 +1,9 @@
+<li class="comment" id="comment-{{ comment.id.get() }}">
+<form class="comment-form" hx-patch="/projects/{{ project.name.as_str() }}/comments/{{ comment.id.get() }}" hx-target="closest li" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<p class="comment-meta"><span class="badge">{{ comment.kind().as_db_str() }}</span></p>
+<label for="comment-edit-{{ comment.id.get() }}">Text</label>
+<textarea id="comment-edit-{{ comment.id.get() }}" name="text" rows="6">{{ comment.text().as_str() }}</textarea>
+<p class="toolbar"><button type="submit">Save</button> <button type="button" class="secondary" hx-get="/projects/{{ project.name.as_str() }}/comments/{{ comment.id.get() }}" hx-target="closest li" hx-swap="outerHTML">Cancel</button></p>
+</form>
+</li>

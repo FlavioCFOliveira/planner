@@ -1,0 +1,22 @@
+{%- import "macros.html" as m -%}
+<li class="comment" id="comment-{{ view.comment.id.get() }}">
+<p class="comment-meta"><span class="badge">{{ view.comment.kind().as_db_str() }}</span> {%+ call m::user(view.author) %}{% endcall +%} <span class="muted">{{ view.comment.createddt()|utc_datetime }}</span>
+{%- if let Some(edited) = view.comment.editeddt() +%} <span class="muted">(edited {{+ edited|utc_datetime }})</span>{% endif %}</p>
+<div class="comment-text">{{ view.comment.text().as_str() }}</div>
+{%- if view.can_edit || view.can_delete %}
+<div class="toolbar">
+{%- if view.can_edit %}
+<button type="button" class="secondary" hx-get="/projects/{{ project.name.as_str() }}/comments/{{ view.comment.id.get() }}/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button>
+{%- endif %}
+{%- if view.can_delete %}
+<details class="confirm">
+<summary>Delete</summary>
+<form hx-delete="/projects/{{ project.name.as_str() }}/comments/{{ view.comment.id.get() }}" hx-target="closest li" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<button type="submit" class="danger">Delete this comment</button>
+</form>
+</details>
+{%- endif %}
+</div>
+{%- endif %}
+</li>
