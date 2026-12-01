@@ -1,8 +1,8 @@
 ---
 title: Layered architecture
 status: draft
-last-reviewed: 2026-11-30
-related: [README.md, architecture.md, domain-model.md, database-schema.md, data-integrity-and-concurrency.md, security.md, web-api.md, cli.md, testing.md]
+last-reviewed: 2026-12-01
+related: [README.md, business-outputs.md, architecture.md, domain-model.md, database-schema.md, data-integrity-and-concurrency.md, security.md, web-api.md, cli.md, testing.md]
 ---
 
 # Layered architecture
@@ -96,6 +96,11 @@ Dotted edges are those of the test-only crate `planner-testkit`; every server cr
 | LA25 | `sqlx` is a dependency of `planner-data-mariadb` only (and of the test-only `planner-testkit`, LA24). `planner-data-mariadb` exposes `MariaDbConfig`, a type of plain values; `Container` builds it from the configuration and passes it to the crate, which builds the pool and the provisioning and migration connections. `planner-server` names no `sqlx` type. | No `sqlx` type crosses the data-layer boundary, so another storage product changes the container only (LA20). | U (2026-11-30) |
 | LA26 | The external-crate bans of [Dependency rules](#dependency-rules) apply to the **direct** dependencies of each planner crate, normal and dev. An external crate that depends on a banned crate is allowed and is listed as an extra `wrappers` entry in `deny.toml`: `tonic` for `axum`. | A transitive ban cannot hold: `testcontainers` 0.28.0, mandated by T5, enables the `bollard` 0.21.1 feature `buildkit_providerless`, which pulls `tonic` 0.14 with its default features, and the default feature `router` depends on `axum` 0.8 [S66]. `planner-testkit` therefore reaches `axum`. | U (2026-11-30) |
 | LA27 | `IUpdateRepository::update` takes the entity already changed by its domain methods and writes its mutable columns ([R6](#capability-traits)). There is no patch type. | Every change goes through the domain methods that enforce the **T** invariants ([domain-model.md](domain-model.md#decisions) DM2); the data layer validates the whole row (LA19). | U (2026-11-30) |
+| LA28 | The output types of `planner-business-contracts` that the WEBSITE renders are those of [business-outputs.md](business-outputs.md), with the fields named there and no others. Each field traces to a requirement or a decision. | The presentation layer renders what the business layer returns and computes nothing of its own (LA1); `planner_data::Page` is not reachable from the presentation layer ([Dependency rules](#dependency-rules)). | U (2026-12-01) |
+| LA29 | A WEBSITE control that depends on the caller's rights or on an entity's state is shown from a flag of the business output ([business-outputs.md](business-outputs.md#rights-and-state-flags)). A flag reflects only the caller's rights and the item's own state; a rule involving other rows is checked when the operation runs, and its refusal is rendered as an error. Templates never compute a permission or a state rule. WEBSITE forms carry no attribute that encodes a functional rule as client-side validation (for example `pattern`, `min`, `minlength`, `maxlength`): validation is business (LA10), and a refusal is rendered from the `BusinessError`. | Each rule is computed once, in the business layer (LA1); a copy in a template or a browser could diverge from it. | U (2026-12-01) |
+| LA30 | The readable description of an audit entry (FR-AUD-008) is built by the presentation layer from the entry's structured fields. The WEB API and the CLI return the structured fields only. | The description is display text derived from `action`, `entity` and `entityid`; it encodes no rule. | U (2026-12-01) |
+| LA31 | The WEBSITE displays date-times as `YYYY-MM-DD HH:MM:SS UTC` and dates as `YYYY-MM-DD` (FR-PLT-007, FR-PLT-008). The formatting is done by the presentation layer. | FR-PLT-007 and FR-PLT-008 are presentation rules; NFR-DATA-001 is unaffected. | U (2026-12-01) |
+| LA32 | The WEBSITE renders a user whose name to display is absent as `User #<id>` (FR-IDN-030). The business output carries the absent value (`UserRef::display` = `None`), which the WEB API and the CLI return unchanged (FR-IDN-031). | The substitute text is presentation; the API and CLI must not substitute any text. | U (2026-12-01) |
 
 ## Layer boundaries
 
@@ -357,7 +362,7 @@ pub trait IServices: Send + Sync + 'static {
 }
 ```
 
-- Inputs are primitive DTOs (LA10). Outputs are domain types or view models defined in the contracts.
+- Inputs are primitive DTOs (LA10). Outputs are domain types or the output types of [business-outputs.md](business-outputs.md) (LA28).
 - `Caller` identifies who acts: a session user, or a token with its user, grants and device. The presentation layer obtains it only from the Authentication unit and passes it unchanged; it never constructs one.
 - `BusinessError` carries the `code` and `requirement` of [web-api.md](web-api.md#errors) and a kind (validation, not found, conflict, forbidden, unauthenticated, unavailable, internal) from which the presentation layer derives the status.
 
@@ -374,7 +379,7 @@ pub trait IServices: Send + Sync + 'static {
 | Tags | `ITagService` | [tags.md](../functional-spec/tags.md) | tags, work_item_tags, board_columns, board_cards, project audit log |
 | Sprints | `ISprintService` | [sprints.md](../functional-spec/sprints.md) | sprints, work_items, project audit log |
 | Releases | `IReleaseService` | [releases.md](../functional-spec/releases.md) | releases, work_items, project audit log |
-| Boards | `IBoardService` | [kanban-boards.md](../functional-spec/kanban-boards.md): boards, columns, card pages, card move | boards, board_columns, board_cards, work_items, work_item_tags, tags, project audit log |
+| Boards | `IBoardService` | [kanban-boards.md](../functional-spec/kanban-boards.md): boards, columns, card pages, card move, manual card order (a subset of a column's cards exchanges its own positions, FR-KBN-025, [web-api.md](web-api.md#board-column-pages)) | boards, board_columns, board_cards, work_items, work_item_tags, tags, project audit log |
 | Views | `IViewService` | [project-views.md](../functional-spec/project-views.md): Gantt and other views (view models only) | sprints, releases, work_items |
 | Audit | `IAuditService` | [audit-log.md](../functional-spec/audit-log.md): reading the logs | both audit logs |
 | Maintenance | `IMaintenanceService` | startup sequence, recovery, periodic tasks ([architecture.md](architecture.md#startup-sequence)) | projects, sessions, users; `IInstanceGuard`, `ISchemaMigrator`, `IProjectProvisioner`, `IPhotoStore` |
@@ -421,6 +426,8 @@ impl<B: IDataBackend, P: IPhotoStore> IServices for Services<B, P> { /* … */ }
 - The WEB API and the WEBSITE call the same services (A6), so every rule is enforced once.
 - WEBSITE-only operations (W5) exist only as WEBSITE routes; the business layer additionally refuses them for a token `Caller` (FR-AUTH-024), so the rule does not depend on routing alone.
 - Photos are served by asking the Identity unit for the bytes; the presentation layer never reads the photo directory.
+- WEBSITE rendering: routes per the [WEBSITE route map](web-api.md#website-routes) (W7); controls from the flags of the business output, forms without rule-encoding attributes (LA29); dates per FR-PLT-008 (LA31); `User #<id>` for a user without a name (LA32); the audit description built from the structured entry (LA30); the Gantt SVG drawn from the business view model, scaling days to pixels only ([business-outputs.md](business-outputs.md#gantt-view-model)); the `Content-Security-Policy` header ([security.md](security.md#content-security-policy) SE7).
+- A failed template render is a defect, as LA22 treats a refusal by the data layer: `planner-web` logs it at ERROR with `tracing` ([operations.md](operations.md#decisions) O2), with the request id when available (P7), and returns 500. (U, 2026-12-01)
 
 ### Dependency-injection container
 
@@ -502,5 +509,11 @@ Enforcement in CI (LA17):
 | Photos | presentation: body size limit (P5); business: format, decode limits, processing, replacement order, sweep decisions; data: file writes, reads, modification times, listing, deletion (`IPhotoStore`) | LA11 |
 | Problem details, status mapping | presentation | LA13 |
 | Data validation failure, `CHECK` violation (4025), out-of-range value (1264) | business maps to `INTERNAL` and logs at ERROR | LA22 |
-| Gantt SVG | business: view model; presentation: SVG rendering | |
+| Gantt SVG | business: view model, positions in whole days computed with the business clock; presentation: SVG rendering, days scaled to pixels | [business-outputs.md](business-outputs.md#gantt-view-model) |
+| Rights and state flags of WEBSITE controls | business computes; presentation renders | LA29 |
+| Audit entry description (FR-AUD-008) | presentation | LA30 |
+| WEBSITE date and date-time formats (FR-PLT-008) | presentation | LA31 |
+| Failed template render | presentation: ERROR log with the request id, 500 | LA22, [Presentation layer](#presentation-layer) |
+| `User #<id>` for a user without a name (FR-IDN-030) | presentation; the search order of such a user is computed by the query ([web-api.md](web-api.md#user-search)) | LA32 |
+| `Content-Security-Policy` header of WEBSITE responses | presentation | [security.md](security.md#content-security-policy) SE7 |
 | Wiring of implementations | presentation (`Container` in `planner-server`) | LA20 |

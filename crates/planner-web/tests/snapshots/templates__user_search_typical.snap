@@ -1,0 +1,5 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<div class="user-search"><ul class="user-search-results"><li><label><input type="radio" name="user" value="3" form="member-add"> <span class="user">Rui Costa</span></label></li><li><label><input type="radio" name="user" value="4" form="member-add"> <span class="user">Rita Lopes</span></label></li></ul></div>

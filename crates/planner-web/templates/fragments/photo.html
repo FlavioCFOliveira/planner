@@ -1,0 +1,22 @@
+<section class="photo">
+<h2>Photo</h2>
+{%- if profile.has_photo %}
+<p><img src="/users/{{ profile.user.id.get() }}/photo" alt="Photo" width="128" height="128"></p>
+{%- else %}
+<p class="muted">No photo</p>
+{%- endif %}
+<form hx-put="{{ base }}/photo" enctype="multipart/form-data" hx-target="closest .photo" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<label for="photo-file-{{ profile.user.id.get() }}">New photo</label>
+<input type="file" id="photo-file-{{ profile.user.id.get() }}" name="photo">
+<button type="submit">Upload</button>
+</form>
+{%- if profile.has_photo %}
+<details class="confirm">
+<summary>Remove photo</summary>
+<form hx-delete="{{ base }}/photo" hx-target="closest .photo" hx-swap="outerHTML">
+<button type="submit" class="danger">Remove</button>
+</form>
+</details>
+{%- endif %}
+</section>

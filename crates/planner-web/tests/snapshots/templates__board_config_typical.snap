@@ -1,0 +1,23 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<section class="board-config">
+<form class="board-form" hx-patch="/projects/demo/boards/1" hx-target="closest .board-config" hx-swap="outerHTML">
+<h2>Configure the board</h2>
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<label for="board-config-name-1">Name</label>
+<input type="text" id="board-config-name-1" name="name" value="Delivery">
+<h3>Columns</h3>
+<p class="muted">open</p>
+<ol class="board-config-columns" data-tag-cols><li><input type="hidden" name="tag" value="1"><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#D63A2F"/></svg>bug</span> <button type="button" class="link" data-col="up">Up</button> <button type="button" class="link" data-col="down">Down</button> <button type="button" class="link" data-col="del">Remove</button></li><li><input type="hidden" name="tag" value="2"><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#007ACC"/></svg>priority::high</span> <button type="button" class="link" data-col="up">Up</button> <button type="button" class="link" data-col="down">Down</button> <button type="button" class="link" data-col="del">Remove</button></li></ol>
+<p class="muted">closed</p><p class="toolbar"><select data-tag-add aria-label="Tag of the new column"><option value="">Choose a tag</option><option value="1">bug</option><option value="2">priority::high</option><option value="3">frontend</option></select> <button type="button" class="secondary" data-col="add">Add column</button></p>
+<template data-tag-tpl><li><input type="hidden" name="tag" value=""><span class="tag"></span> <button type="button" class="link" data-col="up">Up</button> <button type="button" class="link" data-col="down">Down</button> <button type="button" class="link" data-col="del">Remove</button></li></template><p class="toolbar"><button type="submit">Save</button></p>
+</form>
+<details class="confirm">
+<summary>Delete this board</summary>
+<form hx-delete="/projects/demo/boards/1" hx-swap="none">
+<button type="submit" class="danger">Delete</button>
+</form>
+</details>
+</section>

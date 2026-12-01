@@ -1,0 +1,5 @@
+{%- import "macros.html" as m -%}
+{%- for card in page.items %}
+{% include "fragments/card.html" %}
+{%- endfor %}
+{% call m::list_pager(filters.cards_url(project.name, board_id, column_id), page.next) %}{% endcall %}

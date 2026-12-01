@@ -1,0 +1,14 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<li class="comment" id="comment-2">
+<form class="comment-form" hx-patch="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/2" hx-target="closest li" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<p class="comment-meta"><span class="badge">TEST</span></p>
+<label for="comment-edit-2">Text</label>
+<textarea id="comment-edit-2" name="text" rows="6">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+Second line of a long description.</textarea>
+<p class="toolbar"><button type="submit">Save</button> <button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/2" hx-target="closest li" hx-swap="outerHTML">Cancel</button></p>
+</form>
+</li>

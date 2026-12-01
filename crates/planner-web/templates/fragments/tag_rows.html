@@ -1,0 +1,5 @@
+{%- import "macros.html" as m -%}
+{%- for tag in page.items %}
+{% include "fragments/tag_row.html" %}
+{%- endfor %}
+{% call m::pager(crate::templates::urls::project_url(project.name, "/tags"), page.next, crate::templates::tags::columns(project)) %}{% endcall %}

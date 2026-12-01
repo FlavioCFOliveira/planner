@@ -1,0 +1,17 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<section class="wi-tags">
+<h2>Tags</h2><ul class="tags"><li><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#D63A2F"/></svg>bug</span><form hx-delete="/projects/demo/workitems/10/tags/1" hx-target="closest .wi-tags" hx-swap="outerHTML">
+<button type="submit" class="link">Remove</button>
+</form></li></ul><details class="tag-apply">
+<summary>Apply a tag</summary>
+<ul class="tags"><li><form hx-put="/projects/demo/workitems/10/tags/2" hx-target="closest .wi-tags" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<button type="submit" class="link"><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#007ACC"/></svg>priority::high</span></button>
+</form></li><li><form hx-put="/projects/demo/workitems/10/tags/3" hx-target="closest .wi-tags" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<button type="submit" class="link"><span class="tag">frontend</span></button>
+</form></li></ul>
+</details></section>

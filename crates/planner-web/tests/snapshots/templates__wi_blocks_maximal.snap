@@ -1,0 +1,25 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<section class="wi-blocks">
+<h2>Blocking links</h2>
+<h3>Blocked by</h3><ul><li><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/1">#1</a><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/1/blocks/110" hx-target="closest .wi-blocks" hx-swap="outerHTML">
+<button type="submit" class="link">Remove</button>
+</form></li><li><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/2">#2</a><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/2/blocks/110" hx-target="closest .wi-blocks" hx-swap="outerHTML">
+<button type="submit" class="link">Remove</button>
+</form></li></ul><form method="post" data-block-url="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/{id}/blocks/110" data-block-role="blocked" hx-target="closest .wi-blocks" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<label for="wi-blocked-by-110">Blocking Issue id</label>
+<input type="text" id="wi-blocked-by-110" name="wiid" inputmode="numeric">
+<button type="submit" class="secondary">Add</button>
+</form><h3>Blocks</h3><ul><li><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/3">#3</a><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/blocks/3" hx-target="closest .wi-blocks" hx-swap="outerHTML">
+<button type="submit" class="link">Remove</button>
+</form></li><li><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/16777215">#16777215</a><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/blocks/16777215" hx-target="closest .wi-blocks" hx-swap="outerHTML">
+<button type="submit" class="link">Remove</button>
+</form></li></ul><form method="post" data-block-url="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/blocks/{blocked_id}" data-block-role="blocker" hx-target="closest .wi-blocks" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<label for="wi-blocks-110">Blocked Work Item id</label>
+<input type="text" id="wi-blocks-110" name="wiid" inputmode="numeric">
+<button type="submit" class="secondary">Add</button>
+</form></section>

@@ -1,0 +1,29 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<section class="wi-summary" id="wi-summary">
+<h1>#110 &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</h1>
+<dl class="fields">
+<dt>Kind</dt><dd>issue</dd>
+<dt>Description</dt><dd><div class="desc">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+Second line of a long description.</div></dd>
+<dt>Parent</dt><dd><span class="muted">none</span></dd>
+<dt>Planned start</dt><dd>2026-12-20</dd>
+<dt>Planned end</dt><dd>2026-12-01</dd>
+<dt>Started</dt><dd>2026-12-31 23:59:59 UTC</dd>
+<dt>Closed</dt><dd>2026-12-01 00:00:00 UTC</dd>
+<dt>Sprint</dt><dd><span class="muted">none</span></dd>
+<dt>Release</dt><dd><span class="muted">none</span></dd>
+</dl><div class="toolbar"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/edit" hx-target="closest .wi-summary" hx-swap="outerHTML">Edit</button><form hx-post="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/close" hx-target="closest .wi-summary" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<button type="submit">Close</button>
+</form><form hx-post="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/reopen" hx-target="closest .wi-summary" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<button type="submit">Reopen</button>
+</form><details class="confirm">
+<summary>Delete</summary>
+<form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110" hx-target="closest .wi-summary" hx-swap="outerHTML">
+<button type="submit" class="danger">Delete this Work Item</button>
+</form>
+</details></div></section>

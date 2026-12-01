@@ -1,0 +1,27 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<form class="wi-summary wi-form" hx-patch="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/102" hx-target="this" hx-swap="outerHTML">
+<h2>Edit #102 task</h2><input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<label for="wi-title">Title</label>
+<input type="text" id="wi-title" name="title" value="&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé">
+<label for="wi-desc">Description</label>
+<textarea id="wi-desc" name="desc" rows="6">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+Second line of a long description.</textarea>
+<label for="wi-parent">Parent id</label>
+<input type="text" id="wi-parent" name="parent" inputmode="numeric" value="99">
+<label for="wi-planstart">Planned start (UTC date)</label>
+<input type="date" id="wi-planstart" name="planstart" value="2026-12-20">
+<label for="wi-planend">Planned end (UTC date)</label>
+<input type="date" id="wi-planend" name="planend" value="2026-12-01">
+<label for="wi-starteddt">Started (UTC)</label>
+<input type="datetime-local" step="1" id="wi-starteddt" name="starteddt" value="2026-12-31T23:59:59">
+<label for="wi-sprint">Sprint</label>
+<select id="wi-sprint" name="sprint">
+<option value="">None</option><option value="3">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</option><option value="2">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</option><option value="1">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</option></select>
+<label for="wi-release">Release</label>
+<select id="wi-release" name="release">
+<option value="">None</option><option value="2">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</option><option value="1">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</option></select>
+<p class="toolbar"><button type="submit">Save</button></p>
+</form>

@@ -1,0 +1,11 @@
+{%- extends "layout.html" -%}
+{%- block title %}Projects - planner{% endblock -%}
+{%- block content %}
+<h1>Projects</h1>
+<table class="projects">
+<thead><tr><th>Project</th><th>Role</th></tr></thead>
+<tbody>
+{% include "fragments/project_rows.html" %}
+</tbody>
+</table>
+{%- endblock %}

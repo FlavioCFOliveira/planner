@@ -1,0 +1,10 @@
+<section class="comments" id="comments">
+<h2>Comments</h2>
+<ol class="comments" id="comment-list">
+{% include "fragments/comment_items.html" %}
+</ol>
+{%- if project.can_write %}
+<p class="toolbar"><button type="button" hx-get="/projects/{{ project.name.as_str() }}/workitems/{{ wiid.get() }}/comments/new" hx-target="#comment-form-slot" hx-swap="innerHTML">New comment</button></p>
+<div id="comment-form-slot"></div>
+{%- endif %}
+</section>

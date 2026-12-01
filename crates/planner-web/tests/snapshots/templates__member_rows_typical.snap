@@ -1,0 +1,7 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<tr>
+<td><span class="user">Ana Silva</span></td><td>owner</td></tr><tr>
+<td><span class="user">Rui Costa</span></td><td>member</td></tr><tr class="pager"><td colspan="2"><button type="button" class="secondary" hx-get="/projects/demo/members" hx-vals='{"after": "2"}' hx-target="closest tr" hx-swap="outerHTML">Load more</button><span class="htmx-indicator muted"> Loading…</span></td></tr>

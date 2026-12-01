@@ -1,0 +1,101 @@
+{%- extends "layout.html" -%}
+{%- block title %}Gantt - {{+ project.name.as_str() +}} - planner{% endblock -%}
+{%- block nav %}{% include "nav_project.html" %}{% endblock -%}
+{%- block content %}
+<h1>Gantt</h1>
+<form class="toolbar filters" method="get" action="/projects/{{ project.name.as_str() }}/gantt">
+<label for="gantt-filter-sprint">Sprint</label>
+<select id="gantt-filter-sprint" name="sprint">
+<option value="">Any</option>
+{%- for s in options.sprints %}
+<option value="{{ s.id.get() }}"{% if filters.sprint.as_ref() == Some(s.id) +%} selected{% endif %}>{{ s.name.as_str() }}</option>
+{%- endfor %}
+</select>
+<label for="gantt-filter-release">Release</label>
+<select id="gantt-filter-release" name="release">
+<option value="">Any</option>
+{%- for r in options.releases %}
+<option value="{{ r.id.get() }}"{% if filters.release.as_ref() == Some(r.id) +%} selected{% endif %}>{{ r.name.as_str() }}</option>
+{%- endfor %}
+</select>
+<button type="submit" class="secondary">Filter</button>
+</form>
+{%- if let Some(axis) = view.axis %}
+{%- let width = crate::templates::gantt::chart_width(axis) %}
+{%- let height = crate::templates::gantt::chart_height(view.rows.len()) %}
+{%- let label_width = crate::templates::gantt::LABEL_WIDTH %}
+{%- let row_height = crate::templates::gantt::ROW_HEIGHT %}
+<ul class="gantt-legend">
+<li><svg width="24" height="12" aria-hidden="true"><rect class="g-bar-plan" x="0" y="2" width="24" height="8"/></svg> Planned (planstart to planend)</li>
+<li><svg width="24" height="12" aria-hidden="true"><circle class="g-marker-plan" cx="12" cy="6" r="5"/></svg> Planned date (only one of planstart, planend)</li>
+<li><svg width="24" height="12" aria-hidden="true"><rect class="g-bar-history" x="0" y="2" width="24" height="8"/></svg> History (starteddt to closeddt)</li>
+<li><svg width="24" height="12" aria-hidden="true"><rect class="g-bar-history" x="1" y="2" width="22" height="8"/><rect class="g-open" x="1" y="2" width="22" height="8"/></svg> Still open (history up to today)</li>
+<li><svg width="24" height="12" aria-hidden="true"><rect class="g-inverted" x="1" y="2" width="22" height="8"/></svg> Dates inverted (start after end)</li>
+<li><svg width="24" height="12" aria-hidden="true"><rect class="g-marker-close" x="8" y="2" width="8" height="8"/></svg> Closed without a start (closeddt)</li>
+<li><svg width="24" height="12" aria-hidden="true"><rect class="g-sprint" x="0" y="0" width="24" height="12"/></svg> Sprint (startdt to enddt)</li>
+<li><svg width="24" height="12" aria-hidden="true"><line class="g-release-planned" x1="12" y1="0" x2="12" y2="12"/></svg> Release planned (plandt)</li>
+<li><svg width="24" height="12" aria-hidden="true"><line class="g-release-released" x1="12" y1="0" x2="12" y2="12"/></svg> Released (releaseddt)</li>
+</ul>
+<p class="muted">Dates in UTC, one column per day.</p>
+<div class="gantt">
+<svg width="{{ width }}" height="{{ height }}" viewBox="0 0 {{+ width +}} {{+ height }}" role="img" aria-label="Gantt chart">
+{%- for row in view.rows %}
+{%- if loop.index0 % 2 == 1 %}
+<rect class="g-row-alt" x="0" y="{{ crate::templates::gantt::row_y(loop.index0) }}" width="{{ width }}" height="{{ row_height }}"/>
+{%- endif %}
+{%- endfor %}
+{%- for d in 0..axis.days %}
+<line class="g-grid" x1="{{ crate::templates::gantt::x(d) }}" y1="0" x2="{{ crate::templates::gantt::x(d) }}" y2="{{ height }}"/>
+{%- endfor %}
+{%- for label in axis.month_labels %}
+<line class="g-grid-month" x1="{{ crate::templates::gantt::x(label.day) }}" y1="0" x2="{{ crate::templates::gantt::x(label.day) }}" y2="{{ height }}"/>
+<text class="g-label" x="{{ crate::templates::gantt::x(label.day) + 2 }}" y="12">{{ label.date|utc_date }}</text>
+{%- endfor %}
+{%- for sprint in view.sprints %}
+<rect class="g-sprint" x="{{ crate::templates::gantt::x(sprint.span.from) }}" y="18" width="{{ crate::templates::gantt::bar_width(sprint.span) }}" height="{{ height - 18 }}"><title>{{ sprint.name.as_str() }}</title></rect>
+{%- if sprint.span.inverted %}
+<rect class="g-inverted" x="{{ crate::templates::gantt::x(sprint.span.from) }}" y="18" width="{{ crate::templates::gantt::bar_width(sprint.span) }}" height="{{ height - 18 }}"/>
+{%- endif %}
+<text class="g-sprint-label" x="{{ crate::templates::gantt::x(sprint.span.from) + 2 }}" y="28">{{ sprint.name.as_str() }}</text>
+{%- endfor %}
+{%- for row in view.rows %}
+{%- let y = crate::templates::gantt::row_y(loop.index0) %}
+<svg x="0" y="{{ y }}" width="{{ label_width - 8 }}" height="{{ row_height }}"><text class="g-row-label" x="4" y="16">#{{ row.wiid.get() +}} {{+ row.title.as_str() }}</text></svg>
+{%- if let Some(span) = row.plan %}
+<rect class="g-bar-plan" x="{{ crate::templates::gantt::x(span.from) }}" y="{{ y + 3 }}" width="{{ crate::templates::gantt::bar_width(span) }}" height="8"/>
+{%- if span.inverted %}
+<rect class="g-inverted" x="{{ crate::templates::gantt::x(span.from) }}" y="{{ y + 3 }}" width="{{ crate::templates::gantt::bar_width(span) }}" height="8"/>
+{%- endif %}
+{%- endif %}
+{%- if let Some(day) = row.plan_marker %}
+<circle class="g-marker-plan" cx="{{ crate::templates::gantt::mid(day) }}" cy="{{ y + 7 }}" r="5"/>
+{%- endif %}
+{%- if let Some(history) = row.history %}
+<rect class="g-bar-history" x="{{ crate::templates::gantt::x(history.span.from) }}" y="{{ y + 13 }}" width="{{ crate::templates::gantt::bar_width(history.span) }}" height="8"/>
+{%- if history.open %}
+<rect class="g-open" x="{{ crate::templates::gantt::x(history.span.from) }}" y="{{ y + 13 }}" width="{{ crate::templates::gantt::bar_width(history.span) }}" height="8"/>
+{%- endif %}
+{%- if history.span.inverted %}
+<rect class="g-inverted" x="{{ crate::templates::gantt::x(history.span.from) }}" y="{{ y + 13 }}" width="{{ crate::templates::gantt::bar_width(history.span) }}" height="8"/>
+{%- endif %}
+{%- endif %}
+{%- if let Some(day) = row.close_marker %}
+<rect class="g-marker-close" x="{{ crate::templates::gantt::mid(day) - 4 }}" y="{{ y + 13 }}" width="8" height="8"/>
+{%- endif %}
+{%- endfor %}
+{%- for release in view.releases %}
+{%- if let Some(day) = release.planned %}
+<line class="g-release-planned" x1="{{ crate::templates::gantt::mid(day) }}" y1="30" x2="{{ crate::templates::gantt::mid(day) }}" y2="{{ height }}"><title>{{ release.name.as_str() +}} planned</title></line>
+<text class="g-release-label" x="{{ crate::templates::gantt::mid(day) + 3 }}" y="40">{{ release.name.as_str() }}</text>
+{%- endif %}
+{%- if let Some(day) = release.released %}
+<line class="g-release-released" x1="{{ crate::templates::gantt::mid(day) }}" y1="30" x2="{{ crate::templates::gantt::mid(day) }}" y2="{{ height }}"><title>{{ release.name.as_str() +}} released</title></line>
+<text class="g-release-label" x="{{ crate::templates::gantt::mid(day) + 3 }}" y="40">{{ release.name.as_str() }}</text>
+{%- endif %}
+{%- endfor %}
+</svg>
+</div>
+{%- else %}
+<p class="notice">Nothing to show for these filters</p>
+{%- endif %}
+{%- endblock %}

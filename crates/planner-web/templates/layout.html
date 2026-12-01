@@ -1,0 +1,54 @@
+{%- import "macros.html" as m -%}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="csrf-token" content="{{ caller.csrf_token }}">
+<meta name="htmx-config" content="includeIndicatorCSS:false">
+<title>{% block title %}planner{% endblock %}</title>
+{%- if let Some(href) = crate::assets::asset_url("css/planner.css") %}
+<link rel="stylesheet" href="{{ href }}">
+{%- endif %}
+{%- if let Some(src) = crate::assets::asset_url("vendor/htmx-4.0.2.min.js") %}
+<script src="{{ src }}" defer></script>
+{%- endif %}
+{%- if let Some(src) = crate::assets::asset_url("vendor/Sortable-1.15.7.min.js") %}
+<script src="{{ src }}" defer></script>
+{%- endif %}
+{%- if let Some(src) = crate::assets::asset_url("js/planner.js") %}
+<script src="{{ src }}" defer></script>
+{%- endif %}
+</head>
+<body hx-headers:inherited='{"X-CSRF-Token": "{{ caller.csrf_token }}"}'>
+<header class="site-header">
+<a class="brand" href="/">planner</a>
+{%- if caller.is_admin %}
+<nav class="nav-admin" aria-label="Administration">
+<ul class="nav">
+<li><a href="/admin/projects">Projects</a></li>
+<li><a href="/admin/users">Users</a></li>
+<li><a href="/admin/audit">Audit log</a></li>
+</ul>
+</nav>
+{%- endif %}
+<nav class="nav-user" aria-label="Account">
+<ul class="nav">
+<li><a href="/profile">Profile</a></li>
+<li><a href="/tokens">CLI tokens</a></li>
+</ul>
+</nav>
+{%- let session_user = caller.user %}
+<span class="caller">{% call m::user(session_user) %}{% endcall %}</span>
+<form method="post" action="/auth/logout">
+<input type="hidden" name="csrf_token" value="{{ caller.csrf_token }}">
+<button type="submit" class="link">Sign out</button>
+</form>
+</header>
+{% block nav %}{% endblock %}
+<main>
+<div id="errors" aria-live="polite"></div>
+{% block content %}{% endblock %}
+</main>
+</body>
+</html>

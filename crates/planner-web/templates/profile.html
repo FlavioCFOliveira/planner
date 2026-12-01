@@ -1,0 +1,8 @@
+{%- extends "layout.html" -%}
+{%- block title %}{% if let Some(name) = profile.user.display %}{{ name }}{% else %}User #{{ profile.user.id.get() }}{% endif +%} - planner{% endblock -%}
+{%- block content %}
+<h1>{% if let Some(name) = profile.user.display %}{{ name }}{% else %}User #{{ profile.user.id.get() }}{% endif %}</h1>
+{%- let csrf_token = caller.csrf_token.as_str() %}
+{% include "fragments/profile.html" %}
+{% include "fragments/photo.html" %}
+{%- endblock %}

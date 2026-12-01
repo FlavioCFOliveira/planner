@@ -1,0 +1,15 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<section class="admin-project-new">
+<h2>New project</h2>
+<form id="admin-project-add" hx-post="/admin/projects" hx-target="#admin-project-rows" hx-swap="afterbegin">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<label for="admin-project-name">Name</label>
+<input type="text" id="admin-project-name" name="name" autocomplete="off">
+</form><label for="admin-project-owner-search">Owners: find a user</label>
+<input type="search" id="admin-project-owner-search" name="q" autocomplete="off" hx-get="/admin/user-search" hx-trigger="input changed delay:300ms" hx-target="#admin-project-owner-results">
+<div id="admin-project-owner-results"></div>
+<p class="toolbar"><button type="submit" form="admin-project-add">Create</button></p>
+</section>

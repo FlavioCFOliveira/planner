@@ -1,0 +1,12 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<tr>
+<td><a href="/projects/demo/sprints/1">S</a></td>
+<td>closed</td>
+<td>2026-11-02</td>
+<td>2026-11-15</td>
+<td></td>
+<td class="toolbar"></td>
+</tr>

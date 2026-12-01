@@ -1,0 +1,41 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<tr>
+<td><a href="/projects/demo">demo</a></td>
+<td>member</td>
+<td class="toolbar">
+<details class="confirm">
+<summary>Delete</summary>
+<p>Deleting the project drops its database and removes every role and token permission on it.</p>
+<form hx-delete="/admin/projects/demo" hx-target="closest tr" hx-swap="outerHTML">
+<button type="submit" class="danger">Delete demo</button>
+</form>
+</details>
+</td>
+</tr><tr>
+<td><a href="/projects/website">website</a></td>
+<td>owner</td>
+<td class="toolbar">
+<details class="confirm">
+<summary>Delete</summary>
+<p>Deleting the project drops its database and removes every role and token permission on it.</p>
+<form hx-delete="/admin/projects/website" hx-target="closest tr" hx-swap="outerHTML">
+<button type="submit" class="danger">Delete website</button>
+</form>
+</details>
+</td>
+</tr><tr>
+<td><a href="/projects/ops">ops</a></td>
+<td>viewer</td>
+<td class="toolbar">
+<details class="confirm">
+<summary>Delete</summary>
+<p>Deleting the project drops its database and removes every role and token permission on it.</p>
+<form hx-delete="/admin/projects/ops" hx-target="closest tr" hx-swap="outerHTML">
+<button type="submit" class="danger">Delete ops</button>
+</form>
+</details>
+</td>
+</tr><tr class="pager"><td colspan="3"><button type="button" class="secondary" hx-get="/admin/projects" hx-vals='{"after": "3"}' hx-target="closest tr" hx-swap="outerHTML">Load more</button><span class="htmx-indicator muted"> Loading…</span></td></tr>

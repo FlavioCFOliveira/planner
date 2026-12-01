@@ -1,0 +1,66 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="csrf-token" content="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<meta name="htmx-config" content="includeIndicatorCSS:false">
+<title>Releases - demo - planner</title><link rel="stylesheet" href="/static/planner.HASH.css"><script src="/static/htmx-4.0.2.min.HASH.js" defer></script><script src="/static/Sortable-1.15.7.min.HASH.js" defer></script><script src="/static/planner.HASH.js" defer></script></head>
+<body hx-headers:inherited='{"X-CSRF-Token": "dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM"}'>
+<header class="site-header">
+<a class="brand" href="/">planner</a><nav class="nav-user" aria-label="Account">
+<ul class="nav">
+<li><a href="/profile">Profile</a></li>
+<li><a href="/tokens">CLI tokens</a></li>
+</ul>
+</nav><span class="caller"><span class="user">Ana Silva</span></span>
+<form method="post" action="/auth/logout">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<button type="submit" class="link">Sign out</button>
+</form>
+</header><nav class="nav-project" aria-label="Project">
+<ul class="nav">
+<li class="project-name"><a href="/projects/demo">demo</a></li>
+<li><a href="/projects/demo/workitems">Work Items</a></li>
+<li><a href="/projects/demo/boards">Boards</a></li>
+<li><a href="/projects/demo/gantt">Gantt</a></li>
+<li><a href="/projects/demo/sprints">Sprints</a></li>
+<li><a href="/projects/demo/releases">Releases</a></li>
+<li><a href="/projects/demo/tags">Tags</a></li>
+<li><a href="/projects/demo/audit">Audit log</a></li>
+<li><a href="/projects/demo/members">Members</a></li>
+</ul>
+</nav><main>
+<div id="errors" aria-live="polite"></div><h1>Releases</h1><p class="toolbar"><button type="button" hx-get="/projects/demo/releases/new" hx-target="#release-form-slot" hx-swap="innerHTML">New Release</button></p>
+<div id="release-form-slot"></div><table class="releases">
+<thead><tr><th>Name</th><th>Description</th><th>Planned</th><th>Released</th><th></th></tr></thead>
+<tbody id="release-rows"><tr>
+<td><a href="/projects/demo/releases/1">1.0.0</a></td>
+<td>First release.</td>
+<td>2026-12-15</td>
+<td><span class="muted">unreleased</span></td>
+<td class="toolbar"><button type="button" class="secondary" hx-get="/projects/demo/releases/1/edit" hx-target="closest tr" hx-swap="outerHTML">Edit</button><form class="release-action" hx-post="/projects/demo/releases/1/release" hx-target="closest tr" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<label for="release-date-1">Release date</label>
+<input type="date" id="release-date-1" name="releaseddt">
+<button type="submit">Release</button>
+</form><details class="confirm">
+<summary>Delete</summary>
+<form hx-delete="/projects/demo/releases/1" hx-target="closest tr" hx-swap="outerHTML">
+<button type="submit" class="danger">Delete this Release</button>
+</form>
+</details></td>
+</tr><tr>
+<td><a href="/projects/demo/releases/2">0.9.0</a></td>
+<td></td>
+<td>2026-11-20</td>
+<td>2026-11-21</td>
+<td class="toolbar"></td>
+</tr></tbody>
+</table></main>
+</body>
+</html>

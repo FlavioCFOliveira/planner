@@ -1,0 +1,6 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<tr>
+<td><span class="user">Rui Costa</span></td><td>member</td></tr>

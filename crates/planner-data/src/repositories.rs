@@ -67,10 +67,13 @@ pub trait IUserRepository<B: IDataBackend>:
     ) -> impl Future<Output = Result<Vec<User>, DataError>> + Send;
 
     /// Active users whose `name`, `displayname` or `email` contains `term`, ignoring case and
-    /// diacritics, ordered by the name to display then id, at most `limit` rows (web-api.md User
-    /// search; FR-ACC-019, FR-ACC-020). Each row is the user id and the name to display
-    /// (`displayname`, else `name`; `None` when both are NULL). `term` is the trimmed search
-    /// term; the data layer escapes it. Refuses `limit` = 0 (LA19).
+    /// diacritics, ordered by the name to display (`displayname`, else `name`, else
+    /// `User #<id>`) ignoring case and diacritics, ties by ascending id, at most `limit` rows
+    /// (web-api.md User search; FR-ACC-020, FR-IDN-030). Serves both the project search and
+    /// the administrator search (FR-ACC-019, FR-ACC-021). Each row is the user id and the name
+    /// to display (`displayname`, else `name`; `None` when both are NULL, even though the row
+    /// is ordered as `User #<id>`; FR-IDN-031). `term` is the trimmed search term; the data
+    /// layer escapes it. Refuses `limit` = 0 (LA19).
     fn search_by_display_name(
         &self,
         tx: Option<&mut B::Tx<'_>>,

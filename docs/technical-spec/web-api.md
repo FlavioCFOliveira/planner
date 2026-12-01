@@ -1,7 +1,7 @@
 ---
 title: WEB API
 status: draft
-last-reviewed: 2026-11-30
+last-reviewed: 2026-12-01
 related: [architecture.md, security.md, cli.md, data-integrity-and-concurrency.md, database-schema.md, ../functional-spec/cli.md, ../functional-spec/cli-authentication.md, ../functional-spec/actors-and-roles.md]
 ---
 
@@ -21,6 +21,7 @@ REST over HTTPS (NFR-ARCH-003), JSON, under `/api/v1`. It serves the CLI and oth
 | W4 | Date-times RFC 3339 UTC with `Z`; dates `YYYY-MM-DD`; colours `#RRGGBB` upper case on output. | FR-PLT-005, NFR-DATA-001, FR-TAG-013, FR-TAG-015; [S39]. | U |
 | W5 | `/api/v1` contains exactly the operations FR-CLI-005 gives the CLI. WEBSITE-only operations (FR-CLI-006, FR-AUTH-017, FR-IDN-007) are WEBSITE routes, not API resources. | FR-AUTH-024 holds by construction: no token can reach an excluded operation. | B |
 | W6 | Projects are addressed by name in paths. | Names are unique and immutable (FR-PRJ-006, FR-PRJ-007) and are what agents know. | B |
+| W7 | The WEBSITE routes mirror the `/api/v1` resource paths without the prefix, plus the WEBSITE-only routes, as listed in [WEBSITE routes](#website-routes): pages for lists and details, create and edit forms as htmx fragments at `…/new` and `…/{id}/edit`, home `/` = the readable projects. The administrator user search (FR-ACC-021) is WEBSITE-only. | One path per resource for both interfaces; W5 keeps the WEBSITE-only operations out of `/api/v1`. | U (2026-12-01) |
 
 ## Authentication
 
@@ -38,7 +39,7 @@ Every request carries `Authorization: Bearer <token>` and `X-Device-Id` ([securi
 | Colour | Input `#RRGGBB` in either case; output upper case. | U |
 | Absent optional value | `null`, never `""` (FR-PLT-006). | B |
 | Update | `PATCH`: an omitted member is unchanged; `null` clears an optional member. Text is trimmed before validation (FR-PLT-006). System fields (`id`, `closeddt`, `author`, `createddt`, `editeddt`) are refused as input (FR-WI-013, FR-CMT-011). | B |
-| Users | A user is designated by the user `id` (`users.id`, FR-IDN-025, FR-IDN-026): member `user`, comment `author`, audit `user`, search results. Wherever a user appears, the body gives `id` and `display` (FR-IDN-021). The IdP subject (`idp_subject`) is never returned by any `/api/v1` resource (FR-IDN-027). | U |
+| Users | A user is designated by the user `id` (`users.id`, FR-IDN-025, FR-IDN-026): member `user`, comment `author`, audit `user`, search results. Wherever a user appears, the body gives `id` and `display` (FR-IDN-021); `display` is `null` when the user has neither `displayname` nor `name`, with no text substituted (FR-IDN-031). The IdP subject (`idp_subject`) is never returned by any `/api/v1` resource (FR-IDN-027). | U |
 
 ## Pagination
 
@@ -57,10 +58,29 @@ Cards are ordered by `(position, work_item_id)` (FR-KBN-015), not by id. (U)
 - `GET /projects/{p}/boards/{id}/columns/{column_id}/cards?after=<wiid>&limit=N` returns the following page. The server reads the card `(column_id, after)` to obtain its `(position, work_item_id)` and returns the cards after it in that order (`ix_board_cards_order`). `limit` follows [Pagination](#pagination).
 - If the card named by `after` is no longer in the column, the request is refused with 409 `BOARD_CURSOR_STALE` (B); the client restarts from the first page.
 - Sprint and Release filters apply to every page.
+- `PUT /projects/{p}/boards/{id}/columns/{column_id}/order` names any subset of the column's cards in their new relative order: those cards exchange among themselves the positions they already occupy, and every other card keeps its position. A card not in the column, or a card named twice, refuses the whole request with 400 `VALIDATION_FAILED` (FR-KBN-025). The rule is the same for `/api/v1` and the WEBSITE. (U, 2026-12-01)
 
 ## Errors
 
 Problem members: `type` omitted (it then means `about:blank` [S38 §3.1]), `title` (HTTP reason phrase), `status`, `detail` (one human sentence), `code`, `requirement` (when a requirement applies), `request_id`, and for validation `errors`: `[{"field", "code", "requirement"}]`. The CLI maps statuses to exit codes ([cli.md](cli.md#exit-codes)). Mapping and codes: B, within the user's decision W2.
+
+### Field-error codes
+
+The `code` of each `errors` entry of a `VALIDATION_FAILED` response is one of this closed set (U, 2026-12-01). `requirement` is always set: the requirement of the field's rule, or of FR-PLT-006 for a value empty after trimming. Where a value type serves several fields (`Name200`, `LongText`), the business layer cites the requirement of the field refused. The business layer emits exactly these codes (`BusinessError`); the WEBSITE derives each field's message from `code` and `requirement` ([WEBSITE routes](#website-routes), Refusals). The domain kinds are those of `planner-domain`: `ValueRule` of `ValueError` and the field-level variants of `EntityError`.
+
+| `code` | Meaning | Comes from |
+|--------|---------|------------|
+| `REQUIRED` | A required value is missing, or text is empty after trimming | `ValueRule::Missing`; `EntityError::TokenWithoutGrant` (DM6) |
+| `TOO_LONG` | Longer than the type's maximum (code points, or bytes for `LongText`) | `ValueRule::TooLong` |
+| `TOO_SHORT` | A search term shorter than 2 code points after trimming | the user searches (FR-ACC-020, FR-ACC-021); no domain kind |
+| `MALFORMED` | Not of the form the type requires (character set, pattern, colour, e-mail, date or date-time format) | `ValueRule::Malformed`; an input the business layer cannot parse in its documented format ([Representation](#representation), [WEBSITE routes](#website-routes)) |
+| `OUT_OF_RANGE` | A number or position outside the allowed range | `ValueRule::OutOfRange`; `EntityError::BoardColumnIndexOutOfRange` (FR-KBN-023) |
+| `END_BEFORE_START` | An end date earlier than its start date | `EntityError::SprintEndBeforeStart` (FR-SPR-017) |
+| `REPEATED` | An entry given twice in a list | `EntityError::TokenDuplicateGrant` (FR-AUTH-006); a card named twice in a reorder (FR-KBN-025) |
+| `NOT_A_PERMUTATION` | A column order that is not a permutation of the board's tag columns | `EntityError::BoardOrderNotPermutation` (FR-KBN-023) |
+| `NOT_IN_COLUMN` | A reorder names a card that is not in the column | FR-KBN-025; no domain kind |
+
+The other `EntityError` variants are not field errors: those with a code in [Business-rule codes](#business-rule-codes) map to it (409); `BoardColumnNotOnBoard` maps to `NOT_FOUND` and `TokenExpiryOutOfRange` to `INTERNAL` ([domain-model.md](domain-model.md#construction-and-change)). `ProjectInvalidTransition` and `SessionTouchBeforeCreation` arise only from system code paths, so they are defects: `INTERNAL` (500), logged at ERROR as LA22 states ([layered-architecture.md](layered-architecture.md#decisions)) (U, 2026-12-01).
 
 ### Status mapping
 
@@ -183,6 +203,92 @@ Prefix `/api/v1`; `{p}` = project name. Level per FR-AUTH-018: **R** = `read`, *
 | `/users/{id}` | GET: `id` and `display` (FR-IDN-021) | any valid token | — | FR-AUTH-027 |
 | `/users/{id}/photo` | GET | any valid token | — | FR-AUTH-027 ([architecture.md](architecture.md#user-photo-storage)) |
 
+## WEBSITE routes
+
+W7. The WEBSITE is session-authenticated ([security.md](security.md#website-sessions)) and calls the services in-process ([architecture.md](architecture.md#decisions) A6). (U, 2026-12-01)
+
+| Aspect | Rule |
+|--------|------|
+| Paths and methods | A route that mirrors a [resource map](#resource-map) path has its parameters, methods, level and role. A write submits to the resource itself with the method of the resource map. htmx sends every `PUT`, `PATCH` and `DELETE`. |
+| Pages | A list or a detail is a page (`GET`). A page whose list is paged returns, for an htmx request (`HX-Request: true` [S86]) carrying `after`, the fragment of the following rows; such pages send `Vary: HX-Request` [S86]. |
+| Forms | A create form is a fragment at `GET …/new`; an edit form is a fragment at `GET …/{id}/edit`. Each has the level and role of the write it submits to. Delete confirmations and action forms (Release date, tag application, membership role) are part of the page or fragment that offers them. |
+| Request bodies | Every WEBSITE write sends `application/x-www-form-urlencoded`, including the board card move (`wiid`, `from`, `to`) and column order requests that `planner.js` sends; the column order is the repeated field `wiid`, in the new order. The board create and configuration forms send the tag columns as the repeated field `tag`, in column order; `planner.js` reorders, adds and removes them in the form before submission. The photo routes send `multipart/form-data` with the file in the field `photo`. `POST /tokens` sends `deviceid`, `expiry` (days) and the repeated pair `project`, `level`, one pair per listed project, in order, with no script; an empty `level` means the project is not covered, and the business layer ignores that pair (U, 2026-12-01). `POST /admin/projects` sends `name` and the repeated field `owner` (user ids). Date-times are entered with `<input type="datetime-local" step="1">`, labelled "UTC", whose value `YYYY-MM-DDTHH:MM:SS` (seconds kept) is a UTC date-time; dates with `<input type="date">` (`YYYY-MM-DD`). The presentation layer passes these values as strings and the business layer parses them (LA10); FR-PLT-008 governs display only. (U, 2026-12-01) |
+| Write responses | Success: the fragment that replaces the changed element; a deletion returns an empty body with 200, which htmx swaps in; the board move and order requests of `planner.js` return 204. `POST /projects/{p}/boards` returns 200 with `HX-Redirect: /projects/{p}/boards/{id}`, a full page load of the new board, since W7 pages are full pages (htmx ignores response headers on 3xx [S86]); `PATCH /projects/{p}/boards/{id}` returns the updated configuration fragment. `DELETE /projects/{p}/boards/{id}` returns 200 with `HX-Redirect: /projects/{p}/boards`, the project's board list. (U, 2026-12-01) |
+| Refusals | Every page has one fixed error area, `<div id="errors">`. The error fragment shows the `BusinessError`'s `detail`, and for `VALIDATION_FAILED` each refused field with its message, a text the presentation layer derives from the field error's `code` and `requirement` through a catalogue in `planner-web` (`BusinessError` and the `/api/v1` problem details carry no message member); then `code`, `requirement` when present, and `request_id` ([Errors](#errors)) (U, 2026-12-01). An error response carries the error fragment, the status of [Status mapping](#status-mapping) and `HX-Retarget: #errors`, which replaces the request's target before the swap [S86], so the request's own target is untouched; htmx 4 swaps 4xx and 5xx responses [S86]. `planner.js` puts the error fragment of a refused move or order into the same area. (U, 2026-12-01) |
+| Protocol mechanisms | P1–P9 as in [layered-architecture.md](layered-architecture.md#http-protocol-mechanisms): every non-`GET` route passes the CSRF checks (P4, [security.md](security.md#csrf)); P5 limits the photo routes to 2 MiB. |
+
+Level and role: **R**, **W** and the roles as in the [resource map](#resource-map); **A** = administrator (session); **S** = any session; **—** = no session.
+
+| Route | Methods | Response | Level | Serves |
+|-------|---------|----------|-------|--------|
+| `/` | GET | page: the readable projects (`ResultPage<ReadableProject, ProjectId>`) | S | FR-PRJ-001 |
+| `/projects` | GET | the page of `/` | S | FR-PRJ-001 |
+| `/projects/{p}` | GET / PATCH (`desc`) | page: project with `desc` / fragment | R / W `owner` | FR-PRJ-010 |
+| `/projects/{p}/edit` | GET | fragment: `desc` form | W `owner` | FR-PRJ-010 |
+| `/projects/{p}/members` | GET / POST (`user`, `role`) | page: members, add form, search / fragment: member row | R / W `owner` | FR-ACC-001, FR-ACC-009, FR-ACC-018 |
+| `/projects/{p}/members/{user_id}` | PATCH (`role`) / DELETE | fragment: member row / empty (U, 2026-12-01) | W `owner` | FR-ACC-009, FR-ACC-014 |
+| `/projects/{p}/user-search` | GET (`q`) | fragment: `UserSearchResult` | R `owner` | FR-ACC-019, FR-ACC-020 |
+| `/projects/{p}/workitems` | GET (`sprint`, `release`, `parent`, `after`, `limit`, `order`) / POST | page: list and filters / fragment: row | R / W | FR-VIEW-002, FR-VIEW-006, FR-WI-002…005 |
+| `/projects/{p}/workitems/new` | GET | fragment: create form | W | FR-WI-002…005 |
+| `/projects/{p}/workitems/{id}` | GET / PATCH, DELETE | page: `WorkItemDetail` with tags, links, children and comments / fragment | R / W | FR-WI-020, FR-WI-022 |
+| `/projects/{p}/workitems/{id}/edit` | GET | fragment: edit form | W | FR-WI-022 |
+| `/projects/{p}/workitems/{id}/close`, `/reopen` | POST | fragment: Work Item | W | FR-WI-007, FR-WI-008 |
+| `/projects/{p}/workitems/{id}/tags/{tag_id}` | PUT, DELETE | fragment: the Work Item's tags | W | FR-TAG-005, FR-TAG-006 |
+| `/projects/{p}/workitems/{id}/blocks/{blocked_id}` | PUT, DELETE | fragment: the Work Item's blocking links | W | FR-WI-009, FR-WI-017, FR-WI-023 |
+| `/projects/{p}/workitems/{id}/comments` | GET (`after`, `limit`) / POST | fragment: comment page / fragment: comment | R / W | FR-CMT-002, FR-CMT-004 |
+| `/projects/{p}/workitems/{id}/comments/new` | GET | fragment: comment form | W | FR-CMT-004, FR-CMT-005 |
+| `/projects/{p}/comments/{id}` | GET / PATCH, DELETE | fragment: comment | R / W per [resource map](#resource-map) | FR-CMT-006, FR-CMT-007, FR-CMT-010 |
+| `/projects/{p}/comments/{id}/edit` | GET | fragment: text form | as PATCH | FR-CMT-006, FR-CMT-008 |
+| `/projects/{p}/tags` | GET / POST | page: `ResultPage<Tag, TagId>` with "Load more" / fragment: tag row | R / W | FR-TAG-001…011 |
+| `/projects/{p}/tags/new` | GET | fragment: create form | W | FR-TAG-002 |
+| `/projects/{p}/tags/{id}` | GET / PATCH, DELETE | fragment: tag row | R / W | FR-TAG-009, FR-TAG-010 |
+| `/projects/{p}/tags/{id}/edit` | GET | fragment: edit form | W | FR-TAG-009 |
+| `/projects/{p}/sprints` | GET / POST | page / fragment: Sprint | R / W | FR-SPR-002…006 |
+| `/projects/{p}/sprints/new` | GET | fragment: create form | W | FR-SPR-003 |
+| `/projects/{p}/sprints/{id}` | GET / PATCH, DELETE | page / fragment | R / W | FR-SPR-021…023 |
+| `/projects/{p}/sprints/{id}/edit` | GET | fragment: edit form | W | FR-SPR-022 |
+| `/projects/{p}/sprints/{id}/activate`, `/close` | POST | fragment: Sprint | W | FR-SPR-007…009 |
+| `/projects/{p}/releases` | GET / POST | page / fragment: Release | R / W | FR-REL-002 |
+| `/projects/{p}/releases/new` | GET | fragment: create form | W | FR-REL-002 |
+| `/projects/{p}/releases/{id}` | GET / PATCH, DELETE | page / fragment | R / W | FR-REL-016, FR-REL-019, FR-REL-020 |
+| `/projects/{p}/releases/{id}/edit` | GET | fragment: edit form | W | FR-REL-019 |
+| `/projects/{p}/releases/{id}/release` | POST (`releaseddt`) | fragment: Release | W | FR-REL-004, FR-REL-005, FR-REL-013 |
+| `/projects/{p}/boards` | GET / POST | page: `ResultPage<Board, BoardId>` with "Load more" / fragment | R / W `owner` | FR-KBN-001, FR-KBN-016 |
+| `/projects/{p}/boards/new` | GET | fragment: create form (name, ordered tags) | W `owner` | FR-KBN-016, FR-KBN-022 |
+| `/projects/{p}/boards/{id}` | GET (`sprint`, `release`) / PATCH, DELETE | page: `BoardView` / fragment | R / W `owner` | FR-KBN-002…006, FR-KBN-018, FR-KBN-023 |
+| `/projects/{p}/boards/{id}/edit` | GET | fragment: board configuration form | W `owner` | FR-KBN-003, FR-KBN-016, FR-KBN-023 |
+| `/projects/{p}/boards/{id}/columns/{column_id}/cards` | GET (`sprint`, `release`, `after`, `limit`) | fragment: next card page | R | FR-KBN-015, [Board column pages](#board-column-pages) |
+| `/projects/{p}/boards/{id}/moves` | POST (`wiid`, `from`, `to`) | 204 | W | UC-KBN-001 |
+| `/projects/{p}/boards/{id}/columns/{column_id}/order` | PUT (ordered `wiid` list) | 204 | W | FR-KBN-015 |
+| `/projects/{p}/gantt` | GET (`sprint`, `release`) | page: `GanttView` | R | FR-VIEW-003…018 |
+| `/projects/{p}/audit` | GET (`after`, `limit`, `order`) | page | R | FR-AUD-010, FR-AUD-012 |
+| `/users/{id}` | GET | fragment: `UserCard` | S | FR-IDN-021, FR-IDN-030 (the read of FR-AUTH-027) |
+| `/users/{id}/photo` | GET | `image/webp`, or 404 without a photo | S | FR-IDN-006 ([architecture.md](architecture.md#user-photo-storage)). `/api/v1/users/{id}/photo` ignores cookies ([Authentication](#authentication)). |
+| `/profile` | GET / PATCH (`name`, `email`, `displayname`) | page: own `ProfileView` / fragment | S | FR-IDN-006…008, FR-IDN-022 |
+| `/profile/edit` | GET | fragment: profile form | S | FR-IDN-007 |
+| `/profile/photo` | PUT (`multipart/form-data`), DELETE | fragment: photo | S | FR-IDN-006, FR-IDN-007 |
+| `/tokens` | GET / POST | page: `ResultPage<TokenView, TokenId>` / fragment: one-time display of the secret | S | FR-AUTH-001…009, FR-AUTH-017 |
+| `/tokens/new` | GET | fragment: issue form from `TokenIssueChoices` | S | FR-AUTH-006, FR-AUTH-009 |
+| `/tokens/{id}/revoke` | POST | fragment: token row | S (own token) | FR-AUTH-004, FR-AUTH-005, FR-AUTH-028 |
+| `/admin/projects` | GET / POST (`name`, owner user ids) | page / fragment: project row | A | FR-PRJ-008, FR-ACC-015 |
+| `/admin/projects/new` | GET | fragment: create form with the owner search | A | FR-ACC-015, FR-ACC-021 |
+| `/admin/projects/{p}` | DELETE | empty | A | FR-PRJ-008, FR-PRJ-009 |
+| `/admin/user-search` | GET (`q`) | fragment: `UserSearchResult` | A | FR-ACC-021 ([below](#user-search)) |
+| `/admin/users` | GET (`after`, `limit`) | page: `ResultPage<AdminUserView, UserId>` | A | FR-ACC-007, FR-ACC-013 |
+| `/admin/users/{id}` | GET / PATCH (`name`, `email`, `displayname`) | page: the user's `ProfileView` / fragment | A | FR-IDN-007 |
+| `/admin/users/{id}/edit` | GET | fragment: profile form | A | FR-IDN-007 |
+| `/admin/users/{id}/photo` | PUT (`multipart/form-data`), DELETE | fragment: photo | A | FR-IDN-006, FR-IDN-007 |
+| `/admin/users/{id}/deactivate`, `/reactivate` | POST | fragment: user row | A | FR-IDN-010, FR-IDN-015 |
+| `/admin/users/{id}/admin` | PUT, DELETE | fragment: user row | A | FR-ACC-013, FR-ACC-016 |
+| `/admin/audit` | GET (`after`, `limit`, `order`) | page: central audit log | A | FR-AUD-011, FR-AUD-012 |
+| `/static/{name}` | GET | asset | — | [architecture.md](architecture.md#decisions) A5 |
+| `/auth/login`, `/auth/callback`, `/auth/logout` | as in [security.md](security.md#oidc-login), [security.md](security.md#website-sessions) | redirect | as stated there | FR-IDN-001, FR-IDN-002 |
+| `/health`, `/ready` | GET | P9 | — | O3 |
+
+Applying a tag: one `hx-put` button per project tag not yet applied to the Work Item, each with its own `…/tags/{tag_id}` URL; no `<select>`, no script. (U, 2026-12-01)
+
+Creating a blocking link: the form carries the URL template of `PUT /projects/{p}/workitems/{id}/blocks/{blocked_id}` in a `data-*` attribute; `planner.js` substitutes the typed Work Item id (as `{id}` when the Work Item shown is the blocked one, as `{blocked_id}` otherwise) and sends the `PUT` with the `X-CSRF-Token` header. The API path is kept. (U, 2026-12-01)
+
 ## User search
 
 Requirements: FR-ACC-019 (who, active users only, result `id` and name to display), FR-ACC-020 (substring, case and diacritics ignored, trimmed term of ≥ 2 code points, order by name to display with a fixed tie order, first 20 results, indication of more). The identifier returned is the user `id` (`users.id`, FR-IDN-025), the one membership operations take (FR-IDN-026). `idp_subject` is never selected (FR-IDN-027). Response: `{"items": [{"id", "display"}, …], "more": true|false}`.
@@ -194,7 +300,7 @@ WHERE is_deactivated = 0
   AND (   name        COLLATE utf8mb4_uca1400_ai_ci LIKE ? ESCAPE '!'
        OR displayname COLLATE utf8mb4_uca1400_ai_ci LIKE ? ESCAPE '!'
        OR email       COLLATE utf8mb4_uca1400_ai_ci LIKE ? ESCAPE '!')
-ORDER BY COALESCE(displayname, name, '') COLLATE utf8mb4_uca1400_ai_ci, id
+ORDER BY COALESCE(displayname, name, CONCAT('User #', id)) COLLATE utf8mb4_uca1400_ai_ci, id
 LIMIT 21;
 ```
 
@@ -203,8 +309,9 @@ LIMIT 21;
 | Collation | The columns are `utf8mb4_nopad_bin` (D3), which compares exactly. The `COLLATE utf8mb4_uca1400_ai_ci` clause gives the case- and accent-insensitive comparison; that collation exists in 11.8, where it is the server default [S1]. Confirmed by local test [S58]: `'Versão'` matches `%versao%`, `'ANA SILVA'` matches `%ana s%`, `'José Ribeiro'` matches `%jose%` and `%ribe%`, full-width `'Ｊｏｓé'` matches `%jose%`, and `!_` matches only a literal `_`. `LIKE` compares character by character, unlike `=`: `'Straße'` does not match `%strasse%` but matches `%ße%` [S58]. FR-ACC-020 requires insensitivity to letter case and diacritics only; `ß` versus `ss` is neither, so the divergence is compatible. |
 | Parameter | `%` + term + `%`, where `!`, `%` and `_` in the term are each prefixed with `!`. `!` is the escape character, so the backslash and `NO_BACKSLASH_ESCAPES` play no part. The term is a bound parameter, never spliced into SQL. (B) |
 | Short term | Fewer than 2 code points after trimming: 400 `VALIDATION_FAILED` citing FR-ACC-020. |
-| Order and `more` | Ordered by the name to display (`displayname`, else `name`, FR-IDN-021) under the same `ai_ci` collation, ties by ascending user `id`, which never changes (FR-ACC-020, FR-IDN-025). A profile with neither value sorts as the empty string. `LIMIT 21`: the service returns the first 20 rows and sets `more` when a 21st exists. |
+| Order and `more` | Ordered by the name to display (`displayname`, else `name`, FR-IDN-021) under the same `ai_ci` collation, ties by ascending user `id`, which never changes (FR-ACC-020, FR-IDN-025). A profile with neither value sorts as `User #<id>` (FR-ACC-020, FR-IDN-030) and is returned with `display` `null` (FR-IDN-031); confirmed by local test [S89] (U, 2026-12-01). `LIMIT 21`: the service returns the first 20 rows and sets `more` when a 21st exists. |
 | Display | The display name is computed in the query; `name` and `email` are never returned. |
+| Administrator search | FR-ACC-021: the same query, rules and response, without a project; WEBSITE-only, under `/admin/…` ([above](#website-routes)), for administrators only ([security.md](security.md#authorisation)). |
 | Cost | A leading `%` prevents index use, so each search scans `users`: ≥ 500 rows at NFR-PERF-001. Acceptable: the search is not a simple operation (NFR-PERF-004), runs only for owners and administrators, and is rate-limited ([security.md](security.md#rate-limiting)). |
 
 ## Index coverage

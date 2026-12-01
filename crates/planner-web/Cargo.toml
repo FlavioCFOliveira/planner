@@ -15,3 +15,27 @@ workspace = true
 planner-domain.workspace = true
 planner-business-contracts.workspace = true
 planner-api-types.workspace = true
+askama.workspace = true
+axum.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+insta.workspace = true
+html5ever.workspace = true
+markup5ever_rcdom.workspace = true
+time.workspace = true
+tower = { workspace = true, features = ["util"] }
+sha2.workspace = true
+flate2.workspace = true
+brotli.workspace = true
+criterion.workspace = true
+dhat.workspace = true
+
+[build-dependencies]
+sha2.workspace = true
+brotli.workspace = true
+flate2.workspace = true
+
+[[bench]]
+name = "render"
+harness = false

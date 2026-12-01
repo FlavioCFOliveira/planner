@@ -34,7 +34,8 @@ In scope:
 
 - FR-PLT-005: All date-times SHALL be in UTC. Date-only fields SHALL be interpreted as UTC calendar dates, and "the current date" SHALL be the current UTC date. Persistence in UTC is governed separately by NFR-DATA-001.
 - FR-PLT-006: Before validating and storing a text value entered by a user, the system SHALL remove its leading and trailing whitespace, where whitespace is any character with the Unicode `White_Space` property (see [glossary.md](glossary.md#whitespace)). A required text field that is empty after this removal SHALL be treated as missing. An optional text field that is empty after this removal SHALL be treated as absent (cleared) and SHALL NOT be stored as an empty string. Length limits SHALL be counted in Unicode code points on the trimmed value. Values copied from the Identity Provider are exempt (FR-IDN-023).
-- FR-PLT-007: The WEBSITE and the CLI SHALL display every date-time in UTC and SHALL mark it as UTC. This is a presentation rule; it does not affect NFR-DATA-001.
+- FR-PLT-007: The WEBSITE and the CLI SHALL display every date-time in UTC and SHALL mark it as UTC. This is a presentation rule; it does not affect NFR-DATA-001. The WEBSITE formats are set by FR-PLT-008.
+- FR-PLT-008: The WEBSITE SHALL display every date-time in the format `YYYY-MM-DD HH:MM:SS UTC`, where `HH` is the hour on the 24-hour clock, and every date-only value in the format `YYYY-MM-DD`. This is a presentation rule; it does not affect NFR-DATA-001.
 
 ## Non-Functional Requirements
 
@@ -48,6 +49,11 @@ In scope:
 - NFR-PERF-003: Under the load of NFR-PERF-002, with the users and projects of NFR-PERF-001 and the data volume of NFR-PERF-005, the WEB API SHALL answer every simple operation (NFR-PERF-004) with a 95th-percentile latency below 200 ms. Latency SHALL be measured at the server, from the receipt of a request to the sending of its response, and SHALL exclude network transit to and from the client.
 - NFR-PERF-004: A simple operation is any WEB API operation that acts on a single object: reading, creating, modifying, closing, reopening or deleting a single Work Item, comment, tag, Sprint or Release, where that object supports the operation; activating or closing a single Sprint; releasing a single Release; and moving a single card on a Kanban board. List and filter operations are not simple operations; NFR-PERF-003 sets no latency target for them.
 - NFR-PERF-005: NFR-PERF-003 SHALL be verified with every project holding 10,000 Work Items, 100,000 comments and 500,000 project audit log entries.
+
+## Acceptance Criteria
+
+- Given a Work Item closed at 14:05:09 UTC on 30 November 2026, when its `closeddt` is shown on the WEBSITE, then it reads `2026-11-30 14:05:09 UTC`.
+- Given a Work Item with `planstart` 1 December 2026, when it is shown on the WEBSITE, then `planstart` reads `2026-12-01`.
 
 ## Glossary References
 

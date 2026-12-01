@@ -1,0 +1,11 @@
+<section class="project-desc">
+<h2>Description</h2>
+{%- if let Some(desc) = settings.desc %}
+<div class="desc">{{ desc.as_str() }}</div>
+{%- else %}
+<p class="muted">No description.</p>
+{%- endif %}
+{%- if project.can_manage_settings %}
+<p class="toolbar"><button type="button" class="secondary" hx-get="/projects/{{ project.name.as_str() }}/edit" hx-target="closest .project-desc" hx-swap="outerHTML">Edit description</button></p>
+{%- endif %}
+</section>

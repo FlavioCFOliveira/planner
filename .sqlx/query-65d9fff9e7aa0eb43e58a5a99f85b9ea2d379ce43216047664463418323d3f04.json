@@ -1,6 +1,6 @@
 {
   "db_name": "MySQL",
-  "query": "SELECT id AS `id: u32`, COALESCE(displayname, name) AS display FROM `planner`.`users` WHERE is_deactivated = 0 AND (   name        COLLATE utf8mb4_uca1400_ai_ci LIKE ? ESCAPE '!' OR displayname COLLATE utf8mb4_uca1400_ai_ci LIKE ? ESCAPE '!' OR email       COLLATE utf8mb4_uca1400_ai_ci LIKE ? ESCAPE '!') ORDER BY COALESCE(displayname, name, '') COLLATE utf8mb4_uca1400_ai_ci, id LIMIT ?",
+  "query": "SELECT id AS `id: u32`, COALESCE(displayname, name) AS display FROM `planner`.`users` WHERE is_deactivated = 0 AND (   name        COLLATE utf8mb4_uca1400_ai_ci LIKE ? ESCAPE '!' OR displayname COLLATE utf8mb4_uca1400_ai_ci LIKE ? ESCAPE '!' OR email       COLLATE utf8mb4_uca1400_ai_ci LIKE ? ESCAPE '!') ORDER BY COALESCE(displayname, name, CONCAT('User #', id)) COLLATE utf8mb4_uca1400_ai_ci, id LIMIT ?",
   "describe": {
     "columns": [
       {
@@ -39,5 +39,5 @@
       true
     ]
   },
-  "hash": "81e1e8a599eed52ff2d2a5147ccbd44382522561020065941cdc36c79e034bf5"
+  "hash": "65d9fff9e7aa0eb43e58a5a99f85b9ea2d379ce43216047664463418323d3f04"
 }

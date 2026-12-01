@@ -1,0 +1,12 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<li class="comment" id="comment-1">
+<p class="comment-meta"><span class="badge">DECISION</span> <span class="user">Ana Silva</span> <span class="muted">2026-11-30 14:05:09 UTC</span></p>
+<div class="comment-text">Use the authorization code flow.</div><div class="toolbar"><button type="button" class="secondary" hx-get="/projects/demo/comments/1/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><details class="confirm">
+<summary>Delete</summary>
+<form hx-delete="/projects/demo/comments/1" hx-target="closest li" hx-swap="outerHTML">
+<button type="submit" class="danger">Delete this comment</button>
+</form>
+</details></div></li>

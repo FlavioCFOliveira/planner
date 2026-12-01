@@ -1,0 +1,37 @@
+{%- import "macros.html" as m -%}
+<tr>
+<td><a href="/admin/users/{{ view.user.id.get() }}">{% call m::user(view.user) %}{% endcall %}</a></td>
+<td>{% if view.is_admin %}administrator{% else %}<span class="muted">no</span>{% endif %}</td>
+<td>{% if view.is_deactivated %}deactivated{% else %}active{% endif %}</td>
+<td class="toolbar">
+{%- if view.can_deactivate %}
+<details class="confirm">
+<summary>Deactivate</summary>
+<form hx-post="/admin/users/{{ view.user.id.get() }}/deactivate" hx-target="closest tr" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<button type="submit" class="danger">Deactivate this user</button>
+</form>
+</details>
+{%- endif %}
+{%- if view.can_reactivate %}
+<form hx-post="/admin/users/{{ view.user.id.get() }}/reactivate" hx-target="closest tr" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<button type="submit">Reactivate</button>
+</form>
+{%- endif %}
+{%- if view.can_grant_admin %}
+<form hx-put="/admin/users/{{ view.user.id.get() }}/admin" hx-target="closest tr" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<button type="submit" class="secondary">Make administrator</button>
+</form>
+{%- endif %}
+{%- if view.can_remove_admin %}
+<details class="confirm">
+<summary>Remove administrator</summary>
+<form hx-delete="/admin/users/{{ view.user.id.get() }}/admin" hx-target="closest tr" hx-swap="outerHTML">
+<button type="submit" class="danger">Remove administrator status</button>
+</form>
+</details>
+{%- endif %}
+</td>
+</tr>

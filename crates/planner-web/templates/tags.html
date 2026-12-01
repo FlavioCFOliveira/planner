@@ -1,0 +1,16 @@
+{%- extends "layout.html" -%}
+{%- block title %}Tags - {{+ project.name.as_str() +}} - planner{% endblock -%}
+{%- block nav %}{% include "nav_project.html" %}{% endblock -%}
+{%- block content %}
+<h1>Tags</h1>
+{%- if project.can_write %}
+<p class="toolbar"><button type="button" hx-get="/projects/{{ project.name.as_str() }}/tags/new" hx-target="#tag-form-slot" hx-swap="innerHTML">New tag</button></p>
+<div id="tag-form-slot"></div>
+{%- endif %}
+<table class="tags">
+<thead><tr><th>Name</th><th>Value</th><th>Label</th><th>Colour</th><th>Description</th>{% if project.can_write %}<th></th>{% endif %}</tr></thead>
+<tbody id="tag-rows">
+{% include "fragments/tag_rows.html" %}
+</tbody>
+</table>
+{%- endblock %}

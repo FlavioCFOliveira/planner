@@ -1,0 +1,13 @@
+<nav class="nav-project" aria-label="Project">
+<ul class="nav">
+<li class="project-name"><a href="/projects/{{ project.name.as_str() }}">{{ project.name.as_str() }}</a></li>
+<li><a href="/projects/{{ project.name.as_str() }}/workitems">Work Items</a></li>
+<li><a href="/projects/{{ project.name.as_str() }}/boards">Boards</a></li>
+<li><a href="/projects/{{ project.name.as_str() }}/gantt">Gantt</a></li>
+<li><a href="/projects/{{ project.name.as_str() }}/sprints">Sprints</a></li>
+<li><a href="/projects/{{ project.name.as_str() }}/releases">Releases</a></li>
+<li><a href="/projects/{{ project.name.as_str() }}/tags">Tags</a></li>
+<li><a href="/projects/{{ project.name.as_str() }}/audit">Audit log</a></li>
+<li><a href="/projects/{{ project.name.as_str() }}/members">Members</a></li>
+</ul>
+</nav>

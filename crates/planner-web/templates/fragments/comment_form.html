@@ -1,0 +1,22 @@
+<form class="comment-form" hx-post="/projects/{{ project.name.as_str() }}/workitems/{{ wiid.get() }}/comments" hx-target="#comment-list" hx-swap="beforeend">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<label for="comment-kind">Type</label>
+<select id="comment-kind" name="kind">
+<option value="">Choose a type</option>
+{%- for (kind, _) in crate::templates::comments::COMMENT_KINDS %}
+<option value="{{ kind.as_db_str() }}">{{ kind.as_db_str() }}</option>
+{%- endfor %}
+</select>
+<label for="comment-text">Text</label>
+<textarea id="comment-text" name="text" rows="6"></textarea>
+<p class="toolbar"><button type="submit">Add comment</button></p>
+<details class="help">
+<summary>Comment types</summary>
+<dl>
+{%- for (kind, definition) in crate::templates::comments::COMMENT_KINDS %}
+<dt>{{ kind.as_db_str() }}</dt>
+<dd>{{ definition }}</dd>
+{%- endfor %}
+</dl>
+</details>
+</form>

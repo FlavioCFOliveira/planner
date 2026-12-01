@@ -1,0 +1,5 @@
+{%- import "macros.html" as m -%}
+{%- for token in page.items %}
+{% include "fragments/token_row.html" %}
+{%- endfor %}
+{% call m::pager("/tokens", page.next, 7) %}{% endcall %}

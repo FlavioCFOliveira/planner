@@ -1,0 +1,63 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="csrf-token" content="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<meta name="htmx-config" content="includeIndicatorCSS:false">
+<title>#1 A - demo - planner</title><link rel="stylesheet" href="/static/planner.HASH.css"><script src="/static/htmx-4.0.2.min.HASH.js" defer></script><script src="/static/Sortable-1.15.7.min.HASH.js" defer></script><script src="/static/planner.HASH.js" defer></script></head>
+<body hx-headers:inherited='{"X-CSRF-Token": "dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM"}'>
+<header class="site-header">
+<a class="brand" href="/">planner</a><nav class="nav-user" aria-label="Account">
+<ul class="nav">
+<li><a href="/profile">Profile</a></li>
+<li><a href="/tokens">CLI tokens</a></li>
+</ul>
+</nav><span class="caller"><span class="user">User #1</span></span>
+<form method="post" action="/auth/logout">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<button type="submit" class="link">Sign out</button>
+</form>
+</header><nav class="nav-project" aria-label="Project">
+<ul class="nav">
+<li class="project-name"><a href="/projects/demo">demo</a></li>
+<li><a href="/projects/demo/workitems">Work Items</a></li>
+<li><a href="/projects/demo/boards">Boards</a></li>
+<li><a href="/projects/demo/gantt">Gantt</a></li>
+<li><a href="/projects/demo/sprints">Sprints</a></li>
+<li><a href="/projects/demo/releases">Releases</a></li>
+<li><a href="/projects/demo/tags">Tags</a></li>
+<li><a href="/projects/demo/audit">Audit log</a></li>
+<li><a href="/projects/demo/members">Members</a></li>
+</ul>
+</nav><main>
+<div id="errors" aria-live="polite"></div><section class="wi-summary" id="wi-summary">
+<h1>#1 A</h1>
+<dl class="fields">
+<dt>Kind</dt><dd>task</dd>
+<dt>Description</dt><dd><div class="desc">To do.</div></dd>
+<dt>Parent</dt><dd><span class="muted">none</span></dd>
+<dt>Planned start</dt><dd></dd>
+<dt>Planned end</dt><dd></dd>
+<dt>Started</dt><dd></dd>
+<dt>Closed</dt><dd><span class="muted">open</span></dd>
+<dt>Sprint</dt><dd><span class="muted">none</span></dd>
+<dt>Release</dt><dd><span class="muted">none</span></dd>
+</dl></section><section class="wi-tags">
+<h2>Tags</h2><p class="muted">No tags.</p></section><section class="wi-blocks">
+<h2>Blocking links</h2>
+<h3>Blocked by</h3><p class="muted">None.</p><h3>Blocks</h3><p class="muted">None.</p></section><section class="wi-children">
+<h2>Children</h2>
+<table class="workitems">
+<thead><tr><th>Id</th><th>Kind</th><th>Title</th><th>Parent</th><th>Sprint</th><th>Release</th><th>Planned start</th><th>Planned end</th><th>State</th><th>Closed</th></tr></thead>
+<tbody></tbody>
+</table>
+</section><section class="comments" id="comments">
+<h2>Comments</h2>
+<ol class="comments" id="comment-list"></ol></section></main>
+</body>
+</html>

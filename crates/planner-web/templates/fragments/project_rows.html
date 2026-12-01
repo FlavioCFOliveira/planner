@@ -1,0 +1,8 @@
+{%- import "macros.html" as m -%}
+{%- for item in page.items %}
+<tr>
+<td><a href="/projects/{{ item.name.as_str() }}">{{ item.name.as_str() }}</a></td>
+<td>{% if let Some(role) = item.role %}{{ role.as_db_str() }}{% else %}<span class="muted">none</span>{% endif %}</td>
+</tr>
+{%- endfor %}
+{% call m::pager("/projects", page.next, 2) %}{% endcall %}

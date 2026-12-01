@@ -1,0 +1,7 @@
+<form class="project-desc" hx-patch="/projects/{{ project.name.as_str() }}" hx-target="this" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<h2>Description</h2>
+<label for="project-desc">Description</label>
+<textarea id="project-desc" name="desc" rows="6">{% if let Some(desc) = settings.desc %}{{ desc.as_str() }}{% endif %}</textarea>
+<p class="toolbar"><button type="submit">Save</button> <a href="/projects/{{ project.name.as_str() }}">Cancel</a></p>
+</form>

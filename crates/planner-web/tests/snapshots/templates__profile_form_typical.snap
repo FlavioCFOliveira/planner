@@ -1,0 +1,14 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<form class="profile" hx-patch="/profile" hx-target="this" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<label for="profile-name">Name</label>
+<input type="text" id="profile-name" name="name" autocomplete="name" value="Ana Silva">
+<label for="profile-email">E-mail</label>
+<input type="text" id="profile-email" name="email" inputmode="email" autocomplete="email" value="ana@example.com">
+<label for="profile-displayname">Display name</label>
+<input type="text" id="profile-displayname" name="displayname" value="Ana">
+<p class="toolbar"><button type="submit">Save</button> <a href="/profile">Cancel</a></p>
+</form>

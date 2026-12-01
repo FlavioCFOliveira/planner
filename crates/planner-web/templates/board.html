@@ -1,0 +1,41 @@
+{%- extends "layout.html" -%}
+{%- import "macros.html" as m -%}
+{%- block title %}{{ board.name.as_str() +}} - {{+ project.name.as_str() +}} - planner{% endblock -%}
+{%- block nav %}{% include "nav_project.html" %}{% endblock -%}
+{%- block content %}
+<h1>{{ board.name.as_str() }}</h1>
+<form class="toolbar filters" method="get" action="/projects/{{ project.name.as_str() }}/boards/{{ board.id.get() }}">
+<label for="board-filter-sprint">Sprint</label>
+<select id="board-filter-sprint" name="sprint">
+<option value="">Any</option>
+{%- for s in options.sprints %}
+<option value="{{ s.id.get() }}"{% if filters.sprint.as_ref() == Some(s.id) +%} selected{% endif %}>{{ s.name.as_str() }}</option>
+{%- endfor %}
+</select>
+<label for="board-filter-release">Release</label>
+<select id="board-filter-release" name="release">
+<option value="">Any</option>
+{%- for r in options.releases %}
+<option value="{{ r.id.get() }}"{% if filters.release.as_ref() == Some(r.id) +%} selected{% endif %}>{{ r.name.as_str() }}</option>
+{%- endfor %}
+</select>
+<button type="submit" class="secondary">Filter</button>
+</form>
+{%- if project.can_manage_settings %}
+<p class="toolbar"><button type="button" class="secondary" hx-get="/projects/{{ project.name.as_str() }}/boards/{{ board.id.get() }}/edit" hx-target="#board-config-slot" hx-swap="innerHTML">Configure</button></p>
+<div id="board-config-slot"></div>
+{%- endif %}
+<div class="board">
+{%- let board_id = board.id %}
+{%- for column in board.columns %}
+<section class="board-column">
+<h2>{% if let Some(t) = column.tag %}{% call m::tag(t) %}{% endcall %}{% else %}{{ column.kind.as_db_str() }}{% endif %}</h2>
+<ul class="board-cards" data-column-id="{{ column.id.get() }}"{% if board.can_move +%} data-move-url="/projects/{{ project.name.as_str() }}/boards/{{ board.id.get() }}/moves" data-order-url="/projects/{{ project.name.as_str() }}/boards/{{ board.id.get() }}/columns/{{ column.id.get() }}/order"{% endif %}>
+{%- let column_id = column.id %}
+{%- let page = column.cards %}
+{% include "fragments/column_cards.html" %}
+</ul>
+</section>
+{%- endfor %}
+</div>
+{%- endblock %}

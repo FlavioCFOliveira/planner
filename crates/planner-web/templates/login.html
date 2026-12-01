@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in - planner</title>
+{%- if let Some(href) = crate::assets::asset_url("css/planner.css") %}
+<link rel="stylesheet" href="{{ href }}">
+{%- endif %}
+</head>
+<body>
+<main class="login">
+<h1>planner</h1>
+<p><a class="button" href="/auth/login">Sign in</a></p>
+</main>
+</body>
+</html>

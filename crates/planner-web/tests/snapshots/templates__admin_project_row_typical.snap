@@ -1,0 +1,17 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<tr>
+<td><a href="/projects/website">website</a></td>
+<td>owner</td>
+<td class="toolbar">
+<details class="confirm">
+<summary>Delete</summary>
+<p>Deleting the project drops its database and removes every role and token permission on it.</p>
+<form hx-delete="/admin/projects/website" hx-target="closest tr" hx-swap="outerHTML">
+<button type="submit" class="danger">Delete website</button>
+</form>
+</details>
+</td>
+</tr>

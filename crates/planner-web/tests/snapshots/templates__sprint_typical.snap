@@ -1,0 +1,20 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<tr>
+<td><a href="/projects/demo/sprints/3">Sprint 3</a></td>
+<td>planned</td>
+<td>2026-11-30</td>
+<td>2026-12-13</td>
+<td>Finish sign-in.</td>
+<td class="toolbar"><button type="button" class="secondary" hx-get="/projects/demo/sprints/3/edit" hx-target="closest tr" hx-swap="outerHTML">Edit</button><form hx-post="/projects/demo/sprints/3/activate" hx-target="closest tr" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<button type="submit">Activate</button>
+</form><details class="confirm">
+<summary>Delete</summary>
+<form hx-delete="/projects/demo/sprints/3" hx-target="closest tr" hx-swap="outerHTML">
+<button type="submit" class="danger">Delete this Sprint</button>
+</form>
+</details></td>
+</tr>

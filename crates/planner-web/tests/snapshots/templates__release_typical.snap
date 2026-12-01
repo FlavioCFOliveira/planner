@@ -1,0 +1,21 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<tr>
+<td><a href="/projects/demo/releases/1">1.0.0</a></td>
+<td>First release.</td>
+<td>2026-12-15</td>
+<td><span class="muted">unreleased</span></td>
+<td class="toolbar"><button type="button" class="secondary" hx-get="/projects/demo/releases/1/edit" hx-target="closest tr" hx-swap="outerHTML">Edit</button><form class="release-action" hx-post="/projects/demo/releases/1/release" hx-target="closest tr" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<label for="release-date-1">Release date</label>
+<input type="date" id="release-date-1" name="releaseddt">
+<button type="submit">Release</button>
+</form><details class="confirm">
+<summary>Delete</summary>
+<form hx-delete="/projects/demo/releases/1" hx-target="closest tr" hx-swap="outerHTML">
+<button type="submit" class="danger">Delete this Release</button>
+</form>
+</details></td>
+</tr>

@@ -1,0 +1,16 @@
+{%- extends "layout.html" -%}
+{%- block title %}Boards - {{+ project.name.as_str() +}} - planner{% endblock -%}
+{%- block nav %}{% include "nav_project.html" %}{% endblock -%}
+{%- block content %}
+<h1>Boards</h1>
+{%- if project.can_manage_settings %}
+<p class="toolbar"><button type="button" hx-get="/projects/{{ project.name.as_str() }}/boards/new" hx-target="#board-form-slot" hx-swap="innerHTML">New board</button></p>
+<div id="board-form-slot"></div>
+{%- endif %}
+{%- if page.items.is_empty() %}
+<p class="muted">No boards.</p>
+{%- endif %}
+<ul class="boards" id="board-list">
+{% include "fragments/board_items.html" %}
+</ul>
+{%- endblock %}

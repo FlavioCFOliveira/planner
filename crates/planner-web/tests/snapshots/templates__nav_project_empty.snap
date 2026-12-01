@@ -1,0 +1,17 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<nav class="nav-project" aria-label="Project">
+<ul class="nav">
+<li class="project-name"><a href="/projects/demo">demo</a></li>
+<li><a href="/projects/demo/workitems">Work Items</a></li>
+<li><a href="/projects/demo/boards">Boards</a></li>
+<li><a href="/projects/demo/gantt">Gantt</a></li>
+<li><a href="/projects/demo/sprints">Sprints</a></li>
+<li><a href="/projects/demo/releases">Releases</a></li>
+<li><a href="/projects/demo/tags">Tags</a></li>
+<li><a href="/projects/demo/audit">Audit log</a></li>
+<li><a href="/projects/demo/members">Members</a></li>
+</ul>
+</nav>

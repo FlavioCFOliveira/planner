@@ -1,0 +1,10 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<tr>
+<td><a href="/admin/users/2"><span class="user">User #2</span></a></td>
+<td><span class="muted">no</span></td>
+<td>active</td>
+<td class="toolbar"></td>
+</tr>

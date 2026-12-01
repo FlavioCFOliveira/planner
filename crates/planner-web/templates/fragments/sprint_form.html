@@ -1,0 +1,22 @@
+{%- if let Some(s) = sprint %}
+<tr class="edit"><td colspan="6">
+<form class="sprint-form" hx-patch="/projects/{{ project.name.as_str() }}/sprints/{{ s.id.get() }}" hx-target="closest tr" hx-swap="outerHTML">
+<h2>Edit Sprint</h2>
+{%- else %}
+<form class="sprint-form" hx-post="/projects/{{ project.name.as_str() }}/sprints" hx-target="#sprint-rows" hx-swap="afterbegin">
+<h2>New Sprint</h2>
+{%- endif %}
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<label for="sprint-name">Name</label>
+<input type="text" id="sprint-name" name="name" value="{% if let Some(s) = sprint %}{{ s.name().as_str() }}{% endif %}">
+<label for="sprint-goal">Goal</label>
+<textarea id="sprint-goal" name="goal" rows="3">{% if let Some(s) = sprint %}{% if let Some(goal) = s.goal() %}{{ goal.as_str() }}{% endif %}{% endif %}</textarea>
+<label for="sprint-startdt">Start</label>
+<input type="date" id="sprint-startdt" name="startdt" value="{% if let Some(s) = sprint %}{{ s.startdt()|utc_date }}{% endif %}">
+<label for="sprint-enddt">End</label>
+<input type="date" id="sprint-enddt" name="enddt" value="{% if let Some(s) = sprint %}{{ s.enddt()|utc_date }}{% endif %}">
+<p class="toolbar"><button type="submit">Save</button>{% if let Some(s) = sprint +%} <a href="/projects/{{ project.name.as_str() }}/sprints/{{ s.id.get() }}">Cancel</a>{% endif %}</p>
+</form>
+{%- if sprint.is_some() %}
+</td></tr>
+{%- endif %}

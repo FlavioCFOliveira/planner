@@ -1,0 +1,26 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<form class="wi-summary wi-form" hx-patch="/projects/demo/workitems/11" hx-target="this" hx-swap="outerHTML">
+<h2>Edit #11 userstory</h2><input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<label for="wi-title">Title</label>
+<input type="text" id="wi-title" name="title" value="As a user I can see my projects">
+<label for="wi-desc">Description</label>
+<textarea id="wi-desc" name="desc" rows="6">The project list.</textarea>
+<label for="wi-parent">Parent id</label>
+<input type="text" id="wi-parent" name="parent" inputmode="numeric" value="10">
+<label for="wi-planstart">Planned start (UTC date)</label>
+<input type="date" id="wi-planstart" name="planstart" value="2026-12-01">
+<label for="wi-planend">Planned end (UTC date)</label>
+<input type="date" id="wi-planend" name="planend" value="">
+<label for="wi-starteddt">Started (UTC)</label>
+<input type="datetime-local" step="1" id="wi-starteddt" name="starteddt" value="">
+<label for="wi-sprint">Sprint</label>
+<select id="wi-sprint" name="sprint">
+<option value="">None</option><option value="3">Sprint 3</option><option value="2" selected>Sprint 2</option></select>
+<label for="wi-release">Release</label>
+<select id="wi-release" name="release">
+<option value="">None</option><option value="1" selected>1.0.0</option><option value="2">0.9.0</option></select>
+<p class="toolbar"><button type="submit">Save</button></p>
+</form>

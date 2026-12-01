@@ -1,0 +1,14 @@
+{%- extends "layout.html" -%}
+{%- block title %}CLI tokens - planner{% endblock -%}
+{%- block content %}
+<h1>CLI tokens</h1>
+{%- let csrf_token = caller.csrf_token.as_str() %}
+<p class="toolbar"><button type="button" hx-get="/tokens/new" hx-target="#token-form-slot" hx-swap="innerHTML">New token</button></p>
+<div id="token-form-slot"></div>
+<table class="tokens">
+<thead><tr><th>Id</th><th>DEVICE-ID</th><th>Issued (UTC)</th><th>Expires (UTC)</th><th>State</th><th>Projects</th><th></th></tr></thead>
+<tbody id="token-rows">
+{% include "fragments/token_rows.html" %}
+</tbody>
+</table>
+{%- endblock %}

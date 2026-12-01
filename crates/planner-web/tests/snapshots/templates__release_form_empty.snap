@@ -1,0 +1,14 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<form class="release-form" hx-post="/projects/demo/releases" hx-target="#release-rows" hx-swap="afterbegin">
+<h2>New Release</h2><input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<label for="release-name">Name</label>
+<input type="text" id="release-name" name="name" value="">
+<label for="release-desc">Description</label>
+<textarea id="release-desc" name="desc" rows="3"></textarea>
+<label for="release-plandt">Planned date</label>
+<input type="date" id="release-plandt" name="plandt" value="">
+<p class="toolbar"><button type="submit">Save</button></p>
+</form>

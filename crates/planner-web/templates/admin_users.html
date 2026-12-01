@@ -1,0 +1,12 @@
+{%- extends "layout.html" -%}
+{%- block title %}Users (administration) - planner{% endblock -%}
+{%- block content %}
+<h1>Users</h1>
+{%- let csrf_token = caller.csrf_token.as_str() %}
+<table class="users">
+<thead><tr><th>User</th><th>Administrator</th><th>State</th><th></th></tr></thead>
+<tbody>
+{% include "fragments/admin_user_rows.html" %}
+</tbody>
+</table>
+{%- endblock %}

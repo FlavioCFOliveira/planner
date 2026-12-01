@@ -1,0 +1,5 @@
+{%- import "macros.html" as m -%}
+{%- for view in page.items %}
+{% include "fragments/comment.html" %}
+{%- endfor %}
+{% call m::list_pager(crate::templates::comments::comments_url(project.name, wiid), page.next) %}{% endcall %}

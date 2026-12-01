@@ -1,0 +1,13 @@
+{%- extends "layout.html" -%}
+{%- block title %}{{ view.release.name().as_str() +}} - {{+ project.name.as_str() +}} - planner{% endblock -%}
+{%- block nav %}{% include "nav_project.html" %}{% endblock -%}
+{%- block content %}
+<h1>Release {{+ view.release.name().as_str() }}</h1>
+{%- let csrf_token = caller.csrf_token.as_str() %}
+<table class="releases">
+<thead><tr><th>Name</th><th>Description</th><th>Planned</th><th>Released</th><th></th></tr></thead>
+<tbody>
+{% include "fragments/release.html" %}
+</tbody>
+</table>
+{%- endblock %}

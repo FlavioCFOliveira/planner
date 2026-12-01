@@ -1,7 +1,7 @@
 ---
 title: Testing
 status: draft
-last-reviewed: 2026-11-30
+last-reviewed: 2026-12-01
 related: [architecture.md, data-integrity-and-concurrency.md, database-schema.md, security.md, web-api.md, cli.md, ../functional-spec/overview.md]
 ---
 
@@ -23,6 +23,7 @@ Four levels, each against what it can prove. Acceptance criteria of the function
 | T6 | Load generator: k6 2.4.0 [S57]. A threshold `p(95)<200` on the simple-operation requests is the pass criterion: a failed threshold ends k6 with a non-zero exit code [S57]. | Automated pass or fail in CI. | U |
 | T7 | Each server layer is tested in isolation ([below](#layer-tests)), in addition to T1…T3. | [layered-architecture.md](layered-architecture.md) LA16. | U (2026-11-24) |
 | T8 | The end-to-end CLI suite (T3) runs on Linux only. On macOS and Windows, CI builds the CLI and runs the CLI tests that need no server or database ([below](#end-to-end-cli-tests)). | T3 needs MariaDB through `planner-testkit` and `testcontainers` (T5), and GitHub-hosted macOS and Windows runners cannot run Linux containers. Platform-specific behaviour is tested on each platform, the server round-trip on Linux (FR-CLI-007). | U (2026-11-30) |
+| T9 | WEBSITE templates: a snapshot test for every template; render benchmarks with allocation counting; at most one heap allocation per render; per-page time budgets measured on the baseline machine, not on the CI runner ([below](#website-render-tests)). | Rendering is presentation work on every WEBSITE request; budgets are measured, not assumed. Shared CI runners give variable timings; allocation counts do not vary. | U (2026-12-01) |
 
 
 ## Unit tests
@@ -48,6 +49,18 @@ Where tests live (LA24):
 | Presentation layer | `planner-web` | `planner-testkit`: fakes of `I<Unit>Service` and `IServices` |
 | Tests that cross layers: business with the MariaDB repositories (concurrency, locking, retry), migrations through the Maintenance unit, end-to-end tests that build `Container`; the `cargo metadata` architecture test | `planner-server/tests` | `planner-testkit`: MariaDB container, fixtures |
 | CLI end-to-end tests (T3) | `planner-cli/tests` | `planner-testkit` only: test database and token rows ([below](#end-to-end-cli-tests)) |
+
+## WEBSITE render tests
+
+T9. In `planner-web`. Crates: [architecture.md](architecture.md#decisions) A13.
+
+| Test | Rule |
+|------|------|
+| Snapshots | Every template struct has `insta` snapshot tests over its fixtures [S88]. Each output is parsed with `html5ever` into a `markup5ever_rcdom` tree, and the test fails on a parse error, on a `POST`, `PUT` or `PATCH` form (method `post`, or htmx `hx-post`, `hx-put`, `hx-patch`) without exactly one `csrf_token` field, and on an `hx-delete` form that carries one ([security.md](security.md#csrf): `DELETE` is checked by the `X-CSRF-Token` header only; U, 2026-12-01), on unescaped markup from a text field, and on a date-time without the `UTC` marker of FR-PLT-008 (LA31). |
+| Benchmarks | `criterion` benchmarks render each page fixture and report the median time and the output size. |
+| Allocations | `dhat` in testing mode (`dhat::Alloc` as global allocator, `HeapStats`) counts the heap allocations of one render, after a first render of the same fixture [S88]. Target: at most one allocation, the output buffer, for every template on its typical fixture, as well as for the benchmarked pages (U, 2026-12-01). dhat panics when more than one `Profiler` runs at a time [S88], so the counts run in one test function. The allocation test runs with the test suite. |
+| Time budgets | A per-page time budget is the median render time measured on the baseline machine, not on the CI runner. Baseline machine: the development Raspberry Pi 5 Model B Rev 1.1, aarch64, 4 × Cortex-A76 at up to 2.4 GHz, 15 GiB RAM (`free -h`), Debian GNU/Linux 12 (bookworm), kernel 6.12.115+rpt-rpi-2712, read on 2026-12-01. Results: [../benchmarks/templates-baseline.md](../benchmarks/templates-baseline.md) before optimisation and [../benchmarks/templates.md](../benchmarks/templates.md) after, each naming machine, toolchain and per-page medians. Budgets (U, 2026-12-01), the medians of [../benchmarks/templates.md](../benchmarks/templates.md) (commit `b2204ed`), measured on the baseline machine with a 1-minute load average below 1 (0.46 before, 0.80 after the run), rustc 1.100.0, criterion 0.8.2, every page at one allocation per render: Work Item list of 200 rows 194.49 µs; Work Item detail with 100 comments 86.31 µs; board of 6 columns × 50 cards 100.81 µs; Gantt of 10,000 rows 3,681.25 µs; audit page of 200 entries 119.46 µs; project list of 500 projects 46.54 µs. |
+| Browser check (manual) | With the WEBSITE wired to the services, in a current browser and under the SE7 policy ([security.md](security.md#content-security-policy)): drag and drop on a board moves and reorders cards, htmx requests and their indicators work, and the browser console reports no CSP violation. An acceptance item of the WEBSITE wiring. (U, 2026-12-01) |
 
 ## Integration tests
 

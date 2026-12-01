@@ -1,0 +1,7 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<section class="project-desc">
+<h2>Description</h2><div class="desc">The planner project.
+Scrum and Kanban.</div></section>

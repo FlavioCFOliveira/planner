@@ -1,0 +1,13 @@
+{%- extends "layout.html" -%}
+{%- block title %}{{ view.sprint.name().as_str() +}} - {{+ project.name.as_str() +}} - planner{% endblock -%}
+{%- block nav %}{% include "nav_project.html" %}{% endblock -%}
+{%- block content %}
+<h1>Sprint {{+ view.sprint.name().as_str() }}</h1>
+{%- let csrf_token = caller.csrf_token.as_str() %}
+<table class="sprints">
+<thead><tr><th>Name</th><th>State</th><th>Start</th><th>End</th><th>Goal</th><th></th></tr></thead>
+<tbody>
+{% include "fragments/sprint.html" %}
+</tbody>
+</table>
+{%- endblock %}

@@ -1,0 +1,15 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<form class="board-form" hx-post="/projects/demo/boards" hx-swap="none">
+<h2>New board</h2>
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<label for="board-new-name">Name</label>
+<input type="text" id="board-new-name" name="name" value="">
+<h3>Columns</h3>
+<p class="muted">open</p>
+<ol class="board-config-columns" data-tag-cols></ol>
+<p class="muted">closed</p><p class="toolbar"><select data-tag-add aria-label="Tag of the new column"><option value="">Choose a tag</option><option value="1">bug</option><option value="2">priority::high</option><option value="3">frontend</option></select> <button type="button" class="secondary" data-col="add">Add column</button></p>
+<template data-tag-tpl><li><input type="hidden" name="tag" value=""><span class="tag"></span> <button type="button" class="link" data-col="up">Up</button> <button type="button" class="link" data-col="down">Down</button> <button type="button" class="link" data-col="del">Remove</button></li></template><p class="toolbar"><button type="submit">Create</button></p>
+</form>

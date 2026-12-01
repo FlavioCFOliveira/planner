@@ -1,0 +1,32 @@
+<tr>
+<td><a href="/projects/{{ project.name.as_str() }}/sprints/{{ view.sprint.id.get() }}">{{ view.sprint.name().as_str() }}</a></td>
+<td>{{ view.sprint.state().as_db_str() }}</td>
+<td>{{ view.sprint.startdt()|utc_date }}</td>
+<td>{{ view.sprint.enddt()|utc_date }}</td>
+<td>{% if let Some(goal) = view.sprint.goal() %}{{ goal.as_str() }}{% endif %}</td>
+<td class="toolbar">
+{%- if view.can_edit %}
+<button type="button" class="secondary" hx-get="/projects/{{ project.name.as_str() }}/sprints/{{ view.sprint.id.get() }}/edit" hx-target="closest tr" hx-swap="outerHTML">Edit</button>
+{%- endif %}
+{%- if view.can_activate %}
+<form hx-post="/projects/{{ project.name.as_str() }}/sprints/{{ view.sprint.id.get() }}/activate" hx-target="closest tr" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<button type="submit">Activate</button>
+</form>
+{%- endif %}
+{%- if view.can_close %}
+<form hx-post="/projects/{{ project.name.as_str() }}/sprints/{{ view.sprint.id.get() }}/close" hx-target="closest tr" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<button type="submit">Close</button>
+</form>
+{%- endif %}
+{%- if view.can_delete %}
+<details class="confirm">
+<summary>Delete</summary>
+<form hx-delete="/projects/{{ project.name.as_str() }}/sprints/{{ view.sprint.id.get() }}" hx-target="closest tr" hx-swap="outerHTML">
+<button type="submit" class="danger">Delete this Sprint</button>
+</form>
+</details>
+{%- endif %}
+</td>
+</tr>

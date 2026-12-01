@@ -1,0 +1,68 @@
+{#- Shared macros of the WEBSITE templates. -#}
+
+{#- A user: the name to display, or `User #<id>` when it is absent (LA32, FR-IDN-030). -#}
+{%- macro user(u) -%}
+<span class="user">{% if let Some(name) = u.display %}{{ name }}{% else %}User #{{ u.id.get() }}{% endif %}</span>
+{%- endmacro -%}
+
+{#- The "load more" row of a paged table: requests `url` with `after` = the `next` key of the
+    page and replaces itself with the following rows (web-api.md W3, W7 Pages). Renders nothing
+    on the last page (`next` is `None`). -#}
+{%- macro pager(url, next, cols) -%}
+{%- if let Some(key) = next -%}
+<tr class="pager"><td colspan="{{ cols }}"><button type="button" class="secondary" hx-get="{{ url }}" hx-vals='{"after": "{{ key.get() }}"}' hx-target="closest tr" hx-swap="outerHTML">Load more</button><span class="htmx-indicator muted"> Loading…</span></td></tr>
+{%- endif -%}
+{%- endmacro -%}
+
+{#- One row of the Work Item list (FR-VIEW-002, FR-VIEW-006): id, kind, title linking to the
+    detail, parent (`ParentRef`, DM7), Sprint, Release, `planstart`, `planend`, the closed
+    state and `closeddt` (LA31). `p` is the project name. Ten columns. -#}
+{%- macro wi_row(p, wi) -%}
+<tr>
+<td>#{{ wi.id.get() }}</td>
+<td>{{ wi.kind().as_db_str() }}</td>
+<td><a href="/projects/{{ p.as_str() }}/workitems/{{ wi.id.get() }}">{{ wi.title.as_str() }}</a></td>
+<td>{% if let Some(parent) = wi.parent() %}<a href="/projects/{{ p.as_str() }}/workitems/{{ parent.id.get() }}">#{{ parent.id.get() }}</a> {{+ parent.kind.as_db_str() }}{% endif %}</td>
+<td>{% if let Some(sprint) = wi.sprint() %}<a href="/projects/{{ p.as_str() }}/sprints/{{ sprint.get() }}">#{{ sprint.get() }}</a>{% endif %}</td>
+<td>{% if let Some(release) = wi.release() %}<a href="/projects/{{ p.as_str() }}/releases/{{ release.get() }}">#{{ release.get() }}</a>{% endif %}</td>
+<td>{{ wi.planstart|utc_date }}</td>
+<td>{{ wi.planend|utc_date }}</td>
+<td>{% if wi.closeddt().is_some() %}closed{% else %}open{% endif %}</td>
+<td>{{ wi.closeddt()|utc_datetime }}</td>
+</tr>
+{%- endmacro -%}
+
+{#- The "load more" item of a paged list (`<ul>`/`<ol>`): as `pager`, but an `<li>` that
+    replaces itself with the following items (web-api.md W3, W7 Pages). -#}
+{%- macro list_pager(url, next) -%}
+{%- if let Some(key) = next -%}
+<li class="pager"><button type="button" class="secondary" hx-get="{{ url }}" hx-vals='{"after": "{{ key.get() }}"}' hx-target="closest li" hx-swap="outerHTML">Load more</button><span class="htmx-indicator muted"> Loading…</span></li>
+{%- endif -%}
+{%- endmacro -%}
+
+{#- A colour swatch: an SVG square filled with the colour's `#RRGGBB` (FR-TAG-015); a `fill`
+    attribute, not a `style`, so the SE7 policy holds. -#}
+{%- macro swatch(color) -%}
+<svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="{{ color }}"/></svg>
+{%- endmacro -%}
+
+{#- A tag: its swatch when it has a colour, then `name`, or `name::value` for a scoped tag. -#}
+{%- macro tag(t) -%}
+<span class="tag">{% if let Some(color) = t.color %}{% call swatch(color) %}{% endcall %}{% endif %}{{ t.name.as_str() }}{% if let Some(value) = t.value %}::{{ value.as_str() }}{% endif %}</span>
+{%- endmacro -%}
+
+{#- The move and remove buttons of one tag column in a board form; `planner.js` acts on
+    `data-col` (W7 Request bodies). -#}
+{%- macro tag_col_buttons() -%}
+<button type="button" class="link" data-col="up">Up</button> <button type="button" class="link" data-col="down">Down</button> <button type="button" class="link" data-col="del">Remove</button>
+{%- endmacro -%}
+
+{#- The "add a tag column" control of a board form: a select over the project `tags` (not
+    submitted: no `name`) and the `<template>` of a new column item, which `planner.js` clones
+    with the chosen tag into the `data-tag-cols` list. -#}
+{%- macro tag_col_add(tags) -%}
+<p class="toolbar"><select data-tag-add aria-label="Tag of the new column"><option value="">Choose a tag</option>
+{%- for t in tags %}<option value="{{ t.id.get() }}">{{ t.name.as_str() }}{% if let Some(value) = t.value %}::{{ value.as_str() }}{% endif %}</option>{% endfor -%}
+</select> <button type="button" class="secondary" data-col="add">Add column</button></p>
+<template data-tag-tpl><li><input type="hidden" name="tag" value=""><span class="tag"></span> {%+ call tag_col_buttons() %}{% endcall %}</li></template>
+{%- endmacro -%}

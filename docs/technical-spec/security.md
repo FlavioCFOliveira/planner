@@ -1,7 +1,7 @@
 ---
 title: Security
 status: draft
-last-reviewed: 2026-11-30
+last-reviewed: 2026-12-01
 related: [architecture.md, database-schema.md, data-integrity-and-concurrency.md, web-api.md, cli.md, operations.md, ../functional-spec/users-and-identity.md, ../functional-spec/cli-authentication.md, ../functional-spec/actors-and-roles.md]
 ---
 
@@ -21,6 +21,7 @@ Trust boundaries: the browser and the CLI reach the server only through the TLS-
 | SE4 | CLI token secret `plnr_` + base64url without padding of 32 CSPRNG bytes; stored as SHA-256; sent as `Authorization: Bearer` with `X-Device-Id`, over HTTPS only. | [Below](#cli-tokens). | U |
 | SE5 | In-memory rate limiting per token and per client IP with `governor` 0.10.4 keyed limiters in the server's own axum middleware; `429` with `Retry-After`. | [Below](#rate-limiting). Single instance (A1). | U (values: B; middleware: B) |
 | SE6 | TLS terminates at a reverse proxy. The server listens on plain HTTP on an internal interface and trusts `X-Forwarded-For`/`X-Forwarded-Proto` only from configured proxies. | [Below](#reverse-proxy-and-client-address). | U |
+| SE7 | Strict Content Security Policy on the WEBSITE: `default-src 'self'`, no inline script or style, `base-uri 'none'`, `form-action 'self'`, `frame-ancestors 'none'`; the header is set by the presentation layer. htmx's injected indicator stylesheet is disabled and its rules are in `planner.css`. | [Below](#content-security-policy). | U (2026-12-01) |
 
 ## OIDC login
 
@@ -74,10 +75,26 @@ Table: [database-schema.md](database-schema.md#central-database-planner) `sessio
 Applies to every WEBSITE request with method `POST`, `PUT`, `PATCH` or `DELETE`. WEBSITE `GET` requests never change state. `/api/v1` ignores cookies entirely, so it needs no CSRF defence.
 
 1. `SameSite=Lax` on the session cookie (above).
-2. Synchronizer token: the request MUST carry the session's `csrf_token` (base64url) in the form field `csrf_token` or the header `X-CSRF-Token` (htmx sends it through `hx-headers`). It is compared in constant time. (Field and header names: B.)
+2. Synchronizer token: the request MUST carry the session's `csrf_token` (base64url) in the form field `csrf_token` or the header `X-CSRF-Token`. htmx sends the header through `hx-headers:inherited` on `<body>`, whose value is static JSON: in htmx 4 an attribute reaches descendant elements only with the `:inherited` modifier, and `hx-headers` is not evaluated unless its value starts with `js:` or `javascript:` [S86]. The layout's `<meta name="csrf-token">` holds the same token; `planner.js` reads it there and sends it as `X-CSRF-Token` (U, 2026-12-01). htmx 4.0.2 sends the values of a `DELETE` request in the query string, like a `GET` [S87], so a `csrf_token` field would put the token in the URL: WEBSITE `hx-delete` forms carry no `csrf_token` field, and the `X-CSRF-Token` header from `hx-headers:inherited` covers them (U, 2026-12-01). `POST`, `PUT` and `PATCH` forms carry the field. It is compared in constant time. (Field and header names: B.)
 3. `Origin`: the request MUST carry an `Origin` header equal to the origin of `PLANNER_PUBLIC_URL`. A missing `Origin` is refused. (Refusal of a missing header: B.)
 
 A failure returns 403 with code `CSRF_REJECTED`.
+
+## Content Security Policy
+
+SE7. The presentation layer sets this header on every WEBSITE response:
+
+```http
+Content-Security-Policy: default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
+```
+
+| Aspect | Rule |
+|--------|------|
+| Fallback | Every fetch directive without its own value, including `script-src`, `style-src`, `img-src` and `connect-src`, takes `'self'` from `default-src`. Without `'unsafe-inline'`, inline `<script>`, event-handler attributes, `<style>` elements and `style` attributes are blocked; without `'unsafe-eval'`, `eval()` and `new Function()` are blocked [S85]. |
+| Directives outside the fallback | `default-src` is the fallback of the fetch directives only [S85 §6.1.3]. `base-uri 'none'` forbids a `<base>` element from changing the document's base URL [S85 §6.3.1]; `form-action 'self'` restricts form submission targets to the origin [S85 §6.4.1]; `frame-ancestors 'none'` forbids framing, does not fall back to `default-src`, and is ignored in a `<meta>` policy, so the policy is an HTTP header [S85 §6.4.2]. |
+| htmx 4.0.2 | htmx uses `new Function()` only for event filters in `hx-trigger`, `hx-on`, and attribute values starting with `js:` or `javascript:`; a policy without `'unsafe-eval'` needs none of them [S86]. In the 4.0.2 source, `new Function` and `AsyncFunction` are called only from those paths; other attribute values are parsed without evaluation [S87]. htmx injects its indicator CSS as a Constructable Stylesheet unless `htmx.config.includeIndicatorCSS` is `false` [S86, S87]; the layout disables it with `<meta name="htmx-config" content="includeIndicatorCSS:false">`, which htmx reads at initialisation, and `planner.css` holds the indicator rules (classes `htmx-indicator` and `htmx-request`, the defaults of `indicatorClass` and `requestClass`) [S86, S87]. |
+| Templates and scripts | No inline script, no event-handler attribute, no `style` attribute or `<style>` element, no `hx-on`, no `js:` or `javascript:` value, no `hx-trigger` event filter. The only scripts are the vendored htmx and SortableJS and `planner.js`, served from `/static/{name}` ([web-api.md](web-api.md#website-routes)); `planner.js` reads every URL it calls from `data-*` attributes. The CSRF header uses static JSON (step 2 [above](#csrf)). |
+| SortableJS 1.15.7 | Sets styles through the CSSOM, property by property (`style[prop]`) [S87]. The inline-style checks govern `style` attributes and inline style blocks [S85 §6.1.13, §6.1.15]; property writes are not among the CSS algorithms the policy gates. Its one `style.cssText` write, in a pointer-events feature test, is listed among the algorithms CSP Level 3 gates on `'unsafe-eval'`, with an open issue [S85 §6.1.13]; a browser that applies it makes the test report no support, and SortableJS then hides its drag ghost while it locates the drop target [S87]. Browser behaviour is not confirmed in the official documentation: a manual browser check under this policy covers it ([testing.md](testing.md#website-render-tests)). |
 
 ## CLI tokens
 
@@ -104,9 +121,10 @@ Effective permission in a project, evaluated per request (FR-ACC-002…006, FR-A
 | Token with grant *g* | no | `viewer` | `read` |
 | Token without grant, or no role (non-admin) | — | — | none |
 
-An operation needs `read` or `read+write` ([web-api.md](web-api.md#resource-map)) and, where the functional specification says so, a role (for example `owner` for settings, FR-KBN-016). Operations excluded by FR-CLI-006 are not part of `/api/v1`, so no token reaches them (FR-AUTH-019, FR-AUTH-024). Two operations are not project-scoped in the usual way:
+An operation needs `read` or `read+write` ([web-api.md](web-api.md#resource-map)) and, where the functional specification says so, a role (for example `owner` for settings, FR-KBN-016). Operations excluded by FR-CLI-006 are not part of `/api/v1`, so no token reaches them (FR-AUTH-019, FR-AUTH-024). Three operations are not project-scoped in the usual way:
 
 - User search (FR-ACC-019, FR-ACC-020): `read` suffices, because it changes no state (FR-AUTH-018); the caller needs the `owner` role in the project, or administrator status (BR-ACC-003). (Level: U.)
+- Administrator user search (FR-ACC-021): a session caller who is an administrator; refused for every other caller, whatever their project roles, and for every token `Caller` (FR-AUTH-019); WEBSITE-only ([web-api.md](web-api.md#website-routes)).
 - A user's photo and name to display (FR-AUTH-027: `displayname`, else `name`, as FR-IDN-021): any valid token, whatever its grants; read-only.
 
 ## Rate limiting

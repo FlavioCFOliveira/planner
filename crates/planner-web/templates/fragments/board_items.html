@@ -1,0 +1,5 @@
+{%- import "macros.html" as m -%}
+{%- for board in page.items %}
+<li><a href="/projects/{{ project.name.as_str() }}/boards/{{ board.id.get() }}">{{ board.name.as_str() }}</a></li>
+{%- endfor %}
+{% call m::list_pager(crate::templates::urls::project_url(project.name, "/boards"), page.next) %}{% endcall %}

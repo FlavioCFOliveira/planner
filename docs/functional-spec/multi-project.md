@@ -1,7 +1,7 @@
 ---
 title: Multiple projects
 status: draft
-last-reviewed: 2026-11-23
+last-reviewed: 2026-11-30
 related: [overview.md, actors-and-roles.md, users-and-identity.md, audit-log.md]
 ---
 
@@ -21,7 +21,7 @@ The platform supports multiple projects. Each project is isolated in its own dat
 - FR-PRJ-006: A project name SHALL be unique on the platform.
 - FR-PRJ-007: The system SHALL NOT allow a project to be renamed.
 - FR-PRJ-010: A project SHALL have an optional description, `desc`, in addition to its name. `desc` SHALL have no functional length limit. It is a project setting (FR-ACC-008): users with the `owner` role and platform administrators SHALL be able to edit it.
-- FR-PRJ-008: Only platform administrators SHALL be able to create and delete projects. Creating a project requires naming at least one `owner` (FR-ACC-015).
+- FR-PRJ-008: Only platform administrators SHALL be able to create and delete projects. Creating a project requires naming at least one `owner`, picked through the administrator user search (FR-ACC-015, FR-ACC-021).
 - FR-PRJ-009: WHEN a project is deleted, the system SHALL drop the project's database, remove every role and every token permission that refers to the project, and record the deletion in the central audit log.
 
 ## Business Rules

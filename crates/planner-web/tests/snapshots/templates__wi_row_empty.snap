@@ -1,0 +1,16 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<tr>
+<td>#1</td>
+<td>task</td>
+<td><a href="/projects/demo/workitems/1">A</a></td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+<td>open</td>
+<td></td>
+</tr>

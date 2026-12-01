@@ -1,0 +1,17 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<tr class="edit"><td colspan="6">
+<form class="tag-form" hx-patch="/projects/demo/tags/1" hx-target="closest tr" hx-swap="outerHTML">
+<h2>Edit tag</h2><input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<label for="tag-name">Name</label>
+<input type="text" id="tag-name" name="name" value="bug">
+<label for="tag-value">Value</label>
+<input type="text" id="tag-value" name="value" value="">
+<label for="tag-color">Colour (#RRGGBB)</label>
+<input type="text" id="tag-color" name="color" value="#D63A2F">
+<label for="tag-desc">Description</label>
+<textarea id="tag-desc" name="desc" rows="3">A defect to fix.</textarea>
+<p class="toolbar"><button type="submit">Save</button> <button type="button" class="secondary" hx-get="/projects/demo/tags/1" hx-target="closest tr" hx-swap="outerHTML">Cancel</button></p>
+</form></td></tr>

@@ -1,0 +1,5 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<li><a href="/projects/demo/boards/1">Delivery</a></li><li><a href="/projects/demo/boards/2">Support</a></li>

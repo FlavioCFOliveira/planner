@@ -1,0 +1,23 @@
+<tr>
+<td>#{{ token.id.get() }}</td>
+<td><code>{{ token.deviceid.as_str() }}</code></td>
+<td>{{ token.issueddt|utc_datetime }}</td>
+<td>{{ token.expiresdt|utc_datetime }}</td>
+<td>{% if token.revoked %}revoked{% else if token.expired %}expired{% else %}active{% endif %}</td>
+<td><ul class="grants">
+{%- for grant in token.grants %}
+<li>{{ grant.project.as_str() +}} {{+ grant.level.as_db_str() }}</li>
+{%- endfor %}
+</ul></td>
+<td class="toolbar">
+{%- if token.can_revoke %}
+<details class="confirm">
+<summary>Revoke</summary>
+<form hx-post="/tokens/{{ token.id.get() }}/revoke" hx-target="closest tr" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<button type="submit" class="danger">Revoke this token</button>
+</form>
+</details>
+{%- endif %}
+</td>
+</tr>

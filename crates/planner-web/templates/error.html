@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Error {{+ status +}} - planner</title>
+{%- if let Some(href) = crate::assets::asset_url("css/planner.css") %}
+<link rel="stylesheet" href="{{ href }}">
+{%- endif %}
+</head>
+<body>
+<header class="site-header">
+<a class="brand" href="/">planner</a>
+</header>
+<main>
+{% include "fragments/error.html" %}
+</main>
+</body>
+</html>

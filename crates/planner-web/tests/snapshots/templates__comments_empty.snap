@@ -1,0 +1,7 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<section class="comments" id="comments">
+<h2>Comments</h2>
+<ol class="comments" id="comment-list"></ol></section>

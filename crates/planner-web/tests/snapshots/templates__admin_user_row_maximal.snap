@@ -1,0 +1,27 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<tr>
+<td><a href="/admin/users/9"><span class="user">User #9</span></a></td>
+<td>administrator</td>
+<td>deactivated</td>
+<td class="toolbar"><details class="confirm">
+<summary>Deactivate</summary>
+<form hx-post="/admin/users/9/deactivate" hx-target="closest tr" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<button type="submit" class="danger">Deactivate this user</button>
+</form>
+</details><form hx-post="/admin/users/9/reactivate" hx-target="closest tr" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<button type="submit">Reactivate</button>
+</form><form hx-put="/admin/users/9/admin" hx-target="closest tr" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<button type="submit" class="secondary">Make administrator</button>
+</form><details class="confirm">
+<summary>Remove administrator</summary>
+<form hx-delete="/admin/users/9/admin" hx-target="closest tr" hx-swap="outerHTML">
+<button type="submit" class="danger">Remove administrator status</button>
+</form>
+</details></td>
+</tr>
