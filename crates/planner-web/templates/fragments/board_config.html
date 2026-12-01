@@ -1,0 +1,23 @@
+{%- import "macros.html" as m -%}
+<section class="board-config">
+<form class="board-form" hx-patch="/projects/{{ project.name.as_str() }}/boards/{{ board.id.get() }}" hx-target="closest .board-config" hx-swap="outerHTML">
+<h2>Configure the board</h2>
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<label for="board-config-name-{{ board.id.get() }}">Name</label>
+<input type="text" id="board-config-name-{{ board.id.get() }}" name="name" value="{{ board.name.as_str() }}">
+<h3>Columns</h3>
+<ol class="board-config-columns">
+{%- for column in board.columns() %}
+<li>{% if column.kind.tag_id().is_some() %}{% for t in tags %}{% if column.kind.tag_id().as_ref() == Some(t.id) %}{% call m::tag(t) %}{% endcall %}{% endif %}{% endfor %}{% else %}{{ column.kind.as_db_str() }}{% endif %}</li>
+{%- endfor %}
+</ol>
+<p class="toolbar"><button type="submit">Save</button></p>
+</form>
+<details class="confirm">
+<summary>Delete this board</summary>
+<form hx-delete="/projects/{{ project.name.as_str() }}/boards/{{ board.id.get() }}" hx-target="closest .board-config" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<button type="submit" class="danger">Delete</button>
+</form>
+</details>
+</section>

@@ -1,5 +1,5 @@
-//! The board list, the Kanban board view, its cards and column pages (FR-KBN-001…021,
-//! UC-KBN-001; web-api.md Board column pages, W7).
+//! The board list, the Kanban board view, its cards and column pages, and the board create and
+//! configuration fragments (FR-KBN-001…024, UC-KBN-001; web-api.md Board column pages, W7).
 //!
 //! The structs borrow the business outputs as the services return them (LA28). The card lists
 //! carry the move and order URLs, built from the board and column ids (business-outputs.md
@@ -13,7 +13,7 @@ use askama::Template;
 use planner_business_contracts::dto::{
     BoardCardView, BoardView, CallerContext, ProjectContext, ReleaseView, ResultPage, SprintView,
 };
-use planner_domain::entities::Board;
+use planner_domain::entities::{Board, Tag};
 use planner_domain::ids::{BoardColumnId, BoardId, ReleaseId, SprintId, WorkItemId};
 use planner_domain::values::ProjectName;
 
@@ -140,9 +140,41 @@ pub struct ColumnCards<'a> {
     pub filters: BoardFilters,
 }
 
+/// `fragments/board_new.html`: the create form of `/projects/{p}/boards/new`, posted to
+/// `/projects/{p}/boards`; offered only when `can_manage_settings` (FR-KBN-016, FR-KBN-022).
+///
+/// It carries the name only: the form encoding of the ordered tag list is not specified yet.
+#[derive(Debug, Template)]
+#[template(path = "fragments/board_new.html")]
+pub struct BoardNew<'a> {
+    /// The project and the caller's rights on it.
+    pub project: &'a ProjectContext,
+    /// The session's synchronizer token.
+    pub csrf_token: &'a str,
+}
+
+/// `fragments/board_config.html`: the configuration form of `/projects/{p}/boards/{id}/edit`:
+/// the name, submitted with `hx-patch`; the columns in board order, `open` first and `closed`
+/// last (FR-KBN-002), shown read-only; delete with a confirmation. Offered only when
+/// `can_manage_settings` (FR-KBN-016, FR-KBN-022).
+#[derive(Debug, Template)]
+#[template(path = "fragments/board_config.html")]
+pub struct BoardConfig<'a> {
+    /// The project and the caller's rights on it.
+    pub project: &'a ProjectContext,
+    /// The board with its columns.
+    pub board: &'a Board,
+    /// The project's tags, which name the tag columns (FR-KBN-003).
+    pub tags: &'a [Tag],
+    /// The session's synchronizer token.
+    pub csrf_token: &'a str,
+}
+
 crate::render_size!(
     BoardsPage<'_>,
     BoardPage<'_>,
     CardFragment<'_>,
-    ColumnCards<'_>
+    ColumnCards<'_>,
+    BoardNew<'_>,
+    BoardConfig<'_>,
 );

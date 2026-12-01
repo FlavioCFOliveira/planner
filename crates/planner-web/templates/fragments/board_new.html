@@ -1,0 +1,7 @@
+<form class="board-form" hx-post="/projects/{{ project.name.as_str() }}/boards" hx-target="this" hx-swap="outerHTML">
+<h2>New board</h2>
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<label for="board-new-name">Name</label>
+<input type="text" id="board-new-name" name="name" value="">
+<p class="toolbar"><button type="submit">Create</button></p>
+</form>
