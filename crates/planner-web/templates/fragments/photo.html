@@ -1,6 +1,7 @@
+{%- let user = profile.user %}
 <section class="photo">
 <h2>Photo</h2>
-{%- if user.photo.is_some() %}
+{%- if profile.has_photo %}
 <p><img src="/users/{{ user.id.get() }}/photo" alt="Photo" width="128" height="128"></p>
 {%- else %}
 <p class="muted">No photo</p>
@@ -8,16 +9,16 @@
 <form hx-put="{{ base }}/photo" enctype="multipart/form-data" hx-target="closest .photo" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 <label for="photo-file-{{ user.id.get() }}">New photo</label>
-{#- The multipart part name of the photo is not specified (web-api.md W7 names only
-    `multipart/form-data`): the file input has no `name` until the user decides it. -#}
-<input type="file" id="photo-file-{{ user.id.get() }}" accept="image/png,image/jpeg,image/webp">
+<input type="file" id="photo-file-{{ user.id.get() }}" name="photo" accept="image/png,image/jpeg,image/webp">
 <button type="submit">Upload</button>
 </form>
+{%- if profile.has_photo %}
 <details class="confirm">
-<summary>Remove the photo</summary>
+<summary>Remove photo</summary>
 <form hx-delete="{{ base }}/photo" hx-target="closest .photo" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 <button type="submit" class="danger">Remove</button>
 </form>
 </details>
+{%- endif %}
 </section>

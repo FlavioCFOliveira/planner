@@ -1,0 +1,7 @@
+{%- import "macros.html" as m -%}
+<div class="user-card">
+{%- if card.has_photo %}
+<img src="/users/{{ card.user.id.get() }}/photo" alt="" width="48" height="48">
+{%- endif %}
+{% call m::user(card.user) %}{% endcall %}
+</div>

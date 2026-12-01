@@ -1,16 +1,17 @@
 //! The profile page and its fragments, for the session user (`/profile`) and for an
-//! administrator editing a user (`/admin/users/{id}`), and the photo fragment
-//! (FR-IDN-006, FR-IDN-007, FR-IDN-022, FR-IDN-027; web-api.md W7).
+//! administrator editing a user (`/admin/users/{id}`), the photo fragment and the user card of
+//! `/users/{id}` (FR-IDN-006, FR-IDN-007, FR-IDN-021, FR-IDN-022, FR-IDN-027, FR-IDN-030;
+//! web-api.md W7).
 //!
-//! The structs borrow the domain `User` as the Identity unit returns it (business-outputs.md:
-//! another user's profile is the domain `User`). The templates read `name`, `email`,
-//! `displayname` and `photo` only; the `IdP` subject is never rendered (FR-IDN-027).
+//! The structs borrow the business outputs `ProfileView` and `UserCard` as the Identity unit
+//! returns them (LA28; business-outputs.md Users and profiles). The templates read `name`,
+//! `email`, `displayname` and `has_photo` only; the `IdP` subject is never rendered
+//! (FR-IDN-027). The photo and its removal render only when `has_photo` is set.
 
 use std::fmt;
 
 use askama::Template;
-use planner_business_contracts::dto::CallerContext;
-use planner_domain::entities::User;
+use planner_business_contracts::dto::{CallerContext, ProfileView, UserCard};
 use planner_domain::ids::UserId;
 
 /// The base path of a profile: `/profile` for the session user, `/admin/users/{id}` for an
@@ -40,8 +41,8 @@ impl fmt::Display for ProfilePath {
 pub struct ProfilePage<'a> {
     /// The session caller (layout).
     pub caller: &'a CallerContext,
-    /// The user whose profile is shown.
-    pub user: &'a User,
+    /// The profile shown.
+    pub profile: &'a ProfileView,
     /// `/profile` or `/admin/users/{id}`.
     pub base: ProfilePath,
 }
@@ -52,8 +53,8 @@ pub struct ProfilePage<'a> {
 #[derive(Debug, Template)]
 #[template(path = "fragments/profile.html")]
 pub struct ProfileFragment<'a> {
-    /// The user whose profile is shown.
-    pub user: &'a User,
+    /// The profile shown.
+    pub profile: &'a ProfileView,
     /// `/profile` or `/admin/users/{id}`.
     pub base: ProfilePath,
 }
@@ -64,8 +65,8 @@ pub struct ProfileFragment<'a> {
 #[derive(Debug, Template)]
 #[template(path = "fragments/profile_form.html")]
 pub struct ProfileForm<'a> {
-    /// The user whose profile is edited.
-    pub user: &'a User,
+    /// The profile edited.
+    pub profile: &'a ProfileView,
     /// `/profile` or `/admin/users/{id}`.
     pub base: ProfilePath,
     /// The session's synchronizer token.
@@ -73,17 +74,28 @@ pub struct ProfileForm<'a> {
 }
 
 /// `fragments/photo.html`: the photo block, the response to `PUT` and `DELETE {base}/photo`:
-/// the photo (`/users/{id}/photo`) when `User::photo` is set, the upload form
-/// (`multipart/form-data`, `hx-put`) and the removal (`hx-delete`) (FR-IDN-006, FR-IDN-007).
+/// the photo (`/users/{id}/photo`) and its removal (`hx-delete`) when `has_photo` is set, and
+/// the upload form (`multipart/form-data`, the file in `photo`, `hx-put`) (FR-IDN-006,
+/// FR-IDN-007; web-api.md Request bodies).
 #[derive(Debug, Template)]
 #[template(path = "fragments/photo.html")]
 pub struct PhotoFragment<'a> {
-    /// The user whose photo is shown.
-    pub user: &'a User,
+    /// The profile whose photo is shown.
+    pub profile: &'a ProfileView,
     /// `/profile` or `/admin/users/{id}`.
     pub base: ProfilePath,
     /// The session's synchronizer token.
     pub csrf_token: &'a str,
+}
+
+/// `fragments/user_card.html`: the user card of `/users/{id}`: the name to display, or
+/// `User #<id>` (LA32, FR-IDN-030), and the photo when `has_photo` is set (FR-IDN-006,
+/// FR-IDN-021).
+#[derive(Debug, Template)]
+#[template(path = "fragments/user_card.html")]
+pub struct UserCardFragment<'a> {
+    /// The user card.
+    pub card: &'a UserCard,
 }
 
 crate::render_size!(
@@ -91,4 +103,5 @@ crate::render_size!(
     ProfileFragment<'_>,
     ProfileForm<'_>,
     PhotoFragment<'_>,
+    UserCardFragment<'_>,
 );
