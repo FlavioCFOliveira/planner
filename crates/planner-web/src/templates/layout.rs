@@ -14,8 +14,9 @@ use planner_business_contracts::dto::{CallerContext, ProjectContext};
 ///
 /// Carries the CSRF token in `<meta name="csrf-token">`, in `hx-headers:inherited` on `<body>`
 /// and in the logout form; disables htmx's injected indicator CSS; loads the stylesheet and the
-/// scripts from their hashed `/static/{name}` URLs; shows the caller (LA32) and, for an
-/// administrator, the administration links (FR-ACC-007); holds the page's one error area,
+/// scripts from their hashed `/static/{name}` URLs; shows the caller (LA32), the links to
+/// `/profile` and `/tokens` (FR-IDN-007, FR-AUTH-017) and, when `is_admin` is set, the
+/// administration links (FR-ACC-007; business-outputs.md Caller and projects); holds the page's one error area,
 /// `<div id="errors">`, which refusals are retargeted to (web-api.md WEBSITE routes, Refusals).
 /// Rendered alone, its blocks are empty.
 #[derive(Debug, Template)]

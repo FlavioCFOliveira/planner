@@ -32,6 +32,12 @@
 </ul>
 </nav>
 {%- endif %}
+<nav class="nav-user" aria-label="Account">
+<ul class="nav">
+<li><a href="/profile">Profile</a></li>
+<li><a href="/tokens">CLI tokens</a></li>
+</ul>
+</nav>
 {%- let session_user = caller.user %}
 <span class="caller">{% call m::user(session_user) %}{% endcall %}</span>
 <form method="post" action="/auth/logout">
