@@ -28,7 +28,7 @@ pub struct UserSearchResult { pub items: Vec<UserRef>, pub more: bool }
 
 | Type | Field | Content | Source |
 |------|-------|---------|--------|
-| `ResultPage` | `items`, `next` | One keyset page; `next` is the last key of a full page, `None` on a shorter page. Distinct from `planner_data::Page`, which the presentation layer cannot name. Every list output is a `ResultPage`, except the board read, the Gantt view model, the user searches and the token issue choices. | [web-api.md](web-api.md#pagination) W3; [layered-architecture.md](layered-architecture.md#dependency-rules) |
+| `ResultPage` | `items`, `next` | One keyset page; `next` is the last key of a full page, `None` on a shorter page. Distinct from `planner_data::Page`, which the presentation layer cannot name. Every list output is a `ResultPage`, except the board read, the Gantt view model, the user searches, the token issue choices and the filter options. | [web-api.md](web-api.md#pagination) W3; [layered-architecture.md](layered-architecture.md#dependency-rules) |
 | `UserRef` | `id` | The user `id`. | FR-IDN-025, FR-IDN-026 |
 | | `display` | `displayname`, else `name`; `None` when the profile has neither, which means the user has no name: the WEBSITE renders `User #<id>` (LA32), the WEB API and the CLI return the absent value. | FR-IDN-021, FR-IDN-023, FR-IDN-030, FR-IDN-031; [web-api.md](web-api.md#representation) Users |
 | `UserSearchResult` | `items`, `more` | The first 20 matches in order (a user without a name ordered as `User #<id>`); `more` when a 21st exists. Serves the project search and the administrator search. | FR-ACC-019, FR-ACC-020, FR-ACC-021; [web-api.md](web-api.md#user-search) |
@@ -84,6 +84,14 @@ pub struct ReleaseView { pub release: Release, pub can_edit: bool, pub can_relea
 ```
 
 Lists: `ResultPage<SprintView, SprintId>` (FR-SPR-002), `ResultPage<ReleaseView, ReleaseId>` (FR-REL-002). Flags: [below](#rights-and-state-flags).
+
+```rust
+pub struct FilterOptions { pub sprints: Vec<SprintOption>, pub releases: Vec<ReleaseOption> }
+pub struct SprintOption  { pub id: SprintId, pub name: Name200 }
+pub struct ReleaseOption { pub id: ReleaseId, pub name: Name200 }
+```
+
+`FilterOptions` holds every Sprint and every Release of the project, unpaged, for the Sprint and Release filters of the Work Item list, the boards and the Gantt chart (FR-VIEW-006, FR-KBN-018; the `sprint` and `release` parameters of [web-api.md](web-api.md#resource-map)). (U, 2026-12-01)
 
 ## Board read
 
