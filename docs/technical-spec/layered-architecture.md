@@ -379,7 +379,7 @@ pub trait IServices: Send + Sync + 'static {
 | Tags | `ITagService` | [tags.md](../functional-spec/tags.md) | tags, work_item_tags, board_columns, board_cards, project audit log |
 | Sprints | `ISprintService` | [sprints.md](../functional-spec/sprints.md) | sprints, work_items, project audit log |
 | Releases | `IReleaseService` | [releases.md](../functional-spec/releases.md) | releases, work_items, project audit log |
-| Boards | `IBoardService` | [kanban-boards.md](../functional-spec/kanban-boards.md): boards, columns, card pages, card move | boards, board_columns, board_cards, work_items, work_item_tags, tags, project audit log |
+| Boards | `IBoardService` | [kanban-boards.md](../functional-spec/kanban-boards.md): boards, columns, card pages, card move, manual card order (a subset of a column's cards exchanges its own positions, FR-KBN-025, [web-api.md](web-api.md#board-column-pages)) | boards, board_columns, board_cards, work_items, work_item_tags, tags, project audit log |
 | Views | `IViewService` | [project-views.md](../functional-spec/project-views.md): Gantt and other views (view models only) | sprints, releases, work_items |
 | Audit | `IAuditService` | [audit-log.md](../functional-spec/audit-log.md): reading the logs | both audit logs |
 | Maintenance | `IMaintenanceService` | startup sequence, recovery, periodic tasks ([architecture.md](architecture.md#startup-sequence)) | projects, sessions, users; `IInstanceGuard`, `ISchemaMigrator`, `IProjectProvisioner`, `IPhotoStore` |

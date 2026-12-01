@@ -58,6 +58,7 @@ Cards are ordered by `(position, work_item_id)` (FR-KBN-015), not by id. (U)
 - `GET /projects/{p}/boards/{id}/columns/{column_id}/cards?after=<wiid>&limit=N` returns the following page. The server reads the card `(column_id, after)` to obtain its `(position, work_item_id)` and returns the cards after it in that order (`ix_board_cards_order`). `limit` follows [Pagination](#pagination).
 - If the card named by `after` is no longer in the column, the request is refused with 409 `BOARD_CURSOR_STALE` (B); the client restarts from the first page.
 - Sprint and Release filters apply to every page.
+- `PUT /projects/{p}/boards/{id}/columns/{column_id}/order` names any subset of the column's cards in their new relative order: those cards exchange among themselves the positions they already occupy, and every other card keeps its position. A card not in the column, or a card named twice, refuses the whole request with 400 `VALIDATION_FAILED` (FR-KBN-025). The rule is the same for `/api/v1` and the WEBSITE. (U, 2026-12-01)
 
 ## Errors
 
@@ -195,7 +196,7 @@ W7. The WEBSITE is session-authenticated ([security.md](security.md#website-sess
 | Forms | A create form is a fragment at `GET …/new`; an edit form is a fragment at `GET …/{id}/edit`. Each has the level and role of the write it submits to. Delete confirmations and action forms (Release date, tag application, membership role) are part of the page or fragment that offers them. |
 | Request bodies | Every WEBSITE write sends `application/x-www-form-urlencoded`, including the board card move (`wiid`, `from`, `to`) and column order requests that `planner.js` sends; the column order is the repeated field `wiid`, in the new order. The board create and configuration forms send the tag columns as the repeated field `tag`, in column order; `planner.js` reorders, adds and removes them in the form before submission. The photo routes send `multipart/form-data` with the file in the field `photo`. `POST /tokens` sends `deviceid`, `expiry` (days) and the repeated pair `project`, `level`, one pair per listed project, in order, with no script; an empty `level` means the project is not covered, and the business layer ignores that pair (U, 2026-12-01). `POST /admin/projects` sends `name` and the repeated field `owner` (user ids). Date-times are entered with `<input type="datetime-local" step="1">`, labelled "UTC", whose value `YYYY-MM-DDTHH:MM:SS` (seconds kept) is a UTC date-time; dates with `<input type="date">` (`YYYY-MM-DD`). The presentation layer passes these values as strings and the business layer parses them (LA10); FR-PLT-008 governs display only. (U, 2026-12-01) |
 | Write responses | Success: the fragment that replaces the changed element; a deletion returns an empty body with 200, which htmx swaps in; the board move and order requests of `planner.js` return 204. `POST /projects/{p}/boards` returns 200 with `HX-Redirect: /projects/{p}/boards/{id}`, a full page load of the new board, since W7 pages are full pages (htmx ignores response headers on 3xx [S86]); `PATCH /projects/{p}/boards/{id}` returns the updated configuration fragment. `DELETE /projects/{p}/boards/{id}` returns 200 with `HX-Redirect: /projects/{p}/boards`, the project's board list. (U, 2026-12-01) |
-| Refusals | Every page has one fixed error area, `<div id="errors">`. An error response carries the error fragment, the status of [Status mapping](#status-mapping) and `HX-Retarget: #errors`, which replaces the request's target before the swap [S86], so the request's own target is untouched; htmx 4 swaps 4xx and 5xx responses [S86]. `planner.js` puts the error fragment of a refused move or order into the same area. (U, 2026-12-01) |
+| Refusals | Every page has one fixed error area, `<div id="errors">`. The error fragment shows the `BusinessError`'s `detail`, and for `VALIDATION_FAILED` each refused field with its message, a text the presentation layer derives from the field error's `code` and `requirement` through a catalogue in `planner-web` (`BusinessError` and the `/api/v1` problem details carry no message member); then `code`, `requirement` when present, and `request_id` ([Errors](#errors)) (U, 2026-12-01). An error response carries the error fragment, the status of [Status mapping](#status-mapping) and `HX-Retarget: #errors`, which replaces the request's target before the swap [S86], so the request's own target is untouched; htmx 4 swaps 4xx and 5xx responses [S86]. `planner.js` puts the error fragment of a refused move or order into the same area. (U, 2026-12-01) |
 | Protocol mechanisms | P1–P9 as in [layered-architecture.md](layered-architecture.md#http-protocol-mechanisms): every non-`GET` route passes the CSRF checks (P4, [security.md](security.md#csrf)); P5 limits the photo routes to 2 MiB. |
 
 Level and role: **R**, **W** and the roles as in the [resource map](#resource-map); **A** = administrator (session); **S** = any session; **—** = no session.
@@ -207,7 +208,7 @@ Level and role: **R**, **W** and the roles as in the [resource map](#resource-ma
 | `/projects/{p}` | GET / PATCH (`desc`) | page: project with `desc` / fragment | R / W `owner` | FR-PRJ-010 |
 | `/projects/{p}/edit` | GET | fragment: `desc` form | W `owner` | FR-PRJ-010 |
 | `/projects/{p}/members` | GET / POST (`user`, `role`) | page: members, add form, search / fragment: member row | R / W `owner` | FR-ACC-001, FR-ACC-009, FR-ACC-018 |
-| `/projects/{p}/members/{user_id}` | PATCH (`role`), DELETE | fragment: member row | W `owner` | FR-ACC-009, FR-ACC-014 |
+| `/projects/{p}/members/{user_id}` | PATCH (`role`) / DELETE | fragment: member row / empty (U, 2026-12-01) | W `owner` | FR-ACC-009, FR-ACC-014 |
 | `/projects/{p}/user-search` | GET (`q`) | fragment: `UserSearchResult` | R `owner` | FR-ACC-019, FR-ACC-020 |
 | `/projects/{p}/workitems` | GET (`sprint`, `release`, `parent`, `after`, `limit`, `order`) / POST | page: list and filters / fragment: row | R / W | FR-VIEW-002, FR-VIEW-006, FR-WI-002…005 |
 | `/projects/{p}/workitems/new` | GET | fragment: create form | W | FR-WI-002…005 |
@@ -220,7 +221,7 @@ Level and role: **R**, **W** and the roles as in the [resource map](#resource-ma
 | `/projects/{p}/workitems/{id}/comments/new` | GET | fragment: comment form | W | FR-CMT-004, FR-CMT-005 |
 | `/projects/{p}/comments/{id}` | GET / PATCH, DELETE | fragment: comment | R / W per [resource map](#resource-map) | FR-CMT-006, FR-CMT-007, FR-CMT-010 |
 | `/projects/{p}/comments/{id}/edit` | GET | fragment: text form | as PATCH | FR-CMT-006, FR-CMT-008 |
-| `/projects/{p}/tags` | GET / POST | page / fragment: tag row | R / W | FR-TAG-001…011 |
+| `/projects/{p}/tags` | GET / POST | page: `ResultPage<Tag, TagId>` with "Load more" / fragment: tag row | R / W | FR-TAG-001…011 |
 | `/projects/{p}/tags/new` | GET | fragment: create form | W | FR-TAG-002 |
 | `/projects/{p}/tags/{id}` | GET / PATCH, DELETE | fragment: tag row | R / W | FR-TAG-009, FR-TAG-010 |
 | `/projects/{p}/tags/{id}/edit` | GET | fragment: edit form | W | FR-TAG-009 |
@@ -234,7 +235,7 @@ Level and role: **R**, **W** and the roles as in the [resource map](#resource-ma
 | `/projects/{p}/releases/{id}` | GET / PATCH, DELETE | page / fragment | R / W | FR-REL-016, FR-REL-019, FR-REL-020 |
 | `/projects/{p}/releases/{id}/edit` | GET | fragment: edit form | W | FR-REL-019 |
 | `/projects/{p}/releases/{id}/release` | POST (`releaseddt`) | fragment: Release | W | FR-REL-004, FR-REL-005, FR-REL-013 |
-| `/projects/{p}/boards` | GET / POST | page: board list / fragment | R / W `owner` | FR-KBN-001, FR-KBN-016 |
+| `/projects/{p}/boards` | GET / POST | page: `ResultPage<Board, BoardId>` with "Load more" / fragment | R / W `owner` | FR-KBN-001, FR-KBN-016 |
 | `/projects/{p}/boards/new` | GET | fragment: create form (name, ordered tags) | W `owner` | FR-KBN-016, FR-KBN-022 |
 | `/projects/{p}/boards/{id}` | GET (`sprint`, `release`) / PATCH, DELETE | page: `BoardView` / fragment | R / W `owner` | FR-KBN-002…006, FR-KBN-018, FR-KBN-023 |
 | `/projects/{p}/boards/{id}/edit` | GET | fragment: board configuration form | W `owner` | FR-KBN-003, FR-KBN-016, FR-KBN-023 |

@@ -28,7 +28,7 @@ pub struct UserSearchResult { pub items: Vec<UserRef>, pub more: bool }
 
 | Type | Field | Content | Source |
 |------|-------|---------|--------|
-| `ResultPage` | `items`, `next` | One keyset page; `next` is the last key of a full page, `None` on a shorter page. Distinct from `planner_data::Page`, which the presentation layer cannot name. Every list output is a `ResultPage`, except the board read, the Gantt view model, the user searches, the token issue choices and the filter options. | [web-api.md](web-api.md#pagination) W3; [layered-architecture.md](layered-architecture.md#dependency-rules) |
+| `ResultPage` | `items`, `next` | One keyset page; `next` is the last key of a full page, `None` on a shorter page. Distinct from `planner_data::Page`, which the presentation layer cannot name. Every list output is a `ResultPage`, except the board read, the Gantt view model, the user searches, the token issue choices, the filter options and the tag options. | [web-api.md](web-api.md#pagination) W3; [layered-architecture.md](layered-architecture.md#dependency-rules) |
 | `UserRef` | `id` | The user `id`. | FR-IDN-025, FR-IDN-026 |
 | | `display` | `displayname`, else `name`; `None` when the profile has neither, which means the user has no name: the WEBSITE renders `User #<id>` (LA32), the WEB API and the CLI return the absent value. | FR-IDN-021, FR-IDN-023, FR-IDN-030, FR-IDN-031; [web-api.md](web-api.md#representation) Users |
 | `UserSearchResult` | `items`, `more` | The first 20 matches in order (a user without a name ordered as `User #<id>`); `more` when a 21st exists. Serves the project search and the administrator search. | FR-ACC-019, FR-ACC-020, FR-ACC-021; [web-api.md](web-api.md#user-search) |
@@ -59,7 +59,7 @@ pub struct ProjectMember   { pub user: UserRef, pub role: Role }
 ```rust
 pub struct WorkItemDetail { pub item: WorkItem, pub tags: Vec<Tag>,
                             pub blocked_by: Vec<WorkItemId>, pub blocks: Vec<WorkItemId>,
-                            pub can_close: bool, pub can_reopen: bool }
+                            pub can_close: bool, pub can_reopen: bool, pub can_block: bool }
 pub struct CommentView    { pub comment: Comment, pub author: UserRef,
                             pub can_edit: bool, pub can_delete: bool }
 ```
@@ -70,7 +70,7 @@ pub struct CommentView    { pub comment: Comment, pub author: UserRef,
 | `WorkItemDetail::item` | The Work Item. | FR-WI-002 |
 | `tags` | Every tag applied to it. | FR-TAG-005 |
 | `blocked_by`, `blocks` | The Issues that block it; the Work Items it blocks (only when it is an Issue). | FR-WI-009, FR-WI-017 |
-| `can_close`, `can_reopen` | Flags ([below](#rights-and-state-flags)). | LA29 |
+| `can_close`, `can_reopen`, `can_block` | Flags ([below](#rights-and-state-flags)); the Blocks form appears only with `can_block`. | LA29 |
 | Comment list | `ResultPage<CommentView, CommentId>` of one Work Item. | FR-CMT-002 |
 | `CommentView::author` | The author as `UserRef`. | FR-CMT-011, FR-CMT-013, FR-IDN-026 |
 | `can_edit`, `can_delete` | Flags ([below](#rights-and-state-flags)). | LA29 |
@@ -88,11 +88,14 @@ Lists: `ResultPage<SprintView, SprintId>` (FR-SPR-002), `ResultPage<ReleaseView,
 
 ```rust
 pub struct FilterOptions { pub sprints: Vec<SprintOption>, pub releases: Vec<ReleaseOption> }
+pub struct TagOptions    { pub tags: Vec<Tag> }
 pub struct SprintOption  { pub id: SprintId, pub name: Name200 }
 pub struct ReleaseOption { pub id: ReleaseId, pub name: Name200 }
 ```
 
 `FilterOptions` holds every Sprint and every Release of the project, unpaged, for the Sprint and Release filters of the Work Item list, the boards and the Gantt chart, and for the Sprint and Release selects of the Work Item create and edit forms (FR-VIEW-006, FR-KBN-018, FR-WI-018, FR-WI-019; the `sprint` and `release` parameters of [web-api.md](web-api.md#resource-map)). (U, 2026-12-01)
+
+`TagOptions` holds every tag of the project, unpaged, for the "Apply a tag" control of the Work Item detail and the tag columns of the board create and configuration forms (FR-TAG-005, FR-KBN-003, FR-KBN-023). The tag and board list pages are paged (`ResultPage<Tag, TagId>`, `ResultPage<Board, BoardId>`, "Load more"). (U, 2026-12-01)
 
 ## Board read
 
@@ -196,13 +199,15 @@ User list: `ResultPage<AdminUserView, UserId>` (FR-ACC-007, FR-ACC-013, FR-IDN-0
 
 ```rust
 pub struct UserCard    { pub user: UserRef, pub has_photo: bool }
-pub struct ProfileView { pub user: User, pub has_photo: bool }
+pub struct ProfileView { pub user: UserRef, pub name: Option<String>, pub email: Option<String>,
+                         pub displayname: Option<Name200>, pub has_photo: bool }
 ```
 
 | Type | Field | Content | Source |
 |------|-------|---------|--------|
 | `UserCard` | `user`, `has_photo` | The user card of `/users/{id}`: the name to display, and whether the user has a photo to show from `/users/{id}/photo`. | FR-IDN-006, FR-IDN-021, FR-IDN-030, FR-AUTH-027 |
-| `ProfileView` | `user` | The profile shown at `/profile` (own) or `/admin/users/{id}` (administrator). | FR-IDN-006, FR-IDN-007, FR-IDN-022 |
+| `ProfileView` | `user` | The user `id` and name to display; the page title uses the name to display, or `User #<id>` (LA32). | FR-IDN-021, FR-IDN-030 |
+| | `name`, `email`, `displayname` | The profile fields the page shows and edits, at `/profile` (own) or `/admin/users/{id}` (administrator). It does not carry the domain `User`, whose IdP subject must not be exposed. (U, 2026-12-01) | FR-IDN-006, FR-IDN-007, FR-IDN-022, FR-IDN-027 |
 | | `has_photo` | True when the profile has a photo; the photo and its "Remove photo" control are shown only then. | FR-IDN-006, FR-IDN-007 |
 
 (U, 2026-12-01)
@@ -217,6 +222,7 @@ LA29. A flag is true when the caller, a session user, holds the right ([security
 | `ProjectContext` | `can_manage_settings` | role `owner`, or administrator; governs settings, membership, board configuration and the project user search | FR-ACC-003, FR-ACC-008, FR-ACC-009, FR-ACC-019, FR-KBN-016, FR-PRJ-010 |
 | `WorkItemDetail` | `can_close` | `can_write`, and the Work Item is open | FR-WI-007, FR-CLS-007 |
 | `WorkItemDetail` | `can_reopen` | `can_write`, and the Work Item is closed | FR-WI-008, FR-CLS-008 |
+| `WorkItemDetail` | `can_block` | `can_write`, and the Work Item is an Issue (U, 2026-12-01) | FR-WI-009 |
 | `CommentView` | `can_edit`, `can_delete` | the caller is the author and holds `member` or `owner`; or holds `owner`; or is an administrator | FR-CMT-006, FR-CMT-007, FR-CMT-010 |
 | `SprintView` | `can_edit`, `can_delete` | `can_write`, and the Sprint is not `closed` | FR-SPR-022, FR-SPR-023 |
 | `SprintView` | `can_activate` | `can_write`, and the Sprint is `planned` | FR-SPR-007 |
