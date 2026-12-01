@@ -11,7 +11,7 @@ use std::fmt;
 
 use askama::Template;
 use planner_business_contracts::dto::{
-    BoardCardView, BoardView, CallerContext, ProjectContext, ReleaseView, ResultPage, SprintView,
+    BoardCardView, BoardView, CallerContext, FilterOptions, ProjectContext, ResultPage,
 };
 use planner_domain::entities::{Board, Tag};
 use planner_domain::ids::{BoardColumnId, BoardId, ReleaseId, SprintId, WorkItemId};
@@ -102,10 +102,8 @@ pub struct BoardPage<'a> {
     pub project: &'a ProjectContext,
     /// The board read.
     pub board: &'a BoardView,
-    /// The project's Sprints: the options of the Sprint filter.
-    pub sprints: &'a [SprintView],
-    /// The project's Releases: the options of the Release filter.
-    pub releases: &'a [ReleaseView],
+    /// Every Sprint and Release of the project: the options of the filters.
+    pub options: &'a FilterOptions,
     /// The active filters.
     pub filters: BoardFilters,
 }

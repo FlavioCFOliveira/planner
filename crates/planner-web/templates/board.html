@@ -8,15 +8,15 @@
 <label for="board-filter-sprint">Sprint</label>
 <select id="board-filter-sprint" name="sprint">
 <option value="">Any</option>
-{%- for s in sprints %}
-<option value="{{ s.sprint.id.get() }}"{% if filters.sprint.as_ref() == Some(s.sprint.id) +%} selected{% endif %}>{{ s.sprint.name().as_str() }}</option>
+{%- for s in options.sprints %}
+<option value="{{ s.id.get() }}"{% if filters.sprint.as_ref() == Some(s.id) +%} selected{% endif %}>{{ s.name.as_str() }}</option>
 {%- endfor %}
 </select>
 <label for="board-filter-release">Release</label>
 <select id="board-filter-release" name="release">
 <option value="">Any</option>
-{%- for r in releases %}
-<option value="{{ r.release.id.get() }}"{% if filters.release.as_ref() == Some(r.release.id) +%} selected{% endif %}>{{ r.release.name().as_str() }}</option>
+{%- for r in options.releases %}
+<option value="{{ r.id.get() }}"{% if filters.release.as_ref() == Some(r.id) +%} selected{% endif %}>{{ r.name.as_str() }}</option>
 {%- endfor %}
 </select>
 <button type="submit" class="secondary">Filter</button>
@@ -25,7 +25,6 @@
 <p class="toolbar"><button type="button" class="secondary" hx-get="/projects/{{ project.name.as_str() }}/boards/{{ board.id.get() }}/edit" hx-target="#board-config-slot" hx-swap="innerHTML">Configure</button></p>
 <div id="board-config-slot"></div>
 {%- endif %}
-<div data-error-box></div>
 <div class="board">
 {%- let board_id = board.id %}
 {%- for column in board.columns %}
