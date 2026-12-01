@@ -33,19 +33,19 @@
 <label for="wi-planend">Planned end (UTC date)</label>
 <input type="date" id="wi-planend" name="planend" value="{% if let Some(wi) = item %}{{ wi.planend|utc_date }}{% endif %}">
 <label for="wi-starteddt">Started (UTC)</label>
-<input type="datetime-local" id="wi-starteddt" name="starteddt" value="{% if let Some(wi) = item %}{{ wi.starteddt|utc_datetime_input }}{% endif %}">
+<input type="datetime-local" step="1" id="wi-starteddt" name="starteddt" value="{% if let Some(wi) = item %}{{ wi.starteddt|utc_datetime_input }}{% endif %}">
 <label for="wi-sprint">Sprint</label>
 <select id="wi-sprint" name="sprint">
 <option value="">None</option>
-{%- for s in sprints %}
-<option value="{{ s.sprint.id.get() }}"{% if self.is_sprint(s.sprint.id) +%} selected{% endif %}>{{ s.sprint.name().as_str() }}</option>
+{%- for s in options.sprints %}
+<option value="{{ s.id.get() }}"{% if self.is_sprint(s.id) +%} selected{% endif %}>{{ s.name.as_str() }}</option>
 {%- endfor %}
 </select>
 <label for="wi-release">Release</label>
 <select id="wi-release" name="release">
 <option value="">None</option>
-{%- for r in releases %}
-<option value="{{ r.release.id.get() }}"{% if self.is_release(r.release.id) +%} selected{% endif %}>{{ r.release.name().as_str() }}</option>
+{%- for r in options.releases %}
+<option value="{{ r.id.get() }}"{% if self.is_release(r.id) +%} selected{% endif %}>{{ r.name.as_str() }}</option>
 {%- endfor %}
 </select>
 <p class="toolbar"><button type="submit">Save</button></p>

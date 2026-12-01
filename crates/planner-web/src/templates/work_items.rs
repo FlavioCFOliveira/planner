@@ -11,8 +11,7 @@ use std::fmt;
 
 use askama::Template;
 use planner_business_contracts::dto::{
-    CallerContext, CommentView, FilterOptions, ProjectContext, ReleaseView, ResultPage, SprintView,
-    WorkItemDetail,
+    CallerContext, CommentView, FilterOptions, ProjectContext, ResultPage, WorkItemDetail,
 };
 use planner_domain::entities::{Tag, WorkItem};
 use planner_domain::enums::WorkItemKind;
@@ -203,10 +202,9 @@ pub struct WorkItemForm<'a> {
     pub project: &'a ProjectContext,
     /// The Work Item to edit; `None` for the create form.
     pub item: Option<&'a WorkItem>,
-    /// The project's Sprints: the options of the Sprint field.
-    pub sprints: &'a [SprintView],
-    /// The project's Releases: the options of the Release field.
-    pub releases: &'a [ReleaseView],
+    /// Every Sprint and Release of the project: the options of the Sprint and Release
+    /// fields (business-outputs.md `FilterOptions`; FR-WI-018, FR-WI-019).
+    pub options: &'a FilterOptions,
     /// The session's synchronizer token.
     pub csrf_token: &'a str,
 }
