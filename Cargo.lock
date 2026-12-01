@@ -1940,6 +1940,7 @@ dependencies = [
  "planner-business-contracts",
  "planner-domain",
  "sha2",
+ "tracing",
 ]
 
 [[package]]

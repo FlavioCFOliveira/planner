@@ -6,6 +6,12 @@
 //! Every response built here carries the `Content-Security-Policy` of security.md SE7. Write
 //! responses follow web-api.md WEBSITE routes, Write responses (W7): the fragment, an empty
 //! 200 for a deletion, a 204 for the board move and order requests.
+//!
+//! A failed render is a defect (layered-architecture.md, Presentation layer; LA22): it is
+//! logged at ERROR with `tracing` and answered with a static 500. The request id is not a
+//! parameter of the helpers: P7 attaches it to every log line of the request through the
+//! request's span (operations.md, Observability), so the event carries it whenever the
+//! render runs inside that span.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -66,7 +72,7 @@ pub fn render_buffer<T: Template + RenderSize>(template: &T) -> askama::Result<S
 
 /// A full page: `template` rendered with `status`, as `text/html; charset=utf-8`.
 ///
-/// A render error returns 500 with a static body.
+/// A render error is logged at ERROR and returns 500 with a static body.
 pub fn page<T: Template + RenderSize>(status: StatusCode, template: &T) -> Response {
     html(status, template)
 }
@@ -74,7 +80,7 @@ pub fn page<T: Template + RenderSize>(status: StatusCode, template: &T) -> Respo
 /// An htmx fragment: `template` rendered with `status`, as `text/html; charset=utf-8`.
 ///
 /// A refusal is the error fragment with the status of web-api.md Status mapping, which htmx 4
-/// swaps (W7). A render error returns 500 with a static body.
+/// swaps (W7). A render error is logged at ERROR and returns 500 with a static body.
 pub fn fragment<T: Template + RenderSize>(status: StatusCode, template: &T) -> Response {
     html(status, template)
 }
@@ -91,23 +97,33 @@ pub fn no_content() -> Response {
     response(StatusCode::NO_CONTENT, Body::empty())
 }
 
-/// Renders `template` into an HTML response, or a 500 on a render error.
+/// Renders `template` into an HTML response, or logs the error and returns a 500.
 fn html<T: Template + RenderSize>(status: StatusCode, template: &T) -> Response {
-    let Ok(buffer) = render_buffer(template) else {
-        let mut response = response(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Body::from(RENDER_FAILED_BODY),
-        );
-        response.headers_mut().insert(
-            header::CONTENT_TYPE,
-            HeaderValue::from_static("text/plain; charset=utf-8"),
-        );
-        return response;
+    let buffer = match render_buffer(template) {
+        Ok(buffer) => buffer,
+        Err(error) => return render_failed(std::any::type_name::<T>(), &error),
     };
     let mut response = response(status, Body::from(buffer));
     response
         .headers_mut()
         .insert(header::CONTENT_TYPE, HeaderValue::from_static(TEXT_HTML));
+    response
+}
+
+/// Logs a failed render of `template` at ERROR and builds the static 500 response.
+///
+/// Cold: the success path of [`html`] stays small.
+#[cold]
+fn render_failed(template: &'static str, error: &askama::Error) -> Response {
+    tracing::error!(template, %error, "template render failed");
+    let mut response = response(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        Body::from(RENDER_FAILED_BODY),
+    );
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/plain; charset=utf-8"),
+    );
     response
 }
 
