@@ -1,0 +1,5 @@
+{%- import "macros.html" as m -%}
+{%- for item in page.items %}
+{% include "fragments/admin_project_row.html" %}
+{%- endfor %}
+{% call m::pager("/admin/projects", page.next, 3) %}{% endcall %}

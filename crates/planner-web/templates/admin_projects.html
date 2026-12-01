@@ -1,0 +1,14 @@
+{%- extends "layout.html" -%}
+{%- block title %}Projects (administration) - planner{% endblock -%}
+{%- block content %}
+<h1>Projects</h1>
+{%- let csrf_token = caller.csrf_token.as_str() %}
+<p class="toolbar"><button type="button" hx-get="/admin/projects/new" hx-target="#admin-project-form-slot" hx-swap="innerHTML">New project</button></p>
+<div id="admin-project-form-slot"></div>
+<table class="projects">
+<thead><tr><th>Project</th><th>Your role</th><th></th></tr></thead>
+<tbody id="admin-project-rows">
+{% include "fragments/admin_project_rows.html" %}
+</tbody>
+</table>
+{%- endblock %}
