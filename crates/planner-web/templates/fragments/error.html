@@ -1,0 +1,5 @@
+<div class="error" role="alert">
+<p><strong>Error {{+ status }}</strong>: <span class="code">{{ code }}</span>
+{%+ if let Some(req) = requirement %} (<span class="requirement">{{ req }}</span>){% endif %}</p>
+<p class="muted">Request id: <span class="request-id">{{ request_id }}</span></p>
+</div>

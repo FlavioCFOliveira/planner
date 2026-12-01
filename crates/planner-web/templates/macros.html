@@ -1,0 +1,15 @@
+{#- Shared macros of the WEBSITE templates. -#}
+
+{#- A user: the name to display, or `User #<id>` when it is absent (LA32, FR-IDN-030). -#}
+{%- macro user(u) -%}
+<span class="user">{% if let Some(name) = u.display %}{{ name }}{% else %}User #{{ u.id.get() }}{% endif %}</span>
+{%- endmacro -%}
+
+{#- The "load more" row of a paged table: requests `url` with `after` = the `next` key of the
+    page and replaces itself with the following rows (web-api.md W3, W7 Pages). Renders nothing
+    on the last page (`next` is `None`). -#}
+{%- macro pager(url, next, cols) -%}
+{%- if let Some(key) = next -%}
+<tr class="pager"><td colspan="{{ cols }}"><button type="button" class="secondary" hx-get="{{ url }}" hx-vals='{"after": "{{ key.get() }}"}' hx-target="closest tr" hx-swap="outerHTML">Load more</button><span class="htmx-indicator muted"> Loading…</span></td></tr>
+{%- endif -%}
+{%- endmacro -%}
