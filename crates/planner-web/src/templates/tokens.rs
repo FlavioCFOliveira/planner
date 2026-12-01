@@ -51,7 +51,8 @@ pub struct TokenRow<'a> {
 /// `fragments/token_form.html`: the issue form of `/tokens/new`: the `DEVICE-ID`
 /// (FR-AUTH-009), one level per readable project, `none`, `read` or `read+write`
 /// (FR-AUTH-006), and the expiry in days, prefilled with `default_expiry` (FR-AUTH-002,
-/// FR-AUTH-003); posted to `/tokens`, replaced by the one-time secret.
+/// FR-AUTH-003); posted to `/tokens` as `deviceid`, `expiry` and the repeated pair `project`,
+/// `level` in project order (web-api.md Request bodies), replaced by the one-time secret.
 #[derive(Debug, Template)]
 #[template(path = "fragments/token_form.html")]
 pub struct TokenForm<'a> {
