@@ -1,5 +1,6 @@
 //! askama templates and their view models (A4).
 
+pub mod boards;
 pub mod comments;
 pub mod filters;
 pub mod layout;

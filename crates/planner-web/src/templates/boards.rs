@@ -1,0 +1,148 @@
+//! The board list, the Kanban board view, its cards and column pages (FR-KBN-001…021,
+//! UC-KBN-001; web-api.md Board column pages, W7).
+//!
+//! The structs borrow the business outputs as the services return them (LA28). The card lists
+//! carry the move and order URLs, built from the board and column ids (business-outputs.md
+//! Board read), in the `data-*` attributes `planner.js` reads; they are rendered only when
+//! `BoardView::can_move` allows, so `SortableJS` is enabled only then (LA29). Board configuration
+//! controls follow `ProjectContext::can_manage_settings` (FR-KBN-016).
+
+use std::fmt;
+
+use askama::Template;
+use planner_business_contracts::dto::{
+    BoardCardView, BoardView, CallerContext, ProjectContext, ReleaseView, ResultPage, SprintView,
+};
+use planner_domain::entities::Board;
+use planner_domain::ids::{BoardColumnId, BoardId, ReleaseId, SprintId, WorkItemId};
+use planner_domain::values::ProjectName;
+
+/// The active filters of a board: `sprint`, `release` (FR-KBN-018); they apply to every column
+/// page (web-api.md Board column pages).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BoardFilters {
+    /// The Sprint filter.
+    pub sprint: Option<SprintId>,
+    /// The Release filter.
+    pub release: Option<ReleaseId>,
+}
+
+impl BoardFilters {
+    /// The column page URL `/projects/{p}/boards/{id}/columns/{column_id}/cards` with these
+    /// filters, for the pager of a column (web-api.md Board column pages).
+    #[must_use]
+    pub const fn cards_url<'a>(
+        self,
+        project: &'a ProjectName,
+        board: &BoardId,
+        column: &BoardColumnId,
+    ) -> ColumnCardsUrl<'a> {
+        ColumnCardsUrl {
+            project,
+            board: *board,
+            column: *column,
+            filters: self,
+        }
+    }
+}
+
+/// `/projects/{p}/boards/{id}/columns/{column_id}/cards?sprint=…&release=…`, written with only
+/// the set filters.
+#[derive(Debug, Clone, Copy)]
+pub struct ColumnCardsUrl<'a> {
+    project: &'a ProjectName,
+    board: BoardId,
+    column: BoardColumnId,
+    filters: BoardFilters,
+}
+
+impl fmt::Display for ColumnCardsUrl<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "/projects/{}/boards/{}/columns/{}/cards",
+            self.project.as_str(),
+            self.board.get(),
+            self.column.get()
+        )?;
+        let mut separator = '?';
+        if let Some(sprint) = self.filters.sprint {
+            write!(f, "{separator}sprint={}", sprint.get())?;
+            separator = '&';
+        }
+        if let Some(release) = self.filters.release {
+            write!(f, "{separator}release={}", release.get())?;
+        }
+        Ok(())
+    }
+}
+
+/// `boards.html`: the boards of `/projects/{p}/boards`; "New board" loading `…/boards/new`
+/// when `can_manage_settings` (FR-KBN-001, FR-KBN-016).
+#[derive(Debug, Template)]
+#[template(path = "boards.html")]
+pub struct BoardsPage<'a> {
+    /// The session caller (layout).
+    pub caller: &'a CallerContext,
+    /// The project and the caller's rights on it.
+    pub project: &'a ProjectContext,
+    /// The project's boards.
+    pub boards: &'a [Board],
+}
+
+/// `board.html`: the board of `/projects/{p}/boards/{id}`: the Sprint and Release filters
+/// (FR-KBN-018), one `<section>` per column in board order (FR-KBN-002), each with its first
+/// card page; "Configure" loading `…/boards/{id}/edit` when `can_manage_settings`.
+#[derive(Debug, Template)]
+#[template(path = "board.html")]
+pub struct BoardPage<'a> {
+    /// The session caller (layout).
+    pub caller: &'a CallerContext,
+    /// The project and the caller's rights on it.
+    pub project: &'a ProjectContext,
+    /// The board read.
+    pub board: &'a BoardView,
+    /// The project's Sprints: the options of the Sprint filter.
+    pub sprints: &'a [SprintView],
+    /// The project's Releases: the options of the Release filter.
+    pub releases: &'a [ReleaseView],
+    /// The active filters.
+    pub filters: BoardFilters,
+}
+
+/// `fragments/card.html`: one card (id, kind, title, every tag) with `data-wiid`
+/// (FR-KBN-004…006, FR-KBN-019).
+#[derive(Debug, Template)]
+#[template(path = "fragments/card.html")]
+pub struct CardFragment<'a> {
+    /// The project and the caller's rights on it.
+    pub project: &'a ProjectContext,
+    /// The card.
+    pub card: &'a BoardCardView,
+}
+
+/// `fragments/column_cards.html`: the cards of a following column page, the response to
+/// `GET …/columns/{column_id}/cards`, with the pager item carrying `after=<wiid>` and the
+/// filters (FR-KBN-015; web-api.md Board column pages). A `BOARD_CURSOR_STALE` refusal is the
+/// error fragment of `layout.rs`, rendered by the handler.
+#[derive(Debug, Template)]
+#[template(path = "fragments/column_cards.html")]
+pub struct ColumnCards<'a> {
+    /// The project and the caller's rights on it.
+    pub project: &'a ProjectContext,
+    /// The board.
+    pub board_id: BoardId,
+    /// The column.
+    pub column_id: BoardColumnId,
+    /// A page of the column's cards.
+    pub page: &'a ResultPage<BoardCardView, WorkItemId>,
+    /// The active filters.
+    pub filters: BoardFilters,
+}
+
+crate::render_size!(
+    BoardsPage<'_>,
+    BoardPage<'_>,
+    CardFragment<'_>,
+    ColumnCards<'_>
+);

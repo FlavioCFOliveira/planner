@@ -1,0 +1,8 @@
+{%- import "macros.html" as m -%}
+<li class="card" data-wiid="{{ card.item.id.get() }}">
+<p><a href="/projects/{{ project.name.as_str() }}/workitems/{{ card.item.id.get() }}">#{{ card.item.id.get() }}</a> <span class="badge">{{ card.item.kind().as_db_str() }}</span></p>
+<p class="card-title">{{ card.item.title.as_str() }}</p>
+{%- if !card.tags.is_empty() %}
+<p class="tags">{% for t in card.tags %}{% call m::tag(t) %}{% endcall %}{% endfor %}</p>
+{%- endif %}
+</li>
