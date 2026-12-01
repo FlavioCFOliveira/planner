@@ -15,3 +15,9 @@ workspace = true
 planner-domain.workspace = true
 planner-business-contracts.workspace = true
 planner-api-types.workspace = true
+axum.workspace = true
+
+[build-dependencies]
+sha2.workspace = true
+brotli.workspace = true
+flate2.workspace = true
