@@ -15,6 +15,7 @@ workspace = true
 planner-domain.workspace = true
 planner-business-contracts.workspace = true
 planner-api-types.workspace = true
+askama.workspace = true
 axum.workspace = true
 
 [build-dependencies]

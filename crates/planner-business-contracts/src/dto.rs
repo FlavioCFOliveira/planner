@@ -198,7 +198,7 @@ pub struct ReleaseView {
 pub struct BoardView {
     /// The board id, a move and reorder target (UC-KBN-001, FR-KBN-015; W7).
     pub id: BoardId,
-    /// The board name (business-outputs.md, Board read; the spec names no requirement for it).
+    /// The board name, 1 to 200 characters (FR-KBN-022).
     pub name: Name200,
     /// In board order: `open`, the tag columns by position, `closed` (FR-KBN-002, FR-KBN-023).
     pub columns: Vec<BoardColumnView>,

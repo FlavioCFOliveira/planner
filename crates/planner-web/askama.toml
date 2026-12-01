@@ -1,0 +1,4 @@
+# askama 0.16.1 configuration (architecture.md A4; [S31]).
+[general]
+dirs = ["templates"]
+whitespace = "suppress"
