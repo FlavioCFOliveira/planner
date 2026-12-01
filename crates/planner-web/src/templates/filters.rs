@@ -5,8 +5,8 @@
 //! the formatting is presentation (layered-architecture.md LA31). Each filter returns a value
 //! whose `Display` writes the digits straight into the template's output, so no intermediate
 //! `String` is built (testing.md T9). An absent value (`None`) renders nothing.
-//! `utc_datetime_input` writes the `YYYY-MM-DDTHH:MM` value of a `datetime-local` input
-//! (web-api.md WEBSITE routes, Request bodies).
+//! `utc_datetime_input` writes the `YYYY-MM-DDTHH:MM:SS` value of a `datetime-local` input with
+//! `step="1"`, seconds kept (web-api.md WEBSITE routes, Request bodies).
 //!
 //! Templates reach the filters as `{{ value|utc_date }}` and `{{ value|utc_datetime }}`, with
 //! this module in scope as `filters` (askama looks custom filters up in `filters`).
@@ -130,8 +130,9 @@ pub fn utc_datetime<T: DateTimeInput>(
     Ok(DateTimeText(value.utc_datetime()))
 }
 
-/// A UTC date-time as the value of an `<input type="datetime-local">`, `YYYY-MM-DDTHH:MM`;
-/// nothing when absent (web-api.md WEBSITE routes, Request bodies).
+/// A UTC date-time as the value of an `<input type="datetime-local" step="1">`,
+/// `YYYY-MM-DDTHH:MM:SS` with the seconds kept; nothing when absent (web-api.md WEBSITE routes,
+/// Request bodies).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DateTimeInputText(Option<UtcDateTime>);
 
@@ -143,18 +144,19 @@ impl fmt::Display for DateTimeInputText {
         let datetime = datetime.get();
         write!(
             f,
-            "{:04}-{:02}-{:02}T{:02}:{:02}",
+            "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}",
             datetime.year(),
             u8::from(datetime.month()),
             datetime.day(),
             datetime.hour(),
-            datetime.minute()
+            datetime.minute(),
+            datetime.second()
         )
     }
 }
 
-/// `{{ value|utc_datetime_input }}`: a [`UtcDateTime`] as the `YYYY-MM-DDTHH:MM` value of a
-/// `datetime-local` input, nothing for `None` (web-api.md WEBSITE routes, Request bodies).
+/// `{{ value|utc_datetime_input }}`: a [`UtcDateTime`] as the `YYYY-MM-DDTHH:MM:SS` value of a
+/// `datetime-local` input with `step="1"`, nothing for `None` (web-api.md WEBSITE routes, Request bodies).
 #[askama::filter_fn]
 pub fn utc_datetime_input<T: DateTimeInput>(
     value: T,
