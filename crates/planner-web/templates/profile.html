@@ -1,0 +1,8 @@
+{%- extends "layout.html" -%}
+{%- block title %}{% match base %}{% when crate::templates::identity::ProfilePath::Own %}Your profile{% when crate::templates::identity::ProfilePath::Admin(id) %}User #{{ id.get() }}{% endmatch +%} - planner{% endblock -%}
+{%- block content %}
+<h1>{% match base %}{% when crate::templates::identity::ProfilePath::Own %}Your profile{% when crate::templates::identity::ProfilePath::Admin(id) %}User #{{ id.get() }}{% endmatch %}</h1>
+{%- let csrf_token = caller.csrf_token.as_str() %}
+{% include "fragments/profile.html" %}
+{% include "fragments/photo.html" %}
+{%- endblock %}

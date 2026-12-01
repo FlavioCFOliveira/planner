@@ -5,6 +5,7 @@ pub mod boards;
 pub mod comments;
 pub mod filters;
 pub mod gantt;
+pub mod identity;
 pub mod layout;
 pub mod planning;
 pub mod projects;

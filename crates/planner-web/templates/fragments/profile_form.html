@@ -1,0 +1,10 @@
+<form class="profile" hx-patch="{{ base }}" hx-target="this" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<label for="profile-name">Name</label>
+<input type="text" id="profile-name" name="name" autocomplete="name" value="{% if let Some(name) = user.name() %}{{ name }}{% endif %}">
+<label for="profile-email">E-mail</label>
+<input type="text" id="profile-email" name="email" inputmode="email" autocomplete="email" value="{% if let Some(email) = user.email() %}{{ email }}{% endif %}">
+<label for="profile-displayname">Display name</label>
+<input type="text" id="profile-displayname" name="displayname" value="{% if let Some(displayname) = user.displayname %}{{ displayname.as_str() }}{% endif %}">
+<p class="toolbar"><button type="submit">Save</button> <a href="{{ base }}">Cancel</a></p>
+</form>
