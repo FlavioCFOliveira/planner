@@ -180,6 +180,7 @@ pub struct TokenIssueChoices { pub projects: Vec<ProjectName>, pub default_expir
 | `can_revoke` | Flag ([below](#rights-and-state-flags)). | LA29 |
 | `TokenIssueChoices::projects` | The projects the caller can read ([security.md](security.md#authorisation)): for an administrator every project, otherwise those where the caller holds a role. A grant elsewhere would give no permission, and offering it would reveal the project's name ([web-api.md](web-api.md#status-mapping), 404). | FR-AUTH-006, FR-AUTH-008, FR-AUTH-022 |
 | `default_expiry` | 30 days. | FR-AUTH-002 |
+| Issue form | One `project`/`level` pair per listed project; an empty `level` leaves the project uncovered ([web-api.md](web-api.md#website-routes)). | FR-AUTH-006; U (2026-12-01) |
 
 ## Administration
 
