@@ -1529,8 +1529,8 @@ fn maximal() -> World {
             },
             FieldError {
                 field: "enddt",
-                code: XSS,
-                requirement: None,
+                code: "END_BEFORE_START",
+                requirement: Some("FR-SPR-017"),
             },
         ],
         error_code: "VALIDATION_FAILED",

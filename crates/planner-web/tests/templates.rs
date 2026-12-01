@@ -1146,6 +1146,11 @@ fn the_error_fragment_shows_detail_and_fields() {
             code: "OTHER_CODE",
             requirement: None,
         },
+        FieldError {
+            field: "enddt",
+            code: "END_BEFORE_START",
+            requirement: Some("FR-SPR-017"),
+        },
     ];
     let fragment = ErrorFragment {
         status: 400,
@@ -1162,7 +1167,11 @@ fn the_error_fragment_shows_detail_and_fields() {
     let items: Vec<String> = elements(&dom, "li").iter().map(text).collect();
     assert_eq!(
         items,
-        ["enddt: FIELD_CODE (FR-SPR-017)", "name: OTHER_CODE"]
+        [
+            "enddt: FIELD_CODE (FR-SPR-017)",
+            "name: OTHER_CODE",
+            "enddt: The end date is earlier than the start date. (FR-SPR-017)"
+        ]
     );
     let order = [
         "The Sprint is not valid.",
@@ -1178,9 +1187,13 @@ fn the_error_fragment_shows_detail_and_fields() {
         })
         .collect();
     assert!(positions.is_sorted(), "{all}");
-    for field in &fields {
-        assert_eq!(field.message(), None, "the catalogue has no entry yet");
-    }
+    // An unknown code falls back to `field: CODE (requirement)`; a known one reads its text.
+    assert_eq!(fields[0].message(), None);
+    assert_eq!(fields[1].message(), None);
+    assert_eq!(
+        fields[2].message(),
+        Some("The end date is earlier than the start date.")
+    );
 
     // Only a `VALIDATION_FAILED` refusal lists fields.
     let conflict = ErrorFragment {
@@ -1205,7 +1218,7 @@ fn the_error_fragment_shows_detail_and_fields() {
         request_id: REQUEST_ID,
     };
     let dom = render("error_page", &page);
-    assert_eq!(elements(&dom, "li").len(), 2);
+    assert_eq!(elements(&dom, "li").len(), 3);
 }
 
 /// The profile page is titled with the name to display, or `User #<id>` (LA32; N4), for the
