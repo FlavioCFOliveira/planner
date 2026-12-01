@@ -49,6 +49,8 @@ insta = "=1.49.0"
 html5ever = "=0.40.1"
 markup5ever_rcdom = "=0.40.1"
 tower = "=0.5.3"
+criterion = { version = "=0.8.2", default-features = false, features = ["cargo_bench_support"] }
+dhat = "=0.3.3"
 # Latest stable, fixed by Cargo.lock.
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

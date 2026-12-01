@@ -28,8 +28,14 @@ tower = { workspace = true, features = ["util"] }
 sha2.workspace = true
 flate2.workspace = true
 brotli.workspace = true
+criterion.workspace = true
+dhat.workspace = true
 
 [build-dependencies]
 sha2.workspace = true
 brotli.workspace = true
 flate2.workspace = true
+
+[[bench]]
+name = "render"
+harness = false

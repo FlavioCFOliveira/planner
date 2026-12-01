@@ -13,6 +13,8 @@
     reason = "each test binary and the benchmark use a different subset of the fixtures"
 )]
 
+pub mod volume;
+
 use planner_business_contracts::dto::{
     AdminUserView, AuditEntryView, BoardCardView, BoardColumnView, BoardView, CallerContext,
     CommentView, FilterOptions, GanttAxis, GanttHistory, GanttLabel, GanttRelease, GanttRow,

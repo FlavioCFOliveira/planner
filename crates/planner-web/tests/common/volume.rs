@@ -1,0 +1,320 @@
+//! Page fixtures at the volumes of NFR-PERF-001 and NFR-PERF-005, for the render benchmarks
+//! and the allocation test (task #68; testing.md T9).
+//!
+//! Built as the fixtures of [`super::World`]: domain values from test code, outputs directly.
+//! The six pages: a Work Item list of 200 rows (one page of the list, W3 maximum), a Work Item
+//! detail with 100 comments, a board of 6 columns × 50 cards, a Gantt chart of 10,000 rows
+//! (every Work Item of a project), 50 Sprints and 20 Releases, an audit page of 200 entries
+//! and a project list of 500 projects.
+
+use planner_business_contracts::dto::{
+    AuditEntryView, BoardCardView, BoardView, CallerContext, CommentView, FilterOptions, GanttRow,
+    GanttView, ProjectContext, ReadableProject, ReleaseOption, ResultPage, SprintOption,
+    WorkItemDetail,
+};
+use planner_domain::entities::{Board, Tag, WorkItem};
+use planner_domain::enums::{AuditAction, ProjectAuditEntity, Role, WorkItemKind};
+use planner_domain::ids::{AuditEntryId, CommentId, ProjectId, ReleaseId, SprintId, WorkItemId};
+use planner_domain::values::DeviceId;
+use planner_web::templates::boards::BoardFilters;
+use planner_web::templates::gantt::GanttFilters;
+use planner_web::templates::work_items::WorkItemFilters;
+
+use super::{
+    CSRF, Wi, audit_entry, axis, board, board_view, comment, date, datetime, device, gantt_release,
+    gantt_row, gantt_sprint, history, name200, project_name, span, tag, user, wid,
+};
+
+/// Days of the Gantt axis: two years.
+pub const GANTT_DAYS: u32 = 730;
+
+/// The owned outputs of the six benchmark pages.
+#[derive(Debug)]
+pub struct Volume {
+    pub caller: CallerContext,
+    pub project: ProjectContext,
+    pub options: FilterOptions,
+    /// 200 Work Items.
+    pub work_items: ResultPage<WorkItem, WorkItemId>,
+    pub wi_filters: WorkItemFilters,
+    pub detail: WorkItemDetail,
+    pub children: ResultPage<WorkItem, WorkItemId>,
+    /// 100 comments.
+    pub comments: ResultPage<CommentView, CommentId>,
+    pub tags: Vec<Tag>,
+    /// 6 columns × 50 cards.
+    pub board: BoardView,
+    pub board_filters: BoardFilters,
+    /// 10,000 rows, 50 Sprints, 20 Releases.
+    pub gantt: GanttView,
+    pub gantt_filters: GanttFilters,
+    /// 200 entries.
+    pub audit: ResultPage<AuditEntryView<ProjectAuditEntity>, AuditEntryId>,
+    /// 500 projects.
+    pub projects: ResultPage<ReadableProject, ProjectId>,
+}
+
+/// A realistic title of about 50 characters for the Work Item `id`.
+fn wi_title(id: u32) -> String {
+    format!("Work Item {id}: implement the feature end to end")
+}
+
+fn work_item(id: u32) -> WorkItem {
+    let title = wi_title(id);
+    let closed = id.is_multiple_of(3);
+    Wi {
+        id,
+        kind: WorkItemKind::Task,
+        title: &title,
+        desc: "Implement, test and document the change.",
+        parent: Some((1, WorkItemKind::UserStory)),
+        planstart: Some(date(2026, 1, 5)),
+        planend: Some(date(2026, 1, 16)),
+        starteddt: Some(datetime(2026, 1, 5, 9, 0, 0)),
+        closeddt: closed.then(|| datetime(2026, 1, 15, 17, 30, 0)),
+        sprint: Some(u16::try_from(id % 50 + 1).expect("sprint")),
+        release: Some(u16::try_from(id % 20 + 1).expect("release")),
+    }
+    .build()
+}
+
+impl Volume {
+    #[must_use]
+    #[allow(clippy::too_many_lines, reason = "fixture data: one field per output")]
+    pub fn new() -> Self {
+        let tags: Vec<Tag> = (1..=4_u16)
+            .map(|i| tag(i, &format!("state-{i}"), None, Some(0x0033_6699), None))
+            .collect();
+        let card_page = ResultPage {
+            items: (1..=50)
+                .map(|i| BoardCardView {
+                    item: work_item(i),
+                    tags: vec![tags[usize::try_from(i % 4).expect("index")].clone()],
+                })
+                .collect(),
+            next: Some(wid(50)),
+        };
+        let board_entity: Board = board(1, "Delivery", &tags, 1);
+        let text =
+            "The change is implemented as agreed; the tests pass and the documentation is updated.";
+        let kinds = planner_web::templates::comments::COMMENT_KINDS;
+        Self {
+            caller: CallerContext {
+                user: user(2, Some("Ana Silva")),
+                is_admin: false,
+                csrf_token: CSRF.to_owned(),
+            },
+            project: ProjectContext {
+                name: project_name("demo"),
+                role: Some(Role::Member),
+                can_write: true,
+                can_manage_settings: false,
+            },
+            options: FilterOptions {
+                sprints: (1..=50)
+                    .map(|i| SprintOption {
+                        id: SprintId::new(i),
+                        name: name200(&format!("Sprint {i}")),
+                    })
+                    .collect(),
+                releases: (1..=20)
+                    .map(|i| ReleaseOption {
+                        id: ReleaseId::new(i),
+                        name: name200(&format!("1.{i}.0")),
+                    })
+                    .collect(),
+            },
+            work_items: ResultPage {
+                items: (1..=200).map(work_item).collect(),
+                next: Some(wid(200)),
+            },
+            wi_filters: WorkItemFilters::default(),
+            detail: WorkItemDetail {
+                item: work_item(1),
+                tags: tags.clone(),
+                blocked_by: vec![wid(7)],
+                blocks: Vec::new(),
+                can_close: true,
+                can_reopen: false,
+            },
+            children: ResultPage {
+                items: (2..=11).map(work_item).collect(),
+                next: None,
+            },
+            comments: ResultPage {
+                items: (1..=100_u32)
+                    .map(|i| CommentView {
+                        comment: comment(
+                            i,
+                            1,
+                            kinds[usize::try_from(i).expect("index") % kinds.len()].0,
+                            text,
+                            2 + i % 5,
+                            (i.is_multiple_of(4)).then(|| datetime(2026, 12, 1, 8, 0, 0)),
+                        ),
+                        author: user(2 + i % 5, (!i.is_multiple_of(7)).then_some("Rui Costa")),
+                        can_edit: i.is_multiple_of(5),
+                        can_delete: i.is_multiple_of(5),
+                    })
+                    .collect(),
+                next: Some(CommentId::new(100)),
+            },
+            board: board_view(&board_entity, &tags, &card_page, true),
+            board_filters: BoardFilters::default(),
+            tags,
+            gantt: gantt(),
+            gantt_filters: GanttFilters::default(),
+            audit: ResultPage {
+                items: (1..=200_u32)
+                    .map(|i| AuditEntryView {
+                        entry: audit_entry(
+                            i,
+                            2 + i % 5,
+                            if i.is_multiple_of(2) {
+                                DeviceId::Gui
+                            } else {
+                                DeviceId::Device(device())
+                            },
+                            [
+                                AuditAction::Create,
+                                AuditAction::Modify,
+                                AuditAction::Delete,
+                            ][usize::try_from(i % 3).expect("index")],
+                            ProjectAuditEntity::WorkItem,
+                            i,
+                        ),
+                        user: user(2 + i % 5, Some("Rui Costa")),
+                    })
+                    .collect(),
+                next: Some(AuditEntryId::new(200)),
+            },
+            projects: ResultPage {
+                items: (0..500)
+                    .map(|i| ReadableProject {
+                        name: project_name(&format!("project_{i:03}")),
+                        role: Some([Role::Owner, Role::Member, Role::Viewer][i % 3]),
+                    })
+                    .collect(),
+                next: None,
+            },
+        }
+    }
+}
+
+impl Default for Volume {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// 10,000 rows over [`GANTT_DAYS`] days, each with a planned bar and a history bar (every
+/// fifth open, every seventh inverted), 50 two-week Sprints and 20 Releases.
+fn gantt() -> GanttView {
+    let rows = (1..=10_000_u32)
+        .map(|id| {
+            let start = id % (GANTT_DAYS - 30);
+            let title = wi_title(id);
+            GanttRow {
+                plan: Some(span(start, start + 10, id.is_multiple_of(7))),
+                history: Some(history(
+                    start + 1,
+                    start + 12,
+                    id.is_multiple_of(7),
+                    id.is_multiple_of(5),
+                )),
+                ..gantt_row(id, &title)
+            }
+        })
+        .collect();
+    GanttView {
+        axis: Some(axis(date(2026, 1, 1), GANTT_DAYS)),
+        rows,
+        sprints: (0..50_u16)
+            .map(|i| {
+                let from = u32::from(i) * 14;
+                gantt_sprint(
+                    i + 1,
+                    &format!("Sprint {}", i + 1),
+                    span(from, from + 13, false),
+                )
+            })
+            .collect(),
+        releases: (0..20_u16)
+            .map(|i| {
+                let day = u32::from(i) * 36;
+                gantt_release(
+                    i + 1,
+                    &format!("1.{}.0", i + 1),
+                    Some(day),
+                    (i.is_multiple_of(2)).then_some(day + 2),
+                )
+            })
+            .collect(),
+    }
+}
+
+/// Calls `$visit!(name, &template)` for each of the six pages of `$volume`, in the order of
+/// task #68: Work Item list, Work Item detail, board, Gantt chart, audit page, project list.
+#[macro_export]
+macro_rules! for_each_page {
+    ($volume:expr, $visit:ident) => {{
+        let v = &$volume;
+        $visit!(
+            "wi_list_200",
+            &planner_web::templates::work_items::WorkItemList {
+                caller: &v.caller,
+                project: &v.project,
+                page: &v.work_items,
+                options: &v.options,
+                filters: v.wi_filters,
+            }
+        );
+        $visit!(
+            "wi_detail_100_comments",
+            &planner_web::templates::work_items::WorkItemDetailPage {
+                caller: &v.caller,
+                project: &v.project,
+                detail: &v.detail,
+                children: &v.children,
+                comments: &v.comments,
+                project_tags: &v.tags,
+            }
+        );
+        $visit!(
+            "board_6x50",
+            &planner_web::templates::boards::BoardPage {
+                caller: &v.caller,
+                project: &v.project,
+                board: &v.board,
+                options: &v.options,
+                filters: v.board_filters,
+            }
+        );
+        $visit!(
+            "gantt_10000_rows",
+            &planner_web::templates::gantt::GanttPage {
+                caller: &v.caller,
+                project: &v.project,
+                view: &v.gantt,
+                options: &v.options,
+                filters: v.gantt_filters,
+            }
+        );
+        $visit!(
+            "audit_200",
+            &planner_web::templates::audit::ProjectAuditPage {
+                caller: &v.caller,
+                project: Some(&v.project),
+                page: &v.audit,
+                order: planner_web::templates::audit::AuditOrder::Asc,
+            }
+        );
+        $visit!(
+            "projects_500",
+            &planner_web::templates::projects::Projects {
+                caller: &v.caller,
+                page: &v.projects,
+            }
+        );
+    }};
+}
