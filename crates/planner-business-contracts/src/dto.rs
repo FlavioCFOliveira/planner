@@ -7,7 +7,7 @@
 //! layer; a flag reflects only the caller's rights and the item's own state (LA29). No output
 //! carries the `IdP` subject (FR-IDN-027): a user appears as [`UserRef`].
 
-use planner_domain::entities::{AuditEntry, Comment, Release, Sprint, Tag, WorkItem};
+use planner_domain::entities::{AuditEntry, Comment, Release, Sprint, Tag, User, WorkItem};
 use planner_domain::enums::{BoardColumnKind, Role, TokenLevel};
 use planner_domain::ids::{
     BoardColumnId, BoardId, ReleaseId, SprintId, TokenId, UserId, WorkItemId,
@@ -358,6 +358,8 @@ pub struct GanttHistory {
 pub struct GanttSprint {
     /// The Sprint id (FR-VIEW-007).
     pub id: SprintId,
+    /// The Sprint name, the label of the band (FR-VIEW-007; U, 2026-12-01).
+    pub name: Name200,
     /// `startdt` to `enddt` (FR-VIEW-007).
     pub span: GanttSpan,
 }
@@ -367,6 +369,8 @@ pub struct GanttSprint {
 pub struct GanttRelease {
     /// The Release id (FR-VIEW-008, FR-VIEW-009).
     pub id: ReleaseId,
+    /// The Release name, the label of its markers (FR-VIEW-008, FR-VIEW-009; U, 2026-12-01).
+    pub name: Name200,
     /// The date of `plandt`, when set (FR-VIEW-008).
     pub planned: Option<u32>,
     /// The date of `releaseddt`, when set (FR-VIEW-009).
@@ -460,4 +464,29 @@ pub struct AdminUserView {
     pub can_grant_admin: bool,
     /// The user is an administrator (LA29; FR-ACC-013).
     pub can_remove_admin: bool,
+}
+
+// ---------------------------------------------------------------------------------------------
+// Users and profiles
+// ---------------------------------------------------------------------------------------------
+
+/// The user card of `/users/{id}` (FR-IDN-006, FR-IDN-021, FR-IDN-030, FR-AUTH-027).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserCard {
+    /// The user and the name to display (FR-IDN-021, FR-IDN-030).
+    pub user: UserRef,
+    /// True when the user has a photo to show from `/users/{id}/photo` (FR-IDN-006,
+    /// FR-AUTH-027).
+    pub has_photo: bool,
+}
+
+/// A profile, shown at `/profile` (own) or `/admin/users/{id}` (administrator)
+/// (FR-IDN-006, FR-IDN-007, FR-IDN-022).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProfileView {
+    /// The user whose profile is shown (FR-IDN-006, FR-IDN-007, FR-IDN-022).
+    pub user: User,
+    /// True when the profile has a photo; the photo and its "Remove photo" control are shown
+    /// only then (FR-IDN-006, FR-IDN-007).
+    pub has_photo: bool,
 }
