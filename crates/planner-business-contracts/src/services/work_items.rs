@@ -1,1 +1,124 @@
 //! `IWorkItemService`: contract of the work items business unit (layered-architecture.md#business-units).
+//!
+//! functional-spec/work-items.md,
+//! functional-spec/closing-rules.md: CRUD, hierarchy, close and reopen,
+//! blocking links, tag application.
+
+use planner_domain::entities::WorkItem;
+use planner_domain::ids::WorkItemId;
+
+use crate::caller::Caller;
+use crate::dto::{NewWorkItemInput, ResultPage, WorkItemDetail, WorkItemListInput, WorkItemPatch};
+use crate::error::BusinessError;
+
+/// The work items unit (layered-architecture.md, Business units).
+///
+/// Reads need `read`; writes need `read+write` (FR-ACC-004, FR-AUTH-018).
+pub trait IWorkItemService: Send + Sync {
+    /// The Work Items of the project, filtered by Sprint, Release and parent (FR-VIEW-002,
+    /// FR-VIEW-006, FR-WI-015). `GET /projects/{p}/workitems`.
+    fn list_work_items(
+        &self,
+        caller: &Caller,
+        project: &str,
+        input: &WorkItemListInput,
+    ) -> impl Future<Output = Result<ResultPage<WorkItem, WorkItemId>, BusinessError>> + Send;
+
+    /// One Work Item with its tags, blocking links and flags (FR-WI-002, FR-WI-009, FR-WI-017,
+    /// FR-TAG-005; LA29). `GET /projects/{p}/workitems/{id}`.
+    fn get_work_item(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u32,
+    ) -> impl Future<Output = Result<WorkItemDetail, BusinessError>> + Send;
+
+    /// Creates a Work Item (FR-WI-002…005, FR-WI-016, FR-WI-025, FR-CLS-002, FR-CLS-003,
+    /// FR-SPR-011, FR-SPR-020, FR-REL-007, FR-REL-015, FR-KBN-021). `POST /projects/{p}/workitems`.
+    fn create_work_item(
+        &self,
+        caller: &Caller,
+        project: &str,
+        input: &NewWorkItemInput,
+    ) -> impl Future<Output = Result<WorkItem, BusinessError>> + Send;
+
+    /// Edits a Work Item (FR-WI-010, FR-WI-016, FR-WI-022, FR-CLS-005, FR-SPR-011, FR-SPR-020,
+    /// FR-REL-007, FR-REL-015). `PATCH /projects/{p}/workitems/{id}`.
+    fn update_work_item(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u32,
+        patch: &WorkItemPatch,
+    ) -> impl Future<Output = Result<WorkItemDetail, BusinessError>> + Send;
+
+    /// Deletes a Work Item with its comments, links and tag assignments, clearing its
+    /// children's parent (FR-WI-020, FR-WI-021, FR-WI-024, FR-AUD-014).
+    /// `DELETE /projects/{p}/workitems/{id}`.
+    fn delete_work_item(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u32,
+    ) -> impl Future<Output = Result<(), BusinessError>> + Send;
+
+    /// Closes a Work Item (FR-WI-007, FR-CLS-001, FR-CLS-007, UC-CLS-001).
+    /// `POST /projects/{p}/workitems/{id}/close`.
+    fn close_work_item(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u32,
+    ) -> impl Future<Output = Result<WorkItemDetail, BusinessError>> + Send;
+
+    /// Reopens a Work Item (FR-WI-008, FR-CLS-002, FR-CLS-003, FR-CLS-006, FR-CLS-008).
+    /// `POST /projects/{p}/workitems/{id}/reopen`.
+    fn reopen_work_item(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u32,
+    ) -> impl Future<Output = Result<WorkItemDetail, BusinessError>> + Send;
+
+    /// Applies a tag to a Work Item (FR-TAG-005, FR-TAG-006, FR-TAG-011, FR-KBN-021).
+    /// `PUT /projects/{p}/workitems/{id}/tags/{tag_id}`.
+    fn apply_tag(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u32,
+        tag_id: u16,
+    ) -> impl Future<Output = Result<WorkItemDetail, BusinessError>> + Send;
+
+    /// Removes a tag from a Work Item (FR-TAG-005, FR-TAG-011, FR-KBN-021).
+    /// `DELETE /projects/{p}/workitems/{id}/tags/{tag_id}`.
+    fn remove_tag(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u32,
+        tag_id: u16,
+    ) -> impl Future<Output = Result<WorkItemDetail, BusinessError>> + Send;
+
+    /// Adds the link by which the Issue `id` blocks `blocked_id` (FR-WI-009, FR-WI-017,
+    /// FR-WI-023, FR-CLS-004). The WEBSITE may show either end, so the presentation layer
+    /// reads the Work Item it shows with [`IWorkItemService::get_work_item`].
+    /// `PUT /projects/{p}/workitems/{id}/blocks/{blocked_id}`.
+    fn add_blocking(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u32,
+        blocked_id: u32,
+    ) -> impl Future<Output = Result<(), BusinessError>> + Send;
+
+    /// Removes the link by which the Issue `id` blocks `blocked_id` (FR-WI-009, FR-WI-017).
+    /// `DELETE /projects/{p}/workitems/{id}/blocks/{blocked_id}`.
+    fn remove_blocking(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u32,
+        blocked_id: u32,
+    ) -> impl Future<Output = Result<(), BusinessError>> + Send;
+}
