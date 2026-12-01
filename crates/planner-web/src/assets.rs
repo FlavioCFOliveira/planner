@@ -4,12 +4,15 @@
 //! `build.rs` hashes every file under `assets/` into a URL name `<stem>.<8 hex>.<ext>`, and
 //! precompresses it with brotli and gzip; the bodies are compiled into the binary. A changed
 //! asset gets a new URL, so responses are cached for a year as `immutable`. The handler reads
-//! nothing from disk and calls no service.
+//! nothing from disk and calls no service. Every response, 200, 304 and 404 alike, carries the
+//! `Content-Security-Policy` of security.md SE7, as every other WEBSITE response does.
 
 use axum::body::Body;
 use axum::extract::Path;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::Response;
+
+use crate::website::render::CONTENT_SECURITY_POLICY;
 
 /// One embedded asset and its precompressed bodies.
 struct Asset {
@@ -43,7 +46,8 @@ struct Representation {
 
 /// `GET /static/{name}`: the embedded asset whose URL name is `name`.
 ///
-/// 404 for an unknown name. Otherwise `Content-Type`, `ETag`, `Cache-Control` and
+/// 404 for an unknown name. Every response carries the SE7 `Content-Security-Policy`.
+/// Otherwise `Content-Type`, `ETag`, `Cache-Control` and
 /// `Vary: Accept-Encoding`; 304 when `If-None-Match` matches the `ETag` of the selected
 /// representation; the body is brotli, else gzip, else identity, as `Accept-Encoding` allows.
 #[allow(
@@ -66,7 +70,8 @@ pub fn respond(name: &str, headers: &HeaderMap) -> Response {
     let mut response = if if_none_match(headers, selected.etag) {
         status_only(StatusCode::NOT_MODIFIED)
     } else {
-        let mut response = Response::new(Body::from(selected.body));
+        let mut response = status_only(StatusCode::OK);
+        *response.body_mut() = Body::from(selected.body);
         response.headers_mut().insert(
             header::CONTENT_TYPE,
             HeaderValue::from_static(asset.content_type),
@@ -85,10 +90,14 @@ pub fn respond(name: &str, headers: &HeaderMap) -> Response {
     response
 }
 
-/// An empty response with `status`.
+/// An empty response with `status` and the SE7 `Content-Security-Policy`.
 fn status_only(status: StatusCode) -> Response {
     let mut response = Response::new(Body::empty());
     *response.status_mut() = status;
+    response.headers_mut().insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(CONTENT_SECURITY_POLICY),
+    );
     response
 }
 
@@ -166,6 +175,7 @@ mod tests {
     use tower::ServiceExt as _;
 
     use super::{asset_url, serve};
+    use crate::website::render::CONTENT_SECURITY_POLICY;
 
     /// The embedded assets: logical name, source bytes, `Content-Type`.
     const ASSETS: [(&str, &[u8], &str); 4] = [
@@ -357,6 +367,31 @@ mod tests {
             &[("if-none-match", &etag), ("accept-encoding", "br")],
         );
         assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    /// N2: every `/static/{name}` response, 200, 304 and 404 alike, carries the SE7 policy.
+    #[test]
+    fn every_static_response_carries_the_policy() {
+        let etag = css_etag("");
+        for (url, request, status) in [
+            (css_url(), None, StatusCode::OK),
+            (css_url(), Some(("accept-encoding", "br")), StatusCode::OK),
+            (
+                css_url(),
+                Some(("if-none-match", etag.as_str())),
+                StatusCode::NOT_MODIFIED,
+            ),
+            ("/static/planner.00000000.css", None, StatusCode::NOT_FOUND),
+        ] {
+            let headers: Vec<(&str, &str)> = request.into_iter().collect();
+            let response = get_static(url, &headers);
+            assert_eq!(response.status(), status, "{url}");
+            assert_eq!(
+                header(&response, header::CONTENT_SECURITY_POLICY),
+                Some(CONTENT_SECURITY_POLICY),
+                "{url} {status}"
+            );
+        }
     }
 
     #[test]
