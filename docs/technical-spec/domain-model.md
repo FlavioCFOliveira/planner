@@ -1,7 +1,7 @@
 ---
 title: Domain model
 status: draft
-last-reviewed: 2026-11-30
+last-reviewed: 2026-12-01
 related: [layered-architecture.md, database-schema.md, data-integrity-and-concurrency.md, security.md, ../functional-spec/work-items.md, ../functional-spec/glossary.md]
 ---
 
@@ -108,7 +108,7 @@ An optional text that is empty after trimming becomes `None` and is stored as NU
 
 ## Construction and change
 
-DM2–DM4 apply to every entity below. Each entity lists its operations: the creation constructor, then the methods that change it. A private field has a read accessor of the same name. A refused operation returns `EntityError`, which names the requirement, and changes nothing. Where no functional requirement applies, it names the technical decision instead: `Project::activate` DM2 (`start_deletion` FR-PRJ-009), an empty token grant list DM6, `Session::touch` SE2. Checks marked **S** are made by the business layer around the call.
+DM2–DM4 apply to every entity below. Each entity lists its operations: the creation constructor, then the methods that change it. A private field has a read accessor of the same name. A refused operation returns `EntityError`, which names the requirement, and changes nothing. Where no functional requirement applies, it names the technical decision instead: `Project::activate` DM2 (`start_deletion` FR-PRJ-009), an empty token grant list DM6, `Session::touch` SE2. A refusal by `Project::activate`, `Project::start_deletion` or `Session::touch` can arise only from system code paths: the business layer treats it as a defect, `INTERNAL` with an ERROR log ([web-api.md](web-api.md#field-error-codes); U, 2026-12-01). Checks marked **S** are made by the business layer around the call.
 
 ## Entities — project database
 

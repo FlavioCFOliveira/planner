@@ -64,6 +64,24 @@ Cards are ordered by `(position, work_item_id)` (FR-KBN-015), not by id. (U)
 
 Problem members: `type` omitted (it then means `about:blank` [S38 §3.1]), `title` (HTTP reason phrase), `status`, `detail` (one human sentence), `code`, `requirement` (when a requirement applies), `request_id`, and for validation `errors`: `[{"field", "code", "requirement"}]`. The CLI maps statuses to exit codes ([cli.md](cli.md#exit-codes)). Mapping and codes: B, within the user's decision W2.
 
+### Field-error codes
+
+The `code` of each `errors` entry of a `VALIDATION_FAILED` response is one of this closed set (U, 2026-12-01). `requirement` is always set: the requirement of the field's rule, or of FR-PLT-006 for a value empty after trimming. Where a value type serves several fields (`Name200`, `LongText`), the business layer cites the requirement of the field refused. The business layer emits exactly these codes (`BusinessError`); the WEBSITE derives each field's message from `code` and `requirement` ([WEBSITE routes](#website-routes), Refusals). The domain kinds are those of `planner-domain`: `ValueRule` of `ValueError` and the field-level variants of `EntityError`.
+
+| `code` | Meaning | Comes from |
+|--------|---------|------------|
+| `REQUIRED` | A required value is missing, or text is empty after trimming | `ValueRule::Missing`; `EntityError::TokenWithoutGrant` (DM6) |
+| `TOO_LONG` | Longer than the type's maximum (code points, or bytes for `LongText`) | `ValueRule::TooLong` |
+| `TOO_SHORT` | A search term shorter than 2 code points after trimming | the user searches (FR-ACC-020, FR-ACC-021); no domain kind |
+| `MALFORMED` | Not of the form the type requires (character set, pattern, colour, e-mail, date or date-time format) | `ValueRule::Malformed`; an input the business layer cannot parse in its documented format ([Representation](#representation), [WEBSITE routes](#website-routes)) |
+| `OUT_OF_RANGE` | A number or position outside the allowed range | `ValueRule::OutOfRange`; `EntityError::BoardColumnIndexOutOfRange` (FR-KBN-023) |
+| `END_BEFORE_START` | An end date earlier than its start date | `EntityError::SprintEndBeforeStart` (FR-SPR-017) |
+| `REPEATED` | An entry given twice in a list | `EntityError::TokenDuplicateGrant` (FR-AUTH-006); a card named twice in a reorder (FR-KBN-025) |
+| `NOT_A_PERMUTATION` | A column order that is not a permutation of the board's tag columns | `EntityError::BoardOrderNotPermutation` (FR-KBN-023) |
+| `NOT_IN_COLUMN` | A reorder names a card that is not in the column | FR-KBN-025; no domain kind |
+
+The other `EntityError` variants are not field errors: those with a code in [Business-rule codes](#business-rule-codes) map to it (409); `BoardColumnNotOnBoard` maps to `NOT_FOUND` and `TokenExpiryOutOfRange` to `INTERNAL` ([domain-model.md](domain-model.md#construction-and-change)). `ProjectInvalidTransition` and `SessionTouchBeforeCreation` arise only from system code paths, so they are defects: `INTERNAL` (500), logged at ERROR as LA22 states ([layered-architecture.md](layered-architecture.md#decisions)) (U, 2026-12-01).
+
 ### Status mapping
 
 | Situation | Status | `code` |
