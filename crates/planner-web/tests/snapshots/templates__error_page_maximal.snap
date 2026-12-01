@@ -7,14 +7,13 @@ expression: "html::normalise(&out)"
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Error 503 - planner</title><link rel="stylesheet" href="/static/planner.HASH.css"></head>
+<title>Error 400 - planner</title><link rel="stylesheet" href="/static/planner.HASH.css"></head>
 <body>
 <header class="site-header">
 <a class="brand" href="/">planner</a>
 </header>
 <main><div class="error" role="alert">
-<p><strong>Error 503</strong>: <span class="code">RETRY_EXHAUSTED</span>
-(<span class="requirement">FR-PLT-001</span>)</p>
+<p><strong>Error 400</strong>: &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</p><ul class="field-errors"><li><span class="field">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span>: <span class="code">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span> (<span class="requirement">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span>)</li><li><span class="field">enddt</span>: <span class="code">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></li></ul><p><span class="code">VALIDATION_FAILED</span> (<span class="requirement">FR-SPR-017</span>)</p>
 <p class="muted">Request id: <span class="request-id">8f14e45f-ceea-467f-a8f1-9f2b3c1d0e7a</span></p>
 </div></main>
 </body>

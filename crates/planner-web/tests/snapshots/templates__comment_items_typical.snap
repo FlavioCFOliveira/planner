@@ -7,7 +7,6 @@ expression: "html::normalise(&out)"
 <div class="comment-text">Use the authorization code flow.</div><div class="toolbar"><button type="button" class="secondary" hx-get="/projects/demo/comments/1/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/demo/comments/1" hx-target="closest li" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this comment</button>
 </form>
 </details></div></li><li class="comment" id="comment-2">

@@ -53,12 +53,10 @@ expression: "html::normalise(&out)"
 </form><details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/demo/workitems/10" hx-target="closest .wi-summary" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this Work Item</button>
 </form>
 </details></div></section><section class="wi-tags">
 <h2>Tags</h2><ul class="tags"><li><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#D63A2F"/></svg>bug</span><form hx-delete="/projects/demo/workitems/10/tags/1" hx-target="closest .wi-tags" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="link">Remove</button>
 </form></li></ul><details class="tag-apply">
 <summary>Apply a tag</summary>
@@ -72,19 +70,13 @@ expression: "html::normalise(&out)"
 </details></section><section class="wi-blocks">
 <h2>Blocking links</h2>
 <h3>Blocked by</h3><ul><li><a href="/projects/demo/workitems/12">#12</a><form hx-delete="/projects/demo/workitems/12/blocks/10" hx-target="closest .wi-blocks" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="link">Remove</button>
 </form></li></ul><form method="post" data-block-url="/projects/demo/workitems/{id}/blocks/10" data-block-role="blocked" hx-target="closest .wi-blocks" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <label for="wi-blocked-by-10">Blocking Issue id</label>
 <input type="text" id="wi-blocked-by-10" name="wiid" inputmode="numeric">
 <button type="submit" class="secondary">Add</button>
-</form><h3>Blocks</h3><p class="muted">None.</p><form method="post" data-block-url="/projects/demo/workitems/10/blocks/{blocked_id}" data-block-role="blocker" hx-target="closest .wi-blocks" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<label for="wi-blocks-10">Blocked Work Item id</label>
-<input type="text" id="wi-blocks-10" name="wiid" inputmode="numeric">
-<button type="submit" class="secondary">Add</button>
-</form></section><section class="wi-children">
+</form><h3>Blocks</h3><p class="muted">None.</p></section><section class="wi-children">
 <h2>Children</h2>
 <table class="workitems">
 <thead><tr><th>Id</th><th>Kind</th><th>Title</th><th>Parent</th><th>Sprint</th><th>Release</th><th>Planned start</th><th>Planned end</th><th>State</th><th>Closed</th></tr></thead>
@@ -108,7 +100,6 @@ expression: "html::normalise(&out)"
 <div class="comment-text">Use the authorization code flow.</div><div class="toolbar"><button type="button" class="secondary" hx-get="/projects/demo/comments/1/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/demo/comments/1" hx-target="closest li" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this comment</button>
 </form>
 </details></div></li><li class="comment" id="comment-2">

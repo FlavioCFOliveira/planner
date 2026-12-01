@@ -10,7 +10,7 @@
 use planner_business_contracts::dto::{
     AuditEntryView, BoardCardView, BoardView, CallerContext, CommentView, FilterOptions, GanttRow,
     GanttView, ProjectContext, ReadableProject, ReleaseOption, ResultPage, SprintOption,
-    WorkItemDetail,
+    TagOptions, WorkItemDetail,
 };
 use planner_domain::entities::{Board, Tag, WorkItem};
 use planner_domain::enums::{AuditAction, ProjectAuditEntity, Role, WorkItemKind};
@@ -41,7 +41,7 @@ pub struct Volume {
     pub children: ResultPage<WorkItem, WorkItemId>,
     /// 100 comments.
     pub comments: ResultPage<CommentView, CommentId>,
-    pub tags: Vec<Tag>,
+    pub tags: TagOptions,
     /// 6 columns × 50 cards.
     pub board: BoardView,
     pub board_filters: BoardFilters,
@@ -136,6 +136,7 @@ impl Volume {
                 blocks: Vec::new(),
                 can_close: true,
                 can_reopen: false,
+                can_block: false,
             },
             children: ResultPage {
                 items: (2..=11).map(work_item).collect(),
@@ -161,7 +162,7 @@ impl Volume {
             },
             board: board_view(&board_entity, &tags, &card_page, true),
             board_filters: BoardFilters::default(),
-            tags,
+            tags: TagOptions { tags },
             gantt: gantt(),
             gantt_filters: GanttFilters::default(),
             audit: ResultPage {
@@ -277,7 +278,7 @@ macro_rules! for_each_page {
                 detail: &v.detail,
                 children: &v.children,
                 comments: &v.comments,
-                project_tags: &v.tags,
+                tag_options: &v.tags,
             }
         );
         $visit!(

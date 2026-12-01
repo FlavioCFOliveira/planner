@@ -17,7 +17,6 @@ expression: "html::normalise(&out)"
 <details class="confirm">
 <summary>Delete this board</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/boards/65534" hx-swap="none">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete</button>
 </form>
 </details>

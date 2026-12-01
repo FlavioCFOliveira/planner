@@ -6,6 +6,6 @@ expression: "html::normalise(&out)"
 <h2>Photo</h2><p class="muted">No photo</p><form hx-put="/profile/photo" enctype="multipart/form-data" hx-target="closest .photo" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <label for="photo-file-1">New photo</label>
-<input type="file" id="photo-file-1" name="photo" accept="image/png,image/jpeg,image/webp">
+<input type="file" id="photo-file-1" name="photo">
 <button type="submit">Upload</button>
 </form></section>

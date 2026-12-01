@@ -13,8 +13,7 @@ expression: "html::normalise(&out)"
 <a class="brand" href="/">planner</a>
 </header>
 <main><div class="error" role="alert">
-<p><strong>Error 409</strong>: <span class="code">SPRINT_ALREADY_ACTIVE</span>
-(<span class="requirement">FR-SPR-008</span>)</p>
+<p><strong>Error 409</strong>: Another Sprint of the project is already active.</p><p><span class="code">SPRINT_ALREADY_ACTIVE</span> (<span class="requirement">FR-SPR-008</span>)</p>
 <p class="muted">Request id: <span class="request-id">8f14e45f-ceea-467f-a8f1-9f2b3c1d0e7a</span></p>
 </div></main>
 </body>

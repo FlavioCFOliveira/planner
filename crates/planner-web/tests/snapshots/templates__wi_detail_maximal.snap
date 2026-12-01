@@ -63,84 +63,58 @@ Second line of a long description.</div></dd>
 </form><details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110" hx-target="closest .wi-summary" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this Work Item</button>
 </form>
 </details></div></section><section class="wi-tags">
 <h2>Tags</h2><ul class="tags"><li><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFFE"/></svg>tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/1" hx-target="closest .wi-tags" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="link">Remove</button>
 </form></li><li><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFFD"/></svg>tag-02-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/2" hx-target="closest .wi-tags" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="link">Remove</button>
 </form></li><li><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFFC"/></svg>tag-03-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/3" hx-target="closest .wi-tags" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="link">Remove</button>
 </form></li><li><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFFB"/></svg>tag-04-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/4" hx-target="closest .wi-tags" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="link">Remove</button>
 </form></li><li><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFFA"/></svg>tag-05-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/5" hx-target="closest .wi-tags" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="link">Remove</button>
 </form></li><li><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFF9"/></svg>tag-06-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/6" hx-target="closest .wi-tags" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="link">Remove</button>
 </form></li><li><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFF8"/></svg>tag-07-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/7" hx-target="closest .wi-tags" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="link">Remove</button>
 </form></li><li><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFF7"/></svg>tag-08-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/8" hx-target="closest .wi-tags" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="link">Remove</button>
 </form></li><li><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFF6"/></svg>tag-09-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/9" hx-target="closest .wi-tags" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="link">Remove</button>
 </form></li><li><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFF5"/></svg>tag-10-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/10" hx-target="closest .wi-tags" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="link">Remove</button>
 </form></li><li><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFF4"/></svg>tag-11-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/11" hx-target="closest .wi-tags" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="link">Remove</button>
 </form></li><li><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFF3"/></svg>tag-12-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/12" hx-target="closest .wi-tags" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="link">Remove</button>
 </form></li><li><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFF2"/></svg>tag-13-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/13" hx-target="closest .wi-tags" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="link">Remove</button>
 </form></li><li><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFF1"/></svg>tag-14-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/14" hx-target="closest .wi-tags" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="link">Remove</button>
 </form></li><li><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFF0"/></svg>tag-15-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/15" hx-target="closest .wi-tags" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="link">Remove</button>
 </form></li><li><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFEF"/></svg>tag-16-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/16" hx-target="closest .wi-tags" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="link">Remove</button>
 </form></li><li><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFEE"/></svg>tag-17-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/17" hx-target="closest .wi-tags" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="link">Remove</button>
 </form></li><li><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFED"/></svg>tag-18-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/18" hx-target="closest .wi-tags" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="link">Remove</button>
 </form></li><li><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFEC"/></svg>tag-19-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/19" hx-target="closest .wi-tags" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="link">Remove</button>
 </form></li><li><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFEB"/></svg>tag-20-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/20" hx-target="closest .wi-tags" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="link">Remove</button>
 </form></li><li><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFEA"/></svg>tag-21-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/21" hx-target="closest .wi-tags" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="link">Remove</button>
 </form></li><li><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFE9"/></svg>tag-22-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/22" hx-target="closest .wi-tags" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="link">Remove</button>
 </form></li><li><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFE8"/></svg>tag-23-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/23" hx-target="closest .wi-tags" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="link">Remove</button>
 </form></li><li><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFE7"/></svg>tag-24-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/24" hx-target="closest .wi-tags" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="link">Remove</button>
 </form></li><li><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFE6"/></svg>tag-25-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/25" hx-target="closest .wi-tags" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="link">Remove</button>
 </form></li></ul><details class="tag-apply">
 <summary>Apply a tag</summary>
@@ -223,10 +197,8 @@ Second line of a long description.</div></dd>
 </details></section><section class="wi-blocks">
 <h2>Blocking links</h2>
 <h3>Blocked by</h3><ul><li><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/1">#1</a><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/1/blocks/110" hx-target="closest .wi-blocks" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="link">Remove</button>
 </form></li><li><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/2">#2</a><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/2/blocks/110" hx-target="closest .wi-blocks" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="link">Remove</button>
 </form></li></ul><form method="post" data-block-url="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/{id}/blocks/110" data-block-role="blocked" hx-target="closest .wi-blocks" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
@@ -234,10 +206,8 @@ Second line of a long description.</div></dd>
 <input type="text" id="wi-blocked-by-110" name="wiid" inputmode="numeric">
 <button type="submit" class="secondary">Add</button>
 </form><h3>Blocks</h3><ul><li><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/3">#3</a><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/blocks/3" hx-target="closest .wi-blocks" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="link">Remove</button>
 </form></li><li><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/16777215">#16777215</a><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/blocks/16777215" hx-target="closest .wi-blocks" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="link">Remove</button>
 </form></li></ul><form method="post" data-block-url="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/blocks/{blocked_id}" data-block-role="blocker" hx-target="closest .wi-blocks" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
@@ -368,7 +338,6 @@ Second line of a long description.</div></dd>
 Second line of a long description.</div><div class="toolbar"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/1/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/1" hx-target="closest li" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this comment</button>
 </form>
 </details></div></li><li class="comment" id="comment-2">
@@ -377,7 +346,6 @@ Second line of a long description.</div><div class="toolbar"><button type="butto
 Second line of a long description.</div><div class="toolbar"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/2/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/2" hx-target="closest li" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this comment</button>
 </form>
 </details></div></li><li class="comment" id="comment-3">
@@ -386,7 +354,6 @@ Second line of a long description.</div><div class="toolbar"><button type="butto
 Second line of a long description.</div><div class="toolbar"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/3/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/3" hx-target="closest li" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this comment</button>
 </form>
 </details></div></li><li class="comment" id="comment-4">
@@ -395,7 +362,6 @@ Second line of a long description.</div><div class="toolbar"><button type="butto
 Second line of a long description.</div><div class="toolbar"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/4/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/4" hx-target="closest li" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this comment</button>
 </form>
 </details></div></li><li class="comment" id="comment-5">
@@ -404,7 +370,6 @@ Second line of a long description.</div><div class="toolbar"><button type="butto
 Second line of a long description.</div><div class="toolbar"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/5/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/5" hx-target="closest li" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this comment</button>
 </form>
 </details></div></li><li class="comment" id="comment-6">
@@ -413,7 +378,6 @@ Second line of a long description.</div><div class="toolbar"><button type="butto
 Second line of a long description.</div><div class="toolbar"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/6/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/6" hx-target="closest li" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this comment</button>
 </form>
 </details></div></li><li class="comment" id="comment-7">
@@ -422,7 +386,6 @@ Second line of a long description.</div><div class="toolbar"><button type="butto
 Second line of a long description.</div><div class="toolbar"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/7/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/7" hx-target="closest li" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this comment</button>
 </form>
 </details></div></li><li class="comment" id="comment-8">
@@ -431,7 +394,6 @@ Second line of a long description.</div><div class="toolbar"><button type="butto
 Second line of a long description.</div><div class="toolbar"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/8/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/8" hx-target="closest li" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this comment</button>
 </form>
 </details></div></li><li class="comment" id="comment-9">
@@ -440,7 +402,6 @@ Second line of a long description.</div><div class="toolbar"><button type="butto
 Second line of a long description.</div><div class="toolbar"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/9/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/9" hx-target="closest li" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this comment</button>
 </form>
 </details></div></li><li class="comment" id="comment-10">
@@ -449,7 +410,6 @@ Second line of a long description.</div><div class="toolbar"><button type="butto
 Second line of a long description.</div><div class="toolbar"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/10/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/10" hx-target="closest li" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this comment</button>
 </form>
 </details></div></li><li class="comment" id="comment-11">
@@ -458,7 +418,6 @@ Second line of a long description.</div><div class="toolbar"><button type="butto
 Second line of a long description.</div><div class="toolbar"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/11/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/11" hx-target="closest li" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this comment</button>
 </form>
 </details></div></li><li class="comment" id="comment-12">
@@ -467,7 +426,6 @@ Second line of a long description.</div><div class="toolbar"><button type="butto
 Second line of a long description.</div><div class="toolbar"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/12/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/12" hx-target="closest li" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this comment</button>
 </form>
 </details></div></li><li class="comment" id="comment-13">
@@ -476,7 +434,6 @@ Second line of a long description.</div><div class="toolbar"><button type="butto
 Second line of a long description.</div><div class="toolbar"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/13/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/13" hx-target="closest li" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this comment</button>
 </form>
 </details></div></li><li class="comment" id="comment-14">
@@ -485,7 +442,6 @@ Second line of a long description.</div><div class="toolbar"><button type="butto
 Second line of a long description.</div><div class="toolbar"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/14/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/14" hx-target="closest li" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this comment</button>
 </form>
 </details></div></li><li class="comment" id="comment-15">
@@ -494,7 +450,6 @@ Second line of a long description.</div><div class="toolbar"><button type="butto
 Second line of a long description.</div><div class="toolbar"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/15/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/15" hx-target="closest li" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this comment</button>
 </form>
 </details></div></li><li class="pager"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/comments" hx-vals='{"after": "4294967295"}' hx-target="closest li" hx-swap="outerHTML">Load more</button><span class="htmx-indicator muted"> Loading…</span></li></ol><p class="toolbar"><button type="button" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/comments/new" hx-target="#comment-form-slot" hx-swap="innerHTML">New comment</button></p>

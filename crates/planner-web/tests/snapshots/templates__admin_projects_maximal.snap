@@ -29,7 +29,8 @@ expression: "html::normalise(&out)"
 <button type="submit" class="link">Sign out</button>
 </form>
 </header><main>
-<div id="errors" aria-live="polite"></div><h1>Projects</h1><p class="toolbar"><button type="button" hx-get="/admin/projects/new" hx-target="#admin-project-form-slot" hx-swap="innerHTML">New project</button></p>
+<div id="errors" aria-live="polite"></div><h1>Projects</h1>
+<p class="toolbar"><button type="button" hx-get="/admin/projects/new" hx-target="#admin-project-form-slot" hx-swap="innerHTML">New project</button></p>
 <div id="admin-project-form-slot"></div>
 <table class="projects">
 <thead><tr><th>Project</th><th>Your role</th><th></th></tr></thead>
@@ -41,7 +42,6 @@ expression: "html::normalise(&out)"
 <summary>Delete</summary>
 <p>Deleting the project drops its database and removes every role and token permission on it.</p>
 <form hx-delete="/admin/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z</button>
 </form>
 </details>
@@ -54,7 +54,6 @@ expression: "html::normalise(&out)"
 <summary>Delete</summary>
 <p>Deleting the project drops its database and removes every role and token permission on it.</p>
 <form hx-delete="/admin/projects/demo" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete demo</button>
 </form>
 </details>

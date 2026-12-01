@@ -20,7 +20,6 @@ expression: "html::normalise(&out)"
 </form><details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/demo/workitems/10" hx-target="closest .wi-summary" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this Work Item</button>
 </form>
 </details></div></section>

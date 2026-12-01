@@ -10,7 +10,6 @@ expression: "html::normalise(&out)"
 <summary>Delete</summary>
 <p>Deleting the project drops its database and removes every role and token permission on it.</p>
 <form hx-delete="/admin/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z</button>
 </form>
 </details>
@@ -23,7 +22,6 @@ expression: "html::normalise(&out)"
 <summary>Delete</summary>
 <p>Deleting the project drops its database and removes every role and token permission on it.</p>
 <form hx-delete="/admin/projects/demo" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete demo</button>
 </form>
 </details>

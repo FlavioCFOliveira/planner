@@ -6,12 +6,11 @@ expression: "html::normalise(&out)"
 <h2>Photo</h2><p><img src="/users/2/photo" alt="Photo" width="128" height="128"></p><form hx-put="/profile/photo" enctype="multipart/form-data" hx-target="closest .photo" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <label for="photo-file-2">New photo</label>
-<input type="file" id="photo-file-2" name="photo" accept="image/png,image/jpeg,image/webp">
+<input type="file" id="photo-file-2" name="photo">
 <button type="submit">Upload</button>
 </form><details class="confirm">
 <summary>Remove photo</summary>
 <form hx-delete="/profile/photo" hx-target="closest .photo" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Remove</button>
 </form>
 </details></section>

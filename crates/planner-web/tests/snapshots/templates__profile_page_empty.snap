@@ -9,7 +9,7 @@ expression: "html::normalise(&out)"
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="csrf-token" content="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <meta name="htmx-config" content="includeIndicatorCSS:false">
-<title>Your profile - planner</title><link rel="stylesheet" href="/static/planner.HASH.css"><script src="/static/htmx-4.0.2.min.HASH.js" defer></script><script src="/static/Sortable-1.15.7.min.HASH.js" defer></script><script src="/static/planner.HASH.js" defer></script></head>
+<title>User #1 - planner</title><link rel="stylesheet" href="/static/planner.HASH.css"><script src="/static/htmx-4.0.2.min.HASH.js" defer></script><script src="/static/Sortable-1.15.7.min.HASH.js" defer></script><script src="/static/planner.HASH.js" defer></script></head>
 <body hx-headers:inherited='{"X-CSRF-Token": "dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM"}'>
 <header class="site-header">
 <a class="brand" href="/">planner</a><nav class="nav-user" aria-label="Account">
@@ -23,7 +23,7 @@ expression: "html::normalise(&out)"
 <button type="submit" class="link">Sign out</button>
 </form>
 </header><main>
-<div id="errors" aria-live="polite"></div><h1>Your profile</h1><section class="profile">
+<div id="errors" aria-live="polite"></div><h1>User #1</h1><section class="profile">
 <dl>
 <dt>Name</dt>
 <dd><span class="muted">not set</span></dd>
@@ -37,7 +37,7 @@ expression: "html::normalise(&out)"
 <h2>Photo</h2><p class="muted">No photo</p><form hx-put="/profile/photo" enctype="multipart/form-data" hx-target="closest .photo" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <label for="photo-file-1">New photo</label>
-<input type="file" id="photo-file-1" name="photo" accept="image/png,image/jpeg,image/webp">
+<input type="file" id="photo-file-1" name="photo">
 <button type="submit">Upload</button>
 </form></section></main>
 </body>

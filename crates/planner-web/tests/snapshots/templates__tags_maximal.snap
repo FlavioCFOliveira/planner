@@ -55,7 +55,6 @@ Second line of a long description.</td><td class="toolbar">
 <details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags/1" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this tag</button>
 </form>
 </details>
@@ -70,7 +69,6 @@ Second line of a long description.</td><td class="toolbar">
 <details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags/2" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this tag</button>
 </form>
 </details>
@@ -85,7 +83,6 @@ Second line of a long description.</td><td class="toolbar">
 <details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags/3" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this tag</button>
 </form>
 </details>
@@ -100,7 +97,6 @@ Second line of a long description.</td><td class="toolbar">
 <details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags/4" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this tag</button>
 </form>
 </details>
@@ -115,7 +111,6 @@ Second line of a long description.</td><td class="toolbar">
 <details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags/5" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this tag</button>
 </form>
 </details>
@@ -130,7 +125,6 @@ Second line of a long description.</td><td class="toolbar">
 <details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags/6" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this tag</button>
 </form>
 </details>
@@ -145,7 +139,6 @@ Second line of a long description.</td><td class="toolbar">
 <details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags/7" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this tag</button>
 </form>
 </details>
@@ -160,7 +153,6 @@ Second line of a long description.</td><td class="toolbar">
 <details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags/8" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this tag</button>
 </form>
 </details>
@@ -175,7 +167,6 @@ Second line of a long description.</td><td class="toolbar">
 <details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags/9" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this tag</button>
 </form>
 </details>
@@ -190,7 +181,6 @@ Second line of a long description.</td><td class="toolbar">
 <details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags/10" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this tag</button>
 </form>
 </details>
@@ -205,7 +195,6 @@ Second line of a long description.</td><td class="toolbar">
 <details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags/11" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this tag</button>
 </form>
 </details>
@@ -220,7 +209,6 @@ Second line of a long description.</td><td class="toolbar">
 <details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags/12" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this tag</button>
 </form>
 </details>
@@ -235,7 +223,6 @@ Second line of a long description.</td><td class="toolbar">
 <details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags/13" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this tag</button>
 </form>
 </details>
@@ -250,7 +237,6 @@ Second line of a long description.</td><td class="toolbar">
 <details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags/14" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this tag</button>
 </form>
 </details>
@@ -265,7 +251,6 @@ Second line of a long description.</td><td class="toolbar">
 <details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags/15" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this tag</button>
 </form>
 </details>
@@ -280,7 +265,6 @@ Second line of a long description.</td><td class="toolbar">
 <details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags/16" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this tag</button>
 </form>
 </details>
@@ -295,7 +279,6 @@ Second line of a long description.</td><td class="toolbar">
 <details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags/17" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this tag</button>
 </form>
 </details>
@@ -310,7 +293,6 @@ Second line of a long description.</td><td class="toolbar">
 <details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags/18" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this tag</button>
 </form>
 </details>
@@ -325,7 +307,6 @@ Second line of a long description.</td><td class="toolbar">
 <details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags/19" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this tag</button>
 </form>
 </details>
@@ -340,7 +321,6 @@ Second line of a long description.</td><td class="toolbar">
 <details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags/20" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this tag</button>
 </form>
 </details>
@@ -355,7 +335,6 @@ Second line of a long description.</td><td class="toolbar">
 <details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags/21" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this tag</button>
 </form>
 </details>
@@ -370,7 +349,6 @@ Second line of a long description.</td><td class="toolbar">
 <details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags/22" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this tag</button>
 </form>
 </details>
@@ -385,7 +363,6 @@ Second line of a long description.</td><td class="toolbar">
 <details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags/23" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this tag</button>
 </form>
 </details>
@@ -400,7 +377,6 @@ Second line of a long description.</td><td class="toolbar">
 <details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags/24" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this tag</button>
 </form>
 </details>
@@ -415,7 +391,6 @@ Second line of a long description.</td><td class="toolbar">
 <details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags/25" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this tag</button>
 </form>
 </details>
@@ -430,7 +405,6 @@ Second line of a long description.</td><td class="toolbar">
 <details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags/26" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this tag</button>
 </form>
 </details>
@@ -445,7 +419,6 @@ Second line of a long description.</td><td class="toolbar">
 <details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags/27" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this tag</button>
 </form>
 </details>
@@ -460,7 +433,6 @@ Second line of a long description.</td><td class="toolbar">
 <details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags/28" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this tag</button>
 </form>
 </details>
@@ -475,7 +447,6 @@ Second line of a long description.</td><td class="toolbar">
 <details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags/29" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this tag</button>
 </form>
 </details>
@@ -490,7 +461,6 @@ Second line of a long description.</td><td class="toolbar">
 <details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags/30" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this tag</button>
 </form>
 </details>
@@ -505,7 +475,6 @@ Second line of a long description.</td><td class="toolbar">
 <details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags/31" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this tag</button>
 </form>
 </details>
@@ -520,7 +489,6 @@ Second line of a long description.</td><td class="toolbar">
 <details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags/32" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this tag</button>
 </form>
 </details>
@@ -535,7 +503,6 @@ Second line of a long description.</td><td class="toolbar">
 <details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags/33" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this tag</button>
 </form>
 </details>
@@ -550,7 +517,6 @@ Second line of a long description.</td><td class="toolbar">
 <details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags/34" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this tag</button>
 </form>
 </details>
@@ -565,7 +531,6 @@ Second line of a long description.</td><td class="toolbar">
 <details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags/35" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this tag</button>
 </form>
 </details>
@@ -580,7 +545,6 @@ Second line of a long description.</td><td class="toolbar">
 <details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags/36" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this tag</button>
 </form>
 </details>
@@ -595,7 +559,6 @@ Second line of a long description.</td><td class="toolbar">
 <details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags/37" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this tag</button>
 </form>
 </details>
@@ -610,7 +573,6 @@ Second line of a long description.</td><td class="toolbar">
 <details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags/38" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this tag</button>
 </form>
 </details>
@@ -625,7 +587,6 @@ Second line of a long description.</td><td class="toolbar">
 <details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags/39" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this tag</button>
 </form>
 </details>
@@ -640,7 +601,6 @@ Second line of a long description.</td><td class="toolbar">
 <details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags/40" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this tag</button>
 </form>
 </details>
@@ -655,7 +615,6 @@ Second line of a long description.</td><td class="toolbar">
 <details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags/41" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this tag</button>
 </form>
 </details>
@@ -670,7 +629,6 @@ Second line of a long description.</td><td class="toolbar">
 <details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags/42" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this tag</button>
 </form>
 </details>
@@ -685,7 +643,6 @@ Second line of a long description.</td><td class="toolbar">
 <details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags/43" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this tag</button>
 </form>
 </details>
@@ -700,7 +657,6 @@ Second line of a long description.</td><td class="toolbar">
 <details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags/44" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this tag</button>
 </form>
 </details>
@@ -715,7 +671,6 @@ Second line of a long description.</td><td class="toolbar">
 <details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags/45" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this tag</button>
 </form>
 </details>
@@ -730,7 +685,6 @@ Second line of a long description.</td><td class="toolbar">
 <details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags/46" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this tag</button>
 </form>
 </details>
@@ -745,7 +699,6 @@ Second line of a long description.</td><td class="toolbar">
 <details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags/47" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this tag</button>
 </form>
 </details>
@@ -760,7 +713,6 @@ Second line of a long description.</td><td class="toolbar">
 <details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags/48" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this tag</button>
 </form>
 </details>
@@ -775,7 +727,6 @@ Second line of a long description.</td><td class="toolbar">
 <details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags/49" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this tag</button>
 </form>
 </details>
@@ -790,11 +741,10 @@ Second line of a long description.</td><td class="toolbar">
 <details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags/50" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this tag</button>
 </form>
 </details>
-</td></tr></tbody>
+</td></tr><tr class="pager"><td colspan="6"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags" hx-vals='{"after": "50"}' hx-target="closest tr" hx-swap="outerHTML">Load more</button><span class="htmx-indicator muted"> Loading…</span></td></tr></tbody>
 </table></main>
 </body>
 </html>

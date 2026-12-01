@@ -3,8 +3,10 @@
 //! Every output is parsed with `html5ever` into a `markup5ever_rcdom` tree. A full page
 //! (`<!DOCTYPE html>`) is parsed as a document; a fragment in the context htmx swaps it into
 //! (`<tbody>` for table rows, `<ul>` for list items, `<body>` otherwise). [`validate`] then
-//! fails on a parse error, on a state-changing `<form>` without exactly one `csrf_token` field
-//! carrying the session token (security.md CSRF step 2), on markup that escaped from a text
+//! fails on a parse error, on a `POST`, `PUT` or `PATCH` `<form>` without exactly one
+//! `csrf_token` field carrying the session token, on an `hx-delete` form that carries one
+//! (security.md CSRF step 2: `DELETE` is checked by the `X-CSRF-Token` header only, since htmx
+//! sends the values of a `DELETE` in the URL), on markup that escaped from a text
 //! field, on a date-time without the `UTC` marker (FR-PLT-007, FR-PLT-008, LA31), and on a
 //! construct the SE7 policy forbids (security.md, Templates and scripts).
 
@@ -185,15 +187,25 @@ pub fn strings(dom: &Dom) -> Vec<String> {
 // Rules
 // ---------------------------------------------------------------------------------------------
 
-/// The htmx attributes that issue a state-changing request.
-const WRITE_ATTRS: [&str; 4] = ["hx-post", "hx-put", "hx-patch", "hx-delete"];
+/// The htmx attributes that issue a `POST`, `PUT` or `PATCH` request, whose form carries the
+/// `csrf_token` field.
+const BODY_WRITE_ATTRS: [&str; 3] = ["hx-post", "hx-put", "hx-patch"];
 
-/// True when the form submits a state-changing request: an htmx write attribute or
-/// `method="post"`. A `GET` form (the filters) changes nothing, and P4 checks only non-`GET`
-/// routes (security.md CSRF).
-fn is_state_changing(form: &Handle) -> bool {
-    WRITE_ATTRS.iter().any(|a| attr(form, a).is_some())
+/// The number of `csrf_token` fields a form must carry (security.md CSRF step 2): none for an
+/// `hx-delete` form, whose values htmx 4 sends in the URL, so the `X-CSRF-Token` header alone
+/// covers it; one for a `POST`, `PUT` or `PATCH` form (an htmx write attribute or
+/// `method="post"`); `None` for a `GET` form (the filters), which changes nothing and which P4
+/// does not check.
+fn expected_tokens(form: &Handle) -> Option<usize> {
+    if attr(form, "hx-delete").is_some() {
+        Some(0)
+    } else if BODY_WRITE_ATTRS.iter().any(|a| attr(form, a).is_some())
         || attr(form, "method").is_some_and(|m| m.eq_ignore_ascii_case("post"))
+    {
+        Some(1)
+    } else {
+        None
+    }
 }
 
 /// Checks every rule; returns the violations.
@@ -212,14 +224,15 @@ pub fn validate(name: &str, dom: &Dom, csrf: &str, html: &str) {
     assert!(found.is_empty(), "{name}: {found:#?}\n{html}");
 }
 
-/// Every state-changing form carries exactly one `csrf_token` field with the session token:
-/// a descendant input, or an input bound to the form through its `form` attribute.
+/// Every `POST`, `PUT` or `PATCH` form carries exactly one `csrf_token` field with the session
+/// token, and every `hx-delete` form none: a descendant input, or an input bound to the form
+/// through its `form` attribute, counts.
 fn csrf_rule(dom: &Dom, csrf: &str, out: &mut Vec<String>) {
     let tokens: Vec<Handle> = with_attr(dom, "name", "csrf_token");
     for form in elements(dom, "form") {
-        if !is_state_changing(&form) {
+        let Some(expected) = expected_tokens(&form) else {
             continue;
-        }
+        };
         let id = attr(&form, "id");
         let mut count = 0;
         walk(&form, &mut |n| {
@@ -234,9 +247,9 @@ fn csrf_rule(dom: &Dom, csrf: &str, out: &mut Vec<String>) {
                 check_token(token, csrf, out);
             }
         }
-        if count != 1 {
+        if count != expected {
             out.push(format!(
-                "form {:?} has {count} csrf_token fields",
+                "form {:?} has {count} csrf_token fields, expected {expected}",
                 attrs(&form)
             ));
         }

@@ -13,17 +13,18 @@
     reason = "each test binary and the benchmark use a different subset of the fixtures"
 )]
 
+pub mod every_template;
 pub mod volume;
 
 use planner_business_contracts::dto::{
     AdminUserView, AuditEntryView, BoardCardView, BoardColumnView, BoardView, CallerContext,
     CommentView, FilterOptions, GanttAxis, GanttHistory, GanttLabel, GanttRelease, GanttRow,
     GanttSpan, GanttSprint, GanttView, ProfileView, ProjectContext, ProjectMember, ReadableProject,
-    ReleaseOption, ReleaseView, ResultPage, SprintOption, SprintView, TokenGrantView,
+    ReleaseOption, ReleaseView, ResultPage, SprintOption, SprintView, TagOptions, TokenGrantView,
     TokenIssueChoices, TokenView, UserCard, UserRef, UserSearchResult, WorkItemDetail,
 };
 use planner_domain::entities::{
-    AuditEntry, Board, Comment, ParentRef, ProjectSettings, Release, Sprint, Tag, User, WorkItem,
+    AuditEntry, Board, Comment, ParentRef, ProjectSettings, Release, Sprint, Tag, WorkItem,
 };
 use planner_domain::enums::{
     AuditAction, BoardColumnKind, CommentKind, PlatformAuditEntity, ProjectAuditEntity, Role,
@@ -35,15 +36,19 @@ use planner_domain::ids::{
 };
 use planner_domain::time::{UtcDate, UtcDateTime};
 use planner_domain::values::{
-    CliDeviceId, Color, DeviceId, ExpiryDays, IdpSubject, LongText, Name200, PhotoKey, ProjectName,
-    TagName, TagValue, Title, TokenSecret,
+    CliDeviceId, Color, DeviceId, ExpiryDays, LongText, Name200, ProjectName, TagName, TagValue,
+    Title, TokenSecret,
 };
 use planner_web::templates::audit::AuditOrder;
 use planner_web::templates::boards::BoardFilters;
 use planner_web::templates::gantt::GanttFilters;
 use planner_web::templates::identity::ProfilePath;
+use planner_web::templates::layout::FieldError;
 use planner_web::templates::work_items::WorkItemFilters;
 use time::{Date, Month, PrimitiveDateTime, Time};
+
+/// The request id of the error fixtures (P7).
+pub const REQUEST_ID: &str = "8f14e45f-ceea-467f-a8f1-9f2b3c1d0e7a";
 
 /// The session's synchronizer token of every fixture (base64url).
 pub const CSRF: &str = "dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM";
@@ -360,22 +365,22 @@ pub fn audit_entry<E: Copy>(
 }
 
 #[must_use]
-pub fn profile_user(
+/// A profile; the name to display is `displayname`, else `name` (FR-IDN-021), as the Identity
+/// unit computes it.
+pub fn profile(
     id: u32,
     name: Option<&str>,
     email: Option<&str>,
-    display: Option<&str>,
-) -> User {
-    User::restore(
-        uid(id),
-        IdpSubject::new("idp-subject-never-rendered").expect("fixture subject"),
-        name.map(str::to_owned),
-        email.map(str::to_owned),
-        display.map(name200),
-        Some(PhotoKey::new([7; 16])),
-        false,
-        false,
-    )
+    displayname: Option<&str>,
+    has_photo: bool,
+) -> ProfileView {
+    ProfileView {
+        user: user(id, displayname.or(name)),
+        name: name.map(str::to_owned),
+        email: email.map(str::to_owned),
+        displayname: displayname.map(name200),
+        has_photo,
+    }
 }
 
 #[must_use]
@@ -481,10 +486,11 @@ pub struct World {
     pub children: ResultPage<WorkItem, WorkItemId>,
     pub comments: ResultPage<CommentView, CommentId>,
     pub comment_view: CommentView,
-    pub tags: Vec<Tag>,
+    pub tags: ResultPage<Tag, TagId>,
+    pub tag_options: TagOptions,
     pub tag: Tag,
     pub edited_tag: Option<Tag>,
-    pub boards: Vec<Board>,
+    pub boards: ResultPage<Board, BoardId>,
     pub board: Board,
     pub board_view: BoardView,
     pub board_filters: BoardFilters,
@@ -509,6 +515,8 @@ pub struct World {
     pub profile_path: ProfilePath,
     pub user_card: UserCard,
     pub error_status: u16,
+    pub error_detail: &'static str,
+    pub error_fields: Vec<FieldError<'static>>,
     pub error_code: &'static str,
     pub error_requirement: Option<&'static str>,
     pub gantt: GanttView,
@@ -592,6 +600,7 @@ fn empty() -> World {
             blocks: Vec::new(),
             can_close: false,
             can_reopen: false,
+            can_block: false,
         },
         children: empty_page(),
         comments: empty_page(),
@@ -601,10 +610,11 @@ fn empty() -> World {
             can_edit: false,
             can_delete: false,
         },
-        tags: Vec::new(),
+        tags: empty_page(),
+        tag_options: TagOptions { tags: Vec::new() },
         tag: tag0,
         edited_tag: None,
-        boards: Vec::new(),
+        boards: empty_page(),
         board_view: board_view(&board0, &[], &cards, false),
         board: board0,
         board_filters: BoardFilters::default(),
@@ -648,16 +658,15 @@ fn empty() -> World {
             can_grant_admin: false,
             can_remove_admin: false,
         },
-        profile: ProfileView {
-            user: profile_user(1, None, None, None),
-            has_photo: false,
-        },
+        profile: profile(1, None, None, None, false),
         profile_path: ProfilePath::Own,
         user_card: UserCard {
             user: user(2, None),
             has_photo: false,
         },
         error_status: 404,
+        error_detail: "Not found.",
+        error_fields: Vec::new(),
         error_code: "NOT_FOUND",
         error_requirement: None,
         gantt: GanttView {
@@ -887,6 +896,8 @@ fn typical() -> World {
             blocks: Vec::new(),
             can_close: true,
             can_reopen: false,
+            // A feature: it cannot block (FR-WI-009).
+            can_block: false,
         },
         children: ResultPage {
             items: vec![work_items[1].clone()],
@@ -903,10 +914,17 @@ fn typical() -> World {
         },
         tag: tags[1].clone(),
         edited_tag: Some(tags[0].clone()),
-        boards: vec![board0.clone(), board(2, "Support", &tags[2..], 10)],
+        boards: ResultPage {
+            items: vec![board0.clone(), board(2, "Support", &tags[2..], 10)],
+            next: None,
+        },
         board_view: board_view(&board0, &tags, &card_page, true),
         board: board0,
-        tags,
+        tag_options: TagOptions { tags: tags.clone() },
+        tags: ResultPage {
+            items: tags,
+            next: None,
+        },
         board_filters: BoardFilters {
             sprint: Some(SprintId::new(2)),
             release: None,
@@ -1042,16 +1060,21 @@ fn typical() -> World {
             can_grant_admin: true,
             can_remove_admin: false,
         },
-        profile: ProfileView {
-            user: profile_user(2, Some("Ana Silva"), Some("ana@example.com"), Some("Ana")),
-            has_photo: true,
-        },
+        profile: profile(
+            2,
+            Some("Ana Silva"),
+            Some("ana@example.com"),
+            Some("Ana"),
+            true,
+        ),
         profile_path: ProfilePath::Own,
         user_card: UserCard {
             user: user(3, Some("Rui Costa")),
             has_photo: true,
         },
         error_status: 409,
+        error_detail: "Another Sprint of the project is already active.",
+        error_fields: Vec::new(),
         error_code: "SPRINT_ALREADY_ACTIVE",
         error_requirement: Some("FR-SPR-008"),
         gantt: GanttView {
@@ -1316,6 +1339,7 @@ fn maximal() -> World {
             blocks: vec![wid(3), wid(16_777_215)],
             can_close: true,
             can_reopen: true,
+            can_block: true,
         },
         children: ResultPage {
             items: work_items.clone(),
@@ -1332,7 +1356,10 @@ fn maximal() -> World {
         },
         tag: tags[0].clone(),
         edited_tag: Some(tags[0].clone()),
-        boards: vec![board0.clone()],
+        boards: ResultPage {
+            items: vec![board0.clone()],
+            next: Some(BoardId::new(u16::MAX - 1)),
+        },
         board_view: board_view(&board0, &tags, &cards, true),
         board: board0,
         board_filters: BoardFilters {
@@ -1341,7 +1368,11 @@ fn maximal() -> World {
         },
         card,
         column_cards: cards,
-        tags,
+        tag_options: TagOptions { tags: tags.clone() },
+        tags: ResultPage {
+            items: tags,
+            next: Some(TagId::new(50)),
+        },
         sprint_view: SprintView {
             sprint: sprints[1].clone(),
             can_edit: true,
@@ -1482,18 +1513,28 @@ fn maximal() -> World {
             next: Some(uid(16_777_215)),
         },
         admin_user: nameless_admin,
-        profile: ProfileView {
-            user: profile_user(9, Some(XSS), Some(XSS), Some(&t200)),
-            has_photo: true,
-        },
+        profile: profile(9, Some(XSS), Some(XSS), Some(&t200), true),
         profile_path: ProfilePath::Admin(uid(16_777_215)),
         user_card: UserCard {
             user: user(9, None),
             has_photo: true,
         },
-        error_status: 503,
-        error_code: "RETRY_EXHAUSTED",
-        error_requirement: Some("FR-PLT-001"),
+        error_status: 400,
+        error_detail: XSS,
+        error_fields: vec![
+            FieldError {
+                field: XSS,
+                code: XSS,
+                requirement: Some(XSS),
+            },
+            FieldError {
+                field: "enddt",
+                code: XSS,
+                requirement: None,
+            },
+        ],
+        error_code: "VALIDATION_FAILED",
+        error_requirement: Some("FR-SPR-017"),
         gantt: maximal_gantt(&t200),
         gantt_filters: GanttFilters {
             sprint: Some(SprintId::new(2)),

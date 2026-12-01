@@ -38,7 +38,6 @@ expression: "html::normalise(&out)"
 </details><details class="confirm">
 <summary>Remove administrator</summary>
 <form hx-delete="/admin/users/1/admin" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Remove administrator status</button>
 </form>
 </details></td>

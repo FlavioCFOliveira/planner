@@ -24,7 +24,6 @@ Second line of a long description.</div></dd>
 </form><details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110" hx-target="closest .wi-summary" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this Work Item</button>
 </form>
 </details></div></section>

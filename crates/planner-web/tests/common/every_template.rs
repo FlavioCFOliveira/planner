@@ -1,0 +1,160 @@
+//! The list of every template struct with a fixture, shared by the render tests, which
+//! snapshot each on its three fixtures, and by the allocation test, which counts the
+//! allocations of each on its typical fixture (testing.md T9).
+//!
+//! [`every_template!`](crate::every_template) passes the list to `$callback`, a macro taking
+//! `name, text => |w| template;` items, where `text` marks a struct with a text field and `w`
+//! is a `&World`. Paths are written from `t`, which the calling file binds with
+//! `use planner_web::templates as t;`.
+
+/// Passes the list of every template struct with a fixture to `$callback`.
+#[macro_export]
+macro_rules! every_template {
+    ($callback:ident) => {
+        $callback! {
+            layout, true => |w| t::layout::Layout { caller: &w.caller };
+            nav_project, false => |w| t::layout::NavProject { project: &w.project };
+            error_page, false => |w| t::layout::ErrorPage {
+                status: w.error_status,
+                detail: w.error_detail,
+                fields: &w.error_fields,
+                code: w.error_code,
+                requirement: w.error_requirement,
+                request_id: $crate::common::REQUEST_ID,
+            };
+            error_fragment, false => |w| t::layout::ErrorFragment {
+                status: w.error_status,
+                detail: w.error_detail,
+                fields: &w.error_fields,
+                code: w.error_code,
+                requirement: w.error_requirement,
+                request_id: $crate::common::REQUEST_ID,
+            };
+            profile_page, true => |w| t::identity::ProfilePage { caller: &w.caller, profile: &w.profile, base: w.profile_path };
+            profile_fragment, true => |w| t::identity::ProfileFragment { profile: &w.profile, base: w.profile_path };
+            profile_form, true => |w| t::identity::ProfileForm { profile: &w.profile, base: w.profile_path, csrf_token: $crate::common::CSRF };
+            photo_fragment, false => |w| t::identity::PhotoFragment { profile: &w.profile, base: w.profile_path, csrf_token: $crate::common::CSRF };
+            user_card, false => |w| t::identity::UserCardFragment { card: &w.user_card };
+            projects, true => |w| t::projects::Projects { caller: &w.caller, page: &w.projects };
+            project_rows, false => |w| t::projects::ProjectRows { page: &w.projects };
+            project_page, true => |w| t::projects::ProjectPage { caller: &w.caller, project: &w.project, settings: &w.settings };
+            project_desc, true => |w| t::projects::ProjectDesc { project: &w.project, settings: &w.settings };
+            project_desc_form, true => |w| t::projects::ProjectDescForm { project: &w.project, settings: &w.settings, csrf_token: $crate::common::CSRF };
+            members, true => |w| t::projects::Members { caller: &w.caller, project: &w.project, page: &w.members };
+            member_rows, true => |w| t::projects::MemberRows { project: &w.project, page: &w.members, csrf_token: $crate::common::CSRF };
+            member_row, false => |w| t::projects::MemberRow { project: &w.project, member: &w.member, csrf_token: $crate::common::CSRF };
+            user_search, true => |w| t::projects::UserSearch {
+                result: &w.search,
+                field: if w.search_multiple { t::admin::OWNER_FIELD } else { "user" },
+                form: if w.search_multiple { t::admin::PROJECT_ADD_FORM } else { "member-add" },
+                multiple: w.search_multiple,
+            };
+            wi_list, true => |w| t::work_items::WorkItemList {
+                caller: &w.caller,
+                project: &w.project,
+                page: &w.work_items,
+                options: &w.options,
+                filters: w.wi_filters,
+            };
+            wi_rows, true => |w| t::work_items::WorkItemRows { project: &w.project, page: &w.work_items, filters: w.wi_filters };
+            wi_row, true => |w| t::work_items::WorkItemRow { project: &w.project, item: &w.work_item };
+            wi_detail, true => |w| t::work_items::WorkItemDetailPage {
+                caller: &w.caller,
+                project: &w.project,
+                detail: &w.detail,
+                children: &w.children,
+                comments: &w.comments,
+                tag_options: &w.tag_options,
+            };
+            wi_summary, true => |w| t::work_items::WorkItemSummary { project: &w.project, detail: &w.detail, csrf_token: $crate::common::CSRF };
+            wi_form, true => |w| t::work_items::WorkItemForm {
+                project: &w.project,
+                item: w.edited.as_ref(),
+                options: &w.options,
+                csrf_token: $crate::common::CSRF,
+            };
+            wi_tags, false => |w| t::work_items::WorkItemTags {
+                project: &w.project,
+                wiid: w.detail.item.id,
+                tags: &w.detail.tags,
+                tag_options: &w.tag_options,
+                csrf_token: $crate::common::CSRF,
+            };
+            wi_blocks, false => |w| t::work_items::WorkItemBlocks {
+                project: &w.project,
+                wiid: w.detail.item.id,
+                blocked_by: &w.detail.blocked_by,
+                blocks: &w.detail.blocks,
+                can_block: w.detail.can_block,
+                csrf_token: $crate::common::CSRF,
+            };
+            comments, true => |w| t::comments::Comments { project: &w.project, wiid: w.detail.item.id, page: &w.comments };
+            comment_items, true => |w| t::comments::CommentItems { project: &w.project, wiid: w.detail.item.id, page: &w.comments };
+            comment, true => |w| t::comments::CommentFragment { project: &w.project, view: &w.comment_view };
+            comment_form, false => |w| t::comments::CommentForm { project: &w.project, wiid: w.detail.item.id, csrf_token: $crate::common::CSRF };
+            comment_edit, true => |w| t::comments::CommentEdit { project: &w.project, comment: &w.comment_view.comment, csrf_token: $crate::common::CSRF };
+            boards, true => |w| t::boards::BoardsPage { caller: &w.caller, project: &w.project, page: &w.boards };
+            board_items, true => |w| t::boards::BoardItems { project: &w.project, page: &w.boards };
+            board, true => |w| t::boards::BoardPage {
+                caller: &w.caller,
+                project: &w.project,
+                board: &w.board_view,
+                options: &w.options,
+                filters: w.board_filters,
+            };
+            card, true => |w| t::boards::CardFragment { project: &w.project, card: &w.card };
+            column_cards, true => |w| t::boards::ColumnCards {
+                project: &w.project,
+                board_id: w.board_view.id,
+                column_id: w.board_view.columns[0].id,
+                page: &w.column_cards,
+                filters: w.board_filters,
+            };
+            board_new, false => |w| t::boards::BoardNew { project: &w.project, tags: &w.tag_options, csrf_token: $crate::common::CSRF };
+            board_config, true => |w| t::boards::BoardConfig { project: &w.project, board: &w.board, tags: &w.tag_options, csrf_token: $crate::common::CSRF };
+            gantt, true => |w| t::gantt::GanttPage {
+                caller: &w.caller,
+                project: &w.project,
+                view: &w.gantt,
+                options: &w.options,
+                filters: w.gantt_filters,
+            };
+            sprints, true => |w| t::planning::SprintsPage { caller: &w.caller, project: &w.project, page: &w.sprints };
+            sprint_rows, true => |w| t::planning::SprintRows { project: &w.project, page: &w.sprints, csrf_token: $crate::common::CSRF };
+            sprint_page, true => |w| t::planning::SprintPage { caller: &w.caller, project: &w.project, view: &w.sprint_view };
+            sprint, true => |w| t::planning::SprintFragment { project: &w.project, view: &w.sprint_view, csrf_token: $crate::common::CSRF };
+            sprint_form, true => |w| t::planning::SprintForm { project: &w.project, sprint: w.edited_sprint.as_ref(), csrf_token: $crate::common::CSRF };
+            releases, true => |w| t::planning::ReleasesPage { caller: &w.caller, project: &w.project, page: &w.releases };
+            release_rows, true => |w| t::planning::ReleaseRows { project: &w.project, page: &w.releases, csrf_token: $crate::common::CSRF };
+            release_page, true => |w| t::planning::ReleasePage { caller: &w.caller, project: &w.project, view: &w.release_view };
+            release, true => |w| t::planning::ReleaseFragment { project: &w.project, view: &w.release_view, csrf_token: $crate::common::CSRF };
+            release_form, true => |w| t::planning::ReleaseForm { project: &w.project, release: w.edited_release.as_ref(), csrf_token: $crate::common::CSRF };
+            project_audit, true => |w| t::audit::ProjectAuditPage {
+                caller: &w.caller,
+                project: Some(&w.project),
+                page: &w.project_audit,
+                order: w.audit_order,
+            };
+            platform_audit, true => |w| t::audit::PlatformAuditPage {
+                caller: &w.caller,
+                project: None,
+                page: &w.platform_audit,
+                order: w.audit_order,
+            };
+            tags, true => |w| t::tags::TagsPage { caller: &w.caller, project: &w.project, page: &w.tags };
+            tag_rows, true => |w| t::tags::TagRows { project: &w.project, page: &w.tags };
+            tag_row, true => |w| t::tags::TagRow { project: &w.project, tag: &w.tag };
+            tag_form, true => |w| t::tags::TagForm { project: &w.project, tag: w.edited_tag.as_ref(), csrf_token: $crate::common::CSRF };
+            admin_projects, true => |w| t::admin::AdminProjectsPage { caller: &w.caller, page: &w.projects };
+            admin_project_rows, false => |w| t::admin::AdminProjectRows { page: &w.projects };
+            admin_project_row, false => |w| t::admin::AdminProjectRow { item: &w.project_item };
+            admin_users, true => |w| t::admin::AdminUsersPage { caller: &w.caller, page: &w.admin_users };
+            admin_user_rows, true => |w| t::admin::AdminUserRows { page: &w.admin_users, csrf_token: $crate::common::CSRF };
+            admin_user_row, false => |w| t::admin::AdminUserRow { view: &w.admin_user, csrf_token: $crate::common::CSRF };
+            tokens, true => |w| t::tokens::TokensPage { caller: &w.caller, page: &w.tokens };
+            token_rows, false => |w| t::tokens::TokenRows { page: &w.tokens, csrf_token: $crate::common::CSRF };
+            token_row, false => |w| t::tokens::TokenRow { token: &w.token, csrf_token: $crate::common::CSRF };
+            token_form, false => |w| t::tokens::TokenForm { choices: &w.choices, csrf_token: $crate::common::CSRF };
+        }
+    };
+}

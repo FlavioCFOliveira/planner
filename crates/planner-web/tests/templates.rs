@@ -14,45 +14,30 @@ use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
 use askama::Template;
-use common::{CSRF, Variant, World, XSS};
+use common::{CSRF, REQUEST_ID, Variant, World, XSS};
 use html::{Dom, attr, elements, strings, text, with_attr, with_class};
 use planner_business_contracts::dto::{GanttRow, GanttView, UserCard};
-use planner_web::templates::admin::{
-    AdminProjectForm, AdminProjectRow, AdminProjectRows, AdminProjectsPage, AdminUserRow,
-    AdminUserRows, AdminUsersPage, OWNER_FIELD, PROJECT_ADD_FORM,
-};
-use planner_web::templates::audit::{PlatformAuditPage, ProjectAuditPage};
-use planner_web::templates::boards::{
-    BoardConfig, BoardNew, BoardPage, BoardsPage, CardFragment, ColumnCards,
-};
-use planner_web::templates::comments::{
-    CommentEdit, CommentForm, CommentFragment, CommentItems, Comments,
-};
+use planner_web::templates as t;
+use planner_web::templates::admin::{AdminProjectForm, AdminUserRow};
+use planner_web::templates::audit::PlatformAuditPage;
+use planner_web::templates::boards::{BoardConfig, BoardItems, BoardNew, BoardPage, BoardsPage};
+use planner_web::templates::comments::{CommentFragment, Comments};
 use planner_web::templates::gantt::{GanttFilters, GanttPage, LABEL_WIDTH, PX_PER_DAY};
 use planner_web::templates::identity::{
-    PhotoFragment, ProfileForm, ProfileFragment, ProfilePage, UserCardFragment,
+    PhotoFragment, ProfileForm, ProfilePage, ProfilePath, UserCardFragment,
 };
-use planner_web::templates::layout::{ErrorFragment, ErrorPage, Layout, Login, NavProject};
+use planner_web::templates::layout::{ErrorFragment, ErrorPage, FieldError, Layout, Login};
 use planner_web::templates::planning::{
-    ReleaseForm, ReleaseFragment, ReleasePage, ReleaseRows, ReleasesPage, SprintForm,
-    SprintFragment, SprintPage, SprintRows, SprintsPage,
+    ReleaseFragment, ReleasesPage, SprintFragment, SprintsPage,
 };
-use planner_web::templates::projects::{
-    MemberRow, MemberRows, Members, ProjectDesc, ProjectDescForm, ProjectPage, ProjectRows,
-    Projects, UserSearch,
-};
-use planner_web::templates::tags::{TagForm, TagRow, TagsPage};
-use planner_web::templates::tokens::{
-    TokenForm, TokenRow, TokenRows, TokenSecretFragment, TokensPage,
-};
+use planner_web::templates::projects::{MemberRow, Members, ProjectDesc, UserSearch};
+use planner_web::templates::tags::{TagRows, TagsPage};
+use planner_web::templates::tokens::{TokenRow, TokenSecretFragment};
 use planner_web::templates::work_items::{
-    WorkItemBlocks, WorkItemDetailPage, WorkItemForm, WorkItemList, WorkItemRow, WorkItemRows,
-    WorkItemSummary, WorkItemTags,
+    WorkItemBlocks, WorkItemDetailPage, WorkItemForm, WorkItemList, WorkItemRow, WorkItemSummary,
+    WorkItemTags,
 };
 use planner_web::website::render::{RenderSize, render_buffer};
-
-/// The request id of the error fixtures (P7).
-const REQUEST_ID: &str = "8f14e45f-ceea-467f-a8f1-9f2b3c1d0e7a";
 
 /// The three worlds, built once.
 static WORLDS: LazyLock<[World; 3]> = LazyLock::new(|| Variant::ALL.map(World::new));
@@ -118,145 +103,7 @@ macro_rules! snapshots {
     )+};
 }
 
-snapshots! {
-    layout, true => |w| Layout { caller: &w.caller };
-    nav_project, false => |w| NavProject { project: &w.project };
-    error_page, false => |w| ErrorPage {
-        status: w.error_status,
-        code: w.error_code,
-        requirement: w.error_requirement,
-        request_id: REQUEST_ID,
-    };
-    error_fragment, false => |w| ErrorFragment {
-        status: w.error_status,
-        code: w.error_code,
-        requirement: w.error_requirement,
-        request_id: REQUEST_ID,
-    };
-    profile_page, true => |w| ProfilePage { caller: &w.caller, profile: &w.profile, base: w.profile_path };
-    profile_fragment, true => |w| ProfileFragment { profile: &w.profile, base: w.profile_path };
-    profile_form, true => |w| ProfileForm { profile: &w.profile, base: w.profile_path, csrf_token: CSRF };
-    photo_fragment, false => |w| PhotoFragment { profile: &w.profile, base: w.profile_path, csrf_token: CSRF };
-    user_card, false => |w| UserCardFragment { card: &w.user_card };
-    projects, true => |w| Projects { caller: &w.caller, page: &w.projects };
-    project_rows, false => |w| ProjectRows { page: &w.projects };
-    project_page, true => |w| ProjectPage { caller: &w.caller, project: &w.project, settings: &w.settings };
-    project_desc, true => |w| ProjectDesc { project: &w.project, settings: &w.settings };
-    project_desc_form, true => |w| ProjectDescForm { project: &w.project, settings: &w.settings, csrf_token: CSRF };
-    members, true => |w| Members { caller: &w.caller, project: &w.project, page: &w.members };
-    member_rows, true => |w| MemberRows { project: &w.project, page: &w.members, csrf_token: CSRF };
-    member_row, false => |w| MemberRow { project: &w.project, member: &w.member, csrf_token: CSRF };
-    user_search, true => |w| UserSearch {
-        result: &w.search,
-        field: if w.search_multiple { OWNER_FIELD } else { "user" },
-        form: if w.search_multiple { PROJECT_ADD_FORM } else { "member-add" },
-        multiple: w.search_multiple,
-    };
-    wi_list, true => |w| WorkItemList {
-        caller: &w.caller,
-        project: &w.project,
-        page: &w.work_items,
-        options: &w.options,
-        filters: w.wi_filters,
-    };
-    wi_rows, true => |w| WorkItemRows { project: &w.project, page: &w.work_items, filters: w.wi_filters };
-    wi_row, true => |w| WorkItemRow { project: &w.project, item: &w.work_item };
-    wi_detail, true => |w| WorkItemDetailPage {
-        caller: &w.caller,
-        project: &w.project,
-        detail: &w.detail,
-        children: &w.children,
-        comments: &w.comments,
-        project_tags: &w.tags,
-    };
-    wi_summary, true => |w| WorkItemSummary { project: &w.project, detail: &w.detail, csrf_token: CSRF };
-    wi_form, true => |w| WorkItemForm {
-        project: &w.project,
-        item: w.edited.as_ref(),
-        options: &w.options,
-        csrf_token: CSRF,
-    };
-    wi_tags, false => |w| WorkItemTags {
-        project: &w.project,
-        wiid: w.detail.item.id,
-        tags: &w.detail.tags,
-        project_tags: &w.tags,
-        csrf_token: CSRF,
-    };
-    wi_blocks, false => |w| WorkItemBlocks {
-        project: &w.project,
-        wiid: w.detail.item.id,
-        blocked_by: &w.detail.blocked_by,
-        blocks: &w.detail.blocks,
-        csrf_token: CSRF,
-    };
-    comments, true => |w| Comments { project: &w.project, wiid: w.detail.item.id, page: &w.comments, csrf_token: CSRF };
-    comment_items, true => |w| CommentItems { project: &w.project, wiid: w.detail.item.id, page: &w.comments, csrf_token: CSRF };
-    comment, true => |w| CommentFragment { project: &w.project, view: &w.comment_view, csrf_token: CSRF };
-    comment_form, false => |w| CommentForm { project: &w.project, wiid: w.detail.item.id, csrf_token: CSRF };
-    comment_edit, true => |w| CommentEdit { project: &w.project, comment: &w.comment_view.comment, csrf_token: CSRF };
-    boards, true => |w| BoardsPage { caller: &w.caller, project: &w.project, boards: &w.boards };
-    board, true => |w| BoardPage {
-        caller: &w.caller,
-        project: &w.project,
-        board: &w.board_view,
-        options: &w.options,
-        filters: w.board_filters,
-    };
-    card, true => |w| CardFragment { project: &w.project, card: &w.card };
-    column_cards, true => |w| ColumnCards {
-        project: &w.project,
-        board_id: w.board_view.id,
-        column_id: w.board_view.columns[0].id,
-        page: &w.column_cards,
-        filters: w.board_filters,
-    };
-    board_new, false => |w| BoardNew { project: &w.project, tags: &w.tags, csrf_token: CSRF };
-    board_config, true => |w| BoardConfig { project: &w.project, board: &w.board, tags: &w.tags, csrf_token: CSRF };
-    gantt, true => |w| GanttPage {
-        caller: &w.caller,
-        project: &w.project,
-        view: &w.gantt,
-        options: &w.options,
-        filters: w.gantt_filters,
-    };
-    sprints, true => |w| SprintsPage { caller: &w.caller, project: &w.project, page: &w.sprints };
-    sprint_rows, true => |w| SprintRows { project: &w.project, page: &w.sprints, csrf_token: CSRF };
-    sprint_page, true => |w| SprintPage { caller: &w.caller, project: &w.project, view: &w.sprint_view };
-    sprint, true => |w| SprintFragment { project: &w.project, view: &w.sprint_view, csrf_token: CSRF };
-    sprint_form, true => |w| SprintForm { project: &w.project, sprint: w.edited_sprint.as_ref(), csrf_token: CSRF };
-    releases, true => |w| ReleasesPage { caller: &w.caller, project: &w.project, page: &w.releases };
-    release_rows, true => |w| ReleaseRows { project: &w.project, page: &w.releases, csrf_token: CSRF };
-    release_page, true => |w| ReleasePage { caller: &w.caller, project: &w.project, view: &w.release_view };
-    release, true => |w| ReleaseFragment { project: &w.project, view: &w.release_view, csrf_token: CSRF };
-    release_form, true => |w| ReleaseForm { project: &w.project, release: w.edited_release.as_ref(), csrf_token: CSRF };
-    project_audit, true => |w| ProjectAuditPage {
-        caller: &w.caller,
-        project: Some(&w.project),
-        page: &w.project_audit,
-        order: w.audit_order,
-    };
-    platform_audit, true => |w| PlatformAuditPage {
-        caller: &w.caller,
-        project: None,
-        page: &w.platform_audit,
-        order: w.audit_order,
-    };
-    tags, true => |w| TagsPage { caller: &w.caller, project: &w.project, tags: &w.tags };
-    tag_row, true => |w| TagRow { project: &w.project, tag: &w.tag, csrf_token: CSRF };
-    tag_form, true => |w| TagForm { project: &w.project, tag: w.edited_tag.as_ref(), csrf_token: CSRF };
-    admin_projects, true => |w| AdminProjectsPage { caller: &w.caller, page: &w.projects };
-    admin_project_rows, false => |w| AdminProjectRows { page: &w.projects, csrf_token: CSRF };
-    admin_project_row, false => |w| AdminProjectRow { item: &w.project_item, csrf_token: CSRF };
-    admin_users, true => |w| AdminUsersPage { caller: &w.caller, page: &w.admin_users };
-    admin_user_rows, true => |w| AdminUserRows { page: &w.admin_users, csrf_token: CSRF };
-    admin_user_row, false => |w| AdminUserRow { view: &w.admin_user, csrf_token: CSRF };
-    tokens, true => |w| TokensPage { caller: &w.caller, page: &w.tokens };
-    token_rows, false => |w| TokenRows { page: &w.tokens, csrf_token: CSRF };
-    token_row, false => |w| TokenRow { token: &w.token, csrf_token: CSRF };
-    token_form, false => |w| TokenForm { choices: &w.choices, csrf_token: CSRF };
-}
-
+crate::every_template!(snapshots);
 /// The templates without input fields have one fixture.
 #[test]
 fn fieldless_templates() {
@@ -405,7 +252,6 @@ fn comment_flags_drive_the_controls() {
                 &CommentFragment {
                     project: &w.project,
                     view: &view,
-                    csrf_token: CSRF,
                 },
             ))
         },
@@ -567,7 +413,6 @@ fn can_write_drives_the_project_controls() {
                     project: &with(on),
                     wiid: w.detail.item.id,
                     page: &w.comments,
-                    csrf_token: CSRF,
                 },
             ))
         },
@@ -617,7 +462,7 @@ fn can_write_drives_the_project_controls() {
                 &TagsPage {
                     caller: &w.caller,
                     project: &with(on),
-                    tags: &w.tags,
+                    page: &w.tags,
                 },
             ))
         },
@@ -636,7 +481,7 @@ fn can_write_drives_the_project_controls() {
                     project: &with(on),
                     wiid: w.detail.item.id,
                     tags: &w.detail.tags,
-                    project_tags: &w.tags,
+                    tag_options: &w.tag_options,
                     csrf_token: CSRF,
                 },
             ))
@@ -647,7 +492,6 @@ fn can_write_drives_the_project_controls() {
         [&[
             "hx-delete /projects/demo/workitems/12/blocks/10",
             "data-block-url /projects/demo/workitems/{id}/blocks/10",
-            "data-block-url /projects/demo/workitems/10/blocks/{blocked_id}",
         ]],
         |[on]| {
             controls(&render(
@@ -657,11 +501,69 @@ fn can_write_drives_the_project_controls() {
                     wiid: w.detail.item.id,
                     blocked_by: &w.detail.blocked_by,
                     blocks: &w.detail.blocks,
+                    can_block: false,
                     csrf_token: CSRF,
                 },
             ))
         },
     );
+}
+
+/// The "Blocks" add form renders only with `can_block`, independently of `can_write`, which
+/// governs the "Blocked by" controls (business-outputs.md Rights and state flags; FR-WI-009).
+#[test]
+fn can_block_drives_the_blocks_form() {
+    let w = world(Variant::Typical);
+    flags(
+        "wi_blocks",
+        [
+            &[
+                "hx-delete /projects/demo/workitems/12/blocks/10",
+                "data-block-url /projects/demo/workitems/{id}/blocks/10",
+            ],
+            &["data-block-url /projects/demo/workitems/10/blocks/{blocked_id}"],
+        ],
+        |[can_write, can_block]| {
+            let mut project = w.project.clone();
+            project.can_write = can_write;
+            controls(&render(
+                "wi_blocks",
+                &WorkItemBlocks {
+                    project: &project,
+                    wiid: w.detail.item.id,
+                    blocked_by: &w.detail.blocked_by,
+                    blocks: &w.detail.blocks,
+                    can_block,
+                    csrf_token: CSRF,
+                },
+            ))
+        },
+    );
+    // The detail page passes `WorkItemDetail::can_block` to the fragment.
+    for can_block in [false, true] {
+        let mut detail = w.detail.clone();
+        detail.can_block = can_block;
+        let dom = render(
+            "wi_detail",
+            &WorkItemDetailPage {
+                caller: &w.caller,
+                project: &w.project,
+                detail: &detail,
+                children: &w.children,
+                comments: &w.comments,
+                tag_options: &w.tag_options,
+            },
+        );
+        assert_eq!(
+            with_attr(
+                &dom,
+                "data-block-url",
+                "/projects/demo/workitems/10/blocks/{blocked_id}"
+            )
+            .len(),
+            usize::from(can_block)
+        );
+    }
 }
 
 #[test]
@@ -708,7 +610,7 @@ fn can_manage_settings_drives_the_settings_controls() {
             &BoardsPage {
                 caller: &w.caller,
                 project: &with(on),
-                boards: &w.boards,
+                page: &w.boards,
             },
         ))
     });
@@ -791,7 +693,6 @@ fn a_nameless_user_reads_user_hash_id() {
             &CommentFragment {
                 project: &w.project,
                 view: &w.comment_view,
-                csrf_token: CSRF
             }
         )),
         ["User #2"]
@@ -1226,6 +1127,256 @@ fn gantt_nothing_to_show_fr_view_018() {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Sprint 4 conformance decisions (task #166)
+// ---------------------------------------------------------------------------------------------
+
+/// The error fragment shows the `detail`, then for `VALIDATION_FAILED` each refused field, then
+/// `code`, `requirement` and the request id (web-api.md WEBSITE routes, Refusals). A field with
+/// no catalogue entry is shown by its `code` and `requirement`.
+#[test]
+fn the_error_fragment_shows_detail_and_fields() {
+    let fields = [
+        FieldError {
+            field: "enddt",
+            code: "FIELD_CODE",
+            requirement: Some("FR-SPR-017"),
+        },
+        FieldError {
+            field: "name",
+            code: "OTHER_CODE",
+            requirement: None,
+        },
+    ];
+    let fragment = ErrorFragment {
+        status: 400,
+        detail: "The Sprint is not valid.",
+        fields: &fields,
+        code: "VALIDATION_FAILED",
+        requirement: None,
+        request_id: REQUEST_ID,
+    };
+    let dom = render("error_fragment", &fragment);
+    let alert = with_class(&dom, "error");
+    assert_eq!(alert.len(), 1);
+    let all = text(&alert[0]);
+    let items: Vec<String> = elements(&dom, "li").iter().map(text).collect();
+    assert_eq!(
+        items,
+        ["enddt: FIELD_CODE (FR-SPR-017)", "name: OTHER_CODE"]
+    );
+    let order = [
+        "The Sprint is not valid.",
+        "enddt: FIELD_CODE",
+        "VALIDATION_FAILED",
+        REQUEST_ID,
+    ];
+    let positions: Vec<usize> = order
+        .iter()
+        .map(|part| {
+            all.find(part)
+                .unwrap_or_else(|| panic!("{part} missing: {all}"))
+        })
+        .collect();
+    assert!(positions.is_sorted(), "{all}");
+    for field in &fields {
+        assert_eq!(field.message(), None, "the catalogue has no entry yet");
+    }
+
+    // Only a `VALIDATION_FAILED` refusal lists fields.
+    let conflict = ErrorFragment {
+        code: "SPRINT_ALREADY_ACTIVE",
+        requirement: Some("FR-SPR-008"),
+        status: 409,
+        ..fragment
+    };
+    let dom = render("error_fragment", &conflict);
+    assert_eq!(elements(&dom, "li").len(), 0);
+    let all = text(&with_class(&dom, "error")[0]);
+    assert!(all.contains("The Sprint is not valid."), "{all}");
+    assert!(all.contains("SPRINT_ALREADY_ACTIVE (FR-SPR-008)"), "{all}");
+
+    // The error page includes the same fragment.
+    let page = ErrorPage {
+        status: 400,
+        detail: "The Sprint is not valid.",
+        fields: &fields,
+        code: "VALIDATION_FAILED",
+        requirement: None,
+        request_id: REQUEST_ID,
+    };
+    let dom = render("error_page", &page);
+    assert_eq!(elements(&dom, "li").len(), 2);
+}
+
+/// The profile page is titled with the name to display, or `User #<id>` (LA32; N4), for the
+/// own profile and the administrator's view alike.
+#[test]
+fn the_profile_title_is_the_name_to_display() {
+    let w = world(Variant::Typical);
+    let e = world(Variant::Empty);
+    for base in [ProfilePath::Own, ProfilePath::Admin(w.profile.user.id)] {
+        for (profile, want) in [(&w.profile, "Ana"), (&e.profile, "User #1")] {
+            let dom = render(
+                "profile_page",
+                &ProfilePage {
+                    caller: &w.caller,
+                    profile,
+                    base,
+                },
+            );
+            let titles: Vec<String> = elements(&dom, "title").iter().map(text).collect();
+            assert_eq!(titles, [format!("{want} - planner")]);
+            let headings: Vec<String> = elements(&dom, "h1").iter().map(text).collect();
+            assert_eq!(headings, [want]);
+        }
+    }
+}
+
+/// The photo input carries no `accept` attribute (LA29; N3).
+#[test]
+fn the_photo_input_has_no_accept() {
+    let w = world(Variant::Typical);
+    let dom = render(
+        "photo",
+        &PhotoFragment {
+            profile: &w.profile,
+            base: w.profile_path,
+            csrf_token: CSRF,
+        },
+    );
+    let inputs = with_attr(&dom, "type", "file");
+    assert_eq!(inputs.len(), 1);
+    assert_eq!(attr(&inputs[0], "accept"), None);
+}
+
+/// "Apply a tag" and the board forms offer every tag of `TagOptions`, unpaged, whatever page of
+/// the tag list is loaded (business-outputs.md `TagOptions`).
+#[test]
+fn tag_options_feed_apply_a_tag_and_the_board_forms() {
+    let w = world(Variant::Typical);
+    let m = world(Variant::Maximal);
+    // A tag list page shorter than the options: the controls follow the options.
+    let options = &m.tag_options;
+    assert_eq!(options.tags.len(), 50);
+    let dom = render(
+        "wi_tags",
+        &WorkItemTags {
+            project: &w.project,
+            wiid: w.detail.item.id,
+            tags: &[],
+            tag_options: options,
+            csrf_token: CSRF,
+        },
+    );
+    let puts = controls(&dom)
+        .into_iter()
+        .filter(|c| c.starts_with("hx-put "))
+        .count();
+    assert_eq!(puts, 50);
+
+    let ids = |dom: &Dom| -> Vec<String> {
+        elements(dom, "option")
+            .iter()
+            .filter_map(|o| attr(o, "value"))
+            .filter(|v| !v.is_empty())
+            .collect()
+    };
+    let want: Vec<String> = options
+        .tags
+        .iter()
+        .map(|t| t.id.get().to_string())
+        .collect();
+    let dom = render(
+        "board_new",
+        &BoardNew {
+            project: &w.project,
+            tags: options,
+            csrf_token: CSRF,
+        },
+    );
+    assert_eq!(ids(&dom), want);
+    let dom = render(
+        "board_config",
+        &BoardConfig {
+            project: &w.project,
+            board: &w.board,
+            tags: options,
+            csrf_token: CSRF,
+        },
+    );
+    assert_eq!(ids(&dom), want);
+}
+
+/// The tag and board list pages are paged: a full page ends with "Load more", requesting the
+/// list route with `after` = the `next` key (web-api.md W3; N1).
+#[test]
+fn the_tag_and_board_lists_are_paged() {
+    let m = world(Variant::Maximal);
+    let w = world(Variant::Typical);
+    let pager = |dom: &Dom| -> Vec<(String, String)> {
+        with_class(dom, "pager")
+            .iter()
+            .flat_map(|p| {
+                let mut out = Vec::new();
+                html::walk(p, &mut |n| {
+                    if let (Some(url), Some(vals)) = (attr(n, "hx-get"), attr(n, "hx-vals")) {
+                        out.push((url, vals));
+                    }
+                });
+                out
+            })
+            .collect()
+    };
+    let tags = render(
+        "tags",
+        &TagsPage {
+            caller: &m.caller,
+            project: &m.project,
+            page: &m.tags,
+        },
+    );
+    assert_eq!(
+        pager(&tags),
+        [(
+            format!("/projects/{}/tags", m.project.name.as_str()),
+            r#"{"after": "50"}"#.to_owned()
+        )]
+    );
+    let boards = render(
+        "boards",
+        &BoardsPage {
+            caller: &m.caller,
+            project: &m.project,
+            page: &m.boards,
+        },
+    );
+    assert_eq!(
+        pager(&boards),
+        [(
+            format!("/projects/{}/boards", m.project.name.as_str()),
+            format!(r#"{{"after": "{}"}}"#, u16::MAX - 1)
+        )]
+    );
+    // A last page has no pager.
+    let tags = render(
+        "tag_rows",
+        &TagRows {
+            project: &w.project,
+            page: &w.tags,
+        },
+    );
+    assert_eq!(pager(&tags), Vec::<(String, String)>::new());
+    let boards = render(
+        "board_items",
+        &BoardItems {
+            project: &w.project,
+            page: &w.boards,
+        },
+    );
+    assert_eq!(pager(&boards), Vec::<(String, String)>::new());
+}
+
+// ---------------------------------------------------------------------------------------------
 // The checks themselves
 // ---------------------------------------------------------------------------------------------
 
@@ -1237,8 +1388,26 @@ fn the_checks_reject_what_they_must() {
     assert!(rejected(&format!(
         r#"<form hx-post="/x"><input type="hidden" name="csrf_token" value="{CSRF}"><input type="hidden" name="csrf_token" value="{CSRF}"></form>"#
     )));
+    // T9: an `hx-delete` form carries no `csrf_token` field (security.md CSRF step 2).
+    assert!(
+        found(&format!(
+            r#"<form hx-delete="/x"><input type="hidden" name="csrf_token" value="{CSRF}"></form>"#
+        ))[0]
+            .contains("1 csrf_token fields, expected 0")
+    );
+    assert!(!rejected(
+        r#"<form hx-delete="/x"><button>Remove</button></form>"#
+    ));
+    for method in ["hx-put", "hx-patch"] {
+        assert!(rejected(&format!(
+            r#"<form {method}="/x"><button>Go</button></form>"#
+        )));
+        assert!(!rejected(&format!(
+            r#"<form {method}="/x"><input type="hidden" name="csrf_token" value="{CSRF}"></form>"#
+        )));
+    }
     assert!(rejected(
-        r#"<form hx-delete="/x"><input type="hidden" name="csrf_token" value="other"></form>"#
+        r#"<form method="post" action="/x"><input type="hidden" name="csrf_token" value="other"></form>"#
     ));
     assert!(!rejected(
         r#"<form method="get" action="/x"><select name="sprint"></select></form>"#

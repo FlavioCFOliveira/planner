@@ -8,7 +8,6 @@ expression: "html::normalise(&out)"
 Second line of a long description.</div><div class="toolbar"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/2/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><details class="confirm">
 <summary>Delete</summary>
 <form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/2" hx-target="closest li" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="danger">Delete this comment</button>
 </form>
 </details></div></li>

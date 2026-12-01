@@ -23,7 +23,8 @@ expression: "html::normalise(&out)"
 <button type="submit" class="link">Sign out</button>
 </form>
 </header><main>
-<div id="errors" aria-live="polite"></div><h1>Projects</h1><p class="toolbar"><button type="button" hx-get="/admin/projects/new" hx-target="#admin-project-form-slot" hx-swap="innerHTML">New project</button></p>
+<div id="errors" aria-live="polite"></div><h1>Projects</h1>
+<p class="toolbar"><button type="button" hx-get="/admin/projects/new" hx-target="#admin-project-form-slot" hx-swap="innerHTML">New project</button></p>
 <div id="admin-project-form-slot"></div>
 <table class="projects">
 <thead><tr><th>Project</th><th>Your role</th><th></th></tr></thead>
