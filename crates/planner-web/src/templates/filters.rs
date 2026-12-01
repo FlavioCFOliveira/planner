@@ -164,3 +164,96 @@ pub fn utc_datetime_input<T: DateTimeInput>(
 ) -> askama::Result<DateTimeInputText> {
     Ok(DateTimeInputText(value.utc_datetime()))
 }
+
+#[cfg(test)]
+mod tests {
+    use askama::Template;
+    use planner_domain::time::{UtcDate, UtcDateTime};
+    use time::{Date, Month, PrimitiveDateTime, Time};
+
+    use super::{DateText, DateTimeInputText, DateTimeText};
+    use crate::templates::filters;
+
+    fn date(year: i32, month: Month, day: u8) -> UtcDate {
+        UtcDate::new(Date::from_calendar_date(year, month, day).expect("date"))
+    }
+
+    fn datetime(year: i32, month: Month, day: u8, h: u8, m: u8, s: u8) -> UtcDateTime {
+        let time = Time::from_hms(h, m, s).expect("time");
+        UtcDateTime::from_whole_seconds(PrimitiveDateTime::new(date(year, month, day).get(), time))
+            .expect("whole seconds")
+    }
+
+    /// The three filters as templates call them, on a value, an `Option` and a reference.
+    #[derive(Template)]
+    #[template(
+        source = "{{ day|utc_date }}|{{ none_day|utc_date }}|{{ at|utc_datetime }}|{{ none_at|utc_datetime }}|{{ at|utc_datetime_input }}|{{ none_at|utc_datetime_input }}|{{ day_ref|utc_date }}",
+        ext = "html"
+    )]
+    struct Filters<'a> {
+        day: UtcDate,
+        none_day: Option<UtcDate>,
+        at: Option<UtcDateTime>,
+        none_at: Option<UtcDateTime>,
+        day_ref: &'a Option<UtcDate>,
+    }
+
+    #[test]
+    fn fr_plt_008_acceptance_criteria() {
+        // Closed at 14:05:09 UTC on 30 November 2026; planned start 1 December 2026.
+        assert_eq!(
+            DateTimeText(Some(datetime(2026, Month::November, 30, 14, 5, 9))).to_string(),
+            "2026-11-30 14:05:09 UTC"
+        );
+        assert_eq!(
+            DateText(Some(date(2026, Month::December, 1))).to_string(),
+            "2026-12-01"
+        );
+    }
+
+    #[test]
+    fn leap_day_and_last_second() {
+        assert_eq!(
+            DateText(Some(date(2024, Month::February, 29))).to_string(),
+            "2024-02-29"
+        );
+        assert_eq!(
+            DateTimeText(Some(datetime(2024, Month::February, 29, 23, 59, 59))).to_string(),
+            "2024-02-29 23:59:59 UTC"
+        );
+        assert_eq!(
+            DateTimeInputText(Some(datetime(2024, Month::February, 29, 23, 59, 59))).to_string(),
+            "2024-02-29T23:59:59"
+        );
+        // 24-hour clock, zero-padded fields (FR-PLT-008).
+        assert_eq!(
+            DateTimeText(Some(datetime(987, Month::January, 2, 0, 0, 0))).to_string(),
+            "0987-01-02 00:00:00 UTC"
+        );
+    }
+
+    #[test]
+    fn none_renders_nothing() {
+        assert_eq!(DateText(None).to_string(), "");
+        assert_eq!(DateTimeText(None).to_string(), "");
+        assert_eq!(DateTimeInputText(None).to_string(), "");
+    }
+
+    #[test]
+    fn filters_render_in_templates() {
+        let day_ref = Some(date(2026, Month::December, 1));
+        let out = Filters {
+            day: date(2026, Month::December, 1),
+            none_day: None,
+            at: Some(datetime(2026, Month::November, 30, 14, 5, 9)),
+            none_at: None,
+            day_ref: &day_ref,
+        }
+        .render()
+        .expect("render");
+        assert_eq!(
+            out,
+            "2026-12-01||2026-11-30 14:05:09 UTC||2026-11-30T14:05:09||2026-12-01"
+        );
+    }
+}

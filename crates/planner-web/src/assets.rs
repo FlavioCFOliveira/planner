@@ -150,3 +150,221 @@ fn if_none_match(headers: &HeaderMap, etag: &str) -> bool {
         .map(str::trim)
         .any(|tag| tag == "*" || tag.strip_prefix("W/").unwrap_or(tag) == etag)
 }
+
+#[cfg(test)]
+mod tests {
+    use std::io::Read as _;
+    use std::pin::pin;
+    use std::task::{Context, Poll, Waker};
+
+    use axum::Router;
+    use axum::body::{Body, to_bytes};
+    use axum::http::{Request, StatusCode, header};
+    use axum::response::Response;
+    use axum::routing::get;
+    use sha2::{Digest, Sha256};
+    use tower::ServiceExt as _;
+
+    use super::{asset_url, serve};
+
+    /// The embedded assets: logical name, source bytes, `Content-Type`.
+    const ASSETS: [(&str, &[u8], &str); 4] = [
+        (
+            "css/planner.css",
+            include_bytes!("../assets/css/planner.css"),
+            "text/css; charset=utf-8",
+        ),
+        (
+            "js/planner.js",
+            include_bytes!("../assets/js/planner.js"),
+            "text/javascript; charset=utf-8",
+        ),
+        (
+            "vendor/htmx-4.0.2.min.js",
+            include_bytes!("../assets/vendor/htmx-4.0.2.min.js"),
+            "text/javascript; charset=utf-8",
+        ),
+        (
+            "vendor/Sortable-1.15.7.min.js",
+            include_bytes!("../assets/vendor/Sortable-1.15.7.min.js"),
+            "text/javascript; charset=utf-8",
+        ),
+    ];
+
+    const CSS: &[u8] = ASSETS[0].1;
+
+    /// Drives `future` to completion; nothing here waits on I/O, so it never parks.
+    fn ready<F: Future>(future: F) -> F::Output {
+        let mut future = pin!(future);
+        let mut context = Context::from_waker(Waker::noop());
+        loop {
+            if let Poll::Ready(output) = future.as_mut().poll(&mut context) {
+                return output;
+            }
+        }
+    }
+
+    fn hex(bytes: &[u8]) -> String {
+        use std::fmt::Write as _;
+        bytes.iter().fold(String::new(), |mut out, b| {
+            let _ = write!(out, "{b:02x}");
+            out
+        })
+    }
+
+    /// The `/static/{name}` route, as the WEBSITE router mounts it (W7).
+    fn get_static(url: &str, headers: &[(&str, &str)]) -> Response {
+        let mut request = Request::get(url);
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let router = Router::new().route("/static/{name}", get(serve));
+        ready(router.oneshot(request.body(Body::empty()).expect("request"))).expect("infallible")
+    }
+
+    fn header(response: &Response, name: header::HeaderName) -> Option<&str> {
+        response
+            .headers()
+            .get(name)
+            .map(|v| v.to_str().expect("ASCII header"))
+    }
+
+    fn body(response: Response) -> Vec<u8> {
+        ready(to_bytes(response.into_body(), usize::MAX))
+            .expect("body")
+            .to_vec()
+    }
+
+    fn css_url() -> &'static str {
+        asset_url("css/planner.css").expect("planner.css")
+    }
+
+    /// The strong `ETag` of the identity body: the first 16 hex digits of its SHA-256.
+    fn css_etag(suffix: &str) -> String {
+        format!("\"{}{suffix}\"", &hex(&Sha256::digest(CSS))[..16])
+    }
+
+    #[test]
+    fn asset_urls_are_content_hashed() {
+        for (logical, bytes, _) in ASSETS {
+            let url = asset_url(logical).expect(logical);
+            let file = logical.rsplit('/').next().expect("file name");
+            let (stem, ext) = file.rsplit_once('.').expect("extension");
+            // The URL changes with any byte of the asset (task #48).
+            let hash = &hex(&Sha256::digest(bytes))[..8];
+            assert_eq!(url, format!("/static/{stem}.{hash}.{ext}"));
+        }
+    }
+
+    #[test]
+    fn unknown_and_unserved_files_have_no_url() {
+        assert_eq!(asset_url("css/missing.css"), None);
+        assert_eq!(asset_url("planner.css"), None);
+        assert_eq!(asset_url("vendor/SHA256SUMS"), None);
+        assert_eq!(asset_url("vendor/htmx-4.0.2.LICENSE"), None);
+    }
+
+    #[test]
+    fn identity_response_headers() {
+        for (logical, bytes, content_type) in ASSETS {
+            let response = get_static(asset_url(logical).expect(logical), &[]);
+            assert_eq!(response.status(), StatusCode::OK);
+            assert_eq!(header(&response, header::CONTENT_TYPE), Some(content_type));
+            assert_eq!(
+                header(&response, header::CACHE_CONTROL),
+                Some("public, max-age=31536000, immutable")
+            );
+            assert_eq!(header(&response, header::VARY), Some("accept-encoding"));
+            assert_eq!(header(&response, header::CONTENT_ENCODING), None);
+            let etag = format!("\"{}\"", &hex(&Sha256::digest(bytes))[..16]);
+            assert_eq!(header(&response, header::ETAG), Some(etag.as_str()));
+            assert_eq!(body(response), bytes);
+        }
+    }
+
+    #[test]
+    fn brotli_first_then_gzip_then_identity() {
+        let response = get_static(css_url(), &[("accept-encoding", "gzip, deflate, br")]);
+        assert_eq!(header(&response, header::CONTENT_ENCODING), Some("br"));
+        assert_eq!(
+            header(&response, header::ETAG),
+            Some(css_etag(".br").as_str())
+        );
+        let mut decoded = Vec::new();
+        brotli::BrotliDecompress(&mut body(response).as_slice(), &mut decoded).expect("brotli");
+        assert_eq!(decoded, CSS);
+
+        for accept in ["gzip", "br;q=0, gzip", "gzip;q=1.0, br;q=0.0"] {
+            let response = get_static(css_url(), &[("accept-encoding", accept)]);
+            assert_eq!(
+                header(&response, header::CONTENT_ENCODING),
+                Some("gzip"),
+                "{accept}"
+            );
+            assert_eq!(
+                header(&response, header::ETAG),
+                Some(css_etag(".gz").as_str())
+            );
+            let mut decoded = Vec::new();
+            flate2::read::GzDecoder::new(body(response).as_slice())
+                .read_to_end(&mut decoded)
+                .expect("gzip");
+            assert_eq!(decoded, CSS);
+        }
+
+        let response = get_static(css_url(), &[("accept-encoding", "*")]);
+        assert_eq!(header(&response, header::CONTENT_ENCODING), Some("br"));
+
+        for accept in ["identity", "gzip;q=0, br;q=0", "deflate", "*;q=0"] {
+            let response = get_static(css_url(), &[("accept-encoding", accept)]);
+            assert_eq!(
+                header(&response, header::CONTENT_ENCODING),
+                None,
+                "{accept}"
+            );
+            assert_eq!(header(&response, header::ETAG), Some(css_etag("").as_str()));
+            assert_eq!(body(response), CSS);
+        }
+    }
+
+    #[test]
+    fn not_modified_on_a_matching_if_none_match() {
+        let etag = css_etag("");
+        let weak = format!("W/{etag}");
+        let listed = format!("\"other\", {etag}");
+        for value in [etag.as_str(), weak.as_str(), listed.as_str(), "*"] {
+            let response = get_static(css_url(), &[("if-none-match", value)]);
+            assert_eq!(response.status(), StatusCode::NOT_MODIFIED, "{value}");
+            assert_eq!(header(&response, header::ETAG), Some(etag.as_str()));
+            assert_eq!(
+                header(&response, header::CACHE_CONTROL),
+                Some("public, max-age=31536000, immutable")
+            );
+            assert_eq!(header(&response, header::VARY), Some("accept-encoding"));
+            assert_eq!(body(response), Vec::<u8>::new());
+        }
+        // The brotli representation has its own ETag.
+        let response = get_static(
+            css_url(),
+            &[
+                ("if-none-match", &css_etag(".br")),
+                ("accept-encoding", "br"),
+            ],
+        );
+        assert_eq!(response.status(), StatusCode::NOT_MODIFIED);
+        let response = get_static(
+            css_url(),
+            &[("if-none-match", &etag), ("accept-encoding", "br")],
+        );
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    #[test]
+    fn unknown_name_is_404() {
+        for url in ["/static/planner.00000000.css", "/static/planner.css"] {
+            let response = get_static(url, &[]);
+            assert_eq!(response.status(), StatusCode::NOT_FOUND);
+            assert_eq!(body(response), Vec::<u8>::new());
+        }
+    }
+}

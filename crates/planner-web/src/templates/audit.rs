@@ -145,3 +145,87 @@ pub type ProjectAuditPage<'a> = AuditPage<'a, ProjectAuditEntity>;
 pub type PlatformAuditPage<'a> = AuditPage<'a, PlatformAuditEntity>;
 
 crate::render_size!(ProjectAuditPage<'_>, PlatformAuditPage<'_>);
+
+#[cfg(test)]
+mod tests {
+    use planner_domain::entities::AuditEntry;
+    use planner_domain::enums::{AuditAction, PlatformAuditEntity, ProjectAuditEntity};
+    use planner_domain::ids::{AuditEntryId, UserId};
+    use planner_domain::time::UtcDateTime;
+    use planner_domain::values::DeviceId;
+    use time::{Date, Month, PrimitiveDateTime, Time};
+
+    use super::{AuditOrder, describe};
+
+    const ACTIONS: [(AuditAction, &str); 3] = [
+        (AuditAction::Create, "created"),
+        (AuditAction::Modify, "modified"),
+        (AuditAction::Delete, "deleted"),
+    ];
+
+    fn entry<E: Copy>(action: AuditAction, entity: E, entityid: u32) -> AuditEntry<E> {
+        let date = Date::from_calendar_date(2026, Month::November, 30).expect("date");
+        let at = UtcDateTime::from_whole_seconds(PrimitiveDateTime::new(date, Time::MIDNIGHT))
+            .expect("whole seconds");
+        AuditEntry::restore(
+            AuditEntryId::new(1),
+            at,
+            UserId::new(1).expect("user id"),
+            DeviceId::Gui,
+            action,
+            entity,
+            entityid,
+        )
+    }
+
+    #[test]
+    fn fr_aud_008_example() {
+        let entry = entry(AuditAction::Create, ProjectAuditEntity::WorkItem, 123);
+        assert_eq!(describe(&entry).to_string(), "created work item #123");
+    }
+
+    #[test]
+    fn every_action_with_every_project_entity() {
+        let entities = [
+            (ProjectAuditEntity::WorkItem, "work item"),
+            (ProjectAuditEntity::Comment, "comment"),
+            (ProjectAuditEntity::Tag, "tag"),
+            (ProjectAuditEntity::Board, "board"),
+            (ProjectAuditEntity::Sprint, "sprint"),
+            (ProjectAuditEntity::Release, "release"),
+            (ProjectAuditEntity::Project, "project"),
+        ];
+        for (action, verb) in ACTIONS {
+            for (entity, label) in entities {
+                let entry = entry(action, entity, 16_777_215);
+                assert_eq!(
+                    describe(&entry).to_string(),
+                    format!("{verb} {label} #16777215")
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn every_action_with_every_platform_entity() {
+        let entities = [
+            (PlatformAuditEntity::Project, "project"),
+            (PlatformAuditEntity::User, "user"),
+            (PlatformAuditEntity::Role, "role"),
+            (PlatformAuditEntity::Token, "token"),
+        ];
+        for (action, verb) in ACTIONS {
+            for (entity, label) in entities {
+                let entry = entry(action, entity, 0);
+                assert_eq!(describe(&entry).to_string(), format!("{verb} {label} #0"));
+            }
+        }
+    }
+
+    #[test]
+    fn order_parameter() {
+        assert_eq!(AuditOrder::default(), AuditOrder::Asc);
+        assert_eq!(AuditOrder::Asc.as_param(), "asc");
+        assert_eq!(AuditOrder::Desc.as_param(), "desc");
+    }
+}

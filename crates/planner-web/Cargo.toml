@@ -24,6 +24,10 @@ insta.workspace = true
 html5ever.workspace = true
 markup5ever_rcdom.workspace = true
 time.workspace = true
+tower = { workspace = true, features = ["util"] }
+sha2.workspace = true
+flate2.workspace = true
+brotli.workspace = true
 
 [build-dependencies]
 sha2.workspace = true

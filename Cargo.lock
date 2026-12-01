@@ -2058,6 +2058,7 @@ dependencies = [
  "planner-domain",
  "sha2",
  "time",
+ "tower",
  "tracing",
 ]
 

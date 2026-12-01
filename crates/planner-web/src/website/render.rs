@@ -189,3 +189,190 @@ fn response(status: StatusCode, body: Body) -> Response {
     );
     response
 }
+
+#[cfg(test)]
+mod tests {
+    use std::pin::pin;
+    use std::task::{Context, Poll, Waker};
+
+    use askama::Template;
+    use axum::body::to_bytes;
+    use axum::http::{HeaderValue, StatusCode};
+    use axum::response::Response;
+
+    use super::{
+        CONTENT_SECURITY_POLICY, empty, error_fragment, fragment, no_content, page, redirect,
+        render_buffer,
+    };
+    use crate::templates::layout::ErrorFragment;
+
+    /// Polls `future` once: every body here is complete, so nothing waits.
+    fn ready<F: Future>(future: F) -> F::Output {
+        let mut future = pin!(future);
+        match future
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop()))
+        {
+            Poll::Ready(output) => output,
+            Poll::Pending => panic!("the future is not ready"),
+        }
+    }
+
+    fn body(response: Response) -> Vec<u8> {
+        ready(to_bytes(response.into_body(), usize::MAX))
+            .expect("body")
+            .to_vec()
+    }
+
+    fn header<'a>(response: &'a Response, name: &str) -> Option<&'a str> {
+        response
+            .headers()
+            .get(name)
+            .map(|v| v.to_str().expect("ASCII header"))
+    }
+
+    #[derive(Template)]
+    #[template(source = "<p>{{ text }}</p>", ext = "html")]
+    struct Probe<'a> {
+        text: &'a str,
+    }
+
+    /// A template whose render fails: a defect, answered with a static 500 (LA22).
+    #[derive(Template)]
+    #[template(source = "<p>{{ self.fail()? }}</p>", ext = "html")]
+    struct Failing;
+
+    impl Failing {
+        #[allow(clippy::unused_self, reason = "called from the template as a method")]
+        fn fail(&self) -> askama::Result<&'static str> {
+            Err(askama::Error::Fmt)
+        }
+    }
+
+    /// A template of its own for the size test, so no other test moves its counter.
+    #[derive(Template)]
+    #[template(source = "<p>{{ text }}</p>", ext = "html")]
+    struct Sized<'a> {
+        text: &'a str,
+    }
+
+    crate::render_size!(Probe<'_>, Failing, Sized<'_>);
+
+    fn assert_html(response: &Response, status: StatusCode) {
+        assert_eq!(response.status(), status);
+        assert_eq!(
+            header(response, "content-type"),
+            Some("text/html; charset=utf-8")
+        );
+        assert_eq!(
+            header(response, "content-security-policy"),
+            Some("default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+        );
+    }
+
+    #[test]
+    fn the_policy_is_the_one_of_se7() {
+        assert_eq!(
+            CONTENT_SECURITY_POLICY,
+            "default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+        );
+    }
+
+    #[test]
+    fn page_and_fragment_are_html_with_the_policy() {
+        let probe = Probe { text: "a<b" };
+        let response = page(StatusCode::OK, &probe);
+        assert_html(&response, StatusCode::OK);
+        assert!(header(&response, "hx-retarget").is_none());
+        assert_eq!(body(response), b"<p>a&#60;b</p>");
+
+        let response = fragment(StatusCode::CREATED, &probe);
+        assert_html(&response, StatusCode::CREATED);
+        assert_eq!(body(response), b"<p>a&#60;b</p>");
+    }
+
+    #[test]
+    fn error_fragment_is_retargeted_to_the_error_area() {
+        let template = ErrorFragment {
+            status: 409,
+            code: "SPRINT_ALREADY_ACTIVE",
+            requirement: Some("FR-SPR-008"),
+            request_id: "r1",
+        };
+        let response = error_fragment(StatusCode::CONFLICT, &template);
+        assert_html(&response, StatusCode::CONFLICT);
+        assert_eq!(header(&response, "hx-retarget"), Some("#errors"));
+        assert_eq!(header(&response, "hx-reswap"), Some("innerHTML"));
+        let text = String::from_utf8(body(response)).expect("UTF-8");
+        assert!(text.contains("SPRINT_ALREADY_ACTIVE"));
+    }
+
+    #[test]
+    fn empty_is_200_without_a_body() {
+        let response = empty();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            header(&response, "content-security-policy"),
+            Some(CONTENT_SECURITY_POLICY)
+        );
+        assert!(header(&response, "content-type").is_none());
+        assert_eq!(body(response), Vec::<u8>::new());
+    }
+
+    #[test]
+    fn no_content_is_204() {
+        let response = no_content();
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        assert_eq!(
+            header(&response, "content-security-policy"),
+            Some(CONTENT_SECURITY_POLICY)
+        );
+        assert_eq!(body(response), Vec::<u8>::new());
+    }
+
+    #[test]
+    fn redirect_is_200_with_hx_redirect() {
+        let response = redirect(HeaderValue::from_static("/projects/demo/boards/7"));
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            header(&response, "hx-redirect"),
+            Some("/projects/demo/boards/7")
+        );
+        assert_eq!(
+            header(&response, "content-security-policy"),
+            Some(CONTENT_SECURITY_POLICY)
+        );
+        assert_eq!(body(response), Vec::<u8>::new());
+    }
+
+    #[test]
+    fn a_failed_render_is_a_static_500() {
+        for response in [
+            page(StatusCode::OK, &Failing),
+            fragment(StatusCode::OK, &Failing),
+        ] {
+            assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+            assert_eq!(
+                header(&response, "content-type"),
+                Some("text/plain; charset=utf-8")
+            );
+            assert_eq!(header(&response, "hx-retarget"), Some("#errors"));
+            assert_eq!(
+                header(&response, "content-security-policy"),
+                Some(CONTENT_SECURITY_POLICY)
+            );
+            assert_eq!(body(response), b"Internal Server Error");
+        }
+    }
+
+    #[test]
+    fn render_buffer_reserves_the_last_size() {
+        let long = "x".repeat(10_000);
+        let first = render_buffer(&Sized { text: &long }).expect("render");
+        assert_eq!(first.len(), 10_007);
+        // The next render of the same type reserves at least the last size.
+        let next = render_buffer(&Sized { text: "y" }).expect("render");
+        assert!(next.capacity() >= 10_007);
+        assert_eq!(next, "<p>y</p>");
+    }
+}
