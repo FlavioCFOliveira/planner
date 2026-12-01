@@ -6,11 +6,16 @@
 <label for="board-config-name-{{ board.id.get() }}">Name</label>
 <input type="text" id="board-config-name-{{ board.id.get() }}" name="name" value="{{ board.name.as_str() }}">
 <h3>Columns</h3>
-<ol class="board-config-columns">
+<p class="muted">open</p>
+<ol class="board-config-columns" data-tag-cols>
 {%- for column in board.columns() %}
-<li>{% if column.kind.tag_id().is_some() %}{% for t in tags %}{% if column.kind.tag_id().as_ref() == Some(t.id) %}{% call m::tag(t) %}{% endcall %}{% endif %}{% endfor %}{% else %}{{ column.kind.as_db_str() }}{% endif %}</li>
+{%- if let Some(tag_id) = column.kind.tag_id() %}
+<li><input type="hidden" name="tag" value="{{ tag_id.get() }}">{% for t in tags %}{% if column.kind.tag_id().as_ref() == Some(t.id) %}{% call m::tag(t) %}{% endcall %}{% endif %}{% endfor +%} {%+ call m::tag_col_buttons() %}{% endcall %}</li>
+{%- endif %}
 {%- endfor %}
 </ol>
+<p class="muted">closed</p>
+{% call m::tag_col_add(tags) %}{% endcall %}
 <p class="toolbar"><button type="submit">Save</button></p>
 </form>
 <details class="confirm">

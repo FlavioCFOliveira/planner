@@ -1,7 +1,13 @@
-<form class="board-form" hx-post="/projects/{{ project.name.as_str() }}/boards" hx-target="this" hx-swap="outerHTML">
+{%- import "macros.html" as m -%}
+<form class="board-form" hx-post="/projects/{{ project.name.as_str() }}/boards" hx-swap="none">
 <h2>New board</h2>
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 <label for="board-new-name">Name</label>
 <input type="text" id="board-new-name" name="name" value="">
+<h3>Columns</h3>
+<p class="muted">open</p>
+<ol class="board-config-columns" data-tag-cols></ol>
+<p class="muted">closed</p>
+{% call m::tag_col_add(tags) %}{% endcall %}
 <p class="toolbar"><button type="submit">Create</button></p>
 </form>

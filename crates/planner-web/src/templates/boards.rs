@@ -138,23 +138,27 @@ pub struct ColumnCards<'a> {
     pub filters: BoardFilters,
 }
 
-/// `fragments/board_new.html`: the create form of `/projects/{p}/boards/new`, posted to
-/// `/projects/{p}/boards`; offered only when `can_manage_settings` (FR-KBN-016, FR-KBN-022).
-///
-/// It carries the name only: the form encoding of the ordered tag list is not specified yet.
+/// `fragments/board_new.html`: the create form of `/projects/{p}/boards/new`: the name and the
+/// ordered tag columns, sent as the repeated field `tag` in column order (`planner.js` adds,
+/// moves and removes them), posted to `/projects/{p}/boards`, whose success is a 200 with
+/// `HX-Redirect` to the new board ([`redirect`](crate::website::render::redirect)). Offered only
+/// when `can_manage_settings` (FR-KBN-003, FR-KBN-016, FR-KBN-022, FR-KBN-023; W7).
 #[derive(Debug, Template)]
 #[template(path = "fragments/board_new.html")]
 pub struct BoardNew<'a> {
     /// The project and the caller's rights on it.
     pub project: &'a ProjectContext,
+    /// The project's tags: the choices of a new tag column (FR-KBN-003).
+    pub tags: &'a [Tag],
     /// The session's synchronizer token.
     pub csrf_token: &'a str,
 }
 
-/// `fragments/board_config.html`: the configuration form of `/projects/{p}/boards/{id}/edit`:
-/// the name, submitted with `hx-patch`; the columns in board order, `open` first and `closed`
-/// last (FR-KBN-002), shown read-only; delete with a confirmation. Offered only when
-/// `can_manage_settings` (FR-KBN-016, FR-KBN-022).
+/// `fragments/board_config.html`: the configuration form of `/projects/{p}/boards/{id}/edit`
+/// and the response to `PATCH /projects/{p}/boards/{id}`: the name and the tag columns in
+/// order, sent as the repeated field `tag` (`planner.js` adds, moves and removes them), between
+/// the fixed `open` and `closed` (FR-KBN-002); delete with a confirmation. Offered only when
+/// `can_manage_settings` (FR-KBN-003, FR-KBN-016, FR-KBN-020, FR-KBN-022…024; W7).
 #[derive(Debug, Template)]
 #[template(path = "fragments/board_config.html")]
 pub struct BoardConfig<'a> {
@@ -162,7 +166,8 @@ pub struct BoardConfig<'a> {
     pub project: &'a ProjectContext,
     /// The board with its columns.
     pub board: &'a Board,
-    /// The project's tags, which name the tag columns (FR-KBN-003).
+    /// The project's tags: they name the tag columns and are the choices of a new one
+    /// (FR-KBN-003).
     pub tags: &'a [Tag],
     /// The session's synchronizer token.
     pub csrf_token: &'a str,

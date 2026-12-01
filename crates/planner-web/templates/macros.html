@@ -50,3 +50,19 @@
 {%- macro tag(t) -%}
 <span class="tag">{% if let Some(color) = t.color %}{% call swatch(color) %}{% endcall %}{% endif %}{{ t.name.as_str() }}{% if let Some(value) = t.value %}::{{ value.as_str() }}{% endif %}</span>
 {%- endmacro -%}
+
+{#- The move and remove buttons of one tag column in a board form; `planner.js` acts on
+    `data-col` (W7 Request bodies). -#}
+{%- macro tag_col_buttons() -%}
+<button type="button" class="link" data-col="up">Up</button> <button type="button" class="link" data-col="down">Down</button> <button type="button" class="link" data-col="del">Remove</button>
+{%- endmacro -%}
+
+{#- The "add a tag column" control of a board form: a select over the project `tags` (not
+    submitted: no `name`) and the `<template>` of a new column item, which `planner.js` clones
+    with the chosen tag into the `data-tag-cols` list. -#}
+{%- macro tag_col_add(tags) -%}
+<p class="toolbar"><select data-tag-add aria-label="Tag of the new column"><option value="">Choose a tag</option>
+{%- for t in tags %}<option value="{{ t.id.get() }}">{{ t.name.as_str() }}{% if let Some(value) = t.value %}::{{ value.as_str() }}{% endif %}</option>{% endfor -%}
+</select> <button type="button" class="secondary" data-col="add">Add column</button></p>
+<template data-tag-tpl><li><input type="hidden" name="tag" value=""><span class="tag"></span> {%+ call tag_col_buttons() %}{% endcall %}</li></template>
+{%- endmacro -%}

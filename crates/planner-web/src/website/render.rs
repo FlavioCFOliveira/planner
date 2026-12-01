@@ -42,8 +42,11 @@ const ERRORS_TARGET: &str = "#errors";
 /// `HX-Reswap` value of an error response: replace the content of the error area.
 const ERRORS_SWAP: &str = "innerHTML";
 
-/// The htmx 4 response header that replaces the swap target ([S86]).
+/// The htmx 4 response header that replaces the swap target (S86).
 static HX_RETARGET: HeaderName = HeaderName::from_static("hx-retarget");
+
+/// The htmx 4 response header that makes the client load another page (S86).
+static HX_REDIRECT: HeaderName = HeaderName::from_static("hx-redirect");
 
 /// The htmx 4 response header that replaces the swap style.
 static HX_RESWAP: HeaderName = HeaderName::from_static("hx-reswap");
@@ -119,6 +122,16 @@ pub fn error_fragment(status: StatusCode, template: &ErrorFragment<'_>) -> Respo
 #[must_use]
 pub fn empty() -> Response {
     response(StatusCode::OK, Body::empty())
+}
+
+/// 200 with `HX-Redirect: location` and an empty body: htmx loads `location` as a full page.
+/// The success response of `POST /projects/{p}/boards`, with the new board's page (W7 Write
+/// responses; htmx ignores response headers on a 3xx, S86).
+#[must_use]
+pub fn redirect(location: HeaderValue) -> Response {
+    let mut response = response(StatusCode::OK, Body::empty());
+    response.headers_mut().insert(HX_REDIRECT.clone(), location);
+    response
 }
 
 /// 204: the response to the board move and order requests of `planner.js` (W7).
