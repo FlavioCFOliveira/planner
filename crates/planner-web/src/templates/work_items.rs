@@ -16,7 +16,7 @@ use planner_business_contracts::dto::{
 };
 use planner_domain::entities::{Tag, WorkItem};
 use planner_domain::enums::WorkItemKind;
-use planner_domain::ids::{CommentId, ReleaseId, SprintId, WorkItemId};
+use planner_domain::ids::{CommentId, ReleaseId, SprintId, TagId, WorkItemId};
 use planner_domain::values::ProjectName;
 
 use super::filters;
@@ -225,9 +225,16 @@ impl WorkItemForm<'_> {
     }
 }
 
+/// True when the tag `id` is among `tags`, the tags applied to the Work Item: "Apply a tag"
+/// offers only the project tags not yet applied (web-api.md WEBSITE routes, applying a tag).
+#[must_use]
+pub fn is_applied(tags: &[Tag], id: &TagId) -> bool {
+    tags.iter().any(|tag| tag.id == *id)
+}
+
 /// `fragments/wi_tags.html`: the Work Item's tags, the response to `PUT` and `DELETE
-/// …/tags/{tag_id}`; with `can_write`, remove per tag and "Apply a tag" over the project tags
-/// (FR-TAG-005, FR-TAG-006).
+/// …/tags/{tag_id}`; with `can_write`, remove per tag and "Apply a tag": one `hx-put` button
+/// per project tag not yet applied (FR-TAG-005, FR-TAG-006; W7).
 #[derive(Debug, Template)]
 #[template(path = "fragments/wi_tags.html")]
 pub struct WorkItemTags<'a> {

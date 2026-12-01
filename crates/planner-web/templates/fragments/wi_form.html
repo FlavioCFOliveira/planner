@@ -28,12 +28,12 @@
 <textarea id="wi-desc" name="desc" rows="6">{% if let Some(wi) = item %}{{ wi.desc.as_str() }}{% endif %}</textarea>
 <label for="wi-parent">Parent id</label>
 <input type="text" id="wi-parent" name="parent" inputmode="numeric" value="{% if let Some(wi) = item %}{% if let Some(parent) = wi.parent() %}{{ parent.id.get() }}{% endif %}{% endif %}">
-<label for="wi-planstart">Planned start</label>
+<label for="wi-planstart">Planned start (UTC date)</label>
 <input type="date" id="wi-planstart" name="planstart" value="{% if let Some(wi) = item %}{{ wi.planstart|utc_date }}{% endif %}">
-<label for="wi-planend">Planned end</label>
+<label for="wi-planend">Planned end (UTC date)</label>
 <input type="date" id="wi-planend" name="planend" value="{% if let Some(wi) = item %}{{ wi.planend|utc_date }}{% endif %}">
 <label for="wi-starteddt">Started (UTC)</label>
-<input type="text" id="wi-starteddt" name="starteddt" value="{% if let Some(wi) = item %}{{ wi.starteddt|utc_datetime }}{% endif %}">
+<input type="datetime-local" id="wi-starteddt" name="starteddt" value="{% if let Some(wi) = item %}{{ wi.starteddt|utc_datetime_input }}{% endif %}">
 <label for="wi-sprint">Sprint</label>
 <select id="wi-sprint" name="sprint">
 <option value="">None</option>

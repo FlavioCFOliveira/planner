@@ -22,10 +22,12 @@
 <summary>Apply a tag</summary>
 <ul class="tags">
 {%- for t in project_tags %}
+{%- if !crate::templates::work_items::is_applied(tags, t.id) %}
 <li><form hx-put="/projects/{{ project.name.as_str() }}/workitems/{{ wiid.get() }}/tags/{{ t.id.get() }}" hx-target="closest .wi-tags" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 <button type="submit" class="link">{% call m::tag(t) %}{% endcall %}</button>
 </form></li>
+{%- endif %}
 {%- endfor %}
 </ul>
 </details>
