@@ -1,0 +1,17 @@
+{%- extends "layout.html" -%}
+{%- block title %}Sprints - {{+ project.name.as_str() +}} - planner{% endblock -%}
+{%- block nav %}{% include "nav_project.html" %}{% endblock -%}
+{%- block content %}
+<h1>Sprints</h1>
+{%- let csrf_token = caller.csrf_token.as_str() %}
+{%- if project.can_write %}
+<p class="toolbar"><button type="button" hx-get="/projects/{{ project.name.as_str() }}/sprints/new" hx-target="#sprint-form-slot" hx-swap="innerHTML">New Sprint</button></p>
+<div id="sprint-form-slot"></div>
+{%- endif %}
+<table class="sprints">
+<thead><tr><th>Name</th><th>State</th><th>Start</th><th>End</th><th>Goal</th><th></th></tr></thead>
+<tbody id="sprint-rows">
+{% include "fragments/sprint_rows.html" %}
+</tbody>
+</table>
+{%- endblock %}

@@ -1,0 +1,28 @@
+<tr>
+<td><a href="/projects/{{ project.name.as_str() }}/releases/{{ view.release.id.get() }}">{{ view.release.name().as_str() }}</a></td>
+<td>{% if let Some(desc) = view.release.desc() %}{{ desc.as_str() }}{% endif %}</td>
+<td>{{ view.release.plandt()|utc_date }}</td>
+<td>{% if view.release.releaseddt().is_some() %}{{ view.release.releaseddt()|utc_date }}{% else %}<span class="muted">unreleased</span>{% endif %}</td>
+<td class="toolbar">
+{%- if view.can_edit %}
+<button type="button" class="secondary" hx-get="/projects/{{ project.name.as_str() }}/releases/{{ view.release.id.get() }}/edit" hx-target="closest tr" hx-swap="outerHTML">Edit</button>
+{%- endif %}
+{%- if view.can_release %}
+<form class="release-action" hx-post="/projects/{{ project.name.as_str() }}/releases/{{ view.release.id.get() }}/release" hx-target="closest tr" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<label for="release-date-{{ view.release.id.get() }}">Release date</label>
+<input type="date" id="release-date-{{ view.release.id.get() }}" name="releaseddt">
+<button type="submit">Release</button>
+</form>
+{%- endif %}
+{%- if view.can_delete %}
+<details class="confirm">
+<summary>Delete</summary>
+<form hx-delete="/projects/{{ project.name.as_str() }}/releases/{{ view.release.id.get() }}" hx-target="closest tr" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<button type="submit" class="danger">Delete this Release</button>
+</form>
+</details>
+{%- endif %}
+</td>
+</tr>

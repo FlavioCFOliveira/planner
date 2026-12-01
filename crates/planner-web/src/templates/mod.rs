@@ -3,6 +3,7 @@
 pub mod comments;
 pub mod filters;
 pub mod layout;
+pub mod planning;
 pub mod projects;
 pub mod tags;
 pub mod urls;

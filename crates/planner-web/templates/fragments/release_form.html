@@ -1,0 +1,20 @@
+{%- if let Some(r) = release %}
+<tr class="edit"><td colspan="5">
+<form class="release-form" hx-patch="/projects/{{ project.name.as_str() }}/releases/{{ r.id.get() }}" hx-target="closest tr" hx-swap="outerHTML">
+<h2>Edit Release</h2>
+{%- else %}
+<form class="release-form" hx-post="/projects/{{ project.name.as_str() }}/releases" hx-target="#release-rows" hx-swap="afterbegin">
+<h2>New Release</h2>
+{%- endif %}
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<label for="release-name">Name</label>
+<input type="text" id="release-name" name="name" value="{% if let Some(r) = release %}{{ r.name().as_str() }}{% endif %}">
+<label for="release-desc">Description</label>
+<textarea id="release-desc" name="desc" rows="3">{% if let Some(r) = release %}{% if let Some(desc) = r.desc() %}{{ desc.as_str() }}{% endif %}{% endif %}</textarea>
+<label for="release-plandt">Planned date</label>
+<input type="date" id="release-plandt" name="plandt" value="{% if let Some(r) = release %}{{ r.plandt()|utc_date }}{% endif %}">
+<p class="toolbar"><button type="submit">Save</button>{% if let Some(r) = release +%} <a href="/projects/{{ project.name.as_str() }}/releases/{{ r.id.get() }}">Cancel</a>{% endif %}</p>
+</form>
+{%- if release.is_some() %}
+</td></tr>
+{%- endif %}
