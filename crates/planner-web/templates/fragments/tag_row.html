@@ -1,0 +1,20 @@
+{%- import "macros.html" as m -%}
+<tr>
+<td>{{ tag.name.as_str() }}</td>
+<td>{% if let Some(value) = tag.value %}{{ value.as_str() }}{% endif %}</td>
+<td>{% if let Some(value) = tag.value %}{{ tag.name.as_str() }}::{{ value.as_str() }}{% endif %}</td>
+<td>{% if let Some(color) = tag.color %}{% call m::swatch(color) %}{% endcall +%} {{+ color }}{% endif %}</td>
+<td>{% if let Some(desc) = tag.desc %}{{ desc.as_str() }}{% endif %}</td>
+{%- if project.can_write %}
+<td class="toolbar">
+<button type="button" class="secondary" hx-get="/projects/{{ project.name.as_str() }}/tags/{{ tag.id.get() }}/edit" hx-target="closest tr" hx-swap="outerHTML">Edit</button>
+<details class="confirm">
+<summary>Delete</summary>
+<form hx-delete="/projects/{{ project.name.as_str() }}/tags/{{ tag.id.get() }}" hx-target="closest tr" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<button type="submit" class="danger">Delete this tag</button>
+</form>
+</details>
+</td>
+{%- endif %}
+</tr>

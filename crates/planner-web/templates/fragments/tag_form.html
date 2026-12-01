@@ -1,0 +1,22 @@
+{%- if let Some(t) = tag %}
+<tr class="edit"><td colspan="6">
+<form class="tag-form" hx-patch="/projects/{{ project.name.as_str() }}/tags/{{ t.id.get() }}" hx-target="closest tr" hx-swap="outerHTML">
+<h2>Edit tag</h2>
+{%- else %}
+<form class="tag-form" hx-post="/projects/{{ project.name.as_str() }}/tags" hx-target="#tag-rows" hx-swap="afterbegin">
+<h2>New tag</h2>
+{%- endif %}
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<label for="tag-name">Name</label>
+<input type="text" id="tag-name" name="name" value="{% if let Some(t) = tag %}{{ t.name.as_str() }}{% endif %}">
+<label for="tag-value">Value</label>
+<input type="text" id="tag-value" name="value" value="{% if let Some(t) = tag %}{% if let Some(value) = t.value %}{{ value.as_str() }}{% endif %}{% endif %}">
+<label for="tag-color">Colour (#RRGGBB)</label>
+<input type="text" id="tag-color" name="color" value="{% if let Some(t) = tag %}{% if let Some(color) = t.color %}{{ color }}{% endif %}{% endif %}">
+<label for="tag-desc">Description</label>
+<textarea id="tag-desc" name="desc" rows="3">{% if let Some(t) = tag %}{% if let Some(desc) = t.desc %}{{ desc.as_str() }}{% endif %}{% endif %}</textarea>
+<p class="toolbar"><button type="submit">Save</button>{% if let Some(t) = tag +%} <button type="button" class="secondary" hx-get="/projects/{{ project.name.as_str() }}/tags/{{ t.id.get() }}" hx-target="closest tr" hx-swap="outerHTML">Cancel</button>{% endif %}</p>
+</form>
+{%- if tag.is_some() %}
+</td></tr>
+{%- endif %}

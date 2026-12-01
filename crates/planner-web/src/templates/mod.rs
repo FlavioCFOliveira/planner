@@ -4,5 +4,6 @@ pub mod comments;
 pub mod filters;
 pub mod layout;
 pub mod projects;
+pub mod tags;
 pub mod urls;
 pub mod work_items;
