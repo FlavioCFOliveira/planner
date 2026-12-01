@@ -23,7 +23,7 @@
    if (r.status === 204) { if (f !== t) t.appendChild(e.item); return; } // FR-KBN-021
    back(e);
    return r.text().then(function (h) {
-    var x = d.querySelector("[data-error-box]");
+    var x = d.getElementById("errors"); // W7 Refusals
     if (x) x.innerHTML = h;
    });
   }, function () { back(e); });
@@ -38,6 +38,23 @@
  }
  d.addEventListener("DOMContentLoaded", function () { bind(d); });
  d.addEventListener("htmx:after:process", function (e) { bind(e.target); });
+ // Board tag columns (W7): reorder, add, remove; submitted as repeated "tag"
+ d.addEventListener("click", function (e) {
+  var b = e.target.closest && e.target.closest("[data-col]"), a, f, l, i, s, o, n;
+  if (!b || !b.form) return;
+  a = b.dataset.col; f = b.form; l = f.querySelector("[data-tag-cols]"); i = b.closest("li");
+  if (a === "up" && i.previousElementSibling) l.insertBefore(i, i.previousElementSibling);
+  else if (a === "down" && i.nextElementSibling) l.insertBefore(i.nextElementSibling, i);
+  else if (a === "del") i.remove();
+  else if (a === "add") {
+   s = f.querySelector("[data-tag-add]"); o = s.options[s.selectedIndex];
+   if (!o || !o.value) return;
+   n = f.querySelector("[data-tag-tpl]").content.firstElementChild.cloneNode(true);
+   n.querySelector("input").value = o.value;
+   n.querySelector("span").textContent = o.text;
+   l.appendChild(n);
+  }
+ });
  // Blocking link (W7): typed id -> {id} if shown item is blocked, else {blocked_id}
  d.addEventListener("submit", function (e) {
   var f = e.target, u = f.dataset && f.dataset.blockUrl;
