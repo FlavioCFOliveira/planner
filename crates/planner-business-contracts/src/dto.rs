@@ -23,7 +23,8 @@ use planner_domain::values::{CliDeviceId, ExpiryDays, Name200, ProjectName, Titl
 ///
 /// Distinct from `planner_data::Page`, which the presentation layer cannot name
 /// (layered-architecture.md, Dependency rules). Every list output is a `ResultPage`, except the
-/// board read, the Gantt view model, the user searches and the token issue choices.
+/// board read, the Gantt view model, the user searches, the token issue choices and the filter
+/// options.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResultPage<T, K> {
     /// The items of the page, in the order of the list (web-api.md W3).
@@ -184,6 +185,35 @@ pub struct ReleaseView {
     pub can_release: bool,
     /// `can_write`, and the Release is unreleased (LA29; FR-REL-013, FR-REL-019, FR-REL-020).
     pub can_delete: bool,
+}
+
+/// Every Sprint and every Release of the project, unpaged, for the Sprint and Release filters
+/// of the Work Item list, the boards and the Gantt chart (FR-VIEW-006, FR-KBN-018; the
+/// `sprint` and `release` parameters of web-api.md Resource map).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FilterOptions {
+    /// Every Sprint of the project (FR-VIEW-006, FR-KBN-018).
+    pub sprints: Vec<SprintOption>,
+    /// Every Release of the project (FR-VIEW-006, FR-KBN-018).
+    pub releases: Vec<ReleaseOption>,
+}
+
+/// One Sprint option of a filter (FR-VIEW-006, FR-KBN-018).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SprintOption {
+    /// The Sprint id, the filter value.
+    pub id: SprintId,
+    /// The Sprint name, the option label (FR-SPR-024).
+    pub name: Name200,
+}
+
+/// One Release option of a filter (FR-VIEW-006, FR-KBN-018).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleaseOption {
+    /// The Release id, the filter value.
+    pub id: ReleaseId,
+    /// The Release name, the option label (FR-REL-021).
+    pub name: Name200,
 }
 
 // ---------------------------------------------------------------------------------------------
