@@ -13,3 +13,21 @@
 <tr class="pager"><td colspan="{{ cols }}"><button type="button" class="secondary" hx-get="{{ url }}" hx-vals='{"after": "{{ key.get() }}"}' hx-target="closest tr" hx-swap="outerHTML">Load more</button><span class="htmx-indicator muted"> Loading…</span></td></tr>
 {%- endif -%}
 {%- endmacro -%}
+
+{#- One row of the Work Item list (FR-VIEW-002, FR-VIEW-006): id, kind, title linking to the
+    detail, parent (`ParentRef`, DM7), Sprint, Release, `planstart`, `planend`, the closed
+    state and `closeddt` (LA31). `p` is the project name. Ten columns. -#}
+{%- macro wi_row(p, wi) -%}
+<tr>
+<td>#{{ wi.id.get() }}</td>
+<td>{{ wi.kind().as_db_str() }}</td>
+<td><a href="/projects/{{ p.as_str() }}/workitems/{{ wi.id.get() }}">{{ wi.title.as_str() }}</a></td>
+<td>{% if let Some(parent) = wi.parent() %}<a href="/projects/{{ p.as_str() }}/workitems/{{ parent.id.get() }}">#{{ parent.id.get() }}</a> {{+ parent.kind.as_db_str() }}{% endif %}</td>
+<td>{% if let Some(sprint) = wi.sprint() %}<a href="/projects/{{ p.as_str() }}/sprints/{{ sprint.get() }}">#{{ sprint.get() }}</a>{% endif %}</td>
+<td>{% if let Some(release) = wi.release() %}<a href="/projects/{{ p.as_str() }}/releases/{{ release.get() }}">#{{ release.get() }}</a>{% endif %}</td>
+<td>{{ wi.planstart|utc_date }}</td>
+<td>{{ wi.planend|utc_date }}</td>
+<td>{% if wi.closeddt().is_some() %}closed{% else %}open{% endif %}</td>
+<td>{{ wi.closeddt()|utc_datetime }}</td>
+</tr>
+{%- endmacro -%}
