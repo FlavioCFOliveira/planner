@@ -1,0 +1,24 @@
+{%- extends "layout.html" -%}
+{%- import "macros.html" as m -%}
+{%- block title %}Audit log{% if let Some(project) = project +%} - {{+ project.name.as_str() }}{% endif +%} - planner{% endblock -%}
+{%- block nav %}{% if let Some(project) = project %}{% include "nav_project.html" %}{% endif %}{% endblock -%}
+{%- block content %}
+<h1>{% if let Some(project) = project %}Audit log of {{+ project.name.as_str() }}{% else %}Central audit log{% endif %}</h1>
+<p class="toolbar"><a href="{{ self.url() }}?order=asc">Oldest first</a> <a href="{{ self.url() }}?order=desc">Newest first</a></p>
+<table class="audit">
+<thead><tr><th>Date (UTC)</th><th>User</th><th>Device</th><th>Description</th></tr></thead>
+<tbody>
+{%- for view in page.items %}
+<tr>
+<td>{{ view.entry.createddt()|utc_datetime }}</td>
+<td>{% call m::user(view.user) %}{% endcall %}</td>
+<td>{{ view.entry.deviceid().as_str() }}</td>
+<td>{{ crate::templates::audit::describe(view.entry) }}</td>
+</tr>
+{%- endfor %}
+</tbody>
+</table>
+{%- if let Some(key) = page.next %}
+<p class="pager"><a href="{{ self.url() }}?after={{ key.get() }}&amp;order={{ order.as_param() }}">{% if order == crate::templates::audit::AuditOrder::Desc %}Older{% else %}Newer{% endif %}</a></p>
+{%- endif %}
+{%- endblock %}
