@@ -12,7 +12,7 @@ related: [layered-architecture.md, domain-model.md, web-api.md, security.md, ope
 The output types of `planner-business-contracts` that the WEBSITE renders ([layered-architecture.md](layered-architecture.md#decisions) LA28, LA29). Decisions: the user, 2026-12-01 (**U**).
 
 - Plain data: no trait, no logic, no serialisation, no template code. Fields hold the domain types of [domain-model.md](domain-model.md) or primitives; the crate depends on `planner-domain` only ([layered-architecture.md](layered-architecture.md#dependency-rules)).
-- Where an operation returns a domain entity alone (`Tag`, `Board`, `User`, `ProjectSettings`), no output type wraps it.
+- Where an operation returns a domain entity alone (`Tag`, `Board`, `ProjectSettings`), no output type wraps it.
 - Every field cites the requirement or decision it serves. A need that no requirement grounds is an open question ([open-questions.md](open-questions.md)), not a field.
 - No output carries the IdP subject (FR-IDN-027): a user appears as `UserRef`.
 - A value whose computation needs the clock or a rule (name to display, token expiry, Gantt positions and axis, rights and state flags) is computed by the business layer.
@@ -47,6 +47,7 @@ pub struct ProjectMember   { pub user: UserRef, pub role: Role }
 |------|-------|---------|--------|
 | `CallerContext` | `user` | The session user, for the layout header. | FR-IDN-021 |
 | | `is_admin` | Shows the administrator navigation and pages. | FR-ACC-007 |
+| | (layout header) | Links to `/profile` and `/tokens` for the signed-in user, and to the administration pages when `is_admin` is set ([web-api.md](web-api.md#website-routes)). | FR-IDN-007, FR-AUTH-017, FR-ACC-007; U (2026-12-01) |
 | | `csrf_token` | The session's synchronizer token, base64url, for the forms and the `hx-headers:inherited` attribute. Returned by the Authentication unit with the session `Caller`. | [security.md](security.md#csrf) step 2 |
 | `ProjectContext` | `name`, `role` | The project of the page, by name, and the caller's role; `None` for an administrator without a role. | FR-ACC-002, FR-ACC-006; [web-api.md](web-api.md#decisions) W6 |
 | | `can_write`, `can_manage_settings` | Flags ([below](#rights-and-state-flags)). | LA29 |
@@ -127,8 +128,9 @@ pub struct GanttRow     { pub wiid: WorkItemId, pub title: Title,
                           pub plan: Option<GanttSpan>, pub plan_marker: Option<u32>,
                           pub history: Option<GanttHistory>, pub close_marker: Option<u32> }
 pub struct GanttHistory { pub span: GanttSpan, pub open: bool }
-pub struct GanttSprint  { pub id: SprintId, pub span: GanttSpan }
-pub struct GanttRelease { pub id: ReleaseId, pub planned: Option<u32>, pub released: Option<u32> }
+pub struct GanttSprint  { pub id: SprintId, pub name: Name200, pub span: GanttSpan }
+pub struct GanttRelease { pub id: ReleaseId, pub name: Name200,
+                          pub planned: Option<u32>, pub released: Option<u32> }
 ```
 
 - Every position (`u32`) is a whole number of UTC calendar days from `axis.start` (offset 0). A date-time contributes its UTC date. The current UTC date comes from the business clock ([layered-architecture.md](layered-architecture.md#internal-components)). (FR-PLT-005, FR-VIEW-010)
@@ -144,8 +146,8 @@ pub struct GanttRelease { pub id: ReleaseId, pub planned: Option<u32>, pub relea
 | `GanttRow::history` | closed, with `starteddt` | `starteddt` to `closeddt`, `open = false` | FR-VIEW-005, FR-VIEW-014 |
 | `GanttRow::history` | open or closed, without `starteddt` | `None` | FR-VIEW-012, FR-VIEW-013 |
 | `GanttRow::close_marker` | closed, without `starteddt` | the date of `closeddt` | FR-VIEW-013 |
-| `sprints` | always, whatever the filters | every Sprint, `startdt` to `enddt` | FR-VIEW-007, FR-VIEW-017 |
-| `releases` | always, whatever the filters | every Release with `plandt` or `releaseddt` set | FR-VIEW-008, FR-VIEW-009, FR-VIEW-017 |
+| `sprints` | always, whatever the filters | every Sprint, `startdt` to `enddt`; `name` labels the band | FR-VIEW-007, FR-VIEW-017; U (2026-12-01) |
+| `releases` | always, whatever the filters | every Release with `plandt` or `releaseddt` set; `name` labels its markers | FR-VIEW-008, FR-VIEW-009, FR-VIEW-017; U (2026-12-01) |
 | `GanttRelease::planned` / `released` | `plandt` / `releaseddt` is set | that date | FR-VIEW-008, FR-VIEW-009 |
 | `axis` | at least one row, Sprint or Release is drawn | `start` = the earliest drawn date; `days` = the number of days from `start` to the latest drawn date, both included; an open history bar draws the current UTC date | FR-VIEW-016 |
 | `axis` | nothing is drawn | `None`: the page shows "Nothing to show for these filters" and no axis | FR-VIEW-018 |
@@ -187,7 +189,22 @@ pub struct AdminUserView { pub user: UserRef, pub is_admin: bool, pub is_deactiv
                            pub can_grant_admin: bool, pub can_remove_admin: bool }
 ```
 
-User list: `ResultPage<AdminUserView, UserId>` (FR-ACC-007, FR-ACC-013, FR-IDN-010, FR-IDN-015). Project list: `ResultPage<ReadableProject, ProjectId>` ([above](#caller-and-projects)). The initial `owner` of a new project is picked from a `UserSearchResult` (FR-ACC-015, FR-ACC-021). Another user's profile is the domain `User` (FR-IDN-007).
+User list: `ResultPage<AdminUserView, UserId>` (FR-ACC-007, FR-ACC-013, FR-IDN-010, FR-IDN-015). Project list: `ResultPage<ReadableProject, ProjectId>` ([above](#caller-and-projects)). The initial `owner` of a new project is picked from a `UserSearchResult` (FR-ACC-015, FR-ACC-021). A profile, the caller's own or another user's, is a `ProfileView` ([below](#users-and-profiles)).
+
+## Users and profiles
+
+```rust
+pub struct UserCard    { pub user: UserRef, pub has_photo: bool }
+pub struct ProfileView { pub user: User, pub has_photo: bool }
+```
+
+| Type | Field | Content | Source |
+|------|-------|---------|--------|
+| `UserCard` | `user`, `has_photo` | The user card of `/users/{id}`: the name to display, and whether the user has a photo to show from `/users/{id}/photo`. | FR-IDN-006, FR-IDN-021, FR-IDN-030, FR-AUTH-027 |
+| `ProfileView` | `user` | The profile shown at `/profile` (own) or `/admin/users/{id}` (administrator). | FR-IDN-006, FR-IDN-007, FR-IDN-022 |
+| | `has_photo` | True when the profile has a photo; the photo and its "Remove photo" control are shown only then. | FR-IDN-006, FR-IDN-007 |
+
+(U, 2026-12-01)
 
 ## Rights and state flags
 
