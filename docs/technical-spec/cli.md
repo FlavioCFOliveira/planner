@@ -1,7 +1,7 @@
 ---
 title: CLI
 status: draft
-last-reviewed: 2026-11-24
+last-reviewed: 2026-12-01
 related: [web-api.md, security.md, architecture.md, ../functional-spec/cli.md, ../functional-spec/cli-authentication.md]
 ---
 
@@ -72,15 +72,15 @@ Date-times are printed as the API returns them, in UTC with `Z` (FR-PLT-007).
 | Code | Meaning | From |
 |------|---------|------|
 | 0 | Success | 2xx |
-| 2 | Usage: invalid arguments, or the server refused the input | parse error; 400, 422 |
+| 2 | Usage: invalid arguments, or the server refused the input | parse error; 400, 413, 422 |
 | 3 | Authentication | 401; no token configured |
 | 4 | Permission | 403 |
 | 5 | Not found | 404 |
 | 6 | Business rule or conflict | 409 |
-| 7 | Network or server | connection failure, timeout, 429, 5xx |
+| 7 | Network or server | connection failure, timeout, 408, 429, 5xx (including 503) |
 | 8 | Local failure: configuration unreadable or invalid, file permissions too open or not settable, local I/O error | CLI |
 
-Mapping of 400/422 to 2 and of 429 to 7: B. Exit code 8: U. A non-`https`, non-loopback server URL is a usage error (2, `INSECURE_URL`) (B).
+Mapping of 400/422 to 2 and of 429 to 7: B. Mapping of 413 to 2 and of 408 and 503 to 7: U (2026-12-01). Exit code 8: U. A non-`https`, non-loopback server URL is a usage error (2, `INSECURE_URL`) (B).
 
 ## Configuration and credentials
 

@@ -101,6 +101,7 @@ Dotted edges are those of the test-only crate `planner-testkit`; every server cr
 | LA30 | The readable description of an audit entry (FR-AUD-008) is built by the presentation layer from the entry's structured fields. The WEB API and the CLI return the structured fields only. | The description is display text derived from `action`, `entity` and `entityid`; it encodes no rule. | U (2026-12-01) |
 | LA31 | The WEBSITE displays date-times as `YYYY-MM-DD HH:MM:SS UTC` and dates as `YYYY-MM-DD` (FR-PLT-007, FR-PLT-008). The formatting is done by the presentation layer. | FR-PLT-007 and FR-PLT-008 are presentation rules; NFR-DATA-001 is unaffected. | U (2026-12-01) |
 | LA32 | The WEBSITE renders a user whose name to display is absent as `User #<id>` (FR-IDN-030). The business output carries the absent value (`UserRef::display` = `None`), which the WEB API and the CLI return unchanged (FR-IDN-031). | The substitute text is presentation; the API and CLI must not substitute any text. | U (2026-12-01) |
+| LA33 | The presentation layer derives the HTTP status of a `BusinessError` from its `code` where [web-api.md](web-api.md#status-mapping) fixes a status for that code (for example `REFERENCE_NOT_FOUND` → 422), otherwise from its kind ([Contracts](#contracts)). No kind is added for such a code. | The kinds stay a closed list; a status that [web-api.md](web-api.md#status-mapping) ties to one code is honoured without a kind of its own. | U (2026-12-01) |
 
 ## Layer boundaries
 
@@ -120,11 +121,11 @@ The complete list of checks and refusals the presentation layer performs (LA23).
 | P2 | In-memory rate limiting per IP and per token id, `429` with `Retry-After`. | SE5, [security.md](security.md#rate-limiting) |
 | P3 | Refusal of a token request that did not arrive over HTTPS (403 `HTTPS_REQUIRED`), with the loopback exception. | [security.md](security.md#cli-tokens) |
 | P4 | The `Origin` check of state-changing WEBSITE requests (CSRF step 3, 403 `CSRF_REJECTED`). | [security.md](security.md#csrf) |
-| P5 | Request body size limits per route (including the 2 MiB photo upload limit). | [architecture.md](architecture.md#user-photo-storage) |
+| P5 | Request limits: a body size limit per route, 1 MiB (1,048,576 bytes) by default and 2 MiB + 64 KiB (2,162,688 bytes) on the photo routes, which admits the 2 MiB file and its `multipart/form-data` overhead; one 30 s timer per request on every route, started when the request head arrives. A body over its limit is refused with 413 `PAYLOAD_TOO_LARGE` [S90 §15.5.14]. When the timer expires, a request whose body is still incomplete is refused with 408 `REQUEST_TIMEOUT` [S90 §15.5.9], any other with 503 `PROCESSING_TIMEOUT`, without `Retry-After` ([web-api.md](web-api.md#status-mapping)). (U, 2026-12-01) | [architecture.md](architecture.md#user-photo-storage) |
 | P6 | Parsing of the HTTP request: method, route, headers, `Authorization: Bearer` scheme, body format; a malformed request is refused (400, or 401 for a malformed `Authorization` header) without calling the business layer. | [web-api.md](web-api.md), [security.md](security.md#cli-tokens) |
 | P7 | Request id: accept from a trusted proxy or generate; attach to the response and logs. | [operations.md](operations.md#observability) |
 | P8 | Cookie attributes (`__Host-` prefix, `HttpOnly`, `Secure`, `SameSite=Lax`, `Max-Age`) and the encryption of the pre-login cookie with `PLANNER_COOKIE_KEY`. | [security.md](security.md#website-sessions), [security.md](security.md#pre-login-cookie) |
-| P9 | `/health` and `/ready` responses ( `/ready` asks the business layer whether startup completed and the pool answers). | O3 |
+| P9 | `/health` and `/ready` responses (`/ready` asks the Maintenance unit, whose readiness check reports whether startup completed and `IDataSource::ping` succeeds; U, 2026-12-01). | O3, [operations.md](operations.md#observability) |
 
 The pre-login cookie's content (PKCE verifier, `state`, `nonce`, expiry) is produced and checked by the business layer; P8 only seals and unseals it.
 
@@ -142,7 +143,7 @@ The pre-login cookie's content (PKCE verifier, `state`, `nonce`, expiry) is prod
 | `planner-api-types` | presentation (shared with the CLI) | serde types of the WEB API's request and response bodies and problem details. No logic. |
 | `planner-server` | presentation | The binary: configuration, the DI container ([below](#dependency-injection-container)), startup, the scheduler, the listener. |
 | `planner-cli` | client, not layered | The CLI ([cli.md](cli.md)). |
-| `planner-testkit` | test-only, not layered (LA24) | Fakes of every `planner-data` interface (`IDataSource`, the repositories, `IPhotoStore`, `IProjectProvisioner`, `ISchemaMigrator`, `IInstanceGuard`) and of every `planner-business-contracts` interface (`I<Unit>Service`, `IServices`); the MariaDB 11.8 container setup of [testing.md](testing.md#decisions) T5, with the required settings and the three accounts; fixtures; a controlled clock. Fakes of the interfaces internal to `planner-business` (`IIdentityProvider`, the clock) are not here: they are test code of `planner-business` (LA24). |
+| `planner-testkit` | test-only, not layered (LA24) | Fakes of every `planner-data` interface (`IDataSource`, the repositories, `IPhotoStore`, `IProjectProvisioner`, `ISchemaMigrator`, `IInstanceGuard`) and of every `planner-business-contracts` interface (`I<Unit>Service`, `IServices`); the MariaDB 11.8 container setup of [testing.md](testing.md#decisions) T5, with the required settings and the three accounts; fixtures; a controlled clock; the performance seeder binary ([testing.md](testing.md#decisions) T11). Fakes of the interfaces internal to `planner-business` (`IIdentityProvider`, the clock) are not here: they are test code of `planner-business` (LA24). |
 
 ## Data layer
 
@@ -297,7 +298,7 @@ Aggregates are read whole and written per table (U, 2026-11-30):
 
 | Interface | Operations | Used by |
 |-----------|------------|---------|
-| `IDataSource<B>` | `begin`, `commit`, `rollback` | every business unit |
+| `IDataSource<B>` | `begin`, `commit`, `rollback`; `ping`: runs a light statement on a pool connection (MariaDB: `SELECT 1`) and returns the connection to the pool; a failure is a `DataError` (U, 2026-12-01) | every business unit; `ping`: the Maintenance unit's readiness check (P9) |
 | `IPhotoStore` | write a file atomically under a key (temporary file `<key>.tmp` in the photo directory, flush, rename); read by key; set a file's modification time to now; list files (`<key>` and `<key>.tmp`) with name and modification time, skipping any other file name (U, 2026-11-30); delete a file (`<key>` or `<key>.tmp`). Implemented by `PhotoStore` in `planner-data-fs` ([architecture.md](architecture.md#user-photo-storage)) | Identity unit (upload, removal), Maintenance unit (sweep), presentation through the Identity unit (serving) |
 | `IProjectProvisioner<B>` | create the project database: the database, `schema_version` and `schema_migrations`, then a replay of the project catalogue's steps up to the expected version (tables, `project_settings` row, grants), then the `schema_version` row and baseline `schema_migrations` rows ([database-schema.md](database-schema.md#project-creation)); revoke the grants; drop the database (`IF EXISTS`); each step idempotent | Projects unit, Maintenance unit (recovery) |
 | `ISchemaMigrator<B>` | `inspect` a database and return its `SchemaState`: `Empty` (no table); `BootstrapInProgress` (only `schema_version` and/or `schema_migrations`, no `schema_version` row, D26); `Unversioned` (other tables present, no `schema_version` row); `Versioned` (`version`, `step`, `applieddt`, history with checksums); `Absent` (the database does not exist, [database-schema.md](database-schema.md#detection)); `bootstrap` the central database (D26: `CREATE TABLE IF NOT EXISTS` of `schema_version` and `schema_migrations`, then the row `id = 1, version = 0, step = 0` if absent; idempotent); run one step of the embedded catalogue in its transaction (D20); record history (D21; a `last_error` longer than 65,535 bytes is refused with `DataError::InvalidInput`, LA19); return a structured error naming database, migration, step, step kind (`Option<StepKind>`: `None` when the step does not exist in the catalogue, returned as an error, never a panic; U, 2026-11-30), statement and driver error. The catalogues are MariaDB SQL, so they live in `planner-data-mariadb` | Maintenance unit (startup): decides the order of databases and migrations, stops on the first failure, writes the [migration log](operations.md#migration-log) with the full failure summary, truncates the summary on a UTF-8 character boundary to at most 65,535 bytes before recording it as `last_error` ([database-schema.md](database-schema.md#history-d21); U, 2026-11-30) ([database-schema.md](database-schema.md#schema-versioning)) |
@@ -364,15 +365,15 @@ pub trait IServices: Send + Sync + 'static {
 
 - Inputs are primitive DTOs (LA10). Outputs are domain types or the output types of [business-outputs.md](business-outputs.md) (LA28).
 - `Caller` identifies who acts: a session user, or a token with its user, grants and device. The presentation layer obtains it only from the Authentication unit and passes it unchanged; it never constructs one.
-- `BusinessError` carries the `code` and `requirement` of [web-api.md](web-api.md#errors) and a kind (validation, not found, conflict, forbidden, unauthenticated, unavailable, internal) from which the presentation layer derives the status.
+- `BusinessError` carries the `code` and `requirement` of [web-api.md](web-api.md#errors) and a kind. The presentation layer derives the status from the `code` where [web-api.md](web-api.md#status-mapping) fixes one, otherwise from the kind (LA33): validation 400, not found 404, conflict 409, forbidden 403, unauthenticated 401, unavailable 503, internal 500 (U, 2026-12-01).
 
 ### Business units
 
 | Unit | Interface | Functional area | Repositories and resources |
 |------|-----------|-----------------|----------------------------|
-| Projects | `IProjectService` | [multi-project.md](../functional-spec/multi-project.md): create, delete, settings | projects, project_roles, token_grants, project_settings, both audit logs; `IProjectProvisioner` |
+| Projects | `IProjectService` | [multi-project.md](../functional-spec/multi-project.md): create, delete, settings; the project list (`ResultPage<ReadableProject, ProjectId>`) and `ProjectContext` ([business-outputs.md](business-outputs.md#caller-and-projects); U, 2026-12-01) | projects, project_roles, token_grants, project_settings, both audit logs; `IProjectProvisioner` |
 | Access | `IAccessService` | [actors-and-roles.md](../functional-spec/actors-and-roles.md): roles, administrators, user search | users, project_roles, projects, central audit log |
-| Identity | `IIdentityService` | [users-and-identity.md](../functional-spec/users-and-identity.md): profiles, OIDC login, first administrator, deactivation, photos | users, project_roles, tokens, sessions, projects, central audit log; `IIdentityProvider`; `IPhotoStore` |
+| Identity | `IIdentityService` | [users-and-identity.md](../functional-spec/users-and-identity.md): profiles, OIDC login, first administrator, deactivation, photos; the administrator user list (`ResultPage<AdminUserView, UserId>`), `UserCard` and `ProfileView` ([business-outputs.md](business-outputs.md#administration); U, 2026-12-01) | users, project_roles, tokens, sessions, projects, central audit log; `IIdentityProvider`; `IPhotoStore` |
 | Authentication | `IAuthenticationService` | [cli-authentication.md](../functional-spec/cli-authentication.md) and WEBSITE sessions: authenticate a session (with CSRF token for state-changing requests) or a token, issue and revoke tokens, logout | sessions, tokens, token_grants, users, project_roles, central audit log |
 | WorkItems | `IWorkItemService` | [work-items.md](../functional-spec/work-items.md), [closing-rules.md](../functional-spec/closing-rules.md): CRUD, hierarchy, close and reopen, blocking links, tag application | work_items, blockings, work_item_tags, sprints, releases, project_settings, board_columns, board_cards, comments, project audit log |
 | Comments | `ICommentService` | [comments.md](../functional-spec/comments.md) | comments, work_items, project audit log |
@@ -380,7 +381,7 @@ pub trait IServices: Send + Sync + 'static {
 | Sprints | `ISprintService` | [sprints.md](../functional-spec/sprints.md) | sprints, work_items, project audit log |
 | Releases | `IReleaseService` | [releases.md](../functional-spec/releases.md) | releases, work_items, project audit log |
 | Boards | `IBoardService` | [kanban-boards.md](../functional-spec/kanban-boards.md): boards, columns, card pages, card move, manual card order (a subset of a column's cards exchanges its own positions, FR-KBN-025, [web-api.md](web-api.md#board-column-pages)) | boards, board_columns, board_cards, work_items, work_item_tags, tags, project audit log |
-| Views | `IViewService` | [project-views.md](../functional-spec/project-views.md): Gantt and other views (view models only) | sprints, releases, work_items |
+| Views | `IViewService` | [project-views.md](../functional-spec/project-views.md): Gantt and other views (view models only); `FilterOptions` and `TagOptions` ([business-outputs.md](business-outputs.md#sprints-and-releases); U, 2026-12-01) | sprints, releases, work_items, tags |
 | Audit | `IAuditService` | [audit-log.md](../functional-spec/audit-log.md): reading the logs | both audit logs |
 | Maintenance | `IMaintenanceService` | startup sequence, recovery, periodic tasks ([architecture.md](architecture.md#startup-sequence)) | projects, sessions, users; `IInstanceGuard`, `ISchemaMigrator`, `IProjectProvisioner`, `IPhotoStore` |
 
@@ -473,7 +474,7 @@ Dev-dependency exceptions (LA24):
 - `planner-server` MAY take any planner crate as a dev-dependency. Its external-crate bans apply to dev-dependencies too, so its tests reach the database through `planner-testkit`, not through `sqlx`.
 - `planner-testkit` is never a normal dependency of any crate.
 
-Direct dependencies of planner crates (LA26): `sqlx` is allowed only in `planner-data-mariadb` (LA25) and in `planner-testkit`, whose MariaDB setup (accounts, required settings, a fresh database set per test) runs SQL from the test process; `testcontainers` (T5) is a dependency of `planner-testkit`. `openidconnect` and `image` are allowed only in `planner-business`; `axum` and `askama` only in `planner-web` and `planner-server`.
+Direct dependencies of planner crates (LA26): `sqlx` is allowed only in `planner-data-mariadb` (LA25) and in `planner-testkit`, whose MariaDB setup (accounts, required settings, a fresh database set per test) runs SQL from the test process, as does its performance seeder (T11); `testcontainers` (T5) is a dependency of `planner-testkit`. `openidconnect` and `image` are allowed only in `planner-business`; `axum` and `askama` only in `planner-web` and `planner-server`.
 
 Enforcement in CI (LA17):
 
@@ -506,7 +507,7 @@ Enforcement in CI (LA17):
 | Session and token validation | business (Authentication); presentation extracts raw values (P6) and sets cookie attributes (P8) | |
 | CSRF | presentation: `SameSite` (P8), `Origin` (P4); business: synchronizer token against the stored session | LA23 |
 | Rate limiting, client address, HTTPS check for tokens | presentation (P2, P1, P3) | LA23 |
-| Photos | presentation: body size limit (P5); business: format, decode limits, processing, replacement order, sweep decisions; data: file writes, reads, modification times, listing, deletion (`IPhotoStore`) | LA11 |
+| Photos | presentation: body size limit (P5); business: file size (Identity unit), format, decode limits, processing, replacement order, sweep decisions; data: file writes, reads, modification times, listing, deletion (`IPhotoStore`) | LA11 |
 | Problem details, status mapping | presentation | LA13 |
 | Data validation failure, `CHECK` violation (4025), out-of-range value (1264) | business maps to `INTERNAL` and logs at ERROR | LA22 |
 | Gantt SVG | business: view model, positions in whole days computed with the business clock; presentation: SVG rendering, days scaled to pixels | [business-outputs.md](business-outputs.md#gantt-view-model) |

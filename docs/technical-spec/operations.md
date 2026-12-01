@@ -1,7 +1,7 @@
 ---
 title: Operations
 status: draft
-last-reviewed: 2026-11-30
+last-reviewed: 2026-12-01
 related: [architecture.md, security.md, database-schema.md, testing.md]
 ---
 
@@ -77,7 +77,7 @@ Every value the server reads. "Secret" values accept the `_FILE` form (O5). Defa
 | `PLANNER_RATE_AUTHFAIL_PER_MIN`, `PLANNER_RATE_AUTHFAIL_BURST` | Failed-token bucket, per IP | `10`, `10` (B) | SE5 |
 | `PLANNER_LOG` | `tracing` level filter | `info` (B) | O2 |
 
-Fixed values, not configuration: pool acquire timeout 2 s (DA7); session `innodb_lock_wait_timeout` 5 s (DA8); periodic task interval 1 h.
+Fixed values, not configuration: pool acquire timeout 2 s (DA7); session `innodb_lock_wait_timeout` 5 s (DA8); periodic task interval 1 h; request timeouts and request body limits ([layered-architecture.md](layered-architecture.md#http-protocol-mechanisms) P5).
 
 ## Observability
 
@@ -88,7 +88,7 @@ Fixed values, not configuration: pool acquire timeout 2 s (DA7); session `innodb
 | Request log | One line per request: request id, method, route template, status, latency in ms from receipt to response, client IP, user id when known, project when applicable. The latency field is the NFR-PERF-003 measurement point (measured at the server, excluding network transit). | B |
 | Never logged | Token secrets, `Authorization` headers, session ids, `Cookie` and `Set-Cookie` headers, CSRF tokens, OIDC codes, `state`, `nonce` and PKCE verifiers, the OIDC client secret, database passwords. Request and response bodies are not logged. | U (list beyond the decision: B) |
 | `/health` | 200 while the process runs. No authentication. | U |
-| `/ready` | 200 after the startup sequence completed and while a pool connection answers `SELECT 1`; 503 otherwise. No authentication. | U (condition: B) |
+| `/ready` | 200 after the startup sequence completed and while `IDataSource::ping` succeeds ([layered-architecture.md](layered-architecture.md#other-data-layer-interfaces)), checked by the Maintenance unit (P9); 503 otherwise. No authentication. | U (condition: B; `ping`: U, 2026-12-01) |
 | Metrics | None. | U |
 
 ### Migration log

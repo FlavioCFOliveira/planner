@@ -46,7 +46,7 @@ Every request carries `Authorization: Bearer <token>` and `X-Device-Id` ([securi
 | Aspect | Rule | By |
 |--------|------|----|
 | Parameters | `after` (an id, exclusive), `limit`, `order` (`asc` default, `desc`). With `desc`, `after` returns ids lower than it. | Parameters: U. `order`: B |
-| Limit | Default 50, maximum 200. A larger value is refused (400). | B |
+| Limit | Default 50, maximum 200. A larger value is refused by the business layer with 400 `VALIDATION_FAILED`, one `errors` entry `{"field": "limit", "code": "OUT_OF_RANGE", "requirement": "W3"}`. | Values: B. Refusal: U (2026-12-01) |
 | Response | `{"items": [...], "next": <id or null>}`. `next` is the last id of a full page, `null` on a shorter page. | B |
 | Scope | Every list resource, except the Gantt view (the timeline needs every element) and user search (first 20 results and a `more` flag, FR-ACC-020). Board columns use their own cursor ([below](#board-column-pages)). | B |
 
@@ -66,12 +66,12 @@ Problem members: `type` omitted (it then means `about:blank` [S38 §3.1]), `titl
 
 ### Field-error codes
 
-The `code` of each `errors` entry of a `VALIDATION_FAILED` response is one of this closed set (U, 2026-12-01). `requirement` is always set: the requirement of the field's rule, or of FR-PLT-006 for a value empty after trimming. Where a value type serves several fields (`Name200`, `LongText`), the business layer cites the requirement of the field refused. The business layer emits exactly these codes (`BusinessError`); the WEBSITE derives each field's message from `code` and `requirement` ([WEBSITE routes](#website-routes), Refusals). The domain kinds are those of `planner-domain`: `ValueRule` of `ValueError` and the field-level variants of `EntityError`.
+The `code` of each `errors` entry of a `VALIDATION_FAILED` response is one of this closed set (U, 2026-12-01). `requirement` is always set: the requirement of the field's rule, or of FR-PLT-006 for a value empty after trimming, or W3 for `limit` ([Pagination](#pagination)). Where a value type serves several fields (`Name200`, `LongText`), the business layer cites the requirement of the field refused. The business layer emits exactly these codes (`BusinessError`); the WEBSITE derives each field's message from `code` and `requirement` ([WEBSITE routes](#website-routes), Refusals). The domain kinds are those of `planner-domain`: `ValueRule` of `ValueError` and the field-level variants of `EntityError`.
 
 | `code` | Meaning | Comes from |
 |--------|---------|------------|
 | `REQUIRED` | A required value is missing, or text is empty after trimming | `ValueRule::Missing`; `EntityError::TokenWithoutGrant` (DM6) |
-| `TOO_LONG` | Longer than the type's maximum (code points, or bytes for `LongText`) | `ValueRule::TooLong` |
+| `TOO_LONG` | Longer than the type's maximum (code points, or bytes for `LongText`); a photo file over 2 MiB | `ValueRule::TooLong`; the photo upload ([architecture.md](architecture.md#user-photo-storage); U, 2026-12-01), no domain kind |
 | `TOO_SHORT` | A search term shorter than 2 code points after trimming | the user searches (FR-ACC-020, FR-ACC-021); no domain kind |
 | `MALFORMED` | Not of the form the type requires (character set, pattern, colour, e-mail, date or date-time format) | `ValueRule::Malformed`; an input the business layer cannot parse in its documented format ([Representation](#representation), [WEBSITE routes](#website-routes)) |
 | `OUT_OF_RANGE` | A number or position outside the allowed range | `ValueRule::OutOfRange`; `EntityError::BoardColumnIndexOutOfRange` (FR-KBN-023) |
@@ -84,10 +84,12 @@ The other `EntityError` variants are not field errors: those with a code in [Bus
 
 ### Status mapping
 
+A `BusinessError` takes the status this table gives its `code`, otherwise the status of its kind ([layered-architecture.md](layered-architecture.md#contracts), LA33).
+
 | Situation | Status | `code` |
 |-----------|--------|--------|
-| Malformed JSON, unknown member, bad parameter | 400 | `INVALID_REQUEST` |
-| Field rule, refused by the business layer's validation (U, 2026-11-30) | 400 | `VALIDATION_FAILED` |
+| Malformed JSON, unknown member, parameter that does not parse | 400 | `INVALID_REQUEST` |
+| Field rule, refused by the business layer's validation (U, 2026-11-30), including `limit` above 200 ([Pagination](#pagination); U, 2026-12-01) | 400 | `VALIDATION_FAILED` |
 | Missing or invalid token, device mismatch (FR-AUTH-011) | 401 | `TOKEN_MISSING`, `TOKEN_INVALID`, `TOKEN_EXPIRED`, `TOKEN_REVOKED`, `DEVICE_MISMATCH` |
 | Insufficient level or role | 403 | `FORBIDDEN` |
 | Token request not received over HTTPS | 403 | `HTTPS_REQUIRED` |
@@ -96,7 +98,10 @@ The other `EntityError` variants are not field errors: those with a code in [Bus
 | Duplicate key 1062 [S26] | 409 | code of the unique index or, for a primary key (`PRIMARY`), of the table's primary key ([below](#business-rule-codes); [layered-architecture.md](layered-architecture.md#errors)), else `DUPLICATE` |
 | FK `RESTRICT` 1451 [S26] | 409 | `SPR_HAS_ITEMS` / `REL_HAS_ITEMS` by FK name, else `IN_USE` |
 | Referenced row missing 1452 [S26] | 422 | `REFERENCE_NOT_FOUND` |
+| Request body incomplete when the 30 s timer expires (P5) | 408 | `REQUEST_TIMEOUT` (U, 2026-12-01) |
+| Request body over the route's limit (P5) | 413 | `PAYLOAD_TOO_LARGE` (U, 2026-12-01) |
 | Rate limit | 429 | `RATE_LIMITED`, with `Retry-After` [S42] |
+| Body complete, response not ready when the 30 s timer expires (P5) | 503 | `PROCESSING_TIMEOUT`, without `Retry-After` (U, 2026-12-01) |
 | Deadlock 1213, snapshot conflict 1020 or lock wait timeout 1205 [S26], after the L4 retries | 503 | `RETRY_EXHAUSTED`, with `Retry-After: 1` |
 | No pool connection within 2 s (DA7) | 503 | `POOL_EXHAUSTED`, with `Retry-After: 1` (code: B) |
 | Auto-increment exhausted: error 167, SQLSTATE 22003 [S48] ([database-schema.md](database-schema.md#decisions) D2), reported as `DataError::IdSpaceExhausted` ([layered-architecture.md](layered-architecture.md#errors)) | 500 | `ID_SPACE_EXHAUSTED` |
@@ -214,10 +219,10 @@ W7. The WEBSITE is session-authenticated ([security.md](security.md#website-sess
 | Forms | A create form is a fragment at `GET …/new`; an edit form is a fragment at `GET …/{id}/edit`. Each has the level and role of the write it submits to. Delete confirmations and action forms (Release date, tag application, membership role) are part of the page or fragment that offers them. |
 | Request bodies | Every WEBSITE write sends `application/x-www-form-urlencoded`, including the board card move (`wiid`, `from`, `to`) and column order requests that `planner.js` sends; the column order is the repeated field `wiid`, in the new order. The board create and configuration forms send the tag columns as the repeated field `tag`, in column order; `planner.js` reorders, adds and removes them in the form before submission. The photo routes send `multipart/form-data` with the file in the field `photo`. `POST /tokens` sends `deviceid`, `expiry` (days) and the repeated pair `project`, `level`, one pair per listed project, in order, with no script; an empty `level` means the project is not covered, and the business layer ignores that pair (U, 2026-12-01). `POST /admin/projects` sends `name` and the repeated field `owner` (user ids). Date-times are entered with `<input type="datetime-local" step="1">`, labelled "UTC", whose value `YYYY-MM-DDTHH:MM:SS` (seconds kept) is a UTC date-time; dates with `<input type="date">` (`YYYY-MM-DD`). The presentation layer passes these values as strings and the business layer parses them (LA10); FR-PLT-008 governs display only. (U, 2026-12-01) |
 | Write responses | Success: the fragment that replaces the changed element; a deletion returns an empty body with 200, which htmx swaps in; the board move and order requests of `planner.js` return 204. `POST /projects/{p}/boards` returns 200 with `HX-Redirect: /projects/{p}/boards/{id}`, a full page load of the new board, since W7 pages are full pages (htmx ignores response headers on 3xx [S86]); `PATCH /projects/{p}/boards/{id}` returns the updated configuration fragment. `DELETE /projects/{p}/boards/{id}` returns 200 with `HX-Redirect: /projects/{p}/boards`, the project's board list. (U, 2026-12-01) |
-| Refusals | Every page has one fixed error area, `<div id="errors">`. The error fragment shows the `BusinessError`'s `detail`, and for `VALIDATION_FAILED` each refused field with its message, a text the presentation layer derives from the field error's `code` and `requirement` through a catalogue in `planner-web` (`BusinessError` and the `/api/v1` problem details carry no message member); then `code`, `requirement` when present, and `request_id` ([Errors](#errors)) (U, 2026-12-01). An error response carries the error fragment, the status of [Status mapping](#status-mapping) and `HX-Retarget: #errors`, which replaces the request's target before the swap [S86], so the request's own target is untouched; htmx 4 swaps 4xx and 5xx responses [S86]. `planner.js` puts the error fragment of a refused move or order into the same area. (U, 2026-12-01) |
-| Protocol mechanisms | P1–P9 as in [layered-architecture.md](layered-architecture.md#http-protocol-mechanisms): every non-`GET` route passes the CSRF checks (P4, [security.md](security.md#csrf)); P5 limits the photo routes to 2 MiB. |
+| Refusals | Every page has one fixed error area, `<div id="errors">`. The error fragment shows the `BusinessError`'s `detail`, and for `VALIDATION_FAILED` each refused field with its message, a text the presentation layer derives from the field error's `code` and `requirement` through a catalogue in `planner-web` (`BusinessError` and the `/api/v1` problem details carry no message member); then `code`, `requirement` when present, and `request_id` ([Errors](#errors)) (U, 2026-12-01). An error response carries the error fragment, the status of [Status mapping](#status-mapping) and `HX-Retarget: #errors`, which replaces the request's target before the swap [S86], so the request's own target is untouched; htmx 4 swaps 4xx and 5xx responses [S86]. `planner.js` puts the error fragment of a refused move or order into the same area. (U, 2026-12-01) Every error on a request without `HX-Request: true` is answered with the error page, `error.html` of `planner-web`: the layout with the error fragment in `#errors` (`detail`, the refused fields, `code`, `requirement`, `request_id`), with the error's status. (U, 2026-12-01) The refusals P5 raises (413 `PAYLOAD_TOO_LARGE`, 408 `REQUEST_TIMEOUT`, 503 `PROCESSING_TIMEOUT`) use the same error fragment (`code`, `detail`, `request_id`), with `HX-Retarget: #errors`, on an htmx request, and the error page on any other request. (U, 2026-12-01) |
+| Protocol mechanisms | P1–P9 as in [layered-architecture.md](layered-architecture.md#http-protocol-mechanisms): every non-`GET` route passes the CSRF checks (P4, [security.md](security.md#csrf)); P5 sets the timeouts and the body limits, including those of the photo routes. |
 
-Level and role: **R**, **W** and the roles as in the [resource map](#resource-map); **A** = administrator (session); **S** = any session; **—** = no session.
+Level and role: **R**, **W** and the roles as in the [resource map](#resource-map); **A** = administrator (session); **S** = any session; **—** = no session. A request without a valid session to a route that needs one gets 401 with the login page ([security.md](security.md#website-sessions)).
 
 | Route | Methods | Response | Level | Serves |
 |-------|---------|----------|-------|--------|
