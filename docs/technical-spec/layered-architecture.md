@@ -427,6 +427,7 @@ impl<B: IDataBackend, P: IPhotoStore> IServices for Services<B, P> { /* … */ }
 - WEBSITE-only operations (W5) exist only as WEBSITE routes; the business layer additionally refuses them for a token `Caller` (FR-AUTH-024), so the rule does not depend on routing alone.
 - Photos are served by asking the Identity unit for the bytes; the presentation layer never reads the photo directory.
 - WEBSITE rendering: routes per the [WEBSITE route map](web-api.md#website-routes) (W7); controls from the flags of the business output, forms without rule-encoding attributes (LA29); dates per FR-PLT-008 (LA31); `User #<id>` for a user without a name (LA32); the audit description built from the structured entry (LA30); the Gantt SVG drawn from the business view model, scaling days to pixels only ([business-outputs.md](business-outputs.md#gantt-view-model)); the `Content-Security-Policy` header ([security.md](security.md#content-security-policy) SE7).
+- A failed template render is a defect, as LA22 treats a refusal by the data layer: `planner-web` logs it at ERROR with `tracing` ([operations.md](operations.md#decisions) O2), with the request id when available (P7), and returns 500. (U, 2026-12-01)
 
 ### Dependency-injection container
 
@@ -512,6 +513,7 @@ Enforcement in CI (LA17):
 | Rights and state flags of WEBSITE controls | business computes; presentation renders | LA29 |
 | Audit entry description (FR-AUD-008) | presentation | LA30 |
 | WEBSITE date and date-time formats (FR-PLT-008) | presentation | LA31 |
+| Failed template render | presentation: ERROR log with the request id, 500 | LA22, [Presentation layer](#presentation-layer) |
 | `User #<id>` for a user without a name (FR-IDN-030) | presentation; the search order of such a user is computed by the query ([web-api.md](web-api.md#user-search)) | LA32 |
 | `Content-Security-Policy` header of WEBSITE responses | presentation | [security.md](security.md#content-security-policy) SE7 |
 | Wiring of implementations | presentation (`Container` in `planner-server`) | LA20 |

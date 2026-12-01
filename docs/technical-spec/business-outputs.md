@@ -97,6 +97,7 @@ pub struct BoardCardView   { pub item: WorkItem, pub tags: Vec<Tag> }
 
 | Field | Content | Source |
 |-------|---------|--------|
+| `id`, `name` | The board. | FR-KBN-001, FR-KBN-022 |
 | `columns` | In board order: `open`, the tag columns by position, `closed`. | FR-KBN-002, FR-KBN-023 |
 | `BoardColumnView::tag` | The tag that defines a tag column; `None` for `open` and `closed`. | FR-KBN-003 |
 | `cards` | The column's first page in card order, under the Sprint and Release filters; `next` is the `wiid` cursor. A following page is a `ResultPage<BoardCardView, WorkItemId>` alone. | FR-KBN-004…006, FR-KBN-015, FR-KBN-018; [web-api.md](web-api.md#board-column-pages) |
@@ -199,5 +200,7 @@ LA29. A flag is true when the caller, a session user, holds the right ([security
 | `TokenView` | `can_revoke` | the token is not revoked | FR-AUTH-004, FR-AUTH-028 |
 | `AdminUserView` | `can_deactivate` / `can_reactivate` | the user is active / deactivated | FR-IDN-010, FR-IDN-015, FR-IDN-028, FR-IDN-029 |
 | `AdminUserView` | `can_grant_admin` / `can_remove_admin` | the user is not / is an administrator | FR-ACC-013 |
+
+The project navigation holds no settings link. The settings controls (membership, board configuration, project description: FR-ACC-008) stay on their own pages (`/projects/{p}/members`, `/projects/{p}/boards/…`, `/projects/{p}`, [web-api.md](web-api.md#website-routes)), each shown when `can_manage_settings` allows (U, 2026-12-01).
 
 Controls with no flag above follow `ProjectContext` (Work Item edit and delete, tag management and comment creation: `can_write`; FR-ACC-004, FR-TAG-011) or `CallerContext::is_admin` (administrator pages).
