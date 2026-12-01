@@ -91,7 +91,7 @@ pub struct SprintOption  { pub id: SprintId, pub name: Name200 }
 pub struct ReleaseOption { pub id: ReleaseId, pub name: Name200 }
 ```
 
-`FilterOptions` holds every Sprint and every Release of the project, unpaged, for the Sprint and Release filters of the Work Item list, the boards and the Gantt chart (FR-VIEW-006, FR-KBN-018; the `sprint` and `release` parameters of [web-api.md](web-api.md#resource-map)). (U, 2026-12-01)
+`FilterOptions` holds every Sprint and every Release of the project, unpaged, for the Sprint and Release filters of the Work Item list, the boards and the Gantt chart, and for the Sprint and Release selects of the Work Item create and edit forms (FR-VIEW-006, FR-KBN-018, FR-WI-018, FR-WI-019; the `sprint` and `release` parameters of [web-api.md](web-api.md#resource-map)). (U, 2026-12-01)
 
 ## Board read
 
