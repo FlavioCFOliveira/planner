@@ -1,0 +1,115 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<tr>
+<td>#101</td>
+<td>task</td>
+<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/101">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></td>
+<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/99">#99</a> userstory</td>
+<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/65535">#65535</a></td>
+<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/65535">#65535</a></td>
+<td>2026-12-20</td>
+<td>2026-12-01</td>
+<td>open</td>
+<td></td>
+</tr><tr>
+<td>#102</td>
+<td>task</td>
+<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/102">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></td>
+<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/99">#99</a> userstory</td>
+<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/65535">#65535</a></td>
+<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/65535">#65535</a></td>
+<td>2026-12-20</td>
+<td>2026-12-01</td>
+<td>closed</td>
+<td>2026-12-01 00:00:00 UTC</td>
+</tr><tr>
+<td>#103</td>
+<td>task</td>
+<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/103">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></td>
+<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/99">#99</a> userstory</td>
+<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/65535">#65535</a></td>
+<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/65535">#65535</a></td>
+<td>2026-12-20</td>
+<td>2026-12-01</td>
+<td>open</td>
+<td></td>
+</tr><tr>
+<td>#104</td>
+<td>task</td>
+<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/104">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></td>
+<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/99">#99</a> userstory</td>
+<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/65535">#65535</a></td>
+<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/65535">#65535</a></td>
+<td>2026-12-20</td>
+<td>2026-12-01</td>
+<td>closed</td>
+<td>2026-12-01 00:00:00 UTC</td>
+</tr><tr>
+<td>#105</td>
+<td>task</td>
+<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/105">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></td>
+<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/99">#99</a> userstory</td>
+<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/65535">#65535</a></td>
+<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/65535">#65535</a></td>
+<td>2026-12-20</td>
+<td>2026-12-01</td>
+<td>open</td>
+<td></td>
+</tr><tr>
+<td>#106</td>
+<td>task</td>
+<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/106">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></td>
+<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/99">#99</a> userstory</td>
+<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/65535">#65535</a></td>
+<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/65535">#65535</a></td>
+<td>2026-12-20</td>
+<td>2026-12-01</td>
+<td>closed</td>
+<td>2026-12-01 00:00:00 UTC</td>
+</tr><tr>
+<td>#107</td>
+<td>task</td>
+<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/107">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></td>
+<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/99">#99</a> userstory</td>
+<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/65535">#65535</a></td>
+<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/65535">#65535</a></td>
+<td>2026-12-20</td>
+<td>2026-12-01</td>
+<td>open</td>
+<td></td>
+</tr><tr>
+<td>#108</td>
+<td>task</td>
+<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/108">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></td>
+<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/99">#99</a> userstory</td>
+<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/65535">#65535</a></td>
+<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/65535">#65535</a></td>
+<td>2026-12-20</td>
+<td>2026-12-01</td>
+<td>closed</td>
+<td>2026-12-01 00:00:00 UTC</td>
+</tr><tr>
+<td>#109</td>
+<td>task</td>
+<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/109">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></td>
+<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/99">#99</a> userstory</td>
+<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/65535">#65535</a></td>
+<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/65535">#65535</a></td>
+<td>2026-12-20</td>
+<td>2026-12-01</td>
+<td>open</td>
+<td></td>
+</tr><tr>
+<td>#110</td>
+<td>issue</td>
+<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></td>
+<td></td>
+<td></td>
+<td></td>
+<td>2026-12-20</td>
+<td>2026-12-01</td>
+<td>closed</td>
+<td>2026-12-01 00:00:00 UTC</td>
+</tr><tr class="pager"><td colspan="10"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems?sprint=2&#38;release=1&#38;parent=99" hx-vals='{"after": "110"}' hx-target="closest tr" hx-swap="outerHTML">Load more</button><span class="htmx-indicator muted"> Loading…</span></td></tr>

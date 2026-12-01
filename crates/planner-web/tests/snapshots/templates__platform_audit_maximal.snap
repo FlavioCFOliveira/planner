@@ -1,0 +1,59 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="csrf-token" content="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<meta name="htmx-config" content="includeIndicatorCSS:false">
+<title>Audit log - planner</title><link rel="stylesheet" href="/static/planner.HASH.css"><script src="/static/htmx-4.0.2.min.HASH.js" defer></script><script src="/static/Sortable-1.15.7.min.HASH.js" defer></script><script src="/static/planner.HASH.js" defer></script></head>
+<body hx-headers:inherited='{"X-CSRF-Token": "dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM"}'>
+<header class="site-header">
+<a class="brand" href="/">planner</a><nav class="nav-admin" aria-label="Administration">
+<ul class="nav">
+<li><a href="/admin/projects">Projects</a></li>
+<li><a href="/admin/users">Users</a></li>
+<li><a href="/admin/audit">Audit log</a></li>
+</ul>
+</nav><nav class="nav-user" aria-label="Account">
+<ul class="nav">
+<li><a href="/profile">Profile</a></li>
+<li><a href="/tokens">CLI tokens</a></li>
+</ul>
+</nav><span class="caller"><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></span>
+<form method="post" action="/auth/logout">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<button type="submit" class="link">Sign out</button>
+</form>
+</header><main>
+<div id="errors" aria-live="polite"></div><h1>Central audit log</h1>
+<p class="toolbar"><a href="/admin/audit?order=asc">Oldest first</a> <a href="/admin/audit?order=desc">Newest first</a></p>
+<table class="audit">
+<thead><tr><th>Date (UTC)</th><th>User</th><th>Device</th><th>Description</th></tr></thead>
+<tbody><tr>
+<td>2026-11-30 14:05:09 UTC</td>
+<td><span class="user">User #9</span></td>
+<td>GUI</td>
+<td>deleted project #1</td>
+</tr><tr>
+<td>2026-11-30 14:05:09 UTC</td>
+<td><span class="user">User #9</span></td>
+<td>GUI</td>
+<td>deleted user #2</td>
+</tr><tr>
+<td>2026-11-30 14:05:09 UTC</td>
+<td><span class="user">User #9</span></td>
+<td>GUI</td>
+<td>deleted role #3</td>
+</tr><tr>
+<td>2026-11-30 14:05:09 UTC</td>
+<td><span class="user">User #9</span></td>
+<td>GUI</td>
+<td>deleted token #4</td>
+</tr></tbody>
+</table><p class="pager"><a href="/admin/audit?after=4&amp;order=asc">Newer</a></p></main>
+</body>
+</html>

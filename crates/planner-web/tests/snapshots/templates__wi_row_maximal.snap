@@ -1,0 +1,16 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<tr>
+<td>#102</td>
+<td>task</td>
+<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/102">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></td>
+<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/99">#99</a> userstory</td>
+<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/65535">#65535</a></td>
+<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/65535">#65535</a></td>
+<td>2026-12-20</td>
+<td>2026-12-01</td>
+<td>closed</td>
+<td>2026-12-01 00:00:00 UTC</td>
+</tr>

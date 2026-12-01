@@ -1,0 +1,19 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<tr>
+<td>#5</td>
+<td><code>Ab3dEf6hIj9kLm2nOp5qRs8t</code></td>
+<td>2026-11-30 14:05:09 UTC</td>
+<td>2026-12-30 14:05:09 UTC</td>
+<td>active</td>
+<td><ul class="grants"><li>demo read+write</li></ul></td>
+<td class="toolbar"><details class="confirm">
+<summary>Revoke</summary>
+<form hx-post="/tokens/5/revoke" hx-target="closest tr" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<button type="submit" class="danger">Revoke this token</button>
+</form>
+</details></td>
+</tr><tr class="pager"><td colspan="7"><button type="button" class="secondary" hx-get="/tokens" hx-vals='{"after": "5"}' hx-target="closest tr" hx-swap="outerHTML">Load more</button><span class="htmx-indicator muted"> Loading…</span></td></tr>

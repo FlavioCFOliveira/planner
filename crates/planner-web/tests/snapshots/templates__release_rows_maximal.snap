@@ -1,0 +1,30 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<tr>
+<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/2">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></td>
+<td>&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+Second line of a long description.</td>
+<td>2026-12-31</td>
+<td><span class="muted">unreleased</span></td>
+<td class="toolbar"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/2/edit" hx-target="closest tr" hx-swap="outerHTML">Edit</button><form class="release-action" hx-post="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/2/release" hx-target="closest tr" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<label for="release-date-2">Release date</label>
+<input type="date" id="release-date-2" name="releaseddt">
+<button type="submit">Release</button>
+</form><details class="confirm">
+<summary>Delete</summary>
+<form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/2" hx-target="closest tr" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<button type="submit" class="danger">Delete this Release</button>
+</form>
+</details></td>
+</tr><tr>
+<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/1">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></td>
+<td>&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+Second line of a long description.</td>
+<td>2024-02-29</td>
+<td>2024-03-01</td>
+<td class="toolbar"></td>
+</tr><tr class="pager"><td colspan="5"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases" hx-vals='{"after": "1"}' hx-target="closest tr" hx-swap="outerHTML">Load more</button><span class="htmx-indicator muted"> Loading…</span></td></tr>

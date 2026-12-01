@@ -1,0 +1,7 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<li class="card" data-wiid="1">
+<p><a href="/projects/demo/workitems/1">#1</a> <span class="badge">task</span></p>
+<p class="card-title">A</p></li>

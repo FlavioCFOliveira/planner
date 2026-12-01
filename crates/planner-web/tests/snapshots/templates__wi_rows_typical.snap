@@ -1,0 +1,38 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<tr>
+<td>#10</td>
+<td>feature</td>
+<td><a href="/projects/demo/workitems/10">Sign-in with the identity provider</a></td>
+<td><a href="/projects/demo/workitems/2">#2</a> epic</td>
+<td></td>
+<td><a href="/projects/demo/releases/1">#1</a></td>
+<td>2026-12-01</td>
+<td>2026-12-12</td>
+<td>open</td>
+<td></td>
+</tr><tr>
+<td>#11</td>
+<td>userstory</td>
+<td><a href="/projects/demo/workitems/11">As a user I can see my projects</a></td>
+<td><a href="/projects/demo/workitems/10">#10</a> feature</td>
+<td><a href="/projects/demo/sprints/2">#2</a></td>
+<td><a href="/projects/demo/releases/1">#1</a></td>
+<td>2026-12-01</td>
+<td></td>
+<td>open</td>
+<td></td>
+</tr><tr>
+<td>#12</td>
+<td>defect</td>
+<td><a href="/projects/demo/workitems/12">Logout keeps the session</a></td>
+<td></td>
+<td><a href="/projects/demo/sprints/2">#2</a></td>
+<td></td>
+<td></td>
+<td></td>
+<td>closed</td>
+<td>2026-11-30 14:05:09 UTC</td>
+</tr><tr class="pager"><td colspan="10"><button type="button" class="secondary" hx-get="/projects/demo/workitems?sprint=2" hx-vals='{"after": "12"}' hx-target="closest tr" hx-swap="outerHTML">Load more</button><span class="htmx-indicator muted"> Loading…</span></td></tr>

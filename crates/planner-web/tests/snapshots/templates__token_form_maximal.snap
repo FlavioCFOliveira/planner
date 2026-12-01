@@ -1,0 +1,157 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<form class="token-form" hx-post="/tokens" hx-target="this" hx-swap="outerHTML">
+<h2>New token</h2>
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<label for="token-deviceid">DEVICE-ID</label>
+<input type="text" id="token-deviceid" name="deviceid" autocomplete="off" spellcheck="false">
+<table class="token-grants">
+<thead><tr><th>Project</th><th>Permission</th></tr></thead>
+<tbody><tr>
+<td><input type="hidden" name="project" value="project_00"><label for="token-grant-project_00">project_00</label></td>
+<td><select id="token-grant-project_00" name="level">
+<option value="">none</option>
+<option value="read">read</option>
+<option value="read+write">read+write</option>
+</select></td>
+</tr><tr>
+<td><input type="hidden" name="project" value="project_01"><label for="token-grant-project_01">project_01</label></td>
+<td><select id="token-grant-project_01" name="level">
+<option value="">none</option>
+<option value="read">read</option>
+<option value="read+write">read+write</option>
+</select></td>
+</tr><tr>
+<td><input type="hidden" name="project" value="project_02"><label for="token-grant-project_02">project_02</label></td>
+<td><select id="token-grant-project_02" name="level">
+<option value="">none</option>
+<option value="read">read</option>
+<option value="read+write">read+write</option>
+</select></td>
+</tr><tr>
+<td><input type="hidden" name="project" value="project_03"><label for="token-grant-project_03">project_03</label></td>
+<td><select id="token-grant-project_03" name="level">
+<option value="">none</option>
+<option value="read">read</option>
+<option value="read+write">read+write</option>
+</select></td>
+</tr><tr>
+<td><input type="hidden" name="project" value="project_04"><label for="token-grant-project_04">project_04</label></td>
+<td><select id="token-grant-project_04" name="level">
+<option value="">none</option>
+<option value="read">read</option>
+<option value="read+write">read+write</option>
+</select></td>
+</tr><tr>
+<td><input type="hidden" name="project" value="project_05"><label for="token-grant-project_05">project_05</label></td>
+<td><select id="token-grant-project_05" name="level">
+<option value="">none</option>
+<option value="read">read</option>
+<option value="read+write">read+write</option>
+</select></td>
+</tr><tr>
+<td><input type="hidden" name="project" value="project_06"><label for="token-grant-project_06">project_06</label></td>
+<td><select id="token-grant-project_06" name="level">
+<option value="">none</option>
+<option value="read">read</option>
+<option value="read+write">read+write</option>
+</select></td>
+</tr><tr>
+<td><input type="hidden" name="project" value="project_07"><label for="token-grant-project_07">project_07</label></td>
+<td><select id="token-grant-project_07" name="level">
+<option value="">none</option>
+<option value="read">read</option>
+<option value="read+write">read+write</option>
+</select></td>
+</tr><tr>
+<td><input type="hidden" name="project" value="project_08"><label for="token-grant-project_08">project_08</label></td>
+<td><select id="token-grant-project_08" name="level">
+<option value="">none</option>
+<option value="read">read</option>
+<option value="read+write">read+write</option>
+</select></td>
+</tr><tr>
+<td><input type="hidden" name="project" value="project_09"><label for="token-grant-project_09">project_09</label></td>
+<td><select id="token-grant-project_09" name="level">
+<option value="">none</option>
+<option value="read">read</option>
+<option value="read+write">read+write</option>
+</select></td>
+</tr><tr>
+<td><input type="hidden" name="project" value="project_10"><label for="token-grant-project_10">project_10</label></td>
+<td><select id="token-grant-project_10" name="level">
+<option value="">none</option>
+<option value="read">read</option>
+<option value="read+write">read+write</option>
+</select></td>
+</tr><tr>
+<td><input type="hidden" name="project" value="project_11"><label for="token-grant-project_11">project_11</label></td>
+<td><select id="token-grant-project_11" name="level">
+<option value="">none</option>
+<option value="read">read</option>
+<option value="read+write">read+write</option>
+</select></td>
+</tr><tr>
+<td><input type="hidden" name="project" value="project_12"><label for="token-grant-project_12">project_12</label></td>
+<td><select id="token-grant-project_12" name="level">
+<option value="">none</option>
+<option value="read">read</option>
+<option value="read+write">read+write</option>
+</select></td>
+</tr><tr>
+<td><input type="hidden" name="project" value="project_13"><label for="token-grant-project_13">project_13</label></td>
+<td><select id="token-grant-project_13" name="level">
+<option value="">none</option>
+<option value="read">read</option>
+<option value="read+write">read+write</option>
+</select></td>
+</tr><tr>
+<td><input type="hidden" name="project" value="project_14"><label for="token-grant-project_14">project_14</label></td>
+<td><select id="token-grant-project_14" name="level">
+<option value="">none</option>
+<option value="read">read</option>
+<option value="read+write">read+write</option>
+</select></td>
+</tr><tr>
+<td><input type="hidden" name="project" value="project_15"><label for="token-grant-project_15">project_15</label></td>
+<td><select id="token-grant-project_15" name="level">
+<option value="">none</option>
+<option value="read">read</option>
+<option value="read+write">read+write</option>
+</select></td>
+</tr><tr>
+<td><input type="hidden" name="project" value="project_16"><label for="token-grant-project_16">project_16</label></td>
+<td><select id="token-grant-project_16" name="level">
+<option value="">none</option>
+<option value="read">read</option>
+<option value="read+write">read+write</option>
+</select></td>
+</tr><tr>
+<td><input type="hidden" name="project" value="project_17"><label for="token-grant-project_17">project_17</label></td>
+<td><select id="token-grant-project_17" name="level">
+<option value="">none</option>
+<option value="read">read</option>
+<option value="read+write">read+write</option>
+</select></td>
+</tr><tr>
+<td><input type="hidden" name="project" value="project_18"><label for="token-grant-project_18">project_18</label></td>
+<td><select id="token-grant-project_18" name="level">
+<option value="">none</option>
+<option value="read">read</option>
+<option value="read+write">read+write</option>
+</select></td>
+</tr><tr>
+<td><input type="hidden" name="project" value="project_19"><label for="token-grant-project_19">project_19</label></td>
+<td><select id="token-grant-project_19" name="level">
+<option value="">none</option>
+<option value="read">read</option>
+<option value="read+write">read+write</option>
+</select></td>
+</tr></tbody>
+</table>
+<label for="token-expiry">Expiry (days)</label>
+<input type="text" id="token-expiry" name="expiry" inputmode="numeric" value="365">
+<p class="toolbar"><button type="submit">Issue</button></p>
+</form>

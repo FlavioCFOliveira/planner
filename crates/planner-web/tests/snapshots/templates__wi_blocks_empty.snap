@@ -1,0 +1,7 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<section class="wi-blocks">
+<h2>Blocking links</h2>
+<h3>Blocked by</h3><p class="muted">None.</p><h3>Blocks</h3><p class="muted">None.</p></section>

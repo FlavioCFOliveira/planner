@@ -1,0 +1,15 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<section class="profile">
+<dl>
+<dt>Name</dt>
+<dd>Ana Silva</dd>
+<dt>E-mail</dt>
+<dd>ana@example.com</dd>
+<dt>Display name</dt>
+<dd>Ana</dd>
+</dl>
+<p class="toolbar"><button type="button" class="secondary" hx-get="/profile/edit" hx-target="closest .profile" hx-swap="outerHTML">Edit</button></p>
+</section>

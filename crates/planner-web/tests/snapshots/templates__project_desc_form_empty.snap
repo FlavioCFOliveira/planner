@@ -1,0 +1,11 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<form class="project-desc" hx-patch="/projects/demo" hx-target="this" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<h2>Description</h2>
+<label for="project-desc">Description</label>
+<textarea id="project-desc" name="desc" rows="6"></textarea>
+<p class="toolbar"><button type="submit">Save</button> <a href="/projects/demo">Cancel</a></p>
+</form>

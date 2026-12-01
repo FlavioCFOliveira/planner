@@ -1,0 +1,9 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<div class="error" role="alert">
+<p><strong>Error 503</strong>: <span class="code">RETRY_EXHAUSTED</span>
+(<span class="requirement">FR-PLT-001</span>)</p>
+<p class="muted">Request id: <span class="request-id">8f14e45f-ceea-467f-a8f1-9f2b3c1d0e7a</span></p>
+</div>

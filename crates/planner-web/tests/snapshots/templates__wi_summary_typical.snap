@@ -1,0 +1,26 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<section class="wi-summary" id="wi-summary">
+<h1>#10 Sign-in with the identity provider</h1>
+<dl class="fields">
+<dt>Kind</dt><dd>feature</dd>
+<dt>Description</dt><dd><div class="desc">Users sign in through OIDC.</div></dd>
+<dt>Parent</dt><dd><a href="/projects/demo/workitems/2">#2</a> epic</dd>
+<dt>Planned start</dt><dd>2026-12-01</dd>
+<dt>Planned end</dt><dd>2026-12-12</dd>
+<dt>Started</dt><dd>2026-12-01 09:00:00 UTC</dd>
+<dt>Closed</dt><dd><span class="muted">open</span></dd>
+<dt>Sprint</dt><dd><span class="muted">none</span></dd>
+<dt>Release</dt><dd><a href="/projects/demo/releases/1">#1</a></dd>
+</dl><div class="toolbar"><button type="button" class="secondary" hx-get="/projects/demo/workitems/10/edit" hx-target="closest .wi-summary" hx-swap="outerHTML">Edit</button><form hx-post="/projects/demo/workitems/10/close" hx-target="closest .wi-summary" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<button type="submit">Close</button>
+</form><details class="confirm">
+<summary>Delete</summary>
+<form hx-delete="/projects/demo/workitems/10" hx-target="closest .wi-summary" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<button type="submit" class="danger">Delete this Work Item</button>
+</form>
+</details></div></section>

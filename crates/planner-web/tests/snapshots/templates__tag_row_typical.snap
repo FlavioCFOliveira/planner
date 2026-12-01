@@ -1,0 +1,19 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<tr>
+<td>priority</td>
+<td>high</td>
+<td>priority::high</td>
+<td><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#007ACC"/></svg> #007ACC</td>
+<td></td><td class="toolbar">
+<button type="button" class="secondary" hx-get="/projects/demo/tags/2/edit" hx-target="closest tr" hx-swap="outerHTML">Edit</button>
+<details class="confirm">
+<summary>Delete</summary>
+<form hx-delete="/projects/demo/tags/2" hx-target="closest tr" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<button type="submit" class="danger">Delete this tag</button>
+</form>
+</details>
+</td></tr>

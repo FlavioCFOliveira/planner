@@ -1,0 +1,119 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="csrf-token" content="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<meta name="htmx-config" content="includeIndicatorCSS:false">
+<title>#10 Sign-in with the identity provider - demo - planner</title><link rel="stylesheet" href="/static/planner.HASH.css"><script src="/static/htmx-4.0.2.min.HASH.js" defer></script><script src="/static/Sortable-1.15.7.min.HASH.js" defer></script><script src="/static/planner.HASH.js" defer></script></head>
+<body hx-headers:inherited='{"X-CSRF-Token": "dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM"}'>
+<header class="site-header">
+<a class="brand" href="/">planner</a><nav class="nav-user" aria-label="Account">
+<ul class="nav">
+<li><a href="/profile">Profile</a></li>
+<li><a href="/tokens">CLI tokens</a></li>
+</ul>
+</nav><span class="caller"><span class="user">Ana Silva</span></span>
+<form method="post" action="/auth/logout">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<button type="submit" class="link">Sign out</button>
+</form>
+</header><nav class="nav-project" aria-label="Project">
+<ul class="nav">
+<li class="project-name"><a href="/projects/demo">demo</a></li>
+<li><a href="/projects/demo/workitems">Work Items</a></li>
+<li><a href="/projects/demo/boards">Boards</a></li>
+<li><a href="/projects/demo/gantt">Gantt</a></li>
+<li><a href="/projects/demo/sprints">Sprints</a></li>
+<li><a href="/projects/demo/releases">Releases</a></li>
+<li><a href="/projects/demo/tags">Tags</a></li>
+<li><a href="/projects/demo/audit">Audit log</a></li>
+<li><a href="/projects/demo/members">Members</a></li>
+</ul>
+</nav><main>
+<div id="errors" aria-live="polite"></div><section class="wi-summary" id="wi-summary">
+<h1>#10 Sign-in with the identity provider</h1>
+<dl class="fields">
+<dt>Kind</dt><dd>feature</dd>
+<dt>Description</dt><dd><div class="desc">Users sign in through OIDC.</div></dd>
+<dt>Parent</dt><dd><a href="/projects/demo/workitems/2">#2</a> epic</dd>
+<dt>Planned start</dt><dd>2026-12-01</dd>
+<dt>Planned end</dt><dd>2026-12-12</dd>
+<dt>Started</dt><dd>2026-12-01 09:00:00 UTC</dd>
+<dt>Closed</dt><dd><span class="muted">open</span></dd>
+<dt>Sprint</dt><dd><span class="muted">none</span></dd>
+<dt>Release</dt><dd><a href="/projects/demo/releases/1">#1</a></dd>
+</dl><div class="toolbar"><button type="button" class="secondary" hx-get="/projects/demo/workitems/10/edit" hx-target="closest .wi-summary" hx-swap="outerHTML">Edit</button><form hx-post="/projects/demo/workitems/10/close" hx-target="closest .wi-summary" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<button type="submit">Close</button>
+</form><details class="confirm">
+<summary>Delete</summary>
+<form hx-delete="/projects/demo/workitems/10" hx-target="closest .wi-summary" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<button type="submit" class="danger">Delete this Work Item</button>
+</form>
+</details></div></section><section class="wi-tags">
+<h2>Tags</h2><ul class="tags"><li><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#D63A2F"/></svg>bug</span><form hx-delete="/projects/demo/workitems/10/tags/1" hx-target="closest .wi-tags" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<button type="submit" class="link">Remove</button>
+</form></li></ul><details class="tag-apply">
+<summary>Apply a tag</summary>
+<ul class="tags"><li><form hx-put="/projects/demo/workitems/10/tags/2" hx-target="closest .wi-tags" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<button type="submit" class="link"><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#007ACC"/></svg>priority::high</span></button>
+</form></li><li><form hx-put="/projects/demo/workitems/10/tags/3" hx-target="closest .wi-tags" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<button type="submit" class="link"><span class="tag">frontend</span></button>
+</form></li></ul>
+</details></section><section class="wi-blocks">
+<h2>Blocking links</h2>
+<h3>Blocked by</h3><ul><li><a href="/projects/demo/workitems/12">#12</a><form hx-delete="/projects/demo/workitems/12/blocks/10" hx-target="closest .wi-blocks" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<button type="submit" class="link">Remove</button>
+</form></li></ul><form method="post" data-block-url="/projects/demo/workitems/{id}/blocks/10" data-block-role="blocked" hx-target="closest .wi-blocks" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<label for="wi-blocked-by-10">Blocking Issue id</label>
+<input type="text" id="wi-blocked-by-10" name="wiid" inputmode="numeric">
+<button type="submit" class="secondary">Add</button>
+</form><h3>Blocks</h3><p class="muted">None.</p><form method="post" data-block-url="/projects/demo/workitems/10/blocks/{blocked_id}" data-block-role="blocker" hx-target="closest .wi-blocks" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<label for="wi-blocks-10">Blocked Work Item id</label>
+<input type="text" id="wi-blocks-10" name="wiid" inputmode="numeric">
+<button type="submit" class="secondary">Add</button>
+</form></section><section class="wi-children">
+<h2>Children</h2>
+<table class="workitems">
+<thead><tr><th>Id</th><th>Kind</th><th>Title</th><th>Parent</th><th>Sprint</th><th>Release</th><th>Planned start</th><th>Planned end</th><th>State</th><th>Closed</th></tr></thead>
+<tbody><tr>
+<td>#11</td>
+<td>userstory</td>
+<td><a href="/projects/demo/workitems/11">As a user I can see my projects</a></td>
+<td><a href="/projects/demo/workitems/10">#10</a> feature</td>
+<td><a href="/projects/demo/sprints/2">#2</a></td>
+<td><a href="/projects/demo/releases/1">#1</a></td>
+<td>2026-12-01</td>
+<td></td>
+<td>open</td>
+<td></td>
+</tr></tbody>
+</table>
+</section><section class="comments" id="comments">
+<h2>Comments</h2>
+<ol class="comments" id="comment-list"><li class="comment" id="comment-1">
+<p class="comment-meta"><span class="badge">DECISION</span> <span class="user">Ana Silva</span> <span class="muted">2026-11-30 14:05:09 UTC</span></p>
+<div class="comment-text">Use the authorization code flow.</div><div class="toolbar"><button type="button" class="secondary" hx-get="/projects/demo/comments/1/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><details class="confirm">
+<summary>Delete</summary>
+<form hx-delete="/projects/demo/comments/1" hx-target="closest li" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<button type="submit" class="danger">Delete this comment</button>
+</form>
+</details></div></li><li class="comment" id="comment-2">
+<p class="comment-meta"><span class="badge">TEST</span> <span class="user">Rui Costa</span> <span class="muted">2026-11-30 14:05:09 UTC</span> <span class="muted">(edited 2026-12-01 08:00:00 UTC)</span></p>
+<div class="comment-text">All tests pass.</div></li><li class="pager"><button type="button" class="secondary" hx-get="/projects/demo/workitems/10/comments" hx-vals='{"after": "2"}' hx-target="closest li" hx-swap="outerHTML">Load more</button><span class="htmx-indicator muted"> Loading…</span></li></ol><p class="toolbar"><button type="button" hx-get="/projects/demo/workitems/10/comments/new" hx-target="#comment-form-slot" hx-swap="innerHTML">New comment</button></p>
+<div id="comment-form-slot"></div></section></main>
+</body>
+</html>

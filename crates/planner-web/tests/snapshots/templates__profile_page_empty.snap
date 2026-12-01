@@ -1,0 +1,44 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="csrf-token" content="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<meta name="htmx-config" content="includeIndicatorCSS:false">
+<title>Your profile - planner</title><link rel="stylesheet" href="/static/planner.HASH.css"><script src="/static/htmx-4.0.2.min.HASH.js" defer></script><script src="/static/Sortable-1.15.7.min.HASH.js" defer></script><script src="/static/planner.HASH.js" defer></script></head>
+<body hx-headers:inherited='{"X-CSRF-Token": "dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM"}'>
+<header class="site-header">
+<a class="brand" href="/">planner</a><nav class="nav-user" aria-label="Account">
+<ul class="nav">
+<li><a href="/profile">Profile</a></li>
+<li><a href="/tokens">CLI tokens</a></li>
+</ul>
+</nav><span class="caller"><span class="user">User #1</span></span>
+<form method="post" action="/auth/logout">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<button type="submit" class="link">Sign out</button>
+</form>
+</header><main>
+<div id="errors" aria-live="polite"></div><h1>Your profile</h1><section class="profile">
+<dl>
+<dt>Name</dt>
+<dd><span class="muted">not set</span></dd>
+<dt>E-mail</dt>
+<dd><span class="muted">not set</span></dd>
+<dt>Display name</dt>
+<dd><span class="muted">not set</span></dd>
+</dl>
+<p class="toolbar"><button type="button" class="secondary" hx-get="/profile/edit" hx-target="closest .profile" hx-swap="outerHTML">Edit</button></p>
+</section><section class="photo">
+<h2>Photo</h2><p class="muted">No photo</p><form hx-put="/profile/photo" enctype="multipart/form-data" hx-target="closest .photo" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<label for="photo-file-1">New photo</label>
+<input type="file" id="photo-file-1" name="photo" accept="image/png,image/jpeg,image/webp">
+<button type="submit">Upload</button>
+</form></section></main>
+</body>
+</html>

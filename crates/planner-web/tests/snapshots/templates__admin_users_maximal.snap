@@ -1,0 +1,83 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="csrf-token" content="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<meta name="htmx-config" content="includeIndicatorCSS:false">
+<title>Users (administration) - planner</title><link rel="stylesheet" href="/static/planner.HASH.css"><script src="/static/htmx-4.0.2.min.HASH.js" defer></script><script src="/static/Sortable-1.15.7.min.HASH.js" defer></script><script src="/static/planner.HASH.js" defer></script></head>
+<body hx-headers:inherited='{"X-CSRF-Token": "dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM"}'>
+<header class="site-header">
+<a class="brand" href="/">planner</a><nav class="nav-admin" aria-label="Administration">
+<ul class="nav">
+<li><a href="/admin/projects">Projects</a></li>
+<li><a href="/admin/users">Users</a></li>
+<li><a href="/admin/audit">Audit log</a></li>
+</ul>
+</nav><nav class="nav-user" aria-label="Account">
+<ul class="nav">
+<li><a href="/profile">Profile</a></li>
+<li><a href="/tokens">CLI tokens</a></li>
+</ul>
+</nav><span class="caller"><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></span>
+<form method="post" action="/auth/logout">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<button type="submit" class="link">Sign out</button>
+</form>
+</header><main>
+<div id="errors" aria-live="polite"></div><h1>Users</h1><table class="users">
+<thead><tr><th>User</th><th>Administrator</th><th>State</th><th></th></tr></thead>
+<tbody><tr>
+<td><a href="/admin/users/9"><span class="user">User #9</span></a></td>
+<td>administrator</td>
+<td>deactivated</td>
+<td class="toolbar"><details class="confirm">
+<summary>Deactivate</summary>
+<form hx-post="/admin/users/9/deactivate" hx-target="closest tr" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<button type="submit" class="danger">Deactivate this user</button>
+</form>
+</details><form hx-post="/admin/users/9/reactivate" hx-target="closest tr" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<button type="submit">Reactivate</button>
+</form><form hx-put="/admin/users/9/admin" hx-target="closest tr" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<button type="submit" class="secondary">Make administrator</button>
+</form><details class="confirm">
+<summary>Remove administrator</summary>
+<form hx-delete="/admin/users/9/admin" hx-target="closest tr" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<button type="submit" class="danger">Remove administrator status</button>
+</form>
+</details></td>
+</tr><tr>
+<td><a href="/admin/users/1"><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></a></td>
+<td>administrator</td>
+<td>deactivated</td>
+<td class="toolbar"><details class="confirm">
+<summary>Deactivate</summary>
+<form hx-post="/admin/users/1/deactivate" hx-target="closest tr" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<button type="submit" class="danger">Deactivate this user</button>
+</form>
+</details><form hx-post="/admin/users/1/reactivate" hx-target="closest tr" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<button type="submit">Reactivate</button>
+</form><form hx-put="/admin/users/1/admin" hx-target="closest tr" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<button type="submit" class="secondary">Make administrator</button>
+</form><details class="confirm">
+<summary>Remove administrator</summary>
+<form hx-delete="/admin/users/1/admin" hx-target="closest tr" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<button type="submit" class="danger">Remove administrator status</button>
+</form>
+</details></td>
+</tr><tr class="pager"><td colspan="4"><button type="button" class="secondary" hx-get="/admin/users" hx-vals='{"after": "16777215"}' hx-target="closest tr" hx-swap="outerHTML">Load more</button><span class="htmx-indicator muted"> Loading…</span></td></tr></tbody>
+</table></main>
+</body>
+</html>

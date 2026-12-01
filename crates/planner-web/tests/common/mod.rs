@@ -1,0 +1,1533 @@
+//! Fixtures of the WEBSITE render tests, benchmarks and allocation test (testing.md T9).
+//!
+//! Domain values are built here from test code and the output types directly (task #66): no
+//! service, clock or database is involved, so every render is deterministic. Each [`World`]
+//! holds the owned outputs one template variant borrows: [`Variant::Empty`] (no optional
+//! value, empty lists, every flag false, a nameless user), [`Variant::Typical`] (a `member` of
+//! an ordinary project) and [`Variant::Maximal`] (200-code-point texts carrying an HTML
+//! payload, the fifteen comment kinds, closed and inverted cases, a closed Sprint, a released
+//! Release, a board with 50 tag columns, a nameless user, every flag true).
+
+#![allow(
+    dead_code,
+    reason = "each test binary and the benchmark use a different subset of the fixtures"
+)]
+
+use planner_business_contracts::dto::{
+    AdminUserView, AuditEntryView, BoardCardView, BoardColumnView, BoardView, CallerContext,
+    CommentView, FilterOptions, GanttAxis, GanttHistory, GanttLabel, GanttRelease, GanttRow,
+    GanttSpan, GanttSprint, GanttView, ProfileView, ProjectContext, ProjectMember, ReadableProject,
+    ReleaseOption, ReleaseView, ResultPage, SprintOption, SprintView, TokenGrantView,
+    TokenIssueChoices, TokenView, UserCard, UserRef, UserSearchResult, WorkItemDetail,
+};
+use planner_domain::entities::{
+    AuditEntry, Board, Comment, ParentRef, ProjectSettings, Release, Sprint, Tag, User, WorkItem,
+};
+use planner_domain::enums::{
+    AuditAction, BoardColumnKind, CommentKind, PlatformAuditEntity, ProjectAuditEntity, Role,
+    SprintState, TokenLevel, WorkItemKind,
+};
+use planner_domain::ids::{
+    AuditEntryId, BoardColumnId, BoardId, CommentId, ProjectId, ProjectRoleId, ReleaseId, SprintId,
+    TagId, TokenId, UserId, WorkItemId,
+};
+use planner_domain::time::{UtcDate, UtcDateTime};
+use planner_domain::values::{
+    CliDeviceId, Color, DeviceId, ExpiryDays, IdpSubject, LongText, Name200, PhotoKey, ProjectName,
+    TagName, TagValue, Title, TokenSecret,
+};
+use planner_web::templates::audit::AuditOrder;
+use planner_web::templates::boards::BoardFilters;
+use planner_web::templates::gantt::GanttFilters;
+use planner_web::templates::identity::ProfilePath;
+use planner_web::templates::work_items::WorkItemFilters;
+use time::{Date, Month, PrimitiveDateTime, Time};
+
+/// The session's synchronizer token of every fixture (base64url).
+pub const CSRF: &str = "dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM";
+
+/// Markup that must reach the output as text: it closes an attribute value and opens a script
+/// (testing.md T9, escaping).
+pub const XSS: &str = "\"'><script>alert(1)</script>";
+
+/// The payload padded with a two-byte code point to exactly `chars` code points.
+#[must_use]
+pub fn payload(chars: usize) -> String {
+    let mut text = String::from(XSS);
+    let len = XSS.chars().count();
+    text.extend(std::iter::repeat_n('é', chars.saturating_sub(len)));
+    text
+}
+
+/// The three fixtures of every template struct.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Variant {
+    Empty,
+    Typical,
+    Maximal,
+}
+
+impl Variant {
+    pub const ALL: [Self; 3] = [Self::Empty, Self::Typical, Self::Maximal];
+
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Empty => "empty",
+            Self::Typical => "typical",
+            Self::Maximal => "maximal",
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Value builders
+// ---------------------------------------------------------------------------------------------
+
+#[must_use]
+pub fn date(year: i32, month: u8, day: u8) -> UtcDate {
+    let month = Month::try_from(month).expect("fixture month");
+    UtcDate::new(Date::from_calendar_date(year, month, day).expect("fixture date"))
+}
+
+#[must_use]
+pub fn datetime(year: i32, month: u8, day: u8, hour: u8, minute: u8, second: u8) -> UtcDateTime {
+    let time = Time::from_hms(hour, minute, second).expect("fixture time");
+    UtcDateTime::from_whole_seconds(PrimitiveDateTime::new(date(year, month, day).get(), time))
+        .expect("whole seconds")
+}
+
+#[must_use]
+pub fn uid(id: u32) -> UserId {
+    UserId::new(id).expect("fixture user id")
+}
+
+#[must_use]
+pub fn wid(id: u32) -> WorkItemId {
+    WorkItemId::new(id).expect("fixture work item id")
+}
+
+#[must_use]
+pub fn user(id: u32, display: Option<&str>) -> UserRef {
+    UserRef {
+        id: uid(id),
+        display: display.map(str::to_owned),
+    }
+}
+
+#[must_use]
+pub fn title(text: &str) -> Title {
+    Title::new(text).expect("fixture title")
+}
+
+#[must_use]
+pub fn name200(text: &str) -> Name200 {
+    Name200::new(text).expect("fixture name")
+}
+
+#[must_use]
+pub fn long(text: &str) -> LongText {
+    LongText::new(text).expect("fixture text")
+}
+
+#[must_use]
+pub fn project_name(text: &str) -> ProjectName {
+    ProjectName::new(text).expect("fixture project name")
+}
+
+#[must_use]
+pub fn device() -> CliDeviceId {
+    CliDeviceId::new("Ab3dEf6hIj9kLm2nOp5qRs8t").expect("fixture device id")
+}
+
+/// A tag: `name`, optional `value`, colour and description.
+#[must_use]
+pub fn tag(
+    id: u16,
+    name: &str,
+    value: Option<&str>,
+    color: Option<u32>,
+    desc: Option<&str>,
+) -> Tag {
+    Tag {
+        id: TagId::new(id),
+        name: TagName::new(name).expect("fixture tag name"),
+        value: value.map(|v| TagValue::new(v).expect("fixture tag value")),
+        color: color.map(|c| Color::from_rgb(c).expect("fixture colour")),
+        desc: desc.map(long),
+    }
+}
+
+/// The fields of a Work Item fixture.
+#[derive(Debug, Clone)]
+pub struct Wi<'a> {
+    pub id: u32,
+    pub kind: WorkItemKind,
+    pub title: &'a str,
+    pub desc: &'a str,
+    pub parent: Option<(u32, WorkItemKind)>,
+    pub planstart: Option<UtcDate>,
+    pub planend: Option<UtcDate>,
+    pub starteddt: Option<UtcDateTime>,
+    pub closeddt: Option<UtcDateTime>,
+    pub sprint: Option<u16>,
+    pub release: Option<u16>,
+}
+
+impl Wi<'_> {
+    /// A Task with only the required fields.
+    #[must_use]
+    pub const fn minimal(id: u32, title: &str) -> Wi<'_> {
+        Wi {
+            id,
+            kind: WorkItemKind::Task,
+            title,
+            desc: "To do.",
+            parent: None,
+            planstart: None,
+            planend: None,
+            starteddt: None,
+            closeddt: None,
+            sprint: None,
+            release: None,
+        }
+    }
+
+    #[must_use]
+    pub fn build(&self) -> WorkItem {
+        WorkItem::restore(
+            wid(self.id),
+            self.kind,
+            title(self.title),
+            long(self.desc),
+            self.parent
+                .map(|(id, kind)| ParentRef { id: wid(id), kind }),
+            self.planstart,
+            self.planend,
+            self.starteddt,
+            self.closeddt,
+            self.sprint.map(SprintId::new),
+            self.release.map(ReleaseId::new),
+        )
+    }
+}
+
+#[must_use]
+pub fn sprint(
+    id: u16,
+    name: &str,
+    goal: Option<&str>,
+    start: UtcDate,
+    end: UtcDate,
+    state: SprintState,
+) -> Sprint {
+    Sprint::restore(
+        SprintId::new(id),
+        name200(name),
+        goal.map(long),
+        start,
+        end,
+        state,
+    )
+}
+
+/// A Sprint with the flags the business layer derives for a writer (business-outputs.md).
+#[must_use]
+pub fn sprint_view(sprint: Sprint, can_write: bool) -> SprintView {
+    let state = sprint.state();
+    SprintView {
+        can_edit: can_write && state != SprintState::Closed,
+        can_activate: can_write && state == SprintState::Planned,
+        can_close: can_write && state == SprintState::Active,
+        can_delete: can_write && state != SprintState::Closed,
+        sprint,
+    }
+}
+
+#[must_use]
+pub fn release(
+    id: u16,
+    name: &str,
+    desc: Option<&str>,
+    plandt: Option<UtcDate>,
+    releaseddt: Option<UtcDate>,
+) -> Release {
+    Release::restore(
+        ReleaseId::new(id),
+        name200(name),
+        desc.map(long),
+        plandt,
+        releaseddt,
+    )
+}
+
+/// A Release with the flags the business layer derives for a writer (business-outputs.md).
+#[must_use]
+pub fn release_view(release: Release, can_write: bool) -> ReleaseView {
+    let open = can_write && release.releaseddt().is_none();
+    ReleaseView {
+        release,
+        can_edit: open,
+        can_release: open,
+        can_delete: open,
+    }
+}
+
+#[must_use]
+pub fn comment(
+    id: u32,
+    wiid: u32,
+    kind: CommentKind,
+    text: &str,
+    author: u32,
+    edited: Option<UtcDateTime>,
+) -> Comment {
+    Comment::restore(
+        CommentId::new(id),
+        wid(wiid),
+        kind,
+        long(text),
+        uid(author),
+        datetime(2026, 11, 30, 14, 5, 9),
+        edited,
+    )
+}
+
+/// A board with the tag columns of `tags`, in order; column ids from `first_column`.
+#[must_use]
+pub fn board(id: u16, name: &str, tags: &[Tag], first_column: u16) -> Board {
+    let open = BoardColumnId::new(first_column);
+    let columns = tags.iter().zip(0_u16..).map(|(t, i)| {
+        (
+            BoardColumnId::new(first_column + 1 + i),
+            t.id,
+            u8::try_from(i).expect("position"),
+        )
+    });
+    let closed = BoardColumnId::new(first_column + 1 + u16::try_from(tags.len()).expect("len"));
+    Board::restore(BoardId::new(id), name200(name), open, columns, closed).expect("fixture board")
+}
+
+/// The board read of `board`, every column holding `cards`.
+#[must_use]
+pub fn board_view(
+    board: &Board,
+    tags: &[Tag],
+    cards: &ResultPage<BoardCardView, WorkItemId>,
+    can_move: bool,
+) -> BoardView {
+    let columns = board
+        .columns()
+        .iter()
+        .map(|column| BoardColumnView {
+            id: column.id,
+            kind: column.kind,
+            tag: match column.kind {
+                BoardColumnKind::Tag(id) => tags.iter().find(|t| t.id == id).cloned(),
+                BoardColumnKind::Open | BoardColumnKind::Closed => None,
+            },
+            cards: cards.clone(),
+        })
+        .collect();
+    BoardView {
+        id: board.id,
+        name: board.name.clone(),
+        columns,
+        can_move,
+    }
+}
+
+#[must_use]
+pub fn audit_entry<E: Copy>(
+    id: u32,
+    user: u32,
+    deviceid: DeviceId,
+    action: AuditAction,
+    entity: E,
+    entityid: u32,
+) -> AuditEntry<E> {
+    AuditEntry::restore(
+        AuditEntryId::new(id),
+        datetime(2026, 11, 30, 14, 5, 9),
+        uid(user),
+        deviceid,
+        action,
+        entity,
+        entityid,
+    )
+}
+
+#[must_use]
+pub fn profile_user(
+    id: u32,
+    name: Option<&str>,
+    email: Option<&str>,
+    display: Option<&str>,
+) -> User {
+    User::restore(
+        uid(id),
+        IdpSubject::new("idp-subject-never-rendered").expect("fixture subject"),
+        name.map(str::to_owned),
+        email.map(str::to_owned),
+        display.map(name200),
+        Some(PhotoKey::new([7; 16])),
+        false,
+        false,
+    )
+}
+
+#[must_use]
+pub fn secret() -> TokenSecret {
+    TokenSecret::new("plnr_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcde").expect("fixture secret")
+}
+
+#[must_use]
+pub fn span(from: u32, to: u32, inverted: bool) -> GanttSpan {
+    GanttSpan { from, to, inverted }
+}
+
+/// A Gantt row with only its id and title; the test sets the marks.
+#[must_use]
+pub fn gantt_row(id: u32, text: &str) -> GanttRow {
+    GanttRow {
+        wiid: wid(id),
+        title: title(text),
+        plan: None,
+        plan_marker: None,
+        history: None,
+        close_marker: None,
+    }
+}
+
+#[must_use]
+pub const fn history(from: u32, to: u32, inverted: bool, open: bool) -> GanttHistory {
+    GanttHistory {
+        span: GanttSpan { from, to, inverted },
+        open,
+    }
+}
+
+/// The axis of `days` days from `start`, with the month labels the business layer computes.
+#[must_use]
+pub fn axis(start: UtcDate, days: u32) -> GanttAxis {
+    let mut month_labels = Vec::new();
+    let mut day = start.get();
+    for offset in 0..days {
+        if day.day() == 1 {
+            month_labels.push(GanttLabel {
+                day: offset,
+                date: UtcDate::new(day),
+            });
+        }
+        day = day.next_day().expect("date in range");
+    }
+    GanttAxis {
+        start,
+        days,
+        month_labels,
+    }
+}
+
+#[must_use]
+pub fn gantt_sprint(id: u16, name: &str, span: GanttSpan) -> GanttSprint {
+    GanttSprint {
+        id: SprintId::new(id),
+        name: name200(name),
+        span,
+    }
+}
+
+#[must_use]
+pub fn gantt_release(
+    id: u16,
+    name: &str,
+    planned: Option<u32>,
+    released: Option<u32>,
+) -> GanttRelease {
+    GanttRelease {
+        id: ReleaseId::new(id),
+        name: name200(name),
+        planned,
+        released,
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Worlds
+// ---------------------------------------------------------------------------------------------
+
+/// The owned outputs one variant of every template borrows.
+#[derive(Debug)]
+pub struct World {
+    pub variant: Variant,
+    pub caller: CallerContext,
+    pub project: ProjectContext,
+    pub settings: ProjectSettings,
+    pub projects: ResultPage<ReadableProject, ProjectId>,
+    pub project_item: ReadableProject,
+    pub members: ResultPage<ProjectMember, ProjectRoleId>,
+    pub member: ProjectMember,
+    pub search: UserSearchResult,
+    pub search_multiple: bool,
+    pub work_items: ResultPage<WorkItem, WorkItemId>,
+    pub work_item: WorkItem,
+    /// The edited Work Item of the form: `None` (create form) for the empty variant.
+    pub edited: Option<WorkItem>,
+    pub options: FilterOptions,
+    pub wi_filters: WorkItemFilters,
+    pub detail: WorkItemDetail,
+    pub children: ResultPage<WorkItem, WorkItemId>,
+    pub comments: ResultPage<CommentView, CommentId>,
+    pub comment_view: CommentView,
+    pub tags: Vec<Tag>,
+    pub tag: Tag,
+    pub edited_tag: Option<Tag>,
+    pub boards: Vec<Board>,
+    pub board: Board,
+    pub board_view: BoardView,
+    pub board_filters: BoardFilters,
+    pub card: BoardCardView,
+    pub column_cards: ResultPage<BoardCardView, WorkItemId>,
+    pub sprints: ResultPage<SprintView, SprintId>,
+    pub sprint_view: SprintView,
+    pub edited_sprint: Option<Sprint>,
+    pub releases: ResultPage<ReleaseView, ReleaseId>,
+    pub release_view: ReleaseView,
+    pub edited_release: Option<Release>,
+    pub project_audit: ResultPage<AuditEntryView<ProjectAuditEntity>, AuditEntryId>,
+    pub platform_audit: ResultPage<AuditEntryView<PlatformAuditEntity>, AuditEntryId>,
+    pub audit_order: AuditOrder,
+    pub tokens: ResultPage<TokenView, TokenId>,
+    pub token: TokenView,
+    pub choices: TokenIssueChoices,
+    pub secret: TokenSecret,
+    pub admin_users: ResultPage<AdminUserView, UserId>,
+    pub admin_user: AdminUserView,
+    pub profile: ProfileView,
+    pub profile_path: ProfilePath,
+    pub user_card: UserCard,
+    pub error_status: u16,
+    pub error_code: &'static str,
+    pub error_requirement: Option<&'static str>,
+    pub gantt: GanttView,
+    pub gantt_filters: GanttFilters,
+}
+
+impl World {
+    #[must_use]
+    pub fn new(variant: Variant) -> Self {
+        match variant {
+            Variant::Empty => empty(),
+            Variant::Typical => typical(),
+            Variant::Maximal => maximal(),
+        }
+    }
+}
+
+const fn empty_page<T, K>() -> ResultPage<T, K> {
+    ResultPage {
+        items: Vec::new(),
+        next: None,
+    }
+}
+
+#[allow(clippy::too_many_lines, reason = "fixture data: one field per output")]
+fn empty() -> World {
+    let work_item = Wi::minimal(1, "A").build();
+    let closed_sprint = sprint(
+        1,
+        "S",
+        None,
+        date(2026, 11, 2),
+        date(2026, 11, 15),
+        SprintState::Closed,
+    );
+    let released = release(1, "R", None, None, Some(date(2026, 11, 30)));
+    let tag0 = tag(1, "t", None, None, None);
+    let board0 = board(1, "B", &[], 1);
+    let cards = empty_page();
+    World {
+        variant: Variant::Empty,
+        caller: CallerContext {
+            user: user(1, None),
+            is_admin: false,
+            csrf_token: CSRF.to_owned(),
+        },
+        project: ProjectContext {
+            name: project_name("demo"),
+            role: Some(Role::Viewer),
+            can_write: false,
+            can_manage_settings: false,
+        },
+        settings: ProjectSettings { desc: None },
+        projects: empty_page(),
+        project_item: ReadableProject {
+            name: project_name("demo"),
+            role: None,
+        },
+        members: empty_page(),
+        member: ProjectMember {
+            user: user(2, None),
+            role: Role::Viewer,
+        },
+        search: UserSearchResult {
+            items: Vec::new(),
+            more: false,
+        },
+        search_multiple: false,
+        work_items: empty_page(),
+        work_item: work_item.clone(),
+        edited: None,
+        options: FilterOptions {
+            sprints: Vec::new(),
+            releases: Vec::new(),
+        },
+        wi_filters: WorkItemFilters::default(),
+        detail: WorkItemDetail {
+            item: work_item,
+            tags: Vec::new(),
+            blocked_by: Vec::new(),
+            blocks: Vec::new(),
+            can_close: false,
+            can_reopen: false,
+        },
+        children: empty_page(),
+        comments: empty_page(),
+        comment_view: CommentView {
+            comment: comment(1, 1, CommentKind::Note, "N", 2, None),
+            author: user(2, None),
+            can_edit: false,
+            can_delete: false,
+        },
+        tags: Vec::new(),
+        tag: tag0,
+        edited_tag: None,
+        boards: Vec::new(),
+        board_view: board_view(&board0, &[], &cards, false),
+        board: board0,
+        board_filters: BoardFilters::default(),
+        card: BoardCardView {
+            item: Wi::minimal(1, "A").build(),
+            tags: Vec::new(),
+        },
+        column_cards: cards,
+        sprints: empty_page(),
+        sprint_view: sprint_view(closed_sprint, false),
+        edited_sprint: None,
+        releases: empty_page(),
+        release_view: release_view(released, false),
+        edited_release: None,
+        project_audit: empty_page(),
+        platform_audit: empty_page(),
+        audit_order: AuditOrder::Asc,
+        tokens: empty_page(),
+        token: TokenView {
+            id: TokenId::new(1).expect("token id"),
+            deviceid: device(),
+            issueddt: datetime(2026, 11, 1, 0, 0, 0),
+            expiresdt: datetime(2026, 12, 1, 0, 0, 0),
+            revoked: true,
+            expired: false,
+            grants: Vec::new(),
+            can_revoke: false,
+        },
+        choices: TokenIssueChoices {
+            projects: Vec::new(),
+            default_expiry: ExpiryDays::DEFAULT,
+        },
+        secret: secret(),
+        admin_users: empty_page(),
+        admin_user: AdminUserView {
+            user: user(2, None),
+            is_admin: false,
+            is_deactivated: false,
+            can_deactivate: false,
+            can_reactivate: false,
+            can_grant_admin: false,
+            can_remove_admin: false,
+        },
+        profile: ProfileView {
+            user: profile_user(1, None, None, None),
+            has_photo: false,
+        },
+        profile_path: ProfilePath::Own,
+        user_card: UserCard {
+            user: user(2, None),
+            has_photo: false,
+        },
+        error_status: 404,
+        error_code: "NOT_FOUND",
+        error_requirement: None,
+        gantt: GanttView {
+            axis: None,
+            rows: Vec::new(),
+            sprints: Vec::new(),
+            releases: Vec::new(),
+        },
+        gantt_filters: GanttFilters::default(),
+    }
+}
+
+#[allow(clippy::too_many_lines, reason = "fixture data: one field per output")]
+fn typical() -> World {
+    let tags = vec![
+        tag(1, "bug", None, Some(0x00d6_3a2f), Some("A defect to fix.")),
+        tag(2, "priority", Some("high"), Some(0x0000_7acc), None),
+        tag(3, "frontend", None, None, None),
+    ];
+    let work_items: Vec<WorkItem> = vec![
+        Wi {
+            id: 10,
+            kind: WorkItemKind::Feature,
+            title: "Sign-in with the identity provider",
+            desc: "Users sign in through OIDC.",
+            parent: Some((2, WorkItemKind::Epic)),
+            planstart: Some(date(2026, 12, 1)),
+            planend: Some(date(2026, 12, 12)),
+            starteddt: Some(datetime(2026, 12, 1, 9, 0, 0)),
+            closeddt: None,
+            sprint: None,
+            release: Some(1),
+        }
+        .build(),
+        Wi {
+            id: 11,
+            kind: WorkItemKind::UserStory,
+            title: "As a user I can see my projects",
+            desc: "The project list.",
+            parent: Some((10, WorkItemKind::Feature)),
+            planstart: Some(date(2026, 12, 1)),
+            planend: None,
+            starteddt: None,
+            closeddt: None,
+            sprint: Some(2),
+            release: Some(1),
+        }
+        .build(),
+        Wi {
+            id: 12,
+            kind: WorkItemKind::Defect,
+            title: "Logout keeps the session",
+            desc: "The session row is not deleted.",
+            parent: None,
+            planstart: None,
+            planend: None,
+            starteddt: Some(datetime(2026, 11, 29, 8, 30, 0)),
+            closeddt: Some(datetime(2026, 11, 30, 14, 5, 9)),
+            sprint: Some(2),
+            release: None,
+        }
+        .build(),
+    ];
+    let detail_item = work_items[0].clone();
+    let card_page = ResultPage {
+        items: vec![
+            BoardCardView {
+                item: work_items[0].clone(),
+                tags: vec![tags[0].clone(), tags[1].clone()],
+            },
+            BoardCardView {
+                item: work_items[1].clone(),
+                tags: Vec::new(),
+            },
+        ],
+        next: Some(wid(11)),
+    };
+    let board0 = board(1, "Delivery", &tags[..2], 1);
+    let sprints = vec![
+        sprint(
+            3,
+            "Sprint 3",
+            Some("Finish sign-in."),
+            date(2026, 11, 30),
+            date(2026, 12, 13),
+            SprintState::Planned,
+        ),
+        sprint(
+            2,
+            "Sprint 2",
+            Some("Project list."),
+            date(2026, 11, 16),
+            date(2026, 11, 29),
+            SprintState::Active,
+        ),
+    ];
+    let releases = vec![
+        release(
+            1,
+            "1.0.0",
+            Some("First release."),
+            Some(date(2026, 12, 15)),
+            None,
+        ),
+        release(
+            2,
+            "0.9.0",
+            None,
+            Some(date(2026, 11, 20)),
+            Some(date(2026, 11, 21)),
+        ),
+    ];
+    let project = ProjectContext {
+        name: project_name("demo"),
+        role: Some(Role::Member),
+        can_write: true,
+        can_manage_settings: false,
+    };
+    let comment_views = vec![
+        CommentView {
+            comment: comment(
+                1,
+                10,
+                CommentKind::Decision,
+                "Use the authorization code flow.",
+                2,
+                None,
+            ),
+            author: user(2, Some("Ana Silva")),
+            can_edit: true,
+            can_delete: true,
+        },
+        CommentView {
+            comment: comment(
+                2,
+                10,
+                CommentKind::Test,
+                "All tests pass.",
+                3,
+                Some(datetime(2026, 12, 1, 8, 0, 0)),
+            ),
+            author: user(3, Some("Rui Costa")),
+            can_edit: false,
+            can_delete: false,
+        },
+    ];
+    World {
+        variant: Variant::Typical,
+        caller: CallerContext {
+            user: user(2, Some("Ana Silva")),
+            is_admin: false,
+            csrf_token: CSRF.to_owned(),
+        },
+        settings: ProjectSettings {
+            desc: Some(long("The planner project.\nScrum and Kanban.")),
+        },
+        projects: ResultPage {
+            items: vec![
+                ReadableProject {
+                    name: project_name("demo"),
+                    role: Some(Role::Member),
+                },
+                ReadableProject {
+                    name: project_name("website"),
+                    role: Some(Role::Owner),
+                },
+                ReadableProject {
+                    name: project_name("ops"),
+                    role: Some(Role::Viewer),
+                },
+            ],
+            next: Some(ProjectId::new(3)),
+        },
+        project_item: ReadableProject {
+            name: project_name("website"),
+            role: Some(Role::Owner),
+        },
+        members: ResultPage {
+            items: vec![
+                ProjectMember {
+                    user: user(2, Some("Ana Silva")),
+                    role: Role::Owner,
+                },
+                ProjectMember {
+                    user: user(3, Some("Rui Costa")),
+                    role: Role::Member,
+                },
+            ],
+            next: Some(ProjectRoleId::new(2).expect("role id")),
+        },
+        member: ProjectMember {
+            user: user(3, Some("Rui Costa")),
+            role: Role::Member,
+        },
+        search: UserSearchResult {
+            items: vec![user(3, Some("Rui Costa")), user(4, Some("Rita Lopes"))],
+            more: false,
+        },
+        search_multiple: false,
+        work_item: work_items[2].clone(),
+        edited: Some(work_items[1].clone()),
+        options: FilterOptions {
+            sprints: sprints
+                .iter()
+                .map(|s| SprintOption {
+                    id: s.id,
+                    name: s.name().clone(),
+                })
+                .collect(),
+            releases: releases
+                .iter()
+                .map(|r| ReleaseOption {
+                    id: r.id,
+                    name: r.name().clone(),
+                })
+                .collect(),
+        },
+        wi_filters: WorkItemFilters {
+            sprint: Some(SprintId::new(2)),
+            release: None,
+            parent: None,
+        },
+        detail: WorkItemDetail {
+            item: detail_item,
+            tags: vec![tags[0].clone()],
+            blocked_by: vec![wid(12)],
+            blocks: Vec::new(),
+            can_close: true,
+            can_reopen: false,
+        },
+        children: ResultPage {
+            items: vec![work_items[1].clone()],
+            next: None,
+        },
+        comments: ResultPage {
+            items: comment_views.clone(),
+            next: Some(CommentId::new(2)),
+        },
+        comment_view: comment_views[0].clone(),
+        work_items: ResultPage {
+            items: work_items,
+            next: Some(wid(12)),
+        },
+        tag: tags[1].clone(),
+        edited_tag: Some(tags[0].clone()),
+        boards: vec![board0.clone(), board(2, "Support", &tags[2..], 10)],
+        board_view: board_view(&board0, &tags, &card_page, true),
+        board: board0,
+        tags,
+        board_filters: BoardFilters {
+            sprint: Some(SprintId::new(2)),
+            release: None,
+        },
+        card: card_page.items[0].clone(),
+        column_cards: card_page,
+        sprint_view: sprint_view(sprints[0].clone(), true),
+        edited_sprint: Some(sprints[0].clone()),
+        sprints: ResultPage {
+            items: sprints.into_iter().map(|s| sprint_view(s, true)).collect(),
+            next: Some(SprintId::new(2)),
+        },
+        release_view: release_view(releases[0].clone(), true),
+        edited_release: Some(releases[0].clone()),
+        releases: ResultPage {
+            items: releases
+                .into_iter()
+                .map(|r| release_view(r, true))
+                .collect(),
+            next: None,
+        },
+        project_audit: ResultPage {
+            items: vec![
+                AuditEntryView {
+                    entry: audit_entry(
+                        1,
+                        2,
+                        DeviceId::Gui,
+                        AuditAction::Create,
+                        ProjectAuditEntity::WorkItem,
+                        123,
+                    ),
+                    user: user(2, Some("Ana Silva")),
+                },
+                AuditEntryView {
+                    entry: audit_entry(
+                        2,
+                        3,
+                        DeviceId::Device(device()),
+                        AuditAction::Modify,
+                        ProjectAuditEntity::Comment,
+                        7,
+                    ),
+                    user: user(3, Some("Rui Costa")),
+                },
+            ],
+            next: Some(AuditEntryId::new(2)),
+        },
+        platform_audit: ResultPage {
+            items: vec![AuditEntryView {
+                entry: audit_entry(
+                    1,
+                    1,
+                    DeviceId::Gui,
+                    AuditAction::Create,
+                    PlatformAuditEntity::Project,
+                    1,
+                ),
+                user: user(1, Some("Admin")),
+            }],
+            next: None,
+        },
+        audit_order: AuditOrder::Desc,
+        tokens: ResultPage {
+            items: vec![TokenView {
+                id: TokenId::new(5).expect("token id"),
+                deviceid: device(),
+                issueddt: datetime(2026, 11, 30, 14, 5, 9),
+                expiresdt: datetime(2026, 12, 30, 14, 5, 9),
+                revoked: false,
+                expired: false,
+                grants: vec![TokenGrantView {
+                    project: project_name("demo"),
+                    level: TokenLevel::ReadWrite,
+                }],
+                can_revoke: true,
+            }],
+            next: Some(TokenId::new(5).expect("token id")),
+        },
+        token: TokenView {
+            id: TokenId::new(5).expect("token id"),
+            deviceid: device(),
+            issueddt: datetime(2026, 11, 30, 14, 5, 9),
+            expiresdt: datetime(2026, 12, 30, 14, 5, 9),
+            revoked: false,
+            expired: false,
+            grants: vec![
+                TokenGrantView {
+                    project: project_name("demo"),
+                    level: TokenLevel::ReadWrite,
+                },
+                TokenGrantView {
+                    project: project_name("ops"),
+                    level: TokenLevel::Read,
+                },
+            ],
+            can_revoke: true,
+        },
+        choices: TokenIssueChoices {
+            projects: vec![project_name("demo"), project_name("ops")],
+            default_expiry: ExpiryDays::DEFAULT,
+        },
+        secret: secret(),
+        admin_users: ResultPage {
+            items: vec![
+                AdminUserView {
+                    user: user(1, Some("Admin")),
+                    is_admin: true,
+                    is_deactivated: false,
+                    can_deactivate: true,
+                    can_reactivate: false,
+                    can_grant_admin: false,
+                    can_remove_admin: true,
+                },
+                AdminUserView {
+                    user: user(3, Some("Rui Costa")),
+                    is_admin: false,
+                    is_deactivated: false,
+                    can_deactivate: true,
+                    can_reactivate: false,
+                    can_grant_admin: true,
+                    can_remove_admin: false,
+                },
+            ],
+            next: Some(uid(3)),
+        },
+        admin_user: AdminUserView {
+            user: user(3, Some("Rui Costa")),
+            is_admin: false,
+            is_deactivated: false,
+            can_deactivate: true,
+            can_reactivate: false,
+            can_grant_admin: true,
+            can_remove_admin: false,
+        },
+        profile: ProfileView {
+            user: profile_user(2, Some("Ana Silva"), Some("ana@example.com"), Some("Ana")),
+            has_photo: true,
+        },
+        profile_path: ProfilePath::Own,
+        user_card: UserCard {
+            user: user(3, Some("Rui Costa")),
+            has_photo: true,
+        },
+        error_status: 409,
+        error_code: "SPRINT_ALREADY_ACTIVE",
+        error_requirement: Some("FR-SPR-008"),
+        gantt: GanttView {
+            axis: Some(axis(date(2026, 11, 16), 30)),
+            rows: vec![
+                GanttRow {
+                    plan: Some(span(15, 26, false)),
+                    history: Some(history(15, 15, false, true)),
+                    ..gantt_row(10, "Sign-in with the identity provider")
+                },
+                GanttRow {
+                    plan_marker: Some(15),
+                    ..gantt_row(11, "As a user I can see my projects")
+                },
+                GanttRow {
+                    history: Some(history(13, 14, false, false)),
+                    ..gantt_row(12, "Logout keeps the session")
+                },
+            ],
+            sprints: vec![
+                gantt_sprint(2, "Sprint 2", span(0, 13, false)),
+                gantt_sprint(3, "Sprint 3", span(14, 27, false)),
+            ],
+            releases: vec![
+                gantt_release(1, "1.0.0", Some(29), None),
+                gantt_release(2, "0.9.0", Some(4), Some(5)),
+            ],
+        },
+        gantt_filters: GanttFilters {
+            sprint: None,
+            release: Some(ReleaseId::new(1)),
+        },
+        project,
+    }
+}
+
+/// The project name of 50 characters, the maximum of FR-PRJ-005.
+#[must_use]
+pub fn long_project_name() -> ProjectName {
+    project_name(&format!("p{}", "x_9".repeat(16) + "z"))
+}
+
+#[allow(clippy::too_many_lines, reason = "fixture data: one field per output")]
+fn maximal() -> World {
+    let t200 = payload(200);
+    let text = format!("{XSS}\nSecond line of a long description.");
+    let tags: Vec<Tag> = (1..=50_u16)
+        .map(|i| {
+            let name = format!("tag-{i:02}-{}", "n".repeat(42));
+            tag(
+                i,
+                &name,
+                Some(&"v".repeat(50)),
+                Some(0x00ff_ffff - u32::from(i)),
+                Some(&text),
+            )
+        })
+        .collect();
+    let work_items: Vec<WorkItem> = (1..=10_u32)
+        .map(|i| {
+            let closed = i % 2 == 0;
+            Wi {
+                id: 100 + i,
+                kind: if i == 10 {
+                    WorkItemKind::Issue
+                } else {
+                    WorkItemKind::Task
+                },
+                title: &t200,
+                desc: &text,
+                parent: (i != 10).then_some((99, WorkItemKind::UserStory)),
+                // Inverted dates (FR-WI-014): the start is later than the end.
+                planstart: Some(date(2026, 12, 20)),
+                planend: Some(date(2026, 12, 1)),
+                starteddt: Some(datetime(2026, 12, 31, 23, 59, 59)),
+                closeddt: closed.then(|| datetime(2026, 12, 1, 0, 0, 0)),
+                sprint: (i != 10).then_some(u16::MAX),
+                release: (i != 10).then_some(u16::MAX),
+            }
+            .build()
+        })
+        .collect();
+    let all_kinds = planner_web::templates::comments::COMMENT_KINDS;
+    let comment_views: Vec<CommentView> = all_kinds
+        .iter()
+        .zip(1_u32..)
+        .map(|((kind, _), i)| CommentView {
+            comment: comment(
+                i,
+                101,
+                *kind,
+                &text,
+                if i % 2 == 0 { 9 } else { 1 },
+                Some(datetime(2026, 12, 31, 23, 59, 59)),
+            ),
+            author: if i % 2 == 0 {
+                user(9, None)
+            } else {
+                user(1, Some(XSS))
+            },
+            can_edit: true,
+            can_delete: true,
+        })
+        .collect();
+    // The card fixture carries every tag (FR-KBN-019); the board's cards carry two each, so the
+    // 52 columns stay readable in the snapshot.
+    let card = BoardCardView {
+        item: work_items[0].clone(),
+        tags: tags.clone(),
+    };
+    let cards = ResultPage {
+        items: work_items
+            .iter()
+            .take(3)
+            .map(|item| BoardCardView {
+                item: item.clone(),
+                tags: tags[..2].to_vec(),
+            })
+            .collect(),
+        next: Some(wid(103)),
+    };
+    let board0 = board(u16::MAX - 1, &t200, &tags, 100);
+    let sprints = vec![
+        sprint(
+            3,
+            &t200,
+            Some(&text),
+            date(2026, 12, 14),
+            date(2026, 12, 27),
+            SprintState::Planned,
+        ),
+        sprint(
+            2,
+            &t200,
+            Some(&text),
+            date(2026, 11, 30),
+            date(2026, 12, 13),
+            SprintState::Active,
+        ),
+        sprint(
+            1,
+            &t200,
+            Some(&text),
+            date(2026, 11, 16),
+            date(2026, 11, 29),
+            SprintState::Closed,
+        ),
+    ];
+    let releases = vec![
+        release(2, &t200, Some(&text), Some(date(2026, 12, 31)), None),
+        release(
+            1,
+            &t200,
+            Some(&text),
+            Some(date(2024, 2, 29)),
+            Some(date(2024, 3, 1)),
+        ),
+    ];
+    let name = long_project_name();
+    let projects: Vec<ProjectName> = (0..20)
+        .map(|i| project_name(&format!("project_{i:02}")))
+        .collect();
+    let nameless_admin = AdminUserView {
+        user: user(9, None),
+        is_admin: true,
+        is_deactivated: true,
+        can_deactivate: true,
+        can_reactivate: true,
+        can_grant_admin: true,
+        can_remove_admin: true,
+    };
+    World {
+        variant: Variant::Maximal,
+        caller: CallerContext {
+            user: user(1, Some(XSS)),
+            is_admin: true,
+            csrf_token: CSRF.to_owned(),
+        },
+        project: ProjectContext {
+            name: name.clone(),
+            role: None,
+            can_write: true,
+            can_manage_settings: true,
+        },
+        settings: ProjectSettings {
+            desc: Some(long(&text)),
+        },
+        projects: ResultPage {
+            items: vec![
+                ReadableProject {
+                    name: name.clone(),
+                    role: None,
+                },
+                ReadableProject {
+                    name: project_name("demo"),
+                    role: Some(Role::Owner),
+                },
+            ],
+            next: Some(ProjectId::new(u16::MAX)),
+        },
+        project_item: ReadableProject {
+            name: name.clone(),
+            role: None,
+        },
+        members: ResultPage {
+            items: vec![
+                ProjectMember {
+                    user: user(1, Some(XSS)),
+                    role: Role::Owner,
+                },
+                ProjectMember {
+                    user: user(9, None),
+                    role: Role::Viewer,
+                },
+            ],
+            next: Some(ProjectRoleId::new(16_777_215).expect("role id")),
+        },
+        member: ProjectMember {
+            user: user(9, None),
+            role: Role::Viewer,
+        },
+        search: UserSearchResult {
+            items: (1..=20)
+                .map(|i| {
+                    if i % 2 == 0 {
+                        user(i, None)
+                    } else {
+                        user(i, Some(XSS))
+                    }
+                })
+                .collect(),
+            more: true,
+        },
+        search_multiple: true,
+        work_item: work_items[1].clone(),
+        edited: Some(work_items[1].clone()),
+        options: FilterOptions {
+            sprints: sprints
+                .iter()
+                .map(|s| SprintOption {
+                    id: s.id,
+                    name: s.name().clone(),
+                })
+                .collect(),
+            releases: releases
+                .iter()
+                .map(|r| ReleaseOption {
+                    id: r.id,
+                    name: r.name().clone(),
+                })
+                .collect(),
+        },
+        wi_filters: WorkItemFilters {
+            sprint: Some(SprintId::new(2)),
+            release: Some(ReleaseId::new(1)),
+            parent: Some(wid(99)),
+        },
+        detail: WorkItemDetail {
+            item: work_items[9].clone(),
+            tags: tags[..25].to_vec(),
+            blocked_by: vec![wid(1), wid(2)],
+            blocks: vec![wid(3), wid(16_777_215)],
+            can_close: true,
+            can_reopen: true,
+        },
+        children: ResultPage {
+            items: work_items.clone(),
+            next: Some(wid(110)),
+        },
+        comments: ResultPage {
+            items: comment_views.clone(),
+            next: Some(CommentId::new(u32::MAX)),
+        },
+        comment_view: comment_views[1].clone(),
+        work_items: ResultPage {
+            items: work_items,
+            next: Some(wid(110)),
+        },
+        tag: tags[0].clone(),
+        edited_tag: Some(tags[0].clone()),
+        boards: vec![board0.clone()],
+        board_view: board_view(&board0, &tags, &cards, true),
+        board: board0,
+        board_filters: BoardFilters {
+            sprint: Some(SprintId::new(2)),
+            release: Some(ReleaseId::new(1)),
+        },
+        card,
+        column_cards: cards,
+        tags,
+        sprint_view: SprintView {
+            sprint: sprints[1].clone(),
+            can_edit: true,
+            can_activate: true,
+            can_close: true,
+            can_delete: true,
+        },
+        edited_sprint: Some(sprints[1].clone()),
+        sprints: ResultPage {
+            items: sprints.into_iter().map(|s| sprint_view(s, true)).collect(),
+            next: Some(SprintId::new(1)),
+        },
+        release_view: ReleaseView {
+            release: releases[0].clone(),
+            can_edit: true,
+            can_release: true,
+            can_delete: true,
+        },
+        edited_release: Some(releases[0].clone()),
+        releases: ResultPage {
+            items: releases
+                .into_iter()
+                .map(|r| release_view(r, true))
+                .collect(),
+            next: Some(ReleaseId::new(1)),
+        },
+        project_audit: ResultPage {
+            items: [
+                ProjectAuditEntity::WorkItem,
+                ProjectAuditEntity::Comment,
+                ProjectAuditEntity::Tag,
+                ProjectAuditEntity::Board,
+                ProjectAuditEntity::Sprint,
+                ProjectAuditEntity::Release,
+                ProjectAuditEntity::Project,
+            ]
+            .into_iter()
+            .zip(1_u32..)
+            .map(|(entity, i)| AuditEntryView {
+                entry: audit_entry(
+                    i,
+                    9,
+                    DeviceId::Device(device()),
+                    [
+                        AuditAction::Create,
+                        AuditAction::Modify,
+                        AuditAction::Delete,
+                    ][i as usize % 3],
+                    entity,
+                    16_777_215,
+                ),
+                user: if i % 2 == 0 {
+                    user(9, None)
+                } else {
+                    user(1, Some(XSS))
+                },
+            })
+            .collect(),
+            next: Some(AuditEntryId::new(u32::MAX)),
+        },
+        platform_audit: ResultPage {
+            items: [
+                PlatformAuditEntity::Project,
+                PlatformAuditEntity::User,
+                PlatformAuditEntity::Role,
+                PlatformAuditEntity::Token,
+            ]
+            .into_iter()
+            .zip(1_u32..)
+            .map(|(entity, i)| AuditEntryView {
+                entry: audit_entry(i, 9, DeviceId::Gui, AuditAction::Delete, entity, i),
+                user: user(9, None),
+            })
+            .collect(),
+            next: Some(AuditEntryId::new(4)),
+        },
+        audit_order: AuditOrder::Asc,
+        tokens: ResultPage {
+            items: vec![
+                TokenView {
+                    id: TokenId::new(16_777_215).expect("token id"),
+                    deviceid: device(),
+                    issueddt: datetime(2024, 2, 29, 0, 0, 0),
+                    expiresdt: datetime(2025, 2, 28, 23, 59, 59),
+                    revoked: false,
+                    expired: true,
+                    grants: projects
+                        .iter()
+                        .map(|p| TokenGrantView {
+                            project: p.clone(),
+                            level: TokenLevel::Read,
+                        })
+                        .collect(),
+                    can_revoke: true,
+                },
+                TokenView {
+                    id: TokenId::new(2).expect("token id"),
+                    deviceid: device(),
+                    issueddt: datetime(2026, 11, 30, 14, 5, 9),
+                    expiresdt: datetime(2027, 11, 30, 14, 5, 9),
+                    revoked: true,
+                    expired: false,
+                    grants: Vec::new(),
+                    can_revoke: false,
+                },
+            ],
+            next: Some(TokenId::new(2).expect("token id")),
+        },
+        token: TokenView {
+            id: TokenId::new(16_777_215).expect("token id"),
+            deviceid: device(),
+            issueddt: datetime(2024, 2, 29, 0, 0, 0),
+            expiresdt: datetime(2025, 2, 28, 23, 59, 59),
+            revoked: false,
+            expired: true,
+            grants: projects
+                .iter()
+                .map(|p| TokenGrantView {
+                    project: p.clone(),
+                    level: TokenLevel::ReadWrite,
+                })
+                .collect(),
+            can_revoke: true,
+        },
+        choices: TokenIssueChoices {
+            projects,
+            default_expiry: ExpiryDays::new(365).expect("expiry"),
+        },
+        secret: secret(),
+        admin_users: ResultPage {
+            items: vec![
+                nameless_admin.clone(),
+                AdminUserView {
+                    user: user(1, Some(XSS)),
+                    ..nameless_admin.clone()
+                },
+            ],
+            next: Some(uid(16_777_215)),
+        },
+        admin_user: nameless_admin,
+        profile: ProfileView {
+            user: profile_user(9, Some(XSS), Some(XSS), Some(&t200)),
+            has_photo: true,
+        },
+        profile_path: ProfilePath::Admin(uid(16_777_215)),
+        user_card: UserCard {
+            user: user(9, None),
+            has_photo: true,
+        },
+        error_status: 503,
+        error_code: "RETRY_EXHAUSTED",
+        error_requirement: Some("FR-PLT-001"),
+        gantt: maximal_gantt(&t200),
+        gantt_filters: GanttFilters {
+            sprint: Some(SprintId::new(2)),
+            release: Some(ReleaseId::new(1)),
+        },
+    }
+}
+
+/// Every mark of the chart, inverted bars included, over three months.
+fn maximal_gantt(t200: &str) -> GanttView {
+    GanttView {
+        axis: Some(axis(date(2026, 11, 16), 62)),
+        rows: vec![
+            GanttRow {
+                plan: Some(span(14, 34, true)),
+                history: Some(history(15, 45, true, false)),
+                ..gantt_row(101, t200)
+            },
+            GanttRow {
+                plan_marker: Some(20),
+                history: Some(history(20, 61, false, true)),
+                ..gantt_row(102, t200)
+            },
+            GanttRow {
+                plan: Some(span(0, 0, false)),
+                close_marker: Some(30),
+                ..gantt_row(103, t200)
+            },
+        ],
+        sprints: vec![
+            gantt_sprint(1, t200, span(0, 13, false)),
+            gantt_sprint(2, t200, span(14, 27, true)),
+        ],
+        releases: vec![
+            gantt_release(1, t200, Some(45), Some(46)),
+            gantt_release(2, t200, None, Some(61)),
+        ],
+    }
+}

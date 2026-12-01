@@ -1,0 +1,64 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="csrf-token" content="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<meta name="htmx-config" content="includeIndicatorCSS:false">
+<title>Gantt - demo - planner</title><link rel="stylesheet" href="/static/planner.HASH.css"><script src="/static/htmx-4.0.2.min.HASH.js" defer></script><script src="/static/Sortable-1.15.7.min.HASH.js" defer></script><script src="/static/planner.HASH.js" defer></script></head>
+<body hx-headers:inherited='{"X-CSRF-Token": "dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM"}'>
+<header class="site-header">
+<a class="brand" href="/">planner</a><nav class="nav-user" aria-label="Account">
+<ul class="nav">
+<li><a href="/profile">Profile</a></li>
+<li><a href="/tokens">CLI tokens</a></li>
+</ul>
+</nav><span class="caller"><span class="user">Ana Silva</span></span>
+<form method="post" action="/auth/logout">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<button type="submit" class="link">Sign out</button>
+</form>
+</header><nav class="nav-project" aria-label="Project">
+<ul class="nav">
+<li class="project-name"><a href="/projects/demo">demo</a></li>
+<li><a href="/projects/demo/workitems">Work Items</a></li>
+<li><a href="/projects/demo/boards">Boards</a></li>
+<li><a href="/projects/demo/gantt">Gantt</a></li>
+<li><a href="/projects/demo/sprints">Sprints</a></li>
+<li><a href="/projects/demo/releases">Releases</a></li>
+<li><a href="/projects/demo/tags">Tags</a></li>
+<li><a href="/projects/demo/audit">Audit log</a></li>
+<li><a href="/projects/demo/members">Members</a></li>
+</ul>
+</nav><main>
+<div id="errors" aria-live="polite"></div><h1>Gantt</h1>
+<form class="toolbar filters" method="get" action="/projects/demo/gantt">
+<label for="gantt-filter-sprint">Sprint</label>
+<select id="gantt-filter-sprint" name="sprint">
+<option value="">Any</option><option value="3">Sprint 3</option><option value="2">Sprint 2</option></select>
+<label for="gantt-filter-release">Release</label>
+<select id="gantt-filter-release" name="release">
+<option value="">Any</option><option value="1">1.0.0</option><option value="2">0.9.0</option></select>
+<button type="submit" class="secondary">Filter</button>
+</form><ul class="gantt-legend">
+<li><svg width="24" height="12" aria-hidden="true"><rect class="g-bar-plan" x="0" y="2" width="24" height="8"/></svg> Planned (planstart to planend)</li>
+<li><svg width="24" height="12" aria-hidden="true"><circle class="g-marker-plan" cx="12" cy="6" r="5"/></svg> Planned date (only one of planstart, planend)</li>
+<li><svg width="24" height="12" aria-hidden="true"><rect class="g-bar-history" x="0" y="2" width="24" height="8"/></svg> History (starteddt to closeddt)</li>
+<li><svg width="24" height="12" aria-hidden="true"><rect class="g-bar-history" x="1" y="2" width="22" height="8"/><rect class="g-open" x="1" y="2" width="22" height="8"/></svg> Still open (history up to today)</li>
+<li><svg width="24" height="12" aria-hidden="true"><rect class="g-inverted" x="1" y="2" width="22" height="8"/></svg> Dates inverted (start after end)</li>
+<li><svg width="24" height="12" aria-hidden="true"><rect class="g-marker-close" x="8" y="2" width="8" height="8"/></svg> Closed without a start (closeddt)</li>
+<li><svg width="24" height="12" aria-hidden="true"><rect class="g-sprint" x="0" y="0" width="24" height="12"/></svg> Sprint (startdt to enddt)</li>
+<li><svg width="24" height="12" aria-hidden="true"><line class="g-release-planned" x1="12" y1="0" x2="12" y2="12"/></svg> Release planned (plandt)</li>
+<li><svg width="24" height="12" aria-hidden="true"><line class="g-release-released" x1="12" y1="0" x2="12" y2="12"/></svg> Released (releaseddt)</li>
+</ul>
+<p class="muted">Dates in UTC, one column per day.</p>
+<div class="gantt">
+<svg width="432" height="68" viewBox="0 0 432 68" role="img" aria-label="Gantt chart"><line class="g-grid" x1="320" y1="0" x2="320" y2="68"/><line class="g-grid" x1="336" y1="0" x2="336" y2="68"/><line class="g-grid" x1="352" y1="0" x2="352" y2="68"/><line class="g-grid" x1="368" y1="0" x2="368" y2="68"/><line class="g-grid" x1="384" y1="0" x2="384" y2="68"/><line class="g-grid" x1="400" y1="0" x2="400" y2="68"/><line class="g-grid" x1="416" y1="0" x2="416" y2="68"/><line class="g-grid-month" x1="416" y1="0" x2="416" y2="68"/>
+<text class="g-label" x="418" y="12">2026-12-01</text><svg x="0" y="44" width="312" height="24"><text class="g-row-label" x="4" y="16">#1 Closed only</text></svg><rect class="g-marker-close" x="388" y="57" width="8" height="8"/></svg>
+</div></main>
+</body>
+</html>

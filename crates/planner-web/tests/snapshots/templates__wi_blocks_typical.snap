@@ -1,0 +1,20 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<section class="wi-blocks">
+<h2>Blocking links</h2>
+<h3>Blocked by</h3><ul><li><a href="/projects/demo/workitems/12">#12</a><form hx-delete="/projects/demo/workitems/12/blocks/10" hx-target="closest .wi-blocks" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<button type="submit" class="link">Remove</button>
+</form></li></ul><form method="post" data-block-url="/projects/demo/workitems/{id}/blocks/10" data-block-role="blocked" hx-target="closest .wi-blocks" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<label for="wi-blocked-by-10">Blocking Issue id</label>
+<input type="text" id="wi-blocked-by-10" name="wiid" inputmode="numeric">
+<button type="submit" class="secondary">Add</button>
+</form><h3>Blocks</h3><p class="muted">None.</p><form method="post" data-block-url="/projects/demo/workitems/10/blocks/{blocked_id}" data-block-role="blocker" hx-target="closest .wi-blocks" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<label for="wi-blocks-10">Blocked Work Item id</label>
+<input type="text" id="wi-blocks-10" name="wiid" inputmode="numeric">
+<button type="submit" class="secondary">Add</button>
+</form></section>

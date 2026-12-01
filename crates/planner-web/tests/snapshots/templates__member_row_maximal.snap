@@ -1,0 +1,24 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<tr>
+<td><span class="user">User #9</span></td><td>
+<form hx-patch="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/members/9" hx-trigger="change" hx-target="closest tr" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<select name="role" aria-label="Role">
+<option value="owner">owner</option>
+<option value="member">member</option>
+<option value="viewer" selected>viewer</option>
+</select>
+</form>
+</td>
+<td>
+<details class="confirm">
+<summary>Remove</summary>
+<form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/members/9" hx-target="closest tr" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<button type="submit" class="danger">Remove this member</button>
+</form>
+</details>
+</td></tr>

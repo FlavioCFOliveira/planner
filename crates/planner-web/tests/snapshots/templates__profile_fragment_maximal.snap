@@ -1,0 +1,15 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<section class="profile">
+<dl>
+<dt>Name</dt>
+<dd>&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</dd>
+<dt>E-mail</dt>
+<dd>&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</dd>
+<dt>Display name</dt>
+<dd>&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</dd>
+</dl>
+<p class="toolbar"><button type="button" class="secondary" hx-get="/admin/users/16777215/edit" hx-target="closest .profile" hx-swap="outerHTML">Edit</button></p>
+</section>

@@ -1,0 +1,10 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<tr>
+<td>t</td>
+<td></td>
+<td></td>
+<td></td>
+<td></td></tr>

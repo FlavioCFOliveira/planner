@@ -1,0 +1,7 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<li class="card" data-wiid="10">
+<p><a href="/projects/demo/workitems/10">#10</a> <span class="badge">feature</span></p>
+<p class="card-title">Sign-in with the identity provider</p><p class="tags"><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#D63A2F"/></svg>bug</span><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#007ACC"/></svg>priority::high</span></p></li>

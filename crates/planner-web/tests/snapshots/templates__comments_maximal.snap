@@ -1,0 +1,143 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<section class="comments" id="comments">
+<h2>Comments</h2>
+<ol class="comments" id="comment-list"><li class="comment" id="comment-1">
+<p class="comment-meta"><span class="badge">HYPOTHESIS</span> <span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span> <span class="muted">2026-11-30 14:05:09 UTC</span> <span class="muted">(edited 2026-12-31 23:59:59 UTC)</span></p>
+<div class="comment-text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+Second line of a long description.</div><div class="toolbar"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/1/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><details class="confirm">
+<summary>Delete</summary>
+<form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/1" hx-target="closest li" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<button type="submit" class="danger">Delete this comment</button>
+</form>
+</details></div></li><li class="comment" id="comment-2">
+<p class="comment-meta"><span class="badge">TEST</span> <span class="user">User #9</span> <span class="muted">2026-11-30 14:05:09 UTC</span> <span class="muted">(edited 2026-12-31 23:59:59 UTC)</span></p>
+<div class="comment-text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+Second line of a long description.</div><div class="toolbar"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/2/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><details class="confirm">
+<summary>Delete</summary>
+<form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/2" hx-target="closest li" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<button type="submit" class="danger">Delete this comment</button>
+</form>
+</details></div></li><li class="comment" id="comment-3">
+<p class="comment-meta"><span class="badge">FINDING</span> <span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span> <span class="muted">2026-11-30 14:05:09 UTC</span> <span class="muted">(edited 2026-12-31 23:59:59 UTC)</span></p>
+<div class="comment-text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+Second line of a long description.</div><div class="toolbar"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/3/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><details class="confirm">
+<summary>Delete</summary>
+<form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/3" hx-target="closest li" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<button type="submit" class="danger">Delete this comment</button>
+</form>
+</details></div></li><li class="comment" id="comment-4">
+<p class="comment-meta"><span class="badge">DECISION</span> <span class="user">User #9</span> <span class="muted">2026-11-30 14:05:09 UTC</span> <span class="muted">(edited 2026-12-31 23:59:59 UTC)</span></p>
+<div class="comment-text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+Second line of a long description.</div><div class="toolbar"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/4/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><details class="confirm">
+<summary>Delete</summary>
+<form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/4" hx-target="closest li" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<button type="submit" class="danger">Delete this comment</button>
+</form>
+</details></div></li><li class="comment" id="comment-5">
+<p class="comment-meta"><span class="badge">PROGRESS</span> <span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span> <span class="muted">2026-11-30 14:05:09 UTC</span> <span class="muted">(edited 2026-12-31 23:59:59 UTC)</span></p>
+<div class="comment-text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+Second line of a long description.</div><div class="toolbar"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/5/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><details class="confirm">
+<summary>Delete</summary>
+<form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/5" hx-target="closest li" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<button type="submit" class="danger">Delete this comment</button>
+</form>
+</details></div></li><li class="comment" id="comment-6">
+<p class="comment-meta"><span class="badge">UPDATE</span> <span class="user">User #9</span> <span class="muted">2026-11-30 14:05:09 UTC</span> <span class="muted">(edited 2026-12-31 23:59:59 UTC)</span></p>
+<div class="comment-text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+Second line of a long description.</div><div class="toolbar"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/6/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><details class="confirm">
+<summary>Delete</summary>
+<form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/6" hx-target="closest li" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<button type="submit" class="danger">Delete this comment</button>
+</form>
+</details></div></li><li class="comment" id="comment-7">
+<p class="comment-meta"><span class="badge">NOTE</span> <span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span> <span class="muted">2026-11-30 14:05:09 UTC</span> <span class="muted">(edited 2026-12-31 23:59:59 UTC)</span></p>
+<div class="comment-text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+Second line of a long description.</div><div class="toolbar"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/7/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><details class="confirm">
+<summary>Delete</summary>
+<form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/7" hx-target="closest li" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<button type="submit" class="danger">Delete this comment</button>
+</form>
+</details></div></li><li class="comment" id="comment-8">
+<p class="comment-meta"><span class="badge">QUESTION</span> <span class="user">User #9</span> <span class="muted">2026-11-30 14:05:09 UTC</span> <span class="muted">(edited 2026-12-31 23:59:59 UTC)</span></p>
+<div class="comment-text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+Second line of a long description.</div><div class="toolbar"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/8/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><details class="confirm">
+<summary>Delete</summary>
+<form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/8" hx-target="closest li" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<button type="submit" class="danger">Delete this comment</button>
+</form>
+</details></div></li><li class="comment" id="comment-9">
+<p class="comment-meta"><span class="badge">FOLLOW-UP</span> <span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span> <span class="muted">2026-11-30 14:05:09 UTC</span> <span class="muted">(edited 2026-12-31 23:59:59 UTC)</span></p>
+<div class="comment-text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+Second line of a long description.</div><div class="toolbar"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/9/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><details class="confirm">
+<summary>Delete</summary>
+<form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/9" hx-target="closest li" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<button type="submit" class="danger">Delete this comment</button>
+</form>
+</details></div></li><li class="comment" id="comment-10">
+<p class="comment-meta"><span class="badge">BLOCKER</span> <span class="user">User #9</span> <span class="muted">2026-11-30 14:05:09 UTC</span> <span class="muted">(edited 2026-12-31 23:59:59 UTC)</span></p>
+<div class="comment-text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+Second line of a long description.</div><div class="toolbar"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/10/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><details class="confirm">
+<summary>Delete</summary>
+<form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/10" hx-target="closest li" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<button type="submit" class="danger">Delete this comment</button>
+</form>
+</details></div></li><li class="comment" id="comment-11">
+<p class="comment-meta"><span class="badge">HANDOFF</span> <span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span> <span class="muted">2026-11-30 14:05:09 UTC</span> <span class="muted">(edited 2026-12-31 23:59:59 UTC)</span></p>
+<div class="comment-text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+Second line of a long description.</div><div class="toolbar"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/11/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><details class="confirm">
+<summary>Delete</summary>
+<form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/11" hx-target="closest li" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<button type="submit" class="danger">Delete this comment</button>
+</form>
+</details></div></li><li class="comment" id="comment-12">
+<p class="comment-meta"><span class="badge">ASSUMPTION</span> <span class="user">User #9</span> <span class="muted">2026-11-30 14:05:09 UTC</span> <span class="muted">(edited 2026-12-31 23:59:59 UTC)</span></p>
+<div class="comment-text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+Second line of a long description.</div><div class="toolbar"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/12/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><details class="confirm">
+<summary>Delete</summary>
+<form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/12" hx-target="closest li" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<button type="submit" class="danger">Delete this comment</button>
+</form>
+</details></div></li><li class="comment" id="comment-13">
+<p class="comment-meta"><span class="badge">RISK</span> <span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span> <span class="muted">2026-11-30 14:05:09 UTC</span> <span class="muted">(edited 2026-12-31 23:59:59 UTC)</span></p>
+<div class="comment-text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+Second line of a long description.</div><div class="toolbar"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/13/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><details class="confirm">
+<summary>Delete</summary>
+<form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/13" hx-target="closest li" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<button type="submit" class="danger">Delete this comment</button>
+</form>
+</details></div></li><li class="comment" id="comment-14">
+<p class="comment-meta"><span class="badge">REVIEW</span> <span class="user">User #9</span> <span class="muted">2026-11-30 14:05:09 UTC</span> <span class="muted">(edited 2026-12-31 23:59:59 UTC)</span></p>
+<div class="comment-text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+Second line of a long description.</div><div class="toolbar"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/14/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><details class="confirm">
+<summary>Delete</summary>
+<form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/14" hx-target="closest li" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<button type="submit" class="danger">Delete this comment</button>
+</form>
+</details></div></li><li class="comment" id="comment-15">
+<p class="comment-meta"><span class="badge">DEBT</span> <span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span> <span class="muted">2026-11-30 14:05:09 UTC</span> <span class="muted">(edited 2026-12-31 23:59:59 UTC)</span></p>
+<div class="comment-text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+Second line of a long description.</div><div class="toolbar"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/15/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><details class="confirm">
+<summary>Delete</summary>
+<form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/15" hx-target="closest li" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<button type="submit" class="danger">Delete this comment</button>
+</form>
+</details></div></li><li class="pager"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/comments" hx-vals='{"after": "4294967295"}' hx-target="closest li" hx-swap="outerHTML">Load more</button><span class="htmx-indicator muted"> Loading…</span></li></ol><p class="toolbar"><button type="button" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/comments/new" hx-target="#comment-form-slot" hx-swap="innerHTML">New comment</button></p>
+<div id="comment-form-slot"></div></section>

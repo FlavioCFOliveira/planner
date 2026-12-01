@@ -1,0 +1,16 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<form class="sprint-form" hx-post="/projects/demo/sprints" hx-target="#sprint-rows" hx-swap="afterbegin">
+<h2>New Sprint</h2><input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<label for="sprint-name">Name</label>
+<input type="text" id="sprint-name" name="name" value="">
+<label for="sprint-goal">Goal</label>
+<textarea id="sprint-goal" name="goal" rows="3"></textarea>
+<label for="sprint-startdt">Start</label>
+<input type="date" id="sprint-startdt" name="startdt" value="">
+<label for="sprint-enddt">End</label>
+<input type="date" id="sprint-enddt" name="enddt" value="">
+<p class="toolbar"><button type="submit">Save</button></p>
+</form>

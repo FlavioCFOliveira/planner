@@ -1,0 +1,14 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<tr>
+<td><a href="/projects/demo">demo</a></td>
+<td>member</td>
+</tr><tr>
+<td><a href="/projects/website">website</a></td>
+<td>owner</td>
+</tr><tr>
+<td><a href="/projects/ops">ops</a></td>
+<td>viewer</td>
+</tr><tr class="pager"><td colspan="2"><button type="button" class="secondary" hx-get="/projects" hx-vals='{"after": "3"}' hx-target="closest tr" hx-swap="outerHTML">Load more</button><span class="htmx-indicator muted"> Loading…</span></td></tr>

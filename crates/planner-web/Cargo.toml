@@ -19,6 +19,12 @@ askama.workspace = true
 axum.workspace = true
 tracing.workspace = true
 
+[dev-dependencies]
+insta.workspace = true
+html5ever.workspace = true
+markup5ever_rcdom.workspace = true
+time.workspace = true
+
 [build-dependencies]
 sha2.workspace = true
 brotli.workspace = true

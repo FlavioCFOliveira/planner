@@ -1,0 +1,13 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<tr>
+<td>#1</td>
+<td><code>Ab3dEf6hIj9kLm2nOp5qRs8t</code></td>
+<td>2026-11-01 00:00:00 UTC</td>
+<td>2026-12-01 00:00:00 UTC</td>
+<td>revoked</td>
+<td><ul class="grants"></ul></td>
+<td class="toolbar"></td>
+</tr>

@@ -1,0 +1,41 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<form class="wi-form" hx-post="/projects/demo/workitems" hx-target="#wi-rows" hx-swap="afterbegin">
+<h2>New Work Item</h2>
+<label for="wi-kind">Kind</label>
+<select id="wi-kind" name="kind">
+<option value="">Choose a kind</option><option value="epic">epic</option><option value="feature">feature</option><option value="userstory">userstory</option><option value="task">task</option><option value="defect">defect</option><option value="refactoring">refactoring</option><option value="spike">spike</option><option value="issue">issue</option></select>
+<details class="help">
+<summary>Kinds</summary>
+<dl><dt>epic</dt>
+<dd>A large business initiative that cannot be delivered within a single iteration (Sprint). It is too big to be estimated accurately and must be broken down into smaller parts. Epics and Features are strategic planning types: they group large volumes of work and align development with business goals.</dd><dt>feature</dt>
+<dd>A software component that delivers clear value to the end user and usually fits within a single release cycle (Release).</dd><dt>userstory</dt>
+<dd>A user need from that user&#39;s point of view: who needs it, what they need, and why. It is the basic unit of value in agile development.</dd><dt>task</dt>
+<dd>The technical breakdown of a User Story, Defect, Refactoring or Spike. It represents the actual work that developers, testers or designers need to do.</dd><dt>defect</dt>
+<dd>An error or bug: a problem or failure in the software that causes it to behave differently from what is expected. It requires either immediate or planned correction.</dd><dt>refactoring</dt>
+<dd>Technical debt: internal work to improve code quality, performance or architecture without changing the behaviour visible to the user. It prevents the system from becoming slow or hard to maintain.</dd><dt>spike</dt>
+<dd>An investigation: research or the creation of a prototype, used when the team does not know how to implement something and must investigate before it can estimate the real work.</dd><dt>issue</dt>
+<dd>A Work Item that blocks the progress of the team&#39;s work.</dd></dl>
+</details><input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<label for="wi-title">Title</label>
+<input type="text" id="wi-title" name="title" value="">
+<label for="wi-desc">Description</label>
+<textarea id="wi-desc" name="desc" rows="6"></textarea>
+<label for="wi-parent">Parent id</label>
+<input type="text" id="wi-parent" name="parent" inputmode="numeric" value="">
+<label for="wi-planstart">Planned start (UTC date)</label>
+<input type="date" id="wi-planstart" name="planstart" value="">
+<label for="wi-planend">Planned end (UTC date)</label>
+<input type="date" id="wi-planend" name="planend" value="">
+<label for="wi-starteddt">Started (UTC)</label>
+<input type="datetime-local" step="1" id="wi-starteddt" name="starteddt" value="">
+<label for="wi-sprint">Sprint</label>
+<select id="wi-sprint" name="sprint">
+<option value="">None</option></select>
+<label for="wi-release">Release</label>
+<select id="wi-release" name="release">
+<option value="">None</option></select>
+<p class="toolbar"><button type="submit">Save</button></p>
+</form>

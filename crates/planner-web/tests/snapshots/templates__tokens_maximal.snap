@@ -1,0 +1,61 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="csrf-token" content="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<meta name="htmx-config" content="includeIndicatorCSS:false">
+<title>CLI tokens - planner</title><link rel="stylesheet" href="/static/planner.HASH.css"><script src="/static/htmx-4.0.2.min.HASH.js" defer></script><script src="/static/Sortable-1.15.7.min.HASH.js" defer></script><script src="/static/planner.HASH.js" defer></script></head>
+<body hx-headers:inherited='{"X-CSRF-Token": "dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM"}'>
+<header class="site-header">
+<a class="brand" href="/">planner</a><nav class="nav-admin" aria-label="Administration">
+<ul class="nav">
+<li><a href="/admin/projects">Projects</a></li>
+<li><a href="/admin/users">Users</a></li>
+<li><a href="/admin/audit">Audit log</a></li>
+</ul>
+</nav><nav class="nav-user" aria-label="Account">
+<ul class="nav">
+<li><a href="/profile">Profile</a></li>
+<li><a href="/tokens">CLI tokens</a></li>
+</ul>
+</nav><span class="caller"><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></span>
+<form method="post" action="/auth/logout">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<button type="submit" class="link">Sign out</button>
+</form>
+</header><main>
+<div id="errors" aria-live="polite"></div><h1>CLI tokens</h1><p class="toolbar"><button type="button" hx-get="/tokens/new" hx-target="#token-form-slot" hx-swap="innerHTML">New token</button></p>
+<div id="token-form-slot"></div>
+<table class="tokens">
+<thead><tr><th>Id</th><th>DEVICE-ID</th><th>Issued (UTC)</th><th>Expires (UTC)</th><th>State</th><th>Projects</th><th></th></tr></thead>
+<tbody id="token-rows"><tr>
+<td>#16777215</td>
+<td><code>Ab3dEf6hIj9kLm2nOp5qRs8t</code></td>
+<td>2024-02-29 00:00:00 UTC</td>
+<td>2025-02-28 23:59:59 UTC</td>
+<td>expired</td>
+<td><ul class="grants"><li>project_00 read</li><li>project_01 read</li><li>project_02 read</li><li>project_03 read</li><li>project_04 read</li><li>project_05 read</li><li>project_06 read</li><li>project_07 read</li><li>project_08 read</li><li>project_09 read</li><li>project_10 read</li><li>project_11 read</li><li>project_12 read</li><li>project_13 read</li><li>project_14 read</li><li>project_15 read</li><li>project_16 read</li><li>project_17 read</li><li>project_18 read</li><li>project_19 read</li></ul></td>
+<td class="toolbar"><details class="confirm">
+<summary>Revoke</summary>
+<form hx-post="/tokens/16777215/revoke" hx-target="closest tr" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<button type="submit" class="danger">Revoke this token</button>
+</form>
+</details></td>
+</tr><tr>
+<td>#2</td>
+<td><code>Ab3dEf6hIj9kLm2nOp5qRs8t</code></td>
+<td>2026-11-30 14:05:09 UTC</td>
+<td>2027-11-30 14:05:09 UTC</td>
+<td>revoked</td>
+<td><ul class="grants"></ul></td>
+<td class="toolbar"></td>
+</tr><tr class="pager"><td colspan="7"><button type="button" class="secondary" hx-get="/tokens" hx-vals='{"after": "2"}' hx-target="closest tr" hx-swap="outerHTML">Load more</button><span class="htmx-indicator muted"> Loading…</span></td></tr></tbody>
+</table></main>
+</body>
+</html>

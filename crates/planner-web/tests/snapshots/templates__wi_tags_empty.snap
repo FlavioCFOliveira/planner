@@ -1,0 +1,6 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<section class="wi-tags">
+<h2>Tags</h2><p class="muted">No tags.</p></section>
