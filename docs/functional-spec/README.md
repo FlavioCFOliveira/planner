@@ -1,7 +1,7 @@
 ---
 title: planner functional specification
 status: draft
-last-reviewed: 2026-11-23
+last-reviewed: 2026-12-01
 related: []
 ---
 
@@ -11,7 +11,7 @@ related: []
 
 This folder is the single source of truth for what planner does: its requirements, business rules, actors, use cases and vocabulary. It states *what* the system does, not *how* it is built. Technical design, architecture decisions and code are out of scope.
 
-The specification was bootstrapped on 2026-11-23 from the functional description then held in the repository's `README.md` and `CLAUDE.md`. Every requirement here traces either to that description or to a decision the user made on 2026-11-23 in answer to the open questions raised during and after the bootstrap. Remaining gaps are recorded in [open-questions.md](open-questions.md), not resolved.
+The specification was bootstrapped on 2026-11-23 from the functional description then held in the repository's `README.md` and `CLAUDE.md`. Every requirement here traces either to that description or to a decision the user made in answer to the open questions raised during and after the bootstrap (decisions of 2026-11-23 and later, the latest dated 2026-12-01). Remaining gaps are recorded in [open-questions.md](open-questions.md), not resolved.
 
 ## Index
 

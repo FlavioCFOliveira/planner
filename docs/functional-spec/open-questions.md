@@ -1,7 +1,7 @@
 ---
 title: Open questions
 status: draft
-last-reviewed: 2026-11-23
+last-reviewed: 2026-12-01
 related: [README.md]
 ---
 
@@ -9,5 +9,4 @@ related: [README.md]
 
 ## Overview
 
-Each item is a gap or ambiguity that is not resolved; nothing here is a decision. When the user decides an item, the decision is written into the affected file and the item is removed from this list. Identifiers are never reused: OQ-001 to OQ-091 were all resolved on 2026-11-23 and removed.
-
+Each item is a gap or ambiguity that is not resolved; nothing here is a decision. When the user decides an item, the decision is written into the affected file and the item is removed from this list. Identifiers are never reused: OQ-001 to OQ-091 were all resolved on 2026-11-23 and removed; OQ-092 was resolved on 2026-12-01 and removed.

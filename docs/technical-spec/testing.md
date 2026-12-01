@@ -1,7 +1,7 @@
 ---
 title: Testing
 status: draft
-last-reviewed: 2026-11-30
+last-reviewed: 2026-12-01
 related: [architecture.md, data-integrity-and-concurrency.md, database-schema.md, security.md, web-api.md, cli.md, ../functional-spec/overview.md]
 ---
 
@@ -23,6 +23,7 @@ Four levels, each against what it can prove. Acceptance criteria of the function
 | T6 | Load generator: k6 2.4.0 [S57]. A threshold `p(95)<200` on the simple-operation requests is the pass criterion: a failed threshold ends k6 with a non-zero exit code [S57]. | Automated pass or fail in CI. | U |
 | T7 | Each server layer is tested in isolation ([below](#layer-tests)), in addition to T1…T3. | [layered-architecture.md](layered-architecture.md) LA16. | U (2026-11-24) |
 | T8 | The end-to-end CLI suite (T3) runs on Linux only. On macOS and Windows, CI builds the CLI and runs the CLI tests that need no server or database ([below](#end-to-end-cli-tests)). | T3 needs MariaDB through `planner-testkit` and `testcontainers` (T5), and GitHub-hosted macOS and Windows runners cannot run Linux containers. Platform-specific behaviour is tested on each platform, the server round-trip on Linux (FR-CLI-007). | U (2026-11-30) |
+| T9 | WEBSITE templates: a snapshot test for every template; render benchmarks with allocation counting; at most one heap allocation per render; per-page time budgets measured on the baseline machine, not on the CI runner ([below](#website-render-tests)). | Rendering is presentation work on every WEBSITE request; budgets are measured, not assumed. Shared CI runners give variable timings; allocation counts do not vary. | U (2026-12-01) |
 
 
 ## Unit tests
@@ -48,6 +49,18 @@ Where tests live (LA24):
 | Presentation layer | `planner-web` | `planner-testkit`: fakes of `I<Unit>Service` and `IServices` |
 | Tests that cross layers: business with the MariaDB repositories (concurrency, locking, retry), migrations through the Maintenance unit, end-to-end tests that build `Container`; the `cargo metadata` architecture test | `planner-server/tests` | `planner-testkit`: MariaDB container, fixtures |
 | CLI end-to-end tests (T3) | `planner-cli/tests` | `planner-testkit` only: test database and token rows ([below](#end-to-end-cli-tests)) |
+
+## WEBSITE render tests
+
+T9. In `planner-web`. Crates: [architecture.md](architecture.md#decisions) A13.
+
+| Test | Rule |
+|------|------|
+| Snapshots | Every template struct has `insta` snapshot tests over its fixtures [S88]. Each output is parsed with `html5ever` into a `markup5ever_rcdom` tree, and the test fails on a parse error, on a `<form>` without exactly one `csrf_token` field ([security.md](security.md#csrf)), on unescaped markup from a text field, and on a date-time without the `UTC` marker of FR-PLT-008 (LA31). |
+| Benchmarks | `criterion` benchmarks render each page fixture and report the median time and the output size. |
+| Allocations | `dhat` in testing mode (`dhat::Alloc` as global allocator, `HeapStats`) counts the heap allocations of one render, after a first render of the same fixture [S88]. Target: at most one allocation, the output buffer. dhat panics when more than one `Profiler` runs at a time [S88], so the counts run in one test function. The allocation test runs with the test suite. |
+| Time budgets | A per-page time budget is the median render time measured on the baseline machine, not on the CI runner. None is recorded yet. |
+| Browser check (manual) | With the WEBSITE wired to the services, in a current browser and under the SE7 policy ([security.md](security.md#content-security-policy)): drag and drop on a board moves and reorders cards, htmx requests and their indicators work, and the browser console reports no CSP violation. An acceptance item of the WEBSITE wiring. (U, 2026-12-01) |
 
 ## Integration tests
 

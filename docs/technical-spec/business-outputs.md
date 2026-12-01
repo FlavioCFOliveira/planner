@@ -1,0 +1,203 @@
+---
+title: Business output types
+status: draft
+last-reviewed: 2026-12-01
+related: [layered-architecture.md, domain-model.md, web-api.md, security.md, open-questions.md, ../functional-spec/project-views.md, ../functional-spec/actors-and-roles.md, ../functional-spec/users-and-identity.md, ../functional-spec/cli-authentication.md]
+---
+
+# Business output types
+
+## Overview
+
+The output types of `planner-business-contracts` that the WEBSITE renders ([layered-architecture.md](layered-architecture.md#decisions) LA28, LA29). Decisions: the user, 2026-12-01 (**U**).
+
+- Plain data: no trait, no logic, no serialisation, no template code. Fields hold the domain types of [domain-model.md](domain-model.md) or primitives; the crate depends on `planner-domain` only ([layered-architecture.md](layered-architecture.md#dependency-rules)).
+- Where an operation returns a domain entity alone (`Tag`, `Board`, `User`, `ProjectSettings`), no output type wraps it.
+- Every field cites the requirement or decision it serves. A need that no requirement grounds is an open question ([open-questions.md](open-questions.md)), not a field.
+- No output carries the IdP subject (FR-IDN-027): a user appears as `UserRef`.
+- A value whose computation needs the clock or a rule (name to display, token expiry, Gantt positions and axis, rights and state flags) is computed by the business layer.
+
+## Common types
+
+```rust
+// planner-business-contracts::dto
+pub struct ResultPage<T, K> { pub items: Vec<T>, pub next: Option<K> }
+pub struct UserRef          { pub id: UserId, pub display: Option<String> }
+pub struct UserSearchResult { pub items: Vec<UserRef>, pub more: bool }
+```
+
+| Type | Field | Content | Source |
+|------|-------|---------|--------|
+| `ResultPage` | `items`, `next` | One keyset page; `next` is the last key of a full page, `None` on a shorter page. Distinct from `planner_data::Page`, which the presentation layer cannot name. Every list output is a `ResultPage`, except the board read, the Gantt view model, the user searches and the token issue choices. | [web-api.md](web-api.md#pagination) W3; [layered-architecture.md](layered-architecture.md#dependency-rules) |
+| `UserRef` | `id` | The user `id`. | FR-IDN-025, FR-IDN-026 |
+| | `display` | `displayname`, else `name`; `None` when the profile has neither, which means the user has no name: the WEBSITE renders `User #<id>` (LA32), the WEB API and the CLI return the absent value. | FR-IDN-021, FR-IDN-023, FR-IDN-030, FR-IDN-031; [web-api.md](web-api.md#representation) Users |
+| `UserSearchResult` | `items`, `more` | The first 20 matches in order (a user without a name ordered as `User #<id>`); `more` when a 21st exists. Serves the project search and the administrator search. | FR-ACC-019, FR-ACC-020, FR-ACC-021; [web-api.md](web-api.md#user-search) |
+
+## Caller and projects
+
+```rust
+pub struct CallerContext   { pub user: UserRef, pub is_admin: bool, pub csrf_token: String }
+pub struct ProjectContext  { pub name: ProjectName, pub role: Option<Role>,
+                             pub can_write: bool, pub can_manage_settings: bool }
+pub struct ReadableProject { pub name: ProjectName, pub role: Option<Role> }
+pub struct ProjectMember   { pub user: UserRef, pub role: Role }
+```
+
+| Type | Field | Content | Source |
+|------|-------|---------|--------|
+| `CallerContext` | `user` | The session user, for the layout header. | FR-IDN-021 |
+| | `is_admin` | Shows the administrator navigation and pages. | FR-ACC-007 |
+| | `csrf_token` | The session's synchronizer token, base64url, for the forms and the `hx-headers:inherited` attribute. Returned by the Authentication unit with the session `Caller`. | [security.md](security.md#csrf) step 2 |
+| `ProjectContext` | `name`, `role` | The project of the page, by name, and the caller's role; `None` for an administrator without a role. | FR-ACC-002, FR-ACC-006; [web-api.md](web-api.md#decisions) W6 |
+| | `can_write`, `can_manage_settings` | Flags ([below](#rights-and-state-flags)). | LA29 |
+| `ReadableProject` | `name`, `role` | Item of the project list: the projects the caller can read ([security.md](security.md#authorisation)). Paged as `ResultPage<ReadableProject, ProjectId>`; for an administrator it is every project, which the administrator project page also uses. | FR-PRJ-001, FR-ACC-006, FR-ACC-007 |
+| `ProjectMember` | `user`, `role` | Item of the member list, `ResultPage<ProjectMember, ProjectRoleId>`. | FR-ACC-001, FR-ACC-009, FR-IDN-026 |
+
+## Work Items and comments
+
+```rust
+pub struct WorkItemDetail { pub item: WorkItem, pub tags: Vec<Tag>,
+                            pub blocked_by: Vec<WorkItemId>, pub blocks: Vec<WorkItemId>,
+                            pub can_close: bool, pub can_reopen: bool }
+pub struct CommentView    { pub comment: Comment, pub author: UserRef,
+                            pub can_edit: bool, pub can_delete: bool }
+```
+
+| Output | Content | Source |
+|--------|---------|--------|
+| Work Item list | `ResultPage<WorkItem, WorkItemId>`; `WorkItem::parent` is a `ParentRef` (id and kind). Children are the list filtered by `parent`. | FR-VIEW-002, FR-VIEW-006, FR-WI-015; DM7; [web-api.md](web-api.md#resource-map) |
+| `WorkItemDetail::item` | The Work Item. | FR-WI-002 |
+| `tags` | Every tag applied to it. | FR-TAG-005 |
+| `blocked_by`, `blocks` | The Issues that block it; the Work Items it blocks (only when it is an Issue). | FR-WI-009, FR-WI-017 |
+| `can_close`, `can_reopen` | Flags ([below](#rights-and-state-flags)). | LA29 |
+| Comment list | `ResultPage<CommentView, CommentId>` of one Work Item. | FR-CMT-002 |
+| `CommentView::author` | The author as `UserRef`. | FR-CMT-011, FR-CMT-013, FR-IDN-026 |
+| `can_edit`, `can_delete` | Flags ([below](#rights-and-state-flags)). | LA29 |
+
+## Sprints and Releases
+
+```rust
+pub struct SprintView  { pub sprint: Sprint, pub can_edit: bool, pub can_activate: bool,
+                         pub can_close: bool, pub can_delete: bool }
+pub struct ReleaseView { pub release: Release, pub can_edit: bool, pub can_release: bool,
+                         pub can_delete: bool }
+```
+
+Lists: `ResultPage<SprintView, SprintId>` (FR-SPR-002), `ResultPage<ReleaseView, ReleaseId>` (FR-REL-002). Flags: [below](#rights-and-state-flags).
+
+## Board read
+
+```rust
+pub struct BoardView       { pub id: BoardId, pub name: Name200,
+                             pub columns: Vec<BoardColumnView>, pub can_move: bool }
+pub struct BoardColumnView { pub id: BoardColumnId, pub kind: BoardColumnKind, pub tag: Option<Tag>,
+                             pub cards: ResultPage<BoardCardView, WorkItemId> }
+pub struct BoardCardView   { pub item: WorkItem, pub tags: Vec<Tag> }
+```
+
+| Field | Content | Source |
+|-------|---------|--------|
+| `columns` | In board order: `open`, the tag columns by position, `closed`. | FR-KBN-002, FR-KBN-023 |
+| `BoardColumnView::tag` | The tag that defines a tag column; `None` for `open` and `closed`. | FR-KBN-003 |
+| `cards` | The column's first page in card order, under the Sprint and Release filters; `next` is the `wiid` cursor. A following page is a `ResultPage<BoardCardView, WorkItemId>` alone. | FR-KBN-004…006, FR-KBN-015, FR-KBN-018; [web-api.md](web-api.md#board-column-pages) |
+| `BoardCardView::tags` | Every tag of the Work Item, including those of other columns. | FR-KBN-005, FR-KBN-019 |
+| Move and reorder targets | The board `id` and the column `id`s; the template builds the move and order URLs of the [WEBSITE route map](web-api.md#website-routes) from them. | UC-KBN-001, FR-KBN-015; W7 |
+| `can_move` | Flag ([below](#rights-and-state-flags)). | LA29 |
+
+## Gantt view model
+
+Built by the Views unit ([layered-architecture.md](layered-architecture.md#business-units)). (U, 2026-12-01)
+
+```rust
+pub struct GanttView    { pub axis: Option<GanttAxis>, pub rows: Vec<GanttRow>,
+                          pub sprints: Vec<GanttSprint>, pub releases: Vec<GanttRelease> }
+pub struct GanttAxis    { pub start: UtcDate, pub days: u32, pub month_labels: Vec<GanttLabel> }
+pub struct GanttLabel   { pub day: u32, pub date: UtcDate }
+pub struct GanttSpan    { pub from: u32, pub to: u32, pub inverted: bool }   // from ≤ to
+pub struct GanttRow     { pub wiid: WorkItemId, pub title: Title,
+                          pub plan: Option<GanttSpan>, pub plan_marker: Option<u32>,
+                          pub history: Option<GanttHistory>, pub close_marker: Option<u32> }
+pub struct GanttHistory { pub span: GanttSpan, pub open: bool }
+pub struct GanttSprint  { pub id: SprintId, pub span: GanttSpan }
+pub struct GanttRelease { pub id: ReleaseId, pub planned: Option<u32>, pub released: Option<u32> }
+```
+
+- Every position (`u32`) is a whole number of UTC calendar days from `axis.start` (offset 0). A date-time contributes its UTC date. The current UTC date comes from the business clock ([layered-architecture.md](layered-architecture.md#internal-components)). (FR-PLT-005, FR-VIEW-010)
+- The presentation layer multiplies offsets by a pixels-per-day scale, draws one grid line per day from 0 to `days` − 1, writes `month_labels` with the `YYYY-MM-DD` format (LA31) and the row label `#<id> <title>` from `wiid` and `title`; nothing else: no date arithmetic, no clock, no filtering, no rule.
+- A span's `from` is the earlier and `to` the later of its two dates; `inverted` is true when the UTC date of the field that starts the bar is after the UTC date of the field that ends it; on the same date the bar is a normal one-day bar (FR-VIEW-014, FR-WI-014; U, 2026-12-01).
+
+| Field | Set when | Value | Source |
+|-------|----------|-------|--------|
+| `rows` | a Work Item selected by the Sprint and Release filters has at least one bar or marker | one row per such Work Item, by ascending `id`; no row for any other | FR-VIEW-006, FR-VIEW-015 |
+| `GanttRow::plan` | `planstart` and `planend` are both set | `planstart` to `planend` | FR-VIEW-004, FR-VIEW-014 |
+| `GanttRow::plan_marker` | exactly one of them is set | that date | FR-VIEW-011 |
+| `GanttRow::history` | open, with `starteddt` | `starteddt` to the current UTC date, `open = true` | FR-VIEW-012, FR-VIEW-014 |
+| `GanttRow::history` | closed, with `starteddt` | `starteddt` to `closeddt`, `open = false` | FR-VIEW-005, FR-VIEW-014 |
+| `GanttRow::history` | open or closed, without `starteddt` | `None` | FR-VIEW-012, FR-VIEW-013 |
+| `GanttRow::close_marker` | closed, without `starteddt` | the date of `closeddt` | FR-VIEW-013 |
+| `sprints` | always, whatever the filters | every Sprint, `startdt` to `enddt` | FR-VIEW-007, FR-VIEW-017 |
+| `releases` | always, whatever the filters | every Release with `plandt` or `releaseddt` set | FR-VIEW-008, FR-VIEW-009, FR-VIEW-017 |
+| `GanttRelease::planned` / `released` | `plandt` / `releaseddt` is set | that date | FR-VIEW-008, FR-VIEW-009 |
+| `axis` | at least one row, Sprint or Release is drawn | `start` = the earliest drawn date; `days` = the number of days from `start` to the latest drawn date, both included; an open history bar draws the current UTC date | FR-VIEW-016 |
+| `axis` | nothing is drawn | `None`: the page shows "Nothing to show for these filters" and no axis | FR-VIEW-018 |
+| `GanttAxis::month_labels` | for each first day of a month within the axis | its offset and date | FR-VIEW-016 |
+
+## Audit entries
+
+```rust
+pub struct AuditEntryView<E> { pub entry: AuditEntry<E>, pub user: UserRef }
+```
+
+Lists: `ResultPage<AuditEntryView<ProjectAuditEntity>, AuditEntryId>` (FR-AUD-010) and `ResultPage<AuditEntryView<PlatformAuditEntity>, AuditEntryId>` (FR-AUD-011). Structured fields only; the readable description is presentation (LA30). `user` designates the actor (FR-IDN-026).
+
+## Tokens
+
+```rust
+pub struct TokenView         { pub id: TokenId, pub deviceid: CliDeviceId,
+                               pub issueddt: UtcDateTime, pub expiresdt: UtcDateTime,
+                               pub revoked: bool, pub expired: bool,
+                               pub grants: Vec<TokenGrantView>, pub can_revoke: bool }
+pub struct TokenGrantView    { pub project: ProjectName, pub level: TokenLevel }
+pub struct TokenIssueChoices { pub projects: Vec<ProjectName>, pub default_expiry: ExpiryDays }
+```
+
+| Field | Content | Source |
+|-------|---------|--------|
+| Token list | `ResultPage<TokenView, TokenId>` of the caller's tokens. No secret or hash. | FR-AUTH-005, FR-AUTH-017 |
+| `expired` | `expiresdt` ≤ the current UTC date-time, from the business clock. | FR-AUTH-026 |
+| `grants` | One per covered project, with its name and level. | FR-AUTH-006, FR-AUTH-007 |
+| `can_revoke` | Flag ([below](#rights-and-state-flags)). | LA29 |
+| `TokenIssueChoices::projects` | The projects the caller can read ([security.md](security.md#authorisation)): for an administrator every project, otherwise those where the caller holds a role. A grant elsewhere would give no permission, and offering it would reveal the project's name ([web-api.md](web-api.md#status-mapping), 404). | FR-AUTH-006, FR-AUTH-008, FR-AUTH-022 |
+| `default_expiry` | 30 days. | FR-AUTH-002 |
+
+## Administration
+
+```rust
+pub struct AdminUserView { pub user: UserRef, pub is_admin: bool, pub is_deactivated: bool,
+                           pub can_deactivate: bool, pub can_reactivate: bool,
+                           pub can_grant_admin: bool, pub can_remove_admin: bool }
+```
+
+User list: `ResultPage<AdminUserView, UserId>` (FR-ACC-007, FR-ACC-013, FR-IDN-010, FR-IDN-015). Project list: `ResultPage<ReadableProject, ProjectId>` ([above](#caller-and-projects)). The initial `owner` of a new project is picked from a `UserSearchResult` (FR-ACC-015, FR-ACC-021). Another user's profile is the domain `User` (FR-IDN-007).
+
+## Rights and state flags
+
+LA29. A flag is true when the caller, a session user, holds the right ([security.md](security.md#authorisation)) and the item's own state allows the operation. A flag never reflects a rule that involves other rows (for example the closing rules, FR-WI-024, FR-SPR-008, FR-SPR-009, FR-ACC-014): such a rule is checked when the operation runs, and a refusal is rendered as an error ([web-api.md](web-api.md#website-routes)). A flag decides only what the WEBSITE offers: the operation, when submitted, is checked in full by the business layer. (U, 2026-12-01)
+
+| Output | Flag | True when | Source |
+|--------|------|-----------|--------|
+| `ProjectContext` | `can_write` | role `member` or `owner`, or administrator | FR-ACC-004, BR-ACC-003 |
+| `ProjectContext` | `can_manage_settings` | role `owner`, or administrator; governs settings, membership, board configuration and the project user search | FR-ACC-003, FR-ACC-008, FR-ACC-009, FR-ACC-019, FR-KBN-016, FR-PRJ-010 |
+| `WorkItemDetail` | `can_close` | `can_write`, and the Work Item is open | FR-WI-007, FR-CLS-007 |
+| `WorkItemDetail` | `can_reopen` | `can_write`, and the Work Item is closed | FR-WI-008, FR-CLS-008 |
+| `CommentView` | `can_edit`, `can_delete` | the caller is the author and holds `member` or `owner`; or holds `owner`; or is an administrator | FR-CMT-006, FR-CMT-007, FR-CMT-010 |
+| `SprintView` | `can_edit`, `can_delete` | `can_write`, and the Sprint is not `closed` | FR-SPR-022, FR-SPR-023 |
+| `SprintView` | `can_activate` | `can_write`, and the Sprint is `planned` | FR-SPR-007 |
+| `SprintView` | `can_close` | `can_write`, and the Sprint is `active` | FR-SPR-007 |
+| `ReleaseView` | `can_edit`, `can_release`, `can_delete` | `can_write`, and the Release is unreleased | FR-REL-013, FR-REL-019, FR-REL-020 |
+| `BoardView` | `can_move` | `can_write` | FR-KBN-015, UC-KBN-001 |
+| `TokenView` | `can_revoke` | the token is not revoked | FR-AUTH-004, FR-AUTH-028 |
+| `AdminUserView` | `can_deactivate` / `can_reactivate` | the user is active / deactivated | FR-IDN-010, FR-IDN-015, FR-IDN-028, FR-IDN-029 |
+| `AdminUserView` | `can_grant_admin` / `can_remove_admin` | the user is not / is an administrator | FR-ACC-013 |
+
+Controls with no flag above follow `ProjectContext` (Work Item edit and delete, tag management and comment creation: `can_write`; FR-ACC-004, FR-TAG-011) or `CallerContext::is_admin` (administrator pages).
