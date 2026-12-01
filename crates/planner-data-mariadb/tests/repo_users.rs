@@ -401,7 +401,7 @@ async fn user_search_orders_by_display_then_id_and_honours_the_limit() {
     let repo = UserRepository::new(env.pool.clone());
 
     // Ties on the name to display are broken by ascending id; the order ignores case and
-    // accents; a user with no name to display sorts first (empty string).
+    // accents; a user with no name to display sorts as `User #<id>` (FR-ACC-020, FR-IDN-030).
     let zeta = searchable(&repo, "o1", Some("Zeta Team"), None, None).await;
     let beta2 = searchable(&repo, "o2", Some("beta team"), None, None).await;
     let alpha = searchable(&repo, "o3", Some("x"), Some("Álpha Team"), None).await;
@@ -414,7 +414,7 @@ async fn user_search_orders_by_display_then_id_and_honours_the_limit() {
         .into_iter()
         .map(|(id, _)| id)
         .collect();
-    assert_eq!(ordered, [nameless, alpha, beta2, beta1, zeta]);
+    assert_eq!(ordered, [alpha, beta2, beta1, nameless, zeta]);
 
     // The caller's limit: 25 matches, LIMIT 21 gives 21 rows (business keeps 20 + `more`).
     for i in 0..20 {
@@ -444,6 +444,47 @@ async fn user_search_orders_by_display_then_id_and_honours_the_limit() {
         "users",
         "limit",
         RULE_LIMIT,
+    );
+}
+
+/// A user with neither `displayname` nor `name` sorts as `User #<id>`, ties with a user named
+/// `user #<that id>` by ascending id, and is returned with no name to display (FR-ACC-020
+/// acceptance criterion, FR-IDN-030, FR-IDN-031; web-api.md User search, [S89]).
+#[tokio::test]
+async fn user_search_orders_a_nameless_user_as_user_hash_id() {
+    let env = Env::central().await;
+    let repo = UserRepository::new(env.pool.clone());
+
+    let zita = searchable(&repo, "n1", Some("Zita"), None, Some("zita@s89.pt")).await;
+    let vasco = searchable(&repo, "n2", Some("Vasco"), None, Some("vasco@s89.pt")).await;
+    let nameless = searchable(&repo, "n3", None, None, Some("ghost@s89.pt")).await;
+    let homonym_name = format!("user #{}", nameless.get());
+    let homonym = searchable(
+        &repo,
+        "n4",
+        Some(&homonym_name),
+        None,
+        Some("homonym@s89.pt"),
+    )
+    .await;
+    assert!(
+        homonym > nameless,
+        "the homonym is created after the nameless user"
+    );
+
+    let rows = repo
+        .search_by_display_name(None, "s89", 21)
+        .await
+        .expect("search");
+    assert_eq!(
+        rows,
+        [
+            (nameless, None),
+            (homonym, Some(homonym_name)),
+            (vasco, Some("Vasco".to_owned())),
+            (zita, Some("Zita".to_owned())),
+        ],
+        "nameless before the tie of the same text, ties by id, display stays None"
     );
 }
 

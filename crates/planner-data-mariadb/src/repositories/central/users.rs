@@ -255,7 +255,9 @@ impl IUserRepository<MariaDb> for UserRepository {
         validation::check_limit(&USERS, limit)?;
         let pattern = like_pattern(term);
         // The SQL of web-api.md User search, with the LIMIT given by the caller. `idp_subject`,
-        // `name` and `email` are never selected (FR-IDN-027).
+        // `name` and `email` are never selected (FR-IDN-027). A user with neither `displayname`
+        // nor `name` sorts as `User #<id>` and keeps `display` NULL (FR-ACC-020, FR-IDN-030,
+        // FR-IDN-031; [S89]).
         let query = sqlx::query!(
             "SELECT id AS `id: u32`, COALESCE(displayname, name) AS display \
              FROM `planner`.`users` \
@@ -263,7 +265,7 @@ impl IUserRepository<MariaDb> for UserRepository {
                AND (   name        COLLATE utf8mb4_uca1400_ai_ci LIKE ? ESCAPE '!' \
                     OR displayname COLLATE utf8mb4_uca1400_ai_ci LIKE ? ESCAPE '!' \
                     OR email       COLLATE utf8mb4_uca1400_ai_ci LIKE ? ESCAPE '!') \
-             ORDER BY COALESCE(displayname, name, '') COLLATE utf8mb4_uca1400_ai_ci, id \
+             ORDER BY COALESCE(displayname, name, CONCAT('User #', id)) COLLATE utf8mb4_uca1400_ai_ci, id \
              LIMIT ?",
             pattern,
             pattern,

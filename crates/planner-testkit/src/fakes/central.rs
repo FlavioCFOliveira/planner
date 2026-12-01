@@ -189,7 +189,12 @@ impl IUserRepository<FakeBackend> for FakeUserRepository {
                         .as_ref()
                         .map(|d| d.as_str().to_owned())
                         .or_else(|| u.name().map(str::to_owned));
-                    let order = display.as_deref().unwrap_or("").to_lowercase();
+                    // A user without a name sorts as `User #<id>` (web-api.md User search;
+                    // FR-ACC-020, FR-IDN-030), lower-cased like the other keys.
+                    let order = display
+                        .clone()
+                        .unwrap_or_else(|| format!("User #{}", u.id.get()))
+                        .to_lowercase();
                     (order, u.id, display)
                 })
                 .collect();
