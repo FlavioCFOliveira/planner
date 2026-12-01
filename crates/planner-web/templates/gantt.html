@@ -52,11 +52,11 @@
 <text class="g-label" x="{{ crate::templates::gantt::x(label.day) + 2 }}" y="12">{{ label.date|utc_date }}</text>
 {%- endfor %}
 {%- for sprint in view.sprints %}
-<rect class="g-sprint" x="{{ crate::templates::gantt::x(sprint.span.from) }}" y="18" width="{{ crate::templates::gantt::bar_width(sprint.span) }}" height="{{ height - 18 }}"><title>Sprint #{{ sprint.id.get() }}</title></rect>
+<rect class="g-sprint" x="{{ crate::templates::gantt::x(sprint.span.from) }}" y="18" width="{{ crate::templates::gantt::bar_width(sprint.span) }}" height="{{ height - 18 }}"><title>{{ sprint.name.as_str() }}</title></rect>
 {%- if sprint.span.inverted %}
 <rect class="g-inverted" x="{{ crate::templates::gantt::x(sprint.span.from) }}" y="18" width="{{ crate::templates::gantt::bar_width(sprint.span) }}" height="{{ height - 18 }}"/>
 {%- endif %}
-<text class="g-sprint-label" x="{{ crate::templates::gantt::x(sprint.span.from) + 2 }}" y="28">Sprint #{{ sprint.id.get() }}</text>
+<text class="g-sprint-label" x="{{ crate::templates::gantt::x(sprint.span.from) + 2 }}" y="28">{{ sprint.name.as_str() }}</text>
 {%- endfor %}
 {%- for row in view.rows %}
 {%- let y = crate::templates::gantt::row_y(loop.index0) %}
@@ -85,12 +85,12 @@
 {%- endfor %}
 {%- for release in view.releases %}
 {%- if let Some(day) = release.planned %}
-<line class="g-release-planned" x1="{{ crate::templates::gantt::mid(day) }}" y1="30" x2="{{ crate::templates::gantt::mid(day) }}" y2="{{ height }}"><title>Release #{{ release.id.get() +}} planned</title></line>
-<text class="g-release-label" x="{{ crate::templates::gantt::mid(day) + 3 }}" y="40">Release #{{ release.id.get() }}</text>
+<line class="g-release-planned" x1="{{ crate::templates::gantt::mid(day) }}" y1="30" x2="{{ crate::templates::gantt::mid(day) }}" y2="{{ height }}"><title>{{ release.name.as_str() +}} planned</title></line>
+<text class="g-release-label" x="{{ crate::templates::gantt::mid(day) + 3 }}" y="40">{{ release.name.as_str() }}</text>
 {%- endif %}
 {%- if let Some(day) = release.released %}
-<line class="g-release-released" x1="{{ crate::templates::gantt::mid(day) }}" y1="30" x2="{{ crate::templates::gantt::mid(day) }}" y2="{{ height }}"><title>Release #{{ release.id.get() +}} released</title></line>
-<text class="g-release-label" x="{{ crate::templates::gantt::mid(day) + 3 }}" y="40">Release #{{ release.id.get() }}</text>
+<line class="g-release-released" x1="{{ crate::templates::gantt::mid(day) }}" y1="30" x2="{{ crate::templates::gantt::mid(day) }}" y2="{{ height }}"><title>{{ release.name.as_str() +}} released</title></line>
+<text class="g-release-label" x="{{ crate::templates::gantt::mid(day) + 3 }}" y="40">{{ release.name.as_str() }}</text>
 {%- endif %}
 {%- endfor %}
 </svg>
