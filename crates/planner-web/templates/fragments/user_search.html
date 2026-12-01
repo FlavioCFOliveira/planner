@@ -1,0 +1,15 @@
+{%- import "macros.html" as m -%}
+<div class="user-search">
+{%- if result.items.is_empty() %}
+<p class="muted">No user found.</p>
+{%- else %}
+<ul class="user-search-results">
+{%- for u in result.items %}
+<li><label><input type="{% if multiple %}checkbox{% else %}radio{% endif %}" name="{{ field }}" value="{{ u.id.get() }}" form="{{ form }}"> {%+ call m::user(u) %}{% endcall %}</label></li>
+{%- endfor %}
+</ul>
+{%- endif %}
+{%- if result.more %}
+<p class="muted">More users match: refine the search.</p>
+{%- endif %}
+</div>

@@ -1,0 +1,31 @@
+{%- extends "layout.html" -%}
+{%- block title %}Members - {{ project.name.as_str() }} - planner{% endblock -%}
+{%- block nav %}{% include "nav_project.html" %}{% endblock -%}
+{%- block content %}
+<h1>Members</h1>
+{%- let csrf_token = caller.csrf_token.as_str() %}
+{%- if project.can_manage_settings %}
+<section class="member-add">
+<h2>Add a member</h2>
+<label for="member-search">Find a user</label>
+<input type="search" id="member-search" name="q" autocomplete="off" hx-get="/projects/{{ project.name.as_str() }}/user-search" hx-trigger="input changed delay:300ms" hx-target="#member-search-results">
+<div id="member-search-results"></div>
+<form id="member-add" hx-post="/projects/{{ project.name.as_str() }}/members" hx-target="#member-rows" hx-swap="afterbegin">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<label for="member-add-role">Role</label>
+<select id="member-add-role" name="role">
+<option value="owner">owner</option>
+<option value="member">member</option>
+<option value="viewer">viewer</option>
+</select>
+<button type="submit">Add</button>
+</form>
+</section>
+{%- endif %}
+<table class="members">
+<thead><tr><th>User</th><th>Role</th>{% if project.can_manage_settings %}<th></th>{% endif %}</tr></thead>
+<tbody id="member-rows">
+{% include "fragments/member_rows.html" %}
+</tbody>
+</table>
+{%- endblock %}

@@ -1,0 +1,7 @@
+{%- extends "layout.html" -%}
+{%- block title %}{{ project.name.as_str() }} - planner{% endblock -%}
+{%- block nav %}{% include "nav_project.html" %}{% endblock -%}
+{%- block content %}
+<h1>{{ project.name.as_str() }}</h1>
+{% include "fragments/project_desc.html" %}
+{%- endblock %}

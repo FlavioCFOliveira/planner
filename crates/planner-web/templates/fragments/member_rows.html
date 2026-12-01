@@ -1,0 +1,9 @@
+{%- import "macros.html" as m -%}
+{%- for member in page.items %}
+{% include "fragments/member_row.html" %}
+{%- endfor %}
+{%- if project.can_manage_settings %}
+{% call m::pager(crate::templates::urls::project_url(project.name, "/members"), page.next, 3) %}{% endcall %}
+{%- else %}
+{% call m::pager(crate::templates::urls::project_url(project.name, "/members"), page.next, 2) %}{% endcall %}
+{%- endif %}
