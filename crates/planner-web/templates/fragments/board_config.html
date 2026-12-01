@@ -20,7 +20,7 @@
 </form>
 <details class="confirm">
 <summary>Delete this board</summary>
-<form hx-delete="/projects/{{ project.name.as_str() }}/boards/{{ board.id.get() }}" hx-target="closest .board-config" hx-swap="outerHTML">
+<form hx-delete="/projects/{{ project.name.as_str() }}/boards/{{ board.id.get() }}" hx-swap="none">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 <button type="submit" class="danger">Delete</button>
 </form>

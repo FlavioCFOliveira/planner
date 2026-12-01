@@ -125,8 +125,9 @@ pub fn empty() -> Response {
 }
 
 /// 200 with `HX-Redirect: location` and an empty body: htmx loads `location` as a full page.
-/// The success response of `POST /projects/{p}/boards`, with the new board's page (W7 Write
-/// responses; htmx ignores response headers on a 3xx, S86).
+/// The success response of `POST /projects/{p}/boards`, with the new board's page, and of
+/// `DELETE /projects/{p}/boards/{id}`, with the project's board list (W7 Write responses; htmx
+/// ignores response headers on a 3xx, S86).
 #[must_use]
 pub fn redirect(location: HeaderValue) -> Response {
     let mut response = response(StatusCode::OK, Body::empty());

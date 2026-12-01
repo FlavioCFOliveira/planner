@@ -157,8 +157,10 @@ pub struct BoardNew<'a> {
 /// `fragments/board_config.html`: the configuration form of `/projects/{p}/boards/{id}/edit`
 /// and the response to `PATCH /projects/{p}/boards/{id}`: the name and the tag columns in
 /// order, sent as the repeated field `tag` (`planner.js` adds, moves and removes them), between
-/// the fixed `open` and `closed` (FR-KBN-002); delete with a confirmation. Offered only when
-/// `can_manage_settings` (FR-KBN-003, FR-KBN-016, FR-KBN-020, FR-KBN-022…024; W7).
+/// the fixed `open` and `closed` (FR-KBN-002); delete with a confirmation, whose success is a
+/// 200 with `HX-Redirect: /projects/{p}/boards`
+/// ([`redirect`](crate::website::render::redirect)). Offered only when `can_manage_settings`
+/// (FR-KBN-003, FR-KBN-016, FR-KBN-020, FR-KBN-022…024; W7).
 #[derive(Debug, Template)]
 #[template(path = "fragments/board_config.html")]
 pub struct BoardConfig<'a> {
