@@ -1,0 +1,27 @@
+{#- The form field names of `POST /tokens` other than `csrf_token` are not specified
+    (web-api.md W7 lists no body for it): the inputs carry no `name` until the user decides
+    them. -#}
+<form class="token-form" hx-post="/tokens" hx-target="this" hx-swap="outerHTML">
+<h2>New token</h2>
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<label for="token-deviceid">DEVICE-ID</label>
+<input type="text" id="token-deviceid" autocomplete="off" spellcheck="false">
+<table class="token-grants">
+<thead><tr><th>Project</th><th>Permission</th></tr></thead>
+<tbody>
+{%- for project in choices.projects %}
+<tr>
+<td><label for="token-grant-{{ project.as_str() }}">{{ project.as_str() }}</label></td>
+<td><select id="token-grant-{{ project.as_str() }}">
+<option value="">none</option>
+<option value="read">read</option>
+<option value="read+write">read+write</option>
+</select></td>
+</tr>
+{%- endfor %}
+</tbody>
+</table>
+<label for="token-expiry">Expiry (days)</label>
+<input type="text" id="token-expiry" inputmode="numeric" value="{{ choices.default_expiry.get() }}">
+<p class="toolbar"><button type="submit">Issue</button></p>
+</form>
