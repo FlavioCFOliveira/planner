@@ -247,6 +247,13 @@ impl Fixtures {
         Self { conn }
     }
 
+    /// Wraps a connection already open to `planner` as the runtime account (the performance
+    /// seeder connects with the server's own configuration, T11).
+    #[must_use]
+    pub fn from_connection(conn: MySqlConnection) -> Self {
+        Self { conn }
+    }
+
     /// Inserts a `users` row and returns its id.
     ///
     /// # Panics

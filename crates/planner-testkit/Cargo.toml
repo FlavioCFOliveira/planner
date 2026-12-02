@@ -17,7 +17,10 @@ planner-data.workspace = true
 planner-domain.workspace = true
 sqlx.workspace = true
 testcontainers.workspace = true
-tokio = { workspace = true, features = ["sync"] }
+tokio = { workspace = true, features = ["sync", "macros", "rt-multi-thread"] }
+# The performance seeder binary (`src/bin/seed.rs`, testing.md T11).
+clap.workspace = true
+reqwest.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
