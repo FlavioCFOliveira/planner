@@ -2997,6 +2997,7 @@ dependencies = [
  "planner-business-contracts",
  "planner-data",
  "planner-domain",
+ "planner-testkit",
  "rand 0.9.5",
  "reqwest",
  "serde_json",
@@ -3004,6 +3005,7 @@ dependencies = [
  "time",
  "tokio",
  "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

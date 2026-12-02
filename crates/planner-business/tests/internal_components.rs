@@ -1,0 +1,1435 @@
+//! Tests of the internal components of planner-business (task #176): the transaction runner
+//! (L4 retry, LA22 mapping), the effective permission and its check (security.md
+//! Authorisation), the refusal mapping, the closing rules, card maintenance positions, input
+//! validation, the audit writer (L5), the actor checks, the outputs and photo processing.
+//!
+//! Every test runs without a database, over the planner-testkit fakes and the controlled clock
+//! bound to `IClock` (LA16, LA24; testing.md › Layer tests: Business).
+
+mod support;
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use planner_business::internal::actor;
+use planner_business::internal::audit_writer::AuditWriter;
+use planner_business::internal::cards::{MAX_POSITION, first_position, target_columns};
+use planner_business::internal::constraints::{self, Table};
+use planner_business::internal::input::{
+    Fields, page_request, parse_date, parse_date_time, project_path, user_path,
+};
+use planner_business::internal::outputs::{admin_user_view, profile_view, user_card, user_ref};
+use planner_business::internal::permission::{
+    CallerKind, Level, Need, PermissionCheck, effective_permission,
+};
+use planner_business::internal::photo;
+use planner_business::internal::refusal::{entity_refusal, require_session};
+use planner_business::internal::tx_runner::{MAX_RETRIES, OpError, TxRunner, map_data_error};
+use planner_business_contracts::dto::{NewWorkItemInput, PageInput, WorkItemPatch};
+use planner_business_contracts::error::{Code, ErrorKind, FieldCode};
+use planner_business_contracts::services::releases::IReleaseService as _;
+use planner_business_contracts::services::sprints::ISprintService as _;
+use planner_business_contracts::services::work_items::IWorkItemService as _;
+use planner_data::capabilities::{CentralScope, ICreateRepository, IReadRepository};
+use planner_data::error::{DataError, ForeignKeyKind};
+use planner_data::page::Order;
+use planner_domain::entities::{Board, EntityError, NewUser, User};
+use planner_domain::enums::{
+    AuditAction, PlatformAuditEntity, ProjectAuditEntity, Role, SprintState, TokenLevel,
+    WorkItemKind,
+};
+use planner_domain::ids::{BoardColumnId, BoardId, TagId, UserId};
+use planner_domain::values::{DeviceId, IdpSubject, Name200, ProjectName};
+use planner_testkit::fakes::FakeBackend;
+use support::*;
+
+// =============================================================================================
+// Transaction runner (L4, LA22, DA7)
+// =============================================================================================
+
+/// An operation that inserts a user in its transaction and then fails with the next error of
+/// `errors` (or succeeds when none is left); counts its attempts.
+type OpFuture = std::pin::Pin<
+    Box<dyn Future<Output = (planner_testkit::fakes::FakeTx, Result<u32, OpError>)> + Send>,
+>;
+
+fn failing_op(
+    w: &World,
+    attempts: &Arc<AtomicU32>,
+    errors: Vec<fn() -> OpError>,
+) -> impl FnMut(planner_testkit::fakes::FakeTx) -> OpFuture {
+    let users = w.users.clone();
+    let attempts = Arc::clone(attempts);
+    move |mut tx| {
+        let users = users.clone();
+        let n = attempts.fetch_add(1, Ordering::SeqCst);
+        let error = errors.get(n as usize).copied();
+        Box::pin(async move {
+            let new = NewUser::from_idp(
+                IdpSubject::new(&format!("tx-{n}")).expect("valid sub"),
+                None,
+                None,
+                false,
+            );
+            users
+                .create(Some(&mut tx), &CentralScope, &new)
+                .await
+                .expect("insert in tx");
+            let result = match error {
+                Some(make) => Err(make()),
+                None => Ok(n),
+            };
+            (tx, result)
+        })
+    }
+}
+
+async fn user_count(w: &World) -> usize {
+    let mut n = 0;
+    for id in 1..=10 {
+        if w.users
+            .exists(None, &CentralScope, &UserId::new(id).expect("id"))
+            .await
+            .expect("exists")
+        {
+            n += 1;
+        }
+    }
+    n
+}
+
+fn retryable() -> OpError {
+    OpError::Data {
+        error: DataError::Retryable,
+        table: None,
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn l4_retryable_operation_is_retried_three_times_with_rollback_then_retry_exhausted() {
+    let w = World::new();
+    let attempts = Arc::new(AtomicU32::new(0));
+    let op = failing_op(&w, &attempts, vec![retryable; 4]);
+    let result = TxRunner::<FakeBackend, _>::new(&w.source).run(op).await;
+    let error = assert_code(result, Code::RetryExhausted);
+    assert_eq!(error.kind(), ErrorKind::Unavailable);
+    // One first attempt and MAX_RETRIES (3) retries, every one rolled back.
+    assert_eq!(MAX_RETRIES, 3);
+    assert_eq!(attempts.load(Ordering::SeqCst), 4);
+    assert_eq!(user_count(&w).await, 0, "every attempt was rolled back");
+}
+
+#[tokio::test(start_paused = true)]
+async fn l4_retryable_operation_succeeds_on_a_retry_and_commits_once() {
+    let w = World::new();
+    let attempts = Arc::new(AtomicU32::new(0));
+    let op = failing_op(&w, &attempts, vec![retryable, retryable]);
+    let value = TxRunner::<FakeBackend, _>::new(&w.source)
+        .run(op)
+        .await
+        .expect("third attempt commits");
+    assert_eq!(value, 2);
+    assert_eq!(attempts.load(Ordering::SeqCst), 3);
+    assert_eq!(
+        user_count(&w).await,
+        1,
+        "only the committed attempt is kept"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn l4_retryable_from_begin_and_commit_is_retried() {
+    let w = World::new();
+    w.source.fail_next(DataError::Retryable); // `begin` of the first attempt
+    let attempts = Arc::new(AtomicU32::new(0));
+    let mut op = failing_op(&w, &attempts, vec![]);
+    let source = w.source.clone();
+    let seen = Arc::clone(&attempts);
+    let wrapped = move |tx| {
+        if seen.load(Ordering::SeqCst) == 0 {
+            // The next data-source call after this first run is its `commit`: make it fail.
+            source.fail_next(DataError::Retryable);
+        }
+        op(tx)
+    };
+    let value = TxRunner::<FakeBackend, _>::new(&w.source)
+        .run(wrapped)
+        .await
+        .expect("succeeds after the retries");
+    // begin failure (no run), run 0 with a failed commit, run 1 committed.
+    assert_eq!(value, 1);
+    assert_eq!(user_count(&w).await, 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn la22_pool_exhausted_maps_to_pool_exhausted_without_retry() {
+    let w = World::new();
+    let attempts = Arc::new(AtomicU32::new(0));
+    let op = failing_op(
+        &w,
+        &attempts,
+        vec![|| OpError::Data {
+            error: DataError::PoolExhausted,
+            table: None,
+        }],
+    );
+    let error = assert_code(
+        TxRunner::<FakeBackend, _>::new(&w.source).run(op).await,
+        Code::PoolExhausted,
+    );
+    assert_eq!(error.kind(), ErrorKind::Unavailable);
+    assert_eq!(attempts.load(Ordering::SeqCst), 1);
+    assert_eq!(user_count(&w).await, 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn la22_id_space_exhausted_maps_to_id_space_exhausted() {
+    let w = World::new();
+    let attempts = Arc::new(AtomicU32::new(0));
+    let op = failing_op(
+        &w,
+        &attempts,
+        vec![|| {
+            OpError::data(
+                DataError::IdSpaceExhausted { table: "users" },
+                Table::Central(constraints::central::Table::Users),
+            )
+        }],
+    );
+    let error = assert_code(
+        TxRunner::<FakeBackend, _>::new(&w.source).run(op).await,
+        Code::IdSpaceExhausted,
+    );
+    assert_eq!(error.kind(), ErrorKind::Internal);
+    assert_eq!(attempts.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn la22_invalid_input_is_internal_with_one_error_event_naming_table_column_rule() {
+    let w = World::new();
+    let (capture, _guard) = capture();
+    let attempts = Arc::new(AtomicU32::new(0));
+    let op = failing_op(
+        &w,
+        &attempts,
+        vec![|| {
+            OpError::data(
+                DataError::InvalidInput {
+                    table: "users",
+                    column: "displayname",
+                    rule: "length 1..200",
+                },
+                Table::Central(constraints::central::Table::Users),
+            )
+        }],
+    );
+    assert_code(
+        TxRunner::<FakeBackend, _>::new(&w.source).run(op).await,
+        Code::Internal,
+    );
+    let errors = capture.errors();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    let text = &errors[0].text;
+    assert!(
+        text.contains("table=users")
+            && text.contains("column=displayname")
+            && text.contains("rule=length 1..200"),
+        "{text}"
+    );
+    assert_eq!(user_count(&w).await, 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn la22_check_violation_is_internal_with_one_error_event_naming_the_constraint() {
+    let w = World::new();
+    let (capture, _guard) = capture();
+    let attempts = Arc::new(AtomicU32::new(0));
+    let op = failing_op(
+        &w,
+        &attempts,
+        vec![|| {
+            OpError::data(
+                DataError::CheckViolation {
+                    constraint: "ck_sprints_dates",
+                },
+                Table::Project(constraints::project::Table::Sprints),
+            )
+        }],
+    );
+    assert_code(
+        TxRunner::<FakeBackend, _>::new(&w.source).run(op).await,
+        Code::Internal,
+    );
+    let errors = capture.errors();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].text.contains("constraint=ck_sprints_dates"),
+        "{errors:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn la22_other_is_internal_with_one_error_event_naming_the_driver_error() {
+    let w = World::new();
+    let (capture, _guard) = capture();
+    let attempts = Arc::new(AtomicU32::new(0));
+    let op = failing_op(
+        &w,
+        &attempts,
+        vec![|| OpError::Data {
+            error: DataError::Other("socket closed".into()),
+            table: None,
+        }],
+    );
+    assert_code(
+        TxRunner::<FakeBackend, _>::new(&w.source).run(op).await,
+        Code::Internal,
+    );
+    let errors = capture.errors();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].text.contains("socket closed"), "{errors:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn la22_refusal_rolls_back_and_is_returned_as_is() {
+    let w = World::new();
+    let attempts = Arc::new(AtomicU32::new(0));
+    let op = failing_op(
+        &w,
+        &attempts,
+        vec![|| OpError::Refused(planner_business::internal::refusal::forbidden())],
+    );
+    assert_code(
+        TxRunner::<FakeBackend, _>::new(&w.source).run(op).await,
+        Code::Forbidden,
+    );
+    assert_eq!(attempts.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        user_count(&w).await,
+        0,
+        "the refused operation was rolled back"
+    );
+}
+
+#[test]
+fn la22_constraint_mapping_by_table_of_the_repository() {
+    use constraints::project::Table as P;
+    // UniqueViolation: the business-rule code of the constraint, keyed by table (PRIMARY too).
+    let e = map_data_error(
+        DataError::UniqueViolation {
+            constraint: "PRIMARY",
+        },
+        Some(Table::Project(P::WorkItemTags)),
+    );
+    assert_eq!(
+        (e.code(), e.requirement(), e.kind()),
+        (
+            Code::TagAlreadyApplied,
+            Some("FR-TAG-006"),
+            ErrorKind::Conflict
+        )
+    );
+    let e = map_data_error(
+        DataError::UniqueViolation {
+            constraint: "PRIMARY",
+        },
+        Some(Table::Project(P::Blockings)),
+    );
+    assert_eq!(
+        (e.code(), e.requirement()),
+        (Code::WiLinkExists, Some("FR-WI-017"))
+    );
+    let e = map_data_error(
+        DataError::UniqueViolation {
+            constraint: "uq_sprints_one_active",
+        },
+        Some(Table::Project(P::Sprints)),
+    );
+    assert_eq!(
+        (e.code(), e.requirement()),
+        (Code::SprAlreadyActive, Some("FR-SPR-008"))
+    );
+    // ForeignKeyViolation Referenced: the code of the foreign key, else IN_USE.
+    let e = map_data_error(
+        DataError::ForeignKeyViolation {
+            constraint: "fk_work_items_sprint",
+            kind: ForeignKeyKind::Referenced,
+        },
+        Some(Table::Project(P::Sprints)),
+    );
+    assert_eq!(
+        (e.code(), e.requirement()),
+        (Code::SprHasItems, Some("FR-SPR-021"))
+    );
+    let e = map_data_error(
+        DataError::ForeignKeyViolation {
+            constraint: "fk_work_items_release",
+            kind: ForeignKeyKind::Referenced,
+        },
+        Some(Table::Project(P::Releases)),
+    );
+    assert_eq!(
+        (e.code(), e.requirement()),
+        (Code::RelHasItems, Some("FR-REL-016"))
+    );
+    let e = map_data_error(
+        DataError::ForeignKeyViolation {
+            constraint: "fk_comments_work_item",
+            kind: ForeignKeyKind::Referenced,
+        },
+        Some(Table::Project(P::WorkItems)),
+    );
+    assert_eq!(e.code(), Code::InUse);
+    // ForeignKeyViolation Missing: REFERENCE_NOT_FOUND.
+    let e = map_data_error(
+        DataError::ForeignKeyViolation {
+            constraint: "fk_work_items_parent",
+            kind: ForeignKeyKind::Missing,
+        },
+        Some(Table::Project(P::WorkItems)),
+    );
+    assert_eq!(e.code(), Code::ReferenceNotFound);
+    // A constraint the mapping does not know, or one without a table, is a defect.
+    let e = map_data_error(
+        DataError::UniqueViolation {
+            constraint: "uq_nothing",
+        },
+        Some(Table::Project(P::Tags)),
+    );
+    assert_eq!(e.code(), Code::Internal);
+    let e = map_data_error(
+        DataError::UniqueViolation {
+            constraint: "PRIMARY",
+        },
+        None,
+    );
+    assert_eq!(e.code(), Code::Internal);
+    // NotFound reaching the runner is a defect.
+    assert_eq!(
+        map_data_error(DataError::NotFound, None).code(),
+        Code::Internal
+    );
+}
+
+// =============================================================================================
+// Effective permission (security.md Authorisation; FR-ACC-002…006, FR-AUTH-018/022, BR-ACC-003)
+// =============================================================================================
+
+const ROLES: [Option<Role>; 4] = [
+    Some(Role::Owner),
+    Some(Role::Member),
+    Some(Role::Viewer),
+    None,
+];
+
+#[test]
+fn security_authorisation_session_administrator_has_every_right_with_any_role_br_acc_003() {
+    for role in ROLES {
+        let p = effective_permission(CallerKind::Session, true, role);
+        assert_eq!(p.level(), Some(Level::ReadWrite), "{role:?}");
+        assert!(p.is_owner(), "{role:?}");
+        for need in [Need::Read, Need::Write, Need::OwnerRead, Need::OwnerWrite] {
+            assert!(p.allows(need), "{role:?} {need:?}");
+        }
+    }
+}
+
+#[test]
+fn security_authorisation_session_non_admin_has_the_role_rights_fr_acc_002_to_006() {
+    let owner = effective_permission(CallerKind::Session, false, Some(Role::Owner));
+    assert!(owner.allows(Need::OwnerWrite) && owner.allows(Need::OwnerRead));
+    assert!(owner.allows(Need::Write) && owner.allows(Need::Read));
+
+    let member = effective_permission(CallerKind::Session, false, Some(Role::Member));
+    assert!(member.allows(Need::Write) && member.allows(Need::Read));
+    assert!(!member.allows(Need::OwnerWrite) && !member.allows(Need::OwnerRead));
+
+    let viewer = effective_permission(CallerKind::Session, false, Some(Role::Viewer));
+    assert_eq!(viewer.level(), Some(Level::Read));
+    assert!(viewer.allows(Need::Read));
+    assert!(!viewer.allows(Need::Write) && !viewer.allows(Need::OwnerRead));
+
+    let none = effective_permission(CallerKind::Session, false, None);
+    assert!(!none.can_read());
+    assert_code(none.require(Need::Read), Code::NotFound);
+}
+
+#[test]
+fn security_authorisation_token_administrator_gets_the_grant_fr_auth_022() {
+    for role in ROLES {
+        let rw = effective_permission(
+            CallerKind::Token {
+                grant: Some(TokenLevel::ReadWrite),
+            },
+            true,
+            role,
+        );
+        assert!(rw.allows(Need::OwnerWrite), "{role:?}");
+        let r = effective_permission(
+            CallerKind::Token {
+                grant: Some(TokenLevel::Read),
+            },
+            true,
+            role,
+        );
+        assert_eq!(r.level(), Some(Level::Read), "{role:?}");
+        assert!(
+            r.allows(Need::OwnerRead) && !r.allows(Need::Write),
+            "{role:?}"
+        );
+    }
+}
+
+#[test]
+fn security_authorisation_token_non_admin_grant_limited_by_role_fr_auth_018() {
+    let rw = Some(TokenLevel::ReadWrite);
+    let r = Some(TokenLevel::Read);
+    let p = effective_permission(CallerKind::Token { grant: rw }, false, Some(Role::Owner));
+    assert!(p.allows(Need::OwnerWrite));
+    let p = effective_permission(CallerKind::Token { grant: r }, false, Some(Role::Owner));
+    assert!(p.allows(Need::OwnerRead) && !p.allows(Need::OwnerWrite) && !p.allows(Need::Write));
+    let p = effective_permission(CallerKind::Token { grant: rw }, false, Some(Role::Member));
+    assert!(p.allows(Need::Write) && !p.allows(Need::OwnerWrite));
+    let p = effective_permission(CallerKind::Token { grant: r }, false, Some(Role::Member));
+    assert!(p.allows(Need::Read) && !p.allows(Need::Write));
+    // A viewer gets `read` whatever the grant.
+    let p = effective_permission(CallerKind::Token { grant: rw }, false, Some(Role::Viewer));
+    assert_eq!(p.level(), Some(Level::Read));
+    assert_code(p.require(Need::Write), Code::Forbidden);
+}
+
+#[test]
+fn security_authorisation_token_without_grant_or_role_has_no_access_fr_auth_008() {
+    for admin in [true, false] {
+        for role in ROLES {
+            let p = effective_permission(CallerKind::Token { grant: None }, admin, role);
+            assert!(!p.can_read(), "{admin} {role:?}");
+            assert_code(p.require(Need::Read), Code::NotFound);
+        }
+    }
+    let p = effective_permission(
+        CallerKind::Token {
+            grant: Some(TokenLevel::ReadWrite),
+        },
+        false,
+        None,
+    );
+    assert!(!p.can_read());
+}
+
+#[test]
+fn security_authorisation_require_is_not_found_when_unreadable_and_forbidden_otherwise() {
+    let viewer = effective_permission(CallerKind::Session, false, Some(Role::Viewer));
+    assert_code(viewer.require(Need::OwnerWrite), Code::Forbidden);
+    let none = effective_permission(CallerKind::Session, false, None);
+    assert_code(none.require(Need::OwnerWrite), Code::NotFound);
+}
+
+#[test]
+fn fr_cmt_006_007_010_comment_change_rights() {
+    let member = effective_permission(CallerKind::Session, false, Some(Role::Member));
+    assert!(member.allows_comment_change(true));
+    assert!(!member.allows_comment_change(false));
+    let owner = effective_permission(CallerKind::Session, false, Some(Role::Owner));
+    assert!(owner.allows_comment_change(false));
+    // FR-CMT-010: an author demoted to viewer loses the author rights.
+    let viewer = effective_permission(CallerKind::Session, false, Some(Role::Viewer));
+    assert!(!viewer.allows_comment_change(true));
+    assert_code(viewer.require_comment_change(true), Code::Forbidden);
+    let admin = effective_permission(CallerKind::Session, true, None);
+    assert!(admin.allows_comment_change(false));
+    // FR-AUTH-018: a read token cannot change even its own comment.
+    let read_token = effective_permission(
+        CallerKind::Token {
+            grant: Some(TokenLevel::Read),
+        },
+        false,
+        Some(Role::Member),
+    );
+    assert!(!read_token.allows_comment_change(true));
+}
+
+// --- the check against stored rows -----------------------------------------------------------
+
+async fn check(p: &Proj, caller: &planner_business_contracts::caller::Caller, need: Need) -> Code {
+    let users = p.w.users.clone();
+    let projects = p.w.projects.clone();
+    let roles = p.w.roles.clone();
+    let tokens = p.w.tokens.clone();
+    let clock = TestClock(p.w.clock.clone());
+    let check = PermissionCheck::new(&projects, &users, &roles, &tokens, &clock);
+    let name = ProjectName::new(p.name).expect("name");
+    match check.check_read::<FakeBackend>(caller, &name, need).await {
+        Ok(_) => Code::Internal, // stands for "granted" in these assertions
+        Err(planner_business::internal::permission::CheckError::Refused(e)) => e.code(),
+        Err(planner_business::internal::permission::CheckError::Data(e)) => {
+            panic!("data error {e}")
+        }
+    }
+}
+
+const GRANTED: Code = Code::Internal;
+
+#[tokio::test]
+async fn permission_check_reads_role_admin_status_and_token_rows() {
+    let p = Proj::new().await;
+    assert_eq!(check(&p, &p.owner_c(), Need::OwnerWrite).await, GRANTED);
+    assert_eq!(
+        check(&p, &p.member_c(), Need::OwnerWrite).await,
+        Code::Forbidden
+    );
+    assert_eq!(check(&p, &p.viewer_c(), Need::Write).await, Code::Forbidden);
+    assert_eq!(check(&p, &p.admin_c(), Need::OwnerWrite).await, GRANTED);
+    assert_eq!(check(&p, &p.outsider_c(), Need::Read).await, Code::NotFound);
+    let token = p.token_c(p.member, TokenLevel::Read).await;
+    assert_eq!(check(&p, &token, Need::Read).await, GRANTED);
+    assert_eq!(check(&p, &token, Need::Write).await, Code::Forbidden);
+}
+
+#[tokio::test]
+async fn permission_check_refuses_deactivated_acting_user_with_forbidden() {
+    let p = Proj::new().await;
+    p.w.deactivate(p.admin).await;
+    assert_eq!(check(&p, &p.admin_c(), Need::Read).await, Code::Forbidden);
+}
+
+#[tokio::test]
+async fn permission_check_refuses_a_project_not_active_with_not_found() {
+    let p = Proj::new().await;
+    let mut project = p.w.get_project(p.id).await;
+    project.start_deletion().expect("deleting");
+    planner_data::capabilities::IUpdateRepository::update(
+        &p.w.projects,
+        None,
+        &CentralScope,
+        &project,
+    )
+    .await
+    .expect("update");
+    assert_eq!(check(&p, &p.admin_c(), Need::Read).await, Code::NotFound);
+}
+
+#[tokio::test]
+async fn permission_check_token_refusals_fr_auth_010_011_026() {
+    let p = Proj::new().await;
+    let grants = vec![grant(p.id, TokenLevel::ReadWrite)];
+    let id = p.w.token(p.member, "dev-1", 1, grants.clone()).await;
+    // Device mismatch.
+    let other = token_caller(p.member, id, grants.clone(), "dev-2");
+    assert_eq!(check(&p, &other, Need::Read).await, Code::DeviceMismatch);
+    // Unknown token.
+    let unknown = token_caller(
+        p.member,
+        planner_domain::ids::TokenId::new(999).expect("id"),
+        grants.clone(),
+        "dev-1",
+    );
+    assert_eq!(check(&p, &unknown, Need::Read).await, Code::TokenInvalid);
+    // Expired exactly at expiresdt = now (FR-AUTH-026).
+    let caller = token_caller(p.member, id, grants.clone(), "dev-1");
+    assert_eq!(check(&p, &caller, Need::Read).await, GRANTED);
+    p.w.clock.advance(std::time::Duration::from_hours(24));
+    assert_eq!(check(&p, &caller, Need::Read).await, Code::TokenExpired);
+    // Revoked.
+    let id2 = p.w.token(p.member, "dev-1", 30, grants.clone()).await;
+    let mut row =
+        p.w.tokens
+            .get(None, &CentralScope, &id2)
+            .await
+            .expect("get")
+            .expect("token");
+    row.revoke().expect("revoke");
+    planner_data::capabilities::IUpdateRepository::update(&p.w.tokens, None, &CentralScope, &row)
+        .await
+        .expect("update");
+    let caller2 = token_caller(p.member, id2, grants, "dev-1");
+    assert_eq!(check(&p, &caller2, Need::Read).await, Code::TokenRevoked);
+}
+
+// =============================================================================================
+// Refusals: kind and code per domain refusal (web-api.md Business-rule codes, LA33)
+// =============================================================================================
+
+#[test]
+fn entity_refusal_maps_each_rule_to_its_code_and_requirement() {
+    use planner_domain::ids::ProjectId;
+    let cases: Vec<(EntityError, Code, &str)> = vec![
+        (
+            EntityError::UserAlreadyDeactivated,
+            Code::IdnAlreadyDeactivated,
+            "FR-IDN-028",
+        ),
+        (
+            EntityError::UserNotDeactivated,
+            Code::IdnNotDeactivated,
+            "FR-IDN-029",
+        ),
+        (
+            EntityError::TokenAlreadyRevoked,
+            Code::AuthAlreadyRevoked,
+            "FR-AUTH-028",
+        ),
+        (
+            EntityError::WorkItemParentNotAllowed {
+                kind: WorkItemKind::Task,
+                parent: WorkItemKind::Epic,
+            },
+            Code::WiParentNotAllowed,
+            "FR-WI-016",
+        ),
+        (
+            EntityError::WorkItemSprintNotAllowed(WorkItemKind::Epic),
+            Code::SprKindNotAllowed,
+            "FR-SPR-011",
+        ),
+        (
+            EntityError::WorkItemReleaseNotAllowed(WorkItemKind::Issue),
+            Code::RelKindNotAllowed,
+            "FR-REL-007",
+        ),
+        (
+            EntityError::WorkItemAlreadyClosed,
+            Code::ClsAlreadyClosed,
+            "FR-CLS-007",
+        ),
+        (
+            EntityError::WorkItemNotClosed,
+            Code::ClsNotClosed,
+            "FR-CLS-008",
+        ),
+        (
+            EntityError::BlockerNotIssue(WorkItemKind::Task),
+            Code::WiBlockerNotIssue,
+            "FR-WI-009",
+        ),
+        (EntityError::SelfBlock, Code::WiSelfBlock, "FR-WI-009"),
+        (
+            EntityError::SprintInvalidTransition {
+                from: SprintState::Closed,
+                to: SprintState::Active,
+            },
+            Code::SprInvalidTransition,
+            "FR-SPR-007",
+        ),
+        (EntityError::SprintFrozen, Code::SprFrozen, "FR-SPR-022"),
+        (
+            EntityError::ReleaseAlreadyReleased,
+            Code::RelFrozen,
+            "FR-REL-019",
+        ),
+        (
+            EntityError::BoardDuplicateTagColumn(TagId::new(1)),
+            Code::KbnDuplicateColumn,
+            "FR-KBN-020",
+        ),
+        (
+            EntityError::BoardTooManyTagColumns,
+            Code::KbnTooManyColumns,
+            "FR-KBN-024",
+        ),
+    ];
+    for (error, code, requirement) in cases {
+        let e = entity_refusal(error);
+        assert_eq!(
+            (e.kind(), e.code(), e.requirement()),
+            (ErrorKind::Conflict, code, Some(requirement))
+        );
+    }
+    // Field-level variants.
+    let e = entity_refusal(EntityError::SprintEndBeforeStart);
+    assert_eq!(e.code(), Code::ValidationFailed);
+    assert_eq!(
+        (
+            &*e.errors()[0].field,
+            e.errors()[0].code,
+            e.errors()[0].requirement
+        ),
+        ("enddt", FieldCode::EndBeforeStart, "FR-SPR-017")
+    );
+    let e = entity_refusal(EntityError::BoardOrderNotPermutation);
+    assert_eq!(e.errors()[0].code, FieldCode::NotAPermutation);
+    let e = entity_refusal(EntityError::BoardColumnIndexOutOfRange {
+        index: 9,
+        tag_columns: 1,
+    });
+    assert_eq!(e.errors()[0].code, FieldCode::OutOfRange);
+    assert_eq!(
+        entity_refusal(EntityError::BoardColumnNotOnBoard(BoardColumnId::new(3))).code(),
+        Code::NotFound
+    );
+    // Variants only system code paths raise are defects.
+    assert_eq!(
+        entity_refusal(EntityError::TokenExpiryOutOfRange).code(),
+        Code::Internal
+    );
+    assert_eq!(
+        entity_refusal(EntityError::TokenDuplicateGrant(ProjectId::new(1))).code(),
+        Code::Internal
+    );
+}
+
+#[test]
+fn fr_auth_017_require_session_refuses_a_token_caller_with_forbidden() {
+    let token = token_caller(
+        UserId::new(1).expect("id"),
+        planner_domain::ids::TokenId::new(1).expect("id"),
+        vec![],
+        "dev-1",
+    );
+    assert_code(require_session(&token), Code::Forbidden);
+    assert!(require_session(&session(UserId::new(1).expect("id"))).is_ok());
+}
+
+// =============================================================================================
+// Closing rules (BR-CLS-001/002, FR-CLS-002…008)
+// =============================================================================================
+
+#[tokio::test]
+async fn br_cls_001_close_refused_with_open_children() {
+    let p = Proj::new().await;
+    let story = p.wi("userstory", "Story").await;
+    let _task = p.wi_with("task", "Task", |i| i.parent = Some(story)).await;
+    let wi = p.w.work_items_unit();
+    assert_rule(
+        wi.close_work_item(&p.member_c(), p.name, story).await,
+        Code::ClsOpenChildren,
+        "BR-CLS-001",
+    );
+}
+
+#[tokio::test]
+async fn br_cls_002_close_refused_when_blocked_by_an_open_issue() {
+    let p = Proj::new().await;
+    let issue = p.wi("issue", "Issue").await;
+    let task = p.wi("task", "Task").await;
+    p.block(issue, task).await;
+    let wi = p.w.work_items_unit();
+    assert_rule(
+        wi.close_work_item(&p.member_c(), p.name, task).await,
+        Code::ClsBlockedByOpenIssue,
+        "BR-CLS-002",
+    );
+    // A closed Issue no longer blocks the close.
+    p.close(issue).await;
+    wi.close_work_item(&p.member_c(), p.name, task)
+        .await
+        .expect("closes once the Issue is closed");
+}
+
+#[tokio::test]
+async fn fr_cls_002_reopen_and_create_refused_under_a_closed_parent() {
+    let p = Proj::new().await;
+    let story = p.wi("userstory", "Story").await;
+    let task = p.wi_with("task", "Task", |i| i.parent = Some(story)).await;
+    p.close(task).await;
+    p.close(story).await;
+    let wi = p.w.work_items_unit();
+    assert_rule(
+        wi.reopen_work_item(&p.member_c(), p.name, task).await,
+        Code::ClsParentClosed,
+        "FR-CLS-002",
+    );
+    let input = NewWorkItemInput {
+        kind: Some("task".into()),
+        title: Some("Late".into()),
+        desc: Some("d".into()),
+        parent: Some(story),
+        ..Default::default()
+    };
+    assert_rule(
+        wi.create_work_item(&p.member_c(), p.name, &input).await,
+        Code::ClsParentClosed,
+        "FR-CLS-002",
+    );
+}
+
+#[tokio::test]
+async fn fr_cls_003_reopen_of_an_issue_blocking_a_closed_item_refused() {
+    let p = Proj::new().await;
+    let issue = p.wi("issue", "Issue").await;
+    let task = p.wi("task", "Task").await;
+    p.block(issue, task).await;
+    p.close(issue).await;
+    p.close(task).await;
+    assert_rule(
+        p.w.work_items_unit()
+            .reopen_work_item(&p.member_c(), p.name, issue)
+            .await,
+        Code::ClsBlocksClosedItem,
+        "FR-CLS-003",
+    );
+}
+
+#[tokio::test]
+async fn fr_cls_004_open_issue_cannot_block_a_closed_item() {
+    let p = Proj::new().await;
+    let issue = p.wi("issue", "Issue").await;
+    let task = p.wi("task", "Task").await;
+    p.close(task).await;
+    assert_rule(
+        p.w.work_items_unit()
+            .add_blocking(&p.member_c(), p.name, issue, task)
+            .await,
+        Code::ClsLinkToClosedItem,
+        "FR-CLS-004",
+    );
+}
+
+#[tokio::test]
+async fn fr_cls_005_open_item_cannot_get_a_closed_parent() {
+    let p = Proj::new().await;
+    let story = p.wi("userstory", "Story").await;
+    p.close(story).await;
+    let task = p.wi("task", "Task").await;
+    let patch = WorkItemPatch {
+        parent: Some(Some(story)),
+        ..Default::default()
+    };
+    assert_rule(
+        p.w.work_items_unit()
+            .update_work_item(&p.member_c(), p.name, task, &patch)
+            .await,
+        Code::ClsNewParentClosed,
+        "FR-CLS-005",
+    );
+}
+
+#[tokio::test]
+async fn fr_cls_006_reopen_refused_in_closed_sprint_or_released_release() {
+    let p = Proj::new().await;
+    let sprint = p.sprint("S1", "2026-06-01", "2026-06-14").await;
+    let release = p.release("R1", None).await;
+    let in_sprint = p.wi_with("task", "A", |i| i.sprint = Some(sprint)).await;
+    let in_release = p.wi_with("task", "B", |i| i.release = Some(release)).await;
+    p.close(in_sprint).await;
+    p.close(in_release).await;
+    let sprints = p.w.sprints_unit();
+    sprints
+        .activate_sprint(&p.member_c(), p.name, sprint)
+        .await
+        .expect("activate");
+    sprints
+        .close_sprint(&p.member_c(), p.name, sprint)
+        .await
+        .expect("close sprint");
+    p.w.releases_unit()
+        .release_release(
+            &p.member_c(),
+            p.name,
+            release,
+            &planner_business_contracts::dto::ReleaseInput {
+                releaseddt: Some("2026-06-15".into()),
+            },
+        )
+        .await
+        .expect("release");
+    let wi = p.w.work_items_unit();
+    assert_rule(
+        wi.reopen_work_item(&p.member_c(), p.name, in_sprint).await,
+        Code::ClsReopenFrozen,
+        "FR-CLS-006",
+    );
+    assert_rule(
+        wi.reopen_work_item(&p.member_c(), p.name, in_release).await,
+        Code::ClsReopenFrozen,
+        "FR-CLS-006",
+    );
+}
+
+#[tokio::test]
+async fn fr_cls_007_008_close_twice_and_reopen_open_refused() {
+    let p = Proj::new().await;
+    let task = p.wi("task", "Task").await;
+    let wi = p.w.work_items_unit();
+    assert_rule(
+        wi.reopen_work_item(&p.member_c(), p.name, task).await,
+        Code::ClsNotClosed,
+        "FR-CLS-008",
+    );
+    p.close(task).await;
+    assert_rule(
+        wi.close_work_item(&p.member_c(), p.name, task).await,
+        Code::ClsAlreadyClosed,
+        "FR-CLS-007",
+    );
+}
+
+// =============================================================================================
+// Card maintenance (data-integrity-and-concurrency.md Board card maintenance; FR-KBN-004…006,
+// FR-KBN-021)
+// =============================================================================================
+
+#[test]
+fn fr_kbn_021_entering_cards_take_max_position_plus_one() {
+    assert_eq!(first_position(None, 1).expect("first"), 1);
+    assert_eq!(first_position(Some(7), 1).expect("next"), 8);
+    assert_eq!(first_position(Some(7), 3).expect("block"), 8);
+    // The last position available is 4,294,967,295.
+    assert_eq!(MAX_POSITION, 4_294_967_295);
+    assert_eq!(
+        first_position(Some(MAX_POSITION - 1), 1).expect("last"),
+        MAX_POSITION
+    );
+}
+
+#[test]
+fn fr_kbn_021_position_past_4294967295_refused_kbn_position_exhausted() {
+    let e = first_position(Some(MAX_POSITION), 1).expect_err("exhausted");
+    assert_eq!(
+        (e.code(), e.requirement(), e.kind()),
+        (
+            Code::KbnPositionExhausted,
+            Some("FR-KBN-021"),
+            ErrorKind::Conflict
+        )
+    );
+    let e = first_position(Some(MAX_POSITION - 1), 2).expect_err("block exhausted");
+    assert_eq!(e.code(), Code::KbnPositionExhausted);
+}
+
+fn board() -> Board {
+    Board::restore(
+        BoardId::new(1),
+        Name200::new("Board").expect("name"),
+        BoardColumnId::new(1),
+        [
+            (BoardColumnId::new(2), TagId::new(10), 1),
+            (BoardColumnId::new(3), TagId::new(11), 2),
+        ],
+        BoardColumnId::new(4),
+    )
+    .expect("valid board")
+}
+
+#[test]
+fn fr_kbn_004_to_006_target_columns() {
+    let b = board();
+    let ids = |v: Vec<BoardColumnId>| v.into_iter().map(BoardColumnId::get).collect::<Vec<_>>();
+    // Closed: `closed` only (FR-KBN-006).
+    let tags = [TagId::new(10)].into_iter().collect();
+    assert_eq!(ids(target_columns(&b, true, &tags)), vec![4]);
+    // Open with a column tag: each tag column it carries (FR-KBN-004).
+    let tags = [TagId::new(10), TagId::new(11), TagId::new(12)]
+        .into_iter()
+        .collect();
+    assert_eq!(ids(target_columns(&b, false, &tags)), vec![2, 3]);
+    // Open with no column tag: `open` (FR-KBN-005).
+    let tags = [TagId::new(12)].into_iter().collect();
+    assert_eq!(ids(target_columns(&b, false, &tags)), vec![1]);
+}
+
+// =============================================================================================
+// Input validation (web-api.md Pagination W3, Representation, Field-error codes; FR-PLT-006)
+// =============================================================================================
+
+#[test]
+fn w3_page_request_defaults_limits_order_and_cursor() {
+    let req = page_request(&PageInput::<u32>::default(), Some).expect("defaults");
+    assert_eq!((req.limit, req.order, req.after), (50, Order::Asc, None));
+    let req = page_request(
+        &PageInput {
+            after: Some(5_u32),
+            limit: Some(200),
+            order: Some("desc".into()),
+        },
+        Some,
+    )
+    .expect("max");
+    assert_eq!(
+        (req.limit, req.order, req.after),
+        (200, Order::Desc, Some(5))
+    );
+    for limit in [0, 201] {
+        assert_field(
+            page_request(
+                &PageInput::<u32> {
+                    limit: Some(limit),
+                    ..Default::default()
+                },
+                Some,
+            ),
+            "limit",
+            FieldCode::OutOfRange,
+        );
+    }
+    // Every bad member in one VALIDATION_FAILED.
+    let e = assert_field(
+        page_request(
+            &PageInput {
+                after: Some(0_u32),
+                limit: Some(1000),
+                order: Some("up".into()),
+            },
+            |_| None::<u32>,
+        ),
+        "order",
+        FieldCode::Malformed,
+    );
+    assert_eq!(e.errors().len(), 3);
+}
+
+#[test]
+fn representation_dates_and_date_times() {
+    assert!(parse_date("2026-02-28").is_some());
+    assert!(parse_date("2026-02-29").is_none(), "impossible date");
+    assert!(parse_date("2026-2-28").is_none());
+    assert!(parse_date_time("2026-06-15T10:00:00").is_some());
+    assert!(parse_date_time("2026-06-15T10:00:00Z").is_some());
+    assert!(
+        parse_date_time("2026-06-15T10:00:00.5Z").is_none(),
+        "fraction"
+    );
+    assert!(
+        parse_date_time("2026-06-15T10:00:00+01:00").is_none(),
+        "offset"
+    );
+}
+
+#[test]
+fn la22_fields_gather_every_refused_field_in_one_validation_failed() {
+    let mut fields = Fields::new();
+    assert_eq!(
+        fields.date("planstart", Some("  "), "FR-WI-011"),
+        None,
+        "empty clears"
+    );
+    let _ = fields.date("planstart", Some("15/06/2026"), "FR-WI-011");
+    let _ = fields.date_time("starteddt", Some("2026-06-15 10:00"), "FR-WI-012");
+    let _ = fields.required_date("startdt", None, "FR-SPR-003", "FR-SPR-024");
+    let _ = fields.required_date("enddt", Some(" "), "FR-SPR-003", "FR-SPR-024");
+    let e = fields.finish().expect_err("refused");
+    let got: Vec<_> = e
+        .errors()
+        .iter()
+        .map(|f| (f.field.to_string(), f.code, f.requirement))
+        .collect();
+    assert_eq!(
+        got,
+        vec![
+            ("planstart".into(), FieldCode::Malformed, "FR-WI-011"),
+            ("starteddt".into(), FieldCode::Malformed, "FR-WI-012"),
+            ("startdt".into(), FieldCode::Required, "FR-SPR-003"),
+            ("enddt".into(), FieldCode::Required, "FR-PLT-006"),
+        ]
+    );
+}
+
+#[test]
+fn status_mapping_invalid_path_names_are_not_found() {
+    assert_code(project_path("Not A Name!"), Code::NotFound);
+    assert_code(user_path(16_777_216), Code::NotFound);
+    assert!(user_path(16_777_215).is_ok());
+}
+
+// =============================================================================================
+// Audit writer (L5; FR-AUD-002, FR-AUD-005, FR-AUTH-015, BR-AUTH-001)
+// =============================================================================================
+
+#[test]
+fn l5_entries_of_one_operation_share_one_createddt_and_the_session_device_is_gui() {
+    let clock = TestClock(planner_testkit::ControlledClock::new(at(T0)));
+    let user = UserId::new(4).expect("id");
+    let mut writer = AuditWriter::for_caller(&session(user));
+    assert!(writer.is_empty());
+    writer.project(AuditAction::Create, ProjectAuditEntity::WorkItem, 1);
+    writer.project(AuditAction::Modify, ProjectAuditEntity::WorkItem, 2);
+    writer.central(AuditAction::Create, PlatformAuditEntity::Role, 3);
+    let entries = writer.finish(&clock);
+    assert_eq!(entries.project().len(), 2);
+    assert_eq!(entries.central().len(), 1);
+    for e in entries.project() {
+        assert_eq!(e.createddt(), at(T0));
+        assert_eq!(e.user(), user);
+        assert_eq!(e.deviceid(), &DeviceId::Gui);
+    }
+    assert_eq!(entries.central()[0].createddt(), at(T0));
+    assert_eq!(entries.central()[0].deviceid(), &DeviceId::Gui);
+}
+
+#[test]
+fn br_auth_001_token_entries_carry_the_token_device() {
+    let user = UserId::new(4).expect("id");
+    let caller = token_caller(
+        user,
+        planner_domain::ids::TokenId::new(1).expect("id"),
+        vec![],
+        "laptop-1",
+    );
+    let mut writer = AuditWriter::for_caller(&caller);
+    writer.project(AuditAction::Delete, ProjectAuditEntity::Tag, 9);
+    let entries = writer.finish_at(at("2026-06-15T11:00:00"));
+    let e = &entries.project()[0];
+    assert_eq!(e.deviceid(), &DeviceId::Device(device("laptop-1")));
+    assert_eq!(e.createddt(), at("2026-06-15T11:00:00"));
+}
+
+#[tokio::test]
+async fn l5_a_project_operation_writes_its_entries_with_the_clock_instant() {
+    let p = Proj::new().await;
+    p.w.clock.set(at("2026-06-15T12:34:56"));
+    let issue = p.wi("issue", "Issue").await;
+    let task = p.wi("task", "Task").await;
+    p.block(issue, task).await;
+    let log = p.log().await;
+    // create, create, then modify ×2 for the link (both ends), all at the clock instant.
+    assert_eq!(log.len(), 4);
+    assert!(
+        log.iter()
+            .all(|e| e.createddt() == at("2026-06-15T12:34:56"))
+    );
+    assert!(log.iter().all(|e| e.deviceid() == &DeviceId::Gui));
+}
+
+// =============================================================================================
+// Actor (FR-ACC-007, FR-AUTH-019) and outputs (business-outputs.md)
+// =============================================================================================
+
+fn user_row(display: Option<&str>, name: Option<&str>, admin: bool, deactivated: bool) -> User {
+    User::restore(
+        UserId::new(7).expect("id"),
+        IdpSubject::new("sub-7").expect("sub"),
+        name.map(str::to_owned),
+        Some("u@example.org".into()),
+        display.map(|d| Name200::new(d).expect("name")),
+        None,
+        admin,
+        deactivated,
+    )
+}
+
+#[test]
+fn actor_active_and_administrator_checks() {
+    assert_code(actor::active(None), Code::Internal);
+    assert_code(
+        actor::active(Some(user_row(None, None, true, true))),
+        Code::Forbidden,
+    );
+    assert_code(
+        actor::administrator(user_row(None, None, false, false)),
+        Code::Forbidden,
+    );
+    assert!(actor::administrator(user_row(None, None, true, false)).is_ok());
+}
+
+#[tokio::test]
+async fn fr_auth_019_admin_session_refuses_tokens_and_non_admins() {
+    let p = Proj::new().await;
+    let token = p.token_c(p.admin, TokenLevel::ReadWrite).await;
+    assert_code(
+        actor::admin_session::<FakeBackend, _>(&p.w.users, &token).await,
+        Code::Forbidden,
+    );
+    assert_code(
+        actor::admin_session::<FakeBackend, _>(&p.w.users, &p.owner_c()).await,
+        Code::Forbidden,
+    );
+    assert!(
+        actor::admin_session::<FakeBackend, _>(&p.w.users, &p.admin_c())
+            .await
+            .is_ok()
+    );
+}
+
+#[test]
+fn fr_idn_021_030_031_user_ref_display_name_then_name() {
+    assert_eq!(
+        user_ref(&user_row(Some("Disp"), Some("Name"), false, false))
+            .display
+            .as_deref(),
+        Some("Disp")
+    );
+    assert_eq!(
+        user_ref(&user_row(None, Some("Name"), false, false))
+            .display
+            .as_deref(),
+        Some("Name")
+    );
+    assert_eq!(user_ref(&user_row(None, None, false, false)).display, None);
+}
+
+#[test]
+fn business_outputs_admin_user_view_flags_and_profile_without_subject() {
+    let v = admin_user_view(&user_row(None, None, true, false));
+    assert!(v.is_admin && !v.is_deactivated);
+    assert!(v.can_deactivate && !v.can_reactivate && !v.can_grant_admin && v.can_remove_admin);
+    let v = admin_user_view(&user_row(None, None, false, true));
+    assert!(!v.can_deactivate && v.can_reactivate && v.can_grant_admin && !v.can_remove_admin);
+    let profile = profile_view(&user_row(Some("D"), Some("N"), false, false));
+    assert_eq!(profile.name.as_deref(), Some("N"));
+    assert_eq!(profile.email.as_deref(), Some("u@example.org"));
+    assert!(!profile.has_photo);
+    assert!(
+        !format!("{profile:?}").contains("sub-7"),
+        "FR-IDN-027: no IdP subject"
+    );
+    assert!(!user_card(&user_row(None, None, false, false)).has_photo);
+}
+
+// =============================================================================================
+// Photo processing (architecture.md User photo storage; FR-IDN-006)
+// =============================================================================================
+
+fn encode(image: &image::RgbaImage, format: image::ImageFormat) -> Vec<u8> {
+    let mut out = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(image.clone())
+        .to_rgb8()
+        .write_to(&mut out, format)
+        .expect("encode");
+    out.into_inner()
+}
+
+fn solid(w: u32, h: u32, rgba: [u8; 4]) -> image::RgbaImage {
+    image::RgbaImage::from_pixel(w, h, image::Rgba(rgba))
+}
+
+fn decode_webp(bytes: &[u8]) -> image::RgbaImage {
+    assert_eq!(&bytes[0..4], b"RIFF");
+    assert_eq!(&bytes[8..12], b"WEBP");
+    assert_eq!(&bytes[12..16], b"VP8L", "lossless WebP (VP8L)");
+    image::load_from_memory_with_format(bytes, image::ImageFormat::WebP)
+        .expect("decode output")
+        .to_rgba8()
+}
+
+#[test]
+fn fr_idn_006_png_jpeg_webp_accepted_output_256_lossless_webp() {
+    let img = solid(40, 30, [200, 10, 10, 255]);
+    for format in [
+        image::ImageFormat::Png,
+        image::ImageFormat::Jpeg,
+        image::ImageFormat::WebP,
+    ] {
+        let out =
+            photo::process(&encode(&img, format)).unwrap_or_else(|e| panic!("{format:?}: {e}"));
+        let decoded = decode_webp(&out);
+        assert_eq!(decoded.dimensions(), (256, 256), "{format:?}");
+    }
+}
+
+#[test]
+fn fr_idn_006_gif_refused_validation_failed() {
+    // A 1×1 GIF89a.
+    let gif: &[u8] = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff!\xf9\x04\x01\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;";
+    assert_field(photo::process(gif), "photo", FieldCode::Malformed);
+}
+
+#[test]
+fn fr_idn_006_over_8192_px_refused_image_too_large() {
+    let png = encode(&solid(8_193, 1, [0, 0, 0, 255]), image::ImageFormat::Png);
+    let e = assert_code(photo::process(&png), Code::ImageTooLarge);
+    assert_eq!(e.kind(), ErrorKind::Validation);
+}
+
+#[test]
+fn fr_idn_006_file_over_2_mib_refused_too_long() {
+    let big = vec![0_u8; photo::MAX_FILE_BYTES + 1];
+    assert_field(photo::process(&big), "photo", FieldCode::TooLong);
+}
+
+#[test]
+fn fr_idn_006_centre_square_crop() {
+    // 300×100: left third red, centre third green, right third blue; the centre square is green.
+    let img = image::RgbaImage::from_fn(300, 100, |x, _| match x {
+        0..100 => image::Rgba([255, 0, 0, 255]),
+        100..200 => image::Rgba([0, 255, 0, 255]),
+        _ => image::Rgba([0, 0, 255, 255]),
+    });
+    let out = photo::process(&encode(&img, image::ImageFormat::Png)).expect("process");
+    let decoded = decode_webp(&out);
+    for (x, y) in [(0, 0), (128, 128), (255, 255), (0, 255), (255, 0)] {
+        let px = decoded.get_pixel(x, y).0;
+        assert!(
+            px[1] > 200 && px[0] < 40 && px[2] < 40,
+            "({x},{y}) = {px:?}"
+        );
+    }
+}
+
+/// A two-frame APNG (frame 1 red, frame 2 blue), 4×4, written by hand: zlib stored blocks,
+/// CRC-32 and Adler-32.
+fn apng_red_then_blue() -> Vec<u8> {
+    fn crc32(data: &[u8]) -> u32 {
+        let mut crc = 0xFFFF_FFFF_u32;
+        for &b in data {
+            crc ^= u32::from(b);
+            for _ in 0..8 {
+                crc = if crc & 1 == 1 {
+                    (crc >> 1) ^ 0xEDB8_8320
+                } else {
+                    crc >> 1
+                };
+            }
+        }
+        !crc
+    }
+    fn zlib_stored(raw: &[u8]) -> Vec<u8> {
+        let (mut a, mut b) = (1_u32, 0_u32);
+        for &x in raw {
+            a = (a + u32::from(x)) % 65_521;
+            b = (b + a) % 65_521;
+        }
+        let len = u16::try_from(raw.len()).expect("small");
+        let mut out = vec![0x78, 0x01, 0x01];
+        out.extend_from_slice(&len.to_le_bytes());
+        out.extend_from_slice(&(!len).to_le_bytes());
+        out.extend_from_slice(raw);
+        out.extend_from_slice(&((b << 16) | a).to_be_bytes());
+        out
+    }
+    fn chunk(out: &mut Vec<u8>, kind: [u8; 4], data: &[u8]) {
+        out.extend_from_slice(&u32::try_from(data.len()).expect("small").to_be_bytes());
+        let mut body = kind.to_vec();
+        body.extend_from_slice(data);
+        out.extend_from_slice(&body);
+        out.extend_from_slice(&crc32(&body).to_be_bytes());
+    }
+    fn pixels(rgb: [u8; 3]) -> Vec<u8> {
+        let mut raw = Vec::new();
+        for _ in 0..4 {
+            raw.extend_from_slice(&[0]); // filter: none
+            raw.extend_from_slice(&rgb.repeat(4));
+        }
+        zlib_stored(&raw)
+    }
+    fn fctl(seq: u32) -> Vec<u8> {
+        let mut d = Vec::new();
+        d.extend_from_slice(&seq.to_be_bytes());
+        d.extend_from_slice(&4_u32.to_be_bytes());
+        d.extend_from_slice(&4_u32.to_be_bytes());
+        d.extend_from_slice(&0_u32.to_be_bytes());
+        d.extend_from_slice(&0_u32.to_be_bytes());
+        d.extend_from_slice(&1_u16.to_be_bytes());
+        d.extend_from_slice(&1_u16.to_be_bytes());
+        d.extend_from_slice(&[0, 0]);
+        d
+    }
+    let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+    let mut ihdr = Vec::new();
+    ihdr.extend_from_slice(&4_u32.to_be_bytes());
+    ihdr.extend_from_slice(&4_u32.to_be_bytes());
+    ihdr.extend_from_slice(&[8, 2, 0, 0, 0]);
+    chunk(&mut out, *b"IHDR", &ihdr);
+    let mut actl = Vec::new();
+    actl.extend_from_slice(&2_u32.to_be_bytes());
+    actl.extend_from_slice(&0_u32.to_be_bytes());
+    chunk(&mut out, *b"acTL", &actl);
+    chunk(&mut out, *b"fcTL", &fctl(0));
+    chunk(&mut out, *b"IDAT", &pixels([255, 0, 0]));
+    chunk(&mut out, *b"fcTL", &fctl(1));
+    let mut fdat = 2_u32.to_be_bytes().to_vec();
+    fdat.extend_from_slice(&pixels([0, 0, 255]));
+    chunk(&mut out, *b"fdAT", &fdat);
+    chunk(&mut out, *b"IEND", &[]);
+    out
+}
+
+#[test]
+fn fr_idn_006_animated_input_uses_frame_1() {
+    let out = photo::process(&apng_red_then_blue()).expect("process APNG");
+    let decoded = decode_webp(&out);
+    let px = decoded.get_pixel(128, 128).0;
+    assert!(
+        px[0] > 200 && px[2] < 40,
+        "frame 1 (red) expected, got {px:?}"
+    );
+}

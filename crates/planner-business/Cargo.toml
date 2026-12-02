@@ -27,3 +27,6 @@ image.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
+planner-testkit.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
+tracing-subscriber = { workspace = true, features = ["registry"] }
