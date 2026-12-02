@@ -8,7 +8,7 @@
 //! | General | client IP (P1) | every request, before authentication | [`general_limit`] |
 //! | Token | token id of the `Caller` | authenticated `/api/v1` requests | [`token_limit`] |
 //! | Login | client IP | `/auth/login`, `/auth/callback` | [`login_limit`] |
-//! | Failed token authentication | client IP | `/api/v1` requests refused with 401 | [`auth_fail_limit`] |
+//! | Failed token authentication | client IP | `/api/v1` requests refused with 401 | [`crate::api::auth::token_auth`] |
 //!
 //! A request passes every bucket that applies to it; otherwise it is refused with 429
 //! `RATE_LIMITED` and `Retry-After` in whole seconds ([`RateLimited`]). Rates and bursts are the
@@ -277,27 +277,6 @@ pub async fn login_limit(
         Ok(()) => next.run(request).await,
         Err(refusal) => refused(refusal, &request),
     }
-}
-
-/// Middleware: the failed-authentication bucket of `/api/v1`. Installed outside the token
-/// authentication, so that it is checked before the token lookup; every 401 response from
-/// inside is charged.
-pub async fn auth_fail_limit(
-    State(limits): State<Arc<RateLimits>>,
-    request: Request,
-    next: Next,
-) -> Response {
-    let Some(ip) = client_ip(&request) else {
-        return missing_client();
-    };
-    if let Err(refusal) = limits.check_auth_fail(ip) {
-        return refused(refusal, &request);
-    }
-    let response = next.run(request).await;
-    if response.status() == StatusCode::UNAUTHORIZED {
-        limits.charge_auth_fail(ip);
-    }
-    response
 }
 
 /// Middleware: the token bucket of `/api/v1`, keyed by the token id of the `Caller` that the
