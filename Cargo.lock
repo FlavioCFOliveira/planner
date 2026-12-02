@@ -2149,6 +2149,7 @@ dependencies = [
  "planner-business-contracts",
  "planner-data",
  "planner-domain",
+ "tracing",
 ]
 
 [[package]]
