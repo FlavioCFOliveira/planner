@@ -58,6 +58,14 @@
 //! | `/projects/{p}/boards/{id}/columns/{column_id}/order` | PUT | [`boards`] |
 //! | `/projects/{p}/gantt` | GET | [`views`] |
 //! | `/projects/{p}/audit` | GET | [`views`] |
+//! | `/users/{id}` | GET | [`identity`] |
+//! | `/users/{id}/photo` | GET | [`identity`] |
+//! | `/profile` | GET, PATCH | [`identity`] |
+//! | `/profile/edit` | GET | [`identity`] |
+//! | `/profile/photo` | PUT, DELETE | [`identity`] |
+//! | `/tokens` | GET, POST | [`identity`] |
+//! | `/tokens/new` | GET | [`identity`] |
+//! | `/tokens/{id}/revoke` | POST | [`identity`] |
 
 use axum::Router;
 use planner_business_contracts::services::registry::IServices;
@@ -65,6 +73,7 @@ use planner_business_contracts::services::registry::IServices;
 pub mod auth;
 pub mod boards;
 pub mod extract;
+pub mod identity;
 pub mod planning;
 pub mod projects;
 pub mod render;
@@ -82,4 +91,5 @@ pub fn routes<S: IServices>() -> Router<WebState<S>> {
         .merge(planning::routes::<S>())
         .merge(boards::routes::<S>())
         .merge(views::routes::<S>())
+        .merge(identity::routes::<S>())
 }

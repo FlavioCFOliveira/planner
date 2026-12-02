@@ -23,13 +23,14 @@ use std::str::FromStr;
 use std::sync::Arc;
 
 use axum::Form;
+use axum::extract::multipart::MultipartError;
 use axum::extract::rejection::FormRejection;
-use axum::extract::{FromRequest, FromRequestParts, Path, Query, Request};
+use axum::extract::{FromRequest, FromRequestParts, Multipart, Path, Query, Request};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use planner_business_contracts::caller::Caller;
-use planner_business_contracts::dto::{CallerContext, PageInput, ProjectContext};
+use planner_business_contracts::dto::{CallerContext, PageInput, PhotoInput, ProjectContext};
 use planner_business_contracts::error::BusinessError;
 use planner_business_contracts::services::authentication::IAuthenticationService;
 use planner_business_contracts::services::projects::IProjectService;
@@ -478,6 +479,70 @@ impl<S: IServices> FromRequest<WebState<S>> for Write<S> {
         let web = authenticate_write(state, &parts, form.get(CSRF_FIELD)).await?;
         Ok(Self { web, form })
     }
+}
+
+/// The form field of the photo file (web-api.md WEBSITE routes, Request bodies).
+pub const PHOTO_FIELD: &str = "photo";
+
+/// An authenticated photo upload: a `multipart/form-data` body with the file in the field
+/// `photo` and, unless the `X-CSRF-Token` header carries it, the `csrf_token` field. P4 runs
+/// before the body is read; the body limit of the photo routes is P5's. The file is passed to
+/// the Identity unit as is (empty when the field is absent): size, format and decoding are
+/// business (layered-architecture.md, Placement of existing mechanisms).
+pub struct PhotoWrite<S> {
+    /// The authenticated request.
+    pub web: Web<S>,
+    /// The file.
+    pub photo: PhotoInput,
+}
+
+impl<S: IServices> FromRequest<WebState<S>> for PhotoWrite<S> {
+    type Rejection = Response;
+
+    async fn from_request(request: Request, state: &WebState<S>) -> Result<Self, Response> {
+        let (parts, body) = request.into_parts();
+        check_origin(&parts, &state.site.public_origin)?;
+        let request = Request::from_parts(parts.clone(), body);
+        let mut multipart = Multipart::from_request(request, &())
+            .await
+            .map_err(|rejection| {
+                let refusal = PresentationRefusal::new(PresentationCode::InvalidRequest)
+                    .with_detail(rejection.body_text());
+                WebError::presentation_for(refusal, &parts).into_response()
+            })?;
+        let mut photo = PhotoInput::default();
+        let mut csrf = None;
+        loop {
+            let field = match multipart.next_field().await {
+                Ok(Some(field)) => field,
+                Ok(None) => break,
+                Err(error) => return Err(multipart_refused(&error, &parts)),
+            };
+            match field.name() {
+                Some(PHOTO_FIELD) => match field.bytes().await {
+                    Ok(bytes) => photo.content = bytes.to_vec(),
+                    Err(error) => return Err(multipart_refused(&error, &parts)),
+                },
+                Some(CSRF_FIELD) => match field.text().await {
+                    Ok(text) => csrf = Some(text),
+                    Err(error) => return Err(multipart_refused(&error, &parts)),
+                },
+                _ => {}
+            }
+        }
+        let web = authenticate_write(state, &parts, csrf.as_deref()).await?;
+        Ok(Self { web, photo })
+    }
+}
+
+/// The refusal of a multipart body that does not parse (P6) or is over its limit (P5).
+fn multipart_refused(error: &MultipartError, parts: &Parts) -> Response {
+    let refusal = if error.status() == StatusCode::PAYLOAD_TOO_LARGE {
+        PresentationRefusal::new(PresentationCode::PayloadTooLarge)
+    } else {
+        PresentationRefusal::new(PresentationCode::InvalidRequest).with_detail(error.body_text())
+    };
+    WebError::presentation_for(refusal, parts).into_response()
 }
 
 /// The refusal of a form body that does not parse (P6) or is over its limit (P5).
