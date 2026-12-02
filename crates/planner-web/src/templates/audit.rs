@@ -5,7 +5,8 @@
 //! project or the platform entity. The readable description of an entry is display text built
 //! here from its structured fields (LA30): [`AuditDescription`] writes
 //! `<created|modified|deleted> <label> #<entityid>` straight into the template's output
-//! (FR-AUD-008, example `created work item #123`).
+//! (FR-AUD-008, example `created work item #123`). The rows are a fragment of their own, the
+//! answer to the htmx "Load more" of a following page (W7 Pages), which keeps the order.
 
 use std::fmt;
 
@@ -111,10 +112,13 @@ impl fmt::Display for AuditUrl<'_> {
     }
 }
 
+/// The number of columns of the audit table (date, user, device, description): the `colspan`
+/// of the pager row.
+pub const COLUMNS: u8 = 4;
+
 /// `audit.html`: an audit log page: the date-time (LA31), the user (LA32), the device and the
-/// readable description of each entry (LA30); a link to the following page in the current
-/// order ("Newer" for `asc`, "Older" for `desc`) with `after` and `order`, and links to restart
-/// oldest or newest first (web-api.md Pagination). `project` is `Some` for
+/// readable description of each entry (LA30), as the rows of `fragments/audit_rows.html`; links
+/// to restart oldest or newest first (web-api.md Pagination). `project` is `Some` for
 /// `/projects/{p}/audit`, with the project navigation (FR-AUD-010), and `None` for
 /// `/admin/audit`, under the administrator navigation of the layout (FR-AUD-011).
 #[derive(Debug, Template)]
@@ -138,13 +142,47 @@ impl<E: AuditEntityLabel> AuditPage<'_, E> {
     }
 }
 
+/// `fragments/audit_rows.html`: the rows of a page of audit entries, then, when a following
+/// page exists, the pager row whose htmx "Load more" requests it with `after` and the current
+/// `order` and replaces itself with the answer (web-api.md W7 Pages). `audit.html` includes it
+/// for the first page; an htmx request carrying `after` gets it alone.
+#[derive(Debug, Template)]
+#[template(path = "fragments/audit_rows.html")]
+pub struct AuditRows<'a, E: AuditEntityLabel> {
+    /// The project of a project log; `None` for the central log.
+    pub project: Option<&'a ProjectContext>,
+    /// A page of entries in `order`.
+    pub page: &'a ResultPage<AuditEntryView<E>, AuditEntryId>,
+    /// The order of `page`, kept by the following page's request.
+    pub order: AuditOrder,
+}
+
+impl<E: AuditEntityLabel> AuditRows<'_, E> {
+    /// The path of this log, `/projects/{p}/audit` or `/admin/audit`.
+    #[must_use]
+    pub const fn url(&self) -> AuditUrl<'_> {
+        AuditUrl(self.project)
+    }
+}
+
 /// The project audit log page (FR-AUD-010).
 pub type ProjectAuditPage<'a> = AuditPage<'a, ProjectAuditEntity>;
 
 /// The central audit log page (FR-AUD-011).
 pub type PlatformAuditPage<'a> = AuditPage<'a, PlatformAuditEntity>;
 
-crate::render_size!(ProjectAuditPage<'_>, PlatformAuditPage<'_>);
+/// The rows of a following page of the project audit log (FR-AUD-010).
+pub type ProjectAuditRows<'a> = AuditRows<'a, ProjectAuditEntity>;
+
+/// The rows of a following page of the central audit log (FR-AUD-011).
+pub type PlatformAuditRows<'a> = AuditRows<'a, PlatformAuditEntity>;
+
+crate::render_size!(
+    ProjectAuditPage<'_>,
+    PlatformAuditPage<'_>,
+    ProjectAuditRows<'_>,
+    PlatformAuditRows<'_>
+);
 
 #[cfg(test)]
 mod tests {

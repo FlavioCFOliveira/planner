@@ -12,9 +12,11 @@ expression: "html::normalise(&out)"
 <header class="site-header">
 <a class="brand" href="/">planner</a>
 </header>
-<main><div class="error" role="alert">
+<main>
+<div id="errors" aria-live="polite"><div class="error" role="alert">
 <p><strong>Error 400</strong>: &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</p><ul class="field-errors"><li><span class="field">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span>: <span class="code">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span> (<span class="requirement">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span>)</li><li><span class="field">enddt</span>: The end date is earlier than the start date. (<span class="requirement">FR-SPR-017</span>)</li></ul><p><span class="code">VALIDATION_FAILED</span> (<span class="requirement">FR-SPR-017</span>)</p>
 <p class="muted">Request id: <span class="request-id">8f14e45f-ceea-467f-a8f1-9f2b3c1d0e7a</span></p>
-</div></main>
+</div></div>
+</main>
 </body>
 </html>

@@ -39,7 +39,7 @@ expression: "html::normalise(&out)"
 <p class="toolbar"><a href="/projects/demo/audit?order=asc">Oldest first</a> <a href="/projects/demo/audit?order=desc">Newest first</a></p>
 <table class="audit">
 <thead><tr><th>Date (UTC)</th><th>User</th><th>Device</th><th>Description</th></tr></thead>
-<tbody></tbody>
+<tbody id="audit-rows"></tbody>
 </table></main>
 </body>
 </html>

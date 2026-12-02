@@ -27,7 +27,7 @@ expression: "html::normalise(&out)"
 <p class="toolbar"><a href="/admin/audit?order=asc">Oldest first</a> <a href="/admin/audit?order=desc">Newest first</a></p>
 <table class="audit">
 <thead><tr><th>Date (UTC)</th><th>User</th><th>Device</th><th>Description</th></tr></thead>
-<tbody><tr>
+<tbody id="audit-rows"><tr>
 <td>2026-11-30 14:05:09 UTC</td>
 <td><span class="user">Admin</span></td>
 <td>GUI</td>

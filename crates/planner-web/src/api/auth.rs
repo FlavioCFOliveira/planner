@@ -16,8 +16,10 @@
 //!    the P2 token bucket ([`crate::http::p2_rate_limit::token_limit`]), the request log (P7)
 //!    and the handlers ([`ApiCaller`]).
 //!
-//! Every 401 carries `WWW-Authenticate: Bearer error="invalid_token"` (RFC 6750 §3.1) and
-//! charges the failed-authentication bucket. Cookies are ignored (web-api.md, Authentication).
+//! Every 401 of `/api/v1` carries `WWW-Authenticate: Bearer error="invalid_token"` (RFC 6750
+//! §3.1) and charges the failed-authentication bucket, whether this middleware raised it or an
+//! operation refused the token under its lock (`TOKEN_REVOKED`, `TOKEN_EXPIRED`,
+//! `DEVICE_MISMATCH`). Cookies are ignored (web-api.md, Authentication).
 
 use std::sync::Arc;
 
@@ -109,18 +111,36 @@ const fn transport_allowed(client: &ClientInfo) -> bool {
 }
 
 /// Middleware: authenticates an `/api/v1` request and stores its `Caller` in the request
-/// extensions. Installed inside P1, P7 and the general bucket, outside the token bucket.
+/// extensions. Installed inside P1, P7 and the general bucket, outside the token bucket and the
+/// handlers.
+///
+/// Every 401 that leaves this middleware, whether it refused the request itself or an operation
+/// refused the token under its lock (`TOKEN_REVOKED`, `TOKEN_EXPIRED`, `DEVICE_MISMATCH`;
+/// data-integrity-and-concurrency.md, Permission check in writes), carries the `Bearer`
+/// challenge and charges the failed-authentication bucket of the client IP, once.
 pub async fn token_auth<S: IServices>(
     State(state): State<TokenAuthState<S>>,
-    mut request: Request,
+    request: Request,
     next: Next,
 ) -> Response {
-    let request_id = request_id_in(request.extensions());
     let Some(client) = request.extensions().get::<ClientInfo>().copied() else {
         tracing::error!("token authentication installed without the P1 middleware");
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
-    if !transport_allowed(&client) {
+    let response = authenticate_and_run(&state, &client, request, next).await;
+    challenge(&state.limits, &client, response)
+}
+
+/// P3, the failed-authentication check, P6 and `authenticate_token`; then the inner layers and
+/// the handler with the `Caller` in the request extensions.
+async fn authenticate_and_run<S: IServices>(
+    state: &TokenAuthState<S>,
+    client: &ClientInfo,
+    mut request: Request,
+    next: Next,
+) -> Response {
+    let request_id = request_id_in(request.extensions());
+    if !transport_allowed(client) {
         return ApiError::presentation(PresentationCode::HttpsRequired, request_id).into_response();
     }
     if let Err(refusal) = state.limits.check_auth_fail(client.ip) {
@@ -129,18 +149,12 @@ pub async fn token_auth<S: IServices>(
     let token = match bearer(request.headers()) {
         Bearer::Token(token) => token,
         Bearer::Missing => {
-            return unauthorized(
-                &state,
-                &client,
-                ApiError::presentation(PresentationCode::TokenMissing, request_id),
-            );
+            return ApiError::presentation(PresentationCode::TokenMissing, request_id)
+                .into_response();
         }
         Bearer::Malformed => {
-            return unauthorized(
-                &state,
-                &client,
-                ApiError::presentation(PresentationCode::TokenInvalid, request_id),
-            );
+            return ApiError::presentation(PresentationCode::TokenInvalid, request_id)
+                .into_response();
         }
     };
     let device_id = request
@@ -159,25 +173,21 @@ pub async fn token_auth<S: IServices>(
             request.extensions_mut().insert(caller);
             next.run(request).await
         }
-        Err(error) => {
-            let error = ApiError::business(error, request_id);
-            if error.status() == StatusCode::UNAUTHORIZED {
-                unauthorized(&state, &client, error)
-            } else {
-                error.into_response()
-            }
-        }
+        Err(error) => ApiError::business(error, request_id).into_response(),
     }
 }
 
-/// A 401: charges the failed-authentication bucket and adds the `Bearer` challenge.
-fn unauthorized<S>(state: &TokenAuthState<S>, client: &ClientInfo, error: ApiError) -> Response {
-    state.limits.charge_auth_fail(client.ip);
-    let mut response = error.into_response();
-    response.headers_mut().insert(
-        header::WWW_AUTHENTICATE,
-        HeaderValue::from_static(WWW_AUTHENTICATE_INVALID_TOKEN),
-    );
+/// On a 401, whoever raised it: charges the failed-authentication bucket of the client IP and
+/// sets the `Bearer` challenge (security.md, CLI tokens and Rate limiting; RFC 9110 §15.5.2).
+/// Any other response passes unchanged.
+fn challenge(limits: &RateLimits, client: &ClientInfo, mut response: Response) -> Response {
+    if response.status() == StatusCode::UNAUTHORIZED {
+        limits.charge_auth_fail(client.ip);
+        response.headers_mut().insert(
+            header::WWW_AUTHENTICATE,
+            HeaderValue::from_static(WWW_AUTHENTICATE_INVALID_TOKEN),
+        );
+    }
     response
 }
 

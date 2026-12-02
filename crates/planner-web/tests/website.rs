@@ -340,9 +340,8 @@ async fn a_flag_set_false_hides_its_control() {
 
 #[tokio::test]
 async fn paged_pages_answer_htmx_with_after_with_the_rows_fragment() {
-    // The audit pages page with plain links (#111 DECISION) and always render the page.
     for &(path, _, _, paged) in GET_ROUTES {
-        if !paged || path.ends_with("/audit") {
+        if !paged {
             continue;
         }
         let app = App::scripted();
@@ -370,6 +369,125 @@ async fn paged_pages_answer_htmx_with_after_with_the_rows_fragment() {
         let response = app.send(Req::get(path).session().htmx()).await;
         assert!(response.is_page(), "{path} without after");
     }
+}
+
+/// web-api.md W7 Pages (#184): both audit logs page with htmx "Load more"; an htmx request
+/// carrying `after` gets the rows fragment, whose own "Load more" keeps `after` and `order`;
+/// the page keeps the order switch.
+#[tokio::test]
+async fn the_audit_pages_page_with_load_more_and_keep_the_order() {
+    for (path, first_row) in [
+        ("/projects/demo/audit", "created work item #123"),
+        ("/admin/audit", "created project #1"),
+    ] {
+        let app = App::scripted();
+        let vary = |response: &harness::Resp| {
+            response
+                .headers_all("vary")
+                .iter()
+                .any(|v| v.contains("HX-Request"))
+        };
+
+        // The first page: the order switch and the rows in #audit-rows.
+        let response = app
+            .send(Req::get(&format!("{path}?order=desc")).session())
+            .await;
+        assert_html(&response, StatusCode::OK, path);
+        assert!(response.is_page(), "{path}");
+        assert!(vary(&response), "{path}");
+        let text = response.text();
+        for part in [
+            format!("href=\"{path}?order=asc\">Oldest first</a>"),
+            format!("href=\"{path}?order=desc\">Newest first</a>"),
+            "<tbody id=\"audit-rows\">".to_owned(),
+            first_row.to_owned(),
+        ] {
+            assert!(text.contains(&part), "{path}: {part}: {text}");
+        }
+        assert!(!text.contains("?after="), "{path}: no plain paging link");
+
+        // The following rows: the fragment, in the requested order.
+        let response = app
+            .send(
+                Req::get(&format!("{path}?after=2&order=desc"))
+                    .session()
+                    .htmx(),
+            )
+            .await;
+        assert_html(&response, StatusCode::OK, path);
+        assert!(!response.is_page(), "{path}: the rows fragment");
+        assert!(vary(&response), "{path}");
+        let text = response.text();
+        assert!(text.trim_start().starts_with("<tr>"), "{path}: {text}");
+        assert!(text.contains(first_row), "{path}: {text}");
+        assert!(!text.contains("Oldest first"), "{path}: no page parts");
+
+        // Without after, an htmx request still gets the page.
+        let response = app.send(Req::get(path).session().htmx()).await;
+        assert!(response.is_page(), "{path} without after");
+    }
+}
+
+/// The "Load more" of the audit rows asks the same log for the following page with `after` and
+/// the current `order`, and replaces its own row (W7 Pages).
+#[tokio::test]
+async fn the_audit_load_more_carries_after_and_the_order() {
+    for (order, sent) in [
+        ("desc", "desc"),
+        ("asc", "asc"),
+        ("bogus", "asc"),
+        ("", "asc"),
+    ] {
+        let app = App::scripted();
+        let query = if order.is_empty() {
+            "after=1".to_owned()
+        } else {
+            format!("after=1&order={order}")
+        };
+        let response = app
+            .send(
+                Req::get(&format!("/projects/demo/audit?{query}"))
+                    .session()
+                    .htmx(),
+            )
+            .await;
+        assert_eq!(response.status, StatusCode::OK, "{order}");
+        let text = response.text();
+        // The typical project log has a following page after id 2.
+        let button = format!(
+            "hx-get=\"/projects/demo/audit\" hx-vals='{{\"after\": \"2\", \"order\": \"{sent}\"}}' hx-target=\"closest tr\" hx-swap=\"outerHTML\">Load more</button>"
+        );
+        assert!(text.contains(&button), "{order}: {text}");
+        assert!(
+            text.contains("<tr class=\"pager\"><td colspan=\"4\">"),
+            "{text}"
+        );
+        // The business layer gets after and the order as sent (W3).
+        let calls = app.services.audit().project_audit.calls();
+        let (_, project, input) = calls.last().expect("one call");
+        assert_eq!(project, "demo");
+        assert_eq!(input.after, Some(1));
+        assert_eq!(
+            input.order.as_deref(),
+            (!order.is_empty()).then_some(order),
+            "{order}"
+        );
+    }
+
+    // The last page has no "Load more" (the central fixture has no following page).
+    let app = App::scripted();
+    let response = app
+        .send(Req::get("/admin/audit?after=1").session().htmx())
+        .await;
+    assert_eq!(response.status, StatusCode::OK);
+    assert!(
+        !response.text().contains("Load more"),
+        "{}",
+        response.text()
+    );
+    let calls = app.services.audit().platform_audit.calls();
+    let (_, input) = calls.last().expect("one call");
+    assert_eq!(input.after, Some(1));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1645,7 +1763,6 @@ async fn an_error_without_htmx_is_the_error_page_with_its_status() {
 /// web-api.md WEBSITE routes, Refusals: the error page is "the layout with the error fragment
 /// in `#errors`", the fixed error area of every page.
 #[tokio::test]
-#[ignore = "FINDING (#125): error.html renders the error fragment in <main>, without the layout's <div id=\"errors\">"]
 async fn the_error_page_puts_the_error_fragment_in_the_errors_area() {
     let app = App::scripted();
     app.services
@@ -1660,6 +1777,15 @@ async fn the_error_page_puts_the_error_fragment_in_the_errors_area() {
     assert!(
         area < fragment,
         "the error fragment is inside #errors: {text}"
+    );
+    assert_eq!(text.matches("id=\"errors\"").count(), 1, "one error area");
+    let inside = text
+        .split_once("<div id=\"errors\" aria-live=\"polite\">")
+        .map(|(_, rest)| rest.trim_start())
+        .expect("the layout's error area");
+    assert!(
+        inside.starts_with("<div class=\"error\" role=\"alert\">"),
+        "the error fragment is the content of the layout's error area: {text}"
     );
 }
 

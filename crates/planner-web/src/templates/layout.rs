@@ -71,7 +71,13 @@ pub struct NavProject<'a> {
     pub project: &'a ProjectContext,
 }
 
-/// `error.html`: a refusal or failure rendered as a full page (web-api.md Status mapping; LA13).
+/// `error.html`: a refusal or failure rendered as a full page (web-api.md Status mapping; LA13):
+/// the document shell of `layout.html` with the error fragment in the page's one error area,
+/// `<div id="errors">` (web-api.md WEBSITE routes, Refusals).
+///
+/// The error page has no `CallerContext`: it also answers requests refused before or without a
+/// session (P2, P4, P5, a missing session). So it carries none of the layout's session parts
+/// (CSRF token, caller, account and administration links), only the brand link home.
 #[derive(Debug, Template)]
 #[template(path = "error.html")]
 pub struct ErrorPage<'a> {

@@ -141,6 +141,16 @@ macro_rules! every_template {
                 page: &w.platform_audit,
                 order: w.audit_order,
             };
+            project_audit_rows, true => |w| t::audit::ProjectAuditRows {
+                project: Some(&w.project),
+                page: &w.project_audit,
+                order: w.audit_order,
+            };
+            platform_audit_rows, false => |w| t::audit::PlatformAuditRows {
+                project: None,
+                page: &w.platform_audit,
+                order: w.audit_order,
+            };
             tags, true => |w| t::tags::TagsPage { caller: &w.caller, project: &w.project, page: &w.tags };
             tag_rows, true => |w| t::tags::TagRows { project: &w.project, page: &w.tags };
             tag_row, true => |w| t::tags::TagRow { project: &w.project, tag: &w.tag };

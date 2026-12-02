@@ -15,7 +15,7 @@
 //! | `/admin/users/{id}/deactivate` | POST | fragment: user row |
 //! | `/admin/users/{id}/reactivate` | POST | fragment: user row |
 //! | `/admin/users/{id}/admin` | PUT, DELETE | fragment: user row |
-//! | `/admin/audit` | GET (`after`, `limit`, `order`) | page: central audit log (paged) |
+//! | `/admin/audit` | GET (`after`, `limit`, `order`) | page: central audit log (paged, "Load more") |
 //!
 //! Administrator status is checked by each operation; a non-administrator receives the unit's
 //! `FORBIDDEN`, rendered as any refusal (LA1).
@@ -41,7 +41,7 @@ use crate::templates::admin::{
     AdminProjectForm, AdminProjectRow, AdminProjectRows, AdminProjectsPage, AdminUserRow,
     AdminUserRows, AdminUsersPage, OWNER_FIELD, PROJECT_ADD_FORM,
 };
-use crate::templates::audit::PlatformAuditPage;
+use crate::templates::audit::{PlatformAuditPage, PlatformAuditRows};
 use crate::templates::identity::{
     PhotoFragment, ProfileForm, ProfileFragment, ProfilePage, ProfilePath,
 };
@@ -329,19 +329,32 @@ async fn remove_admin<S: IServices>(
     Ok(user_row(&web, &view))
 }
 
-/// `GET /admin/audit` (`after`, `limit`, `order`): a page of the central audit log.
+/// `GET /admin/audit` (`after`, `limit`, `order`): a page of the central audit log; an htmx
+/// request with `after` gets the following rows, in the requested order.
 async fn audit<S: IServices>(web: Web<S>, WebQuery(query): WebQuery) -> WebResult {
     let input = web.page::<u32>(&query)?;
     let entries = web
         .run(web.services.audit().platform_audit(&web.caller, &input))
         .await?;
-    Ok(paged(page(
-        StatusCode::OK,
-        &PlatformAuditPage {
-            caller: &web.ctx,
-            project: None,
-            page: &entries,
-            order: audit_order(&query),
-        },
-    )))
+    let order = audit_order(&query);
+    Ok(paged(if web.htmx && input.after.is_some() {
+        fragment(
+            StatusCode::OK,
+            &PlatformAuditRows {
+                project: None,
+                page: &entries,
+                order,
+            },
+        )
+    } else {
+        page(
+            StatusCode::OK,
+            &PlatformAuditPage {
+                caller: &web.ctx,
+                project: None,
+                page: &entries,
+                order,
+            },
+        )
+    }))
 }

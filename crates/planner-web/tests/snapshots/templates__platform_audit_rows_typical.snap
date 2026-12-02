@@ -1,0 +1,10 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<tr>
+<td>2026-11-30 14:05:09 UTC</td>
+<td><span class="user">Admin</span></td>
+<td>GUI</td>
+<td>created project #1</td>
+</tr>

@@ -8,8 +8,10 @@
 //!
 //! The Gantt template only scales the day offsets of the business view model to pixels; the
 //! audit description is built by the template from the structured entry (LA30). The audit
-//! `order` is passed to the business layer as sent; the page echoes `desc` in its links, any
-//! other value as the default ascending order.
+//! `order` is passed to the business layer as sent; the "Load more" request of the following
+//! rows echoes `desc`, any other value as the default ascending order. Both audit pages page as
+//! W7 Pages: an htmx request carrying `after` gets the rows fragment, and the response sends
+//! `Vary: HX-Request`.
 
 use axum::Router;
 use axum::http::StatusCode;
@@ -20,8 +22,8 @@ use planner_business_contracts::services::registry::IServices;
 use planner_business_contracts::services::views::IViewService;
 
 use super::extract::{Fields, Web, WebPath, WebQuery, WebResult, WebState, paged};
-use super::render::page;
-use crate::templates::audit::{AuditOrder, ProjectAuditPage};
+use super::render::{fragment, page};
+use crate::templates::audit::{AuditOrder, ProjectAuditPage, ProjectAuditRows};
 use crate::templates::gantt::{GanttFilters, GanttPage};
 
 /// The routes of this module.
@@ -31,7 +33,7 @@ pub fn routes<S: IServices>() -> Router<WebState<S>> {
         .route("/projects/{p}/audit", get(audit::<S>))
 }
 
-/// The `order` of an audit page's links: `desc` when the request asked for it.
+/// The `order` that an audit page's "Load more" keeps: `desc` when the request asked for it.
 #[must_use]
 pub fn audit_order(query: &Fields) -> AuditOrder {
     if query.get("order") == Some(AuditOrder::Desc.as_param()) {
@@ -74,7 +76,8 @@ async fn gantt<S: IServices>(
     ))
 }
 
-/// `GET /projects/{p}/audit` (`after`, `limit`, `order`): a page of the project audit log.
+/// `GET /projects/{p}/audit` (`after`, `limit`, `order`): a page of the project audit log; an
+/// htmx request with `after` gets the following rows, in the requested order.
 async fn audit<S: IServices>(
     web: Web<S>,
     WebPath(p): WebPath<String>,
@@ -85,13 +88,25 @@ async fn audit<S: IServices>(
         .run(web.services.audit().project_audit(&web.caller, &p, &input))
         .await?;
     let project = web.project(&p).await?;
-    Ok(paged(page(
-        StatusCode::OK,
-        &ProjectAuditPage {
-            caller: &web.ctx,
-            project: Some(&project),
-            page: &entries,
-            order: audit_order(&query),
-        },
-    )))
+    let order = audit_order(&query);
+    Ok(paged(if web.htmx && input.after.is_some() {
+        fragment(
+            StatusCode::OK,
+            &ProjectAuditRows {
+                project: Some(&project),
+                page: &entries,
+                order,
+            },
+        )
+    } else {
+        page(
+            StatusCode::OK,
+            &ProjectAuditPage {
+                caller: &web.ctx,
+                project: Some(&project),
+                page: &entries,
+                order,
+            },
+        )
+    }))
 }

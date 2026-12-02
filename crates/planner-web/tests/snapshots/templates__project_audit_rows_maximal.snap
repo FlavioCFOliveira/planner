@@ -1,0 +1,40 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<tr>
+<td>2026-11-30 14:05:09 UTC</td>
+<td><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></td>
+<td>Ab3dEf6hIj9kLm2nOp5qRs8t</td>
+<td>modified work item #16777215</td>
+</tr><tr>
+<td>2026-11-30 14:05:09 UTC</td>
+<td><span class="user">User #9</span></td>
+<td>Ab3dEf6hIj9kLm2nOp5qRs8t</td>
+<td>deleted comment #16777215</td>
+</tr><tr>
+<td>2026-11-30 14:05:09 UTC</td>
+<td><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></td>
+<td>Ab3dEf6hIj9kLm2nOp5qRs8t</td>
+<td>created tag #16777215</td>
+</tr><tr>
+<td>2026-11-30 14:05:09 UTC</td>
+<td><span class="user">User #9</span></td>
+<td>Ab3dEf6hIj9kLm2nOp5qRs8t</td>
+<td>modified board #16777215</td>
+</tr><tr>
+<td>2026-11-30 14:05:09 UTC</td>
+<td><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></td>
+<td>Ab3dEf6hIj9kLm2nOp5qRs8t</td>
+<td>deleted sprint #16777215</td>
+</tr><tr>
+<td>2026-11-30 14:05:09 UTC</td>
+<td><span class="user">User #9</span></td>
+<td>Ab3dEf6hIj9kLm2nOp5qRs8t</td>
+<td>created release #16777215</td>
+</tr><tr>
+<td>2026-11-30 14:05:09 UTC</td>
+<td><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></td>
+<td>Ab3dEf6hIj9kLm2nOp5qRs8t</td>
+<td>modified project #16777215</td>
+</tr><tr class="pager"><td colspan="4"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/audit" hx-vals='{"after": "4294967295", "order": "asc"}' hx-target="closest tr" hx-swap="outerHTML">Load more</button><span class="htmx-indicator muted"> Loading…</span></td></tr>

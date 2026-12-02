@@ -172,23 +172,87 @@ async fn a_non_401_refusal_of_the_unit_keeps_its_status_and_no_challenge() {
 /// every write re-checks the token row under its lock, so an operation can itself refuse a
 /// token that was revoked or expired after `authenticate_token` passed.
 #[tokio::test]
-#[ignore = "FINDING (#121): a 401 raised by an operation is answered without WWW-Authenticate"]
 async fn a_token_refusal_raised_by_an_operation_also_carries_the_bearer_challenge() {
-    let app = App::scripted();
+    for code in [Code::TokenRevoked, Code::TokenExpired, Code::DeviceMismatch] {
+        let app = App::scripted();
+        app.services
+            .access()
+            .remove_member
+            .push_err(error(ErrorKind::Unauthenticated, code));
+        let response = app
+            .send(Req::new(Method::DELETE, "/api/v1/projects/demo/members/3").bearer())
+            .await;
+        assert_eq!(response.status, StatusCode::UNAUTHORIZED, "{code}");
+        assert_eq!(response.problem()["code"], code.as_str());
+        assert_eq!(
+            response.header("www-authenticate"),
+            Some(BEARER_CHALLENGE),
+            "RFC 9110 §15.5.2 and security.md: every 401 of /api/v1 carries the challenge"
+        );
+    }
+}
+
+/// security.md Rate limiting (#184 DECISION): a 401 raised by an operation is charged to the
+/// failed-authentication bucket like a 401 of the token authentication, once.
+#[tokio::test]
+async fn a_token_refusal_raised_by_an_operation_charges_the_failed_authentication_bucket() {
+    let two = std::num::NonZeroU32::new(2).expect("2");
+    let config = RateLimitConfig {
+        authfail_per_min: two,
+        authfail_burst: two,
+        ..RateLimitConfig::default()
+    };
+    let app = App::scripted_with_limits(&config);
+    for code in [Code::TokenRevoked, Code::DeviceMismatch] {
+        app.services
+            .access()
+            .remove_member
+            .push_err(error(ErrorKind::Unauthenticated, code));
+        let response = app
+            .send(Req::new(Method::DELETE, "/api/v1/projects/demo/members/3").bearer())
+            .await;
+        assert_eq!(response.status, StatusCode::UNAUTHORIZED, "{code}");
+    }
+    // Two charges of a burst of two: the next request is refused before the lookup.
+    let calls = app
+        .services
+        .authentication()
+        .authenticate_token
+        .call_count();
+    let refused = app.send(Req::get("/api/v1/projects").bearer()).await;
+    assert_eq!(refused.status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(refused.problem()["code"], "RATE_LIMITED");
+    assert_eq!(
+        app.services
+            .authentication()
+            .authenticate_token
+            .call_count(),
+        calls,
+        "refused before the token lookup"
+    );
+}
+
+/// A non-401 refusal by an operation is not charged: the bucket stays full.
+#[tokio::test]
+async fn a_non_401_refusal_of_an_operation_is_not_charged() {
+    let one = std::num::NonZeroU32::new(1).expect("1");
+    let config = RateLimitConfig {
+        authfail_per_min: one,
+        authfail_burst: one,
+        ..RateLimitConfig::default()
+    };
+    let app = App::scripted_with_limits(&config);
     app.services
         .access()
         .remove_member
-        .push_err(error(ErrorKind::Unauthenticated, Code::TokenRevoked));
+        .push_err(error(ErrorKind::Forbidden, Code::Forbidden));
     let response = app
         .send(Req::new(Method::DELETE, "/api/v1/projects/demo/members/3").bearer())
         .await;
-    assert_eq!(response.status, StatusCode::UNAUTHORIZED);
-    assert_eq!(response.problem()["code"], "TOKEN_REVOKED");
-    assert_eq!(
-        response.header("www-authenticate"),
-        Some(BEARER_CHALLENGE),
-        "RFC 9110 §15.5.2 and security.md: every 401 of /api/v1 carries the challenge"
-    );
+    assert_eq!(response.status, StatusCode::FORBIDDEN);
+    assert_eq!(response.header("www-authenticate"), None);
+    let response = app.send(Req::get("/api/v1/projects").bearer()).await;
+    assert_eq!(response.status, StatusCode::OK);
 }
 
 #[tokio::test]
