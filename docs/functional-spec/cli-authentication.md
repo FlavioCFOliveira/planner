@@ -1,7 +1,7 @@
 ---
 title: CLI authentication and DEVICE-ID
 status: draft
-last-reviewed: 2026-11-30
+last-reviewed: 2026-12-02
 related: [cli.md, actors-and-roles.md, users-and-identity.md, audit-log.md]
 ---
 
@@ -45,6 +45,7 @@ The CLI authenticates with a token issued on the WEBSITE on behalf of the authen
 - FR-AUTH-009: WHEN a token is issued, the system SHALL require the `DEVICE-ID` the token is for.
 - FR-AUTH-010: WHEN the server receives a request with a token, it SHALL check that the request's `DEVICE-ID` matches the `DEVICE-ID` the token was issued for.
 - FR-AUTH-011: IF a token is expired, revoked, or presented with a non-matching `DEVICE-ID`, THEN the server SHALL reject the request.
+- FR-AUTH-029: WHEN the server receives a request with a token, it SHALL check the token itself (expiry, revocation and `DEVICE-ID`, FR-AUTH-011) before any check on the token's user, such as whether the user is deactivated. As a consequence, a request made with a token of a deactivated user SHALL be rejected under FR-AUTH-011 because the token is revoked (FR-IDN-012, BR-AUTH-004), and SHALL NOT be refused on the ground that the user is deactivated.
 
 ### DEVICE-ID
 
@@ -65,7 +66,7 @@ The CLI authenticates with a token issued on the WEBSITE on behalf of the authen
 - BR-AUTH-001: Every change, whether from the CLI or the WEBSITE, has a `DEVICE-ID`.
 - BR-AUTH-002: Every change made through the CLI remains attributed to the user to whom the token was issued.
 - BR-AUTH-003: The `DEVICE-ID` is recorded only in the project's audit log, never as a field of Work Items, comments or other domain entities ([audit-log.md](audit-log.md)).
-- BR-AUTH-004: Deactivating a user revokes all of the user's tokens ([users-and-identity.md](users-and-identity.md#deactivation)).
+- BR-AUTH-004: Deactivating a user revokes all of the user's tokens ([users-and-identity.md](users-and-identity.md#deactivation)). A later request with one of those tokens is rejected because the token is revoked, not because the user is deactivated (FR-AUTH-029).
 
 ## Use Cases
 
@@ -88,6 +89,7 @@ Acceptance criteria:
 - Given a token issued for device `A`, when a request presents that token with device `B`, then the server rejects it.
 - Given a token issued with the default expiry, then its `expiresdt` is its `issueddt` plus 30 days; when it is presented after `expiresdt`, then the server rejects it as expired.
 - Given a revoked token, when it is presented, then the server rejects it.
+- Given a user with a `read+write` token who is then deactivated, when the token is used to modify a Work Item, then the server rejects the request because the token is revoked, not because the user is deactivated (FR-AUTH-029).
 - Given a revoked token, when its user tries to revoke it again on the WEBSITE, then the request is refused (FR-AUTH-028).
 - Given a `read+write` token for a project where the user's role was later changed to `viewer`, when the token is used to modify a Work Item, then the request is rejected.
 - Given a `read+write` token held by a `member`, when it is used to configure a Kanban board, then the request is rejected, because board configuration requires the `owner` role.
