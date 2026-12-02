@@ -237,7 +237,13 @@ where
             .run(|mut tx| async move {
                 let result = async {
                     let mut user = if is_admin {
-                        grant_locks::<B, R>(&mut tx, central, caller, target).await?
+                        actor::lock_admin_and_target::<B, R::Users>(
+                            &mut tx,
+                            central.users(),
+                            caller,
+                            target,
+                        )
+                        .await?
                     } else {
                         removal_locks::<B, R>(&mut tx, central, caller, target).await?
                     };
@@ -308,49 +314,6 @@ where
     users::get::<B, R::Users>(central.users(), Some(tx), &user)
         .await?
         .ok_or_else(|| internal("a project role names a user without a users row").into())
-}
-
-/// The locks of an administrator grant: the acting administrator (S) and the target user (X),
-/// in ascending id (L3). Returns the target.
-async fn grant_locks<B, R>(
-    tx: &mut B::Tx<'_>,
-    central: &R,
-    caller: &Caller,
-    target: UserId,
-) -> Result<User, OpError>
-where
-    B: IDataBackend,
-    R: ICentralRepositories<B>,
-{
-    let acting = caller.user();
-    if acting == target {
-        // Granting oneself: the caller is already an administrator, or is refused.
-        let row =
-            users::get_locked::<B, R::Users>(central.users(), tx, &acting, LockMode::Exclusive)
-                .await?;
-        return Ok(actor::administrator(actor::active(row)?)?);
-    }
-    let mode = |id: UserId| {
-        if id == target {
-            LockMode::Exclusive
-        } else {
-            LockMode::Shared
-        }
-    };
-    let (low, high) = if acting < target {
-        (acting, target)
-    } else {
-        (target, acting)
-    };
-    let low_row = users::get_locked::<B, R::Users>(central.users(), tx, &low, mode(low)).await?;
-    let high_row = users::get_locked::<B, R::Users>(central.users(), tx, &high, mode(high)).await?;
-    let (acting_row, target_row) = if acting < target {
-        (low_row, high_row)
-    } else {
-        (high_row, low_row)
-    };
-    actor::administrator(actor::active(acting_row)?)?;
-    Ok(target_row.ok_or_else(user_not_found)?)
 }
 
 /// The locks of an administrator removal: X on every administrator row, ascending id

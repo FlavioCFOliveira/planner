@@ -16,9 +16,10 @@ use planner_data::capabilities::CentralScope;
 use planner_data::page::LockMode;
 use planner_data::repositories::IUserRepository;
 use planner_domain::entities::User;
+use planner_domain::ids::UserId;
 
 use crate::internal::plumbing::central::users;
-use crate::internal::refusal::{data_error, forbidden, internal, require_session};
+use crate::internal::refusal::{data_error, forbidden, internal, require_session, user_not_found};
 use crate::internal::tx_runner::OpError;
 
 /// The acting user of `caller`, active, read with a plain read (reads that decide nothing).
@@ -111,6 +112,56 @@ where
         require_session(caller)?;
         let user = lock_active_user::<B, U>(tx, repository, caller, mode).await?;
         Ok(administrator(user)?)
+    }
+}
+
+/// The locks of an administrator's operation on another user's row: the acting administrator
+/// (S) and the `target` row (X), in ascending id (L3); one X lock when they are the same user.
+/// Returns the target; `NOT_FOUND` when it has no profile.
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send so callers need no auto-trait leakage through \
+              `&mut B::Tx<'_>`, which rustc cannot prove (rust-lang/rust#100013)"
+)]
+pub fn lock_admin_and_target<B, U>(
+    tx: &mut B::Tx<'_>,
+    repository: &U,
+    caller: &Caller,
+    target: UserId,
+) -> impl Future<Output = Result<User, OpError>> + Send
+where
+    B: IDataBackend,
+    U: IUserRepository<B> + Sync,
+{
+    async move {
+        require_session(caller)?;
+        let acting = caller.user();
+        if acting == target {
+            let row =
+                users::get_locked::<B, U>(repository, tx, &acting, LockMode::Exclusive).await?;
+            return Ok(administrator(active(row)?)?);
+        }
+        let mode = |id: UserId| {
+            if id == target {
+                LockMode::Exclusive
+            } else {
+                LockMode::Shared
+            }
+        };
+        let (low, high) = if acting < target {
+            (acting, target)
+        } else {
+            (target, acting)
+        };
+        let low_row = users::get_locked::<B, U>(repository, tx, &low, mode(low)).await?;
+        let high_row = users::get_locked::<B, U>(repository, tx, &high, mode(high)).await?;
+        let (acting_row, target_row) = if acting < target {
+            (low_row, high_row)
+        } else {
+            (high_row, low_row)
+        };
+        administrator(active(acting_row)?)?;
+        Ok(target_row.ok_or_else(user_not_found)?)
     }
 }
 

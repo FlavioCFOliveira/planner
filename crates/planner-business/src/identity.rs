@@ -19,19 +19,29 @@ use planner_data::capabilities::{CentralScope, ICreateRepository};
 use planner_data::error::DataError;
 use planner_data::page::LockMode;
 use planner_data::photo_store::IPhotoStore;
-use planner_data::repositories::IUserRepository;
+use planner_data::repositories::{
+    IProjectRoleRepository, ISessionRepository, ITokenRepository, IUserRepository,
+    ProjectRoleFilter, UserFilter,
+};
 use planner_data::source::IDataSource;
-use planner_domain::entities::{NewUser, Session};
-use planner_domain::enums::{AuditAction, PlatformAuditEntity};
-use planner_domain::ids::UserId;
+use planner_domain::entities::{EntityError, NewUser, Session, User};
+use planner_domain::enums::{AuditAction, PlatformAuditEntity, Role};
+use planner_domain::ids::{ProjectId, UserId};
 use planner_domain::time::UtcDateTime;
-use planner_domain::values::{DeviceId, IdpSubject, SessionIdHash};
+use planner_domain::values::{
+    DeviceId, Email, IdpSubject, Name64, Name200, SessionIdHash, ValueError, optional_text,
+};
 
+use crate::internal::actor;
 use crate::internal::audit_writer::AuditWriter;
 use crate::internal::clock::IClock;
 use crate::internal::identity_provider::{IIdentityProvider, IdpError, IdpIdentity};
-use crate::internal::plumbing::central::{sessions, users};
-use crate::internal::refusal::internal;
+use crate::internal::input::{Fields, page_request, user_path};
+use crate::internal::outputs::{admin_user_view, profile_view, user_card};
+use crate::internal::plumbing::central::{project_roles, projects, sessions, tokens, users};
+use crate::internal::refusal::{
+    conflict, entity_refusal, forbidden, from_op, internal, require_session, user_not_found,
+};
 use crate::internal::repositories::ICentralRepositories;
 use crate::internal::secrets::{base64url, constant_time_eq, random_32, sha256};
 use crate::internal::tx_runner::{OnTable, OpError, TxRunner};
@@ -171,6 +181,67 @@ where
     I: IIdentityProvider,
     P: IPhotoStore,
 {
+    /// The user `id`, read with a plain read; `NOT_FOUND` when it has no profile.
+    async fn user(&self, id: UserId) -> Result<User, BusinessError> {
+        users::get::<B, R::Users>(self.central.users(), None, &id)
+            .await
+            .map_err(from_op)?
+            .ok_or_else(user_not_found)
+    }
+
+    /// Edits the profile of `target`: the caller's own (FR-IDN-007), or another user's by an
+    /// administrator, X on the row (L1); audited as `modify` `user` when a field changes.
+    async fn edit_profile(
+        &self,
+        caller: &Caller,
+        target: UserId,
+        edit: &ProfileEdit,
+    ) -> Result<ProfileView, BusinessError> {
+        let central = &*self.central;
+        let clock = &*self.clock;
+        TxRunner::<B, D>::new(&*self.source)
+            .run(|mut tx| async move {
+                let result = async {
+                    let mut user = if target == caller.user() {
+                        actor::lock_active_user::<B, R::Users>(
+                            &mut tx,
+                            central.users(),
+                            caller,
+                            LockMode::Exclusive,
+                        )
+                        .await?
+                    } else {
+                        actor::lock_admin_and_target::<B, R::Users>(
+                            &mut tx,
+                            central.users(),
+                            caller,
+                            target,
+                        )
+                        .await?
+                    };
+                    let before = user.clone();
+                    edit.apply(&mut user);
+                    if user != before {
+                        users::update::<B, R::Users>(central.users(), &mut tx, &user).await?;
+                        let mut audit = AuditWriter::for_caller(caller);
+                        audit.central(
+                            AuditAction::Modify,
+                            PlatformAuditEntity::User,
+                            user.id.get(),
+                        );
+                        audit
+                            .finish(clock)
+                            .write_central::<B, R::AuditLog>(&mut tx, central.audit_log())
+                            .await?;
+                    }
+                    Ok(profile_view(&user))
+                }
+                .await;
+                (tx, result)
+            })
+            .await
+    }
+
     /// The login transaction (security.md, OIDC login, steps 5–6; First administrator): the
     /// profile looked up by `sub`, a deactivated user refused (FR-IDN-014), an absent profile
     /// created from the provider's values (FR-IDN-004, FR-IDN-017, FR-IDN-023), the
@@ -315,6 +386,229 @@ where
     }
 }
 
+/// The validated fields of a profile edit (FR-IDN-022): `None` leaves a field unchanged,
+/// `Some(None)` clears it (web-api.md Representation, Update).
+#[derive(Debug, Default)]
+#[allow(
+    clippy::option_option,
+    reason = "PATCH: omitted is unchanged, null clears (web-api.md Representation)"
+)]
+struct ProfileEdit {
+    name: Option<Option<Name64>>,
+    email: Option<Option<Email>>,
+    displayname: Option<Option<Name200>>,
+}
+
+impl ProfileEdit {
+    /// Parses `patch`: each text trimmed, empty meaning absent (FR-PLT-006); `name` 1–64 code
+    /// points, `email` a WHATWG valid e-mail address of 1–64 code points, `displayname` 1–200
+    /// code points (FR-IDN-022).
+    fn parse(patch: &ProfilePatch) -> Result<Self, BusinessError> {
+        let mut fields = Fields::new();
+        let name = edit(&mut fields, "name", patch.name.as_ref(), Name64::new);
+        let email = edit(&mut fields, "email", patch.email.as_ref(), Email::new);
+        let displayname = edit(
+            &mut fields,
+            "displayname",
+            patch.displayname.as_ref(),
+            Name200::new,
+        );
+        fields.finish()?;
+        Ok(Self {
+            name,
+            email,
+            displayname,
+        })
+    }
+
+    /// Applies the edit to `user` (FR-IDN-007, FR-IDN-008: the planner profile only).
+    fn apply(&self, user: &mut User) {
+        if let Some(name) = &self.name {
+            user.set_name(name.clone());
+        }
+        if let Some(email) = &self.email {
+            user.set_email(email.clone());
+        }
+        if let Some(displayname) = &self.displayname {
+            user.displayname.clone_from(displayname);
+        }
+    }
+}
+
+/// One field of a profile edit: absent is unchanged, `null` clears, text is parsed by `new`
+/// after trimming, empty meaning absent (FR-PLT-006).
+#[allow(
+    clippy::option_option,
+    reason = "PATCH: omitted is unchanged, null clears (web-api.md Representation)"
+)]
+fn edit<T>(
+    fields: &mut Fields,
+    name: &'static str,
+    value: Option<&Option<String>>,
+    new: impl FnOnce(&str) -> Result<T, ValueError>,
+) -> Option<Option<T>> {
+    match value? {
+        None => Some(None),
+        Some(text) => fields.check(name, optional_text(text, new), "FR-IDN-022"),
+    }
+}
+
+/// Refuses with `ACC_LAST_OWNER` when `target` is the only `owner` of one of the projects
+/// `owned` (FR-IDN-018). Under the X locks on those `projects` rows, the roles read with S locks
+/// are current.
+async fn last_owner_check<B, R>(
+    tx: &mut B::Tx<'_>,
+    central: &R,
+    owned: &[ProjectId],
+    target: UserId,
+) -> Result<(), OpError>
+where
+    B: IDataBackend,
+    R: ICentralRepositories<B>,
+{
+    for project in owned {
+        let roles = project_roles::list_locked::<B, R::ProjectRoles>(
+            central.project_roles(),
+            tx,
+            &ProjectRoleFilter {
+                project: Some(*project),
+                user: None,
+            },
+            LockMode::Shared,
+        )
+        .await?;
+        let owns = roles
+            .iter()
+            .any(|r| r.role == Role::Owner && r.user() == target);
+        let other_owner = roles
+            .iter()
+            .any(|r| r.role == Role::Owner && r.user() != target);
+        if owns && !other_owner {
+            return Err(conflict(
+                Code::AccLastOwner,
+                "FR-IDN-018",
+                "The user is the last owner of a project.",
+            )
+            .into());
+        }
+    }
+    Ok(())
+}
+
+/// The deactivation transaction (FR-IDN-010, FR-IDN-012, FR-IDN-014, FR-IDN-018…020,
+/// FR-IDN-028; data-integrity-and-concurrency.md, Rule enforcement and Other composite
+/// operations), locks in L3 order: X on every `projects` row where the user is `owner`,
+/// ascending id; X on every administrator row and on the user; the user's roles; the tokens
+/// revoked with their locks; the sessions. Audit: `modify` `user`, `delete` `role` per role,
+/// `modify` `token` per token revoked (FR-AUD-014).
+async fn deactivate<B, R, C>(
+    tx: &mut B::Tx<'_>,
+    central: &R,
+    clock: &C,
+    caller: &Caller,
+    target: UserId,
+) -> Result<AdminUserView, OpError>
+where
+    B: IDataBackend,
+    R: ICentralRepositories<B>,
+    C: IClock,
+{
+    let owned = central
+        .project_roles()
+        .list_owned_projects(Some(&mut *tx), target)
+        .await
+        .on(project_roles::TABLE)?;
+    for project in &owned {
+        projects::get_locked::<B, R::Projects>(
+            central.projects(),
+            tx,
+            project,
+            LockMode::Exclusive,
+        )
+        .await?;
+    }
+    let admins = central
+        .users()
+        .lock_admins(tx, LockMode::Exclusive)
+        .await
+        .on(users::TABLE)?;
+    match admins.iter().find(|u| u.id == caller.user()) {
+        Some(acting) => {
+            actor::active(Some(acting.clone()))?;
+        }
+        None => return Err(forbidden().into()),
+    }
+    let mut user = match admins.iter().find(|u| u.id == target) {
+        Some(user) => user.clone(),
+        None => users::get_locked::<B, R::Users>(central.users(), tx, &target, LockMode::Exclusive)
+            .await?
+            .ok_or_else(user_not_found)?,
+    };
+    if user.is_deactivated() {
+        return Err(entity_refusal(EntityError::UserAlreadyDeactivated).into());
+    }
+    last_owner_check::<B, R>(tx, central, &owned, target).await?;
+    // FR-IDN-020: the active administrators, all locked X.
+    let active_admins = admins.iter().filter(|u| !u.is_deactivated()).count();
+    if user.is_admin() && active_admins <= 1 {
+        return Err(conflict(
+            Code::AccLastAdmin,
+            "FR-IDN-020",
+            "The user is the last active administrator.",
+        )
+        .into());
+    }
+    user.deactivate().map_err(entity_refusal)?;
+    users::update::<B, R::Users>(central.users(), tx, &user).await?;
+    let roles = project_roles::list_locked::<B, R::ProjectRoles>(
+        central.project_roles(),
+        tx,
+        &ProjectRoleFilter {
+            project: None,
+            user: Some(target),
+        },
+        LockMode::Exclusive,
+    )
+    .await?;
+    central
+        .project_roles()
+        .delete_all_of_user(Some(&mut *tx), target)
+        .await
+        .on(project_roles::TABLE)?;
+    let revoked = central
+        .tokens()
+        .revoke_all_of_user(tx, target)
+        .await
+        .on(tokens::TABLE)?;
+    // Session deletion is not audited (data-integrity-and-concurrency.md).
+    central
+        .sessions()
+        .delete_all_of_user(Some(&mut *tx), target)
+        .await
+        .on(sessions::TABLE)?;
+    let mut audit = AuditWriter::for_caller(caller);
+    audit.central(
+        AuditAction::Modify,
+        PlatformAuditEntity::User,
+        user.id.get(),
+    );
+    for role in &roles {
+        audit.central(
+            AuditAction::Delete,
+            PlatformAuditEntity::Role,
+            role.id.get(),
+        );
+    }
+    for token in &revoked {
+        audit.central(AuditAction::Modify, PlatformAuditEntity::Token, token.get());
+    }
+    audit
+        .finish(clock)
+        .write_central::<B, R::AuditLog>(tx, central.audit_log())
+        .await?;
+    Ok(admin_user_view(&user))
+}
+
 impl<B, D, C, R, I, P> IIdentityService for IdentityService<B, D, C, R, I, P>
 where
     B: IDataBackend,
@@ -388,13 +682,13 @@ where
         })
     }
 
-    fn user_card(
-        &self,
-        caller: &Caller,
-        user_id: u32,
-    ) -> impl Future<Output = Result<UserCard, BusinessError>> + Send {
-        let _ = (caller, user_id, &self.photos);
-        std::future::ready(Err(internal("user cards are implemented by task #93")))
+    async fn user_card(&self, caller: &Caller, user_id: u32) -> Result<UserCard, BusinessError> {
+        // Any session or any valid token (FR-AUTH-027): the caller was authenticated by the
+        // Authentication unit.
+        let _ = caller;
+        let id = user_path(user_id)?;
+        let user = self.user(id).await?;
+        Ok(user_card(&user))
     }
 
     fn user_photo(
@@ -402,25 +696,24 @@ where
         caller: &Caller,
         user_id: u32,
     ) -> impl Future<Output = Result<Option<Vec<u8>>, BusinessError>> + Send {
-        let _ = (caller, user_id);
+        let _ = (caller, user_id, &self.photos);
         std::future::ready(Err(internal("photos are implemented by task #95")))
     }
 
-    fn own_profile(
-        &self,
-        caller: &Caller,
-    ) -> impl Future<Output = Result<ProfileView, BusinessError>> + Send {
-        let _ = caller;
-        std::future::ready(Err(internal("profiles are implemented by task #93")))
+    async fn own_profile(&self, caller: &Caller) -> Result<ProfileView, BusinessError> {
+        require_session(caller)?;
+        let user = actor::active_user::<B, R::Users>(self.central.users(), caller).await?;
+        Ok(profile_view(&user))
     }
 
-    fn update_own_profile(
+    async fn update_own_profile(
         &self,
         caller: &Caller,
         patch: &ProfilePatch,
-    ) -> impl Future<Output = Result<ProfileView, BusinessError>> + Send {
-        let _ = (caller, patch);
-        std::future::ready(Err(internal("profiles are implemented by task #93")))
+    ) -> Result<ProfileView, BusinessError> {
+        require_session(caller)?;
+        let edit = ProfileEdit::parse(patch)?;
+        self.edit_profile(caller, caller.user(), &edit).await
     }
 
     fn set_own_photo(
@@ -440,32 +733,43 @@ where
         std::future::ready(Err(internal("photos are implemented by task #95")))
     }
 
-    fn list_users(
+    async fn list_users(
         &self,
         caller: &Caller,
         page: &PageInput<u32>,
-    ) -> impl Future<Output = Result<ResultPage<AdminUserView, UserId>, BusinessError>> + Send {
-        let _ = (caller, page);
-        std::future::ready(Err(internal("the user list is implemented by task #93")))
+    ) -> Result<ResultPage<AdminUserView, UserId>, BusinessError> {
+        actor::admin_session::<B, R::Users>(self.central.users(), caller).await?;
+        let request = page_request(page, |after| UserId::new(after).ok())?;
+        let page = users::list::<B, R::Users>(self.central.users(), None, &UserFilter {}, &request)
+            .await
+            .map_err(from_op)?;
+        Ok(ResultPage {
+            items: page.items.iter().map(admin_user_view).collect(),
+            next: page.next,
+        })
     }
 
-    fn user_profile(
+    async fn user_profile(
         &self,
         caller: &Caller,
         user_id: u32,
-    ) -> impl Future<Output = Result<ProfileView, BusinessError>> + Send {
-        let _ = (caller, user_id);
-        std::future::ready(Err(internal("profiles are implemented by task #93")))
+    ) -> Result<ProfileView, BusinessError> {
+        actor::admin_session::<B, R::Users>(self.central.users(), caller).await?;
+        let id = user_path(user_id)?;
+        let user = self.user(id).await?;
+        Ok(profile_view(&user))
     }
 
-    fn update_user_profile(
+    async fn update_user_profile(
         &self,
         caller: &Caller,
         user_id: u32,
         patch: &ProfilePatch,
-    ) -> impl Future<Output = Result<ProfileView, BusinessError>> + Send {
-        let _ = (caller, user_id, patch);
-        std::future::ready(Err(internal("profiles are implemented by task #93")))
+    ) -> Result<ProfileView, BusinessError> {
+        actor::admin_session::<B, R::Users>(self.central.users(), caller).await?;
+        let id = user_path(user_id)?;
+        let edit = ProfileEdit::parse(patch)?;
+        self.edit_profile(caller, id, &edit).await
     }
 
     fn set_user_photo(
@@ -487,21 +791,60 @@ where
         std::future::ready(Err(internal("photos are implemented by task #95")))
     }
 
-    fn deactivate_user(
+    async fn deactivate_user(
         &self,
         caller: &Caller,
         user_id: u32,
-    ) -> impl Future<Output = Result<AdminUserView, BusinessError>> + Send {
-        let _ = (caller, user_id);
-        std::future::ready(Err(internal("deactivation is implemented by task #93")))
+    ) -> Result<AdminUserView, BusinessError> {
+        actor::admin_session::<B, R::Users>(self.central.users(), caller).await?;
+        let target = user_path(user_id)?;
+        let central = &*self.central;
+        let clock = &*self.clock;
+        TxRunner::<B, D>::new(&*self.source)
+            .run(|mut tx| async move {
+                let result = deactivate::<B, R, C>(&mut tx, central, clock, caller, target).await;
+                (tx, result)
+            })
+            .await
     }
 
-    fn reactivate_user(
+    async fn reactivate_user(
         &self,
         caller: &Caller,
         user_id: u32,
-    ) -> impl Future<Output = Result<AdminUserView, BusinessError>> + Send {
-        let _ = (caller, user_id);
-        std::future::ready(Err(internal("reactivation is implemented by task #93")))
+    ) -> Result<AdminUserView, BusinessError> {
+        actor::admin_session::<B, R::Users>(self.central.users(), caller).await?;
+        let target = user_path(user_id)?;
+        let central = &*self.central;
+        let clock = &*self.clock;
+        TxRunner::<B, D>::new(&*self.source)
+            .run(|mut tx| async move {
+                let result = async {
+                    let mut user = actor::lock_admin_and_target::<B, R::Users>(
+                        &mut tx,
+                        central.users(),
+                        caller,
+                        target,
+                    )
+                    .await?;
+                    // FR-IDN-015, FR-IDN-029; no role or token is restored (FR-IDN-016).
+                    user.reactivate().map_err(entity_refusal)?;
+                    users::update::<B, R::Users>(central.users(), &mut tx, &user).await?;
+                    let mut audit = AuditWriter::for_caller(caller);
+                    audit.central(
+                        AuditAction::Modify,
+                        PlatformAuditEntity::User,
+                        user.id.get(),
+                    );
+                    audit
+                        .finish(clock)
+                        .write_central::<B, R::AuditLog>(&mut tx, central.audit_log())
+                        .await?;
+                    Ok(admin_user_view(&user))
+                }
+                .await;
+                (tx, result)
+            })
+            .await
     }
 }
