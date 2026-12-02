@@ -43,6 +43,8 @@
 //! | `/projects/{p}/boards/{id}/columns/{column_id}/cards` | GET |
 //! | `/projects/{p}/boards/{id}/moves` | POST |
 //! | `/projects/{p}/boards/{id}/columns/{column_id}/order` | PUT |
+//! | `/projects/{p}/gantt` | GET |
+//! | `/projects/{p}/audit` | GET |
 //! | `/users/{id}` | GET |
 //! | `/users/{id}/photo` | GET |
 
@@ -61,6 +63,7 @@ pub mod releases;
 pub mod sprints;
 pub mod tags;
 pub mod users;
+pub mod views;
 pub mod work_items;
 
 /// The base path of the WEB API (W1).
@@ -79,6 +82,7 @@ pub fn routes<S: IServices>() -> Router<Arc<S>> {
             .merge(tags::routes::<S>())
             .merge(sprints::routes::<S>())
             .merge(releases::routes::<S>())
-            .merge(boards::routes::<S>()),
+            .merge(boards::routes::<S>())
+            .merge(views::routes::<S>()),
     )
 }

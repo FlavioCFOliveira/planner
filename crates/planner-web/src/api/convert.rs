@@ -7,13 +7,14 @@
 use planner_api_types::dto::{self as api, User};
 use planner_api_types::pagination::Page;
 use planner_business_contracts::dto::{
-    BoardCardView, BoardColumnView, BoardView, CommentView, ReleaseView, ResultPage, SprintView,
-    UserRef, WorkItemDetail,
+    AuditEntryView, BoardCardView, BoardColumnView, BoardView, CommentView, GanttSpan, GanttView,
+    ReleaseView, ResultPage, SprintView, UserRef, WorkItemDetail,
 };
 use planner_domain::entities::{Board, BoardColumn, Tag, WorkItem};
-use planner_domain::enums::BoardColumnKind;
+use planner_domain::enums::{BoardColumnKind, ProjectAuditEntity};
 use planner_domain::ids::{
-    BoardId, CommentId, ProjectId, ProjectRoleId, ReleaseId, SprintId, TagId, WorkItemId,
+    AuditEntryId, BoardId, CommentId, ProjectId, ProjectRoleId, ReleaseId, SprintId, TagId,
+    WorkItemId,
 };
 use planner_domain::time::{UtcDate, UtcDateTime};
 
@@ -42,6 +43,7 @@ page_cursor!(
     SprintId,
     ReleaseId,
     BoardId,
+    AuditEntryId,
 );
 
 /// `{"items", "next"}` of a service page, each item mapped with `item` (web-api.md
@@ -229,6 +231,85 @@ pub fn board_view(view: BoardView) -> api::BoardView {
         id: view.id.get(),
         name: view.name.as_str().to_owned(),
         columns: view.columns.into_iter().map(board_view_column).collect(),
+    }
+}
+
+/// A Gantt bar (FR-VIEW-014).
+fn gantt_span(span: &GanttSpan) -> api::GanttSpan {
+    api::GanttSpan {
+        from: span.from,
+        to: span.to,
+        inverted: span.inverted,
+    }
+}
+
+/// The Gantt view model as computed by the Views unit: day offsets from the axis start, not
+/// paged (business-outputs.md, Gantt view model; FR-VIEW-003…010).
+#[must_use]
+pub fn gantt(view: &GanttView) -> api::GanttResponse {
+    api::GanttResponse {
+        axis: view.axis.as_ref().map(|axis| api::GanttAxis {
+            start: date(axis.start),
+            days: axis.days,
+            month_labels: axis
+                .month_labels
+                .iter()
+                .map(|label| api::GanttLabel {
+                    day: label.day,
+                    date: date(label.date),
+                })
+                .collect(),
+        }),
+        rows: view
+            .rows
+            .iter()
+            .map(|row| api::GanttRow {
+                wiid: row.wiid.get(),
+                title: row.title.as_str().to_owned(),
+                plan: row.plan.as_ref().map(gantt_span),
+                plan_marker: row.plan_marker,
+                history: row.history.as_ref().map(|history| api::GanttHistory {
+                    span: gantt_span(&history.span),
+                    open: history.open,
+                }),
+                close_marker: row.close_marker,
+            })
+            .collect(),
+        sprints: view
+            .sprints
+            .iter()
+            .map(|sprint| api::GanttSprint {
+                id: sprint.id.get(),
+                name: sprint.name.as_str().to_owned(),
+                span: gantt_span(&sprint.span),
+            })
+            .collect(),
+        releases: view
+            .releases
+            .iter()
+            .map(|release| api::GanttRelease {
+                id: release.id.get(),
+                name: release.name.as_str().to_owned(),
+                planned: release.planned,
+                released: release.released,
+            })
+            .collect(),
+    }
+}
+
+/// A project audit entry: the structured fields only, no readable description (FR-AUD-010;
+/// LA30).
+#[must_use]
+pub fn audit_entry(view: AuditEntryView<ProjectAuditEntity>) -> api::AuditEntry {
+    let entry = &view.entry;
+    api::AuditEntry {
+        id: entry.id.get(),
+        createddt: datetime(entry.createddt()),
+        user: user(view.user),
+        deviceid: entry.deviceid().as_str().to_owned(),
+        action: entry.action().as_db_str().to_owned(),
+        entity: entry.entity().as_db_str().to_owned(),
+        entityid: entry.entityid(),
     }
 }
 
