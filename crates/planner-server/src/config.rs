@@ -829,6 +829,358 @@ mod tests {
         }
     }
 
+    /// The variables marked "(secret)" in operations.md, Configuration (O5).
+    const SECRETS: [&str; 6] = [
+        "PLANNER_DB_RUNTIME_PASSWORD",
+        "PLANNER_DB_PROVISIONING_PASSWORD",
+        "PLANNER_DB_MIGRATION_PASSWORD",
+        "PLANNER_OIDC_CLIENT_SECRET",
+        "PLANNER_COOKIE_KEY",
+        "PLANNER_COOKIE_KEY_PREVIOUS",
+    ];
+
+    /// A valid value of the secret `name`: a cookie key for the two key variables.
+    fn secret_value(name: &str) -> &'static str {
+        if name.starts_with("PLANNER_COOKIE_KEY") {
+            KEY
+        } else {
+            "from-file-value"
+        }
+    }
+
+    #[test]
+    fn defaults_are_the_operations_md_values() {
+        // O6, O7 and the Default column of operations.md, Configuration, value by value.
+        let config = load(&minimal()).expect("valid");
+        assert_eq!(config.listen_addr, "127.0.0.1:8080".parse().unwrap());
+        assert!(config.listen_addr.ip().is_loopback());
+        for (address, trusted) in [
+            ("127.0.0.1", true),
+            ("::1", true),
+            ("127.0.0.2", false),
+            ("192.168.1.1", false),
+            ("::2", false),
+        ] {
+            assert_eq!(
+                config.trusted_proxies.contains(address.parse().unwrap()),
+                trusted,
+                "{address}"
+            );
+        }
+        let rates = &config.rate_limits;
+        assert_eq!(
+            [
+                rates.ip_rps.get(),
+                rates.ip_burst.get(),
+                rates.token_rps.get(),
+                rates.token_burst.get(),
+                rates.login_per_min.get(),
+                rates.login_burst.get(),
+                rates.authfail_per_min.get(),
+                rates.authfail_burst.get(),
+            ],
+            [200, 400, 20, 40, 10, 10, 10, 10]
+        );
+        assert_eq!(config.photo_dir, PathBuf::from("/var/lib/planner/photos"));
+        assert_eq!(config.first_admin_sub.as_str(), "0b9f6c1e-4d2a");
+    }
+
+    #[test]
+    fn every_variable_overrides_its_default() {
+        let mut map = minimal();
+        for (name, value) in [
+            ("PLANNER_LISTEN_ADDR", "0.0.0.0:9000"),
+            ("PLANNER_TRUSTED_PROXIES", "10.0.0.0/8"),
+            ("PLANNER_DB_PORT", "3307"),
+            ("PLANNER_DB_POOL_MAX", "8"),
+            ("PLANNER_DB_SSL_MODE", "verify_identity"),
+            ("PLANNER_DB_SSL_CA", "/etc/ssl/ca.pem"),
+            ("PLANNER_PHOTO_DELETE_DELAY", "72h"),
+            ("PLANNER_SESSION_IDLE_TIMEOUT", "30m"),
+            ("PLANNER_SESSION_ABSOLUTE_TIMEOUT", "2d"),
+            ("PLANNER_RATE_IP_RPS", "1"),
+            ("PLANNER_RATE_IP_BURST", "2"),
+            ("PLANNER_RATE_TOKEN_RPS", "3"),
+            ("PLANNER_RATE_TOKEN_BURST", "4"),
+            ("PLANNER_RATE_LOGIN_PER_MIN", "5"),
+            ("PLANNER_RATE_LOGIN_BURST", "6"),
+            ("PLANNER_RATE_AUTHFAIL_PER_MIN", "7"),
+            ("PLANNER_RATE_AUTHFAIL_BURST", "8"),
+            ("PLANNER_LOG", "planner=debug"),
+        ] {
+            map.vars.insert(name.to_owned(), value.to_owned());
+        }
+        let config = load(&map).expect("valid");
+        assert_eq!(config.listen_addr, "0.0.0.0:9000".parse().unwrap());
+        assert!(config.trusted_proxies.contains("10.1.2.3".parse().unwrap()));
+        assert!(
+            !config
+                .trusted_proxies
+                .contains("127.0.0.1".parse().unwrap())
+        );
+        assert_eq!(config.db.port, 3307);
+        assert_eq!(config.db.pool_max.get(), 8);
+        assert_eq!(config.db.ssl_mode, DbSslMode::VerifyIdentity);
+        assert_eq!(config.db.ssl_ca, Some(PathBuf::from("/etc/ssl/ca.pem")));
+        assert_eq!(config.photo_delete_delay, Duration::from_hours(72));
+        assert_eq!(config.session_idle_timeout, Duration::from_mins(30));
+        assert_eq!(config.session_absolute_timeout, Duration::from_hours(48));
+        let rates = &config.rate_limits;
+        assert_eq!(
+            [
+                rates.ip_rps.get(),
+                rates.ip_burst.get(),
+                rates.token_rps.get(),
+                rates.token_burst.get(),
+                rates.login_per_min.get(),
+                rates.login_burst.get(),
+                rates.authfail_per_min.get(),
+                rates.authfail_burst.get(),
+            ],
+            [1, 2, 3, 4, 5, 6, 7, 8]
+        );
+        assert_eq!(config.log, "planner=debug");
+    }
+
+    #[test]
+    fn every_ssl_mode_is_accepted() {
+        for (text, mode) in [
+            ("disabled", DbSslMode::Disabled),
+            ("preferred", DbSslMode::Preferred),
+            ("required", DbSslMode::Required),
+            ("verify_ca", DbSslMode::VerifyCa),
+            ("verify_identity", DbSslMode::VerifyIdentity),
+        ] {
+            let config = load(&with("PLANNER_DB_SSL_MODE", text)).expect(text);
+            assert_eq!(config.db.ssl_mode, mode, "{text}");
+        }
+        for text in ["Disabled", "REQUIRED", "verify-ca"] {
+            assert_eq!(
+                refused(&with("PLANNER_DB_SSL_MODE", text)).variable,
+                "PLANNER_DB_SSL_MODE",
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn spec_durations_load_through_their_variables() {
+        // The examples of operations.md, Configuration: 48h, 8h, 7d.
+        let mut map = minimal();
+        for (name, value) in [
+            ("PLANNER_PHOTO_DELETE_DELAY", "48h"),
+            ("PLANNER_SESSION_IDLE_TIMEOUT", "8h"),
+            ("PLANNER_SESSION_ABSOLUTE_TIMEOUT", "7d"),
+        ] {
+            map.vars.insert(name.to_owned(), value.to_owned());
+        }
+        let config = load(&map).expect("valid");
+        assert_eq!(config.photo_delete_delay, Duration::from_hours(48));
+        assert_eq!(config.session_idle_timeout, Duration::from_hours(8));
+        assert_eq!(
+            config.session_absolute_timeout,
+            Duration::from_hours(7 * 24)
+        );
+        assert_eq!(parse_duration("48h"), Some(Duration::from_hours(48)));
+    }
+
+    #[test]
+    fn every_secret_accepts_the_file_form() {
+        // O5: each secret variable may be given as `<NAME>_FILE`; trailing line breaks removed.
+        for name in SECRETS {
+            let mut map = without(name);
+            let file_variable = format!("{name}_FILE");
+            let path = format!("/run/secrets/{name}");
+            map.vars.insert(file_variable, path.clone());
+            map.files
+                .insert(path, format!("{}\n\r\n", secret_value(name)));
+            let config = load(&map).unwrap_or_else(|e| panic!("{name}_FILE: {e}"));
+            match name {
+                "PLANNER_DB_RUNTIME_PASSWORD" => {
+                    assert_eq!(config.db.runtime.password, "from-file-value");
+                }
+                "PLANNER_DB_PROVISIONING_PASSWORD" => {
+                    assert_eq!(config.db.provisioning.password, "from-file-value");
+                }
+                "PLANNER_DB_MIGRATION_PASSWORD" => {
+                    assert_eq!(config.db.migration.password, "from-file-value");
+                }
+                "PLANNER_OIDC_CLIENT_SECRET" => {
+                    assert_eq!(config.oidc.client_secret, "from-file-value");
+                }
+                "PLANNER_COOKIE_KEY" => {
+                    let expected = Key::from(&STANDARD.decode(KEY).unwrap());
+                    assert_eq!(config.cookie_key.master(), expected.master());
+                }
+                _ => assert!(config.cookie_key_previous.is_some()),
+            }
+        }
+    }
+
+    #[test]
+    fn every_secret_refuses_both_forms() {
+        for name in SECRETS {
+            let mut map = with(name, secret_value(name));
+            let file_variable = format!("{name}_FILE");
+            map.vars.insert(file_variable.clone(), "/run/secret".into());
+            map.files
+                .insert("/run/secret".into(), secret_value(name).into());
+            let error = refused(&map);
+            assert_eq!(error.variable, name);
+            assert!(error.reason.contains(&file_variable), "{}", error.reason);
+        }
+    }
+
+    #[test]
+    fn a_secret_file_that_is_empty_or_unreadable_is_refused_by_its_file_variable() {
+        for contents in ["", "\n", "\r\n\n"] {
+            let mut map = without("PLANNER_DB_RUNTIME_PASSWORD");
+            map.vars.insert(
+                "PLANNER_DB_RUNTIME_PASSWORD_FILE".into(),
+                "/run/secrets/runtime".into(),
+            );
+            map.files
+                .insert("/run/secrets/runtime".into(), contents.into());
+            assert_eq!(
+                refused(&map).variable,
+                "PLANNER_DB_RUNTIME_PASSWORD_FILE",
+                "{contents:?}"
+            );
+        }
+        // An empty `_FILE` variable is unset (#71 DECISION): the required secret is missing.
+        let mut map = without("PLANNER_OIDC_CLIENT_SECRET");
+        map.vars
+            .insert("PLANNER_OIDC_CLIENT_SECRET_FILE".into(), String::new());
+        assert_eq!(refused(&map).variable, "PLANNER_OIDC_CLIENT_SECRET");
+        // Only line breaks are trimmed: other whitespace is part of the secret.
+        let mut map = without("PLANNER_OIDC_CLIENT_SECRET");
+        map.vars
+            .insert("PLANNER_OIDC_CLIENT_SECRET_FILE".into(), "/s".into());
+        map.files.insert("/s".into(), " padded \n".into());
+        assert_eq!(load(&map).unwrap().oidc.client_secret, " padded ");
+    }
+
+    #[test]
+    fn a_cookie_key_of_exactly_64_bytes_is_accepted() {
+        let exact = STANDARD.encode([9_u8; 64]);
+        assert!(load(&with("PLANNER_COOKIE_KEY", &exact)).is_ok());
+        let long = STANDARD.encode([9_u8; 96]);
+        assert!(load(&with("PLANNER_COOKIE_KEY", &long)).is_ok());
+        // URL-safe base64 is not standard base64.
+        let url_safe = KEY.replace('+', "-").replace('/', "_");
+        assert_eq!(
+            refused(&with("PLANNER_COOKIE_KEY", &url_safe)).variable,
+            "PLANNER_COOKIE_KEY"
+        );
+    }
+
+    #[test]
+    fn o11_refuses_every_control_character_in_runtime_user_and_host() {
+        for name in ["PLANNER_DB_RUNTIME_USER", "PLANNER_DB_RUNTIME_HOST"] {
+            for value in [
+                "'", "\\", "a\tb", "a\0b", "a\rb", "a\u{1b}b", "a\u{85}b", "x'",
+            ] {
+                let error = refused(&with(name, value));
+                assert_eq!(error.variable, name, "{value:?}");
+                assert!(error.reason.contains("O11"), "{}", error.reason);
+            }
+        }
+        // O10: the development and test host `%`, and ordinary names, are accepted.
+        for (name, value) in [
+            ("PLANNER_DB_RUNTIME_HOST", "%"),
+            ("PLANNER_DB_RUNTIME_HOST", "10.0.0.%"),
+            ("PLANNER_DB_RUNTIME_HOST", "app.internal"),
+            ("PLANNER_DB_RUNTIME_USER", "planner_runtime"),
+        ] {
+            assert!(load(&with(name, value)).is_ok(), "{name}={value}");
+        }
+    }
+
+    #[test]
+    fn the_public_url_accepts_a_port_and_rejects_a_fragment() {
+        let config = load(&with("PLANNER_PUBLIC_URL", "https://planner.example:8443")).unwrap();
+        assert_eq!(
+            config.public_origin.as_str(),
+            "https://planner.example:8443"
+        );
+        assert_eq!(
+            config.redirect_url(),
+            "https://planner.example:8443/auth/callback"
+        );
+        for value in ["https://planner.example/#top", "ftp://planner.example"] {
+            assert_eq!(
+                refused(&with("PLANNER_PUBLIC_URL", value)).variable,
+                "PLANNER_PUBLIC_URL",
+                "{value}"
+            );
+        }
+    }
+
+    #[test]
+    fn explicit_endpoints_take_an_optional_userinfo_and_are_ignored_without_auth() {
+        let mut map = minimal();
+        for (name, value) in [
+            ("PLANNER_OIDC_AUTH_ENDPOINT", "https://idp.example/auth"),
+            ("PLANNER_OIDC_TOKEN_ENDPOINT", "https://idp.example/token"),
+            ("PLANNER_OIDC_JWKS_URI", "https://idp.example/jwks"),
+            ("PLANNER_OIDC_USERINFO_ENDPOINT", "https://idp.example/me"),
+        ] {
+            map.vars.insert(name.to_owned(), value.to_owned());
+        }
+        let endpoints = load(&map).unwrap().oidc.endpoints.unwrap();
+        assert_eq!(endpoints.token, "https://idp.example/token");
+        assert_eq!(endpoints.jwks, "https://idp.example/jwks");
+        assert_eq!(
+            endpoints.userinfo.as_deref(),
+            Some("https://idp.example/me")
+        );
+
+        // #71 DECISION: without PLANNER_OIDC_AUTH_ENDPOINT the others are not read.
+        map.vars.remove("PLANNER_OIDC_AUTH_ENDPOINT");
+        assert_eq!(load(&map).unwrap().oidc.endpoints, None);
+        // An empty authorization endpoint is unset (discovery).
+        map.vars
+            .insert("PLANNER_OIDC_AUTH_ENDPOINT".into(), String::new());
+        assert_eq!(load(&map).unwrap().oidc.endpoints, None);
+    }
+
+    #[test]
+    fn debug_redacts_secrets_given_in_either_form() {
+        let mut map = minimal();
+        for (name, value) in [
+            ("PLANNER_DB_RUNTIME_PASSWORD", "runtime-pw-7c1"),
+            ("PLANNER_DB_PROVISIONING_PASSWORD", "provisioning-pw-9e4"),
+            ("PLANNER_OIDC_CLIENT_SECRET", "oidc-secret-2b8"),
+        ] {
+            map.vars.insert(name.to_owned(), value.to_owned());
+        }
+        map.vars.remove("PLANNER_DB_MIGRATION_PASSWORD");
+        map.vars
+            .insert("PLANNER_DB_MIGRATION_PASSWORD_FILE".into(), "/m".into());
+        map.files.insert("/m".into(), "migration-pw-5d3\n".into());
+        let previous = STANDARD.encode([3_u8; 64]);
+        map.vars
+            .insert("PLANNER_COOKIE_KEY_PREVIOUS".into(), previous.clone());
+        let config = load(&map).unwrap();
+        let text = format!("{config:?}");
+        for secret in [
+            "runtime-pw-7c1",
+            "provisioning-pw-9e4",
+            "migration-pw-5d3",
+            "oidc-secret-2b8",
+            KEY,
+            previous.as_str(),
+        ] {
+            assert!(!text.contains(secret), "{secret} in {text}");
+        }
+        // The raw key bytes, in any Debug rendering of a byte array, are absent too.
+        let master = format!("{:?}", config.cookie_key.master());
+        assert!(!text.contains(&master[1..master.len() - 1]));
+        // Non-secret values stay visible for diagnosis.
+        assert!(text.contains("planner_runtime"));
+        assert!(text.contains("https://planner.example"));
+    }
+
     #[test]
     fn debug_redacts_every_secret() {
         let mut map = minimal();
