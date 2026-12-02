@@ -17,7 +17,9 @@ use planner_business_contracts::error::{BusinessError, Code, FieldCode};
 use planner_data::backend::IDataBackend;
 use planner_data::error::DataError;
 use planner_data::page::LockMode;
-use planner_data::repositories::{BlockingFilter, IWorkItemTagRepository, WorkItemFilter};
+use planner_data::repositories::{
+    BlockingFilter, CommentFilter, IWorkItemRepository, IWorkItemTagRepository, WorkItemFilter,
+};
 use planner_data::source::IDataSource;
 use planner_domain::entities::{EntityError, NewWorkItem, ParentRef, Release, Sprint, WorkItem};
 use planner_domain::enums::{AuditAction, ProjectAuditEntity, WorkItemKind};
@@ -29,7 +31,9 @@ use crate::internal::audit_writer::AuditWriter;
 use crate::internal::clock::IClock;
 use crate::internal::input::{Fields, page_request, project_path};
 use crate::internal::permission::{EffectivePermission, Need};
-use crate::internal::plumbing::project::{blockings, releases, sprints, tags, work_items};
+use crate::internal::plumbing::project::{
+    blockings, comments, releases, sprints, tags, work_items,
+};
 use crate::internal::refusal::{
     conflict, entity_refusal, from_op, internal, not_found, reference_not_found,
 };
@@ -670,6 +674,35 @@ where
             .await
     }
 
+    /// Deletes a Work Item (data-integrity-and-concurrency.md, Work Item deletion; FR-WI-020,
+    /// FR-WI-021, FR-WI-024, FR-AUD-014).
+    pub(crate) async fn delete(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u32,
+    ) -> Result<(), BusinessError> {
+        let name = project_path(project)?;
+        let id = work_item_path(id)?;
+        let (central, clock, repositories) =
+            (&*self.deps.central, &*self.deps.clock, &*self.deps.project);
+        let name = &name;
+        self.deps
+            .runner()
+            .run(|mut tx| async move {
+                let result = delete_in_tx::<B, C, R, P>(
+                    &mut tx,
+                    (central, clock, repositories),
+                    caller,
+                    name,
+                    id,
+                )
+                .await;
+                (tx, result)
+            })
+            .await
+    }
+
     /// Edits a Work Item (FR-WI-022): `WI_KIND_IMMUTABLE` (FR-WI-010); a new parent locked S
     /// with the Work Item (ascending id), `CLS_NEW_PARENT_CLOSED` (FR-CLS-005) and
     /// `WI_PARENT_NOT_ALLOWED` (FR-WI-016); a Sprint or Release change with S on the source and
@@ -994,4 +1027,106 @@ where
         write_audit::<B, P, C>(&mut *tx, repositories, clock, name, audit).await?;
     }
     Ok((item, grant.permission))
+}
+
+/// The transaction of [`WorkItemService::delete`], the five steps of
+/// data-integrity-and-concurrency.md, Work Item deletion:
+///
+/// 1. S on the Sprint and Release, X on the Work Item (L3); `WI_DELETE_FROZEN` when the Sprint
+///    is closed or the Release released (FR-WI-024);
+/// 2. X on its children (open and closed), its comments and its blocking links in both
+///    directions, read for the audit (`list_locked`, R5);
+/// 3. the children's parent cleared (the parent foreign key is `ON DELETE RESTRICT`);
+/// 4. the Work Item deleted; the foreign keys cascade its comments, links, tag assignments and
+///    board cards (no card maintenance needed);
+/// 5. `delete` for the Work Item and each comment; `modify` for each child and each Work Item
+///    at the other end of a removed link, one entry per Work Item (FR-AUD-014).
+async fn delete_in_tx<B, C, R, P>(
+    tx: &mut B::Tx<'_>,
+    (central, clock, repositories): (&R, &C, &P),
+    caller: &Caller,
+    name: &ProjectName,
+    id: WorkItemId,
+) -> Result<(), OpError>
+where
+    B: IDataBackend,
+    C: IClock,
+    R: ICentralRepositories<B>,
+    P: IProjectRepositories<B>,
+{
+    check_write::<B, R, C>(&mut *tx, central, clock, caller, name, Need::Write).await?;
+    let assigned = lock_assigned::<B, P>(&mut *tx, repositories, name, id, None, None).await?;
+    if sprint_closed(assigned.sprint.as_ref()) || release_released(assigned.release.as_ref()) {
+        return Err(conflict(
+            Code::WiDeleteFrozen,
+            "FR-WI-024",
+            "The Work Item is in a closed Sprint or a released Release.",
+        )
+        .into());
+    }
+    let children = work_items::list_locked::<B, P::WorkItems>(
+        repositories.work_items(),
+        &mut *tx,
+        name,
+        &WorkItemFilter {
+            parent: Some(id),
+            ..WorkItemFilter::default()
+        },
+        LockMode::Exclusive,
+    )
+    .await?;
+    let item_comments = comments::list_locked::<B, P::Comments>(
+        repositories.comments(),
+        &mut *tx,
+        name,
+        &CommentFilter {
+            work_item: Some(id),
+        },
+        LockMode::Exclusive,
+    )
+    .await?;
+    let links = blockings::list_locked::<B, P::Blockings>(
+        repositories.blockings(),
+        &mut *tx,
+        name,
+        &BlockingFilter {
+            involving: Some(id),
+        },
+        LockMode::Exclusive,
+    )
+    .await?;
+    if !children.is_empty() {
+        repositories
+            .work_items()
+            .clear_parent_of_children(Some(&mut *tx), name, id)
+            .await
+            .on(work_items::TABLE)?;
+    }
+    work_items::delete::<B, P::WorkItems>(repositories.work_items(), &mut *tx, name, &id).await?;
+    let mut modified: BTreeSet<WorkItemId> = children.iter().map(|c| c.id).collect();
+    modified.extend(links.iter().map(|l| {
+        if l.blocker() == id {
+            l.blocked()
+        } else {
+            l.blocker()
+        }
+    }));
+    modified.remove(&id);
+    let mut audit = AuditWriter::for_caller(caller);
+    audit.project(AuditAction::Delete, ProjectAuditEntity::WorkItem, id.get());
+    for comment in &item_comments {
+        audit.project(
+            AuditAction::Delete,
+            ProjectAuditEntity::Comment,
+            comment.id.get(),
+        );
+    }
+    for other in &modified {
+        audit.project(
+            AuditAction::Modify,
+            ProjectAuditEntity::WorkItem,
+            other.get(),
+        );
+    }
+    write_audit::<B, P, C>(&mut *tx, repositories, clock, name, audit).await
 }
