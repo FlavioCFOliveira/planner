@@ -2,11 +2,12 @@
 //! layered-architecture.md LA13, LA22, LA33).
 
 use planner_business_contracts::caller::Caller;
-use planner_business_contracts::error::{BusinessError, Code, ErrorKind};
+use planner_business_contracts::error::{BusinessError, Code, ErrorKind, FieldCode};
 use planner_data::error::DataError;
 use planner_domain::entities::EntityError;
 
 use crate::internal::constraints::Table;
+use crate::internal::input::invalid_field;
 use crate::internal::permission::CheckError;
 use crate::internal::tx_runner::{OpError, map_data_error};
 
@@ -56,10 +57,19 @@ pub fn internal(what: &str) -> BusinessError {
     BusinessError::new(ErrorKind::Internal, Code::Internal, "Internal error.")
 }
 
-/// The refusal of a domain `EntityError` raised by a state transition (web-api.md
-/// Business-rule codes, Field-error codes): the business-rule code of its requirement; a
-/// variant that only system code paths raise is a defect, `INTERNAL` (web-api.md Field-error
-/// codes).
+/// `REFERENCE_NOT_FOUND` (422 by code, LA33): a referenced row given in the input does not
+/// exist, the code the foreign key would raise (web-api.md Status mapping, Business-rule codes:
+/// a rule enforced by a foreign key reports the same code whether the service refuses it or
+/// the database raises 1452).
+#[must_use]
+pub fn reference_not_found(detail: &str) -> BusinessError {
+    BusinessError::new(ErrorKind::Conflict, Code::ReferenceNotFound, detail)
+}
+
+/// The refusal of a domain `EntityError` (web-api.md Business-rule codes, Field-error codes):
+/// the business-rule code of its requirement (409); the field-level variants as
+/// `VALIDATION_FAILED` on their field; `BoardColumnNotOnBoard` as `NOT_FOUND`; a variant that
+/// only system code paths raise is a defect, `INTERNAL` (web-api.md Field-error codes).
 #[must_use]
 pub fn entity_refusal(error: EntityError) -> BusinessError {
     let (code, detail) = match error {
@@ -72,6 +82,53 @@ pub fn entity_refusal(error: EntityError) -> BusinessError {
         }
         EntityError::TokenAlreadyRevoked => {
             (Code::AuthAlreadyRevoked, "The token is already revoked.")
+        }
+        EntityError::WorkItemParentNotAllowed { .. } => (
+            Code::WiParentNotAllowed,
+            "The parent's kind is not allowed for this Work Item.",
+        ),
+        EntityError::WorkItemSprintNotAllowed(_) => (
+            Code::SprKindNotAllowed,
+            "A Work Item of this kind cannot join a Sprint.",
+        ),
+        EntityError::WorkItemReleaseNotAllowed(_) => (
+            Code::RelKindNotAllowed,
+            "A Work Item of this kind cannot join a Release.",
+        ),
+        EntityError::WorkItemAlreadyClosed => {
+            (Code::ClsAlreadyClosed, "The Work Item is already closed.")
+        }
+        EntityError::WorkItemNotClosed => (Code::ClsNotClosed, "The Work Item is not closed."),
+        EntityError::BlockerNotIssue(_) => (
+            Code::WiBlockerNotIssue,
+            "Only an Issue can block a Work Item.",
+        ),
+        EntityError::SelfBlock => (Code::WiSelfBlock, "A Work Item cannot block itself."),
+        EntityError::SprintInvalidTransition { .. } => (
+            Code::SprInvalidTransition,
+            "The Sprint cannot change to that state.",
+        ),
+        EntityError::SprintFrozen => (Code::SprFrozen, "The Sprint is closed."),
+        EntityError::ReleaseAlreadyReleased => (Code::RelFrozen, "The Release is released."),
+        EntityError::BoardDuplicateTagColumn(_) => (
+            Code::KbnDuplicateColumn,
+            "The board already has a column for that tag.",
+        ),
+        EntityError::BoardTooManyTagColumns => (
+            Code::KbnTooManyColumns,
+            "A board has at most 50 tag columns.",
+        ),
+        EntityError::SprintEndBeforeStart => {
+            return invalid_field("enddt", FieldCode::EndBeforeStart, "FR-SPR-017");
+        }
+        EntityError::BoardColumnIndexOutOfRange { .. } => {
+            return invalid_field("tags", FieldCode::OutOfRange, "FR-KBN-023");
+        }
+        EntityError::BoardOrderNotPermutation => {
+            return invalid_field("tags", FieldCode::NotAPermutation, "FR-KBN-023");
+        }
+        EntityError::BoardColumnNotOnBoard(_) => {
+            return not_found("The column is not on the board.");
         }
         other => return internal(&format!("unexpected entity refusal: {other}")),
     };

@@ -11,10 +11,14 @@
 
 use planner_data::backend::IDataBackend;
 use planner_data::repositories::{
-    ICentralAuditLogRepository, IProjectRepository, IProjectRoleRepository, ISessionRepository,
-    ITokenGrantRepository, ITokenRepository, IUserRepository,
+    IBlockingRepository, IBoardCardRepository, IBoardColumnRepository, IBoardRepository,
+    ICentralAuditLogRepository, ICommentRepository, IProjectAuditLogRepository, IProjectRepository,
+    IProjectRoleRepository, IProjectSettingsRepository, IReleaseRepository, ISessionRepository,
+    ISprintRepository, ITagRepository, ITokenGrantRepository, ITokenRepository, IUserRepository,
+    IWorkItemRepository, IWorkItemTagRepository,
 };
 
+use crate::internal::cards::CardMaintenance;
 use crate::internal::clock::IClock;
 use crate::internal::permission::PermissionCheck;
 
@@ -145,6 +149,228 @@ where
 
     fn sessions(&self) -> &S {
         &self.sessions
+    }
+
+    fn audit_log(&self) -> &A {
+        &self.audit_log
+    }
+}
+
+/// The repositories of a project database `planner_<project>` a unit uses, as one dependency
+/// (layered-architecture.md, Business units; LA3, LA20), one associated type each, like
+/// [`ICentralRepositories`]. Each call names the project (`Scope = ProjectName`, LA7).
+pub trait IProjectRepositories<B: IDataBackend>: Send + Sync {
+    /// `project_settings`.
+    type Settings: IProjectSettingsRepository<B> + Send + Sync;
+    /// `sprints`.
+    type Sprints: ISprintRepository<B> + Send + Sync;
+    /// `releases`.
+    type Releases: IReleaseRepository<B> + Send + Sync;
+    /// `work_items`.
+    type WorkItems: IWorkItemRepository<B> + Send + Sync;
+    /// `blockings`.
+    type Blockings: IBlockingRepository<B> + Send + Sync;
+    /// `tags`.
+    type Tags: ITagRepository<B> + Send + Sync;
+    /// `work_item_tags`.
+    type WorkItemTags: IWorkItemTagRepository<B> + Send + Sync;
+    /// `comments`.
+    type Comments: ICommentRepository<B> + Send + Sync;
+    /// `boards`.
+    type Boards: IBoardRepository<B> + Send + Sync;
+    /// `board_columns`.
+    type BoardColumns: IBoardColumnRepository<B> + Send + Sync;
+    /// `board_cards`.
+    type BoardCards: IBoardCardRepository<B> + Send + Sync;
+    /// `audit_log` of the project.
+    type AuditLog: IProjectAuditLogRepository<B> + Send + Sync;
+
+    /// `project_settings`.
+    fn settings(&self) -> &Self::Settings;
+    /// `sprints`.
+    fn sprints(&self) -> &Self::Sprints;
+    /// `releases`.
+    fn releases(&self) -> &Self::Releases;
+    /// `work_items`.
+    fn work_items(&self) -> &Self::WorkItems;
+    /// `blockings`.
+    fn blockings(&self) -> &Self::Blockings;
+    /// `tags`.
+    fn tags(&self) -> &Self::Tags;
+    /// `work_item_tags`.
+    fn work_item_tags(&self) -> &Self::WorkItemTags;
+    /// `comments`.
+    fn comments(&self) -> &Self::Comments;
+    /// `boards`.
+    fn boards(&self) -> &Self::Boards;
+    /// `board_columns`.
+    fn board_columns(&self) -> &Self::BoardColumns;
+    /// `board_cards`.
+    fn board_cards(&self) -> &Self::BoardCards;
+    /// `audit_log` of the project.
+    fn audit_log(&self) -> &Self::AuditLog;
+
+    /// Card maintenance over these repositories (data-integrity-and-concurrency.md, Board card
+    /// maintenance).
+    #[allow(
+        clippy::type_complexity,
+        reason = "the component is generic over the five repositories it uses"
+    )]
+    fn cards(
+        &self,
+    ) -> CardMaintenance<
+        '_,
+        Self::Boards,
+        Self::BoardColumns,
+        Self::BoardCards,
+        Self::WorkItemTags,
+        Self::WorkItems,
+    > {
+        CardMaintenance::new(
+            self.boards(),
+            self.board_columns(),
+            self.board_cards(),
+            self.work_item_tags(),
+            self.work_items(),
+        )
+    }
+}
+
+/// The repositories of a project database, one value each (LA2 naming:
+/// `IProjectRepositories` / `ProjectRepositories`). Built once by the dependency-injection
+/// container and shared (LA20).
+#[derive(Debug)]
+#[allow(
+    clippy::struct_field_names,
+    reason = "one field per repository, named after its table"
+)]
+pub struct ProjectRepositories<S, Sp, Re, W, Bl, T, WT, Co, Bo, BC, BK, A> {
+    settings: S,
+    sprints: Sp,
+    releases: Re,
+    work_items: W,
+    blockings: Bl,
+    tags: T,
+    work_item_tags: WT,
+    comments: Co,
+    boards: Bo,
+    board_columns: BC,
+    board_cards: BK,
+    audit_log: A,
+}
+
+impl<S, Sp, Re, W, Bl, T, WT, Co, Bo, BC, BK, A>
+    ProjectRepositories<S, Sp, Re, W, Bl, T, WT, Co, Bo, BC, BK, A>
+{
+    /// The project repositories.
+    #[must_use]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one argument per repository of the project database"
+    )]
+    pub const fn new(
+        settings: S,
+        sprints: Sp,
+        releases: Re,
+        work_items: W,
+        blockings: Bl,
+        tags: T,
+        work_item_tags: WT,
+        comments: Co,
+        boards: Bo,
+        board_columns: BC,
+        board_cards: BK,
+        audit_log: A,
+    ) -> Self {
+        Self {
+            settings,
+            sprints,
+            releases,
+            work_items,
+            blockings,
+            tags,
+            work_item_tags,
+            comments,
+            boards,
+            board_columns,
+            board_cards,
+            audit_log,
+        }
+    }
+}
+
+impl<B, S, Sp, Re, W, Bl, T, WT, Co, Bo, BC, BK, A> IProjectRepositories<B>
+    for ProjectRepositories<S, Sp, Re, W, Bl, T, WT, Co, Bo, BC, BK, A>
+where
+    B: IDataBackend,
+    S: IProjectSettingsRepository<B> + Send + Sync,
+    Sp: ISprintRepository<B> + Send + Sync,
+    Re: IReleaseRepository<B> + Send + Sync,
+    W: IWorkItemRepository<B> + Send + Sync,
+    Bl: IBlockingRepository<B> + Send + Sync,
+    T: ITagRepository<B> + Send + Sync,
+    WT: IWorkItemTagRepository<B> + Send + Sync,
+    Co: ICommentRepository<B> + Send + Sync,
+    Bo: IBoardRepository<B> + Send + Sync,
+    BC: IBoardColumnRepository<B> + Send + Sync,
+    BK: IBoardCardRepository<B> + Send + Sync,
+    A: IProjectAuditLogRepository<B> + Send + Sync,
+{
+    type Settings = S;
+    type Sprints = Sp;
+    type Releases = Re;
+    type WorkItems = W;
+    type Blockings = Bl;
+    type Tags = T;
+    type WorkItemTags = WT;
+    type Comments = Co;
+    type Boards = Bo;
+    type BoardColumns = BC;
+    type BoardCards = BK;
+    type AuditLog = A;
+
+    fn settings(&self) -> &S {
+        &self.settings
+    }
+
+    fn sprints(&self) -> &Sp {
+        &self.sprints
+    }
+
+    fn releases(&self) -> &Re {
+        &self.releases
+    }
+
+    fn work_items(&self) -> &W {
+        &self.work_items
+    }
+
+    fn blockings(&self) -> &Bl {
+        &self.blockings
+    }
+
+    fn tags(&self) -> &T {
+        &self.tags
+    }
+
+    fn work_item_tags(&self) -> &WT {
+        &self.work_item_tags
+    }
+
+    fn comments(&self) -> &Co {
+        &self.comments
+    }
+
+    fn boards(&self) -> &Bo {
+        &self.boards
+    }
+
+    fn board_columns(&self) -> &BC {
+        &self.board_columns
+    }
+
+    fn board_cards(&self) -> &BK {
+        &self.board_cards
     }
 
     fn audit_log(&self) -> &A {

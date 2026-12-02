@@ -1,0 +1,174 @@
+//! The dependencies and steps shared by the project units (`WorkItems`, `Comments`, `Tags`,
+//! `Sprints`, `Releases`, `Boards`; layered-architecture.md, Business units).
+//!
+//! A project unit is generic over the data source `D`, the clock `C`, the central repositories
+//! `R` (permission check) and the project repositories `P`, each one dependency shared by the
+//! container (LA3, LA20). [`ProjectDeps`] holds them; the free functions are the steps every
+//! project write repeats: the locked permission check (data-integrity-and-concurrency.md,
+//! Permission check in writes) and the project audit entries (L5).
+
+use std::marker::PhantomData;
+use std::sync::Arc;
+
+use planner_business_contracts::caller::Caller;
+use planner_business_contracts::dto::ResultPage;
+use planner_business_contracts::error::BusinessError;
+use planner_data::backend::IDataBackend;
+use planner_data::page::{Order, Page, PageRequest};
+use planner_data::source::IDataSource;
+use planner_domain::values::ProjectName;
+
+use crate::internal::audit_writer::AuditWriter;
+use crate::internal::clock::IClock;
+use crate::internal::input::{MAX_LIMIT, project_path};
+use crate::internal::permission::{LockModes, Need, PermissionGrant};
+use crate::internal::refusal::from_check;
+use crate::internal::repositories::{ICentralRepositories, IProjectRepositories};
+use crate::internal::tx_runner::{OpError, TxRunner};
+
+/// The dependencies of a project unit, each shared by the container (LA20).
+#[derive(Debug)]
+pub struct ProjectDeps<B, D, C, R, P> {
+    /// The data source of the transactions.
+    pub source: Arc<D>,
+    /// The business clock.
+    pub clock: Arc<C>,
+    /// The central repositories (permission check).
+    pub central: Arc<R>,
+    /// The project repositories.
+    pub project: Arc<P>,
+    backend: PhantomData<fn() -> B>,
+}
+
+impl<B, D, C, R, P> ProjectDeps<B, D, C, R, P> {
+    /// The dependencies.
+    #[must_use]
+    pub const fn new(source: Arc<D>, clock: Arc<C>, central: Arc<R>, project: Arc<P>) -> Self {
+        Self {
+            source,
+            clock,
+            central,
+            project,
+            backend: PhantomData,
+        }
+    }
+}
+
+impl<B, D, C, R, P> ProjectDeps<B, D, C, R, P>
+where
+    B: IDataBackend,
+    D: IDataSource<B>,
+    C: IClock,
+    R: ICentralRepositories<B>,
+    P: IProjectRepositories<B>,
+{
+    /// The plain permission check of a read of `project` needing `need` (L1 applies to writes
+    /// only); an invalid project name is the absent project, `NOT_FOUND`.
+    pub async fn check_read(
+        &self,
+        caller: &Caller,
+        project: &str,
+        need: Need,
+    ) -> Result<PermissionGrant, BusinessError> {
+        let name = project_path(project)?;
+        self.central
+            .permission(&*self.clock)
+            .check_read::<B>(caller, &name, need)
+            .await
+            .map_err(from_check)
+    }
+
+    /// The transaction runner over the data source.
+    #[must_use]
+    pub fn runner(&self) -> TxRunner<'_, B, D> {
+        TxRunner::new(&*self.source)
+    }
+}
+
+/// The locked permission check of a write to `project` needing `need`, S on every row
+/// (data-integrity-and-concurrency.md, Permission check in writes).
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send so callers need no auto-trait leakage through \
+              `&mut B::Tx<'_>`, which rustc cannot prove (rust-lang/rust#100013)"
+)]
+pub fn check_write<'a, B, R, C>(
+    tx: &'a mut B::Tx<'_>,
+    central: &'a R,
+    clock: &'a C,
+    caller: &'a Caller,
+    project: &'a ProjectName,
+    need: Need,
+) -> impl Future<Output = Result<PermissionGrant, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: ICentralRepositories<B>,
+    C: IClock,
+{
+    async move {
+        Ok(central
+            .permission(clock)
+            .check_write::<B>(tx, caller, project, need, LockModes::SHARED)
+            .await?)
+    }
+}
+
+/// Stamps the entries of `audit` with one `createddt` from `clock` and writes them into the
+/// log of `project` (L5).
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send so callers need no auto-trait leakage through \
+              `&mut B::Tx<'_>`, which rustc cannot prove (rust-lang/rust#100013)"
+)]
+pub fn write_audit<'a, B, P, C>(
+    tx: &'a mut B::Tx<'_>,
+    repositories: &'a P,
+    clock: &'a C,
+    project: &'a ProjectName,
+    audit: AuditWriter,
+) -> impl Future<Output = Result<(), OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    P: IProjectRepositories<B>,
+    C: IClock,
+{
+    async move {
+        audit
+            .finish(clock)
+            .write_project::<B, P::AuditLog>(tx, repositories.audit_log(), project)
+            .await
+    }
+}
+
+/// Every item of a keyset list read page by page with `fetch` (largest page, ascending), for
+/// a read that needs the whole list outside a transaction.
+pub async fn all_pages<T, K, F, Fut>(mut fetch: F) -> Result<Vec<T>, OpError>
+where
+    K: Copy,
+    F: FnMut(PageRequest<K>) -> Fut,
+    Fut: Future<Output = Result<Page<T, K>, OpError>>,
+{
+    let mut items = Vec::new();
+    let mut after = None;
+    loop {
+        let page = fetch(PageRequest {
+            after,
+            limit: MAX_LIMIT,
+            order: Order::Asc,
+        })
+        .await?;
+        items.extend(page.items);
+        match page.next {
+            Some(next) => after = Some(next),
+            None => return Ok(items),
+        }
+    }
+}
+
+/// The output page of a data-layer page, its items mapped by `map`.
+pub fn result_page<T, U, K>(page: Page<T, K>, map: impl FnMut(T) -> U) -> ResultPage<U, K> {
+    ResultPage {
+        items: page.items.into_iter().map(map).collect(),
+        next: page.next,
+    }
+}

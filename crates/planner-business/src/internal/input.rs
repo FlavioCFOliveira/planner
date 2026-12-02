@@ -11,7 +11,9 @@ use planner_business_contracts::dto::PageInput;
 use planner_business_contracts::error::{BusinessError, FieldCode, FieldError};
 use planner_data::page::{Order, PageRequest};
 use planner_domain::ids::UserId;
-use planner_domain::values::{ProjectName, ValueError, ValueRule};
+use planner_domain::time::{UtcDate, UtcDateTime};
+use planner_domain::values::{ProjectName, ValueError, ValueRule, optional_text};
+use time::{Date, Month, PrimitiveDateTime, Time};
 
 use crate::internal::refusal::{project_not_found, user_not_found};
 
@@ -98,6 +100,148 @@ impl Fields {
             self.refuse(field, FieldCode::Required, requirement);
         }
         value
+    }
+
+    /// The value of a required text member: `REQUIRED` citing `requirement` when absent, then
+    /// the constructor `new` on the text (empty after trimming: `REQUIRED` citing FR-PLT-006).
+    pub fn text<T>(
+        &mut self,
+        field: &'static str,
+        value: Option<&str>,
+        new: impl FnOnce(&str) -> Result<T, ValueError>,
+        requirement: &'static str,
+    ) -> Option<T> {
+        let value = self.required(field, value, requirement)?;
+        self.check(field, new(value), requirement)
+    }
+
+    /// The value of an optional text member of a creation: absent or empty after trimming is
+    /// `None` (FR-PLT-006), otherwise the constructor `new`.
+    pub fn optional<T>(
+        &mut self,
+        field: &'static str,
+        value: Option<&str>,
+        new: impl FnOnce(&str) -> Result<T, ValueError>,
+        requirement: &'static str,
+    ) -> Option<T> {
+        let value = value?;
+        self.check(field, optional_text(value, new), requirement)
+            .flatten()
+    }
+
+    /// The change of an optional text member of a `PATCH`: omitted is `None` (unchanged);
+    /// `null`, or text empty after trimming, is `Some(None)` (cleared, FR-PLT-006); otherwise
+    /// the constructor `new`. A refused value is recorded and returns `None`.
+    #[allow(
+        clippy::option_option,
+        reason = "PATCH: omitted is unchanged, null clears (web-api.md Representation)"
+    )]
+    pub fn patch<T>(
+        &mut self,
+        field: &'static str,
+        value: Option<&Option<String>>,
+        new: impl FnOnce(&str) -> Result<T, ValueError>,
+        requirement: &'static str,
+    ) -> Option<Option<T>> {
+        match value? {
+            None => Some(None),
+            Some(text) => self.check(field, optional_text(text, new), requirement),
+        }
+    }
+
+    /// A date member `YYYY-MM-DD` (web-api.md Representation): absent or empty after trimming
+    /// is `None`; another form is `MALFORMED` citing `requirement`.
+    pub fn date(
+        &mut self,
+        field: &'static str,
+        value: Option<&str>,
+        requirement: &'static str,
+    ) -> Option<UtcDate> {
+        let text = trimmed(value)?;
+        let date = parse_date(text);
+        if date.is_none() {
+            self.refuse(field, FieldCode::Malformed, requirement);
+        }
+        date
+    }
+
+    /// A required date member: `REQUIRED` citing `requirement` when absent or empty, otherwise
+    /// [`Fields::date`].
+    pub fn required_date(
+        &mut self,
+        field: &'static str,
+        value: Option<&str>,
+        requirement: &'static str,
+    ) -> Option<UtcDate> {
+        match trimmed(value) {
+            None => {
+                let requirement = if value.is_some() {
+                    "FR-PLT-006"
+                } else {
+                    requirement
+                };
+                self.refuse(field, FieldCode::Required, requirement);
+                None
+            }
+            Some(text) => self.date(field, Some(text), requirement),
+        }
+    }
+
+    /// A date-time member `YYYY-MM-DDTHH:MM:SS`, optionally followed by `Z`, in UTC (web-api.md
+    /// Representation, WEBSITE routes): absent or empty after trimming is `None`; another form,
+    /// another offset or a fraction is `MALFORMED` citing `requirement`.
+    pub fn date_time(
+        &mut self,
+        field: &'static str,
+        value: Option<&str>,
+        requirement: &'static str,
+    ) -> Option<UtcDateTime> {
+        let text = trimmed(value)?;
+        let at = parse_date_time(text);
+        if at.is_none() {
+            self.refuse(field, FieldCode::Malformed, requirement);
+        }
+        at
+    }
+
+    /// The change of an optional date member of a `PATCH` ([`Fields::patch`] semantics).
+    #[allow(
+        clippy::option_option,
+        reason = "PATCH: omitted is unchanged, null clears (web-api.md Representation)"
+    )]
+    pub fn patch_date(
+        &mut self,
+        field: &'static str,
+        value: Option<&Option<String>>,
+        requirement: &'static str,
+    ) -> Option<Option<UtcDate>> {
+        match value? {
+            None => Some(None),
+            Some(text) => match trimmed(Some(text)) {
+                None => Some(None),
+                Some(text) => self.date(field, Some(text), requirement).map(Some),
+            },
+        }
+    }
+
+    /// The change of an optional date-time member of a `PATCH` ([`Fields::patch`] semantics).
+    #[allow(
+        clippy::option_option,
+        reason = "PATCH: omitted is unchanged, null clears (web-api.md Representation)"
+    )]
+    pub fn patch_date_time(
+        &mut self,
+        field: &'static str,
+        value: Option<&Option<String>>,
+        requirement: &'static str,
+    ) -> Option<Option<UtcDateTime>> {
+        match value? {
+            None => Some(None),
+            Some(text) => match trimmed(Some(text)) {
+                None => Some(None),
+                Some(text) => self.date_time(field, Some(text), requirement).map(Some),
+            },
+        }
     }
 
     /// Whether no field was refused.
@@ -199,4 +343,49 @@ pub fn project_path(name: &str) -> Result<ProjectName, BusinessError> {
 /// it is refused as the absent user, `NOT_FOUND`.
 pub fn user_path(id: u32) -> Result<UserId, BusinessError> {
     UserId::new(id).map_err(|_| user_not_found())
+}
+
+/// The decimal number of the ASCII digits `text`, or `None` when one is not a digit.
+fn digits(text: &str) -> Option<u32> {
+    if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    text.parse().ok()
+}
+
+/// A date `YYYY-MM-DD` (RFC 3339 `full-date`), or `None` for any other text or an impossible
+/// calendar date.
+#[must_use]
+pub fn parse_date(text: &str) -> Option<UtcDate> {
+    let bytes = text.as_bytes();
+    if bytes.len() != 10 || bytes.get(4) != Some(&b'-') || bytes.get(7) != Some(&b'-') {
+        return None;
+    }
+    let year = i32::try_from(digits(text.get(0..4)?)?).ok()?;
+    let month = Month::try_from(u8::try_from(digits(text.get(5..7)?)?).ok()?).ok()?;
+    let day = u8::try_from(digits(text.get(8..10)?)?).ok()?;
+    Date::from_calendar_date(year, month, day)
+        .ok()
+        .map(UtcDate::new)
+}
+
+/// A UTC date-time `YYYY-MM-DDTHH:MM:SS`, optionally followed by `Z`, whole seconds; `None`
+/// for any other text, another offset or a fraction (web-api.md Representation).
+#[must_use]
+pub fn parse_date_time(text: &str) -> Option<UtcDateTime> {
+    let text = text.strip_suffix('Z').unwrap_or(text);
+    let bytes = text.as_bytes();
+    if bytes.len() != 19
+        || bytes.get(10) != Some(&b'T')
+        || bytes.get(13) != Some(&b':')
+        || bytes.get(16) != Some(&b':')
+    {
+        return None;
+    }
+    let date = parse_date(text.get(0..10)?)?;
+    let hour = u8::try_from(digits(text.get(11..13)?)?).ok()?;
+    let minute = u8::try_from(digits(text.get(14..16)?)?).ok()?;
+    let second = u8::try_from(digits(text.get(17..19)?)?).ok()?;
+    let time = Time::from_hms(hour, minute, second).ok()?;
+    UtcDateTime::from_whole_seconds(PrimitiveDateTime::new(date.get(), time))
 }
