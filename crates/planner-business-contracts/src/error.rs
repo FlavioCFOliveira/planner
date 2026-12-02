@@ -202,6 +202,8 @@ codes! {
     AccLastAdmin => "ACC_LAST_ADMIN",
     /// FR-ACC-018.
     AccNoProfile => "ACC_NO_PROFILE",
+    /// FR-ACC-022 (a role for a deactivated user).
+    AccUserDeactivated => "ACC_USER_DEACTIVATED",
     /// FR-IDN-028.
     IdnAlreadyDeactivated => "IDN_ALREADY_DEACTIVATED",
     /// FR-IDN-029.

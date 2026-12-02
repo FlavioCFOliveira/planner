@@ -787,9 +787,9 @@ where
     }
 
     async fn user_card(&self, caller: &Caller, user_id: u32) -> Result<UserCard, BusinessError> {
-        // Any session or any valid token (FR-AUTH-027): the caller was authenticated by the
-        // Authentication unit.
-        let _ = caller;
+        // Any session or any valid token (FR-AUTH-027), whose acting user is active
+        // (security.md, Authorisation: FORBIDDEN for a deactivated acting user).
+        actor::active_user::<B, R::Users>(self.central.users(), caller).await?;
         let id = user_path(user_id)?;
         let user = self.user(id).await?;
         Ok(user_card(&user))
@@ -800,9 +800,10 @@ where
         caller: &Caller,
         user_id: u32,
     ) -> Result<Option<Vec<u8>>, BusinessError> {
-        // Any session or any valid token (FR-AUTH-027); a key whose file is absent is served
-        // as "no photo" (architecture.md, User photo storage).
-        let _ = caller;
+        // Any session or any valid token (FR-AUTH-027), whose acting user is active
+        // (security.md, Authorisation); a key whose file is absent is served as "no photo"
+        // (architecture.md, User photo storage).
+        actor::active_user::<B, R::Users>(self.central.users(), caller).await?;
         let user = self.user(user_path(user_id)?).await?;
         let Some(key) = user.photo else {
             return Ok(None);

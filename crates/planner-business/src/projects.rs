@@ -13,7 +13,6 @@ use planner_business_contracts::dto::{
 use planner_business_contracts::error::{BusinessError, Code, FieldCode};
 use planner_business_contracts::services::projects::IProjectService;
 use planner_data::backend::IDataBackend;
-use planner_data::capabilities::{CentralScope, IReadRepository};
 use planner_data::page::{LockMode, Order, PageRequest};
 use planner_data::provisioner::IProjectProvisioner;
 use planner_data::repositories::{
@@ -41,7 +40,7 @@ use crate::internal::refusal::{
     conflict, data_error, from_check, from_op, internal, project_not_found,
 };
 use crate::internal::repositories::ICentralRepositories;
-use crate::internal::tx_runner::{OnTable, OpError, TxRunner, map_data_error};
+use crate::internal::tx_runner::{OnTable, TxRunner, map_data_error};
 
 /// The Projects unit (LA2 naming: `IProjectService` / `ProjectService`), over the data source
 /// `D`, the clock `C`, the central repositories `R`, the project settings `S`, the project
@@ -124,8 +123,9 @@ where
     }
 
     /// Step 1 of the creation (data-integrity-and-concurrency.md, Project provisioning): under
-    /// the acting administrator's lock, checks that every owner has a profile (FR-ACC-018) and
-    /// inserts the project in state `provisioning`, which reserves its name (FR-PRJ-006).
+    /// the acting administrator's lock, refuses early an owner without a profile (FR-ACC-018)
+    /// or deactivated (FR-ACC-022) and inserts the project in state `provisioning`, which
+    /// reserves its name (FR-PRJ-006).
     async fn reserve(
         &self,
         caller: &Caller,
@@ -143,21 +143,14 @@ where
                         LockMode::Shared,
                     )
                     .await?;
-                    // Users are never deleted (FR-IDN-011): a plain read suffices to know a
-                    // profile exists, and keeps the L3 order of the `users` rows.
+                    // Users are never deleted (FR-IDN-011): a plain read refuses early an owner
+                    // without a profile or deactivated, and keeps the L3 order of the `users`
+                    // rows; step 3 decides under the locks (FR-ACC-022).
                     for owner in owners {
-                        let found = central
-                            .users()
-                            .exists(Some(&mut tx), &CentralScope, owner)
-                            .await
-                            .on(users::TABLE)?;
-                        if !found {
-                            return Err(OpError::from(conflict(
-                                Code::AccNoProfile,
-                                "FR-ACC-018",
-                                "A named owner has no profile.",
-                            )));
-                        }
+                        let found =
+                            users::get::<B, R::Users>(central.users(), Some(&mut tx), owner)
+                                .await?;
+                        owner_refusal(found.as_ref())?;
                     }
                     projects::create::<B, R::Projects>(
                         central.projects(),
@@ -172,8 +165,10 @@ where
             .await
     }
 
-    /// Step 3 of the creation: the project becomes `active`, its owners get their roles, and
-    /// the central entries `create` `project` and `create` `role` per owner are written.
+    /// Step 3 of the creation: under S on each owner's `users` row, the project becomes
+    /// `active`, its owners get their roles (FR-ACC-018, FR-ACC-022), and the central entries
+    /// `create` `project` and `create` `role` per owner are written. A refusal here leaves the
+    /// project in `provisioning`, which the startup recovery rolls back.
     async fn activate(
         &self,
         caller: &Caller,
@@ -198,6 +193,20 @@ where
                     project
                         .activate()
                         .map_err(|e| internal(&format!("project activation refused: {e}")))?;
+                    // FR-ACC-018, FR-ACC-022: S on each owner's `users` row, ascending id,
+                    // before the `project_roles` inserts (L3), so a concurrent deactivation
+                    // serialises with the grant (data-integrity-and-concurrency.md, Rule
+                    // enforcement).
+                    for owner in owners {
+                        let found = users::get_locked::<B, R::Users>(
+                            central.users(),
+                            &mut tx,
+                            owner,
+                            LockMode::Shared,
+                        )
+                        .await?;
+                        owner_refusal(found.as_ref())?;
+                    }
                     projects::update::<B, R::Projects>(central.projects(), &mut tx, &project)
                         .await?;
                     let mut audit = AuditWriter::for_caller(caller);
@@ -445,6 +454,20 @@ pub(crate) fn page_of<T, K: Copy + Ord>(
         .then(|| items.last().map(&key))
         .flatten();
     ResultPage { items, next }
+}
+
+/// Refuses a named owner without a profile (`ACC_NO_PROFILE`, FR-ACC-018) or deactivated
+/// (`ACC_USER_DEACTIVATED`, FR-ACC-022).
+fn owner_refusal(user: Option<&User>) -> Result<(), BusinessError> {
+    match user {
+        None => Err(conflict(
+            Code::AccNoProfile,
+            "FR-ACC-018",
+            "A named owner has no profile.",
+        )),
+        Some(user) if user.is_deactivated() => Err(crate::access::user_deactivated()),
+        Some(_) => Ok(()),
+    }
 }
 
 /// The validated input of a project creation: its name and its owners in ascending id

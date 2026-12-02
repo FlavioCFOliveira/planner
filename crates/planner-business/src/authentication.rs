@@ -260,6 +260,7 @@ where
 
     async fn logout(&self, caller: &Caller) -> Result<(), BusinessError> {
         require_session(caller)?;
+        actor::active_user::<B, R::Users>(self.central.users(), caller).await?;
         let Some(hash) = caller.session_id_hash() else {
             return Err(internal("a session caller without its session key"));
         };
@@ -278,6 +279,7 @@ where
         page: &PageInput<u32>,
     ) -> Result<ResultPage<TokenView, TokenId>, BusinessError> {
         require_session(caller)?;
+        actor::active_user::<B, R::Users>(self.central.users(), caller).await?;
         let request = page_request(page, |after| TokenId::new(after).ok())?;
         let page = tokens::list::<B, R::Tokens>(
             self.central.tokens(),

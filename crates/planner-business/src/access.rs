@@ -361,6 +361,15 @@ where
     Ok(user)
 }
 
+/// `ACC_USER_DEACTIVATED`: a role for a deactivated user (FR-ACC-022).
+pub(crate) fn user_deactivated() -> BusinessError {
+    conflict(
+        Code::AccUserDeactivated,
+        "FR-ACC-022",
+        "The user is deactivated.",
+    )
+}
+
 /// The validated role of a membership input (FR-ACC-002).
 fn role_input(fields: &mut Fields, role: Option<&str>) -> Option<Role> {
     match role.map(str::trim) {
@@ -457,17 +466,26 @@ where
         TxRunner::<B, D>::new(&*self.source)
             .run(|mut tx| async move {
                 let result = async {
-                    let grant = central
+                    // FR-ACC-018, FR-ACC-022: the target's `users` row is locked S with the
+                    // acting user's, before any `project_roles` row (L3), so a concurrent
+                    // deactivation, which holds X on it, serialises with the grant.
+                    let (grant, member) = central
                         .permission(clock)
-                        .check_write::<B>(&mut tx, caller, name, Need::OwnerWrite, modes)
+                        .check_write_with_user::<B>(
+                            &mut tx,
+                            caller,
+                            name,
+                            Need::OwnerWrite,
+                            modes,
+                            user,
+                        )
                         .await?;
-                    // Users are never deleted (FR-IDN-011): a plain read decides whether the
-                    // profile exists, and keeps the L3 order of the `users` rows.
-                    let Some(member) =
-                        users::get::<B, R::Users>(central.users(), Some(&mut tx), &user).await?
-                    else {
+                    let Some(member) = member else {
                         return Err(no_profile().into());
                     };
+                    if member.is_deactivated() {
+                        return Err(user_deactivated().into());
+                    }
                     // `uq_project_roles` refuses an existing member: ACC_ALREADY_MEMBER.
                     let id = project_roles::create::<B, R::ProjectRoles>(
                         central.project_roles(),

@@ -29,6 +29,7 @@ use planner_data::repositories::{
 };
 use planner_domain::entities::{Project, ProjectRole, Token, User};
 use planner_domain::enums::{ProjectState, Role, TokenLevel};
+use planner_domain::ids::UserId;
 use planner_domain::values::{DeviceId, ProjectName};
 
 use crate::internal::clock::IClock;
@@ -375,6 +376,86 @@ impl<'a, P, U, R, T, C> PermissionCheck<'a, P, U, R, T, C> {
         C: IClock,
     {
         async move {
+            self.locked_check::<B>(tx, caller, project, need, modes, None)
+                .await
+                .map(|(grant, _)| grant)
+        }
+    }
+
+    /// [`PermissionCheck::check_write`] of an operation that also depends on the `users` row
+    /// of `target`, another user: the role grant (FR-ACC-018, FR-ACC-022;
+    /// data-integrity-and-concurrency.md, Rule enforcement). The target row is locked S
+    /// together with the acting user's row, in ascending id, before the `project_roles` row
+    /// (L3); when `target` is the acting user, its row is locked once, with `modes.user`.
+    /// Returns the grant and the target row, `None` when no profile has that id.
+    #[expect(
+        clippy::manual_async_fn,
+        reason = "the future is declared Send so callers need no auto-trait leakage through \
+                  `&mut B::Tx<'_>`, which rustc cannot prove (rust-lang/rust#100013)"
+    )]
+    pub fn check_write_with_user<B>(
+        &self,
+        tx: &mut B::Tx<'_>,
+        caller: &Caller,
+        project: &ProjectName,
+        need: Need,
+        modes: LockModes,
+        target: UserId,
+    ) -> impl Future<Output = Result<(PermissionGrant, Option<User>), CheckError>> + Send
+    where
+        B: IDataBackend,
+        P: IProjectRepository<B>,
+        U: IUserRepository<B>,
+        R: IProjectRoleRepository<B>,
+        T: ITokenRepository<B>,
+        P: Sync,
+        U: Sync,
+        R: Sync,
+        T: Sync,
+        C: IClock,
+    {
+        async move {
+            let (grant, row) = self
+                .locked_check::<B>(tx, caller, project, need, modes, Some(target))
+                .await?;
+            let row = if target == grant.user.id {
+                Some(grant.user.clone())
+            } else {
+                row
+            };
+            Ok((grant, row))
+        }
+    }
+
+    /// The locks and the decision of [`PermissionCheck::check_write`], with the `users` row
+    /// of `target` locked S in ascending id with the acting user's (L3).
+    #[expect(
+        clippy::manual_async_fn,
+        reason = "the future is declared Send so callers need no auto-trait leakage through \
+                  `&mut B::Tx<'_>`, which rustc cannot prove (rust-lang/rust#100013)"
+    )]
+    fn locked_check<B>(
+        &self,
+        tx: &mut B::Tx<'_>,
+        caller: &Caller,
+        project: &ProjectName,
+        need: Need,
+        modes: LockModes,
+        target: Option<UserId>,
+    ) -> impl Future<Output = Result<(PermissionGrant, Option<User>), CheckError>> + Send
+    where
+        B: IDataBackend,
+        P: IProjectRepository<B>,
+        U: IUserRepository<B>,
+        R: IProjectRoleRepository<B>,
+        T: ITokenRepository<B>,
+        P: Sync,
+        U: Sync,
+        R: Sync,
+        T: Sync,
+        C: IClock,
+    {
+        async move {
             // `projects`: the id is read by name, then the row is locked by id and its name and
             // state re-checked under the lock.
             let Some(found) = self.projects.find_by_name(Some(&mut *tx), project).await? else {
@@ -385,13 +466,28 @@ impl<'a, P, U, R, T, C> PermissionCheck<'a, P, U, R, T, C> {
                 .get_locked(tx, &CentralScope, &found.id, modes.project)
                 .await?;
             let project = active_project(locked, project)?;
-            let user = self
-                .users
-                .get_locked(tx, &CentralScope, &caller.user(), modes.user)
-                .await?;
+            let acting = caller.user();
+            let other = target.filter(|t| *t != acting);
+            let mut user = None;
+            let mut target_row = None;
+            let mut ids = [Some(acting), other];
+            ids.sort();
+            for id in ids.into_iter().flatten() {
+                if id == acting {
+                    user = self
+                        .users
+                        .get_locked(tx, &CentralScope, &id, modes.user)
+                        .await?;
+                } else {
+                    target_row = self
+                        .users
+                        .get_locked(tx, &CentralScope, &id, LockMode::Shared)
+                        .await?;
+                }
+            }
             let role = self
                 .roles
-                .lock_by_project_user(tx, project.id, caller.user(), modes.role)
+                .lock_by_project_user(tx, project.id, acting, modes.role)
                 .await?;
             let token = match caller.token_id() {
                 Some(id) => TokenRow::Read(
@@ -401,7 +497,8 @@ impl<'a, P, U, R, T, C> PermissionCheck<'a, P, U, R, T, C> {
                 ),
                 None => TokenRow::Session,
             };
-            self.decide(caller, project, user, role, token, need)
+            let grant = self.decide(caller, project, user, role, token, need)?;
+            Ok((grant, target_row))
         }
     }
 
