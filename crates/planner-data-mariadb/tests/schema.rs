@@ -25,7 +25,6 @@ use planner_data_mariadb::catalogue::{
 };
 use planner_data_mariadb::config::{DbAccount, MariaDbConfig};
 use planner_data_mariadb::migrator::SchemaMigrator;
-use planner_data_mariadb::pool::open_migration;
 use planner_data_mariadb::provisioner::ProjectProvisioner;
 use planner_domain::time::UtcDateTime;
 use planner_domain::values::ProjectName;
@@ -163,10 +162,7 @@ fn config(set: &DbSet) -> MariaDbConfig {
 
 /// Brings `planner` from empty to the expected version through `SchemaMigrator` (D26).
 async fn migrate_central(config: &MariaDbConfig) {
-    let migrator = SchemaMigrator::new(
-        open_migration(config).await.expect("migration connection"),
-        config,
-    );
+    let migrator = SchemaMigrator::new(config);
     let central = SchemaTarget::Central;
     let state = migrator.inspect(&central).await.expect("inspect planner");
     assert!(

@@ -20,7 +20,6 @@ use planner_data::provisioner::IProjectProvisioner;
 use planner_data_mariadb::catalogue::CENTRAL_CATALOGUE;
 use planner_data_mariadb::config::{DbAccount, MariaDbConfig};
 use planner_data_mariadb::migrator::SchemaMigrator;
-use planner_data_mariadb::pool::open_migration;
 use planner_data_mariadb::provisioner::ProjectProvisioner;
 use planner_data_mariadb::validation::{CENTRAL_TABLES, CheckKind, PROJECT_TABLES, TableRules};
 use planner_domain::time::UtcDateTime;
@@ -70,10 +69,7 @@ fn config(set: &DbSet) -> MariaDbConfig {
 
 /// Brings the empty `planner` to the expected version through `SchemaMigrator` (D26).
 async fn migrate_central(config: &MariaDbConfig) {
-    let migrator = SchemaMigrator::new(
-        open_migration(config).await.expect("migration connection"),
-        config,
-    );
+    let migrator = SchemaMigrator::new(config);
     let central = SchemaTarget::Central;
     migrator
         .bootstrap(UtcDateTime::now())

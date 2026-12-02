@@ -36,7 +36,7 @@ fn at(offset: u8) -> UtcDateTime {
 /// runtime account and migration history are those of a real installation).
 async fn set_with_central() -> DbSet {
     let set = TestMariaDb::fresh_set().await;
-    let migrator = migrator(&config(&set)).await;
+    let migrator = migrator(&config(&set));
     setup_central(&migrator).await;
     migrator.close().await.expect("close the migrator");
     set
@@ -93,7 +93,7 @@ async fn created_project_is_at_the_expected_version_with_baseline_rows_settings_
         .await
         .expect("create");
 
-    let migrator = migrator(&config).await;
+    let migrator = migrator(&config);
     let SchemaState::Versioned(schema) = migrator
         .inspect(&SchemaTarget::Project(project("alpha")))
         .await
@@ -225,7 +225,7 @@ async fn create_revoke_and_drop_twice_each_leave_the_same_state() {
         .expect("revoke after drop");
     assert_eq!(table_grant_rows(&mut root, "planner_beta").await, 0);
 
-    let migrator = migrator(&config).await;
+    let migrator = migrator(&config);
     assert_eq!(
         migrator
             .inspect(&SchemaTarget::Project(name))

@@ -94,7 +94,7 @@ async fn run() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let container = match Container::build(&config).await {
+    let container = match Container::build(&config) {
         Ok(container) => container,
         Err(error) => {
             tracing::error!(

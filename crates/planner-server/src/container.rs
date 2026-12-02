@@ -49,7 +49,7 @@ use planner_data_mariadb::backend::{DataSource, MariaDb};
 use planner_data_mariadb::config::{DbAccount, MariaDbConfig, SslMode};
 use planner_data_mariadb::guard::InstanceGuard;
 use planner_data_mariadb::migrator::SchemaMigrator;
-use planner_data_mariadb::pool::{RuntimePool, lazy_pool, open_migration};
+use planner_data_mariadb::pool::{RuntimePool, lazy_pool};
 use planner_data_mariadb::provisioner::ProjectProvisioner;
 use planner_data_mariadb::repositories::{central, project};
 use planner_web::http::p1_client_address::TrustedProxies;
@@ -172,9 +172,10 @@ impl fmt::Debug for Container {
 }
 
 impl Container {
-    /// Builds the graph from `config`. Opens the migration connection, which the Maintenance
-    /// unit closes at startup step 6; opens no provisioning connection (the provisioner opens
-    /// one per operation) and no pool connection (module documentation, Order).
+    /// Builds the graph from `config`. Opens no connection: no migration connection (the
+    /// migrator opens it at its first operation, startup step 3, and the Maintenance unit closes
+    /// it at step 6), no provisioning connection (the provisioner opens one per operation) and
+    /// no pool connection (module documentation, Order).
     ///
     /// # Errors
     ///
@@ -183,16 +184,14 @@ impl Container {
         clippy::too_many_lines,
         reason = "one constructor call per unit, in one place, is the container (LA20)"
     )]
-    pub async fn build(config: &Config) -> Result<Self, ContainerError> {
+    pub fn build(config: &Config) -> Result<Self, ContainerError> {
         let db = mariadb_config(config);
 
         // Steps 2–3 dependencies: guard, migrator, provisioner.
         let guard = Arc::new(InstanceGuard::new(db.clone()));
-        let migration = open_migration(&db).await.map_err(|e| ContainerError {
-            component: "migration connection",
-            cause: e.to_string(),
-        })?;
-        let migrator = Arc::new(SchemaMigrator::new(migration, &db));
+        // The migrator opens its connection at its first operation, startup step 3, after the
+        // instance guard of step 2 (architecture.md, Startup sequence): none here.
+        let migrator = Arc::new(SchemaMigrator::new(&db));
         // The provisioner opens a short-lived connection per operation (DA1): none here.
         let provisioner = Arc::new(ProjectProvisioner::new(&db));
 

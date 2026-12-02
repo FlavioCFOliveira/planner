@@ -34,7 +34,7 @@ use crate::catalogue::{
 };
 use crate::config::MariaDbConfig;
 use crate::error_map::map_error;
-use crate::pool::MigrationConnection;
+use crate::pool::{MigrationConnection, open_migration};
 use crate::validation::{self, TableRules, Value};
 
 /// Name of the version table (D15).
@@ -44,31 +44,50 @@ const SCHEMA_MIGRATIONS_TABLE: &str = "schema_migrations";
 
 /// The schema migrator over one migration connection (DA1).
 ///
+/// The connection is opened lazily, by the first operation that issues a statement, never at
+/// construction: the Maintenance unit's first call comes at startup step 3, after the instance
+/// guard of step 2, so an instance the guard refuses opens no migration connection
+/// (architecture.md, Startup sequence). A failed open leaves the migrator unopened, and the next
+/// operation tries again.
+///
 /// The connection is serialised by an async mutex: the trait takes `&self`, and the Maintenance
 /// unit calls the operations one after the other. [`ISchemaMigrator::close`] takes it out and
-/// closes it (architecture.md, Startup sequence, step 6); every later operation fails.
+/// closes it (architecture.md, Startup sequence, step 6); every later operation fails. A close
+/// before any operation opens nothing and succeeds.
 ///
 /// `run_step` on a migration or step that is not in the catalogue of the target issues no
 /// statement and returns a [`MigrationStepError`] with an empty `statement`, no driver code and
 /// no `step_kind` (a step that does not exist has no kind; the message says so).
 #[derive(Debug)]
 pub struct SchemaMigrator {
-    connection: Mutex<Option<MigrationConnection>>,
-    runtime_user: String,
-    runtime_host: String,
+    connection: Mutex<Slot>,
+    /// The migration account to connect as; its runtime account is named by the GRANT
+    /// templates (`runtime.user`, `runtime_host`; D27).
+    config: MariaDbConfig,
     central: CatalogueDescription,
     project: CatalogueDescription,
 }
 
+/// The state of the migration connection of a [`SchemaMigrator`].
+#[derive(Debug)]
+enum Slot {
+    /// No operation has issued a statement yet: no connection is open.
+    Unopened,
+    /// The migration connection, open.
+    Open(MigrationConnection),
+    /// [`ISchemaMigrator::close`] ran: every later operation fails.
+    Closed,
+}
+
 impl SchemaMigrator {
-    /// A migrator on `connection`. The GRANT templates name the runtime account of `config`
-    /// (`runtime.user`, `runtime_host`; D27).
+    /// A migrator of the migration account of `config`, opening no connection: the first
+    /// operation that issues a statement opens it. The GRANT templates name the runtime account
+    /// of `config` (`runtime.user`, `runtime_host`; D27).
     #[must_use]
-    pub fn new(connection: MigrationConnection, config: &MariaDbConfig) -> Self {
+    pub fn new(config: &MariaDbConfig) -> Self {
         Self {
-            connection: Mutex::new(Some(connection)),
-            runtime_user: config.runtime.user.clone(),
-            runtime_host: config.runtime_host.clone(),
+            connection: Mutex::new(Slot::Unopened),
+            config: config.clone(),
             central: describe(CENTRAL_CATALOGUE, CENTRAL_SCHEMA_VERSION),
             project: describe(PROJECT_CATALOGUE, PROJECT_SCHEMA_VERSION),
         }
@@ -79,7 +98,7 @@ impl ISchemaMigrator<MariaDb> for SchemaMigrator {
     async fn inspect(&self, target: &SchemaTarget) -> Result<SchemaState, DataError> {
         let database = database_name(target);
         let mut guard = self.connection.lock().await;
-        let conn = open(&mut guard)?;
+        let conn = open(&mut guard, &self.config).await?;
 
         let exists: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = ?",
@@ -142,7 +161,7 @@ impl ISchemaMigrator<MariaDb> for SchemaMigrator {
     async fn bootstrap(&self, at: UtcDateTime) -> Result<(), DataError> {
         let database = database_name(&SchemaTarget::Central);
         let mut guard = self.connection.lock().await;
-        let conn = open(&mut guard)?;
+        let conn = open(&mut guard, &self.config).await?;
         // D26 order: both tables first, the row last, so "tables without a row" always means a
         // bootstrap in progress.
         for statement in bookkeeping_tables(&database) {
@@ -181,7 +200,11 @@ impl ISchemaMigrator<MariaDb> for SchemaMigrator {
         let checksum = entry.checksum_hex();
         check_history_row(history_rules(target), entry, &checksum, at)?;
         let mut guard = self.connection.lock().await;
-        let mut tx = open(&mut guard)?.begin().await.map_err(map_error)?;
+        let mut tx = open(&mut guard, &self.config)
+            .await?
+            .begin()
+            .await
+            .map_err(map_error)?;
         sqlx::query(AssertSqlSafe(format!(
             "INSERT INTO `{database}`.`schema_migrations` \
              (version, name, app_version, checksum, kind, status, attempts, startdt) \
@@ -238,15 +261,17 @@ impl ISchemaMigrator<MariaDb> for SchemaMigrator {
             step,
             kind: Some(definition.kind()),
         };
-        let statements = RenderContext::new(target, &self.runtime_user, &self.runtime_host)
-            .and_then(|context| definition.render(&context))
-            .map_err(|error| {
-                at_step.error(definition.templates().join(";\n"), None, error.to_string())
-            })?;
+        let statements =
+            RenderContext::new(target, &self.config.runtime.user, &self.config.runtime_host)
+                .and_then(|context| definition.render(&context))
+                .map_err(|error| {
+                    at_step.error(definition.templates().join(";\n"), None, error.to_string())
+                })?;
 
         let database = database_name(target);
         let mut guard = self.connection.lock().await;
-        let conn = open(&mut guard)
+        let conn = open(&mut guard, &self.config)
+            .await
             .map_err(|error| at_step.error(String::new(), None, error.to_string()))?;
         match definition {
             Step::Ddl {
@@ -316,7 +341,11 @@ impl ISchemaMigrator<MariaDb> for SchemaMigrator {
         let entry = find_migration(target, migration).ok_or_else(|| unknown(target, migration))?;
         let steps = step_count(entry);
         let mut guard = self.connection.lock().await;
-        let mut tx = open(&mut guard)?.begin().await.map_err(map_error)?;
+        let mut tx = open(&mut guard, &self.config)
+            .await?
+            .begin()
+            .await
+            .map_err(map_error)?;
         let version = sqlx::query(AssertSqlSafe(format!(
             "UPDATE `{database}`.`schema_version` \
              SET version = version + 1, step = 0, applieddt = ? \
@@ -368,7 +397,11 @@ impl ISchemaMigrator<MariaDb> for SchemaMigrator {
         validation::check(rules, "last_error", Value::Text(summary))?;
         let mut guard = self.connection.lock().await;
         // D21: a new transaction, after run_step rolled back its own.
-        let mut tx = open(&mut guard)?.begin().await.map_err(map_error)?;
+        let mut tx = open(&mut guard, &self.config)
+            .await?
+            .begin()
+            .await
+            .map_err(map_error)?;
         let result = sqlx::query(AssertSqlSafe(format!(
             "UPDATE `{database}`.`schema_migrations` SET status = 'failed', last_error = ? \
              WHERE version = ?"
@@ -388,19 +421,30 @@ impl ISchemaMigrator<MariaDb> for SchemaMigrator {
     async fn close(&self) -> Result<(), DataError> {
         // Taken out first: the migrator is closed even when the server does not acknowledge
         // the close, and dropping the connection releases it.
-        let connection = self.connection.lock().await.take();
-        match connection {
-            Some(connection) => connection.close().await,
-            None => Ok(()),
+        // A close before any operation opens nothing.
+        let slot = std::mem::replace(&mut *self.connection.lock().await, Slot::Closed);
+        match slot {
+            Slot::Open(connection) => connection.close().await,
+            Slot::Unopened | Slot::Closed => Ok(()),
         }
     }
 }
 
-/// The open migration connection in `slot`, or the error of a closed migrator.
-fn open(slot: &mut Option<MigrationConnection>) -> Result<&mut MySqlConnection, DataError> {
-    slot.as_mut()
-        .map(MigrationConnection::inner_mut)
-        .ok_or_else(|| DataError::Other(Box::new(ConnectionClosed)))
+/// The open migration connection in `slot`, opened on `config` when no operation has opened it
+/// yet; the error of a closed migrator, or the mapped driver error of a failed open (the slot
+/// then stays unopened).
+async fn open<'slot>(
+    slot: &'slot mut Slot,
+    config: &MariaDbConfig,
+) -> Result<&'slot mut MySqlConnection, DataError> {
+    if matches!(slot, Slot::Unopened) {
+        *slot = Slot::Open(open_migration(config).await?);
+    }
+    match slot {
+        Slot::Open(connection) => Ok(connection.inner_mut()),
+        // `Unopened` was replaced above; only `Closed` reaches this arm.
+        Slot::Unopened | Slot::Closed => Err(DataError::Other(Box::new(ConnectionClosed))),
+    }
 }
 
 /// The database name of `target`: `planner` or `planner_<project>` (DA2). A project name is a

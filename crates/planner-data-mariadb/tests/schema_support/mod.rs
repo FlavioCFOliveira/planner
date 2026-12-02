@@ -8,7 +8,6 @@
 use planner_data::migrator::{CatalogueKind, ISchemaMigrator, SchemaTarget};
 use planner_data_mariadb::config::{DbAccount, MariaDbConfig};
 use planner_data_mariadb::migrator::SchemaMigrator;
-use planner_data_mariadb::pool::open_migration;
 use planner_data_mariadb::provisioner::ProjectProvisioner;
 use planner_domain::time::UtcDateTime;
 use planner_domain::values::ProjectName;
@@ -113,12 +112,9 @@ pub fn project(name: &str) -> ProjectName {
     ProjectName::new(name).expect("valid project name")
 }
 
-/// A schema migrator on a new migration connection.
-pub async fn migrator(config: &MariaDbConfig) -> SchemaMigrator {
-    let connection = open_migration(config)
-        .await
-        .expect("open the migration connection");
-    SchemaMigrator::new(connection, config)
+/// A schema migrator of the migration account; its first operation opens the connection.
+pub fn migrator(config: &MariaDbConfig) -> SchemaMigrator {
+    SchemaMigrator::new(config)
 }
 
 /// A project provisioner of the provisioning account; it opens one connection per operation.

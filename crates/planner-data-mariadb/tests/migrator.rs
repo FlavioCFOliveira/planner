@@ -70,7 +70,7 @@ async fn close_ends_the_migration_session_and_every_later_operation_fails() {
     let set = TestMariaDb::fresh_set().await;
     let mut root = root(&set).await;
     let user = set.migration.user.clone();
-    let migrator = migrator(&config(&set)).await;
+    let migrator = migrator(&config(&set));
     setup_central(&migrator).await;
     assert_eq!(
         sessions_of_open(&mut root, &user).await,
@@ -94,6 +94,46 @@ async fn close_ends_the_migration_session_and_every_later_operation_fails() {
     migrator.close().await.expect("a second close succeeds");
 }
 
+#[tokio::test]
+async fn migration_session_opens_at_the_first_operation_not_at_construction() {
+    // architecture.md Startup sequence: the migration connection opens at step 3, after the
+    // instance guard of step 2, so construction (the Container) opens none; step 6 closes it.
+    let set = TestMariaDb::fresh_set().await;
+    let mut root = root(&set).await;
+    let user = set.migration.user.clone();
+    let lazy = migrator(&config(&set));
+    assert_eq!(
+        sessions_of_open(&mut root, &user).await,
+        0,
+        "no session after construction"
+    );
+    lazy.inspect(&SchemaTarget::Central)
+        .await
+        .expect("first operation");
+    assert_eq!(
+        sessions_of_open(&mut root, &user).await,
+        1,
+        "one session after the first operation"
+    );
+    lazy.close().await.expect("close");
+    assert_eq!(
+        sessions_of(&mut root, &user).await,
+        0,
+        "no session after the close"
+    );
+
+    // A close before any operation opens nothing and succeeds; later operations fail.
+    let unused = migrator(&config(&set));
+    unused.close().await.expect("close before any operation");
+    assert_eq!(sessions_of_open(&mut root, &user).await, 0);
+    assert!(unused.inspect(&SchemaTarget::Central).await.is_err());
+    assert_eq!(
+        sessions_of_open(&mut root, &user).await,
+        0,
+        "an operation after the close opens no session"
+    );
+}
+
 /// The sessions of `user` now, without waiting for them to settle.
 async fn sessions_of_open(root: &mut MySqlConnection, user: &str) -> i64 {
     sqlx::query_scalar("SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE USER = ?")
@@ -106,7 +146,7 @@ async fn sessions_of_open(root: &mut MySqlConnection, user: &str) -> i64 {
 #[tokio::test]
 async fn initial_setup_runs_the_migrations_and_records_migration_rows() {
     let set = TestMariaDb::fresh_set().await;
-    let migrator = migrator(&config(&set)).await;
+    let migrator = migrator(&config(&set));
     let central = SchemaTarget::Central;
 
     assert_eq!(
@@ -155,7 +195,7 @@ async fn initial_setup_runs_the_migrations_and_records_migration_rows() {
 async fn central_run_resumed_after_each_step_ends_at_the_uninterrupted_schema() {
     let reference = {
         let set = TestMariaDb::fresh_set().await;
-        setup_central(&migrator(&config(&set)).await).await;
+        setup_central(&migrator(&config(&set))).await;
         central_dump(&set).await
     };
     let central = SchemaTarget::Central;
@@ -167,7 +207,7 @@ async fn central_run_resumed_after_each_step_ends_at_the_uninterrupted_schema() 
         for &statement_ran in variants {
             let set = TestMariaDb::fresh_set().await;
             let config = config(&set);
-            let first = migrator(&config).await;
+            let first = migrator(&config);
             first
                 .bootstrap(UtcDateTime::now())
                 .await
@@ -179,7 +219,7 @@ async fn central_run_resumed_after_each_step_ends_at_the_uninterrupted_schema() 
                     .await;
             }
 
-            let second = migrator(&config).await;
+            let second = migrator(&config);
             let schema = versioned(&second, &central).await;
             assert_eq!((schema.version, schema.step), (0, k));
             assert_eq!(schema.history[0].status, MigrationStatus::Running);
@@ -202,7 +242,7 @@ async fn central_run_resumed_after_each_step_ends_at_the_uninterrupted_schema() 
 async fn project_run_resumed_after_each_step_ends_at_the_uninterrupted_schema() {
     let set = TestMariaDb::fresh_set().await;
     let config = config(&set);
-    let central_migrator = migrator(&config).await;
+    let central_migrator = migrator(&config);
     setup_central(&central_migrator).await;
     central_migrator.close().await.expect("close");
     let mut migration = connect(&set, &set.migration).await;
@@ -210,7 +250,7 @@ async fn project_run_resumed_after_each_step_ends_at_the_uninterrupted_schema() 
 
     project_at_version_zero(&mut migration, "reference").await;
     let reference_target = SchemaTarget::Project(project("reference"));
-    let reference_migrator = migrator(&config).await;
+    let reference_migrator = migrator(&config);
     migrate_from(&reference_migrator, &reference_target, 0).await;
     reference_migrator.close().await.expect("close");
     let reference = schema_dump(&mut root, "planner_reference", &set.runtime.user).await;
@@ -227,7 +267,7 @@ async fn project_run_resumed_after_each_step_ends_at_the_uninterrupted_schema() 
             let name = format!("r{k}_{}", u8::from(statement_ran));
             let target = SchemaTarget::Project(project(&name));
             project_at_version_zero(&mut migration, &name).await;
-            let first = migrator(&config).await;
+            let first = migrator(&config);
             run_steps(&first, &target, 1, 0, k).await;
             first.close().await.expect("close");
             if statement_ran {
@@ -235,7 +275,7 @@ async fn project_run_resumed_after_each_step_ends_at_the_uninterrupted_schema() 
                     .await;
             }
 
-            let second = migrator(&config).await;
+            let second = migrator(&config);
             let schema = versioned(&second, &target).await;
             assert_eq!((schema.version, schema.step), (0, k));
             finish_migration(&second, &target, 1, k).await;
@@ -263,7 +303,7 @@ async fn project_run_resumed_after_each_step_ends_at_the_uninterrupted_schema() 
 async fn failing_dml_step_leaves_data_and_step_unchanged_and_is_recorded() {
     let set = TestMariaDb::fresh_set().await;
     let config = config(&set);
-    let migrator = migrator(&config).await;
+    let migrator = migrator(&config);
     setup_central(&migrator).await;
     let mut migration = connect(&set, &set.migration).await;
     project_at_version_zero(&mut migration, "fail").await;
@@ -371,7 +411,7 @@ async fn dml_step_is_rolled_back_when_its_counter_update_fails() {
     // rolled back.
     let set = TestMariaDb::fresh_set().await;
     let config = config(&set);
-    let migrator = migrator(&config).await;
+    let migrator = migrator(&config);
     setup_central(&migrator).await;
     let mut migration = connect(&set, &set.migration).await;
     project_at_version_zero(&mut migration, "atomic").await;
@@ -410,7 +450,7 @@ async fn dml_step_is_rolled_back_when_its_counter_update_fails() {
 async fn interrupted_bootstrap_is_completed_and_ends_at_the_uninterrupted_schema() {
     let (reference, reference_history) = {
         let set = TestMariaDb::fresh_set().await;
-        let migrator = migrator(&config(&set)).await;
+        let migrator = migrator(&config(&set));
         setup_central(&migrator).await;
         let history = versioned(&migrator, &SchemaTarget::Central).await.history;
         (central_dump(&set).await, history)
@@ -442,7 +482,7 @@ async fn interrupted_bootstrap_is_completed_and_ends_at_the_uninterrupted_schema
     for (label, statements, in_progress) in states {
         let set = TestMariaDb::fresh_set().await;
         let config = config(&set);
-        let first = migrator(&config).await;
+        let first = migrator(&config);
         first
             .bootstrap(UtcDateTime::now())
             .await
@@ -453,7 +493,7 @@ async fn interrupted_bootstrap_is_completed_and_ends_at_the_uninterrupted_schema
             exec(&mut migration, statement).await;
         }
 
-        let second = migrator(&config).await;
+        let second = migrator(&config);
         let state = second.inspect(&central).await.expect("inspect");
         if in_progress {
             assert_eq!(state, SchemaState::BootstrapInProgress, "{label}");
@@ -527,7 +567,7 @@ async fn tables_without_a_version_row_are_an_unknown_state() {
     ];
     for (label, statements) in states {
         let set = TestMariaDb::fresh_set().await;
-        let migrator = migrator(&config(&set)).await;
+        let migrator = migrator(&config(&set));
         if label != "another table only" {
             migrator
                 .bootstrap(UtcDateTime::now())
@@ -555,7 +595,7 @@ async fn checksum_is_the_same_for_two_runtime_account_names() {
     // account the GRANT steps name.
     let first_history = {
         let set = TestMariaDb::fresh_set().await;
-        let migrator = migrator(&config(&set)).await;
+        let migrator = migrator(&config(&set));
         setup_central(&migrator).await;
         versioned(&migrator, &SchemaTarget::Central).await.history
     };
@@ -571,7 +611,7 @@ async fn checksum_is_the_same_for_two_runtime_account_names() {
     let mut config = config(&set);
     config.runtime.user = "zz_other_runtime".to_owned();
     config.runtime.password = "zz-other-runtime-pw".to_owned();
-    let migrator = migrator(&config).await;
+    let migrator = migrator(&config);
     setup_central(&migrator).await;
     let second_history = versioned(&migrator, &SchemaTarget::Central).await.history;
     migrator.close().await.expect("close");
@@ -598,7 +638,7 @@ async fn checksum_is_the_same_for_two_runtime_account_names() {
 #[tokio::test]
 async fn inspect_reports_the_facts_of_each_state() {
     let set = TestMariaDb::fresh_set().await;
-    let migrator = migrator(&config(&set)).await;
+    let migrator = migrator(&config(&set));
     let central = SchemaTarget::Central;
     let mut migration = connect(&set, &set.migration).await;
 
@@ -664,7 +704,7 @@ async fn inspect_reports_the_facts_of_each_state() {
 async fn provisioned_project_equals_one_migrated_from_migration_1() {
     let set = TestMariaDb::fresh_set().await;
     let config = config(&set);
-    let migrator = migrator(&config).await;
+    let migrator = migrator(&config);
     setup_central(&migrator).await;
 
     let mut migration = connect(&set, &set.migration).await;
@@ -766,7 +806,7 @@ async fn undeclared_migration_or_step_is_a_step_error_not_a_panic() {
     // NC4 (task #163): the migrator refuses, it does not panic, and issues no statement.
     let set = TestMariaDb::fresh_set().await;
     let config = config(&set);
-    let migrator = migrator(&config).await;
+    let migrator = migrator(&config);
     setup_central(&migrator).await;
     let target = SchemaTarget::Central;
 
@@ -810,7 +850,7 @@ async fn over_long_failure_summary_is_refused_before_any_statement() {
     // summary before calling (database-schema.md D21).
     let set = TestMariaDb::fresh_set().await;
     let config = config(&set);
-    let migrator = migrator(&config).await;
+    let migrator = migrator(&config);
     setup_central(&migrator).await;
     let target = SchemaTarget::Central;
     let before = versioned(&migrator, &target).await.history[0].clone();

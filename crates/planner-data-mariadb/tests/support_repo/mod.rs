@@ -20,7 +20,7 @@ use planner_data::source::IDataSource;
 use planner_data_mariadb::backend::{DataSource, MariaDb};
 use planner_data_mariadb::config::{DbAccount, MariaDbConfig};
 use planner_data_mariadb::migrator::SchemaMigrator;
-use planner_data_mariadb::pool::{RuntimePool, open_migration, open_pool};
+use planner_data_mariadb::pool::{RuntimePool, open_pool};
 use planner_data_mariadb::provisioner::ProjectProvisioner;
 use planner_domain::time::{UtcDate, UtcDateTime};
 use planner_domain::values::ProjectName;
@@ -129,12 +129,7 @@ fn db_account(account: &Account) -> DbAccount {
 /// Bootstraps `planner` and runs every migration of the central catalogue, as the migration
 /// account (D26).
 async fn migrate_central(config: &MariaDbConfig) {
-    let migrator = SchemaMigrator::new(
-        open_migration(config)
-            .await
-            .expect("open the migration connection"),
-        config,
-    );
+    let migrator = SchemaMigrator::new(config);
     let central = SchemaTarget::Central;
     let state = migrator.inspect(&central).await.expect("inspect planner");
     assert!(

@@ -37,7 +37,7 @@ const PROJECT_AUDIT_INSERT: &str = "INSERT INTO `planner_priv`.`audit_log` \
 /// Builds the central schema with the migrator and the project database with the provisioner.
 async fn build_schemas(set: &planner_testkit::mariadb::DbSet) {
     let config = config(set);
-    let migrator = migrator(&config).await;
+    let migrator = migrator(&config);
     setup_central(&migrator).await;
     migrator.close().await.expect("close the migrator");
     let provisioner = provisioner(&config);
@@ -204,7 +204,7 @@ async fn runtime_can_append_audit_log_and_read_schema_version() {
 async fn provisioner_creates_grants_revokes_and_drops_a_project_database() {
     let set = TestMariaDb::fresh_set().await;
     let config = config(&set);
-    let migrator = migrator(&config).await;
+    let migrator = migrator(&config);
     setup_central(&migrator).await;
     migrator.close().await.expect("close the migrator");
 
@@ -266,7 +266,7 @@ async fn table_grants_survive_drop_database_without_revoke() {
     // The reason project deletion revokes explicitly (database-schema.md Privileges, [S22]).
     let set = TestMariaDb::fresh_set().await;
     let config = config(&set);
-    let migrator = migrator(&config).await;
+    let migrator = migrator(&config);
     setup_central(&migrator).await;
     migrator.close().await.expect("close the migrator");
 
