@@ -115,7 +115,7 @@ Requirements: FR-AUTH-001…026, NFR-SEC-001.
 | Storage | `tokens.secret_hash` = SHA-256 of the full secret ([database-schema.md](database-schema.md#central-database-planner)). |
 | Issue response | The WEBSITE fragment of `POST /tokens` that displays the secret sends `Cache-Control: no-store`: a cache MUST NOT store any part of the request or the response [S91 §5.2.2.5]. (U, 2026-12-01) |
 | Transport | `Authorization: Bearer <secret>` [S41 §2.1]; the secret's characters are all valid `b64token` characters. `X-Device-Id: <24 characters>` on every request (FR-AUTH-014). HTTPS only [S41 §5.3], except on the loopback interface: the CLI accepts `http` only for `127.0.0.1`, `::1` and `localhost` ([cli.md](cli.md#configuration-and-credentials)) (U). The server refuses a token request with 403 `HTTPS_REQUIRED` unless its trusted proxy received it over HTTPS (`X-Forwarded-Proto` = `https`) or it is a direct loopback request: TCP peer on a loopback address and no `X-Forwarded-For` header, which a proxy always appends (B; loopback exception: B). |
-| Validation | A malformed `Authorization` header is refused without a database read. Otherwise: look up by hash; refuse when unknown, revoked, expired (`expiresdt` ≤ now, FR-AUTH-026), or when `X-Device-Id` differs from `tokens.deviceid` (FR-AUTH-010, FR-AUTH-011). Refusal: 401 with `WWW-Authenticate: Bearer error="invalid_token"` [S41 §3.1]. Writes repeat the check under locks ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#permission-check-in-writes)). |
+| Validation | A malformed `Authorization` header is refused without a database read. Otherwise: look up by hash; refuse when unknown, revoked, expired (`expiresdt` ≤ now, FR-AUTH-026), or when `X-Device-Id` differs from `tokens.deviceid` (FR-AUTH-010, FR-AUTH-011). Refusal: 401 with `WWW-Authenticate: Bearer error="invalid_token"` [S41 §3.1]. Writes repeat the check under locks ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#permission-check-in-writes)). Every `/api/v1` 401, from this check or from an operation (`TOKEN_REVOKED`, `TOKEN_EXPIRED`, `DEVICE_MISMATCH` from the check under locks), carries the same `WWW-Authenticate` header and is charged once to the [failed token authentication bucket](#rate-limiting) (U, 2026-12-02). |
 
 ## Authorisation
 
@@ -148,7 +148,7 @@ Token buckets held in server memory (single instance, A1), implemented with `gov
 | General | client IP | every request, before authentication | 200/s | 400 | Equal to NFR-PERF-002, so one host or NAT running many agents can reach the required load. |
 | Token | token id | authenticated `/api/v1` requests | 20/s | 40 | 10× the mean share of an active user (200 req/s over ≥ 100 active users, NFR-PERF-001/002), leaving room for agent bursts. |
 | Login | client IP | `/auth/login`, `/auth/callback` | 10/min | 10 | Stricter on authentication endpoints. |
-| Failed token authentication | client IP | requests refused with 401 | 10/min | 10 | Bounds hash lookups from invalid tokens. Guessing a 256-bit secret is infeasible regardless. |
+| Failed token authentication | client IP | `/api/v1` requests refused with 401, each charged once ([above](#cli-tokens)) | 10/min | 10 | Bounds hash lookups from invalid tokens. Guessing a 256-bit secret is infeasible regardless. |
 
 Idle keys are evicted by `retain_recent` [S50], called by the hourly task, which bounds memory. (B; call site: B)
 

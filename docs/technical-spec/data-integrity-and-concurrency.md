@@ -110,7 +110,7 @@ Invariant: the `board_cards` rows of every column equal the contents defined by 
 
 ## Project provisioning and deletion
 
-`CREATE`/`DROP DATABASE`, `CREATE TABLE` and `GRANT`/`REVOKE` commit implicitly [S13]. `DROP DATABASE` is crash-safe but not atomic as a whole [S13]. `projects.state` makes the sequences recoverable. Only `active` projects are visible to any API operation or token check.
+`CREATE`/`DROP DATABASE`, `CREATE TABLE` and `GRANT`/`REVOKE` commit implicitly [S13]. `DROP DATABASE` is crash-safe but not atomic as a whole [S13]. `projects.state` makes the sequences recoverable. Steps 2 of creation and deletion are `IProjectProvisioner` operations (create; revoke grants, drop), each on its own short-lived provisioning connection, at most one open at a time ([architecture.md](architecture.md#database-access) DA1). Only `active` projects are visible to any API operation or token check.
 
 Creation (FR-PRJ-008, FR-ACC-015):
 
