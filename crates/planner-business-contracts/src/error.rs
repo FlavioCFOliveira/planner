@@ -11,7 +11,8 @@
 //! The presentation layer derives the HTTP status from the `code` where web-api.md Status
 //! mapping fixes one, otherwise from the [`ErrorKind`] (LA33); that table is the presentation
 //! layer's. No kind exists for a code whose status web-api.md fixes on its own (for example
-//! `REFERENCE_NOT_FOUND`, 422).
+//! `REFERENCE_NOT_FOUND` 422, `IMAGE_TOO_LARGE` and `AUTH_LOGIN_INVALID` 400, `IDN_DEACTIVATED`
+//! 403, `AUTH_IDP_UNAVAILABLE` 503).
 
 use std::borrow::Cow;
 use std::error::Error;
@@ -67,6 +68,13 @@ codes! {
     /// A field rule refused by the business layer's validation, including `limit` above 200
     /// (web-api.md Status mapping, Pagination).
     ValidationFailed => "VALIDATION_FAILED",
+    /// A photo over the decoder limits, `image::Limits` (FR-IDN-006): a refusal of the input,
+    /// status 400 fixed by the code (web-api.md Status mapping; LA33).
+    ImageTooLarge => "IMAGE_TOO_LARGE",
+    /// A login callback with the pre-login cookie absent, undecryptable or expired, or a
+    /// `state` or `nonce` that does not match (security.md, OIDC login; status 400 by code,
+    /// LA33).
+    AuthLoginInvalid => "AUTH_LOGIN_INVALID",
     /// No token was presented (FR-AUTH-011).
     TokenMissing => "TOKEN_MISSING",
     /// The token is unknown (FR-AUTH-011).
@@ -79,6 +87,9 @@ codes! {
     DeviceMismatch => "DEVICE_MISMATCH",
     /// Insufficient level or role (security.md, Authorisation).
     Forbidden => "FORBIDDEN",
+    /// The login of a deactivated user (FR-IDN-014; security.md, OIDC login; status 403 by
+    /// code, LA33).
+    IdnDeactivated => "IDN_DEACTIVATED",
     /// The synchronizer token of a state-changing WEBSITE request is missing or wrong
     /// (security.md, CSRF, step 2).
     CsrfRejected => "CSRF_REJECTED",
@@ -94,6 +105,9 @@ codes! {
     RetryExhausted => "RETRY_EXHAUSTED",
     /// No pool connection within 2 s (DA7).
     PoolExhausted => "POOL_EXHAUSTED",
+    /// The Identity Provider unreachable, or its response invalid, during login, including at
+    /// `GET /auth/login` (security.md, OIDC login; status 503 by code, LA33).
+    AuthIdpUnavailable => "AUTH_IDP_UNAVAILABLE",
     /// An auto-increment counter exhausted (database-schema.md D2).
     IdSpaceExhausted => "ID_SPACE_EXHAUSTED",
     /// Any other failure: a defect, logged at ERROR (LA22).
@@ -181,8 +195,11 @@ codes! {
     KbnPositionExhausted => "KBN_POSITION_EXHAUSTED",
     /// FR-ACC-002 (already a member).
     AccAlreadyMember => "ACC_ALREADY_MEMBER",
-    /// FR-ACC-014.
+    /// FR-ACC-014, FR-IDN-018 (deactivation of a last owner).
     AccLastOwner => "ACC_LAST_OWNER",
+    /// FR-ACC-016, FR-IDN-020 (removal of administrator status from, or deactivation of, the
+    /// last active administrator).
+    AccLastAdmin => "ACC_LAST_ADMIN",
     /// FR-ACC-018.
     AccNoProfile => "ACC_NO_PROFILE",
     /// FR-IDN-028.
@@ -191,8 +208,6 @@ codes! {
     IdnNotDeactivated => "IDN_NOT_DEACTIVATED",
     /// FR-AUTH-028.
     AuthAlreadyRevoked => "AUTH_ALREADY_REVOKED",
-    /// FR-IDN-006 (decoder limits).
-    ImageTooLarge => "IMAGE_TOO_LARGE",
     /// FR-KBN-015 (board column page cursor).
     BoardCursorStale => "BOARD_CURSOR_STALE",
 }
@@ -227,6 +242,9 @@ pub enum FieldCode {
     NotAPermutation,
     /// A reorder names a card that is not in the column (FR-KBN-025).
     NotInColumn,
+    /// The field cannot be set by this operation: `releaseddt` in a Release `POST` (DM6) or
+    /// `PATCH` (FR-REL-013) (web-api.md Resource map, Releases).
+    NotSettable,
 }
 
 impl FieldCode {
@@ -241,6 +259,7 @@ impl FieldCode {
         FieldCode::Repeated,
         FieldCode::NotAPermutation,
         FieldCode::NotInColumn,
+        FieldCode::NotSettable,
     ];
 
     /// The literal of the code, as the `errors` entries carry it (web-api.md Errors).
@@ -256,6 +275,7 @@ impl FieldCode {
             Self::Repeated => "REPEATED",
             Self::NotAPermutation => "NOT_A_PERMUTATION",
             Self::NotInColumn => "NOT_IN_COLUMN",
+            Self::NotSettable => "NOT_SETTABLE",
         }
     }
 }
