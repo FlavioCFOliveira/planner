@@ -1,10 +1,6 @@
-//! The `WorkItems` unit: Work Item create, read, list and update (layered-architecture.md,
-//! Business units; work-items.md, closing-rules.md).
-#![allow(
-    dead_code,
-    reason = "the IWorkItemService impl that calls these operations lands with the last \
-              `WorkItems` task (#170)"
-)]
+//! The `WorkItems` unit: Work Item create, read, list, update, close, reopen and delete, blocking
+//! links and tag application (layered-architecture.md, Business units; work-items.md,
+//! closing-rules.md, tags.md).
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -14,6 +10,7 @@ use planner_business_contracts::dto::{
     NewWorkItemInput, ResultPage, WorkItemDetail, WorkItemListInput, WorkItemPatch,
 };
 use planner_business_contracts::error::{BusinessError, Code, FieldCode};
+use planner_business_contracts::services::work_items::IWorkItemService;
 use planner_data::backend::IDataBackend;
 use planner_data::error::DataError;
 use planner_data::page::LockMode;
@@ -24,9 +21,10 @@ use planner_data::repositories::{
 use planner_data::source::IDataSource;
 use planner_domain::entities::{
     Blocking, BlockingKey, EntityError, NewWorkItem, ParentRef, Release, Sprint, WorkItem,
+    WorkItemTag,
 };
 use planner_domain::enums::{AuditAction, ProjectAuditEntity, WorkItemKind};
-use planner_domain::ids::{ReleaseId, SprintId, WorkItemId};
+use planner_domain::ids::{ReleaseId, SprintId, TagId, WorkItemId};
 use planner_domain::time::{UtcDate, UtcDateTime};
 use planner_domain::values::{LongText, ProjectName, Title};
 
@@ -35,7 +33,7 @@ use crate::internal::clock::IClock;
 use crate::internal::input::{Fields, page_request, project_path};
 use crate::internal::permission::{EffectivePermission, Need};
 use crate::internal::plumbing::project::{
-    blockings, comments, project_settings, releases, sprints, tags, work_items,
+    blockings, comments, project_settings, releases, sprints, tags, work_item_tags, work_items,
 };
 use crate::internal::refusal::{
     conflict, entity_refusal, from_op, internal, not_found, reference_not_found,
@@ -791,6 +789,94 @@ where
             .await
     }
 
+    /// Applies the tag `tag_id` to the Work Item `id` (FR-TAG-005, FR-TAG-006) or removes it:
+    /// X on the Work Item, then S on the tag; the assignment inserted (`TAG_ALREADY_APPLIED`
+    /// from the primary key of `work_item_tags`) or deleted (`NOT_FOUND` when absent); the
+    /// cards synced on every board (FR-KBN-004…006, FR-KBN-021); `modify` `workitem`
+    /// (FR-AUD-014).
+    async fn change_tag(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u32,
+        tag_id: u16,
+        apply: bool,
+    ) -> Result<WorkItemDetail, BusinessError> {
+        let name = project_path(project)?;
+        let id = work_item_path(id)?;
+        let tag = TagId::new(tag_id);
+        let (central, clock, repositories) =
+            (&*self.deps.central, &*self.deps.clock, &*self.deps.project);
+        let name = &name;
+        let (item, permission) = self
+            .deps
+            .runner()
+            .run(|mut tx| async move {
+                let result = async {
+                    let grant =
+                        check_write::<B, R, C>(&mut tx, central, clock, caller, name, Need::Write)
+                            .await?;
+                    let item = work_items::get_locked::<B, P::WorkItems>(
+                        repositories.work_items(),
+                        &mut tx,
+                        name,
+                        &id,
+                        LockMode::Exclusive,
+                    )
+                    .await?
+                    .ok_or_else(work_item_not_found)?;
+                    tags::get_locked::<B, P::Tags>(
+                        repositories.tags(),
+                        &mut tx,
+                        name,
+                        &tag,
+                        LockMode::Shared,
+                    )
+                    .await?
+                    .ok_or_else(|| not_found("The tag does not exist."))?;
+                    let assignment = WorkItemTag::new(id, tag);
+                    if apply {
+                        work_item_tags::create::<B, P::WorkItemTags>(
+                            repositories.work_item_tags(),
+                            &mut tx,
+                            name,
+                            &assignment,
+                        )
+                        .await?;
+                    } else {
+                        let removed = work_item_tags::delete::<B, P::WorkItemTags>(
+                            repositories.work_item_tags(),
+                            &mut tx,
+                            name,
+                            &assignment.key(),
+                        )
+                        .await?;
+                        if !removed {
+                            return Err(
+                                not_found("The tag is not applied to the Work Item.").into()
+                            );
+                        }
+                    }
+                    repositories
+                        .cards()
+                        .sync_work_item::<B>(&mut tx, name, &item)
+                        .await?;
+                    let mut audit = AuditWriter::for_caller(caller);
+                    audit.project(
+                        AuditAction::Modify,
+                        ProjectAuditEntity::WorkItem,
+                        item.id.get(),
+                    );
+                    write_audit::<B, P, C>(&mut tx, repositories, clock, name, audit).await?;
+                    Ok((item, grant.permission))
+                }
+                .await;
+                (tx, result)
+            })
+            .await?;
+        self.detail(name, item, &permission).await
+    }
+
     /// Edits a Work Item (FR-WI-022): `WI_KIND_IMMUTABLE` (FR-WI-010); a new parent locked S
     /// with the Work Item (ascending id), `CLS_NEW_PARENT_CLOSED` (FR-CLS-005) and
     /// `WI_PARENT_NOT_ALLOWED` (FR-WI-016); a Sprint or Release change with S on the source and
@@ -1297,4 +1383,117 @@ where
         );
     }
     write_audit::<B, P, C>(&mut *tx, repositories, clock, name, audit).await
+}
+
+impl<B, D, C, R, P> IWorkItemService for WorkItemService<B, D, C, R, P>
+where
+    B: IDataBackend,
+    D: IDataSource<B>,
+    C: IClock,
+    R: ICentralRepositories<B>,
+    P: IProjectRepositories<B>,
+{
+    async fn list_work_items(
+        &self,
+        caller: &Caller,
+        project: &str,
+        input: &WorkItemListInput,
+    ) -> Result<ResultPage<WorkItem, WorkItemId>, BusinessError> {
+        self.list(caller, project, input).await
+    }
+
+    async fn get_work_item(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u32,
+    ) -> Result<WorkItemDetail, BusinessError> {
+        self.get(caller, project, id).await
+    }
+
+    async fn create_work_item(
+        &self,
+        caller: &Caller,
+        project: &str,
+        input: &NewWorkItemInput,
+    ) -> Result<WorkItem, BusinessError> {
+        self.create(caller, project, input).await
+    }
+
+    async fn update_work_item(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u32,
+        patch: &WorkItemPatch,
+    ) -> Result<WorkItemDetail, BusinessError> {
+        self.update(caller, project, id, patch).await
+    }
+
+    async fn delete_work_item(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u32,
+    ) -> Result<(), BusinessError> {
+        self.delete(caller, project, id).await
+    }
+
+    async fn close_work_item(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u32,
+    ) -> Result<WorkItemDetail, BusinessError> {
+        self.close(caller, project, id).await
+    }
+
+    async fn reopen_work_item(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u32,
+    ) -> Result<WorkItemDetail, BusinessError> {
+        self.reopen(caller, project, id).await
+    }
+
+    async fn apply_tag(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u32,
+        tag_id: u16,
+    ) -> Result<WorkItemDetail, BusinessError> {
+        self.change_tag(caller, project, id, tag_id, true).await
+    }
+
+    async fn remove_tag(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u32,
+        tag_id: u16,
+    ) -> Result<WorkItemDetail, BusinessError> {
+        self.change_tag(caller, project, id, tag_id, false).await
+    }
+
+    async fn add_blocking(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u32,
+        blocked_id: u32,
+    ) -> Result<(), BusinessError> {
+        Self::add_blocking(self, caller, project, id, blocked_id).await
+    }
+
+    async fn remove_blocking(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u32,
+        blocked_id: u32,
+    ) -> Result<(), BusinessError> {
+        Self::remove_blocking(self, caller, project, id, blocked_id).await
+    }
 }
