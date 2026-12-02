@@ -7,11 +7,13 @@
 use planner_api_types::dto::{self as api, User};
 use planner_api_types::pagination::Page;
 use planner_business_contracts::dto::{
-    CommentView, ReleaseView, ResultPage, SprintView, UserRef, WorkItemDetail,
+    BoardCardView, BoardColumnView, BoardView, CommentView, ReleaseView, ResultPage, SprintView,
+    UserRef, WorkItemDetail,
 };
-use planner_domain::entities::{Tag, WorkItem};
+use planner_domain::entities::{Board, BoardColumn, Tag, WorkItem};
+use planner_domain::enums::BoardColumnKind;
 use planner_domain::ids::{
-    CommentId, ProjectId, ProjectRoleId, ReleaseId, SprintId, TagId, WorkItemId,
+    BoardId, CommentId, ProjectId, ProjectRoleId, ReleaseId, SprintId, TagId, WorkItemId,
 };
 use planner_domain::time::{UtcDate, UtcDateTime};
 
@@ -39,6 +41,7 @@ page_cursor!(
     TagId,
     SprintId,
     ReleaseId,
+    BoardId,
 );
 
 /// `{"items", "next"}` of a service page, each item mapped with `item` (web-api.md
@@ -170,6 +173,62 @@ pub fn release(view: &ReleaseView) -> api::Release {
         desc: release.desc().map(|desc| desc.as_str().to_owned()),
         plandt: release.plandt().map(date),
         releaseddt: release.releaseddt().map(date),
+    }
+}
+
+/// The tag id of a tag column; `None` for `open` and `closed`.
+fn column_tag(kind: BoardColumnKind) -> Option<u16> {
+    match kind {
+        BoardColumnKind::Tag(tag) => Some(tag.get()),
+        BoardColumnKind::Open | BoardColumnKind::Closed => None,
+    }
+}
+
+/// A column of a board's configuration (FR-KBN-002, FR-KBN-003).
+fn board_column(column: &BoardColumn) -> api::BoardColumn {
+    api::BoardColumn {
+        id: column.id.get(),
+        kind: column.kind.as_db_str().to_owned(),
+        tag: column_tag(column.kind),
+    }
+}
+
+/// A board with its columns in board order (FR-KBN-001, FR-KBN-016, FR-KBN-023).
+#[must_use]
+pub fn board(board: &Board) -> api::Board {
+    api::Board {
+        id: board.id.get(),
+        name: board.name.as_str().to_owned(),
+        columns: board.columns().iter().map(board_column).collect(),
+    }
+}
+
+/// A card: the Work Item and every tag it carries (FR-KBN-004…006, FR-KBN-019).
+#[must_use]
+pub fn card(card: &BoardCardView) -> api::Card {
+    api::Card {
+        item: work_item(&card.item),
+        tags: card.tags.iter().map(tag).collect(),
+    }
+}
+
+/// A column of the board read with its first page of cards (web-api.md Board column pages).
+fn board_view_column(column: BoardColumnView) -> api::BoardViewColumn {
+    api::BoardViewColumn {
+        id: column.id.get(),
+        kind: column.kind.as_db_str().to_owned(),
+        tag: column.tag.as_ref().map(tag),
+        cards: page(column.cards, |item| card(&item)),
+    }
+}
+
+/// The board read (FR-KBN-004…006, FR-KBN-018); `can_move` is a WEBSITE flag, not returned.
+#[must_use]
+pub fn board_view(view: BoardView) -> api::BoardView {
+    api::BoardView {
+        id: view.id.get(),
+        name: view.name.as_str().to_owned(),
+        columns: view.columns.into_iter().map(board_view_column).collect(),
     }
 }
 
