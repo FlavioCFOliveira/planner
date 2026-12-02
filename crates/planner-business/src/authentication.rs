@@ -17,11 +17,8 @@ use planner_business_contracts::dto::{
 use planner_business_contracts::error::{BusinessError, Code, ErrorKind, FieldCode};
 use planner_business_contracts::services::authentication::IAuthenticationService;
 use planner_data::backend::IDataBackend;
-use planner_data::capabilities::{CentralScope, IDeleteRepository, IReadRepository};
 use planner_data::page::LockMode;
-use planner_data::repositories::{
-    IProjectRepository, IProjectRoleRepository, ISessionRepository, ITokenRepository, TokenFilter,
-};
+use planner_data::repositories::TokenFilter;
 use planner_data::source::IDataSource;
 use planner_domain::entities::{EntityError, NewToken, Session, Token, TokenGrant};
 use planner_domain::enums::{AuditAction, PlatformAuditEntity, ProjectState, TokenLevel};
@@ -33,19 +30,18 @@ use planner_domain::values::{
 
 use crate::internal::actor;
 use crate::internal::audit_writer::AuditWriter;
+use crate::internal::calls;
 use crate::internal::clock::IClock;
 use crate::internal::input::{Fields, invalid_field, page_request, trimmed};
 use crate::internal::outputs::user_ref;
 use crate::internal::permission::{CallerKind, effective_permission};
-use crate::internal::plumbing::central::{
-    project_roles, projects, sessions, token_grants, tokens, users,
-};
+use crate::internal::plumbing::central::{projects, sessions, token_grants, tokens, users};
 use crate::internal::refusal::{
-    data_error, entity_refusal, from_op, internal, not_found, project_not_found, require_session,
+    entity_refusal, from_op, internal, not_found, project_not_found, require_session,
 };
 use crate::internal::repositories::ICentralRepositories;
 use crate::internal::secrets::{base64url, constant_time_eq, random_32, sha256};
-use crate::internal::tx_runner::{OnTable, OpError, TxRunner};
+use crate::internal::tx_runner::{OpError, TxRunner};
 use crate::projects::readable_projects;
 
 /// The Authentication unit (LA2 naming: `IAuthenticationService` / `AuthenticationService`),
@@ -137,21 +133,17 @@ where
         };
         let central = &*self.central;
         let hash = SessionIdHash::new(sha256(cookie.as_bytes()));
-        let Some(session) = central
-            .sessions()
-            .get(None, &CentralScope, &hash)
+        let Some(session) = sessions::get::<B, R::Sessions>(central.sessions(), None, &hash)
             .await
-            .map_err(|e| data_error(e, sessions::TABLE))?
+            .map_err(from_op)?
         else {
             return Ok(None);
         };
         let now = self.clock.now();
         if self.expired(&session, now) {
-            central
-                .sessions()
-                .delete(None, &CentralScope, &hash)
+            calls::delete_session::<B, R::Sessions>(central.sessions(), &hash)
                 .await
-                .map_err(|e| data_error(e, sessions::TABLE))?;
+                .map_err(from_op)?;
             return Ok(None);
         }
         let token = base64url(session.csrf_token());
@@ -166,20 +158,16 @@ where
                 ));
             }
         }
-        let touched = central
-            .sessions()
-            .touch(None, &hash, now)
+        let touched = calls::touch_session::<B, R::Sessions>(central.sessions(), &hash, now)
             .await
-            .map_err(|e| data_error(e, sessions::TABLE))?;
+            .map_err(from_op)?;
         if !touched {
             // Deleted concurrently (logout, deactivation, purge), or created after `now`.
             return Ok(None);
         }
-        let user = central
-            .users()
-            .get(None, &CentralScope, &session.user())
+        let user = users::get::<B, R::Users>(central.users(), None, &session.user())
             .await
-            .map_err(|e| data_error(e, users::TABLE))?
+            .map_err(from_op)?
             .ok_or_else(|| internal("a session names a user without a users row"))?;
         let context = CallerContext {
             user: user_ref(&user),
@@ -228,12 +216,9 @@ where
             _ => invalid(),
         })?;
         let hash = TokenSecretHash::new(sha256(secret.expose().as_bytes()));
-        let token = self
-            .central
-            .tokens()
-            .find_by_secret_hash(None, &hash)
+        let token = calls::token_by_secret_hash::<B, R::Tokens>(self.central.tokens(), &hash)
             .await
-            .map_err(|e| data_error(e, tokens::TABLE))?
+            .map_err(from_op)?
             .ok_or_else(invalid)?;
         if token.revoked() {
             return Err(unauthenticated(Code::TokenRevoked, "The token is revoked."));
@@ -265,11 +250,9 @@ where
             return Err(internal("a session caller without its session key"));
         };
         // Not audited (data-integrity-and-concurrency.md, Other composite operations).
-        self.central
-            .sessions()
-            .delete(None, &CentralScope, hash)
+        calls::delete_session::<B, R::Sessions>(self.central.sessions(), hash)
             .await
-            .map_err(|e| data_error(e, sessions::TABLE))?;
+            .map_err(from_op)?;
         Ok(())
     }
 
@@ -451,12 +434,10 @@ where
         let mut grants = Vec::with_capacity(token.grants().len());
         for grant in token.grants() {
             if let Entry::Vacant(slot) = names.entry(grant.project) {
-                let project = self
-                    .central
-                    .projects()
-                    .get(None, &CentralScope, &grant.project)
-                    .await
-                    .map_err(|e| data_error(e, projects::TABLE))?;
+                let project =
+                    projects::get::<B, R::Projects>(self.central.projects(), None, &grant.project)
+                        .await
+                        .map_err(from_op)?;
                 slot.insert(project.map(|p| p.name().clone()));
             }
             if let Some(Some(name)) = names.get(&grant.project) {
@@ -496,11 +477,8 @@ where
 {
     let mut grants = Vec::with_capacity(issue.grants.len());
     for (name, level) in &issue.grants {
-        let Some(found) = central
-            .projects()
-            .find_by_name(Some(&mut *tx), name)
-            .await
-            .on(projects::TABLE)?
+        let Some(found) =
+            calls::project_by_name::<B, R::Projects>(central.projects(), tx, name).await?
         else {
             return Err(project_not_found().into());
         };
@@ -519,11 +497,14 @@ where
         actor::lock_active_user::<B, R::Users>(tx, central.users(), caller, LockMode::Shared)
             .await?;
     for (id, _, _) in &grants {
-        let role = central
-            .project_roles()
-            .lock_by_project_user(tx, *id, user.id, LockMode::Shared)
-            .await
-            .on(project_roles::TABLE)?;
+        let role = calls::lock_role::<B, R::ProjectRoles>(
+            central.project_roles(),
+            tx,
+            *id,
+            user.id,
+            LockMode::Shared,
+        )
+        .await?;
         let readable =
             effective_permission(CallerKind::Session, user.is_admin(), role.map(|r| r.role))
                 .can_read();

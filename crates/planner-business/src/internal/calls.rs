@@ -8,18 +8,28 @@
 //! proven once, generically, as the generated plumbing does.
 
 use planner_data::backend::IDataBackend;
+use planner_data::capabilities::CentralScope;
+use planner_data::error::DataError;
 use planner_data::page::{LockMode, Page};
 use planner_data::repositories::{
     BoardCardFilter, IBlockingRepository, IBoardCardRepository, IBoardRepository,
-    IReleaseRepository, ISessionRepository, ISprintRepository, IUserRepository,
+    IProjectRepository, IProjectRoleRepository, IReleaseRepository, ISessionRepository,
+    ISprintRepository, ITokenGrantRepository, ITokenRepository, IUserRepository,
     IWorkItemRepository, IWorkItemTagRepository, WorkItemFilter,
 };
-use planner_domain::entities::{Board, BoardCard, Release, Sprint, User, WorkItem};
-use planner_domain::ids::{BoardColumnId, BoardId, ReleaseId, SprintId, TagId, WorkItemId};
+use planner_domain::entities::{
+    Board, BoardCard, NewUser, Project, ProjectRole, Release, Sprint, Token, User, WorkItem,
+};
+use planner_domain::enums::ProjectState;
+use planner_domain::ids::{
+    BoardColumnId, BoardId, ProjectId, ReleaseId, SprintId, TagId, TokenId, UserId, WorkItemId,
+};
 use planner_domain::time::UtcDateTime;
-use planner_domain::values::{PhotoKey, ProjectName};
+use planner_domain::values::{IdpSubject, PhotoKey, ProjectName, SessionIdHash, TokenSecretHash};
 
-use crate::internal::plumbing::central::{sessions, users};
+use crate::internal::plumbing::central::{
+    project_roles, projects, sessions, token_grants, tokens, users,
+};
 use crate::internal::plumbing::project::{
     blockings, board_cards, boards, releases, sprints, work_item_tags, work_items,
 };
@@ -228,7 +238,7 @@ pub fn page_after<'a, B, R>(
     filter: &'a BoardCardFilter,
     after: Option<WorkItemId>,
     limit: u16,
-) -> impl Future<Output = Result<Page<BoardCard, WorkItemId>, planner_data::error::DataError>> + Send + 'a
+) -> impl Future<Output = Result<Page<BoardCard, WorkItemId>, DataError>> + Send + 'a
 where
     B: IDataBackend,
     R: IBoardCardRepository<B> + Sync,
@@ -353,4 +363,304 @@ where
     R: IUserRepository<B> + Sync,
 {
     async move { repository.lock_admins(tx, mode).await.on(users::TABLE) }
+}
+
+/// `IUserRepository::find_by_idp_subject` in `tx`: the profile of `subject`, if any (security.md,
+/// OIDC login, step 5).
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn user_by_idp_subject<'a, B, R>(
+    repository: &'a R,
+    tx: &'a mut B::Tx<'_>,
+    subject: &'a IdpSubject,
+) -> impl Future<Output = Result<Option<User>, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: IUserRepository<B> + Sync,
+{
+    async move {
+        repository
+            .find_by_idp_subject(Some(tx), subject)
+            .await
+            .on(users::TABLE)
+    }
+}
+
+/// `ICreateRepository::create` on `users` in `tx`; the `DataError` is returned as is, so the
+/// caller maps `uq_users_idp_subject` (FR-IDN-004).
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn create_user<'a, B, R>(
+    repository: &'a R,
+    tx: &'a mut B::Tx<'_>,
+    new: &'a NewUser,
+) -> impl Future<Output = Result<UserId, DataError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: IUserRepository<B> + Sync,
+{
+    async move { repository.create(Some(tx), &CentralScope, new).await }
+}
+
+/// `IUserRepository::search_by_display_name`, plain read (FR-ACC-007, FR-ACC-018).
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn search_users<'a, B, R>(
+    repository: &'a R,
+    term: &'a str,
+    limit: u16,
+) -> impl Future<Output = Result<Vec<(UserId, Option<String>)>, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: IUserRepository<B> + Sync,
+{
+    async move {
+        repository
+            .search_by_display_name(None, term, limit)
+            .await
+            .on(users::TABLE)
+    }
+}
+
+/// `IProjectRoleRepository::lock_by_project_user` in `tx`: the role of `user` in `project`,
+/// locked with `mode`.
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn lock_role<'a, B, R>(
+    repository: &'a R,
+    tx: &'a mut B::Tx<'_>,
+    project: ProjectId,
+    user: UserId,
+    mode: LockMode,
+) -> impl Future<Output = Result<Option<ProjectRole>, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: IProjectRoleRepository<B> + Sync,
+{
+    async move {
+        repository
+            .lock_by_project_user(tx, project, user, mode)
+            .await
+            .on(project_roles::TABLE)
+    }
+}
+
+/// `IProjectRoleRepository::list_owned_projects` in `tx` (FR-IDN-018).
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn owned_projects<'a, B, R>(
+    repository: &'a R,
+    tx: &'a mut B::Tx<'_>,
+    user: UserId,
+) -> impl Future<Output = Result<Vec<ProjectId>, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: IProjectRoleRepository<B> + Sync,
+{
+    async move {
+        repository
+            .list_owned_projects(Some(tx), user)
+            .await
+            .on(project_roles::TABLE)
+    }
+}
+
+/// `IProjectRoleRepository::delete_all_of_user` in `tx` (FR-IDN-010).
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn delete_roles_of_user<'a, B, R>(
+    repository: &'a R,
+    tx: &'a mut B::Tx<'_>,
+    user: UserId,
+) -> impl Future<Output = Result<u64, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: IProjectRoleRepository<B> + Sync,
+{
+    async move {
+        repository
+            .delete_all_of_user(Some(tx), user)
+            .await
+            .on(project_roles::TABLE)
+    }
+}
+
+/// `IProjectRepository::find_by_name` in `tx`.
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn project_by_name<'a, B, R>(
+    repository: &'a R,
+    tx: &'a mut B::Tx<'_>,
+    name: &'a ProjectName,
+) -> impl Future<Output = Result<Option<Project>, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: IProjectRepository<B> + Sync,
+{
+    async move {
+        repository
+            .find_by_name(Some(tx), name)
+            .await
+            .on(projects::TABLE)
+    }
+}
+
+/// `IProjectRepository::list_by_state`, plain read: every project in `state`, ascending id.
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn projects_in_state<B, R>(
+    repository: &R,
+    state: ProjectState,
+) -> impl Future<Output = Result<Vec<Project>, OpError>> + Send
+where
+    B: IDataBackend,
+    R: IProjectRepository<B> + Sync,
+{
+    async move {
+        repository
+            .list_by_state(None, state)
+            .await
+            .on(projects::TABLE)
+    }
+}
+
+/// `ITokenGrantRepository::list_tokens_on_project` in `tx`.
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn tokens_on_project<'a, B, R>(
+    repository: &'a R,
+    tx: &'a mut B::Tx<'_>,
+    project: ProjectId,
+) -> impl Future<Output = Result<Vec<TokenId>, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: ITokenGrantRepository<B> + Sync,
+{
+    async move {
+        repository
+            .list_tokens_on_project(Some(tx), project)
+            .await
+            .on(token_grants::TABLE)
+    }
+}
+
+/// `ITokenRepository::find_by_secret_hash`, plain read (security.md, CLI tokens, Validation).
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn token_by_secret_hash<'a, B, R>(
+    repository: &'a R,
+    hash: &'a TokenSecretHash,
+) -> impl Future<Output = Result<Option<Token>, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: ITokenRepository<B> + Sync,
+{
+    async move {
+        repository
+            .find_by_secret_hash(None, hash)
+            .await
+            .on(tokens::TABLE)
+    }
+}
+
+/// `ITokenRepository::revoke_all_of_user` in `tx` (FR-IDN-012).
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn revoke_tokens_of_user<'a, B, R>(
+    repository: &'a R,
+    tx: &'a mut B::Tx<'_>,
+    user: UserId,
+) -> impl Future<Output = Result<Vec<TokenId>, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: ITokenRepository<B> + Sync,
+{
+    async move {
+        repository
+            .revoke_all_of_user(tx, user)
+            .await
+            .on(tokens::TABLE)
+    }
+}
+
+/// `ISessionRepository::delete`, autocommit: whether the session `id` existed.
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn delete_session<'a, B, R>(
+    repository: &'a R,
+    id: &'a SessionIdHash,
+) -> impl Future<Output = Result<bool, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: ISessionRepository<B> + Sync,
+{
+    async move {
+        repository
+            .delete(None, &CentralScope, id)
+            .await
+            .on(sessions::TABLE)
+    }
+}
+
+/// `ISessionRepository::touch`, autocommit: whether the session `id` was updated.
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn touch_session<'a, B, R>(
+    repository: &'a R,
+    id: &'a SessionIdHash,
+    at: UtcDateTime,
+) -> impl Future<Output = Result<bool, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: ISessionRepository<B> + Sync,
+{
+    async move { repository.touch(None, id, at).await.on(sessions::TABLE) }
+}
+
+/// `ISessionRepository::delete_all_of_user` in `tx` (FR-IDN-014).
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn delete_sessions_of_user<'a, B, R>(
+    repository: &'a R,
+    tx: &'a mut B::Tx<'_>,
+    user: UserId,
+) -> impl Future<Output = Result<u64, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: ISessionRepository<B> + Sync,
+{
+    async move {
+        repository
+            .delete_all_of_user(Some(tx), user)
+            .await
+            .on(sessions::TABLE)
+    }
 }

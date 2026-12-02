@@ -15,14 +15,10 @@ use planner_business_contracts::dto::{
 use planner_business_contracts::error::{BusinessError, Code, ErrorKind, FieldCode};
 use planner_business_contracts::services::identity::IIdentityService;
 use planner_data::backend::IDataBackend;
-use planner_data::capabilities::{CentralScope, ICreateRepository};
 use planner_data::error::DataError;
 use planner_data::page::LockMode;
 use planner_data::photo_store::IPhotoStore;
-use planner_data::repositories::{
-    IProjectRoleRepository, ISessionRepository, ITokenRepository, IUserRepository,
-    ProjectRoleFilter, UserFilter,
-};
+use planner_data::repositories::{ProjectRoleFilter, UserFilter};
 use planner_data::source::IDataSource;
 use planner_domain::entities::{EntityError, NewUser, Session, User};
 use planner_domain::enums::{AuditAction, PlatformAuditEntity, Role};
@@ -41,13 +37,13 @@ use crate::internal::identity_provider::{IIdentityProvider, IdpError, IdpIdentit
 use crate::internal::input::{Fields, invalid_field, page_request, user_path};
 use crate::internal::outputs::{admin_user_view, profile_view, user_card};
 use crate::internal::photo::{MAX_FILE_BYTES, process_blocking};
-use crate::internal::plumbing::central::{project_roles, projects, sessions, tokens, users};
+use crate::internal::plumbing::central::{project_roles, projects, sessions, users};
 use crate::internal::refusal::{
     conflict, entity_refusal, forbidden, from_op, internal, require_session, user_not_found,
 };
 use crate::internal::repositories::ICentralRepositories;
 use crate::internal::secrets::{base64url, constant_time_eq, random_32, sha256};
-use crate::internal::tx_runner::{OnTable, OpError, TxRunner, map_data_error};
+use crate::internal::tx_runner::{OpError, TxRunner, map_data_error};
 
 /// The lifetime of the pre-login cookie content, 10 minutes (security.md, Pre-login cookie).
 const PRELOGIN_LIFETIME: time::Duration = time::Duration::minutes(10);
@@ -366,11 +362,12 @@ where
             .run(|mut tx| async move {
                 let result = async {
                     let now = clock.now();
-                    let found = central
-                        .users()
-                        .find_by_idp_subject(Some(&mut tx), subject)
-                        .await
-                        .on(users::TABLE)?;
+                    let found = calls::user_by_idp_subject::<B, R::Users>(
+                        central.users(),
+                        &mut tx,
+                        subject,
+                    )
+                    .await?;
                     let (user, audit) = if let Some(found) = found {
                         existing_login::<B, R>(&mut tx, central, found.id, first_admin).await?
                     } else {
@@ -467,11 +464,7 @@ where
     B: IDataBackend,
     R: ICentralRepositories<B>,
 {
-    let admins = central
-        .users()
-        .lock_admins(tx, LockMode::Shared)
-        .await
-        .on(users::TABLE)?;
+    let admins = calls::lock_admins::<B, R::Users>(central.users(), tx, LockMode::Shared).await?;
     Ok(admins.is_empty())
 }
 
@@ -488,7 +481,7 @@ where
     B: IDataBackend,
     R: ICentralRepositories<B>,
 {
-    match central.users().create(Some(tx), &CentralScope, new).await {
+    match calls::create_user::<B, R::Users>(central.users(), tx, new).await {
         Ok(id) => Ok(id),
         Err(DataError::UniqueViolation {
             constraint: "uq_users_idp_subject",
@@ -624,11 +617,8 @@ where
     R: ICentralRepositories<B>,
     C: IClock,
 {
-    let owned = central
-        .project_roles()
-        .list_owned_projects(Some(&mut *tx), target)
-        .await
-        .on(project_roles::TABLE)?;
+    let owned =
+        calls::owned_projects::<B, R::ProjectRoles>(central.project_roles(), tx, target).await?;
     for project in &owned {
         projects::get_locked::<B, R::Projects>(
             central.projects(),
@@ -638,11 +628,8 @@ where
         )
         .await?;
     }
-    let admins = central
-        .users()
-        .lock_admins(tx, LockMode::Exclusive)
-        .await
-        .on(users::TABLE)?;
+    let admins =
+        calls::lock_admins::<B, R::Users>(central.users(), tx, LockMode::Exclusive).await?;
     match admins.iter().find(|u| u.id == caller.user()) {
         Some(acting) => {
             actor::active(Some(acting.clone()))?;
@@ -681,22 +668,11 @@ where
         LockMode::Exclusive,
     )
     .await?;
-    central
-        .project_roles()
-        .delete_all_of_user(Some(&mut *tx), target)
-        .await
-        .on(project_roles::TABLE)?;
-    let revoked = central
-        .tokens()
-        .revoke_all_of_user(tx, target)
-        .await
-        .on(tokens::TABLE)?;
+    calls::delete_roles_of_user::<B, R::ProjectRoles>(central.project_roles(), tx, target).await?;
+    let revoked =
+        calls::revoke_tokens_of_user::<B, R::Tokens>(central.tokens(), tx, target).await?;
     // Session deletion is not audited (data-integrity-and-concurrency.md).
-    central
-        .sessions()
-        .delete_all_of_user(Some(&mut *tx), target)
-        .await
-        .on(sessions::TABLE)?;
+    calls::delete_sessions_of_user::<B, R::Sessions>(central.sessions(), tx, target).await?;
     let mut audit = AuditWriter::for_caller(caller);
     audit.central(
         AuditAction::Modify,

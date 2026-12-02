@@ -16,8 +16,8 @@ use planner_data::backend::IDataBackend;
 use planner_data::page::{LockMode, Order, PageRequest};
 use planner_data::provisioner::IProjectProvisioner;
 use planner_data::repositories::{
-    IProjectAuditLogRepository, IProjectRepository, IProjectRoleRepository,
-    IProjectSettingsRepository, ITokenGrantRepository, ProjectRoleFilter,
+    IProjectAuditLogRepository, IProjectRoleRepository, IProjectSettingsRepository,
+    ProjectRoleFilter,
 };
 use planner_data::source::IDataSource;
 use planner_domain::entities::{NewProject, NewProjectRole, Project, ProjectSettings, User};
@@ -29,18 +29,17 @@ use planner_domain::values::{LongText, ProjectName, optional_text};
 
 use crate::internal::actor;
 use crate::internal::audit_writer::AuditWriter;
+use crate::internal::calls;
 use crate::internal::clock::IClock;
 use crate::internal::input::{Fields, MAX_LIMIT, page_request, project_path};
 use crate::internal::permission::{
     CallerKind, LockModes, Need, PermissionGrant, effective_permission,
 };
-use crate::internal::plumbing::central::{project_roles, projects, token_grants, users};
+use crate::internal::plumbing::central::{project_roles, projects, users};
 use crate::internal::plumbing::project::project_settings;
-use crate::internal::refusal::{
-    conflict, data_error, from_check, from_op, internal, project_not_found,
-};
+use crate::internal::refusal::{conflict, from_check, from_op, internal, project_not_found};
 use crate::internal::repositories::ICentralRepositories;
-use crate::internal::tx_runner::{OnTable, TxRunner, map_data_error};
+use crate::internal::tx_runner::{TxRunner, map_data_error};
 
 /// The Projects unit (LA2 naming: `IProjectService` / `ProjectService`), over the data source
 /// `D`, the clock `C`, the central repositories `R`, the project settings `S`, the project
@@ -250,11 +249,9 @@ where
         TxRunner::<B, D>::new(&*self.source)
             .run(|mut tx| async move {
                 let result = async {
-                    let Some(found) = central
-                        .projects()
-                        .find_by_name(Some(&mut tx), name)
-                        .await
-                        .on(projects::TABLE)?
+                    let Some(found) =
+                        calls::project_by_name::<B, R::Projects>(central.projects(), &mut tx, name)
+                            .await?
                     else {
                         return Err(project_not_found().into());
                     };
@@ -294,11 +291,12 @@ where
                     .await?;
                     // Grants are fixed at issue and removed only by this deletion, which holds
                     // X on the `projects` row (data-integrity-and-concurrency.md).
-                    let tokens = central
-                        .token_grants()
-                        .list_tokens_on_project(Some(&mut tx), project.id)
-                        .await
-                        .on(token_grants::TABLE)?;
+                    let tokens = calls::tokens_on_project::<B, R::TokenGrants>(
+                        central.token_grants(),
+                        &mut tx,
+                        project.id,
+                    )
+                    .await?;
                     let mut audit = AuditWriter::for_caller(caller);
                     audit.central(
                         AuditAction::Delete,
@@ -403,11 +401,10 @@ where
     R: ICentralRepositories<B>,
 {
     let roles = roles_of_user::<B, R::ProjectRoles>(central.project_roles(), user.id).await?;
-    let active = central
-        .projects()
-        .list_by_state(None, ProjectState::Active)
-        .await
-        .map_err(|e| data_error(e, projects::TABLE))?;
+    let active =
+        calls::projects_in_state::<B, R::Projects>(central.projects(), ProjectState::Active)
+            .await
+            .map_err(from_op)?;
     Ok(active
         .into_iter()
         .filter_map(|project| {

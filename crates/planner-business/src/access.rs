@@ -12,9 +12,8 @@ use planner_business_contracts::dto::{
 use planner_business_contracts::error::{BusinessError, Code, FieldCode};
 use planner_business_contracts::services::access::IAccessService;
 use planner_data::backend::IDataBackend;
-use planner_data::capabilities::{CentralScope, IReadRepository};
 use planner_data::page::LockMode;
-use planner_data::repositories::{IProjectRoleRepository, IUserRepository, ProjectRoleFilter};
+use planner_data::repositories::ProjectRoleFilter;
 use planner_data::source::IDataSource;
 use planner_domain::entities::{NewProjectRole, User};
 use planner_domain::enums::{AuditAction, PlatformAuditEntity, Role};
@@ -23,17 +22,17 @@ use planner_domain::values::ProjectName;
 
 use crate::internal::actor;
 use crate::internal::audit_writer::AuditWriter;
+use crate::internal::calls;
 use crate::internal::clock::IClock;
 use crate::internal::input::{Fields, invalid_field, page_request, project_path, user_path};
 use crate::internal::outputs::{admin_user_view, user_ref};
 use crate::internal::permission::{LockModes, Need, PermissionGrant};
 use crate::internal::plumbing::central::{project_roles, users};
 use crate::internal::refusal::{
-    conflict, data_error, forbidden, from_check, from_op, internal, not_found, require_session,
-    user_not_found,
+    conflict, forbidden, from_check, from_op, internal, not_found, require_session, user_not_found,
 };
 use crate::internal::repositories::ICentralRepositories;
-use crate::internal::tx_runner::{OnTable, OpError, TxRunner};
+use crate::internal::tx_runner::{OpError, TxRunner};
 
 /// The rows a user search returns at most: 20 results and one more to know whether more exist
 /// (web-api.md User search; FR-ACC-020).
@@ -109,12 +108,9 @@ where
         if term.chars().count() < 2 {
             return Err(invalid_field("q", FieldCode::TooShort, requirement));
         }
-        let mut rows = self
-            .central
-            .users()
-            .search_by_display_name(None, term, SEARCH_ROWS)
+        let mut rows = calls::search_users::<B, R::Users>(self.central.users(), term, SEARCH_ROWS)
             .await
-            .map_err(|e| data_error(e, users::TABLE))?;
+            .map_err(from_op)?;
         let more = rows.len() > SEARCH_RESULTS;
         rows.truncate(SEARCH_RESULTS);
         Ok(UserSearchResult {
@@ -157,11 +153,14 @@ where
                         .permission(clock)
                         .check_write::<B>(&mut tx, caller, project, Need::OwnerWrite, modes)
                         .await?;
-                    let Some(mut role) = central
-                        .project_roles()
-                        .lock_by_project_user(&mut tx, grant.project.id, user, LockMode::Exclusive)
-                        .await
-                        .on(project_roles::TABLE)?
+                    let Some(mut role) = calls::lock_role::<B, R::ProjectRoles>(
+                        central.project_roles(),
+                        &mut tx,
+                        grant.project.id,
+                        user,
+                        LockMode::Exclusive,
+                    )
+                    .await?
                     else {
                         return Err(not_found("The user is not a member of the project.").into());
                     };
@@ -331,11 +330,8 @@ where
     B: IDataBackend,
     R: ICentralRepositories<B>,
 {
-    let admins = central
-        .users()
-        .lock_admins(tx, LockMode::Exclusive)
-        .await
-        .on(users::TABLE)?;
+    let admins =
+        calls::lock_admins::<B, R::Users>(central.users(), tx, LockMode::Exclusive).await?;
     let acting = admins.iter().find(|u| u.id == caller.user()).cloned();
     match acting {
         // Not an administrator: FORBIDDEN; deactivated: FORBIDDEN (actor rules).
@@ -420,11 +416,9 @@ where
         .map_err(from_op)?;
         let mut items = Vec::with_capacity(roles.items.len());
         for role in &roles.items {
-            let user = central
-                .users()
-                .get(None, &CentralScope, &role.user())
+            let user = users::get::<B, R::Users>(central.users(), None, &role.user())
                 .await
-                .map_err(|e| data_error(e, users::TABLE))?
+                .map_err(from_op)?
                 .ok_or_else(|| internal("a project role names a user without a users row"))?;
             items.push(ProjectMember {
                 user: user_ref(&user),
