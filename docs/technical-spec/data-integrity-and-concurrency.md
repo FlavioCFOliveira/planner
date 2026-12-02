@@ -1,7 +1,7 @@
 ---
 title: Data integrity and concurrency
 status: draft
-last-reviewed: 2026-11-30
+last-reviewed: 2026-12-02
 related: [database-schema.md, domain-model.md, architecture.md, security.md, web-api.md, open-questions.md, ../functional-spec/closing-rules.md, ../functional-spec/kanban-boards.md, ../functional-spec/audit-log.md]
 ---
 
@@ -29,7 +29,7 @@ Every write to a project re-checks the caller's permission in the write's own tr
 | Row | Lock | Write refused unless |
 |-----|------|----------------------|
 | `planner`.`projects` row of the target project | S | `state = 'active'` |
-| `planner`.`users` row of the acting user | S | `is_deactivated = 0`; `is_admin` is read here |
+| `planner`.`users` row of the acting user | S | `is_deactivated = 0`, otherwise refused with 403 `FORBIDDEN`, administrator or not (for example a request already in flight when the user was deactivated; U, 2026-12-02); `is_admin` is read here |
 | `planner`.`project_roles` row (`project_id`, `user_id`) via `uq_project_roles` | S | the role permits the operation, or the user is an administrator. A missing row is locked as a gap, which blocks a concurrent insert [S48]. |
 | `planner`.`tokens` row (token requests only) | S | not revoked, `expiresdt` in the future, `deviceid` equals the request's `X-Device-Id` |
 
