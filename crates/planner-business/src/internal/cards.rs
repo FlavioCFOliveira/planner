@@ -16,12 +16,15 @@
 //! ascending Work Item id. Automatic placement records no audit entry (FR-KBN-015,
 //! FR-KBN-021): nothing here calls the audit writer.
 //!
-//! Locks, in L3 order (`boards` → `board_columns`): [`CardMaintenance::sync_work_item`] reads the
-//! project's boards with S, which excludes a concurrent column change (it takes X on the board,
-//! FR-KBN-024), then takes X on every column the Work Item belongs in, ascending id, then
-//! reads the Work Item's cards with X. The board operations run under the X lock on the board
-//! that their unit has taken (data-integrity-and-concurrency.md, Rule enforcement), which
-//! excludes concurrent syncs of that board's cards.
+//! Locks (data-integrity-and-concurrency.md L3): the unit takes the boards and columns step
+//! first, before any Sprint, Release or Work Item lock. An operation that moves a Work Item's
+//! cards takes S on every board and X on every column ([`CardMaintenance::lock_boards`]), which
+//! excludes a concurrent column change (X on the board, FR-KBN-024) and makes every column it
+//! may append to already held X, never S first; [`CardMaintenance::sync_work_item`] then reads
+//! the Work Item's tag assignments with S and its cards with X. The board operations run under
+//! X on the board and its columns that their unit has taken, which excludes concurrent syncs of
+//! that board's cards; the open and closed Work Items are read there with S, a current read
+//! after the board lock (L7).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -29,7 +32,7 @@ use planner_business_contracts::error::{BusinessError, Code, ErrorKind};
 use planner_data::backend::IDataBackend;
 use planner_data::page::LockMode;
 use planner_data::repositories::{
-    BoardCardFilter, BoardFilter, IBoardCardRepository, IBoardColumnRepository, IBoardRepository,
+    BoardCardFilter, IBoardCardRepository, IBoardColumnRepository, IBoardRepository,
     IWorkItemRepository, IWorkItemTagRepository, WorkItemFilter, WorkItemTagFilter,
 };
 use planner_domain::entities::{Board, WorkItem};
@@ -37,7 +40,8 @@ use planner_domain::enums::BoardColumnKind;
 use planner_domain::ids::{BoardColumnId, TagId, WorkItemId};
 use planner_domain::values::ProjectName;
 
-use crate::internal::plumbing::project::{board_cards, board_columns, boards, work_item_tags};
+use crate::internal::calls;
+use crate::internal::plumbing::project::{board_cards, board_columns, work_item_tags, work_items};
 use crate::internal::tx_runner::{OnTable, OpError};
 
 /// The largest card position: the maximum of `board_cards.position` (`INT UNSIGNED`).
@@ -122,10 +126,38 @@ impl<'a, BR, CR, KR, TR, WR> CardMaintenance<'a, BR, CR, KR, TR, WR> {
         }
     }
 
+    /// The boards and columns step of L3 for an operation that moves a Work Item's cards: every
+    /// board of `project` with its columns, read with S on the boards and X on the columns
+    /// (data-integrity-and-concurrency.md, Board card maintenance), before any Sprint, Release
+    /// or Work Item lock.
+    pub fn lock_boards<B>(
+        &self,
+        tx: &mut B::Tx<'_>,
+        project: &ProjectName,
+    ) -> impl Future<Output = Result<Vec<Board>, OpError>> + Send
+    where
+        B: IDataBackend,
+        BR: IBoardRepository<B> + Sync,
+    {
+        // Only the boards repository enters the future, so it is `Send` with `BR: Sync` alone.
+        let repository = self.boards;
+        async move {
+            calls::lock_boards::<B, BR>(
+                repository,
+                tx,
+                project,
+                (LockMode::Shared, LockMode::Exclusive),
+            )
+            .await
+        }
+    }
+
     /// Brings the cards of `work_item` on every board of `project` in line with FR-KBN-004…
     /// 006, after a create, close, reopen, tag application or removal, or card move written in
-    /// `tx`; the unit holds X on the Work Item. Deletes its cards in the columns it left and
-    /// appends it to the bottom of the columns it entered (FR-KBN-021).
+    /// `tx`. `boards` are every board of the project as [`Self::lock_boards`] returned them,
+    /// with S on the boards and X on the columns; the unit holds X on the Work Item. Deletes its
+    /// cards in the columns it left and appends it to the bottom of the columns it entered
+    /// (FR-KBN-021).
     #[expect(
         clippy::manual_async_fn,
         reason = "the future is declared Send so callers need no auto-trait leakage through \
@@ -135,6 +167,7 @@ impl<'a, BR, CR, KR, TR, WR> CardMaintenance<'a, BR, CR, KR, TR, WR> {
         &self,
         tx: &mut B::Tx<'_>,
         project: &ProjectName,
+        boards: &[Board],
         work_item: &WorkItem,
     ) -> impl Future<Output = Result<(), OpError>> + Send
     where
@@ -162,34 +195,12 @@ impl<'a, BR, CR, KR, TR, WR> CardMaintenance<'a, BR, CR, KR, TR, WR> {
             .iter()
             .map(planner_domain::entities::WorkItemTag::tag)
             .collect();
-            let all_boards = boards::list_locked(
-                self.boards,
-                &mut *tx,
-                project,
-                &BoardFilter {},
-                LockMode::Shared,
-            )
-            .await?;
             let closed = work_item.closeddt().is_some();
-            let targets: BTreeSet<BoardColumnId> = all_boards
+            // Every target column is held X since the boards and columns step.
+            let targets: BTreeSet<BoardColumnId> = boards
                 .iter()
                 .flat_map(|board| target_columns(board, closed, &tags))
                 .collect();
-
-            let mut locked = BTreeSet::new();
-            for column in &targets {
-                let row = board_columns::get_locked(
-                    self.columns,
-                    &mut *tx,
-                    project,
-                    column,
-                    LockMode::Exclusive,
-                )
-                .await?;
-                if row.is_some() {
-                    locked.insert(*column);
-                }
-            }
 
             let card_filter = BoardCardFilter {
                 wiid: Some(wiid),
@@ -211,7 +222,7 @@ impl<'a, BR, CR, KR, TR, WR> CardMaintenance<'a, BR, CR, KR, TR, WR> {
                     board_cards::delete(self.cards, &mut *tx, project, &card.key()).await?;
                 }
             }
-            for column in locked.difference(&present) {
+            for column in targets.difference(&present) {
                 self.append(&mut *tx, project, *column, &[wiid]).await?;
             }
             Ok(())
@@ -241,7 +252,7 @@ impl<'a, BR, CR, KR, TR, WR> CardMaintenance<'a, BR, CR, KR, TR, WR> {
         WR: IWorkItemRepository<B> + Sync,
     {
         async move {
-            let (open, closed) = self.open_and_closed(&mut *tx, project).await?;
+            let (open, closed) = self.open_and_closed::<B>(&mut *tx, project).await?;
             let mut tagged: BTreeMap<TagId, BTreeSet<WorkItemId>> = BTreeMap::new();
             for column in board.columns() {
                 if let BoardColumnKind::Tag(tag) = column.kind {
@@ -293,7 +304,7 @@ impl<'a, BR, CR, KR, TR, WR> CardMaintenance<'a, BR, CR, KR, TR, WR> {
         WR: IWorkItemRepository<B> + Sync,
     {
         async move {
-            let (open, _) = self.open_and_closed(&mut *tx, project).await?;
+            let (open, _) = self.open_and_closed::<B>(&mut *tx, project).await?;
             let carrying = self.carrying(&mut *tx, project, tag).await?;
             let entering: Vec<WorkItemId> = carrying.intersection(&open).copied().collect();
             let open_column = board
@@ -347,8 +358,9 @@ impl<'a, BR, CR, KR, TR, WR> CardMaintenance<'a, BR, CR, KR, TR, WR> {
         WR: IWorkItemRepository<B> + Sync,
     {
         async move {
+            let (open, _) = self.open_and_closed::<B>(&mut *tx, project).await?;
             if let Some((open, entering)) = self
-                .entering_open::<B>(&mut *tx, project, board, removed)
+                .entering_open::<B>(&mut *tx, project, (board, removed), &open)
                 .await?
             {
                 self.append_to_column::<B>(&mut *tx, project, open, &entering)
@@ -360,10 +372,11 @@ impl<'a, BR, CR, KR, TR, WR> CardMaintenance<'a, BR, CR, KR, TR, WR> {
 
     /// The `open` column of `board` and the open Work Items, in ascending id, that enter it when
     /// the tag column `removed` leaves `board` (as read under the X lock before the removal):
-    /// those that carry the removed column's tag and none of the board's remaining column tags
-    /// (FR-KBN-004). `None` when `removed` is not a tag column of `board`. Read while the tag
-    /// assignments still exist: before the column removal, or before the deletion of its tag,
-    /// whose cascade removes them (data-integrity-and-concurrency.md, Tag deletion step 2).
+    /// those of `open` (the open Work Items, from [`Self::open_and_closed`]) that carry the
+    /// removed column's tag and none of the board's remaining column tags (FR-KBN-004). `None`
+    /// when `removed` is not a tag column of `board`. Read while the tag assignments still
+    /// exist: before the column removal, or before the deletion of its tag, whose cascade
+    /// removes them (data-integrity-and-concurrency.md, Tag deletion step 2).
     #[expect(
         clippy::manual_async_fn,
         reason = "the future is declared Send so callers need no auto-trait leakage through \
@@ -373,8 +386,8 @@ impl<'a, BR, CR, KR, TR, WR> CardMaintenance<'a, BR, CR, KR, TR, WR> {
         &self,
         tx: &mut B::Tx<'_>,
         project: &ProjectName,
-        board: &Board,
-        removed: BoardColumnId,
+        (board, removed): (&Board, BoardColumnId),
+        open: &BTreeSet<WorkItemId>,
     ) -> impl Future<Output = Result<Option<(BoardColumnId, Vec<WorkItemId>)>, OpError>> + Send
     where
         B: IDataBackend,
@@ -399,7 +412,6 @@ impl<'a, BR, CR, KR, TR, WR> CardMaintenance<'a, BR, CR, KR, TR, WR> {
             let (Some(removed_tag), Some(open_column)) = (removed_tag, open_column) else {
                 return Ok(None);
             };
-            let (open, _) = self.open_and_closed(&mut *tx, project).await?;
             let mut still_tagged = BTreeSet::new();
             for tag in remaining {
                 still_tagged.extend(self.carrying(&mut *tx, project, tag).await?);
@@ -407,7 +419,7 @@ impl<'a, BR, CR, KR, TR, WR> CardMaintenance<'a, BR, CR, KR, TR, WR> {
             let entering: Vec<WorkItemId> = self
                 .carrying(&mut *tx, project, removed_tag)
                 .await?
-                .intersection(&open)
+                .intersection(open)
                 .filter(|wiid| !still_tagged.contains(wiid))
                 .copied()
                 .collect();
@@ -440,27 +452,37 @@ impl<'a, BR, CR, KR, TR, WR> CardMaintenance<'a, BR, CR, KR, TR, WR> {
         async move { self.lock_and_append(tx, project, column, wiids).await }
     }
 
-    /// The open and the closed Work Items of `project`, by id (plain read: the unit holds the
-    /// X lock on the board, which excludes the card syncs of concurrent Work Item changes).
-    async fn open_and_closed<B>(
+    /// The open and the closed Work Items of `project`, by id, read with S (L7: a current read,
+    /// taken after the boards and columns step and before any `tags` or `work_item_tags` lock,
+    /// L3). The unit holds X on the board, which excludes the card syncs of concurrent Work
+    /// Item changes.
+    pub fn open_and_closed<B>(
         &self,
         tx: &mut B::Tx<'_>,
         project: &ProjectName,
-    ) -> Result<(BTreeSet<WorkItemId>, BTreeSet<WorkItemId>), OpError>
+    ) -> impl Future<Output = Result<(BTreeSet<WorkItemId>, BTreeSet<WorkItemId>), OpError>> + Send
     where
         B: IDataBackend,
-        WR: IWorkItemRepository<B>,
+        WR: IWorkItemRepository<B> + Sync,
     {
-        let all = self
-            .work_items
-            .list_all(Some(tx), project, &WorkItemFilter::default())
-            .await
-            .on(crate::internal::plumbing::project::work_items::TABLE)?;
-        let (closed, open): (Vec<_>, Vec<_>) = all.iter().partition(|wi| wi.closeddt().is_some());
-        Ok((
-            open.iter().map(|wi| wi.id).collect(),
-            closed.iter().map(|wi| wi.id).collect(),
-        ))
+        // Only the Work Item repository enters the future (`Send` with `WR: Sync` alone).
+        let repository = self.work_items;
+        async move {
+            let all = work_items::list_locked(
+                repository,
+                tx,
+                project,
+                &WorkItemFilter::default(),
+                LockMode::Shared,
+            )
+            .await?;
+            let (closed, open): (Vec<_>, Vec<_>) =
+                all.iter().partition(|wi| wi.closeddt().is_some());
+            Ok((
+                open.iter().map(|wi| wi.id).collect(),
+                closed.iter().map(|wi| wi.id).collect(),
+            ))
+        }
     }
 
     /// The Work Items carrying `tag`, read with S on their assignments.

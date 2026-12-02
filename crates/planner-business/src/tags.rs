@@ -12,8 +12,8 @@ use planner_data::backend::IDataBackend;
 use planner_data::page::LockMode;
 use planner_data::repositories::{TagFilter, WorkItemTagFilter};
 use planner_data::source::IDataSource;
-use planner_domain::entities::{NewTag, Tag};
-use planner_domain::enums::{AuditAction, ProjectAuditEntity};
+use planner_domain::entities::{Board, NewTag, Tag};
+use planner_domain::enums::{AuditAction, BoardColumnKind, ProjectAuditEntity};
 use planner_domain::ids::{BoardColumnId, BoardId, TagId, WorkItemId};
 use planner_domain::values::{
     Color, LongText, ProjectName, TagName, TagValue, ValueError, ValueRule,
@@ -24,7 +24,7 @@ use crate::internal::calls;
 use crate::internal::clock::IClock;
 use crate::internal::input::{Fields, page_request, project_path};
 use crate::internal::permission::Need;
-use crate::internal::plumbing::project::{boards, tags, work_item_tags};
+use crate::internal::plumbing::project::{tags, work_item_tags};
 use crate::internal::refusal::{from_op, internal, not_found};
 use crate::internal::repositories::{ICentralRepositories, IProjectRepositories};
 use crate::internal::tx_runner::OpError;
@@ -239,12 +239,29 @@ enum Save<'a> {
     Edit(TagId, &'a TagEdit),
 }
 
+/// The columns `tag` defines, each with its board, by board id (Tag deletion step 1), from
+/// `boards` as locked by the boards and columns step.
+fn columns_of_tag(boards: &[Board], tag: TagId) -> BTreeMap<BoardId, (&Board, BoardColumnId)> {
+    boards
+        .iter()
+        .flat_map(|board| {
+            board
+                .columns()
+                .iter()
+                .filter(move |c| c.kind == BoardColumnKind::Tag(tag))
+                .map(move |c| (board.id, (board, c.id)))
+        })
+        .collect()
+}
+
 /// The transaction of a tag deletion, the five steps of data-integrity-and-concurrency.md, Tag
 /// deletion (FR-TAG-010, FR-KBN-017, FR-AUD-014):
 ///
-/// 1. X on the tag; X on its assignments (deleted by the cascade); the columns it defines;
-/// 2. per board with such a column, in ascending id: X on the board (FR-KBN-024 lock) and the
-///    open Work Items that, without that column, carry none of its remaining column tags;
+/// 1. X on every board and column (L3, FR-KBN-024), which gives the columns the tag defines;
+///    S on the Work Items, which gives the open ones (L7); X on the tag; X on its assignments
+///    (deleted by the cascade);
+/// 2. per board with such a column, in ascending id: the open Work Items that, without that
+///    column, carry none of its remaining column tags;
 /// 3. the tag deleted: the cascade removes its assignments, its columns and their cards;
 /// 4. the Work Items of step 2 appended to `open` (FR-KBN-004, FR-KBN-021);
 /// 5. `delete` `tag`; `modify` `workitem` per Work Item that lost it; `modify` `board` per
@@ -263,6 +280,18 @@ where
     P: IProjectRepositories<B>,
 {
     check_write::<B, R, C>(&mut *tx, central, clock, caller, name, Need::Write).await?;
+    // L3: X on every board and column before the tag (FR-KBN-024); the board columns the tag
+    // defines are read there, a current read (L7).
+    let locked = calls::lock_boards::<B, P::Boards>(
+        repositories.boards(),
+        &mut *tx,
+        name,
+        (LockMode::Exclusive, LockMode::Exclusive),
+    )
+    .await?;
+    let cards = repositories.cards();
+    // L3: Work Item rows before `tags`; a current read under the board lock (L7).
+    let (open, _) = cards.open_and_closed::<B>(&mut *tx, name).await?;
     tags::get_locked::<B, P::Tags>(
         repositories.tags(),
         &mut *tx,
@@ -286,29 +315,11 @@ where
     .iter()
     .map(planner_domain::entities::WorkItemTag::wiid)
     .collect();
-    let columns: BTreeMap<BoardId, BoardColumnId> = calls::columns_of_tag::<B, P::BoardColumns>(
-        repositories.board_columns(),
-        &mut *tx,
-        name,
-        id,
-    )
-    .await?
-    .into_iter()
-    .collect();
-    let cards = repositories.cards();
+    let columns: BTreeMap<BoardId, (&Board, BoardColumnId)> = columns_of_tag(&locked, id);
     let mut entering = Vec::with_capacity(columns.len());
-    for (board_id, column) in &columns {
-        let board = boards::get_locked::<B, P::Boards>(
-            repositories.boards(),
-            &mut *tx,
-            name,
-            board_id,
-            LockMode::Exclusive,
-        )
-        .await?
-        .ok_or_else(|| internal("a board column names a board that does not exist"))?;
+    for (board, column) in columns.values() {
         if let Some(found) = cards
-            .entering_open::<B>(&mut *tx, name, &board, *column)
+            .entering_open::<B>(&mut *tx, name, (board, *column), &open)
             .await?
         {
             entering.push(found);

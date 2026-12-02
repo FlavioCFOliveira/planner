@@ -35,6 +35,7 @@ use planner_domain::values::{
 
 use crate::internal::actor;
 use crate::internal::audit_writer::AuditWriter;
+use crate::internal::calls;
 use crate::internal::clock::IClock;
 use crate::internal::identity_provider::{IIdentityProvider, IdpError, IdpIdentity};
 use crate::internal::input::{Fields, invalid_field, page_request, user_path};
@@ -408,9 +409,12 @@ where
     }
 }
 
-/// The login of an existing profile `id`: locked (X when the first-administrator rule may
-/// change the row, L3), refused when deactivated (FR-IDN-014), then made administrator by the
-/// first-administrator rule when it applies (FR-ACC-012), audited as `modify` `user`.
+/// The login of an existing profile `id`: locked, refused when deactivated (FR-IDN-014), then
+/// made administrator by the first-administrator rule when it applies (FR-ACC-012), audited as
+/// `modify` `user`. For the configured `sub`, one `lock_admins` with X locks every `users` row
+/// and gap, the user's own row included (the `is_admin = 1` read has no index; data-integrity-
+/// and-concurrency.md, Rule enforcement FR-ACC-012), so the row is never locked S or X before
+/// that scan; otherwise the user's row is locked S.
 async fn existing_login<B, R>(
     tx: &mut B::Tx<'_>,
     central: &R,
@@ -421,11 +425,14 @@ where
     B: IDataBackend,
     R: ICentralRepositories<B>,
 {
-    let mode = if first_admin {
-        LockMode::Exclusive
+    let (mode, admins) = if first_admin {
+        let admins =
+            calls::lock_admins::<B, R::Users>(central.users(), tx, LockMode::Exclusive).await?;
+        (LockMode::Exclusive, Some(admins))
     } else {
-        LockMode::Shared
+        (LockMode::Shared, None)
     };
+    // For the configured `sub` the row is already held X by the scan: a current read (L7).
     let Some(mut user) = users::get_locked::<B, R::Users>(central.users(), tx, &id, mode).await?
     else {
         return Err(internal("a users row disappeared during login").into());
@@ -440,7 +447,7 @@ where
         .into());
     }
     let mut audit = AuditWriter::new(user.id, DeviceId::Gui);
-    if first_admin && !user.is_admin() && no_admin::<B, R>(tx, central).await? {
+    if admins.as_ref().is_some_and(Vec::is_empty) && !user.is_admin() {
         user.set_admin(true);
         users::update::<B, R::Users>(central.users(), tx, &user).await?;
         audit.central(

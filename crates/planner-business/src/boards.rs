@@ -366,10 +366,16 @@ where
                 .column_added::<B>(&mut *tx, name, &board, id, *tag)
                 .await?;
         }
-        board =
-            boards::get::<B, P::Boards>(repositories.boards(), Some(&mut *tx), name, &before.id)
-                .await?
-                .ok_or_else(|| internal("a board locked in the transaction is missing"))?;
+        // A current read (L7) of the rows already held X: no lock upgrade.
+        board = calls::lock_board::<B, P::Boards>(
+            repositories.boards(),
+            &mut *tx,
+            name,
+            before.id,
+            (LockMode::Exclusive, LockMode::Exclusive),
+        )
+        .await?
+        .ok_or_else(|| internal("a board locked in the transaction is missing"))?;
         let by_tag = tag_column_ids(&board);
         let order: Vec<BoardColumnId> = new_tags
             .iter()
@@ -396,7 +402,8 @@ where
     Ok(board)
 }
 
-/// The board `id`, locked X before its columns are read (FR-KBN-024); `NOT_FOUND` when absent.
+/// The board `id` with its columns, both locked X in one step (L3, FR-KBN-024); `NOT_FOUND`
+/// when absent.
 async fn lock_board<B, P>(
     tx: &mut B::Tx<'_>,
     repositories: &P,
@@ -407,9 +414,15 @@ where
     B: IDataBackend,
     P: IProjectRepositories<B>,
 {
-    boards::get_locked::<B, P::Boards>(repositories.boards(), tx, name, &id, LockMode::Exclusive)
-        .await?
-        .ok_or_else(|| board_not_found().into())
+    calls::lock_board::<B, P::Boards>(
+        repositories.boards(),
+        tx,
+        name,
+        id,
+        (LockMode::Exclusive, LockMode::Exclusive),
+    )
+    .await?
+    .ok_or_else(|| board_not_found().into())
 }
 
 /// The transaction of a board configuration change: the permission check with the owner's
@@ -466,8 +479,9 @@ where
 }
 
 /// The transaction of a card move (UC-KBN-001; data-integrity-and-concurrency.md, Other
-/// composite operations): S on the Work Item's Sprint and Release and X on the Work Item (L3);
-/// S on the board; the card must be in `from`; the tag changes of FR-KBN-008…012 (only those,
+/// composite operations), locks in L3 order: S on every board and X on every column; S on the
+/// Work Item's Sprint and Release and X on the Work Item; the card must be in `from` (a
+/// locking read, L7); S on the target column's tag; the tag changes of FR-KBN-008…012 (only those,
 /// FR-KBN-019); a close or reopen through the closing rules (FR-KBN-013, FR-KBN-014); the cards
 /// synced, the Work Item entering `to` at its bottom (FR-KBN-021); one `modify` `workitem`.
 /// A move to the column the card is in changes nothing.
@@ -486,26 +500,28 @@ where
     P: IProjectRepositories<B>,
 {
     check_write::<B, R, C>(&mut *tx, central, clock, caller, name, Need::Write).await?;
+    let all_boards = repositories
+        .cards()
+        .lock_boards::<B>(&mut *tx, name)
+        .await?;
+    let board = all_boards
+        .iter()
+        .find(|b| b.id == board_id)
+        .ok_or_else(board_not_found)?;
+    let from_kind = column_kind(board, from)?;
+    let to_kind = column_kind(board, to)?;
     let mut assigned =
         lock_assigned::<B, P>(&mut *tx, repositories, name, wiid, None, None).await?;
-    let board = boards::get_locked::<B, P::Boards>(
-        repositories.boards(),
+    // X: the sync deletes this card when the Work Item leaves `from` (no S then X, L3).
+    let in_from = board_cards::get_locked::<B, P::BoardCards>(
+        repositories.board_cards(),
         &mut *tx,
         name,
-        &board_id,
-        LockMode::Shared,
+        &BoardCardKey { column: from, wiid },
+        LockMode::Exclusive,
     )
     .await?
-    .ok_or_else(board_not_found)?;
-    let from_kind = column_kind(&board, from)?;
-    let to_kind = column_kind(&board, to)?;
-    let in_from = board_cards::exists::<B, P::BoardCards>(
-        repositories.board_cards(),
-        Some(&mut *tx),
-        name,
-        &BoardCardKey { column: from, wiid },
-    )
-    .await?;
+    .is_some();
     if !in_from {
         return Err(not_found("The card is not in the source column.").into());
     }
@@ -533,14 +549,20 @@ where
     // FR-KBN-008, FR-KBN-009, FR-KBN-012: the target column's tag is added, unless the Work
     // Item already carries it.
     if let BoardColumnKind::Tag(tag) = to_kind {
+        // S on the target column's tag, then a current read of the assignment (L3, L7).
+        tags::get_locked::<B, P::Tags>(repositories.tags(), &mut *tx, name, &tag, LockMode::Shared)
+            .await?
+            .ok_or_else(|| internal("a board column names a tag that does not exist"))?;
         let assignment = WorkItemTag::new(wiid, tag);
-        let carried = work_item_tags::exists::<B, P::WorkItemTags>(
+        let carried = work_item_tags::get_locked::<B, P::WorkItemTags>(
             repositories.work_item_tags(),
-            Some(&mut *tx),
+            &mut *tx,
             name,
             &assignment.key(),
+            LockMode::Shared,
         )
-        .await?;
+        .await?
+        .is_some();
         if !carried {
             work_item_tags::create::<B, P::WorkItemTags>(
                 repositories.work_item_tags(),
@@ -558,7 +580,7 @@ where
     }
     repositories
         .cards()
-        .sync_work_item::<B>(&mut *tx, name, &item)
+        .sync_work_item::<B>(&mut *tx, name, &all_boards, &item)
         .await?;
     let mut audit = AuditWriter::for_caller(caller);
     audit.project(
@@ -573,7 +595,7 @@ where
 }
 
 /// The transaction of a column reorder (FR-KBN-015, FR-KBN-025; web-api.md, Board column
-/// pages): S on the board, X on the column, X on its cards; a named card that is not in the
+/// pages): S on the board and X on its columns in one step (L3), X on the column's cards; a named card that is not in the
 /// column is `NOT_IN_COLUMN`, a card named twice `REPEATED` (one `VALIDATION_FAILED`); the
 /// named cards take, in the order given, the places those same cards occupy in the card order
 /// `(position, work_item_id)`, every other card keeps its place, and the column is renumbered
@@ -593,25 +615,16 @@ where
     P: IProjectRepositories<B>,
 {
     check_write::<B, R, C>(&mut *tx, central, clock, caller, name, Need::Write).await?;
-    let board = boards::get_locked::<B, P::Boards>(
+    let board = calls::lock_board::<B, P::Boards>(
         repositories.boards(),
         &mut *tx,
         name,
-        &board_id,
-        LockMode::Shared,
+        board_id,
+        (LockMode::Shared, LockMode::Exclusive),
     )
     .await?
     .ok_or_else(board_not_found)?;
     column_kind(&board, column)?;
-    board_columns::get_locked::<B, P::BoardColumns>(
-        repositories.board_columns(),
-        &mut *tx,
-        name,
-        &column,
-        LockMode::Exclusive,
-    )
-    .await?
-    .ok_or_else(|| column_not_found(column))?;
     let mut cards = board_cards::list_locked::<B, P::BoardCards>(
         repositories.board_cards(),
         &mut *tx,

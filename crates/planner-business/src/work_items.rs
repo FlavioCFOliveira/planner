@@ -17,7 +17,7 @@ use planner_data::page::LockMode;
 use planner_data::repositories::{BlockingFilter, CommentFilter, WorkItemFilter};
 use planner_data::source::IDataSource;
 use planner_domain::entities::{
-    Blocking, BlockingKey, EntityError, NewWorkItem, ParentRef, Release, Sprint, WorkItem,
+    Blocking, BlockingKey, Board, EntityError, NewWorkItem, ParentRef, Release, Sprint, WorkItem,
     WorkItemTag,
 };
 use planner_domain::enums::{AuditAction, ProjectAuditEntity, WorkItemKind};
@@ -593,9 +593,10 @@ where
             .await
     }
 
-    /// Closes or reopens a Work Item (closing-rules.md): close under X on the Work Item;
-    /// reopen under S on its Sprint and Release, then X on the Work Item (L3); the state
-    /// written, the cards synced, one `modify` `workitem` entry.
+    /// Closes or reopens a Work Item (closing-rules.md), locks in L3 order: S on every board and
+    /// X on every column; close under X on the Work Item; reopen under S on its Sprint and
+    /// Release, then X on the Work Item; the state written, the cards synced, one `modify`
+    /// `workitem` entry.
     async fn change_state(
         &self,
         caller: &Caller,
@@ -616,6 +617,7 @@ where
                     let grant =
                         check_write::<B, R, C>(&mut tx, central, clock, caller, name, Need::Write)
                             .await?;
+                    let boards = repositories.cards().lock_boards::<B>(&mut tx, name).await?;
                     let now = clock.now();
                     let item = match change {
                         StateChange::Close => {
@@ -641,8 +643,15 @@ where
                             assigned.item
                         }
                     };
-                    write_state_change::<B, P>(&mut tx, repositories, caller, name, &item, now)
-                        .await?;
+                    write_state_change::<B, P>(
+                        &mut tx,
+                        repositories,
+                        caller,
+                        (name, &boards),
+                        &item,
+                        now,
+                    )
+                    .await?;
                     Ok((item, grant.permission))
                 }
                 .await;
@@ -789,7 +798,7 @@ where
     }
 
     /// Applies the tag `tag_id` to the Work Item `id` (FR-TAG-005, FR-TAG-006) or removes it:
-    /// X on the Work Item, then S on the tag; the assignment inserted (`TAG_ALREADY_APPLIED`
+    /// S on every board and X on every column (L3), X on the Work Item, then S on the tag; the assignment inserted (`TAG_ALREADY_APPLIED`
     /// from the primary key of `work_item_tags`) or deleted (`NOT_FOUND` when absent); the
     /// cards synced on every board (FR-KBN-004…006, FR-KBN-021); `modify` `workitem`
     /// (FR-AUD-014).
@@ -815,6 +824,7 @@ where
                     let grant =
                         check_write::<B, R, C>(&mut tx, central, clock, caller, name, Need::Write)
                             .await?;
+                    let boards = repositories.cards().lock_boards::<B>(&mut tx, name).await?;
                     let item = work_items::get_locked::<B, P::WorkItems>(
                         repositories.work_items(),
                         &mut tx,
@@ -858,7 +868,7 @@ where
                     }
                     repositories
                         .cards()
-                        .sync_work_item::<B>(&mut tx, name, &item)
+                        .sync_work_item::<B>(&mut tx, name, &boards, &item)
                         .await?;
                     let mut audit = AuditWriter::for_caller(caller);
                     audit.project(
@@ -975,13 +985,14 @@ where
     Ok(())
 }
 
-/// Writes the state change of `item`, syncs its cards (FR-KBN-004…006, FR-KBN-021) and records
-/// one `modify` `workitem` entry stamped `now` (L5).
+/// Writes the state change of `item`, syncs its cards on `boards` (as
+/// `CardMaintenance::lock_boards` returned them; FR-KBN-004…006, FR-KBN-021) and records one
+/// `modify` `workitem` entry stamped `now` (L5).
 pub(crate) async fn write_state_change<B, P>(
     tx: &mut B::Tx<'_>,
     repositories: &P,
     caller: &Caller,
-    name: &ProjectName,
+    (name, boards): (&ProjectName, &[Board]),
     item: &WorkItem,
     now: UtcDateTime,
 ) -> Result<(), OpError>
@@ -992,7 +1003,7 @@ where
     work_items::update::<B, P::WorkItems>(repositories.work_items(), tx, name, item).await?;
     repositories
         .cards()
-        .sync_work_item::<B>(tx, name, item)
+        .sync_work_item::<B>(tx, name, boards, item)
         .await?;
     let mut audit = AuditWriter::for_caller(caller);
     audit.project(
@@ -1031,7 +1042,12 @@ where
     P: IProjectRepositories<B>,
 {
     check_write::<B, R, C>(&mut *tx, central, clock, caller, name, Need::Write).await?;
-    // L3: Sprint and Release rows before Work Item rows.
+    // L3: the boards and columns step (S on the boards, X on the columns), then the Sprint and
+    // Release rows, then Work Item rows.
+    let boards = repositories
+        .cards()
+        .lock_boards::<B>(&mut *tx, name)
+        .await?;
     if let Some(sprint) = new.sprint {
         let row = sprints::get_locked::<B, P::Sprints>(
             repositories.sprints(),
@@ -1116,7 +1132,7 @@ where
     );
     repositories
         .cards()
-        .sync_work_item::<B>(&mut *tx, name, &item)
+        .sync_work_item::<B>(&mut *tx, name, &boards, &item)
         .await?;
     let mut audit = AuditWriter::for_caller(caller);
     audit.project(AuditAction::Create, ProjectAuditEntity::WorkItem, id.get());
@@ -1205,8 +1221,8 @@ where
 /// The transaction of [`WorkItemService::delete`], the five steps of
 /// data-integrity-and-concurrency.md, Work Item deletion:
 ///
-/// 1. S on the Sprint and Release, X on the Work Item (L3); `WI_DELETE_FROZEN` when the Sprint
-///    is closed or the Release released (FR-WI-024);
+/// 1. S on every board and column, S on the Sprint and Release, X on the Work Item (L3);
+///    `WI_DELETE_FROZEN` when the Sprint is closed or the Release released (FR-WI-024);
 /// 2. X on its children (open and closed), its comments and its blocking links in both
 ///    directions, read for the audit (`list_locked`, R5);
 /// 3. the children's parent cleared (the parent foreign key is `ON DELETE RESTRICT`);
@@ -1228,6 +1244,14 @@ where
     P: IProjectRepositories<B>,
 {
     check_write::<B, R, C>(&mut *tx, central, clock, caller, name, Need::Write).await?;
+    // L3: the boards and columns step, S on both (the cascade deletes the Work Item's cards).
+    calls::lock_boards::<B, P::Boards>(
+        repositories.boards(),
+        &mut *tx,
+        name,
+        (LockMode::Shared, LockMode::Shared),
+    )
+    .await?;
     let assigned = lock_assigned::<B, P>(&mut *tx, repositories, name, id, None, None).await?;
     if sprint_closed(assigned.sprint.as_ref()) || release_released(assigned.release.as_ref()) {
         return Err(conflict(

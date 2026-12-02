@@ -10,18 +10,18 @@
 use planner_data::backend::IDataBackend;
 use planner_data::page::{LockMode, Page};
 use planner_data::repositories::{
-    BoardCardFilter, IBlockingRepository, IBoardCardRepository, IBoardColumnRepository,
+    BoardCardFilter, IBlockingRepository, IBoardCardRepository, IBoardRepository,
     IReleaseRepository, ISessionRepository, ISprintRepository, IUserRepository,
     IWorkItemRepository, IWorkItemTagRepository, WorkItemFilter,
 };
-use planner_domain::entities::{BoardCard, Release, Sprint, WorkItem};
+use planner_domain::entities::{Board, BoardCard, Release, Sprint, User, WorkItem};
 use planner_domain::ids::{BoardColumnId, BoardId, ReleaseId, SprintId, TagId, WorkItemId};
 use planner_domain::time::UtcDateTime;
 use planner_domain::values::{PhotoKey, ProjectName};
 
 use crate::internal::plumbing::central::{sessions, users};
 use crate::internal::plumbing::project::{
-    blockings, board_cards, board_columns, releases, sprints, work_item_tags, work_items,
+    blockings, board_cards, boards, releases, sprints, work_item_tags, work_items,
 };
 use crate::internal::tx_runner::{OnTable, OpError};
 
@@ -142,26 +142,52 @@ where
     }
 }
 
-/// `IBoardColumnRepository::list_columns_of_tag` in `tx` (Tag deletion step 1).
+/// `IBoardRepository::lock_with_columns` in `tx`: the boards and columns step of L3 for the
+/// board `id`, the board locked with `board` and its columns with `columns`.
 #[expect(
     clippy::manual_async_fn,
     reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
 )]
-pub fn columns_of_tag<'a, B, R>(
+pub fn lock_board<'a, B, R>(
     repository: &'a R,
     tx: &'a mut B::Tx<'_>,
     project: &'a ProjectName,
-    tag: TagId,
-) -> impl Future<Output = Result<Vec<(BoardId, BoardColumnId)>, OpError>> + Send + 'a
+    id: BoardId,
+    (board, columns): (LockMode, LockMode),
+) -> impl Future<Output = Result<Option<Board>, OpError>> + Send + 'a
 where
     B: IDataBackend,
-    R: IBoardColumnRepository<B> + Sync,
+    R: IBoardRepository<B> + Sync,
 {
     async move {
         repository
-            .list_columns_of_tag(Some(tx), project, tag)
+            .lock_with_columns(tx, project, id, board, columns)
             .await
-            .on(board_columns::TABLE)
+            .on(boards::TABLE)
+    }
+}
+
+/// `IBoardRepository::lock_all_with_columns` in `tx`: the boards and columns step of L3 for
+/// every board, the boards locked with `board_mode` and the columns with `column_mode`.
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn lock_boards<'a, B, R>(
+    repository: &'a R,
+    tx: &'a mut B::Tx<'_>,
+    project: &'a ProjectName,
+    (board_mode, column_mode): (LockMode, LockMode),
+) -> impl Future<Output = Result<Vec<Board>, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: IBoardRepository<B> + Sync,
+{
+    async move {
+        repository
+            .lock_all_with_columns(tx, project, board_mode, column_mode)
+            .await
+            .on(boards::TABLE)
     }
 }
 
@@ -308,4 +334,23 @@ where
     R: IUserRepository<B> + Sync,
 {
     async move { repository.list_photo_keys(None).await.on(users::TABLE) }
+}
+
+/// `IUserRepository::lock_admins` in `tx`: every `users` row with `is_admin = 1`, locked with
+/// `mode`; the read has no index, so it locks every row and gap (FR-ACC-012, FR-ACC-016,
+/// FR-IDN-020).
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn lock_admins<'a, B, R>(
+    repository: &'a R,
+    tx: &'a mut B::Tx<'_>,
+    mode: LockMode,
+) -> impl Future<Output = Result<Vec<User>, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: IUserRepository<B> + Sync,
+{
+    async move { repository.lock_admins(tx, mode).await.on(users::TABLE) }
 }
