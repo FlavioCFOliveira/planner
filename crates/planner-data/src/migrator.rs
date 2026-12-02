@@ -244,4 +244,14 @@ pub trait ISchemaMigrator<B: IDataBackend>: Send + Sync {
         migration: u16,
         summary: &str,
     ) -> impl Future<Output = Result<(), DataError>> + Send;
+
+    /// Closes the migration connection (architecture.md, Startup sequence, step 6). Every later
+    /// call that needs the connection fails: with a `DataError`, or for `run_step` with a
+    /// [`MigrationStepError`] that names no statement. Closing a closed migrator succeeds.
+    ///
+    /// # Errors
+    ///
+    /// The driver error when the server does not acknowledge the close; the connection is
+    /// released all the same and the migrator is closed.
+    fn close(&self) -> impl Future<Output = Result<(), DataError>> + Send;
 }

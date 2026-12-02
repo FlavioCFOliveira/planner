@@ -20,7 +20,7 @@ use planner_data::provisioner::IProjectProvisioner;
 use planner_data_mariadb::catalogue::CENTRAL_CATALOGUE;
 use planner_data_mariadb::config::{DbAccount, MariaDbConfig};
 use planner_data_mariadb::migrator::SchemaMigrator;
-use planner_data_mariadb::pool::{open_migration, open_provisioning};
+use planner_data_mariadb::pool::open_migration;
 use planner_data_mariadb::provisioner::ProjectProvisioner;
 use planner_data_mariadb::validation::{CENTRAL_TABLES, CheckKind, PROJECT_TABLES, TableRules};
 use planner_domain::time::UtcDateTime;
@@ -104,17 +104,11 @@ async fn migrate_central(config: &MariaDbConfig) {
 /// Builds `planner_validation` through `ProjectProvisioner`.
 async fn provision(config: &MariaDbConfig) {
     let project = ProjectName::new("validation").expect("valid project name");
-    let provisioner = ProjectProvisioner::new(
-        open_provisioning(config)
-            .await
-            .expect("provisioning connection"),
-        config,
-    );
+    let provisioner = ProjectProvisioner::new(config);
     provisioner
         .create(&project, UtcDateTime::now())
         .await
         .expect("provision the project");
-    provisioner.close().await.expect("close provisioner");
 }
 
 /// A migration-account connection, which may read `information_schema` of both databases.

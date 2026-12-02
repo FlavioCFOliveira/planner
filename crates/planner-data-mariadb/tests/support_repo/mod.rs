@@ -20,7 +20,7 @@ use planner_data::source::IDataSource;
 use planner_data_mariadb::backend::{DataSource, MariaDb};
 use planner_data_mariadb::config::{DbAccount, MariaDbConfig};
 use planner_data_mariadb::migrator::SchemaMigrator;
-use planner_data_mariadb::pool::{RuntimePool, open_migration, open_pool, open_provisioning};
+use planner_data_mariadb::pool::{RuntimePool, open_migration, open_pool};
 use planner_data_mariadb::provisioner::ProjectProvisioner;
 use planner_domain::time::{UtcDate, UtcDateTime};
 use planner_domain::values::ProjectName;
@@ -86,20 +86,10 @@ impl Env {
     /// Provisions `planner_<name>` at the expected version of the project catalogue.
     pub async fn provision(&self, name: &str) -> ProjectName {
         let project = ProjectName::new(name).expect("valid project name");
-        let provisioner = ProjectProvisioner::new(
-            open_provisioning(&self.config)
-                .await
-                .expect("open the provisioning connection"),
-            &self.config,
-        );
-        provisioner
+        ProjectProvisioner::new(&self.config)
             .create(&project, UtcDateTime::now())
             .await
             .expect("provision the project database");
-        provisioner
-            .close()
-            .await
-            .expect("close the provisioning connection");
         project
     }
 

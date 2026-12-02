@@ -826,6 +826,38 @@ async fn migrator_records_the_migration_history() {
 }
 
 #[tokio::test]
+async fn closed_migrator_refuses_every_later_call() {
+    let data = FakeData::new();
+    let migrator = FakeSchemaMigrator::new(&data, catalogue(1), catalogue(1));
+    let at = UtcDateTime::now();
+    migrator.bootstrap(at).await.expect("bootstrap");
+    assert!(!migrator.is_closed());
+
+    migrator.close().await.expect("close");
+    assert!(migrator.clone().is_closed(), "shared by every clone");
+    assert!(migrator.inspect(&SchemaTarget::Central).await.is_err());
+    assert!(migrator.bootstrap(at).await.is_err());
+    assert!(
+        migrator
+            .start_migration(&SchemaTarget::Central, 1, at)
+            .await
+            .is_err()
+    );
+    assert!(
+        migrator
+            .run_step(&SchemaTarget::Central, 1, 0, at)
+            .await
+            .is_err()
+    );
+    // The catalogue needs no connection; a second close succeeds.
+    assert_eq!(
+        migrator.catalogue(CatalogueKind::Central).expected_version,
+        1
+    );
+    migrator.close().await.expect("close again");
+}
+
+#[tokio::test]
 async fn photo_store_keeps_files_in_memory() {
     let store = FakePhotoStore::new();
     let key = PhotoKey::new([7; 16]);

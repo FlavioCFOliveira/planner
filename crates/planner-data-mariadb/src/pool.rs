@@ -1,5 +1,6 @@
 //! The runtime connection pool and the provisioning and migration connections (architecture.md
-//! DA1…DA9).
+//! DA1…DA9). The provisioner opens its own short-lived provisioning connections with
+//! `open_single`, one per operation (`crate::provisioner`).
 //!
 //! Every connection, pooled or not, runs with the same session settings: `time_zone = '+00:00'`
 //! (the sqlx default, never overridden, DA4), `innodb_lock_wait_timeout = 5` (DA8) and a
@@ -145,28 +146,6 @@ impl MigrationConnection {
     }
 }
 
-/// A short-lived connection of the provisioning account (architecture.md DA1), outside the pool.
-#[derive(Debug)]
-pub struct ProvisioningConnection {
-    inner: MySqlConnection,
-}
-
-impl ProvisioningConnection {
-    /// The sqlx connection, for the provisioner of this crate.
-    pub(crate) fn inner_mut(&mut self) -> &mut MySqlConnection {
-        &mut self.inner
-    }
-
-    /// Closes the connection gracefully.
-    ///
-    /// # Errors
-    ///
-    /// The mapped driver error when the server does not acknowledge the close.
-    pub async fn close(self) -> Result<(), DataError> {
-        self.inner.close().await.map_err(map_error)
-    }
-}
-
 /// Opens one migration-account connection with the session settings of the pool (DA1).
 ///
 /// # Errors
@@ -175,18 +154,6 @@ impl ProvisioningConnection {
 pub async fn open_migration(config: &MariaDbConfig) -> Result<MigrationConnection, DataError> {
     let inner = open_single(config, &config.migration).await?;
     Ok(MigrationConnection { inner })
-}
-
-/// Opens one provisioning-account connection with the session settings of the pool (DA1).
-///
-/// # Errors
-///
-/// The mapped driver error when the connection cannot be opened or its session settings fail.
-pub async fn open_provisioning(
-    config: &MariaDbConfig,
-) -> Result<ProvisioningConnection, DataError> {
-    let inner = open_single(config, &config.provisioning).await?;
-    Ok(ProvisioningConnection { inner })
 }
 
 /// Opens one connection of `account`, outside the pool, with the session settings.

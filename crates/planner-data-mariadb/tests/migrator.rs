@@ -22,9 +22,10 @@ use planner_domain::time::UtcDateTime;
 use planner_testkit::mariadb::{DbSet, TestMariaDb};
 use schema_support::{
     config, connect, exec, finish_migration, migrate_from, migrator, project,
-    project_at_version_zero, provisioner, root, run_steps, scalar, schema_dump, setup_central,
-    steps_of, table_grants,
+    project_at_version_zero, provisioner, root, run_steps, scalar, schema_dump, sessions_of,
+    setup_central, steps_of, table_grants,
 };
+use sqlx::mysql::MySqlConnection;
 
 /// The `information_schema` dump of `planner` on `set`.
 async fn central_dump(set: &DbSet) -> Vec<String> {
@@ -60,6 +61,46 @@ fn project_dml_step() -> u16 {
         .position(|step| matches!(step, Step::Dml { .. }))
         .expect("project migration 1 has a DML step");
     u16::try_from(index).expect("fits")
+}
+
+#[tokio::test]
+async fn close_ends_the_migration_session_and_every_later_operation_fails() {
+    // architecture.md Startup sequence step 6; database-schema.md Privileges: the migration
+    // connection is closed before requests are accepted.
+    let set = TestMariaDb::fresh_set().await;
+    let mut root = root(&set).await;
+    let user = set.migration.user.clone();
+    let migrator = migrator(&config(&set)).await;
+    setup_central(&migrator).await;
+    assert_eq!(
+        sessions_of_open(&mut root, &user).await,
+        1,
+        "open before the close"
+    );
+
+    migrator.close().await.expect("close");
+    assert_eq!(
+        sessions_of(&mut root, &user).await,
+        0,
+        "no session after the close"
+    );
+    assert!(migrator.inspect(&SchemaTarget::Central).await.is_err());
+    assert!(migrator.bootstrap(UtcDateTime::now()).await.is_err());
+    let step = migrator
+        .run_step(&SchemaTarget::Central, 1, 0, UtcDateTime::now())
+        .await
+        .expect_err("run_step after the close");
+    assert!(step.statement.is_empty() && step.db_error_code.is_none());
+    migrator.close().await.expect("a second close succeeds");
+}
+
+/// The sessions of `user` now, without waiting for them to settle.
+async fn sessions_of_open(root: &mut MySqlConnection, user: &str) -> i64 {
+    sqlx::query_scalar("SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE USER = ?")
+        .bind(user)
+        .fetch_one(&mut *root)
+        .await
+        .expect("count PROCESSLIST sessions")
 }
 
 #[tokio::test]
@@ -631,12 +672,11 @@ async fn provisioned_project_equals_one_migrated_from_migration_1() {
     let migrated = SchemaTarget::Project(project("migrated"));
     migrate_from(&migrator, &migrated, 0).await;
 
-    let provisioner = provisioner(&config).await;
+    let provisioner = provisioner(&config);
     provisioner
         .create(&project("built"), UtcDateTime::now())
         .await
         .expect("create");
-    provisioner.close().await.expect("close");
     let built = SchemaTarget::Project(project("built"));
 
     let mut root = root(&set).await;

@@ -8,7 +8,7 @@
 use planner_data::migrator::{CatalogueKind, ISchemaMigrator, SchemaTarget};
 use planner_data_mariadb::config::{DbAccount, MariaDbConfig};
 use planner_data_mariadb::migrator::SchemaMigrator;
-use planner_data_mariadb::pool::{open_migration, open_provisioning};
+use planner_data_mariadb::pool::open_migration;
 use planner_data_mariadb::provisioner::ProjectProvisioner;
 use planner_domain::time::UtcDateTime;
 use planner_domain::values::ProjectName;
@@ -49,6 +49,26 @@ pub async fn root(set: &DbSet) -> MySqlConnection {
     MySqlConnection::connect(&url)
         .await
         .expect("connect as root")
+}
+
+/// The number of server sessions of `user`, from `information_schema.PROCESSLIST`, once it
+/// has settled: a closed connection's session leaves the list shortly after the client's
+/// `COM_QUIT`, so the count is polled until it is 0, for at most 5 s.
+pub async fn sessions_of(root: &mut MySqlConnection, user: &str) -> i64 {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE USER = ?",
+        )
+        .bind(user)
+        .fetch_one(&mut *root)
+        .await
+        .expect("count PROCESSLIST sessions");
+        if count == 0 || std::time::Instant::now() >= deadline {
+            return count;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
 }
 
 /// Runs `sql` on `conn` (text protocol), panicking on error.
@@ -101,12 +121,9 @@ pub async fn migrator(config: &MariaDbConfig) -> SchemaMigrator {
     SchemaMigrator::new(connection, config)
 }
 
-/// A project provisioner on a new provisioning connection.
-pub async fn provisioner(config: &MariaDbConfig) -> ProjectProvisioner {
-    let connection = open_provisioning(config)
-        .await
-        .expect("open the provisioning connection");
-    ProjectProvisioner::new(connection, config)
+/// A project provisioner of the provisioning account; it opens one connection per operation.
+pub fn provisioner(config: &MariaDbConfig) -> ProjectProvisioner {
+    ProjectProvisioner::new(config)
 }
 
 /// The catalogue kind of `target`.

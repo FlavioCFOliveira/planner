@@ -486,8 +486,9 @@ where
     P: IPhotoStore,
 {
     /// Steps 2–6 of the startup sequence: the instance guard, the central migration, the
-    /// recovery, the project migrations and the version check (architecture.md, Startup
-    /// sequence). The first failure ends the sequence (D22).
+    /// recovery, the project migrations, the version check and the close of the migration
+    /// connection (architecture.md, Startup sequence). The first failure ends the sequence
+    /// (D22).
     async fn startup_steps(&self) -> Result<(), BusinessError> {
         self.acquire_guard().await?;
         let started = Instant::now();
@@ -509,8 +510,27 @@ where
         for target in &targets[1..] {
             self.migrate(target, &mut run).await?;
         }
-        // Step 6: the only schema check of the process lifetime (D23, D24).
-        self.check_versions(&targets, started).await
+        // Step 6: the only schema check of the process lifetime (D23, D24), then the migration
+        // connection is closed. The check reads `schema_version` through the migrator, the only
+        // reader of that table (LA6), so it runs on the migration connection before the close.
+        let checked = self.check_versions(&targets, started).await;
+        self.close_migration().await;
+        checked
+    }
+
+    /// Step 6: closes the migration connection; no later operation of the process uses it
+    /// (architecture.md, Startup sequence; database-schema.md, Privileges).
+    ///
+    /// A close the server does not acknowledge is logged and does not stop the startup: the
+    /// migrator is closed all the same and the connection released (`ISchemaMigrator::close`).
+    async fn close_migration(&self) {
+        if let Err(error) = self.migrator.close().await {
+            tracing::warn!(
+                target: MIGRATION_LOG,
+                error = %error,
+                "the migration connection was not closed cleanly; it is released"
+            );
+        }
     }
 
     /// Step 2: acquires the instance lock and keeps it (A1). Refused when another instance

@@ -7,6 +7,7 @@
 
 mod schema_support;
 
+use planner_data::migrator::ISchemaMigrator;
 use planner_data::provisioner::IProjectProvisioner;
 use planner_domain::time::UtcDateTime;
 use planner_testkit::mariadb::TestMariaDb;
@@ -39,12 +40,11 @@ async fn build_schemas(set: &planner_testkit::mariadb::DbSet) {
     let migrator = migrator(&config).await;
     setup_central(&migrator).await;
     migrator.close().await.expect("close the migrator");
-    let provisioner = provisioner(&config).await;
+    let provisioner = provisioner(&config);
     provisioner
         .create(&project(PROJECT), UtcDateTime::now())
         .await
         .expect("create the project database");
-    provisioner.close().await.expect("close the provisioner");
 }
 
 #[tokio::test]
@@ -211,7 +211,7 @@ async fn provisioner_creates_grants_revokes_and_drops_a_project_database() {
     let mut root = root(&set).await;
     let mut runtime = connect(&set, &set.runtime).await;
     let name = project(PROJECT);
-    let provisioner = provisioner(&config).await;
+    let provisioner = provisioner(&config);
 
     // Create: the database exists and the runtime account holds its table grants.
     provisioner
@@ -259,7 +259,6 @@ async fn provisioner_creates_grants_revokes_and_drops_a_project_database() {
     .await;
     assert_eq!(exists, 0);
     assert_eq!(table_grant_rows(&mut root, PROJECT_DB).await, 0);
-    provisioner.close().await.expect("close the provisioner");
 }
 
 #[tokio::test]
@@ -273,7 +272,7 @@ async fn table_grants_survive_drop_database_without_revoke() {
 
     let mut root = root(&set).await;
     let name = project(PROJECT);
-    let provisioner = provisioner(&config).await;
+    let provisioner = provisioner(&config);
     provisioner
         .create(&name, UtcDateTime::now())
         .await
@@ -282,7 +281,6 @@ async fn table_grants_survive_drop_database_without_revoke() {
     assert_eq!(table_grant_rows(&mut root, PROJECT_DB).await, 13);
     provisioner.revoke_grants(&name).await.expect("revoke");
     assert_eq!(table_grant_rows(&mut root, PROJECT_DB).await, 0);
-    provisioner.close().await.expect("close the provisioner");
 }
 
 /// The database-level privileges of `user`@`host`, as `(database, privilege, grantable)`

@@ -1,6 +1,7 @@
 //! Fake of `ISchemaMigrator`: the schema facts of each database, kept in a [`FakeData`].
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use planner_data::error::DataError;
@@ -31,6 +32,9 @@ use super::{FakeBackend, FakeData, Faults, other};
 ///   `step = step + 1` and `applieddt` = `at`. `complete_migration` sets
 ///   `version + 1`, `step = 0` and the row `status = 'applied'`, `finishdt` = `at`.
 ///   `record_failure` sets the row `status = 'failed'`, `last_error` = `summary`.
+/// * `close` marks the migration connection closed, shared by every clone
+///   ([`FakeSchemaMigrator::is_closed`]); every later call other than `catalogue` and `close`
+///   fails with `DataError::Other` (`run_step`: a [`MigrationStepError`] with that message).
 #[derive(Debug, Clone)]
 pub struct FakeSchemaMigrator {
     data: FakeData,
@@ -38,6 +42,7 @@ pub struct FakeSchemaMigrator {
     project: CatalogueDescription,
     faults: Faults,
     step_faults: Arc<Mutex<VecDeque<MigrationStepError>>>,
+    closed: Arc<AtomicBool>,
 }
 
 impl FakeSchemaMigrator {
@@ -54,6 +59,7 @@ impl FakeSchemaMigrator {
             project,
             faults: Faults::default(),
             step_faults: Arc::default(),
+            closed: Arc::default(),
         }
     }
 
@@ -69,6 +75,21 @@ impl FakeSchemaMigrator {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push_back(error);
+    }
+
+    /// Whether `close` has been called on this migrator or a clone of it.
+    #[must_use]
+    pub fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::Acquire)
+    }
+
+    /// The error of a call after `close`.
+    fn check_open(&self) -> Result<(), DataError> {
+        if self.is_closed() {
+            Err(other("the migration connection is closed"))
+        } else {
+            Ok(())
+        }
     }
 
     fn catalogue_of(&self, target: &SchemaTarget) -> &CatalogueDescription {
@@ -89,6 +110,7 @@ impl FakeSchemaMigrator {
             &planner_data::migrator::MigrationDescription,
         ) -> Result<R, DataError>,
     ) -> Result<R, DataError> {
+        self.check_open()?;
         let description = self
             .catalogue_of(target)
             .migrations
@@ -137,6 +159,7 @@ fn row_mut(
 impl ISchemaMigrator<FakeBackend> for FakeSchemaMigrator {
     async fn inspect(&self, target: &SchemaTarget) -> Result<SchemaState, DataError> {
         self.faults.check()?;
+        self.check_open()?;
         self.data.read(None, |state| {
             Ok(match target {
                 SchemaTarget::Central => state.central_schema.clone(),
@@ -150,6 +173,7 @@ impl ISchemaMigrator<FakeBackend> for FakeSchemaMigrator {
 
     async fn bootstrap(&self, at: UtcDateTime) -> Result<(), DataError> {
         self.faults.check()?;
+        self.check_open()?;
         self.data.write(None, |state| {
             if !matches!(state.central_schema, SchemaState::Versioned(_)) {
                 state.central_schema = SchemaState::Versioned(VersionedSchema {
@@ -264,5 +288,12 @@ impl ISchemaMigrator<FakeBackend> for FakeSchemaMigrator {
             row.last_error = Some(summary.to_owned());
             Ok(())
         })
+    }
+
+    async fn close(&self) -> Result<(), DataError> {
+        self.faults.check()?;
+        // Release: a reader that sees the flag also sees every call made before the close.
+        self.closed.store(true, Ordering::Release);
+        Ok(())
     }
 }

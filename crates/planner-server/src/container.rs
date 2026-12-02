@@ -49,7 +49,7 @@ use planner_data_mariadb::backend::{DataSource, MariaDb};
 use planner_data_mariadb::config::{DbAccount, MariaDbConfig, SslMode};
 use planner_data_mariadb::guard::InstanceGuard;
 use planner_data_mariadb::migrator::SchemaMigrator;
-use planner_data_mariadb::pool::{RuntimePool, lazy_pool, open_migration, open_provisioning};
+use planner_data_mariadb::pool::{RuntimePool, lazy_pool, open_migration};
 use planner_data_mariadb::provisioner::ProjectProvisioner;
 use planner_data_mariadb::repositories::{central, project};
 use planner_web::http::p1_client_address::TrustedProxies;
@@ -172,8 +172,9 @@ impl fmt::Debug for Container {
 }
 
 impl Container {
-    /// Builds the graph from `config`. Opens the migration and provisioning connections; opens
-    /// no pool connection (module documentation, Order).
+    /// Builds the graph from `config`. Opens the migration connection, which the Maintenance
+    /// unit closes at startup step 6; opens no provisioning connection (the provisioner opens
+    /// one per operation) and no pool connection (module documentation, Order).
     ///
     /// # Errors
     ///
@@ -192,11 +193,8 @@ impl Container {
             cause: e.to_string(),
         })?;
         let migrator = Arc::new(SchemaMigrator::new(migration, &db));
-        let provisioning = open_provisioning(&db).await.map_err(|e| ContainerError {
-            component: "provisioning connection",
-            cause: e.to_string(),
-        })?;
-        let provisioner = Arc::new(ProjectProvisioner::new(provisioning, &db));
+        // The provisioner opens a short-lived connection per operation (DA1): none here.
+        let provisioner = Arc::new(ProjectProvisioner::new(&db));
 
         // Step 4 onwards: the pool (lazy) and everything over it.
         let pool = lazy_pool(&db);

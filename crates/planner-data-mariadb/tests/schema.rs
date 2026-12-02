@@ -25,7 +25,7 @@ use planner_data_mariadb::catalogue::{
 };
 use planner_data_mariadb::config::{DbAccount, MariaDbConfig};
 use planner_data_mariadb::migrator::SchemaMigrator;
-use planner_data_mariadb::pool::{open_migration, open_provisioning};
+use planner_data_mariadb::pool::open_migration;
 use planner_data_mariadb::provisioner::ProjectProvisioner;
 use planner_domain::time::UtcDateTime;
 use planner_domain::values::ProjectName;
@@ -202,17 +202,11 @@ async fn migrate_central(config: &MariaDbConfig) {
 /// Builds `planner_<name>` through `ProjectProvisioner` (Project creation).
 async fn provision(config: &MariaDbConfig, name: &str) {
     let project = ProjectName::new(name).expect("valid project name");
-    let provisioner = ProjectProvisioner::new(
-        open_provisioning(config)
-            .await
-            .expect("provisioning connection"),
-        config,
-    );
+    let provisioner = ProjectProvisioner::new(config);
     provisioner
         .create(&project, UtcDateTime::now())
         .await
         .unwrap_or_else(|error| panic!("provision {name}: {error}"));
-    provisioner.close().await.expect("close provisioner");
 }
 
 /// A connection of the migration account (it may write every table, including the bookkeeping

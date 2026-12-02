@@ -24,7 +24,6 @@ use std::env;
 use std::error::Error;
 
 use planner_data::provisioner::IProjectProvisioner;
-use planner_data_mariadb::pool::open_provisioning;
 use planner_data_mariadb::provisioner::ProjectProvisioner;
 use planner_domain::time::UtcDateTime;
 use planner_domain::values::ProjectName;
@@ -47,10 +46,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
     };
 
     let config = support::config_from_env()?;
-    let provisioner = ProjectProvisioner::new(open_provisioning(&config).await?, &config);
-    let result = run(&provisioner, &project, create).await;
-    provisioner.close().await?;
-    result
+    let provisioner = ProjectProvisioner::new(&config);
+    run(&provisioner, &project, create).await
 }
 
 /// Drops the project database of `project`, then, when `create`, builds it afresh.

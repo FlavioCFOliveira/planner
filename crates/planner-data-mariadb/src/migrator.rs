@@ -45,14 +45,15 @@ const SCHEMA_MIGRATIONS_TABLE: &str = "schema_migrations";
 /// The schema migrator over one migration connection (DA1).
 ///
 /// The connection is serialised by an async mutex: the trait takes `&self`, and the Maintenance
-/// unit calls the operations one after the other.
+/// unit calls the operations one after the other. [`ISchemaMigrator::close`] takes it out and
+/// closes it (architecture.md, Startup sequence, step 6); every later operation fails.
 ///
 /// `run_step` on a migration or step that is not in the catalogue of the target issues no
 /// statement and returns a [`MigrationStepError`] with an empty `statement`, no driver code and
 /// no `step_kind` (a step that does not exist has no kind; the message says so).
 #[derive(Debug)]
 pub struct SchemaMigrator {
-    connection: Mutex<MigrationConnection>,
+    connection: Mutex<Option<MigrationConnection>>,
     runtime_user: String,
     runtime_host: String,
     central: CatalogueDescription,
@@ -65,21 +66,12 @@ impl SchemaMigrator {
     #[must_use]
     pub fn new(connection: MigrationConnection, config: &MariaDbConfig) -> Self {
         Self {
-            connection: Mutex::new(connection),
+            connection: Mutex::new(Some(connection)),
             runtime_user: config.runtime.user.clone(),
             runtime_host: config.runtime_host.clone(),
             central: describe(CENTRAL_CATALOGUE, CENTRAL_SCHEMA_VERSION),
             project: describe(PROJECT_CATALOGUE, PROJECT_SCHEMA_VERSION),
         }
-    }
-
-    /// Closes the migration connection (architecture.md Startup sequence step 6).
-    ///
-    /// # Errors
-    ///
-    /// The mapped driver error when the server does not acknowledge the close.
-    pub async fn close(self) -> Result<(), DataError> {
-        self.connection.into_inner().close().await
     }
 }
 
@@ -87,7 +79,7 @@ impl ISchemaMigrator<MariaDb> for SchemaMigrator {
     async fn inspect(&self, target: &SchemaTarget) -> Result<SchemaState, DataError> {
         let database = database_name(target);
         let mut guard = self.connection.lock().await;
-        let conn = guard.inner_mut();
+        let conn = open(&mut guard)?;
 
         let exists: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = ?",
@@ -150,7 +142,7 @@ impl ISchemaMigrator<MariaDb> for SchemaMigrator {
     async fn bootstrap(&self, at: UtcDateTime) -> Result<(), DataError> {
         let database = database_name(&SchemaTarget::Central);
         let mut guard = self.connection.lock().await;
-        let conn = guard.inner_mut();
+        let conn = open(&mut guard)?;
         // D26 order: both tables first, the row last, so "tables without a row" always means a
         // bootstrap in progress.
         for statement in bookkeeping_tables(&database) {
@@ -189,7 +181,7 @@ impl ISchemaMigrator<MariaDb> for SchemaMigrator {
         let checksum = entry.checksum_hex();
         check_history_row(history_rules(target), entry, &checksum, at)?;
         let mut guard = self.connection.lock().await;
-        let mut tx = guard.inner_mut().begin().await.map_err(map_error)?;
+        let mut tx = open(&mut guard)?.begin().await.map_err(map_error)?;
         sqlx::query(AssertSqlSafe(format!(
             "INSERT INTO `{database}`.`schema_migrations` \
              (version, name, app_version, checksum, kind, status, attempts, startdt) \
@@ -254,7 +246,8 @@ impl ISchemaMigrator<MariaDb> for SchemaMigrator {
 
         let database = database_name(target);
         let mut guard = self.connection.lock().await;
-        let conn = guard.inner_mut();
+        let conn = open(&mut guard)
+            .map_err(|error| at_step.error(String::new(), None, error.to_string()))?;
         match definition {
             Step::Ddl {
                 guard: ddl_guard, ..
@@ -323,7 +316,7 @@ impl ISchemaMigrator<MariaDb> for SchemaMigrator {
         let entry = find_migration(target, migration).ok_or_else(|| unknown(target, migration))?;
         let steps = step_count(entry);
         let mut guard = self.connection.lock().await;
-        let mut tx = guard.inner_mut().begin().await.map_err(map_error)?;
+        let mut tx = open(&mut guard)?.begin().await.map_err(map_error)?;
         let version = sqlx::query(AssertSqlSafe(format!(
             "UPDATE `{database}`.`schema_version` \
              SET version = version + 1, step = 0, applieddt = ? \
@@ -375,7 +368,7 @@ impl ISchemaMigrator<MariaDb> for SchemaMigrator {
         validation::check(rules, "last_error", Value::Text(summary))?;
         let mut guard = self.connection.lock().await;
         // D21: a new transaction, after run_step rolled back its own.
-        let mut tx = guard.inner_mut().begin().await.map_err(map_error)?;
+        let mut tx = open(&mut guard)?.begin().await.map_err(map_error)?;
         let result = sqlx::query(AssertSqlSafe(format!(
             "UPDATE `{database}`.`schema_migrations` SET status = 'failed', last_error = ? \
              WHERE version = ?"
@@ -391,6 +384,23 @@ impl ISchemaMigrator<MariaDb> for SchemaMigrator {
         }
         tx.commit().await.map_err(map_error)
     }
+
+    async fn close(&self) -> Result<(), DataError> {
+        // Taken out first: the migrator is closed even when the server does not acknowledge
+        // the close, and dropping the connection releases it.
+        let connection = self.connection.lock().await.take();
+        match connection {
+            Some(connection) => connection.close().await,
+            None => Ok(()),
+        }
+    }
+}
+
+/// The open migration connection in `slot`, or the error of a closed migrator.
+fn open(slot: &mut Option<MigrationConnection>) -> Result<&mut MySqlConnection, DataError> {
+    slot.as_mut()
+        .map(MigrationConnection::inner_mut)
+        .ok_or_else(|| DataError::Other(Box::new(ConnectionClosed)))
 }
 
 /// The database name of `target`: `planner` or `planner_<project>` (DA2). A project name is a
@@ -757,6 +767,18 @@ impl fmt::Display for StateMismatch {
 }
 
 impl Error for StateMismatch {}
+
+/// An operation called after [`ISchemaMigrator::close`].
+#[derive(Debug)]
+struct ConnectionClosed;
+
+impl fmt::Display for ConnectionClosed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("the migration connection is closed")
+    }
+}
+
+impl Error for ConnectionClosed {}
 
 #[cfg(test)]
 mod tests {

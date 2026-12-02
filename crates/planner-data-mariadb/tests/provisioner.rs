@@ -17,8 +17,8 @@ use planner_data_mariadb::catalogue::{
 use planner_domain::time::UtcDateTime;
 use planner_testkit::mariadb::{DbSet, TestMariaDb};
 use schema_support::{
-    config, connect, exec, migrator, project, provisioner, root, schema_dump, setup_central,
-    table_grant_rows, table_grants,
+    config, connect, exec, migrator, project, provisioner, root, schema_dump, sessions_of,
+    setup_central, table_grant_rows, table_grants,
 };
 use sqlx::AssertSqlSafe;
 use sqlx::mysql::MySqlConnection;
@@ -87,12 +87,11 @@ async fn exists(root: &mut MySqlConnection, database: &str) -> bool {
 async fn created_project_is_at_the_expected_version_with_baseline_rows_settings_and_grants() {
     let set = set_with_central().await;
     let config = config(&set);
-    let provisioner = provisioner(&config).await;
+    let provisioner = provisioner(&config);
     provisioner
         .create(&project("alpha"), at(0))
         .await
         .expect("create");
-    provisioner.close().await.expect("close");
 
     let migrator = migrator(&config).await;
     let SchemaState::Versioned(schema) = migrator
@@ -190,7 +189,7 @@ async fn create_revoke_and_drop_twice_each_leave_the_same_state() {
     let config = config(&set);
     let name = project("beta");
     let mut root = root(&set).await;
-    let provisioner = provisioner(&config).await;
+    let provisioner = provisioner(&config);
 
     provisioner.create(&name, at(0)).await.expect("create");
     let dump = schema_dump(&mut root, "planner_beta", &set.runtime.user).await;
@@ -225,7 +224,6 @@ async fn create_revoke_and_drop_twice_each_leave_the_same_state() {
         .await
         .expect("revoke after drop");
     assert_eq!(table_grant_rows(&mut root, "planner_beta").await, 0);
-    provisioner.close().await.expect("close");
 
     let migrator = migrator(&config).await;
     assert_eq!(
@@ -238,11 +236,58 @@ async fn create_revoke_and_drop_twice_each_leave_the_same_state() {
 }
 
 #[tokio::test]
+async fn no_provisioning_connection_is_held_after_an_operation() {
+    // DA1; database-schema.md Privileges: a provisioning connection is opened for each sequence
+    // and closed after it, so none is held between sequences or left to the idle timeout.
+    let set = set_with_central().await;
+    let config = config(&set);
+    let mut root = root(&set).await;
+    let user = set.provisioning.user.clone();
+    let name = project("gamma");
+
+    let provisioner = provisioner(&config);
+    assert_eq!(sessions_of(&mut root, &user).await, 0, "none when built");
+
+    // Creation sequence.
+    provisioner.create(&name, at(0)).await.expect("create");
+    assert_eq!(sessions_of(&mut root, &user).await, 0, "none after create");
+    assert!(exists(&mut root, "planner_gamma").await);
+
+    // Deletion sequence (and the recovery's): revoke, then drop.
+    provisioner.revoke_grants(&name).await.expect("revoke");
+    assert_eq!(sessions_of(&mut root, &user).await, 0, "none after revoke");
+    provisioner.drop_database(&name).await.expect("drop");
+    assert_eq!(sessions_of(&mut root, &user).await, 0, "none after drop");
+    assert!(!exists(&mut root, "planner_gamma").await);
+
+    // A failed operation releases its connection too: the account loses `DROP`, so the drop
+    // of an existing database is refused by the server.
+    provisioner
+        .create(&name, at(1))
+        .await
+        .expect("create again");
+    exec(
+        &mut root,
+        &format!(
+            "REVOKE DROP ON `planner\\_%`.* FROM '{user}'@'{}'",
+            set.account_host
+        ),
+    )
+    .await;
+    assert!(provisioner.drop_database(&name).await.is_err());
+    assert_eq!(
+        sessions_of(&mut root, &user).await,
+        0,
+        "none after a failure"
+    );
+}
+
+#[tokio::test]
 async fn create_after_a_partial_create_completes_the_database() {
     let set = set_with_central().await;
     let config = config(&set);
     let mut root = root(&set).await;
-    let provisioner = provisioner(&config).await;
+    let provisioner = provisioner(&config);
 
     // The reference: one uninterrupted create.
     provisioner
@@ -301,5 +346,4 @@ async fn create_after_a_partial_create_completes_the_database() {
         reference
     );
     assert_eq!(rows(&mut root, "planner_partial").await, reference_rows);
-    provisioner.close().await.expect("close");
 }
