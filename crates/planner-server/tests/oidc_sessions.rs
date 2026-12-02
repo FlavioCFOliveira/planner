@@ -1281,9 +1281,9 @@ async fn prelogin_cookie_expired_refused() {
 }
 
 /// Pre-login cookie reuse: the callback that completes a login expires the cookie in its
-/// response (security.md, OIDC login step 3: "used once"); presenting the same cookie again
-/// with the same callback is refused and opens no session (the code is spent at the
-/// provider: 503 `AUTH_IDP_UNAVAILABLE`, an invalid token response).
+/// response (security.md, OIDC login step 3); presenting the same cookie again with the same
+/// callback is refused with 400 `AUTH_LOGIN_INVALID` before the provider is called and opens
+/// no session (security.md › Pre-login cookie, Single use).
 #[tokio::test(flavor = "multi_thread")]
 async fn prelogin_cookie_reused_refused() {
     let kc = TestKeycloak::shared().await;
@@ -1297,12 +1297,7 @@ async fn prelogin_cookie_reused_refused() {
 
     let replay = callback(&server, Some(&started.prelogin), &query).await;
     assert!(set_cookie(&replay, SESSION_COOKIE).is_none());
-    let cookies = assert_refusal(
-        replay,
-        StatusCode::SERVICE_UNAVAILABLE,
-        "AUTH_IDP_UNAVAILABLE",
-    )
-    .await;
+    let cookies = assert_refusal(replay, StatusCode::BAD_REQUEST, "AUTH_LOGIN_INVALID").await;
     assert_login_cookie_expired(&cookies);
     assert_eq!(session_count(&server, ana.id).await, 1);
 
