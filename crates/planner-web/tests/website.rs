@@ -1,0 +1,1926 @@
+//! WEBSITE route tests (task #125; testing.md, Layer tests: Presentation; LA16).
+//!
+//! `planner_web::router()` over the `planner-testkit` contract fakes (#175): every WEBSITE
+//! route renders from the business outputs and maps refusals, with the transport checks and
+//! headers of the specification and no rule of its own (web-api.md W7, WEBSITE routes;
+//! security.md WEBSITE sessions, CSRF, Pre-login cookie, Content Security Policy, CLI tokens;
+//! layered-architecture.md P2, P4, P5, P8, LA16, LA29).
+
+mod common;
+mod harness;
+
+use std::time::Duration;
+
+use axum::body::Body;
+use axum::http::{Method, StatusCode};
+use harness::{
+    App, CSRF, ORIGIN, PendingBody, Req, Resp, SESSION, SlowServices, TEXT_HTML, assert_csp,
+    assert_no_operation, assert_no_store_absent, cookie_attributes, cookie_value, error, key,
+    photo_len_for_total, session_caller,
+};
+use planner_business_contracts::dto::{LoginCallbackInput, LoginRedirect, LoginSession};
+use planner_business_contracts::error::{BusinessError, Code, ErrorKind, FieldCode, FieldError};
+use planner_business_contracts::services::registry::IServices;
+use planner_testkit::services::FakeServices;
+use planner_web::http::p2_rate_limit::RateLimitConfig;
+
+/// The challenge of an unauthenticated WEBSITE request (security.md, WEBSITE sessions).
+const SESSION_CHALLENGE: &str = r#"Session realm="planner""#;
+
+/// The rate limits with the general (`ip`) or login bucket at burst 1.
+fn burst_one(login: bool) -> RateLimitConfig {
+    let one = std::num::NonZeroU32::MIN;
+    let mut config = RateLimitConfig::default();
+    if login {
+        config.login_per_min = one;
+        config.login_burst = one;
+    } else {
+        config.ip_rps = one;
+        config.ip_burst = one;
+    }
+    config
+}
+
+/// Asserts a rendered HTML response with `status`, the SE7 header and no `no-store`.
+fn assert_html(response: &Resp, status: StatusCode, what: &str) {
+    assert_eq!(response.status, status, "{what}: {}", response.text());
+    assert_eq!(response.header("content-type"), Some(TEXT_HTML), "{what}");
+    assert_csp(response, what);
+    assert_no_store_absent(response, what);
+}
+
+// ---------------------------------------------------------------------------------------------
+// GET routes (W7)
+// ---------------------------------------------------------------------------------------------
+
+/// Page or fragment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Shape {
+    Page,
+    Fragment,
+}
+
+/// Every W7 `GET` route: path, shape, a key text of its rendered fixture, paged (`Vary`).
+const GET_ROUTES: &[(&str, Shape, &str, bool)] = &[
+    ("/", Shape::Page, "website", true),
+    ("/projects", Shape::Page, "website", true),
+    ("/projects/demo", Shape::Page, "The planner project.", false),
+    (
+        "/projects/demo/edit",
+        Shape::Fragment,
+        "id=\"project-desc\"",
+        false,
+    ),
+    (
+        "/projects/demo/members",
+        Shape::Page,
+        "id=\"member-rows\"",
+        true,
+    ),
+    (
+        "/projects/demo/user-search?q=ri",
+        Shape::Fragment,
+        "Rita Lopes",
+        false,
+    ),
+    (
+        "/projects/demo/workitems",
+        Shape::Page,
+        "id=\"wi-rows\"",
+        true,
+    ),
+    (
+        "/projects/demo/workitems/new",
+        Shape::Fragment,
+        "id=\"wi-title\"",
+        false,
+    ),
+    (
+        "/projects/demo/workitems/10",
+        Shape::Page,
+        "id=\"wi-summary\"",
+        false,
+    ),
+    (
+        "/projects/demo/workitems/10/edit",
+        Shape::Fragment,
+        "id=\"wi-title\"",
+        false,
+    ),
+    (
+        "/projects/demo/workitems/10/comments",
+        Shape::Fragment,
+        "Use the authorization code flow.",
+        false,
+    ),
+    (
+        "/projects/demo/workitems/10/comments/new",
+        Shape::Fragment,
+        "id=\"comment-text\"",
+        false,
+    ),
+    (
+        "/projects/demo/comments/1",
+        Shape::Fragment,
+        "Use the authorization code flow.",
+        false,
+    ),
+    (
+        "/projects/demo/comments/1/edit",
+        Shape::Fragment,
+        "Use the authorization code flow.",
+        false,
+    ),
+    ("/projects/demo/tags", Shape::Page, "id=\"tag-rows\"", true),
+    (
+        "/projects/demo/tags/new",
+        Shape::Fragment,
+        "id=\"tag-name\"",
+        false,
+    ),
+    ("/projects/demo/tags/2", Shape::Fragment, "priority", false),
+    (
+        "/projects/demo/tags/2/edit",
+        Shape::Fragment,
+        "id=\"tag-name\"",
+        false,
+    ),
+    (
+        "/projects/demo/sprints",
+        Shape::Page,
+        "id=\"sprint-rows\"",
+        true,
+    ),
+    (
+        "/projects/demo/sprints/new",
+        Shape::Fragment,
+        "id=\"sprint-name\"",
+        false,
+    ),
+    ("/projects/demo/sprints/3", Shape::Page, "Sprint 3", false),
+    (
+        "/projects/demo/sprints/3/edit",
+        Shape::Fragment,
+        "id=\"sprint-name\"",
+        false,
+    ),
+    (
+        "/projects/demo/releases",
+        Shape::Page,
+        "id=\"release-rows\"",
+        true,
+    ),
+    (
+        "/projects/demo/releases/new",
+        Shape::Fragment,
+        "id=\"release-name\"",
+        false,
+    ),
+    ("/projects/demo/releases/1", Shape::Page, "1.0.0", false),
+    (
+        "/projects/demo/releases/1/edit",
+        Shape::Fragment,
+        "id=\"release-name\"",
+        false,
+    ),
+    (
+        "/projects/demo/boards",
+        Shape::Page,
+        "id=\"board-list\"",
+        true,
+    ),
+    (
+        "/projects/demo/boards/new",
+        Shape::Fragment,
+        "id=\"board-new-name\"",
+        false,
+    ),
+    ("/projects/demo/boards/1", Shape::Page, "Delivery", false),
+    (
+        "/projects/demo/boards/1/edit",
+        Shape::Fragment,
+        "Delivery",
+        false,
+    ),
+    (
+        "/projects/demo/boards/1/columns/1/cards",
+        Shape::Fragment,
+        "Sign-in with the identity provider",
+        false,
+    ),
+    (
+        "/projects/demo/gantt",
+        Shape::Page,
+        "Sign-in with the identity provider",
+        false,
+    ),
+    ("/projects/demo/audit", Shape::Page, "Ana Silva", true),
+    ("/users/3", Shape::Fragment, "Rui Costa", false),
+    ("/profile", Shape::Page, "ana@example.com", false),
+    (
+        "/profile/edit",
+        Shape::Fragment,
+        "id=\"profile-email\"",
+        false,
+    ),
+    ("/tokens", Shape::Page, "id=\"token-rows\"", true),
+    (
+        "/tokens/new",
+        Shape::Fragment,
+        "id=\"token-deviceid\"",
+        false,
+    ),
+    (
+        "/admin/projects",
+        Shape::Page,
+        "id=\"admin-project-rows\"",
+        true,
+    ),
+    (
+        "/admin/projects/new",
+        Shape::Fragment,
+        "id=\"admin-project-name\"",
+        false,
+    ),
+    (
+        "/admin/user-search?q=ri",
+        Shape::Fragment,
+        "Rita Lopes",
+        false,
+    ),
+    ("/admin/users", Shape::Page, "Admin", true),
+    ("/admin/users/3", Shape::Page, "ana@example.com", false),
+    (
+        "/admin/users/3/edit",
+        Shape::Fragment,
+        "id=\"profile-email\"",
+        false,
+    ),
+    ("/admin/audit", Shape::Page, "Ana Silva", true),
+];
+
+#[tokio::test]
+async fn every_get_route_renders_for_a_session() {
+    for &(path, shape, key_text, paged) in GET_ROUTES {
+        let app = App::scripted();
+        let response = app.send(Req::get(path).session()).await;
+        assert_html(&response, StatusCode::OK, path);
+        assert_eq!(response.is_page(), shape == Shape::Page, "{path}");
+        assert!(
+            response.text().contains(key_text),
+            "{path}: `{key_text}` missing from {}",
+            response.text()
+        );
+        let vary = response.headers_all("vary");
+        assert_eq!(
+            vary.iter().any(|v| v.contains("HX-Request")),
+            paged,
+            "{path}: Vary {vary:?}"
+        );
+        // The session cookie reaches the Authentication unit as sent.
+        assert_eq!(
+            app.services.authentication().authenticate_session.calls(),
+            vec![(Some(SESSION.to_owned()),)],
+            "{path}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_user_photo_is_webp_or_a_bare_404() {
+    let app = App::scripted();
+    let response = app.send(Req::get("/users/3/photo").session()).await;
+    assert_eq!(response.status, StatusCode::OK);
+    assert_eq!(response.header("content-type"), Some("image/webp"));
+    assert_eq!(&response.body[..], b"RIFF....WEBP");
+    assert_csp(&response, "photo");
+
+    app.services.identity().user_photo.push_ok(None);
+    let response = app.send(Req::get("/users/3/photo").session()).await;
+    assert_eq!(response.status, StatusCode::NOT_FOUND);
+    assert_csp(&response, "photo 404");
+}
+
+#[tokio::test]
+async fn a_flag_set_false_hides_its_control() {
+    // LA29: ProjectContext.can_manage_settings drives the description's edit control.
+    for can_manage in [true, false] {
+        let app = App::scripted();
+        let world = common::World::new(common::Variant::Typical);
+        let mut project = world.project.clone();
+        project.can_manage_settings = can_manage;
+        app.services.projects().project_context.push_ok(project);
+        let response = app.send(Req::get("/projects/demo").session()).await;
+        assert_eq!(response.status, StatusCode::OK);
+        assert_eq!(
+            response.text().contains("hx-get=\"/projects/demo/edit\""),
+            can_manage,
+            "can_manage_settings = {can_manage}"
+        );
+    }
+    // WorkItemDetail.can_close drives the close control.
+    for can_close in [true, false] {
+        let app = App::scripted();
+        let mut detail = common::World::new(common::Variant::Typical).detail;
+        detail.can_close = can_close;
+        app.services.work_items().get_work_item.push_ok(detail);
+        let response = app
+            .send(Req::get("/projects/demo/workitems/10").session())
+            .await;
+        assert_eq!(response.status, StatusCode::OK);
+        assert_eq!(
+            response
+                .text()
+                .contains("/projects/demo/workitems/10/close"),
+            can_close,
+            "can_close = {can_close}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn paged_pages_answer_htmx_with_after_with_the_rows_fragment() {
+    // The audit pages page with plain links (#111 DECISION) and always render the page.
+    for &(path, _, _, paged) in GET_ROUTES {
+        if !paged || path.ends_with("/audit") {
+            continue;
+        }
+        let app = App::scripted();
+        let separator = if path.contains('?') { '&' } else { '?' };
+        let response = app
+            .send(
+                Req::get(&format!("{path}{separator}after=1"))
+                    .session()
+                    .htmx(),
+            )
+            .await;
+        assert_html(&response, StatusCode::OK, path);
+        assert!(
+            !response.is_page(),
+            "{path}: the rows fragment, not the page"
+        );
+        assert!(
+            response
+                .headers_all("vary")
+                .iter()
+                .any(|v| v.contains("HX-Request")),
+            "{path}"
+        );
+        // Without after, an htmx request still gets the page.
+        let response = app.send(Req::get(path).session().htmx()).await;
+        assert!(response.is_page(), "{path} without after");
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Write routes (W7 Write responses, Refusals)
+// ---------------------------------------------------------------------------------------------
+
+/// The W7 success response of a write.
+#[derive(Debug, Clone, Copy)]
+enum Expect {
+    /// 200 with a fragment containing the text.
+    Fragment(&'static str),
+    /// 200 with an empty body.
+    Empty,
+    /// 204 without a body.
+    NoContent,
+    /// 200 with `HX-Redirect` to the path and an empty body.
+    Redirect(&'static str),
+}
+
+/// Makes the route's operation refuse with the given error.
+type Fail = fn(&FakeServices, BusinessError);
+
+/// A write route: method, path, form body, success response, operation refusal.
+struct Write {
+    method: Method,
+    path: &'static str,
+    form: &'static str,
+    expect: Expect,
+    fail: Fail,
+}
+
+/// The photo body marker: the route sends `multipart/form-data`.
+const PHOTO: &str = "<photo>";
+
+#[allow(clippy::too_many_lines, reason = "one entry per W7 write route")]
+fn write_routes() -> Vec<Write> {
+    use Expect::{Empty, Fragment, NoContent, Redirect};
+    let w = |method: Method, path, form, expect, fail: Fail| Write {
+        method,
+        path,
+        form,
+        expect,
+        fail,
+    };
+    vec![
+        w(
+            Method::PATCH,
+            "/projects/demo",
+            "desc=New",
+            Fragment("The planner project."),
+            |s, e| {
+                s.projects().update_settings.push_err(e);
+            },
+        ),
+        w(
+            Method::POST,
+            "/projects/demo/members",
+            "user=3&role=member",
+            Fragment("Rui Costa"),
+            |s, e| {
+                s.access().add_member.push_err(e);
+            },
+        ),
+        w(
+            Method::PATCH,
+            "/projects/demo/members/3",
+            "role=owner",
+            Fragment("Rui Costa"),
+            |s, e| {
+                s.access().update_member.push_err(e);
+            },
+        ),
+        w(
+            Method::DELETE,
+            "/projects/demo/members/3",
+            "",
+            Empty,
+            |s, e| {
+                s.access().remove_member.push_err(e);
+            },
+        ),
+        w(
+            Method::POST,
+            "/projects/demo/workitems",
+            "kind=defect&title=T",
+            Fragment("Logout keeps the session"),
+            |s, e| {
+                s.work_items().create_work_item.push_err(e);
+            },
+        ),
+        w(
+            Method::PATCH,
+            "/projects/demo/workitems/10",
+            "title=T&sprint=",
+            Fragment("id=\"wi-summary\""),
+            |s, e| {
+                s.work_items().update_work_item.push_err(e);
+            },
+        ),
+        w(
+            Method::DELETE,
+            "/projects/demo/workitems/10",
+            "",
+            Empty,
+            |s, e| {
+                s.work_items().delete_work_item.push_err(e);
+            },
+        ),
+        w(
+            Method::POST,
+            "/projects/demo/workitems/10/close",
+            "",
+            Fragment("id=\"wi-summary\""),
+            |s, e| {
+                s.work_items().close_work_item.push_err(e);
+            },
+        ),
+        w(
+            Method::POST,
+            "/projects/demo/workitems/10/reopen",
+            "",
+            Fragment("id=\"wi-summary\""),
+            |s, e| {
+                s.work_items().reopen_work_item.push_err(e);
+            },
+        ),
+        w(
+            Method::PUT,
+            "/projects/demo/workitems/10/tags/1",
+            "",
+            Fragment("bug"),
+            |s, e| {
+                s.work_items().apply_tag.push_err(e);
+            },
+        ),
+        w(
+            Method::DELETE,
+            "/projects/demo/workitems/10/tags/1",
+            "",
+            Fragment("bug"),
+            |s, e| {
+                s.work_items().remove_tag.push_err(e);
+            },
+        ),
+        // #108: blocking links carry `shown` (web-api.md, Blocking-link requests).
+        w(
+            Method::PUT,
+            "/projects/demo/workitems/12/blocks/10",
+            "shown=10",
+            Fragment("class=\"wi-blocks\""),
+            |s, e| {
+                s.work_items().add_blocking.push_err(e);
+            },
+        ),
+        w(
+            Method::DELETE,
+            "/projects/demo/workitems/12/blocks/10?shown=10",
+            "",
+            Fragment("class=\"wi-blocks\""),
+            |s, e| {
+                s.work_items().remove_blocking.push_err(e);
+            },
+        ),
+        w(
+            Method::POST,
+            "/projects/demo/workitems/10/comments",
+            "kind=decision&text=T",
+            Fragment("Use the authorization code flow."),
+            |s, e| {
+                s.comments().create_comment.push_err(e);
+            },
+        ),
+        w(
+            Method::PATCH,
+            "/projects/demo/comments/1",
+            "text=T",
+            Fragment("Use the authorization code flow."),
+            |s, e| {
+                s.comments().update_comment.push_err(e);
+            },
+        ),
+        w(
+            Method::DELETE,
+            "/projects/demo/comments/1",
+            "",
+            Empty,
+            |s, e| {
+                s.comments().delete_comment.push_err(e);
+            },
+        ),
+        w(
+            Method::POST,
+            "/projects/demo/tags",
+            "name=priority&value=high",
+            Fragment("priority"),
+            |s, e| {
+                s.tags().create_tag.push_err(e);
+            },
+        ),
+        w(
+            Method::PATCH,
+            "/projects/demo/tags/2",
+            "desc=",
+            Fragment("priority"),
+            |s, e| {
+                s.tags().update_tag.push_err(e);
+            },
+        ),
+        w(
+            Method::DELETE,
+            "/projects/demo/tags/2",
+            "",
+            Empty,
+            |s, e| {
+                s.tags().delete_tag.push_err(e);
+            },
+        ),
+        w(
+            Method::POST,
+            "/projects/demo/sprints",
+            "name=S&startdt=2026-12-01&enddt=2026-12-14",
+            Fragment("Sprint 3"),
+            |s, e| {
+                s.sprints().create_sprint.push_err(e);
+            },
+        ),
+        w(
+            Method::PATCH,
+            "/projects/demo/sprints/3",
+            "goal=G",
+            Fragment("Sprint 3"),
+            |s, e| {
+                s.sprints().update_sprint.push_err(e);
+            },
+        ),
+        w(
+            Method::DELETE,
+            "/projects/demo/sprints/3",
+            "",
+            Empty,
+            |s, e| {
+                s.sprints().delete_sprint.push_err(e);
+            },
+        ),
+        w(
+            Method::POST,
+            "/projects/demo/sprints/3/activate",
+            "",
+            Fragment("Sprint 3"),
+            |s, e| {
+                s.sprints().activate_sprint.push_err(e);
+            },
+        ),
+        w(
+            Method::POST,
+            "/projects/demo/sprints/3/close",
+            "",
+            Fragment("Sprint 3"),
+            |s, e| {
+                s.sprints().close_sprint.push_err(e);
+            },
+        ),
+        w(
+            Method::POST,
+            "/projects/demo/releases",
+            "name=R",
+            Fragment("1.0.0"),
+            |s, e| {
+                s.releases().create_release.push_err(e);
+            },
+        ),
+        w(
+            Method::PATCH,
+            "/projects/demo/releases/1",
+            "desc=D",
+            Fragment("1.0.0"),
+            |s, e| {
+                s.releases().update_release.push_err(e);
+            },
+        ),
+        w(
+            Method::DELETE,
+            "/projects/demo/releases/1",
+            "",
+            Empty,
+            |s, e| {
+                s.releases().delete_release.push_err(e);
+            },
+        ),
+        w(
+            Method::POST,
+            "/projects/demo/releases/1/release",
+            "releaseddt=2026-12-15",
+            Fragment("1.0.0"),
+            |s, e| {
+                s.releases().release_release.push_err(e);
+            },
+        ),
+        w(
+            Method::POST,
+            "/projects/demo/boards",
+            "name=Delivery&tag=1&tag=2",
+            Redirect("/projects/demo/boards/1"),
+            |s, e| {
+                s.boards().create_board.push_err(e);
+            },
+        ),
+        w(
+            Method::PATCH,
+            "/projects/demo/boards/1",
+            "name=Delivery&tag=2&tag=1",
+            Fragment("Delivery"),
+            |s, e| {
+                s.boards().update_board.push_err(e);
+            },
+        ),
+        w(
+            Method::DELETE,
+            "/projects/demo/boards/1",
+            "",
+            Redirect("/projects/demo/boards"),
+            |s, e| {
+                s.boards().delete_board.push_err(e);
+            },
+        ),
+        w(
+            Method::POST,
+            "/projects/demo/boards/1/moves",
+            "wiid=10&from=1&to=2",
+            NoContent,
+            |s, e| {
+                s.boards().move_card.push_err(e);
+            },
+        ),
+        w(
+            Method::PUT,
+            "/projects/demo/boards/1/columns/1/order",
+            "wiid=11&wiid=10",
+            NoContent,
+            |s, e| {
+                s.boards().reorder_column.push_err(e);
+            },
+        ),
+        w(
+            Method::PATCH,
+            "/profile",
+            "displayname=Ana",
+            Fragment("ana@example.com"),
+            |s, e| {
+                s.identity().update_own_profile.push_err(e);
+            },
+        ),
+        w(
+            Method::PUT,
+            "/profile/photo",
+            PHOTO,
+            Fragment("class=\"photo\""),
+            |s, e| {
+                s.identity().set_own_photo.push_err(e);
+            },
+        ),
+        w(
+            Method::DELETE,
+            "/profile/photo",
+            "",
+            Fragment("class=\"photo\""),
+            |s, e| {
+                s.identity().remove_own_photo.push_err(e);
+            },
+        ),
+        w(
+            Method::POST,
+            "/tokens",
+            "deviceid=Ab3dEf6hIj9kLm2nOp5qRs8t&expiry=30&project=demo&level=read&project=ops&level=",
+            Fragment(harness::SECRET),
+            |s, e| {
+                s.authentication().issue_token.push_err(e);
+            },
+        ),
+        w(
+            Method::POST,
+            "/tokens/5/revoke",
+            "",
+            Fragment("Ab3dEf6hIj9kLm2nOp5qRs8t"),
+            |s, e| {
+                s.authentication().revoke_token.push_err(e);
+            },
+        ),
+        w(
+            Method::POST,
+            "/admin/projects",
+            "name=website&owner=3&owner=4",
+            Fragment("website"),
+            |s, e| {
+                s.projects().create_project.push_err(e);
+            },
+        ),
+        w(Method::DELETE, "/admin/projects/demo", "", Empty, |s, e| {
+            s.projects().delete_project.push_err(e);
+        }),
+        w(
+            Method::PATCH,
+            "/admin/users/3",
+            "name=Ana",
+            Fragment("ana@example.com"),
+            |s, e| {
+                s.identity().update_user_profile.push_err(e);
+            },
+        ),
+        w(
+            Method::PUT,
+            "/admin/users/3/photo",
+            PHOTO,
+            Fragment("class=\"photo\""),
+            |s, e| {
+                s.identity().set_user_photo.push_err(e);
+            },
+        ),
+        w(
+            Method::DELETE,
+            "/admin/users/3/photo",
+            "",
+            Fragment("class=\"photo\""),
+            |s, e| {
+                s.identity().remove_user_photo.push_err(e);
+            },
+        ),
+        w(
+            Method::POST,
+            "/admin/users/3/deactivate",
+            "",
+            Fragment("Rui Costa"),
+            |s, e| {
+                s.identity().deactivate_user.push_err(e);
+            },
+        ),
+        w(
+            Method::POST,
+            "/admin/users/3/reactivate",
+            "",
+            Fragment("Rui Costa"),
+            |s, e| {
+                s.identity().reactivate_user.push_err(e);
+            },
+        ),
+        w(
+            Method::PUT,
+            "/admin/users/3/admin",
+            "",
+            Fragment("Rui Costa"),
+            |s, e| {
+                s.access().grant_admin.push_err(e);
+            },
+        ),
+        w(
+            Method::DELETE,
+            "/admin/users/3/admin",
+            "",
+            Fragment("Rui Costa"),
+            |s, e| {
+                s.access().remove_admin.push_err(e);
+            },
+        ),
+    ]
+}
+
+/// The request of a write route, authenticated, same-origin, htmx, CSRF in the header.
+fn write_request(route: &Write) -> Req {
+    let request = Req::new(route.method.clone(), route.path)
+        .web_write()
+        .header("x-csrf-token", CSRF);
+    if route.form == PHOTO {
+        request.photo(b"RIFF....WEBP", None)
+    } else if route.method == Method::DELETE {
+        request
+    } else {
+        request.form(route.form)
+    }
+}
+
+#[tokio::test]
+async fn every_write_route_returns_its_w7_response() {
+    for route in write_routes() {
+        let app = App::scripted();
+        let what = format!("{} {}", route.method, route.path);
+        let response = app.send(write_request(&route)).await;
+        assert_csp(&response, &what);
+        match route.expect {
+            Expect::Fragment(text) => {
+                assert_eq!(
+                    response.status,
+                    StatusCode::OK,
+                    "{what}: {}",
+                    response.text()
+                );
+                assert_eq!(
+                    response.header("content-type"),
+                    Some(harness::TEXT_HTML),
+                    "{what}"
+                );
+                assert!(!response.is_page(), "{what}: a fragment");
+                assert!(
+                    response.text().contains(text),
+                    "{what}: `{text}` missing from {}",
+                    response.text()
+                );
+            }
+            Expect::Empty => {
+                assert_eq!(
+                    response.status,
+                    StatusCode::OK,
+                    "{what}: {}",
+                    response.text()
+                );
+                assert!(response.body.is_empty(), "{what}");
+            }
+            Expect::NoContent => {
+                assert_eq!(
+                    response.status,
+                    StatusCode::NO_CONTENT,
+                    "{what}: {}",
+                    response.text()
+                );
+                assert!(response.body.is_empty(), "{what}");
+            }
+            Expect::Redirect(location) => {
+                assert_eq!(
+                    response.status,
+                    StatusCode::OK,
+                    "{what}: {}",
+                    response.text()
+                );
+                assert_eq!(response.header("hx-redirect"), Some(location), "{what}");
+                assert!(response.body.is_empty(), "{what}");
+            }
+        }
+        // Cache-Control: no-store on the token secret only (security.md, CLI tokens).
+        if route.path == "/tokens" {
+            assert_eq!(response.header("cache-control"), Some("no-store"), "{what}");
+        } else {
+            assert_no_store_absent(&response, &what);
+        }
+        // The session and the CSRF header reach the Authentication unit.
+        assert_eq!(
+            app.services
+                .authentication()
+                .authenticate_session_write
+                .calls(),
+            vec![(Some(SESSION.to_owned()), Some(CSRF.to_owned()))],
+            "{what}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_refused_write_is_the_error_fragment_retargeted_to_errors() {
+    for route in write_routes() {
+        let app = App::scripted();
+        let what = format!("{} {}", route.method, route.path);
+        (route.fail)(
+            &app.services,
+            error(ErrorKind::Conflict, Code::InUse).with_requirement("FR-TEST-001"),
+        );
+        let response = app.send(write_request(&route)).await;
+        assert_html(&response, StatusCode::CONFLICT, &what);
+        assert!(!response.is_page(), "{what}: the error fragment");
+        assert_eq!(response.header("hx-retarget"), Some("#errors"), "{what}");
+        assert_eq!(response.header("hx-reswap"), Some("innerHTML"), "{what}");
+        let text = response.text();
+        assert!(text.contains("IN_USE"), "{what}: {text}");
+        assert!(text.contains("FR-TEST-001"), "{what}: {text}");
+        assert!(
+            text.contains("The operation was refused."),
+            "{what}: {text}"
+        );
+        let id = response.header("x-request-id").expect("X-Request-Id");
+        assert!(text.contains(id), "{what}: request id {id} in {text}");
+    }
+}
+
+#[tokio::test]
+async fn logout_expires_the_session_cookie_and_redirects_with_303() {
+    let app = App::scripted();
+    let response = app
+        .send(
+            Req::new(Method::POST, "/auth/logout")
+                .session()
+                .origin()
+                .form(format!("csrf_token={CSRF}")),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::SEE_OTHER);
+    assert_eq!(response.header("location"), Some("/"));
+    assert!(response.body.is_empty());
+    assert_csp(&response, "logout");
+    let cookie = response
+        .set_cookie("__Host-planner_session")
+        .expect("the session cookie is expired");
+    assert_eq!(cookie_value(cookie), "");
+    let attributes = cookie_attributes(cookie);
+    for attribute in ["httponly", "secure", "samesite=lax", "path=/", "max-age=0"] {
+        assert!(
+            attributes.iter().any(|a| a == attribute),
+            "{attribute}: {cookie}"
+        );
+    }
+    assert!(
+        !attributes.iter().any(|a| a.starts_with("domain")),
+        "{cookie}"
+    );
+    assert_eq!(
+        app.services.authentication().logout.calls(),
+        vec![(session_caller(),)]
+    );
+    assert_eq!(
+        app.services
+            .authentication()
+            .authenticate_session_write
+            .calls(),
+        vec![(Some(SESSION.to_owned()), Some(CSRF.to_owned()))]
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Blocking links carry `shown` (#108; web-api.md WEBSITE routes, Blocking-link requests)
+//
+// Written against the specification of 2026-12-02 while #108 is implemented by another
+// agent: these tests fail on a tree without that implementation.
+// ---------------------------------------------------------------------------------------------
+
+#[tokio::test]
+async fn blocking_link_answers_the_links_of_the_work_item_shown() {
+    // (method, uri, form, shown)
+    let cases: &[(Method, &str, &str, u32)] = &[
+        (
+            Method::PUT,
+            "/projects/demo/workitems/12/blocks/10",
+            "shown=12",
+            12,
+        ),
+        (
+            Method::PUT,
+            "/projects/demo/workitems/12/blocks/10",
+            "shown=10",
+            10,
+        ),
+        (
+            Method::PUT,
+            "/projects/demo/workitems/12/blocks/10?shown=10",
+            "",
+            10,
+        ),
+        (
+            Method::DELETE,
+            "/projects/demo/workitems/12/blocks/10?shown=12",
+            "",
+            12,
+        ),
+        (
+            Method::DELETE,
+            "/projects/demo/workitems/12/blocks/10?shown=10",
+            "",
+            10,
+        ),
+    ];
+    for (method, uri, form, shown) in cases {
+        let app = App::scripted();
+        let mut request = Req::new(method.clone(), uri)
+            .web_write()
+            .header("x-csrf-token", CSRF);
+        if *method != Method::DELETE {
+            request = request.form(*form);
+        }
+        let response = app.send(request).await;
+        let what = format!("{method} {uri} {form}");
+        assert_html(&response, StatusCode::OK, &what);
+        assert!(!response.is_page(), "{what}");
+        let wi = app.services.work_items();
+        let link_calls = if *method == Method::PUT {
+            wi.add_blocking.calls()
+        } else {
+            wi.remove_blocking.calls()
+        };
+        assert_eq!(link_calls.len(), 1, "{what}");
+        assert_eq!((link_calls[0].2, link_calls[0].3), (12, 10), "{what}");
+        let reads: Vec<u32> = wi.get_work_item.calls().iter().map(|c| c.2).collect();
+        assert_eq!(
+            reads,
+            vec![*shown],
+            "{what}: the fragment of the Work Item shown"
+        );
+    }
+}
+
+#[tokio::test]
+async fn blocking_link_without_a_valid_shown_is_invalid_request_without_the_operation() {
+    let cases: &[(Method, &str, &str)] = &[
+        (Method::PUT, "/projects/demo/workitems/12/blocks/10", ""),
+        (
+            Method::PUT,
+            "/projects/demo/workitems/12/blocks/10",
+            "shown=99",
+        ),
+        (
+            Method::PUT,
+            "/projects/demo/workitems/12/blocks/10",
+            "shown=abc",
+        ),
+        (Method::DELETE, "/projects/demo/workitems/12/blocks/10", ""),
+        (
+            Method::DELETE,
+            "/projects/demo/workitems/12/blocks/10?shown=7",
+            "",
+        ),
+    ];
+    for (method, uri, form) in cases {
+        let app = App::scripted();
+        let mut request = Req::new(method.clone(), uri)
+            .web_write()
+            .header("x-csrf-token", CSRF);
+        if *method != Method::DELETE {
+            request = request.form(*form);
+        }
+        let response = app.send(request).await;
+        let what = format!("{method} {uri} {form}");
+        assert_html(&response, StatusCode::BAD_REQUEST, &what);
+        assert!(response.text().contains("INVALID_REQUEST"), "{what}");
+        assert_eq!(response.header("hx-retarget"), Some("#errors"), "{what}");
+        assert_no_operation(&app.services, &what);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// CSRF (security.md CSRF; P4)
+// ---------------------------------------------------------------------------------------------
+
+#[tokio::test]
+async fn a_write_without_the_public_origin_is_csrf_rejected_without_a_service_call() {
+    let origins: &[Option<&str>] = &[
+        None,
+        Some("https://evil.example"),
+        Some("null"),
+        Some("http://planner.example"),
+        Some("https://planner.example:8443"),
+        Some("https://planner.example.evil.example"),
+    ];
+    for origin in origins {
+        for htmx in [true, false] {
+            let app = App::scripted();
+            let mut request = Req::new(Method::POST, "/projects/demo/members")
+                .session()
+                .form(format!("user=3&role=member&csrf_token={CSRF}"));
+            if let Some(origin) = origin {
+                request = request.header("origin", origin);
+            }
+            if htmx {
+                request = request.htmx();
+            }
+            let response = app.send(request).await;
+            let what = format!("Origin {origin:?}, htmx {htmx}");
+            assert_html(&response, StatusCode::FORBIDDEN, &what);
+            assert!(response.text().contains("CSRF_REJECTED"), "{what}");
+            assert_eq!(response.is_page(), !htmx, "{what}");
+            assert_eq!(
+                app.services.authentication().calls(),
+                Vec::<&str>::new(),
+                "{what}: refused before the session lookup"
+            );
+            assert_no_operation(&app.services, &what);
+        }
+    }
+    // Two Origin headers.
+    let app = App::scripted();
+    let response = app
+        .send(
+            Req::new(Method::DELETE, "/projects/demo/members/3")
+                .web_write()
+                .header("origin", ORIGIN),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::FORBIDDEN);
+    // The default port is part of the same origin (RFC 6454).
+    let app = App::scripted();
+    let response = app
+        .send(
+            Req::new(Method::DELETE, "/projects/demo/members/3")
+                .session()
+                .htmx()
+                .header("origin", "https://planner.example:443"),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn the_csrf_token_is_handed_to_the_authentication_unit() {
+    let session = Some(SESSION.to_owned());
+    // (request, token handed over)
+    let cases: Vec<(Req, Option<&str>)> = vec![
+        // The form field.
+        (
+            Req::new(Method::POST, "/projects/demo/members")
+                .web_write()
+                .form("user=3&role=member&csrf_token=FIELD"),
+            Some("FIELD"),
+        ),
+        // The header wins over the field.
+        (
+            Req::new(Method::POST, "/projects/demo/members")
+                .web_write()
+                .header("x-csrf-token", "HEADER")
+                .form("user=3&role=member&csrf_token=FIELD"),
+            Some("HEADER"),
+        ),
+        // Neither.
+        (
+            Req::new(Method::PATCH, "/projects/demo")
+                .web_write()
+                .form("desc=x"),
+            None,
+        ),
+        // DELETE: the header only; a csrf_token in the query string is not read.
+        (
+            Req::new(Method::DELETE, "/projects/demo/members/3")
+                .web_write()
+                .header("x-csrf-token", "HEADER"),
+            Some("HEADER"),
+        ),
+        (
+            Req::new(Method::DELETE, "/projects/demo/members/3?csrf_token=QUERY").web_write(),
+            None,
+        ),
+        // The photo upload: the multipart field.
+        (
+            Req::new(Method::PUT, "/profile/photo")
+                .web_write()
+                .photo(b"RIFF....WEBP", Some("MULTIPART")),
+            Some("MULTIPART"),
+        ),
+    ];
+    for (request, token) in cases {
+        let app = App::scripted();
+        let response = app.send(request).await;
+        assert!(response.status.is_success(), "{}", response.text());
+        assert_eq!(
+            app.services
+                .authentication()
+                .authenticate_session_write
+                .calls(),
+            vec![(session.clone(), token.map(str::to_owned))]
+        );
+        assert_eq!(
+            app.services
+                .authentication()
+                .authenticate_session
+                .call_count(),
+            0,
+            "a write authenticates with the CSRF token"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_csrf_token_refused_by_the_unit_is_403_without_the_operation() {
+    let app = App::scripted();
+    app.services
+        .authentication()
+        .authenticate_session_write
+        .push_err(error(ErrorKind::Forbidden, Code::CsrfRejected));
+    let response = app
+        .send(
+            Req::new(Method::POST, "/projects/demo/members")
+                .web_write()
+                .form("user=3&role=member&csrf_token=WRONG"),
+        )
+        .await;
+    assert_html(&response, StatusCode::FORBIDDEN, "token refused");
+    assert!(response.text().contains("CSRF_REJECTED"));
+    assert_no_operation(&app.services, "");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Unauthenticated requests (security.md WEBSITE sessions)
+// ---------------------------------------------------------------------------------------------
+
+#[tokio::test]
+async fn a_plain_request_without_session_gets_401_and_the_login_page() {
+    for (request, cookie) in [
+        (Req::get("/projects"), None),
+        (
+            Req::get("/projects/demo/workitems").session(),
+            Some(SESSION),
+        ),
+        (Req::get("/profile"), None),
+    ] {
+        let app = App::bare();
+        app.services
+            .authentication()
+            .authenticate_session
+            .push_ok(None);
+        let response = app.send(request).await;
+        assert_html(&response, StatusCode::UNAUTHORIZED, "no session");
+        assert_eq!(response.header("www-authenticate"), Some(SESSION_CHALLENGE));
+        assert!(response.is_page());
+        assert!(
+            response.text().contains("href=\"/auth/login\""),
+            "{}",
+            response.text()
+        );
+        assert_eq!(
+            app.services.authentication().authenticate_session.calls(),
+            vec![(cookie.map(str::to_owned),)]
+        );
+        assert_no_operation(&app.services, "");
+    }
+    // A write without a valid session, after P4.
+    let app = App::bare();
+    app.services
+        .authentication()
+        .authenticate_session_write
+        .push_ok(None);
+    let response = app
+        .send(
+            Req::new(Method::PATCH, "/projects/demo")
+                .origin()
+                .form("desc=x"),
+        )
+        .await;
+    assert_html(&response, StatusCode::UNAUTHORIZED, "write without session");
+    assert_eq!(response.header("www-authenticate"), Some(SESSION_CHALLENGE));
+    assert_no_operation(&app.services, "");
+}
+
+#[tokio::test]
+async fn an_htmx_request_without_session_is_redirected_to_a_same_origin_path() {
+    // (HX-Current-URL, HX-Redirect)
+    let cases: &[(Option<&str>, &str)] = &[
+        (
+            Some("https://planner.example/projects/demo/workitems?sprint=2"),
+            "/projects/demo/workitems?sprint=2",
+        ),
+        (Some("https://PLANNER.example:443/profile#top"), "/profile"),
+        (Some("https://evil.example/projects"), "/"),
+        (Some("http://planner.example/projects"), "/"),
+        (Some("https://planner.example//evil.example/x"), "/"),
+        (Some("https://planner.example/\\evil.example"), "/"),
+        (Some("/projects"), "/"),
+        (None, "/"),
+    ];
+    for (current, target) in cases {
+        let app = App::bare();
+        app.services
+            .authentication()
+            .authenticate_session
+            .push_ok(None);
+        let mut request = Req::get("/projects/demo/workitems?after=5").htmx();
+        if let Some(current) = current {
+            request = request.header("hx-current-url", current);
+        }
+        let response = app.send(request).await;
+        assert_eq!(response.status, StatusCode::OK, "{current:?}");
+        assert_eq!(response.header("hx-redirect"), Some(*target), "{current:?}");
+        assert!(response.body.is_empty(), "{current:?}");
+        assert_csp(&response, "htmx redirect");
+        assert_no_operation(&app.services, "");
+    }
+}
+
+#[tokio::test]
+async fn a_token_caller_cannot_use_the_website() {
+    // W5, FR-AUTH-024: the WEBSITE authenticates with the session cookie only.
+    for (method, path) in [
+        (Method::GET, "/tokens"),
+        (Method::GET, "/admin/users"),
+        (Method::GET, "/profile"),
+    ] {
+        let app = App::bare();
+        app.services
+            .authentication()
+            .authenticate_session
+            .push_ok(None);
+        let response = app.send(Req::new(method, path).bearer()).await;
+        assert_eq!(response.status, StatusCode::UNAUTHORIZED, "{path}");
+        assert_eq!(response.header("www-authenticate"), Some(SESSION_CHALLENGE));
+        assert_eq!(
+            app.services
+                .authentication()
+                .authenticate_token
+                .call_count(),
+            0,
+            "{path}"
+        );
+        assert_no_operation(&app.services, "");
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Login, callback and cookies (security.md OIDC login, Pre-login cookie; P8)
+// ---------------------------------------------------------------------------------------------
+
+/// The prelogin payload the fake Identity unit returns.
+const PRELOGIN: &str = "state=s1;nonce=n1;verifier=v1;exp=1800000000";
+
+/// Starts a login on `app` and returns the sealed pre-login cookie value.
+async fn login(app: &App) -> String {
+    app.services.identity().login_start.push_ok(LoginRedirect {
+        authorization_url: "https://idp.example/authorize?state=s1".to_owned(),
+        prelogin: PRELOGIN.to_owned(),
+    });
+    let response = app.send(Req::get("/auth/login")).await;
+    assert_eq!(
+        response.status,
+        StatusCode::SEE_OTHER,
+        "{}",
+        response.text()
+    );
+    assert_eq!(
+        response.header("location"),
+        Some("https://idp.example/authorize?state=s1")
+    );
+    assert_csp(&response, "login");
+    let cookie = response
+        .set_cookie("__Host-planner_login")
+        .expect("the pre-login cookie");
+    let attributes = cookie_attributes(cookie);
+    for attribute in [
+        "httponly",
+        "secure",
+        "samesite=lax",
+        "path=/",
+        "max-age=600",
+    ] {
+        assert!(
+            attributes.iter().any(|a| a == attribute),
+            "{attribute}: {cookie}"
+        );
+    }
+    assert!(
+        !attributes.iter().any(|a| a.starts_with("domain")),
+        "{cookie}"
+    );
+    let value = cookie_value(cookie).to_owned();
+    assert!(
+        !value.contains("verifier"),
+        "the payload is encrypted: {value}"
+    );
+    value
+}
+
+/// Sends the callback with the pre-login cookie `cookie` and returns the response and the
+/// input the Identity unit received.
+async fn callback(app: &App, cookie: Option<&str>) -> (Resp, LoginCallbackInput) {
+    app.services
+        .identity()
+        .login_callback
+        .push_ok(LoginSession {
+            session_id: "new-session-id".to_owned(),
+            max_age: 604_800,
+        });
+    let mut request = Req::get("/auth/callback?state=s1&code=c1");
+    if let Some(cookie) = cookie {
+        request = request.header("cookie", &format!("__Host-planner_login={cookie}"));
+    }
+    let response = app.send(request).await;
+    let input = app
+        .services
+        .identity()
+        .login_callback
+        .calls()
+        .pop()
+        .expect("the callback reached the Identity unit")
+        .0;
+    (response, input)
+}
+
+#[tokio::test]
+async fn the_login_round_trip_seals_and_unseals_the_pre_login_cookie() {
+    let app = App::bare();
+    let sealed = login(&app).await;
+    let (response, input) = callback(&app, Some(&sealed)).await;
+    assert_eq!(
+        input,
+        LoginCallbackInput {
+            prelogin: Some(PRELOGIN.to_owned()),
+            state: Some("s1".to_owned()),
+            code: Some("c1".to_owned()),
+            error: None,
+        }
+    );
+    assert_eq!(response.status, StatusCode::SEE_OTHER);
+    assert_eq!(response.header("location"), Some("/"));
+    assert_csp(&response, "callback");
+    // The session cookie: P8 attributes, Max-Age the remaining absolute lifetime.
+    let session = response
+        .set_cookie("__Host-planner_session")
+        .expect("the session cookie");
+    assert_eq!(cookie_value(session), "new-session-id");
+    let attributes = cookie_attributes(session);
+    for attribute in [
+        "httponly",
+        "secure",
+        "samesite=lax",
+        "path=/",
+        "max-age=604800",
+    ] {
+        assert!(
+            attributes.iter().any(|a| a == attribute),
+            "{attribute}: {session}"
+        );
+    }
+    assert!(
+        !attributes.iter().any(|a| a.starts_with("domain")),
+        "{session}"
+    );
+    // The pre-login cookie is expired, with its attributes kept.
+    let expired = response
+        .set_cookie("__Host-planner_login")
+        .expect("the pre-login cookie is expired");
+    assert_eq!(cookie_value(expired), "");
+    let attributes = cookie_attributes(expired);
+    for attribute in ["httponly", "secure", "samesite=lax", "path=/", "max-age=0"] {
+        assert!(
+            attributes.iter().any(|a| a == attribute),
+            "{attribute}: {expired}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_tampered_or_absent_pre_login_cookie_is_passed_as_absent() {
+    let app = App::bare();
+    let sealed = login(&app).await;
+    let mut tampered = sealed.into_bytes();
+    let last = tampered.len() - 2;
+    tampered[last] = if tampered[last] == b'A' { b'B' } else { b'A' };
+    let tampered = String::from_utf8(tampered).expect("ASCII");
+    let (_, input) = callback(&app, Some(&tampered)).await;
+    assert_eq!(input.prelogin, None);
+    let (_, input) = callback(&app, None).await;
+    assert_eq!(input.prelogin, None);
+    let (_, input) = callback(&app, Some(PRELOGIN)).await;
+    assert_eq!(input.prelogin, None, "an unsealed value is not believed");
+}
+
+#[tokio::test]
+async fn the_previous_cookie_key_still_decrypts() {
+    let old = App::build(
+        FakeServices::new(),
+        &RateLimitConfig::default(),
+        key(1),
+        None,
+    );
+    let sealed = login(&old).await;
+    // Rotated: key 2 current, key 1 previous.
+    let rotated = App::build(
+        FakeServices::new(),
+        &RateLimitConfig::default(),
+        key(2),
+        Some(key(1)),
+    );
+    let (_, input) = callback(&rotated, Some(&sealed)).await;
+    assert_eq!(input.prelogin.as_deref(), Some(PRELOGIN));
+    // Without the previous key the cookie is absent.
+    let fresh = App::build(
+        FakeServices::new(),
+        &RateLimitConfig::default(),
+        key(2),
+        None,
+    );
+    let (_, input) = callback(&fresh, Some(&sealed)).await;
+    assert_eq!(input.prelogin, None);
+}
+
+#[tokio::test]
+async fn a_refused_callback_renders_the_error_page_and_expires_the_pre_login_cookie() {
+    // An expired payload, a state mismatch and the like are the Identity unit's refusals.
+    for (kind, code, status) in [
+        (
+            ErrorKind::Validation,
+            Code::AuthLoginInvalid,
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            ErrorKind::Forbidden,
+            Code::IdnDeactivated,
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            ErrorKind::Unavailable,
+            Code::AuthIdpUnavailable,
+            StatusCode::SERVICE_UNAVAILABLE,
+        ),
+    ] {
+        let app = App::bare();
+        let sealed = login(&app).await;
+        app.services
+            .identity()
+            .login_callback
+            .push_err(error(kind, code));
+        let response = app
+            .send(
+                Req::get("/auth/callback?state=s1&error=access_denied")
+                    .header("cookie", &format!("__Host-planner_login={sealed}")),
+            )
+            .await;
+        assert_html(&response, status, code.as_str());
+        assert!(response.is_page());
+        assert!(response.text().contains(code.as_str()));
+        let expired = response
+            .set_cookie("__Host-planner_login")
+            .expect("the pre-login cookie is expired");
+        assert!(cookie_attributes(expired).iter().any(|a| a == "max-age=0"));
+        assert!(response.set_cookie("__Host-planner_session").is_none());
+    }
+    // A refused login start.
+    let app = App::bare();
+    app.services
+        .identity()
+        .login_start
+        .push_err(error(ErrorKind::Unavailable, Code::AuthIdpUnavailable));
+    let response = app.send(Req::get("/auth/login")).await;
+    assert_html(&response, StatusCode::SERVICE_UNAVAILABLE, "login start");
+    assert!(response.set_cookie("__Host-planner_login").is_none());
+}
+
+#[tokio::test]
+async fn the_login_bucket_refuses_login_and_callback() {
+    let app = App::build(FakeServices::new(), &burst_one(true), key(1), None);
+    login(&app).await;
+    let response = app.send(Req::get("/auth/callback?state=s1&code=c1")).await;
+    assert_html(
+        &response,
+        StatusCode::TOO_MANY_REQUESTS,
+        "callback after login",
+    );
+    assert!(response.header("retry-after").is_some());
+    assert!(response.text().contains("RATE_LIMITED"));
+    assert_eq!(app.services.identity().login_callback.call_count(), 0);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Errors: error page and fragment (W7 Refusals)
+// ---------------------------------------------------------------------------------------------
+
+#[tokio::test]
+async fn an_error_without_htmx_is_the_error_page_with_its_status() {
+    let app = App::scripted();
+    app.services
+        .projects()
+        .get_settings
+        .push_err(error(ErrorKind::NotFound, Code::NotFound).with_requirement("FR-PRJ-010"));
+    let response = app.send(Req::get("/projects/demo").session()).await;
+    assert_html(&response, StatusCode::NOT_FOUND, "error page");
+    assert!(response.is_page(), "error.html is a full page");
+    let text = response.text();
+    for part in ["NOT_FOUND", "FR-PRJ-010", "The operation was refused."] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    assert!(text.contains(response.header("x-request-id").expect("id")));
+
+    // The same refusal on an htmx request: the fragment, retargeted.
+    app.services
+        .projects()
+        .get_settings
+        .push_err(error(ErrorKind::NotFound, Code::NotFound));
+    let response = app.send(Req::get("/projects/demo").session().htmx()).await;
+    assert_html(&response, StatusCode::NOT_FOUND, "error fragment");
+    assert!(!response.is_page());
+    assert_eq!(response.header("hx-retarget"), Some("#errors"));
+    assert_eq!(response.header("hx-reswap"), Some("innerHTML"));
+}
+
+/// web-api.md WEBSITE routes, Refusals: the error page is "the layout with the error fragment
+/// in `#errors`", the fixed error area of every page.
+#[tokio::test]
+#[ignore = "FINDING (#125): error.html renders the error fragment in <main>, without the layout's <div id=\"errors\">"]
+async fn the_error_page_puts_the_error_fragment_in_the_errors_area() {
+    let app = App::scripted();
+    app.services
+        .projects()
+        .get_settings
+        .push_err(error(ErrorKind::NotFound, Code::NotFound));
+    let response = app.send(Req::get("/projects/demo").session()).await;
+    assert_eq!(response.status, StatusCode::NOT_FOUND);
+    let text = response.text();
+    let area = text.find("id=\"errors\"").expect("the layout's error area");
+    let fragment = text.find("NOT_FOUND").expect("the error fragment");
+    assert!(
+        area < fragment,
+        "the error fragment is inside #errors: {text}"
+    );
+}
+
+#[tokio::test]
+async fn website_refusals_take_the_status_mapping() {
+    // (kind, code, status, Retry-After)
+    let rows: &[(ErrorKind, Code, u16, Option<&str>)] = &[
+        (ErrorKind::Conflict, Code::ReferenceNotFound, 422, None),
+        (ErrorKind::Forbidden, Code::Forbidden, 403, None),
+        (ErrorKind::Conflict, Code::SprAlreadyActive, 409, None),
+        (ErrorKind::Unavailable, Code::RetryExhausted, 503, Some("1")),
+        (ErrorKind::Unavailable, Code::PoolExhausted, 503, Some("1")),
+        (ErrorKind::Internal, Code::Internal, 500, None),
+    ];
+    for &(kind, code, status, retry_after) in rows {
+        for htmx in [false, true] {
+            let app = App::scripted();
+            app.services
+                .sprints()
+                .activate_sprint
+                .push_err(error(kind, code));
+            let mut request = Req::new(Method::POST, "/projects/demo/sprints/3/activate")
+                .session()
+                .origin()
+                .form(format!("csrf_token={CSRF}"));
+            if htmx {
+                request = request.htmx();
+            }
+            let response = app.send(request).await;
+            let what = format!("{code}, htmx {htmx}");
+            assert_eq!(response.status.as_u16(), status, "{what}");
+            assert_eq!(response.header("retry-after"), retry_after, "{what}");
+            assert_eq!(response.is_page(), !htmx, "{what}");
+            assert!(response.text().contains(code.as_str()), "{what}");
+            assert_csp(&response, &what);
+        }
+    }
+}
+
+#[tokio::test]
+async fn validation_errors_show_each_refused_field() {
+    let app = App::scripted();
+    app.services
+        .sprints()
+        .create_sprint
+        .push_err(BusinessError::validation(
+            "The Sprint is not valid.",
+            vec![FieldError::new(
+                "enddt",
+                FieldCode::EndBeforeStart,
+                "FR-SPR-017",
+            )],
+        ));
+    let response = app
+        .send(
+            Req::new(Method::POST, "/projects/demo/sprints")
+                .web_write()
+                .form("name=S&startdt=2026-12-14&enddt=2026-12-01"),
+        )
+        .await;
+    assert_html(&response, StatusCode::BAD_REQUEST, "validation");
+    let text = response.text();
+    for part in [
+        "VALIDATION_FAILED",
+        "enddt",
+        "FR-SPR-017",
+        "The Sprint is not valid.",
+    ] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+}
+
+#[tokio::test]
+async fn a_number_field_that_does_not_parse_is_invalid_request() {
+    // P6: limit is a number; its bound is business (W3).
+    for htmx in [false, true] {
+        let app = App::scripted();
+        let mut request = Req::get("/projects?limit=abc").session();
+        if htmx {
+            request = request.htmx();
+        }
+        let response = app.send(request).await;
+        assert_html(&response, StatusCode::BAD_REQUEST, "limit=abc");
+        assert_eq!(response.is_page(), !htmx);
+        assert!(response.text().contains("INVALID_REQUEST"));
+        assert_no_operation(&app.services, "");
+    }
+    // limit=201 is passed on.
+    let app = App::scripted();
+    app.send(Req::get("/projects?limit=201").session()).await;
+    assert_eq!(
+        app.services.projects().list_projects.calls()[0].1.limit,
+        Some(201)
+    );
+    // A write's number field.
+    let app = App::scripted();
+    let response = app
+        .send(
+            Req::new(Method::POST, "/projects/demo/boards/1/moves")
+                .web_write()
+                .form("wiid=ten&from=1&to=2"),
+        )
+        .await;
+    assert_html(&response, StatusCode::BAD_REQUEST, "wiid=ten");
+    assert_no_operation(&app.services, "");
+}
+
+#[tokio::test]
+async fn a_session_lookup_failure_is_rendered() {
+    let app = App::bare();
+    app.services
+        .authentication()
+        .authenticate_session
+        .push_err(error(ErrorKind::Unavailable, Code::PoolExhausted));
+    let response = app.send(Req::get("/projects").session()).await;
+    assert_html(&response, StatusCode::SERVICE_UNAVAILABLE, "session lookup");
+    assert_eq!(response.header("retry-after"), Some("1"));
+    assert!(response.text().contains("POOL_EXHAUSTED"));
+}
+
+// ---------------------------------------------------------------------------------------------
+// P2 and P5 on the WEBSITE
+// ---------------------------------------------------------------------------------------------
+
+#[tokio::test]
+async fn the_general_bucket_refusal_is_rendered() {
+    let app = App::scripted_with_limits(&burst_one(false));
+    assert_eq!(
+        app.send(Req::get("/").session()).await.status,
+        StatusCode::OK
+    );
+    let response = app.send(Req::get("/").session()).await;
+    assert_html(&response, StatusCode::TOO_MANY_REQUESTS, "general bucket");
+    assert!(response.header("retry-after").is_some());
+    assert!(response.is_page());
+    assert!(response.text().contains("RATE_LIMITED"));
+    let response = app.send(Req::get("/").session().htmx()).await;
+    assert_eq!(response.status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(response.header("hx-retarget"), Some("#errors"));
+}
+
+#[tokio::test]
+async fn a_photo_over_its_limit_is_413() {
+    // P5: 2,162,688 bytes on the photo routes; one byte more is refused.
+    let over = vec![0_u8; photo_len_for_total(2_162_689)];
+    for (path, htmx) in [("/profile/photo", true), ("/admin/users/3/photo", false)] {
+        let app = App::scripted();
+        let mut request = Req::new(Method::PUT, path)
+            .session()
+            .origin()
+            .header("x-csrf-token", CSRF)
+            .photo(&over, None);
+        if htmx {
+            request = request.htmx();
+        }
+        let response = app.send(request).await;
+        assert_html(&response, StatusCode::PAYLOAD_TOO_LARGE, path);
+        assert!(response.text().contains("PAYLOAD_TOO_LARGE"), "{path}");
+        assert_eq!(response.is_page(), !htmx, "{path}");
+        if htmx {
+            assert_eq!(response.header("hx-retarget"), Some("#errors"));
+        }
+        assert_no_operation(&app.services, path);
+    }
+    // Exactly the limit reaches the Identity unit, which judges the file.
+    let at_limit = vec![0_u8; photo_len_for_total(2_162_688)];
+    let app = App::scripted();
+    let response = app
+        .send(
+            Req::new(Method::PUT, "/profile/photo")
+                .web_write()
+                .header("x-csrf-token", CSRF)
+                .photo(&at_limit, None),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+    let calls = app.services.identity().set_own_photo.calls();
+    assert_eq!(calls[0].1.content.len(), at_limit.len());
+}
+
+#[tokio::test]
+async fn a_form_over_one_mebibyte_is_413() {
+    let app = App::scripted();
+    let body = format!("desc={}", "a".repeat(1_048_577 - "desc=".len()));
+    let response = app
+        .send(
+            Req::new(Method::PATCH, "/projects/demo")
+                .web_write()
+                .form(body),
+        )
+        .await;
+    assert_html(&response, StatusCode::PAYLOAD_TOO_LARGE, "form");
+    assert_eq!(response.header("hx-retarget"), Some("#errors"));
+    assert_no_operation(&app.services, "");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_incomplete_form_at_30_seconds_is_408() {
+    let app = App::scripted();
+    let response = app
+        .send(
+            Req::new(Method::PATCH, "/projects/demo")
+                .session()
+                .origin()
+                .header("content-type", "application/x-www-form-urlencoded")
+                .body(Body::new(PendingBody)),
+        )
+        .await;
+    assert_html(&response, StatusCode::REQUEST_TIMEOUT, "408");
+    assert!(response.is_page());
+    assert!(response.text().contains("REQUEST_TIMEOUT"));
+    assert_eq!(response.header("retry-after"), None);
+    assert_no_operation(&app.services, "");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_page_not_ready_at_30_seconds_is_503() {
+    let app = App::build(
+        SlowServices::new(Duration::from_secs(31)),
+        &RateLimitConfig::default(),
+        key(1),
+        None,
+    );
+    for htmx in [false, true] {
+        let mut request = Req::get("/projects").session();
+        if htmx {
+            request = request.htmx();
+        }
+        let response = app.send(request).await;
+        assert_html(&response, StatusCode::SERVICE_UNAVAILABLE, "503");
+        assert!(response.text().contains("PROCESSING_TIMEOUT"));
+        assert_eq!(response.header("retry-after"), None);
+        assert_eq!(response.is_page(), !htmx);
+        if htmx {
+            assert_eq!(response.header("hx-retarget"), Some("#errors"));
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// SE7 on every response
+// ---------------------------------------------------------------------------------------------
+
+#[tokio::test]
+async fn every_website_response_carries_the_csp_header() {
+    let app = App::scripted();
+    app.services.maintenance().readiness.push_ok(true);
+    let css = planner_web::assets::asset_url("css/planner.css").expect("planner.css");
+    let requests = [
+        Req::get("/health"),
+        Req::get("/ready"),
+        Req::get(css),
+        Req::get("/static/missing.00000000.css"),
+        // An existing route with a method it does not have (axum's 405).
+        Req::new(Method::PUT, "/profile/edit").session(),
+        // An unknown WEBSITE path.
+        Req::get("/no-such-page").session(),
+    ];
+    for request in requests {
+        let response = app.send(request).await;
+        assert_csp(&response, &format!("{}", response.status));
+        assert_no_store_absent(&response, "infrastructure");
+    }
+}
