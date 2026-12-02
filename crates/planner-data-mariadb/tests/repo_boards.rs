@@ -7,18 +7,22 @@
 
 mod support_repo;
 
+use std::time::{Duration, Instant};
+
 use planner_data::capabilities::{
     ICreateRepository, IDeleteRepository, IReadRepository, IUpdateRepository,
 };
 use planner_data::page::{LockMode, Order, PageRequest};
-use planner_data::repositories::{BoardColumnFilter, BoardFilter};
+use planner_data::repositories::{BoardColumnFilter, BoardFilter, IBoardRepository};
 use planner_data_mariadb::repositories::project::{BoardColumnRepository, BoardRepository};
 use planner_data_mariadb::validation::RULE_LIMIT;
 use planner_domain::entities::{Board, NewBoard};
 use planner_domain::enums::BoardColumnKind;
 use planner_domain::ids::{BoardId, TagId};
 use planner_domain::values::{Name200, ProjectName};
-use support_repo::{Env, assert_invalid, assert_other, assert_unique, create_tag};
+use support_repo::{
+    Env, assert_invalid, assert_other, assert_retryable, assert_unique, create_tag,
+};
 
 fn kinds(board: &Board) -> Vec<(BoardColumnKind, Option<u8>)> {
     board
@@ -309,4 +313,121 @@ async fn exhausted_id_space_names_the_table() {
         ),
         "{result:?}"
     );
+}
+
+/// Locks the `boards` row `id` with S in `tx` (`LOCK IN SHARE MODE`), outside the repository,
+/// to probe which mode another transaction holds on the board alone.
+async fn share_board_row(
+    tx: &mut support_repo::Tx,
+    p: &ProjectName,
+    id: BoardId,
+) -> Result<(), sqlx::Error> {
+    let db = support_repo::database(p);
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT `id` FROM `{db}`.`boards` WHERE `id` = ? LOCK IN SHARE MODE"
+    )))
+    .bind(id.get())
+    .fetch_all(&mut **tx)
+    .await
+    .map(drop)
+}
+
+#[tokio::test]
+async fn locking_reads_take_separate_modes_on_boards_and_columns() {
+    // L3 (task #181): the boards and columns step locks the board rows and their column rows
+    // in one step, each with its own mode. Under S on the board and X on its columns, another
+    // transaction may lock the board S but waits for any lock on a column (1205 after the 5 s
+    // `innodb_lock_wait_timeout`, DA8 → Retryable). Under S on both, a column S is granted.
+    let (env, p) = Env::project().await;
+    let repo = BoardRepository::new(env.pool.clone());
+    let columns = BoardColumnRepository::new(env.pool.clone());
+    let ta = create_tag(&env, &p, "ta").await;
+    let b1 = create_board(&env, &p, "Board", &[ta]).await;
+    let b2 = create_board(&env, &p, "Other", &[]).await;
+
+    for all in [false, true] {
+        let mut holder = env.begin().await;
+        let board = if all {
+            let boards = repo
+                .lock_all_with_columns(&mut holder, &p, LockMode::Shared, LockMode::Exclusive)
+                .await
+                .expect("lock all");
+            assert_eq!(boards.iter().map(|b| b.id).collect::<Vec<_>>(), [b1, b2]);
+            boards[0].clone()
+        } else {
+            repo.lock_with_columns(&mut holder, &p, b1, LockMode::Shared, LockMode::Exclusive)
+                .await
+                .expect("lock one")
+                .expect("exists")
+        };
+        assert_eq!(
+            Some(&board),
+            repo.get(None, &p, &b1).await.expect("get").as_ref()
+        );
+        let open = board.columns()[0].id;
+
+        let mut other = env.begin().await;
+        share_board_row(&mut other, &p, b1)
+            .await
+            .expect("S on the board is compatible with the holder's S");
+        let started = Instant::now();
+        assert_retryable(
+            columns
+                .get_locked(&mut other, &p, &open, LockMode::Shared)
+                .await,
+        );
+        assert!(
+            started.elapsed() >= Duration::from_secs(4),
+            "S on a column waited for the holder's X ({:?})",
+            started.elapsed()
+        );
+        env.rollback(other).await;
+        env.rollback(holder).await;
+    }
+
+    // S on both: a column S is granted at once; the board X waits.
+    let mut holder = env.begin().await;
+    repo.lock_with_columns(&mut holder, &p, b1, LockMode::Shared, LockMode::Shared)
+        .await
+        .expect("lock S S")
+        .expect("exists");
+    let mut other = env.begin().await;
+    let open = repo
+        .get(None, &p, &b1)
+        .await
+        .expect("get")
+        .expect("exists")
+        .columns()[0]
+        .id;
+    assert!(
+        columns
+            .get_locked(&mut other, &p, &open, LockMode::Shared)
+            .await
+            .expect("S on a column is compatible with the holder's S")
+            .is_some()
+    );
+    let started = Instant::now();
+    assert_retryable(
+        repo.lock_with_columns(&mut other, &p, b1, LockMode::Exclusive, LockMode::Exclusive)
+            .await,
+    );
+    assert!(started.elapsed() >= Duration::from_secs(4));
+    env.rollback(other).await;
+    env.rollback(holder).await;
+
+    // A missing board: `None`.
+    let mut tx = env.begin().await;
+    assert!(
+        repo.lock_with_columns(
+            &mut tx,
+            &p,
+            BoardId::new(999),
+            LockMode::Shared,
+            LockMode::Exclusive
+        )
+        .await
+        .expect("lock missing")
+        .is_none()
+    );
+    env.rollback(tx).await;
 }

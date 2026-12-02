@@ -610,7 +610,14 @@ pub struct BoardFilter {}
 /// Repository of `planner_<project>`.`boards` (R C U D). The entity is read with its columns;
 /// `create` and `update` write only the `boards` row ([`IBoardColumnRepository`] writes the
 /// columns). The X lock on the board before a column change (FR-KBN-024) is `get_locked` with
-/// [`LockMode::Exclusive`].
+/// [`LockMode::Exclusive`]; `get_locked` and `list_locked` lock the columns with the board's
+/// mode.
+///
+/// The boards and columns step of L3 (data-integrity-and-concurrency.md) locks the `boards`
+/// rows and their `board_columns` rows in one step, each with its own mode: S on the boards
+/// and X on the columns for an operation that maintains cards or reorders a column, S on both
+/// for a Work Item deletion, X on both for a board configuration change or a tag deletion. A
+/// column is never locked S by a transaction that later needs it X.
 pub trait IBoardRepository<B: IDataBackend>:
     IRepository<Scope = ProjectName, Id = BoardId, Entity = Board, Filter = BoardFilter>
     + IReadRepository<B>
@@ -618,6 +625,28 @@ pub trait IBoardRepository<B: IDataBackend>:
     + IUpdateRepository<B>
     + IDeleteRepository<B>
 {
+    /// The board `id` with its columns, read with locking reads (L7): the `boards` row locked
+    /// with `board`, then its `board_columns` rows locked with `columns`, in ascending id (L3).
+    /// `None`, with nothing beyond the board's key locked, when the board does not exist.
+    fn lock_with_columns(
+        &self,
+        tx: &mut B::Tx<'_>,
+        project: &ProjectName,
+        id: BoardId,
+        board: LockMode,
+        columns: LockMode,
+    ) -> impl Future<Output = Result<Option<Board>, DataError>> + Send;
+
+    /// Every board of `project` with its columns, read with locking reads (L7): all `boards`
+    /// rows locked with `boards`, then all `board_columns` rows locked with `columns`, each
+    /// table in ascending id (L3).
+    fn lock_all_with_columns(
+        &self,
+        tx: &mut B::Tx<'_>,
+        project: &ProjectName,
+        boards: LockMode,
+        columns: LockMode,
+    ) -> impl Future<Output = Result<Vec<Board>, DataError>> + Send;
 }
 
 // --- board_columns ---------------------------------------------------------------------------

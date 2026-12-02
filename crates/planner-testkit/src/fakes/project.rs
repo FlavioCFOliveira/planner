@@ -5,7 +5,7 @@
 use std::collections::{BTreeSet, VecDeque};
 
 use planner_data::capabilities::{
-    ICreateRepository, IDeleteRepository, IRepository, IUpdateRepository,
+    ICreateRepository, IDeleteRepository, IReadRepository, IRepository, IUpdateRepository,
 };
 use planner_data::error::DataError;
 use planner_data::page::{LockMode, Page};
@@ -1336,7 +1336,30 @@ impl IDeleteRepository<FakeBackend> for FakeBoardRepository {
     }
 }
 
-impl IBoardRepository<FakeBackend> for FakeBoardRepository {}
+impl IBoardRepository<FakeBackend> for FakeBoardRepository {
+    async fn lock_with_columns(
+        &self,
+        tx: &mut Tx<'_>,
+        scope: &ProjectName,
+        id: BoardId,
+        _board: LockMode,
+        _columns: LockMode,
+    ) -> Result<Option<Board>, DataError> {
+        // The fakes model no locks: a locking read is a read in `tx` (module docs).
+        self.get_locked(tx, scope, &id, LockMode::Exclusive).await
+    }
+
+    async fn lock_all_with_columns(
+        &self,
+        tx: &mut Tx<'_>,
+        scope: &ProjectName,
+        _boards: LockMode,
+        _columns: LockMode,
+    ) -> Result<Vec<Board>, DataError> {
+        self.list_locked(tx, scope, &BoardFilter {}, LockMode::Exclusive)
+            .await
+    }
+}
 
 // --- board_columns ---------------------------------------------------------------------------
 

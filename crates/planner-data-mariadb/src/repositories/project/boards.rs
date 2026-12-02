@@ -2,8 +2,10 @@
 //!
 //! A `Board` is read with its columns (`board_columns`) and written as its `boards` row only;
 //! the business layer writes the columns through `BoardColumnRepository` (layered-architecture.md
-//! Repository catalogue). A locking read locks the columns with the board's lock mode, after the
-//! board (L3: `boards` before `board_columns`), so the columns are the latest committed ones.
+//! Repository catalogue). A locking read locks the columns after the board, in the same L3 step
+//! (`boards` with their `board_columns`), with the board's mode (`get_locked`, `list_locked`) or
+//! a mode of their own (`lock_with_columns`, `lock_all_with_columns`), so the board and its
+//! columns are the latest committed ones (L7).
 
 use planner_data::capabilities::{
     ICreateRepository, IDeleteRepository, IReadRepository, IRepository, IUpdateRepository,
@@ -207,14 +209,7 @@ impl IReadRepository<MariaDb> for BoardRepository {
         id: &BoardId,
         mode: LockMode,
     ) -> Result<Option<Board>, DataError> {
-        let Some(row) = base::get_locked(tx, scope, key(*id), mode).await? else {
-            return Ok(None);
-        };
-        let filter = columns::Filter {
-            board: Some(row.id),
-        };
-        let columns = columns::list_locked(tx, scope, &filter, mode).await?;
-        entity(&row, &columns).map(Some)
+        self.lock_with_columns(tx, scope, *id, mode, mode).await
     }
 
     async fn list_locked(
@@ -224,10 +219,7 @@ impl IReadRepository<MariaDb> for BoardRepository {
         _filter: &BoardFilter,
         mode: LockMode,
     ) -> Result<Vec<Board>, DataError> {
-        let rows = base::list_locked(tx, scope, &base::Filter, mode).await?;
-        let columns =
-            columns::list_locked(tx, scope, &columns::Filter { board: None }, mode).await?;
-        rows.iter().map(|row| entity(row, &columns)).collect()
+        self.lock_all_with_columns(tx, scope, mode, mode).await
     }
 }
 
@@ -274,4 +266,35 @@ impl IDeleteRepository<MariaDb> for BoardRepository {
     }
 }
 
-impl IBoardRepository<MariaDb> for BoardRepository {}
+impl IBoardRepository<MariaDb> for BoardRepository {
+    async fn lock_with_columns(
+        &self,
+        tx: &mut Tx<'_>,
+        project: &ProjectName,
+        id: BoardId,
+        board: LockMode,
+        columns: LockMode,
+    ) -> Result<Option<Board>, DataError> {
+        let Some(row) = base::get_locked(tx, project, key(id), board).await? else {
+            return Ok(None);
+        };
+        let filter = columns::Filter {
+            board: Some(row.id),
+        };
+        let columns = columns::list_locked(tx, project, &filter, columns).await?;
+        entity(&row, &columns).map(Some)
+    }
+
+    async fn lock_all_with_columns(
+        &self,
+        tx: &mut Tx<'_>,
+        project: &ProjectName,
+        boards: LockMode,
+        columns: LockMode,
+    ) -> Result<Vec<Board>, DataError> {
+        let rows = base::list_locked(tx, project, &base::Filter, boards).await?;
+        let columns =
+            columns::list_locked(tx, project, &columns::Filter { board: None }, columns).await?;
+        rows.iter().map(|row| entity(row, &columns)).collect()
+    }
+}
