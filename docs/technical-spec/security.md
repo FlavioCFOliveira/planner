@@ -41,7 +41,7 @@ Login refusals ([web-api.md](web-api.md#status-mapping)), shown on the WEBSITE e
 
 | Refusal | Status | `code` |
 |---------|--------|--------|
-| Step 3: pre-login cookie absent, undecryptable or expired, or `state` mismatch; step 4: `nonce` mismatch | 400 | `AUTH_LOGIN_INVALID` |
+| Step 3: pre-login cookie absent, undecryptable or expired, or `state` mismatch; step 4: `nonce` mismatch. Also step 3: the callback without `code` or with an `error` parameter (for example the user cancelled at the provider), logged at INFO (U, 2026-12-02) | 400 | `AUTH_LOGIN_INVALID` |
 | Steps 1–4: the provider unreachable (discovery, JWKS, token endpoint), or its response invalid (metadata, token response, ID Token failing any other check of step 4, including an invalid `sub`, and provider metadata that offers neither `client_secret_basic` nor `client_secret_post`, step 3); at `GET /auth/login` too. Every such refusal is logged at ERROR (U, 2026-12-02) | 503 | `AUTH_IDP_UNAVAILABLE` |
 | Step 5: deactivated user (FR-IDN-014) | 403 | `IDN_DEACTIVATED` |
 
@@ -136,6 +136,8 @@ An operation needs `read` or `read+write` ([web-api.md](web-api.md#resource-map)
 - User search (FR-ACC-019, FR-ACC-020): `read` suffices, because it changes no state (FR-AUTH-018); the caller needs the `owner` role in the project, or administrator status (BR-ACC-003). (Level: U.)
 - Administrator user search (FR-ACC-021): a session caller who is an administrator; refused for every other caller, whatever their project roles, and for every token `Caller` (FR-AUTH-019); WEBSITE-only ([web-api.md](web-api.md#website-routes)).
 - A user's photo and name to display (FR-AUTH-027: `displayname`, else `name`, as FR-IDN-021): any valid token, whatever its grants; read-only.
+
+Refused with 403 `FORBIDDEN` ([web-api.md](web-api.md#status-mapping)): a token `Caller` on a WEBSITE-only operation (FR-AUTH-024, [layered-architecture.md](layered-architecture.md#presentation-layer)); any operation, read or write, platform or project, whose acting user is deactivated, administrator or not (in writes under the locks of [data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#permission-check-in-writes)). (U, 2026-12-02)
 
 ## Rate limiting
 

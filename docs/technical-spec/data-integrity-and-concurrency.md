@@ -35,7 +35,7 @@ Every write to a project re-checks the caller's permission in the write's own tr
 
 - `token_grants` rows are not locked. They are fixed at issue (FR-AUTH-007) and removed only by project deletion, which first takes X on the `projects` row.
 - An operation that itself needs X on one of these rows (membership change, user deactivation) takes X there instead of S (L3).
-- Read requests check permission with plain consistent reads (L1 applies to writes only).
+- Read requests check permission with plain consistent reads (L1 applies to writes only); a deactivated acting user is refused there too with 403 `FORBIDDEN` (U, 2026-12-02).
 - Evaluation of the effective permission: [security.md](security.md#authorisation).
 
 ## Rule enforcement
@@ -67,6 +67,7 @@ Every write to a project re-checks the caller's permission in the write's own tr
 | FR-ACC-014: last owner | App | X on the `projects` row (serialises all membership changes of the project). |
 | FR-IDN-018: no deactivation of a last owner | App | X on every `projects` row where the user is `owner`, ascending `id`. X on the user. |
 | FR-ACC-016 / FR-IDN-020: last active administrator | App | X on all `users` rows with `is_admin = 1`. |
+| FR-ACC-018, FR-ACC-022, FR-IDN-012, FR-IDN-018: a role is granted only to an active user; deactivation removes every role | App | Role grant: S on the target user's `users` row, which must be active, before the `project_roles` insert; a deactivated user is refused with `ACC_USER_DEACTIVATED` ([web-api.md](web-api.md#business-rule-codes)). Deactivation: X on the user's `users` row before it reads or deletes the user's `project_roles` rows. The grant and the deactivation therefore serialise (L3: `users` before `project_roles`). (U, 2026-12-02) |
 | FR-ACC-012: first administrator, at any login of the configured `sub` | App ([security.md](security.md#first-administrator)) | X on the user's row (when the profile exists). S on all `users` rows with `is_admin = 1`; none exist, so the read locks the gap and blocks a concurrent grant [S48]. A first-login insert is serialised by `uq_users_idp_subject`. |
 | FR-KBN-024: at most 50 tag columns; adding, removing or reordering a board's columns (FR-KBN-003, FR-KBN-016, FR-KBN-023) | App ([domain-model.md](domain-model.md#board-aggregate-with-columns) `Board`) | X on the `boards` row (`FOR UPDATE`) before reading its columns, so concurrent column changes of one board serialise. (U, 2026-11-30) |
 | FR-KBN-021 / FR-KBN-015: append at bottom, reorder | App | X on the `board_columns` row before computing `MAX(position) + 1` or renumbering. |
