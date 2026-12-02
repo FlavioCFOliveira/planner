@@ -1,0 +1,395 @@
+//! Row fixtures for tests that run a real server over a fresh database set (testing.md ›
+//! Integration tests, T10, T11).
+//!
+//! Users, sessions and tokens are otherwise created only by an OIDC login or on the WEBSITE
+//! (FR-IDN-017, FR-AUTH-017), and `planner-testkit` holds no Identity Provider, so tests insert
+//! these rows directly, connected as the runtime account (which holds `INSERT` on `users`,
+//! `sessions`, `tokens` and `token_grants`; database-schema.md › Privileges). Projects are not
+//! inserted here: they are created through the server so that it provisions their databases
+//! itself (T11).
+//!
+//! The rows follow the formats of security.md: a session id and a token secret are 32 CSPRNG
+//! bytes (drawn by MariaDB's `RANDOM_BYTES`) in base64url without padding, the token secret
+//! prefixed with `plnr_`; only SHA-256 of the session id and of the token secret is stored; the
+//! session's `csrf_token` is stored as its 32 raw bytes and presented as their base64url text.
+//!
+//! Date-times are written as offsets from the database server's current UTC time, never through
+//! a controlled clock (T10): a negative offset backdates the row.
+//!
+//! The central tables exist only once the server under test has run its startup migration, so
+//! [`Fixtures::connect`] is called after the server has started.
+
+use sqlx::{Connection, MySqlConnection};
+
+use crate::mariadb::DbSet;
+
+/// The level of a token grant on one project (`token_grants.level`, FR-AUTH-006).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GrantLevel {
+    /// `read`.
+    Read,
+    /// `read+write`.
+    ReadWrite,
+}
+
+impl GrantLevel {
+    /// The `token_grants.level` value.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Read => "read",
+            Self::ReadWrite => "read+write",
+        }
+    }
+}
+
+/// A `users` row to insert.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewUser {
+    /// `idp_subject` (DM1: 1–255 printable ASCII characters, no space at either end).
+    pub idp_subject: String,
+    /// `name`.
+    pub name: Option<String>,
+    /// `email`.
+    pub email: Option<String>,
+    /// `displayname`.
+    pub displayname: Option<String>,
+    /// `is_admin`.
+    pub is_admin: bool,
+    /// `is_deactivated`.
+    pub is_deactivated: bool,
+}
+
+impl NewUser {
+    /// An active, non-administrator user with subject `idp_subject` and display name, name and
+    /// e-mail derived from it.
+    #[must_use]
+    pub fn new(idp_subject: &str) -> Self {
+        Self {
+            idp_subject: idp_subject.to_owned(),
+            name: Some(idp_subject.to_owned()),
+            email: Some(format!("{idp_subject}@example.test")),
+            displayname: Some(idp_subject.to_owned()),
+            is_admin: false,
+            is_deactivated: false,
+        }
+    }
+
+    /// The same user as an administrator.
+    #[must_use]
+    pub fn admin(mut self) -> Self {
+        self.is_admin = true;
+        self
+    }
+
+    /// The same user, deactivated.
+    #[must_use]
+    pub fn deactivated(mut self) -> Self {
+        self.is_deactivated = true;
+        self
+    }
+}
+
+/// A `tokens` row and its `token_grants` rows to insert.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewToken {
+    /// `user_id`.
+    pub user_id: u32,
+    /// `deviceid` (24 ASCII letters and digits, FR-AUTH-013); `None` draws a random one.
+    pub device_id: Option<String>,
+    /// `issueddt`, in seconds from now (negative: in the past).
+    pub issued_offset_secs: i64,
+    /// `expiresdt`, in seconds from now (negative or zero: expired, FR-AUTH-026). Must be later
+    /// than `issueddt` (`ck_tokens_expiry`).
+    pub expires_offset_secs: i64,
+    /// `revoked`.
+    pub revoked: bool,
+    /// The grants: project id and level (FR-AUTH-006).
+    pub grants: Vec<(u16, GrantLevel)>,
+}
+
+impl NewToken {
+    /// A valid token of `user_id` without grants: issued one minute ago, expiring in 30 days,
+    /// not revoked, on a random device.
+    #[must_use]
+    pub const fn new(user_id: u32) -> Self {
+        Self {
+            user_id,
+            device_id: None,
+            issued_offset_secs: -60,
+            expires_offset_secs: 30 * 86_400,
+            revoked: false,
+            grants: Vec::new(),
+        }
+    }
+
+    /// The same token with one more grant.
+    #[must_use]
+    pub fn grant(mut self, project_id: u16, level: GrantLevel) -> Self {
+        self.grants.push((project_id, level));
+        self
+    }
+}
+
+/// A token as inserted: what a CLI presents.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TokenFixture {
+    /// `tokens.id`.
+    pub id: u32,
+    /// The secret, for `Authorization: Bearer` (`plnr_` + 43 base64url characters).
+    pub secret: String,
+    /// The device id, for `X-Device-Id`.
+    pub device_id: String,
+}
+
+/// A `sessions` row to insert.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NewSession {
+    /// `user_id`.
+    pub user_id: u32,
+    /// `createddt`, in seconds from now (negative: in the past).
+    pub created_offset_secs: i64,
+    /// `lastseendt`, in seconds from now; not earlier than `createddt` (`ck_sessions_seen`).
+    pub last_seen_offset_secs: i64,
+}
+
+impl NewSession {
+    /// A session of `user_id` created and last seen now.
+    #[must_use]
+    pub const fn new(user_id: u32) -> Self {
+        Self {
+            user_id,
+            created_offset_secs: 0,
+            last_seen_offset_secs: 0,
+        }
+    }
+
+    /// The same session with `createddt` and `lastseendt` at the given offsets from now.
+    #[must_use]
+    pub const fn at(mut self, created_offset_secs: i64, last_seen_offset_secs: i64) -> Self {
+        self.created_offset_secs = created_offset_secs;
+        self.last_seen_offset_secs = last_seen_offset_secs;
+        self
+    }
+}
+
+/// A session as inserted: what a browser presents.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionFixture {
+    /// The session id, the value of the `__Host-planner_session` cookie.
+    pub cookie: String,
+    /// The synchronizer token (base64url), for `X-CSRF-Token` or the `csrf_token` field.
+    pub csrf_token: String,
+}
+
+/// A connection to the central database `planner` as the runtime account, which inserts the
+/// fixture rows.
+pub struct Fixtures {
+    conn: MySqlConnection,
+}
+
+impl Fixtures {
+    /// Connects to `planner` on `set` as its runtime account.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the connection fails: test support fails the test loudly.
+    pub async fn connect(set: &DbSet) -> Self {
+        let url = format!("{}/planner", set.url(&set.runtime));
+        let conn = MySqlConnection::connect(&url)
+            .await
+            .expect("connect to planner as the runtime account");
+        Self { conn }
+    }
+
+    /// Inserts a `users` row and returns its id.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the insert fails (for example a duplicate subject or a CHECK violation).
+    pub async fn insert_user(&mut self, user: &NewUser) -> u32 {
+        let result = sqlx::query(
+            "INSERT INTO users (idp_subject, name, email, displayname, is_admin, is_deactivated) \
+             VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .bind(&user.idp_subject)
+        .bind(&user.name)
+        .bind(&user.email)
+        .bind(&user.displayname)
+        .bind(u8::from(user.is_admin))
+        .bind(u8::from(user.is_deactivated))
+        .execute(&mut self.conn)
+        .await
+        .unwrap_or_else(|e| panic!("insert user {}: {e}", user.idp_subject));
+        u32::try_from(result.last_insert_id()).expect("users.id fits MEDIUMINT UNSIGNED")
+    }
+
+    /// Inserts a `tokens` row and its grants; returns the secret and device to present.
+    ///
+    /// # Panics
+    ///
+    /// Panics when an insert fails (unknown user or project, expiry not after issue).
+    pub async fn insert_token(&mut self, token: &NewToken) -> TokenFixture {
+        let secret = format!("plnr_{}", base64url(&self.random_bytes().await));
+        let device_id = match &token.device_id {
+            Some(device) => device.clone(),
+            None => alphanumeric(&self.random_bytes().await[..24]),
+        };
+        let result = sqlx::query(
+            "INSERT INTO tokens (user_id, secret_hash, deviceid, issueddt, expiresdt, revoked) \
+             VALUES (?, UNHEX(SHA2(?, 256)), ?, UTC_TIMESTAMP() + INTERVAL ? SECOND, \
+             UTC_TIMESTAMP() + INTERVAL ? SECOND, ?)",
+        )
+        .bind(token.user_id)
+        .bind(&secret)
+        .bind(&device_id)
+        .bind(token.issued_offset_secs)
+        .bind(token.expires_offset_secs)
+        .bind(u8::from(token.revoked))
+        .execute(&mut self.conn)
+        .await
+        .unwrap_or_else(|e| panic!("insert token of user {}: {e}", token.user_id));
+        let id = u32::try_from(result.last_insert_id()).expect("tokens.id fits MEDIUMINT");
+        for (project_id, level) in &token.grants {
+            sqlx::query("INSERT INTO token_grants (token_id, project_id, level) VALUES (?, ?, ?)")
+                .bind(id)
+                .bind(project_id)
+                .bind(level.as_str())
+                .execute(&mut self.conn)
+                .await
+                .unwrap_or_else(|e| panic!("insert grant of token {id} on {project_id}: {e}"));
+        }
+        TokenFixture {
+            id,
+            secret,
+            device_id,
+        }
+    }
+
+    /// Inserts a `sessions` row; returns the cookie value and the CSRF token to present.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the insert fails (unknown user, `lastseendt` before `createddt`).
+    pub async fn insert_session(&mut self, session: &NewSession) -> SessionFixture {
+        let cookie = base64url(&self.random_bytes().await);
+        let csrf = self.random_bytes().await;
+        sqlx::query(
+            "INSERT INTO sessions (id_hash, user_id, csrf_token, createddt, lastseendt) \
+             VALUES (UNHEX(SHA2(?, 256)), ?, ?, UTC_TIMESTAMP() + INTERVAL ? SECOND, \
+             UTC_TIMESTAMP() + INTERVAL ? SECOND)",
+        )
+        .bind(&cookie)
+        .bind(session.user_id)
+        .bind(&csrf)
+        .bind(session.created_offset_secs)
+        .bind(session.last_seen_offset_secs)
+        .execute(&mut self.conn)
+        .await
+        .unwrap_or_else(|e| panic!("insert session of user {}: {e}", session.user_id));
+        SessionFixture {
+            cookie,
+            csrf_token: base64url(&csrf),
+        }
+    }
+
+    /// The id of the project named `name`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when no such project exists.
+    pub async fn project_id(&mut self, name: &str) -> u16 {
+        let id: u64 =
+            sqlx::query_scalar("SELECT CAST(id AS UNSIGNED) FROM projects WHERE name = ?")
+                .bind(name)
+                .fetch_one(&mut self.conn)
+                .await
+                .unwrap_or_else(|e| panic!("project {name}: {e}"));
+        u16::try_from(id).expect("projects.id fits SMALLINT UNSIGNED")
+    }
+
+    /// Closes the connection.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the close fails.
+    pub async fn close(self) {
+        self.conn
+            .close()
+            .await
+            .expect("close the fixture connection");
+    }
+
+    /// 32 bytes from MariaDB's CSPRNG (`RANDOM_BYTES`).
+    async fn random_bytes(&mut self) -> Vec<u8> {
+        let bytes: Vec<u8> = sqlx::query_scalar("SELECT RANDOM_BYTES(32)")
+            .fetch_one(&mut self.conn)
+            .await
+            .expect("SELECT RANDOM_BYTES(32)");
+        assert_eq!(bytes.len(), 32, "RANDOM_BYTES(32) length");
+        bytes
+    }
+}
+
+/// base64url without padding (RFC 4648 §5).
+#[must_use]
+pub fn base64url(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut text = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b = [
+            chunk[0],
+            chunk.get(1).copied().unwrap_or(0),
+            chunk.get(2).copied().unwrap_or(0),
+        ];
+        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+        let sextets = [n >> 18, n >> 12, n >> 6, n];
+        for sextet in &sextets[..=chunk.len()] {
+            text.push(char::from(ALPHABET[(sextet & 0x3f) as usize]));
+        }
+    }
+    text
+}
+
+/// One ASCII letter or digit per byte.
+fn alphanumeric(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 62] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    bytes
+        .iter()
+        .map(|b| char::from(ALPHABET[usize::from(*b) % ALPHABET.len()]))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{alphanumeric, base64url};
+
+    #[test]
+    fn base64url_matches_rfc_4648_vectors() {
+        // RFC 4648 §10, with the URL-safe alphabet and no padding.
+        for (input, expected) in [
+            ("", ""),
+            ("f", "Zg"),
+            ("fo", "Zm8"),
+            ("foo", "Zm9v"),
+            ("foob", "Zm9vYg"),
+            ("fooba", "Zm9vYmE"),
+            ("foobar", "Zm9vYmFy"),
+        ] {
+            assert_eq!(base64url(input.as_bytes()), expected, "{input}");
+        }
+        assert_eq!(base64url(&[0xfb, 0xff]), "-_8");
+        assert_eq!(base64url(&[0_u8; 32]).len(), 43);
+    }
+
+    #[test]
+    fn alphanumeric_device_ids() {
+        let id = alphanumeric(&[
+            0, 61, 62, 255, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
+            25, 26,
+        ]);
+        assert_eq!(id.len(), 24);
+        assert!(id.bytes().all(|b| b.is_ascii_alphanumeric()));
+        assert!(id.starts_with("A9A"));
+    }
+}
