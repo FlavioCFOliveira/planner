@@ -19,9 +19,9 @@
 //! The central tables exist only once the server under test has run its startup migration, so
 //! [`Fixtures::connect`] is called after the server has started.
 
-use sqlx::{Connection, MySqlConnection};
+use sqlx::{AssertSqlSafe, Connection, MySqlConnection, Row as _};
 
-use crate::mariadb::DbSet;
+use crate::mariadb::{DbSet, ROOT_PASSWORD};
 
 /// The level of a token grant on one project (`token_grants.level`, FR-AUTH-006).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -653,6 +653,102 @@ pub async fn database_exists(set: &DbSet, name: &str) -> bool {
         .await
         .expect("close the provisioning connection");
     count > 0
+}
+
+/// A connection to the test server as `root`, for the operations tests that put a database set
+/// in a state no account of planner can reach by itself: a project left by a crashed sequence,
+/// a database newer than the binary, a revoked privilege of the migration account, the general
+/// query log (testing.md › Integration tests: Migrations, Recovery).
+///
+/// Statements are SQL text written by the test itself (fixed names, no outside input). Every
+/// value read back is read as text: the statement casts a non-text column (`CAST(x AS CHAR)`).
+pub struct RootSql {
+    conn: MySqlConnection,
+}
+
+impl RootSql {
+    /// Connects as `root` to the server of `set`, with no default database.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the connection fails: test support fails the test loudly.
+    pub async fn connect(set: &DbSet) -> Self {
+        let url = format!("mysql://root:{ROOT_PASSWORD}@{}:{}", set.host, set.port);
+        let conn = MySqlConnection::connect(&url)
+            .await
+            .expect("connect as root");
+        Self { conn }
+    }
+
+    /// Runs `sql` (one statement, text protocol) and returns the affected row count.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the statement fails.
+    pub async fn execute(&mut self, sql: &str) -> u64 {
+        self.try_execute(sql)
+            .await
+            .unwrap_or_else(|e| panic!("{sql}: {e}"))
+    }
+
+    /// Runs `sql` (one statement, text protocol); returns the affected row count or the
+    /// MariaDB error text.
+    ///
+    /// # Errors
+    ///
+    /// The error text when the statement fails.
+    pub async fn try_execute(&mut self, sql: &str) -> Result<u64, String> {
+        sqlx::raw_sql(AssertSqlSafe(sql))
+            .execute(&mut self.conn)
+            .await
+            .map(|done| done.rows_affected())
+            .map_err(|e| e.to_string())
+    }
+
+    /// The single integer `sql` returns (for example a `COUNT(*)`); a `NULL` reads as 0.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the read fails or returns no row.
+    pub async fn count(&mut self, sql: &str) -> i64 {
+        let value: Option<i64> = sqlx::query_scalar(AssertSqlSafe(sql))
+            .fetch_one(&mut self.conn)
+            .await
+            .unwrap_or_else(|e| panic!("{sql}: {e}"));
+        value.unwrap_or(0)
+    }
+
+    /// Every row `sql` returns, each column as text (`None` for `NULL`). Non-text columns are
+    /// cast by the statement.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the read fails or a column is not text.
+    pub async fn rows(&mut self, sql: &str) -> Vec<Vec<Option<String>>> {
+        let rows = sqlx::query(AssertSqlSafe(sql))
+            .fetch_all(&mut self.conn)
+            .await
+            .unwrap_or_else(|e| panic!("{sql}: {e}"));
+        rows.iter()
+            .map(|row| {
+                (0..row.len())
+                    .map(|i| {
+                        row.try_get::<Option<String>, _>(i)
+                            .unwrap_or_else(|e| panic!("{sql}: column {i}: {e}"))
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// Closes the connection.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the close fails.
+    pub async fn close(self) {
+        self.conn.close().await.expect("close the root connection");
+    }
 }
 
 /// base64url without padding (RFC 4648 §5).
