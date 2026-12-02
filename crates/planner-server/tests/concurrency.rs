@@ -1,0 +1,1040 @@
+//! Concurrency race and retry tests on MariaDB 11.8 (task #122; testing.md › Integration tests,
+//! Concurrency and Retry; data-integrity-and-concurrency.md L1–L7, L4).
+//!
+//! Each race runs two service calls of the real server concurrently ([`race_support::race`]),
+//! 50 times, and asserts that every repetition ends with an outcome some serial order of the
+//! two calls allows: one success and the refusal the other order gives, or two successes; never
+//! `INTERNAL` (HTTP 500), `RETRY_EXHAUSTED` or `POOL_EXHAUSTED`, and the invariant the rule
+//! protects holds afterwards. The retry tests hold row locks from a second runtime pool
+//! ([`race_support::Direct`]) to force a lock wait timeout (1205), a deadlock (1213), four
+//! consecutive conflicts (503 `RETRY_EXHAUSTED`) and pool exhaustion (503 `POOL_EXHAUSTED`).
+//! Retries are counted from the `retries` field of the transaction runner's span
+//! ([`race_support::TxCounts`]), and deadlocks from the server's `Innodb_deadlocks`
+//! ([`race_support::innodb_deadlocks`]); each test prints one `RACE` or `RETRY` line with its counts
+//! (`--nocapture`).
+//!
+//! The first-administrator login (FR-ACC-012) is not raced here: it needs an Identity Provider,
+//! which the in-process harness does not have (`support` module documentation).
+
+#[path = "../src/config.rs"]
+#[allow(dead_code)]
+mod config;
+#[path = "../src/container.rs"]
+#[allow(dead_code)]
+mod container;
+#[path = "../src/listener.rs"]
+#[allow(dead_code)]
+mod listener;
+mod support;
+
+mod race_support;
+
+use std::num::NonZeroU32;
+use std::time::{Duration, Instant};
+
+use planner_business_contracts::caller::Caller;
+use planner_business_contracts::dto::{
+    CardMoveInput, NewBoardInput, NewMemberInput, NewSprintInput, NewTagInput, NewWorkItemInput,
+    PageInput, WorkItemListInput,
+};
+use planner_business_contracts::error::BusinessError;
+use planner_business_contracts::services::access::IAccessService;
+use planner_business_contracts::services::boards::IBoardService;
+use planner_business_contracts::services::identity::IIdentityService;
+use planner_business_contracts::services::registry::IServices;
+use planner_business_contracts::services::sprints::ISprintService;
+use planner_business_contracts::services::tags::ITagService;
+use planner_business_contracts::services::work_items::IWorkItemService;
+use planner_data::capabilities::{CentralScope, ICreateRepository, IReadRepository};
+use planner_data::page::LockMode;
+use planner_data_mariadb::repositories::central::{ProjectRepository, UserRepository};
+use planner_data_mariadb::repositories::project::TagRepository;
+use planner_domain::entities::{Board, NewTag, WorkItem};
+use planner_domain::enums::{BoardColumnKind, Role, SprintState};
+use planner_domain::ids::{ProjectId, TagId, UserId};
+use planner_domain::values::{ProjectName, TagName};
+use race_support::{Counts, Direct, Tally, assert_no_failure, count_transactions, outcome, race};
+use support::{GrantLevel, Method, StatusCode, TestServer, TokenFixture};
+
+/// The project of every test.
+const P: &str = "conc";
+
+/// Repetitions of each race (task #122).
+const N: u32 = 50;
+
+/// A server with the project [`P`], its owner, a read+write token of the owner, and an
+/// administrator session.
+struct World {
+    server: TestServer,
+    owner: u32,
+    owner_token: TokenFixture,
+    owner_caller: Caller,
+    admin: u32,
+    admin_caller: Caller,
+}
+
+impl World {
+    async fn start() -> Self {
+        Self::start_with(|_| {}).await
+    }
+
+    async fn start_with(configure: impl FnOnce(&mut config::Config)) -> Self {
+        count_transactions();
+        let server = TestServer::start_with(configure).await;
+        let admin = server.admin("admin-1").await;
+        let owner = server.user("owner-1").await;
+        let admin_session = server.session(admin).await;
+        server.create_project(&admin_session, P, &[owner]).await;
+        let owner_token = server.token(owner, &[(P, GrantLevel::ReadWrite)]).await;
+        let owner_caller = server.token_caller(&owner_token).await;
+        let admin_caller = server.session_caller(&admin_session).await;
+        Self {
+            server,
+            owner,
+            owner_token,
+            owner_caller,
+            admin,
+            admin_caller,
+        }
+    }
+
+    fn project() -> ProjectName {
+        ProjectName::new(P).expect("project name")
+    }
+
+    async fn project_id(&self) -> ProjectId {
+        let mut fixtures = self.server.fixtures().await;
+        let id = fixtures.project_id(P).await;
+        fixtures.close().await;
+        ProjectId::new(id)
+    }
+
+    /// Creates a Work Item of `kind` as `caller`.
+    async fn create_wi(
+        &self,
+        caller: &Caller,
+        kind: &str,
+        title: &str,
+        parent: Option<u32>,
+    ) -> Result<WorkItem, BusinessError> {
+        let input = NewWorkItemInput {
+            kind: Some(kind.to_owned()),
+            title: Some(title.to_owned()),
+            desc: Some("Concurrency test item.".to_owned()),
+            parent,
+            ..NewWorkItemInput::default()
+        };
+        self.server
+            .services()
+            .work_items()
+            .create_work_item(caller, P, &input)
+            .await
+    }
+
+    /// Creates a task as the owner; panics when refused.
+    async fn task(&self, title: &str) -> u32 {
+        self.create_wi(&self.owner_caller, "task", title, None)
+            .await
+            .unwrap_or_else(|e| panic!("create {title}: {} {}", e.code().as_str(), e.detail()))
+            .id
+            .get()
+    }
+
+    async fn tag(&self, name: &str) -> u16 {
+        let input = NewTagInput {
+            name: Some(name.to_owned()),
+            ..NewTagInput::default()
+        };
+        self.server
+            .services()
+            .tags()
+            .create_tag(&self.owner_caller, P, &input)
+            .await
+            .unwrap_or_else(|e| panic!("create tag {name}: {}", e.detail()))
+            .id
+            .get()
+    }
+
+    async fn board(&self, name: &str, tags: &[u16]) -> Board {
+        let input = NewBoardInput {
+            name: Some(name.to_owned()),
+            tags: tags.to_vec(),
+        };
+        self.server
+            .services()
+            .boards()
+            .create_board(&self.owner_caller, P, &input)
+            .await
+            .unwrap_or_else(|e| panic!("create board {name}: {}", e.detail()))
+    }
+
+    async fn add_member(&self, user: u32, role: &str) {
+        let input = NewMemberInput {
+            user: Some(user),
+            role: Some(role.to_owned()),
+        };
+        self.server
+            .services()
+            .access()
+            .add_member(&self.admin_caller, P, &input)
+            .await
+            .unwrap_or_else(|e| panic!("add member {user}: {}", e.detail()));
+    }
+
+    async fn owners(&self) -> Vec<u32> {
+        let members = self
+            .server
+            .services()
+            .access()
+            .list_members(&self.admin_caller, P, &PageInput::default())
+            .await
+            .expect("list members");
+        members
+            .items
+            .iter()
+            .filter(|m| m.role == Role::Owner)
+            .map(|m| m.user.id.get())
+            .collect()
+    }
+
+    async fn card_violations(&self, direct: &Direct) -> race_support::CardViolations {
+        direct.card_violations(&Self::project()).await
+    }
+}
+
+/// The column of `board` of `kind`.
+fn column(board: &Board, kind: BoardColumnKind) -> u16 {
+    board
+        .columns()
+        .iter()
+        .find(|c| c.kind == kind)
+        .map(|c| c.id.get())
+        .expect("the column exists")
+}
+
+/// Asserts that `(a, b)` is one of `allowed`.
+#[track_caller]
+fn assert_one_of(name: &str, i: u32, pair: (&str, &str), allowed: &[(&str, &str)]) {
+    assert!(
+        allowed.contains(&pair),
+        "{name} #{i}: outcome {pair:?} is not one a serial order allows ({allowed:?})"
+    );
+}
+
+// --- races ------------------------------------------------------------------------------------
+
+/// FR-ACC-014: two concurrent removals of the two owners of a project, by an administrator:
+/// one succeeds, the other is refused with `ACC_LAST_OWNER`; one owner remains.
+#[tokio::test(flavor = "multi_thread")]
+async fn last_owner_removal_race() {
+    let world = World::start().await;
+    let second = world.server.user("owner-2").await;
+    world.add_member(second, "owner").await;
+    let access = world.server.services().access();
+    let counts = Counts::start();
+    let mut tally = Tally::default();
+    for i in 0..N {
+        let (a, b) = race(
+            i,
+            access.remove_member(&world.admin_caller, P, world.owner),
+            access.remove_member(&world.admin_caller, P, second),
+        )
+        .await;
+        assert_no_failure("remove the first owner", &a);
+        assert_no_failure("remove the second owner", &b);
+        let pair = (outcome(&a), outcome(&b));
+        assert_one_of(
+            "last owner",
+            i,
+            pair,
+            &[("ok", "ACC_LAST_OWNER"), ("ACC_LAST_OWNER", "ok")],
+        );
+        tally.add(pair.0, pair.1);
+        let owners = world.owners().await;
+        assert_eq!(owners.len(), 1, "#{i}: one owner remains: {owners:?}");
+        let removed = if a.is_ok() { world.owner } else { second };
+        world.add_member(removed, "owner").await;
+    }
+    tally.report("last_owner_removal", counts.finish());
+    world.server.stop().await;
+}
+
+/// FR-ACC-016: two administrators remove each other's administrator role concurrently: one
+/// succeeds; the other is refused (`ACC_LAST_ADMIN`, or `FORBIDDEN` when the first removal
+/// already took the caller's role); exactly one administrator remains.
+#[tokio::test(flavor = "multi_thread")]
+async fn last_admin_demotion_race() {
+    let world = World::start().await;
+    let second = world.server.admin("admin-2").await;
+    let second_session = world.server.session(second).await;
+    let second_caller = world.server.session_caller(&second_session).await;
+    let access = world.server.services().access();
+    let identity = world.server.services().identity();
+    let counts = Counts::start();
+    let mut tally = Tally::default();
+    for i in 0..N {
+        let (a, b) = race(
+            i,
+            access.remove_admin(&world.admin_caller, second),
+            access.remove_admin(&second_caller, world.admin),
+        )
+        .await;
+        assert_no_failure("first administrator removes the second", &a);
+        assert_no_failure("second administrator removes the first", &b);
+        let pair = (outcome(&a), outcome(&b));
+        assert_one_of(
+            "last admin",
+            i,
+            pair,
+            &[
+                ("ok", "ACC_LAST_ADMIN"),
+                ("ok", "FORBIDDEN"),
+                ("ACC_LAST_ADMIN", "ok"),
+                ("FORBIDDEN", "ok"),
+            ],
+        );
+        tally.add(pair.0, pair.1);
+        let (remaining, remaining_caller, demoted) = if a.is_ok() {
+            (world.admin, &world.admin_caller, second)
+        } else {
+            (second, &second_caller, world.admin)
+        };
+        let users = identity
+            .list_users(remaining_caller, &PageInput::default())
+            .await
+            .expect("list users");
+        let admins: Vec<u32> = users
+            .items
+            .iter()
+            .filter(|u| u.is_admin && !u.is_deactivated)
+            .map(|u| u.user.id.get())
+            .collect();
+        assert_eq!(
+            admins,
+            [remaining],
+            "#{i}: exactly one administrator remains"
+        );
+        access
+            .grant_admin(remaining_caller, demoted)
+            .await
+            .unwrap_or_else(|e| panic!("#{i}: grant back: {}", e.detail()));
+    }
+    tally.report("last_admin_demotion", counts.finish());
+    world.server.stop().await;
+}
+
+/// FR-SPR-008 / BR-SPR-001: two planned Sprints activated concurrently: one becomes active, the
+/// other is refused with `SPR_ALREADY_ACTIVE` and stays planned.
+#[tokio::test(flavor = "multi_thread")]
+async fn second_active_sprint_race() {
+    let world = World::start().await;
+    let sprints = world.server.services().sprints();
+    let counts = Counts::start();
+    let mut tally = Tally::default();
+    for i in 0..N {
+        let mut ids = [0_u16; 2];
+        for (k, id) in ids.iter_mut().enumerate() {
+            let input = NewSprintInput {
+                name: Some(format!("s{i}-{k}")),
+                goal: None,
+                startdt: Some("2027-01-04".to_owned()),
+                enddt: Some("2027-01-15".to_owned()),
+            };
+            *id = sprints
+                .create_sprint(&world.owner_caller, P, &input)
+                .await
+                .unwrap_or_else(|e| panic!("create sprint: {}", e.detail()))
+                .sprint
+                .id
+                .get();
+        }
+        let (a, b) = race(
+            i,
+            sprints.activate_sprint(&world.owner_caller, P, ids[0]),
+            sprints.activate_sprint(&world.owner_caller, P, ids[1]),
+        )
+        .await;
+        assert_no_failure("activate the first Sprint", &a);
+        assert_no_failure("activate the second Sprint", &b);
+        let pair = (outcome(&a), outcome(&b));
+        assert_one_of(
+            "second active sprint",
+            i,
+            pair,
+            &[("ok", "SPR_ALREADY_ACTIVE"), ("SPR_ALREADY_ACTIVE", "ok")],
+        );
+        tally.add(pair.0, pair.1);
+        let (active, planned) = if a.is_ok() {
+            (ids[0], ids[1])
+        } else {
+            (ids[1], ids[0])
+        };
+        let caller = &world.owner_caller;
+        let state = |id| async move {
+            sprints
+                .get_sprint(caller, P, id)
+                .await
+                .expect("get sprint")
+                .sprint
+                .state()
+        };
+        assert_eq!(state(active).await, SprintState::Active, "#{i}");
+        assert_eq!(state(planned).await, SprintState::Planned, "#{i}");
+        sprints
+            .close_sprint(&world.owner_caller, P, active)
+            .await
+            .unwrap_or_else(|e| panic!("#{i}: close: {}", e.detail()));
+    }
+    tally.report("second_active_sprint", counts.finish());
+    world.server.stop().await;
+}
+
+/// FR-SPR-007: two concurrent closes of one active Sprint: one closes it, the other is refused
+/// with `SPR_INVALID_TRANSITION`.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_closes_of_a_sprint_race() {
+    let world = World::start().await;
+    let sprints = world.server.services().sprints();
+    let counts = Counts::start();
+    let mut tally = Tally::default();
+    for i in 0..N {
+        let input = NewSprintInput {
+            name: Some(format!("c{i}")),
+            goal: None,
+            startdt: Some("2027-01-04".to_owned()),
+            enddt: Some("2027-01-15".to_owned()),
+        };
+        let id = sprints
+            .create_sprint(&world.owner_caller, P, &input)
+            .await
+            .expect("create sprint")
+            .sprint
+            .id
+            .get();
+        sprints
+            .activate_sprint(&world.owner_caller, P, id)
+            .await
+            .expect("activate sprint");
+        let (a, b) = race(
+            i,
+            sprints.close_sprint(&world.owner_caller, P, id),
+            sprints.close_sprint(&world.owner_caller, P, id),
+        )
+        .await;
+        assert_no_failure("first close", &a);
+        assert_no_failure("second close", &b);
+        let pair = (outcome(&a), outcome(&b));
+        assert_one_of(
+            "two closes",
+            i,
+            pair,
+            &[
+                ("ok", "SPR_INVALID_TRANSITION"),
+                ("SPR_INVALID_TRANSITION", "ok"),
+            ],
+        );
+        tally.add(pair.0, pair.1);
+        let state = sprints
+            .get_sprint(&world.owner_caller, P, id)
+            .await
+            .expect("get sprint")
+            .sprint
+            .state();
+        assert_eq!(state, SprintState::Closed, "#{i}");
+    }
+    tally.report("two_closes_of_a_sprint", counts.finish());
+    world.server.stop().await;
+}
+
+/// FR-WI-023: the links x→y and y→x added concurrently: one is added, the other is refused
+/// with `WI_BLOCKING_CYCLE`; exactly one link exists.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "defect, FINDING #702 on task #122: both reverse links are added (plain reachability read after the lock)"]
+async fn reverse_blocking_links_race() {
+    let world = World::start().await;
+    let items = world.server.services().work_items();
+    let counts = Counts::start();
+    let mut tally = Tally::default();
+    let mut wrong = Vec::new();
+    for i in 0..N {
+        let x = world
+            .create_wi(&world.owner_caller, "issue", &format!("x{i}"), None)
+            .await
+            .expect("create x")
+            .id
+            .get();
+        let y = world
+            .create_wi(&world.owner_caller, "issue", &format!("y{i}"), None)
+            .await
+            .expect("create y")
+            .id
+            .get();
+        let (a, b) = race(
+            i,
+            items.add_blocking(&world.owner_caller, P, x, y),
+            items.add_blocking(&world.owner_caller, P, y, x),
+        )
+        .await;
+        assert_no_failure("x blocks y", &a);
+        assert_no_failure("y blocks x", &b);
+        let pair = (outcome(&a), outcome(&b));
+        tally.add(pair.0, pair.1);
+        let detail = items
+            .get_work_item(&world.owner_caller, P, x)
+            .await
+            .expect("get x");
+        let blocks = detail.blocks.iter().filter(|id| id.get() == y).count();
+        let blocked = detail.blocked_by.iter().filter(|id| id.get() == y).count();
+        let serial = matches!(
+            pair,
+            ("ok", "WI_BLOCKING_CYCLE") | ("WI_BLOCKING_CYCLE", "ok")
+        ) && blocks + blocked == 1
+            && (blocks == 1) == a.is_ok();
+        if !serial {
+            wrong.push(format!(
+                "#{i}: outcome {pair:?}, x blocks y: {blocks}, y blocks x: {blocked}"
+            ));
+        }
+    }
+    let line = tally.report("reverse_blocking_links", counts.finish());
+    assert!(
+        wrong.is_empty(),
+        "{} of {N} repetitions end in a state no serial order allows ({line}): {wrong:#?}",
+        wrong.len()
+    );
+    world.server.stop().await;
+}
+
+/// BR-CLS-001 / FR-CLS-002: a parent closed while a child is created under it: either the
+/// close wins and the create is refused with `CLS_PARENT_CLOSED`, or the create wins and the
+/// close is refused with `CLS_OPEN_CHILDREN`; a closed parent never has an open child.
+#[tokio::test(flavor = "multi_thread")]
+async fn close_vs_child_create_race() {
+    let world = World::start().await;
+    let items = world.server.services().work_items();
+    let counts = Counts::start();
+    let mut tally = Tally::default();
+    for i in 0..N {
+        let parent = world
+            .create_wi(&world.owner_caller, "userstory", &format!("story{i}"), None)
+            .await
+            .expect("create the parent")
+            .id
+            .get();
+        let (a, b) = race(
+            i,
+            items.close_work_item(&world.owner_caller, P, parent),
+            world.create_wi(
+                &world.owner_caller,
+                "task",
+                &format!("child{i}"),
+                Some(parent),
+            ),
+        )
+        .await;
+        assert_no_failure("close the parent", &a);
+        assert_no_failure("create the child", &b);
+        let pair = (outcome(&a), outcome(&b));
+        assert_one_of(
+            "close vs child create",
+            i,
+            pair,
+            &[("ok", "CLS_PARENT_CLOSED"), ("CLS_OPEN_CHILDREN", "ok")],
+        );
+        tally.add(pair.0, pair.1);
+        let closed = items
+            .get_work_item(&world.owner_caller, P, parent)
+            .await
+            .expect("get the parent")
+            .item
+            .closeddt()
+            .is_some();
+        let children = items
+            .list_work_items(
+                &world.owner_caller,
+                P,
+                &WorkItemListInput {
+                    parent: Some(parent),
+                    ..WorkItemListInput::default()
+                },
+            )
+            .await
+            .expect("list the children")
+            .items
+            .len();
+        assert_eq!(closed, a.is_ok(), "#{i}");
+        assert_eq!(children, usize::from(b.is_ok()), "#{i}");
+    }
+    tally.report("close_vs_child_create", counts.finish());
+    world.server.stop().await;
+}
+
+/// FR-KBN-021: four Work Items created concurrently all enter the `open` column of every board,
+/// each at its own position; the cards match the board contents.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "defect, FINDING #701 on task #122: concurrent appends share a position (plain MAX read after the lock)"]
+async fn card_append_in_one_column_race() {
+    let world = World::start().await;
+    let direct = Direct::open(&world.server).await;
+    let t = world.tag("wip").await;
+    world.board("main", &[t]).await;
+    world.board("second", &[]).await;
+    let counts = Counts::start();
+    let mut tally = Tally::default();
+    let mut shared = Vec::new();
+    for i in 0..N {
+        let c = &world.owner_caller;
+        let titles = [0, 1, 2, 3].map(|k| format!("append{i}-{k}"));
+        let (a, b) = race(
+            i,
+            async {
+                tokio::join!(
+                    world.create_wi(c, "task", &titles[0], None),
+                    world.create_wi(c, "task", &titles[1], None)
+                )
+            },
+            async {
+                tokio::join!(
+                    world.create_wi(c, "task", &titles[2], None),
+                    world.create_wi(c, "task", &titles[3], None)
+                )
+            },
+        )
+        .await;
+        for result in [&a.0, &a.1, &b.0, &b.1] {
+            assert_no_failure("create", result);
+            assert!(result.is_ok(), "#{i}: every create succeeds");
+        }
+        tally.add("ok,ok", "ok,ok");
+        let violations = world.card_violations(&direct).await;
+        assert!(violations.contents.is_empty(), "#{i}: {violations:#?}");
+        if !violations.positions.is_empty() {
+            shared.push(format!("#{i}: {:?}", violations.positions));
+        }
+    }
+    let line = tally.report("card_append_in_one_column", counts.finish());
+    assert!(
+        shared.is_empty(),
+        "{} of {N} repetitions leave cards sharing a position ({line}): {shared:#?}",
+        shared.len()
+    );
+    direct.close().await;
+    world.server.stop().await;
+}
+
+/// UC-KBN-001: one card moved from `open` to two different columns concurrently: one move
+/// succeeds, the other finds the card gone from `open` (`NOT_FOUND`); the cards match the
+/// Work Item's tags.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_card_moves_race() {
+    let world = World::start().await;
+    let direct = Direct::open(&world.server).await;
+    let t1 = world.tag("doing").await;
+    let t2 = world.tag("review").await;
+    let board = world.board("flow", &[t1, t2]).await;
+    let open = column(&board, BoardColumnKind::Open);
+    let to1 = column(&board, BoardColumnKind::Tag(TagId::new(t1)));
+    let to2 = column(&board, BoardColumnKind::Tag(TagId::new(t2)));
+    let boards = world.server.services().boards();
+    let counts = Counts::start();
+    let mut tally = Tally::default();
+    for i in 0..N {
+        let wiid = world.task(&format!("card{i}")).await;
+        let mv = |to: u16| CardMoveInput {
+            wiid: Some(wiid),
+            from: Some(open),
+            to: Some(to),
+        };
+        let (m1, m2) = (mv(to1), mv(to2));
+        let (a, b) = race(
+            i,
+            boards.move_card(&world.owner_caller, P, board.id.get(), &m1),
+            boards.move_card(&world.owner_caller, P, board.id.get(), &m2),
+        )
+        .await;
+        assert_no_failure("move to the first column", &a);
+        assert_no_failure("move to the second column", &b);
+        let pair = (outcome(&a), outcome(&b));
+        assert_one_of(
+            "two card moves",
+            i,
+            pair,
+            &[("ok", "NOT_FOUND"), ("NOT_FOUND", "ok")],
+        );
+        tally.add(pair.0, pair.1);
+        let violations = world.card_violations(&direct).await;
+        assert!(violations.is_empty(), "#{i}: {violations:#?}");
+    }
+    tally.report("two_card_moves", counts.finish());
+    direct.close().await;
+    world.server.stop().await;
+}
+
+/// FR-TAG-006, FR-KBN-004…006: a tag applied twice concurrently (one success, one
+/// `TAG_ALREADY_APPLIED`), then removed twice concurrently (one success, one `NOT_FOUND`); the
+/// cards follow the tags.
+#[tokio::test(flavor = "multi_thread")]
+async fn tag_apply_and_remove_race() {
+    let world = World::start().await;
+    let direct = Direct::open(&world.server).await;
+    let t = world.tag("blocked").await;
+    world.board("tags", &[t]).await;
+    let items = world.server.services().work_items();
+    let counts = Counts::start();
+    let mut tally = Tally::default();
+    for i in 0..N {
+        let wiid = world.task(&format!("tagged{i}")).await;
+        let (a, b) = race(
+            i,
+            items.apply_tag(&world.owner_caller, P, wiid, t),
+            items.apply_tag(&world.owner_caller, P, wiid, t),
+        )
+        .await;
+        assert_no_failure("apply", &a);
+        assert_no_failure("apply", &b);
+        let pair = (outcome(&a), outcome(&b));
+        assert_one_of(
+            "two applies",
+            i,
+            pair,
+            &[("ok", "TAG_ALREADY_APPLIED"), ("TAG_ALREADY_APPLIED", "ok")],
+        );
+        tally.add(pair.0, pair.1);
+        let violations = world.card_violations(&direct).await;
+        assert!(violations.is_empty(), "#{i} after apply: {violations:#?}");
+
+        let (a, b) = race(
+            i,
+            items.remove_tag(&world.owner_caller, P, wiid, t),
+            items.remove_tag(&world.owner_caller, P, wiid, t),
+        )
+        .await;
+        assert_no_failure("remove", &a);
+        assert_no_failure("remove", &b);
+        let pair = (outcome(&a), outcome(&b));
+        assert_one_of(
+            "two removals",
+            i,
+            pair,
+            &[("ok", "NOT_FOUND"), ("NOT_FOUND", "ok")],
+        );
+        tally.add(pair.0, pair.1);
+        let violations = world.card_violations(&direct).await;
+        assert!(violations.is_empty(), "#{i} after remove: {violations:#?}");
+    }
+    tally.report("tag_apply_and_remove", counts.finish());
+    direct.close().await;
+    world.server.stop().await;
+}
+
+/// Permission check in writes (FR-AUTH-008, NFR-SEC-001): a member's role removed while the
+/// member writes with a read+write token: the write succeeds (it came first) or is refused
+/// with `NOT_FOUND` (the removal came first: without a role the caller cannot read the
+/// project, web-api.md Status mapping); the removal always succeeds.
+#[tokio::test(flavor = "multi_thread")]
+async fn role_removal_vs_write_race() {
+    let world = World::start().await;
+    let member = world.server.user("member-1").await;
+    world.add_member(member, "member").await;
+    let token = world
+        .server
+        .token(member, &[(P, GrantLevel::ReadWrite)])
+        .await;
+    let member_caller = world.server.token_caller(&token).await;
+    let access = world.server.services().access();
+    let counts = Counts::start();
+    let mut tally = Tally::default();
+    for i in 0..N {
+        let (a, b) = race(
+            i,
+            access.remove_member(&world.admin_caller, P, member),
+            world.create_wi(&member_caller, "task", &format!("w{i}"), None),
+        )
+        .await;
+        assert_no_failure("remove the member", &a);
+        assert_no_failure("write", &b);
+        let pair = (outcome(&a), outcome(&b));
+        assert_one_of(
+            "role removal vs write",
+            i,
+            pair,
+            &[("ok", "ok"), ("ok", "NOT_FOUND")],
+        );
+        tally.add(pair.0, pair.1);
+        world.add_member(member, "member").await;
+    }
+    tally.report("role_removal_vs_write", counts.finish());
+    world.server.stop().await;
+}
+
+/// Permission check in writes (FR-IDN-014, U 2026-12-02): a user deactivated while writing with
+/// their token: the deactivation succeeds; the write succeeds (it came first) or is refused
+/// (the deactivation came first). The deactivation also revokes the token, so the refused
+/// write meets a deactivated user and a revoked token; the code answers `TOKEN_REVOKED` (the
+/// token is checked first), and the specification does not say which of `TOKEN_REVOKED` and
+/// `FORBIDDEN` wins: both are accepted here until it does (open question, task #122).
+#[tokio::test(flavor = "multi_thread")]
+async fn deactivation_vs_write_with_token_race() {
+    let world = World::start().await;
+    let identity = world.server.services().identity();
+    let counts = Counts::start();
+    let mut tally = Tally::default();
+    for i in 0..N {
+        let user = world.server.user(&format!("writer-{i}")).await;
+        world.add_member(user, "member").await;
+        let token = world
+            .server
+            .token(user, &[(P, GrantLevel::ReadWrite)])
+            .await;
+        let caller = world.server.token_caller(&token).await;
+        let (a, b) = race(
+            i,
+            identity.deactivate_user(&world.admin_caller, user),
+            world.create_wi(&caller, "task", &format!("d{i}"), None),
+        )
+        .await;
+        assert_no_failure("deactivate", &a);
+        assert_no_failure("write", &b);
+        let pair = (outcome(&a), outcome(&b));
+        assert_one_of(
+            "deactivation vs write",
+            i,
+            pair,
+            &[("ok", "ok"), ("ok", "FORBIDDEN"), ("ok", "TOKEN_REVOKED")],
+        );
+        tally.add(pair.0, pair.1);
+    }
+    tally.report("deactivation_vs_write_with_token", counts.finish());
+    world.server.stop().await;
+}
+
+// --- retry ------------------------------------------------------------------------------------
+
+/// Holds X on the project's `projects` row in a transaction of `direct`.
+async fn lock_project(world: &World, direct: &Direct) -> race_support::Tx {
+    let mut tx = direct.begin().await;
+    ProjectRepository::new(direct.pool())
+        .get_locked(
+            &mut tx,
+            &CentralScope,
+            &world.project_id().await,
+            LockMode::Exclusive,
+        )
+        .await
+        .expect("lock the project row")
+        .expect("the project row exists");
+    tx
+}
+
+/// L4: a write waiting on a row held X past `innodb_lock_wait_timeout` (5 s) gets 1205, is
+/// rolled back and retried, and succeeds once the lock is released.
+#[tokio::test(flavor = "multi_thread")]
+async fn lock_wait_timeout_is_retried_to_success() {
+    let world = World::start().await;
+    let direct = Direct::open(&world.server).await;
+    let tx = lock_project(&world, &direct).await;
+    let counts = Counts::start();
+    let started = Instant::now();
+    let (result, ()) = tokio::join!(world.task_result("after-1205"), async {
+        tokio::time::sleep(Duration::from_millis(6_500)).await;
+        direct.rollback(tx).await;
+    });
+    let elapsed = started.elapsed();
+    let counts = counts.finish();
+    eprintln!(
+        "RETRY 1205: outcome={}, elapsed={elapsed:?}, {counts:?}",
+        outcome(&result)
+    );
+    assert!(
+        result.is_ok(),
+        "the write succeeds after the retry: {:?}",
+        result.err()
+    );
+    assert!(
+        elapsed >= Duration::from_secs(5),
+        "it waited for the timeout: {elapsed:?}"
+    );
+    assert_eq!(counts.tx.retries, 1, "one retry: {counts:?}");
+    if let Some(deadlocks) = counts.deadlocks {
+        assert_eq!(deadlocks, 0, "a timeout, not a deadlock: {counts:?}");
+    }
+    direct.close().await;
+    world.server.stop().await;
+}
+
+/// L4: a deadlock (1213) between a write and a transaction that holds X on the acting user's
+/// row and then asks for X on the project row: `InnoDB` rolls back the write (the smaller
+/// transaction), which is retried and succeeds, well before any lock wait timeout.
+#[tokio::test(flavor = "multi_thread")]
+async fn deadlock_is_retried_to_success() {
+    let world = World::start().await;
+    let direct = Direct::open(&world.server).await;
+    let project = World::project();
+    let mut tx = direct.begin().await;
+    // Rows inserted make this transaction the larger one, so the write is the deadlock victim.
+    let tags = TagRepository::new(direct.pool());
+    for k in 0..30 {
+        let name = TagName::new(&format!("heavy{k}")).expect("tag name");
+        tags.create(
+            Some(&mut tx),
+            &project,
+            &NewTag::new(name, None, None, None),
+        )
+        .await
+        .expect("insert a tag");
+    }
+    UserRepository::new(direct.pool())
+        .get_locked(
+            &mut tx,
+            &CentralScope,
+            &UserId::new(world.owner).expect("user id"),
+            LockMode::Exclusive,
+        )
+        .await
+        .expect("lock the owner's row")
+        .expect("the owner exists");
+    let project_id = world.project_id().await;
+    let counts = Counts::start();
+    let started = Instant::now();
+    let (result, holder) = tokio::join!(world.task_result("after-1213"), async {
+        // The write takes S on the project row, then waits for S on the owner's row.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let locked = ProjectRepository::new(direct.pool())
+            .get_locked(&mut tx, &CentralScope, &project_id, LockMode::Exclusive)
+            .await;
+        direct.rollback(tx).await;
+        locked
+    });
+    let elapsed = started.elapsed();
+    let counts = counts.finish();
+    eprintln!(
+        "RETRY 1213: outcome={}, elapsed={elapsed:?}, {counts:?}",
+        outcome(&result)
+    );
+    assert!(
+        matches!(holder, Ok(Some(_))),
+        "the larger transaction survives the deadlock: {holder:?}"
+    );
+    assert!(
+        result.is_ok(),
+        "the write succeeds after the retry: {:?}",
+        result.err()
+    );
+    assert!(
+        elapsed < Duration::from_secs(5),
+        "no lock wait timeout: {elapsed:?}"
+    );
+    assert_eq!(counts.tx.retries, 1, "one retry: {counts:?}");
+    if let Some(deadlocks) = counts.deadlocks {
+        assert_eq!(
+            deadlocks, 1,
+            "the conflict is a deadlock (1213): {counts:?}"
+        );
+    }
+    direct.close().await;
+    world.server.stop().await;
+}
+
+/// L4, web-api.md Errors: four consecutive conflicts (1205 at each attempt) end in HTTP 503
+/// `RETRY_EXHAUSTED` after 3 retries.
+#[tokio::test(flavor = "multi_thread")]
+async fn four_conflicts_end_in_retry_exhausted() {
+    let world = World::start().await;
+    let direct = Direct::open(&world.server).await;
+    let tx = lock_project(&world, &direct).await;
+    let counts = Counts::start();
+    let started = Instant::now();
+    let response = post_task(&world, "never").await;
+    let elapsed = started.elapsed();
+    direct.rollback(tx).await;
+    let counts = counts.finish();
+    let status = response.status();
+    let body: serde_json::Value = response.json().await.expect("problem details");
+    eprintln!("RETRY exhausted: status={status}, body={body}, elapsed={elapsed:?}, {counts:?}");
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(body["code"], "RETRY_EXHAUSTED");
+    assert_eq!(counts.tx.retries, 3, "three retries: {counts:?}");
+    assert!(
+        elapsed >= Duration::from_secs(20),
+        "four timeouts: {elapsed:?}"
+    );
+    direct.close().await;
+    world.server.stop().await;
+}
+
+/// DA7, web-api.md Errors: with a pool of one connection held by a request waiting on a lock,
+/// a second request waits 2 s for a connection and ends in HTTP 503 `POOL_EXHAUSTED`; the
+/// first succeeds once the lock is released.
+#[tokio::test(flavor = "multi_thread")]
+async fn held_pool_ends_in_pool_exhausted() {
+    let world = World::start_with(|config| {
+        config.db.pool_max = NonZeroU32::new(1).expect("1 is not zero");
+    })
+    .await;
+    let direct = Direct::open(&world.server).await;
+    let tx = lock_project(&world, &direct).await;
+    let first = {
+        let client = world.server.client();
+        let token = world.owner_token.clone();
+        tokio::spawn(async move { post_task_with(&client, &token, "holder").await })
+    };
+    tokio::time::sleep(Duration::from_millis(1_000)).await;
+    let started = Instant::now();
+    let second = post_task(&world, "waiter").await;
+    let elapsed = started.elapsed();
+    direct.rollback(tx).await;
+    let first = first.await.expect("the first request task");
+    let status = second.status();
+    let body: serde_json::Value = second.json().await.expect("problem details");
+    eprintln!(
+        "RETRY pool: second status={status}, body={body}, elapsed={elapsed:?}; first status={}",
+        first.status()
+    );
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(body["code"], "POOL_EXHAUSTED");
+    assert!(
+        elapsed >= Duration::from_secs(2) && elapsed < Duration::from_secs(4),
+        "the acquire timeout is 2 s: {elapsed:?}"
+    );
+    assert_eq!(
+        first.status(),
+        StatusCode::CREATED,
+        "the first request succeeds"
+    );
+    direct.close().await;
+    world.server.stop().await;
+}
+
+impl World {
+    /// Creates a task as the owner and returns the result.
+    async fn task_result(&self, title: &str) -> Result<WorkItem, BusinessError> {
+        self.create_wi(&self.owner_caller, "task", title, None)
+            .await
+    }
+}
+
+/// `POST /api/v1/projects/{P}/workitems` with the owner's token.
+async fn post_task(world: &World, title: &str) -> support::Response {
+    post_task_with(&world.server.client(), &world.owner_token, title).await
+}
+
+async fn post_task_with(
+    client: &support::TestClient,
+    token: &TokenFixture,
+    title: &str,
+) -> support::Response {
+    client
+        .api(
+            Method::POST,
+            &format!("/api/v1/projects/{P}/workitems"),
+            token,
+        )
+        .json(&serde_json::json!({
+            "kind": "task",
+            "title": title,
+            "desc": "Concurrency test item.",
+        }))
+        .send()
+        .await
+        .expect("POST workitems")
+}
