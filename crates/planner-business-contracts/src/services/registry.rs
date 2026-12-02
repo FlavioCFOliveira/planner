@@ -2,8 +2,8 @@
 //!
 //! The presentation layer is generic over `S: IServices` and reaches each unit through its
 //! accessor, with static dispatch (LA3, LA15). The registry is built by the dependency-injection
-//! container of `planner-server` (LA20); its implementation is `Services<B, P>` in
-//! `planner-business`.
+//! container of `planner-server` (LA20); its implementation is `Services`, generic over the 13
+//! unit types, in `planner-business`.
 
 use super::access::IAccessService;
 use super::audit::IAuditService;
