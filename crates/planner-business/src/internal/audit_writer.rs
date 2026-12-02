@@ -14,7 +14,6 @@
 
 use planner_business_contracts::caller::Caller;
 use planner_data::backend::IDataBackend;
-use planner_data::error::DataError;
 use planner_data::repositories::{ICentralAuditLogRepository, IProjectAuditLogRepository};
 use planner_domain::entities::NewAuditEntry;
 use planner_domain::enums::{AuditAction, PlatformAuditEntity, ProjectAuditEntity};
@@ -23,6 +22,8 @@ use planner_domain::time::UtcDateTime;
 use planner_domain::values::{DeviceId, ProjectName};
 
 use crate::internal::clock::IClock;
+use crate::internal::constraints::{self, Table};
+use crate::internal::tx_runner::{OnTable, OpError};
 
 /// One entry before it is stamped: action, entity and its id.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -146,38 +147,56 @@ impl AuditEntries {
 
     /// Writes the central entries in `tx` through `repository` (one `create_many`); does
     /// nothing when there is none.
-    pub async fn write_central<B, R>(
+    #[expect(
+        clippy::manual_async_fn,
+        reason = "the future is declared Send so callers need no auto-trait leakage through \
+                  `&mut B::Tx<'_>`, which rustc cannot prove (rust-lang/rust#100013)"
+    )]
+    pub fn write_central<B, R>(
         &self,
         tx: &mut B::Tx<'_>,
         repository: &R,
-    ) -> Result<(), DataError>
+    ) -> impl Future<Output = Result<(), OpError>> + Send
     where
         B: IDataBackend,
-        R: ICentralAuditLogRepository<B>,
+        R: ICentralAuditLogRepository<B> + Sync,
     {
-        if self.central.is_empty() {
-            return Ok(());
+        async move {
+            if self.central.is_empty() {
+                return Ok(());
+            }
+            repository
+                .create_many(Some(tx), &self.central)
+                .await
+                .on(Table::Central(constraints::central::Table::AuditLog))
         }
-        repository.create_many(Some(tx), &self.central).await
     }
 
     /// Writes the project entries in `tx` through `repository` into the log of `project`
     /// (one `create_many`); does nothing when there is none.
-    pub async fn write_project<B, R>(
+    #[expect(
+        clippy::manual_async_fn,
+        reason = "the future is declared Send so callers need no auto-trait leakage through \
+                  `&mut B::Tx<'_>`, which rustc cannot prove (rust-lang/rust#100013)"
+    )]
+    pub fn write_project<B, R>(
         &self,
         tx: &mut B::Tx<'_>,
         repository: &R,
         project: &ProjectName,
-    ) -> Result<(), DataError>
+    ) -> impl Future<Output = Result<(), OpError>> + Send
     where
         B: IDataBackend,
-        R: IProjectAuditLogRepository<B>,
+        R: IProjectAuditLogRepository<B> + Sync,
     {
-        if self.project.is_empty() {
-            return Ok(());
+        async move {
+            if self.project.is_empty() {
+                return Ok(());
+            }
+            repository
+                .create_many(Some(tx), project, &self.project)
+                .await
+                .on(Table::Project(constraints::project::Table::AuditLog))
         }
-        repository
-            .create_many(Some(tx), project, &self.project)
-            .await
     }
 }

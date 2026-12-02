@@ -1,0 +1,11 @@
+{#-
+  The tables of one database that have a repository (_model.jinja, LA6), one name per line:
+  the list build.rs of planner-business renders business/plumbing for (architecture.md CG5,
+  CG7). Render without --table, with --set db=central|project.
+-#}
+{%- import "_model.jinja" as model -%}
+{%- if vars.db not in ["central", "project"] %}{{ fail("render business/tables with --set db=central|project") }}{% endif -%}
+{%- set dbmodel = model.central if vars.db == "central" else model.project -%}
+{%- for t in database.tables if t.name in dbmodel %}
+{{ t.name }}
+{%- endfor %}

@@ -16,3 +16,8 @@ planner-domain.workspace = true
 planner-business-contracts.workspace = true
 planner-data.workspace = true
 tracing.workspace = true
+tokio = { workspace = true, features = ["time"] }
+rand.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

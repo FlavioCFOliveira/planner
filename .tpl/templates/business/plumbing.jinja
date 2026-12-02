@@ -1,0 +1,147 @@
+{#-
+  The CRUD plumbing of one table with a repository (architecture.md CG7): the capability
+  operations its Caps allow (_model.jinja), each calling the repository and tagging a
+  DataError with the table, so the transaction runner maps a constraint violation by the table
+  of the repository called (layered-architecture.md Errors; U, 2026-11-30). Writes and locking
+  reads take the operation's transaction (L1, LA4); plain reads take it optionally (Reads that
+  decide nothing MAY run with `None`). Business rules stay in the units.
+  Render with --table <name> --set db=central|project.
+-#}
+{%- import "_model.jinja" as model -%}
+{%- if vars.db not in ["central", "project"] %}{{ fail("render business/plumbing with --set db=central|project") }}{% endif -%}
+{%- if table is undefined %}{{ fail("render business/plumbing with --table <name>") }}{% endif -%}
+{%- set dbmodel = model.central if vars.db == "central" else model.project -%}
+{%- if table.name not in dbmodel %}{{ fail(table.name ~ " has no repository in _model.jinja") }}{% endif -%}
+{%- set m = dbmodel[table.name] -%}
+{%- set central = vars.db == "central" -%}
+{%- set scope_param = "" if central else "\n    project: &ProjectName," -%}
+{%- set scope_arg = "&CentralScope" if central else "project" -%}
+use planner_data::backend::IDataBackend;
+{%- if central %}
+use planner_data::capabilities::CentralScope;
+{%- endif %}
+{%- if "C" in m.caps %}
+use planner_data::capabilities::ICreateRepository;
+{%- endif %}
+use planner_data::capabilities::IRepository;
+use planner_data::page::{LockMode, Page, PageRequest};
+use planner_data::repositories::{{ m.repository }};
+{%- if not central %}
+use planner_domain::values::ProjectName;
+{%- endif %}
+
+use crate::internal::constraints::{Table, {{ vars.db }}};
+use crate::internal::tx_runner::{OnTable, OpError};
+
+/// The table, as the constraint mapping keys it.
+pub const TABLE: Table = Table::{{ vars.db | pascal }}({{ vars.db }}::Table::{{ table.name | pascal }});
+{%- if "R" in m.caps %}
+
+/// `{{ m.repository }}::get` on `{{ table.name }}`.
+pub fn get<B: IDataBackend, R: {{ m.repository }}<B> + Sync>(
+    repository: &R,
+    tx: Option<&mut B::Tx<'_>>,{{ scope_param }}
+    id: &<R as IRepository>::Id,
+) -> impl Future<Output = Result<Option<<R as IRepository>::Entity>, OpError>> + Send
+where
+    <R as IRepository>::Id: Sync,
+{
+    async move { repository.get(tx, {{ scope_arg }}, id).await.on(TABLE) }
+}
+
+/// `{{ m.repository }}::exists` on `{{ table.name }}`.
+pub fn exists<B: IDataBackend, R: {{ m.repository }}<B> + Sync>(
+    repository: &R,
+    tx: Option<&mut B::Tx<'_>>,{{ scope_param }}
+    id: &<R as IRepository>::Id,
+) -> impl Future<Output = Result<bool, OpError>> + Send
+where
+    <R as IRepository>::Id: Sync,
+{
+    async move { repository.exists(tx, {{ scope_arg }}, id).await.on(TABLE) }
+}
+
+/// `{{ m.repository }}::list` on `{{ table.name }}` (keyset page, R1).
+pub fn list<B: IDataBackend, R: {{ m.repository }}<B> + Sync>(
+    repository: &R,
+    tx: Option<&mut B::Tx<'_>>,{{ scope_param }}
+    filter: &<R as IRepository>::Filter,
+    page: &PageRequest<<R as IRepository>::Id>,
+) -> impl Future<Output = Result<Page<<R as IRepository>::Entity, <R as IRepository>::Id>, OpError>> + Send
+where
+    <R as IRepository>::Id: Sync,
+    <R as IRepository>::Filter: Sync,
+{
+    async move { repository.list(tx, {{ scope_arg }}, filter, page).await.on(TABLE) }
+}
+
+/// `{{ m.repository }}::get_locked` on `{{ table.name }}` (L1, R5).
+pub fn get_locked<B: IDataBackend, R: {{ m.repository }}<B> + Sync>(
+    repository: &R,
+    tx: &mut B::Tx<'_>,{{ scope_param }}
+    id: &<R as IRepository>::Id,
+    mode: LockMode,
+) -> impl Future<Output = Result<Option<<R as IRepository>::Entity>, OpError>> + Send
+where
+    <R as IRepository>::Id: Sync,
+{
+    async move { repository.get_locked(tx, {{ scope_arg }}, id, mode).await.on(TABLE) }
+}
+
+/// `{{ m.repository }}::list_locked` on `{{ table.name }}` (L1, L3, R5).
+pub fn list_locked<B: IDataBackend, R: {{ m.repository }}<B> + Sync>(
+    repository: &R,
+    tx: &mut B::Tx<'_>,{{ scope_param }}
+    filter: &<R as IRepository>::Filter,
+    mode: LockMode,
+) -> impl Future<Output = Result<Vec<<R as IRepository>::Entity>, OpError>> + Send
+where
+    <R as IRepository>::Filter: Sync,
+{
+    async move { repository.list_locked(tx, {{ scope_arg }}, filter, mode).await.on(TABLE) }
+}
+{%- endif %}
+{%- if "C" in m.caps %}
+
+/// `{{ m.repository }}::create` on `{{ table.name }}`, in the operation's transaction (L1).
+pub fn create<B: IDataBackend, R: {{ m.repository }}<B> + Sync>(
+    repository: &R,
+    tx: &mut B::Tx<'_>,{{ scope_param }}
+    new: &<R as ICreateRepository<B>>::New,
+) -> impl Future<Output = Result<<R as IRepository>::Id, OpError>> + Send
+where
+    <R as ICreateRepository<B>>::New: Sync,
+{
+    async move { repository.create(Some(tx), {{ scope_arg }}, new).await.on(TABLE) }
+}
+{%- endif %}
+{%- if "U" in m.caps %}
+
+/// `{{ m.repository }}::update` on `{{ table.name }}`, in the operation's transaction (L1);
+/// false when no row has the entity's id.
+pub fn update<B: IDataBackend, R: {{ m.repository }}<B> + Sync>(
+    repository: &R,
+    tx: &mut B::Tx<'_>,{{ scope_param }}
+    entity: &<R as IRepository>::Entity,
+) -> impl Future<Output = Result<bool, OpError>> + Send
+where
+    <R as IRepository>::Entity: Sync,
+{
+    async move { repository.update(Some(tx), {{ scope_arg }}, entity).await.on(TABLE) }
+}
+{%- endif %}
+{%- if "D" in m.caps %}
+
+/// `{{ m.repository }}::delete` on `{{ table.name }}`, in the operation's transaction (L1);
+/// false when no row has this id.
+pub fn delete<B: IDataBackend, R: {{ m.repository }}<B> + Sync>(
+    repository: &R,
+    tx: &mut B::Tx<'_>,{{ scope_param }}
+    id: &<R as IRepository>::Id,
+) -> impl Future<Output = Result<bool, OpError>> + Send
+where
+    <R as IRepository>::Id: Sync,
+{
+    async move { repository.delete(Some(tx), {{ scope_arg }}, id).await.on(TABLE) }
+}
+{%- endif %}
