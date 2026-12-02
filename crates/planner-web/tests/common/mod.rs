@@ -926,7 +926,7 @@ fn typical() -> World {
             next: None,
         },
         board_filters: BoardFilters {
-            sprint: Some(SprintId::new(2)),
+            sprint: Some(2),
             release: None,
         },
         card: card_page.items[0].clone(),
@@ -1363,8 +1363,8 @@ fn maximal() -> World {
         board_view: board_view(&board0, &tags, &cards, true),
         board: board0,
         board_filters: BoardFilters {
-            sprint: Some(SprintId::new(2)),
-            release: Some(ReleaseId::new(1)),
+            sprint: Some(2),
+            release: Some(1),
         },
         card,
         column_cards: cards,

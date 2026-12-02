@@ -14,17 +14,20 @@ use planner_business_contracts::dto::{
     BoardCardView, BoardView, CallerContext, FilterOptions, ProjectContext, ResultPage, TagOptions,
 };
 use planner_domain::entities::Board;
-use planner_domain::ids::{BoardColumnId, BoardId, ReleaseId, SprintId, WorkItemId};
+use planner_domain::ids::{BoardId, WorkItemId};
 use planner_domain::values::ProjectName;
 
 /// The active filters of a board: `sprint`, `release` (FR-KBN-018); they apply to every column
 /// page (web-api.md Board column pages).
+///
+/// The values are the primitives of the request's query string: the presentation layer never
+/// constructs a domain id from input (LA10).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct BoardFilters {
-    /// The Sprint filter.
-    pub sprint: Option<SprintId>,
-    /// The Release filter.
-    pub release: Option<ReleaseId>,
+    /// The Sprint filter (a Sprint id).
+    pub sprint: Option<u16>,
+    /// The Release filter (a Release id).
+    pub release: Option<u16>,
 }
 
 impl BoardFilters {
@@ -34,8 +37,8 @@ impl BoardFilters {
     pub const fn cards_url<'a>(
         self,
         project: &'a ProjectName,
-        board: &BoardId,
-        column: &BoardColumnId,
+        board: &u16,
+        column: &u16,
     ) -> ColumnCardsUrl<'a> {
         ColumnCardsUrl {
             project,
@@ -51,8 +54,8 @@ impl BoardFilters {
 #[derive(Debug, Clone, Copy)]
 pub struct ColumnCardsUrl<'a> {
     project: &'a ProjectName,
-    board: BoardId,
-    column: BoardColumnId,
+    board: u16,
+    column: u16,
     filters: BoardFilters,
 }
 
@@ -62,16 +65,16 @@ impl fmt::Display for ColumnCardsUrl<'_> {
             f,
             "/projects/{}/boards/{}/columns/{}/cards",
             self.project.as_str(),
-            self.board.get(),
-            self.column.get()
+            self.board,
+            self.column
         )?;
         let mut separator = '?';
         if let Some(sprint) = self.filters.sprint {
-            write!(f, "{separator}sprint={}", sprint.get())?;
+            write!(f, "{separator}sprint={sprint}")?;
             separator = '&';
         }
         if let Some(release) = self.filters.release {
-            write!(f, "{separator}release={}", release.get())?;
+            write!(f, "{separator}release={release}")?;
         }
         Ok(())
     }
@@ -140,9 +143,9 @@ pub struct ColumnCards<'a> {
     /// The project and the caller's rights on it.
     pub project: &'a ProjectContext,
     /// The board.
-    pub board_id: BoardId,
+    pub board_id: u16,
     /// The column.
-    pub column_id: BoardColumnId,
+    pub column_id: u16,
     /// A page of the column's cards.
     pub page: &'a ResultPage<BoardCardView, WorkItemId>,
     /// The active filters.

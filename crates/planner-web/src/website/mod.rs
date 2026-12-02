@@ -49,11 +49,19 @@
 //! | `/projects/{p}/releases/{id}` | GET, PATCH, DELETE | [`planning`] |
 //! | `/projects/{p}/releases/{id}/edit` | GET | [`planning`] |
 //! | `/projects/{p}/releases/{id}/release` | POST | [`planning`] |
+//! | `/projects/{p}/boards` | GET, POST | [`boards`] |
+//! | `/projects/{p}/boards/new` | GET | [`boards`] |
+//! | `/projects/{p}/boards/{id}` | GET, PATCH, DELETE | [`boards`] |
+//! | `/projects/{p}/boards/{id}/edit` | GET | [`boards`] |
+//! | `/projects/{p}/boards/{id}/columns/{column_id}/cards` | GET | [`boards`] |
+//! | `/projects/{p}/boards/{id}/moves` | POST | [`boards`] |
+//! | `/projects/{p}/boards/{id}/columns/{column_id}/order` | PUT | [`boards`] |
 
 use axum::Router;
 use planner_business_contracts::services::registry::IServices;
 
 pub mod auth;
+pub mod boards;
 pub mod extract;
 pub mod planning;
 pub mod projects;
@@ -69,4 +77,5 @@ pub fn routes<S: IServices>() -> Router<WebState<S>> {
         .merge(projects::routes::<S>())
         .merge(work_items::routes::<S>())
         .merge(planning::routes::<S>())
+        .merge(boards::routes::<S>())
 }

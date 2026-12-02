@@ -105,8 +105,8 @@ macro_rules! every_template {
             card, true => |w| t::boards::CardFragment { project: &w.project, card: &w.card };
             column_cards, true => |w| t::boards::ColumnCards {
                 project: &w.project,
-                board_id: w.board_view.id,
-                column_id: w.board_view.columns[0].id,
+                board_id: w.board_view.id.get(),
+                column_id: w.board_view.columns[0].id.get(),
                 page: &w.column_cards,
                 filters: w.board_filters,
             };
