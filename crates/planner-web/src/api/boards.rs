@@ -23,7 +23,7 @@ use planner_business_contracts::services::boards::IBoardService;
 use planner_business_contracts::services::registry::IServices;
 
 use super::convert;
-use super::extract::{Api, ApiJson, ApiPath, ApiQuery, ApiResult, NO_CONTENT};
+use super::extract::{Api, ApiJson, ApiPath, ApiQuery, ApiResult, Created, NO_CONTENT};
 
 /// The routes of this module, relative to `/api/v1`.
 pub fn routes<S: IServices>() -> Router<Arc<S>> {
@@ -70,7 +70,7 @@ async fn create_board<S: IServices>(
     api: Api<S>,
     ApiPath(project): ApiPath<String>,
     ApiJson(body): ApiJson<BoardCreateRequest>,
-) -> ApiResult<Json<Board>> {
+) -> ApiResult<Created<Board>> {
     let input = NewBoardInput {
         name: body.name,
         tags: body.tags,
@@ -81,7 +81,10 @@ async fn create_board<S: IServices>(
         .create_board(&api.caller, &project, &input)
         .await
         .map_err(api.refused())?;
-    Ok(Json(convert::board(&board)))
+    Ok(Created::at(
+        format_args!("/projects/{project}/boards/{}", board.id.get()),
+        convert::board(&board),
+    ))
 }
 
 /// `GET /projects/{p}/boards/{id}` (`sprint`, `release`): the columns, each with its first page

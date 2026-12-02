@@ -23,7 +23,7 @@ use planner_business_contracts::services::registry::IServices;
 use planner_domain::entities::ProjectSettings;
 
 use super::convert;
-use super::extract::{Api, ApiJson, ApiPath, ApiQuery, ApiResult, NO_CONTENT};
+use super::extract::{Api, ApiJson, ApiPath, ApiQuery, ApiResult, Created, NO_CONTENT};
 
 /// The routes of this module, relative to `/api/v1`.
 pub fn routes<S: IServices>() -> Router<Arc<S>> {
@@ -133,7 +133,7 @@ async fn add_member<S: IServices>(
     api: Api<S>,
     ApiPath(project): ApiPath<String>,
     ApiJson(body): ApiJson<MemberCreateRequest>,
-) -> ApiResult<Json<Member>> {
+) -> ApiResult<Created<Member>> {
     let input = NewMemberInput {
         user: body.user,
         role: body.role,
@@ -144,7 +144,10 @@ async fn add_member<S: IServices>(
         .add_member(&api.caller, &project, &input)
         .await
         .map_err(api.refused())?;
-    Ok(Json(member(added)))
+    Ok(Created::at(
+        format_args!("/projects/{project}/members/{}", added.user.id.get()),
+        member(added),
+    ))
 }
 
 /// `PATCH /projects/{p}/members/{user_id}` (`role`) (FR-ACC-009, FR-ACC-014).

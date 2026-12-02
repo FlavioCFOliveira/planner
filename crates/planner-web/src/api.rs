@@ -7,8 +7,10 @@
 //! the services (LA1). Projects are addressed by name (W6); the project parameter is always
 //! named `{p}`, which the request log reads (P7).
 //!
-//! Success: 200 with the JSON body of the operation's output; 204 without a body when the
-//! operation returns nothing. Keyset lists answer `{"items", "next"}` (W3).
+//! Success (web-api.md W8): a creating `POST` answers 201 with the JSON body of the new
+//! resource and `Location` = its `/api/v1` path ([`extract::Created`]); any other operation
+//! with an output 200 with its JSON body; an operation that returns nothing 204 without a
+//! body. Keyset lists answer `{"items", "next"}` (W3).
 //!
 //! # Routes
 //!

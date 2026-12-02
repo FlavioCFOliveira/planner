@@ -13,7 +13,7 @@ use planner_business_contracts::services::registry::IServices;
 use planner_business_contracts::services::sprints::ISprintService;
 
 use super::convert;
-use super::extract::{Api, ApiJson, ApiPath, ApiQuery, ApiResult, NO_CONTENT};
+use super::extract::{Api, ApiJson, ApiPath, ApiQuery, ApiResult, Created, NO_CONTENT};
 
 /// The routes of this module, relative to `/api/v1`.
 pub fn routes<S: IServices>() -> Router<Arc<S>> {
@@ -56,7 +56,7 @@ async fn create_sprint<S: IServices>(
     api: Api<S>,
     ApiPath(project): ApiPath<String>,
     ApiJson(body): ApiJson<SprintCreateRequest>,
-) -> ApiResult<Json<Sprint>> {
+) -> ApiResult<Created<Sprint>> {
     let input = NewSprintInput {
         name: body.name,
         goal: body.goal,
@@ -69,7 +69,10 @@ async fn create_sprint<S: IServices>(
         .create_sprint(&api.caller, &project, &input)
         .await
         .map_err(api.refused())?;
-    Ok(Json(convert::sprint(&sprint)))
+    Ok(Created::at(
+        format_args!("/projects/{project}/sprints/{}", sprint.sprint.id.get()),
+        convert::sprint(&sprint),
+    ))
 }
 
 /// `GET /projects/{p}/sprints/{id}`.

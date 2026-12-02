@@ -16,7 +16,7 @@ use planner_business_contracts::services::comments::ICommentService;
 use planner_business_contracts::services::registry::IServices;
 
 use super::convert;
-use super::extract::{Api, ApiJson, ApiPath, ApiQuery, ApiResult, NO_CONTENT};
+use super::extract::{Api, ApiJson, ApiPath, ApiQuery, ApiResult, Created, NO_CONTENT};
 
 /// The routes of this module, relative to `/api/v1`.
 pub fn routes<S: IServices>() -> Router<Arc<S>> {
@@ -54,7 +54,7 @@ async fn create_comment<S: IServices>(
     api: Api<S>,
     ApiPath((project, work_item_id)): ApiPath<(String, u32)>,
     ApiJson(body): ApiJson<CommentCreateRequest>,
-) -> ApiResult<Json<Comment>> {
+) -> ApiResult<Created<Comment>> {
     let input = NewCommentInput {
         kind: body.kind,
         text: body.text,
@@ -65,7 +65,10 @@ async fn create_comment<S: IServices>(
         .create_comment(&api.caller, &project, work_item_id, &input)
         .await
         .map_err(api.refused())?;
-    Ok(Json(convert::comment(comment)))
+    Ok(Created::at(
+        format_args!("/projects/{project}/comments/{}", comment.comment.id.get()),
+        convert::comment(comment),
+    ))
 }
 
 /// `GET /projects/{p}/comments/{id}`.

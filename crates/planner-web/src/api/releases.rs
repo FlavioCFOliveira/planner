@@ -17,7 +17,7 @@ use planner_business_contracts::services::registry::IServices;
 use planner_business_contracts::services::releases::IReleaseService;
 
 use super::convert;
-use super::extract::{Api, ApiJson, ApiPath, ApiQuery, ApiResult, NO_CONTENT};
+use super::extract::{Api, ApiJson, ApiPath, ApiQuery, ApiResult, Created, NO_CONTENT};
 
 /// The routes of this module, relative to `/api/v1`.
 pub fn routes<S: IServices>() -> Router<Arc<S>> {
@@ -61,7 +61,7 @@ async fn create_release<S: IServices>(
     api: Api<S>,
     ApiPath(project): ApiPath<String>,
     ApiJson(body): ApiJson<ReleaseCreateRequest>,
-) -> ApiResult<Json<Release>> {
+) -> ApiResult<Created<Release>> {
     let input = NewReleaseInput {
         name: body.name,
         desc: body.desc,
@@ -74,7 +74,10 @@ async fn create_release<S: IServices>(
         .create_release(&api.caller, &project, &input)
         .await
         .map_err(api.refused())?;
-    Ok(Json(convert::release(&release)))
+    Ok(Created::at(
+        format_args!("/projects/{project}/releases/{}", release.release.id.get()),
+        convert::release(&release),
+    ))
 }
 
 /// `GET /projects/{p}/releases/{id}`.

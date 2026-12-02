@@ -21,7 +21,7 @@ use planner_business_contracts::services::registry::IServices;
 use planner_business_contracts::services::work_items::IWorkItemService;
 
 use super::convert;
-use super::extract::{Api, ApiJson, ApiPath, ApiQuery, ApiResult, NO_CONTENT};
+use super::extract::{Api, ApiJson, ApiPath, ApiQuery, ApiResult, Created, NO_CONTENT};
 
 /// The routes of this module, relative to `/api/v1`.
 pub fn routes<S: IServices>() -> Router<Arc<S>> {
@@ -85,7 +85,7 @@ async fn create_work_item<S: IServices>(
     api: Api<S>,
     ApiPath(project): ApiPath<String>,
     ApiJson(body): ApiJson<WorkItemCreateRequest>,
-) -> ApiResult<Json<WorkItem>> {
+) -> ApiResult<Created<WorkItem>> {
     let input = NewWorkItemInput {
         kind: body.kind,
         title: body.title,
@@ -103,7 +103,10 @@ async fn create_work_item<S: IServices>(
         .create_work_item(&api.caller, &project, &input)
         .await
         .map_err(api.refused())?;
-    Ok(Json(convert::work_item(&item)))
+    Ok(Created::at(
+        format_args!("/projects/{project}/workitems/{}", item.id.get()),
+        convert::work_item(&item),
+    ))
 }
 
 /// `GET /projects/{p}/workitems/{id}`.

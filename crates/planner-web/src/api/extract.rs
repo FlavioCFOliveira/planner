@@ -193,6 +193,42 @@ where
 /// The success of a write whose operation returns nothing: 204, no body.
 pub const NO_CONTENT: StatusCode = StatusCode::NO_CONTENT;
 
+/// The success of a creating `POST`: 201 with the JSON body of the new resource and a
+/// `Location` header holding its `/api/v1` path (web-api.md W8).
+pub struct Created<T> {
+    location: String,
+    body: T,
+}
+
+impl<T> Created<T> {
+    /// The new resource `body`, found at the path `/api/v1{path}`.
+    #[must_use]
+    pub fn at(path: std::fmt::Arguments<'_>, body: T) -> Self {
+        Self {
+            location: format!("{}{path}", super::PREFIX),
+            body,
+        }
+    }
+}
+
+impl<T> IntoResponse for Created<T>
+where
+    Json<T>: IntoResponse,
+{
+    fn into_response(self) -> Response {
+        let Ok(location) = axum::http::HeaderValue::try_from(self.location) else {
+            tracing::error!("the Location of a created resource is not a valid header value");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        };
+        (
+            StatusCode::CREATED,
+            [(axum::http::header::LOCATION, location)],
+            Json(self.body),
+        )
+            .into_response()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -203,6 +239,19 @@ mod tests {
     use axum::routing::{get, post};
     use planner_api_types::dto::ColumnOrderRequest;
     use tower::ServiceExt as _;
+
+    #[test]
+    fn created_is_201_with_the_location() {
+        let response = Created::at(format_args!("/projects/{}/tags/{}", "demo", 7), vec![1_u8])
+            .into_response();
+        assert_eq!(response.status(), StatusCode::CREATED);
+        assert_eq!(
+            response.headers()[header::LOCATION],
+            "/api/v1/projects/demo/tags/7"
+        );
+        let body = futures_ready(axum::body::to_bytes(response.into_body(), 64)).unwrap();
+        assert_eq!(&body[..], b"[1]");
+    }
 
     #[test]
     fn page_keys_fit_their_id_type() {

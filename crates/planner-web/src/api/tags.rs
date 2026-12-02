@@ -13,7 +13,7 @@ use planner_business_contracts::services::registry::IServices;
 use planner_business_contracts::services::tags::ITagService;
 
 use super::convert;
-use super::extract::{Api, ApiJson, ApiPath, ApiQuery, ApiResult, NO_CONTENT};
+use super::extract::{Api, ApiJson, ApiPath, ApiQuery, ApiResult, Created, NO_CONTENT};
 
 /// The routes of this module, relative to `/api/v1`.
 pub fn routes<S: IServices>() -> Router<Arc<S>> {
@@ -51,7 +51,7 @@ async fn create_tag<S: IServices>(
     api: Api<S>,
     ApiPath(project): ApiPath<String>,
     ApiJson(body): ApiJson<TagCreateRequest>,
-) -> ApiResult<Json<Tag>> {
+) -> ApiResult<Created<Tag>> {
     let input = NewTagInput {
         name: body.name,
         desc: body.desc,
@@ -64,7 +64,10 @@ async fn create_tag<S: IServices>(
         .create_tag(&api.caller, &project, &input)
         .await
         .map_err(api.refused())?;
-    Ok(Json(convert::tag(&tag)))
+    Ok(Created::at(
+        format_args!("/projects/{project}/tags/{}", tag.id.get()),
+        convert::tag(&tag),
+    ))
 }
 
 /// `GET /projects/{p}/tags/{id}`.
