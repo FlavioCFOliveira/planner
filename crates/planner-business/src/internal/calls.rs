@@ -11,14 +11,15 @@ use planner_data::backend::IDataBackend;
 use planner_data::page::{LockMode, Page};
 use planner_data::repositories::{
     BoardCardFilter, IBlockingRepository, IBoardCardRepository, IBoardColumnRepository,
-    IWorkItemRepository, IWorkItemTagRepository,
+    IReleaseRepository, ISprintRepository, IWorkItemRepository, IWorkItemTagRepository,
+    WorkItemFilter,
 };
-use planner_domain::entities::BoardCard;
+use planner_domain::entities::{BoardCard, Release, Sprint, WorkItem};
 use planner_domain::ids::{BoardColumnId, BoardId, ReleaseId, SprintId, TagId, WorkItemId};
 use planner_domain::values::ProjectName;
 
 use crate::internal::plumbing::project::{
-    blockings, board_cards, board_columns, work_item_tags, work_items,
+    blockings, board_cards, board_columns, releases, sprints, work_item_tags, work_items,
 };
 use crate::internal::tx_runner::{OnTable, OpError};
 
@@ -208,5 +209,62 @@ where
         repository
             .page_after(None, project, column, filter, after, limit)
             .await
+    }
+}
+
+/// `ISprintRepository::list_all`, plain read: every Sprint in ascending id (FR-VIEW-007,
+/// FR-VIEW-006).
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn all_sprints<'a, B, R>(
+    repository: &'a R,
+    project: &'a ProjectName,
+) -> impl Future<Output = Result<Vec<Sprint>, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: ISprintRepository<B> + Sync,
+{
+    async move { repository.list_all(None, project).await.on(sprints::TABLE) }
+}
+
+/// `IReleaseRepository::list_all`, plain read: every Release in ascending id (FR-VIEW-008,
+/// FR-VIEW-009, FR-VIEW-006).
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn all_releases<'a, B, R>(
+    repository: &'a R,
+    project: &'a ProjectName,
+) -> impl Future<Output = Result<Vec<Release>, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: IReleaseRepository<B> + Sync,
+{
+    async move { repository.list_all(None, project).await.on(releases::TABLE) }
+}
+
+/// `IWorkItemRepository::list_all`, plain read: every Work Item matching `filter`, in
+/// ascending id (FR-VIEW-006, FR-VIEW-015).
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn all_work_items<'a, B, R>(
+    repository: &'a R,
+    project: &'a ProjectName,
+    filter: &'a WorkItemFilter,
+) -> impl Future<Output = Result<Vec<WorkItem>, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: IWorkItemRepository<B> + Sync,
+{
+    async move {
+        repository
+            .list_all(None, project, filter)
+            .await
+            .on(work_items::TABLE)
     }
 }
