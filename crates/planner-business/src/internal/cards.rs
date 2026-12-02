@@ -322,10 +322,10 @@ impl<'a, BR, CR, KR, TR, WR> CardMaintenance<'a, BR, CR, KR, TR, WR> {
     }
 
     /// After the tag column `removed` was removed in `tx` from `board` (as read under the X
-    /// lock before the removal), whether by a column change or by the deletion of its tag
-    /// (FR-KBN-017): appends to `open`, in ascending id, the open Work Items that carried the
-    /// removed column's tag and carry none of the board's remaining column tags (FR-KBN-004).
-    /// The removed column's cards are deleted with it (foreign-key cascade).
+    /// lock before the removal) by a column change: appends to `open`, in ascending id, the
+    /// open Work Items that carried the removed column's tag and carry none of the board's
+    /// remaining column tags (FR-KBN-004). The removed column's cards are deleted with it
+    /// (foreign-key cascade).
     #[expect(
         clippy::manual_async_fn,
         reason = "the future is declared Send so callers need no auto-trait leakage through \
@@ -347,6 +347,44 @@ impl<'a, BR, CR, KR, TR, WR> CardMaintenance<'a, BR, CR, KR, TR, WR> {
         WR: IWorkItemRepository<B> + Sync,
     {
         async move {
+            if let Some((open, entering)) = self
+                .entering_open::<B>(&mut *tx, project, board, removed)
+                .await?
+            {
+                self.append_to_column::<B>(&mut *tx, project, open, &entering)
+                    .await?;
+            }
+            Ok(())
+        }
+    }
+
+    /// The `open` column of `board` and the open Work Items, in ascending id, that enter it when
+    /// the tag column `removed` leaves `board` (as read under the X lock before the removal):
+    /// those that carry the removed column's tag and none of the board's remaining column tags
+    /// (FR-KBN-004). `None` when `removed` is not a tag column of `board`. Read while the tag
+    /// assignments still exist: before the column removal, or before the deletion of its tag,
+    /// whose cascade removes them (data-integrity-and-concurrency.md, Tag deletion step 2).
+    #[expect(
+        clippy::manual_async_fn,
+        reason = "the future is declared Send so callers need no auto-trait leakage through \
+                  `&mut B::Tx<'_>`, which rustc cannot prove (rust-lang/rust#100013)"
+    )]
+    pub fn entering_open<B>(
+        &self,
+        tx: &mut B::Tx<'_>,
+        project: &ProjectName,
+        board: &Board,
+        removed: BoardColumnId,
+    ) -> impl Future<Output = Result<Option<(BoardColumnId, Vec<WorkItemId>)>, OpError>> + Send
+    where
+        B: IDataBackend,
+        BR: IBoardRepository<B> + Sync,
+        CR: IBoardColumnRepository<B> + Sync,
+        KR: IBoardCardRepository<B> + Sync,
+        TR: IWorkItemTagRepository<B> + Sync,
+        WR: IWorkItemRepository<B> + Sync,
+    {
+        async move {
             let mut removed_tag = None;
             let mut remaining = Vec::new();
             let mut open_column = None;
@@ -359,7 +397,7 @@ impl<'a, BR, CR, KR, TR, WR> CardMaintenance<'a, BR, CR, KR, TR, WR> {
                 }
             }
             let (Some(removed_tag), Some(open_column)) = (removed_tag, open_column) else {
-                return Ok(());
+                return Ok(None);
             };
             let (open, _) = self.open_and_closed(&mut *tx, project).await?;
             let mut still_tagged = BTreeSet::new();
@@ -373,9 +411,33 @@ impl<'a, BR, CR, KR, TR, WR> CardMaintenance<'a, BR, CR, KR, TR, WR> {
                 .filter(|wiid| !still_tagged.contains(wiid))
                 .copied()
                 .collect();
-            self.lock_and_append(&mut *tx, project, open_column, &entering)
-                .await
+            Ok(Some((open_column, entering)))
         }
+    }
+
+    /// Takes X on `column`, then appends `wiids`, in order, to its bottom (FR-KBN-021); nothing
+    /// when `wiids` is empty.
+    #[expect(
+        clippy::manual_async_fn,
+        reason = "the future is declared Send so callers need no auto-trait leakage through \
+                  `&mut B::Tx<'_>`, which rustc cannot prove (rust-lang/rust#100013)"
+    )]
+    pub fn append_to_column<B>(
+        &self,
+        tx: &mut B::Tx<'_>,
+        project: &ProjectName,
+        column: BoardColumnId,
+        wiids: &[WorkItemId],
+    ) -> impl Future<Output = Result<(), OpError>> + Send
+    where
+        B: IDataBackend,
+        BR: IBoardRepository<B> + Sync,
+        CR: IBoardColumnRepository<B> + Sync,
+        KR: IBoardCardRepository<B> + Sync,
+        TR: IWorkItemTagRepository<B> + Sync,
+        WR: IWorkItemRepository<B> + Sync,
+    {
+        async move { self.lock_and_append(tx, project, column, wiids).await }
     }
 
     /// The open and the closed Work Items of `project`, by id (plain read: the unit holds the
