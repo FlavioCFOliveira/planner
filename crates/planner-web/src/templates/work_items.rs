@@ -60,14 +60,17 @@ pub const WORK_ITEM_KINDS: [(WorkItemKind, &str); 8] = [
 
 /// The active filters of the Work Item list: `sprint`, `release`, `parent`
 /// (FR-VIEW-002, FR-VIEW-006; web-api.md WEBSITE routes).
+///
+/// The values are the primitives of the request's query string, echoed into the filter form
+/// and the pager URL: the presentation layer never constructs a domain id from input (LA10).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct WorkItemFilters {
-    /// The Sprint filter.
-    pub sprint: Option<SprintId>,
-    /// The Release filter.
-    pub release: Option<ReleaseId>,
-    /// The parent filter (children of one Work Item, FR-WI-015).
-    pub parent: Option<WorkItemId>,
+    /// The Sprint filter (a Sprint id).
+    pub sprint: Option<u16>,
+    /// The Release filter (a Release id).
+    pub release: Option<u16>,
+    /// The parent filter (children of one Work Item, FR-WI-015; a Work Item id).
+    pub parent: Option<u32>,
 }
 
 impl WorkItemFilters {
@@ -93,15 +96,15 @@ impl fmt::Display for WorkItemListUrl<'_> {
         write!(f, "/projects/{}/workitems", self.project.as_str())?;
         let mut separator = '?';
         if let Some(sprint) = self.filters.sprint {
-            write!(f, "{separator}sprint={}", sprint.get())?;
+            write!(f, "{separator}sprint={sprint}")?;
             separator = '&';
         }
         if let Some(release) = self.filters.release {
-            write!(f, "{separator}release={}", release.get())?;
+            write!(f, "{separator}release={release}")?;
             separator = '&';
         }
         if let Some(parent) = self.filters.parent {
-            write!(f, "{separator}parent={}", parent.get())?;
+            write!(f, "{separator}parent={parent}")?;
         }
         Ok(())
     }
@@ -174,7 +177,7 @@ impl WorkItemDetailPage<'_> {
         WorkItemFilters {
             sprint: None,
             release: None,
-            parent: Some(self.detail.item.id),
+            parent: Some(self.detail.item.id.get()),
         }
     }
 }

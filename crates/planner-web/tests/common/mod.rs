@@ -885,7 +885,7 @@ fn typical() -> World {
                 .collect(),
         },
         wi_filters: WorkItemFilters {
-            sprint: Some(SprintId::new(2)),
+            sprint: Some(2),
             release: None,
             parent: None,
         },
@@ -1328,9 +1328,9 @@ fn maximal() -> World {
                 .collect(),
         },
         wi_filters: WorkItemFilters {
-            sprint: Some(SprintId::new(2)),
-            release: Some(ReleaseId::new(1)),
-            parent: Some(wid(99)),
+            sprint: Some(2),
+            release: Some(1),
+            parent: Some(99),
         },
         detail: WorkItemDetail {
             item: work_items[9].clone(),

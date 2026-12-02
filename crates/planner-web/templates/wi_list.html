@@ -8,18 +8,18 @@
 <select id="wi-filter-sprint" name="sprint">
 <option value="">Any</option>
 {%- for s in options.sprints %}
-<option value="{{ s.id.get() }}"{% if filters.sprint.as_ref() == Some(s.id) +%} selected{% endif %}>{{ s.name.as_str() }}</option>
+<option value="{{ s.id.get() }}"{% if filters.sprint == Some(s.id.get()) +%} selected{% endif %}>{{ s.name.as_str() }}</option>
 {%- endfor %}
 </select>
 <label for="wi-filter-release">Release</label>
 <select id="wi-filter-release" name="release">
 <option value="">Any</option>
 {%- for r in options.releases %}
-<option value="{{ r.id.get() }}"{% if filters.release.as_ref() == Some(r.id) +%} selected{% endif %}>{{ r.name.as_str() }}</option>
+<option value="{{ r.id.get() }}"{% if filters.release == Some(r.id.get()) +%} selected{% endif %}>{{ r.name.as_str() }}</option>
 {%- endfor %}
 </select>
 <label for="wi-filter-parent">Parent</label>
-<input type="text" id="wi-filter-parent" name="parent" inputmode="numeric" value="{% if let Some(parent) = filters.parent %}{{ parent.get() }}{% endif %}">
+<input type="text" id="wi-filter-parent" name="parent" inputmode="numeric" value="{% if let Some(parent) = filters.parent %}{{ parent }}{% endif %}">
 <button type="submit" class="secondary">Filter</button>
 </form>
 {%- if project.can_write %}

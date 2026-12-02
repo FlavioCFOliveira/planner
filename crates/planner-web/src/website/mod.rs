@@ -23,6 +23,17 @@
 //! | `/projects/{p}/members` | GET, POST | [`projects`] |
 //! | `/projects/{p}/members/{user_id}` | PATCH, DELETE | [`projects`] |
 //! | `/projects/{p}/user-search` | GET | [`projects`] |
+//! | `/projects/{p}/workitems` | GET, POST | [`work_items`] |
+//! | `/projects/{p}/workitems/new` | GET | [`work_items`] |
+//! | `/projects/{p}/workitems/{id}` | GET, PATCH, DELETE | [`work_items`] |
+//! | `/projects/{p}/workitems/{id}/edit` | GET | [`work_items`] |
+//! | `/projects/{p}/workitems/{id}/close` | POST | [`work_items`] |
+//! | `/projects/{p}/workitems/{id}/reopen` | POST | [`work_items`] |
+//! | `/projects/{p}/workitems/{id}/tags/{tag_id}` | PUT, DELETE | [`work_items`] |
+//! | `/projects/{p}/workitems/{id}/comments` | GET, POST | [`work_items`] |
+//! | `/projects/{p}/workitems/{id}/comments/new` | GET | [`work_items`] |
+//! | `/projects/{p}/comments/{id}` | GET, PATCH, DELETE | [`work_items`] |
+//! | `/projects/{p}/comments/{id}/edit` | GET | [`work_items`] |
 
 use axum::Router;
 use planner_business_contracts::services::registry::IServices;
@@ -31,6 +42,7 @@ pub mod auth;
 pub mod extract;
 pub mod projects;
 pub mod render;
+pub mod work_items;
 
 pub use extract::{Site, WebState};
 
@@ -39,4 +51,5 @@ pub fn routes<S: IServices>() -> Router<WebState<S>> {
     Router::new()
         .merge(auth::routes::<S>())
         .merge(projects::routes::<S>())
+        .merge(work_items::routes::<S>())
 }
