@@ -1,7 +1,7 @@
 ---
 title: Security
 status: draft
-last-reviewed: 2026-12-01
+last-reviewed: 2026-12-02
 related: [architecture.md, database-schema.md, data-integrity-and-concurrency.md, web-api.md, cli.md, operations.md, ../functional-spec/users-and-identity.md, ../functional-spec/cli-authentication.md, ../functional-spec/actors-and-roles.md]
 ---
 
@@ -36,6 +36,14 @@ Endpoints are WEBSITE routes, not `/api/v1`.
    - Deactivated: refuse the login; create no session (FR-IDN-014).
    - Absent: create the profile (FR-IDN-017) in one transaction with its audit entry `create` `user` (attributed to the new user, `deviceid` `GUI`). `name` and `email` come from the UserInfo endpoint, where the `profile` and `email` scope claims are returned when an access token is issued [S21 §5.4]; when the provider advertises no `userinfo_endpoint` or the call fails, the ID Token claims are used. Values are truncated to 64 code points; an absent value stays NULL (FR-IDN-004, FR-IDN-023). A UserInfo failure never blocks the login (FR-IDN-023). The IdP is not read again afterwards (FR-IDN-005).
 6. **Session.** Create a new session ([below](#website-sessions)); a new id is issued at every login. Redirect to the WEBSITE home.
+
+Login refusals ([web-api.md](web-api.md#status-mapping)), shown on the WEBSITE error page ([web-api.md](web-api.md#website-routes), Refusals) (U, 2026-12-02):
+
+| Refusal | Status | `code` |
+|---------|--------|--------|
+| Step 3: pre-login cookie absent, undecryptable or expired, or `state` mismatch; step 4: `nonce` mismatch | 400 | `AUTH_LOGIN_INVALID` |
+| Steps 1–4: the provider unreachable (discovery, JWKS, token endpoint), or its response invalid (metadata, token response, ID Token failing any other check of step 4, including an invalid `sub`, and provider metadata that offers neither `client_secret_basic` nor `client_secret_post`, step 3); at `GET /auth/login` too. Every such refusal is logged at ERROR (U, 2026-12-02) | 503 | `AUTH_IDP_UNAVAILABLE` |
+| Step 5: deactivated user (FR-IDN-014) | 403 | `IDN_DEACTIVATED` |
 
 ### Pre-login cookie
 

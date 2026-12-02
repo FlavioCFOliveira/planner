@@ -1,7 +1,7 @@
 ---
 title: WEB API
 status: draft
-last-reviewed: 2026-12-01
+last-reviewed: 2026-12-02
 related: [architecture.md, security.md, cli.md, data-integrity-and-concurrency.md, database-schema.md, ../functional-spec/cli.md, ../functional-spec/cli-authentication.md, ../functional-spec/actors-and-roles.md]
 ---
 
@@ -66,7 +66,7 @@ Problem members: `type` omitted (it then means `about:blank` [S38 §3.1]), `titl
 
 ### Field-error codes
 
-The `code` of each `errors` entry of a `VALIDATION_FAILED` response is one of this closed set (U, 2026-12-01). `requirement` is always set: the requirement of the field's rule, or of FR-PLT-006 for a value empty after trimming, or W3 for `limit` ([Pagination](#pagination)). Where a value type serves several fields (`Name200`, `LongText`), the business layer cites the requirement of the field refused. The business layer emits exactly these codes (`BusinessError`); the WEBSITE derives each field's message from `code` and `requirement` ([WEBSITE routes](#website-routes), Refusals). The domain kinds are those of `planner-domain`: `ValueRule` of `ValueError` and the field-level variants of `EntityError`.
+The `code` of each `errors` entry of a `VALIDATION_FAILED` response is one of this closed set (U, 2026-12-01). `requirement` is always set: the requirement of the field's rule, or of FR-PLT-006 for a value empty after trimming, or W3 for `limit` ([Pagination](#pagination)), or DM6 for `releaseddt` at Release creation ([Resource map](#resource-map), Releases). Where a value type serves several fields (`Name200`, `LongText`), the business layer cites the requirement of the field refused. The business layer emits exactly these codes (`BusinessError`); the WEBSITE derives each field's message from `code` and `requirement` ([WEBSITE routes](#website-routes), Refusals). The domain kinds are those of `planner-domain`: `ValueRule` of `ValueError` and the field-level variants of `EntityError`.
 
 | `code` | Meaning | Comes from |
 |--------|---------|------------|
@@ -79,6 +79,7 @@ The `code` of each `errors` entry of a `VALIDATION_FAILED` response is one of th
 | `REPEATED` | An entry given twice in a list | `EntityError::TokenDuplicateGrant` (FR-AUTH-006); a card named twice in a reorder (FR-KBN-025) |
 | `NOT_A_PERMUTATION` | A column order that is not a permutation of the board's tag columns | `EntityError::BoardOrderNotPermutation` (FR-KBN-023) |
 | `NOT_IN_COLUMN` | A reorder names a card that is not in the column | FR-KBN-025; no domain kind |
+| `NOT_SETTABLE` | The field cannot be set by this operation | `releaseddt` in a Release `POST` or `PATCH` ([Resource map](#resource-map), Releases); no domain kind (U, 2026-12-02) |
 
 The other `EntityError` variants are not field errors: those with a code in [Business-rule codes](#business-rule-codes) map to it (409); `BoardColumnNotOnBoard` maps to `NOT_FOUND` and `TokenExpiryOutOfRange` to `INTERNAL` ([domain-model.md](domain-model.md#construction-and-change)). `ProjectInvalidTransition` and `SessionTouchBeforeCreation` arise only from system code paths, so they are defects: `INTERNAL` (500), logged at ERROR as LA22 states ([layered-architecture.md](layered-architecture.md#decisions)) (U, 2026-12-01).
 
@@ -89,9 +90,12 @@ A `BusinessError` takes the status this table gives its `code`, otherwise the st
 | Situation | Status | `code` |
 |-----------|--------|--------|
 | Malformed JSON, unknown member, parameter that does not parse | 400 | `INVALID_REQUEST` |
+| Photo over the decoder limits, `image::Limits` (FR-IDN-006; [architecture.md](architecture.md#user-photo-storage)): a refusal of the input, status fixed by the code (LA33) | 400 | `IMAGE_TOO_LARGE` (U, 2026-12-02) |
+| Login callback with the pre-login cookie absent, undecryptable or expired, or with a `state` or `nonce` that does not match ([security.md](security.md#oidc-login)) | 400 | `AUTH_LOGIN_INVALID` (U, 2026-12-02) |
 | Field rule, refused by the business layer's validation (U, 2026-11-30), including `limit` above 200 ([Pagination](#pagination); U, 2026-12-01) | 400 | `VALIDATION_FAILED` |
 | Missing or invalid token, device mismatch (FR-AUTH-011) | 401 | `TOKEN_MISSING`, `TOKEN_INVALID`, `TOKEN_EXPIRED`, `TOKEN_REVOKED`, `DEVICE_MISMATCH` |
 | Insufficient level or role | 403 | `FORBIDDEN` |
+| Login of a deactivated user (FR-IDN-014; [security.md](security.md#oidc-login)) | 403 | `IDN_DEACTIVATED` (U, 2026-12-02) |
 | Token request not received over HTTPS | 403 | `HTTPS_REQUIRED` |
 | Project not visible to the caller (no `read`), or entity absent | 404 | `NOT_FOUND`. A project the caller cannot read is indistinguishable from a missing one, so project names do not leak. |
 | Business-rule refusal ([below](#business-rule-codes)) | 409 | rule code |
@@ -101,6 +105,7 @@ A `BusinessError` takes the status this table gives its `code`, otherwise the st
 | Request body incomplete when the 30 s timer expires (P5) | 408 | `REQUEST_TIMEOUT` (U, 2026-12-01) |
 | Request body over the route's limit (P5) | 413 | `PAYLOAD_TOO_LARGE` (U, 2026-12-01) |
 | Rate limit | 429 | `RATE_LIMITED`, with `Retry-After` [S42] |
+| Identity Provider unreachable, or its response invalid, during login, including at `GET /auth/login` ([security.md](security.md#oidc-login)) | 503 | `AUTH_IDP_UNAVAILABLE` (U, 2026-12-02) |
 | Body complete, response not ready when the 30 s timer expires (P5) | 503 | `PROCESSING_TIMEOUT`, without `Retry-After` (U, 2026-12-01) |
 | Deadlock 1213, snapshot conflict 1020 or lock wait timeout 1205 [S26], after the L4 retries | 503 | `RETRY_EXHAUSTED`, with `Retry-After: 1` |
 | No pool connection within 2 s (DA7) | 503 | `POOL_EXHAUSTED`, with `Retry-After: 1` (code: B) |
@@ -154,12 +159,12 @@ A `BusinessError` takes the status this table gives its `code`, otherwise the st
 | FR-KBN-013, FR-KBN-014 | the `CLS_*` code of the failed rule | service |
 | FR-KBN-021 (position bound) | `KBN_POSITION_EXHAUSTED` | service ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#board-card-maintenance)) |
 | FR-ACC-002 (already a member) | `ACC_ALREADY_MEMBER` | `uq_project_roles` |
-| FR-ACC-014 | `ACC_LAST_OWNER` | service |
+| FR-ACC-014, FR-IDN-018 (deactivation of a last owner; U, 2026-12-02) | `ACC_LAST_OWNER` | service |
+| FR-ACC-016, FR-IDN-020 (removal of administrator status from, or deactivation of, the last active administrator) | `ACC_LAST_ADMIN` | service (U, 2026-12-02) |
 | FR-ACC-018 | `ACC_NO_PROFILE` | service |
 | FR-IDN-028 | `IDN_ALREADY_DEACTIVATED` | service (type check) |
 | FR-IDN-029 | `IDN_NOT_DEACTIVATED` | service (type check) |
 | FR-AUTH-028 | `AUTH_ALREADY_REVOKED` | service (type check) |
-| FR-IDN-006 (decoder limits) | `IMAGE_TOO_LARGE` | `image::Limits` ([architecture.md](architecture.md#user-photo-storage)) |
 | FR-KBN-015 (board column page cursor) | `BOARD_CURSOR_STALE` | service |
 
 A rule enforced by a PK, UNIQUE or FK constraint reports the same code whether the service refuses it or the database raises 1062, 1451 or 1452 [S26]. A rule backed by a CHECK or a column range is always refused by the service; the database refusal is a defect (`INTERNAL`, [above](#status-mapping)). Field rules that are not refusals of a state transition (for example FR-SPR-017, FR-WI-025) are `VALIDATION_FAILED` entries carrying their requirement.
@@ -207,6 +212,8 @@ Prefix `/api/v1`; `{p}` = project name. Level per FR-AUTH-018: **R** = `read`, *
 | `/projects/{p}/user-search` | GET (`q`) | R | `owner` | FR-ACC-019, FR-ACC-020 ([below](#user-search)) |
 | `/users/{id}` | GET: `id` and `display` (FR-IDN-021) | any valid token | — | FR-AUTH-027 |
 | `/users/{id}/photo` | GET | any valid token | — | FR-AUTH-027 ([architecture.md](architecture.md#user-photo-storage)) |
+
+Releases: a `PATCH` of `/projects/{p}/releases/{id}` cannot set `releaseddt` on an unreleased Release; it is refused with 400 `VALIDATION_FAILED`, field `releaseddt`, code `NOT_SETTABLE`, requirement FR-REL-013. A `POST` of `/projects/{p}/releases` that carries `releaseddt` is refused the same way, requirement DM6: a Release is always created unreleased ([domain-model.md](domain-model.md#decisions)). A Release is released only by `POST …/release`, which sets the `releaseddt` the user enters (FR-REL-013, FR-REL-019). A `PATCH` that clears the `releaseddt` of a released Release is refused with `REL_UNRELEASE` (FR-REL-014). (U, 2026-12-02)
 
 ## WEBSITE routes
 
