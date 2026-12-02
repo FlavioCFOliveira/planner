@@ -165,25 +165,26 @@ impl Fields {
         date
     }
 
-    /// A required date member: `REQUIRED` citing `requirement` when absent or empty, otherwise
-    /// [`Fields::date`].
+    /// A required date member: `REQUIRED` citing `required` when absent (FR-PLT-006 when empty
+    /// after trimming), otherwise [`Fields::date`] citing `format`.
     pub fn required_date(
         &mut self,
         field: &'static str,
         value: Option<&str>,
-        requirement: &'static str,
+        required: &'static str,
+        format: &'static str,
     ) -> Option<UtcDate> {
         match trimmed(value) {
             None => {
                 let requirement = if value.is_some() {
                     "FR-PLT-006"
                 } else {
-                    requirement
+                    required
                 };
                 self.refuse(field, FieldCode::Required, requirement);
                 None
             }
-            Some(text) => self.date(field, Some(text), requirement),
+            Some(text) => self.date(field, Some(text), format),
         }
     }
 

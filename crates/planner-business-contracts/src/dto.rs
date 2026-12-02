@@ -798,11 +798,15 @@ pub struct NewReleaseInput {
     pub desc: Option<String>,
     /// The planned date, `YYYY-MM-DD` (FR-REL-017, FR-REL-021).
     pub plandt: Option<String>,
+    /// The release date; any value is refused with `NOT_SETTABLE`, requirement DM6: a Release
+    /// is always created unreleased (web-api.md Resource map, Releases).
+    pub releaseddt: Option<String>,
 }
 
-/// `PATCH /projects/{p}/releases/{id}` (FR-REL-019). `releaseddt` is accepted so that clearing
-/// it is refused with `REL_UNRELEASE` (FR-REL-014) and changing it on a released Release with
-/// `REL_FROZEN` (FR-REL-019).
+/// `PATCH /projects/{p}/releases/{id}` (FR-REL-019). `releaseddt` is accepted so that setting it
+/// on an unreleased Release is refused with `NOT_SETTABLE` (FR-REL-013), clearing it on a
+/// released one with `REL_UNRELEASE` (FR-REL-014) and changing it on a released one with
+/// `REL_FROZEN` (FR-REL-019) (web-api.md Resource map, Releases).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[allow(
     clippy::option_option,

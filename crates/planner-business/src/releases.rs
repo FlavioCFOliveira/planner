@@ -1,1 +1,468 @@
-//! `ReleaseService` implementation (layered-architecture.md#business-units).
+//! The `Releases` unit (layered-architecture.md, Business units; releases.md).
+
+use std::sync::Arc;
+
+use planner_business_contracts::caller::Caller;
+use planner_business_contracts::dto::{
+    NewReleaseInput, PageInput, ReleaseInput, ReleasePatch, ReleaseView, ResultPage,
+};
+use planner_business_contracts::error::{BusinessError, Code, FieldCode};
+use planner_business_contracts::services::releases::IReleaseService;
+use planner_data::backend::IDataBackend;
+use planner_data::page::LockMode;
+use planner_data::repositories::{IWorkItemRepository, ReleaseFilter};
+use planner_data::source::IDataSource;
+use planner_domain::entities::{NewRelease, Release};
+use planner_domain::enums::{AuditAction, ProjectAuditEntity};
+use planner_domain::ids::ReleaseId;
+use planner_domain::time::UtcDate;
+use planner_domain::values::{LongText, Name200, ProjectName};
+
+use crate::internal::audit_writer::AuditWriter;
+use crate::internal::clock::IClock;
+use crate::internal::input::{Fields, invalid_field, page_request, project_path, trimmed};
+use crate::internal::permission::Need;
+use crate::internal::plumbing::project::{releases, work_items};
+use crate::internal::refusal::{conflict, entity_refusal, from_op, internal, not_found};
+use crate::internal::repositories::{ICentralRepositories, IProjectRepositories};
+use crate::internal::tx_runner::{OnTable, OpError};
+use crate::internal::unit::{ProjectDeps, check_write, result_page, write_audit};
+
+/// The `Releases` unit (LA2 naming: `IReleaseService` / `ReleaseService`), over the data
+/// source `D`, the clock `C`, the central repositories `R` and the project repositories `P`
+/// (layered-architecture.md, Business units).
+#[derive(Debug)]
+pub struct ReleaseService<B, D, C, R, P> {
+    deps: ProjectDeps<B, D, C, R, P>,
+}
+
+impl<B, D, C, R, P> ReleaseService<B, D, C, R, P> {
+    /// The unit over its dependencies, each shared by the container (LA20).
+    #[must_use]
+    pub const fn new(source: Arc<D>, clock: Arc<C>, central: Arc<R>, project: Arc<P>) -> Self {
+        Self {
+            deps: ProjectDeps::new(source, clock, central, project),
+        }
+    }
+}
+
+/// `NOT_FOUND` for a Release id that names no Release.
+fn release_not_found() -> BusinessError {
+    not_found("The Release does not exist.")
+}
+
+/// The Release view of `release` with its flags for a caller who may write or not
+/// (business-outputs.md, Rights and state flags; LA29).
+fn view(release: Release, can_write: bool) -> ReleaseView {
+    let unreleased = can_write && release.releaseddt().is_none();
+    ReleaseView {
+        release,
+        can_edit: unreleased,
+        can_release: unreleased,
+        can_delete: unreleased,
+    }
+}
+
+/// What a `PATCH` asks of `releaseddt`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReleaseDate {
+    /// Cleared: `null` or empty (FR-REL-014).
+    Clear,
+    /// Set to a date (FR-REL-013, FR-REL-019).
+    Set(UtcDate),
+}
+
+/// A validated `PATCH` (FR-REL-019, FR-REL-021).
+#[derive(Debug)]
+#[allow(
+    clippy::option_option,
+    reason = "PATCH: omitted is unchanged, null clears (web-api.md Representation)"
+)]
+struct ReleaseEdit {
+    name: Option<Name200>,
+    desc: Option<Option<LongText>>,
+    plandt: Option<Option<UtcDate>>,
+    releaseddt: Option<ReleaseDate>,
+}
+
+impl ReleaseEdit {
+    /// Parses `patch`.
+    fn parse(patch: &ReleasePatch) -> Result<Self, BusinessError> {
+        let mut fields = Fields::new();
+        let name = patch
+            .name
+            .as_deref()
+            .and_then(|n| fields.check("name", Name200::new(n), "FR-REL-021"));
+        let desc = fields.patch("desc", patch.desc.as_ref(), LongText::new, "FR-REL-021");
+        let plandt = fields.patch_date("plandt", patch.plandt.as_ref(), "FR-REL-017");
+        let releaseddt = match &patch.releaseddt {
+            None => None,
+            Some(value) => match trimmed(value.as_deref()) {
+                None => Some(ReleaseDate::Clear),
+                Some(text) => fields
+                    .date("releaseddt", Some(text), "FR-REL-017")
+                    .map(ReleaseDate::Set),
+            },
+        };
+        fields.finish()?;
+        Ok(Self {
+            name,
+            desc,
+            plandt,
+            releaseddt,
+        })
+    }
+
+    /// Applies the edit (web-api.md Resource map, Releases): on an unreleased Release a
+    /// `releaseddt` is `NOT_SETTABLE` (FR-REL-013) and a cleared one changes nothing; on a
+    /// released one clearing it is `REL_UNRELEASE` (FR-REL-014), another date `REL_FROZEN`
+    /// (FR-REL-019), the same date nothing; every other field of a released Release is
+    /// `REL_FROZEN` (FR-REL-019) through the domain methods.
+    fn apply(&self, release: &mut Release) -> Result<(), BusinessError> {
+        match (self.releaseddt, release.releaseddt()) {
+            (Some(ReleaseDate::Set(_)), None) => {
+                return Err(invalid_field(
+                    "releaseddt",
+                    FieldCode::NotSettable,
+                    "FR-REL-013",
+                ));
+            }
+            (Some(ReleaseDate::Clear), Some(_)) => {
+                return Err(conflict(
+                    Code::RelUnrelease,
+                    "FR-REL-014",
+                    "A released Release cannot be un-released.",
+                ));
+            }
+            (Some(ReleaseDate::Set(date)), Some(current)) if date != current => {
+                return Err(conflict(
+                    Code::RelFrozen,
+                    "FR-REL-019",
+                    "The Release is released.",
+                ));
+            }
+            // Omitted, a cleared date while unreleased, or the same date: no change.
+            _ => {}
+        }
+        if let Some(name) = &self.name {
+            release.rename(name.clone()).map_err(entity_refusal)?;
+        }
+        if let Some(desc) = &self.desc {
+            release.set_desc(desc.clone()).map_err(entity_refusal)?;
+        }
+        if let Some(plandt) = self.plandt {
+            release.set_plandt(plandt).map_err(entity_refusal)?;
+        }
+        Ok(())
+    }
+}
+
+/// A change of an existing Release.
+#[derive(Debug, Clone, Copy)]
+enum Change<'a> {
+    /// A field edit.
+    Edit(&'a ReleaseEdit),
+    /// The release on a date (FR-REL-004, FR-REL-005, FR-REL-013, FR-REL-018).
+    Release(UtcDate),
+    /// The deletion (FR-REL-016, FR-REL-020).
+    Delete,
+}
+
+/// The transaction of a Release change: X on the Release (data-integrity-and-concurrency.md,
+/// Rule enforcement), the change, `modify` or `delete` `release` (FR-REL-009). Returns the
+/// Release after the change, `None` after a deletion, and whether the caller may write.
+async fn change_in_tx<B, C, R, P>(
+    tx: &mut B::Tx<'_>,
+    (central, clock, repositories): (&R, &C, &P),
+    caller: &Caller,
+    name: &ProjectName,
+    id: ReleaseId,
+    change: Change<'_>,
+) -> Result<(Option<Release>, bool), OpError>
+where
+    B: IDataBackend,
+    C: IClock,
+    R: ICentralRepositories<B>,
+    P: IProjectRepositories<B>,
+{
+    let grant = check_write::<B, R, C>(&mut *tx, central, clock, caller, name, Need::Write).await?;
+    let can_write = grant.permission.allows(Need::Write);
+    let mut release = releases::get_locked::<B, P::Releases>(
+        repositories.releases(),
+        &mut *tx,
+        name,
+        &id,
+        LockMode::Exclusive,
+    )
+    .await?
+    .ok_or_else(release_not_found)?;
+    let before = release.clone();
+    let mut audit = AuditWriter::for_caller(caller);
+    match change {
+        Change::Edit(edit) => edit.apply(&mut release)?,
+        Change::Release(date) => {
+            // FR-REL-019: a released Release is refused (`REL_FROZEN`).
+            release.release(date).map_err(entity_refusal)?;
+            if date > clock.today() {
+                return Err(conflict(
+                    Code::RelDateInFuture,
+                    "FR-REL-018",
+                    "The release date is later than the current UTC date.",
+                )
+                .into());
+            }
+            // FR-REL-005, BR-REL-001: S on the open Work Items assigned to it.
+            let open = repositories
+                .work_items()
+                .lock_open_of_release(&mut *tx, name, id, LockMode::Shared)
+                .await
+                .on(work_items::TABLE)?;
+            if !open.is_empty() {
+                return Err(conflict(
+                    Code::RelOpenItems,
+                    "FR-REL-005",
+                    "The Release has open Work Items.",
+                )
+                .into());
+            }
+        }
+        Change::Delete => {
+            if release.releaseddt().is_some() {
+                return Err(conflict(
+                    Code::RelDeleteReleased,
+                    "FR-REL-020",
+                    "A released Release cannot be deleted.",
+                )
+                .into());
+            }
+            // FR-REL-016: `fk_work_items_release` refuses a Release with Work Items,
+            // `REL_HAS_ITEMS`.
+            releases::delete::<B, P::Releases>(repositories.releases(), &mut *tx, name, &id)
+                .await?;
+            audit.project(
+                AuditAction::Delete,
+                ProjectAuditEntity::Release,
+                u32::from(id.get()),
+            );
+            write_audit::<B, P, C>(&mut *tx, repositories, clock, name, audit).await?;
+            return Ok((None, can_write));
+        }
+    }
+    if release != before {
+        // `uq_releases_name` refuses a taken name through the constraint mapping
+        // (`REL_NAME_TAKEN`, FR-REL-012).
+        releases::update::<B, P::Releases>(repositories.releases(), &mut *tx, name, &release)
+            .await?;
+        audit.project(
+            AuditAction::Modify,
+            ProjectAuditEntity::Release,
+            u32::from(id.get()),
+        );
+        write_audit::<B, P, C>(&mut *tx, repositories, clock, name, audit).await?;
+    }
+    Ok((Some(release), can_write))
+}
+
+impl<B, D, C, R, P> ReleaseService<B, D, C, R, P>
+where
+    B: IDataBackend,
+    D: IDataSource<B>,
+    C: IClock,
+    R: ICentralRepositories<B>,
+    P: IProjectRepositories<B>,
+{
+    /// Runs a change of the Release `id` in its transaction.
+    async fn change(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u16,
+        change: Change<'_>,
+    ) -> Result<Option<ReleaseView>, BusinessError> {
+        let name = project_path(project)?;
+        let id = ReleaseId::new(id);
+        let (central, clock, repositories) =
+            (&*self.deps.central, &*self.deps.clock, &*self.deps.project);
+        let name = &name;
+        let (release, can_write) = self
+            .deps
+            .runner()
+            .run(|mut tx| async move {
+                let result = change_in_tx::<B, C, R, P>(
+                    &mut tx,
+                    (central, clock, repositories),
+                    caller,
+                    name,
+                    id,
+                    change,
+                )
+                .await;
+                (tx, result)
+            })
+            .await?;
+        Ok(release.map(|r| view(r, can_write)))
+    }
+
+    /// The view of a Release change that keeps the Release.
+    async fn changed(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u16,
+        change: Change<'_>,
+    ) -> Result<ReleaseView, BusinessError> {
+        self.change(caller, project, id, change)
+            .await?
+            .ok_or_else(|| internal("a Release change returned no Release"))
+    }
+}
+
+impl<B, D, C, R, P> IReleaseService for ReleaseService<B, D, C, R, P>
+where
+    B: IDataBackend,
+    D: IDataSource<B>,
+    C: IClock,
+    R: ICentralRepositories<B>,
+    P: IProjectRepositories<B>,
+{
+    async fn list_releases(
+        &self,
+        caller: &Caller,
+        project: &str,
+        page: &PageInput<u16>,
+    ) -> Result<ResultPage<ReleaseView, ReleaseId>, BusinessError> {
+        let request = page_request(page, |after| Some(ReleaseId::new(after)))?;
+        let grant = self.deps.check_read(caller, project, Need::Read).await?;
+        let can_write = grant.permission.allows(Need::Write);
+        let page = releases::list::<B, P::Releases>(
+            self.deps.project.releases(),
+            None,
+            grant.project.name(),
+            &ReleaseFilter {},
+            &request,
+        )
+        .await
+        .map_err(from_op)?;
+        Ok(result_page(page, |r| view(r, can_write)))
+    }
+
+    async fn create_release(
+        &self,
+        caller: &Caller,
+        project: &str,
+        input: &NewReleaseInput,
+    ) -> Result<ReleaseView, BusinessError> {
+        let name = project_path(project)?;
+        let mut fields = Fields::new();
+        let release_name = fields.text("name", input.name.as_deref(), Name200::new, "FR-REL-011");
+        let desc = fields.optional("desc", input.desc.as_deref(), LongText::new, "FR-REL-021");
+        let plandt = fields.date("plandt", input.plandt.as_deref(), "FR-REL-017");
+        if input.releaseddt.is_some() {
+            // DM6: a Release is always created unreleased (web-api.md Resource map, Releases).
+            fields.refuse("releaseddt", FieldCode::NotSettable, "DM6");
+        }
+        fields.finish()?;
+        let release_name =
+            release_name.ok_or_else(|| internal("Release input accepted without a name"))?;
+        let new = NewRelease::new(release_name, desc, plandt);
+        let (central, clock, repositories) =
+            (&*self.deps.central, &*self.deps.clock, &*self.deps.project);
+        let (name, new) = (&name, &new);
+        self.deps
+            .runner()
+            .run(|mut tx| async move {
+                let result = async {
+                    let grant =
+                        check_write::<B, R, C>(&mut tx, central, clock, caller, name, Need::Write)
+                            .await?;
+                    // FR-REL-012: `uq_releases_name` refuses a taken name, `REL_NAME_TAKEN`.
+                    let id = releases::create::<B, P::Releases>(
+                        repositories.releases(),
+                        &mut tx,
+                        name,
+                        new,
+                    )
+                    .await?;
+                    let mut audit = AuditWriter::for_caller(caller);
+                    audit.project(
+                        AuditAction::Create,
+                        ProjectAuditEntity::Release,
+                        u32::from(id.get()),
+                    );
+                    write_audit::<B, P, C>(&mut tx, repositories, clock, name, audit).await?;
+                    let release = Release::restore(
+                        id,
+                        new.name().clone(),
+                        new.desc().cloned(),
+                        new.plandt(),
+                        new.releaseddt(),
+                    );
+                    Ok(view(release, grant.permission.allows(Need::Write)))
+                }
+                .await;
+                (tx, result)
+            })
+            .await
+    }
+
+    async fn get_release(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u16,
+    ) -> Result<ReleaseView, BusinessError> {
+        let grant = self.deps.check_read(caller, project, Need::Read).await?;
+        let release = releases::get::<B, P::Releases>(
+            self.deps.project.releases(),
+            None,
+            grant.project.name(),
+            &ReleaseId::new(id),
+        )
+        .await
+        .map_err(from_op)?
+        .ok_or_else(release_not_found)?;
+        Ok(view(release, grant.permission.allows(Need::Write)))
+    }
+
+    async fn update_release(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u16,
+        patch: &ReleasePatch,
+    ) -> Result<ReleaseView, BusinessError> {
+        let edit = ReleaseEdit::parse(patch)?;
+        self.changed(caller, project, id, Change::Edit(&edit)).await
+    }
+
+    async fn delete_release(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u16,
+    ) -> Result<(), BusinessError> {
+        self.change(caller, project, id, Change::Delete)
+            .await
+            .map(|_| ())
+    }
+
+    async fn release_release(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u16,
+        input: &ReleaseInput,
+    ) -> Result<ReleaseView, BusinessError> {
+        let mut fields = Fields::new();
+        let date = fields.required_date(
+            "releaseddt",
+            input.releaseddt.as_deref(),
+            "FR-REL-013",
+            "FR-REL-017",
+        );
+        fields.finish()?;
+        let date = date.ok_or_else(|| internal("release date accepted without a value"))?;
+        self.changed(caller, project, id, Change::Release(date))
+            .await
+    }
+}
