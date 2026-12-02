@@ -756,11 +756,14 @@ pub fn device(dev: &str) -> CliDeviceId {
     CliDeviceId::new(&format!("{short:0<24}")).expect("valid device")
 }
 
-/// A distinct token secret hash per user and expiry.
+/// A distinct token secret hash per seeded token.
 fn secret_hash(user: UserId, days: u16) -> [u8; 32] {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut hash = [0_u8; 32];
     hash[..4].copy_from_slice(&user.get().to_be_bytes());
     hash[4..6].copy_from_slice(&days.to_be_bytes());
+    hash[6..10].copy_from_slice(&n.to_be_bytes());
     hash
 }
 

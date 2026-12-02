@@ -105,18 +105,65 @@ fn retryable() -> OpError {
     }
 }
 
+/// An `IDataSource` that counts its calls and delegates to the testkit's `FakeDataSource`.
+#[derive(Debug, Default)]
+struct Counts {
+    begin: AtomicU32,
+    commit: AtomicU32,
+    rollback: AtomicU32,
+}
+
+struct CountingSource {
+    inner: planner_testkit::fakes::FakeDataSource,
+    counts: Arc<Counts>,
+}
+
+impl planner_data::source::IDataSource<FakeBackend> for CountingSource {
+    async fn begin(&self) -> Result<planner_testkit::fakes::FakeTx, DataError> {
+        self.counts.begin.fetch_add(1, Ordering::SeqCst);
+        self.inner.begin().await
+    }
+
+    async fn commit(&self, tx: planner_testkit::fakes::FakeTx) -> Result<(), DataError> {
+        self.counts.commit.fetch_add(1, Ordering::SeqCst);
+        self.inner.commit(tx).await
+    }
+
+    async fn rollback(&self, tx: planner_testkit::fakes::FakeTx) -> Result<(), DataError> {
+        self.counts.rollback.fetch_add(1, Ordering::SeqCst);
+        self.inner.rollback(tx).await
+    }
+
+    async fn ping(&self) -> Result<(), DataError> {
+        self.inner.ping().await
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn l4_retryable_operation_is_retried_three_times_with_rollback_then_retry_exhausted() {
+    use planner_data::source::IDataSource as _;
     let w = World::new();
+    let counts = Arc::new(Counts::default());
+    let source = CountingSource {
+        inner: w.source.clone(),
+        counts: Arc::clone(&counts),
+    };
     let attempts = Arc::new(AtomicU32::new(0));
     let op = failing_op(&w, &attempts, vec![retryable; 4]);
-    let result = TxRunner::<FakeBackend, _>::new(&w.source).run(op).await;
+    let started = tokio::time::Instant::now();
+    let result = TxRunner::<FakeBackend, _>::new(&source).run(op).await;
     let error = assert_code(result, Code::RetryExhausted);
     assert_eq!(error.kind(), ErrorKind::Unavailable);
-    // One first attempt and MAX_RETRIES (3) retries, every one rolled back.
+    // One first attempt and MAX_RETRIES (3) retries, every one rolled back, none committed.
     assert_eq!(MAX_RETRIES, 3);
     assert_eq!(attempts.load(Ordering::SeqCst), 4);
+    assert_eq!(counts.begin.load(Ordering::SeqCst), 4);
+    assert_eq!(counts.rollback.load(Ordering::SeqCst), 4);
+    assert_eq!(counts.commit.load(Ordering::SeqCst), 0);
     assert_eq!(user_count(&w).await, 0, "every attempt was rolled back");
+    // The delays before retries 1–3 are at most 10, 40 and 160 ms (L4 full jitter).
+    assert!(started.elapsed() <= std::time::Duration::from_millis(210));
+    assert!(source.ping().await.is_ok());
 }
 
 #[tokio::test(start_paused = true)]
