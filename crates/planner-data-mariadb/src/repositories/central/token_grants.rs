@@ -194,28 +194,6 @@ impl ITokenGrantRepository<MariaDb> for TokenGrantRepository {
         by_token(tx, &self.pool, token.get()).await
     }
 
-    async fn list_tokens_on_project(
-        &self,
-        tx: Option<&mut Tx<'_>>,
-        project: ProjectId,
-    ) -> Result<Vec<TokenId>, DataError> {
-        validation::check(
-            &TOKEN_GRANTS,
-            "project_id",
-            Value::Unsigned(project.get().into()),
-        )?;
-        let query = sqlx::query_scalar!(
-            "SELECT g.`token_id` AS `token_id: u32` \
-             FROM `planner`.`token_grants` AS g \
-             WHERE g.`project_id` = ? ORDER BY g.`token_id` ASC",
-            project.get()
-        );
-        run!(query, tx, self.pool, fetch_all)?
-            .into_iter()
-            .map(token_id)
-            .collect()
-    }
-
     async fn lock_tokens_on_project(
         &self,
         tx: &mut Tx<'_>,

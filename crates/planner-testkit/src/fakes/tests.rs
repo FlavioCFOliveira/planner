@@ -606,18 +606,21 @@ async fn work_item_deletion_cascades() {
         .create(None, &project, &link)
         .await
         .expect("blocking");
+    let source = FakeDataSource::new(&data);
+    let mut tx = source.begin().await.expect("begin");
     assert!(
         blockings
-            .is_reachable(None, &project, issue, child)
+            .lock_is_reachable(&mut tx, &project, issue, child, LockMode::Shared)
             .await
             .expect("reach")
     );
     assert!(
         !blockings
-            .is_reachable(None, &project, child, issue)
+            .lock_is_reachable(&mut tx, &project, child, issue, LockMode::Shared)
             .await
             .expect("reach")
     );
+    source.rollback(tx).await.expect("rollback");
     let tag = tags
         .create(
             None,
@@ -722,10 +725,16 @@ async fn boards_are_read_with_columns_and_cards_paged() {
         .append(None, &project, open, 1, &wiids)
         .await
         .expect("append");
+    let source = FakeDataSource::new(&data);
+    let mut tx = source.begin().await.expect("begin");
     assert_eq!(
-        cards.max_position(None, &project, open).await.expect("max"),
+        cards
+            .lock_max_position(&mut tx, &project, open, LockMode::Shared)
+            .await
+            .expect("max"),
         Some(3)
     );
+    source.rollback(tx).await.expect("rollback");
     cards
         .renumber(None, &project, open, &[wiids[2], wiids[0], wiids[1]])
         .await
@@ -756,10 +765,15 @@ async fn boards_are_read_with_columns_and_cards_paged() {
 
     // CASCADE from boards to columns and cards.
     assert!(boards.delete(None, &project, &board).await.expect("delete"));
+    let mut tx = source.begin().await.expect("begin");
     assert_eq!(
-        cards.max_position(None, &project, open).await.expect("max"),
+        cards
+            .lock_max_position(&mut tx, &project, open, LockMode::Exclusive)
+            .await
+            .expect("max"),
         None
     );
+    source.rollback(tx).await.expect("rollback");
 }
 
 #[tokio::test]

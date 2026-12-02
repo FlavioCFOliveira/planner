@@ -772,15 +772,17 @@ impl IBlockingRepository<FakeBackend> for FakeBlockingRepository {
         })
     }
 
-    async fn is_reachable(
+    async fn lock_is_reachable(
         &self,
-        tx: Option<&mut Tx<'_>>,
+        tx: &mut Tx<'_>,
         project: &ProjectName,
         from: WorkItemId,
         to: WorkItemId,
+        _: LockMode,
     ) -> Result<bool, DataError> {
+        // The fakes do not model locks: a locking read is a plain read (module documentation).
         self.faults.check()?;
-        self.data.read(tx, |state| {
+        self.data.read(Some(tx), |state| {
             let db = state.project(project)?;
             // The recursive CTE: the Work Items blocked by `from`, then those they block, …
             let mut reached = BTreeSet::new();
@@ -794,18 +796,6 @@ impl IBlockingRepository<FakeBackend> for FakeBlockingRepository {
             }
             Ok(reached.contains(&to))
         })
-    }
-
-    async fn lock_is_reachable(
-        &self,
-        tx: &mut Tx<'_>,
-        project: &ProjectName,
-        from: WorkItemId,
-        to: WorkItemId,
-        _: LockMode,
-    ) -> Result<bool, DataError> {
-        // The fakes do not model locks: a locking read is a plain read (module documentation).
-        self.is_reachable(Some(tx), project, from, to).await
     }
 }
 
@@ -1660,14 +1650,16 @@ impl IDeleteRepository<FakeBackend> for FakeBoardCardRepository {
 }
 
 impl IBoardCardRepository<FakeBackend> for FakeBoardCardRepository {
-    async fn max_position(
+    async fn lock_max_position(
         &self,
-        tx: Option<&mut Tx<'_>>,
+        tx: &mut Tx<'_>,
         project: &ProjectName,
         column: BoardColumnId,
+        _: LockMode,
     ) -> Result<Option<u32>, DataError> {
+        // The fakes do not model locks: a locking read is a plain read (module documentation).
         self.faults.check()?;
-        self.data.read(tx, |state| {
+        self.data.read(Some(tx), |state| {
             Ok(state
                 .project(project)?
                 .board_cards
@@ -1677,17 +1669,6 @@ impl IBoardCardRepository<FakeBackend> for FakeBoardCardRepository {
                 .map(BoardCard::position)
                 .max())
         })
-    }
-
-    async fn lock_max_position(
-        &self,
-        tx: &mut Tx<'_>,
-        project: &ProjectName,
-        column: BoardColumnId,
-        _: LockMode,
-    ) -> Result<Option<u32>, DataError> {
-        // The fakes do not model locks: a locking read is a plain read (module documentation).
-        self.max_position(Some(tx), project, column).await
     }
 
     async fn append(

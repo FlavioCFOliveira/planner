@@ -222,30 +222,6 @@ impl IDeleteRepository<MariaDb> for BoardCardRepository {
 }
 
 impl IBoardCardRepository<MariaDb> for BoardCardRepository {
-    async fn max_position(
-        &self,
-        tx: Option<&mut Tx<'_>>,
-        project: &ProjectName,
-        column: BoardColumnId,
-    ) -> Result<Option<u32>, DataError> {
-        validation::check(
-            &validation::project::BOARD_CARDS,
-            "column_id",
-            Value::Unsigned(u64::from(column.get())),
-        )?;
-        let db = project_database(project);
-        // `ix_board_cards_order`: the last entry of the column's range.
-        run!(
-            sqlx::query_scalar::<_, Option<u32>>(AssertSqlSafe(format!(
-                "SELECT MAX(t.`position`) FROM {db}.`board_cards` AS t WHERE t.`column_id` = ?"
-            )))
-            .bind(column.get()),
-            fetch_one,
-            tx,
-            self.pool
-        )
-    }
-
     async fn lock_max_position(
         &self,
         tx: &mut Tx<'_>,
@@ -260,8 +236,9 @@ impl IBoardCardRepository<MariaDb> for BoardCardRepository {
         )?;
         let db = project_database(project);
         let lock = mapping::lock_clause(mode);
-        // `ix_board_cards_order`, as `max_position`; the locking read reads the latest version
-        // of the entries it visits, not the transaction's snapshot (L7, [S95]).
+        // `ix_board_cards_order`: the last entry of the column's range. The locking read reads
+        // the latest version of the entries it visits, not the transaction's snapshot (L7,
+        // [S95]).
         sqlx::query_scalar::<_, Option<u32>>(AssertSqlSafe(format!(
             "SELECT MAX(t.`position`) FROM {db}.`board_cards` AS t WHERE t.`column_id` = ? {lock}"
         )))

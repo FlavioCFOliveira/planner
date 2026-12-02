@@ -34,8 +34,8 @@ use std::time::{Duration, Instant};
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    CardMoveInput, NewBoardInput, NewMemberInput, NewSprintInput, NewTagInput, NewWorkItemInput,
-    PageInput, WorkItemListInput,
+    CardMoveInput, MemberPatch, NewBoardInput, NewMemberInput, NewSprintInput, NewTagInput,
+    NewWorkItemInput, PageInput, WorkItemListInput,
 };
 use planner_business_contracts::error::{BusinessError, ErrorKind};
 use planner_business_contracts::services::access::IAccessService;
@@ -805,6 +805,111 @@ async fn deactivation_vs_write_with_token_race() {
         tally.add(pair.0, pair.1);
     }
     tally.report("deactivation_vs_write_with_token", counts.finish());
+    world.server.stop().await;
+}
+
+/// The owners of `project`, read by the administrator.
+async fn owners_of(world: &World, project: &str) -> Vec<u32> {
+    world
+        .server
+        .services()
+        .access()
+        .list_members(&world.admin_caller, project, &PageInput::default())
+        .await
+        .expect("list members")
+        .items
+        .iter()
+        .filter(|m| m.role == Role::Owner)
+        .map(|m| m.user.id.get())
+        .collect()
+}
+
+/// FR-IDN-018, L7 (task #189): a user, one of two owners of [`P`], is deactivated while the
+/// owner of a second project makes them owner there and then demotes themself to member. The
+/// deactivation re-reads the user's owned projects under its locks, so in every serial order
+/// both projects keep an owner: the deactivation came first (the grant is refused with
+/// `ACC_USER_DEACTIVATED`), came between the grant and the demotion (the demotion is refused
+/// with `ACC_LAST_OWNER`), or came last (refused with `ACC_LAST_OWNER`).
+#[tokio::test(flavor = "multi_thread")]
+async fn deactivation_vs_ownership_of_a_second_project_race() {
+    const Q: &str = "conc2";
+    let world = World::start().await;
+    let other = world.server.user("owner-q").await;
+    let admin_session = world.server.session(world.admin).await;
+    world
+        .server
+        .create_project(&admin_session, Q, &[other])
+        .await;
+    let other_session = world.server.session(other).await;
+    let other_caller = world.server.session_caller(&other_session).await;
+    let identity = world.server.services().identity();
+    let access = world.server.services().access();
+    let role = |name: &str| MemberPatch {
+        role: Some(name.to_owned()),
+    };
+    let counts = Counts::start();
+    let mut tally = Tally::default();
+    for i in 0..N {
+        let user = world.server.user(&format!("leaver-{i}")).await;
+        world.add_member(user, "owner").await;
+        let grant = NewMemberInput {
+            user: Some(user),
+            role: Some("owner".to_owned()),
+        };
+        let (a, (added, demoted)) = race(
+            i,
+            identity.deactivate_user(&world.admin_caller, user),
+            async {
+                let added = access.add_member(&other_caller, Q, &grant).await;
+                let demoted = match added {
+                    Ok(_) => Some(
+                        access
+                            .update_member(&other_caller, Q, other, &role("member"))
+                            .await,
+                    ),
+                    Err(_) => None,
+                };
+                (added, demoted)
+            },
+        )
+        .await;
+        assert_no_failure("deactivate", &a);
+        assert_no_failure("grant", &added);
+        let demotion = demoted.as_ref().map_or("-", |d| {
+            assert_no_failure("demote", d);
+            outcome(d)
+        });
+        let b = format!("{} + {demotion}", outcome(&added));
+        assert!(
+            [
+                ("ok", "ACC_USER_DEACTIVATED + -"),
+                ("ok", "ok + ACC_LAST_OWNER"),
+                ("ACC_LAST_OWNER", "ok + ok"),
+            ]
+            .contains(&(outcome(&a), b.as_str())),
+            "#{i}: outcome ({}, {b}) is not one a serial order allows",
+            outcome(&a)
+        );
+        tally.add(outcome(&a), &b);
+        let owners_p = world.owners().await;
+        let owners_q = owners_of(&world, Q).await;
+        assert!(!owners_p.is_empty(), "#{i}: {P} keeps an owner");
+        assert!(!owners_q.is_empty(), "#{i}: {Q} keeps an owner");
+        // Back to `other` as the only owner of Q.
+        if !owners_q.contains(&other) {
+            access
+                .update_member(&world.admin_caller, Q, other, &role("owner"))
+                .await
+                .unwrap_or_else(|e| panic!("#{i}: restore the owner: {}", e.detail()));
+        }
+        if a.is_err() {
+            access
+                .remove_member(&world.admin_caller, Q, user)
+                .await
+                .unwrap_or_else(|e| panic!("#{i}: remove the user: {}", e.detail()));
+        }
+    }
+    tally.report("deactivation_vs_ownership", counts.finish());
     world.server.stop().await;
 }
 

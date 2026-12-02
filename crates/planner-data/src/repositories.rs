@@ -247,16 +247,9 @@ pub trait ITokenGrantRepository<B: IDataBackend>:
         token: TokenId,
     ) -> impl Future<Output = Result<Vec<TokenGrant>, DataError>> + Send;
 
-    /// The tokens holding a grant on `project`, in ascending token id (FR-AUD-014).
-    fn list_tokens_on_project(
-        &self,
-        tx: Option<&mut B::Tx<'_>>,
-        project: ProjectId,
-    ) -> impl Future<Output = Result<Vec<TokenId>, DataError>> + Send;
-
-    /// [`ITokenGrantRepository::list_tokens_on_project`] as a locking read: the grants on
-    /// `project` locked with `mode`, current whatever the transaction's snapshot
-    /// (data-integrity-and-concurrency.md L7). Returns their tokens in ascending id.
+    /// The tokens holding a grant on `project`, in ascending token id (FR-AUD-014), by a
+    /// locking read: the grants on `project` locked with `mode`, current whatever the
+    /// transaction's snapshot (data-integrity-and-concurrency.md L7).
     fn lock_tokens_on_project(
         &self,
         tx: &mut B::Tx<'_>,
@@ -518,18 +511,9 @@ pub trait IBlockingRepository<B: IDataBackend>:
     ) -> impl Future<Output = Result<Vec<WorkItemId>, DataError>> + Send;
 
     /// Whether `to` is reachable from `from` by following links from blocker to blocked
-    /// (`WITH RECURSIVE`; FR-WI-023).
-    fn is_reachable(
-        &self,
-        tx: Option<&mut B::Tx<'_>>,
-        project: &ProjectName,
-        from: WorkItemId,
-        to: WorkItemId,
-    ) -> impl Future<Output = Result<bool, DataError>> + Send;
-
-    /// [`IBlockingRepository::is_reachable`] as a locking read: every link followed is locked
-    /// with `mode`, so the answer is current whatever the transaction's snapshot
-    /// (data-integrity-and-concurrency.md L7; FR-WI-023).
+    /// (`WITH RECURSIVE`; FR-WI-023), by a locking read: every link followed is locked with
+    /// `mode`, so the answer is current whatever the transaction's snapshot
+    /// (data-integrity-and-concurrency.md L7).
     fn lock_is_reachable(
         &self,
         tx: &mut B::Tx<'_>,
@@ -733,17 +717,9 @@ pub trait IBoardCardRepository<B: IDataBackend>:
     + IUpdateRepository<B>
     + IDeleteRepository<B>
 {
-    /// `MAX(position)` of `column`; `None` when the column has no card (FR-KBN-021).
-    fn max_position(
-        &self,
-        tx: Option<&mut B::Tx<'_>>,
-        project: &ProjectName,
-        column: BoardColumnId,
-    ) -> impl Future<Output = Result<Option<u32>, DataError>> + Send;
-
-    /// [`IBoardCardRepository::max_position`] as a locking read: the column's last cards are
-    /// locked with `mode`, so the maximum is current whatever the transaction's snapshot
-    /// (data-integrity-and-concurrency.md L7; FR-KBN-021).
+    /// `MAX(position)` of `column`, `None` when the column has no card (FR-KBN-021), by a
+    /// locking read: the column's last cards are locked with `mode`, so the maximum is current
+    /// whatever the transaction's snapshot (data-integrity-and-concurrency.md L7).
     fn lock_max_position(
         &self,
         tx: &mut B::Tx<'_>,

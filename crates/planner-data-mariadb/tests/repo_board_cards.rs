@@ -26,8 +26,10 @@ use planner_domain::entities::{BoardCard, BoardCardKey, NewBoard};
 use planner_domain::enums::WorkItemKind;
 use planner_domain::ids::{BoardColumnId, WorkItemId};
 use planner_domain::values::{Name200, ProjectName};
+use std::time::{Duration, Instant};
+
 use support_repo::{
-    Env, MEDIUMINT_MAX, assert_fk, assert_invalid, assert_other, assert_unique, create_release,
+    Env, MEDIUMINT_MAX, assert_fk, assert_invalid, assert_retryable, assert_unique, create_release,
     create_sprint, create_work_item, create_work_item_with, database, new_work_item,
     set_auto_increment,
 };
@@ -45,6 +47,22 @@ async fn columns(env: &Env, p: &ProjectName) -> (BoardColumnId, BoardColumnId) {
         ids.push(repo.create(None, p, &column).await.expect("create column"));
     }
     (ids[0], ids[1])
+}
+
+/// `lock_max_position` of `column` (shared) in a transaction of its own, rolled back.
+async fn max(
+    env: &Env,
+    repo: &BoardCardRepository,
+    p: &ProjectName,
+    column: BoardColumnId,
+) -> Option<u32> {
+    let mut tx = env.begin().await;
+    let max = repo
+        .lock_max_position(&mut tx, p, column, LockMode::Shared)
+        .await
+        .expect("max");
+    env.rollback(tx).await;
+    max
 }
 
 fn key(column: BoardColumnId, wiid: WorkItemId) -> BoardCardKey {
@@ -77,13 +95,13 @@ async fn append_max_position_renumber_and_page_after() {
     }
 
     // MAX(position) of an empty column, then append in the given order.
-    assert_eq!(repo.max_position(None, &p, open).await.expect("max"), None);
+    assert_eq!(max(&env, &repo, &p, open).await, None);
     let mut tx = env.begin().await;
     repo.append(Some(&mut tx), &p, open, 1, &[w[2], w[0], w[1]])
         .await
         .expect("append");
     assert_eq!(
-        repo.max_position(Some(&mut tx), &p, open)
+        repo.lock_max_position(&mut tx, &p, open, LockMode::Exclusive)
             .await
             .expect("max"),
         Some(3)
@@ -95,14 +113,8 @@ async fn append_max_position_renumber_and_page_after() {
     repo.append(None, &p, open, 6, &[])
         .await
         .expect("empty append");
-    assert_eq!(
-        repo.max_position(None, &p, open).await.expect("max"),
-        Some(5)
-    );
-    assert_eq!(
-        repo.max_position(None, &p, closed_col).await.expect("max"),
-        None
-    );
+    assert_eq!(max(&env, &repo, &p, open).await, Some(5));
+    assert_eq!(max(&env, &repo, &p, closed_col).await, None);
     assert_eq!(
         repo.get(None, &p, &key(open, w[0])).await.expect("get"),
         Some(BoardCard::restore(open, w[0], 2))
@@ -204,10 +216,7 @@ async fn append_max_position_renumber_and_page_after() {
             .collect::<Vec<_>>(),
         [1, 2, 3, 4, 5]
     );
-    assert_eq!(
-        repo.max_position(None, &p, open).await.expect("max"),
-        Some(5)
-    );
+    assert_eq!(max(&env, &repo, &p, open).await, Some(5));
 }
 
 #[tokio::test]
@@ -387,7 +396,6 @@ async fn read_create_update_delete_constraints_and_rules() {
             RULE_LIMIT,
         );
     }
-    assert_other(closed.max_position(None, &p, open).await);
 
     // Deleting a column cascades to its cards.
     assert!(repo.delete(None, &p, &key(open, w1)).await.expect("delete"));
@@ -437,10 +445,7 @@ async fn work_item_ids_above_255_and_large_appends() {
     .await
     .expect("renumber");
     env.commit(tx).await;
-    assert_eq!(
-        repo.max_position(None, &p, open).await.expect("max"),
-        Some(1_500)
-    );
+    assert_eq!(max(&env, &repo, &p, open).await, Some(1_500));
     let first = repo
         .page_after(None, &p, open, &BoardCardFilter::default(), None, 2)
         .await
@@ -451,4 +456,70 @@ async fn work_item_ids_above_255_and_large_appends() {
         repo.get(None, &p, &key(open, w[0])).await.expect("get"),
         Some(BoardCard::restore(open, w[0], 1_500))
     );
+}
+
+/// L7 (task #186): `lock_max_position`, run after a consistent read opened the transaction's snapshot and a
+/// concurrent commit changed the answer, never returns the snapshot's answer, in either mode:
+/// it returns the current answer, or `Retryable` when `innodb_snapshot_isolation` refuses a
+/// locking read of a record newer than the snapshot (1020), which re-runs the transaction
+/// (L4). Run as the first statement of a transaction, it returns the current answer and keeps
+/// the column's last card locked, so deleting it waits for the lock (1205 after the 5 s
+/// `innodb_lock_wait_timeout`, DA8 → Retryable).
+#[tokio::test]
+async fn lock_max_position_never_reads_the_snapshot_and_locks_the_last_card() {
+    let (env, p) = Env::project().await;
+    let repo = BoardCardRepository::new(env.pool.clone());
+    let (open, _) = columns(&env, &p).await;
+    let mut w = Vec::new();
+    for _ in 0..3 {
+        w.push(create_work_item(&env, &p, WorkItemKind::Task).await);
+    }
+    repo.append(None, &p, open, 1, &[w[0]])
+        .await
+        .expect("append");
+
+    for (mode, entering, position) in [(LockMode::Shared, 1, 2), (LockMode::Exclusive, 2, 3)] {
+        let mut tx = env.begin().await;
+        assert!(
+            repo.exists(Some(&mut tx), &p, &key(open, w[0]))
+                .await
+                .expect("exists")
+        );
+        repo.append(None, &p, open, position, &[w[entering]])
+            .await
+            .expect("append");
+        assert!(
+            !repo
+                .exists(Some(&mut tx), &p, &key(open, w[entering]))
+                .await
+                .expect("exists"),
+            "the snapshot predates the append"
+        );
+        let after_snapshot = repo.lock_max_position(&mut tx, &p, open, mode).await;
+        eprintln!("lock_max_position {mode:?} after the snapshot: {after_snapshot:?}");
+        assert!(
+            matches!(after_snapshot, Err(DataError::Retryable))
+                || matches!(after_snapshot, Ok(Some(max)) if max == position),
+            "{mode:?}: {after_snapshot:?}"
+        );
+        env.rollback(tx).await;
+
+        let mut tx = env.begin().await;
+        assert_eq!(
+            repo.lock_max_position(&mut tx, &p, open, mode)
+                .await
+                .expect("max"),
+            Some(position),
+            "{mode:?}: the committed card is seen"
+        );
+        let started = Instant::now();
+        assert_retryable(repo.delete(None, &p, &key(open, w[entering])).await);
+        assert!(
+            started.elapsed() >= Duration::from_secs(4),
+            "{mode:?}: the delete waited for the lock ({:?})",
+            started.elapsed()
+        );
+        env.rollback(tx).await;
+    }
+    assert_eq!(max(&env, &repo, &p, open).await, Some(3));
 }

@@ -961,13 +961,15 @@ impl ITokenGrantRepository<FakeBackend> for FakeTokenGrantRepository {
             .read(tx, |state| Ok(grants_of_token(state, token)))
     }
 
-    async fn list_tokens_on_project(
+    async fn lock_tokens_on_project(
         &self,
-        tx: Option<&mut Tx<'_>>,
+        tx: &mut Tx<'_>,
         project: ProjectId,
+        _: LockMode,
     ) -> Result<Vec<TokenId>, DataError> {
+        // The fakes do not model locks: a locking read is a plain read (module documentation).
         self.faults.check()?;
-        self.data.read(tx, |state| {
+        self.data.read(Some(tx), |state| {
             Ok(state
                 .central
                 .token_grants
@@ -977,16 +979,6 @@ impl ITokenGrantRepository<FakeBackend> for FakeTokenGrantRepository {
                 .map(|&(token, _)| token)
                 .collect())
         })
-    }
-
-    async fn lock_tokens_on_project(
-        &self,
-        tx: &mut Tx<'_>,
-        project: ProjectId,
-        _: LockMode,
-    ) -> Result<Vec<TokenId>, DataError> {
-        // The fakes do not model locks: a locking read is a plain read (module documentation).
-        self.list_tokens_on_project(Some(tx), project).await
     }
 }
 

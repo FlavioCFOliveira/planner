@@ -20,7 +20,7 @@ use planner_data::page::LockMode;
 use planner_data::photo_store::IPhotoStore;
 use planner_data::repositories::{ProjectRoleFilter, UserFilter};
 use planner_data::source::IDataSource;
-use planner_domain::entities::{EntityError, NewUser, Session, User};
+use planner_domain::entities::{EntityError, NewUser, ProjectRole, Session, User};
 use planner_domain::enums::{AuditAction, PlatformAuditEntity, Role};
 use planner_domain::ids::{ProjectId, UserId};
 use planner_domain::time::UtcDateTime;
@@ -607,7 +607,8 @@ where
 /// The deactivation transaction (FR-IDN-010, FR-IDN-012, FR-IDN-014, FR-IDN-018…020,
 /// FR-IDN-028; data-integrity-and-concurrency.md, Rule enforcement and Other composite
 /// operations), locks in L3 order: X on every `projects` row where the user is `owner`,
-/// ascending id; X on every administrator row and on the user; the user's roles; the tokens
+/// ascending id; X on every administrator row and on the user; X on the user's roles, whose
+/// owner roles decide FR-IDN-018 (L7: read after the locks with a locking read); the tokens
 /// revoked with their locks; the sessions. Audit: `modify` `user`, `delete` `role` per role,
 /// `modify` `token` per token revoked (FR-AUD-014).
 async fn deactivate<B, R, C>(
@@ -650,7 +651,30 @@ where
     if user.is_deactivated() {
         return Err(entity_refusal(EntityError::UserAlreadyDeactivated).into());
     }
-    last_owner_check::<B, R>(tx, central, &owned, target).await?;
+    // L7: the plain read of `owned` only chose the `projects` rows to lock and may predate the
+    // locks. The user's roles are re-read with a locking read, X because they are deleted below
+    // (L3: never S first). A project the user came to own meanwhile is not locked: the whole
+    // transaction is re-run (L4), which then locks it in L3 order.
+    let roles = project_roles::list_locked::<B, R::ProjectRoles>(
+        central.project_roles(),
+        tx,
+        &ProjectRoleFilter {
+            project: None,
+            user: Some(target),
+        },
+        LockMode::Exclusive,
+    )
+    .await?;
+    let mut owned_now: Vec<ProjectId> = roles
+        .iter()
+        .filter(|r| r.role == Role::Owner)
+        .map(ProjectRole::project)
+        .collect();
+    owned_now.sort_unstable();
+    if owned_now.iter().any(|p| !owned.contains(p)) {
+        return Err(OpError::data(DataError::Retryable, project_roles::TABLE));
+    }
+    last_owner_check::<B, R>(tx, central, &owned_now, target).await?;
     // FR-IDN-020: the active administrators, all locked X.
     let active_admins = admins.iter().filter(|u| !u.is_deactivated()).count();
     if user.is_admin() && active_admins <= 1 {
@@ -663,16 +687,6 @@ where
     }
     user.deactivate().map_err(entity_refusal)?;
     users::update::<B, R::Users>(central.users(), tx, &user).await?;
-    let roles = project_roles::list_locked::<B, R::ProjectRoles>(
-        central.project_roles(),
-        tx,
-        &ProjectRoleFilter {
-            project: None,
-            user: Some(target),
-        },
-        LockMode::Exclusive,
-    )
-    .await?;
     calls::delete_roles_of_user::<B, R::ProjectRoles>(central.project_roles(), tx, target).await?;
     let revoked =
         calls::revoke_tokens_of_user::<B, R::Tokens>(central.tokens(), tx, target).await?;

@@ -13,7 +13,7 @@ use planner_domain::ids::WorkItemId;
 use planner_domain::values::ProjectName;
 use sqlx::AssertSqlSafe;
 
-use super::mapping::{self, Tx, run};
+use super::mapping::{self, Tx};
 use super::work_items::work_item_id;
 use crate::backend::MariaDb;
 use crate::pool::RuntimePool;
@@ -198,37 +198,6 @@ impl IBlockingRepository<MariaDb> for BlockingRepository {
         ids.into_iter().map(work_item_id).collect()
     }
 
-    async fn is_reachable(
-        &self,
-        tx: Option<&mut Tx<'_>>,
-        project: &ProjectName,
-        from: WorkItemId,
-        to: WorkItemId,
-    ) -> Result<bool, DataError> {
-        check("blocker_id", from)?;
-        check("blocked_id", to)?;
-        let db = project_database(project);
-        // Paths of one or more links from blocker to blocked. `UNION` (distinct) visits each
-        // Work Item once, so the recursion ends on any graph; the primary key
-        // (blocker_id, blocked_id) serves each step.
-        let found: Option<i64> = run!(
-            sqlx::query_scalar(AssertSqlSafe(format!(
-                "WITH RECURSIVE reach (id) AS ( \
-                   SELECT b.`blocked_id` FROM {db}.`blockings` AS b WHERE b.`blocker_id` = ? \
-                   UNION \
-                   SELECT b.`blocked_id` FROM {db}.`blockings` AS b \
-                   JOIN reach AS r ON b.`blocker_id` = r.id \
-                 ) SELECT 1 FROM reach WHERE id = ? LIMIT 1"
-            )))
-            .bind(from.get())
-            .bind(to.get()),
-            fetch_optional,
-            tx,
-            self.pool
-        )?;
-        Ok(found.is_some())
-    }
-
     async fn lock_is_reachable(
         &self,
         tx: &mut Tx<'_>,
@@ -241,10 +210,13 @@ impl IBlockingRepository<MariaDb> for BlockingRepository {
         check("blocked_id", to)?;
         let db = project_database(project);
         let lock = mapping::lock_clause(mode);
-        // The query of `is_reachable` with a locking clause on each member of the `UNION`: one
-        // on the outer `SELECT` would apply to the derived table `reach` only, and its base-table
-        // reads would stay consistent reads of the snapshot (local test on MariaDB 11.8.9,
-        // 2026-12-02). Each step is then a locking read of the latest version (L7, [S95]).
+        // Paths of one or more links from blocker to blocked. `UNION` (distinct) visits each
+        // Work Item once, so the recursion ends on any graph; the primary key
+        // (blocker_id, blocked_id) serves each step. The locking clause is on each member of
+        // the `UNION`: one on the outer `SELECT` would apply to the derived table `reach` only,
+        // and its base-table reads would stay consistent reads of the snapshot (local test on
+        // MariaDB 11.8.9, 2026-12-02). Each step is then a locking read of the latest version
+        // (L7, [S95]).
         let found: Option<i64> = sqlx::query_scalar(AssertSqlSafe(format!(
             "WITH RECURSIVE reach (id) AS ( \
                (SELECT b.`blocked_id` FROM {db}.`blockings` AS b WHERE b.`blocker_id` = ? {lock}) \
