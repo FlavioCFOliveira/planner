@@ -19,7 +19,7 @@ use planner_data::error::DataError;
 use planner_data::page::LockMode;
 use planner_data::repositories::{BlockingFilter, IWorkItemTagRepository, WorkItemFilter};
 use planner_data::source::IDataSource;
-use planner_domain::entities::{NewWorkItem, ParentRef, Release, Sprint, WorkItem};
+use planner_domain::entities::{EntityError, NewWorkItem, ParentRef, Release, Sprint, WorkItem};
 use planner_domain::enums::{AuditAction, ProjectAuditEntity, WorkItemKind};
 use planner_domain::ids::{ReleaseId, SprintId, WorkItemId};
 use planner_domain::time::{UtcDate, UtcDateTime};
@@ -589,6 +589,87 @@ where
             .await
     }
 
+    /// Closes or reopens a Work Item (closing-rules.md): close under X on the Work Item;
+    /// reopen under S on its Sprint and Release, then X on the Work Item (L3); the state
+    /// written, the cards synced, one `modify` `workitem` entry.
+    async fn change_state(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u32,
+        change: StateChange,
+    ) -> Result<WorkItemDetail, BusinessError> {
+        let name = project_path(project)?;
+        let id = work_item_path(id)?;
+        let (central, clock, repositories) =
+            (&*self.deps.central, &*self.deps.clock, &*self.deps.project);
+        let name = &name;
+        let (item, permission) = self
+            .deps
+            .runner()
+            .run(|mut tx| async move {
+                let result = async {
+                    let grant =
+                        check_write::<B, R, C>(&mut tx, central, clock, caller, name, Need::Write)
+                            .await?;
+                    let now = clock.now();
+                    let item = match change {
+                        StateChange::Close => {
+                            let mut item = work_items::get_locked::<B, P::WorkItems>(
+                                repositories.work_items(),
+                                &mut tx,
+                                name,
+                                &id,
+                                LockMode::Exclusive,
+                            )
+                            .await?
+                            .ok_or_else(work_item_not_found)?;
+                            close_locked::<B, P>(&mut tx, repositories, name, &mut item, now)
+                                .await?;
+                            item
+                        }
+                        StateChange::Reopen => {
+                            let mut assigned =
+                                lock_assigned::<B, P>(&mut tx, repositories, name, id, None, None)
+                                    .await?;
+                            reopen_locked::<B, P>(&mut tx, repositories, name, &mut assigned)
+                                .await?;
+                            assigned.item
+                        }
+                    };
+                    write_state_change::<B, P>(&mut tx, repositories, caller, name, &item, now)
+                        .await?;
+                    Ok((item, grant.permission))
+                }
+                .await;
+                (tx, result)
+            })
+            .await?;
+        self.detail(name, item, &permission).await
+    }
+
+    /// Closes a Work Item (FR-WI-007, FR-CLS-001, FR-CLS-007).
+    pub(crate) async fn close(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u32,
+    ) -> Result<WorkItemDetail, BusinessError> {
+        self.change_state(caller, project, id, StateChange::Close)
+            .await
+    }
+
+    /// Reopens a Work Item (FR-WI-008, FR-CLS-002, FR-CLS-003, FR-CLS-006, FR-CLS-008).
+    pub(crate) async fn reopen(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u32,
+    ) -> Result<WorkItemDetail, BusinessError> {
+        self.change_state(caller, project, id, StateChange::Reopen)
+            .await
+    }
+
     /// Edits a Work Item (FR-WI-022): `WI_KIND_IMMUTABLE` (FR-WI-010); a new parent locked S
     /// with the Work Item (ascending id), `CLS_NEW_PARENT_CLOSED` (FR-CLS-005) and
     /// `WI_PARENT_NOT_ALLOWED` (FR-WI-016); a Sprint or Release change with S on the source and
@@ -631,6 +712,101 @@ where
             .await?;
         self.detail(name, item, &permission).await
     }
+}
+
+/// Closes `item`, which the caller holds X, at `now` (FR-WI-007): `CLS_ALREADY_CLOSED` first
+/// (FR-CLS-007, DM5), then the closing rules (BR-CLS-001, BR-CLS-002). Changes `item` only;
+/// the caller writes it, syncs its cards and audits.
+pub(crate) async fn close_locked<B, P>(
+    tx: &mut B::Tx<'_>,
+    repositories: &P,
+    name: &ProjectName,
+    item: &mut WorkItem,
+    now: UtcDateTime,
+) -> Result<(), OpError>
+where
+    B: IDataBackend,
+    P: IProjectRepositories<B>,
+{
+    if item.closeddt().is_some() {
+        return Err(entity_refusal(EntityError::WorkItemAlreadyClosed).into());
+    }
+    repositories
+        .closing()
+        .check_close::<B>(tx, name, item)
+        .await?;
+    item.close(now).map_err(entity_refusal)?;
+    Ok(())
+}
+
+/// Reopens the Work Item of `assigned`, held X with its Sprint and Release held S (FR-WI-008):
+/// `CLS_NOT_CLOSED` first (FR-CLS-008, DM5), then the reopen rules (FR-CLS-002, FR-CLS-003,
+/// FR-CLS-006). Changes the Work Item only; the caller writes it, syncs its cards and audits.
+pub(crate) async fn reopen_locked<B, P>(
+    tx: &mut B::Tx<'_>,
+    repositories: &P,
+    name: &ProjectName,
+    assigned: &mut Assigned,
+) -> Result<(), OpError>
+where
+    B: IDataBackend,
+    P: IProjectRepositories<B>,
+{
+    if assigned.item.closeddt().is_none() {
+        return Err(entity_refusal(EntityError::WorkItemNotClosed).into());
+    }
+    repositories
+        .closing()
+        .check_reopen::<B>(
+            tx,
+            name,
+            &assigned.item,
+            assigned.sprint.as_ref(),
+            assigned.release.as_ref(),
+        )
+        .await?;
+    assigned.item.reopen().map_err(entity_refusal)?;
+    Ok(())
+}
+
+/// Writes the state change of `item`, syncs its cards (FR-KBN-004…006, FR-KBN-021) and records
+/// one `modify` `workitem` entry stamped `now` (L5).
+pub(crate) async fn write_state_change<B, P>(
+    tx: &mut B::Tx<'_>,
+    repositories: &P,
+    caller: &Caller,
+    name: &ProjectName,
+    item: &WorkItem,
+    now: UtcDateTime,
+) -> Result<(), OpError>
+where
+    B: IDataBackend,
+    P: IProjectRepositories<B>,
+{
+    work_items::update::<B, P::WorkItems>(repositories.work_items(), tx, name, item).await?;
+    repositories
+        .cards()
+        .sync_work_item::<B>(tx, name, item)
+        .await?;
+    let mut audit = AuditWriter::for_caller(caller);
+    audit.project(
+        AuditAction::Modify,
+        ProjectAuditEntity::WorkItem,
+        item.id.get(),
+    );
+    audit
+        .finish_at(now)
+        .write_project::<B, P::AuditLog>(tx, repositories.audit_log(), name)
+        .await
+}
+
+/// Which state change [`WorkItemService::change_state`] makes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StateChange {
+    /// Close (FR-WI-007).
+    Close,
+    /// Reopen (FR-WI-008).
+    Reopen,
 }
 
 /// The transaction of [`WorkItemService::create`].

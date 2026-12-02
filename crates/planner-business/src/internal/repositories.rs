@@ -20,6 +20,7 @@ use planner_data::repositories::{
 
 use crate::internal::cards::CardMaintenance;
 use crate::internal::clock::IClock;
+use crate::internal::closing::ClosingRules;
 use crate::internal::permission::PermissionCheck;
 
 /// The repositories of the central database `planner` (layered-architecture.md, Repository
@@ -233,6 +234,12 @@ pub trait IProjectRepositories<B: IDataBackend>: Send + Sync {
             self.work_item_tags(),
             self.work_items(),
         )
+    }
+
+    /// The closing rules over these repositories (layered-architecture.md, Internal
+    /// components).
+    fn closing(&self) -> ClosingRules<'_, Self::WorkItems, Self::Blockings> {
+        ClosingRules::new(self.work_items(), self.blockings())
     }
 }
 
