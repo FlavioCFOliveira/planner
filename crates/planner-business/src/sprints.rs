@@ -10,7 +10,7 @@ use planner_business_contracts::error::{BusinessError, Code, FieldCode};
 use planner_business_contracts::services::sprints::ISprintService;
 use planner_data::backend::IDataBackend;
 use planner_data::page::LockMode;
-use planner_data::repositories::{IWorkItemRepository, SprintFilter};
+use planner_data::repositories::SprintFilter;
 use planner_data::source::IDataSource;
 use planner_domain::entities::{NewSprint, Sprint};
 use planner_domain::enums::{AuditAction, ProjectAuditEntity, SprintState};
@@ -19,13 +19,14 @@ use planner_domain::time::UtcDate;
 use planner_domain::values::{LongText, Name200, ProjectName};
 
 use crate::internal::audit_writer::AuditWriter;
+use crate::internal::calls;
 use crate::internal::clock::IClock;
 use crate::internal::input::{Fields, page_request, project_path};
 use crate::internal::permission::Need;
-use crate::internal::plumbing::project::{sprints, work_items};
+use crate::internal::plumbing::project::sprints;
 use crate::internal::refusal::{conflict, entity_refusal, from_op, internal, not_found};
 use crate::internal::repositories::{ICentralRepositories, IProjectRepositories};
-use crate::internal::tx_runner::{OnTable, OpError};
+use crate::internal::tx_runner::OpError;
 use crate::internal::unit::{ProjectDeps, check_write, result_page, write_audit};
 
 /// The `Sprints` unit (LA2 naming: `ISprintService` / `SprintService`), over the data source
@@ -175,11 +176,14 @@ where
         Change::Close => {
             sprint.close().map_err(entity_refusal)?;
             // FR-SPR-009, BR-SPR-002: S on the open Work Items assigned to it.
-            let open = repositories
-                .work_items()
-                .lock_open_of_sprint(&mut *tx, name, id, LockMode::Shared)
-                .await
-                .on(work_items::TABLE)?;
+            let open = calls::lock_open_of_sprint::<B, P::WorkItems>(
+                repositories.work_items(),
+                &mut *tx,
+                name,
+                id,
+                LockMode::Shared,
+            )
+            .await?;
             if !open.is_empty() {
                 return Err(conflict(
                     Code::SprOpenItems,

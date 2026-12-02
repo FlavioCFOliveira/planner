@@ -15,9 +15,7 @@ use planner_business_contracts::services::boards::IBoardService;
 use planner_data::backend::IDataBackend;
 use planner_data::error::DataError;
 use planner_data::page::{LockMode, Page, PageRequest};
-use planner_data::repositories::{
-    BoardCardFilter, BoardFilter, IBoardCardRepository, IWorkItemTagRepository,
-};
+use planner_data::repositories::{BoardCardFilter, BoardFilter};
 use planner_data::source::IDataSource;
 use planner_domain::entities::{
     Board, BoardCard, BoardCardKey, EntityError, MAX_TAG_COLUMNS, NewBoard, Tag, WorkItemTag,
@@ -27,6 +25,7 @@ use planner_domain::ids::{BoardColumnId, BoardId, ReleaseId, SprintId, TagId, Wo
 use planner_domain::values::{Name200, ProjectName};
 
 use crate::internal::audit_writer::AuditWriter;
+use crate::internal::calls;
 use crate::internal::clock::IClock;
 use crate::internal::input::{DEFAULT_LIMIT, Fields, page_request, project_path};
 use crate::internal::permission::{EffectivePermission, Need};
@@ -35,7 +34,7 @@ use crate::internal::plumbing::project::{
 };
 use crate::internal::refusal::{entity_refusal, from_op, internal, not_found};
 use crate::internal::repositories::{ICentralRepositories, IProjectRepositories};
-use crate::internal::tx_runner::{OnTable, OpError};
+use crate::internal::tx_runner::OpError;
 use crate::internal::unit::{ProjectDeps, check_write, result_page, write_audit};
 use crate::work_items::{close_locked, lock_assigned, reopen_locked, work_item_not_found};
 
@@ -189,12 +188,13 @@ where
             else {
                 continue;
             };
-            let tag_ids = repositories
-                .work_item_tags()
-                .list_tags_of_work_item(None, project, item.id)
-                .await
-                .on(work_item_tags::TABLE)
-                .map_err(from_op)?;
+            let tag_ids = calls::tags_of_work_item::<B, P::WorkItemTags>(
+                repositories.work_item_tags(),
+                project,
+                item.id,
+            )
+            .await
+            .map_err(from_op)?;
             let mut item_tags = Vec::with_capacity(tag_ids.len());
             for tag in tag_ids {
                 if let Some(tag) = self.tag(project, tag, cache).await? {
@@ -223,12 +223,15 @@ where
         request: &PageRequest<WorkItemId>,
         cache: &mut BTreeMap<TagId, Option<Tag>>,
     ) -> Result<ResultPage<BoardCardView, WorkItemId>, BusinessError> {
-        let page = self
-            .deps
-            .project
-            .board_cards()
-            .page_after(None, project, column, filter, request.after, request.limit)
-            .await;
+        let page = calls::page_after::<B, P::BoardCards>(
+            self.deps.project.board_cards(),
+            project,
+            column,
+            filter,
+            request.after,
+            request.limit,
+        )
+        .await;
         let page = match page {
             Ok(page) => page,
             Err(DataError::NotFound) => {
@@ -656,11 +659,8 @@ where
             }
         })
         .collect();
-    repositories
-        .board_cards()
-        .renumber(Some(&mut *tx), name, column, &order)
-        .await
-        .on(board_cards::TABLE)?;
+    calls::renumber::<B, P::BoardCards>(repositories.board_cards(), &mut *tx, name, column, &order)
+        .await?;
     let mut audit = AuditWriter::for_caller(caller);
     audit.project(
         AuditAction::Modify,

@@ -14,10 +14,7 @@ use planner_business_contracts::services::work_items::IWorkItemService;
 use planner_data::backend::IDataBackend;
 use planner_data::error::DataError;
 use planner_data::page::LockMode;
-use planner_data::repositories::{
-    BlockingFilter, CommentFilter, IBlockingRepository, IWorkItemRepository,
-    IWorkItemTagRepository, WorkItemFilter,
-};
+use planner_data::repositories::{BlockingFilter, CommentFilter, WorkItemFilter};
 use planner_data::source::IDataSource;
 use planner_domain::entities::{
     Blocking, BlockingKey, EntityError, NewWorkItem, ParentRef, Release, Sprint, WorkItem,
@@ -29,6 +26,7 @@ use planner_domain::time::{UtcDate, UtcDateTime};
 use planner_domain::values::{LongText, ProjectName, Title};
 
 use crate::internal::audit_writer::AuditWriter;
+use crate::internal::calls;
 use crate::internal::clock::IClock;
 use crate::internal::input::{Fields, page_request, project_path};
 use crate::internal::permission::{EffectivePermission, Need};
@@ -39,7 +37,7 @@ use crate::internal::refusal::{
     conflict, entity_refusal, from_op, internal, not_found, reference_not_found,
 };
 use crate::internal::repositories::{ICentralRepositories, IProjectRepositories};
-use crate::internal::tx_runner::{OnTable, OpError};
+use crate::internal::tx_runner::OpError;
 use crate::internal::unit::{ProjectDeps, all_pages, check_write, result_page, write_audit};
 
 /// The `WorkItems` unit (LA2 naming: `IWorkItemService` / `WorkItemService`), over the data
@@ -446,12 +444,13 @@ where
         permission: &EffectivePermission,
     ) -> Result<WorkItemDetail, BusinessError> {
         let repositories = &*self.deps.project;
-        let tag_ids = repositories
-            .work_item_tags()
-            .list_tags_of_work_item(None, project, item.id)
-            .await
-            .on(crate::internal::plumbing::project::work_item_tags::TABLE)
-            .map_err(from_op)?;
+        let tag_ids = calls::tags_of_work_item::<B, P::WorkItemTags>(
+            repositories.work_item_tags(),
+            project,
+            item.id,
+        )
+        .await
+        .map_err(from_op)?;
         let mut item_tags = Vec::with_capacity(tag_ids.len());
         for tag in &tag_ids {
             // A tag deleted since the read is left out.
@@ -1270,11 +1269,13 @@ where
     )
     .await?;
     if !children.is_empty() {
-        repositories
-            .work_items()
-            .clear_parent_of_children(Some(&mut *tx), name, id)
-            .await
-            .on(work_items::TABLE)?;
+        calls::clear_parent_of_children::<B, P::WorkItems>(
+            repositories.work_items(),
+            &mut *tx,
+            name,
+            id,
+        )
+        .await?;
     }
     work_items::delete::<B, P::WorkItems>(repositories.work_items(), &mut *tx, name, &id).await?;
     let mut modified: BTreeSet<WorkItemId> = children.iter().map(|c| c.id).collect();
@@ -1360,11 +1361,14 @@ where
     )
     .await?
     .ok_or_else(|| internal("an active project has no project_settings row"))?;
-    let cycle = repositories
-        .blockings()
-        .is_reachable(Some(&mut *tx), name, blocked, issue)
-        .await
-        .on(blockings::TABLE)?;
+    let cycle = calls::is_reachable::<B, P::Blockings>(
+        repositories.blockings(),
+        &mut *tx,
+        name,
+        blocked,
+        issue,
+    )
+    .await?;
     if cycle {
         return Err(conflict(
             Code::WiBlockingCycle,

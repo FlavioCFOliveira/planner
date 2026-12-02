@@ -2,6 +2,7 @@
 
 pub mod actor;
 pub mod audit_writer;
+pub mod calls;
 pub mod cards;
 pub mod clock;
 pub mod closing;

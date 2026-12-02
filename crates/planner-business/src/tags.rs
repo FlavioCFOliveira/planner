@@ -10,7 +10,7 @@ use planner_business_contracts::error::BusinessError;
 use planner_business_contracts::services::tags::ITagService;
 use planner_data::backend::IDataBackend;
 use planner_data::page::LockMode;
-use planner_data::repositories::{IBoardColumnRepository, TagFilter, WorkItemTagFilter};
+use planner_data::repositories::{TagFilter, WorkItemTagFilter};
 use planner_data::source::IDataSource;
 use planner_domain::entities::{NewTag, Tag};
 use planner_domain::enums::{AuditAction, ProjectAuditEntity};
@@ -20,13 +20,14 @@ use planner_domain::values::{
 };
 
 use crate::internal::audit_writer::AuditWriter;
+use crate::internal::calls;
 use crate::internal::clock::IClock;
 use crate::internal::input::{Fields, page_request, project_path};
 use crate::internal::permission::Need;
-use crate::internal::plumbing::project::{board_columns, boards, tags, work_item_tags};
+use crate::internal::plumbing::project::{boards, tags, work_item_tags};
 use crate::internal::refusal::{from_op, internal, not_found};
 use crate::internal::repositories::{ICentralRepositories, IProjectRepositories};
-use crate::internal::tx_runner::{OnTable, OpError};
+use crate::internal::tx_runner::OpError;
 use crate::internal::unit::{ProjectDeps, check_write, result_page, write_audit};
 
 /// The `Tags` unit (LA2 naming: `ITagService` / `TagService`), over the data source `D`, the
@@ -285,13 +286,15 @@ where
     .iter()
     .map(planner_domain::entities::WorkItemTag::wiid)
     .collect();
-    let columns: BTreeMap<BoardId, BoardColumnId> = repositories
-        .board_columns()
-        .list_columns_of_tag(Some(&mut *tx), name, id)
-        .await
-        .on(board_columns::TABLE)?
-        .into_iter()
-        .collect();
+    let columns: BTreeMap<BoardId, BoardColumnId> = calls::columns_of_tag::<B, P::BoardColumns>(
+        repositories.board_columns(),
+        &mut *tx,
+        name,
+        id,
+    )
+    .await?
+    .into_iter()
+    .collect();
     let cards = repositories.cards();
     let mut entering = Vec::with_capacity(columns.len());
     for (board_id, column) in &columns {
