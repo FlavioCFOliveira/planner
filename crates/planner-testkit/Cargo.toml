@@ -12,6 +12,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+planner-business-contracts.workspace = true
 planner-data.workspace = true
 planner-domain.workspace = true
 sqlx.workspace = true
