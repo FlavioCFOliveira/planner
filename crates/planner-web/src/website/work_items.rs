@@ -15,8 +15,13 @@
 //! | `/projects/{p}/comments/{id}` | GET, PATCH (`text`), DELETE | fragment: comment / empty |
 //! | `/projects/{p}/comments/{id}/edit` | GET | fragment: text form |
 //!
-//! `/projects/{p}/workitems/{id}/blocks/{blocked_id}` (PUT, DELETE) is not registered: which
-//! Work Item's blocking-link fragment the response carries is open (see the report of #108).
+//! | `/projects/{p}/workitems/{id}/blocks/{blocked_id}` | PUT, DELETE (`shown`) | fragment: the blocking links of the Work Item named by `shown` |
+//!
+//! A blocking-link request carries `shown`, the Work Item displayed on the page: in the query
+//! string for `DELETE`, as a form field or in the query string for `PUT`. A `shown` that is
+//! missing or names neither `{id}` nor `{blocked_id}` is refused with 400 `INVALID_REQUEST`
+//! (P6) before the business operation runs (web-api.md WEBSITE routes, Blocking-link
+//! requests).
 //!
 //! A comment fragment needs the Work Item id as a business output, so the comment list and form
 //! read the Work Item first (`get_work_item`) instead of building an id from the path (LA10).
@@ -33,12 +38,12 @@ use planner_business_contracts::services::registry::IServices;
 use planner_business_contracts::services::views::IViewService;
 use planner_business_contracts::services::work_items::IWorkItemService;
 
-use super::extract::{Web, WebPath, WebQuery, WebResult, WebState, Write, paged};
+use super::extract::{Web, WebError, WebPath, WebQuery, WebResult, WebState, Write, paged};
 use super::render::{empty, fragment, page};
 use crate::templates::comments::{CommentEdit, CommentForm, CommentFragment, CommentItems};
 use crate::templates::work_items::{
-    WorkItemDetailPage, WorkItemFilters, WorkItemForm, WorkItemList, WorkItemRow, WorkItemRows,
-    WorkItemSummary, WorkItemTags,
+    WorkItemBlocks, WorkItemDetailPage, WorkItemFilters, WorkItemForm, WorkItemList, WorkItemRow,
+    WorkItemRows, WorkItemSummary, WorkItemTags,
 };
 
 /// The routes of this module.
@@ -56,6 +61,10 @@ pub fn routes<S: IServices>() -> Router<WebState<S>> {
         .route(
             "/projects/{p}/workitems/{id}/tags/{tag_id}",
             put(apply_tag::<S>).delete(remove_tag::<S>),
+        )
+        .route(
+            "/projects/{p}/workitems/{id}/blocks/{blocked_id}",
+            put(add_blocking::<S>).delete(remove_blocking::<S>),
         )
         .route(
             "/projects/{p}/workitems/{id}/comments",
@@ -377,6 +386,88 @@ async fn tags<S: IServices>(
             wiid: detail.item.id,
             tags: &detail.tags,
             tag_options: &tag_options,
+            csrf_token: web.csrf(),
+        },
+    ))
+}
+
+/// `PUT /projects/{p}/workitems/{id}/blocks/{blocked_id}` (`shown`, form field or query): the
+/// blocking links of the Work Item `shown`.
+async fn add_blocking<S: IServices>(
+    WebPath((p, id, blocked_id)): WebPath<(String, u32, u32)>,
+    WebQuery(query): WebQuery,
+    Write { web, form }: Write<S>,
+) -> WebResult {
+    let shown = shown(
+        &web,
+        form.get(SHOWN).or_else(|| query.get(SHOWN)),
+        id,
+        blocked_id,
+    )?;
+    web.run(
+        web.services
+            .work_items()
+            .add_blocking(&web.caller, &p, id, blocked_id),
+    )
+    .await?;
+    blocks(&web, &p, shown).await
+}
+
+/// `DELETE /projects/{p}/workitems/{id}/blocks/{blocked_id}` (`shown`, query): the blocking
+/// links of the Work Item `shown`.
+async fn remove_blocking<S: IServices>(
+    WebPath((p, id, blocked_id)): WebPath<(String, u32, u32)>,
+    WebQuery(query): WebQuery,
+    Write { web, .. }: Write<S>,
+) -> WebResult {
+    let shown = shown(&web, query.get(SHOWN), id, blocked_id)?;
+    web.run(
+        web.services
+            .work_items()
+            .remove_blocking(&web.caller, &p, id, blocked_id),
+    )
+    .await?;
+    blocks(&web, &p, shown).await
+}
+
+/// The parameter naming the Work Item displayed on the page of a blocking-link request.
+const SHOWN: &str = "shown";
+
+/// The `shown` of a blocking-link request: present, a number, and one of the two ends of the
+/// link, else 400 `INVALID_REQUEST` (P6; web-api.md WEBSITE routes, Blocking-link requests).
+fn shown<S: IServices>(
+    web: &Web<S>,
+    value: Option<&str>,
+    id: u32,
+    blocked_id: u32,
+) -> Result<u32, WebError> {
+    match web.number::<u32>(SHOWN, value)? {
+        Some(shown) if shown == id || shown == blocked_id => Ok(shown),
+        Some(_) => Err(web.invalid(format!(
+            "The parameter `{SHOWN}` must name one of the two Work Items of the link."
+        ))),
+        None => Err(web.invalid(format!("The parameter `{SHOWN}` is missing."))),
+    }
+}
+
+/// The blocking-links fragment of the Work Item `shown`, read after the change.
+async fn blocks<S: IServices>(web: &Web<S>, p: &str, shown: u32) -> WebResult {
+    let detail = web
+        .run(
+            web.services
+                .work_items()
+                .get_work_item(&web.caller, p, shown),
+        )
+        .await?;
+    let project = web.project(p).await?;
+    Ok(fragment(
+        StatusCode::OK,
+        &WorkItemBlocks {
+            project: &project,
+            wiid: detail.item.id,
+            blocked_by: &detail.blocked_by,
+            blocks: &detail.blocks,
+            can_block: detail.can_block,
             csrf_token: web.csrf(),
         },
     ))

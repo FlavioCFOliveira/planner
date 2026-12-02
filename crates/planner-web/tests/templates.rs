@@ -490,8 +490,8 @@ fn can_write_drives_the_project_controls() {
     flags(
         "wi_blocks",
         [&[
-            "hx-delete /projects/demo/workitems/12/blocks/10",
-            "data-block-url /projects/demo/workitems/{id}/blocks/10",
+            "hx-delete /projects/demo/workitems/12/blocks/10?shown=10",
+            "data-block-url /projects/demo/workitems/{id}/blocks/10?shown=10",
         ]],
         |[on]| {
             controls(&render(
@@ -518,10 +518,10 @@ fn can_block_drives_the_blocks_form() {
         "wi_blocks",
         [
             &[
-                "hx-delete /projects/demo/workitems/12/blocks/10",
-                "data-block-url /projects/demo/workitems/{id}/blocks/10",
+                "hx-delete /projects/demo/workitems/12/blocks/10?shown=10",
+                "data-block-url /projects/demo/workitems/{id}/blocks/10?shown=10",
             ],
-            &["data-block-url /projects/demo/workitems/10/blocks/{blocked_id}"],
+            &["data-block-url /projects/demo/workitems/10/blocks/{blocked_id}?shown=10"],
         ],
         |[can_write, can_block]| {
             let mut project = w.project.clone();
@@ -558,7 +558,7 @@ fn can_block_drives_the_blocks_form() {
             with_attr(
                 &dom,
                 "data-block-url",
-                "/projects/demo/workitems/10/blocks/{blocked_id}"
+                "/projects/demo/workitems/10/blocks/{blocked_id}?shown=10"
             )
             .len(),
             usize::from(can_block)
