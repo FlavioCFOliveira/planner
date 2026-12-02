@@ -1,0 +1,20 @@
+# Example reverse proxy for the planner server (deploy/README.md;
+# docs/technical-spec/operations.md#deployment step 3; security.md SE6).
+#
+# Caddy terminates TLS (automatic HTTPS for a public host name) and forwards to the planner
+# server on PLANNER_LISTEN_ADDR. Its reverse_proxy sets or augments X-Forwarded-For with the
+# client address and sets X-Forwarded-Proto, ignoring the values a client sends; the planner
+# server trusts them only from PLANNER_TRUSTED_PROXIES, which must list this proxy's address.
+#
+# Environment placeholders (defaults in brackets):
+#   PLANNER_SITE      site address = host (and port) of PLANNER_PUBLIC_URL [planner.example.com]
+#   PLANNER_UPSTREAM  PLANNER_LISTEN_ADDR of the planner server            [127.0.0.1:8080]
+
+{$PLANNER_SITE:planner.example.com} {
+	# /health and /ready serve the supervisor on the internal address only (operations.md
+	# Deployment step 3): not exposed publicly.
+	@internal path /health /ready
+	respond @internal 404
+
+	reverse_proxy {$PLANNER_UPSTREAM:127.0.0.1:8080}
+}
