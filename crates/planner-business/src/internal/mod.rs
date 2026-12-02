@@ -14,4 +14,5 @@ pub mod photo;
 pub mod plumbing;
 pub mod refusal;
 pub mod repositories;
+pub mod secrets;
 pub mod tx_runner;
