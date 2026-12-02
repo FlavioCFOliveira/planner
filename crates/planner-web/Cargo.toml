@@ -35,6 +35,9 @@ flate2.workspace = true
 brotli.workspace = true
 criterion.workspace = true
 dhat.workspace = true
+planner-testkit.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
 
 [build-dependencies]
 sha2.workspace = true
