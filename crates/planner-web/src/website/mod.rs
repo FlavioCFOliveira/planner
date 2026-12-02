@@ -1,3 +1,32 @@
-//! The WEBSITE axum router: pages and htmx fragments.
+//! The WEBSITE axum router: pages and htmx fragments (web-api.md W7, WEBSITE routes).
+//!
+//! Every handler is generic over `S: IServices` (LA15) and takes the session `Caller` from
+//! [`extract::Web`] (`GET`) or [`extract::Write`] (`POST`, `PUT`, `PATCH`, `DELETE`, after the
+//! CSRF checks). It passes form and query values to one service operation as strings in the
+//! input DTOs (LA10), renders the sprint 4 templates through [`render`] (SE7 header, T9), and
+//! renders a refusal as the error fragment (htmx) or `error.html` ([`extract::WebError`]).
+//! Rights, flags and the `GUI` device come from the business layer (LA1, LA29).
+//!
+//! # Routes
+//!
+//! Registered by [`routes`]:
+//!
+//! | Route | Methods | Module |
+//! |-------|---------|--------|
+//! | `/auth/login` | GET | [`auth`] |
+//! | `/auth/callback` | GET | [`auth`] |
+//! | `/auth/logout` | POST | [`auth`] |
 
+use axum::Router;
+use planner_business_contracts::services::registry::IServices;
+
+pub mod auth;
+pub mod extract;
 pub mod render;
+
+pub use extract::{Site, WebState};
+
+/// Every WEBSITE route, with the [`WebState`] as state.
+pub fn routes<S: IServices>() -> Router<WebState<S>> {
+    Router::new().merge(auth::routes::<S>())
+}

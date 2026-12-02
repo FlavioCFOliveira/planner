@@ -135,6 +135,15 @@ pub fn redirect(location: HeaderValue) -> Response {
     response
 }
 
+/// 303 See Other to `location`, without a body: the end of the login, the callback and the
+/// logout (security.md, OIDC login, WEBSITE sessions; RFC 9110 §15.4.4).
+#[must_use]
+pub fn see_other(location: HeaderValue) -> Response {
+    let mut response = response(StatusCode::SEE_OTHER, Body::empty());
+    response.headers_mut().insert(header::LOCATION, location);
+    response
+}
+
 /// 204: the response to the board move and order requests of `planner.js` (W7).
 #[must_use]
 pub fn no_content() -> Response {

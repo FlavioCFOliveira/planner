@@ -37,12 +37,13 @@ multiple-versions = "warn"
 # External-crate rules of layered-architecture.md#dependency-rules (LA17): only the `wrappers`
 # may depend directly on the banned crate; every other dependent is denied [S61]. The rules ban
 # direct dependencies of planner crates; an external crate that reaches a banned crate is listed
-# as an extra wrapper (user decision 2026-11-30): `tonic`, via testcontainers -> bollard (T5).
+# as an extra wrapper (user decision 2026-11-30): `tonic`, via testcontainers -> bollard (T5);
+# `axum-extra`, the pre-login cookie jar of security.md (Pre-login cookie), built on `axum`.
 deny = [
     { crate = "sqlx", wrappers = ["planner-data-mariadb", "planner-testkit"] },
     { crate = "openidconnect", wrappers = ["planner-business"] },
     { crate = "image", wrappers = ["planner-business"] },
-    { crate = "axum", wrappers = ["planner-web", "planner-server", "tonic"] },
+    { crate = "axum", wrappers = ["planner-web", "planner-server", "tonic", "axum-extra"] },
     { crate = "askama", wrappers = ["planner-web", "planner-server"] },
 ]
 

@@ -1,0 +1,662 @@
+//! The state, extractors and error responses of the WEBSITE handlers (security.md, WEBSITE
+//! sessions, CSRF; web-api.md WEBSITE routes; P4, P6, P8).
+//!
+//! * [`Web`] authenticates a `GET` with the session cookie
+//!   (`IAuthenticationService::authenticate_session`).
+//! * [`Write`] authenticates a `POST`, `PUT`, `PATCH` or `DELETE`: P4 first (`Origin` equal to
+//!   the origin of `PLANNER_PUBLIC_URL`, else 403 `CSRF_REJECTED`), then the form body
+//!   (`application/x-www-form-urlencoded`; a `DELETE` carries none, security.md CSRF step 2),
+//!   then `authenticate_session_write` with the `X-CSRF-Token` header, else the `csrf_token`
+//!   field. The token itself is compared by the business layer.
+//! * A request without a valid session is answered by [`unauthenticated`]: without
+//!   `HX-Request: true`, 401 with `WWW-Authenticate: Session realm="planner"` and the login
+//!   page; with it, 200 with `HX-Redirect` to the same-origin path and query of
+//!   `HX-Current-URL`, else `/` (no open redirect).
+//! * [`WebError`] answers a refusal: on an htmx request the error fragment with the status of
+//!   web-api.md Status mapping and `HX-Retarget: #errors`; on any other request the error page
+//!   `error.html` with that status (web-api.md WEBSITE routes, Refusals).
+//! * Form and query values reach the services as strings in the input DTOs (LA10); only a
+//!   value that must be a number and does not parse is refused here, with 400
+//!   `INVALID_REQUEST` (P6). An empty number field is an absent value (FR-PLT-006).
+
+use std::str::FromStr;
+use std::sync::Arc;
+
+use axum::Form;
+use axum::extract::rejection::FormRejection;
+use axum::extract::{FromRequest, FromRequestParts, Path, Query, Request};
+use axum::http::request::Parts;
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use planner_business_contracts::caller::Caller;
+use planner_business_contracts::dto::{CallerContext, PageInput, ProjectContext};
+use planner_business_contracts::error::BusinessError;
+use planner_business_contracts::services::authentication::IAuthenticationService;
+use planner_business_contracts::services::projects::IProjectService;
+use planner_business_contracts::services::registry::IServices;
+
+use super::render;
+use crate::error::{
+    PresentationCode, PresentationRefusal, request_id_in, retry_after_of, status_of,
+};
+use crate::http::p2_rate_limit::RateLimits;
+use crate::http::p4_origin::{PublicOrigin, origin_allowed};
+use crate::http::p7_request_id::{RequestId, RequestLog};
+use crate::http::p8_cookies::{self, CookieKeys};
+use crate::templates::layout::{ErrorFragment, ErrorPage, FieldError, Login};
+
+/// `HX-Request` (htmx request header, S86).
+pub static HX_REQUEST: HeaderName = HeaderName::from_static("hx-request");
+
+/// `HX-Current-URL` (htmx request header, S92).
+pub static HX_CURRENT_URL: HeaderName = HeaderName::from_static("hx-current-url");
+
+/// `X-CSRF-Token` (security.md, CSRF step 2).
+pub static X_CSRF_TOKEN: HeaderName = HeaderName::from_static("x-csrf-token");
+
+/// The form field of the synchronizer token (security.md, CSRF step 2).
+pub const CSRF_FIELD: &str = "csrf_token";
+
+/// The challenge of the 401 of an unauthenticated WEBSITE request (security.md, WEBSITE
+/// sessions).
+pub const WWW_AUTHENTICATE_SESSION: &str = r#"Session realm="planner""#;
+
+/// The server configuration the WEBSITE needs: the public origin (P4 and `HX-Redirect`), the
+/// pre-login cookie keys (P8) and the P2 buckets (login bucket).
+#[derive(Debug)]
+pub struct Site {
+    /// The origin of `PLANNER_PUBLIC_URL`.
+    pub public_origin: PublicOrigin,
+    /// `PLANNER_COOKIE_KEY` and `PLANNER_COOKIE_KEY_PREVIOUS`.
+    pub cookie_keys: CookieKeys,
+    /// The P2 buckets.
+    pub limits: Arc<RateLimits>,
+}
+
+/// The state of the WEBSITE router: the services (LA15) and the [`Site`] configuration.
+pub struct WebState<S> {
+    /// The services.
+    pub services: Arc<S>,
+    /// The configuration.
+    pub site: Arc<Site>,
+}
+
+impl<S> Clone for WebState<S> {
+    fn clone(&self) -> Self {
+        Self {
+            services: Arc::clone(&self.services),
+            site: Arc::clone(&self.site),
+        }
+    }
+}
+
+/// True when the request carries `HX-Request: true` (S86).
+#[must_use]
+pub fn is_htmx(headers: &HeaderMap) -> bool {
+    headers
+        .get(&HX_REQUEST)
+        .is_some_and(|value| value.as_bytes() == b"true")
+}
+
+/// The answer to a WEBSITE request that needs a session and carries no valid one (security.md,
+/// WEBSITE sessions).
+#[must_use]
+pub fn unauthenticated(headers: &HeaderMap, public: &PublicOrigin) -> Response {
+    if is_htmx(headers) {
+        let target = headers
+            .get(&HX_CURRENT_URL)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|url| public.same_origin_path(url))
+            .and_then(|path| HeaderValue::from_str(path).ok())
+            .unwrap_or_else(|| HeaderValue::from_static("/"));
+        return render::redirect(target);
+    }
+    let mut response = render::page(StatusCode::UNAUTHORIZED, &Login);
+    response.headers_mut().insert(
+        header::WWW_AUTHENTICATE,
+        HeaderValue::from_static(WWW_AUTHENTICATE_SESSION),
+    );
+    response
+}
+
+/// What a [`WebError`] reports.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Source {
+    Business(BusinessError),
+    Presentation(PresentationRefusal),
+}
+
+/// A WEBSITE refusal, rendered as the error fragment for htmx and as `error.html` otherwise.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WebError {
+    source: Source,
+    request_id: RequestId,
+    htmx: bool,
+}
+
+impl WebError {
+    /// The refusal of a business operation (LA13).
+    #[must_use]
+    pub const fn business(error: BusinessError, request_id: RequestId, htmx: bool) -> Self {
+        Self {
+            source: Source::Business(error),
+            request_id,
+            htmx,
+        }
+    }
+
+    /// A refusal by an HTTP protocol mechanism (LA23).
+    #[must_use]
+    pub fn presentation(
+        refusal: impl Into<PresentationRefusal>,
+        request_id: RequestId,
+        htmx: bool,
+    ) -> Self {
+        Self {
+            source: Source::Presentation(refusal.into()),
+            request_id,
+            htmx,
+        }
+    }
+
+    /// A refusal by an HTTP protocol mechanism for the request of `parts`.
+    #[must_use]
+    pub fn presentation_for(refusal: impl Into<PresentationRefusal>, parts: &Parts) -> Self {
+        Self::presentation(
+            refusal,
+            request_id_in(&parts.extensions),
+            is_htmx(&parts.headers),
+        )
+    }
+
+    /// The status of the response (web-api.md Status mapping; LA33).
+    #[must_use]
+    pub fn status(&self) -> StatusCode {
+        match &self.source {
+            Source::Business(error) => status_of(error),
+            Source::Presentation(refusal) => refusal.code.status(),
+        }
+    }
+}
+
+impl IntoResponse for WebError {
+    fn into_response(self) -> Response {
+        let status = self.status();
+        let request_id = self.request_id.as_str();
+        let (detail, code, requirement, retry_after, fields): (
+            &str,
+            &str,
+            Option<&str>,
+            _,
+            Vec<_>,
+        ) = match &self.source {
+            Source::Business(error) => (
+                error.detail(),
+                error.code().as_str(),
+                error.requirement(),
+                retry_after_of(error),
+                error
+                    .errors()
+                    .iter()
+                    .map(|field| FieldError {
+                        field: &field.field,
+                        code: field.code.as_str(),
+                        requirement: Some(field.requirement),
+                    })
+                    .collect(),
+            ),
+            Source::Presentation(refusal) => (
+                &refusal.detail,
+                refusal.code.as_str(),
+                None,
+                refusal.retry_after,
+                Vec::new(),
+            ),
+        };
+        let mut response = if self.htmx {
+            render::error_fragment(
+                status,
+                &ErrorFragment {
+                    status: status.as_u16(),
+                    detail,
+                    fields: &fields,
+                    code,
+                    requirement,
+                    request_id,
+                },
+            )
+        } else {
+            render::page(
+                status,
+                &ErrorPage {
+                    status: status.as_u16(),
+                    detail,
+                    fields: &fields,
+                    code,
+                    requirement,
+                    request_id,
+                },
+            )
+        };
+        if let Some(seconds) = retry_after {
+            response
+                .headers_mut()
+                .insert(header::RETRY_AFTER, HeaderValue::from(seconds));
+        }
+        response
+    }
+}
+
+/// The result of a WEBSITE handler.
+pub type WebResult = Result<Response, WebError>;
+
+/// The services, the session `Caller` and its [`CallerContext`], the request id and the htmx
+/// flag of an authenticated WEBSITE request.
+pub struct Web<S> {
+    /// The services (LA15).
+    pub services: Arc<S>,
+    /// The caller returned by the Authentication unit.
+    pub caller: Caller,
+    /// The caller as the layout renders it, with the CSRF token.
+    pub ctx: CallerContext,
+    /// The P7 request id.
+    pub request_id: RequestId,
+    /// True for an htmx request (`HX-Request: true`).
+    pub htmx: bool,
+}
+
+impl<S: IServices> Web<S> {
+    /// Maps a refusal of the business layer to its rendered error (LA13).
+    pub fn refused(&self) -> impl FnOnce(BusinessError) -> WebError + use<S> {
+        let request_id = self.request_id.clone();
+        let htmx = self.htmx;
+        move |error| WebError::business(error, request_id, htmx)
+    }
+
+    /// Awaits a business operation, mapping its refusal (LA13).
+    pub async fn run<T>(
+        &self,
+        operation: impl Future<Output = Result<T, BusinessError>>,
+    ) -> Result<T, WebError> {
+        operation.await.map_err(self.refused())
+    }
+
+    /// A 400 `INVALID_REQUEST` with `detail` (P6).
+    #[must_use]
+    pub fn invalid(&self, detail: String) -> WebError {
+        WebError::presentation(
+            PresentationRefusal::new(PresentationCode::InvalidRequest).with_detail(detail),
+            self.request_id.clone(),
+            self.htmx,
+        )
+    }
+
+    /// The CSRF token of the session, for the forms of a fragment.
+    #[must_use]
+    pub fn csrf(&self) -> &str {
+        &self.ctx.csrf_token
+    }
+
+    /// The project of a project page and the caller's rights on it.
+    pub async fn project(&self, project: &str) -> Result<ProjectContext, WebError> {
+        self.run(
+            self.services
+                .projects()
+                .project_context(&self.caller, project),
+        )
+        .await
+    }
+
+    /// An optional number field: absent or empty is `None`; otherwise it must parse (P6).
+    pub fn number<T: FromStr>(
+        &self,
+        name: &str,
+        value: Option<&str>,
+    ) -> Result<Option<T>, WebError> {
+        match value.map(str::trim) {
+            None | Some("") => Ok(None),
+            Some(text) => text
+                .parse()
+                .map(Some)
+                .map_err(|_| self.invalid(format!("The field `{name}` is not a valid number."))),
+        }
+    }
+
+    /// The change of an optional number field of a `PATCH`: absent is `None` (unchanged), empty
+    /// is `Some(None)` (cleared), otherwise the number.
+    #[allow(
+        clippy::option_option,
+        reason = "PATCH: omitted is unchanged, empty clears (web-api.md Representation)"
+    )]
+    pub fn number_patch<T: FromStr>(
+        &self,
+        name: &str,
+        value: Option<&str>,
+    ) -> Result<Option<Option<T>>, WebError> {
+        value.map(|text| self.number(name, Some(text))).transpose()
+    }
+
+    /// Every value of a repeated number field, in order (P6); empty values are skipped.
+    pub fn numbers<'a, T: FromStr>(
+        &self,
+        name: &str,
+        values: impl Iterator<Item = &'a str>,
+    ) -> Result<Vec<T>, WebError> {
+        values
+            .filter_map(|value| self.number(name, Some(value)).transpose())
+            .collect()
+    }
+
+    /// The page parameters `after`, `limit`, `order` of a query string (web-api.md W3): `after`
+    /// must fit the list's id type and `limit` must be a number (P6); `order` and the bounds
+    /// are the business layer's.
+    pub fn page<K: FromStr>(&self, query: &Fields) -> Result<PageInput<K>, WebError> {
+        Ok(PageInput {
+            after: self.number("after", query.get("after"))?,
+            limit: self.number("limit", query.get("limit"))?,
+            order: query.get("order").map(str::to_owned),
+        })
+    }
+}
+
+impl<S: IServices> FromRequestParts<WebState<S>> for Web<S> {
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut Parts, state: &WebState<S>) -> Result<Self, Response> {
+        let request_id = request_id_in(&parts.extensions);
+        let htmx = is_htmx(&parts.headers);
+        let cookie = p8_cookies::session_id(&parts.headers);
+        let authenticated = state
+            .services
+            .authentication()
+            .authenticate_session(cookie.as_deref())
+            .await;
+        session(state, parts, authenticated, request_id, htmx)
+    }
+}
+
+/// The [`Web`] of an authentication result, or the response that refuses it.
+#[allow(
+    clippy::result_large_err,
+    reason = "the rejection is the response axum sends, as for its own extractors"
+)]
+fn session<S>(
+    state: &WebState<S>,
+    parts: &Parts,
+    authenticated: Result<Option<(Caller, CallerContext)>, BusinessError>,
+    request_id: RequestId,
+    htmx: bool,
+) -> Result<Web<S>, Response> {
+    match authenticated {
+        Ok(Some((caller, ctx))) => {
+            RequestLog::record_caller_in(&parts.extensions, &caller);
+            Ok(Web {
+                services: Arc::clone(&state.services),
+                caller,
+                ctx,
+                request_id,
+                htmx,
+            })
+        }
+        Ok(None) => Err(unauthenticated(&parts.headers, &state.site.public_origin)),
+        Err(error) => Err(WebError::business(error, request_id, htmx).into_response()),
+    }
+}
+
+/// Authenticates a state-changing request whose body has been read: P4, then the session with
+/// the CSRF token of the `X-CSRF-Token` header, else `field_token` (security.md, CSRF).
+///
+/// # Errors
+///
+/// The response refusing the request: 403 `CSRF_REJECTED` (P4 or the business token check),
+/// the unauthenticated answer, or another business refusal.
+#[allow(
+    clippy::result_large_err,
+    reason = "the rejection is the response axum sends, as for its own extractors"
+)]
+pub async fn authenticate_write<S: IServices>(
+    state: &WebState<S>,
+    parts: &Parts,
+    field_token: Option<&str>,
+) -> Result<Web<S>, Response> {
+    let request_id = request_id_in(&parts.extensions);
+    let htmx = is_htmx(&parts.headers);
+    let cookie = p8_cookies::session_id(&parts.headers);
+    let token = parts
+        .headers
+        .get(&X_CSRF_TOKEN)
+        .and_then(|value| value.to_str().ok())
+        .or(field_token);
+    let authenticated = state
+        .services
+        .authentication()
+        .authenticate_session_write(cookie.as_deref(), token)
+        .await;
+    session(state, parts, authenticated, request_id, htmx)
+}
+
+/// P4 for the request of `parts`: the refusal when its `Origin` is not the public origin.
+///
+/// # Errors
+///
+/// 403 `CSRF_REJECTED`, rendered.
+#[allow(
+    clippy::result_large_err,
+    reason = "the rejection is the response axum sends, as for its own extractors"
+)]
+pub fn check_origin(parts: &Parts, public: &PublicOrigin) -> Result<(), Response> {
+    if origin_allowed(&parts.headers, public) {
+        Ok(())
+    } else {
+        Err(WebError::presentation_for(PresentationCode::CsrfRejected, parts).into_response())
+    }
+}
+
+/// An authenticated state-changing WEBSITE request and its form fields.
+pub struct Write<S> {
+    /// The authenticated request.
+    pub web: Web<S>,
+    /// The form fields of the body; empty for a `DELETE`.
+    pub form: Fields,
+}
+
+impl<S: IServices> FromRequest<WebState<S>> for Write<S> {
+    type Rejection = Response;
+
+    async fn from_request(request: Request, state: &WebState<S>) -> Result<Self, Response> {
+        let (parts, body) = request.into_parts();
+        check_origin(&parts, &state.site.public_origin)?;
+        let form = if parts.method == Method::DELETE {
+            Fields::default()
+        } else {
+            let request = Request::from_parts(parts.clone(), body);
+            match Form::<Vec<(String, String)>>::from_request(request, &()).await {
+                Ok(Form(pairs)) => Fields(pairs),
+                Err(rejection) => return Err(form_refused(&rejection, &parts)),
+            }
+        };
+        let web = authenticate_write(state, &parts, form.get(CSRF_FIELD)).await?;
+        Ok(Self { web, form })
+    }
+}
+
+/// The refusal of a form body that does not parse (P6) or is over its limit (P5).
+fn form_refused(rejection: &FormRejection, parts: &Parts) -> Response {
+    let refusal = if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE {
+        PresentationRefusal::new(PresentationCode::PayloadTooLarge)
+    } else {
+        PresentationRefusal::new(PresentationCode::InvalidRequest)
+            .with_detail(rejection.body_text())
+    };
+    WebError::presentation_for(refusal, parts).into_response()
+}
+
+/// The name–value pairs of a form body or query string, in order; a name may repeat.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Fields(pub Vec<(String, String)>);
+
+impl Fields {
+    /// The first value of `name`.
+    #[must_use]
+    pub fn get(&self, name: &str) -> Option<&str> {
+        self.0
+            .iter()
+            .find(|(field, _)| field == name)
+            .map(|(_, value)| value.as_str())
+    }
+
+    /// The first value of `name`, owned: a text member of an input DTO (LA10).
+    #[must_use]
+    pub fn text(&self, name: &str) -> Option<String> {
+        self.get(name).map(str::to_owned)
+    }
+
+    /// Every value of `name`, in order.
+    pub fn all<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a str> + 'a {
+        self.0
+            .iter()
+            .filter(move |(field, _)| field == name)
+            .map(|(_, value)| value.as_str())
+    }
+
+    /// The pairs, in order.
+    pub fn pairs(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.0.iter().map(|(n, v)| (n.as_str(), v.as_str()))
+    }
+}
+
+/// The query string of a WEBSITE request (P6).
+pub struct WebQuery(pub Fields);
+
+impl<St: Send + Sync> FromRequestParts<St> for WebQuery {
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut Parts, state: &St) -> Result<Self, Response> {
+        match Query::<Vec<(String, String)>>::from_request_parts(parts, state).await {
+            Ok(Query(pairs)) => Ok(Self(Fields(pairs))),
+            Err(rejection) => Err(WebError::presentation_for(
+                PresentationRefusal::new(PresentationCode::InvalidRequest)
+                    .with_detail(rejection.body_text()),
+                parts,
+            )
+            .into_response()),
+        }
+    }
+}
+
+/// The path parameters of a WEBSITE route, parsed with `T` (P6): a parameter that does not
+/// parse is 400 `INVALID_REQUEST`.
+pub struct WebPath<T>(pub T);
+
+impl<T, St> FromRequestParts<St> for WebPath<T>
+where
+    Path<T>: FromRequestParts<St, Rejection = axum::extract::rejection::PathRejection>,
+    St: Send + Sync,
+{
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut Parts, state: &St) -> Result<Self, Response> {
+        use axum::extract::rejection::PathRejection;
+        match Path::<T>::from_request_parts(parts, state).await {
+            Ok(Path(value)) => Ok(Self(value)),
+            Err(PathRejection::FailedToDeserializePathParams(error)) => {
+                Err(WebError::presentation_for(
+                    PresentationRefusal::new(PresentationCode::InvalidRequest)
+                        .with_detail(error.body_text()),
+                    parts,
+                )
+                .into_response())
+            }
+            Err(rejection) => {
+                tracing::error!(%rejection, "path parameters missing from a WEBSITE route");
+                Err(StatusCode::INTERNAL_SERVER_ERROR.into_response())
+            }
+        }
+    }
+}
+
+/// Adds `Vary: HX-Request` to the response of a paged page (web-api.md WEBSITE routes, Pages).
+#[must_use]
+pub fn paged(mut response: Response) -> Response {
+    response
+        .headers_mut()
+        .append(header::VARY, HeaderValue::from_static("HX-Request"));
+    response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn headers(pairs: &[(&HeaderName, &str)]) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        for (name, value) in pairs {
+            headers.insert((*name).clone(), HeaderValue::from_str(value).unwrap());
+        }
+        headers
+    }
+
+    fn public() -> PublicOrigin {
+        PublicOrigin::from_url("https://planner.example").unwrap()
+    }
+
+    #[test]
+    fn unauthenticated_page_is_401_with_the_session_challenge() {
+        let response = unauthenticated(&HeaderMap::new(), &public());
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            response.headers()[header::WWW_AUTHENTICATE],
+            r#"Session realm="planner""#
+        );
+        assert!(response.headers().get("hx-redirect").is_none());
+    }
+
+    #[test]
+    fn unauthenticated_htmx_redirects_to_the_same_origin_path_only() {
+        let cases = [
+            (
+                Some("https://planner.example/projects/a?x=1"),
+                "/projects/a?x=1",
+            ),
+            (Some("https://evil.example/projects/a"), "/"),
+            (Some("https://planner.example//evil.example"), "/"),
+            (None, "/"),
+        ];
+        for (current, expected) in cases {
+            let mut pairs = vec![(&HX_REQUEST, "true")];
+            if let Some(url) = current {
+                pairs.push((&HX_CURRENT_URL, url));
+            }
+            let response = unauthenticated(&headers(&pairs), &public());
+            assert_eq!(response.status(), StatusCode::OK);
+            assert_eq!(response.headers()["hx-redirect"], expected, "{current:?}");
+        }
+    }
+
+    #[test]
+    fn fields_keep_order_and_repetition() {
+        let fields = Fields(vec![
+            ("tag".into(), "3".into()),
+            ("name".into(), "B".into()),
+            ("tag".into(), "1".into()),
+        ]);
+        assert_eq!(fields.get("tag"), Some("3"));
+        assert_eq!(fields.all("tag").collect::<Vec<_>>(), ["3", "1"]);
+        assert_eq!(fields.text("name").as_deref(), Some("B"));
+        assert_eq!(fields.get("x"), None);
+    }
+
+    #[test]
+    fn errors_render_by_request_kind() {
+        let error = |htmx| {
+            WebError::presentation(PresentationCode::CsrfRejected, RequestId::generate(), htmx)
+                .into_response()
+        };
+        let fragment = error(true);
+        assert_eq!(fragment.status(), StatusCode::FORBIDDEN);
+        assert_eq!(fragment.headers()["hx-retarget"], "#errors");
+        let page = error(false);
+        assert_eq!(page.status(), StatusCode::FORBIDDEN);
+        assert!(page.headers().get("hx-retarget").is_none());
+    }
+}
