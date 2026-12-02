@@ -182,6 +182,51 @@ pub struct SessionFixture {
     pub csrf_token: String,
 }
 
+/// A `users` row as read back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserRow {
+    /// `id`.
+    pub id: u32,
+    /// `name`.
+    pub name: Option<String>,
+    /// `email`.
+    pub email: Option<String>,
+    /// `displayname`.
+    pub displayname: Option<String>,
+    /// `is_admin`.
+    pub is_admin: bool,
+    /// `is_deactivated`.
+    pub is_deactivated: bool,
+}
+
+/// A `users` row as decoded: id, name, email, displayname, `is_admin`, `is_deactivated`.
+type UserTuple = (u64, Option<String>, Option<String>, Option<String>, u8, u8);
+
+/// A `sessions` row as read back, its date-times as ages against the database server's
+/// current UTC time (T10).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SessionRow {
+    /// `user_id`.
+    pub user_id: u32,
+    /// Seconds since `createddt`.
+    pub created_secs_ago: i64,
+    /// Seconds since `lastseendt`.
+    pub last_seen_secs_ago: i64,
+}
+
+/// A central `audit_log` entry as read back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CentralEntry {
+    /// `action`: `create`, `modify` or `delete`.
+    pub action: String,
+    /// `user_id`.
+    pub user_id: u32,
+    /// `deviceid`: `GUI` or a token's device.
+    pub device_id: String,
+    /// `createddt`, `YYYY-MM-DD hh:mm:ss`.
+    pub createddt: String,
+}
+
 /// A connection to the central database `planner` as the runtime account, which inserts the
 /// fixture rows.
 pub struct Fixtures {
@@ -412,6 +457,156 @@ impl Fixtures {
             u64::try_from(roles).expect("a count"),
             u64::try_from(grants).expect("a count"),
         )
+    }
+
+    /// The `users` row whose `idp_subject` is `subject`, if any (an OIDC login creates it,
+    /// FR-IDN-017).
+    ///
+    /// # Panics
+    ///
+    /// Panics when the read fails.
+    pub async fn user_by_subject(&mut self, subject: &str) -> Option<UserRow> {
+        // MEDIUMINT UNSIGNED decodes through `u8` in sqlx 0.9: read the id as BIGINT.
+        let row: Option<UserTuple> = sqlx::query_as(
+            "SELECT CAST(id AS UNSIGNED), name, email, displayname, is_admin, \
+                 is_deactivated FROM users WHERE idp_subject = ?",
+        )
+        .bind(subject)
+        .fetch_optional(&mut self.conn)
+        .await
+        .unwrap_or_else(|e| panic!("read the user {subject}: {e}"));
+        row.map(
+            |(id, name, email, displayname, is_admin, is_deactivated)| UserRow {
+                id: u32::try_from(id).expect("users.id fits MEDIUMINT"),
+                name,
+                email,
+                displayname,
+                is_admin: is_admin == 1,
+                is_deactivated: is_deactivated == 1,
+            },
+        )
+    }
+
+    /// The number of `users` rows.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the read fails.
+    pub async fn user_count(&mut self) -> u64 {
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users")
+            .fetch_one(&mut self.conn)
+            .await
+            .expect("count users");
+        u64::try_from(count).expect("a count")
+    }
+
+    /// Sets `users.name` of user `user_id` (a profile edit made outside the login, for
+    /// FR-IDN-005).
+    ///
+    /// # Panics
+    ///
+    /// Panics when the update fails or matches no user.
+    pub async fn set_user_name(&mut self, user_id: u32, name: Option<&str>) {
+        let result = sqlx::query("UPDATE users SET name = ? WHERE id = ?")
+            .bind(name)
+            .bind(user_id)
+            .execute(&mut self.conn)
+            .await
+            .unwrap_or_else(|e| panic!("set the name of user {user_id}: {e}"));
+        assert_eq!(result.rows_affected(), 1, "user {user_id}");
+    }
+
+    /// The number of `sessions` rows of user `user_id`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the read fails.
+    pub async fn session_count(&mut self, user_id: u32) -> u64 {
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sessions WHERE user_id = ?")
+            .bind(user_id)
+            .fetch_one(&mut self.conn)
+            .await
+            .unwrap_or_else(|e| panic!("count the sessions of user {user_id}: {e}"));
+        u64::try_from(count).expect("a count")
+    }
+
+    /// The `sessions` row presented by the cookie value `cookie` (its `id_hash` is
+    /// SHA-256 of the cookie value), if any.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the read fails.
+    pub async fn session_row(&mut self, cookie: &str) -> Option<SessionRow> {
+        let row: Option<(u64, i64, i64)> = sqlx::query_as(
+            "SELECT CAST(user_id AS UNSIGNED), \
+             TIMESTAMPDIFF(SECOND, createddt, UTC_TIMESTAMP()), \
+             TIMESTAMPDIFF(SECOND, lastseendt, UTC_TIMESTAMP()) \
+             FROM sessions WHERE id_hash = UNHEX(SHA2(?, 256))",
+        )
+        .bind(cookie)
+        .fetch_optional(&mut self.conn)
+        .await
+        .expect("read a session");
+        row.map(
+            |(user_id, created_secs_ago, last_seen_secs_ago)| SessionRow {
+                user_id: u32::try_from(user_id).expect("sessions.user_id fits MEDIUMINT"),
+                created_secs_ago,
+                last_seen_secs_ago,
+            },
+        )
+    }
+
+    /// Moves `createddt` and `lastseendt` of the session presented by `cookie` to the given
+    /// offsets from the database server's current UTC time (T10: negative backdates).
+    ///
+    /// # Panics
+    ///
+    /// Panics when the update fails (`lastseendt` before `createddt`) or matches no session.
+    pub async fn backdate_session(
+        &mut self,
+        cookie: &str,
+        created_offset_secs: i64,
+        last_seen_offset_secs: i64,
+    ) {
+        let result = sqlx::query(
+            "UPDATE sessions SET createddt = UTC_TIMESTAMP() + INTERVAL ? SECOND, \
+             lastseendt = UTC_TIMESTAMP() + INTERVAL ? SECOND \
+             WHERE id_hash = UNHEX(SHA2(?, 256))",
+        )
+        .bind(created_offset_secs)
+        .bind(last_seen_offset_secs)
+        .bind(cookie)
+        .execute(&mut self.conn)
+        .await
+        .expect("backdate a session");
+        assert_eq!(result.rows_affected(), 1, "the session exists");
+    }
+
+    /// The central `audit_log` entries about `entity` `entity_id` (`entity` is one of
+    /// `project`, `user`, `role`, `token`), in id order.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the read fails.
+    pub async fn central_audit(&mut self, entity: &str, entity_id: u32) -> Vec<CentralEntry> {
+        let rows: Vec<(String, u64, String, String)> = sqlx::query_as(
+            "SELECT CAST(action AS CHAR), CAST(user_id AS UNSIGNED), deviceid, \
+             DATE_FORMAT(createddt, '%Y-%m-%d %H:%i:%s') \
+             FROM audit_log WHERE entity = ? AND entityid = ? ORDER BY id",
+        )
+        .bind(entity)
+        .bind(entity_id)
+        .fetch_all(&mut self.conn)
+        .await
+        .unwrap_or_else(|e| panic!("read the audit entries of {entity} {entity_id}: {e}"));
+        rows.into_iter()
+            .map(|(action, user_id, device_id, createddt)| CentralEntry {
+                action,
+                user_id: u32::try_from(user_id).expect("audit_log.user_id fits MEDIUMINT"),
+                device_id,
+                createddt,
+            })
+            .collect()
     }
 
     /// Closes the connection.
