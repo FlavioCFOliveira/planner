@@ -1,1 +1,426 @@
-//! `SprintService` implementation (layered-architecture.md#business-units).
+//! The `Sprints` unit (layered-architecture.md, Business units; sprints.md).
+
+use std::sync::Arc;
+
+use planner_business_contracts::caller::Caller;
+use planner_business_contracts::dto::{
+    NewSprintInput, PageInput, ResultPage, SprintPatch, SprintView,
+};
+use planner_business_contracts::error::{BusinessError, Code, FieldCode};
+use planner_business_contracts::services::sprints::ISprintService;
+use planner_data::backend::IDataBackend;
+use planner_data::page::LockMode;
+use planner_data::repositories::{IWorkItemRepository, SprintFilter};
+use planner_data::source::IDataSource;
+use planner_domain::entities::{NewSprint, Sprint};
+use planner_domain::enums::{AuditAction, ProjectAuditEntity, SprintState};
+use planner_domain::ids::SprintId;
+use planner_domain::time::UtcDate;
+use planner_domain::values::{LongText, Name200, ProjectName};
+
+use crate::internal::audit_writer::AuditWriter;
+use crate::internal::clock::IClock;
+use crate::internal::input::{Fields, page_request, project_path};
+use crate::internal::permission::Need;
+use crate::internal::plumbing::project::{sprints, work_items};
+use crate::internal::refusal::{conflict, entity_refusal, from_op, internal, not_found};
+use crate::internal::repositories::{ICentralRepositories, IProjectRepositories};
+use crate::internal::tx_runner::{OnTable, OpError};
+use crate::internal::unit::{ProjectDeps, check_write, result_page, write_audit};
+
+/// The `Sprints` unit (LA2 naming: `ISprintService` / `SprintService`), over the data source
+/// `D`, the clock `C`, the central repositories `R` and the project repositories `P`
+/// (layered-architecture.md, Business units).
+#[derive(Debug)]
+pub struct SprintService<B, D, C, R, P> {
+    deps: ProjectDeps<B, D, C, R, P>,
+}
+
+impl<B, D, C, R, P> SprintService<B, D, C, R, P> {
+    /// The unit over its dependencies, each shared by the container (LA20).
+    #[must_use]
+    pub const fn new(source: Arc<D>, clock: Arc<C>, central: Arc<R>, project: Arc<P>) -> Self {
+        Self {
+            deps: ProjectDeps::new(source, clock, central, project),
+        }
+    }
+}
+
+/// `NOT_FOUND` for a Sprint id that names no Sprint.
+fn sprint_not_found() -> BusinessError {
+    not_found("The Sprint does not exist.")
+}
+
+/// The Sprint view of `sprint` with its flags for a caller who may write or not
+/// (business-outputs.md, Rights and state flags; LA29).
+fn view(sprint: Sprint, can_write: bool) -> SprintView {
+    let state = sprint.state();
+    SprintView {
+        can_edit: can_write && state != SprintState::Closed,
+        can_activate: can_write && state == SprintState::Planned,
+        can_close: can_write && state == SprintState::Active,
+        can_delete: can_write && state != SprintState::Closed,
+        sprint,
+    }
+}
+
+/// A date member of a Sprint `PATCH`, required when given (FR-SPR-003, FR-SPR-024).
+fn patch_date(fields: &mut Fields, field: &'static str, value: Option<&str>) -> Option<UtcDate> {
+    let value = value?;
+    if value.trim().is_empty() {
+        fields.refuse(field, FieldCode::Required, "FR-PLT-006");
+        return None;
+    }
+    fields.date(field, Some(value), "FR-SPR-024")
+}
+
+/// A validated `PATCH` (FR-SPR-022, FR-SPR-024).
+#[derive(Debug)]
+#[allow(
+    clippy::option_option,
+    reason = "PATCH: omitted is unchanged, null clears (web-api.md Representation)"
+)]
+struct SprintEdit {
+    name: Option<Name200>,
+    goal: Option<Option<LongText>>,
+    startdt: Option<UtcDate>,
+    enddt: Option<UtcDate>,
+}
+
+impl SprintEdit {
+    /// Parses `patch`.
+    fn parse(patch: &SprintPatch) -> Result<Self, BusinessError> {
+        let mut fields = Fields::new();
+        let name = patch
+            .name
+            .as_deref()
+            .and_then(|n| fields.check("name", Name200::new(n), "FR-SPR-024"));
+        let goal = fields.patch("goal", patch.goal.as_ref(), LongText::new, "FR-SPR-024");
+        let startdt = patch_date(&mut fields, "startdt", patch.startdt.as_deref());
+        let enddt = patch_date(&mut fields, "enddt", patch.enddt.as_deref());
+        fields.finish()?;
+        Ok(Self {
+            name,
+            goal,
+            startdt,
+            enddt,
+        })
+    }
+
+    /// Applies the edit through the domain methods: `SPR_FROZEN` for a closed Sprint
+    /// (FR-SPR-022), `END_BEFORE_START` on `enddt` (FR-SPR-017). An empty edit changes
+    /// nothing.
+    fn apply(&self, sprint: &mut Sprint) -> Result<(), BusinessError> {
+        if let Some(name) = &self.name {
+            sprint.rename(name.clone()).map_err(entity_refusal)?;
+        }
+        if let Some(goal) = &self.goal {
+            sprint.set_goal(goal.clone()).map_err(entity_refusal)?;
+        }
+        if self.startdt.is_some() || self.enddt.is_some() {
+            let startdt = self.startdt.unwrap_or_else(|| sprint.startdt());
+            let enddt = self.enddt.unwrap_or_else(|| sprint.enddt());
+            sprint.set_dates(startdt, enddt).map_err(entity_refusal)?;
+        }
+        Ok(())
+    }
+}
+
+/// A change of an existing Sprint.
+#[derive(Debug, Clone, Copy)]
+enum Change<'a> {
+    /// A field edit (FR-SPR-016, FR-SPR-017, FR-SPR-022).
+    Edit(&'a SprintEdit),
+    /// `planned → active` (FR-SPR-007, FR-SPR-008).
+    Activate,
+    /// `active → closed` (FR-SPR-007, FR-SPR-009).
+    Close,
+    /// The deletion (FR-SPR-021, FR-SPR-023).
+    Delete,
+}
+
+/// The transaction of a Sprint change: X on the Sprint (data-integrity-and-concurrency.md, Rule
+/// enforcement), the change, `modify` or `delete` `sprint` (FR-SPR-014). Returns the Sprint
+/// after the change, `None` after a deletion.
+async fn change_in_tx<B, C, R, P>(
+    tx: &mut B::Tx<'_>,
+    (central, clock, repositories): (&R, &C, &P),
+    caller: &Caller,
+    name: &ProjectName,
+    id: SprintId,
+    change: Change<'_>,
+) -> Result<(Option<Sprint>, bool), OpError>
+where
+    B: IDataBackend,
+    C: IClock,
+    R: ICentralRepositories<B>,
+    P: IProjectRepositories<B>,
+{
+    let grant = check_write::<B, R, C>(&mut *tx, central, clock, caller, name, Need::Write).await?;
+    let can_write = grant.permission.allows(Need::Write);
+    let mut sprint = sprints::get_locked::<B, P::Sprints>(
+        repositories.sprints(),
+        &mut *tx,
+        name,
+        &id,
+        LockMode::Exclusive,
+    )
+    .await?
+    .ok_or_else(sprint_not_found)?;
+    let before = sprint.clone();
+    let mut audit = AuditWriter::for_caller(caller);
+    match change {
+        Change::Edit(edit) => edit.apply(&mut sprint)?,
+        Change::Activate => sprint.activate().map_err(entity_refusal)?,
+        Change::Close => {
+            sprint.close().map_err(entity_refusal)?;
+            // FR-SPR-009, BR-SPR-002: S on the open Work Items assigned to it.
+            let open = repositories
+                .work_items()
+                .lock_open_of_sprint(&mut *tx, name, id, LockMode::Shared)
+                .await
+                .on(work_items::TABLE)?;
+            if !open.is_empty() {
+                return Err(conflict(
+                    Code::SprOpenItems,
+                    "FR-SPR-009",
+                    "The Sprint has open Work Items.",
+                )
+                .into());
+            }
+        }
+        Change::Delete => {
+            if sprint.state() == SprintState::Closed {
+                return Err(conflict(
+                    Code::SprDeleteClosed,
+                    "FR-SPR-023",
+                    "A closed Sprint cannot be deleted.",
+                )
+                .into());
+            }
+            // FR-SPR-021: `fk_work_items_sprint` refuses a Sprint with Work Items,
+            // `SPR_HAS_ITEMS`.
+            sprints::delete::<B, P::Sprints>(repositories.sprints(), &mut *tx, name, &id).await?;
+            audit.project(
+                AuditAction::Delete,
+                ProjectAuditEntity::Sprint,
+                u32::from(id.get()),
+            );
+            write_audit::<B, P, C>(&mut *tx, repositories, clock, name, audit).await?;
+            return Ok((None, can_write));
+        }
+    }
+    if sprint != before {
+        // `uq_sprints_name` (SPR_NAME_TAKEN) and `uq_sprints_one_active` (SPR_ALREADY_ACTIVE)
+        // refuse through the constraint mapping.
+        sprints::update::<B, P::Sprints>(repositories.sprints(), &mut *tx, name, &sprint).await?;
+        audit.project(
+            AuditAction::Modify,
+            ProjectAuditEntity::Sprint,
+            u32::from(id.get()),
+        );
+        write_audit::<B, P, C>(&mut *tx, repositories, clock, name, audit).await?;
+    }
+    Ok((Some(sprint), can_write))
+}
+
+impl<B, D, C, R, P> SprintService<B, D, C, R, P>
+where
+    B: IDataBackend,
+    D: IDataSource<B>,
+    C: IClock,
+    R: ICentralRepositories<B>,
+    P: IProjectRepositories<B>,
+{
+    /// Runs a change of the Sprint `id` in its transaction.
+    async fn change(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u16,
+        change: Change<'_>,
+    ) -> Result<Option<SprintView>, BusinessError> {
+        let name = project_path(project)?;
+        let id = SprintId::new(id);
+        let (central, clock, repositories) =
+            (&*self.deps.central, &*self.deps.clock, &*self.deps.project);
+        let name = &name;
+        let (sprint, can_write) = self
+            .deps
+            .runner()
+            .run(|mut tx| async move {
+                let result = change_in_tx::<B, C, R, P>(
+                    &mut tx,
+                    (central, clock, repositories),
+                    caller,
+                    name,
+                    id,
+                    change,
+                )
+                .await;
+                (tx, result)
+            })
+            .await?;
+        Ok(sprint.map(|s| view(s, can_write)))
+    }
+
+    /// The view of a Sprint change that keeps the Sprint.
+    async fn changed(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u16,
+        change: Change<'_>,
+    ) -> Result<SprintView, BusinessError> {
+        self.change(caller, project, id, change)
+            .await?
+            .ok_or_else(|| internal("a Sprint change returned no Sprint"))
+    }
+}
+
+impl<B, D, C, R, P> ISprintService for SprintService<B, D, C, R, P>
+where
+    B: IDataBackend,
+    D: IDataSource<B>,
+    C: IClock,
+    R: ICentralRepositories<B>,
+    P: IProjectRepositories<B>,
+{
+    async fn list_sprints(
+        &self,
+        caller: &Caller,
+        project: &str,
+        page: &PageInput<u16>,
+    ) -> Result<ResultPage<SprintView, SprintId>, BusinessError> {
+        let request = page_request(page, |after| Some(SprintId::new(after)))?;
+        let grant = self.deps.check_read(caller, project, Need::Read).await?;
+        let can_write = grant.permission.allows(Need::Write);
+        let page = sprints::list::<B, P::Sprints>(
+            self.deps.project.sprints(),
+            None,
+            grant.project.name(),
+            &SprintFilter {},
+            &request,
+        )
+        .await
+        .map_err(from_op)?;
+        Ok(result_page(page, |s| view(s, can_write)))
+    }
+
+    async fn create_sprint(
+        &self,
+        caller: &Caller,
+        project: &str,
+        input: &NewSprintInput,
+    ) -> Result<SprintView, BusinessError> {
+        let name = project_path(project)?;
+        let mut fields = Fields::new();
+        let sprint_name = fields.text("name", input.name.as_deref(), Name200::new, "FR-SPR-003");
+        let goal = fields.optional("goal", input.goal.as_deref(), LongText::new, "FR-SPR-024");
+        let startdt = fields.required_date("startdt", input.startdt.as_deref(), "FR-SPR-003");
+        let enddt = fields.required_date("enddt", input.enddt.as_deref(), "FR-SPR-003");
+        fields.finish()?;
+        let (Some(sprint_name), Some(startdt), Some(enddt)) = (sprint_name, startdt, enddt) else {
+            return Err(internal("Sprint input accepted without a value"));
+        };
+        let new = NewSprint::new(sprint_name, goal, startdt, enddt).map_err(entity_refusal)?;
+        let (central, clock, repositories) =
+            (&*self.deps.central, &*self.deps.clock, &*self.deps.project);
+        let (name, new) = (&name, &new);
+        self.deps
+            .runner()
+            .run(|mut tx| async move {
+                let result = async {
+                    let grant =
+                        check_write::<B, R, C>(&mut tx, central, clock, caller, name, Need::Write)
+                            .await?;
+                    // FR-SPR-016: `uq_sprints_name` refuses a taken name, `SPR_NAME_TAKEN`.
+                    let id = sprints::create::<B, P::Sprints>(
+                        repositories.sprints(),
+                        &mut tx,
+                        name,
+                        new,
+                    )
+                    .await?;
+                    let mut audit = AuditWriter::for_caller(caller);
+                    audit.project(
+                        AuditAction::Create,
+                        ProjectAuditEntity::Sprint,
+                        u32::from(id.get()),
+                    );
+                    write_audit::<B, P, C>(&mut tx, repositories, clock, name, audit).await?;
+                    let sprint = Sprint::restore(
+                        id,
+                        new.name().clone(),
+                        new.goal().cloned(),
+                        new.startdt(),
+                        new.enddt(),
+                        new.state(),
+                    );
+                    Ok(view(sprint, grant.permission.allows(Need::Write)))
+                }
+                .await;
+                (tx, result)
+            })
+            .await
+    }
+
+    async fn get_sprint(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u16,
+    ) -> Result<SprintView, BusinessError> {
+        let grant = self.deps.check_read(caller, project, Need::Read).await?;
+        let sprint = sprints::get::<B, P::Sprints>(
+            self.deps.project.sprints(),
+            None,
+            grant.project.name(),
+            &SprintId::new(id),
+        )
+        .await
+        .map_err(from_op)?
+        .ok_or_else(sprint_not_found)?;
+        Ok(view(sprint, grant.permission.allows(Need::Write)))
+    }
+
+    async fn update_sprint(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u16,
+        patch: &SprintPatch,
+    ) -> Result<SprintView, BusinessError> {
+        let edit = SprintEdit::parse(patch)?;
+        self.changed(caller, project, id, Change::Edit(&edit)).await
+    }
+
+    async fn delete_sprint(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u16,
+    ) -> Result<(), BusinessError> {
+        self.change(caller, project, id, Change::Delete)
+            .await
+            .map(|_| ())
+    }
+
+    async fn activate_sprint(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u16,
+    ) -> Result<SprintView, BusinessError> {
+        self.changed(caller, project, id, Change::Activate).await
+    }
+
+    async fn close_sprint(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u16,
+    ) -> Result<SprintView, BusinessError> {
+        self.changed(caller, project, id, Change::Close).await
+    }
+}
