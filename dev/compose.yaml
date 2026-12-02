@@ -31,7 +31,8 @@ services:
       KC_BOOTSTRAP_ADMIN_PASSWORD: admin
       KC_HEALTH_ENABLED: "true"
     ports:
-      - "8180:8080"
+      # Published on the host's loopback address only, port 8180 (operations.md O10).
+      - "127.0.0.1:8180:8080"
     volumes:
       - ./keycloak/planner-realm.json:/opt/keycloak/data/import/planner-realm.json:ro
     healthcheck:
