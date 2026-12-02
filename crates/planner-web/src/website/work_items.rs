@@ -33,7 +33,7 @@ use planner_business_contracts::services::registry::IServices;
 use planner_business_contracts::services::views::IViewService;
 use planner_business_contracts::services::work_items::IWorkItemService;
 
-use super::extract::{Fields, Web, WebPath, WebQuery, WebResult, WebState, Write, paged};
+use super::extract::{Web, WebPath, WebQuery, WebResult, WebState, Write, paged};
 use super::render::{empty, fragment, page};
 use crate::templates::comments::{CommentEdit, CommentForm, CommentFragment, CommentItems};
 use crate::templates::work_items::{
@@ -72,16 +72,6 @@ pub fn routes<S: IServices>() -> Router<WebState<S>> {
                 .delete(delete_comment::<S>),
         )
         .route("/projects/{p}/comments/{id}/edit", get(comment_edit::<S>))
-}
-
-/// The text of a `PATCH` member: present is a change (empty clears, FR-PLT-006), absent is
-/// unchanged.
-#[allow(
-    clippy::option_option,
-    reason = "PATCH: omitted is unchanged, empty clears (web-api.md Representation)"
-)]
-fn text_patch(form: &Fields, name: &str) -> Option<Option<String>> {
-    form.get(name).map(|value| Some(value.to_owned()))
 }
 
 /// `GET /projects/{p}/workitems`: the list with its filters; an htmx request with `after` gets
@@ -238,9 +228,9 @@ async fn update<S: IServices>(
         title: form.text("title"),
         desc: form.text("desc"),
         parent: web.number_patch("parent", form.get("parent"))?,
-        planstart: text_patch(&form, "planstart"),
-        planend: text_patch(&form, "planend"),
-        starteddt: text_patch(&form, "starteddt"),
+        planstart: form.patch_text("planstart"),
+        planend: form.patch_text("planend"),
+        starteddt: form.patch_text("starteddt"),
         sprint: web.number_patch("sprint", form.get("sprint"))?,
         release: web.number_patch("release", form.get("release"))?,
     };

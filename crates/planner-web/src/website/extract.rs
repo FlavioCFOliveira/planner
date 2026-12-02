@@ -511,6 +511,18 @@ impl Fields {
         self.get(name).map(str::to_owned)
     }
 
+    /// The change of a text member of a `PATCH`: present is `Some(Some(text))` (text empty
+    /// after trimming clears it in the business layer, FR-PLT-006), absent is `None`
+    /// (unchanged).
+    #[allow(
+        clippy::option_option,
+        reason = "PATCH: omitted is unchanged, empty clears (web-api.md Representation)"
+    )]
+    #[must_use]
+    pub fn patch_text(&self, name: &str) -> Option<Option<String>> {
+        self.get(name).map(|value| Some(value.to_owned()))
+    }
+
     /// Every value of `name`, in order.
     pub fn all<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a str> + 'a {
         self.0

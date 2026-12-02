@@ -34,12 +34,28 @@
 //! | `/projects/{p}/workitems/{id}/comments/new` | GET | [`work_items`] |
 //! | `/projects/{p}/comments/{id}` | GET, PATCH, DELETE | [`work_items`] |
 //! | `/projects/{p}/comments/{id}/edit` | GET | [`work_items`] |
+//! | `/projects/{p}/tags` | GET, POST | [`planning`] |
+//! | `/projects/{p}/tags/new` | GET | [`planning`] |
+//! | `/projects/{p}/tags/{id}` | GET, PATCH, DELETE | [`planning`] |
+//! | `/projects/{p}/tags/{id}/edit` | GET | [`planning`] |
+//! | `/projects/{p}/sprints` | GET, POST | [`planning`] |
+//! | `/projects/{p}/sprints/new` | GET | [`planning`] |
+//! | `/projects/{p}/sprints/{id}` | GET, PATCH, DELETE | [`planning`] |
+//! | `/projects/{p}/sprints/{id}/edit` | GET | [`planning`] |
+//! | `/projects/{p}/sprints/{id}/activate` | POST | [`planning`] |
+//! | `/projects/{p}/sprints/{id}/close` | POST | [`planning`] |
+//! | `/projects/{p}/releases` | GET, POST | [`planning`] |
+//! | `/projects/{p}/releases/new` | GET | [`planning`] |
+//! | `/projects/{p}/releases/{id}` | GET, PATCH, DELETE | [`planning`] |
+//! | `/projects/{p}/releases/{id}/edit` | GET | [`planning`] |
+//! | `/projects/{p}/releases/{id}/release` | POST | [`planning`] |
 
 use axum::Router;
 use planner_business_contracts::services::registry::IServices;
 
 pub mod auth;
 pub mod extract;
+pub mod planning;
 pub mod projects;
 pub mod render;
 pub mod work_items;
@@ -52,4 +68,5 @@ pub fn routes<S: IServices>() -> Router<WebState<S>> {
         .merge(auth::routes::<S>())
         .merge(projects::routes::<S>())
         .merge(work_items::routes::<S>())
+        .merge(planning::routes::<S>())
 }
