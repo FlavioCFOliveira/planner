@@ -1088,8 +1088,8 @@ fn gantt_sprints_and_releases_whatever_the_filters_fr_view_017() {
         releases: vec![common::gantt_release(1, "1.0.0", Some(15), Some(19))],
     };
     let filters = GanttFilters {
-        sprint: Some(planner_domain::ids::SprintId::new(3)),
-        release: Some(planner_domain::ids::ReleaseId::new(1)),
+        sprint: Some(3),
+        release: Some(1),
     };
     let dom = gantt_case("fr_view_017_no_rows", &view, filters);
     assert_eq!(marks(&dom, "g-sprint"), 1);
@@ -1116,7 +1116,7 @@ fn gantt_nothing_to_show_fr_view_018() {
         releases: Vec::new(),
     };
     let filters = GanttFilters {
-        sprint: Some(planner_domain::ids::SprintId::new(2)),
+        sprint: Some(2),
         release: None,
     };
     let dom = gantt_case("fr_view_018_empty", &view, filters);

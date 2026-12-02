@@ -1105,7 +1105,7 @@ fn typical() -> World {
         },
         gantt_filters: GanttFilters {
             sprint: None,
-            release: Some(ReleaseId::new(1)),
+            release: Some(1),
         },
         project,
     }
@@ -1537,8 +1537,8 @@ fn maximal() -> World {
         error_requirement: Some("FR-SPR-017"),
         gantt: maximal_gantt(&t200),
         gantt_filters: GanttFilters {
-            sprint: Some(SprintId::new(2)),
-            release: Some(ReleaseId::new(1)),
+            sprint: Some(2),
+            release: Some(1),
         },
     }
 }

@@ -56,6 +56,8 @@
 //! | `/projects/{p}/boards/{id}/columns/{column_id}/cards` | GET | [`boards`] |
 //! | `/projects/{p}/boards/{id}/moves` | POST | [`boards`] |
 //! | `/projects/{p}/boards/{id}/columns/{column_id}/order` | PUT | [`boards`] |
+//! | `/projects/{p}/gantt` | GET | [`views`] |
+//! | `/projects/{p}/audit` | GET | [`views`] |
 
 use axum::Router;
 use planner_business_contracts::services::registry::IServices;
@@ -66,6 +68,7 @@ pub mod extract;
 pub mod planning;
 pub mod projects;
 pub mod render;
+pub mod views;
 pub mod work_items;
 
 pub use extract::{Site, WebState};
@@ -78,4 +81,5 @@ pub fn routes<S: IServices>() -> Router<WebState<S>> {
         .merge(work_items::routes::<S>())
         .merge(planning::routes::<S>())
         .merge(boards::routes::<S>())
+        .merge(views::routes::<S>())
 }

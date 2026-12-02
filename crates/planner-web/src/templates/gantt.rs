@@ -12,7 +12,6 @@ use askama::Template;
 use planner_business_contracts::dto::{
     CallerContext, FilterOptions, GanttAxis, GanttSpan, GanttView, ProjectContext,
 };
-use planner_domain::ids::{ReleaseId, SprintId};
 
 use super::filters;
 
@@ -27,12 +26,15 @@ pub const HEADER_HEIGHT: u32 = 44;
 
 /// The active filters of the Gantt chart: `sprint`, `release`; they select Work Items only
 /// (FR-VIEW-006, FR-VIEW-017).
+///
+/// The values are the primitives of the request's query string: the presentation layer never
+/// constructs a domain id from input (LA10).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct GanttFilters {
-    /// The Sprint filter.
-    pub sprint: Option<SprintId>,
-    /// The Release filter.
-    pub release: Option<ReleaseId>,
+    /// The Sprint filter (a Sprint id).
+    pub sprint: Option<u16>,
+    /// The Release filter (a Release id).
+    pub release: Option<u16>,
 }
 
 /// `gantt.html`: the Gantt chart page: the Sprint and Release filter form (FR-VIEW-006), then
