@@ -93,9 +93,9 @@ impl<B, D, C, R, I, P> IdentityService<B, D, C, R, I, P> {
     }
 }
 
-/// `AUTH_LOGIN_INVALID`: the pre-login cookie absent, undecryptable or expired, or a `state`
-/// or `nonce` that does not match (security.md, OIDC login, Login refusals; status 400 by code,
-/// LA33).
+/// `AUTH_LOGIN_INVALID`: the callback without `code` or with an `error` parameter, the
+/// pre-login cookie absent, undecryptable or expired, or a `state` or `nonce` that does not
+/// match (security.md, OIDC login, Login refusals; status 400 by code, LA33).
 fn login_invalid() -> BusinessError {
     BusinessError::new(
         ErrorKind::Validation,
@@ -762,10 +762,18 @@ where
         if !state_matches {
             return Err(login_invalid());
         }
-        let Some(code) = input.code.as_deref() else {
-            return Err(idp_unavailable(
-                "the authorization response carries no code",
-            ));
+        // Step 3: a response without `code`, or with `error` (for example the user cancelled
+        // at the provider), is an invalid login, logged at INFO (security.md, Login refusals).
+        let code = match (input.code.as_deref(), input.error.as_deref()) {
+            (Some(code), None) => code,
+            (code, error) => {
+                tracing::info!(
+                    error = error.unwrap_or_default(),
+                    code_present = code.is_some(),
+                    "OIDC login refused: the authorization response carries no code or an error"
+                );
+                return Err(login_invalid());
+            }
         };
         // Steps 3–4 complete before the login transaction begins (L6).
         let identity = self

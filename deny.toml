@@ -8,6 +8,11 @@ all-features = true
 
 [advisories]
 yanked = "deny"
+# architecture.md A14 (user decision 2026-12-02): `rsa` 0.9 is required by `openidconnect` 4.1.0,
+# the latest release; reviewed when an `openidconnect` release accepts a patched `rsa`.
+ignore = [
+    { id = "RUSTSEC-2023-0071", reason = "planner only verifies ID Token signatures with public keys; no RSA private-key operation" },
+]
 
 [licenses]
 allow = [

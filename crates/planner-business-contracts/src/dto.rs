@@ -927,4 +927,7 @@ pub struct LoginCallbackInput {
     pub state: Option<String>,
     /// The `code` parameter.
     pub code: Option<String>,
+    /// The `error` parameter, present when the provider refused or the user cancelled
+    /// (security.md, OIDC login, Login refusals).
+    pub error: Option<String>,
 }

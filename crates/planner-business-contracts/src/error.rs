@@ -71,9 +71,9 @@ codes! {
     /// A photo over the decoder limits, `image::Limits` (FR-IDN-006): a refusal of the input,
     /// status 400 fixed by the code (web-api.md Status mapping; LA33).
     ImageTooLarge => "IMAGE_TOO_LARGE",
-    /// A login callback with the pre-login cookie absent, undecryptable or expired, or a
-    /// `state` or `nonce` that does not match (security.md, OIDC login; status 400 by code,
-    /// LA33).
+    /// A login callback without `code`, with an `error` parameter, with the pre-login cookie
+    /// absent, undecryptable or expired, or with a `state` or `nonce` that does not match
+    /// (security.md, OIDC login; status 400 by code, LA33).
     AuthLoginInvalid => "AUTH_LOGIN_INVALID",
     /// No token was presented (FR-AUTH-011).
     TokenMissing => "TOKEN_MISSING",
