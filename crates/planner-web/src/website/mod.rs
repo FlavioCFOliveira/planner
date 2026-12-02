@@ -66,10 +66,23 @@
 //! | `/tokens` | GET, POST | [`identity`] |
 //! | `/tokens/new` | GET | [`identity`] |
 //! | `/tokens/{id}/revoke` | POST | [`identity`] |
+//! | `/admin/projects` | GET, POST | [`admin`] |
+//! | `/admin/projects/new` | GET | [`admin`] |
+//! | `/admin/projects/{p}` | DELETE | [`admin`] |
+//! | `/admin/user-search` | GET | [`admin`] |
+//! | `/admin/users` | GET | [`admin`] |
+//! | `/admin/users/{id}` | GET, PATCH | [`admin`] |
+//! | `/admin/users/{id}/edit` | GET | [`admin`] |
+//! | `/admin/users/{id}/photo` | PUT, DELETE | [`admin`] |
+//! | `/admin/users/{id}/deactivate` | POST | [`admin`] |
+//! | `/admin/users/{id}/reactivate` | POST | [`admin`] |
+//! | `/admin/users/{id}/admin` | PUT, DELETE | [`admin`] |
+//! | `/admin/audit` | GET | [`admin`] |
 
 use axum::Router;
 use planner_business_contracts::services::registry::IServices;
 
+pub mod admin;
 pub mod auth;
 pub mod boards;
 pub mod extract;
@@ -92,4 +105,5 @@ pub fn routes<S: IServices>() -> Router<WebState<S>> {
         .merge(boards::routes::<S>())
         .merge(views::routes::<S>())
         .merge(identity::routes::<S>())
+        .merge(admin::routes::<S>())
 }
