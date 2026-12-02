@@ -21,6 +21,12 @@
 //! | `/projects/{p}/members` | GET, POST |
 //! | `/projects/{p}/members/{user_id}` | PATCH, DELETE |
 //! | `/projects/{p}/user-search` | GET |
+//! | `/projects/{p}/workitems` | GET, POST |
+//! | `/projects/{p}/workitems/{id}` | GET, PATCH, DELETE |
+//! | `/projects/{p}/workitems/{id}/close` | POST |
+//! | `/projects/{p}/workitems/{id}/reopen` | POST |
+//! | `/projects/{p}/workitems/{id}/tags/{tag_id}` | PUT, DELETE |
+//! | `/projects/{p}/workitems/{id}/blocks/{blocked_id}` | PUT, DELETE |
 //! | `/users/{id}` | GET |
 //! | `/users/{id}/photo` | GET |
 
@@ -34,6 +40,7 @@ pub mod convert;
 pub mod extract;
 pub mod projects;
 pub mod users;
+pub mod work_items;
 
 /// The base path of the WEB API (W1).
 pub const PREFIX: &str = "/api/v1";
@@ -45,6 +52,7 @@ pub fn routes<S: IServices>() -> Router<Arc<S>> {
         PREFIX,
         Router::new()
             .merge(projects::routes::<S>())
-            .merge(users::routes::<S>()),
+            .merge(users::routes::<S>())
+            .merge(work_items::routes::<S>()),
     )
 }
