@@ -11,13 +11,15 @@ use planner_data::backend::IDataBackend;
 use planner_data::page::{LockMode, Page};
 use planner_data::repositories::{
     BoardCardFilter, IBlockingRepository, IBoardCardRepository, IBoardColumnRepository,
-    IReleaseRepository, ISprintRepository, IWorkItemRepository, IWorkItemTagRepository,
-    WorkItemFilter,
+    IReleaseRepository, ISessionRepository, ISprintRepository, IUserRepository,
+    IWorkItemRepository, IWorkItemTagRepository, WorkItemFilter,
 };
 use planner_domain::entities::{BoardCard, Release, Sprint, WorkItem};
 use planner_domain::ids::{BoardColumnId, BoardId, ReleaseId, SprintId, TagId, WorkItemId};
-use planner_domain::values::ProjectName;
+use planner_domain::time::UtcDateTime;
+use planner_domain::values::{PhotoKey, ProjectName};
 
+use crate::internal::plumbing::central::{sessions, users};
 use crate::internal::plumbing::project::{
     blockings, board_cards, board_columns, releases, sprints, work_item_tags, work_items,
 };
@@ -267,4 +269,43 @@ where
             .await
             .on(work_items::TABLE)
     }
+}
+
+/// `ISessionRepository::delete_expired`, autocommit: the number of sessions deleted
+/// (architecture.md, Periodic tasks).
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn delete_expired_sessions<B, R>(
+    repository: &R,
+    idle_before: UtcDateTime,
+    created_before: UtcDateTime,
+) -> impl Future<Output = Result<u64, OpError>> + Send
+where
+    B: IDataBackend,
+    R: ISessionRepository<B> + Sync,
+{
+    async move {
+        repository
+            .delete_expired(None, idle_before, created_before)
+            .await
+            .on(sessions::TABLE)
+    }
+}
+
+/// `IUserRepository::list_photo_keys`, plain read: every current `photo_key` (photo sweep,
+/// architecture.md, Periodic tasks).
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn photo_keys<B, R>(
+    repository: &R,
+) -> impl Future<Output = Result<Vec<PhotoKey>, OpError>> + Send
+where
+    B: IDataBackend,
+    R: IUserRepository<B> + Sync,
+{
+    async move { repository.list_photo_keys(None).await.on(users::TABLE) }
 }

@@ -12,14 +12,16 @@
 //! its event name (`migration_plan`, `migration_started`, …) and every other item of
 //! operations.md is a field. A field whose value is absent is omitted from the line.
 
+use std::collections::HashSet;
 use std::convert::Infallible;
 use std::fmt::{self, Write as _};
 use std::marker::PhantomData;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use planner_business_contracts::error::{BusinessError, Code, ErrorKind};
+use planner_business_contracts::services::maintenance::IMaintenanceService;
 use planner_data::backend::IDataBackend;
 use planner_data::error::DataError;
 use planner_data::guard::IInstanceGuard;
@@ -28,13 +30,18 @@ use planner_data::migrator::{
     MigrationKind, MigrationStepError, SchemaState, SchemaTarget, StepKind, VersionedSchema,
 };
 use planner_data::page::LockMode;
+use planner_data::photo_store::{IPhotoStore, PhotoFileName};
 use planner_data::provisioner::IProjectProvisioner;
 use planner_data::repositories::ProjectFilter;
 use planner_data::source::IDataSource;
 use planner_domain::entities::Project;
 use planner_domain::enums::ProjectState;
+use planner_domain::time::UtcDateTime;
+use planner_domain::values::PhotoKey;
+use time::PrimitiveDateTime;
 use tokio::sync::Mutex;
 
+use crate::internal::calls;
 use crate::internal::clock::IClock;
 use crate::internal::plumbing::central::projects;
 use crate::internal::refusal::{from_op, internal};
@@ -56,14 +63,25 @@ const FAILED_REMEDIATION: &str = "the step is pending and the next start retries
     cause reported in db_message (privileges, data rejected by the step, server settings), then \
     restart";
 
+/// The configured values the periodic parts use (operations.md, Configuration).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MaintenanceSettings {
+    /// `PLANNER_SESSION_IDLE_TIMEOUT` (security.md SE2).
+    pub session_idle_timeout: Duration,
+    /// `PLANNER_SESSION_ABSOLUTE_TIMEOUT` (security.md SE2).
+    pub session_absolute_timeout: Duration,
+    /// `PLANNER_PHOTO_DELETE_DELAY` (architecture.md, Periodic tasks).
+    pub photo_delete_delay: Duration,
+}
+
 /// The `Maintenance` unit (LA2 naming: `IMaintenanceService` / `MaintenanceService`), over the
 /// data source `D`, the clock `C`, the central repositories `R`, the instance guard `G`, the
-/// schema migrator `M` and the project provisioner `V` (layered-architecture.md, Business
-/// units).
+/// schema migrator `M`, the project provisioner `V` and the photo store `P`
+/// (layered-architecture.md, Business units).
 ///
 /// The instance lock acquired at step 2 is held by the unit for the process lifetime: dropping
 /// the unit releases it.
-pub struct MaintenanceService<B, D, C, R, G, M, V>
+pub struct MaintenanceService<B, D, C, R, G, M, V, P>
 where
     B: IDataBackend,
     G: IInstanceGuard<B>,
@@ -74,6 +92,8 @@ where
     guard: Arc<G>,
     migrator: Arc<M>,
     provisioner: Arc<V>,
+    photos: Arc<P>,
+    settings: MaintenanceSettings,
     /// The instance lock, from step 2 on (A1, A10).
     lock: Mutex<Option<G::Lock>>,
     /// Set once the startup sequence has completed (P9).
@@ -81,25 +101,31 @@ where
     backend: PhantomData<fn() -> B>,
 }
 
-impl<B, D, C, R, G, M, V> fmt::Debug for MaintenanceService<B, D, C, R, G, M, V>
+impl<B, D, C, R, G, M, V, P> fmt::Debug for MaintenanceService<B, D, C, R, G, M, V, P>
 where
     B: IDataBackend,
     G: IInstanceGuard<B>,
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("MaintenanceService")
+            .field("settings", &self.settings)
             .field("started", &self.started.load(Ordering::Acquire))
             .finish_non_exhaustive()
     }
 }
 
-impl<B, D, C, R, G, M, V> MaintenanceService<B, D, C, R, G, M, V>
+impl<B, D, C, R, G, M, V, P> MaintenanceService<B, D, C, R, G, M, V, P>
 where
     B: IDataBackend,
     G: IInstanceGuard<B>,
 {
-    /// The unit over its dependencies, each shared by the container (LA20).
+    /// The unit over its dependencies, each shared by the container (LA20), with the
+    /// configured timeouts and delay of the periodic parts.
     #[must_use]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one argument per dependency of the unit, each built by the container (LA20)"
+    )]
     pub fn new(
         source: Arc<D>,
         clock: Arc<C>,
@@ -107,6 +133,8 @@ where
         guard: Arc<G>,
         migrator: Arc<M>,
         provisioner: Arc<V>,
+        photos: Arc<P>,
+        settings: MaintenanceSettings,
     ) -> Self {
         Self {
             source,
@@ -115,6 +143,8 @@ where
             guard,
             migrator,
             provisioner,
+            photos,
+            settings,
             lock: Mutex::new(None),
             started: AtomicBool::new(false),
             backend: PhantomData,
@@ -444,7 +474,7 @@ struct MigrationRun {
 // Startup steps 2–6
 // ---------------------------------------------------------------------------------------------
 
-impl<B, D, C, R, G, M, V> MaintenanceService<B, D, C, R, G, M, V>
+impl<B, D, C, R, G, M, V, P> MaintenanceService<B, D, C, R, G, M, V, P>
 where
     B: IDataBackend,
     D: IDataSource<B>,
@@ -453,11 +483,12 @@ where
     G: IInstanceGuard<B>,
     M: ISchemaMigrator<B>,
     V: IProjectProvisioner<B>,
+    P: IPhotoStore,
 {
     /// Steps 2–6 of the startup sequence: the instance guard, the central migration, the
     /// recovery, the project migrations and the version check (architecture.md, Startup
     /// sequence). The first failure ends the sequence (D22).
-    pub async fn startup_steps(&self) -> Result<(), BusinessError> {
+    async fn startup_steps(&self) -> Result<(), BusinessError> {
         self.acquire_guard().await?;
         let started = Instant::now();
         let mut run = MigrationRun {
@@ -855,11 +886,127 @@ where
         );
         Ok(())
     }
+}
 
-    /// Completes only when the instance lock is lost, with the error that reports it; the
-    /// server then stops (A10). Holds the lock's mutex while it waits, so it is awaited after
-    /// the startup sequence.
-    pub async fn instance_guard_lost(&self) -> Result<Infallible, BusinessError> {
+// ---------------------------------------------------------------------------------------------
+// Periodic parts (architecture.md, Periodic tasks)
+// ---------------------------------------------------------------------------------------------
+
+/// `now` minus `duration`, in whole seconds; the earliest date-time when the difference is not
+/// representable (no row or file is that old, so nothing passes the limit).
+fn before(now: UtcDateTime, duration: Duration) -> UtcDateTime {
+    i64::try_from(duration.as_secs())
+        .ok()
+        .and_then(|seconds| now.get().checked_sub(time::Duration::seconds(seconds)))
+        .and_then(UtcDateTime::from_whole_seconds)
+        .or_else(|| UtcDateTime::from_whole_seconds(PrimitiveDateTime::MIN))
+        .unwrap_or(now)
+}
+
+/// The key of a photo directory file name: `<key>` or `<key>.tmp`.
+const fn photo_key(name: &PhotoFileName) -> &PhotoKey {
+    match name {
+        PhotoFileName::Photo(key) | PhotoFileName::Temporary(key) => key,
+    }
+}
+
+impl<B, D, C, R, G, M, V, P> MaintenanceService<B, D, C, R, G, M, V, P>
+where
+    B: IDataBackend,
+    D: IDataSource<B>,
+    C: IClock,
+    R: ICentralRepositories<B>,
+    G: IInstanceGuard<B>,
+    M: ISchemaMigrator<B>,
+    V: IProjectProvisioner<B>,
+    P: IPhotoStore,
+{
+    /// The session purge: one `DELETE` of the sessions whose `lastseendt` is older than the
+    /// idle timeout or whose `createddt` is older than the absolute timeout (security.md SE2).
+    /// Idempotent.
+    async fn purge(&self) -> Result<(), BusinessError> {
+        let now = self.clock.now();
+        let idle_before = before(now, self.settings.session_idle_timeout);
+        let created_before = before(now, self.settings.session_absolute_timeout);
+        let deleted = calls::delete_expired_sessions::<B, R::Sessions>(
+            self.central.sessions(),
+            idle_before,
+            created_before,
+        )
+        .await
+        .map_err(from_op)?;
+        tracing::info!(deleted, "session purge completed");
+        Ok(())
+    }
+
+    /// The photo sweep: deletes every `<key>` or `<key>.tmp` file whose key is not a current
+    /// `users.photo_key` and whose modification time is older than
+    /// `PLANNER_PHOTO_DELETE_DELAY`; a file with another name is never listed, so never
+    /// touched. The keys are read with a plain read, so no transaction holds locks during the
+    /// file calls (L6). Idempotent: a failed deletion is logged, the sweep goes on and the next
+    /// run retries it.
+    async fn sweep(&self) -> Result<(), BusinessError> {
+        let keys: HashSet<PhotoKey> = calls::photo_keys::<B, R::Users>(self.central.users())
+            .await
+            .map_err(from_op)?
+            .into_iter()
+            .collect();
+        let cutoff = before(self.clock.now(), self.settings.photo_delete_delay);
+        let files = self
+            .photos
+            .list()
+            .await
+            .map_err(|e| map_data_error(e, None))?;
+        let (mut deleted, mut absent) = (0_u64, 0_u64);
+        let mut failure = None;
+        for file in files
+            .iter()
+            .filter(|f| !keys.contains(photo_key(&f.name)) && f.modified < cutoff)
+        {
+            match self.photos.delete(&file.name).await {
+                Ok(true) => deleted += 1,
+                // Already gone: nothing left to do.
+                Ok(false) => absent += 1,
+                Err(error) => {
+                    tracing::error!(error = %error, "the photo sweep could not delete a file");
+                    failure.get_or_insert(error);
+                }
+            }
+        }
+        tracing::info!(
+            listed = files.len(),
+            deleted,
+            absent,
+            failed = failure.is_some(),
+            "photo sweep completed"
+        );
+        failure.map_or(Ok(()), |error| Err(map_data_error(error, None)))
+    }
+}
+
+impl<B, D, C, R, G, M, V, P> IMaintenanceService for MaintenanceService<B, D, C, R, G, M, V, P>
+where
+    B: IDataBackend,
+    D: IDataSource<B>,
+    C: IClock,
+    R: ICentralRepositories<B>,
+    G: IInstanceGuard<B>,
+    M: ISchemaMigrator<B>,
+    V: IProjectProvisioner<B>,
+    P: IPhotoStore,
+{
+    async fn startup(&self) -> Result<(), BusinessError> {
+        self.startup_steps().await?;
+        // Step 7: the periodic parts, once.
+        self.purge().await?;
+        self.sweep().await?;
+        // Release pairs with the Acquire load of `readiness`.
+        self.started.store(true, Ordering::Release);
+        Ok(())
+    }
+
+    async fn instance_guard_lost(&self) -> Result<Infallible, BusinessError> {
+        // The lock's mutex stays held while waiting: this is awaited after the startup.
         let mut held = self.lock.lock().await;
         let Some(lock) = held.as_mut() else {
             return Err(internal(
@@ -874,9 +1021,15 @@ where
         Err(startup_failure("The instance lock is lost."))
     }
 
-    /// The readiness check of `/ready`: `false` before the startup sequence completed; then
-    /// `true` while `IDataSource::ping` succeeds, the ping's mapped error otherwise (P9).
-    pub async fn readiness(&self) -> Result<bool, BusinessError> {
+    async fn purge_sessions(&self) -> Result<(), BusinessError> {
+        self.purge().await
+    }
+
+    async fn sweep_photos(&self) -> Result<(), BusinessError> {
+        self.sweep().await
+    }
+
+    async fn readiness(&self) -> Result<bool, BusinessError> {
         // Acquire pairs with the Release store that marks the startup completed.
         if !self.started.load(Ordering::Acquire) {
             return Ok(false);
