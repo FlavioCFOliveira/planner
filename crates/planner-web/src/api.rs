@@ -1,3 +1,50 @@
-//! The `/api/v1` axum router (web-api.md).
+//! The `/api/v1` axum router (web-api.md W1, Resource map).
+//!
+//! Every handler is generic over `S: IServices` (LA15) and does only presentation work: it
+//! parses the path, query string and body into the input DTOs (P6, LA10), calls one service
+//! method with the `Caller` of [`auth::token_auth`], and maps the output to the response body
+//! or the `BusinessError` to problem details (LA13). Level, role and visibility are decided by
+//! the services (LA1). Projects are addressed by name (W6); the project parameter is always
+//! named `{p}`, which the request log reads (P7).
+//!
+//! Success: 200 with the JSON body of the operation's output; 204 without a body when the
+//! operation returns nothing. Keyset lists answer `{"items", "next"}` (W3).
+//!
+//! # Routes
+//!
+//! Prefix `/api/v1` ([`PREFIX`]), registered by [`routes`]:
+//!
+//! | Resource | Methods |
+//! |----------|---------|
+//! | `/projects` | GET |
+//! | `/projects/{p}` | GET, PATCH |
+//! | `/projects/{p}/members` | GET, POST |
+//! | `/projects/{p}/members/{user_id}` | PATCH, DELETE |
+//! | `/projects/{p}/user-search` | GET |
+//! | `/users/{id}` | GET |
+//! | `/users/{id}/photo` | GET |
+
+use std::sync::Arc;
+
+use axum::Router;
+use planner_business_contracts::services::registry::IServices;
 
 pub mod auth;
+pub mod convert;
+pub mod extract;
+pub mod projects;
+pub mod users;
+
+/// The base path of the WEB API (W1).
+pub const PREFIX: &str = "/api/v1";
+
+/// Every `/api/v1` route, with the services as state. The token authentication
+/// ([`auth::token_auth`]) and the token bucket are layered on by the router assembly.
+pub fn routes<S: IServices>() -> Router<Arc<S>> {
+    Router::new().nest(
+        PREFIX,
+        Router::new()
+            .merge(projects::routes::<S>())
+            .merge(users::routes::<S>()),
+    )
+}
