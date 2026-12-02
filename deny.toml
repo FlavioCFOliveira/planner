@@ -39,12 +39,15 @@ multiple-versions = "warn"
 # direct dependencies of planner crates; an external crate that reaches a banned crate is listed
 # as an extra wrapper (user decision 2026-11-30): `tonic`, via testcontainers -> bollard (T5);
 # `axum-extra`, the pre-login cookie jar of security.md (Pre-login cookie), built on `axum`.
+# A wrapper is listed only while it depends on the banned crate, so that cargo-deny reports no
+# unmatched wrapper: LA26 also allows `askama` in `planner-server`, which has no such dependency
+# today; it is added to the `askama` wrappers when it takes one.
 deny = [
     { crate = "sqlx", wrappers = ["planner-data-mariadb", "planner-testkit"] },
     { crate = "openidconnect", wrappers = ["planner-business"] },
     { crate = "image", wrappers = ["planner-business"] },
     { crate = "axum", wrappers = ["planner-web", "planner-server", "tonic", "axum-extra"] },
-    { crate = "askama", wrappers = ["planner-web", "planner-server"] },
+    { crate = "askama", wrappers = ["planner-web"] },
 ]
 
 [sources]
