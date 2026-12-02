@@ -347,8 +347,8 @@ impl<'a, P, U, R, T, C> PermissionCheck<'a, P, U, R, T, C> {
     /// (data-integrity-and-concurrency.md, Permission check in writes): locks the rows in L3
     /// order with `modes`, then refuses an absent or not active project or a project the
     /// caller cannot read (`NOT_FOUND`), an unknown, revoked or expired token or a device
-    /// mismatch (`TOKEN_INVALID`, `TOKEN_REVOKED`, `TOKEN_EXPIRED`, `DEVICE_MISMATCH`), and
-    /// an unmet `need` (`FORBIDDEN`).
+    /// mismatch (`TOKEN_INVALID`, `TOKEN_REVOKED`, `TOKEN_EXPIRED`, `DEVICE_MISMATCH`), a
+    /// deactivated acting user and an unmet `need` (`FORBIDDEN`).
     #[expect(
         clippy::manual_async_fn,
         reason = "the future is declared Send so callers need no auto-trait leakage through \
@@ -481,14 +481,10 @@ impl<'a, P, U, R, T, C> PermissionCheck<'a, P, U, R, T, C> {
             return Err(internal().into());
         };
         if user.is_deactivated() {
-            // OPEN POINT (reported, 2026-12-02): data-integrity-and-concurrency.md refuses the
-            // write of a deactivated user, but no code is specified for this refusal. Until it
-            // is decided it falls under web-api.md "any other failure" (INTERNAL, logged).
-            tracing::error!(
-                user = user.id.get(),
-                "permission check: the acting user is deactivated; refusal code not specified"
-            );
-            return Err(internal().into());
+            // A deactivated acting user is refused with `FORBIDDEN`, administrator or not, for
+            // example a request already in flight when the user was deactivated
+            // (data-integrity-and-concurrency.md, Permission check in writes).
+            return Err(forbidden().into());
         }
         let permission = effective_permission(kind, user.is_admin(), role.as_ref().map(|r| r.role));
         permission.require(need)?;

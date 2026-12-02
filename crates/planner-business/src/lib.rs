@@ -16,8 +16,3 @@ pub mod views;
 pub mod work_items;
 
 pub mod internal;
-
-// Dependency edges of the crate graph (layered-architecture.md LA9), used from sprint 3 on.
-use planner_business_contracts as _;
-use planner_data as _;
-use planner_domain as _;
