@@ -18,10 +18,13 @@ use planner_data::backend::IDataBackend;
 use planner_data::error::DataError;
 use planner_data::page::LockMode;
 use planner_data::repositories::{
-    BlockingFilter, CommentFilter, IWorkItemRepository, IWorkItemTagRepository, WorkItemFilter,
+    BlockingFilter, CommentFilter, IBlockingRepository, IWorkItemRepository,
+    IWorkItemTagRepository, WorkItemFilter,
 };
 use planner_data::source::IDataSource;
-use planner_domain::entities::{EntityError, NewWorkItem, ParentRef, Release, Sprint, WorkItem};
+use planner_domain::entities::{
+    Blocking, BlockingKey, EntityError, NewWorkItem, ParentRef, Release, Sprint, WorkItem,
+};
 use planner_domain::enums::{AuditAction, ProjectAuditEntity, WorkItemKind};
 use planner_domain::ids::{ReleaseId, SprintId, WorkItemId};
 use planner_domain::time::{UtcDate, UtcDateTime};
@@ -32,7 +35,7 @@ use crate::internal::clock::IClock;
 use crate::internal::input::{Fields, page_request, project_path};
 use crate::internal::permission::{EffectivePermission, Need};
 use crate::internal::plumbing::project::{
-    blockings, comments, releases, sprints, tags, work_items,
+    blockings, comments, project_settings, releases, sprints, tags, work_items,
 };
 use crate::internal::refusal::{
     conflict, entity_refusal, from_op, internal, not_found, reference_not_found,
@@ -703,6 +706,91 @@ where
             .await
     }
 
+    /// Adds the link by which the Issue `id` blocks `blocked_id` (FR-WI-009, FR-WI-017,
+    /// FR-WI-023, FR-CLS-004; data-integrity-and-concurrency.md, Rule enforcement): S on both
+    /// Work Items (ascending id); `WI_BLOCKER_NOT_ISSUE`, `WI_SELF_BLOCK`;
+    /// `CLS_LINK_TO_CLOSED_ITEM`; X on `project_settings`, the per-project serialisation point
+    /// of link insertion; `WI_BLOCKING_CYCLE` when the Issue is reachable from the blocked Work
+    /// Item; the insert (`WI_LINK_EXISTS` from the primary key); `modify` `workitem` for both.
+    pub(crate) async fn add_blocking(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u32,
+        blocked_id: u32,
+    ) -> Result<(), BusinessError> {
+        let name = project_path(project)?;
+        let issue = work_item_path(id)?;
+        let blocked = work_item_path(blocked_id)?;
+        let (central, clock, repositories) =
+            (&*self.deps.central, &*self.deps.clock, &*self.deps.project);
+        let name = &name;
+        self.deps
+            .runner()
+            .run(|mut tx| async move {
+                let result = add_blocking_in_tx::<B, C, R, P>(
+                    &mut tx,
+                    (central, clock, repositories),
+                    caller,
+                    name,
+                    issue,
+                    blocked,
+                )
+                .await;
+                (tx, result)
+            })
+            .await
+    }
+
+    /// Removes the link by which the Issue `id` blocks `blocked_id` (FR-WI-009, FR-WI-017);
+    /// `NOT_FOUND` when there is no such link; `modify` `workitem` for both.
+    pub(crate) async fn remove_blocking(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u32,
+        blocked_id: u32,
+    ) -> Result<(), BusinessError> {
+        let name = project_path(project)?;
+        let key = BlockingKey {
+            blocker: work_item_path(id)?,
+            blocked: work_item_path(blocked_id)?,
+        };
+        let (central, clock, repositories) =
+            (&*self.deps.central, &*self.deps.clock, &*self.deps.project);
+        let name = &name;
+        self.deps
+            .runner()
+            .run(|mut tx| async move {
+                let result = async {
+                    check_write::<B, R, C>(&mut tx, central, clock, caller, name, Need::Write)
+                        .await?;
+                    let removed = blockings::delete::<B, P::Blockings>(
+                        repositories.blockings(),
+                        &mut tx,
+                        name,
+                        &key,
+                    )
+                    .await?;
+                    if !removed {
+                        return Err(not_found("The blocking link does not exist.").into());
+                    }
+                    let mut audit = AuditWriter::for_caller(caller);
+                    for wiid in [key.blocker, key.blocked] {
+                        audit.project(
+                            AuditAction::Modify,
+                            ProjectAuditEntity::WorkItem,
+                            wiid.get(),
+                        );
+                    }
+                    write_audit::<B, P, C>(&mut tx, repositories, clock, name, audit).await
+                }
+                .await;
+                (tx, result)
+            })
+            .await
+    }
+
     /// Edits a Work Item (FR-WI-022): `WI_KIND_IMMUTABLE` (FR-WI-010); a new parent locked S
     /// with the Work Item (ascending id), `CLS_NEW_PARENT_CLOSED` (FR-CLS-005) and
     /// `WI_PARENT_NOT_ALLOWED` (FR-WI-016); a Sprint or Release change with S on the source and
@@ -1126,6 +1214,86 @@ where
             AuditAction::Modify,
             ProjectAuditEntity::WorkItem,
             other.get(),
+        );
+    }
+    write_audit::<B, P, C>(&mut *tx, repositories, clock, name, audit).await
+}
+
+/// The transaction of [`WorkItemService::add_blocking`].
+async fn add_blocking_in_tx<B, C, R, P>(
+    tx: &mut B::Tx<'_>,
+    (central, clock, repositories): (&R, &C, &P),
+    caller: &Caller,
+    name: &ProjectName,
+    issue: WorkItemId,
+    blocked: WorkItemId,
+) -> Result<(), OpError>
+where
+    B: IDataBackend,
+    C: IClock,
+    R: ICentralRepositories<B>,
+    P: IProjectRepositories<B>,
+{
+    check_write::<B, R, C>(&mut *tx, central, clock, caller, name, Need::Write).await?;
+    let ids: BTreeSet<WorkItemId> = [issue, blocked].into_iter().collect();
+    let mut rows = Vec::with_capacity(ids.len());
+    for wiid in &ids {
+        let row = work_items::get_locked::<B, P::WorkItems>(
+            repositories.work_items(),
+            &mut *tx,
+            name,
+            wiid,
+            LockMode::Shared,
+        )
+        .await?
+        .ok_or_else(work_item_not_found)?;
+        rows.push(row);
+    }
+    let find = |wiid: WorkItemId| rows.iter().find(|r| r.id == wiid);
+    let (Some(issue_row), Some(blocked_row)) = (find(issue), find(blocked)) else {
+        return Err(internal("a locked Work Item is missing").into());
+    };
+    let link =
+        Blocking::new((issue_row.id, issue_row.kind()), blocked_row.id).map_err(entity_refusal)?;
+    if issue_row.closeddt().is_none() && blocked_row.closeddt().is_some() {
+        return Err(conflict(
+            Code::ClsLinkToClosedItem,
+            "FR-CLS-004",
+            "An open Issue cannot block a closed Work Item.",
+        )
+        .into());
+    }
+    // FR-WI-023: X on `project_settings` (id 1) serialises the link insertions of the project,
+    // so two concurrent inserts (A→B, B→A) cannot both pass the reachability check.
+    project_settings::get_locked::<B, P::Settings>(
+        repositories.settings(),
+        &mut *tx,
+        name,
+        &(),
+        LockMode::Exclusive,
+    )
+    .await?
+    .ok_or_else(|| internal("an active project has no project_settings row"))?;
+    let cycle = repositories
+        .blockings()
+        .is_reachable(Some(&mut *tx), name, blocked, issue)
+        .await
+        .on(blockings::TABLE)?;
+    if cycle {
+        return Err(conflict(
+            Code::WiBlockingCycle,
+            "FR-WI-023",
+            "The link would create a blocking cycle.",
+        )
+        .into());
+    }
+    blockings::create::<B, P::Blockings>(repositories.blockings(), &mut *tx, name, &link).await?;
+    let mut audit = AuditWriter::for_caller(caller);
+    for wiid in [issue, blocked] {
+        audit.project(
+            AuditAction::Modify,
+            ProjectAuditEntity::WorkItem,
+            wiid.get(),
         );
     }
     write_audit::<B, P, C>(&mut *tx, repositories, clock, name, audit).await
