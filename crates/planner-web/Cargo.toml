@@ -22,6 +22,8 @@ tracing.workspace = true
 rand.workspace = true
 governor.workspace = true
 time.workspace = true
+tokio = { workspace = true, features = ["time"] }
+http-body.workspace = true
 
 [dev-dependencies]
 insta.workspace = true

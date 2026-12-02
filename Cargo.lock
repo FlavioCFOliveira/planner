@@ -3091,6 +3091,7 @@ dependencies = [
  "flate2",
  "governor",
  "html5ever",
+ "http-body",
  "insta",
  "markup5ever_rcdom",
  "planner-api-types",
@@ -3099,6 +3100,7 @@ dependencies = [
  "rand 0.9.5",
  "sha2 0.11.3",
  "time",
+ "tokio",
  "tower",
  "tracing",
 ]

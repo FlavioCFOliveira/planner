@@ -11,7 +11,7 @@
 //! | `/admin/users` | GET (`after`, `limit`) | page: users (paged) |
 //! | `/admin/users/{id}` | GET, PATCH (`name`, `email`, `displayname`) | page: the user's `ProfileView` / fragment |
 //! | `/admin/users/{id}/edit` | GET | fragment: profile form |
-//! | `/admin/users/{id}/photo` | PUT (`multipart/form-data`, field `photo`), DELETE | fragment: photo |
+//! | `/admin/users/{id}/photo` | PUT (`multipart/form-data`, field `photo`; body limit 2,162,688 bytes, P5), DELETE | fragment: photo |
 //! | `/admin/users/{id}/deactivate` | POST | fragment: user row |
 //! | `/admin/users/{id}/reactivate` | POST | fragment: user row |
 //! | `/admin/users/{id}/admin` | PUT, DELETE | fragment: user row |
@@ -21,6 +21,7 @@
 //! `FORBIDDEN`, rendered as any refusal (LA1).
 
 use axum::Router;
+use axum::extract::DefaultBodyLimit;
 use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::{get, post, put};
@@ -35,6 +36,7 @@ use super::extract::{PhotoWrite, Web, WebPath, WebQuery, WebResult, WebState, Wr
 use super::identity::profile_patch;
 use super::render::{empty, fragment, page};
 use super::views::audit_order;
+use crate::http::p5_body_limit::PHOTO_BODY_LIMIT;
 use crate::templates::admin::{
     AdminProjectForm, AdminProjectRow, AdminProjectRows, AdminProjectsPage, AdminUserRow,
     AdminUserRows, AdminUsersPage, OWNER_FIELD, PROJECT_ADD_FORM,
@@ -63,7 +65,9 @@ pub fn routes<S: IServices>() -> Router<WebState<S>> {
         .route("/admin/users/{id}/edit", get(edit_user::<S>))
         .route(
             "/admin/users/{id}/photo",
-            put(set_photo::<S>).delete(remove_photo::<S>),
+            put(set_photo::<S>)
+                .delete(remove_photo::<S>)
+                .layer(DefaultBodyLimit::max(PHOTO_BODY_LIMIT)),
         )
         .route("/admin/users/{id}/deactivate", post(deactivate::<S>))
         .route("/admin/users/{id}/reactivate", post(reactivate::<S>))

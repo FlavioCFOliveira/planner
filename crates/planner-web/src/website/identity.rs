@@ -8,7 +8,7 @@
 //! | `/users/{id}/photo` | GET | `image/webp`, or 404 without a photo |
 //! | `/profile` | GET, PATCH (`name`, `email`, `displayname`) | page: own `ProfileView` / fragment |
 //! | `/profile/edit` | GET | fragment: profile form |
-//! | `/profile/photo` | PUT (`multipart/form-data`, field `photo`), DELETE | fragment: photo |
+//! | `/profile/photo` | PUT (`multipart/form-data`, field `photo`; body limit 2,162,688 bytes, P5), DELETE | fragment: photo |
 //! | `/tokens` | GET, POST (`deviceid`, `expiry`, repeated `project`, `level`) | page: tokens (paged) / fragment: the secret, once |
 //! | `/tokens/new` | GET | fragment: issue form |
 //! | `/tokens/{id}/revoke` | POST | fragment: token row |
@@ -20,6 +20,7 @@
 
 use axum::Router;
 use axum::body::Body;
+use axum::extract::DefaultBodyLimit;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::Response;
 use axum::routing::{get, post};
@@ -32,6 +33,7 @@ use super::extract::{
     Fields, PhotoWrite, Web, WebError, WebPath, WebQuery, WebResult, WebState, Write, paged,
 };
 use super::render::{CONTENT_SECURITY_POLICY, fragment, page};
+use crate::http::p5_body_limit::PHOTO_BODY_LIMIT;
 use crate::templates::identity::{
     PhotoFragment, ProfileForm, ProfileFragment, ProfilePage, ProfilePath, UserCardFragment,
 };
@@ -49,7 +51,9 @@ pub fn routes<S: IServices>() -> Router<WebState<S>> {
         .route("/profile/edit", get(edit_profile::<S>))
         .route(
             "/profile/photo",
-            axum::routing::put(set_photo::<S>).delete(remove_photo::<S>),
+            axum::routing::put(set_photo::<S>)
+                .delete(remove_photo::<S>)
+                .layer(DefaultBodyLimit::max(PHOTO_BODY_LIMIT)),
         )
         .route("/tokens", get(tokens::<S>).post(issue_token::<S>))
         .route("/tokens/new", get(new_token::<S>))
