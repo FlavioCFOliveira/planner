@@ -16,13 +16,14 @@ planner-domain.workspace = true
 planner-business-contracts.workspace = true
 planner-data.workspace = true
 tracing.workspace = true
-tokio = { workspace = true, features = ["time"] }
+tokio = { workspace = true, features = ["time", "rt"] }
 rand.workspace = true
 sha2.workspace = true
 base64.workspace = true
 time.workspace = true
 openidconnect.workspace = true
 reqwest.workspace = true
+image.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true

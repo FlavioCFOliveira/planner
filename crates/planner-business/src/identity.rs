@@ -12,7 +12,7 @@ use planner_business_contracts::dto::{
     AdminUserView, LoginCallbackInput, LoginRedirect, LoginSession, PageInput, PhotoInput,
     ProfilePatch, ProfileView, ResultPage, UserCard,
 };
-use planner_business_contracts::error::{BusinessError, Code, ErrorKind};
+use planner_business_contracts::error::{BusinessError, Code, ErrorKind, FieldCode};
 use planner_business_contracts::services::identity::IIdentityService;
 use planner_data::backend::IDataBackend;
 use planner_data::capabilities::{CentralScope, ICreateRepository};
@@ -29,22 +29,24 @@ use planner_domain::enums::{AuditAction, PlatformAuditEntity, Role};
 use planner_domain::ids::{ProjectId, UserId};
 use planner_domain::time::UtcDateTime;
 use planner_domain::values::{
-    DeviceId, Email, IdpSubject, Name64, Name200, SessionIdHash, ValueError, optional_text,
+    DeviceId, Email, IdpSubject, Name64, Name200, PhotoKey, SessionIdHash, ValueError,
+    optional_text,
 };
 
 use crate::internal::actor;
 use crate::internal::audit_writer::AuditWriter;
 use crate::internal::clock::IClock;
 use crate::internal::identity_provider::{IIdentityProvider, IdpError, IdpIdentity};
-use crate::internal::input::{Fields, page_request, user_path};
+use crate::internal::input::{Fields, invalid_field, page_request, user_path};
 use crate::internal::outputs::{admin_user_view, profile_view, user_card};
+use crate::internal::photo::{MAX_FILE_BYTES, process_blocking};
 use crate::internal::plumbing::central::{project_roles, projects, sessions, tokens, users};
 use crate::internal::refusal::{
     conflict, entity_refusal, forbidden, from_op, internal, require_session, user_not_found,
 };
 use crate::internal::repositories::ICentralRepositories;
 use crate::internal::secrets::{base64url, constant_time_eq, random_32, sha256};
-use crate::internal::tx_runner::{OnTable, OpError, TxRunner};
+use crate::internal::tx_runner::{OnTable, OpError, TxRunner, map_data_error};
 
 /// The lifetime of the pre-login cookie content, 10 minutes (security.md, Pre-login cookie).
 const PRELOGIN_LIFETIME: time::Duration = time::Duration::minutes(10);
@@ -222,6 +224,108 @@ where
                     let before = user.clone();
                     edit.apply(&mut user);
                     if user != before {
+                        users::update::<B, R::Users>(central.users(), &mut tx, &user).await?;
+                        let mut audit = AuditWriter::for_caller(caller);
+                        audit.central(
+                            AuditAction::Modify,
+                            PlatformAuditEntity::User,
+                            user.id.get(),
+                        );
+                        audit
+                            .finish(clock)
+                            .write_central::<B, R::AuditLog>(&mut tx, central.audit_log())
+                            .await?;
+                    }
+                    Ok(profile_view(&user))
+                }
+                .await;
+                (tx, result)
+            })
+            .await
+    }
+
+    /// Replaces the photo of `target` (architecture.md, User photo storage, Replacement order):
+    /// the file checked and processed before any transaction; (1) written atomically under a
+    /// new random key; (2) the old file touched; (3) `photo_key` set with its audit entry
+    /// `modify` `user` in one transaction. No `IPhotoStore` call while the transaction holds
+    /// locks (L6).
+    async fn set_photo(
+        &self,
+        caller: &Caller,
+        target: UserId,
+        content: &[u8],
+    ) -> Result<ProfileView, BusinessError> {
+        if content.len() > MAX_FILE_BYTES {
+            return Err(invalid_field("photo", FieldCode::TooLong, "FR-IDN-006"));
+        }
+        let webp = process_blocking(content.to_vec()).await?;
+        let mut key = [0_u8; 16];
+        rand::fill(&mut key);
+        let key = PhotoKey::new(key);
+        self.photos
+            .write(&key, &webp)
+            .await
+            .map_err(|e| map_data_error(e, None))?;
+        self.touch_current(target).await?;
+        self.commit_photo(caller, target, Some(key)).await
+    }
+
+    /// Removes the photo of `target`: the current file touched, then `photo_key = NULL` with
+    /// its audit entry committed (architecture.md, User photo storage).
+    async fn remove_photo(
+        &self,
+        caller: &Caller,
+        target: UserId,
+    ) -> Result<ProfileView, BusinessError> {
+        self.touch_current(target).await?;
+        self.commit_photo(caller, target, None).await
+    }
+
+    /// Sets the modification time of the current photo file of `target` to now, so the sweep
+    /// keeps it for the delay after the change (architecture.md, User photo storage, step 2).
+    async fn touch_current(&self, target: UserId) -> Result<(), BusinessError> {
+        if let Some(old) = self.user(target).await?.photo {
+            self.photos
+                .touch(&old)
+                .await
+                .map_err(|e| map_data_error(e, None))?;
+        }
+        Ok(())
+    }
+
+    /// The transaction of a photo change: X on the row of `target` (the caller's own, or
+    /// another user's by an administrator), `photo_key` set to `key`, audited as `modify`
+    /// `user` when it changes (architecture.md, User photo storage, step 3).
+    async fn commit_photo(
+        &self,
+        caller: &Caller,
+        target: UserId,
+        key: Option<PhotoKey>,
+    ) -> Result<ProfileView, BusinessError> {
+        let central = &*self.central;
+        let clock = &*self.clock;
+        TxRunner::<B, D>::new(&*self.source)
+            .run(|mut tx| async move {
+                let result = async {
+                    let mut user = if target == caller.user() {
+                        actor::lock_active_user::<B, R::Users>(
+                            &mut tx,
+                            central.users(),
+                            caller,
+                            LockMode::Exclusive,
+                        )
+                        .await?
+                    } else {
+                        actor::lock_admin_and_target::<B, R::Users>(
+                            &mut tx,
+                            central.users(),
+                            caller,
+                            target,
+                        )
+                        .await?
+                    };
+                    if user.photo != key {
+                        user.photo = key;
                         users::update::<B, R::Users>(central.users(), &mut tx, &user).await?;
                         let mut audit = AuditWriter::for_caller(caller);
                         audit.central(
@@ -691,13 +795,22 @@ where
         Ok(user_card(&user))
     }
 
-    fn user_photo(
+    async fn user_photo(
         &self,
         caller: &Caller,
         user_id: u32,
-    ) -> impl Future<Output = Result<Option<Vec<u8>>, BusinessError>> + Send {
-        let _ = (caller, user_id, &self.photos);
-        std::future::ready(Err(internal("photos are implemented by task #95")))
+    ) -> Result<Option<Vec<u8>>, BusinessError> {
+        // Any session or any valid token (FR-AUTH-027); a key whose file is absent is served
+        // as "no photo" (architecture.md, User photo storage).
+        let _ = caller;
+        let user = self.user(user_path(user_id)?).await?;
+        let Some(key) = user.photo else {
+            return Ok(None);
+        };
+        self.photos
+            .read(&key)
+            .await
+            .map_err(|e| map_data_error(e, None))
     }
 
     async fn own_profile(&self, caller: &Caller) -> Result<ProfileView, BusinessError> {
@@ -716,21 +829,20 @@ where
         self.edit_profile(caller, caller.user(), &edit).await
     }
 
-    fn set_own_photo(
+    async fn set_own_photo(
         &self,
         caller: &Caller,
         input: &PhotoInput,
-    ) -> impl Future<Output = Result<ProfileView, BusinessError>> + Send {
-        let _ = (caller, input);
-        std::future::ready(Err(internal("photos are implemented by task #95")))
+    ) -> Result<ProfileView, BusinessError> {
+        require_session(caller)?;
+        actor::active_user::<B, R::Users>(self.central.users(), caller).await?;
+        self.set_photo(caller, caller.user(), &input.content).await
     }
 
-    fn remove_own_photo(
-        &self,
-        caller: &Caller,
-    ) -> impl Future<Output = Result<ProfileView, BusinessError>> + Send {
-        let _ = caller;
-        std::future::ready(Err(internal("photos are implemented by task #95")))
+    async fn remove_own_photo(&self, caller: &Caller) -> Result<ProfileView, BusinessError> {
+        require_session(caller)?;
+        actor::active_user::<B, R::Users>(self.central.users(), caller).await?;
+        self.remove_photo(caller, caller.user()).await
     }
 
     async fn list_users(
@@ -772,23 +884,25 @@ where
         self.edit_profile(caller, id, &edit).await
     }
 
-    fn set_user_photo(
+    async fn set_user_photo(
         &self,
         caller: &Caller,
         user_id: u32,
         input: &PhotoInput,
-    ) -> impl Future<Output = Result<ProfileView, BusinessError>> + Send {
-        let _ = (caller, user_id, input);
-        std::future::ready(Err(internal("photos are implemented by task #95")))
+    ) -> Result<ProfileView, BusinessError> {
+        actor::admin_session::<B, R::Users>(self.central.users(), caller).await?;
+        let target = user_path(user_id)?;
+        self.user(target).await?;
+        self.set_photo(caller, target, &input.content).await
     }
 
-    fn remove_user_photo(
+    async fn remove_user_photo(
         &self,
         caller: &Caller,
         user_id: u32,
-    ) -> impl Future<Output = Result<ProfileView, BusinessError>> + Send {
-        let _ = (caller, user_id);
-        std::future::ready(Err(internal("photos are implemented by task #95")))
+    ) -> Result<ProfileView, BusinessError> {
+        actor::admin_session::<B, R::Users>(self.central.users(), caller).await?;
+        self.remove_photo(caller, user_path(user_id)?).await
     }
 
     async fn deactivate_user(
