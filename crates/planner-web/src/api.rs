@@ -31,6 +31,13 @@
 //! | `/projects/{p}/comments/{id}` | GET, PATCH, DELETE |
 //! | `/projects/{p}/tags` | GET, POST |
 //! | `/projects/{p}/tags/{id}` | GET, PATCH, DELETE |
+//! | `/projects/{p}/sprints` | GET, POST |
+//! | `/projects/{p}/sprints/{id}` | GET, PATCH, DELETE |
+//! | `/projects/{p}/sprints/{id}/activate` | POST |
+//! | `/projects/{p}/sprints/{id}/close` | POST |
+//! | `/projects/{p}/releases` | GET, POST |
+//! | `/projects/{p}/releases/{id}` | GET, PATCH, DELETE |
+//! | `/projects/{p}/releases/{id}/release` | POST |
 //! | `/users/{id}` | GET |
 //! | `/users/{id}/photo` | GET |
 
@@ -44,6 +51,8 @@ pub mod comments;
 pub mod convert;
 pub mod extract;
 pub mod projects;
+pub mod releases;
+pub mod sprints;
 pub mod tags;
 pub mod users;
 pub mod work_items;
@@ -61,6 +70,8 @@ pub fn routes<S: IServices>() -> Router<Arc<S>> {
             .merge(users::routes::<S>())
             .merge(work_items::routes::<S>())
             .merge(comments::routes::<S>())
-            .merge(tags::routes::<S>()),
+            .merge(tags::routes::<S>())
+            .merge(sprints::routes::<S>())
+            .merge(releases::routes::<S>()),
     )
 }

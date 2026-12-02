@@ -6,7 +6,9 @@
 
 use planner_api_types::dto::{self as api, User};
 use planner_api_types::pagination::Page;
-use planner_business_contracts::dto::{CommentView, ResultPage, UserRef, WorkItemDetail};
+use planner_business_contracts::dto::{
+    CommentView, ReleaseView, ResultPage, SprintView, UserRef, WorkItemDetail,
+};
 use planner_domain::entities::{Tag, WorkItem};
 use planner_domain::ids::{
     CommentId, ProjectId, ProjectRoleId, ReleaseId, SprintId, TagId, WorkItemId,
@@ -29,7 +31,15 @@ macro_rules! page_cursor {
     };
 }
 
-page_cursor!(ProjectId, ProjectRoleId, WorkItemId, CommentId, TagId);
+page_cursor!(
+    ProjectId,
+    ProjectRoleId,
+    WorkItemId,
+    CommentId,
+    TagId,
+    SprintId,
+    ReleaseId,
+);
 
 /// `{"items", "next"}` of a service page, each item mapped with `item` (web-api.md
 /// Pagination).
@@ -132,6 +142,34 @@ pub fn comment(view: CommentView) -> api::Comment {
         author: user(view.author),
         createddt: datetime(comment.createddt()),
         editeddt: comment.editeddt().map(datetime),
+    }
+}
+
+/// A Sprint with its state (sprints.md, Inputs / Outputs); the WEBSITE flags are not part of
+/// the API body.
+#[must_use]
+pub fn sprint(view: &SprintView) -> api::Sprint {
+    let sprint = &view.sprint;
+    api::Sprint {
+        id: sprint.id.get(),
+        name: sprint.name().as_str().to_owned(),
+        goal: sprint.goal().map(|goal| goal.as_str().to_owned()),
+        startdt: date(sprint.startdt()),
+        enddt: date(sprint.enddt()),
+        state: sprint.state().as_db_str().to_owned(),
+    }
+}
+
+/// A Release (releases.md, Inputs / Outputs); the WEBSITE flags are not part of the API body.
+#[must_use]
+pub fn release(view: &ReleaseView) -> api::Release {
+    let release = &view.release;
+    api::Release {
+        id: release.id.get(),
+        name: release.name().as_str().to_owned(),
+        desc: release.desc().map(|desc| desc.as_str().to_owned()),
+        plandt: release.plandt().map(date),
+        releaseddt: release.releaseddt().map(date),
     }
 }
 
