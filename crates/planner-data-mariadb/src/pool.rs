@@ -101,6 +101,28 @@ pub async fn open_pool(config: &MariaDbConfig) -> Result<RuntimePool, DataError>
     Ok(RuntimePool { inner })
 }
 
+/// Builds the runtime pool from `config` as [`open_pool`] does, without opening a connection:
+/// the pool opens its first connection when the first statement acquires one.
+///
+/// The dependency-injection container builds every repository over this pool before the
+/// startup sequence runs, while no pool connection may be opened before the instance guard and
+/// the central migration succeed (layered-architecture.md, Dependency-injection container,
+/// Order; architecture.md, Startup sequence, step 4).
+///
+/// # Panics
+///
+/// When called outside a Tokio runtime: the pool starts its maintenance task.
+#[must_use]
+pub fn lazy_pool(config: &MariaDbConfig) -> RuntimePool {
+    let options = connect_options(config, &config.runtime);
+    let inner = MySqlPoolOptions::new()
+        .max_connections(config.pool_max.get())
+        .acquire_timeout(ACQUIRE_TIMEOUT)
+        .after_connect(|conn, _meta| Box::pin(async move { apply_session_settings(conn).await }))
+        .connect_lazy_with(options);
+    RuntimePool { inner }
+}
+
 /// A short-lived connection of the migration account (architecture.md DA1), outside the pool.
 #[derive(Debug)]
 pub struct MigrationConnection {
