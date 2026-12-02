@@ -39,11 +39,11 @@ const DEFAULT_DB_PORT: u16 = 3306;
 /// `PLANNER_DB_POOL_MAX` default (DA5).
 const DEFAULT_POOL_MAX: u32 = 32;
 /// `PLANNER_PHOTO_DELETE_DELAY` default, 48 h.
-const DEFAULT_PHOTO_DELETE_DELAY: Duration = Duration::from_secs(48 * 3600);
+const DEFAULT_PHOTO_DELETE_DELAY: Duration = Duration::from_hours(48);
 /// `PLANNER_SESSION_IDLE_TIMEOUT` default, 8 h (SE2).
-const DEFAULT_SESSION_IDLE_TIMEOUT: Duration = Duration::from_secs(8 * 3600);
+const DEFAULT_SESSION_IDLE_TIMEOUT: Duration = Duration::from_hours(8);
 /// `PLANNER_SESSION_ABSOLUTE_TIMEOUT` default, 7 days (SE2).
-const DEFAULT_SESSION_ABSOLUTE_TIMEOUT: Duration = Duration::from_secs(7 * 86_400);
+const DEFAULT_SESSION_ABSOLUTE_TIMEOUT: Duration = Duration::from_hours(7 * 24);
 /// `PLANNER_LOG` default.
 pub const DEFAULT_LOG: &str = "info";
 /// The variable of the `tracing` level filter (O2).
@@ -300,7 +300,10 @@ impl<S: Source> Loader<'_, S> {
     /// The value of the secret `name`, required.
     fn required_secret(&self, name: &str) -> Result<String, ConfigError> {
         self.optional_secret(name)?.ok_or_else(|| {
-            ConfigError::new(name, format!("is required and neither it nor {name}_FILE is set"))
+            ConfigError::new(
+                name,
+                format!("is required and neither it nor {name}_FILE is set"),
+            )
         })
     }
 
@@ -338,7 +341,7 @@ impl<S: Source> Loader<'_, S> {
 
     /// The cookie key of the secret `name`: standard base64 of at least 64 bytes, loaded with
     /// `Key::try_from` (security.md, Pre-login cookie).
-    fn cookie_key(&self, value: &str, name: &str) -> Result<Key, ConfigError> {
+    fn cookie_key(value: &str, name: &str) -> Result<Key, ConfigError> {
         let bytes = STANDARD
             .decode(value.as_bytes())
             .map_err(|_| ConfigError::new(name, "is not standard base64"))?;
@@ -369,17 +372,17 @@ impl<S: Source> Loader<'_, S> {
         let db = self.db()?;
         let oidc = self.oidc()?;
 
-        let cookie_key = self.cookie_key(
+        let cookie_key = Self::cookie_key(
             &self.required_secret("PLANNER_COOKIE_KEY")?,
             "PLANNER_COOKIE_KEY",
         )?;
         let cookie_key_previous = self
             .optional_secret("PLANNER_COOKIE_KEY_PREVIOUS")?
-            .map(|value| self.cookie_key(&value, "PLANNER_COOKIE_KEY_PREVIOUS"))
+            .map(|value| Self::cookie_key(&value, "PLANNER_COOKIE_KEY_PREVIOUS"))
             .transpose()?;
 
-        let first_admin_sub = IdpSubject::new(&self.required("PLANNER_FIRST_ADMIN_SUB")?)
-            .map_err(|_| {
+        let first_admin_sub =
+            IdpSubject::new(&self.required("PLANNER_FIRST_ADMIN_SUB")?).map_err(|_| {
                 ConfigError::new(
                     "PLANNER_FIRST_ADMIN_SUB",
                     "is not an OIDC subject (1-255 printable ASCII characters, no space at \
@@ -541,7 +544,10 @@ fn public_origin(url: &str) -> Result<PublicOrigin, ConfigError> {
 /// O11: refuses `'`, `\` and control characters, which would break or alter a GRANT or REVOKE
 /// statement (D27).
 fn grant_safe(name: &str, value: &str) -> Result<(), ConfigError> {
-    if value.chars().any(|c| c == '\'' || c == '\\' || c.is_control()) {
+    if value
+        .chars()
+        .any(|c| c == '\'' || c == '\\' || c.is_control())
+    {
         Err(ConfigError::new(
             name,
             "contains a quote, a backslash or a control character (O11)",
@@ -575,7 +581,8 @@ mod tests {
 
     use super::*;
 
-    const KEY: &str = "IoiNWbS+E60YbN9oc0RrtNwWex+GcVw7QYccUfig64UoE1g5v7a7PTTthjLemoZ7iFwu/RLKkHbGsJmwsZXR4w==";
+    const KEY: &str =
+        "IoiNWbS+E60YbN9oc0RrtNwWex+GcVw7QYccUfig64UoE1g5v7a7PTTthjLemoZ7iFwu/RLKkHbGsJmwsZXR4w==";
 
     #[derive(Default)]
     struct Map {
@@ -645,8 +652,15 @@ mod tests {
         let config = load(&minimal()).expect("valid");
         assert_eq!(config.listen_addr, "127.0.0.1:8080".parse().unwrap());
         assert_eq!(config.public_origin.as_str(), "https://planner.example");
-        assert_eq!(config.redirect_url(), "https://planner.example/auth/callback");
-        assert!(config.trusted_proxies.contains("127.0.0.1".parse().unwrap()));
+        assert_eq!(
+            config.redirect_url(),
+            "https://planner.example/auth/callback"
+        );
+        assert!(
+            config
+                .trusted_proxies
+                .contains("127.0.0.1".parse().unwrap())
+        );
         assert!(config.trusted_proxies.contains("::1".parse().unwrap()));
         assert!(!config.trusted_proxies.contains("10.0.0.1".parse().unwrap()));
         assert_eq!(config.db.port, 3306);
@@ -655,9 +669,12 @@ mod tests {
         assert_eq!(config.db.ssl_ca, None);
         assert_eq!(config.oidc.endpoints, None);
         assert!(config.cookie_key_previous.is_none());
-        assert_eq!(config.photo_delete_delay, Duration::from_secs(48 * 3600));
-        assert_eq!(config.session_idle_timeout, Duration::from_secs(8 * 3600));
-        assert_eq!(config.session_absolute_timeout, Duration::from_secs(7 * 86_400));
+        assert_eq!(config.photo_delete_delay, Duration::from_hours(48));
+        assert_eq!(config.session_idle_timeout, Duration::from_hours(8));
+        assert_eq!(
+            config.session_absolute_timeout,
+            Duration::from_hours(7 * 24)
+        );
         assert_eq!(config.rate_limits, RateLimitConfig::default());
         assert_eq!(config.log, "info");
     }
@@ -795,10 +812,19 @@ mod tests {
     #[test]
     fn durations_take_seconds_minutes_hours_and_days() {
         assert_eq!(parse_duration("30s"), Some(Duration::from_secs(30)));
-        assert_eq!(parse_duration("15m"), Some(Duration::from_secs(900)));
-        assert_eq!(parse_duration("8h"), Some(Duration::from_secs(28_800)));
-        assert_eq!(parse_duration("7d"), Some(Duration::from_secs(604_800)));
-        for text in ["", "h", "0d", "1.5h", "+1h", "1 h", "1H", "99999999999999999999d"] {
+        assert_eq!(parse_duration("15m"), Some(Duration::from_mins(15)));
+        assert_eq!(parse_duration("8h"), Some(Duration::from_hours(8)));
+        assert_eq!(parse_duration("7d"), Some(Duration::from_hours(168)));
+        for text in [
+            "",
+            "h",
+            "0d",
+            "1.5h",
+            "+1h",
+            "1 h",
+            "1H",
+            "99999999999999999999d",
+        ] {
             assert_eq!(parse_duration(text), None, "{text:?}");
         }
     }
@@ -809,7 +835,13 @@ mod tests {
         map.vars
             .insert("PLANNER_COOKIE_KEY_PREVIOUS".into(), KEY.into());
         let text = format!("{:?}", load(&map).unwrap());
-        for secret in ["s3cret", KEY, "password: \"r\"", "password: \"p\"", "password: \"m\""] {
+        for secret in [
+            "s3cret",
+            KEY,
+            "password: \"r\"",
+            "password: \"p\"",
+            "password: \"m\"",
+        ] {
             assert!(!text.contains(secret), "{secret} in {text}");
         }
         assert!(text.contains("<redacted>"));
