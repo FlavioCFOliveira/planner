@@ -952,6 +952,59 @@ async fn security_oidc_login_without_code_or_with_error_refused() {
     );
 }
 
+/// #188 (user decision 2026-12-02): a pre-login cookie accepted for a code exchange is
+/// consumed until its expiry; presenting it again, even with a new code, is refused with
+/// `AUTH_LOGIN_INVALID` before the provider is called. Refusals before the exchange consume
+/// nothing, and another cookie is unaffected.
+#[tokio::test]
+async fn security_oidc_login_reused_prelogin_refused() {
+    let w = World::new();
+    w.idp.identity("s-1", Some("Ann"), None);
+    // One unit instance, as the container builds it: the record lives in the unit.
+    let identity = w.identity();
+    let prelogin = identity.login_start().await.expect("start").prelogin;
+    let state = state_of(&prelogin);
+    let mut cancelled = callback(&prelogin, Some(&state), Some("code"));
+    cancelled.error = Some("access_denied".into());
+    assert_code(
+        identity.login_callback(&cancelled).await,
+        Code::AuthLoginInvalid,
+    );
+    identity
+        .login_callback(&callback(&prelogin, Some(&state), Some("code")))
+        .await
+        .expect("the cookie still completes after a refusal before the exchange");
+    assert_eq!(w.idp.completes(), 1);
+
+    let e = assert_code(
+        identity
+            .login_callback(&callback(&prelogin, Some(&state), Some("another-code")))
+            .await,
+        Code::AuthLoginInvalid,
+    );
+    assert_eq!(e.kind(), ErrorKind::Validation);
+    assert_eq!(
+        w.idp.completes(),
+        1,
+        "refused before the provider is called"
+    );
+
+    // Still refused just before the cookie's expiry; another cookie completes.
+    w.clock.advance(Duration::from_secs(9 * 60 + 59));
+    assert_code(
+        identity
+            .login_callback(&callback(&prelogin, Some(&state), Some("code")))
+            .await,
+        Code::AuthLoginInvalid,
+    );
+    let other = identity.login_start().await.expect("start").prelogin;
+    identity
+        .login_callback(&callback(&other, Some(&state_of(&other)), Some("code")))
+        .await
+        .expect("a new cookie completes");
+    assert_eq!(w.idp.completes(), 2);
+}
+
 #[tokio::test]
 async fn security_oidc_login_provider_failures() {
     let w = World::new();

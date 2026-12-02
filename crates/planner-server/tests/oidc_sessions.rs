@@ -1314,7 +1314,6 @@ async fn prelogin_cookie_reused_refused() {
 /// (same `state`, `nonce` and PKCE challenge), should be refused (testing.md › Integration
 /// tests, Pre-login cookie: "reused cookies refused").
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "FINDING on task #123: a pre-login cookie is single-use only through its expiry in the browser; the server accepts it again with a fresh code"]
 async fn prelogin_cookie_reused_with_a_fresh_code_refused() {
     let kc = TestKeycloak::shared().await;
     let server = oidc_server(kc, Metadata::Discovery, |_| {}).await;

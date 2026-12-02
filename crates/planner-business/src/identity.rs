@@ -33,6 +33,7 @@ use crate::internal::actor;
 use crate::internal::audit_writer::AuditWriter;
 use crate::internal::calls;
 use crate::internal::clock::IClock;
+use crate::internal::consumed_prelogins::ConsumedPrelogins;
 use crate::internal::identity_provider::{IIdentityProvider, IdpError, IdpIdentity};
 use crate::internal::input::{Fields, invalid_field, page_request, user_path};
 use crate::internal::outputs::{admin_user_view, profile_view, user_card};
@@ -60,6 +61,8 @@ pub struct IdentityService<B, D, C, R, I, P> {
     photos: Arc<P>,
     first_admin: IdpSubject,
     absolute_timeout: Duration,
+    /// The pre-login cookies already accepted for a code exchange (#188).
+    consumed: ConsumedPrelogins,
     backend: PhantomData<fn() -> B>,
 }
 
@@ -85,14 +88,16 @@ impl<B, D, C, R, I, P> IdentityService<B, D, C, R, I, P> {
             photos,
             first_admin,
             absolute_timeout,
+            consumed: ConsumedPrelogins::new(),
             backend: PhantomData,
         }
     }
 }
 
 /// `AUTH_LOGIN_INVALID`: the callback without `code` or with an `error` parameter, the
-/// pre-login cookie absent, undecryptable or expired, or a `state` or `nonce` that does not
-/// match (security.md, OIDC login, Login refusals; status 400 by code, LA33).
+/// pre-login cookie absent, undecryptable, expired or already used (#188), or a `state` or
+/// `nonce` that does not match (security.md, OIDC login, Login refusals; status 400 by code,
+/// LA33).
 fn login_invalid() -> BusinessError {
     BusinessError::new(
         ErrorKind::Validation,
@@ -735,7 +740,8 @@ where
             .as_deref()
             .and_then(Prelogin::decode)
             .ok_or_else(login_invalid)?;
-        if unix_seconds(self.clock.now()) >= prelogin.expires {
+        let now = unix_seconds(self.clock.now());
+        if now >= prelogin.expires {
             return Err(login_invalid());
         }
         let state_matches = input
@@ -758,6 +764,17 @@ where
                 return Err(login_invalid());
             }
         };
+        // Step 3: the cookie is used once. Its `state` is recorded when it is accepted for the
+        // code exchange, until its expiry; a second presentation, even with a new code that the
+        // provider issued for the same authorization request, is refused (user decision
+        // 2026-12-02, task #188). The refusals above consume nothing.
+        if !self
+            .consumed
+            .consume(&prelogin.state, prelogin.expires, now)
+        {
+            tracing::info!("OIDC login refused: the pre-login cookie was already used");
+            return Err(login_invalid());
+        }
         // Steps 3–4 complete before the login transaction begins (L6).
         let identity = self
             .idp
