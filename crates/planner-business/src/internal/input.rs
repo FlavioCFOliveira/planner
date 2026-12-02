@@ -102,17 +102,19 @@ impl Fields {
         value
     }
 
-    /// The value of a required text member: `REQUIRED` citing `requirement` when absent, then
-    /// the constructor `new` on the text (empty after trimming: `REQUIRED` citing FR-PLT-006).
+    /// The value of a required text member: `REQUIRED` citing `required` when absent, then
+    /// the constructor `new` on the text, a refusal citing `rule`, the requirement of the
+    /// field's rule (empty after trimming: `REQUIRED` citing FR-PLT-006).
     pub fn text<T>(
         &mut self,
         field: &'static str,
         value: Option<&str>,
         new: impl FnOnce(&str) -> Result<T, ValueError>,
-        requirement: &'static str,
+        required: &'static str,
+        rule: &'static str,
     ) -> Option<T> {
-        let value = self.required(field, value, requirement)?;
-        self.check(field, new(value), requirement)
+        let value = self.required(field, value, required)?;
+        self.check(field, new(value), rule)
     }
 
     /// The value of an optional text member of a creation: absent or empty after trimming is

@@ -358,7 +358,13 @@ where
     ) -> Result<ReleaseView, BusinessError> {
         let name = project_path(project)?;
         let mut fields = Fields::new();
-        let release_name = fields.text("name", input.name.as_deref(), Name200::new, "FR-REL-011");
+        let release_name = fields.text(
+            "name",
+            input.name.as_deref(),
+            Name200::new,
+            "FR-REL-011",
+            "FR-REL-021",
+        );
         let desc = fields.optional("desc", input.desc.as_deref(), LongText::new, "FR-REL-021");
         let plandt = fields.date("plandt", input.plandt.as_deref(), "FR-REL-017");
         if input.releaseddt.is_some() {

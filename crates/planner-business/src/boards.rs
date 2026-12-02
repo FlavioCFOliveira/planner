@@ -754,7 +754,13 @@ where
         input: &NewBoardInput,
     ) -> Result<Board, BusinessError> {
         let mut fields = Fields::new();
-        let board_name = fields.text("name", input.name.as_deref(), Name200::new, "FR-KBN-022");
+        let board_name = fields.text(
+            "name",
+            input.name.as_deref(),
+            Name200::new,
+            "FR-KBN-022",
+            "FR-KBN-022",
+        );
         fields.finish()?;
         let board_name =
             board_name.ok_or_else(|| internal("board input accepted without a name"))?;

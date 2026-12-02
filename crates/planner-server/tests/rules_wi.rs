@@ -162,7 +162,7 @@ async fn fr_wi_001_to_006_and_025_kinds_ids_and_mandatory_fields() {
 
     let mut long = new_wi("task", None);
     long.title = Some("é".repeat(201));
-    // The requirement cited at creation is the subject of the ignored test below.
+    // The requirement cited at creation is the subject of the test below.
     assert_field(env.create(caller, &long).await, "title", FieldCode::TooLong);
     long.title = Some("é".repeat(200));
     let id = env.create(caller, &long).await.expect("200 code points");
@@ -178,9 +178,8 @@ async fn fr_wi_001_to_006_and_025_kinds_ids_and_mandatory_fields() {
 
 /// FR-WI-025, web-api.md › Field-error codes ("the requirement of the field's rule"): a
 /// 201-character title at creation is `TOO_LONG` citing FR-WI-025, as the update does.
-/// FINDING (#117): the creation cites FR-WI-005, the mandatory-field rule.
+/// Regression for the FINDING on #117 (fixed by #187).
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "FINDING #117: creation cites FR-WI-005 for a too-long title"]
 async fn fr_wi_025_too_long_title_at_creation_cites_fr_wi_025() {
     let env = Env::start().await;
     let mut long = new_wi("task", None);

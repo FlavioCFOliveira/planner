@@ -277,8 +277,20 @@ impl NewItem {
     fn parse(input: &NewWorkItemInput) -> Result<Self, BusinessError> {
         let mut fields = Fields::new();
         let kind = kind_input(&mut fields, input.kind.as_deref());
-        let title = fields.text("title", input.title.as_deref(), Title::new, "FR-WI-005");
-        let desc = fields.text("desc", input.desc.as_deref(), LongText::new, "FR-WI-005");
+        let title = fields.text(
+            "title",
+            input.title.as_deref(),
+            Title::new,
+            "FR-WI-005",
+            "FR-WI-025",
+        );
+        let desc = fields.text(
+            "desc",
+            input.desc.as_deref(),
+            LongText::new,
+            "FR-WI-005",
+            "FR-WI-025",
+        );
         let planstart = fields.date("planstart", input.planstart.as_deref(), "FR-WI-011");
         let planend = fields.date("planend", input.planend.as_deref(), "FR-WI-011");
         let starteddt = fields.date_time("starteddt", input.starteddt.as_deref(), "FR-WI-012");

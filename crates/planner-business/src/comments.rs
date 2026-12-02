@@ -307,7 +307,13 @@ where
         let wiid = work_item_path(work_item_id)?;
         let mut fields = Fields::new();
         let kind = kind_input(&mut fields, input.kind.as_deref());
-        let text = fields.text("text", input.text.as_deref(), LongText::new, "FR-CMT-005");
+        let text = fields.text(
+            "text",
+            input.text.as_deref(),
+            LongText::new,
+            "FR-CMT-005",
+            "FR-CMT-012",
+        );
         fields.finish()?;
         let (Some(kind), Some(text)) = (kind, text) else {
             return Err(internal("comment input accepted without a value"));

@@ -300,9 +300,8 @@ async fn fr_spr_002_003_014_to_018_024_sprint_fields_names_and_audit() {
 
 /// FR-SPR-024, FR-REL-021, web-api.md › Field-error codes ("the requirement of the field's
 /// rule"): a 201-character name at creation is `TOO_LONG` citing the length rule.
-/// FINDING (#118): the creation cites the mandatory-field rule (FR-SPR-003, FR-REL-011).
+/// Regression for the FINDING on #118 (fixed by #187).
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "FINDING #118: creation cites FR-SPR-003 / FR-REL-011 for a too-long name"]
 async fn fr_spr_024_fr_rel_021_too_long_name_at_creation_cites_the_length_rule() {
     let env = Env::start().await;
     let long = "x".repeat(201);

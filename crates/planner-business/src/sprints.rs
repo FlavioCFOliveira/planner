@@ -319,7 +319,13 @@ where
     ) -> Result<SprintView, BusinessError> {
         let name = project_path(project)?;
         let mut fields = Fields::new();
-        let sprint_name = fields.text("name", input.name.as_deref(), Name200::new, "FR-SPR-003");
+        let sprint_name = fields.text(
+            "name",
+            input.name.as_deref(),
+            Name200::new,
+            "FR-SPR-003",
+            "FR-SPR-024",
+        );
         let goal = fields.optional("goal", input.goal.as_deref(), LongText::new, "FR-SPR-024");
         let startdt = fields.required_date(
             "startdt",
