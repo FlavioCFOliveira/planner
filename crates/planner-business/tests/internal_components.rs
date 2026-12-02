@@ -651,6 +651,7 @@ async fn permission_check_token_refusals_fr_auth_010_011_026() {
 // =============================================================================================
 
 #[test]
+#[allow(clippy::too_many_lines, reason = "one table row per domain refusal")]
 fn entity_refusal_maps_each_rule_to_its_code_and_requirement() {
     use planner_domain::ids::ProjectId;
     let cases: Vec<(EntityError, Code, &str)> = vec![

@@ -35,8 +35,10 @@ use planner_business_contracts::error::{BusinessError, Code, FieldCode};
 use planner_data::capabilities::{
     CentralScope, ICreateRepository, IReadRepository, IUpdateRepository,
 };
+use planner_data::error::DataError;
 use planner_data::migrator::{CatalogueDescription, MigrationChecksum, MigrationDescription};
 use planner_data::page::{Order, PageRequest};
+use planner_data::photo_store::{IPhotoStore, PhotoFile, PhotoFileName};
 use planner_data::provisioner::IProjectProvisioner;
 use planner_data::repositories::{CentralAuditLogFilter, ProjectAuditLogFilter};
 use planner_domain::entities::{
@@ -48,7 +50,8 @@ use planner_domain::enums::{
 use planner_domain::ids::{ProjectId, TokenId, UserId};
 use planner_domain::time::UtcDateTime;
 use planner_domain::values::{
-    CliDeviceId, ExpiryDays, IdpSubject, Name200, ProjectName, SessionIdHash, TokenSecretHash,
+    CliDeviceId, ExpiryDays, IdpSubject, Name200, PhotoKey, ProjectName, SessionIdHash,
+    TokenSecretHash,
 };
 use planner_testkit::ControlledClock;
 use planner_testkit::fakes::{
@@ -160,6 +163,74 @@ impl IIdentityProvider for FakeIdp {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Recording photo store (architecture.md, User photo storage, Replacement order)
+// ---------------------------------------------------------------------------------------------
+
+/// One call of the Identity unit to its photo store, with the `photo_key` of every user as
+/// committed at the time of the call (to observe the order write → touch → commit).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PhotoCall {
+    pub op: &'static str,
+    pub key: Option<PhotoKey>,
+    pub committed_keys: Vec<Option<PhotoKey>>,
+}
+
+/// An `IPhotoStore` that records each call and delegates to the testkit's `FakePhotoStore`.
+#[derive(Debug, Clone)]
+pub struct RecordingPhotoStore {
+    inner: FakePhotoStore,
+    users: FakeUserRepository,
+    calls: Arc<Mutex<Vec<PhotoCall>>>,
+}
+
+impl RecordingPhotoStore {
+    async fn record(&self, op: &'static str, key: Option<PhotoKey>) {
+        let mut committed_keys = Vec::new();
+        for id in 1..=16 {
+            let id = UserId::new(id).expect("id");
+            if let Some(user) = self.users.get(None, &CentralScope, &id).await.expect("get") {
+                committed_keys.push(user.photo);
+            }
+        }
+        self.calls
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(PhotoCall {
+                op,
+                key,
+                committed_keys,
+            });
+    }
+}
+
+impl IPhotoStore for RecordingPhotoStore {
+    async fn write(&self, key: &PhotoKey, content: &[u8]) -> Result<(), DataError> {
+        self.record("write", Some(*key)).await;
+        self.inner.write(key, content).await
+    }
+
+    async fn read(&self, key: &PhotoKey) -> Result<Option<Vec<u8>>, DataError> {
+        self.record("read", Some(*key)).await;
+        self.inner.read(key).await
+    }
+
+    async fn touch(&self, key: &PhotoKey) -> Result<bool, DataError> {
+        self.record("touch", Some(*key)).await;
+        self.inner.touch(key).await
+    }
+
+    async fn list(&self) -> Result<Vec<PhotoFile>, DataError> {
+        self.record("list", None).await;
+        self.inner.list().await
+    }
+
+    async fn delete(&self, name: &PhotoFileName) -> Result<bool, DataError> {
+        self.record("delete", None).await;
+        self.inner.delete(name).await
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
 // The wired fakes
 // ---------------------------------------------------------------------------------------------
 
@@ -200,7 +271,8 @@ pub type Projects = ProjectService<
     FakeProjectProvisioner,
 >;
 pub type Access = AccessService<B, FakeDataSource, TestClock, Central>;
-pub type Identity = IdentityService<B, FakeDataSource, TestClock, Central, FakeIdp, FakePhotoStore>;
+pub type Identity =
+    IdentityService<B, FakeDataSource, TestClock, Central, FakeIdp, RecordingPhotoStore>;
 pub type Authentication = AuthenticationService<B, FakeDataSource, TestClock, Central>;
 pub type WorkItems = WorkItemService<B, FakeDataSource, TestClock, Central, ProjectRepos>;
 pub type Comments = CommentService<B, FakeDataSource, TestClock, Central, ProjectRepos>;
@@ -254,6 +326,8 @@ pub struct World {
     pub project_audit: FakeProjectAuditLogRepository,
     pub provisioner: FakeProjectProvisioner,
     pub photos: FakePhotoStore,
+    /// The calls of the Identity unit to its photo store, in order (see [`RecordingPhotoStore`]).
+    pub photo_calls: Arc<Mutex<Vec<PhotoCall>>>,
     pub idp: FakeIdp,
     pub guard: FakeInstanceGuard,
     pub migrator: FakeSchemaMigrator,
@@ -310,6 +384,7 @@ impl World {
             project_audit: FakeProjectAuditLogRepository::new(&data),
             provisioner: FakeProjectProvisioner::new(&data, project.clone()),
             photos: FakePhotoStore::new(),
+            photo_calls: Arc::default(),
             idp: FakeIdp::default(),
             guard: FakeInstanceGuard::new(),
             migrator: FakeSchemaMigrator::new(&data, central, project),
@@ -377,7 +452,11 @@ impl World {
             self.clock(),
             self.central(),
             Arc::new(self.idp.clone()),
-            Arc::new(self.photos.clone()),
+            Arc::new(RecordingPhotoStore {
+                inner: self.photos.clone(),
+                users: self.users.clone(),
+                calls: Arc::clone(&self.photo_calls),
+            }),
             IdpSubject::new(FIRST_ADMIN_SUB).expect("valid sub"),
             ABSOLUTE,
         )
@@ -711,6 +790,12 @@ pub fn grant(project: ProjectId, level: TokenLevel) -> TokenGrant {
 // ---------------------------------------------------------------------------------------------
 // Assertions
 // ---------------------------------------------------------------------------------------------
+
+/// Asserts `items` is empty, showing them otherwise.
+#[track_caller]
+pub fn assert_empty<T: std::fmt::Debug>(items: &[T]) {
+    assert!(items.is_empty(), "expected nothing, got {items:?}");
+}
 
 /// Asserts `result` is an error with `code`.
 #[track_caller]
