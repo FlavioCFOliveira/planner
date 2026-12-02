@@ -1387,7 +1387,9 @@ where
         .into());
     }
     // FR-WI-023: X on `project_settings` (id 1) serialises the link insertions of the project,
-    // so two concurrent inserts (A→B, B→A) cannot both pass the reachability check.
+    // so two concurrent inserts (A→B, B→A) cannot both pass the reachability check, which is a
+    // locking read: a plain one would read the snapshot opened by the permission check, before
+    // the wait for this lock, and miss a link committed meanwhile (L7).
     project_settings::get_locked::<B, P::Settings>(
         repositories.settings(),
         &mut *tx,
@@ -1397,12 +1399,12 @@ where
     )
     .await?
     .ok_or_else(|| internal("an active project has no project_settings row"))?;
-    let cycle = calls::is_reachable::<B, P::Blockings>(
+    let cycle = calls::lock_is_reachable::<B, P::Blockings>(
         repositories.blockings(),
         &mut *tx,
         name,
-        blocked,
-        issue,
+        (blocked, issue),
+        LockMode::Shared,
     )
     .await?;
     if cycle {

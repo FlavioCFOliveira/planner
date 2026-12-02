@@ -978,6 +978,16 @@ impl ITokenGrantRepository<FakeBackend> for FakeTokenGrantRepository {
                 .collect())
         })
     }
+
+    async fn lock_tokens_on_project(
+        &self,
+        tx: &mut Tx<'_>,
+        project: ProjectId,
+        _: LockMode,
+    ) -> Result<Vec<TokenId>, DataError> {
+        // The fakes do not model locks: a locking read is a plain read (module documentation).
+        self.list_tokens_on_project(Some(tx), project).await
+    }
 }
 
 // --- sessions --------------------------------------------------------------------------------

@@ -253,6 +253,16 @@ pub trait ITokenGrantRepository<B: IDataBackend>:
         tx: Option<&mut B::Tx<'_>>,
         project: ProjectId,
     ) -> impl Future<Output = Result<Vec<TokenId>, DataError>> + Send;
+
+    /// [`ITokenGrantRepository::list_tokens_on_project`] as a locking read: the grants on
+    /// `project` locked with `mode`, current whatever the transaction's snapshot
+    /// (data-integrity-and-concurrency.md L7). Returns their tokens in ascending id.
+    fn lock_tokens_on_project(
+        &self,
+        tx: &mut B::Tx<'_>,
+        project: ProjectId,
+        mode: LockMode,
+    ) -> impl Future<Output = Result<Vec<TokenId>, DataError>> + Send;
 }
 
 // --- sessions --------------------------------------------------------------------------------
@@ -516,6 +526,18 @@ pub trait IBlockingRepository<B: IDataBackend>:
         from: WorkItemId,
         to: WorkItemId,
     ) -> impl Future<Output = Result<bool, DataError>> + Send;
+
+    /// [`IBlockingRepository::is_reachable`] as a locking read: every link followed is locked
+    /// with `mode`, so the answer is current whatever the transaction's snapshot
+    /// (data-integrity-and-concurrency.md L7; FR-WI-023).
+    fn lock_is_reachable(
+        &self,
+        tx: &mut B::Tx<'_>,
+        project: &ProjectName,
+        from: WorkItemId,
+        to: WorkItemId,
+        mode: LockMode,
+    ) -> impl Future<Output = Result<bool, DataError>> + Send;
 }
 
 // --- tags ------------------------------------------------------------------------------------
@@ -719,9 +741,20 @@ pub trait IBoardCardRepository<B: IDataBackend>:
         column: BoardColumnId,
     ) -> impl Future<Output = Result<Option<u32>, DataError>> + Send;
 
+    /// [`IBoardCardRepository::max_position`] as a locking read: the column's last cards are
+    /// locked with `mode`, so the maximum is current whatever the transaction's snapshot
+    /// (data-integrity-and-concurrency.md L7; FR-KBN-021).
+    fn lock_max_position(
+        &self,
+        tx: &mut B::Tx<'_>,
+        project: &ProjectName,
+        column: BoardColumnId,
+        mode: LockMode,
+    ) -> impl Future<Output = Result<Option<u32>, DataError>> + Send;
+
     /// Inserts a card in `column` for each of `wiids`, in order, at `first_position`,
     /// `first_position + 1`, … (FR-KBN-021). The business layer computes `first_position` from
-    /// [`IBoardCardRepository::max_position`] under the X lock on the column (R6).
+    /// [`IBoardCardRepository::lock_max_position`] under the X lock on the column (R6, L7).
     fn append(
         &self,
         tx: Option<&mut B::Tx<'_>>,

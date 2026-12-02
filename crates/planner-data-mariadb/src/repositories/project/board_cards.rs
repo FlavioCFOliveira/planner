@@ -246,6 +246,31 @@ impl IBoardCardRepository<MariaDb> for BoardCardRepository {
         )
     }
 
+    async fn lock_max_position(
+        &self,
+        tx: &mut Tx<'_>,
+        project: &ProjectName,
+        column: BoardColumnId,
+        mode: LockMode,
+    ) -> Result<Option<u32>, DataError> {
+        validation::check(
+            &validation::project::BOARD_CARDS,
+            "column_id",
+            Value::Unsigned(u64::from(column.get())),
+        )?;
+        let db = project_database(project);
+        let lock = mapping::lock_clause(mode);
+        // `ix_board_cards_order`, as `max_position`; the locking read reads the latest version
+        // of the entries it visits, not the transaction's snapshot (L7, [S95]).
+        sqlx::query_scalar::<_, Option<u32>>(AssertSqlSafe(format!(
+            "SELECT MAX(t.`position`) FROM {db}.`board_cards` AS t WHERE t.`column_id` = ? {lock}"
+        )))
+        .bind(column.get())
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(crate::error_map::map_error)
+    }
+
     async fn append(
         &self,
         mut tx: Option<&mut Tx<'_>>,

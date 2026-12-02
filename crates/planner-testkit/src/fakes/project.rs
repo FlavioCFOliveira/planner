@@ -795,6 +795,18 @@ impl IBlockingRepository<FakeBackend> for FakeBlockingRepository {
             Ok(reached.contains(&to))
         })
     }
+
+    async fn lock_is_reachable(
+        &self,
+        tx: &mut Tx<'_>,
+        project: &ProjectName,
+        from: WorkItemId,
+        to: WorkItemId,
+        _: LockMode,
+    ) -> Result<bool, DataError> {
+        // The fakes do not model locks: a locking read is a plain read (module documentation).
+        self.is_reachable(Some(tx), project, from, to).await
+    }
 }
 
 // --- tags ------------------------------------------------------------------------------------
@@ -1665,6 +1677,17 @@ impl IBoardCardRepository<FakeBackend> for FakeBoardCardRepository {
                 .map(BoardCard::position)
                 .max())
         })
+    }
+
+    async fn lock_max_position(
+        &self,
+        tx: &mut Tx<'_>,
+        project: &ProjectName,
+        column: BoardColumnId,
+        _: LockMode,
+    ) -> Result<Option<u32>, DataError> {
+        // The fakes do not model locks: a locking read is a plain read (module documentation).
+        self.max_position(Some(tx), project, column).await
     }
 
     async fn append(

@@ -37,7 +37,7 @@ use planner_business_contracts::dto::{
     CardMoveInput, NewBoardInput, NewMemberInput, NewSprintInput, NewTagInput, NewWorkItemInput,
     PageInput, WorkItemListInput,
 };
-use planner_business_contracts::error::BusinessError;
+use planner_business_contracts::error::{BusinessError, ErrorKind};
 use planner_business_contracts::services::access::IAccessService;
 use planner_business_contracts::services::boards::IBoardService;
 use planner_business_contracts::services::identity::IIdentityService;
@@ -449,7 +449,6 @@ async fn two_closes_of_a_sprint_race() {
 /// FR-WI-023: the links x→y and y→x added concurrently: one is added, the other is refused
 /// with `WI_BLOCKING_CYCLE`; exactly one link exists.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "defect, FINDING #702 on task #122: both reverse links are added (plain reachability read after the lock)"]
 async fn reverse_blocking_links_race() {
     let world = World::start().await;
     let items = world.server.services().work_items();
@@ -572,7 +571,6 @@ async fn close_vs_child_create_race() {
 /// FR-KBN-021: four Work Items created concurrently all enter the `open` column of every board,
 /// each at its own position; the cards match the board contents.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "defect, FINDING #701 on task #122: concurrent appends share a position (plain MAX read after the lock)"]
 async fn card_append_in_one_column_race() {
     let world = World::start().await;
     let direct = Direct::open(&world.server).await;
@@ -770,9 +768,8 @@ async fn role_removal_vs_write_race() {
 /// Permission check in writes (FR-IDN-014, U 2026-12-02): a user deactivated while writing with
 /// their token: the deactivation succeeds; the write succeeds (it came first) or is refused
 /// (the deactivation came first). The deactivation also revokes the token, so the refused
-/// write meets a deactivated user and a revoked token; the code answers `TOKEN_REVOKED` (the
-/// token is checked first), and the specification does not say which of `TOKEN_REVOKED` and
-/// `FORBIDDEN` wins: both are accepted here until it does (open question, task #122).
+/// write meets a deactivated user and a revoked token: credential checks come before user
+/// checks, so it is refused 401 `TOKEN_REVOKED` (user decision 2026-12-02, DECISION on #122).
 #[tokio::test(flavor = "multi_thread")]
 async fn deactivation_vs_write_with_token_race() {
     let world = World::start().await;
@@ -800,8 +797,11 @@ async fn deactivation_vs_write_with_token_race() {
             "deactivation vs write",
             i,
             pair,
-            &[("ok", "ok"), ("ok", "FORBIDDEN"), ("ok", "TOKEN_REVOKED")],
+            &[("ok", "ok"), ("ok", "TOKEN_REVOKED")],
         );
+        if let Err(error) = &b {
+            assert_eq!(error.kind(), ErrorKind::Unauthenticated, "#{i}: 401");
+        }
         tally.add(pair.0, pair.1);
     }
     tally.report("deactivation_vs_write_with_token", counts.finish());

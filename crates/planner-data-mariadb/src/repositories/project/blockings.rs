@@ -228,4 +228,36 @@ impl IBlockingRepository<MariaDb> for BlockingRepository {
         )?;
         Ok(found.is_some())
     }
+
+    async fn lock_is_reachable(
+        &self,
+        tx: &mut Tx<'_>,
+        project: &ProjectName,
+        from: WorkItemId,
+        to: WorkItemId,
+        mode: LockMode,
+    ) -> Result<bool, DataError> {
+        check("blocker_id", from)?;
+        check("blocked_id", to)?;
+        let db = project_database(project);
+        let lock = mapping::lock_clause(mode);
+        // The query of `is_reachable` with a locking clause on each member of the `UNION`: one
+        // on the outer `SELECT` would apply to the derived table `reach` only, and its base-table
+        // reads would stay consistent reads of the snapshot (local test on MariaDB 11.8.9,
+        // 2026-12-02). Each step is then a locking read of the latest version (L7, [S95]).
+        let found: Option<i64> = sqlx::query_scalar(AssertSqlSafe(format!(
+            "WITH RECURSIVE reach (id) AS ( \
+               (SELECT b.`blocked_id` FROM {db}.`blockings` AS b WHERE b.`blocker_id` = ? {lock}) \
+               UNION \
+               (SELECT b.`blocked_id` FROM {db}.`blockings` AS b \
+                JOIN reach AS r ON b.`blocker_id` = r.id {lock}) \
+             ) SELECT 1 FROM reach WHERE id = ? LIMIT 1"
+        )))
+        .bind(from.get())
+        .bind(to.get())
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(crate::error_map::map_error)?;
+        Ok(found.is_some())
+    }
 }

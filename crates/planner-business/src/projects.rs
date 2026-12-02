@@ -290,11 +290,14 @@ where
                     )
                     .await?;
                     // Grants are fixed at issue and removed only by this deletion, which holds
-                    // X on the `projects` row (data-integrity-and-concurrency.md).
-                    let tokens = calls::tokens_on_project::<B, R::TokenGrants>(
+                    // X on the `projects` row (data-integrity-and-concurrency.md). Read with a
+                    // locking read: the snapshot opened by the name lookup predates the wait
+                    // for that lock, during which a token issue may commit a grant (L7).
+                    let tokens = calls::lock_tokens_on_project::<B, R::TokenGrants>(
                         central.token_grants(),
                         &mut tx,
                         project.id,
+                        LockMode::Shared,
                     )
                     .await?;
                     let mut audit = AuditWriter::for_caller(caller);

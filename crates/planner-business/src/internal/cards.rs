@@ -9,8 +9,8 @@
 //! (create, column add and remove, card move). A Work Item deletion needs no call: the foreign
 //! keys cascade its cards.
 //!
-//! A card entering a column is appended at `MAX(position) + 1`, read under the X lock on the
-//! column's `board_columns` row; a next position above 4,294,967,295 (`INT UNSIGNED`) is
+//! A card entering a column is appended at `MAX(position) + 1`, read with a locking read (L7)
+//! under the X lock on the column's `board_columns` row; a next position above 4,294,967,295 (`INT UNSIGNED`) is
 //! refused with `KBN_POSITION_EXHAUSTED` (FR-KBN-021). A card leaving a column has its row
 //! deleted; the other cards keep their positions. Simultaneous entries are appended in
 //! ascending Work Item id. Automatic placement records no audit entry (FR-KBN-015,
@@ -535,7 +535,12 @@ impl<'a, BR, CR, KR, TR, WR> CardMaintenance<'a, BR, CR, KR, TR, WR> {
 
     /// Appends `wiids`, in order, to the bottom of `column`, whose X lock the caller holds:
     /// from `MAX(position) + 1` on, refused when a position would exceed [`MAX_POSITION`]
-    /// (FR-KBN-021).
+    /// (FR-KBN-021). `MAX(position)` is a locking read (L7): a plain one would read the snapshot
+    /// opened by the permission check, before the wait for the column lock, and miss the cards
+    /// appended meanwhile. S suffices, as the X lock on the column already excludes every other
+    /// writer of its cards, and S on the covering `ix_board_cards_order` entries reads them
+    /// current without the snapshot conflict (1020) a locking read of the clustered rows raises
+    /// (local test on MariaDB 11.8.9, 2026-12-02).
     async fn append<B>(
         &self,
         tx: &mut B::Tx<'_>,
@@ -552,7 +557,7 @@ impl<'a, BR, CR, KR, TR, WR> CardMaintenance<'a, BR, CR, KR, TR, WR> {
         }
         let max = self
             .cards
-            .max_position(Some(&mut *tx), project, column)
+            .lock_max_position(&mut *tx, project, column, LockMode::Shared)
             .await
             .on(board_cards::TABLE)?;
         let first = first_position(max, wiids.len())?;

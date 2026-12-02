@@ -57,17 +57,17 @@ where
     }
 }
 
-/// `IBlockingRepository::is_reachable` in `tx` (FR-WI-023).
+/// `IBlockingRepository::lock_is_reachable` (FR-WI-023; L7).
 #[expect(
     clippy::manual_async_fn,
     reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
 )]
-pub fn is_reachable<'a, B, R>(
+pub fn lock_is_reachable<'a, B, R>(
     repository: &'a R,
     tx: &'a mut B::Tx<'_>,
     project: &'a ProjectName,
-    from: WorkItemId,
-    to: WorkItemId,
+    (from, to): (WorkItemId, WorkItemId),
+    mode: LockMode,
 ) -> impl Future<Output = Result<bool, OpError>> + Send + 'a
 where
     B: IDataBackend,
@@ -75,7 +75,7 @@ where
 {
     async move {
         repository
-            .is_reachable(Some(tx), project, from, to)
+            .lock_is_reachable(tx, project, from, to, mode)
             .await
             .on(blockings::TABLE)
     }
@@ -540,15 +540,16 @@ where
     }
 }
 
-/// `ITokenGrantRepository::list_tokens_on_project` in `tx`.
+/// `ITokenGrantRepository::lock_tokens_on_project` (FR-AUD-014; L7).
 #[expect(
     clippy::manual_async_fn,
     reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
 )]
-pub fn tokens_on_project<'a, B, R>(
+pub fn lock_tokens_on_project<'a, B, R>(
     repository: &'a R,
     tx: &'a mut B::Tx<'_>,
     project: ProjectId,
+    mode: LockMode,
 ) -> impl Future<Output = Result<Vec<TokenId>, OpError>> + Send + 'a
 where
     B: IDataBackend,
@@ -556,7 +557,7 @@ where
 {
     async move {
         repository
-            .list_tokens_on_project(Some(tx), project)
+            .lock_tokens_on_project(tx, project, mode)
             .await
             .on(token_grants::TABLE)
     }
