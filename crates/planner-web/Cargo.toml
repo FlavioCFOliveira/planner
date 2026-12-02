@@ -19,6 +19,7 @@ askama.workspace = true
 axum.workspace = true
 tracing.workspace = true
 rand.workspace = true
+governor.workspace = true
 
 [dev-dependencies]
 insta.workspace = true
