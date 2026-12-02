@@ -27,6 +27,10 @@
 //! | `/projects/{p}/workitems/{id}/reopen` | POST |
 //! | `/projects/{p}/workitems/{id}/tags/{tag_id}` | PUT, DELETE |
 //! | `/projects/{p}/workitems/{id}/blocks/{blocked_id}` | PUT, DELETE |
+//! | `/projects/{p}/workitems/{id}/comments` | GET, POST |
+//! | `/projects/{p}/comments/{id}` | GET, PATCH, DELETE |
+//! | `/projects/{p}/tags` | GET, POST |
+//! | `/projects/{p}/tags/{id}` | GET, PATCH, DELETE |
 //! | `/users/{id}` | GET |
 //! | `/users/{id}/photo` | GET |
 
@@ -36,9 +40,11 @@ use axum::Router;
 use planner_business_contracts::services::registry::IServices;
 
 pub mod auth;
+pub mod comments;
 pub mod convert;
 pub mod extract;
 pub mod projects;
+pub mod tags;
 pub mod users;
 pub mod work_items;
 
@@ -53,6 +59,8 @@ pub fn routes<S: IServices>() -> Router<Arc<S>> {
         Router::new()
             .merge(projects::routes::<S>())
             .merge(users::routes::<S>())
-            .merge(work_items::routes::<S>()),
+            .merge(work_items::routes::<S>())
+            .merge(comments::routes::<S>())
+            .merge(tags::routes::<S>()),
     )
 }

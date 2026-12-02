@@ -6,9 +6,11 @@
 
 use planner_api_types::dto::{self as api, User};
 use planner_api_types::pagination::Page;
-use planner_business_contracts::dto::{ResultPage, UserRef, WorkItemDetail};
+use planner_business_contracts::dto::{CommentView, ResultPage, UserRef, WorkItemDetail};
 use planner_domain::entities::{Tag, WorkItem};
-use planner_domain::ids::{ProjectId, ProjectRoleId, ReleaseId, SprintId, WorkItemId};
+use planner_domain::ids::{
+    CommentId, ProjectId, ProjectRoleId, ReleaseId, SprintId, TagId, WorkItemId,
+};
 use planner_domain::time::{UtcDate, UtcDateTime};
 
 /// An id that is the key of a keyset list: its value as the `next` cursor (web-api.md W3).
@@ -27,7 +29,7 @@ macro_rules! page_cursor {
     };
 }
 
-page_cursor!(ProjectId, ProjectRoleId, WorkItemId);
+page_cursor!(ProjectId, ProjectRoleId, WorkItemId, CommentId, TagId);
 
 /// `{"items", "next"}` of a service page, each item mapped with `item` (web-api.md
 /// Pagination).
@@ -115,6 +117,21 @@ pub fn work_item_detail(detail: &WorkItemDetail) -> api::WorkItemDetail {
         tags: detail.tags.iter().map(tag).collect(),
         blocked_by: detail.blocked_by.iter().map(|id| id.get()).collect(),
         blocks: detail.blocks.iter().map(|id| id.get()).collect(),
+    }
+}
+
+/// A comment with its author (comments.md, Inputs / Outputs; FR-CMT-011).
+#[must_use]
+pub fn comment(view: CommentView) -> api::Comment {
+    let comment = &view.comment;
+    api::Comment {
+        id: comment.id.get(),
+        wiid: comment.wiid().get(),
+        kind: comment.kind().as_db_str().to_owned(),
+        text: comment.text().as_str().to_owned(),
+        author: user(view.author),
+        createddt: datetime(comment.createddt()),
+        editeddt: comment.editeddt().map(datetime),
     }
 }
 
