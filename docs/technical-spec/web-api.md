@@ -254,7 +254,7 @@ Level and role: **R**, **W** and the roles as in the [resource map](#resource-ma
 | `/projects/{p}/workitems/{id}/edit` | GET | fragment: edit form | W | FR-WI-022 |
 | `/projects/{p}/workitems/{id}/close`, `/reopen` | POST | fragment: Work Item | W | FR-WI-007, FR-WI-008 |
 | `/projects/{p}/workitems/{id}/tags/{tag_id}` | PUT, DELETE | fragment: the Work Item's tags | W | FR-TAG-005, FR-TAG-006 |
-| `/projects/{p}/workitems/{id}/blocks/{blocked_id}` | PUT, DELETE | fragment: the Work Item's blocking links | W | FR-WI-009, FR-WI-017, FR-WI-023 |
+| `/projects/{p}/workitems/{id}/blocks/{blocked_id}` | PUT, DELETE (`shown`) | fragment: the blocking links of the Work Item named by `shown` ([below](#website-routes)) | W | FR-WI-009, FR-WI-017, FR-WI-023 |
 | `/projects/{p}/workitems/{id}/comments` | GET (`after`, `limit`) / POST | fragment: comment page / fragment: comment | R / W | FR-CMT-002, FR-CMT-004 |
 | `/projects/{p}/workitems/{id}/comments/new` | GET | fragment: comment form | W | FR-CMT-004, FR-CMT-005 |
 | `/projects/{p}/comments/{id}` | GET / PATCH, DELETE | fragment: comment | R / W per [resource map](#resource-map) | FR-CMT-006, FR-CMT-007, FR-CMT-010 |
@@ -308,6 +308,8 @@ Level and role: **R**, **W** and the roles as in the [resource map](#resource-ma
 Applying a tag: one `hx-put` button per project tag not yet applied to the Work Item, each with its own `…/tags/{tag_id}` URL; no `<select>`, no script. (U, 2026-12-01)
 
 Creating a blocking link: the form carries the URL template of `PUT /projects/{p}/workitems/{id}/blocks/{blocked_id}` in a `data-*` attribute; `planner.js` substitutes the typed Work Item id (as `{id}` when the Work Item shown is the blocked one, as `{blocked_id}` otherwise) and sends the `PUT` with the `X-CSRF-Token` header. The API path is kept. (U, 2026-12-01)
+
+Blocking-link requests: each `PUT` and `DELETE` on `/projects/{p}/workitems/{id}/blocks/{blocked_id}` carries `shown=<id>`, the id of the Work Item displayed on the page: in the query string for `DELETE`; as a form field or in the query string for `PUT`. The response is that Work Item's blocking-links fragment. A request whose `shown` is missing or names neither `{id}` nor `{blocked_id}` is refused with 400 `INVALID_REQUEST` by the presentation ([layered-architecture.md](layered-architecture.md) P6), without calling the business layer. (U, 2026-12-02)
 
 ## User search
 
