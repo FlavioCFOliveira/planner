@@ -1,0 +1,1391 @@
+//! Rule tests of tags, comments and Kanban boards through the real server (testing.md ›
+//! Integration tests, Rules and Board pages; tags.md, comments.md, kanban-boards.md; web-api.md ›
+//! Business-rule codes, Board column pages; data-integrity-and-concurrency.md › Tag deletion,
+//! Board card maintenance).
+//!
+//! The tests call the `IServices` the production container builds, against MariaDB; the
+//! interface cases go over HTTP with a token. Stored card positions are read with the testkit
+//! fixtures (`board_cards`). Every test name cites the requirements it proves.
+
+#![allow(
+    clippy::too_many_lines,
+    reason = "a rule test walks its acceptance scenarios end to end"
+)]
+
+#[path = "../src/config.rs"]
+#[allow(dead_code)]
+mod config;
+#[path = "../src/container.rs"]
+#[allow(dead_code)]
+mod container;
+#[path = "../src/listener.rs"]
+#[allow(dead_code)]
+mod listener;
+mod rules_support;
+mod support;
+
+use planner_business_contracts::caller::Caller;
+use planner_business_contracts::dto::MemberPatch;
+use planner_business_contracts::dto::{
+    BoardPatch, BoardView, CardMoveInput, CardPageInput, ColumnOrderInput, CommentPatch,
+    CommentView, FilterInput, NewBoardInput, NewCommentInput, NewSprintInput, NewTagInput,
+    TagPatch, WorkItemPatch,
+};
+use planner_business_contracts::error::{BusinessError, Code, FieldCode};
+use planner_business_contracts::services::access::IAccessService;
+use planner_business_contracts::services::boards::IBoardService;
+use planner_business_contracts::services::comments::ICommentService;
+use planner_business_contracts::services::identity::IIdentityService;
+use planner_business_contracts::services::registry::IServices;
+use planner_business_contracts::services::sprints::ISprintService;
+use planner_business_contracts::services::tags::ITagService;
+use planner_business_contracts::services::work_items::IWorkItemService;
+use planner_domain::enums::BoardColumnKind;
+use planner_domain::time::UtcDateTime;
+use rules_support::{
+    Env, PROJECT, assert_code, assert_field, assert_problem, json, keys, named, within,
+};
+use serde_json::json;
+use support::{GrantLevel, Method};
+
+// ---- helpers -------------------------------------------------------------------------------
+
+fn tag_input(name: &str, value: Option<&str>) -> NewTagInput {
+    NewTagInput {
+        name: Some(name.to_owned()),
+        value: value.map(str::to_owned),
+        ..NewTagInput::default()
+    }
+}
+
+async fn create_tag(env: &Env, input: &NewTagInput) -> Result<u16, BusinessError> {
+    env.services()
+        .tags()
+        .create_tag(&env.member.caller, PROJECT, input)
+        .await
+        .map(|tag| tag.id.get())
+}
+
+async fn tag(env: &Env, name: &str) -> u16 {
+    create_tag(env, &tag_input(name, None))
+        .await
+        .unwrap_or_else(|e| panic!("create tag {name}: {e}"))
+}
+
+async fn apply(env: &Env, wi: u32, tag: u16) {
+    env.services()
+        .work_items()
+        .apply_tag(&env.member.caller, PROJECT, wi, tag)
+        .await
+        .unwrap_or_else(|e| panic!("apply tag {tag} to {wi}: {e}"));
+}
+
+async fn tags_of(env: &Env, wi: u32) -> Vec<u16> {
+    let mut tags: Vec<u16> = env.get(wi).await.tags.iter().map(|t| t.id.get()).collect();
+    tags.sort_unstable();
+    tags
+}
+
+async fn create_board(
+    env: &Env,
+    caller: &Caller,
+    name: &str,
+    tags: &[u16],
+) -> Result<u16, BusinessError> {
+    env.services()
+        .boards()
+        .create_board(
+            caller,
+            PROJECT,
+            &NewBoardInput {
+                name: Some(name.to_owned()),
+                tags: tags.to_vec(),
+            },
+        )
+        .await
+        .map(|board| board.id.get())
+}
+
+async fn board(env: &Env, name: &str, tags: &[u16]) -> u16 {
+    create_board(env, &env.owner.caller, name, tags)
+        .await
+        .unwrap_or_else(|e| panic!("create board {name}: {e}"))
+}
+
+async fn view(env: &Env, board: u16, filter: &FilterInput) -> BoardView {
+    env.services()
+        .boards()
+        .get_board(&env.member.caller, PROJECT, board, filter)
+        .await
+        .unwrap_or_else(|e| panic!("get board {board}: {e}"))
+}
+
+/// The column kinds of `board`, in order.
+async fn columns(env: &Env, board: u16) -> Vec<BoardColumnKind> {
+    view(env, board, &FilterInput::default())
+        .await
+        .columns
+        .iter()
+        .map(|c| c.kind)
+        .collect()
+}
+
+/// The column id of `kind` on `board`.
+async fn column(env: &Env, board: u16, kind: BoardColumnKind) -> u16 {
+    view(env, board, &FilterInput::default())
+        .await
+        .columns
+        .iter()
+        .find(|c| c.kind == kind)
+        .unwrap_or_else(|| panic!("no {kind:?} column"))
+        .id
+        .get()
+}
+
+/// The Work Item ids of every column of `board` (first page), by column kind.
+async fn contents(env: &Env, board: u16, filter: &FilterInput) -> Vec<(BoardColumnKind, Vec<u32>)> {
+    view(env, board, filter)
+        .await
+        .columns
+        .iter()
+        .map(|c| {
+            (
+                c.kind,
+                c.cards
+                    .items
+                    .iter()
+                    .map(|card| card.item.id.get())
+                    .collect(),
+            )
+        })
+        .collect()
+}
+
+async fn cards_in(env: &Env, board: u16, kind: BoardColumnKind) -> Vec<u32> {
+    contents(env, board, &FilterInput::default())
+        .await
+        .into_iter()
+        .find(|(k, _)| *k == kind)
+        .map(|(_, ids)| ids)
+        .expect("column present")
+}
+
+async fn move_card(
+    env: &Env,
+    caller: &Caller,
+    board: u16,
+    wi: u32,
+    from: u16,
+    to: u16,
+) -> Result<(), BusinessError> {
+    env.services()
+        .boards()
+        .move_card(
+            caller,
+            PROJECT,
+            board,
+            &CardMoveInput {
+                wiid: Some(wi),
+                from: Some(from),
+                to: Some(to),
+            },
+        )
+        .await
+}
+
+async fn reorder(env: &Env, board: u16, column: u16, wiids: &[u32]) -> Result<(), BusinessError> {
+    env.services()
+        .boards()
+        .reorder_column(
+            &env.member.caller,
+            PROJECT,
+            board,
+            column,
+            &ColumnOrderInput {
+                wiids: wiids.to_vec(),
+            },
+        )
+        .await
+}
+
+async fn positions(env: &Env, column: u16) -> Vec<(u32, u32)> {
+    let mut fixtures = env.server.fixtures().await;
+    let positions = fixtures.card_positions(PROJECT, column).await;
+    fixtures.close().await;
+    positions
+}
+
+async fn comment(
+    env: &Env,
+    caller: &Caller,
+    wi: u32,
+    kind: &str,
+    text: &str,
+) -> Result<CommentView, BusinessError> {
+    env.services()
+        .comments()
+        .create_comment(
+            caller,
+            PROJECT,
+            wi,
+            &NewCommentInput {
+                kind: Some(kind.to_owned()),
+                text: Some(text.to_owned()),
+            },
+        )
+        .await
+}
+
+async fn edit_comment(
+    env: &Env,
+    caller: &Caller,
+    id: u32,
+    text: Option<&str>,
+) -> Result<CommentView, BusinessError> {
+    env.services()
+        .comments()
+        .update_comment(
+            caller,
+            PROJECT,
+            id,
+            &CommentPatch {
+                text: text.map(str::to_owned),
+            },
+        )
+        .await
+}
+
+const OPEN: BoardColumnKind = BoardColumnKind::Open;
+const CLOSED: BoardColumnKind = BoardColumnKind::Closed;
+
+fn tag_column(tag: u16) -> BoardColumnKind {
+    BoardColumnKind::Tag(planner_domain::ids::TagId::new(tag))
+}
+
+// ---- tags ----------------------------------------------------------------------------------
+
+/// FR-TAG-001…004, FR-TAG-007, FR-TAG-008, BR-TAG-002 / `TAG_DUPLICATE`: a second
+/// `prioridade::1-critica` or `frontend` is refused, on creation and on edit; the simple tag
+/// `prioridade` coexists with the scoped ones. FR-TAG-012: `Frontend` and `front end` are
+/// refused. FR-TAG-013, FR-TAG-015: `#F00` is refused, `#ff0000` accepted and returned as
+/// `#FF0000` (W4). FR-TAG-014: a 51-character name is refused, 50 accepted.
+#[tokio::test(flavor = "multi_thread")]
+async fn fr_tag_001_to_004_007_008_012_to_015_tag_values_and_uniqueness() {
+    let env = Env::start().await;
+    let frontend = tag(&env, "frontend").await;
+    let critical = create_tag(&env, &tag_input("prioridade", Some("1-critica")))
+        .await
+        .expect("scoped tag");
+    create_tag(&env, &tag_input("prioridade", Some("2-alta")))
+        .await
+        .expect("a second scoped tag of the same name");
+    let error = assert_code(
+        create_tag(&env, &tag_input("prioridade", Some("1-critica"))).await,
+        Code::TagDuplicate,
+    );
+    assert_eq!(error.requirement(), Some("FR-TAG-007"));
+    assert_code(
+        create_tag(&env, &tag_input("frontend", None)).await,
+        Code::TagDuplicate,
+    );
+    let simple = create_tag(&env, &tag_input("prioridade", None))
+        .await
+        .expect("FR-TAG-008: simple and scoped share the name");
+    let collide = TagPatch {
+        value: Some(Some("1-critica".to_owned())),
+        ..TagPatch::default()
+    };
+    assert_code(
+        env.services()
+            .tags()
+            .update_tag(&env.member.caller, PROJECT, simple, &collide)
+            .await,
+        Code::TagDuplicate,
+    );
+
+    for name in ["Frontend", "front end"] {
+        assert_field(
+            create_tag(&env, &tag_input(name, None)).await,
+            "name",
+            FieldCode::Malformed,
+        );
+    }
+    let mut bad_colour = tag_input("red", None);
+    bad_colour.color = Some("#F00".to_owned());
+    assert_field(
+        create_tag(&env, &bad_colour).await,
+        "color",
+        FieldCode::Malformed,
+    );
+    let mut colour = tag_input("red", None);
+    colour.color = Some("#ff0000".to_owned());
+    let red = create_tag(&env, &colour).await.expect("lower-case colour");
+    assert_field(
+        create_tag(&env, &tag_input(&"a".repeat(51), None)).await,
+        "name",
+        FieldCode::TooLong,
+    );
+    create_tag(&env, &tag_input(&"a".repeat(50), None))
+        .await
+        .expect("50 characters");
+    assert_field(
+        create_tag(&env, &tag_input("x", Some(&"b".repeat(51)))).await,
+        "value",
+        FieldCode::TooLong,
+    );
+
+    // Output over the WEB API: colour in upper case, scoped value separate from the name.
+    let token = env.token(env.member.id, GrantLevel::Read).await;
+    let client = env.server.client();
+    let (status, body) = json(
+        client
+            .api(
+                Method::GET,
+                &format!("/api/v1/projects/{PROJECT}/tags/{red}"),
+                &token,
+            )
+            .send()
+            .await
+            .expect("GET tag"),
+    )
+    .await;
+    assert_eq!(status.as_u16(), 200, "{body}");
+    assert_eq!(body["color"], "#FF0000", "FR-TAG-015, W4: {body}");
+    let (_, body) = json(
+        client
+            .api(
+                Method::GET,
+                &format!("/api/v1/projects/{PROJECT}/tags/{critical}"),
+                &token,
+            )
+            .send()
+            .await
+            .expect("GET tag"),
+    )
+    .await;
+    assert_eq!(
+        (body["name"].as_str(), body["value"].as_str()),
+        (Some("prioridade"), Some("1-critica"))
+    );
+    let (_, body) = json(
+        client
+            .api(
+                Method::GET,
+                &format!("/api/v1/projects/{PROJECT}/tags/{frontend}"),
+                &token,
+            )
+            .send()
+            .await
+            .expect("GET tag"),
+    )
+    .await;
+    assert!(body["value"].is_null(), "a simple tag has no value: {body}");
+
+    env.stop().await;
+}
+
+/// FR-TAG-009, FR-KBN-017: a tag applied to two Work Items and defining a board column is
+/// renamed: both keep it, the column remains. FR-TAG-010, FR-KBN-017, FR-KBN-004, FR-AUD-014: on
+/// deletion it leaves both Work Items and the column goes; the Work Item left with no column tag
+/// returns to `open`, the one with another column tag stays in that column; the audit holds
+/// `delete` `tag`, `modify` `workitem` per Work Item and `modify` `board` per board.
+#[tokio::test(flavor = "multi_thread")]
+async fn fr_tag_009_010_fr_kbn_017_rename_and_delete_a_column_tag() {
+    let env = Env::start().await;
+    let doing = tag(&env, "doing").await;
+    let review = tag(&env, "review").await;
+    let first = env.wi("task", None).await;
+    let second = env.wi("task", None).await;
+    apply(&env, first, doing).await;
+    apply(&env, second, doing).await;
+    apply(&env, second, review).await;
+    let delivery = board(&env, "Delivery", &[doing, review]).await;
+    let other = board(&env, "Other", &[doing]).await;
+
+    let rename = TagPatch {
+        name: Some("in-progress".to_owned()),
+        ..TagPatch::default()
+    };
+    env.services()
+        .tags()
+        .update_tag(&env.member.caller, PROJECT, doing, &rename)
+        .await
+        .expect("rename");
+    assert_eq!(tags_of(&env, first).await, [doing]);
+    assert_eq!(tags_of(&env, second).await, [doing, review]);
+    assert_eq!(
+        columns(&env, delivery).await,
+        [OPEN, tag_column(doing), tag_column(review), CLOSED]
+    );
+    assert_eq!(
+        cards_in(&env, delivery, tag_column(doing)).await,
+        [first, second]
+    );
+
+    let since = env.audit().await.len();
+    env.services()
+        .tags()
+        .delete_tag(&env.member.caller, PROJECT, doing)
+        .await
+        .expect("delete");
+    assert_eq!(tags_of(&env, first).await.len(), 0);
+    assert_eq!(tags_of(&env, second).await, [review]);
+    assert_eq!(
+        columns(&env, delivery).await,
+        [OPEN, tag_column(review), CLOSED]
+    );
+    assert_eq!(columns(&env, other).await, [OPEN, CLOSED]);
+    assert!(
+        cards_in(&env, delivery, OPEN).await.contains(&first),
+        "back to open"
+    );
+    assert!(
+        !cards_in(&env, delivery, OPEN).await.contains(&second),
+        "still under review"
+    );
+    assert_eq!(cards_in(&env, delivery, tag_column(review)).await, [second]);
+    let mut expected = vec![
+        ("delete", "tag", u32::from(doing)),
+        ("modify", "workitem", first),
+        ("modify", "workitem", second),
+        ("modify", "board", u32::from(delivery)),
+        ("modify", "board", u32::from(other)),
+    ];
+    expected.sort_unstable();
+    assert_eq!(keys(&env.audit_after(since).await), expected);
+
+    env.stop().await;
+}
+
+/// FR-TAG-011, FR-ACC-005: a `viewer` cannot create, edit, delete or apply a tag (403
+/// `FORBIDDEN`); a `member` can.
+#[tokio::test(flavor = "multi_thread")]
+async fn fr_tag_011_viewer_cannot_manage_tags() {
+    let env = Env::start().await;
+    let tags = env.services().tags();
+    let viewer = &env.viewer.caller;
+    let doing = tag(&env, "doing").await;
+    let wi = env.wi("task", None).await;
+    assert_code(
+        tags.create_tag(viewer, PROJECT, &tag_input("qa", None))
+            .await,
+        Code::Forbidden,
+    );
+    assert_code(
+        tags.update_tag(viewer, PROJECT, doing, &TagPatch::default())
+            .await,
+        Code::Forbidden,
+    );
+    assert_code(
+        tags.delete_tag(viewer, PROJECT, doing).await,
+        Code::Forbidden,
+    );
+    assert_code(
+        env.services()
+            .work_items()
+            .apply_tag(viewer, PROJECT, wi, doing)
+            .await,
+        Code::Forbidden,
+    );
+    tags.get_tag(viewer, PROJECT, doing)
+        .await
+        .expect("the viewer reads");
+    env.stop().await;
+}
+
+// ---- comments ------------------------------------------------------------------------------
+
+/// FR-CMT-002, FR-CMT-004, FR-CMT-011: a member's comment gets an id, `createddt` (UTC, now)
+/// and `author` = that member; FR-CMT-013, FR-IDN-021: the author shows as the display name.
+/// FR-CMT-005: no `kind` or no `text` is refused. FR-CMT-003, BR-CMT-001: the fifteen kinds are
+/// accepted, any other is refused. FR-CMT-006, FR-CMT-008: the author edits, `editeddt` is set;
+/// an `owner`'s edit leaves `author` unchanged. A PATCH without `text` changes nothing and writes
+/// no audit entry; create and edit are audited with `entity` `comment`.
+#[tokio::test(flavor = "multi_thread")]
+async fn fr_cmt_002_to_006_008_011_013_br_cmt_001_comment_lifecycle() {
+    let env = Env::start().await;
+    let wi = env.wi("task", None).await;
+    let since = env.audit().await.len();
+    let before = UtcDateTime::now();
+    let created = comment(&env, &env.member.caller, wi, "PROGRESS", "did it")
+        .await
+        .expect("create");
+    let after = UtcDateTime::now();
+    assert_eq!(created.comment.author().get(), env.member.id, "FR-CMT-011");
+    assert_eq!(created.comment.wiid().get(), wi, "FR-CMT-002");
+    assert!(
+        within(created.comment.createddt(), before, after),
+        "FR-CMT-004"
+    );
+    assert!(created.comment.editeddt().is_none());
+    assert_eq!(
+        created.author.display.as_deref(),
+        Some("Mario Member"),
+        "FR-CMT-013"
+    );
+    let id = created.comment.id.get();
+
+    for (kind, text, field) in [(None, Some("x"), "kind"), (Some("NOTE"), None, "text")] {
+        let input = NewCommentInput {
+            kind: kind.map(str::to_owned),
+            text: text.map(str::to_owned),
+        };
+        assert_field(
+            env.services()
+                .comments()
+                .create_comment(&env.member.caller, PROJECT, wi, &input)
+                .await,
+            field,
+            FieldCode::Required,
+        );
+    }
+    let kinds = [
+        "HYPOTHESIS",
+        "TEST",
+        "FINDING",
+        "DECISION",
+        "PROGRESS",
+        "UPDATE",
+        "NOTE",
+        "QUESTION",
+        "FOLLOW-UP",
+        "BLOCKER",
+        "HANDOFF",
+        "ASSUMPTION",
+        "RISK",
+        "REVIEW",
+        "DEBT",
+    ];
+    let mut previous = id;
+    for kind in kinds {
+        let view = comment(&env, &env.member.caller, wi, kind, "text")
+            .await
+            .unwrap_or_else(|e| panic!("{kind}: {e}"));
+        assert!(
+            view.comment.id.get() > previous,
+            "FR-CMT-004: increasing ids"
+        );
+        previous = view.comment.id.get();
+    }
+    for kind in ["COMMENT", "note", "TODO"] {
+        assert_code(
+            comment(&env, &env.member.caller, wi, kind, "text").await,
+            Code::ValidationFailed,
+        );
+    }
+
+    let before = UtcDateTime::now();
+    let edited = edit_comment(&env, &env.member.caller, id, Some("did it twice"))
+        .await
+        .expect("edit");
+    let after = UtcDateTime::now();
+    assert_eq!(edited.comment.text().as_str(), "did it twice");
+    let editeddt = edited.comment.editeddt().expect("FR-CMT-008");
+    assert!(within(editeddt, before, after));
+    let by_owner = edit_comment(&env, &env.owner.caller, id, Some("owner wording"))
+        .await
+        .expect("owner edit");
+    assert_eq!(
+        by_owner.comment.author().get(),
+        env.member.id,
+        "author unchanged"
+    );
+
+    let before_noop = env.audit().await.len();
+    let unchanged = edit_comment(&env, &env.member.caller, id, None)
+        .await
+        .expect("no-op");
+    assert_eq!(unchanged.comment.text().as_str(), "owner wording");
+    assert_eq!(
+        env.audit_after(before_noop).await.len(),
+        0,
+        "no-op: no audit entry"
+    );
+
+    let entries = env.audit_after(since).await;
+    assert_eq!(entries[0].key(), ("create", "comment", id));
+    assert_eq!(
+        entries
+            .iter()
+            .filter(|e| e.key() == ("modify", "comment", id))
+            .count(),
+        2
+    );
+    assert_eq!(entries.len(), 1 + kinds.len() + 2, "{entries:?}");
+
+    env.stop().await;
+}
+
+/// FR-CMT-006, FR-CMT-007, FR-CMT-010: a `member` cannot edit or delete another user's comment;
+/// an `owner` deletes it; an administrator edits and deletes any comment; once the author's role
+/// is `viewer`, the author can neither edit nor delete. Deletion is audited `delete` `comment`.
+#[tokio::test(flavor = "multi_thread")]
+async fn fr_cmt_006_007_010_who_edits_and_deletes_comments() {
+    let env = Env::start().await;
+    let comments = env.services().comments();
+    let wi = env.wi("task", None).await;
+    let other = env.actor(named("member-2", "Mia Member")).await;
+    env.add_member(other.id, "member").await;
+
+    let theirs = comment(&env, &other.caller, wi, "NOTE", "theirs")
+        .await
+        .expect("create")
+        .comment
+        .id
+        .get();
+    assert_code(
+        edit_comment(&env, &env.member.caller, theirs, Some("mine now")).await,
+        Code::Forbidden,
+    );
+    assert_code(
+        comments
+            .delete_comment(&env.member.caller, PROJECT, theirs)
+            .await,
+        Code::Forbidden,
+    );
+    let since = env.audit().await.len();
+    comments
+        .delete_comment(&env.owner.caller, PROJECT, theirs)
+        .await
+        .expect("owner deletes");
+    assert_eq!(
+        keys(&env.audit_after(since).await),
+        [("delete", "comment", theirs)]
+    );
+
+    let by_member = comment(&env, &env.member.caller, wi, "NOTE", "x")
+        .await
+        .expect("create")
+        .comment
+        .id
+        .get();
+    edit_comment(&env, &env.admin.caller, by_member, Some("admin"))
+        .await
+        .expect("admin edits");
+    comments
+        .delete_comment(&env.admin.caller, PROJECT, by_member)
+        .await
+        .expect("admin deletes");
+
+    let kept = comment(&env, &other.caller, wi, "NOTE", "kept")
+        .await
+        .expect("create")
+        .comment
+        .id
+        .get();
+    env.services()
+        .access()
+        .update_member(
+            &env.owner.caller,
+            PROJECT,
+            other.id,
+            &MemberPatch {
+                role: Some("viewer".to_owned()),
+            },
+        )
+        .await
+        .expect("demote");
+    assert_code(
+        edit_comment(&env, &other.caller, kept, Some("again")).await,
+        Code::Forbidden,
+    );
+    assert_code(
+        comments.delete_comment(&other.caller, PROJECT, kept).await,
+        Code::Forbidden,
+    );
+
+    env.stop().await;
+}
+
+/// BR-CMT-002: comment kinds are a classification only: a Work Item with an open `QUESTION` and
+/// an unanswered `HYPOTHESIS` closes. BR-CMT-003, FR-IDN-013: after its author is deactivated a
+/// comment keeps its `author`.
+#[tokio::test(flavor = "multi_thread")]
+async fn br_cmt_002_003_kinds_enforce_nothing_and_authorship_survives_deactivation() {
+    let env = Env::start().await;
+    let wi = env.wi("task", None).await;
+    comment(&env, &env.member.caller, wi, "QUESTION", "why?")
+        .await
+        .expect("question");
+    comment(&env, &env.member.caller, wi, "HYPOTHESIS", "maybe")
+        .await
+        .expect("hypothesis");
+    env.close(wi)
+        .await
+        .expect("BR-CMT-002: nothing to answer first");
+
+    let leaving = env.actor(named("member-3", "Leo Leaving")).await;
+    env.add_member(leaving.id, "member").await;
+    let open = env.wi("task", None).await;
+    let id = comment(&env, &leaving.caller, open, "NOTE", "mine")
+        .await
+        .expect("create")
+        .comment
+        .id
+        .get();
+    env.services()
+        .identity()
+        .deactivate_user(&env.admin.caller, leaving.id)
+        .await
+        .expect("deactivate");
+    let view = env
+        .services()
+        .comments()
+        .get_comment(&env.member.caller, PROJECT, id)
+        .await
+        .expect("read");
+    assert_eq!(view.comment.author().get(), leaving.id);
+    assert_eq!(view.author.id.get(), leaving.id);
+    assert_eq!(view.author.display.as_deref(), Some("Leo Leaving"));
+    env.stop().await;
+}
+
+// ---- boards --------------------------------------------------------------------------------
+
+/// FR-KBN-001, FR-KBN-002, FR-KBN-003: boards have `open` first, their tag columns, `closed`
+/// last. FR-KBN-004, FR-KBN-005, FR-KBN-006: `open` holds open Work Items with none of the
+/// board's column tags (an unrelated tag does not count), a tag column every open Work Item with
+/// its tag (one with two column tags in both), `closed` the closed ones. FR-KBN-016, FR-ACC-008:
+/// a `member` cannot create, change or delete a board; an administrator can. FR-KBN-022 /
+/// `KBN_NAME_TAKEN`: `Delivery`, `delivery`, `Versao` against `Delivery` and `Versão`, on creation
+/// and rename; a board without a name is refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn fr_kbn_001_to_006_016_022_board_columns_contents_and_configuration_rights() {
+    let env = Env::start().await;
+    let doing = tag(&env, "doing").await;
+    let review = tag(&env, "review").await;
+    let unrelated = tag(&env, "frontend").await;
+    let plain = env.wi("task", None).await;
+    let labelled = env.wi("task", None).await;
+    apply(&env, labelled, unrelated).await;
+    let busy = env.wi("task", None).await;
+    apply(&env, busy, doing).await;
+    let both = env.wi("defect", None).await;
+    apply(&env, both, doing).await;
+    apply(&env, both, review).await;
+    let done = env.wi("task", None).await;
+    apply(&env, done, doing).await;
+    env.close(done).await.expect("close");
+
+    let delivery = board(&env, "Delivery", &[doing, review]).await;
+    board(&env, "Versão", &[]).await;
+    assert_eq!(
+        contents(&env, delivery, &FilterInput::default()).await,
+        [
+            (OPEN, vec![plain, labelled]),
+            (tag_column(doing), vec![busy, both]),
+            (tag_column(review), vec![both]),
+            (CLOSED, vec![done]),
+        ]
+    );
+
+    let member = &env.member.caller;
+    assert_code(
+        create_board(&env, member, "Mine", &[]).await,
+        Code::Forbidden,
+    );
+    let patch = BoardPatch {
+        tags: Some(vec![doing]),
+        ..BoardPatch::default()
+    };
+    let boards = env.services().boards();
+    assert_code(
+        boards.update_board(member, PROJECT, delivery, &patch).await,
+        Code::Forbidden,
+    );
+    assert_code(
+        boards.delete_board(member, PROJECT, delivery).await,
+        Code::Forbidden,
+    );
+    let admins = create_board(&env, &env.admin.caller, "Admins", &[review])
+        .await
+        .expect("administrator");
+
+    for name in ["Delivery", "delivery", "Versao"] {
+        let error = assert_code(
+            create_board(&env, &env.owner.caller, name, &[]).await,
+            Code::KbnNameTaken,
+        );
+        assert_eq!(error.requirement(), Some("FR-KBN-022"));
+        let rename = BoardPatch {
+            name: Some(name.to_owned()),
+            ..BoardPatch::default()
+        };
+        assert_code(
+            boards
+                .update_board(&env.owner.caller, PROJECT, admins, &rename)
+                .await,
+            Code::KbnNameTaken,
+        );
+    }
+    let nameless = NewBoardInput {
+        name: None,
+        tags: Vec::new(),
+    };
+    assert_field(
+        boards
+            .create_board(&env.owner.caller, PROJECT, &nameless)
+            .await,
+        "name",
+        FieldCode::Required,
+    );
+    boards
+        .delete_board(&env.owner.caller, PROJECT, admins)
+        .await
+        .expect("owner deletes");
+
+    env.stop().await;
+}
+
+/// FR-KBN-020 / `KBN_DUPLICATE_COLUMN`: two columns of one tag are refused, on creation and on
+/// change. FR-KBN-023: the owner reorders the tag columns (`open`, `review`, `doing`, `closed`).
+/// FR-KBN-024 / `KBN_TOO_MANY_COLUMNS`: 50 tag columns are accepted, a 51st is refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn fr_kbn_020_023_024_column_configuration() {
+    let env = Env::start().await;
+    let boards = env.services().boards();
+    let owner = &env.owner.caller;
+    let doing = tag(&env, "doing").await;
+    let review = tag(&env, "review").await;
+    let error = assert_code(
+        create_board(&env, owner, "Twice", &[doing, doing]).await,
+        Code::KbnDuplicateColumn,
+    );
+    assert_eq!(error.requirement(), Some("FR-KBN-020"));
+    let delivery = board(&env, "Delivery", &[doing, review]).await;
+    let twice = BoardPatch {
+        tags: Some(vec![doing, review, doing]),
+        ..BoardPatch::default()
+    };
+    assert_code(
+        boards.update_board(owner, PROJECT, delivery, &twice).await,
+        Code::KbnDuplicateColumn,
+    );
+
+    let swapped = BoardPatch {
+        tags: Some(vec![review, doing]),
+        ..BoardPatch::default()
+    };
+    boards
+        .update_board(owner, PROJECT, delivery, &swapped)
+        .await
+        .expect("reorder columns");
+    assert_eq!(
+        columns(&env, delivery).await,
+        [OPEN, tag_column(review), tag_column(doing), CLOSED]
+    );
+
+    let mut many = Vec::new();
+    for i in 0..51 {
+        many.push(tag(&env, &format!("t{i:02}")).await);
+    }
+    let error = assert_code(
+        create_board(&env, owner, "Wide", &many).await,
+        Code::KbnTooManyColumns,
+    );
+    assert_eq!(error.requirement(), Some("FR-KBN-024"));
+    let wide = board(&env, "Wide", &many[..50]).await;
+    assert_eq!(columns(&env, wide).await.len(), 52);
+    let add = BoardPatch {
+        tags: Some(many.clone()),
+        ..BoardPatch::default()
+    };
+    assert_code(
+        boards.update_board(owner, PROJECT, wide, &add).await,
+        Code::KbnTooManyColumns,
+    );
+
+    env.stop().await;
+}
+
+/// UC-KBN-001, FR-KBN-007…012, BR-KBN-001, BR-KBN-002 (GitLab board moves): `doing` → `review`
+/// swaps the tags; `open` → `doing` adds `doing`; `review` → `open` removes `review`; `doing` →
+/// `closed` removes `doing` and closes (`closeddt` now); `closed` → `review` reopens and adds
+/// `review`. FR-KBN-019: a move keeps every other tag, those of other columns included.
+/// BR-KBN-003: a closed Work Item still tagged `review`, moved to `open`, appears under
+/// `review`. FR-AUD-014: each move is one `modify` `workitem` entry; a move to the same column
+/// changes nothing; a card not in `from` is `NOT_FOUND`.
+#[tokio::test(flavor = "multi_thread")]
+async fn uc_kbn_001_fr_kbn_007_to_012_019_br_kbn_001_003_moves() {
+    let env = Env::start().await;
+    let member = &env.member.caller;
+    let doing = tag(&env, "doing").await;
+    let review = tag(&env, "review").await;
+    let extra = tag(&env, "frontend").await;
+    let b = board(&env, "Delivery", &[doing, review]).await;
+    let open_col = column(&env, b, OPEN).await;
+    let doing_col = column(&env, b, tag_column(doing)).await;
+    let review_col = column(&env, b, tag_column(review)).await;
+    let closed_col = column(&env, b, CLOSED).await;
+
+    let wi = env.wi("task", None).await;
+    apply(&env, wi, doing).await;
+    apply(&env, wi, extra).await;
+    let since = env.audit().await.len();
+    move_card(&env, member, b, wi, doing_col, review_col)
+        .await
+        .expect("doing → review");
+    assert_eq!(
+        tags_of(&env, wi).await,
+        [review, extra],
+        "FR-KBN-008, FR-KBN-019"
+    );
+    assert_eq!(
+        keys(&env.audit_after(since).await),
+        [("modify", "workitem", wi)]
+    );
+
+    let fresh = env.wi("task", None).await;
+    move_card(&env, member, b, fresh, open_col, doing_col)
+        .await
+        .expect("open → doing");
+    assert_eq!(tags_of(&env, fresh).await, [doing], "FR-KBN-009");
+    move_card(&env, member, b, wi, review_col, open_col)
+        .await
+        .expect("review → open");
+    assert_eq!(tags_of(&env, wi).await, [extra], "FR-KBN-010");
+
+    let before = UtcDateTime::now();
+    move_card(&env, member, b, fresh, doing_col, closed_col)
+        .await
+        .expect("doing → closed");
+    let after = UtcDateTime::now();
+    let detail = env.get(fresh).await;
+    assert_eq!(detail.tags.len(), 0, "FR-KBN-011");
+    assert!(within(
+        detail.item.closeddt().expect("closed"),
+        before,
+        after
+    ));
+    move_card(&env, member, b, fresh, closed_col, review_col)
+        .await
+        .expect("closed → review");
+    let detail = env.get(fresh).await;
+    assert!(detail.item.closeddt().is_none(), "FR-KBN-012");
+    assert_eq!(tags_of(&env, fresh).await, [review]);
+
+    let twin = env.wi("task", None).await;
+    apply(&env, twin, doing).await;
+    apply(&env, twin, review).await;
+    assert!(cards_in(&env, b, tag_column(doing)).await.contains(&twin));
+    assert!(cards_in(&env, b, tag_column(review)).await.contains(&twin));
+    move_card(&env, member, b, twin, doing_col, closed_col)
+        .await
+        .expect("doing → closed");
+    assert_eq!(
+        tags_of(&env, twin).await,
+        [review],
+        "FR-KBN-019: keeps review"
+    );
+    assert!(env.get(twin).await.item.closeddt().is_some());
+    move_card(&env, member, b, twin, closed_col, open_col)
+        .await
+        .expect("closed → open");
+    assert!(
+        cards_in(&env, b, tag_column(review)).await.contains(&twin),
+        "BR-KBN-003"
+    );
+    assert!(!cards_in(&env, b, OPEN).await.contains(&twin), "BR-KBN-003");
+
+    let since = env.audit().await.len();
+    move_card(&env, member, b, wi, open_col, open_col)
+        .await
+        .expect("same column");
+    assert_eq!(
+        env.audit_after(since).await.len(),
+        0,
+        "no-op move: no audit entry"
+    );
+    assert_code(
+        move_card(&env, member, b, wi, doing_col, review_col).await,
+        Code::NotFound,
+    );
+
+    env.stop().await;
+}
+
+/// FR-KBN-013, UC-KBN-001 1a: an open User Story with an open Task moved to `closed` is refused
+/// with `CLS_OPEN_CHILDREN` and nothing changes. FR-KBN-014, 1b: a closed Task under a closed
+/// User Story moved to `open` is refused with `CLS_PARENT_CLOSED`. FR-ACC-005: a `viewer`
+/// cannot move cards.
+#[tokio::test(flavor = "multi_thread")]
+async fn fr_kbn_013_014_refused_moves_change_nothing() {
+    let env = Env::start().await;
+    let member = &env.member.caller;
+    let doing = tag(&env, "doing").await;
+    let b = board(&env, "Delivery", &[doing]).await;
+    let doing_col = column(&env, b, tag_column(doing)).await;
+    let open_col = column(&env, b, OPEN).await;
+    let closed_col = column(&env, b, CLOSED).await;
+
+    let story = env.wi("userstory", None).await;
+    let task = env.wi("task", Some(story)).await;
+    apply(&env, story, doing).await;
+    let since = env.audit().await.len();
+    assert_code(
+        move_card(&env, member, b, story, doing_col, closed_col).await,
+        Code::ClsOpenChildren,
+    );
+    assert_eq!(tags_of(&env, story).await, [doing], "nothing changes");
+    assert!(env.get(story).await.item.closeddt().is_none());
+    assert_eq!(env.audit_after(since).await.len(), 0);
+
+    env.close(task).await.expect("close task");
+    env.close(story).await.expect("close story");
+    assert_code(
+        move_card(&env, member, b, task, closed_col, open_col).await,
+        Code::ClsParentClosed,
+    );
+    assert!(env.get(task).await.item.closeddt().is_some());
+
+    let other = env.wi("task", None).await;
+    assert_code(
+        move_card(&env, &env.viewer.caller, b, other, open_col, doing_col).await,
+        Code::Forbidden,
+    );
+    env.stop().await;
+}
+
+/// FR-KBN-021: a card entering a column is placed at the bottom and writes no `board` entry.
+/// FR-KBN-015: a `member` moving the bottom card to the top appends `modify` `board`.
+/// FR-KBN-025: in A, B, C, D, E naming E, B gives A, E, C, D, B at positions 1…5; naming C, B, A
+/// of A, B, C gives C, B, A; naming A, X (X elsewhere) is `NOT_IN_COLUMN`, A, A is `REPEATED`;
+/// naming no card changes nothing, renumbers nothing and writes no entry.
+#[tokio::test(flavor = "multi_thread")]
+async fn fr_kbn_015_021_025_card_order() {
+    let env = Env::start().await;
+    let member = &env.member.caller;
+    let doing = tag(&env, "doing").await;
+    let review = tag(&env, "review").await;
+    let delivery = board(&env, "Delivery", &[doing, review]).await;
+    let doing_col = column(&env, delivery, tag_column(doing)).await;
+    let review_col = column(&env, delivery, tag_column(review)).await;
+    let open_col = column(&env, delivery, OPEN).await;
+
+    // FR-KBN-021: three cards, then a fourth moved in at the bottom, no `board` entry.
+    let mut ids = Vec::new();
+    for _ in 0..3 {
+        let wi = env.wi("task", None).await;
+        apply(&env, wi, doing).await;
+        ids.push(wi);
+    }
+    let fourth = env.wi("task", None).await;
+    let since = env.audit().await.len();
+    move_card(&env, member, delivery, fourth, open_col, doing_col)
+        .await
+        .expect("move in");
+    ids.push(fourth);
+    assert_eq!(cards_in(&env, delivery, tag_column(doing)).await, ids);
+    let entries = env.audit_after(since).await;
+    assert!(
+        entries.iter().all(|entry| entry.entity != "board"),
+        "{entries:?}"
+    );
+
+    // FR-KBN-015: bottom card to the top, audited.
+    let since = env.audit().await.len();
+    let to_top = [ids[3], ids[0], ids[1], ids[2]];
+    reorder(&env, delivery, doing_col, &to_top)
+        .await
+        .expect("reorder");
+    assert_eq!(cards_in(&env, delivery, tag_column(doing)).await, to_top);
+    assert_eq!(
+        keys(&env.audit_after(since).await),
+        [("modify", "board", u32::from(delivery))]
+    );
+
+    // FR-KBN-025 on A…E.
+    let mut abcde = Vec::new();
+    for _ in 0..5 {
+        let wi = env.wi("task", None).await;
+        apply(&env, wi, review).await;
+        abcde.push(wi);
+    }
+    let [card_a, card_b, card_c, card_d, card_e] =
+        [abcde[0], abcde[1], abcde[2], abcde[3], abcde[4]];
+    reorder(&env, delivery, review_col, &[card_e, card_b])
+        .await
+        .expect("subset reorder");
+    assert_eq!(
+        positions(&env, review_col).await,
+        [
+            (card_a, 1),
+            (card_e, 2),
+            (card_c, 3),
+            (card_d, 4),
+            (card_b, 5)
+        ]
+    );
+    reorder(&env, delivery, review_col, &[card_d, card_c, card_a])
+        .await
+        .expect("reverse three");
+    assert_eq!(
+        cards_in(&env, delivery, tag_column(review)).await,
+        [card_d, card_e, card_c, card_a, card_b]
+    );
+
+    let card_x = ids[0];
+    let error = assert_field(
+        reorder(&env, delivery, review_col, &[card_a, card_x]).await,
+        "wiid",
+        FieldCode::NotInColumn,
+    );
+    assert_eq!(error.errors()[0].requirement, "FR-KBN-025");
+    assert_field(
+        reorder(&env, delivery, review_col, &[card_a, card_a]).await,
+        "wiid",
+        FieldCode::Repeated,
+    );
+
+    let stored = positions(&env, review_col).await;
+    let since = env.audit().await.len();
+    reorder(&env, delivery, review_col, &[])
+        .await
+        .expect("empty order");
+    assert_eq!(
+        positions(&env, review_col).await,
+        stored,
+        "unchanged positions"
+    );
+    assert_eq!(env.audit_after(since).await.len(), 0, "no entry");
+
+    // A viewer cannot reorder.
+    assert_code(
+        env.services()
+            .boards()
+            .reorder_column(
+                &env.viewer.caller,
+                PROJECT,
+                delivery,
+                review_col,
+                &ColumnOrderInput {
+                    wiids: vec![card_a],
+                },
+            )
+            .await,
+        Code::Forbidden,
+    );
+
+    env.stop().await;
+}
+
+/// testing.md › Board pages, FR-KBN-015, web-api.md › Board column pages: cursor pages follow the
+/// card order `(position, work_item_id)`, not ids; `BOARD_CURSOR_STALE` once the cursor card has
+/// left the column. FR-KBN-018: the Sprint filter applies to the board and to every page.
+#[tokio::test(flavor = "multi_thread")]
+async fn fr_kbn_015_018_board_cursor_pages_and_filters() {
+    let env = Env::start().await;
+    let doing = tag(&env, "doing").await;
+    let b = board(&env, "Delivery", &[doing]).await;
+    let doing_col = column(&env, b, tag_column(doing)).await;
+    let sprint = env
+        .services()
+        .sprints()
+        .create_sprint(
+            &env.member.caller,
+            PROJECT,
+            &NewSprintInput {
+                name: Some("S1".to_owned()),
+                goal: None,
+                startdt: Some("2026-01-01".to_owned()),
+                enddt: Some("2026-01-14".to_owned()),
+            },
+        )
+        .await
+        .expect("sprint")
+        .sprint
+        .id
+        .get();
+    let mut ids = Vec::new();
+    for _ in 0..5 {
+        let wi = env.wi("task", None).await;
+        apply(&env, wi, doing).await;
+        ids.push(wi);
+    }
+    // Order unlike the ids: 5, 3, 1, 4, 2 (1-based).
+    let order = [ids[4], ids[2], ids[0], ids[3], ids[1]];
+    reorder(&env, b, doing_col, &order).await.expect("reorder");
+
+    let page = |after: Option<u32>, sprint: Option<u16>| CardPageInput {
+        sprint,
+        release: None,
+        after,
+        limit: Some(2),
+    };
+    let boards = env.services().boards();
+    let caller = &env.member.caller;
+    let mut seen = Vec::new();
+    let mut after = None;
+    loop {
+        let result = boards
+            .column_cards(caller, PROJECT, b, doing_col, &page(after, None))
+            .await
+            .expect("page");
+        seen.extend(result.items.iter().map(|card| card.item.id.get()));
+        match result.next {
+            Some(next) => after = Some(next.get()),
+            None => break,
+        }
+    }
+    assert_eq!(seen, order, "pages follow the card order");
+
+    // The cursor card leaves the column.
+    let first = boards
+        .column_cards(caller, PROJECT, b, doing_col, &page(None, None))
+        .await
+        .expect("first page");
+    let cursor = first.next.expect("a full page").get();
+    env.services()
+        .work_items()
+        .remove_tag(caller, PROJECT, cursor, doing)
+        .await
+        .expect("leave the column");
+    let error = assert_code(
+        boards
+            .column_cards(caller, PROJECT, b, doing_col, &page(Some(cursor), None))
+            .await,
+        Code::BoardCursorStale,
+    );
+    assert_eq!(error.requirement(), Some("FR-KBN-015"));
+
+    // FR-KBN-018: only the Work Items of the Sprint.
+    for wi in [ids[0], ids[3]] {
+        env.patch(
+            wi,
+            &WorkItemPatch {
+                sprint: Some(Some(sprint)),
+                ..WorkItemPatch::default()
+            },
+        )
+        .await
+        .expect("assign");
+    }
+    let filter = FilterInput {
+        sprint: Some(sprint),
+        release: None,
+    };
+    let filtered = contents(&env, b, &filter).await;
+    assert_eq!(filtered[1], (tag_column(doing), vec![ids[0], ids[3]]));
+    let only = boards
+        .column_cards(caller, PROJECT, b, doing_col, &page(None, Some(sprint)))
+        .await
+        .expect("filtered page");
+    let only: Vec<u32> = only.items.iter().map(|card| card.item.id.get()).collect();
+    assert_eq!(only, [ids[0], ids[3]]);
+
+    env.stop().await;
+}
+
+/// FR-KBN-021, data-integrity-and-concurrency.md › Board card maintenance /
+/// `KBN_POSITION_EXHAUSTED`: when the next position of a column would pass 4,294,967,295 the
+/// operation that places a card there is refused and nothing is written.
+#[tokio::test(flavor = "multi_thread")]
+async fn fr_kbn_021_position_exhausted() {
+    let env = Env::start().await;
+    let b = board(&env, "Delivery", &[]).await;
+    let open_col = column(&env, b, OPEN).await;
+    let last = env.wi("task", None).await;
+    let mut fixtures = env.server.fixtures().await;
+    fixtures
+        .set_card_position(PROJECT, open_col, last, u32::MAX)
+        .await;
+    fixtures.close().await;
+    let error = assert_code(
+        env.create(&env.member.caller, &rules_support::new_wi("task", None))
+            .await,
+        Code::KbnPositionExhausted,
+    );
+    assert_eq!(error.requirement(), Some("FR-KBN-021"));
+    assert_eq!(cards_in(&env, b, OPEN).await, [last], "nothing written");
+    env.stop().await;
+}
+
+/// The board interface over HTTP (web-api.md › Resource map, Board column pages, W8): a move
+/// and a column order answer 204; a card not in `from` is 404 `NOT_FOUND`; a reorder naming a
+/// card of another column is 400 `VALIDATION_FAILED` with `NOT_IN_COLUMN`; a stale cursor is 409
+/// `BOARD_CURSOR_STALE`; a `member` token configuring a board is 403 (FR-KBN-016).
+#[tokio::test(flavor = "multi_thread")]
+async fn fr_kbn_015_016_025_board_refusals_over_http() {
+    let env = Env::start().await;
+    let doing = tag(&env, "doing").await;
+    let b = board(&env, "Delivery", &[doing]).await;
+    let open_col = column(&env, b, OPEN).await;
+    let doing_col = column(&env, b, tag_column(doing)).await;
+    let a = env.wi("task", None).await;
+    let x = env.wi("task", None).await;
+    let token = env.token(env.member.id, GrantLevel::ReadWrite).await;
+    let client = env.server.client();
+    let base = format!("/api/v1/projects/{PROJECT}/boards/{b}");
+
+    let response = client
+        .api(Method::POST, &format!("{base}/moves"), &token)
+        .json(&json!({"wiid": a, "from": open_col, "to": doing_col}))
+        .send()
+        .await
+        .expect("move");
+    assert_eq!(response.status().as_u16(), 204);
+    let (status, body) = json(
+        client
+            .api(Method::POST, &format!("{base}/moves"), &token)
+            .json(&json!({"wiid": a, "from": open_col, "to": doing_col}))
+            .send()
+            .await
+            .expect("move"),
+    )
+    .await;
+    assert_problem(status, &body, 404, "NOT_FOUND");
+
+    let response = client
+        .api(
+            Method::PUT,
+            &format!("{base}/columns/{doing_col}/order"),
+            &token,
+        )
+        .json(&json!({"wiids": [a]}))
+        .send()
+        .await
+        .expect("order");
+    assert_eq!(response.status().as_u16(), 204);
+    let (status, body) = json(
+        client
+            .api(
+                Method::PUT,
+                &format!("{base}/columns/{doing_col}/order"),
+                &token,
+            )
+            .json(&json!({"wiids": [a, x]}))
+            .send()
+            .await
+            .expect("order"),
+    )
+    .await;
+    assert_problem(status, &body, 400, "VALIDATION_FAILED");
+    assert_eq!(body["errors"][0]["code"], "NOT_IN_COLUMN", "{body}");
+
+    let (status, body) = json(
+        client
+            .api(
+                Method::GET,
+                &format!("{base}/columns/{open_col}/cards?after={a}"),
+                &token,
+            )
+            .send()
+            .await
+            .expect("page"),
+    )
+    .await;
+    assert_problem(status, &body, 409, "BOARD_CURSOR_STALE");
+
+    let (status, body) = json(
+        client
+            .api(Method::PATCH, &base, &token)
+            .json(&json!({"name": "Renamed"}))
+            .send()
+            .await
+            .expect("PATCH board"),
+    )
+    .await;
+    assert_problem(status, &body, 403, "FORBIDDEN");
+
+    env.stop().await;
+}

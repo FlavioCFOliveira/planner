@@ -308,6 +308,65 @@ impl Fixtures {
         u16::try_from(id).expect("projects.id fits SMALLINT UNSIGNED")
     }
 
+    /// The cards of board column `column_id` in project `project`, as `(work_item_id,
+    /// position)` in the column's order `(position, work_item_id)` (FR-KBN-015, FR-KBN-025).
+    ///
+    /// # Panics
+    ///
+    /// Panics when the read fails.
+    pub async fn card_positions(&mut self, project: &str, column_id: u16) -> Vec<(u32, u32)> {
+        let sql = format!(
+            "SELECT CAST(work_item_id AS UNSIGNED), CAST(position AS UNSIGNED) \
+             FROM `planner_{project}`.board_cards \
+             WHERE column_id = ? ORDER BY position, work_item_id"
+        );
+        // MEDIUMINT UNSIGNED decodes through `u8` in sqlx 0.9: read both columns as BIGINT.
+        let rows: Vec<(u64, u64)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+            .bind(column_id)
+            .fetch_all(&mut self.conn)
+            .await
+            .unwrap_or_else(|e| panic!("read the cards of column {column_id}: {e}"));
+        rows.into_iter()
+            .map(|(id, position)| {
+                (
+                    u32::try_from(id).expect("work_item_id fits MEDIUMINT"),
+                    u32::try_from(position).expect("position fits INT UNSIGNED"),
+                )
+            })
+            .collect()
+    }
+
+    /// Sets the stored position of the card of `work_item_id` in board column `column_id` of
+    /// `project` (to reach the `board_cards.position` bound, FR-KBN-021).
+    ///
+    /// # Panics
+    ///
+    /// Panics when the update fails or matches no card.
+    pub async fn set_card_position(
+        &mut self,
+        project: &str,
+        column_id: u16,
+        work_item_id: u32,
+        position: u32,
+    ) {
+        let sql = format!(
+            "UPDATE `planner_{project}`.board_cards SET position = ? \
+             WHERE column_id = ? AND work_item_id = ?"
+        );
+        let result = sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(position)
+            .bind(column_id)
+            .bind(work_item_id)
+            .execute(&mut self.conn)
+            .await
+            .unwrap_or_else(|e| panic!("set the position of card {work_item_id}: {e}"));
+        assert_eq!(
+            result.rows_affected(),
+            1,
+            "card {work_item_id} in {column_id}"
+        );
+    }
+
     /// Closes the connection.
     ///
     /// # Panics
