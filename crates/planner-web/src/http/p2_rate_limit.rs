@@ -28,7 +28,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use axum::extract::{Request, State};
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::http::StatusCode;
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use governor::clock::DefaultClock;
@@ -40,6 +40,7 @@ use governor::state::keyed::DefaultKeyedStateStore;
 use governor::{DefaultKeyedRateLimiter, NotUntil, Quota, RateLimiter};
 use planner_business_contracts::caller::Caller;
 
+use crate::error::{ApiError, request_id_in};
 use crate::http::p1_client_address::ClientInfo;
 
 /// The rates and bursts of the four buckets: the `PLANNER_RATE_*` values (operations.md,
@@ -82,7 +83,8 @@ impl Default for RateLimitConfig {
     }
 }
 
-/// A refusal by a bucket: 429 `RATE_LIMITED` with `Retry-After` (security.md, Rate limiting).
+/// A refusal by a bucket: answered 429 `RATE_LIMITED` with `Retry-After` (security.md, Rate
+/// limiting; [`crate::error::ApiError`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RateLimited {
     /// The whole seconds after which a request may conform, at least 1 (S42 §4).
@@ -95,17 +97,6 @@ impl RateLimited {
         Self {
             retry_after_secs: secs.max(1),
         }
-    }
-}
-
-impl IntoResponse for RateLimited {
-    fn into_response(self) -> Response {
-        let mut response = StatusCode::TOO_MANY_REQUESTS.into_response();
-        response.headers_mut().insert(
-            header::RETRY_AFTER,
-            HeaderValue::from(self.retry_after_secs),
-        );
-        response
     }
 }
 
@@ -252,6 +243,11 @@ fn missing_client() -> Response {
     StatusCode::INTERNAL_SERVER_ERROR.into_response()
 }
 
+/// The 429 `RATE_LIMITED` problem details of `refusal`, with the request id of P7.
+fn refused(refusal: RateLimited, request: &Request) -> Response {
+    ApiError::presentation(refusal, request_id_in(request.extensions())).into_response()
+}
+
 /// Middleware: the general bucket, on every request, before authentication. Installed inside
 /// P1 and P7.
 pub async fn general_limit(
@@ -264,7 +260,7 @@ pub async fn general_limit(
     };
     match limits.check_general(ip) {
         Ok(()) => next.run(request).await,
-        Err(refusal) => refusal.into_response(),
+        Err(refusal) => refused(refusal, &request),
     }
 }
 
@@ -279,7 +275,7 @@ pub async fn login_limit(
     };
     match limits.check_login(ip) {
         Ok(()) => next.run(request).await,
-        Err(refusal) => refusal.into_response(),
+        Err(refusal) => refused(refusal, &request),
     }
 }
 
@@ -295,7 +291,7 @@ pub async fn auth_fail_limit(
         return missing_client();
     };
     if let Err(refusal) = limits.check_auth_fail(ip) {
-        return refusal.into_response();
+        return refused(refusal, &request);
     }
     let response = next.run(request).await;
     if response.status() == StatusCode::UNAUTHORIZED {
@@ -318,7 +314,7 @@ pub async fn token_limit(
         .and_then(|caller| limits.check_token(caller).err());
     match refusal {
         None => next.run(request).await,
-        Some(refusal) => refusal.into_response(),
+        Some(refusal) => refused(refusal, &request),
     }
 }
 
@@ -391,11 +387,5 @@ mod tests {
             RateLimited::after(Duration::from_secs(4)).retry_after_secs,
             4
         );
-        let response = RateLimited {
-            retry_after_secs: 7,
-        }
-        .into_response();
-        assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
-        assert_eq!(response.headers()[header::RETRY_AFTER], "7");
     }
 }
