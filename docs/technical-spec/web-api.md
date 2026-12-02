@@ -94,10 +94,10 @@ A `BusinessError` takes the status this table gives its `code`, otherwise the st
 |-----------|--------|--------|
 | Malformed JSON, unknown member, parameter that does not parse | 400 | `INVALID_REQUEST` |
 | Photo over the decoder limits, `image::Limits` (FR-IDN-006; [architecture.md](architecture.md#user-photo-storage)): a refusal of the input, status fixed by the code (LA33) | 400 | `IMAGE_TOO_LARGE` (U, 2026-12-02) |
-| Login callback without `code`, with an `error` parameter, with the pre-login cookie absent, undecryptable or expired, or with a `state` or `nonce` that does not match ([security.md](security.md#oidc-login)) | 400 | `AUTH_LOGIN_INVALID` (U, 2026-12-02) |
+| Login callback without `code`, with an `error` parameter, with the pre-login cookie absent, undecryptable, expired or already used, or with a `state` or `nonce` that does not match ([security.md](security.md#oidc-login)) | 400 | `AUTH_LOGIN_INVALID` (U, 2026-12-02) |
 | Field rule, refused by the business layer's validation (U, 2026-11-30), including `limit` above 200 ([Pagination](#pagination); U, 2026-12-01) | 400 | `VALIDATION_FAILED` |
 | Missing or invalid token, device mismatch (FR-AUTH-011) | 401 | `TOKEN_MISSING`, `TOKEN_INVALID`, `TOKEN_EXPIRED`, `TOKEN_REVOKED`, `DEVICE_MISMATCH` |
-| Insufficient level or role; a token caller on a WEBSITE-only operation (FR-AUTH-024); any operation, read or write, platform or project, whose acting user is deactivated ([security.md](security.md#authorisation); U, 2026-12-02) | 403 | `FORBIDDEN` |
+| Insufficient level or role; a token caller on a WEBSITE-only operation (FR-AUTH-024); any operation, read or write, platform or project, whose acting user is deactivated ([security.md](security.md#authorisation); U, 2026-12-02); a deactivated user's token gets 401 `TOKEN_REVOKED` instead, because token checks come first (FR-AUTH-029, [security.md](security.md#cli-tokens)) | 403 | `FORBIDDEN` |
 | Login of a deactivated user (FR-IDN-014; [security.md](security.md#oidc-login)) | 403 | `IDN_DEACTIVATED` (U, 2026-12-02) |
 | Token request not received over HTTPS | 403 | `HTTPS_REQUIRED` |
 | Project not visible to the caller (no `read`), or entity absent | 404 | `NOT_FOUND`. A project the caller cannot read is indistinguishable from a missing one, so project names do not leak. |

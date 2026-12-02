@@ -85,6 +85,7 @@ Fixed values, not configuration: pool acquire timeout 2 s (DA7); session `innodb
 |--------|------|----|
 | Format | One JSON object per line on stdout [S33]. | U |
 | Request id | Taken from `X-Request-Id` when sent by a trusted proxy, otherwise generated. Returned in the `X-Request-Id` response header and in problem details (`request_id`); attached to every log line of the request. | U (header handling: B) |
+| Failed start | Every failed start ends with one ERROR line `startup failed`, the last line of the run, whose field `step` names the failed step: `configuration` (step 1), `container` (wiring, LA20), `startup` (steps 2–7, Maintenance unit), `listener` (step 8) ([architecture.md](architecture.md#startup-sequence)); field `cause` gives the reason. When a migration failed, it follows [`migration_failed`](#migration-log). | U (2026-12-02) |
 | Request log | One line per request: request id, method, route template, status, latency in ms from receipt to response, client IP, user id when known, project when applicable. The latency field is the NFR-PERF-003 measurement point (measured at the server, excluding network transit). | B |
 | Never logged | Token secrets, `Authorization` headers, session ids, `Cookie` and `Set-Cookie` headers, CSRF tokens, OIDC codes, `state`, `nonce` and PKCE verifiers, the OIDC client secret, database passwords. Request and response bodies are not logged. | U (list beyond the decision: B) |
 | `/health` | 200 while the process runs. No authentication. | U |
@@ -121,7 +122,7 @@ Every migration run writes structured lines (O2) with `target = "planner::migrat
 | `remediation` | fixed text: the step is pending and the next start retries it; fix the cause reported in `db_message` (privileges, data rejected by the step, server settings), then restart |
 | `summary` | the summary recorded in `schema_migrations.last_error`, untruncated: `step <n>; code <code>; SQLSTATE <sqlstate>; <message>`, the code and SQLSTATE parts omitted when absent (U, 2026-12-02) |
 
-The same summary (code, SQLSTATE, message, step) is stored in `schema_migrations.last_error` when possible, truncated to the column's 65,535 bytes ([database-schema.md](database-schema.md#history-d21)); this line keeps the full text. The process then exits non-zero (D22). The log line is written before exit, so it is the last line of the run.
+The same summary (code, SQLSTATE, message, step) is stored in `schema_migrations.last_error` when possible, truncated to the column's 65,535 bytes ([database-schema.md](database-schema.md#history-d21)); this line keeps the full text. The process then exits non-zero (D22). The next and last line of the run is `startup failed` ([Observability](#observability), Failed start). (U, 2026-12-02)
 
 A failure that has no event above is logged at ERROR with `target = "planner::migration"`: a data error while inspecting a database, bootstrapping it, or starting or completing a migration; a database not at the expected version in startup step 6 ([architecture.md](architecture.md#startup-sequence)). (U, 2026-12-02)
 

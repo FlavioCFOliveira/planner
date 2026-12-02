@@ -1,7 +1,7 @@
 ---
 title: Testing
 status: draft
-last-reviewed: 2026-12-01
+last-reviewed: 2026-12-02
 related: [architecture.md, data-integrity-and-concurrency.md, database-schema.md, security.md, web-api.md, cli.md, ../functional-spec/overview.md]
 ---
 
@@ -83,7 +83,7 @@ Each test runs against a fresh database set on MariaDB 11.8 with the [required s
 | Photos | Format guessing accepts PNG, JPEG and WebP only; size limit; decoder limits (an image over 8,192 pixels in either dimension refused with `IMAGE_TOO_LARGE`); first frame of animated input; centre crop; WebP output; replacement order (a crash simulated between steps leaves only unreferenced files); the sweep deletes only unreferenced files older than the delay. |
 | Periodic tasks | Session purge by each timeout; photo sweep at startup and hourly. |
 | Search | FR-ACC-019, FR-ACC-020: case and accent insensitivity (the [S58] cases, including `Straße` not found by `strasse`), order by name to display with ties by id, `more` with 21 matches, escaping of `%`, `_` and `!`, minimum length, 20-result cap, deactivated users absent, `member` refused. |
-| Pre-login cookie | Tampered, expired and reused cookies refused; a cookie sealed with the previous key accepted during rotation. |
+| Pre-login cookie | Tampered and expired cookies refused. A reused cookie refused with 400 `AUTH_LOGIN_INVALID` before the provider is called, also with a new code and 1 s before its expiry; a callback refused for its `error` parameter consumes nothing; another cookie still completes. A cookie sealed with the previous key accepted during rotation. |
 | Board pages | Cursor pages follow card order; `BOARD_CURSOR_STALE` after the cursor card leaves the column. |
 
 ## End-to-end CLI tests

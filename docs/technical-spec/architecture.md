@@ -113,7 +113,7 @@ Not supported (A1). Each item below would have to change first:
 | Migrations | At startup, by the only instance. | Serialisation across instances, and binaries that tolerate the previous and next schema during a rolling update. |
 | Rate limiting | In-process counters ([security.md](security.md#rate-limiting)). | A shared store, or limits divided per instance. |
 | Instance guard | `GET_LOCK` refuses a second process. | Removed. |
-| OIDC pre-login state | Encrypted cookie ([security.md](security.md#oidc-login)). | The same cookie key on every instance. |
+| OIDC pre-login state | Encrypted cookie; single-use record in process memory ([security.md](security.md#pre-login-cookie)). | The same cookie key on every instance, and a shared single-use record. |
 | Periodic tasks | Run by the only instance. | One runner, or tasks safe to run concurrently. |
 | Photo directory | Local directory. | Storage shared by all instances. |
 
