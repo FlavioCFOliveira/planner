@@ -31,14 +31,16 @@
       "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": false,
       "redirectUris": [
-        "https://localhost:8443/auth/callback"
+        "https://localhost:8443/auth/callback",
+        "https://localhost/auth/callback"
       ],
       "webOrigins": [
-        "https://localhost:8443"
+        "https://localhost:8443",
+        "https://localhost"
       ],
       "attributes": {
         "pkce.code.challenge.method": "S256",
-        "post.logout.redirect.uris": "https://localhost:8443/*"
+        "post.logout.redirect.uris": "https://localhost:8443/*##https://localhost/*"
       },
       "defaultClientScopes": [
         "profile",
