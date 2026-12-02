@@ -16,17 +16,27 @@
 //! | `/auth/login` | GET | [`auth`] |
 //! | `/auth/callback` | GET | [`auth`] |
 //! | `/auth/logout` | POST | [`auth`] |
+//! | `/` | GET | [`projects`] |
+//! | `/projects` | GET | [`projects`] |
+//! | `/projects/{p}` | GET, PATCH | [`projects`] |
+//! | `/projects/{p}/edit` | GET | [`projects`] |
+//! | `/projects/{p}/members` | GET, POST | [`projects`] |
+//! | `/projects/{p}/members/{user_id}` | PATCH, DELETE | [`projects`] |
+//! | `/projects/{p}/user-search` | GET | [`projects`] |
 
 use axum::Router;
 use planner_business_contracts::services::registry::IServices;
 
 pub mod auth;
 pub mod extract;
+pub mod projects;
 pub mod render;
 
 pub use extract::{Site, WebState};
 
 /// Every WEBSITE route, with the [`WebState`] as state.
 pub fn routes<S: IServices>() -> Router<WebState<S>> {
-    Router::new().merge(auth::routes::<S>())
+    Router::new()
+        .merge(auth::routes::<S>())
+        .merge(projects::routes::<S>())
 }
