@@ -367,6 +367,53 @@ impl Fixtures {
         );
     }
 
+    /// Tries to `UPDATE` and to `DELETE` the rows of `database`.`audit_log` as the runtime
+    /// account; returns the MariaDB error of each attempt, `None` when it succeeded
+    /// (FR-AUD-006, BR-AUD-001).
+    pub async fn try_change_audit_log(
+        &mut self,
+        database: &str,
+    ) -> (Option<String>, Option<String>) {
+        let update = format!("UPDATE `{database}`.audit_log SET entityid = entityid + 1");
+        let delete = format!("DELETE FROM `{database}`.audit_log");
+        let update = sqlx::query(sqlx::AssertSqlSafe(update))
+            .execute(&mut self.conn)
+            .await
+            .err()
+            .map(|e| e.to_string());
+        let delete = sqlx::query(sqlx::AssertSqlSafe(delete))
+            .execute(&mut self.conn)
+            .await
+            .err()
+            .map(|e| e.to_string());
+        (update, delete)
+    }
+
+    /// The number of `project_roles` rows and of `token_grants` rows of project `project_id`
+    /// (FR-PRJ-009, FR-AUTH-020).
+    ///
+    /// # Panics
+    ///
+    /// Panics when the read fails.
+    pub async fn roles_and_grants(&mut self, project_id: u16) -> (u64, u64) {
+        let roles: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM project_roles WHERE project_id = ?")
+                .bind(project_id)
+                .fetch_one(&mut self.conn)
+                .await
+                .expect("count project_roles");
+        let grants: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM token_grants WHERE project_id = ?")
+                .bind(project_id)
+                .fetch_one(&mut self.conn)
+                .await
+                .expect("count token_grants");
+        (
+            u64::try_from(roles).expect("a count"),
+            u64::try_from(grants).expect("a count"),
+        )
+    }
+
     /// Closes the connection.
     ///
     /// # Panics
@@ -388,6 +435,29 @@ impl Fixtures {
         assert_eq!(bytes.len(), 32, "RANDOM_BYTES(32) length");
         bytes
     }
+}
+
+/// Whether the database `name` exists on `set`, as the provisioning account sees it (it holds
+/// privileges on every `planner\_%` database; FR-PRJ-002, FR-PRJ-009).
+///
+/// # Panics
+///
+/// Panics when the connection or the read fails.
+pub async fn database_exists(set: &DbSet, name: &str) -> bool {
+    let mut conn = MySqlConnection::connect(&set.url(&set.provisioning))
+        .await
+        .expect("connect as the provisioning account");
+    let count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = ?",
+    )
+    .bind(name)
+    .fetch_one(&mut conn)
+    .await
+    .expect("read information_schema.SCHEMATA");
+    conn.close()
+        .await
+        .expect("close the provisioning connection");
+    count > 0
 }
 
 /// base64url without padding (RFC 4648 §5).
