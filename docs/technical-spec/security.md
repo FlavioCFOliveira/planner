@@ -158,7 +158,7 @@ Idle keys are evicted by `retain_recent` [S50], called by the hourly task, which
 |--------|------|
 | Listener | Plain HTTP on `PLANNER_LISTEN_ADDR`, an internal interface; with the OCI image ([operations.md](operations.md#decisions) O6) this holds only if the operator does not publish the port publicly. |
 | Trusted proxies | `PLANNER_TRUSTED_PROXIES`: list of CIDR ranges. |
-| Client IP | If the TCP peer is trusted: walk `X-Forwarded-For` from right to left, skipping trusted addresses; the first untrusted address is the client IP; if none, the peer. If the peer is not trusted: `X-Forwarded-For` and `X-Forwarded-Proto` are ignored and the client IP is the peer. Used for rate limiting and logs. (B) |
+| Client IP | If the TCP peer is trusted: walk `X-Forwarded-For` from right to left, skipping trusted addresses; the first untrusted address is the client IP; if none, the peer. An entry that is not a valid IP address stops the walk, and the client IP is then the peer (U, 2026-12-02). If the peer is not trusted: `X-Forwarded-For` and `X-Forwarded-Proto` are ignored and the client IP is the peer. Used for rate limiting and logs. (B) |
 | Scheme | The last `X-Forwarded-Proto` value from a trusted peer; `http` otherwise. Used for the HTTPS check on tokens. |
 | Public origin | `PLANNER_PUBLIC_URL` (an `https` URL) is the only source for the OIDC `redirect_uri` and the `Origin` check. The `Host` header is not used. (B) |
 | Proxy obligations | Terminate TLS; append the peer to `X-Forwarded-For`; set `X-Forwarded-Proto`; not expose the internal listener. ([operations.md](operations.md#deployment)) |

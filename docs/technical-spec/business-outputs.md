@@ -1,7 +1,7 @@
 ---
 title: Business output types
 status: draft
-last-reviewed: 2026-12-01
+last-reviewed: 2026-12-02
 related: [layered-architecture.md, domain-model.md, web-api.md, security.md, open-questions.md, ../functional-spec/project-views.md, ../functional-spec/actors-and-roles.md, ../functional-spec/users-and-identity.md, ../functional-spec/cli-authentication.md]
 ---
 
@@ -142,10 +142,10 @@ pub struct GanttRelease { pub id: ReleaseId, pub name: Name200,
 
 | Field | Set when | Value | Source |
 |-------|----------|-------|--------|
-| `rows` | a Work Item selected by the Sprint and Release filters has at least one bar or marker | one row per such Work Item, by ascending `id`; no row for any other | FR-VIEW-006, FR-VIEW-015 |
+| `rows` | a Work Item selected by the Sprint and Release filters has at least one bar or marker | one row per such Work Item, by ascending `id`; no row for any other. A Sprint or Release filter that matches nothing returns no rows (U, 2026-12-02). | FR-VIEW-006, FR-VIEW-015 |
 | `GanttRow::plan` | `planstart` and `planend` are both set | `planstart` to `planend` | FR-VIEW-004, FR-VIEW-014 |
 | `GanttRow::plan_marker` | exactly one of them is set | that date | FR-VIEW-011 |
-| `GanttRow::history` | open, with `starteddt` | `starteddt` to the current UTC date, `open = true` | FR-VIEW-012, FR-VIEW-014 |
+| `GanttRow::history` | open, with `starteddt` | `starteddt` to the current UTC date, `open = true`; `inverted` when the date of `starteddt` is after the current UTC date (FR-VIEW-014 by date; U, 2026-12-02) | FR-VIEW-012, FR-VIEW-014 |
 | `GanttRow::history` | closed, with `starteddt` | `starteddt` to `closeddt`, `open = false` | FR-VIEW-005, FR-VIEW-014 |
 | `GanttRow::history` | open or closed, without `starteddt` | `None` | FR-VIEW-012, FR-VIEW-013 |
 | `GanttRow::close_marker` | closed, without `starteddt` | the date of `closeddt` | FR-VIEW-013 |

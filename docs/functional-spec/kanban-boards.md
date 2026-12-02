@@ -1,7 +1,7 @@
 ---
 title: Kanban boards
 status: draft
-last-reviewed: 2026-12-01
+last-reviewed: 2026-12-02
 related: [tags.md, closing-rules.md, work-items.md, project-views.md, actors-and-roles.md, cli.md]
 ---
 
@@ -34,8 +34,8 @@ Kanban boards arrange a project's Work Items in columns. They behave in every re
 
 ### Card order
 
-- FR-KBN-015: The system SHALL let users with the `owner` or `member` role, and platform administrators, order cards manually within each column of each board, and SHALL persist that order. Each manual reordering SHALL be recorded in the project audit log as a `modify` entry with `entity` `board`. A reordering follows FR-KBN-025.
-- FR-KBN-025: A request to reorder the cards of a column SHALL name any subset of that column's cards, in their new relative order. The system SHALL place the named cards, in that order, in the positions those same cards already occupy, so that the set of positions they occupy does not change, and every card of the column that the request does not name SHALL keep its position. IF the request names a card that is not in the column, or names a card more than once, THEN the system SHALL refuse it. This lets a client reorder a column it has loaded only in part.
+- FR-KBN-015: The system SHALL let users with the `owner` or `member` role, and platform administrators, order cards manually within each column of each board, and SHALL persist that order. Each manual reordering SHALL be recorded in the project audit log as a `modify` entry with `entity` `board`. A reordering follows FR-KBN-025; a request that names no card is not a reordering and is not recorded.
+- FR-KBN-025: A request to reorder the cards of a column SHALL name a subset of that column's cards, in their new relative order. IF the request names no card, THEN the system SHALL change nothing, SHALL NOT renumber the column's positions, and SHALL append no audit entry; such a request is not a reordering. The system SHALL place the named cards, in that order, in the places in the column's order that those same cards already occupy, so that the set of places they occupy does not change, and every card of the column that the request does not name SHALL keep its place in the column's order. After the reorder, the system SHALL number the positions of the column's cards consecutively from 1 to n, where n is the number of cards in the column, following the column's order; the stored position number of a card that the request does not name can therefore change, while its place relative to the other cards that the request does not name does not. IF the request names a card that is not in the column, or names a card more than once, THEN the system SHALL refuse it. This lets a client reorder a column it has loaded only in part.
 - FR-KBN-021: WHEN a card enters a column, for any reason (a move, a new Work Item, a tag change or a change of state made outside the board), the system SHALL place it at the bottom of that column. This automatic placement SHALL NOT be recorded as a change to the board; the change that caused it is recorded as a `modify` entry with `entity` `workitem` (FR-AUD-014).
 
 ### Moving cards
@@ -91,8 +91,10 @@ Acceptance criteria:
 - Given a board named `Versão`, when the owner creates another board named `Versao` in the same project, or renames another board to `Versao`, then the request is refused.
 - Given a board `open`, `doing`, `review`, `closed`, when the owner reorders the intermediate columns, then the board shows `open`, `review`, `doing`, `closed`.
 - Given a column holding cards A, B, C, D, E in that order, when a `member` reorders it naming only E, B in that order, then the column holds A, E, C, D, B (FR-KBN-025).
+- Given a column holding cards A, B, C, D, E in that order, when a `member` reorders it naming only E, B in that order, then A, E, C, D, B hold positions 1, 2, 3, 4, 5 respectively, and A, C, D keep their places in the column's order (FR-KBN-025).
 - Given a column holding cards A, B, C, when a `member` reorders it naming C, B, A, then the column holds C, B, A.
 - Given a column holding cards A, B, C and a card X in another column, when a `member` reorders the column naming A, X, then the request is refused; when they name A, A, then the request is refused.
+- Given a column holding cards A, B, C, when a `member` sends a reorder request for it that names no card, then the column still holds A, B, C with unchanged positions, and no audit entry with `entity` `board` is appended (FR-KBN-015, FR-KBN-025).
 
 ## Inputs / Outputs
 

@@ -22,6 +22,7 @@ REST over HTTPS (NFR-ARCH-003), JSON, under `/api/v1`. It serves the CLI and oth
 | W5 | `/api/v1` contains exactly the operations FR-CLI-005 gives the CLI. WEBSITE-only operations (FR-CLI-006, FR-AUTH-017, FR-IDN-007) are WEBSITE routes, not API resources. | FR-AUTH-024 holds by construction: no token can reach an excluded operation. | B |
 | W6 | Projects are addressed by name in paths. | Names are unique and immutable (FR-PRJ-006, FR-PRJ-007) and are what agents know. | B |
 | W7 | The WEBSITE routes mirror the `/api/v1` resource paths without the prefix, plus the WEBSITE-only routes, as listed in [WEBSITE routes](#website-routes): pages for lists and details, create and edit forms as htmx fragments at `…/new` and `…/{id}/edit`, home `/` = the readable projects. The administrator user search (FR-ACC-021) is WEBSITE-only. | One path per resource for both interfaces; W5 keeps the WEBSITE-only operations out of `/api/v1`. | U (2026-12-01) |
+| W8 | `/api/v1` success statuses: a `POST` that creates a resource returns 201 with the JSON body and a `Location` header holding the new resource's `/api/v1` path (for example `/api/v1/projects/{p}/workitems/{id}`); any other operation that returns data returns 200; an operation that returns nothing (every `DELETE`, the blocking-link `PUT` and `DELETE`, the card move, the column order) returns 204 with no body. | One rule per class of operation. On a 204 the CLI still prints one JSON value ([cli.md](cli.md#output)). | U (2026-12-02) |
 
 ## Authentication
 
@@ -47,6 +48,8 @@ Every request carries `Authorization: Bearer <token>` and `X-Device-Id` ([securi
 |--------|------|----|
 | Parameters | `after` (an id, exclusive), `limit`, `order` (`asc` default, `desc`). With `desc`, `after` returns ids lower than it. | Parameters: U. `order`: B |
 | Limit | Default 50, maximum 200. A larger value is refused by the business layer with 400 `VALIDATION_FAILED`, one `errors` entry `{"field": "limit", "code": "OUT_OF_RANGE", "requirement": "W3"}`. | Values: B. Refusal: U (2026-12-01) |
+| `order` | A value other than `asc` or `desc` is refused with 400 `VALIDATION_FAILED`, one `errors` entry `{"field": "order", "code": "MALFORMED", "requirement": "W3"}`. | U (2026-12-02) |
+| Cursor range | A central audit-log `after` above 16,777,215, the maximum of its `MEDIUMINT UNSIGNED` ids ([database-schema.md](database-schema.md#decisions) D2), is refused with 400 `VALIDATION_FAILED`, one `errors` entry `{"field": "after", "code": "OUT_OF_RANGE", "requirement": "W3"}`. | U (2026-12-02) |
 | Response | `{"items": [...], "next": <id or null>}`. `next` is the last id of a full page, `null` on a shorter page. | B |
 | Scope | Every list resource, except the Gantt view (the timeline needs every element) and user search (first 20 results and a `more` flag, FR-ACC-020). Board columns use their own cursor ([below](#board-column-pages)). | B |
 
@@ -58,15 +61,15 @@ Cards are ordered by `(position, work_item_id)` (FR-KBN-015), not by id. (U)
 - `GET /projects/{p}/boards/{id}/columns/{column_id}/cards?after=<wiid>&limit=N` returns the following page. The server reads the card `(column_id, after)` to obtain its `(position, work_item_id)` and returns the cards after it in that order (`ix_board_cards_order`). `limit` follows [Pagination](#pagination).
 - If the card named by `after` is no longer in the column, the request is refused with 409 `BOARD_CURSOR_STALE` (B); the client restarts from the first page.
 - Sprint and Release filters apply to every page.
-- `PUT /projects/{p}/boards/{id}/columns/{column_id}/order` names any subset of the column's cards in their new relative order: those cards exchange among themselves the positions they already occupy, and every other card keeps its position. A card not in the column, or a card named twice, refuses the whole request with 400 `VALIDATION_FAILED` (FR-KBN-025). The rule is the same for `/api/v1` and the WEBSITE. (U, 2026-12-01)
+- `PUT /projects/{p}/boards/{id}/columns/{column_id}/order` names any subset of the column's cards in their new relative order: the named cards take, in that order, the places in the column's order that those same cards occupied, and every other card keeps its place in the column's order. The column's positions are then renumbered `1…n` in the column's order, so the stored position of a card not named can change ([database-schema.md](database-schema.md#project-database-planner_project), `board_cards.position` growth). A card not in the column, or a card named twice, refuses the whole request with 400 `VALIDATION_FAILED` (FR-KBN-025). The rule is the same for `/api/v1` and the WEBSITE. (U, 2026-12-01; renumbering: U, 2026-12-02)
 
 ## Errors
 
-Problem members: `type` omitted (it then means `about:blank` [S38 §3.1]), `title` (HTTP reason phrase), `status`, `detail` (one human sentence), `code`, `requirement` (when a requirement applies), `request_id`, and for validation `errors`: `[{"field", "code", "requirement"}]`. The CLI maps statuses to exit codes ([cli.md](cli.md#exit-codes)). Mapping and codes: B, within the user's decision W2.
+Problem members: `type` omitted (it then means `about:blank` [S38 §3.1]), `title` (HTTP reason phrase), `status`, `detail` (one human sentence), `code`, `requirement` (when a requirement applies), `request_id`, and for validation `errors`: `[{"field", "code", "requirement"}]`. A problem the presentation layer raises itself, not from a `BusinessError` (for example `INVALID_REQUEST`, `HTTPS_REQUIRED`, `TOKEN_MISSING`, `RATE_LIMITED`, `PAYLOAD_TOO_LARGE`, `REQUEST_TIMEOUT`, `PROCESSING_TIMEOUT`, `CSRF_REJECTED`), carries no `requirement` member (U, 2026-12-02). The CLI maps statuses to exit codes ([cli.md](cli.md#exit-codes)). Mapping and codes: B, within the user's decision W2.
 
 ### Field-error codes
 
-The `code` of each `errors` entry of a `VALIDATION_FAILED` response is one of this closed set (U, 2026-12-01). `requirement` is always set: the requirement of the field's rule, or of FR-PLT-006 for a value empty after trimming, or W3 for `limit` ([Pagination](#pagination)), or DM6 for `releaseddt` at Release creation ([Resource map](#resource-map), Releases). Where a value type serves several fields (`Name200`, `LongText`), the business layer cites the requirement of the field refused. The business layer emits exactly these codes (`BusinessError`); the WEBSITE derives each field's message from `code` and `requirement` ([WEBSITE routes](#website-routes), Refusals). The domain kinds are those of `planner-domain`: `ValueRule` of `ValueError` and the field-level variants of `EntityError`.
+The `code` of each `errors` entry of a `VALIDATION_FAILED` response is one of this closed set (U, 2026-12-01). `requirement` is always set: the requirement of the field's rule, or of FR-PLT-006 for a value empty after trimming, or W3 for `limit`, `order` and `after` ([Pagination](#pagination)), or DM6 for `releaseddt` at Release creation ([Resource map](#resource-map), Releases). Where a value type serves several fields (`Name200`, `LongText`), the business layer cites the requirement of the field refused. The business layer emits exactly these codes (`BusinessError`); the WEBSITE derives each field's message from `code` and `requirement` ([WEBSITE routes](#website-routes), Refusals). The domain kinds are those of `planner-domain`: `ValueRule` of `ValueError` and the field-level variants of `EntityError`.
 
 | `code` | Meaning | Comes from |
 |--------|---------|------------|
@@ -215,6 +218,10 @@ Prefix `/api/v1`; `{p}` = project name. Level per FR-AUTH-018: **R** = `read`, *
 | `/users/{id}/photo` | GET | any valid token | — | FR-AUTH-027 ([architecture.md](architecture.md#user-photo-storage)) |
 
 Releases: a `PATCH` of `/projects/{p}/releases/{id}` cannot set `releaseddt` on an unreleased Release; it is refused with 400 `VALIDATION_FAILED`, field `releaseddt`, code `NOT_SETTABLE`, requirement FR-REL-013. A `POST` of `/projects/{p}/releases` that carries `releaseddt` is refused the same way, requirement DM6: a Release is always created unreleased ([domain-model.md](domain-model.md#decisions)). A Release is released only by `POST …/release`, which sets the `releaseddt` the user enters (FR-REL-013, FR-REL-019). A `PATCH` that clears the `releaseddt` of a released Release is refused with `REL_UNRELEASE` (FR-REL-014). (U, 2026-12-02)
+
+Card move: a `wiid` that is not in the `from` column is refused with 404 `NOT_FOUND`. (U, 2026-12-02)
+
+No-op requests succeed, change nothing and write no audit entry: a card move with `from` equal to `to`; a column order that names no card, which is not a reordering: no renumbering either (FR-KBN-015, FR-KBN-025); a comment `PATCH` without `text`; a Release `PATCH` that clears `releaseddt` on an unreleased Release. (U, 2026-12-02)
 
 ## WEBSITE routes
 

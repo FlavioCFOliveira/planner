@@ -1,7 +1,7 @@
 ---
 title: Operations
 status: draft
-last-reviewed: 2026-12-01
+last-reviewed: 2026-12-02
 related: [architecture.md, security.md, database-schema.md, testing.md]
 ---
 
@@ -99,10 +99,10 @@ Every migration run writes structured lines (O2) with `target = "planner::migrat
 |-------|-------|--------|
 | `migration_plan` | INFO | database, current `version` and `step`, expected version, list of pending migrations (number, name, app version) |
 | `migration_started` / `migration_applied` | INFO | database, migration number and name, app version, attempt, duration in ms (applied) |
-| `migration_step` | DEBUG | database, migration, step index / total, step kind, duration in ms |
+| `migration_step` | DEBUG | database, migration, step index / total, duration in ms; no step kind (U, 2026-12-02) |
 | `migration_failed` | ERROR | see below |
-| `migration_backup_assumed` | WARN | databases and migrations about to run; text: the operator is assumed to have taken a backup (D25) |
-| `migration_refused` | ERROR | database, reason (`unknown_state`, `database_newer`, `checksum_mismatch`, `evolution_impossible`), found and expected versions, migration number and both checksums when relevant, remediation |
+| `migration_backup_assumed` | WARN | written once per run, before the first applied migration: the first database to migrate, its pending migrations; text: the operator is assumed to have taken a backup (D25) (once per run: U, 2026-12-02) |
+| `migration_refused` | ERROR | database, reason (`unknown_state`, `database_newer`, `checksum_mismatch`, `evolution_impossible`), found and expected versions, migration number and both checksums when relevant, remediation ([below](#remediation-of-migration_refused)) |
 | `schema_check_complete` | INFO | every database with its final version, expected versions, total duration in ms |
 
 `migration_failed` carries, in one line:
@@ -116,11 +116,28 @@ Every migration run writes structured lines (O2) with `target = "planner::migrat
 | `step`, `steps_total`, `step_kind` | the failing step; `step_kind` is `ddl`, `grant` or `dml`, and is omitted when the step does not exist in the catalogue (U, 2026-11-30) |
 | `statement` | the SQL text of the failing statement (catalogue SQL is static and contains no secret) |
 | `db_error_code`, `sqlstate`, `db_message` | from the MariaDB error [S26] |
-| `transaction` | `rolled_back` (DML), `statement_reversed` (atomic DDL), or `not_transactional` (GRANT, idempotent) |
+| `transaction` | `rolled_back` (DML), `statement_reversed` (atomic DDL), or `not_transactional` (GRANT, idempotent); omitted whenever `step_kind` is omitted (U, 2026-12-02) |
 | `state_left` | `version` and `step` now recorded in `schema_version` |
 | `remediation` | fixed text: the step is pending and the next start retries it; fix the cause reported in `db_message` (privileges, data rejected by the step, server settings), then restart |
+| `summary` | the summary recorded in `schema_migrations.last_error`, untruncated: `step <n>; code <code>; SQLSTATE <sqlstate>; <message>`, the code and SQLSTATE parts omitted when absent (U, 2026-12-02) |
 
 The same summary (code, SQLSTATE, message, step) is stored in `schema_migrations.last_error` when possible, truncated to the column's 65,535 bytes ([database-schema.md](database-schema.md#history-d21)); this line keeps the full text. The process then exits non-zero (D22). The log line is written before exit, so it is the last line of the run.
+
+A failure that has no event above is logged at ERROR with `target = "planner::migration"`: a data error while inspecting a database, bootstrapping it, or starting or completing a migration; a database not at the expected version in startup step 6 ([architecture.md](architecture.md#startup-sequence)). (U, 2026-12-02)
+
+#### Remediation of `migration_refused`
+
+The `remediation` field is one fixed text per refused state, as implemented in `crates/planner-business/src/maintenance.rs` ([database-schema.md](database-schema.md#detection)). (U, 2026-12-02)
+
+| Reason | State | `remediation` |
+|--------|-------|---------------|
+| `unknown_state` | `planner` absent | `the database planner does not exist: create it (operations.md Deployment step 2), then restart; the application never creates it` |
+| `unknown_state` | project database absent | `the database of an active project does not exist: restore it from the backup, then restart` |
+| `unknown_state` | no `schema_version` row in a resumable state (a project database empty or with a bootstrap in progress; any database with other tables and no `schema_version` row) | `the database has no schema_version row in a state the application can resume: restore it from the backup or repair it, then restart` |
+| `evolution_impossible` | the catalogue fails its integrity check | `the binary's migration catalogue fails its integrity check: run a release whose catalogue is sound` |
+| `evolution_impossible` | a migration in progress is absent from the catalogue | `a migration in progress is not in this binary's catalogue: run the release that started it` |
+| `database_newer` | `version` > expected | `the database was migrated by a newer planner release: run that release or a later one` |
+| `checksum_mismatch` | an applied migration's checksum differs | `an applied migration differs from the one this binary carries: run the release that applied it, or restore the database from the backup` |
 
 ## Backup and restore
 

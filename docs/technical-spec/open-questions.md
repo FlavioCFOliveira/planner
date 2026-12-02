@@ -13,4 +13,6 @@ Nothing here is decided. When an item is decided, the decision goes into the aff
 
 ## Open
 
-None.
+| # | Question | Where |
+|---|----------|-------|
+| TOQ-042 | **Unverified on MariaDB 11.8:** two InnoDB locking behaviours that L3 relies on are stated only in the MySQL 8.4 manual [S96], not in the MariaDB documentation: (a) a foreign-key check takes S record locks on the referenced rows; (b) an `INSERT` locks the inserted index record without a gap lock, after an insert intention gap lock. To be confirmed by a local test on MariaDB 11.8, recorded as a local-test source. | [data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#locking-protocol) L3 |

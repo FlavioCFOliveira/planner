@@ -1,7 +1,7 @@
 ---
 title: Layered architecture
 status: draft
-last-reviewed: 2026-12-01
+last-reviewed: 2026-12-02
 related: [README.md, business-outputs.md, architecture.md, domain-model.md, database-schema.md, data-integrity-and-concurrency.md, security.md, web-api.md, cli.md, testing.md]
 ---
 
@@ -135,7 +135,7 @@ The pre-login cookie's content (PKCE verifier, `state`, `nonce`, expiry) is prod
 |-------|-------|----------|
 | `planner-domain` | business | The types of [domain-model.md](domain-model.md): ids, enums, value objects with their constructors (**T** invariants), entities. No I/O. |
 | `planner-business-contracts` | business (interfaces) | Every `I<Unit>Service`, the registry `IServices`, the input DTOs, the output types, `Caller`, `BusinessError` and its codes. No backend parameter appears in any contract. |
-| `planner-business` | business (implementation) | Every `<Unit>Service`, the internal components, `IIdentityProvider` and its implementation `IdentityProvider` (`openidconnect`), the `Services<B, P>` registry implementation. Generic over `B: IDataBackend` and `P: IPhotoStore`. Includes the code its `build.rs` generates ([architecture.md](architecture.md#code-generation) CG5, CG7). |
+| `planner-business` | business (implementation) | Every `<Unit>Service`, the internal components, `IIdentityProvider` and its implementation `IdentityProvider` (`openidconnect`), the `Services` registry implementation ([Implementations](#implementations)). The units are generic over `B: IDataBackend` and `P: IPhotoStore`. Includes the code its `build.rs` generates ([architecture.md](architecture.md#code-generation) CG5, CG7). |
 | `planner-data` | data (interfaces) | `IDataBackend`, `IDataSource`, the capability traits, every `I<Table>Repository`, `IPhotoStore`, `IProjectProvisioner`, `ISchemaMigrator`, `IInstanceGuard`, `DataError`, `ForeignKeyKind`, `PageRequest`, `Page`, `LockMode`. |
 | `planner-data-mariadb` | data (implementation) | The MariaDB backend type `MariaDb`, every `<Table>Repository` with its input validation, the provisioner, migrator and instance guard, the migration catalogues, the pool (DA1…DA9), the error mapping. Includes the code its `build.rs` generates ([architecture.md](architecture.md#code-generation) CG5, CG6). `MariaDbConfig` (LA25): the configurable database values of [operations.md](operations.md#configuration) (`PLANNER_DB_*`: address, the three accounts' credentials, the runtime account host, pool maximum, TLS mode and CA file) as plain values, the TLS mode as an enum of this crate; the fixed values of DA7 and DA8 are constants of this crate. Another database would be another crate, `planner-data-<product>`, implementing the same traits. |
 | `planner-data-fs` | data (implementation) | `PhotoStore`, the file-system implementation of `IPhotoStore` over `PLANNER_PHOTO_DIR`. |
@@ -380,7 +380,7 @@ pub trait IServices: Send + Sync + 'static {
 | Tags | `ITagService` | [tags.md](../functional-spec/tags.md) | tags, work_item_tags, board_columns, board_cards, project audit log |
 | Sprints | `ISprintService` | [sprints.md](../functional-spec/sprints.md) | sprints, work_items, project audit log |
 | Releases | `IReleaseService` | [releases.md](../functional-spec/releases.md) | releases, work_items, project audit log |
-| Boards | `IBoardService` | [kanban-boards.md](../functional-spec/kanban-boards.md): boards, columns, card pages, card move, manual card order (a subset of a column's cards exchanges its own positions, FR-KBN-025, [web-api.md](web-api.md#board-column-pages)) | boards, board_columns, board_cards, work_items, work_item_tags, tags, project audit log |
+| Boards | `IBoardService` | [kanban-boards.md](../functional-spec/kanban-boards.md): boards, columns, card pages, card move, manual card order (a subset of a column's cards exchanges its own places in the column's order, FR-KBN-025, [web-api.md](web-api.md#board-column-pages)) | boards, board_columns, board_cards, work_items, work_item_tags, tags, project audit log |
 | Views | `IViewService` | [project-views.md](../functional-spec/project-views.md): Gantt and other views (view models only); `FilterOptions` and `TagOptions` ([business-outputs.md](business-outputs.md#sprints-and-releases); U, 2026-12-01) | sprints, releases, work_items, tags |
 | Audit | `IAuditService` | [audit-log.md](../functional-spec/audit-log.md): reading the logs | both audit logs |
 | Maintenance | `IMaintenanceService` | startup sequence, recovery, periodic tasks ([architecture.md](architecture.md#startup-sequence)) | projects, sessions, users; `IInstanceGuard`, `ISchemaMigrator`, `IProjectProvisioner`, `IPhotoStore` |
@@ -417,9 +417,12 @@ pub struct WorkItemService<B: IDataBackend, D, W, /* … repositories */> { /* �
 impl<B, D: IDataSource<B>, W: IWorkItemRepository<B>, /* … */> IWorkItemService
     for WorkItemService<B, D, W, /* … */> { /* … */ }
 
-pub struct Services<B: IDataBackend, P: IPhotoStore> { /* one <Unit>Service per unit */ }
-impl<B: IDataBackend, P: IPhotoStore> IServices for Services<B, P> { /* … */ }
+pub struct Services<Pr, Ac, Id, Au, Wi, Co, Ta, Sp, Re, Bo, Vi, Aud, Ma> { /* one field per unit */ }
+impl<Pr: IProjectService, Ac: IAccessService, /* … */ Ma: IMaintenanceService> IServices
+    for Services<Pr, Ac, Id, Au, Wi, Co, Ta, Sp, Re, Bo, Vi, Aud, Ma> { type Projects = Pr; /* … */ }
 ```
+
+`Services` is generic over the 13 unit types, one type parameter per unit, so every accessor dispatches statically to the concrete `<Unit>Service` (LA3). It constructs nothing: it is built from the units, which `Container` builds first (LA20). (U, 2026-12-02)
 
 ## Presentation layer
 
@@ -438,8 +441,8 @@ LA20. `planner-server` contains the module `container`, whose `Container` is the
 |--------|------|
 | Registration | Every implementation is constructed in `Container` and nowhere else, from the configuration ([operations.md](operations.md#configuration)). The database values reach `planner-data-mariadb` as a `MariaDbConfig` (LA25). Each instance is created once and shared (`Arc`) by every component that depends on it. |
 | Resolution | Each constructor receives its dependencies as typed parameters, so the graph is checked by the compiler: a missing or mismatched dependency does not compile. No runtime lookup by type or name exists. |
-| Order | The container builds the graph in the order of the [startup sequence](architecture.md#startup-sequence): instance guard and migrator first (steps 2–3), then the pool, the repositories, the photo store, the identity provider and the services (step 4 onwards). No pool connection is opened before the instance guard and the central migration succeed. |
-| Output | `Services<MariaDb, PhotoStore>`, passed to `planner-web` as `S: IServices`, and the Maintenance service handle used by the startup and the scheduler. |
+| Order | The container builds the graph in the order of the [startup sequence](architecture.md#startup-sequence): instance guard and migrator first (steps 2–3), then the pool, the repositories, the photo store, the identity provider, each `<Unit>Service`, and the `Services` registry from them (step 4 onwards). No pool connection is opened before the instance guard and the central migration succeed. |
+| Output | `Services` instantiated with the 13 concrete `<Unit>Service` types, passed to `planner-web` as `S: IServices`, and the Maintenance service handle used by the startup and the scheduler. |
 | Swapping an implementation | Another storage product or a test double is wired by changing the container only; no other crate changes. |
 | Tests | Business and presentation tests build their own small graphs with the fakes of `planner-testkit`; they do not use `Container`. One test in `planner-server/tests` builds `Container` against the test database and starts the server (E2E, [testing.md](testing.md)). |
 

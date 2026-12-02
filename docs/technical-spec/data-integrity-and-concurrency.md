@@ -17,10 +17,11 @@ Row-local rules are declarative ([database-schema.md](database-schema.md)). A ru
 |---|------|
 | L1 | Every check that decides whether a write is allowed reads with a locking read: `SELECT … FOR UPDATE` (X) or `SELECT … LOCK IN SHARE MODE` (S) [S15]. The check and the write run in one transaction. A plain consistent read never decides a write. |
 | L2 | A transaction that changes the state another rule depends on takes X on that row. A transaction whose validity depends on a row's state takes at least S on it. |
-| L3 | Global lock order, to reduce deadlocks. Central rows first: `planner`.`projects` rows → `users` rows → `project_roles` rows → `tokens` rows → `sessions` rows; then project rows: Sprint/Release rows → Work Item rows → `boards` rows → `board_columns` rows → `project_settings` row. Rows of one table are locked by ascending primary key. A transaction that needs X on a row locks it X at its first lock, never S first and X later: two holders of S both waiting for X would deadlock. (Extension to central rows: U. Ordering within the central tables: B. `boards` before `board_columns`: U, 2026-11-30.) |
+| L3 | Global lock order, to reduce deadlocks. Central rows first: `planner`.`projects` rows → `users` rows → `project_roles` rows → `tokens` rows → `sessions` rows, each table by ascending primary key. Then project rows: `boards` rows, with their `board_columns` rows in the same step (S on every board and X on every column for an operation that maintains cards, S on both for a Work Item deletion, S on the board and X on its columns for a column reorder, X on both for a board configuration change and on every board for a tag deletion; never S on a column first) → `sprints` → `releases` rows → Work Item rows (the Work Item written first, X; then the others in the mode needed, each locking read by ascending id) → `comments`, `blockings` rows → `tags` rows → `work_item_tags` rows → `board_cards` rows → `project_settings` row. Under X on a board and its columns, that board's columns and cards, S on `work_item_tags`, and the S locks of foreign-key checks on `tags` and `work_items` [S96] may follow in any order. Rows a transaction inserts are outside the order: an `INSERT` locks the inserted index record without a gap lock [S96]. The foreign-key S locks and the `INSERT` lock are stated only in MySQL documentation: **unverified** on MariaDB ([open-questions.md](open-questions.md) TOQ-042). A transaction that needs X on a row locks it X at its first lock, never S first and X later: two holders of S both waiting for X would deadlock [S95, S98]. Cycles between operations whose target Work Items are linked (parent, blocking) are resolved by L4. A locking read locks every index record it visits, and at REPEATABLE READ the gap before each, so a condition on a column without an index locks every row of the table and every gap [S95, S96]. (Extension to central rows: U. Ordering within the central tables: B. Project rows, modes and exceptions: U, 2026-12-02.) |
 | L4 | On deadlock (error 1213), snapshot conflict (error 1020, `ER_CHECKREAD`, raised when `innodb_snapshot_isolation=ON` [S14]) or lock wait timeout (error 1205, after the 5 s session `innodb_lock_wait_timeout` of [database-schema.md](database-schema.md#required-server-settings)) [S26], the business layer rolls back the whole transaction and retries it, at most 3 times; the data layer reports these errors as `DataError::Retryable` ([layered-architecture.md](layered-architecture.md#errors)). A 1205 rolls back only the statement [S14], so the explicit rollback is required. Delay before retry *n* (full jitter): uniform in [0, 10·4ⁿ⁻¹] ms, that is up to 10, 40 and 160 ms. When the retries are exhausted the request fails with HTTP 503 ([web-api.md](web-api.md#errors)). (U) |
 | L5 | The audit entries of an operation (FR-AUD-002, FR-AUD-014) are inserted in the operation's transaction, all with one `createddt`. |
 | L6 | A transaction that holds row locks awaits nothing but the database: no IdP call, no file I/O, no client I/O. Locks and pool connections are then held only for database time. (B) |
+| L7 | Data that decides a write, read after the transaction has taken a lock, is read with a locking read, which reads the latest version of each record [S95]; never with a plain read, which at REPEATABLE READ reads the snapshot established by the first consistent read of the transaction [S97] and can therefore predate the lock. (U, 2026-12-02) |
 
 ## Permission check in writes
 
@@ -45,19 +46,19 @@ Every write to a project re-checks the caller's permission in the write's own tr
 | Rule | Enforced by | Locks taken (L1–L3) |
 |------|-------------|---------------------|
 | BR-CLS-001 / FR-CLS-001: no close with open children | App | X on the WI. S on its children via `ix_work_items_parent` (`parent_id = ? AND closeddt IS NULL`). |
-| BR-CLS-002: no close while blocked by an open Issue | App | X on the WI. S on blocking Issues (join `blockings` → `work_items`). |
-| FR-CLS-002: no create or reopen under a closed parent | App | S on the parent. X on the WI when reopening. |
-| FR-CLS-003: no create or reopen of an Issue blocking a closed WI | App | X on the Issue. S on the blocked WIs. |
+| BR-CLS-002: no close while blocked by an open Issue | App | X on the WI. S on each `blockings` row and its blocking Issue, in join order (`blockings` → `work_items`). (U, 2026-12-02) |
+| FR-CLS-002: no create or reopen under a closed parent | App | Create: S on the Sprint/Release, then S on the parent. Reopen: X on the WI, then S on the parent. (U, 2026-12-02) |
+| FR-CLS-003: no create or reopen of an Issue blocking a closed WI | App | X on the Issue; S on its `blockings` rows; S on the blocked WIs, ascending. (U, 2026-12-02) |
 | FR-CLS-004: no link from an open Issue to a closed WI | App | S on the Issue and on the blocked WI. |
 | FR-CLS-005: no parent set to a closed WI | App | X on the child. S on the new parent. |
-| FR-CLS-006 / FR-WI-024: no reopen or delete in a closed Sprint or released Release | App | S on the WI's Sprint and Release. X on the WI. |
+| FR-CLS-006 / FR-WI-024: no reopen or delete in a closed Sprint or released Release | App | S on the WI's Sprint and Release, then X on the WI. (U, 2026-12-02) |
 | FR-WI-023: no blocking cycle | App: `WITH RECURSIVE` over `blockings` from the blocked id, looking for the blocker | X on `project_settings` (id 1), the per-project serialisation point for link insertion. Two concurrent inserts (A→B, B→A) would otherwise both pass. |
 | BR-WI-014/015/016, FR-WI-016 | App (type check, refusal code per [web-api.md](web-api.md#business-rule-codes)); Decl. (composite FK + CHECK) as safety net ([layered-architecture.md](layered-architecture.md#decisions) LA22) | none beyond the implicit FK check |
 | FR-SPR-011, FR-REL-007 | App (type check, refusal code per [web-api.md](web-api.md#business-rule-codes)); Decl. (CHECK) as safety net (LA22) | none |
 | FR-SPR-008 / BR-SPR-001 | Decl. (`uq_sprints_one_active`) | none. A duplicate-key error maps to refusal. |
 | FR-SPR-007: state transitions | App | X on the Sprint. |
 | FR-SPR-009 / BR-SPR-002: close only when all assigned WIs are closed | App | X on the Sprint. S on assigned open WIs (`ix_work_items_sprint`). |
-| FR-SPR-020 / FR-REL-015: frozen assignments | App | S on the source and target Sprint/Release. X on the WI. |
+| FR-SPR-020 / FR-REL-015: frozen assignments | App | S on the Sprint and Release (source and target, ascending), then X on the WI. (U, 2026-12-02) |
 | FR-SPR-022 / FR-REL-019: frozen fields | App | X on the Sprint/Release. |
 | FR-SPR-021 / FR-REL-016: no delete with assignments | Decl. (FK RESTRICT) | none |
 | FR-SPR-023 / FR-REL-020: no delete when closed/released | App | X on the Sprint/Release. |
@@ -66,11 +67,11 @@ Every write to a project re-checks the caller's permission in the write's own tr
 | FR-TAG-006/007, FR-KBN-020, FR-KBN-002 (at most one each) | Decl. (PK/UNIQUE) | none |
 | FR-ACC-014: last owner | App | X on the `projects` row (serialises all membership changes of the project). |
 | FR-IDN-018: no deactivation of a last owner | App | X on every `projects` row where the user is `owner`, ascending `id`. X on the user. |
-| FR-ACC-016 / FR-IDN-020: last active administrator | App | X on all `users` rows with `is_admin = 1`. |
+| FR-ACC-016 / FR-IDN-020: last active administrator | App | X on every `users` row: the `is_admin = 1` read has no index and locks every row and gap [S95, S96]. (U, 2026-12-02) |
 | FR-ACC-018, FR-ACC-022, FR-IDN-012, FR-IDN-018: a role is granted only to an active user; deactivation removes every role | App | Role grant: S on the target user's `users` row, which must be active, before the `project_roles` insert; a deactivated user is refused with `ACC_USER_DEACTIVATED` ([web-api.md](web-api.md#business-rule-codes)). Deactivation: X on the user's `users` row before it reads or deletes the user's `project_roles` rows. The grant and the deactivation therefore serialise (L3: `users` before `project_roles`). (U, 2026-12-02) |
-| FR-ACC-012: first administrator, at any login of the configured `sub` | App ([security.md](security.md#first-administrator)) | X on the user's row (when the profile exists). S on all `users` rows with `is_admin = 1`; none exist, so the read locks the gap and blocks a concurrent grant [S48]. A first-login insert is serialised by `uq_users_idp_subject`. |
-| FR-KBN-024: at most 50 tag columns; adding, removing or reordering a board's columns (FR-KBN-003, FR-KBN-016, FR-KBN-023) | App ([domain-model.md](domain-model.md#board-aggregate-with-columns) `Board`) | X on the `boards` row (`FOR UPDATE`) before reading its columns, so concurrent column changes of one board serialise. (U, 2026-11-30) |
-| FR-KBN-021 / FR-KBN-015: append at bottom, reorder | App | X on the `board_columns` row before computing `MAX(position) + 1` or renumbering. |
+| FR-ACC-012: first administrator, at any login of the configured `sub` | App ([security.md](security.md#first-administrator)) | Existing profile: X on every `users` row: the `is_admin = 1` read has no index and locks every row and gap, own row included [S95, S96] (U, 2026-12-02). New profile: S on all `users` rows with `is_admin = 1`, which blocks a concurrent grant [S48]; the insert is serialised by `uq_users_idp_subject`. |
+| FR-KBN-024: at most 50 tag columns; adding, removing or reordering a board's columns (FR-KBN-003, FR-KBN-016, FR-KBN-023) | App ([domain-model.md](domain-model.md#board-aggregate-with-columns) `Board`) | X on the `boards` row (`FOR UPDATE`), with X on its `board_columns` rows in the same step, before reading its columns, so concurrent column changes of one board serialise. (U, 2026-11-30) A tag deletion takes X on every board and column before the tag. (U, 2026-12-02) |
+| FR-KBN-021 / FR-KBN-015: append at bottom, reorder | App | X on the `board_columns` row, taken with the boards lock (L3), never after S on it, before computing `MAX(position) + 1` or renumbering. (U, 2026-12-02) |
 | FR-AUD-006 / BR-AUD-001 | Decl. (privileges) | none |
 
 Insertions under a parent, Sprint or Release take S on that row. A close or state change takes X on it. Conflicting operations therefore serialise. Where both sides hold one lock and wait on the other, L4 resolves the deadlock by retrying.
@@ -79,7 +80,7 @@ Insertions under a parent, Sprint or Release take S on that row. A close or stat
 
 Requirements: FR-WI-020, FR-WI-021, FR-WI-024, FR-AUD-014. One transaction:
 
-1. X on the WI. S on its Sprint and Release. Refuse if either is frozen (FR-WI-024).
+1. S on every board and column; S on the WI's Sprint and Release; X on the WI (L3; U, 2026-12-02). Refuse if the Sprint or Release is frozen (FR-WI-024).
 2. Read, with locks, for the audit, through the generic `IReadRepository::list_locked(tx, scope, filter, mode)` ([layered-architecture.md](layered-architecture.md#capability-traits) R5): every child, open and closed (`IWorkItemRepository`, `WorkItemFilter { parent }`); the comments (`ICommentRepository`, `CommentFilter { work_item }`); the blocking links in both directions (`IBlockingRepository`, `BlockingFilter { involving }`), whose other end gives each counterpart. (U, 2026-11-30)
 3. `UPDATE work_items SET parent_id = NULL, parent_kind = NULL WHERE parent_id = ?`. This step is required: the parent FK is `ON DELETE RESTRICT` ([database-schema.md](database-schema.md#project-database-planner_project)).
 4. `DELETE` the WI. FK cascades remove its comments, blocking links, tag assignments and board cards.
@@ -89,7 +90,7 @@ Requirements: FR-WI-020, FR-WI-021, FR-WI-024, FR-AUD-014. One transaction:
 
 Requirements: FR-TAG-010, FR-KBN-017, FR-AUD-014. One transaction:
 
-1. Read the WIs carrying the tag, and the `board_columns` it defines (with their boards).
+1. X on every board and column; X on the tag; X on its assignments, which give the WIs carrying it (L3; U, 2026-12-02). Read the `board_columns` the tag defines.
 2. For each such board: compute the open WIs that, without that column, carry none of the board's remaining column tags. Each must enter the `open` column (FR-KBN-004).
 3. `DELETE` the tag. Cascades remove its assignments, its columns and those columns' cards.
 4. Append the step-2 WIs to `open` ([below](#board-card-maintenance)).
@@ -100,6 +101,7 @@ Requirements: FR-TAG-010, FR-KBN-017, FR-AUD-014. One transaction:
 Invariant: the `board_cards` rows of every column equal the contents defined by FR-KBN-004…006.
 
 - Cards are maintained eagerly, in the transaction of every change that moves a WI into or out of a column: WI create or delete, close or reopen, tag applied or removed, column added or removed, card move (UC-KBN-001).
+- The boards and columns step of L3 is taken before any Sprint, Release or Work Item lock. (U, 2026-12-02)
 - A WI entering a column is inserted at `MAX(position) + 1` (FR-KBN-021). The business layer reads `MAX(position)` of the column under the X lock on its `board_columns` row ([Rule enforcement](#rule-enforcement)) and refuses the operation with `KBN_POSITION_EXHAUSTED` ([web-api.md](web-api.md#business-rule-codes)) when the next position would exceed 4,294,967,295, the maximum of `board_cards.position` (`INT UNSIGNED`, [database-schema.md](database-schema.md#project-database-planner_project)). The data layer's range check (LA19) and strict mode are safety nets behind this check (LA22). (U, 2026-11-30) A WI leaving a column has its row deleted. The positions of other cards are unchanged.
 - When a column is added, the matching WIs already present are appended in ascending `id`. When a column is removed, WIs that newly qualify for `open` are appended there in ascending `id`. FR-KBN-021 does not order simultaneous entries, so this order is a technical choice.
 - Creating a board inserts its `open` and `closed` columns, and their cards in ascending `id`, in the same transaction.
@@ -131,5 +133,5 @@ Recovery: a project left in `provisioning` is rolled back (revoke any grants, dr
 | User deactivation (FR-IDN-010, FR-IDN-012, FR-IDN-014) | Locks per [the enforcement table](#rule-enforcement), in L3 order. Set `is_deactivated`; delete all the user's `project_roles`; set `revoked = 1` on the user's tokens not yet revoked (`ITokenRepository::revoke_all_of_user` in the deactivation transaction, which locks those tokens and returns their ids, [layered-architecture.md](layered-architecture.md#repository-catalogue); FR-AUTH-028 does not apply); delete all the user's `sessions` (U). Audit: `modify` `user`; `delete` `role` per role removed; `modify` `token` per token revoked (FR-AUD-014; mapping in [database-schema.md](database-schema.md#central-database-planner)). Session deletion is not audited. |
 | Logout | Delete the session row. Not audited. |
 | Photo replacement | File and row order in [architecture.md](architecture.md#user-photo-storage). |
-| Card move (UC-KBN-001) | Tag changes (FR-KBN-008…012, FR-KBN-019), close or reopen with their checks (FR-KBN-013, FR-KBN-014), card maintenance. One `modify` `workitem` entry. |
+| Card move (UC-KBN-001) | Locks in L3 order: S on every board and X on every column; S on the WI's Sprint and Release; X on the WI, then the Work Item locks of a close or reopen with their checks (FR-KBN-013, FR-KBN-014); S on the target column's tag; the tag changes on `work_item_tags` (FR-KBN-008…012, FR-KBN-019); card maintenance on `board_cards`. One `modify` `workitem` entry. (Order: U, 2026-12-02) |
 | Role change | Update `project_roles.role` in place, so `entityid` stays stable. Audit `modify` `role`. |

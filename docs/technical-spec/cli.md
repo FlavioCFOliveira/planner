@@ -1,7 +1,7 @@
 ---
 title: CLI
 status: draft
-last-reviewed: 2026-12-01
+last-reviewed: 2026-12-02
 related: [web-api.md, security.md, architecture.md, ../functional-spec/cli.md, ../functional-spec/cli-authentication.md]
 ---
 
@@ -62,7 +62,7 @@ List commands accept `--after`, `--limit` and `--order` and return the API's `{"
 
 | Stream | Content | By |
 |--------|---------|----|
-| stdout | On success, exactly one JSON value: the API response body, unchanged. | U (stream: B) |
+| stdout | On success, exactly one JSON value: the API response body, unchanged; on a 204 with no body ([web-api.md](web-api.md#decisions) W8), `{}`. | U (stream: B; 204: U, 2026-12-02) |
 | stderr | On failure, exactly one JSON object: the problem details from the server, unchanged, or for local failures an object of the same shape with a CLI `code` (`USAGE`, `NETWORK`, `CONFIG_UNREADABLE`, `CONFIG_PERMISSIONS`, `IO_ERROR`, `INSECURE_URL`). | U (stream: B; local codes: B) |
 
 Date-times are printed as the API returns them, in UTC with `Z` (FR-PLT-007).
