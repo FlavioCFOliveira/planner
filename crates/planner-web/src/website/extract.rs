@@ -27,13 +27,13 @@ use std::sync::Arc;
 use axum::Form;
 use axum::extract::multipart::MultipartError;
 use axum::extract::rejection::FormRejection;
-use axum::extract::{FromRequest, FromRequestParts, Multipart, Path, Query, Request};
+use axum::extract::{FromRequest, FromRequestParts, MatchedPath, Multipart, Path, Query, Request};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{CallerContext, PageInput, PhotoInput, ProjectContext};
-use planner_business_contracts::error::{BusinessError, FieldCode, FieldError as Refused};
+use planner_business_contracts::error::{BusinessError, Code, FieldCode, FieldError as Refused};
 use planner_business_contracts::services::authentication::IAuthenticationService;
 use planner_business_contracts::services::projects::IProjectService;
 use planner_business_contracts::services::registry::IServices;
@@ -47,6 +47,7 @@ use crate::http::p4_origin::{PublicOrigin, origin_allowed};
 use crate::http::p7_request_id::{RequestId, RequestLog};
 use crate::http::p8_cookies::{self, CookieKeys};
 use crate::templates::layout::{ErrorFragment, ErrorPage, FieldError, Login};
+use crate::templates::messages;
 
 /// `HX-Request` (htmx request header, S86).
 pub static HX_REQUEST: HeaderName = HeaderName::from_static("hx-request");
@@ -129,12 +130,41 @@ enum Source {
     Presentation(PresentationRefusal),
 }
 
+/// The method and the route, as the router declares it, of a WEBSITE request: what decides
+/// whether a business-rule refusal is field-bound (architecture.md Field-bound refusals).
+#[derive(Debug, Clone)]
+pub struct WebRoute {
+    method: Method,
+    path: MatchedPath,
+}
+
+impl WebRoute {
+    /// The route of the request of `parts`, when the router matched one.
+    #[must_use]
+    pub fn of(parts: &Parts) -> Option<Self> {
+        parts.extensions.get::<MatchedPath>().map(|path| Self {
+            method: parts.method.clone(),
+            path: path.clone(),
+        })
+    }
+}
+
+impl PartialEq for WebRoute {
+    fn eq(&self, other: &Self) -> bool {
+        self.method == other.method && self.path.as_str() == other.path.as_str()
+    }
+}
+
+impl Eq for WebRoute {}
+
 /// A WEBSITE refusal, rendered as the error fragment for htmx and as `error.html` otherwise.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WebError {
     source: Source,
     request_id: RequestId,
     htmx: bool,
+    /// Boxed: only a refusal pays for it, and `WebError` stays small (`result_large_err`).
+    route: Option<Box<WebRoute>>,
 }
 
 impl WebError {
@@ -145,7 +175,17 @@ impl WebError {
             source: Source::Business(error),
             request_id,
             htmx,
+            route: None,
         }
+    }
+
+    /// The same refusal answering a request of `route`, so that a business-rule refusal
+    /// field-bound on that route is rendered as one field entry (architecture.md Field-bound
+    /// refusals).
+    #[must_use]
+    pub fn on_route(mut self, route: Option<WebRoute>) -> Self {
+        self.route = route.map(Box::new);
+        self
     }
 
     /// A refusal by an HTTP protocol mechanism (LA23).
@@ -159,6 +199,7 @@ impl WebError {
             source: Source::Presentation(refusal.into()),
             request_id,
             htmx,
+            route: None,
         }
     }
 
@@ -186,42 +227,60 @@ impl IntoResponse for WebError {
     fn into_response(self) -> Response {
         let status = self.status();
         let request_id = self.request_id.as_str();
-        let (detail, code, requirement, retry_after, fields): (
-            &str,
-            &str,
-            Option<&str>,
-            _,
-            Vec<_>,
-        ) = match &self.source {
-            Source::Business(error) => (
-                error.detail(),
-                error.code().as_str(),
-                error.requirement(),
-                retry_after_of(error),
-                error
-                    .errors()
-                    .iter()
-                    .map(|field| FieldError {
-                        field: &field.field,
-                        code: field.code.as_str(),
-                        requirement: Some(field.requirement),
-                    })
-                    .collect(),
-            ),
-            Source::Presentation(refusal) => (
-                &refusal.detail,
-                refusal.code.as_str(),
-                None,
-                refusal.retry_after,
-                Vec::new(),
-            ),
+        let (code, requirement, retry_after, mut fields): (&str, Option<&str>, _, Vec<_>) =
+            match &self.source {
+                Source::Business(error) => (
+                    error.code().as_str(),
+                    error.requirement(),
+                    retry_after_of(error),
+                    error
+                        .errors()
+                        .iter()
+                        .map(|field| {
+                            FieldError::new(
+                                &field.field,
+                                field.code.as_str(),
+                                Some(field.requirement),
+                            )
+                        })
+                        .collect(),
+                ),
+                Source::Presentation(refusal) => {
+                    (refusal.code.as_str(), None, refusal.retry_after, Vec::new())
+                }
+            };
+        let heading = messages::error_heading(code, status.as_u16());
+        let mut message = messages::error_message(code, requirement, status.as_u16());
+        // architecture.md Field-bound refusals: one entry, the VALIDATION_FAILED message;
+        // status and `data-code` unchanged.
+        let bound = match (&self.source, &self.route) {
+            (Source::Business(error), Some(route)) if error.errors().is_empty() => {
+                messages::field_bound(
+                    code,
+                    requirement,
+                    route.method.as_str(),
+                    route.path.as_str(),
+                )
+            }
+            _ => None,
         };
+        if let Some(bound) = bound {
+            message =
+                messages::error_message(Code::ValidationFailed.as_str(), None, status.as_u16());
+            fields.push(FieldError {
+                field: bound.field,
+                code,
+                requirement,
+                message: bound.message,
+            });
+        }
         let mut response = if self.htmx {
             render::error_fragment(
                 status,
                 &ErrorFragment {
                     status: status.as_u16(),
-                    detail,
+                    heading,
+                    message,
                     fields: &fields,
                     code,
                     requirement,
@@ -233,7 +292,8 @@ impl IntoResponse for WebError {
                 status,
                 &ErrorPage {
                     status: status.as_u16(),
-                    detail,
+                    heading,
+                    message,
                     fields: &fields,
                     code,
                     requirement,
@@ -266,6 +326,8 @@ pub struct Web<S> {
     pub request_id: RequestId,
     /// True for an htmx request (`HX-Request: true`).
     pub htmx: bool,
+    /// The method and route of the request (architecture.md Field-bound refusals).
+    pub route: Option<WebRoute>,
 }
 
 impl<S: IServices> Web<S> {
@@ -273,7 +335,8 @@ impl<S: IServices> Web<S> {
     pub fn refused(&self) -> impl FnOnce(BusinessError) -> WebError + use<S> {
         let request_id = self.request_id.clone();
         let htmx = self.htmx;
-        move |error| WebError::business(error, request_id, htmx)
+        let route = self.route.clone();
+        move |error| WebError::business(error, request_id, htmx).on_route(route)
     }
 
     /// Awaits a business operation, mapping its refusal (LA13).
@@ -468,6 +531,7 @@ fn session<S>(
                 ctx,
                 request_id,
                 htmx,
+                route: WebRoute::of(parts),
             })
         }
         Ok(None) => Err(unauthenticated(&parts.headers, &state.site.public_origin)),

@@ -1089,3 +1089,32 @@ async fn a_response_not_ready_at_30_seconds_is_503_without_retry_after() {
     assert_eq!(response.status, StatusCode::OK);
     assert_eq!(app.services.inner.projects().list_projects.call_count(), 1);
 }
+
+/// architecture.md Field-bound refusals: the WEBSITE renders a field-bound business refusal as
+/// one field entry, and `/api/v1` is unchanged: the problem keeps its `detail` and carries no
+/// `errors`.
+#[tokio::test]
+async fn a_field_bound_code_is_unchanged_in_the_api() {
+    let app = App::scripted();
+    app.services.access().add_member.push_err(
+        error(ErrorKind::Conflict, Code::AccAlreadyMember).with_requirement("FR-ACC-002"),
+    );
+    let response = app
+        .send(
+            Req::new(Method::POST, "/api/v1/projects/demo/members")
+                .bearer()
+                .json(r#"{"user": 3, "role": "member"}"#),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::CONFLICT);
+    let problem = response.problem();
+    assert_eq!(problem["code"], "ACC_ALREADY_MEMBER");
+    assert_eq!(problem["requirement"], "FR-ACC-002");
+    assert_eq!(problem["detail"], "The operation was refused.");
+    assert!(
+        problem
+            .get("errors")
+            .is_none_or(|e| e.as_array().is_some_and(Vec::is_empty)),
+        "{problem}"
+    );
+}

@@ -16,7 +16,8 @@ macro_rules! every_template {
             nav_project, false => |w| t::layout::NavProject { project: &w.project, section: "tags" };
             error_page, false => |w| t::layout::ErrorPage {
                 status: w.error_status,
-                detail: w.error_detail,
+                heading: w.error_heading,
+                message: w.error_message,
                 fields: &w.error_fields,
                 code: w.error_code,
                 requirement: w.error_requirement,
@@ -24,7 +25,8 @@ macro_rules! every_template {
             };
             error_fragment, false => |w| t::layout::ErrorFragment {
                 status: w.error_status,
-                detail: w.error_detail,
+                heading: w.error_heading,
+                message: w.error_message,
                 fields: &w.error_fields,
                 code: w.error_code,
                 requirement: w.error_requirement,

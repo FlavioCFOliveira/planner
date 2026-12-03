@@ -2,11 +2,11 @@
 source: crates/planner-web/tests/templates.rs
 expression: "html::normalise(&out)"
 ---
-<div class="alert alert-danger alert-dismissible" role="alert" data-code="NOT_FOUND">
+<div class="alert alert-danger alert-dismissible" role="alert" data-status="404" data-code="NOT_FOUND">
 <div class="alert-icon"><svg class="icon alert-icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-circle"/></svg></div>
 <div>
-<h3 class="alert-heading">Error 404</h3>
+<h3 class="alert-heading">Not found</h3>
 <div class="alert-description">
-<p>Not found.</p><p class="text-secondary mb-0">Request id: <code class="request-id">8f14e45f-ceea-467f-a8f1-9f2b3c1d0e7a</code></p>
+<p>This item was not found. It may have been deleted, or you may not have access to it.</p><p class="text-secondary mb-0">Request id: <code class="request-id">8f14e45f-ceea-467f-a8f1-9f2b3c1d0e7a</code></p>
 </div>
 </div><button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="close"></button></div>

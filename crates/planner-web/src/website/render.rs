@@ -306,7 +306,8 @@ mod tests {
     fn error_fragment_is_retargeted_to_the_error_area() {
         let template = ErrorFragment {
             status: 409,
-            detail: "A Sprint is already active.",
+            heading: "Could not make this change",
+            message: "Another Sprint of this project is already active. Close it first.",
             fields: &[],
             code: "SPRINT_ALREADY_ACTIVE",
             requirement: Some("FR-SPR-008"),

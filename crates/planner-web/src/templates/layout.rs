@@ -5,41 +5,40 @@
 //! The structs borrow the business outputs as the services return them (LA28). The error
 //! templates take primitives only, so they do not depend on `BusinessError`: one struct serves
 //! every status of web-api.md Status mapping and `CSRF_REJECTED`. The error fragment shows the
-//! `detail`, the refused fields of a `VALIDATION_FAILED` refusal with the text of the
-//! [`messages`](super::messages) catalogue, and the request id; `code` and `requirement` are
-//! carried in `data-` attributes only (architecture.md Error display, A18).
+//! heading and message of the [`messages`](super::messages) catalogue (never the problem's
+//! `detail`), the refused fields of a `VALIDATION_FAILED` refusal or the one entry of a
+//! field-bound refusal, and the request id; `status`, `code` and `requirement` are carried in
+//! `data-` attributes only (architecture.md Error display, Error messages, A18).
 
 use askama::Template;
 use planner_business_contracts::dto::{CallerContext, ProjectContext};
 
-/// The problem `code` of a field-rule refusal (web-api.md Status mapping).
-pub const VALIDATION_FAILED: &str = "VALIDATION_FAILED";
-
-/// One refused field of a `VALIDATION_FAILED` refusal: an item of the problem's `errors`
-/// (web-api.md Errors).
+/// One entry of the error fragment's list: an item of the `errors` of a `VALIDATION_FAILED`
+/// refusal (web-api.md Errors), or the one entry of a field-bound refusal (architecture.md
+/// Field-bound refusals).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FieldError<'a> {
     /// The refused field.
     pub field: &'a str,
-    /// The field error's `code`.
+    /// The entry's `code`: the field error's, or the business rule's.
     pub code: &'a str,
-    /// The field error's requirement id, when one applies.
+    /// The requirement id, when one applies.
     pub requirement: Option<&'a str>,
+    /// The text shown.
+    pub message: &'a str,
 }
 
-impl FieldError<'_> {
-    /// The text shown for this field: the [`messages`](super::messages) catalogue entry for
-    /// `code`, `field` and `requirement` (A18 lookup order).
+impl<'a> FieldError<'a> {
+    /// A field error of a `VALIDATION_FAILED` refusal, with the [`messages`](super::messages)
+    /// catalogue entry for `code`, `field` and `requirement` (A18 lookup order).
     #[must_use]
-    pub fn message(&self) -> &'static str {
-        super::messages::field_message(self.code, self.field, self.requirement)
-    }
-
-    /// True when the problem `code` is `VALIDATION_FAILED`, the only refusal that lists fields
-    /// (web-api.md WEBSITE routes, Refusals).
-    #[must_use]
-    pub fn listed_for(code: &str) -> bool {
-        code == VALIDATION_FAILED
+    pub fn new(field: &'a str, code: &'a str, requirement: Option<&'a str>) -> Self {
+        Self {
+            field,
+            code,
+            requirement,
+            message: super::messages::field_message(code, field, requirement),
+        }
     }
 }
 
@@ -85,12 +84,16 @@ pub struct NavProject<'a> {
 #[derive(Debug, Template)]
 #[template(path = "error.html")]
 pub struct ErrorPage<'a> {
-    /// The HTTP status.
+    /// The HTTP status, in `data-status`.
     pub status: u16,
-    /// The `BusinessError`'s `detail`, one human sentence (web-api.md Errors).
-    pub detail: &'a str,
-    /// The refused fields of a `VALIDATION_FAILED` refusal, in order; empty otherwise
-    /// (web-api.md Errors, WEBSITE routes Refusals).
+    /// The alert's heading (architecture.md Error messages, Headings).
+    pub heading: &'a str,
+    /// The alert's message (architecture.md Error messages); the problem's `detail` is not
+    /// shown.
+    pub message: &'a str,
+    /// The refused fields of a `VALIDATION_FAILED` refusal, or the one entry of a field-bound
+    /// refusal, in order; empty otherwise (web-api.md Errors; architecture.md Field-bound
+    /// refusals).
     pub fields: &'a [FieldError<'a>],
     /// The problem `code` (web-api.md Errors).
     pub code: &'a str,
@@ -114,12 +117,16 @@ impl ErrorPage<'_> {
 #[derive(Debug, Template)]
 #[template(path = "fragments/error.html")]
 pub struct ErrorFragment<'a> {
-    /// The HTTP status.
+    /// The HTTP status, in `data-status`.
     pub status: u16,
-    /// The `BusinessError`'s `detail`, one human sentence (web-api.md Errors).
-    pub detail: &'a str,
-    /// The refused fields of a `VALIDATION_FAILED` refusal, in order; empty otherwise
-    /// (web-api.md Errors, WEBSITE routes Refusals).
+    /// The alert's heading (architecture.md Error messages, Headings).
+    pub heading: &'a str,
+    /// The alert's message (architecture.md Error messages); the problem's `detail` is not
+    /// shown.
+    pub message: &'a str,
+    /// The refused fields of a `VALIDATION_FAILED` refusal, or the one entry of a field-bound
+    /// refusal, in order; empty otherwise (web-api.md Errors; architecture.md Field-bound
+    /// refusals).
     pub fields: &'a [FieldError<'a>],
     /// The problem `code` (web-api.md Errors).
     pub code: &'a str,

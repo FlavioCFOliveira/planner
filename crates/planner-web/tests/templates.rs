@@ -27,6 +27,7 @@ use planner_web::templates::identity::{
     PhotoFragment, ProfileForm, ProfilePage, ProfilePath, UserCardFragment,
 };
 use planner_web::templates::layout::{ErrorFragment, ErrorPage, FieldError, Layout, Login};
+use planner_web::templates::messages;
 use planner_web::templates::planning::{
     ReleaseFragment, ReleasesPage, SprintFragment, SprintsPage,
 };
@@ -1138,10 +1139,12 @@ fn gantt_nothing_to_show_fr_view_018() {
 // Sprint 4 conformance decisions (task #166)
 // ---------------------------------------------------------------------------------------------
 
-/// The error fragment (architecture.md Error display, A18; testing.md Error display): Tabler's
-/// dismissible danger alert with the `detail`, one `li` per refused field carrying `data-field`,
-/// `data-code`, `data-requirement` and the catalogue message, and the request id; no `code` or
-/// `requirement` is visible as text. The error page renders it without the close button.
+/// The error fragment (architecture.md Error display, Error messages, A18; testing.md Error
+/// display): Tabler's dismissible danger alert with the catalogue heading and message (never
+/// `detail`), one `li` per refused field carrying `data-field`, `data-code`,
+/// `data-requirement` and the catalogue message, and the request id; `status`, `code` and
+/// `requirement` are in `data-` attributes only. The error page renders it without the close
+/// button.
 #[test]
 #[allow(
     clippy::too_many_lines,
@@ -1149,25 +1152,14 @@ fn gantt_nothing_to_show_fr_view_018() {
 )]
 fn the_error_fragment_carries_codes_in_data_attributes() {
     let fields = [
-        FieldError {
-            field: "name",
-            code: "MALFORMED",
-            requirement: Some("FR-TAG-012"),
-        },
-        FieldError {
-            field: "enddt",
-            code: "END_BEFORE_START",
-            requirement: Some("FR-SPR-017"),
-        },
-        FieldError {
-            field: "zz",
-            code: "FIELD_CODE",
-            requirement: Some("FR-X-001"),
-        },
+        FieldError::new("name", "MALFORMED", Some("FR-TAG-012")),
+        FieldError::new("enddt", "END_BEFORE_START", Some("FR-SPR-017")),
+        FieldError::new("zz", "FIELD_CODE", Some("FR-X-001")),
     ];
     let fragment = ErrorFragment {
         status: 400,
-        detail: "One or more fields are invalid.",
+        heading: messages::error_heading("VALIDATION_FAILED", 400),
+        message: messages::error_message("VALIDATION_FAILED", None, 400),
         fields: &fields,
         code: "VALIDATION_FAILED",
         requirement: None,
@@ -1179,11 +1171,19 @@ fn the_error_fragment_carries_codes_in_data_attributes() {
     let class = attr(&alert[0], "class").unwrap_or_default();
     assert!(class.contains("alert-dismissible"), "{class}");
     assert_eq!(attr(&alert[0], "role").as_deref(), Some("alert"));
+    assert_eq!(attr(&alert[0], "data-status").as_deref(), Some("400"));
     assert_eq!(
         attr(&alert[0], "data-code").as_deref(),
         Some("VALIDATION_FAILED")
     );
     assert_eq!(attr(&alert[0], "data-requirement"), None);
+    assert_eq!(
+        with_class(&dom, "alert-heading")
+            .iter()
+            .map(text)
+            .collect::<Vec<_>>(),
+        ["Check your input"]
+    );
     let close = with_class(&dom, "btn-close");
     assert_eq!(close.len(), 1);
     assert_eq!(attr(&close[0], "data-bs-dismiss").as_deref(), Some("alert"));
@@ -1231,13 +1231,16 @@ fn the_error_fragment_carries_codes_in_data_attributes() {
         "END_BEFORE_START",
         "FIELD_CODE",
         "FR-",
+        "400",
+        "Error ",
     ] {
         assert!(!all.contains(hidden), "{hidden} visible: {all}");
     }
     let order = [
-        "Error 400",
-        "One or more fields are invalid.",
+        "Check your input",
+        "Some values were not accepted. Correct them and try again.",
         "name: Use",
+        "Request id:",
         REQUEST_ID,
     ];
     let positions: Vec<usize> = order
@@ -1253,56 +1256,114 @@ fn the_error_fragment_carries_codes_in_data_attributes() {
             .iter()
             .map(text)
             .collect::<Vec<_>>(),
-        fields.iter().map(FieldError::message).collect::<Vec<_>>()
+        fields.iter().map(|f| f.message).collect::<Vec<_>>()
     );
 
-    // A 409 business rule: no list; code and requirement in data- attributes only.
+    // A 409 business rule: no list; heading of its status, the code's message; code and
+    // requirement in data- attributes only.
     let conflict = ErrorFragment {
-        code: "SPRINT_ALREADY_ACTIVE",
-        requirement: Some("FR-SPR-008"),
+        code: "ACC_LAST_OWNER",
+        requirement: Some("FR-ACC-014"),
         status: 409,
-        detail: "A Sprint is already active.",
+        heading: messages::error_heading("ACC_LAST_OWNER", 409),
+        message: messages::error_message("ACC_LAST_OWNER", Some("FR-ACC-014"), 409),
+        fields: &[],
         ..fragment
     };
     let dom = render("error_fragment", &conflict);
     assert_eq!(elements(&dom, "li").len(), 0);
     let alert = &with_class(&dom, "alert-danger")[0];
-    assert_eq!(
-        attr(alert, "data-code").as_deref(),
-        Some("SPRINT_ALREADY_ACTIVE")
-    );
+    assert_eq!(attr(alert, "data-status").as_deref(), Some("409"));
+    assert_eq!(attr(alert, "data-code").as_deref(), Some("ACC_LAST_OWNER"));
     assert_eq!(
         attr(alert, "data-requirement").as_deref(),
-        Some("FR-SPR-008")
+        Some("FR-ACC-014")
     );
     let all = text(alert);
-    assert!(all.contains("A Sprint is already active."), "{all}");
     assert!(
-        !all.contains("SPRINT_ALREADY_ACTIVE") && !all.contains("FR-SPR-008"),
+        all.contains("Could not make this change")
+            && all.contains(
+                "A project must keep at least one owner. Make another member an owner first."
+            ),
+        "{all}"
+    );
+    assert!(
+        !all.contains("ACC_LAST_OWNER") && !all.contains("FR-ACC-014"),
         "{all}"
     );
     assert_eq!(with_class(&dom, "btn-close").len(), 1);
+
+    // A field-bound refusal: the heading of its status, the VALIDATION_FAILED message and one
+    // entry carrying the business code (architecture.md Field-bound refusals).
+    let bound = messages::field_bound(
+        "TAG_DUPLICATE",
+        Some("FR-TAG-007"),
+        "POST",
+        "/projects/{p}/tags",
+    )
+    .expect("field-bound");
+    let entry = [FieldError {
+        field: bound.field,
+        code: "TAG_DUPLICATE",
+        requirement: Some("FR-TAG-007"),
+        message: bound.message,
+    }];
+    let tag = ErrorFragment {
+        code: "TAG_DUPLICATE",
+        requirement: Some("FR-TAG-007"),
+        status: 409,
+        heading: messages::error_heading("TAG_DUPLICATE", 409),
+        message: messages::error_message("VALIDATION_FAILED", None, 409),
+        fields: &entry,
+        ..fragment
+    };
+    let dom = render("error_fragment", &tag);
+    let alert = &with_class(&dom, "alert-danger")[0];
+    assert_eq!(attr(alert, "data-code").as_deref(), Some("TAG_DUPLICATE"));
+    let li = elements(&dom, "li");
+    assert_eq!(li.len(), 1);
+    assert_eq!(attr(&li[0], "data-field").as_deref(), Some("name"));
+    assert_eq!(attr(&li[0], "data-code").as_deref(), Some("TAG_DUPLICATE"));
+    assert_eq!(
+        text(&li[0]),
+        "name: A tag with this name and value already exists in this project."
+    );
+    assert!(
+        text(alert)
+            .trim_start()
+            .starts_with("Could not make this change"),
+        "{}",
+        text(alert)
+    );
 
     // A 500.
     let failure = ErrorFragment {
         code: "INTERNAL",
         requirement: None,
         status: 500,
-        detail: "An internal error occurred.",
+        heading: messages::error_heading("INTERNAL", 500),
+        message: messages::error_message("INTERNAL", None, 500),
+        fields: &[],
         ..fragment
     };
     let dom = render("error_fragment", &failure);
-    let all = text(&with_class(&dom, "alert-danger")[0]);
+    let alert = &with_class(&dom, "alert-danger")[0];
+    assert_eq!(attr(alert, "data-status").as_deref(), Some("500"));
+    let all = text(alert);
     assert!(
-        all.contains("Error 500") && all.contains(REQUEST_ID),
+        all.contains("Something went wrong")
+            && all.contains("give the request id to an administrator")
+            && all.contains(REQUEST_ID),
         "{all}"
     );
-    assert!(!all.contains("INTERNAL"), "{all}");
+    assert!(!all.contains("INTERNAL") && !all.contains("500"), "{all}");
 
-    // The error page includes the same fragment, without the close button.
+    // The error page includes the same fragment, without the close button; its #errors
+    // carries neither aria-live nor tabindex.
     let page = ErrorPage {
         status: 400,
-        detail: "One or more fields are invalid.",
+        heading: fragment.heading,
+        message: fragment.message,
         fields: &fields,
         code: "VALIDATION_FAILED",
         requirement: None,
@@ -1312,6 +1373,10 @@ fn the_error_fragment_carries_codes_in_data_attributes() {
     assert_eq!(elements(&dom, "li").len(), 3);
     assert!(with_class(&dom, "btn-close").is_empty());
     assert!(with_class(&dom, "alert-dismissible").is_empty());
+    let area = with_attr(&dom, "id", "errors");
+    assert_eq!(area.len(), 1);
+    assert_eq!(attr(&area[0], "aria-live"), None);
+    assert_eq!(attr(&area[0], "tabindex"), None);
 }
 
 /// `layout.html`: `#errors` is focusable by script, outside the tab sequence, and is no live
@@ -2367,7 +2432,7 @@ fn work_items_and_their_actions_resolve_their_fields() {
     for form in with_any_attr(&dom, "data-block-url") {
         assert_eq!(
             attr(&form, "data-wiid-message").as_deref(),
-            Some("Enter a whole number.")
+            Some("Enter a Work Item id (a whole number above 0).")
         );
     }
 }

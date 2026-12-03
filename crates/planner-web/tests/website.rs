@@ -1061,12 +1061,341 @@ async fn a_refused_write_is_the_error_fragment_retargeted_to_errors() {
         let text = response.text();
         assert!(text.contains("IN_USE"), "{what}: {text}");
         assert!(text.contains("FR-TEST-001"), "{what}: {text}");
+        // The catalogue's heading and message, never the problem's detail (A18).
         assert!(
-            text.contains("The operation was refused."),
+            text.contains("Could not make this change")
+                && text.contains("This item is still in use and cannot be deleted."),
             "{what}: {text}"
         );
+        assert!(
+            !text.contains("The operation was refused."),
+            "{what}: {text}"
+        );
+        assert!(text.contains("data-status=\"409\""), "{what}: {text}");
         let id = response.header("x-request-id").expect("X-Request-Id");
         assert!(text.contains(id), "{what}: request id {id} in {text}");
+    }
+}
+
+/// architecture.md Field-bound refusals: (code, method, path of `write_routes`, field). On
+/// these routes the business-rule refusal is rendered with the heading of its status, the
+/// `VALIDATION_FAILED` message and one entry carrying the code; status and `data-code` stay.
+const FIELD_BOUND: &[(Code, Method, &str, &str)] = &[
+    (
+        Code::TagDuplicate,
+        Method::POST,
+        "/projects/demo/tags",
+        "name",
+    ),
+    (
+        Code::TagDuplicate,
+        Method::PATCH,
+        "/projects/demo/tags/2",
+        "name",
+    ),
+    (
+        Code::SprNameTaken,
+        Method::POST,
+        "/projects/demo/sprints",
+        "name",
+    ),
+    (
+        Code::SprNameTaken,
+        Method::PATCH,
+        "/projects/demo/sprints/3",
+        "name",
+    ),
+    (
+        Code::RelNameTaken,
+        Method::POST,
+        "/projects/demo/releases",
+        "name",
+    ),
+    (
+        Code::RelNameTaken,
+        Method::PATCH,
+        "/projects/demo/releases/1",
+        "name",
+    ),
+    (
+        Code::KbnNameTaken,
+        Method::POST,
+        "/projects/demo/boards",
+        "name",
+    ),
+    (
+        Code::KbnNameTaken,
+        Method::PATCH,
+        "/projects/demo/boards/1",
+        "name",
+    ),
+    (
+        Code::KbnDuplicateColumn,
+        Method::POST,
+        "/projects/demo/boards",
+        "tags",
+    ),
+    (
+        Code::KbnDuplicateColumn,
+        Method::PATCH,
+        "/projects/demo/boards/1",
+        "tags",
+    ),
+    (
+        Code::KbnTooManyColumns,
+        Method::POST,
+        "/projects/demo/boards",
+        "tags",
+    ),
+    (
+        Code::KbnTooManyColumns,
+        Method::PATCH,
+        "/projects/demo/boards/1",
+        "tags",
+    ),
+    (
+        Code::AccAlreadyMember,
+        Method::POST,
+        "/projects/demo/members",
+        "user",
+    ),
+    (
+        Code::AccNoProfile,
+        Method::POST,
+        "/projects/demo/members",
+        "user",
+    ),
+    (
+        Code::AccUserDeactivated,
+        Method::POST,
+        "/projects/demo/members",
+        "user",
+    ),
+    (
+        Code::AccNoProfile,
+        Method::POST,
+        "/admin/projects",
+        "owners",
+    ),
+    (
+        Code::AccUserDeactivated,
+        Method::POST,
+        "/admin/projects",
+        "owners",
+    ),
+    (
+        Code::AccLastOwner,
+        Method::PATCH,
+        "/projects/demo/members/3",
+        "role",
+    ),
+    (Code::Duplicate, Method::POST, "/admin/projects", "name"),
+    (
+        Code::WiLinkExists,
+        Method::PUT,
+        "/projects/demo/workitems/12/blocks/10",
+        "wiid",
+    ),
+    (
+        Code::WiSelfBlock,
+        Method::PUT,
+        "/projects/demo/workitems/12/blocks/10",
+        "wiid",
+    ),
+    (
+        Code::WiBlockingCycle,
+        Method::PUT,
+        "/projects/demo/workitems/12/blocks/10",
+        "wiid",
+    ),
+    (
+        Code::ClsLinkToClosedItem,
+        Method::PUT,
+        "/projects/demo/workitems/12/blocks/10",
+        "wiid",
+    ),
+    (
+        Code::WiBlockerNotIssue,
+        Method::PUT,
+        "/projects/demo/workitems/12/blocks/10",
+        "wiid",
+    ),
+    (
+        Code::ClsParentClosed,
+        Method::POST,
+        "/projects/demo/workitems",
+        "parent",
+    ),
+    (
+        Code::ClsNewParentClosed,
+        Method::POST,
+        "/projects/demo/workitems",
+        "parent",
+    ),
+    (
+        Code::ClsNewParentClosed,
+        Method::PATCH,
+        "/projects/demo/workitems/10",
+        "parent",
+    ),
+    (
+        Code::WiParentNotAllowed,
+        Method::PATCH,
+        "/projects/demo/workitems/10",
+        "parent",
+    ),
+    (
+        Code::SprKindNotAllowed,
+        Method::PATCH,
+        "/projects/demo/workitems/10",
+        "sprint",
+    ),
+    (
+        Code::RelKindNotAllowed,
+        Method::PATCH,
+        "/projects/demo/workitems/10",
+        "release",
+    ),
+    (
+        Code::SprAssignmentFrozen,
+        Method::POST,
+        "/projects/demo/workitems",
+        "sprint",
+    ),
+    (
+        Code::SprAssignmentFrozen,
+        Method::PATCH,
+        "/projects/demo/workitems/10",
+        "sprint",
+    ),
+    (
+        Code::RelAssignmentFrozen,
+        Method::POST,
+        "/projects/demo/workitems",
+        "release",
+    ),
+    (
+        Code::RelAssignmentFrozen,
+        Method::PATCH,
+        "/projects/demo/workitems/10",
+        "release",
+    ),
+    (
+        Code::RelDateInFuture,
+        Method::POST,
+        "/projects/demo/releases/1/release",
+        "releaseddt",
+    ),
+];
+
+/// Every write route refused with every code of [`FIELD_BOUND`] (a requirement attached): the
+/// listed pairs render one entry on the listed field, every other pair stays a general error
+/// without a list; the status and the alert's `data-code` are the refusal's.
+#[tokio::test]
+async fn field_bound_refusals_are_one_field_entry_on_their_routes_only() {
+    let mut codes: Vec<Code> = Vec::new();
+    for row in FIELD_BOUND {
+        if !codes.contains(&row.0) {
+            codes.push(row.0);
+        }
+    }
+    let mut seen = 0;
+    for route in write_routes() {
+        if route.form == PHOTO {
+            continue;
+        }
+        for &code in &codes {
+            let app = App::scripted();
+            let what = format!("{code} {} {}", route.method, route.path);
+            (route.fail)(
+                &app.services,
+                error(ErrorKind::Conflict, code).with_requirement("FR-TEST-001"),
+            );
+            let response = app.send(write_request(&route)).await;
+            assert_eq!(response.status, StatusCode::CONFLICT, "{what}");
+            let text = response.text();
+            assert!(
+                text.contains(&format!(
+                    "data-status=\"409\" data-code=\"{code}\" data-requirement=\"FR-TEST-001\""
+                )),
+                "{what}: {text}"
+            );
+            assert!(
+                text.contains("Could not make this change"),
+                "{what}: {text}"
+            );
+            let want = FIELD_BOUND
+                .iter()
+                .find(|(c, m, p, _)| *c == code && *m == route.method && *p == route.path)
+                .map(|row| row.3);
+            if let Some(field) = want {
+                seen += 1;
+                assert_eq!(
+                    field_entries(text),
+                    [(field.to_owned(), code.to_string(), "FR-TEST-001".to_owned())],
+                    "{what}"
+                );
+                assert!(
+                    text.contains("Some values were not accepted. Correct them and try again."),
+                    "{what}: {text}"
+                );
+            } else {
+                assert!(field_entries(text).is_empty(), "{what}: {text}");
+                assert!(
+                    !text.contains("Some values were not accepted"),
+                    "{what}: {text}"
+                );
+            }
+        }
+    }
+    assert_eq!(
+        seen,
+        FIELD_BOUND.len(),
+        "every field-bound row was exercised"
+    );
+}
+
+/// The entry's message is the code's business-rule message; `DUPLICATE` on `POST
+/// /admin/projects` names the project (architecture.md Error messages).
+#[tokio::test]
+async fn field_bound_entries_carry_the_business_rule_message() {
+    let cases: &[(Code, Method, &str, &str)] = &[
+        (
+            Code::TagDuplicate,
+            Method::POST,
+            "/projects/demo/tags",
+            "A tag with this name and value already exists in this project.",
+        ),
+        (
+            Code::Duplicate,
+            Method::POST,
+            "/admin/projects",
+            "A project with this name already exists.",
+        ),
+        (
+            Code::WiSelfBlock,
+            Method::PUT,
+            "/projects/demo/workitems/12/blocks/10",
+            "A Work Item cannot block itself.",
+        ),
+    ];
+    for (code, method, path, message) in cases {
+        let app = App::scripted();
+        let failing = write_routes()
+            .into_iter()
+            .find(|r| r.method == *method && r.path == *path)
+            .expect("a write route");
+        (failing.fail)(&app.services, error(ErrorKind::Conflict, *code));
+        let response = app.send(write_request(&failing)).await;
+        let text = response.text();
+        assert!(
+            text.contains(&format!("<span class=\"message\">{message}</span>")),
+            "{code}: {text}"
+        );
+        assert!(
+            !text.contains("The operation was refused."),
+            "{code}: {text}"
+        );
     }
 }
 
@@ -1745,9 +2074,15 @@ async fn an_error_without_htmx_is_the_error_page_with_its_status() {
     assert_html(&response, StatusCode::NOT_FOUND, "error page");
     assert!(response.is_page(), "error.html is a full page");
     let text = response.text();
-    for part in ["NOT_FOUND", "FR-PRJ-010", "The operation was refused."] {
+    for part in [
+        "NOT_FOUND",
+        "FR-PRJ-010",
+        "<h3 class=\"alert-heading\">Not found</h3>",
+        "This item was not found. It may have been deleted, or you may not have access to it.",
+    ] {
         assert!(text.contains(part), "{part}: {text}");
     }
+    assert!(!text.contains("The operation was refused."), "{text}");
     assert!(text.contains(response.header("x-request-id").expect("id")));
 
     // The same refusal on an htmx request: the fragment, retargeted.
@@ -1782,12 +2117,12 @@ async fn the_error_page_puts_the_error_fragment_in_the_errors_area() {
     );
     assert_eq!(text.matches("id=\"errors\"").count(), 1, "one error area");
     let inside = text
-        .split_once("<div id=\"errors\" aria-live=\"polite\">")
+        .split_once("<div id=\"errors\">")
         .map(|(_, rest)| rest.trim_start())
         .expect("the layout's error area");
     assert!(
         inside.starts_with(
-            "<div class=\"alert alert-danger\" role=\"alert\" data-code=\"NOT_FOUND\">"
+            "<div class=\"alert alert-danger\" role=\"alert\" data-status=\"404\" data-code=\"NOT_FOUND\">"
         ),
         "the error fragment is the content of the layout's error area: {text}"
     );
@@ -1856,10 +2191,13 @@ async fn validation_errors_show_each_refused_field() {
         "VALIDATION_FAILED",
         "enddt",
         "FR-SPR-017",
-        "The Sprint is not valid.",
+        "Check your input",
+        "Some values were not accepted. Correct them and try again.",
+        "The end date must be on or after the start date.",
     ] {
         assert!(text.contains(part), "{part}: {text}");
     }
+    assert!(!text.contains("The Sprint is not valid."), "{text}");
 }
 
 #[tokio::test]
@@ -2014,10 +2352,12 @@ async fn website_form_numbers_that_do_not_parse_are_field_errors() {
             assert!(!text.contains("INVALID_REQUEST"), "{what}: {text}");
             assert_eq!(field_entries(text), want, "{what}");
             assert!(
-                text.contains("Enter a whole number.")
+                text.contains("Enter a Work Item id (a whole number above 0).")
+                    || text.contains("Enter a column id (a whole number above 0).")
                     || text.contains("Choose a value from the list."),
                 "{what}: {text}"
             );
+            assert!(!text.contains("Enter a whole number."), "{what}: {text}");
             assert_eq!(response.is_page(), !htmx, "{what}");
             if htmx {
                 assert_eq!(response.header("hx-retarget"), Some("#errors"), "{what}");
