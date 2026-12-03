@@ -7,7 +7,7 @@ expression: "html::normalise(&out)"
 <div>
 <div class="card-subtitle">feature</div>
 <h1 class="card-title">#10 Sign-in with the identity provider</h1>
-</div><div class="card-actions btn-list"><button type="button" class="btn btn-sm" hx-get="/projects/demo/workitems/10/edit" hx-target="closest .wi-summary" hx-swap="outerHTML"><svg class="icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-pencil"/></svg>Edit</button><form hx-post="/projects/demo/workitems/10/close" hx-target="closest .wi-summary" hx-swap="outerHTML">
+</div><div class="card-actions btn-list"><button type="button" class="btn btn-sm" hx-get="/projects/demo/workitems/10/edit" hx-target="closest .wi-summary" hx-swap="outerHTML"><svg class="icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-pencil"/></svg>Edit</button><form novalidate hx-post="/projects/demo/workitems/10/close" hx-target="closest .wi-summary" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="btn btn-sm btn-success"><svg class="icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-check"/></svg>Close</button>
 </form><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-workitem-10">Delete</button>

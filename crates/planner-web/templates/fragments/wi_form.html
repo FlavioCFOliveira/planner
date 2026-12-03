@@ -1,19 +1,19 @@
 {%- import "macros.html" as m -%}
 {%- if let Some(wi) = item %}
-<form class="card mb-3 wi-summary wi-form" hx-patch="/projects/{{ project.name.as_str() }}/workitems/{{ wi.id.get() }}" hx-target="this" hx-swap="outerHTML">
+<form novalidate class="card mb-3 wi-summary wi-form" hx-patch="/projects/{{ project.name.as_str() }}/workitems/{{ wi.id.get() }}" hx-target="this" hx-swap="outerHTML">
 <div class="card-header">
 <h2 class="card-title">Edit #{{ wi.id.get() +}} {{+ wi.kind().as_db_str() }}</h2>
 </div>
 <div class="card-body">
 {%- else %}
-<form class="card mb-3 wi-form" hx-post="/projects/{{ project.name.as_str() }}/workitems" hx-target="#wi-rows" hx-swap="afterbegin">
+<form novalidate class="card mb-3 wi-form" hx-post="/projects/{{ project.name.as_str() }}/workitems" hx-target="#wi-rows" hx-swap="afterbegin">
 <div class="card-header">
 <h2 class="card-title">New Work Item</h2>
 </div>
 <div class="card-body">
 <div class="mb-3">
 <label class="form-label" for="wi-kind">Kind</label>
-<select class="form-select" id="wi-kind" name="kind">
+<select class="form-select" id="wi-kind" name="kind" required>
 <option value="">Choose a kind</option>
 {%- for (kind, _) in crate::templates::work_items::WORK_ITEM_KINDS %}
 <option value="{{ kind.as_db_str() }}">{{ kind.as_db_str() }}</option>
@@ -33,7 +33,7 @@
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 <div class="mb-3">
 <label class="form-label" for="wi-title">Title</label>
-<input type="text" class="form-control" id="wi-title" name="title" value="{% if let Some(wi) = item %}{{ wi.title.as_str() }}{% endif %}">
+<input type="text" class="form-control" id="wi-title" name="title" required value="{% if let Some(wi) = item %}{{ wi.title.as_str() }}{% endif %}">
 </div>
 <div class="mb-3">
 <label class="form-label" for="wi-desc">Description</label>

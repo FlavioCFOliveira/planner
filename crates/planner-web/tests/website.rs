@@ -1786,7 +1786,9 @@ async fn the_error_page_puts_the_error_fragment_in_the_errors_area() {
         .map(|(_, rest)| rest.trim_start())
         .expect("the layout's error area");
     assert!(
-        inside.starts_with("<div class=\"alert alert-danger\" role=\"alert\">"),
+        inside.starts_with(
+            "<div class=\"alert alert-danger\" role=\"alert\" data-code=\"NOT_FOUND\">"
+        ),
         "the error fragment is the content of the layout's error area: {text}"
     );
 }
@@ -1895,9 +1897,148 @@ async fn a_number_field_that_does_not_parse_is_invalid_request() {
     assert_no_operation(&app.services, "");
 }
 
+/// One field entry of an error fragment: `(data-field, data-code, data-requirement)`.
+type Entry = (String, String, String);
+
+/// The entries of each field of an error fragment, in order.
+fn field_entries(html: &str) -> Vec<Entry> {
+    let value = |item: &str, name: &str| {
+        item.split_once(&format!("{name}=\""))
+            .and_then(|(_, rest)| rest.split_once('"'))
+            .map_or_else(String::new, |(value, _)| value.to_owned())
+    };
+    html.split("<li ")
+        .skip(1)
+        .map(|item| {
+            (
+                value(item, "data-field"),
+                value(item, "data-code"),
+                value(item, "data-requirement"),
+            )
+        })
+        .collect()
+}
+
+/// web-api.md WEBSITE form numbers: a WEBSITE write's number field that is neither empty nor a
+/// number after trimming is 400 `VALIDATION_FAILED` with one `MALFORMED` entry per field, on
+/// the functional field name, citing the field's requirement, refused together without calling
+/// the business layer; on an htmx request, retargeted to `#errors`. The `/api/v1` refusal of
+/// the same input stays `INVALID_REQUEST` (`api.rs`, invalid requests).
+#[tokio::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one row per route of web-api.md WEBSITE form numbers"
+)]
+async fn website_form_numbers_that_do_not_parse_are_field_errors() {
+    let malformed = |field: &str, requirement: &str| {
+        (
+            field.to_owned(),
+            "MALFORMED".to_owned(),
+            requirement.to_owned(),
+        )
+    };
+    let cases: Vec<(Method, &str, &str, Vec<Entry>)> = vec![
+        (
+            Method::POST,
+            "/projects/demo/workitems",
+            "kind=task&title=T&parent=ten&sprint=x&release=-1",
+            vec![
+                malformed("parent", "FR-WI-015"),
+                malformed("sprint", "FR-SPR-010"),
+                malformed("release", "FR-REL-006"),
+            ],
+        ),
+        (
+            Method::PATCH,
+            "/projects/demo/workitems/10",
+            "title=T&parent=%201x%20&sprint=&release=",
+            vec![malformed("parent", "FR-WI-015")],
+        ),
+        (
+            Method::POST,
+            "/projects/demo/members",
+            "user=rita&role=member",
+            vec![malformed("user", "FR-ACC-009")],
+        ),
+        (
+            Method::POST,
+            "/admin/projects",
+            "name=zzx&owner=1&owner=a&owner=b",
+            vec![malformed("owners", "FR-ACC-015")],
+        ),
+        (
+            Method::POST,
+            "/projects/demo/boards",
+            "name=B&tag=1&tag=two",
+            vec![malformed("tags", "FR-KBN-003")],
+        ),
+        (
+            Method::PATCH,
+            "/projects/demo/boards/1",
+            "name=B&tag=x",
+            vec![malformed("tags", "FR-KBN-003")],
+        ),
+        (
+            Method::POST,
+            "/projects/demo/boards/1/moves",
+            "wiid=ten&from=one&to=2.5&anchor=x&place=before",
+            vec![
+                malformed("wiid", "UC-KBN-001"),
+                malformed("from", "UC-KBN-001"),
+                malformed("to", "UC-KBN-001"),
+                malformed("anchor", "FR-KBN-026"),
+            ],
+        ),
+        (
+            Method::PUT,
+            "/projects/demo/boards/1/columns/2/order",
+            "wiid=10&wiid=x&wiid=y",
+            vec![malformed("wiid", "FR-KBN-025")],
+        ),
+    ];
+    for (method, uri, form, want) in cases {
+        for htmx in [false, true] {
+            let app = App::scripted();
+            let mut request = Req::new(method.clone(), uri).session().origin().form(form);
+            if htmx {
+                request = request.htmx();
+            }
+            let response = app.send(request).await;
+            let what = format!("{method} {uri} {form} htmx {htmx}");
+            assert_html(&response, StatusCode::BAD_REQUEST, &what);
+            let text = response.text();
+            assert!(
+                text.contains("data-code=\"VALIDATION_FAILED\""),
+                "{what}: {text}"
+            );
+            assert!(!text.contains("INVALID_REQUEST"), "{what}: {text}");
+            assert_eq!(field_entries(text), want, "{what}");
+            assert!(
+                text.contains("Enter a whole number.")
+                    || text.contains("Choose a value from the list."),
+                "{what}: {text}"
+            );
+            assert_eq!(response.is_page(), !htmx, "{what}");
+            if htmx {
+                assert_eq!(response.header("hx-retarget"), Some("#errors"), "{what}");
+                assert_eq!(response.header("hx-reswap"), Some("innerHTML"), "{what}");
+            }
+            assert_no_operation(&app.services, &what);
+        }
+    }
+    // Other WEBSITE numbers (query and path values) keep 400 INVALID_REQUEST.
+    let app = App::scripted();
+    let response = app
+        .send(Req::get("/projects/demo/workitems?parent=x").session())
+        .await;
+    assert_html(&response, StatusCode::BAD_REQUEST, "query parent");
+    assert!(response.text().contains("INVALID_REQUEST"));
+}
+
 #[tokio::test]
 async fn a_card_move_form_carries_its_position() {
-    // FR-KBN-026: a non-integer `anchor` is 400 INVALID_REQUEST before any operation.
+    // FR-KBN-026: a non-integer `anchor` is 400 VALIDATION_FAILED on `anchor` before any
+    // operation (web-api.md WEBSITE form numbers).
     let app = App::scripted();
     let response = app
         .send(
@@ -1907,7 +2048,14 @@ async fn a_card_move_form_carries_its_position() {
         )
         .await;
     assert_html(&response, StatusCode::BAD_REQUEST, "anchor");
-    assert!(response.text().contains("INVALID_REQUEST"));
+    assert_eq!(
+        field_entries(response.text()),
+        [(
+            "anchor".to_owned(),
+            "MALFORMED".to_owned(),
+            "FR-KBN-026".to_owned()
+        )]
+    );
     assert_no_operation(&app.services, "");
     // `anchor` and `place` reach the service as sent.
     let app = App::scripted();

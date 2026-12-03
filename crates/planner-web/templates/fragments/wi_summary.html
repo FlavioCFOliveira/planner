@@ -11,13 +11,13 @@
 <button type="button" class="btn btn-sm" hx-get="/projects/{{ project.name.as_str() }}/workitems/{{ detail.item.id.get() }}/edit" hx-target="closest .wi-summary" hx-swap="outerHTML">{% call m::icon("pencil", "") %}{% endcall %}Edit</button>
 {%- endif %}
 {%- if detail.can_close %}
-<form hx-post="/projects/{{ project.name.as_str() }}/workitems/{{ detail.item.id.get() }}/close" hx-target="closest .wi-summary" hx-swap="outerHTML">
+<form novalidate hx-post="/projects/{{ project.name.as_str() }}/workitems/{{ detail.item.id.get() }}/close" hx-target="closest .wi-summary" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 <button type="submit" class="btn btn-sm btn-success">{% call m::icon("check", "") %}{% endcall %}Close</button>
 </form>
 {%- endif %}
 {%- if detail.can_reopen %}
-<form hx-post="/projects/{{ project.name.as_str() }}/workitems/{{ detail.item.id.get() }}/reopen" hx-target="closest .wi-summary" hx-swap="outerHTML">
+<form novalidate hx-post="/projects/{{ project.name.as_str() }}/workitems/{{ detail.item.id.get() }}/reopen" hx-target="closest .wi-summary" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 <button type="submit" class="btn btn-sm">{% call m::icon("refresh", "") %}{% endcall %}Reopen</button>
 </form>

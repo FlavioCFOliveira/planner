@@ -1,9 +1,8 @@
 ---
 source: crates/planner-web/tests/templates.rs
-assertion_line: 59
 expression: "html::normalise(&out)"
 ---
-<form class="card mb-3 board-form" hx-post="/projects/demo/boards" hx-swap="none">
+<form novalidate class="card mb-3 board-form" hx-post="/projects/demo/boards" hx-swap="none">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <div class="card-header">
 <h2 class="card-title">New board</h2>
@@ -11,12 +10,12 @@ expression: "html::normalise(&out)"
 <div class="card-body">
 <div class="mb-3">
 <label class="form-label" for="board-new-name">Name</label>
-<input type="text" class="form-control" id="board-new-name" name="name" value="">
+<input type="text" class="form-control" id="board-new-name" name="name" required value="">
 </div>
 <h3 class="card-title">Columns</h3>
 <div class="text-secondary mb-2">open</div>
 <ol class="list-group mb-2 board-config-columns" data-tag-cols></ol>
-<div class="text-secondary mb-3">closed</div><div class="input-group mb-3"><select class="form-select" data-tag-add aria-label="Tag of the new column"><option value="">Choose a tag</option></select><button type="button" class="btn" data-col="add">Add column</button></div></div>
+<div class="text-secondary mb-3">closed</div><div class="input-group mb-3"><select class="form-select" data-tag-add data-error-for="tags" aria-label="Tag of the new column"><option value="">Choose a tag</option></select><button type="button" class="btn" data-col="add">Add column</button></div></div>
 <div class="card-footer text-end">
 <button type="submit" class="btn btn-primary">Create</button>
 </div>

@@ -31,7 +31,7 @@ expression: "html::normalise(&out)"
 <a class="dropdown-item" href="/profile"><svg class="icon dropdown-item-icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-user"/></svg>Profile</a>
 <a class="dropdown-item" href="/tokens"><svg class="icon dropdown-item-icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-key"/></svg>CLI tokens</a>
 <div class="dropdown-divider"></div>
-<form method="post" action="/auth/logout">
+<form novalidate method="post" action="/auth/logout">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="dropdown-item"><svg class="icon dropdown-item-icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-logout"/></svg>Sign out</button>
 </form>
@@ -86,12 +86,12 @@ expression: "html::normalise(&out)"
 <div class="page-wrapper">
 <main id="content" class="d-flex flex-column flex-fill"><div class="page-body">
 <div class="container-xl">
-<div id="errors" aria-live="polite"></div><section class="card mb-3 wi-summary" id="wi-summary">
+<div id="errors" tabindex="-1"></div><section class="card mb-3 wi-summary" id="wi-summary">
 <div class="card-header">
 <div>
 <div class="card-subtitle">feature</div>
 <h1 class="card-title">#10 Sign-in with the identity provider</h1>
-</div><div class="card-actions btn-list"><button type="button" class="btn btn-sm" hx-get="/projects/demo/workitems/10/edit" hx-target="closest .wi-summary" hx-swap="outerHTML"><svg class="icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-pencil"/></svg>Edit</button><form hx-post="/projects/demo/workitems/10/close" hx-target="closest .wi-summary" hx-swap="outerHTML">
+</div><div class="card-actions btn-list"><button type="button" class="btn btn-sm" hx-get="/projects/demo/workitems/10/edit" hx-target="closest .wi-summary" hx-swap="outerHTML"><svg class="icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-pencil"/></svg>Edit</button><form novalidate hx-post="/projects/demo/workitems/10/close" hx-target="closest .wi-summary" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="btn btn-sm btn-success"><svg class="icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-check"/></svg>Close</button>
 </form><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-workitem-10">Delete</button>
@@ -134,10 +134,10 @@ expression: "html::normalise(&out)"
 <div class="card-header">
 <h2 class="card-title">Tags</h2><div class="card-actions dropdown">
 <button type="button" class="btn btn-sm dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false"><svg class="icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-plus"/></svg>Apply a tag</button>
-<div class="dropdown-menu dropdown-menu-end"><form hx-put="/projects/demo/workitems/10/tags/2" hx-target="closest .wi-tags" hx-swap="outerHTML">
+<div class="dropdown-menu dropdown-menu-end"><form novalidate hx-put="/projects/demo/workitems/10/tags/2" hx-target="closest .wi-tags" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="dropdown-item"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#007ACC;border-color:#007ACC"><span class="planner-tag-name" style="background-color:#007ACC;color:#000000">priority</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#e5e5e5">high</span></span></button>
-</form><form hx-put="/projects/demo/workitems/10/tags/3" hx-target="closest .wi-tags" hx-swap="outerHTML">
+</form><form novalidate hx-put="/projects/demo/workitems/10/tags/3" hx-target="closest .wi-tags" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="dropdown-item"><span class="badge badge-pill planner-tag" style="background-color:#737373;border-color:#737373;color:#ffffff">frontend</span></button>
 </form></div>
@@ -151,7 +151,7 @@ expression: "html::normalise(&out)"
 <div class="card-body">
 <div class="row g-3">
 <div class="col-md-6">
-<h3 class="card-title">Blocked by</h3><div class="tag-list mb-3"><span class="tag"><a href="/projects/demo/workitems/12">#12</a><button type="button" class="btn-close" aria-label="Remove #12" hx-delete="/projects/demo/workitems/12/blocks/10?shown=10" hx-target="closest .wi-blocks" hx-swap="outerHTML"></button></span></div><form method="post" data-block-url="/projects/demo/workitems/{id}/blocks/10?shown=10" data-block-role="blocked" hx-target="closest .wi-blocks" hx-swap="outerHTML">
+<h3 class="card-title">Blocked by</h3><div class="tag-list mb-3"><span class="tag"><a href="/projects/demo/workitems/12">#12</a><button type="button" class="btn-close" aria-label="Remove #12" hx-delete="/projects/demo/workitems/12/blocks/10?shown=10" hx-target="closest .wi-blocks" hx-swap="outerHTML"></button></span></div><form novalidate method="post" data-block-url="/projects/demo/workitems/{id}/blocks/10?shown=10" data-block-role="blocked" data-wiid-message="Enter a whole number." hx-target="closest .wi-blocks" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <label class="form-label" for="wi-blocked-by-10">Blocking Issue id</label>
 <div class="input-group">

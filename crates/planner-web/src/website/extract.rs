@@ -16,8 +16,10 @@
 //!   web-api.md Status mapping and `HX-Retarget: #errors`; on any other request the error page
 //!   `error.html` with that status (web-api.md WEBSITE routes, Refusals).
 //! * Form and query values reach the services as strings in the input DTOs (LA10); only a
-//!   value that must be a number and does not parse is refused here, with 400
-//!   `INVALID_REQUEST` (P6). An empty number field is an absent value (FR-PLT-006).
+//!   value that must be a number and does not parse is refused here (P6): a write's form
+//!   number with 400 `VALIDATION_FAILED`, one `MALFORMED` field error per field, through
+//!   [`FormNumbers`] (web-api.md WEBSITE form numbers); any other number, a query or path
+//!   value, with 400 `INVALID_REQUEST`. An empty number field is an absent value (FR-PLT-006).
 
 use std::str::FromStr;
 use std::sync::Arc;
@@ -31,7 +33,7 @@ use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header}
 use axum::response::{IntoResponse, Response};
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{CallerContext, PageInput, PhotoInput, ProjectContext};
-use planner_business_contracts::error::BusinessError;
+use planner_business_contracts::error::{BusinessError, FieldCode, FieldError as Refused};
 use planner_business_contracts::services::authentication::IAuthenticationService;
 use planner_business_contracts::services::projects::IProjectService;
 use planner_business_contracts::services::registry::IServices;
@@ -323,29 +325,22 @@ impl<S: IServices> Web<S> {
         }
     }
 
-    /// The change of an optional number field of a `PATCH`: absent is `None` (unchanged), empty
-    /// is `Some(None)` (cleared), otherwise the number.
-    #[allow(
-        clippy::option_option,
-        reason = "PATCH: omitted is unchanged, empty clears (web-api.md Representation)"
-    )]
-    pub fn number_patch<T: FromStr>(
-        &self,
-        name: &str,
-        value: Option<&str>,
-    ) -> Result<Option<Option<T>>, WebError> {
-        value.map(|text| self.number(name, Some(text))).transpose()
-    }
-
-    /// Every value of a repeated number field, in order (P6); empty values are skipped.
-    pub fn numbers<'a, T: FromStr>(
-        &self,
-        name: &str,
-        values: impl Iterator<Item = &'a str>,
-    ) -> Result<Vec<T>, WebError> {
-        values
-            .filter_map(|value| self.number(name, Some(value)).transpose())
-            .collect()
+    /// The refusal of the form numbers of `numbers` that did not parse, when there is one:
+    /// 400 `VALIDATION_FAILED` with their `MALFORMED` field errors, refused together without
+    /// calling the business layer (web-api.md WEBSITE form numbers).
+    ///
+    /// # Errors
+    ///
+    /// The `VALIDATION_FAILED` refusal.
+    pub fn form_numbers(&self, numbers: FormNumbers) -> Result<(), WebError> {
+        if numbers.errors.is_empty() {
+            Ok(())
+        } else {
+            Err(self.refused()(BusinessError::validation(
+                FormNumbers::DETAIL,
+                numbers.errors,
+            )))
+        }
     }
 
     /// The page parameters `after`, `limit`, `order` of a query string (web-api.md W3): `after`
@@ -357,6 +352,82 @@ impl<S: IServices> Web<S> {
             limit: self.number("limit", query.get("limit"))?,
             order: query.get("order").map(str::to_owned),
         })
+    }
+}
+
+/// The form numbers of one WEBSITE write (web-api.md WEBSITE form numbers): each number field
+/// is parsed as it is read; one that is neither empty nor a number after trimming records one
+/// `MALFORMED` field error on its functional `field`, citing the `requirement` of the field's
+/// rule, once per field. [`Web::form_numbers`] then refuses them together.
+#[derive(Debug, Default)]
+#[must_use = "the gathered refusals are returned only through `Web::form_numbers`"]
+pub struct FormNumbers {
+    errors: Vec<Refused>,
+}
+
+impl FormNumbers {
+    /// The `detail` of the refusal, the sentence of the business layer's field refusals.
+    pub const DETAIL: &'static str = "One or more fields are invalid.";
+
+    /// No refused number yet.
+    pub const fn new() -> Self {
+        Self { errors: Vec::new() }
+    }
+
+    /// An optional number: absent or empty is `None`; a value that does not parse is recorded
+    /// and read as `None`.
+    pub fn number<T: FromStr>(
+        &mut self,
+        field: &'static str,
+        requirement: &'static str,
+        value: Option<&str>,
+    ) -> Option<T> {
+        match value.map(str::trim) {
+            None | Some("") => None,
+            Some(text) => text.parse().map_or_else(
+                |_| {
+                    self.refuse(field, requirement);
+                    None
+                },
+                Some,
+            ),
+        }
+    }
+
+    /// The change of an optional number of a `PATCH`: absent is `None` (unchanged), empty is
+    /// `Some(None)` (cleared), otherwise the number; a value that does not parse is recorded.
+    #[allow(
+        clippy::option_option,
+        reason = "PATCH: omitted is unchanged, empty clears (web-api.md Representation)"
+    )]
+    pub fn number_patch<T: FromStr>(
+        &mut self,
+        field: &'static str,
+        requirement: &'static str,
+        value: Option<&str>,
+    ) -> Option<Option<T>> {
+        value.map(|text| self.number(field, requirement, Some(text)))
+    }
+
+    /// Every value of a repeated number, in order; empty values are skipped and values that do
+    /// not parse are recorded, once for the field.
+    pub fn numbers<'a, T: FromStr>(
+        &mut self,
+        field: &'static str,
+        requirement: &'static str,
+        values: impl Iterator<Item = &'a str>,
+    ) -> Vec<T> {
+        values
+            .filter_map(|value| self.number(field, requirement, Some(value)))
+            .collect()
+    }
+
+    /// Records `MALFORMED` on `field`, unless already recorded.
+    fn refuse(&mut self, field: &'static str, requirement: &'static str) {
+        if !self.errors.iter().any(|e| e.field == field) {
+            self.errors
+                .push(Refused::new(field, FieldCode::Malformed, requirement));
+        }
     }
 }
 

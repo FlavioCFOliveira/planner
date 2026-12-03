@@ -2,14 +2,14 @@
 source: crates/planner-web/tests/templates.rs
 expression: "html::normalise(&out)"
 ---
-<form class="card mb-3 wi-form" hx-post="/projects/demo/workitems" hx-target="#wi-rows" hx-swap="afterbegin">
+<form novalidate class="card mb-3 wi-form" hx-post="/projects/demo/workitems" hx-target="#wi-rows" hx-swap="afterbegin">
 <div class="card-header">
 <h2 class="card-title">New Work Item</h2>
 </div>
 <div class="card-body">
 <div class="mb-3">
 <label class="form-label" for="wi-kind">Kind</label>
-<select class="form-select" id="wi-kind" name="kind">
+<select class="form-select" id="wi-kind" name="kind" required>
 <option value="">Choose a kind</option><option value="epic">epic</option><option value="feature">feature</option><option value="userstory">userstory</option><option value="task">task</option><option value="defect">defect</option><option value="refactoring">refactoring</option><option value="spike">spike</option><option value="issue">issue</option></select>
 <details class="form-hint mt-2">
 <summary>Kinds</summary>
@@ -26,7 +26,7 @@ expression: "html::normalise(&out)"
 </div><input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <div class="mb-3">
 <label class="form-label" for="wi-title">Title</label>
-<input type="text" class="form-control" id="wi-title" name="title" value="">
+<input type="text" class="form-control" id="wi-title" name="title" required value="">
 </div>
 <div class="mb-3">
 <label class="form-label" for="wi-desc">Description</label>

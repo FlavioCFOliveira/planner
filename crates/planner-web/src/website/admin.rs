@@ -32,7 +32,9 @@ use planner_business_contracts::services::identity::IIdentityService;
 use planner_business_contracts::services::projects::IProjectService;
 use planner_business_contracts::services::registry::IServices;
 
-use super::extract::{PhotoWrite, Web, WebPath, WebQuery, WebResult, WebState, Write, paged};
+use super::extract::{
+    FormNumbers, PhotoWrite, Web, WebPath, WebQuery, WebResult, WebState, Write, paged,
+};
 use super::identity::profile_patch;
 use super::render::{empty, fragment, page};
 use super::views::audit_order;
@@ -100,10 +102,12 @@ async fn projects<S: IServices>(web: Web<S>, WebQuery(query): WebQuery) -> WebRe
 
 /// `POST /admin/projects` (`name`, repeated `owner`): the new project's row.
 async fn create_project<S: IServices>(Write { web, form }: Write<S>) -> WebResult {
+    let mut numbers = FormNumbers::new();
     let input = NewProjectInput {
         name: form.text("name"),
-        owners: web.numbers(OWNER_FIELD, form.all(OWNER_FIELD))?,
+        owners: numbers.numbers("owners", "FR-ACC-015", form.all(OWNER_FIELD)),
     };
+    web.form_numbers(numbers)?;
     let project = web
         .run(web.services.projects().create_project(&web.caller, &input))
         .await?;

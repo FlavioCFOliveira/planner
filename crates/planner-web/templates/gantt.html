@@ -15,7 +15,7 @@
 </div>
 {%- endblock -%}
 {%- block content %}
-<form class="card card-body mb-3" method="get" action="/projects/{{ project.name.as_str() }}/gantt">
+<form novalidate class="card card-body mb-3" method="get" action="/projects/{{ project.name.as_str() }}/gantt">
 <div class="row g-2 align-items-end">
 <div class="col-sm-auto">
 <label class="form-label" for="gantt-filter-sprint">Sprint</label>

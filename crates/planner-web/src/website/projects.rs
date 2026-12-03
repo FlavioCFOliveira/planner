@@ -20,7 +20,7 @@ use planner_business_contracts::services::projects::IProjectService;
 use planner_business_contracts::services::registry::IServices;
 use planner_business_contracts::services::views::IViewService;
 
-use super::extract::{Web, WebPath, WebQuery, WebResult, WebState, Write, paged};
+use super::extract::{FormNumbers, Web, WebPath, WebQuery, WebResult, WebState, Write, paged};
 use super::render::{empty, fragment, page};
 use crate::templates::projects::{
     MemberRow, MemberRows, Members, ProjectDesc, ProjectDescForm, ProjectPage, ProjectRows,
@@ -173,10 +173,12 @@ async fn add_member<S: IServices>(
     WebPath(p): WebPath<String>,
     Write { web, form }: Write<S>,
 ) -> WebResult {
+    let mut numbers = FormNumbers::new();
     let input = NewMemberInput {
-        user: web.number("user", form.get("user"))?,
+        user: numbers.number("user", "FR-ACC-009", form.get("user")),
         role: form.text("role"),
     };
+    web.form_numbers(numbers)?;
     let member = web
         .run(web.services.access().add_member(&web.caller, &p, &input))
         .await?;

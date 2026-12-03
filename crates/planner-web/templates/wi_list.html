@@ -22,7 +22,7 @@
 </div>
 {%- endblock -%}
 {%- block content %}
-<form class="card card-body mb-3" method="get" action="/projects/{{ project.name.as_str() }}/workitems">
+<form novalidate class="card card-body mb-3" method="get" action="/projects/{{ project.name.as_str() }}/workitems">
 <div class="row g-2 align-items-end">
 <div class="col-sm-auto">
 <label class="form-label" for="wi-filter-sprint">Sprint</label>

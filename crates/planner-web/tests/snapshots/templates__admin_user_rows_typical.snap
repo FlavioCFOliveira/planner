@@ -20,7 +20,7 @@ expression: "html::normalise(&out)"
 <div class="w-100">
 <div class="row">
 <div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
-<div class="col"><form hx-post="/admin/users/1/deactivate" hx-target="closest tr" hx-swap="outerHTML">
+<div class="col"><form novalidate hx-post="/admin/users/1/deactivate" hx-target="closest tr" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" data-bs-dismiss="modal" class="btn btn-danger w-100">Deactivate this user</button>
 </form></div>
@@ -68,7 +68,7 @@ expression: "html::normalise(&out)"
 <div class="w-100">
 <div class="row">
 <div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
-<div class="col"><form hx-post="/admin/users/3/deactivate" hx-target="closest tr" hx-swap="outerHTML">
+<div class="col"><form novalidate hx-post="/admin/users/3/deactivate" hx-target="closest tr" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" data-bs-dismiss="modal" class="btn btn-danger w-100">Deactivate this user</button>
 </form></div>
@@ -77,7 +77,7 @@ expression: "html::normalise(&out)"
 </div>
 </div>
 </div>
-</div><form hx-put="/admin/users/3/admin" hx-target="closest tr" hx-swap="outerHTML">
+</div><form novalidate hx-put="/admin/users/3/admin" hx-target="closest tr" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="btn btn-sm">Make administrator</button>
 </form></div>

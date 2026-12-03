@@ -38,7 +38,9 @@ use planner_business_contracts::services::registry::IServices;
 use planner_business_contracts::services::views::IViewService;
 use planner_business_contracts::services::work_items::IWorkItemService;
 
-use super::extract::{Web, WebError, WebPath, WebQuery, WebResult, WebState, Write, paged};
+use super::extract::{
+    FormNumbers, Web, WebError, WebPath, WebQuery, WebResult, WebState, Write, paged,
+};
 use super::render::{empty, fragment, page};
 use crate::templates::comments::{CommentEdit, CommentForm, CommentFragment, CommentItems};
 use crate::templates::work_items::{
@@ -139,17 +141,19 @@ async fn create<S: IServices>(
     WebPath(p): WebPath<String>,
     Write { web, form }: Write<S>,
 ) -> WebResult {
+    let mut numbers = FormNumbers::new();
     let input = NewWorkItemInput {
         kind: form.text("kind"),
         title: form.text("title"),
         desc: form.text("desc"),
-        parent: web.number("parent", form.get("parent"))?,
+        parent: numbers.number("parent", "FR-WI-015", form.get("parent")),
         planstart: form.text("planstart"),
         planend: form.text("planend"),
         starteddt: form.text("starteddt"),
-        sprint: web.number("sprint", form.get("sprint"))?,
-        release: web.number("release", form.get("release"))?,
+        sprint: numbers.number("sprint", "FR-SPR-010", form.get("sprint")),
+        release: numbers.number("release", "FR-REL-006", form.get("release")),
     };
+    web.form_numbers(numbers)?;
     let item = web
         .run(
             web.services
@@ -232,17 +236,19 @@ async fn update<S: IServices>(
     WebPath((p, id)): WebPath<(String, u32)>,
     Write { web, form }: Write<S>,
 ) -> WebResult {
+    let mut numbers = FormNumbers::new();
     let patch = WorkItemPatch {
         kind: form.text("kind"),
         title: form.text("title"),
         desc: form.text("desc"),
-        parent: web.number_patch("parent", form.get("parent"))?,
+        parent: numbers.number_patch("parent", "FR-WI-015", form.get("parent")),
         planstart: form.patch_text("planstart"),
         planend: form.patch_text("planend"),
         starteddt: form.patch_text("starteddt"),
-        sprint: web.number_patch("sprint", form.get("sprint"))?,
-        release: web.number_patch("release", form.get("release"))?,
+        sprint: numbers.number_patch("sprint", "FR-SPR-010", form.get("sprint")),
+        release: numbers.number_patch("release", "FR-REL-006", form.get("release")),
     };
+    web.form_numbers(numbers)?;
     let detail = web
         .run(
             web.services

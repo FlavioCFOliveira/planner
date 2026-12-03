@@ -2,14 +2,14 @@
 source: crates/planner-web/tests/templates.rs
 expression: "html::normalise(&out)"
 ---
-<form class="card mb-3 wi-summary wi-form" hx-patch="/projects/demo/workitems/11" hx-target="this" hx-swap="outerHTML">
+<form novalidate class="card mb-3 wi-summary wi-form" hx-patch="/projects/demo/workitems/11" hx-target="this" hx-swap="outerHTML">
 <div class="card-header">
 <h2 class="card-title">Edit #11 userstory</h2>
 </div>
 <div class="card-body"><input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <div class="mb-3">
 <label class="form-label" for="wi-title">Title</label>
-<input type="text" class="form-control" id="wi-title" name="title" value="As a user I can see my projects">
+<input type="text" class="form-control" id="wi-title" name="title" required value="As a user I can see my projects">
 </div>
 <div class="mb-3">
 <label class="form-label" for="wi-desc">Description</label>

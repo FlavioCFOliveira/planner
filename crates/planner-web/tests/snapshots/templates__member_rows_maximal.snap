@@ -4,7 +4,7 @@ expression: "html::normalise(&out)"
 ---
 <tr>
 <td><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></td><td>
-<form hx-patch="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/members/1" hx-trigger="change" hx-target="closest tr" hx-swap="outerHTML">
+<form novalidate hx-patch="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/members/1" hx-trigger="change" hx-target="closest tr" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <select class="form-select form-select-sm w-auto" name="role" aria-label="Role">
 <option value="owner" selected>owner</option>
@@ -34,7 +34,7 @@ expression: "html::normalise(&out)"
 </div>
 </div></td></tr><tr>
 <td><span class="user">User #9</span></td><td>
-<form hx-patch="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/members/9" hx-trigger="change" hx-target="closest tr" hx-swap="outerHTML">
+<form novalidate hx-patch="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/members/9" hx-trigger="change" hx-target="closest tr" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <select class="form-select form-select-sm w-auto" name="role" aria-label="Role">
 <option value="owner">owner</option>

@@ -6,8 +6,8 @@
 //! templates take primitives only, so they do not depend on `BusinessError`: one struct serves
 //! every status of web-api.md Status mapping and `CSRF_REJECTED`. The error fragment shows the
 //! `detail`, the refused fields of a `VALIDATION_FAILED` refusal with the text of the
-//! [`messages`](super::messages) catalogue, then the `code`, the `requirement` and the request
-//! id (web-api.md WEBSITE routes, Refusals).
+//! [`messages`](super::messages) catalogue, and the request id; `code` and `requirement` are
+//! carried in `data-` attributes only (architecture.md Error display, A18).
 
 use askama::Template;
 use planner_business_contracts::dto::{CallerContext, ProjectContext};
@@ -29,10 +29,10 @@ pub struct FieldError<'a> {
 
 impl FieldError<'_> {
     /// The text shown for this field: the [`messages`](super::messages) catalogue entry for
-    /// `code` and `requirement`, or `None` when the catalogue has none.
+    /// `code`, `field` and `requirement` (A18 lookup order).
     #[must_use]
-    pub fn message(&self) -> Option<&'static str> {
-        super::messages::field_message(self.code, self.requirement)
+    pub fn message(&self) -> &'static str {
+        super::messages::field_message(self.code, self.field, self.requirement)
     }
 
     /// True when the problem `code` is `VALIDATION_FAILED`, the only refusal that lists fields
@@ -100,8 +100,17 @@ pub struct ErrorPage<'a> {
     pub request_id: &'a str,
 }
 
+impl ErrorPage<'_> {
+    /// False: the error page loads no script, so its alert has no close button (A18).
+    #[must_use]
+    pub const fn dismissible(&self) -> bool {
+        false
+    }
+}
+
 /// `fragments/error.html`: a refusal or failure as the fragment htmx 4 swaps for a 4xx or 5xx
-/// response (web-api.md WEBSITE routes, Write responses).
+/// response (web-api.md WEBSITE routes, Write responses): Tabler's dismissible danger alert
+/// (architecture.md Error display, A18).
 #[derive(Debug, Template)]
 #[template(path = "fragments/error.html")]
 pub struct ErrorFragment<'a> {
@@ -118,6 +127,14 @@ pub struct ErrorFragment<'a> {
     pub requirement: Option<&'a str>,
     /// The request id (P7).
     pub request_id: &'a str,
+}
+
+impl ErrorFragment<'_> {
+    /// True: the alert carries Tabler's close button (A18).
+    #[must_use]
+    pub const fn dismissible(&self) -> bool {
+        true
+    }
 }
 
 /// `login.html`: one "Sign in" link to `GET /auth/login`, the start of the OIDC login

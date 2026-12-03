@@ -2,11 +2,11 @@
 source: crates/planner-web/tests/templates.rs
 expression: "html::normalise(&out)"
 ---
-<form class="comment-form" hx-post="/projects/demo/workitems/10/comments" hx-target="#comment-list" hx-swap="beforeend">
+<form novalidate class="comment-form" hx-post="/projects/demo/workitems/10/comments" hx-target="#comment-list" hx-swap="beforeend">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <div class="mb-3">
 <label class="form-label" for="comment-kind">Type</label>
-<select class="form-select" id="comment-kind" name="kind">
+<select class="form-select" id="comment-kind" name="kind" required>
 <option value="">Choose a type</option><option value="HYPOTHESIS">HYPOTHESIS</option><option value="TEST">TEST</option><option value="FINDING">FINDING</option><option value="DECISION">DECISION</option><option value="PROGRESS">PROGRESS</option><option value="UPDATE">UPDATE</option><option value="NOTE">NOTE</option><option value="QUESTION">QUESTION</option><option value="FOLLOW-UP">FOLLOW-UP</option><option value="BLOCKER">BLOCKER</option><option value="HANDOFF">HANDOFF</option><option value="ASSUMPTION">ASSUMPTION</option><option value="RISK">RISK</option><option value="REVIEW">REVIEW</option><option value="DEBT">DEBT</option></select>
 <details class="form-hint mt-2">
 <summary>Comment types</summary>
@@ -30,7 +30,7 @@ expression: "html::normalise(&out)"
 </div>
 <div class="mb-3">
 <label class="form-label" for="comment-text">Text</label>
-<textarea class="form-control" id="comment-text" name="text" rows="6"></textarea>
+<textarea class="form-control" id="comment-text" name="text" rows="6" required></textarea>
 </div>
 <div class="text-end">
 <button type="submit" class="btn btn-primary">Add comment</button>

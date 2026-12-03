@@ -3,7 +3,7 @@ source: crates/planner-web/tests/templates.rs
 expression: "html::normalise(&out)"
 ---
 <tr class="edit"><td colspan="6">
-<form class="card card-sm tag-form" hx-patch="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags/1" hx-target="closest tr" hx-swap="outerHTML">
+<form novalidate class="card card-sm tag-form" hx-patch="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags/1" hx-target="closest tr" hx-swap="outerHTML">
 <div class="card-header">
 <h2 class="card-title">Edit tag</h2>
 </div><input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
@@ -11,11 +11,11 @@ expression: "html::normalise(&out)"
 <div class="row g-3 mb-3">
 <div class="col-md-6">
 <label class="form-label" for="tag-name">Name</label>
-<input type="text" class="form-control" id="tag-name" name="name" value="tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn">
+<input type="text" class="form-control" id="tag-name" name="name" required pattern="[a-z0-9_\-]{1,50}" value="tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn">
 </div>
 <div class="col-md-6">
 <label class="form-label" for="tag-value">Value</label>
-<input type="text" class="form-control" id="tag-value" name="value" value="vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv">
+<input type="text" class="form-control" id="tag-value" name="value" pattern="[a-z0-9_\-]{1,50}" value="vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv">
 <small class="form-hint">Optional: empty for a simple tag, a value for a scoped tag <code>name::value</code>.</small>
 </div>
 </div>

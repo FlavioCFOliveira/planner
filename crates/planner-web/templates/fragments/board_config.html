@@ -1,6 +1,6 @@
 {%- import "macros.html" as m -%}
 <div class="card mb-3 board-config">
-<form class="board-form" hx-patch="/projects/{{ project.name.as_str() }}/boards/{{ board.id.get() }}" hx-target="closest .board-config" hx-swap="outerHTML">
+<form novalidate class="board-form" hx-patch="/projects/{{ project.name.as_str() }}/boards/{{ board.id.get() }}" hx-target="closest .board-config" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 <div class="card-header">
 <h2 class="card-title">Configure the board</h2>
@@ -8,7 +8,7 @@
 <div class="card-body">
 <div class="mb-3">
 <label class="form-label" for="board-config-name-{{ board.id.get() }}">Name</label>
-<input type="text" class="form-control" id="board-config-name-{{ board.id.get() }}" name="name" value="{{ board.name.as_str() }}">
+<input type="text" class="form-control" id="board-config-name-{{ board.id.get() }}" name="name" required value="{{ board.name.as_str() }}">
 </div>
 <h3 class="card-title">Columns</h3>
 <div class="text-secondary mb-2">open</div>

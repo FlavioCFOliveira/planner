@@ -31,7 +31,7 @@ expression: "html::normalise(&out)"
 <a class="dropdown-item" href="/profile"><svg class="icon dropdown-item-icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-user"/></svg>Profile</a>
 <a class="dropdown-item" href="/tokens"><svg class="icon dropdown-item-icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-key"/></svg>CLI tokens</a>
 <div class="dropdown-divider"></div>
-<form method="post" action="/auth/logout">
+<form novalidate method="post" action="/auth/logout">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="dropdown-item"><svg class="icon dropdown-item-icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-logout"/></svg>Sign out</button>
 </form>
@@ -96,7 +96,7 @@ expression: "html::normalise(&out)"
 </div>
 </div><div class="page-body">
 <div class="container-xl">
-<div id="errors" aria-live="polite"></div><div class="card">
+<div id="errors" tabindex="-1"></div><div class="card">
 <div class="table-responsive">
 <table class="table table-vcenter card-table">
 <thead><tr><th>Name</th><th>Description</th><th>Planned</th><th>Released</th><th class="w-1"><span class="visually-hidden">Actions</span></th></tr></thead>
@@ -106,11 +106,11 @@ expression: "html::normalise(&out)"
 <td class="text-secondary">2026-12-15</td>
 <td><span class="badge bg-secondary-lt">unreleased</span></td>
 <td>
-<div class="btn-list flex-nowrap"><button type="button" class="btn btn-sm" hx-get="/projects/demo/releases/1/edit" hx-target="closest tr" hx-swap="outerHTML">Edit</button><form class="release-action" hx-post="/projects/demo/releases/1/release" hx-target="closest tr" hx-swap="outerHTML">
+<div class="btn-list flex-nowrap"><button type="button" class="btn btn-sm" hx-get="/projects/demo/releases/1/edit" hx-target="closest tr" hx-swap="outerHTML">Edit</button><form novalidate class="release-action" hx-post="/projects/demo/releases/1/release" hx-target="closest tr" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <div class="input-group input-group-sm flex-nowrap">
 <label class="input-group-text" for="release-date-1">Release date</label>
-<input type="date" class="form-control" id="release-date-1" name="releaseddt">
+<input type="date" class="form-control" id="release-date-1" name="releaseddt" required>
 <button type="submit" class="btn btn-primary"><svg class="icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-rocket"/></svg>Release</button>
 </div>
 </form><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-release-1">Delete</button>

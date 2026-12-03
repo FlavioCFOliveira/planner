@@ -1,6 +1,6 @@
 {#- `POST /tokens` sends `deviceid`, `expiry` and the repeated pair `project`, `level`, one
     pair per row in project order (web-api.md Request bodies). -#}
-<form class="card mb-3 token-form" hx-post="/tokens" hx-target="this" hx-swap="outerHTML">
+<form novalidate class="card mb-3 token-form" hx-post="/tokens" hx-target="this" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 <div class="card-header">
 <h2 class="card-title">New token</h2>
@@ -9,7 +9,7 @@
 <div class="row g-3 mb-3">
 <div class="col-md-8">
 <label class="form-label" for="token-deviceid">DEVICE-ID</label>
-<input type="text" class="form-control" id="token-deviceid" name="deviceid" autocomplete="off" spellcheck="false">
+<input type="text" class="form-control" id="token-deviceid" name="deviceid" required pattern="[A-Za-z0-9]{24}" autocomplete="off" spellcheck="false">
 </div>
 <div class="col-md-4">
 <label class="form-label" for="token-expiry">Expiry (days)</label>

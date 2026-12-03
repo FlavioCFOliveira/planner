@@ -28,7 +28,9 @@ use planner_business_contracts::services::projects::IProjectService;
 use planner_business_contracts::services::registry::IServices;
 use planner_business_contracts::services::views::IViewService;
 
-use super::extract::{Fields, Web, WebPath, WebQuery, WebResult, WebState, Write, paged};
+use super::extract::{
+    Fields, FormNumbers, Web, WebPath, WebQuery, WebResult, WebState, Write, paged,
+};
 use super::render::{fragment, no_content, page, redirect};
 use crate::templates::boards::{
     BoardConfig, BoardFilters, BoardItems, BoardNew, BoardPage, BoardsPage, ColumnCards,
@@ -115,10 +117,12 @@ async fn create<S: IServices>(
     WebPath(p): WebPath<String>,
     Write { web, form }: Write<S>,
 ) -> WebResult {
+    let mut numbers = FormNumbers::new();
     let input = NewBoardInput {
         name: form.text("name"),
-        tags: web.numbers("tag", form.all("tag"))?,
+        tags: numbers.numbers("tags", "FR-KBN-003", form.all("tag")),
     };
+    web.form_numbers(numbers)?;
     let board = web
         .run(web.services.boards().create_board(&web.caller, &p, &input))
         .await?;
@@ -186,10 +190,12 @@ async fn update<S: IServices>(
     WebPath((p, id)): WebPath<(String, u16)>,
     Write { web, form }: Write<S>,
 ) -> WebResult {
+    let mut numbers = FormNumbers::new();
     let patch = BoardPatch {
         name: form.text("name"),
-        tags: Some(web.numbers("tag", form.all("tag"))?),
+        tags: Some(numbers.numbers("tags", "FR-KBN-003", form.all("tag"))),
     };
+    web.form_numbers(numbers)?;
     let board = web
         .run(
             web.services
@@ -287,13 +293,15 @@ async fn move_card<S: IServices>(
     WebPath((p, id)): WebPath<(String, u16)>,
     Write { web, form }: Write<S>,
 ) -> WebResult {
+    let mut numbers = FormNumbers::new();
     let input = CardMoveInput {
-        wiid: web.number("wiid", form.get("wiid"))?,
-        from: web.number("from", form.get("from"))?,
-        to: web.number("to", form.get("to"))?,
-        anchor: web.number("anchor", form.get("anchor"))?,
+        wiid: numbers.number("wiid", "UC-KBN-001", form.get("wiid")),
+        from: numbers.number("from", "UC-KBN-001", form.get("from")),
+        to: numbers.number("to", "UC-KBN-001", form.get("to")),
+        anchor: numbers.number("anchor", "FR-KBN-026", form.get("anchor")),
         place: form.text("place"),
     };
+    web.form_numbers(numbers)?;
     web.run(web.services.boards().move_card(&web.caller, &p, id, &input))
         .await?;
     Ok(no_content())
@@ -305,9 +313,11 @@ async fn reorder<S: IServices>(
     WebPath((p, id, column_id)): WebPath<(String, u16, u16)>,
     Write { web, form }: Write<S>,
 ) -> WebResult {
+    let mut numbers = FormNumbers::new();
     let input = ColumnOrderInput {
-        wiids: web.numbers("wiid", form.all("wiid"))?,
+        wiids: numbers.numbers("wiid", "FR-KBN-025", form.all("wiid")),
     };
+    web.form_numbers(numbers)?;
     web.run(
         web.services
             .boards()

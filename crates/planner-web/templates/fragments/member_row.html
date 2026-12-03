@@ -3,7 +3,7 @@
 <td>{% call m::user(member.user) %}{% endcall %}</td>
 {%- if project.can_manage_settings %}
 <td>
-<form hx-patch="/projects/{{ project.name.as_str() }}/members/{{ member.user.id.get() }}" hx-trigger="change" hx-target="closest tr" hx-swap="outerHTML">
+<form novalidate hx-patch="/projects/{{ project.name.as_str() }}/members/{{ member.user.id.get() }}" hx-trigger="change" hx-target="closest tr" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 <select class="form-select form-select-sm w-auto" name="role" aria-label="Role">
 <option value="owner"{% if member.role.as_db_str() == "owner" +%} selected{% endif %}>owner</option>

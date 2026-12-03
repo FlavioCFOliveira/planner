@@ -31,7 +31,7 @@ expression: "html::normalise(&out)"
 <a class="dropdown-item" href="/profile"><svg class="icon dropdown-item-icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-user"/></svg>Profile</a>
 <a class="dropdown-item" href="/tokens"><svg class="icon dropdown-item-icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-key"/></svg>CLI tokens</a>
 <div class="dropdown-divider"></div>
-<form method="post" action="/auth/logout">
+<form novalidate method="post" action="/auth/logout">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="dropdown-item"><svg class="icon dropdown-item-icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-logout"/></svg>Sign out</button>
 </form>
@@ -68,7 +68,7 @@ expression: "html::normalise(&out)"
 </div>
 </div><div class="page-body">
 <div class="container-xl">
-<div id="errors" aria-live="polite"></div><div class="card">
+<div id="errors" tabindex="-1"></div><div class="card">
 <div class="table-responsive">
 <table class="table table-vcenter card-table">
 <thead><tr><th>Project</th><th>Role</th></tr></thead>

@@ -11,13 +11,13 @@
 <button type="button" class="btn btn-sm" hx-get="/projects/{{ project.name.as_str() }}/sprints/{{ view.sprint.id.get() }}/edit" hx-target="closest tr" hx-swap="outerHTML">Edit</button>
 {%- endif %}
 {%- if view.can_activate %}
-<form hx-post="/projects/{{ project.name.as_str() }}/sprints/{{ view.sprint.id.get() }}/activate" hx-target="closest tr" hx-swap="outerHTML">
+<form novalidate hx-post="/projects/{{ project.name.as_str() }}/sprints/{{ view.sprint.id.get() }}/activate" hx-target="closest tr" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 <button type="submit" class="btn btn-sm btn-primary">{% call m::icon("player-play", "") %}{% endcall %}Activate</button>
 </form>
 {%- endif %}
 {%- if view.can_close %}
-<form hx-post="/projects/{{ project.name.as_str() }}/sprints/{{ view.sprint.id.get() }}/close" hx-target="closest tr" hx-swap="outerHTML">
+<form novalidate hx-post="/projects/{{ project.name.as_str() }}/sprints/{{ view.sprint.id.get() }}/close" hx-target="closest tr" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 <button type="submit" class="btn btn-sm btn-success">{% call m::icon("check", "") %}{% endcall %}Close</button>
 </form>

@@ -10,7 +10,7 @@ expression: "html::normalise(&out)"
 <div class="row align-items-center g-3">
 <div class="col-auto"><span class="avatar avatar-xl" style="background-image: url(/users/9/photo)" role="img" aria-label="Photo"></span></div>
 <div class="col">
-<form hx-put="/admin/users/16777215/photo" enctype="multipart/form-data" hx-target="closest .photo" hx-swap="outerHTML">
+<form novalidate hx-put="/admin/users/16777215/photo" enctype="multipart/form-data" hx-target="closest .photo" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <label class="form-label" for="photo-file-9">New photo</label>
 <div class="input-group">

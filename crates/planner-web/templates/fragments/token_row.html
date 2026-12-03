@@ -12,7 +12,7 @@
 </ul></td>
 <td>
 {%- if token.can_revoke %}
-{% call m::confirm("token", token.id.get(), "Revoke", "Revoke this token?", "The CLI can no longer use this token.") %}<form hx-post="/tokens/{{ token.id.get() }}/revoke" hx-target="closest tr" hx-swap="outerHTML">
+{% call m::confirm("token", token.id.get(), "Revoke", "Revoke this token?", "The CLI can no longer use this token.") %}<form novalidate hx-post="/tokens/{{ token.id.get() }}/revoke" hx-target="closest tr" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 <button type="submit" data-bs-dismiss="modal" class="btn btn-danger w-100">Revoke this token</button>
 </form>{% endcall %}

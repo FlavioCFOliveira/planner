@@ -1,11 +1,111 @@
-// planner WEBSITE script (W7). SE7: every URL is read from data-*.
+// planner WEBSITE script (W7). SE7: every URL is read from data-*; text is set with
+// textContent and only classes and attributes are changed.
 (function () {
  "use strict";
- var d = document, nx = null;
+ var d = document, nx = null, seq = 0, marks = new WeakMap(), last = null;
  function hdr() {
   var m = d.querySelector('meta[name="csrf-token"]');
   return { "X-CSRF-Token": m ? m.content : "" };
  }
+
+ // Error display (architecture.md A18): field messages move next to their controls
+ function errs() { return d.getElementById("errors"); }
+ function formOf(s) { return s ? (s.tagName === "FORM" ? s : s.form || null) : null; }
+ function scopeOf(e) { return e ? e.closest("[data-error-scope]") || e : null; }
+ function val(c) { return c.type === "checkbox" || c.type === "radio" ? c.checked : c.value; }
+ function go(t) { t.focus({ preventScroll: true }); t.scrollIntoView({ block: "center" }); }
+ function unmark(c) {
+  var k = marks.get(c), ids, g;
+  if (!k) return;
+  marks.delete(c);
+  c.classList.remove("is-invalid");
+  c.removeAttribute("aria-invalid");
+  k.m.remove();
+  ids = (c.getAttribute("aria-describedby") || "").split(/\s+/).filter(function (i) { return i && i !== k.m.id; });
+  if (ids.length) c.setAttribute("aria-describedby", ids.join(" "));
+  else c.removeAttribute("aria-describedby");
+  g = c.closest(".input-group");
+  if (g && !g.querySelector(".is-invalid")) g.classList.remove("has-validation");
+ }
+ function mark(c, text, code) {
+  var m = d.createElement("div"), g = c.closest(".input-group"), p = c.parentElement,
+   b = c.id || "planner-field-" + (++seq), id = b + "-error", ids;
+  unmark(c);
+  while (d.getElementById(id)) id = b + "-error-" + (++seq);
+  m.className = "invalid-feedback d-block";
+  m.id = id;
+  m.textContent = text;
+  if (code) m.setAttribute("data-code", code);
+  c.classList.add("is-invalid");
+  c.setAttribute("aria-invalid", "true");
+  ids = c.getAttribute("aria-describedby");
+  c.setAttribute("aria-describedby", ids ? ids + " " + id : id);
+  if (g) { g.classList.add("has-validation"); g.appendChild(m); }
+  else if (p && p.classList.contains("d-flex")) p.after(m);
+  else c.after(m);
+  marks.set(c, { m: m, v: val(c) });
+ }
+ function clear(f) {
+  var x = errs(), s = scopeOf(f);
+  if (x) x.replaceChildren();
+  if (s) [].forEach.call(s.querySelectorAll(".is-invalid"), unmark);
+  if (f) [].forEach.call(f.elements, unmark);
+ }
+ // Field to control: anchor in the scope, else the single named control, else the source
+ function resolve(n, f, src, s) {
+  var a = s && s.querySelector('[data-error-for~="' + CSS.escape(n) + '"]'), l;
+  if (a) return a;
+  if (f) {
+   l = [].filter.call(f.elements, function (c) { return c.name === n && c.type !== "hidden" && !c.disabled; });
+   return l.length === 1 ? l[0] : null;
+  }
+  return src && src.name === n && src.matches("input, select, textarea") ? src : null;
+ }
+ function place(f, src, back) {
+  var x = errs(), a = x && x.querySelector(".alert"), s = scopeOf(f || src), l, t;
+  if (!x) return;
+  if (a && s) {
+   l = a.querySelectorAll("li[data-field]");
+   [].forEach.call(l, function (i) {
+    var c = resolve(i.dataset.field, f, src, s), m = i.querySelector(".message");
+    if (!c) return;
+    mark(c, (m || i).textContent, i.dataset.code);
+    i.remove();
+   });
+   if (l.length && !a.querySelector("li[data-field]")) a.remove();
+  }
+  last = { s: s, b: back || src };
+  t = x.firstElementChild || x.textContent.trim() ? x : s && s.querySelector(".is-invalid");
+  go(t || x);
+ }
+ d.addEventListener("htmx:after:swap", function (e) {
+  var c = e.detail && e.detail.ctx, t, src;
+  if (!c || !c.response || c.response.status < 400) return;
+  t = typeof c.target === "string" ? d.querySelector(c.target) : c.target;
+  if (!t || t !== errs()) return;
+  src = c.sourceElement;
+  place(formOf(src), src, c.sourceEvent && c.sourceEvent.submitter);
+ });
+ d.addEventListener("htmx:before:request", function (e) {
+  var c = e.detail && e.detail.ctx, m = c && c.request && c.request.method;
+  if (m && m.toUpperCase() !== "GET") clear(formOf(c.sourceElement));
+ });
+ function edited(e) {
+  var c = e.target, k = marks.get(c);
+  if (k && val(c) !== k.v && c.validity.valid) unmark(c);
+ }
+ d.addEventListener("input", edited);
+ d.addEventListener("change", edited);
+ // Closing the alert: back to the first invalid control, else the sender, else #errors
+ d.addEventListener("close.bs.alert", function (e) {
+  var x = errs(), t = last && last.s && last.s.isConnected && last.s.querySelector(".is-invalid"),
+   b = last && last.b;
+  if (!x || !x.contains(e.target)) return;
+  if (t) return go(t);
+  if (b && b.isConnected && !b.disabled) { b.focus(); if (d.activeElement === b) return; }
+  x.focus();
+ });
+
  function back(e) { e.from.insertBefore(e.item, nx); }
  function end(e) {
   var f = e.from, t = e.to, b = new URLSearchParams(), u, m = "POST", w, l, i;
@@ -27,6 +127,7 @@
    else if (i > 0) { b.append("anchor", l[i - 1].dataset.wiid); b.append("place", "after"); }
    u = t.dataset.moveUrl;
   }
+  clear(null);
   fetch(u, { method: m, body: b, headers: hdr(), credentials: "same-origin" }).then(function (r) {
    if (r.status === 204) {
     // FR-KBN-026: the dropped card stays; a copy already in t was moved (position) or kept
@@ -37,8 +138,8 @@
    }
    back(e);
    return r.text().then(function (h) {
-    var x = d.getElementById("errors"); // W7 Refusals
-    if (x) x.innerHTML = h;
+    var x = errs(); // W7 Refusals; every entry stays in the alert (no form)
+    if (x) { x.innerHTML = h; place(null, null, null); }
    });
   }, function () { back(e); });
  }
@@ -68,13 +169,21 @@
    if (n) l.appendChild(n.content.firstElementChild.cloneNode(true));
   }
  });
- // Blocking link (W7): typed id -> {id} if shown item is blocked, else {blocked_id}
+ // Blocking link (W7): typed id -> {id} if shown item is blocked, else {blocked_id}; an id
+ // that is not a positive whole number is marked on the box and sends nothing
  d.addEventListener("submit", function (e) {
-  var f = e.target, u = f.dataset && f.dataset.blockUrl;
+  var f = e.target, u = f.dataset && f.dataset.blockUrl, w, v;
   if (!u) return;
   e.preventDefault();
-  u = u.replace(f.dataset.blockRole === "blocked" ? "{id}" : "{blocked_id}",
-   encodeURIComponent(f.elements.wiid.value.trim()));
+  w = f.elements.wiid; v = w.value.trim();
+  if (!/^[0-9]+$/.test(v) || !/[1-9]/.test(v)) {
+   clear(f);
+   mark(w, f.dataset.wiidMessage, "MALFORMED");
+   last = { s: scopeOf(f), b: e.submitter };
+   go(w);
+   return;
+  }
+  u = u.replace(f.dataset.blockRole === "blocked" ? "{id}" : "{blocked_id}", encodeURIComponent(v));
   htmx.ajax("PUT", u, { source: f, headers: hdr() });
  });
 })();

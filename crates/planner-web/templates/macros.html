@@ -78,7 +78,7 @@
     of its new column item with the pill the `tag` macro renders, which `planner.js` clones
     into the `data-tag-cols` list (architecture.md A17, One macro). -#}
 {%- macro tag_col_add(tags) -%}
-<div class="input-group mb-3"><select class="form-select" data-tag-add aria-label="Tag of the new column"><option value="">Choose a tag</option>
+<div class="input-group mb-3"><select class="form-select" data-tag-add data-error-for="tags" aria-label="Tag of the new column"><option value="">Choose a tag</option>
 {%- for t in tags %}<option value="{{ t.id.get() }}">{{ t.name.as_str() }}{% if let Some(value) = t.value %}::{{ value.as_str() }}{% endif %}</option>{% endfor -%}
 </select><button type="button" class="btn" data-col="add">Add column</button></div>
 {%- for t in tags %}<template data-tag-tpl="{{ t.id.get() }}"><li class="list-group-item d-flex align-items-center gap-2"><input type="hidden" name="tag" value="{{ t.id.get() }}">{% call tag(t) %}{% endcall %}{% call tag_col_buttons() %}{% endcall %}</li></template>{% endfor -%}

@@ -2,18 +2,18 @@
 source: crates/planner-web/tests/templates.rs
 expression: "html::normalise(&out)"
 ---
-<section class="card mb-3 admin-project-new">
+<section class="card mb-3 admin-project-new" data-error-scope>
 <div class="card-header">
 <h2 class="card-title">New project</h2>
 </div>
 <div class="card-body">
-<form id="admin-project-add" class="mb-3" hx-post="/admin/projects" hx-target="#admin-project-rows" hx-swap="afterbegin">
+<form novalidate id="admin-project-add" class="mb-3" hx-post="/admin/projects" hx-target="#admin-project-rows" hx-swap="afterbegin">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <label class="form-label" for="admin-project-name">Name</label>
-<input type="text" class="form-control" id="admin-project-name" name="name" autocomplete="off">
+<input type="text" class="form-control" id="admin-project-name" name="name" required pattern="[a-z][a-z0-9_]{0,49}" autocomplete="off">
 </form><div class="mb-3">
 <label class="form-label" for="admin-project-owner-search">Owners: find a user</label>
-<input type="search" class="form-control" id="admin-project-owner-search" name="q" autocomplete="off" hx-get="/admin/user-search" hx-trigger="input changed delay:300ms" hx-target="#admin-project-owner-results">
+<input type="search" class="form-control" id="admin-project-owner-search" name="q" data-error-for="owners" autocomplete="off" hx-get="/admin/user-search" hx-trigger="input changed delay:300ms" hx-target="#admin-project-owner-results">
 </div>
 <div id="admin-project-owner-results"></div>
 </div>

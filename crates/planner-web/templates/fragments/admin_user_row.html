@@ -6,19 +6,19 @@
 <td>
 <div class="btn-list flex-nowrap">
 {%- if view.can_deactivate %}
-{% call m::confirm("deactivate", view.user.id.get(), "Deactivate", "Deactivate this user?", "The user can no longer sign in or use a CLI token.") %}<form hx-post="/admin/users/{{ view.user.id.get() }}/deactivate" hx-target="closest tr" hx-swap="outerHTML">
+{% call m::confirm("deactivate", view.user.id.get(), "Deactivate", "Deactivate this user?", "The user can no longer sign in or use a CLI token.") %}<form novalidate hx-post="/admin/users/{{ view.user.id.get() }}/deactivate" hx-target="closest tr" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 <button type="submit" data-bs-dismiss="modal" class="btn btn-danger w-100">Deactivate this user</button>
 </form>{% endcall %}
 {%- endif %}
 {%- if view.can_reactivate %}
-<form hx-post="/admin/users/{{ view.user.id.get() }}/reactivate" hx-target="closest tr" hx-swap="outerHTML">
+<form novalidate hx-post="/admin/users/{{ view.user.id.get() }}/reactivate" hx-target="closest tr" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 <button type="submit" class="btn btn-sm">Reactivate</button>
 </form>
 {%- endif %}
 {%- if view.can_grant_admin %}
-<form hx-put="/admin/users/{{ view.user.id.get() }}/admin" hx-target="closest tr" hx-swap="outerHTML">
+<form novalidate hx-put="/admin/users/{{ view.user.id.get() }}/admin" hx-target="closest tr" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 <button type="submit" class="btn btn-sm">Make administrator</button>
 </form>

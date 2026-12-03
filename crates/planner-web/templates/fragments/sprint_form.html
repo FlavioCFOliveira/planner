@@ -1,11 +1,11 @@
 {%- if let Some(s) = sprint %}
 <tr class="edit"><td colspan="6">
-<form class="card card-sm sprint-form" hx-patch="/projects/{{ project.name.as_str() }}/sprints/{{ s.id.get() }}" hx-target="closest tr" hx-swap="outerHTML">
+<form novalidate class="card card-sm sprint-form" hx-patch="/projects/{{ project.name.as_str() }}/sprints/{{ s.id.get() }}" hx-target="closest tr" hx-swap="outerHTML">
 <div class="card-header">
 <h2 class="card-title">Edit Sprint</h2>
 </div>
 {%- else %}
-<form class="card mb-3 sprint-form" hx-post="/projects/{{ project.name.as_str() }}/sprints" hx-target="#sprint-rows" hx-swap="afterbegin">
+<form novalidate class="card mb-3 sprint-form" hx-post="/projects/{{ project.name.as_str() }}/sprints" hx-target="#sprint-rows" hx-swap="afterbegin">
 <div class="card-header">
 <h2 class="card-title">New Sprint</h2>
 </div>
@@ -14,7 +14,7 @@
 <div class="card-body">
 <div class="mb-3">
 <label class="form-label" for="sprint-name">Name</label>
-<input type="text" class="form-control" id="sprint-name" name="name" value="{% if let Some(s) = sprint %}{{ s.name().as_str() }}{% endif %}">
+<input type="text" class="form-control" id="sprint-name" name="name" required value="{% if let Some(s) = sprint %}{{ s.name().as_str() }}{% endif %}">
 </div>
 <div class="mb-3">
 <label class="form-label" for="sprint-goal">Goal</label>
@@ -23,11 +23,11 @@
 <div class="row g-3">
 <div class="col-md-6">
 <label class="form-label" for="sprint-startdt">Start</label>
-<input type="date" class="form-control" id="sprint-startdt" name="startdt" value="{% if let Some(s) = sprint %}{{ s.startdt()|utc_date }}{% endif %}">
+<input type="date" class="form-control" id="sprint-startdt" name="startdt" required value="{% if let Some(s) = sprint %}{{ s.startdt()|utc_date }}{% endif %}">
 </div>
 <div class="col-md-6">
 <label class="form-label" for="sprint-enddt">End</label>
-<input type="date" class="form-control" id="sprint-enddt" name="enddt" value="{% if let Some(s) = sprint %}{{ s.enddt()|utc_date }}{% endif %}">
+<input type="date" class="form-control" id="sprint-enddt" name="enddt" required value="{% if let Some(s) = sprint %}{{ s.enddt()|utc_date }}{% endif %}">
 </div>
 </div>
 </div>
