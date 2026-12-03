@@ -23,6 +23,7 @@ AI agents (primary), operating on behalf of the user to whom the token was issue
 - FR-CLI-004: Every request the CLI sends to the WEB API SHALL carry its `DEVICE-ID` ([cli-authentication.md](cli-authentication.md#device-id)).
 - FR-CLI-005: The CLI SHALL offer every operation the WEBSITE offers, within the permissions of its token, except the operations excluded by FR-CLI-006.
 - FR-CLI-006: The CLI SHALL NOT offer: issuing, listing or revoking tokens; creating or deleting projects; deactivating or reactivating users; granting or removing platform administrator status; editing user profiles; reading the central audit log; the administrator user search outside any project (FR-ACC-021); the Overview page and its Work Item tree (FR-VIEW-019); the remembered project, the current project, the project switcher and the WEBSITE home (FR-PRJ-023). The user search for project membership (FR-ACC-019) is a project-membership operation, not user management, and is not excluded.
+- FR-CLI-008: WHEN the CLI lists projects, it SHALL list them in the order of the project list, by project name, ascending (FR-PRJ-011).
 - FR-CLI-007: The CLI SHALL run on Linux, macOS and Windows.
 
 ## Non-Functional Requirements

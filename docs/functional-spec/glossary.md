@@ -81,6 +81,10 @@ The planner-only profile field `displayname`, distinct from the `name` copied fr
 
 A Work Item type: a large business initiative that cannot be delivered within a single Sprint.
 
+### Error page
+
+The WEBSITE page that reports that the requested page cannot be shown. It keeps a minimal frame and is the only page shown to a logged-in user without the project switcher. See [multi-project.md](multi-project.md#project-list-current-project-and-switcher).
+
 ### Feature
 
 A Work Item type: a software component that delivers clear value to the end user and usually fits within a single Release.
