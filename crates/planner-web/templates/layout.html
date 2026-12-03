@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="csrf-token" content="{{ caller.csrf_token }}">
-<meta name="htmx-config" content="includeIndicatorCSS:false">
+<meta name="htmx-config" content="includeIndicatorCSS:false,defaultSettleDelay:0">
 <title>{% block title %}planner{% endblock %}</title>
 {%- if let Some(href) = crate::assets::asset_url("css/planner.css") %}
 <link rel="stylesheet" href="{{ href }}">

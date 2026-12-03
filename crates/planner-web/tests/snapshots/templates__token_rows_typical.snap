@@ -16,4 +16,4 @@ expression: "html::normalise(&out)"
 <button type="submit" class="danger">Revoke this token</button>
 </form>
 </details></td>
-</tr><tr class="pager"><td colspan="7"><button type="button" class="secondary" hx-get="/tokens" hx-vals='{"after": "5"}' hx-target="closest tr" hx-swap="outerHTML">Load more</button><span class="htmx-indicator muted"> Loading…</span></td></tr>
+</tr><tr class="pager"><td colspan="7"><button type="button" class="secondary" hx-get="/tokens" hx-vals='{"after": "5"}' hx-target="closest tr" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator muted"> Loading…</span></td></tr>

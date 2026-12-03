@@ -8,7 +8,7 @@ expression: "html::normalise(&out)"
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="csrf-token" content="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<meta name="htmx-config" content="includeIndicatorCSS:false">
+<meta name="htmx-config" content="includeIndicatorCSS:false,defaultSettleDelay:0">
 <title>Boards - px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z - planner</title><link rel="stylesheet" href="/static/planner.HASH.css"><script src="/static/htmx-4.0.2.min.HASH.js" defer></script><script src="/static/Sortable-1.15.7.min.HASH.js" defer></script><script src="/static/planner.HASH.js" defer></script></head>
 <body hx-headers:inherited='{"X-CSRF-Token": "dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM"}'>
 <header class="site-header">
@@ -42,6 +42,6 @@ expression: "html::normalise(&out)"
 </ul>
 </nav><main>
 <div id="errors" aria-live="polite"></div><h1>Boards</h1><p class="toolbar"><button type="button" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/boards/new" hx-target="#board-form-slot" hx-swap="innerHTML">New board</button></p>
-<div id="board-form-slot"></div><ul class="boards" id="board-list"><li><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/boards/65534">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></li><li class="pager"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/boards" hx-vals='{"after": "65534"}' hx-target="closest li" hx-swap="outerHTML">Load more</button><span class="htmx-indicator muted"> Loading…</span></li></ul></main>
+<div id="board-form-slot"></div><ul class="boards" id="board-list"><li><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/boards/65534">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></li><li class="pager"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/boards" hx-vals='{"after": "65534"}' hx-target="closest li" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator muted"> Loading…</span></li></ul></main>
 </body>
 </html>

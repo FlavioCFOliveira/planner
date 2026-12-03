@@ -8,7 +8,7 @@ expression: "html::normalise(&out)"
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="csrf-token" content="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<meta name="htmx-config" content="includeIndicatorCSS:false">
+<meta name="htmx-config" content="includeIndicatorCSS:false,defaultSettleDelay:0">
 <title>Users (administration) - planner</title><link rel="stylesheet" href="/static/planner.HASH.css"><script src="/static/htmx-4.0.2.min.HASH.js" defer></script><script src="/static/Sortable-1.15.7.min.HASH.js" defer></script><script src="/static/planner.HASH.js" defer></script></head>
 <body hx-headers:inherited='{"X-CSRF-Token": "dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM"}'>
 <header class="site-header">
@@ -55,7 +55,7 @@ expression: "html::normalise(&out)"
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="secondary">Make administrator</button>
 </form></td>
-</tr><tr class="pager"><td colspan="4"><button type="button" class="secondary" hx-get="/admin/users" hx-vals='{"after": "3"}' hx-target="closest tr" hx-swap="outerHTML">Load more</button><span class="htmx-indicator muted"> Loading…</span></td></tr></tbody>
+</tr><tr class="pager"><td colspan="4"><button type="button" class="secondary" hx-get="/admin/users" hx-vals='{"after": "3"}' hx-target="closest tr" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator muted"> Loading…</span></td></tr></tbody>
 </table></main>
 </body>
 </html>

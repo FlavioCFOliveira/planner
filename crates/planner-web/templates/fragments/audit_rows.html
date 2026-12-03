@@ -8,5 +8,5 @@
 </tr>
 {%- endfor %}
 {%- if let Some(key) = page.next %}
-<tr class="pager"><td colspan="{{ crate::templates::audit::COLUMNS }}"><button type="button" class="secondary" hx-get="{{ self.url() }}" hx-vals='{"after": "{{ key.get() }}", "order": "{{ order.as_param() }}"}' hx-target="closest tr" hx-swap="outerHTML">Load more</button><span class="htmx-indicator muted"> Loading…</span></td></tr>
+<tr class="pager"><td colspan="{{ crate::templates::audit::COLUMNS }}"><button type="button" class="secondary" hx-get="{{ self.url() }}" hx-vals='{"after": "{{ key.get() }}", "order": "{{ order.as_param() }}"}' hx-target="closest tr" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator muted"> Loading…</span></td></tr>
 {%- endif %}

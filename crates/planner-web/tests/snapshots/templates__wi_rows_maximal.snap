@@ -112,4 +112,4 @@ expression: "html::normalise(&out)"
 <td>2026-12-01</td>
 <td>closed</td>
 <td>2026-12-01 00:00:00 UTC</td>
-</tr><tr class="pager"><td colspan="10"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems?sprint=2&#38;release=1&#38;parent=99" hx-vals='{"after": "110"}' hx-target="closest tr" hx-swap="outerHTML">Load more</button><span class="htmx-indicator muted"> Loading…</span></td></tr>
+</tr><tr class="pager"><td colspan="10"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems?sprint=2&#38;release=1&#38;parent=99" hx-vals='{"after": "110"}' hx-target="closest tr" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator muted"> Loading…</span></td></tr>

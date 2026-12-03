@@ -37,4 +37,4 @@ expression: "html::normalise(&out)"
 <td><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></td>
 <td>Ab3dEf6hIj9kLm2nOp5qRs8t</td>
 <td>modified project #16777215</td>
-</tr><tr class="pager"><td colspan="4"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/audit" hx-vals='{"after": "4294967295", "order": "asc"}' hx-target="closest tr" hx-swap="outerHTML">Load more</button><span class="htmx-indicator muted"> Loading…</span></td></tr>
+</tr><tr class="pager"><td colspan="4"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/audit" hx-vals='{"after": "4294967295", "order": "asc"}' hx-target="closest tr" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator muted"> Loading…</span></td></tr>

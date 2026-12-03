@@ -11,4 +11,4 @@ expression: "html::normalise(&out)"
 </form>
 </details></div></li><li class="comment" id="comment-2">
 <p class="comment-meta"><span class="badge">TEST</span> <span class="user">Rui Costa</span> <span class="muted">2026-11-30 14:05:09 UTC</span> <span class="muted">(edited 2026-12-01 08:00:00 UTC)</span></p>
-<div class="comment-text">All tests pass.</div></li><li class="pager"><button type="button" class="secondary" hx-get="/projects/demo/workitems/10/comments" hx-vals='{"after": "2"}' hx-target="closest li" hx-swap="outerHTML">Load more</button><span class="htmx-indicator muted"> Loading…</span></li>
+<div class="comment-text">All tests pass.</div></li><li class="pager"><button type="button" class="secondary" hx-get="/projects/demo/workitems/10/comments" hx-vals='{"after": "2"}' hx-target="closest li" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator muted"> Loading…</span></li>

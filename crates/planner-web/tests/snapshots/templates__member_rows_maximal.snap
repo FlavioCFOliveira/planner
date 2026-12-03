@@ -38,4 +38,4 @@ expression: "html::normalise(&out)"
 <button type="submit" class="danger">Remove this member</button>
 </form>
 </details>
-</td></tr><tr class="pager"><td colspan="3"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/members" hx-vals='{"after": "16777215"}' hx-target="closest tr" hx-swap="outerHTML">Load more</button><span class="htmx-indicator muted"> Loading…</span></td></tr>
+</td></tr><tr class="pager"><td colspan="3"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/members" hx-vals='{"after": "16777215"}' hx-target="closest tr" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator muted"> Loading…</span></td></tr>

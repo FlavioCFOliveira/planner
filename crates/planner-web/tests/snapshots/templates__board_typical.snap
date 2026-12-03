@@ -8,7 +8,7 @@ expression: "html::normalise(&out)"
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="csrf-token" content="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<meta name="htmx-config" content="includeIndicatorCSS:false">
+<meta name="htmx-config" content="includeIndicatorCSS:false,defaultSettleDelay:0">
 <title>Delivery - demo - planner</title><link rel="stylesheet" href="/static/planner.HASH.css"><script src="/static/htmx-4.0.2.min.HASH.js" defer></script><script src="/static/Sortable-1.15.7.min.HASH.js" defer></script><script src="/static/planner.HASH.js" defer></script></head>
 <body hx-headers:inherited='{"X-CSRF-Token": "dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM"}'>
 <header class="site-header">
@@ -50,28 +50,28 @@ expression: "html::normalise(&out)"
 <p><a href="/projects/demo/workitems/10">#10</a> <span class="badge">feature</span></p>
 <p class="card-title">Sign-in with the identity provider</p><p class="tags"><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#D63A2F"/></svg>bug</span><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#007ACC"/></svg>priority::high</span></p></li><li class="card" data-wiid="11">
 <p><a href="/projects/demo/workitems/11">#11</a> <span class="badge">userstory</span></p>
-<p class="card-title">As a user I can see my projects</p></li><li class="pager"><button type="button" class="secondary" hx-get="/projects/demo/boards/1/columns/1/cards?sprint=2" hx-vals='{"after": "11"}' hx-target="closest li" hx-swap="outerHTML">Load more</button><span class="htmx-indicator muted"> Loading…</span></li></ul>
+<p class="card-title">As a user I can see my projects</p></li><li class="pager"><button type="button" class="secondary" hx-get="/projects/demo/boards/1/columns/1/cards?sprint=2" hx-vals='{"after": "11"}' hx-target="closest li" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator muted"> Loading…</span></li></ul>
 </section><section class="board-column">
 <h2><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#D63A2F"/></svg>bug</span></h2>
 <ul class="board-cards" data-column-id="2" data-move-url="/projects/demo/boards/1/moves" data-order-url="/projects/demo/boards/1/columns/2/order"><li class="card" data-wiid="10">
 <p><a href="/projects/demo/workitems/10">#10</a> <span class="badge">feature</span></p>
 <p class="card-title">Sign-in with the identity provider</p><p class="tags"><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#D63A2F"/></svg>bug</span><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#007ACC"/></svg>priority::high</span></p></li><li class="card" data-wiid="11">
 <p><a href="/projects/demo/workitems/11">#11</a> <span class="badge">userstory</span></p>
-<p class="card-title">As a user I can see my projects</p></li><li class="pager"><button type="button" class="secondary" hx-get="/projects/demo/boards/1/columns/2/cards?sprint=2" hx-vals='{"after": "11"}' hx-target="closest li" hx-swap="outerHTML">Load more</button><span class="htmx-indicator muted"> Loading…</span></li></ul>
+<p class="card-title">As a user I can see my projects</p></li><li class="pager"><button type="button" class="secondary" hx-get="/projects/demo/boards/1/columns/2/cards?sprint=2" hx-vals='{"after": "11"}' hx-target="closest li" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator muted"> Loading…</span></li></ul>
 </section><section class="board-column">
 <h2><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#007ACC"/></svg>priority::high</span></h2>
 <ul class="board-cards" data-column-id="3" data-move-url="/projects/demo/boards/1/moves" data-order-url="/projects/demo/boards/1/columns/3/order"><li class="card" data-wiid="10">
 <p><a href="/projects/demo/workitems/10">#10</a> <span class="badge">feature</span></p>
 <p class="card-title">Sign-in with the identity provider</p><p class="tags"><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#D63A2F"/></svg>bug</span><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#007ACC"/></svg>priority::high</span></p></li><li class="card" data-wiid="11">
 <p><a href="/projects/demo/workitems/11">#11</a> <span class="badge">userstory</span></p>
-<p class="card-title">As a user I can see my projects</p></li><li class="pager"><button type="button" class="secondary" hx-get="/projects/demo/boards/1/columns/3/cards?sprint=2" hx-vals='{"after": "11"}' hx-target="closest li" hx-swap="outerHTML">Load more</button><span class="htmx-indicator muted"> Loading…</span></li></ul>
+<p class="card-title">As a user I can see my projects</p></li><li class="pager"><button type="button" class="secondary" hx-get="/projects/demo/boards/1/columns/3/cards?sprint=2" hx-vals='{"after": "11"}' hx-target="closest li" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator muted"> Loading…</span></li></ul>
 </section><section class="board-column">
 <h2>closed</h2>
 <ul class="board-cards" data-column-id="4" data-move-url="/projects/demo/boards/1/moves" data-order-url="/projects/demo/boards/1/columns/4/order"><li class="card" data-wiid="10">
 <p><a href="/projects/demo/workitems/10">#10</a> <span class="badge">feature</span></p>
 <p class="card-title">Sign-in with the identity provider</p><p class="tags"><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#D63A2F"/></svg>bug</span><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#007ACC"/></svg>priority::high</span></p></li><li class="card" data-wiid="11">
 <p><a href="/projects/demo/workitems/11">#11</a> <span class="badge">userstory</span></p>
-<p class="card-title">As a user I can see my projects</p></li><li class="pager"><button type="button" class="secondary" hx-get="/projects/demo/boards/1/columns/4/cards?sprint=2" hx-vals='{"after": "11"}' hx-target="closest li" hx-swap="outerHTML">Load more</button><span class="htmx-indicator muted"> Loading…</span></li></ul>
+<p class="card-title">As a user I can see my projects</p></li><li class="pager"><button type="button" class="secondary" hx-get="/projects/demo/boards/1/columns/4/cards?sprint=2" hx-vals='{"after": "11"}' hx-target="closest li" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator muted"> Loading…</span></li></ul>
 </section></div></main>
 </body>
 </html>

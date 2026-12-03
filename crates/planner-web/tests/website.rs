@@ -455,7 +455,7 @@ async fn the_audit_load_more_carries_after_and_the_order() {
         let text = response.text();
         // The typical project log has a following page after id 2.
         let button = format!(
-            "hx-get=\"/projects/demo/audit\" hx-vals='{{\"after\": \"2\", \"order\": \"{sent}\"}}' hx-target=\"closest tr\" hx-swap=\"outerHTML\">Load more</button>"
+            "hx-get=\"/projects/demo/audit\" hx-vals='{{\"after\": \"2\", \"order\": \"{sent}\"}}' hx-target=\"closest tr\" hx-swap=\"outerHTML\" hx-indicator=\"next .htmx-indicator\">Load more</button>"
         );
         assert!(text.contains(&button), "{order}: {text}");
         assert!(
