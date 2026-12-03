@@ -44,6 +44,7 @@ flowchart LR
 | A15 | WEBSITE presentation: Tabler, `@tabler/core` 1.8.0 [S104], with the highest fidelity to the upstream examples ([below](#website-presentation)). Vendored files: `dist/css/tabler.min.css` and `dist/js/tabler.min.js`. The JavaScript bundle contains Tabler's modified copy of Bootstrap's JavaScript, declaring version 5.3.8, and Popper; Bootstrap and Popper are not vendored separately [S104]. Icons: `@tabler/icons-sprite` 3.55.0, file `dist/tabler-sprite.svg` [S106], for icons in templates; `@tabler/icons` 3.55.0, individual SVG files, for the overrides of Tabler's `data:` icons ([below](#tabler-css-icon-overrides)) [S113]. Font: Tabler's default system font stack; no web font is served [S104]. `planner.css` holds only project-specific rules on top of Tabler. | The user's choice of UI kit, with the upstream examples as the reference for every page; 1.8.0 and 3.55.0 are the latest releases on 2026-12-03 [S104, S106]. Vendored as published, so an upgrade replaces files without local patches. Icons as a sprite: one file, referenced by its content-hashed URL (A13). Rejected: `@tabler/icons-webfont` 3.55.0, whose CSS loads 49 font files by relative `./fonts/…` URL [S106], which the flat content-hashed asset names do not serve without rewriting the vendored CSS; self-hosted Inter 4.1 (`OFL-1.1` permits redistribution [S107]), because Tabler 1.8.0 loads no web font by default and its preview loads none [S104]. | U (2026-12-03) |
 | A16 | The WEBSITE renders in Tabler's dark colour mode only: every full-page template (`layout.html`, `login.html`, `error.html`) opens with `<html lang="en" data-bs-theme="dark">`. No theme toggle; `tabler-theme.js` is not served. | `data-bs-theme="dark"` on `<html>` forces dark mode with no script [S105]; Tabler resolves its colours through `light-dark()` under `color-scheme: dark` [S104]. `tabler-theme.js` would let a URL parameter or a stored choice replace the server-rendered attribute [S105]. Printing uses Tabler's light scheme (`@media print`) [S104]. | U (2026-12-03) |
 | A17 | WEBSITE tags render as GitLab-style scoped labels [S115]: one pill per tag, two parts for a scoped tag, all from one template macro ([below](#tag-pills)). | The user's choice of presentation, with the GitLab scoped-label image as the reference [S115]. | U (2026-12-03) |
+| A18 | WEBSITE errors are shown where they belong, on every page and form ([below](#error-display)). Field errors appear next to their control in Tabler's invalid-field style. General errors appear at the top of the content in a dismissible alert. Focus goes to the error that is visually first. Field errors clear once the field is corrected. | The user's goal: friendlier error messages that do not stay on screen. | U (2026-12-03, rmp #197); mechanism, focus targets and constraint attributes: B |
 
 ## Components
 
@@ -105,6 +106,105 @@ Requirements: FR-VIEW-019…027. (U, 2026-12-03; rmp #196) Output: [business-out
 | Empty | `roots` and `no_parent` both empty: `<div class="empty"><p class="empty-title">No open Work Items</p></div>` in the card body, as the Gantt page's empty state, and no list (FR-VIEW-027). |
 | Rendering | One askama macro renders a node list, called for `roots` and then for `no_parent`, as one `for` loop over the pre-order nodes: no recursion, no template per node. Functions of `crate::templates::overview` read the slice at index *i*: the node has a child node when node *i* + 1 has `depth(i)` + 1; after a node without one, the template closes `depth(i) − depth(i + 1)` levels, `depth` past the end being 0, with one `</ul></details></li>` each in a `{% for _ in 0..n %}` loop. Integer arithmetic only, so the render keeps T9's single allocation, the output buffer ([testing.md](testing.md#website-render-tests)). |
 | Tree lines | `planner.css`, from class `planner-tree` on the top-level `<ul>`: no list bullets or margins; nested lists indented 1.5rem; on each nested `li`, a vertical line (`::before`) and a horizontal elbow to the node (`::after`), `var(--tblr-border-width)` wide in `var(--tblr-border-color)` [S104]; the last child's vertical line ends at its elbow. `.planner-tree-progress` is `inline-flex` with `align-items: center` and a 5rem bar, since Tabler's `.progress` takes `width: 100%` [S104]. |
+
+### Error display
+
+A18. (U, 2026-12-03, rmp #197, unless marked.) Transport of a refusal (status, `HX-Retarget`, `HX-Reswap`, error page): [web-api.md](web-api.md#website-routes), Refusals. This section fixes what the user sees, on every page and form of the WEBSITE. Accessibility basis: WCAG 2.2 SC 3.3.1 (the item in error is identified and the error described in text), SC 3.3.3 (suggestions for correction provided) and SC 2.4.3 (focus order preserves meaning and operability) [S123].
+
+| Aspect | Rule |
+|--------|------|
+| Classes of error | A **field error** is an `errors` entry of a `VALIDATION_FAILED` refusal ([web-api.md](web-api.md#errors)) whose `field` resolves to a control ([Field to control](#field-to-control)): it is shown next to that control. Everything else is a **general error**, shown in the top error area `<div id="errors">`: every refusal other than `VALIDATION_FAILED` (409 business rules, 400 `INVALID_REQUEST`, 403, 404, 408, 413, 429, 5xx, `CSRF_REJECTED`), and each `errors` entry that resolves to no control. |
+| Mechanism | The server renders every message; `planner.js` moves each field message from the error fragment to its control. The error response is unchanged in transport: one error fragment, retargeted to `#errors`. After the swap, `planner.js` resolves each field entry against the submitting form and relocates it; what it cannot place stays in the alert. The submitting form is never swapped on a refusal, so every value the user entered stays as entered. (B, within the user's goal) |
+| Why not a re-rendered form | Rejected: the server re-rendering the submitting form with the errors and the submitted values. (1) Each form template renders typed business outputs (LA28) and would need a second input of raw submitted strings, including values no domain type can hold (a 201-character title). (2) A refusal with general and field errors would need two swap targets, the form and `#errors`, instead of one retarget. (3) State that lives only in the page would be lost or must be rebuilt: the owner and member search results outside the form, the board form's tag columns built by `planner.js`, open `<details>`. (4) Edit forms sit in table rows targeted with `closest tr`, so each family would need its own retarget. The chosen mechanism needs one routine for every form. Every WEBSITE write is already an htmx or `planner.js` request (no form has an `action`), so it adds no script dependency. Messages stay askama-escaped [S112] and the catalogue stays in `planner-web`. `planner.js` copies text with `textContent` and sets only classes and attributes, which SE7 allows ([security.md](security.md#content-security-policy)). The error fragment stays one template, rendered with one allocation (T9). |
+| Error fragment | `fragments/error.html`, Tabler's dismissible danger alert [S127]: `<div class="alert alert-danger alert-dismissible" role="alert" data-code="{code}" data-requirement="{requirement}">` (`data-requirement` only when set), with the icon, `<h3 class="alert-heading">Error {status}</h3>` and an `alert-description` that holds the `detail` (one human sentence, [web-api.md](web-api.md#errors)), then, for `VALIDATION_FAILED`, `<ul class="alert-list">` with one `<li data-field="{field}" data-code="{code}" data-requirement="{requirement}"><span class="field">{field}</span>: <span class="message">{message}</span></li>` per entry, in order. Last comes `<p class="text-secondary mb-0">Request id: <code class="request-id">{request_id}</code></p>`, kept for support (P7), and `<button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="close"></button>` [S127]. `code` and `requirement` are not shown as text; tests read them from the `data-` attributes. The error page (`error.html`) renders the same fragment without the close button, because it loads no script ([web-api.md](web-api.md#website-routes), Refusals). |
+| Field mark | For each placed entry, `planner.js`: adds `is-invalid` to the control; sets `aria-invalid="true"` [S123]; creates `<div class="invalid-feedback d-block" id="{control id}-error" data-code="{code}">` holding the entry's message text, with a generated unique id when the control has none; and appends that id to the control's `aria-describedby`, keeping existing ids [S122]. Then it removes the `li` from the alert. Placement: as the last child of the control's `.input-group`, which also gets `has-validation` [S122]; else, when the control's parent is a `d-flex` row (the tag colour well), right after that parent; else right after the control. `d-block` makes the message visible wherever it sits, because Tabler shows `.invalid-feedback` only as a later sibling of an `.is-invalid` element [S127]. Tabler styles `.is-invalid` on `.form-control`, `.form-select`, `.form-check-input` and `.form-control-color` [S127], and its invalid-state icons are served locally ([Tabler CSS icon overrides](#tabler-css-icon-overrides), rows 10–13). |
+| Alert after placement | When every entry has been placed, the alert is removed, so `#errors` is empty. Otherwise the alert stays with its `detail` and the entries left in the list. |
+| Focus | After the swap, focus goes to the element that is visually first with an error. If `#errors` still holds content, that is `#errors`, because it precedes the page content. Otherwise it is the first `.is-invalid` control in DOM order within the form's scope ([Field to control](#field-to-control)). `planner.js` calls `focus()`, which scrolls the element into view, centred [S125]. `#errors` in `layout.html` carries `tabindex="-1"`: programmatically focusable, not in the tab sequence [S125]. It no longer carries `aria-live`, because the alert's `role="alert"` is itself an assertive, atomic live region [S124]; the static 500 body of a failed render, which has no alert, is reached by the focus. WAI-ARIA 1.2 advises `alertdialog` when focus moves to a message [S124]. It is not used: the message is an inline part of the page, not a dialog; focus goes to its container, and the user's goal requires the focus move. Templates do not reorder error-bearing elements visually (no flex `order`, no absolute positioning), so DOM order is visual order. (Focus target and live region: B) |
+| Hook | `htmx:after:swap`, dispatched on the request's source element (on the swap target when the source element is no longer connected), with `detail.ctx` holding `sourceElement`, `sourceEvent`, `target` (after `HX-Retarget`) and `response.status` [S86, S126]. `planner.js` listens on `document` and acts when `ctx.response.status` ≥ 400 and `ctx.target` is `#errors`. When the board move or order request of `planner.js` is refused, its fetch writes the fragment into `#errors` and calls the same routine with no form: every entry stays in the alert. |
+| Closing the alert | The close button uses the Alert component of the bundled Bootstrap JavaScript. A `click` listener on `document` for `[data-bs-dismiss="alert"]` closes the closest `.alert`: it triggers the cancellable, bubbling `close.bs.alert` on it, then removes the element and triggers `closed.bs.alert` on the detached element [S127]. That code is in `tabler.min.js`, served from `'self'`, with no `eval` or `new Function` [S104], so it runs under SE7. Only the alert is removed; `#errors` stays in place for the next refusal. Focus after closing: `planner.js` handles `close.bs.alert` on `document`, so it runs before the removal, and for an alert inside `#errors` it moves focus to the first `.is-invalid` control of the last refused form's scope. Failing that, it moves focus to the control that sent the request: the submit event's `submitter` for a form, otherwise the source element, when still connected and enabled. Failing that, it moves focus to `#errors`. This returns the user to where they were acting (SC 2.4.3 [S123]) instead of leaving focus on a removed element. (Focus after closing: B) |
+| Clearing on a new request | On `htmx:before:request` [S126] with a method other than `GET`, compared case-insensitively, `planner.js` clears `#errors` and every field mark of the source form's scope: class, `aria-invalid`, the message element and its id in `aria-describedby`. The board move and order fetches clear `#errors` before they are sent. A successful response therefore shows no earlier error, and a new refusal replaces the old one. `GET` requests (search, "Load more") clear nothing. |
+| Clearing on edit | On `input` and `change` of a control marked `is-invalid`, `planner.js` clears that control's mark when both conditions hold. (1) The value differs from the refused value, which `planner.js` records at marking time; for a checkbox, the checked state. (2) `control.validity.valid` is true, using the constraint attributes of [Constraint attributes](#constraint-attributes); with none, this is always true. Reading `validity` fires no `invalid` event, unlike `checkValidity()`. A cross-field error (`END_BEFORE_START` on `enddt`) clears on an edit of its own control only. The server validates again on every submit; clearing is display only. |
+| Language | English, the WEBSITE language (`<html lang="en">`, A16). |
+
+#### Field to control
+
+The form's **scope** is `form.closest("[data-error-scope]")`, or the form itself. The **submitting form** is `ctx.sourceElement` when it is a `form`, otherwise its form owner (`.form`). An entry with `field` *F* resolves, in this order, to:
+
+1. the element in the scope that matches `[data-error-for~="F"]`, an explicit anchor;
+2. the single control of `form.elements` named *F* that is not `type="hidden"` and not disabled (`form.elements` includes controls outside the form tied to it by a `form` attribute);
+3. without a submitting form, the source element itself when it is a control named *F*, as with the user searches' `q`.
+
+More than one candidate in step 2 (repeated fields), or none, leaves the entry in the alert. Field names equal control names except where an anchor is listed. No form splits one field over several controls: dates are one `type="date"` input, date-times one `type="datetime-local"` input ([web-api.md](web-api.md#website-routes), Request bodies).
+
+| Form family | Templates | Placed by name | Anchors (`data-error-for`) | Stays in the alert |
+|-------------|-----------|----------------|-----------------------------|--------------------|
+| Admin projects | `fragments/admin_project_form.html` | `name` | `owners` on the owner search input; the `section` carries `data-error-scope`, because that input sits outside the form | — |
+| Project description | `fragments/project_desc_form.html` | `desc` | — | — |
+| Members | `members.html` (add form), `fragments/member_row.html` | `role` | `user` on the member search input; the add card's body carries `data-error-scope` | — |
+| User searches | `members.html`, `fragments/admin_project_form.html` (no form) | `q` (step 3) | — | — |
+| Work Items | `fragments/wi_form.html` | `kind`, `title`, `desc`, `parent`, `sprint`, `release`, `planstart`, `planend`, `starteddt` | — | — |
+| Work Item actions | `fragments/wi_summary.html`, `wi_tags.html`, `wi_blocks.html` | `wiid` (blocking-link forms) | — | — |
+| Comments | `fragments/comment_form.html`, `comment_edit.html` | `kind`, `text` | — | — |
+| Tags | `fragments/tag_form.html` | `name`, `value`, `color` (colour well), `desc` | — | — |
+| Sprints | `fragments/sprint_form.html` | `name`, `goal`, `startdt`, `enddt` | — | — |
+| Releases | `fragments/release_form.html`, `release.html` (release action) | `name`, `desc`, `plandt`, `releaseddt` | — | `releaseddt` on the create and edit forms, which have no such control |
+| Boards | `fragments/board_new.html`, `board_config.html` | `name` | `tags` on the tag-add select of macro `tag_col_add` | — |
+| Board move and order | `planner.js` (no form) | — | — | `wiid`, `from`, `to`, `anchor`, `place` |
+| Profile | `fragments/profile_form.html` (own profile and `/admin/users/{id}`), `fragments/photo.html` | `name`, `email`, `displayname`, `photo` | — | — |
+| Tokens | `fragments/token_form.html` | `deviceid`, `expiry` | — | `project` (hidden, repeated), `level` (repeated) |
+| Pages | any `GET` with `after`, `limit`, `order` | — | — | `after`, `limit`, `order` |
+
+#### Field messages
+
+The catalogue `crate::templates::messages` of `planner-web` maps an entry to its message. Lookup order: (`code`, `field`, `requirement`), then (`code`, `field`), then (`code`). Each message is one short sentence that says how to correct the value (SC 3.3.3 [S123]), with the limit the rule defines ([domain-model.md](domain-model.md#value-objects)). Every `code` of the closed set ([web-api.md](web-api.md#field-error-codes)) has a generic entry. An entry with an unknown code shows "This value was refused." "Characters" means code points.
+
+| `code` | `field` (requirement) | Message |
+|--------|-----------------------|---------|
+| `REQUIRED` | — | Enter a value. |
+| `REQUIRED` | `kind`, `role`, `user` | Choose a kind. / Choose a role. / Choose a user. |
+| `REQUIRED` | `owners` | Choose at least one owner. |
+| `REQUIRED` | `project` (DM6) | Choose a permission for at least one project. |
+| `REQUIRED` | `anchor`, `place` | The drop position is incomplete. |
+| `TOO_LONG` | — | The value is too long. |
+| `TOO_LONG` | `title`; `name` (FR-SPR-024, FR-REL-021, FR-KBN-022); `displayname` | Use at most 200 characters. |
+| `TOO_LONG` | `name` (FR-IDN-022); `email` | Use at most 64 characters. |
+| `TOO_LONG` | `desc`, `goal`, `text` | The text is too long: the limit is 16,777,215 bytes. |
+| `TOO_LONG` | `photo` | Choose a file of at most 2 MiB. |
+| `TOO_SHORT` | — | Enter at least 2 characters. |
+| `MALFORMED` | — | Check the format of this value. |
+| `MALFORMED` | `name`, `value` (FR-TAG-012, FR-TAG-014) | Use 1 to 50 characters: lower-case letters, digits, _ or -. |
+| `MALFORMED` | `name` (FR-PRJ-005) | Start with a lower-case letter, then use up to 49 lower-case letters, digits or _. |
+| `MALFORMED` | `deviceid` | Enter exactly 24 letters or digits. |
+| `MALFORMED` | `email` | Enter a valid e-mail address. |
+| `MALFORMED` | `color` | Choose a colour. |
+| `MALFORMED` | `planstart`, `planend`, `startdt`, `enddt`, `plandt`, `releaseddt` | Enter a date as YYYY-MM-DD. |
+| `MALFORMED` | `starteddt` | Enter a UTC date and time as YYYY-MM-DDTHH:MM:SS. |
+| `MALFORMED` | `kind`, `role`, `level`, `order`, `place` | Choose a value from the list. |
+| `MALFORMED`, `OUT_OF_RANGE` | `expiry` | Enter a whole number of days from 1 to 365. |
+| `OUT_OF_RANGE` | — | The value is outside the allowed range. |
+| `OUT_OF_RANGE` | `limit` | Use a page size of at most 200. |
+| `OUT_OF_RANGE` | `tags` | A column position is outside the board. |
+| `END_BEFORE_START` | — | The end date must be on or after the start date. |
+| `REPEATED` | — | An entry is given more than once. |
+| `REPEATED` | `owners`, `project`, `wiid` | An owner is chosen more than once. / A project is listed more than once. / A card is named more than once. |
+| `NOT_A_PERMUTATION` | — | Name each tag column of the board exactly once. |
+| `NOT_IN_COLUMN` | — | A card named is not in this column. |
+| `NOT_SETTABLE` | — | This value cannot be set here. |
+| `NOT_SETTABLE` | `releaseddt` | The release date is set only by releasing the Release. |
+
+#### Constraint attributes
+
+Every WEBSITE `form` carries `novalidate`, so the browser never blocks a submission and the server stays the authority (LA10). The no-validate state comes from the form owner's `novalidate` [S125], and htmx 4.0.2 skips its own validation for a form whose `noValidate` is true [S126]. Templates carry an HTML constraint attribute only where it states the functional rule exactly. `planner.js` uses these attributes only to decide [Clearing on edit](#error-display). (B)
+
+| Attribute | Controls | Rule mirrored |
+|-----------|----------|---------------|
+| `required` | Work Item `kind`, `title`; comment `kind`, `text`; tag `name`; Sprint `name`, `startdt`, `enddt`; Release `name`; release action `releaseddt`; board `name`; token `deviceid`; admin project `name` | the field's `REQUIRED` rule |
+| `pattern="[a-z0-9_\-]{1,50}"` | tag `name`, `value` | FR-TAG-012, FR-TAG-014 |
+| `pattern="[a-z][a-z0-9_]{0,49}"` | admin project `name` | FR-PRJ-005 |
+| `pattern="[A-Za-z0-9]{24}"` | token `deviceid` | FR-AUTH-023 |
+| `type="email"` | profile `email` | WHATWG valid e-mail address (FR-IDN-022) |
+
+The browser compiles `pattern` with the `v` flag, anchored as `^(?:…)$` [S125]; the hyphen is escaped because a literal `-` in a `v`-mode class is not confirmed in the official documentation. The browser check covers the compiled patterns ([testing.md](testing.md#website-render-tests)). `maxlength` is not used. Its length is the value's length in UTF-16 code units, while the rules count code points [S125]. User agents may also stop input beyond it [S125], which would refuse values the rules accept. Length-only rules (`title`, names, `email` length, `LongText`) therefore clear on any change of value.
 
 ### Tabler CSS icon overrides
 
