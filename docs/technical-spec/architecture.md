@@ -43,6 +43,7 @@ flowchart LR
 | A14 | Advisory RUSTSEC-2023-0071 (`rsa`, Marvin Attack: non-constant-time implementation leaks information about the private key through timing observable over the network; patched in `rsa` ≥ 0.10.0) [S93] is accepted: `rsa` 0.9.10 is required by `openidconnect` 4.1.0 (`rsa` ^0.9.2), the latest `openidconnect` release on 2026-12-02 [S93]. `deny.toml` `[advisories] ignore` carries `{ id = "RUSTSEC-2023-0071", reason = "planner only verifies ID Token signatures with public keys; no RSA private-key operation" }`, a form cargo-deny 0.22.0 documents [S94]. Reviewed when an `openidconnect` release accepts a patched `rsa`. | The advisory concerns leakage of private-key information [S93]; planner holds no RSA private key and uses RSA only to verify the provider's ID Token signatures with its public keys (SE1). | U (2026-12-02) |
 | A15 | WEBSITE presentation: Tabler, `@tabler/core` 1.8.0 [S104], with the highest fidelity to the upstream examples ([below](#website-presentation)). Vendored files: `dist/css/tabler.min.css` and `dist/js/tabler.min.js`. The JavaScript bundle contains Tabler's modified copy of Bootstrap's JavaScript, declaring version 5.3.8, and Popper; Bootstrap and Popper are not vendored separately [S104]. Icons: `@tabler/icons-sprite` 3.55.0, file `dist/tabler-sprite.svg` [S106], for icons in templates; `@tabler/icons` 3.55.0, individual SVG files, for the overrides of Tabler's `data:` icons ([below](#tabler-css-icon-overrides)) [S113]. Font: Tabler's default system font stack; no web font is served [S104]. `planner.css` holds only project-specific rules on top of Tabler. | The user's choice of UI kit, with the upstream examples as the reference for every page; 1.8.0 and 3.55.0 are the latest releases on 2026-12-03 [S104, S106]. Vendored as published, so an upgrade replaces files without local patches. Icons as a sprite: one file, referenced by its content-hashed URL (A13). Rejected: `@tabler/icons-webfont` 3.55.0, whose CSS loads 49 font files by relative `./fonts/…` URL [S106], which the flat content-hashed asset names do not serve without rewriting the vendored CSS; self-hosted Inter 4.1 (`OFL-1.1` permits redistribution [S107]), because Tabler 1.8.0 loads no web font by default and its preview loads none [S104]. | U (2026-12-03) |
 | A16 | The WEBSITE renders in Tabler's dark colour mode only: every full-page template (`layout.html`, `login.html`, `error.html`) opens with `<html lang="en" data-bs-theme="dark">`. No theme toggle; `tabler-theme.js` is not served. | `data-bs-theme="dark"` on `<html>` forces dark mode with no script [S105]; Tabler resolves its colours through `light-dark()` under `color-scheme: dark` [S104]. `tabler-theme.js` would let a URL parameter or a stored choice replace the server-rendered attribute [S105]. Printing uses Tabler's light scheme (`@media print`) [S104]. | U (2026-12-03) |
+| A17 | WEBSITE tags render as GitLab-style scoped labels [S115]: one pill per tag, two parts for a scoped tag, all from one template macro ([below](#tag-pills)). | The user's choice of presentation, with the GitLab scoped-label image as the reference [S115]. | U (2026-12-03) |
 
 ## Components
 
@@ -60,7 +61,7 @@ Components and their layers. Responsibilities, interfaces and crates in [layered
 
 ## WEBSITE presentation
 
-A15, A16. (U, 2026-12-03, unless marked.)
+A15, A16, A17. (U, 2026-12-03, unless marked.)
 
 | Aspect | Rule |
 |--------|------|
@@ -69,6 +70,22 @@ A15, A16. (U, 2026-12-03, unless marked.)
 | Assets | Vendored under `crates/planner-web/assets/vendor/` with their licence files and `SHA256SUMS` entries, as the existing vendored libraries (A5, A13). The layout loads `tabler.min.css` before `planner.css`, and `tabler.min.js` with the other scripts. |
 | Icons | `<svg class="icon" aria-hidden="true"><use xlink:href="{sprite URL}#tabler-{name}"/></svg>`, the sprite URL being the content-hashed URL of `tabler-sprite.svg` [S106]. |
 | Browser floor | Tabler's: Chrome and Edge 123, Firefox 128, Safari 17.5 [S104]. |
+
+### Tag pills
+
+A17. Reference: the scoped-label image of the GitLab "Labels" page [S115]. Requirements: FR-TAG-002, FR-TAG-003, FR-TAG-004, FR-TAG-013.
+
+| Aspect | Rule |
+|--------|------|
+| Simple tag | One pill filled with the tag colour; text `name`. |
+| Scoped tag | One pill in two parts, no gap between them, rounded ends. Left part: `name` on the tag colour. Right part: `value` on a transparent background, so the surface below shows (card, table, board column), in Tabler's body text colour, inside the pill's 1 px border in the tag colour. |
+| Value text colour | `var(--tblr-body-color)`, not the tag colour as in the reference image [S115]: a dark tag colour on the dark surface can fall below WCAG 2.2 SC 1.4.3's 4.5:1 [S116]. In dark mode the body colour is 229, 229, 229 on a body background of 23, 23, 23 (`--tblr-body-color-rgb`, `--tblr-body-bg-rgb` [S104]): 14.2:1. |
+| Tag without colour | Colour `#737373`: Tabler's `--tblr-secondary-rgb` 115, 115, 115, its gray-500 [S104]. Text on it is white (4.74:1, rule below); the pill against the dark body background is 3.78:1, above SC 1.4.11's 3:1 for graphical objects [S116]. The presentation layer substitutes it before rendering, so the macro always receives a colour. |
+| Text colour on the tag colour | Computed by the presentation layer from the `#RRGGBB` value: `#000000` when the relative luminance *L* of the tag colour exceeds 0.1791, otherwise `#ffffff`. *L* is WCAG 2.2's sRGB relative luminance: each channel *c* = 8-bit value / 255, linearised as *c* / 12.92 when *c* ≤ 0.04045, else ((*c* + 0.055) / 1.055)^2.4; *L* = 0.2126 R + 0.7152 G + 0.0722 B [S116]. The threshold is where the two contrast ratios (*L*₁ + 0.05) / (*L*₂ + 0.05) [S116] are equal: 1.05 / (*L* + 0.05) = (*L* + 0.05) / 0.05 gives *L* = √0.0525 − 0.05 = 0.17913; the rule thus picks the colour with the higher contrast ratio. Why: the higher of the two ratios is never below 4.58:1 for any colour, so the label text meets SC 1.4.3's 4.5:1 [S116]; a fixed luminance threshold such as 0.5 does not guarantee that. |
+| `style` values | Only `background-color`, `border-color` and `color`, each with a `#RRGGBB` value: the tag colour, `#737373`, `#000000` or `#ffffff`. Typed values within SE7 ([security.md](security.md#content-security-policy)); no custom property. |
+| Markup | Built on Tabler's `badge` and `badge-pill` [S104]; `planner.css` holds the `planner-tag*` rules. Simple: `<span class="badge badge-pill planner-tag" style="background-color:C;border-color:C;color:T">name</span>`. Scoped: `<span class="badge badge-pill planner-tag planner-tag-scoped" style="border-color:C"><span class="planner-tag-name" style="background-color:C;color:T">name</span><span class="visually-hidden">::</span><span class="planner-tag-value">value</span></span>`. *C* = tag colour, *T* = text colour. `.planner-tag-scoped` sets `padding: 0` and `gap: 0`; each part carries the badge padding (`var(--tblr-badge-padding-y) var(--tblr-badge-padding-x)`). Tabler's `.badge` already sets `overflow: hidden` and a transparent 1 px border, and `.badge-pill` the pill radius [S104], so the left part is clipped to the rounded end. |
+| Accessibility | The `::` stays in the text content, hidden visually by Tabler's `visually-hidden` [S104]: the pill's text is `name::value` for assistive technology. No `aria-label`. |
+| One macro | Macro `tag` in `crates/planner-web/templates/macros.html` renders every tag occurrence: tag list, work item list and detail, tag fragments, boards, filters. Exceptions: `<option>` content is text only, so options show `name::value` as plain text; a pill inserted by `planner.js` (board form) is a clone of a pill the macro rendered into the form's `<template>`; `planner.js` builds no pill markup. |
 
 ### Tabler CSS icon overrides
 

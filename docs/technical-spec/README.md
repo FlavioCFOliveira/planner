@@ -17,7 +17,7 @@ The scope covers architecture and stack, the layered architecture, the domain mo
 
 | File | Purpose |
 |------|---------|
-| [architecture.md](architecture.md) | Topology (single instance), technology stack, components, WEBSITE presentation (Tabler, dark mode), database access and pool, code generation, startup sequence, photo storage. |
+| [architecture.md](architecture.md) | Topology (single instance), technology stack, components, WEBSITE presentation (Tabler, dark mode, tag pills), database access and pool, code generation, startup sequence, photo storage. |
 | [layered-architecture.md](layered-architecture.md) | Data, business and presentation layers: responsibilities, crates, repository and service interfaces, data-layer validation, transactions, errors, HTTP protocol mechanisms, dependency-injection container, dependency rules and their enforcement. |
 | [domain-model.md](domain-model.md) | Rust domain types: identifiers, enums, value objects, entities, invariant placement; entity-relationship diagrams. |
 | [business-outputs.md](business-outputs.md) | Output types of the business contracts that the WEBSITE renders: pages, user references, project, Work Item, board, Gantt, audit, token and administration outputs; rights and state flags. |
