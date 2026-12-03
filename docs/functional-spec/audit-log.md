@@ -1,7 +1,7 @@
 ---
 title: Audit log
 status: draft
-last-reviewed: 2026-11-23
+last-reviewed: 2026-12-03
 related: [cli-authentication.md, multi-project.md, actors-and-roles.md]
 ---
 
@@ -30,7 +30,7 @@ The audit log records which state changes users make, through the WEBSITE or the
   - deleting a tag records a `delete` entry for the tag, a `modify` entry with `entity` `workitem` for each Work Item it is removed from, and a `modify` entry with `entity` `board` for each board that loses a column;
   - deleting a project records, in the central audit log, a `delete` entry for the project and one entry for each role and each token permission removed (FR-PRJ-009);
   - deactivating a user records, in the central audit log, a `modify` entry for the user, one entry for each token revoked and one entry for each project role removed (FR-IDN-012);
-  - only a manual reordering of cards (FR-KBN-015) records a `modify` entry with `entity` `board`; the automatic placement of a card at the bottom of a column (FR-KBN-021) records no entry with `entity` `board`, because the change that caused it is already recorded as a `modify` entry with `entity` `workitem`.
+  - only a manual reordering of cards (FR-KBN-015) records a `modify` entry with `entity` `board`; the placement of a card that enters a column, at the bottom of the column (FR-KBN-021) or at the position named by a move (FR-KBN-026), records no entry with `entity` `board`, because the change that caused it is already recorded as a `modify` entry with `entity` `workitem`.
 - FR-AUD-015: WHEN a user edits a project's description (`desc`, FR-PRJ-010), the system SHALL append an entry with `entity` `project` to that project's audit log, and SHALL NOT record the edit in the central audit log.
 - FR-AUD-013: WHEN a project is deleted, the system SHALL record the deletion in the central audit log. The project's own audit log is removed with the project's database ([multi-project.md](multi-project.md)).
 
