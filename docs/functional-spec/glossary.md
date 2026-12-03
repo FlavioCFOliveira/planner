@@ -127,7 +127,7 @@ An isolated workspace with its own Work Items, tags, comments, boards and audit 
 
 ### Project list
 
-The projects a user can consult: those in which the user holds a role and, for a platform administrator, every project. See [multi-project.md](multi-project.md#project-list-current-project-and-switcher).
+The projects a user can consult: those in which the user holds a role and, for a platform administrator, every project, ordered by project name, ascending. See [multi-project.md](multi-project.md#project-list-current-project-and-switcher).
 
 ### Project page
 
