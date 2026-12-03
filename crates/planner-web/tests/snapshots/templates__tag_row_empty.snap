@@ -1,10 +1,11 @@
 ---
 source: crates/planner-web/tests/templates.rs
+assertion_line: 59
 expression: "html::normalise(&out)"
 ---
 <tr>
 <td>t</td>
 <td class="text-secondary"></td>
-<td></td>
+<td><span class="badge badge-pill planner-tag" style="background-color:#737373;border-color:#737373;color:#ffffff">t</span></td>
 <td class="text-secondary"></td>
 <td class="text-secondary"></td></tr>

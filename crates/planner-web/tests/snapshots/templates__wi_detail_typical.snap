@@ -1,5 +1,6 @@
 ---
 source: crates/planner-web/tests/templates.rs
+assertion_line: 59
 expression: "html::normalise(&out)"
 ---
 <!DOCTYPE html>
@@ -136,13 +137,13 @@ expression: "html::normalise(&out)"
 <button type="button" class="btn btn-sm dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false"><svg class="icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-plus"/></svg>Apply a tag</button>
 <div class="dropdown-menu dropdown-menu-end"><form hx-put="/projects/demo/workitems/10/tags/2" hx-target="closest .wi-tags" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<button type="submit" class="dropdown-item"><span class="tag"><span class="badge badge-dot" style="background-color: #007ACC"></span>priority::high</span></button>
+<button type="submit" class="dropdown-item"><span class="badge badge-pill planner-tag planner-tag-scoped" style="border-color:#007ACC"><span class="planner-tag-name" style="background-color:#007ACC;color:#000000">priority</span><span class="visually-hidden">::</span><span class="planner-tag-value">high</span></span></button>
 </form><form hx-put="/projects/demo/workitems/10/tags/3" hx-target="closest .wi-tags" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<button type="submit" class="dropdown-item"><span class="tag">frontend</span></button>
+<button type="submit" class="dropdown-item"><span class="badge badge-pill planner-tag" style="background-color:#737373;border-color:#737373;color:#ffffff">frontend</span></button>
 </form></div>
 </div></div>
-<div class="card-body"><div class="tag-list"><span class="tag"><span class="badge badge-dot" style="background-color: #D63A2F"></span>bug<button type="button" class="btn-close" aria-label="Remove bug" hx-delete="/projects/demo/workitems/10/tags/1" hx-target="closest .wi-tags" hx-swap="outerHTML"></button></span></div></div>
+<div class="card-body"><div class="badges-list"><span class="d-inline-flex align-items-center gap-1"><span class="badge badge-pill planner-tag" style="background-color:#D63A2F;border-color:#D63A2F;color:#ffffff">bug</span><button type="button" class="btn-close" aria-label="Remove bug" hx-delete="/projects/demo/workitems/10/tags/1" hx-target="closest .wi-tags" hx-swap="outerHTML"></button></span></div></div>
 </section></div>
 <div class="col-lg-6"><section class="card mb-3 wi-blocks">
 <div class="card-header">

@@ -149,6 +149,24 @@
   font-size: 11px;
 }
 
+/* ---- Tag pills: GitLab-style scoped labels on Tabler's badge badge-pill (architecture.md
+   A17, Tag pills). Colours come from the typed style attribute. -------------------------- */
+
+.planner-tag-scoped {
+  gap: 0;
+  padding: 0;
+  background: transparent;
+}
+
+.planner-tag-name,
+.planner-tag-value {
+  padding: var(--tblr-badge-padding-y) var(--tblr-badge-padding-x);
+}
+
+.planner-tag-value {
+  color: var(--tblr-body-color);
+}
+
 /* ---- Tabler data: icon overrides ------------------------------------------------------
    architecture.md, Tabler CSS icon overrides (TOQ-043). SE7 admits no data: URL, and
    tabler.min.css 1.8.0 has 32 declarations with a data:image/svg+xml URL. Each rule below

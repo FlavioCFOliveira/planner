@@ -1328,6 +1328,92 @@ fn tag_options_feed_apply_a_tag_and_the_board_forms() {
     assert_eq!(ids(&dom), want);
 }
 
+/// Tags render as GitLab-style scoped-label pills from the one `tag` macro (architecture.md
+/// A17, Tag pills): a simple tag is one pill filled with its colour; a scoped tag is a
+/// two-part pill, `name` on the colour, a visually hidden `::`, `value` framed by the colour;
+/// a colourless tag takes `#737373`; the text colour on the tag colour follows the 0.1791
+/// luminance rule. Typical fixture: `bug` #D63A2F, `priority::high` #007ACC, `frontend`.
+#[test]
+fn tag_pills_follow_a17() {
+    let w = world(Variant::Typical);
+    let dom = render(
+        "tag_rows",
+        &TagRows {
+            project: &w.project,
+            page: &w.tags,
+        },
+    );
+    let pills = with_class(&dom, "planner-tag");
+    assert_eq!(pills.len(), 3);
+    let class = |n| attr(n, "class").expect("class");
+    let style = |n| attr(n, "style").expect("style");
+    // Simple, coloured: L(#D63A2F) = 0.17 < 0.1791, white text.
+    assert_eq!(class(&pills[0]), "badge badge-pill planner-tag");
+    assert_eq!(
+        style(&pills[0]),
+        "background-color:#D63A2F;border-color:#D63A2F;color:#ffffff"
+    );
+    assert_eq!(text(&pills[0]), "bug");
+    // Scoped: L(#007ACC) = 0.183 > 0.1791, black text on the name part; the value part takes
+    // the body colour from planner.css and carries no style.
+    assert_eq!(
+        class(&pills[1]),
+        "badge badge-pill planner-tag planner-tag-scoped"
+    );
+    assert_eq!(style(&pills[1]), "border-color:#007ACC");
+    assert_eq!(text(&pills[1]), "priority::high");
+    let name = with_class(&dom, "planner-tag-name");
+    assert_eq!(name.len(), 1);
+    assert_eq!(style(&name[0]), "background-color:#007ACC;color:#000000");
+    assert_eq!(text(&name[0]), "priority");
+    let value = with_class(&dom, "planner-tag-value");
+    assert_eq!(value.len(), 1);
+    assert_eq!(attr(&value[0], "style"), None);
+    assert_eq!(text(&value[0]), "high");
+    let hidden: Vec<String> = with_class(&dom, "visually-hidden")
+        .iter()
+        .map(text)
+        .filter(|t| t == "::")
+        .collect();
+    assert_eq!(hidden.len(), 1);
+    // Colourless: #737373, white text; no aria-label on any pill.
+    assert_eq!(
+        style(&pills[2]),
+        "background-color:#737373;border-color:#737373;color:#ffffff"
+    );
+    assert_eq!(text(&pills[2]), "frontend");
+    assert!(pills.iter().all(|p| attr(p, "aria-label").is_none()));
+
+    // The same pills in "Apply a tag" (`priority::high`, `frontend`) and in the applied tags.
+    let pill_texts =
+        |dom: &Dom| -> Vec<String> { with_class(dom, "planner-tag").iter().map(text).collect() };
+    let dom = render(
+        "wi_tags",
+        &WorkItemTags {
+            project: &w.project,
+            wiid: w.detail.item.id,
+            tags: &w.detail.tags,
+            tag_options: &w.tag_options,
+            csrf_token: CSRF,
+        },
+    );
+    assert_eq!(pill_texts(&dom), ["priority::high", "frontend", "bug"]);
+    // The board-form select keeps plain `name::value` options.
+    let dom = render(
+        "board_new",
+        &BoardNew {
+            project: &w.project,
+            tags: &w.tag_options,
+            csrf_token: CSRF,
+        },
+    );
+    let options: Vec<String> = elements(&dom, "option").iter().map(text).collect();
+    assert!(
+        options.contains(&"priority::high".to_owned()),
+        "{options:?}"
+    );
+}
+
 /// The tag and board list pages are paged: a full page ends with "Load more", requesting the
 /// list route with `after` = the `next` key (web-api.md W3; N1).
 #[test]

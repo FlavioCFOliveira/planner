@@ -53,10 +53,18 @@
 <span class="badge badge-dot" style="background-color: {{+ color }}"></span>
 {%- endmacro -%}
 
-{#- A tag (Tabler tag): its colour dot when it has a colour, then `name`, or `name::value` for
-    a scoped tag. -#}
+{#- A tag as a GitLab-style scoped-label pill on Tabler's `badge badge-pill` (architecture.md
+    A17, Tag pills): a simple tag is one pill filled with the tag colour; a scoped tag is one
+    pill in two parts, `name` on the tag colour and `value` framed by it, with a visually
+    hidden `::` between them. The colours are typed `#RRGGBB` values computed by
+    `tags::tag_colors` (security.md SE7, `style` attribute values). -#}
 {%- macro tag(t) -%}
-<span class="tag">{% if let Some(color) = t.color %}{% call swatch(color) %}{% endcall %}{% endif %}{{ t.name.as_str() }}{% if let Some(value) = t.value %}::{{ value.as_str() }}{% endif %}</span>
+{%- let c = crate::templates::tags::tag_colors(t.color) -%}
+{%- if let Some(value) = t.value -%}
+<span class="badge badge-pill planner-tag planner-tag-scoped" style="border-color:{{ c.bg }}"><span class="planner-tag-name" style="background-color:{{ c.bg }};color:{{ c.fg }}">{{ t.name.as_str() }}</span><span class="visually-hidden">::</span><span class="planner-tag-value">{{ value.as_str() }}</span></span>
+{%- else -%}
+<span class="badge badge-pill planner-tag" style="background-color:{{ c.bg }};border-color:{{ c.bg }};color:{{ c.fg }}">{{ t.name.as_str() }}</span>
+{%- endif -%}
 {%- endmacro -%}
 
 {#- The move and remove buttons of one tag column in a board form; `planner.js` acts on
@@ -66,13 +74,14 @@
 {%- endmacro -%}
 
 {#- The "add a tag column" control of a board form: a select over the project `tags` (not
-    submitted: no `name`) and the `<template>` of a new column item, which `planner.js` clones
-    with the chosen tag into the `data-tag-cols` list. -#}
+    submitted: no `name`; options are plain `name::value` text) and, per tag, the `<template>`
+    of its new column item with the pill the `tag` macro renders, which `planner.js` clones
+    into the `data-tag-cols` list (architecture.md A17, One macro). -#}
 {%- macro tag_col_add(tags) -%}
 <div class="input-group mb-3"><select class="form-select" data-tag-add aria-label="Tag of the new column"><option value="">Choose a tag</option>
 {%- for t in tags %}<option value="{{ t.id.get() }}">{{ t.name.as_str() }}{% if let Some(value) = t.value %}::{{ value.as_str() }}{% endif %}</option>{% endfor -%}
 </select><button type="button" class="btn" data-col="add">Add column</button></div>
-<template data-tag-tpl><li class="list-group-item d-flex align-items-center gap-2"><input type="hidden" name="tag" value=""><span class="tag"></span>{% call tag_col_buttons() %}{% endcall %}</li></template>
+{%- for t in tags %}<template data-tag-tpl="{{ t.id.get() }}"><li class="list-group-item d-flex align-items-center gap-2"><input type="hidden" name="tag" value="{{ t.id.get() }}">{% call tag(t) %}{% endcall %}{% call tag_col_buttons() %}{% endcall %}</li></template>{% endfor -%}
 {%- endmacro -%}
 
 {#- A confirmation of a destructive action (Tabler danger modal, preview `modals.html`

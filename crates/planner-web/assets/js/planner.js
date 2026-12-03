@@ -49,10 +49,9 @@
   else if (a === "add") {
    s = f.querySelector("[data-tag-add]"); o = s.options[s.selectedIndex];
    if (!o || !o.value) return;
-   n = f.querySelector("[data-tag-tpl]").content.firstElementChild.cloneNode(true);
-   n.querySelector("input").value = o.value;
-   n.querySelector("span").textContent = o.text;
-   l.appendChild(n);
+   // The column item of the chosen tag, pill included, as the server rendered it (A17)
+   n = f.querySelector('[data-tag-tpl="' + CSS.escape(o.value) + '"]');
+   if (n) l.appendChild(n.content.firstElementChild.cloneNode(true));
   }
  });
  // Blocking link (W7): typed id -> {id} if shown item is blocked, else {blocked_id}
