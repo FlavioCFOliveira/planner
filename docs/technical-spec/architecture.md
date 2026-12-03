@@ -156,7 +156,7 @@ More than one candidate in step 2 (repeated fields), or none, leaves the entry i
 
 ##### Field-bound refusals
 
-A uniqueness refusal whose fields are controls of the submitting form is shown next to the control, as the user's goal asks for field-specific errors. The presentation layer renders the error fragment of such a refusal, on the routes listed, with the heading of its status and the `VALIDATION_FAILED` message of [Error messages](#error-messages), and one entry: `field` as below, `code` and `requirement` those of the refusal, message the refusal's message from [Business-rule messages](#business-rule-messages). `planner.js` places it as any field entry; the status, the alert's `data-code` and `/api/v1` are unchanged. Every other business-rule code, and these codes on any other route, stay general errors. (B, coordinator, 2026-12-03)
+A business-rule refusal that, on a given route, names exactly one control of the submitting form is shown next to that control, as the user's goal asks for field-specific errors: the uniqueness codes, and the codes whose only correctable value on that route is one control. The presentation layer renders the error fragment of such a refusal, on the routes listed, with the heading of its status and the `VALIDATION_FAILED` message of [Error messages](#error-messages), and one entry: `field` as below, `code` and `requirement` those of the refusal, message the refusal's message from [Business-rule messages](#business-rule-messages). `planner.js` places it as any field entry; the status, the alert's `data-code` and `/api/v1` are unchanged. Every other business-rule code, and these codes on any other route, stay general errors. (B, coordinator, 2026-12-03; non-uniqueness codes: B, coordinator, 2026-12-03, second decision)
 
 | `code` | Routes (WEBSITE) | `field` | Control |
 |--------|------------------|---------|---------|
@@ -168,12 +168,25 @@ A uniqueness refusal whose fields are controls of the submitting form is shown n
 | `ACC_ALREADY_MEMBER` | `POST /projects/{p}/members` | `user` | anchor `user`, the member search input |
 | `WI_LINK_EXISTS` | `PUT /projects/{p}/workitems/{id}/blocks/{blocked_id}` | `wiid` | the blocking-link form's `wiid` |
 | `DUPLICATE` | `POST /admin/projects` | `name` | admin project `name`. A duplicate project name (FR-PRJ-006) has no code of its own: `uq_projects_name` maps to `DUPLICATE` without `requirement` ([web-api.md](web-api.md#status-mapping)), and it is the only unique key that route can violate with that code |
+| `CLS_PARENT_CLOSED` | `POST /projects/{p}/workitems` | `parent` | Work Item `parent`. On `/reopen` the code names no control and stays general. |
+| `CLS_NEW_PARENT_CLOSED` | `POST /projects/{p}/workitems`, `PATCH /projects/{p}/workitems/{id}` | `parent` | Work Item `parent` |
+| `WI_PARENT_NOT_ALLOWED` | `PATCH /projects/{p}/workitems/{id}` | `parent` | Work Item `parent`; the edit form has no `kind` control (FR-WI-010). On `POST`, `kind` and `parent` are both controls, so the code stays general. |
+| `SPR_KIND_NOT_ALLOWED` | `PATCH /projects/{p}/workitems/{id}` | `sprint` | Work Item `sprint`; on `POST`, as `WI_PARENT_NOT_ALLOWED` |
+| `REL_KIND_NOT_ALLOWED` | `PATCH /projects/{p}/workitems/{id}` | `release` | Work Item `release`; on `POST`, as `WI_PARENT_NOT_ALLOWED` |
+| `SPR_ASSIGNMENT_FROZEN` | `POST /projects/{p}/workitems`, `PATCH /projects/{p}/workitems/{id}` | `sprint` | Work Item `sprint` |
+| `REL_ASSIGNMENT_FROZEN` | same | `release` | Work Item `release` |
+| `WI_SELF_BLOCK`, `WI_BLOCKING_CYCLE`, `CLS_LINK_TO_CLOSED_ITEM`, `WI_BLOCKER_NOT_ISSUE` | `PUT /projects/{p}/workitems/{id}/blocks/{blocked_id}` | `wiid` | the blocking-link form's `wiid`, its only control. `WI_BLOCKER_NOT_ISSUE` concerns the typed id on the "Blocking Issue id" form; the "Blocked Work Item id" form is rendered only when the shown Work Item can block (`can_block`). |
+| `REL_DATE_IN_FUTURE` | `POST /projects/{p}/releases/{id}/release` | `releaseddt` | release action `releaseddt` |
+| `KBN_TOO_MANY_COLUMNS` | `POST /projects/{p}/boards`, `PATCH /projects/{p}/boards/{id}` | `tags` | anchor `tags`, the tag-add select |
+| `ACC_NO_PROFILE`, `ACC_USER_DEACTIVATED` | `POST /projects/{p}/members` | `user` | anchor `user`, the member search input |
+| `ACC_NO_PROFILE`, `ACC_USER_DEACTIVATED` | `POST /admin/projects` | `owners` | anchor `owners`, the owner search input |
+| `ACC_LAST_OWNER` (FR-ACC-014) | `PATCH /projects/{p}/members/{user_id}` | `role` | the member row's `role` select |
 
-Not field-bound: `TAG_ALREADY_APPLIED` (the apply-tag dropdown has no control holding the tag) and `SPR_ALREADY_ACTIVE` (a state, not a field value).
+Not field-bound, because no control of the submitting form holds the refused value: `TAG_ALREADY_APPLIED` (apply-tag dropdown), `SPR_ALREADY_ACTIVE`, `ACC_LAST_ADMIN`, `ACC_LAST_OWNER` on `DELETE` and on deactivation, and every code raised by a button-only action (close, reopen, activate, delete, deactivate, revoke) or by a board move.
 
 ##### Blocking-link check
 
-On submit of a blocking-link form (`data-block-url`, [web-api.md](web-api.md#website-routes)), `planner.js` trims `wiid` and accepts it only when it is digits with at least one non-zero digit, a positive whole number (leading zeros allowed). Otherwise it clears the form's marks, marks `wiid` as a `MALFORMED` field error with the message the server rendered into the form's `data-wiid-message` attribute from the catalogue entry (`MALFORMED`, `wiid`), "Enter a whole number." ([Field messages](#field-messages)), moves focus to `wiid`, and sends no request. Why: the id is substituted into the URL path, and a path segment that does not parse is a general 400 `INVALID_REQUEST` ([web-api.md](web-api.md#status-mapping)), so the server cannot return it as a field error. A positive whole number the server cannot parse, or one naming no Work Item, gets the server's refusal. (B, coordinator, 2026-12-03; implemented in `6ea8af1`)
+On submit of a blocking-link form (`data-block-url`, [web-api.md](web-api.md#website-routes)), `planner.js` trims `wiid` and accepts it only when it is digits with at least one non-zero digit, a positive whole number (leading zeros allowed). Otherwise it clears the form's marks, marks `wiid` as a `MALFORMED` field error with the message the server rendered into the form's `data-wiid-message` attribute from the catalogue entry (`MALFORMED`, `wiid`), "Enter a Work Item id (a whole number above 0)." ([Field messages](#field-messages)), moves focus to `wiid`, and sends no request. Why: the id is substituted into the URL path, and a path segment that does not parse is a general 400 `INVALID_REQUEST` ([web-api.md](web-api.md#status-mapping)), so the server cannot return it as a field error. A positive whole number the server cannot parse, or one naming no Work Item, gets the server's refusal. (B, coordinator, 2026-12-03; implemented in `6ea8af1`)
 
 #### Field messages
 
@@ -203,7 +216,8 @@ The catalogue `crate::templates::messages` of `planner-web` maps an entry to its
 | `MALFORMED` | `planstart`, `planend`, `startdt`, `enddt`, `plandt`, `releaseddt` | Enter a date as YYYY-MM-DD. |
 | `MALFORMED` | `starteddt` | Enter a UTC date and time as YYYY-MM-DDTHH:MM:SS. |
 | `MALFORMED` | `kind`, `role`, `level`, `order`, `place`, `sprint`, `release`, `user`, `owners`, `tags` | Choose a value from the list. |
-| `MALFORMED` | `parent`, `wiid`, `from`, `to`, `anchor` | Enter a whole number. |
+| `MALFORMED` | `parent`, `wiid`, `anchor` | Enter a Work Item id (a whole number above 0). |
+| `MALFORMED` | `from`, `to` | Enter a column id (a whole number above 0). |
 | `MALFORMED`, `OUT_OF_RANGE` | `expiry` | Enter a whole number of days from 1 to 365. |
 | `OUT_OF_RANGE` | — | The value is outside the allowed range. |
 | `OUT_OF_RANGE` | `limit` | Use a page size of at most 200. |
