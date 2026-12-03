@@ -74,8 +74,7 @@ pub const SESSION: &str = "c2Vzc2lvbi1pZC1vZi10aGUtdGVzdC1zZXNzaW9u";
 pub const CSRF: &str = crate::common::CSRF;
 
 /// The SE7 policy (security.md, Content Security Policy).
-pub const CSP: &str =
-    "default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+pub const CSP: &str = "default-src 'self'; style-src-attr 'unsafe-inline'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
 /// A direct loopback peer (P3 exception).
 pub const LOOPBACK: &str = "127.0.0.1";

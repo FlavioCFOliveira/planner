@@ -30,8 +30,8 @@ use axum::response::Response;
 use crate::templates::layout::ErrorFragment;
 
 /// The SE7 policy, set on every WEBSITE response (security.md, Content Security Policy).
-pub const CONTENT_SECURITY_POLICY: &str =
-    "default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+pub const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; style-src-attr 'unsafe-inline'; \
+     base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
 /// `Content-Type` of every rendered template.
 const TEXT_HTML: &str = "text/html; charset=utf-8";
@@ -275,7 +275,9 @@ mod tests {
         );
         assert_eq!(
             header(response, "content-security-policy"),
-            Some("default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+            Some(
+                "default-src 'self'; style-src-attr 'unsafe-inline'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+            )
         );
     }
 
@@ -283,7 +285,7 @@ mod tests {
     fn the_policy_is_the_one_of_se7() {
         assert_eq!(
             CONTENT_SECURITY_POLICY,
-            "default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+            "default-src 'self'; style-src-attr 'unsafe-inline'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
         );
     }
 
