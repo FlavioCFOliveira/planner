@@ -307,6 +307,15 @@ Level and role: **R**, **W** and the roles as in the [resource map](#resource-ma
 
 Applying a tag: one `hx-put` button per project tag not yet applied to the Work Item, each with its own `…/tags/{tag_id}` URL; no `<select>`, no script. (U, 2026-12-01)
 
+Tag colour: the tag create and edit forms edit `color` (FR-TAG-002, FR-TAG-013) with a native colour well, `<input type="color" class="form-control form-control-color" name="color">`, Tabler's colour-picker pattern [S105], and a checkbox `<input class="form-check-input" type="checkbox" name="color_none" value="1">` labelled "No colour". A colour well always holds a colour and cannot be emptied by the user [S111], so the checkbox carries the absence. The edit form sets `value` to the tag's colour, and checks `color_none` when the tag has none; the create form checks `color_none`. Without a `value`, the well shows opaque black [S111]. The presentation layer (P6) maps the submitted pair, with no script: (U, 2026-12-03; field name `color_none`: technical writer, within that decision)
+
+| Form | `color_none` present | `color_none` absent |
+|------|----------------------|---------------------|
+| Create (`POST …/tags`) | `color` absent, whatever the well holds | `color` = the well's value |
+| Edit (`PATCH …/tags/{id}`) | `color` cleared, as `null` clears it in a `PATCH` ([Representation](#representation)) | `color` = the well's value |
+
+The well carries no `alpha` and no `colorspace` attribute, so it submits `#` and six lower-case hexadecimal digits [S111], which FR-TAG-013 accepts and FR-TAG-015 compares case-insensitively. Choosing a colour while "No colour" is checked saves no colour.
+
 Creating a blocking link: the form carries the URL template of `PUT /projects/{p}/workitems/{id}/blocks/{blocked_id}` in a `data-*` attribute; `planner.js` substitutes the typed Work Item id (as `{id}` when the Work Item shown is the blocked one, as `{blocked_id}` otherwise) and sends the `PUT` with the `X-CSRF-Token` header. The API path is kept. (U, 2026-12-01)
 
 Blocking-link requests: each `PUT` and `DELETE` on `/projects/{p}/workitems/{id}/blocks/{blocked_id}` carries `shown=<id>`, the id of the Work Item displayed on the page: in the query string for `DELETE`; as a form field or in the query string for `PUT`. The response is that Work Item's blocking-links fragment. A request whose `shown` is missing or names neither `{id}` nor `{blocked_id}` is refused with 400 `INVALID_REQUEST` by the presentation ([layered-architecture.md](layered-architecture.md) P6), without calling the business layer. (U, 2026-12-02)
