@@ -1,7 +1,7 @@
 ---
 title: Command-line interface
 status: draft
-last-reviewed: 2026-11-30
+last-reviewed: 2026-12-03
 related: [cli-authentication.md, project-views.md, kanban-boards.md, overview.md]
 ---
 
@@ -17,7 +17,7 @@ AI agents (primary), operating on behalf of the user to whom the token was issue
 
 ## Functional Requirements
 
-- FR-CLI-001: The CLI SHALL provide the same project views as the WEBSITE: the Work Item list, Kanban boards and the Gantt chart, with the same Sprint and Release filters ([project-views.md](project-views.md)).
+- FR-CLI-001: The CLI SHALL provide the same project views as the WEBSITE: the Work Item list, Kanban boards and the Gantt chart, with the same Sprint and Release filters ([project-views.md](project-views.md)). The CLI SHALL NOT offer the Overview page or its Work Item tree, which are WEBSITE-only (FR-VIEW-019).
 - FR-CLI-002: The CLI SHALL present its output as JSON.
 - FR-CLI-003: The CLI SHALL act on behalf of the user to whom its token was issued, including when an AI agent drives it.
 - FR-CLI-004: Every request the CLI sends to the WEB API SHALL carry its `DEVICE-ID` ([cli-authentication.md](cli-authentication.md#device-id)).

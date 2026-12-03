@@ -36,14 +36,15 @@ In addition, the WEBSITE offers each project an Overview page, the project's hom
 
 ### Overview page
 
-- FR-VIEW-019: The WEBSITE SHALL offer, for each project, an Overview page, which is the project's home page. The Overview page SHALL show the project's Work Item tree. The Overview page has no Sprint or Release filter.
+- FR-VIEW-019: The WEBSITE SHALL offer, for each project, an Overview page, which is the project's home page. The Overview page SHALL show the project's Work Item tree. The Overview page has no Sprint or Release filter. The Overview page and its Work Item tree SHALL be offered by the WEBSITE only: the CLI SHALL NOT offer them, and they are not among the views that FR-CLI-001 requires the CLI to provide.
 - FR-VIEW-020: The Overview page SHALL be available to every user who can consult the project: users with the `viewer`, `member` or `owner` role in the project, and platform administrators (FR-ACC-005, FR-ACC-006).
 - FR-VIEW-021: The Work Item tree SHALL show only open Work Items. It SHALL NOT show any closed Work Item, and SHALL NOT show any Issue, open or closed (BR-WI-013).
 - FR-VIEW-022: The top level of the Work Item tree SHALL consist of:
-  1. a root node for each open Epic, Defect, Refactoring and Spike, the root nodes ordered by Work Item `id`, ascending, whatever their `kind`;
-  2. after the root nodes, a group labelled "No parent", which SHALL hold a node for each open Feature, User Story and Task that has no parent, ordered by Work Item `id`, ascending. WHERE the project has no such Work Item, the tree SHALL NOT show the "No parent" group.
+  1. a root node for each open Epic, ordered by Work Item `id`, ascending;
+  2. after the Epic root nodes, a root node for each open Defect, Refactoring and Spike, ordered together by Work Item `id`, ascending, whatever their `kind`;
+  3. after all the root nodes, a group labelled "No parent", which SHALL hold a node for each open Feature, User Story and Task that has no parent, ordered by Work Item `id`, ascending. WHERE the project has no such Work Item, the tree SHALL NOT show the "No parent" group.
 - FR-VIEW-023: Below each node, the Work Item tree SHALL show a node for each open child of its Work Item (BR-WI-014), ordered by Work Item `id`, ascending, and SHALL repeat this below each child node, to any depth.
-- FR-VIEW-024: Each node of the Work Item tree SHALL show its Work Item's `kind`, its `id` written as `#<id>`, its `title` as a link to the Work Item, and its state (open or closed).
+- FR-VIEW-024: Each node of the Work Item tree SHALL show its Work Item's `kind`, its `id` written as `#<id>` and its `title` as a link to the Work Item. A node SHALL NOT show the Work Item's state, because the tree shows only open Work Items (FR-VIEW-021).
 - FR-VIEW-025: WHERE the Work Item of a node has at least one descendant Task, open or closed, the node SHALL show the progress of that Work Item as `<closed>/<total>`, where `<total>` is the number of its descendant Tasks and `<closed>` is the number of those Tasks that are closed, together with a progress bar filled in the proportion `<closed>` divided by `<total>`. Descendant Tasks that the tree hides because they are closed (FR-VIEW-021) SHALL be counted. WHERE the Work Item of a node has no descendant Task, the node SHALL show neither progress nor a progress bar. The "No parent" group SHALL show neither progress nor a progress bar.
 - FR-VIEW-026: The user SHALL be able to expand and collapse the "No parent" group and each node that has at least one child node in the tree. WHEN the Overview page is shown, the root nodes and the "No parent" group SHALL be expanded, so that their child nodes are visible, and every other node SHALL be collapsed.
 - FR-VIEW-027: IF the Work Item tree has no node to show (FR-VIEW-021, FR-VIEW-022), THEN the Overview page SHALL show the message "No open Work Items" in place of the tree.
@@ -73,7 +74,7 @@ In addition, the WEBSITE offers each project an Overview page, the project's hom
 - Given the project of the previous scenario and no other Work Item, when the Overview page is shown, then the node `#2` and the node `#3` are collapsed and the user can expand and collapse each of them, and the tree shows no "No parent" group.
 - Given an open Defect #10 with an open Task #11 and a closed Task #12, when the Overview page is shown, then the tree shows the root node `#10` with progress `1/2` and, below it, the node `#11` only.
 - Given an open Spike #13 with no Task, when the Overview page is shown, then the tree shows the root node `#13` with neither progress nor a progress bar.
-- Given an open Epic #20 and an open Defect #15, when the Overview page is shown, then the root node `#15` appears before the root node `#20`.
+- Given an open Epic #20, an open Defect #15, an open Spike #12 and an open Refactoring #18, when the Overview page is shown, then the root nodes appear in the order `#20`, `#12`, `#15`, `#18`.
 - Given an open parentless Feature #30, which has an open User Story #31, an open parentless User Story #32 and an open parentless Task #33, when the Overview page is shown, then the tree shows, after every root node, the "No parent" group holding the nodes `#30`, `#32` and `#33`, in that order, with the node `#31` below `#30`.
 - Given an open User Story #40 whose Tasks #41 and #42 are both closed, when the Overview page is shown, then the node `#40` shows progress `2/2` with a full progress bar, has no child node and cannot be expanded.
 - Given a closed Epic #50 whose Feature #51 is closed, when the Overview page is shown, then the tree shows neither `#50` nor `#51`.
