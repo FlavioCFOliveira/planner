@@ -44,7 +44,7 @@ flowchart LR
 | A15 | WEBSITE presentation: Tabler, `@tabler/core` 1.8.0 [S104], with the highest fidelity to the upstream examples ([below](#website-presentation)). Vendored files: `dist/css/tabler.min.css` and `dist/js/tabler.min.js`. The JavaScript bundle contains Tabler's modified copy of Bootstrap's JavaScript, declaring version 5.3.8, and Popper; Bootstrap and Popper are not vendored separately [S104]. Icons: `@tabler/icons-sprite` 3.55.0, file `dist/tabler-sprite.svg` [S106], for icons in templates; `@tabler/icons` 3.55.0, individual SVG files, for the overrides of Tabler's `data:` icons ([below](#tabler-css-icon-overrides)) [S113]. Font: Tabler's default system font stack; no web font is served [S104]. `planner.css` holds only project-specific rules on top of Tabler. | The user's choice of UI kit, with the upstream examples as the reference for every page; 1.8.0 and 3.55.0 are the latest releases on 2026-12-03 [S104, S106]. Vendored as published, so an upgrade replaces files without local patches. Icons as a sprite: one file, referenced by its content-hashed URL (A13). Rejected: `@tabler/icons-webfont` 3.55.0, whose CSS loads 49 font files by relative `./fonts/…` URL [S106], which the flat content-hashed asset names do not serve without rewriting the vendored CSS; self-hosted Inter 4.1 (`OFL-1.1` permits redistribution [S107]), because Tabler 1.8.0 loads no web font by default and its preview loads none [S104]. | U (2026-12-03) |
 | A16 | The WEBSITE renders in Tabler's dark colour mode only: every full-page template (`layout.html`, `login.html`, `error.html`) opens with `<html lang="en" data-bs-theme="dark">`. No theme toggle; `tabler-theme.js` is not served. | `data-bs-theme="dark"` on `<html>` forces dark mode with no script [S105]; Tabler resolves its colours through `light-dark()` under `color-scheme: dark` [S104]. `tabler-theme.js` would let a URL parameter or a stored choice replace the server-rendered attribute [S105]. Printing uses Tabler's light scheme (`@media print`) [S104]. | U (2026-12-03) |
 | A17 | WEBSITE tags render as GitLab-style scoped labels [S115]: one pill per tag, two parts for a scoped tag, all from one template macro ([below](#tag-pills)). | The user's choice of presentation, with the GitLab scoped-label image as the reference [S115]. | U (2026-12-03) |
-| A18 | WEBSITE errors are shown where they belong, on every page and form ([below](#error-display)). Field errors appear next to their control in Tabler's invalid-field style. General errors appear at the top of the content in a dismissible alert. Focus goes to the error that is visually first. Field errors clear once the field is corrected. | The user's goal: friendlier error messages that do not stay on screen. | U (2026-12-03, rmp #197); mechanism, focus targets and constraint attributes: B |
+| A18 | WEBSITE errors are shown where they belong, on every page and form ([below](#error-display)). Field errors appear next to their control in Tabler's invalid-field style. General errors appear at the top of the content in a dismissible alert. Focus goes to the error that is visually first. Field errors clear once the field is corrected. | The user's goal: friendlier error messages that do not stay on screen. | U (2026-12-03, rmp #197); mechanism, focus targets and constraint attributes: B; headings, [error messages](#error-messages), field-bound refusals and the blocking-link check: B (coordinator, 2026-12-03) |
 
 ## Components
 
@@ -113,10 +113,10 @@ A18. (U, 2026-12-03, rmp #197, unless marked.) Transport of a refusal (status, `
 
 | Aspect | Rule |
 |--------|------|
-| Classes of error | A **field error** is an `errors` entry of a `VALIDATION_FAILED` refusal ([web-api.md](web-api.md#errors)) whose `field` resolves to a control ([Field to control](#field-to-control)): it is shown next to that control. Everything else is a **general error**, shown in the top error area `<div id="errors">`: every refusal other than `VALIDATION_FAILED` (409 business rules, 400 `INVALID_REQUEST`, 403, 404, 408, 413, 429, 5xx, `CSRF_REJECTED`), and each `errors` entry that resolves to no control. A form number the presentation layer cannot parse is a `VALIDATION_FAILED` field error, not an `INVALID_REQUEST` ([web-api.md](web-api.md#website-form-numbers); U, 2026-12-03). |
+| Classes of error | A **field error** is an `errors` entry of a `VALIDATION_FAILED` refusal ([web-api.md](web-api.md#errors)), or the entry of a [field-bound refusal](#field-bound-refusals), whose `field` resolves to a control ([Field to control](#field-to-control)): it is shown next to that control. Everything else is a **general error**, shown in the top error area `<div id="errors">`: every other refusal (409 business rules, 400 `INVALID_REQUEST`, 403, 404, 408, 413, 429, 5xx, `CSRF_REJECTED`), and each entry that resolves to no control. A form number the presentation layer cannot parse is a `VALIDATION_FAILED` field error, not an `INVALID_REQUEST` ([web-api.md](web-api.md#website-form-numbers); U, 2026-12-03). |
 | Mechanism | The server renders every message; `planner.js` moves each field message from the error fragment to its control. The error response is unchanged in transport: one error fragment, retargeted to `#errors`. After the swap, `planner.js` resolves each field entry against the submitting form and relocates it; what it cannot place stays in the alert. The submitting form is never swapped on a refusal, so every value the user entered stays as entered. (B, within the user's goal) |
 | Why not a re-rendered form | Rejected: the server re-rendering the submitting form with the errors and the submitted values. (1) Each form template renders typed business outputs (LA28) and would need a second input of raw submitted strings, including values no domain type can hold (a 201-character title). (2) A refusal with general and field errors would need two swap targets, the form and `#errors`, instead of one retarget. (3) State that lives only in the page would be lost or must be rebuilt: the owner and member search results outside the form, the board form's tag columns built by `planner.js`, open `<details>`. (4) Edit forms sit in table rows targeted with `closest tr`, so each family would need its own retarget. The chosen mechanism needs one routine for every form. Every WEBSITE write is already an htmx or `planner.js` request (no form has an `action`), so it adds no script dependency. Messages stay askama-escaped [S112] and the catalogue stays in `planner-web`. `planner.js` copies text with `textContent` and sets only classes and attributes, which SE7 allows ([security.md](security.md#content-security-policy)). The error fragment stays one template, rendered with one allocation (T9). |
-| Error fragment | `fragments/error.html`, Tabler's dismissible danger alert [S127]: `<div class="alert alert-danger alert-dismissible" role="alert" data-code="{code}" data-requirement="{requirement}">` (`data-requirement` only when set), with the icon, `<h3 class="alert-heading">Error {status}</h3>` and an `alert-description` that holds the `detail` (one human sentence, [web-api.md](web-api.md#errors)), then, for `VALIDATION_FAILED`, `<ul class="alert-list">` with one `<li data-field="{field}" data-code="{code}" data-requirement="{requirement}"><span class="field">{field}</span>: <span class="message">{message}</span></li>` per entry, in order. Last comes `<p class="text-secondary mb-0">Request id: <code class="request-id">{request_id}</code></p>`, kept for support (P7), and `<button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="close"></button>` [S127]. `code` and `requirement` are not shown as text; tests read them from the `data-` attributes. The error page (`error.html`) renders the same fragment without the close button, because it loads no script ([web-api.md](web-api.md#website-routes), Refusals). |
+| Error fragment | `fragments/error.html`, Tabler's dismissible danger alert [S127]: `<div class="alert alert-danger alert-dismissible" role="alert" data-status="{status}" data-code="{code}" data-requirement="{requirement}">` (`data-requirement` only when set), with the icon, `<h3 class="alert-heading">{heading}</h3>` and an `alert-description` that holds `<p>{message}</p>`, heading and message from [Error messages](#error-messages), then, for `VALIDATION_FAILED` and for a [field-bound refusal](#field-bound-refusals), `<ul class="alert-list">` with one `<li data-field="{field}" data-code="{code}" data-requirement="{requirement}"><span class="field">{field}</span>: <span class="message">{message}</span></li>` per entry, in order. The problem's `detail` is not shown; it stays unchanged in `/api/v1` ([web-api.md](web-api.md#errors)). Last comes `<p class="text-secondary mb-0">Request id: <code class="request-id">{request_id}</code></p>`, kept for support (P7), and `<button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="close"></button>` [S127]. `status`, `code` and `requirement` are not shown as text; tests read them from the `data-` attributes. The error page (`error.html`) renders the same fragment without the close button, because it loads no script ([web-api.md](web-api.md#website-routes), Refusals). Its `<div id="errors">` carries neither `aria-live` nor `tabindex`, as `layout.html` carries no `aria-live`: the alert's `role="alert"` is itself the live region [S124], and no script moves focus on that page. (Error page: B, coordinator, 2026-12-03) |
 | Field mark | For each placed entry, `planner.js`: adds `is-invalid` to the control; sets `aria-invalid="true"` [S123]; creates `<div class="invalid-feedback d-block" id="{control id}-error" data-code="{code}">` holding the entry's message text, with a generated unique id when the control has none; and appends that id to the control's `aria-describedby`, keeping existing ids [S122]. Then it removes the `li` from the alert. Placement: as the last child of the control's `.input-group`, which also gets `has-validation` [S122]; else, when the control's parent is a `d-flex` row (the tag colour well), right after that parent; else right after the control. `d-block` makes the message visible wherever it sits, because Tabler shows `.invalid-feedback` only as a later sibling of an `.is-invalid` element [S127]. Tabler styles `.is-invalid` on `.form-control`, `.form-select`, `.form-check-input` and `.form-control-color` [S127], and its invalid-state icons are served locally ([Tabler CSS icon overrides](#tabler-css-icon-overrides), rows 10–13). |
 | Alert after placement | When every entry has been placed, the alert is removed, so `#errors` is empty. Otherwise the alert stays with its `detail` and the entries left in the list. |
 | Focus | After the swap, focus goes to the element that is visually first with an error. If `#errors` still holds content, that is `#errors`, because it precedes the page content. Otherwise it is the first `.is-invalid` control in DOM order within the form's scope ([Field to control](#field-to-control)). `planner.js` calls `focus()`, which scrolls the element into view, centred [S125]. `#errors` in `layout.html` carries `tabindex="-1"`: programmatically focusable, not in the tab sequence [S125]. It no longer carries `aria-live`, because the alert's `role="alert"` is itself an assertive, atomic live region [S124]; the static 500 body of a failed render, which has no alert, is reached by the focus. WAI-ARIA 1.2 advises `alertdialog` when focus moves to a message [S124]. It is not used: the message is an inline part of the page, not a dialog; focus goes to its container, and the user's goal requires the focus move. Templates do not reorder error-bearing elements visually (no flex `order`, no absolute positioning), so DOM order is visual order. (Focus target and live region: B) |
@@ -143,7 +143,7 @@ More than one candidate in step 2 (repeated fields), or none, leaves the entry i
 | Members | `members.html` (add form), `fragments/member_row.html` | `role` | `user` on the member search input; the add card's body carries `data-error-scope` | — |
 | User searches | `members.html`, `fragments/admin_project_form.html` (no form) | `q` (step 3) | — | — |
 | Work Items | `fragments/wi_form.html` | `kind`, `title`, `desc`, `parent`, `sprint`, `release`, `planstart`, `planend`, `starteddt` | — | — |
-| Work Item actions | `fragments/wi_summary.html`, `wi_tags.html`, `wi_blocks.html` | `wiid` (blocking-link forms) | — | — |
+| Work Item actions | `fragments/wi_summary.html`, `wi_tags.html`, `wi_blocks.html` | `wiid` (blocking-link forms; client check: [Blocking-link check](#blocking-link-check)) | — | — |
 | Comments | `fragments/comment_form.html`, `comment_edit.html` | `kind`, `text` | — | — |
 | Tags | `fragments/tag_form.html` | `name`, `value`, `color` (colour well), `desc` | — | — |
 | Sprints | `fragments/sprint_form.html` | `name`, `goal`, `startdt`, `enddt` | — | — |
@@ -153,6 +153,27 @@ More than one candidate in step 2 (repeated fields), or none, leaves the entry i
 | Profile | `fragments/profile_form.html` (own profile and `/admin/users/{id}`), `fragments/photo.html` | `name`, `email`, `displayname`, `photo` | — | — |
 | Tokens | `fragments/token_form.html` | `deviceid`, `expiry` | — | `project` (hidden, repeated), `level` (repeated) |
 | Pages | any `GET` with `after`, `limit`, `order` | — | — | `after`, `limit`, `order` |
+
+##### Field-bound refusals
+
+A uniqueness refusal whose fields are controls of the submitting form is shown next to the control, as the user's goal asks for field-specific errors. The presentation layer renders the error fragment of such a refusal, on the routes listed, with the heading of its status and the `VALIDATION_FAILED` message of [Error messages](#error-messages), and one entry: `field` as below, `code` and `requirement` those of the refusal, message the refusal's message from [Business-rule messages](#business-rule-messages). `planner.js` places it as any field entry; the status, the alert's `data-code` and `/api/v1` are unchanged. Every other business-rule code, and these codes on any other route, stay general errors. (B, coordinator, 2026-12-03)
+
+| `code` | Routes (WEBSITE) | `field` | Control |
+|--------|------------------|---------|---------|
+| `TAG_DUPLICATE` | `POST /projects/{p}/tags`, `PATCH /projects/{p}/tags/{id}` | `name` | tag `name`; the message names both fields, and the mark clears on an edit of `name` only, as `END_BEFORE_START` ([Error display](#error-display), Clearing on edit) |
+| `SPR_NAME_TAKEN` | `POST /projects/{p}/sprints`, `PATCH /projects/{p}/sprints/{id}` | `name` | Sprint `name` |
+| `REL_NAME_TAKEN` | `POST /projects/{p}/releases`, `PATCH /projects/{p}/releases/{id}` | `name` | Release `name` |
+| `KBN_NAME_TAKEN` | `POST /projects/{p}/boards`, `PATCH /projects/{p}/boards/{id}` | `name` | board `name` |
+| `KBN_DUPLICATE_COLUMN` | same | `tags` | anchor `tags`, the tag-add select |
+| `ACC_ALREADY_MEMBER` | `POST /projects/{p}/members` | `user` | anchor `user`, the member search input |
+| `WI_LINK_EXISTS` | `PUT /projects/{p}/workitems/{id}/blocks/{blocked_id}` | `wiid` | the blocking-link form's `wiid` |
+| `DUPLICATE` | `POST /admin/projects` | `name` | admin project `name`. A duplicate project name (FR-PRJ-006) has no code of its own: `uq_projects_name` maps to `DUPLICATE` without `requirement` ([web-api.md](web-api.md#status-mapping)), and it is the only unique key that route can violate with that code |
+
+Not field-bound: `TAG_ALREADY_APPLIED` (the apply-tag dropdown has no control holding the tag) and `SPR_ALREADY_ACTIVE` (a state, not a field value).
+
+##### Blocking-link check
+
+On submit of a blocking-link form (`data-block-url`, [web-api.md](web-api.md#website-routes)), `planner.js` trims `wiid` and accepts it only when it is digits with at least one non-zero digit, a positive whole number (leading zeros allowed). Otherwise it clears the form's marks, marks `wiid` as a `MALFORMED` field error with the message the server rendered into the form's `data-wiid-message` attribute from the catalogue entry (`MALFORMED`, `wiid`), "Enter a whole number." ([Field messages](#field-messages)), moves focus to `wiid`, and sends no request. Why: the id is substituted into the URL path, and a path segment that does not parse is a general 400 `INVALID_REQUEST` ([web-api.md](web-api.md#status-mapping)), so the server cannot return it as a field error. A positive whole number the server cannot parse, or one naming no Work Item, gets the server's refusal. (B, coordinator, 2026-12-03; implemented in `6ea8af1`)
 
 #### Field messages
 
@@ -168,6 +189,8 @@ The catalogue `crate::templates::messages` of `planner-web` maps an entry to its
 | `TOO_LONG` | — | The value is too long. |
 | `TOO_LONG` | `title`; `name` (FR-SPR-024, FR-REL-021, FR-KBN-022); `displayname` | Use at most 200 characters. |
 | `TOO_LONG` | `name` (FR-IDN-022); `email` | Use at most 64 characters. |
+| `TOO_LONG` | `name`, `value` (FR-TAG-014); `name` (FR-PRJ-005) | Use at most 50 characters. |
+| `TOO_LONG` | `deviceid` | Enter exactly 24 letters or digits. |
 | `TOO_LONG` | `desc`, `goal`, `text` | The text is too long: the limit is 16,777,215 bytes. |
 | `TOO_LONG` | `photo` | Choose a file of at most 2 MiB. |
 | `TOO_SHORT` | — | Enter at least 2 characters. |
@@ -184,6 +207,7 @@ The catalogue `crate::templates::messages` of `planner-web` maps an entry to its
 | `MALFORMED`, `OUT_OF_RANGE` | `expiry` | Enter a whole number of days from 1 to 365. |
 | `OUT_OF_RANGE` | — | The value is outside the allowed range. |
 | `OUT_OF_RANGE` | `limit` | Use a page size of at most 200. |
+| `OUT_OF_RANGE` | `after` | This page position is out of range. Start again from the first page. |
 | `OUT_OF_RANGE` | `tags` | A column position is outside the board. |
 | `END_BEFORE_START` | — | The end date must be on or after the start date. |
 | `REPEATED` | — | An entry is given more than once. |
@@ -192,6 +216,116 @@ The catalogue `crate::templates::messages` of `planner-web` maps an entry to its
 | `NOT_IN_COLUMN` | — | A card named is not in this column. |
 | `NOT_SETTABLE` | — | This value cannot be set here. |
 | `NOT_SETTABLE` | `releaseddt` | The release date is set only by releasing the Release. |
+
+#### Error messages
+
+The alert's heading and message come from the same catalogue, `crate::templates::messages`, keyed on the refusal's `code` (and `requirement` where a row names one), never on `detail`. Each message is written for a WEBSITE user: what happened and, where possible, what to do (SC 3.3.3 [S123]). The request id stays visible in the alert (P7). Codes only `/api/v1` returns (`TOKEN_MISSING`, `TOKEN_INVALID`, `TOKEN_EXPIRED`, `TOKEN_REVOKED`, `DEVICE_MISMATCH`, `HTTPS_REQUIRED`) have no entry and take the fallbacks. (B, coordinator, 2026-12-03, within the user's goal U 2026-12-03)
+
+**Headings.** The first matching row applies.
+
+| Match | Heading |
+|-------|---------|
+| `VALIDATION_FAILED`, `IMAGE_TOO_LARGE` | Check your input |
+| `AUTH_LOGIN_INVALID`, `AUTH_IDP_UNAVAILABLE` | Sign-in failed |
+| `IDN_DEACTIVATED` | Account deactivated |
+| `CSRF_REJECTED` | Page out of date |
+| `RETRY_EXHAUSTED`, `POOL_EXHAUSTED` | Server busy |
+| `REQUEST_TIMEOUT`, `PROCESSING_TIMEOUT` | Timed out |
+| status 400 | Request not understood |
+| status 403 | Not allowed |
+| status 404 | Not found |
+| status 409, 422 | Could not make this change |
+| status 413 | Too large |
+| status 429 | Too many requests |
+| any other 4xx | Request refused |
+| 5xx | Something went wrong |
+
+**Messages, generic codes.** A code with no row, or a business-rule code with no row in [Business-rule messages](#business-rule-messages), takes the fallback of its status class.
+
+| `code` | Message |
+|--------|---------|
+| `VALIDATION_FAILED` | Some values were not accepted. Correct them and try again. |
+| `INVALID_REQUEST` | The request could not be read. Reload the page and try again. |
+| `IMAGE_TOO_LARGE` | The image is too large to process. Choose a smaller image. |
+| `AUTH_LOGIN_INVALID` | Sign-in could not be completed. Sign in again. |
+| `FORBIDDEN` | You do not have permission to do this. |
+| `IDN_DEACTIVATED` | Your account is deactivated. Contact a platform administrator. |
+| `CSRF_REJECTED` | This page is out of date. Reload it and try again. |
+| `NOT_FOUND` | This item was not found. It may have been deleted, or you may not have access to it. |
+| `DUPLICATE` | This already exists. Use a different value. |
+| `DUPLICATE` on `POST /admin/projects` | A project with this name already exists. |
+| `IN_USE` | This item is still in use and cannot be deleted. |
+| `REFERENCE_NOT_FOUND` | Something this change refers to no longer exists. Reload the page and try again. |
+| `REQUEST_TIMEOUT` | The request took too long to arrive. Try again. |
+| `PAYLOAD_TOO_LARGE` | What you sent is too large. Shorten it, or choose a smaller file. |
+| `RATE_LIMITED` | Too many requests in a short time. Wait a moment and try again. |
+| `AUTH_IDP_UNAVAILABLE` | The sign-in service is not available. Try again in a few minutes. |
+| `PROCESSING_TIMEOUT` | The server took too long to respond. Reload the page to see whether the change was made. |
+| `RETRY_EXHAUSTED`, `POOL_EXHAUSTED` | The server is busy and the change was not made. Try again in a moment. |
+| `ID_SPACE_EXHAUSTED` | No more items of this kind can be created. Contact a platform administrator. |
+| `INTERNAL` | Something went wrong on the server. Try again; if it happens again, give the request id to an administrator. |
+| fallback 4xx | The request was refused. |
+| fallback 5xx | As `INTERNAL`. |
+
+##### Business-rule messages
+
+One row per code of [web-api.md](web-api.md#business-rule-codes). The `CLS_*` codes serve card moves too (FR-KBN-013, FR-KBN-014).
+
+| `code` (requirement) | Message |
+|----------------------|---------|
+| `CLS_OPEN_CHILDREN` | This Work Item has open children. Close them first. |
+| `CLS_BLOCKED_BY_OPEN_ISSUE` | This Work Item is blocked by an open Issue. Close the Issue or remove the blocking link first. |
+| `CLS_PARENT_CLOSED` | The parent Work Item is closed. Reopen it first, or choose an open parent. |
+| `CLS_BLOCKS_CLOSED_ITEM` | This Issue blocks a closed Work Item. Remove that blocking link first. |
+| `CLS_LINK_TO_CLOSED_ITEM` | An open Issue cannot block a closed Work Item. |
+| `CLS_NEW_PARENT_CLOSED` | The chosen parent is closed. Choose an open parent. |
+| `CLS_REOPEN_FROZEN` | This Work Item belongs to a closed Sprint or a released Release, so it cannot be reopened. |
+| `CLS_ALREADY_CLOSED` | This Work Item is already closed. |
+| `CLS_NOT_CLOSED` | This Work Item is already open. |
+| `WI_KIND_IMMUTABLE` | The kind of a Work Item cannot be changed after it is created. |
+| `WI_PARENT_NOT_ALLOWED` | A Work Item of this kind cannot have that parent. Choose a parent of an allowed kind. |
+| `WI_BLOCKER_NOT_ISSUE` | Only an Issue can block another Work Item. |
+| `WI_SELF_BLOCK` | A Work Item cannot block itself. |
+| `WI_LINK_EXISTS` | This blocking link already exists. |
+| `WI_BLOCKING_CYCLE` | This blocking link would create a cycle of blocking links. |
+| `WI_DELETE_FROZEN` | This Work Item belongs to a closed Sprint or a released Release, so it cannot be deleted. |
+| `SPR_INVALID_TRANSITION` | A Sprint can only go from planned to active, and from active to closed. |
+| `SPR_ALREADY_ACTIVE` | Another Sprint of this project is already active. Close it first. |
+| `SPR_OPEN_ITEMS` | This Sprint has open Work Items. Close them or move them to another Sprint first. |
+| `SPR_KIND_NOT_ALLOWED` | Epics and Features cannot be assigned to a Sprint. |
+| `SPR_NAME_TAKEN` | Another Sprint in this project already has this name. Letter case and accents are ignored. |
+| `SPR_ASSIGNMENT_FROZEN` | The Sprint is closed, so Work Items cannot be added to it, removed from it or moved out of it. |
+| `SPR_HAS_ITEMS` | This Sprint has Work Items assigned, so it cannot be deleted. Move them out first. |
+| `SPR_FROZEN` | This Sprint is closed and can no longer be edited. |
+| `SPR_DELETE_CLOSED` | A closed Sprint cannot be deleted. |
+| `REL_OPEN_ITEMS` | This Release has open Work Items. Close them or move them to another Release first. |
+| `REL_KIND_NOT_ALLOWED` | Issues cannot be assigned to a Release. |
+| `REL_NAME_TAKEN` | Another Release in this project already has this name. Letter case and accents are ignored. |
+| `REL_UNRELEASE` | A released Release cannot be made unreleased. |
+| `REL_ASSIGNMENT_FROZEN` | The Release is released, so Work Items cannot be added to it, removed from it or moved out of it. |
+| `REL_HAS_ITEMS` | This Release has Work Items assigned, so it cannot be deleted. Move them out first. |
+| `REL_DATE_IN_FUTURE` | The release date cannot be later than today (UTC). |
+| `REL_FROZEN` | This Release is released and can no longer be edited. |
+| `REL_DELETE_RELEASED` | A released Release cannot be deleted. |
+| `TAG_ALREADY_APPLIED` | This Work Item already has this tag. |
+| `TAG_DUPLICATE` | A tag with this name and value already exists in this project. |
+| `KBN_DUPLICATE_COLUMN` | A tag can be a column of a board only once. |
+| `KBN_NAME_TAKEN` | Another board in this project already has this name. Letter case and accents are ignored. |
+| `KBN_TOO_MANY_COLUMNS` | A board can have at most 50 tag columns. |
+| `KBN_POSITION_EXHAUSTED` | This column has no room for another card. Reorder its cards by hand, then try again. |
+| `BOARD_CURSOR_STALE` | The board changed while it was loading. Reload the page. |
+| `ACC_ALREADY_MEMBER` | This user is already a member of this project. |
+| `ACC_LAST_OWNER` (FR-ACC-014) | A project must keep at least one owner. Make another member an owner first. |
+| `ACC_LAST_OWNER` (FR-IDN-018) | This user is the last owner of a project. Make another member an owner of each such project first. |
+| `ACC_LAST_ADMIN` (FR-ACC-016) | The platform must keep at least one active administrator. Make another user an administrator first. |
+| `ACC_LAST_ADMIN` (FR-IDN-020) | This user is the last active administrator, so they cannot be deactivated. Make another user an administrator first. |
+| `ACC_NO_PROFILE` | This user has never signed in, so they cannot be given a role yet. |
+| `ACC_USER_DEACTIVATED` | This user is deactivated and cannot be given a role. |
+| `IDN_ALREADY_DEACTIVATED` | This user is already deactivated. |
+| `IDN_NOT_DEACTIVATED` | This user is already active. |
+| `AUTH_ALREADY_REVOKED` | This token is already revoked. |
+
+Grounds: the rules of the codes' requirements ([web-api.md](web-api.md#business-rule-codes)); `KBN_POSITION_EXHAUSTED`'s remedy because a manual reorder renumbers the column `1…n` ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#board-card-maintenance)); `RETRY_EXHAUSTED` and `POOL_EXHAUSTED` because nothing was committed, `PROCESSING_TIMEOUT` because the change may have been committed ([web-api.md](web-api.md#status-mapping), P5).
 
 #### Constraint attributes
 
