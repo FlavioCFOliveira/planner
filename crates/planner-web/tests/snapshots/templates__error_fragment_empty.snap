@@ -2,7 +2,13 @@
 source: crates/planner-web/tests/templates.rs
 expression: "html::normalise(&out)"
 ---
-<div class="error" role="alert">
-<p><strong>Error 404</strong>: Not found.</p><p><span class="code">NOT_FOUND</span></p>
-<p class="muted">Request id: <span class="request-id">8f14e45f-ceea-467f-a8f1-9f2b3c1d0e7a</span></p>
+<div class="alert alert-danger" role="alert">
+<div class="alert-icon"><svg class="icon alert-icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-circle"/></svg></div>
+<div>
+<h3 class="alert-heading">Error 404</h3>
+<div class="alert-description">
+<p>Not found.</p><p><code class="code">NOT_FOUND</code></p>
+<p class="text-secondary mb-0">Request id: <code class="request-id">8f14e45f-ceea-467f-a8f1-9f2b3c1d0e7a</code></p>
+</div>
+</div>
 </div>

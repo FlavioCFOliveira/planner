@@ -4,7 +4,7 @@ expression: "html::normalise(&out)"
 ---
 <tr>
 <td>t</td>
+<td class="text-secondary"></td>
 <td></td>
-<td></td>
-<td></td>
-<td></td></tr>
+<td class="text-secondary"></td>
+<td class="text-secondary"></td></tr>

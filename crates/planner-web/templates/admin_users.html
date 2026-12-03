@@ -1,12 +1,27 @@
 {%- extends "layout.html" -%}
 {%- block title %}Users (administration) - planner{% endblock -%}
+{%- block header %}
+<div class="page-header d-print-none">
+<div class="container-xl">
+<div class="row g-2 align-items-center">
+<div class="col">
+<div class="page-pretitle">Administration</div>
+<h1 class="page-title">Users</h1>
+</div>
+</div>
+</div>
+</div>
+{%- endblock -%}
 {%- block content %}
-<h1>Users</h1>
 {%- let csrf_token = caller.csrf_token.as_str() %}
-<table class="users">
-<thead><tr><th>User</th><th>Administrator</th><th>State</th><th></th></tr></thead>
+<div class="card">
+<div class="table-responsive">
+<table class="table table-vcenter card-table">
+<thead><tr><th>User</th><th>Administrator</th><th>State</th><th class="w-1"><span class="visually-hidden">Actions</span></th></tr></thead>
 <tbody>
 {% include "fragments/admin_user_rows.html" %}
 </tbody>
 </table>
+</div>
+</div>
 {%- endblock %}

@@ -3,72 +3,169 @@ source: crates/planner-web/tests/templates.rs
 expression: "html::normalise(&out)"
 ---
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-bs-theme="dark">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="csrf-token" content="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <meta name="htmx-config" content="includeIndicatorCSS:false,defaultSettleDelay:0">
-<title>Releases - px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z - planner</title><link rel="stylesheet" href="/static/planner.HASH.css"><script src="/static/htmx-4.0.2.min.HASH.js" defer></script><script src="/static/Sortable-1.15.7.min.HASH.js" defer></script><script src="/static/planner.HASH.js" defer></script></head>
+<title>Releases - px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z - planner</title><link rel="stylesheet" href="/static/tabler-1.8.0.min.HASH.css"><link rel="stylesheet" href="/static/planner.HASH.css"><script src="/static/htmx-4.0.2.min.HASH.js" defer></script><script src="/static/Sortable-1.15.7.min.HASH.js" defer></script><script src="/static/tabler-1.8.0.min.HASH.js" defer></script><script src="/static/planner.HASH.js" defer></script></head>
 <body hx-headers:inherited='{"X-CSRF-Token": "dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM"}'>
-<header class="site-header">
-<a class="brand" href="/">planner</a><nav class="nav-admin" aria-label="Administration">
-<ul class="nav">
-<li><a href="/admin/projects">Projects</a></li>
-<li><a href="/admin/users">Users</a></li>
-<li><a href="/admin/audit">Audit log</a></li>
-</ul>
-</nav><nav class="nav-user" aria-label="Account">
-<ul class="nav">
-<li><a href="/profile">Profile</a></li>
-<li><a href="/tokens">CLI tokens</a></li>
-</ul>
-</nav><span class="caller"><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></span>
+<a href="#content" class="visually-hidden-focusable skip-link">Skip to main content</a>
+<div class="page">
+<header class="navbar navbar-expand-md d-print-none">
+<div class="container-xl">
+<button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar-menu" aria-controls="navbar-menu" aria-expanded="false" aria-label="Toggle primary navigation">
+<span class="navbar-toggler-icon"></span>
+</button>
+<div class="navbar-brand navbar-brand-autodark pe-0 pe-md-3">
+<a href="/">planner</a>
+</div>
+<div class="navbar-nav flex-row order-md-last">
+<div class="nav-item dropdown"><a href="#" class="nav-link d-flex lh-1 p-0 px-2" data-bs-toggle="dropdown" aria-label="Open user menu">
+<span class="avatar avatar-sm"><svg class="icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-user"/></svg></span>
+<div class="d-none d-xl-block ps-2">
+<div><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></div><div class="mt-1 small text-secondary">Administrator</div></div>
+</a>
+<div class="dropdown-menu dropdown-menu-end dropdown-menu-arrow">
+<a class="dropdown-item" href="/profile"><svg class="icon dropdown-item-icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-user"/></svg>Profile</a>
+<a class="dropdown-item" href="/tokens"><svg class="icon dropdown-item-icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-key"/></svg>CLI tokens</a>
+<div class="dropdown-divider"></div>
 <form method="post" action="/auth/logout">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<button type="submit" class="link">Sign out</button>
+<button type="submit" class="dropdown-item"><svg class="icon dropdown-item-icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-logout"/></svg>Sign out</button>
 </form>
-</header><nav class="nav-project" aria-label="Project">
-<ul class="nav">
-<li class="project-name"><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z">px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z</a></li>
-<li><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems">Work Items</a></li>
-<li><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/boards">Boards</a></li>
-<li><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/gantt">Gantt</a></li>
-<li><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints">Sprints</a></li>
-<li><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases">Releases</a></li>
-<li><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags">Tags</a></li>
-<li><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/audit">Audit log</a></li>
-<li><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/members">Members</a></li>
+</div>
+</div>
+</div>
+</div>
+</header>
+<div class="navbar-expand-md">
+<div class="collapse navbar-collapse" id="navbar-menu">
+<div class="navbar">
+<div class="container-xl">
+<div class="row flex-column flex-md-row flex-fill align-items-center">
+<div class="col">
+<nav aria-label="Primary" class="nav-overflow" data-bs-toggle="nav-overflow">
+<ul class="navbar-nav">
+<li class="nav-item">
+<a class="nav-link" href="/"><span class="nav-link-icon"><svg class="icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-folders"/></svg></span><span class="nav-link-title">Projects</span></a>
+</li><li class="nav-item">
+<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z"><span class="nav-link-icon"><svg class="icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-home"/></svg></span><span class="nav-link-title">Overview</span></a>
+</li>
+<li class="nav-item">
+<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems"><span class="nav-link-icon"><svg class="icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-list-details"/></svg></span><span class="nav-link-title">Work Items</span></a>
+</li>
+<li class="nav-item">
+<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/boards"><span class="nav-link-icon"><svg class="icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-layout-kanban"/></svg></span><span class="nav-link-title">Boards</span></a>
+</li>
+<li class="nav-item">
+<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/gantt"><span class="nav-link-icon"><svg class="icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-chart-bar"/></svg></span><span class="nav-link-title">Gantt</span></a>
+</li>
+<li class="nav-item">
+<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints"><span class="nav-link-icon"><svg class="icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-run"/></svg></span><span class="nav-link-title">Sprints</span></a>
+</li>
+<li class="nav-item active">
+<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases" aria-current="page"><span class="nav-link-icon"><svg class="icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-package"/></svg></span><span class="nav-link-title">Releases</span></a>
+</li>
+<li class="nav-item">
+<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags"><span class="nav-link-icon"><svg class="icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-tags"/></svg></span><span class="nav-link-title">Tags</span></a>
+</li>
+<li class="nav-item">
+<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/audit"><span class="nav-link-icon"><svg class="icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-history"/></svg></span><span class="nav-link-title">Audit log</span></a>
+</li>
+<li class="nav-item">
+<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/members"><span class="nav-link-icon"><svg class="icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-users"/></svg></span><span class="nav-link-title">Members</span></a>
+</li></ul>
+</nav>
+</div><div class="col col-md-auto">
+<div class="navbar-side">
+<ul class="navbar-nav">
+<li class="nav-item dropdown">
+<a class="nav-link dropdown-toggle" href="#" data-bs-toggle="dropdown" data-bs-auto-close="outside" role="button" aria-haspopup="true" aria-expanded="false"><span class="nav-link-icon"><svg class="icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-shield-lock"/></svg></span><span class="nav-link-title">Administration</span></a>
+<div class="dropdown-menu dropdown-menu-end">
+<a class="dropdown-item" href="/admin/projects">Projects</a>
+<a class="dropdown-item" href="/admin/users">Users</a>
+<a class="dropdown-item" href="/admin/audit">Audit log</a>
+</div>
+</li>
 </ul>
-</nav><main>
-<div id="errors" aria-live="polite"></div><h1>Releases</h1><p class="toolbar"><button type="button" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/new" hx-target="#release-form-slot" hx-swap="innerHTML">New Release</button></p>
-<div id="release-form-slot"></div><table class="releases">
-<thead><tr><th>Name</th><th>Description</th><th>Planned</th><th>Released</th><th></th></tr></thead>
+</div>
+</div></div>
+</div>
+</div>
+</div>
+</div>
+<div class="page-wrapper">
+<main id="content" class="d-flex flex-column flex-fill"><div class="page-header d-print-none">
+<div class="container-xl">
+<div class="row g-2 align-items-center">
+<div class="col">
+<div class="page-pretitle">px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z</div>
+<h1 class="page-title">Releases</h1>
+</div><div class="col-auto ms-auto d-print-none">
+<div class="btn-list">
+<button type="button" class="btn btn-primary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/new" hx-target="#release-form-slot" hx-swap="innerHTML"><svg class="icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-plus"/></svg>New Release</button>
+</div>
+</div></div>
+</div>
+</div><div class="page-body">
+<div class="container-xl">
+<div id="errors" aria-live="polite"></div><div id="release-form-slot"></div><div class="card">
+<div class="table-responsive">
+<table class="table table-vcenter card-table">
+<thead><tr><th>Name</th><th>Description</th><th>Planned</th><th>Released</th><th class="w-1"><span class="visually-hidden">Actions</span></th></tr></thead>
 <tbody id="release-rows"><tr>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/2">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></td>
-<td>&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+<td class="text-secondary">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
 Second line of a long description.</td>
-<td>2026-12-31</td>
-<td><span class="muted">unreleased</span></td>
-<td class="toolbar"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/2/edit" hx-target="closest tr" hx-swap="outerHTML">Edit</button><form class="release-action" hx-post="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/2/release" hx-target="closest tr" hx-swap="outerHTML">
+<td class="text-secondary">2026-12-31</td>
+<td><span class="badge bg-secondary-lt">unreleased</span></td>
+<td>
+<div class="btn-list flex-nowrap"><button type="button" class="btn btn-sm" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/2/edit" hx-target="closest tr" hx-swap="outerHTML">Edit</button><form class="release-action" hx-post="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/2/release" hx-target="closest tr" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<label for="release-date-2">Release date</label>
-<input type="date" id="release-date-2" name="releaseddt">
-<button type="submit">Release</button>
-</form><details class="confirm">
-<summary>Delete</summary>
-<form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/2" hx-target="closest tr" hx-swap="outerHTML">
-<button type="submit" class="danger">Delete this Release</button>
-</form>
-</details></td>
+<div class="input-group input-group-sm flex-nowrap">
+<label class="input-group-text" for="release-date-2">Release date</label>
+<input type="date" class="form-control" id="release-date-2" name="releaseddt">
+<button type="submit" class="btn btn-primary"><svg class="icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-rocket"/></svg>Release</button>
+</div>
+</form><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-release-2">Delete</button>
+<div class="modal modal-blur fade" id="delete-release-2" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-release-2-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-status bg-danger"></div>
+<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-release-2-title">Delete this Release?</h3>
+<div class="text-secondary">The Release is deleted.</div>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/2" hx-target="closest tr" hx-swap="outerHTML">Delete this Release</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></div>
+</td>
 </tr><tr>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/1">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></td>
-<td>&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+<td class="text-secondary">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
 Second line of a long description.</td>
-<td>2024-02-29</td>
+<td class="text-secondary">2024-02-29</td>
 <td>2024-03-01</td>
-<td class="toolbar"></td>
-</tr><tr class="pager"><td colspan="5"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases" hx-vals='{"after": "1"}' hx-target="closest tr" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator muted"> Loading…</span></td></tr></tbody>
-</table></main>
+<td>
+<div class="btn-list flex-nowrap"></div>
+</td>
+</tr><tr class="pager"><td colspan="5"><button type="button" class="btn btn-sm" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases" hx-vals='{"after": "1"}' hx-target="closest tr" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator text-secondary ms-2"><span class="spinner-border spinner-border-sm" role="status"></span> Loading…</span></td></tr></tbody>
+</table>
+</div>
+</div></div>
+</div>
+</main>
+</div>
+</div>
 </body>
 </html>

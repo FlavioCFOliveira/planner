@@ -4,9 +4,11 @@ expression: "html::normalise(&out)"
 ---
 <tr>
 <td><a href="/projects/demo/sprints/1">S</a></td>
-<td>closed</td>
-<td>2026-11-02</td>
-<td>2026-11-15</td>
-<td></td>
-<td class="toolbar"></td>
+<td><span class="badge bg-secondary-lt">closed</span></td>
+<td class="text-secondary">2026-11-02</td>
+<td class="text-secondary">2026-11-15</td>
+<td class="text-secondary"></td>
+<td>
+<div class="btn-list flex-nowrap"></div>
+</td>
 </tr>

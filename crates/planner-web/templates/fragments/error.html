@@ -1,13 +1,21 @@
-<div class="error" role="alert">
-<p><strong>Error {{+ status }}</strong>: {{+ detail }}</p>
+{%- import "macros.html" as m -%}
+{#- Tabler alert with a heading and a description (preview `alerts.html`, `alert-danger`). -#}
+<div class="alert alert-danger" role="alert">
+<div class="alert-icon">{% call m::icon("alert-circle", "alert-icon") %}{% endcall %}</div>
+<div>
+<h3 class="alert-heading">Error {{+ status }}</h3>
+<div class="alert-description">
+<p>{{ detail }}</p>
 {%- if crate::templates::layout::FieldError::listed_for(code) && !fields.is_empty() %}
-<ul class="field-errors">
+<ul class="alert-list">
 {%- for f in fields %}
-<li><span class="field">{{ f.field }}</span>: {%+ if let Some(text) = f.message() %}{{ text }}{% else %}<span class="code">{{ f.code }}</span>{% endif %}{% if let Some(req) = f.requirement +%} (<span class="requirement">{{ req }}</span>){% endif %}</li>
+<li><span class="field">{{ f.field }}</span>: {%+ if let Some(text) = f.message() %}{{ text }}{% else %}<code class="code">{{ f.code }}</code>{% endif %}{% if let Some(req) = f.requirement +%} (<span class="requirement">{{ req }}</span>){% endif %}</li>
 {%- endfor %}
 </ul>
 {%- endif %}
-<p><span class="code">{{ code }}</span>
+<p><code class="code">{{ code }}</code>
 {%- if let Some(req) = requirement +%} (<span class="requirement">{{ req }}</span>){% endif %}</p>
-<p class="muted">Request id: <span class="request-id">{{ request_id }}</span></p>
+<p class="text-secondary mb-0">Request id: <code class="request-id">{{ request_id }}</code></p>
+</div>
+</div>
 </div>

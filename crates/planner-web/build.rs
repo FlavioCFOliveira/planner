@@ -12,6 +12,12 @@
 //!
 //! The build fails on an asset extension without a known content type, and when two assets
 //! would share one URL name (URL names are flat: `/static/{name}`).
+//!
+//! The own stylesheets (`css/*.css`) name other assets by their path below `assets/`
+//! (`url("vendor/tabler-icons/ti-check.svg")`). Each `url()` of such a stylesheet is replaced by
+//! the `/static/<URL name>` of the asset it names before the stylesheet is hashed, and the
+//! rewritten body is the one embedded; a `url()` naming no embedded asset (a `data:` URL
+//! included) fails the build (architecture.md, Tabler CSS icon overrides).
 
 use std::collections::BTreeMap;
 use std::env;
@@ -71,10 +77,15 @@ fn main() {
     collect(&assets_dir, &mut files);
     files.sort();
 
+    // Assets named by `url()` in the own stylesheets are built first, so that their URL names
+    // are known when the stylesheets are rewritten.
+    let (stylesheets, others): (Vec<PathBuf>, Vec<PathBuf>) = files
+        .into_iter()
+        .partition(|path| is_own_stylesheet(&logical_path(&assets_dir, path)));
+
     let mut by_url: BTreeMap<String, String> = BTreeMap::new();
-    let mut assets = Vec::with_capacity(files.len());
-    for source in files {
-        let asset = build_asset(&assets_dir, &out_assets, source);
+    let mut assets = Vec::with_capacity(stylesheets.len() + others.len());
+    let mut add = |asset: Asset, assets: &mut Vec<Asset>| {
         if let Some(previous) = by_url.insert(asset.url_name.clone(), asset.logical.clone()) {
             panic!(
                 "assets `{previous}` and `{}` share the URL name `{}`",
@@ -82,7 +93,31 @@ fn main() {
             );
         }
         assets.push(asset);
+    };
+    for source in others {
+        let logical = logical_path(&assets_dir, &source);
+        let body = fs::read(&source).unwrap_or_else(|e| panic!("read {}: {e}", source.display()));
+        let asset = build_asset(&out_assets, logical, &body, source);
+        add(asset, &mut assets);
     }
+    let urls: BTreeMap<String, String> = assets
+        .iter()
+        .map(|a| (a.logical.clone(), format!("/static/{}", a.url_name)))
+        .collect();
+    let out_rewritten = out_dir.join("rewritten");
+    for source in stylesheets {
+        let logical = logical_path(&assets_dir, &source);
+        let text = fs::read_to_string(&source)
+            .unwrap_or_else(|e| panic!("read {}: {e}", source.display()));
+        let body = rewrite_urls(&logical, &text, &urls);
+        let target = out_rewritten.join(&logical);
+        fs::create_dir_all(target.parent().expect("rewritten parent"))
+            .expect("create OUT_DIR/rewritten");
+        fs::write(&target, &body).expect("write rewritten stylesheet");
+        let asset = build_asset(&out_assets, logical, body.as_bytes(), target);
+        add(asset, &mut assets);
+    }
+    assets.sort_by(|a, b| a.logical.cmp(&b.logical));
 
     let generated = generate(&assets);
     fs::write(out_dir.join("assets_gen.rs"), generated).expect("write assets_gen.rs");
@@ -108,27 +143,65 @@ fn collect(dir: &Path, files: &mut Vec<PathBuf>) {
     }
 }
 
-/// Hashes, names and precompresses one asset.
-fn build_asset(assets_dir: &Path, out_assets: &Path, source: PathBuf) -> Asset {
-    let body = fs::read(&source).unwrap_or_else(|e| panic!("read {}: {e}", source.display()));
-    let logical = source
+/// The path of `source` below `assets/`, with `/` separators (`css/planner.css`).
+fn logical_path(assets_dir: &Path, source: &Path) -> String {
+    source
         .strip_prefix(assets_dir)
         .expect("asset below assets/")
         .components()
         .map(|c| c.as_os_str().to_str().expect("UTF-8 asset path"))
         .collect::<Vec<_>>()
-        .join("/");
+        .join("/")
+}
 
-    let digest = Sha256::digest(&body);
+/// True for an own stylesheet, whose `url()` references are rewritten: a `.css` file directly
+/// below `assets/css/`.
+fn is_own_stylesheet(logical: &str) -> bool {
+    logical.strip_prefix("css/").is_some_and(|name| {
+        !name.contains('/')
+            && Path::new(name)
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("css"))
+    })
+}
+
+/// `text` with every `url(...)` replaced by `url("/static/<URL name>")` of the asset whose path
+/// below `assets/` it names. Panics on a `url()` naming no embedded asset.
+fn rewrite_urls(logical: &str, text: &str, urls: &BTreeMap<String, String>) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("url(") {
+        let (head, tail) = rest.split_at(at);
+        out.push_str(head);
+        let inner_start = "url(".len();
+        let close = tail
+            .find(')')
+            .unwrap_or_else(|| panic!("`{logical}`: unclosed url("));
+        let target = tail[inner_start..close]
+            .trim()
+            .trim_matches(|c| c == '"' || c == '\'');
+        let Some(url) = urls.get(target) else {
+            panic!("`{logical}`: url({target}) names no embedded asset");
+        };
+        out.push_str("url(\"");
+        out.push_str(url);
+        out.push_str("\")");
+        rest = &tail[close + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Hashes, names and precompresses one asset whose bytes are `body`; `source` is the file the
+/// generated code embeds (the asset itself, or the rewritten stylesheet).
+fn build_asset(out_assets: &Path, logical: String, body: &[u8], source: PathBuf) -> Asset {
+    let digest = Sha256::digest(body);
     let mut hex = String::with_capacity(64);
     for byte in &digest {
         write!(hex, "{byte:02x}").expect("write to String");
     }
 
-    let file_name = source
-        .file_name()
-        .and_then(|n| n.to_str())
-        .expect("UTF-8 file name");
+    let file_name = logical.rsplit('/').next().expect("file name");
     let (stem, ext) = file_name
         .rsplit_once('.')
         .unwrap_or_else(|| panic!("asset `{logical}` has no extension"));
@@ -136,13 +209,13 @@ fn build_asset(assets_dir: &Path, out_assets: &Path, source: PathBuf) -> Asset {
     let content_type = content_type(ext)
         .unwrap_or_else(|| panic!("asset `{logical}`: no content type for the extension `{ext}`"));
 
-    let br_body = brotli_body(&body);
+    let br_body = brotli_body(body);
     let br = (br_body.len() < body.len()).then(|| {
         let path = out_assets.join(format!("{url_name}.br"));
         fs::write(&path, &br_body).expect("write brotli body");
         path
     });
-    let gz_body = gzip_body(&body);
+    let gz_body = gzip_body(body);
     let gz = (gz_body.len() < body.len()).then(|| {
         let path = out_assets.join(format!("{url_name}.gz"));
         fs::write(&path, &gz_body).expect("write gzip body");

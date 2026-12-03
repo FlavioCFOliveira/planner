@@ -13,7 +13,7 @@ macro_rules! every_template {
     ($callback:ident) => {
         $callback! {
             layout, true => |w| t::layout::Layout { caller: &w.caller };
-            nav_project, false => |w| t::layout::NavProject { project: &w.project };
+            nav_project, false => |w| t::layout::NavProject { project: &w.project, section: "tags" };
             error_page, false => |w| t::layout::ErrorPage {
                 status: w.error_status,
                 detail: w.error_detail,

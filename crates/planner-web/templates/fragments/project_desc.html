@@ -1,11 +1,17 @@
-<section class="project-desc">
-<h2>Description</h2>
+<div class="card project-desc">
+<div class="card-header">
+<h2 class="card-title">Description</h2>
+{%- if project.can_manage_settings %}
+<div class="card-actions">
+<button type="button" class="btn btn-sm" hx-get="/projects/{{ project.name.as_str() }}/edit" hx-target="closest .project-desc" hx-swap="outerHTML">Edit description</button>
+</div>
+{%- endif %}
+</div>
+<div class="card-body">
 {%- if let Some(desc) = settings.desc %}
 <div class="desc">{{ desc.as_str() }}</div>
 {%- else %}
-<p class="muted">No description.</p>
+<p class="text-secondary mb-0">No description.</p>
 {%- endif %}
-{%- if project.can_manage_settings %}
-<p class="toolbar"><button type="button" class="secondary" hx-get="/projects/{{ project.name.as_str() }}/edit" hx-target="closest .project-desc" hx-swap="outerHTML">Edit description</button></p>
-{%- endif %}
-</section>
+</div>
+</div>

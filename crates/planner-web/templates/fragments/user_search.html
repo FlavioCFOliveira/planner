@@ -1,15 +1,15 @@
 {%- import "macros.html" as m -%}
 <div class="user-search">
 {%- if result.items.is_empty() %}
-<p class="muted">No user found.</p>
+<p class="text-secondary mb-0">No user found.</p>
 {%- else %}
-<ul class="user-search-results">
+<div class="list-group user-search-results">
 {%- for u in result.items %}
-<li><label><input type="{% if multiple %}checkbox{% else %}radio{% endif %}" name="{{ field }}" value="{{ u.id.get() }}" form="{{ form }}"> {%+ call m::user(u) %}{% endcall %}</label></li>
+<label class="list-group-item d-flex align-items-center gap-2"><input class="form-check-input m-0" type="{% if multiple %}checkbox{% else %}radio{% endif %}" name="{{ field }}" value="{{ u.id.get() }}" form="{{ form }}"> {%+ call m::user(u) %}{% endcall %}</label>
 {%- endfor %}
-</ul>
+</div>
 {%- endif %}
 {%- if result.more %}
-<p class="muted">More users match: refine the search.</p>
+<p class="text-secondary mt-2 mb-0">More users match: refine the search.</p>
 {%- endif %}
 </div>

@@ -1,14 +1,34 @@
 {%- extends "layout.html" -%}
+{%- import "macros.html" as m -%}
 {%- block title %}CLI tokens - planner{% endblock -%}
+{%- block header %}
+<div class="page-header d-print-none">
+<div class="container-xl">
+<div class="row g-2 align-items-center">
+<div class="col">
+<div class="page-pretitle">Account</div>
+<h1 class="page-title">CLI tokens</h1>
+</div>
+<div class="col-auto ms-auto d-print-none">
+<div class="btn-list">
+<button type="button" class="btn btn-primary" hx-get="/tokens/new" hx-target="#token-form-slot" hx-swap="innerHTML">{% call m::icon("plus", "") %}{% endcall %}New token</button>
+</div>
+</div>
+</div>
+</div>
+</div>
+{%- endblock -%}
 {%- block content %}
-<h1>CLI tokens</h1>
 {%- let csrf_token = caller.csrf_token.as_str() %}
-<p class="toolbar"><button type="button" hx-get="/tokens/new" hx-target="#token-form-slot" hx-swap="innerHTML">New token</button></p>
 <div id="token-form-slot"></div>
-<table class="tokens">
-<thead><tr><th>Id</th><th>DEVICE-ID</th><th>Issued (UTC)</th><th>Expires (UTC)</th><th>State</th><th>Projects</th><th></th></tr></thead>
+<div class="card">
+<div class="table-responsive">
+<table class="table table-vcenter card-table">
+<thead><tr><th>Id</th><th>DEVICE-ID</th><th>Issued (UTC)</th><th>Expires (UTC)</th><th>State</th><th>Projects</th><th class="w-1"><span class="visually-hidden">Actions</span></th></tr></thead>
 <tbody id="token-rows">
 {% include "fragments/token_rows.html" %}
 </tbody>
 </table>
+</div>
+</div>
 {%- endblock %}

@@ -4,14 +4,25 @@ expression: "html::normalise(&out)"
 ---
 <tr>
 <td><a href="/projects/demo">demo</a></td>
-<td><span class="muted">none</span></td>
-<td class="toolbar">
-<details class="confirm">
-<summary>Delete</summary>
-<p>Deleting the project drops its database and removes every role and token permission on it.</p>
-<form hx-delete="/admin/projects/demo" hx-target="closest tr" hx-swap="outerHTML">
-<button type="submit" class="danger">Delete demo</button>
-</form>
-</details>
-</td>
+<td class="text-secondary">none</td>
+<td><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-project-demo">Delete</button>
+<div class="modal modal-blur fade" id="delete-project-demo" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-project-demo-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-status bg-danger"></div>
+<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-project-demo-title">Delete this project?</h3>
+<div class="text-secondary">Deleting the project drops its database and removes every role and token permission on it.</div>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/admin/projects/demo" hx-target="closest tr" hx-swap="outerHTML">Delete demo</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></td>
 </tr>

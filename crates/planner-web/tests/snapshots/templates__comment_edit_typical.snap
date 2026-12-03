@@ -2,12 +2,17 @@
 source: crates/planner-web/tests/templates.rs
 expression: "html::normalise(&out)"
 ---
-<li class="comment" id="comment-1">
+<li class="list-group-item comment" id="comment-1">
 <form class="comment-form" hx-patch="/projects/demo/comments/1" hx-target="closest li" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<p class="comment-meta"><span class="badge">DECISION</span></p>
-<label for="comment-edit-1">Text</label>
-<textarea id="comment-edit-1" name="text" rows="6">Use the authorization code flow.</textarea>
-<p class="toolbar"><button type="submit">Save</button> <button type="button" class="secondary" hx-get="/projects/demo/comments/1" hx-target="closest li" hx-swap="outerHTML">Cancel</button></p>
+<div class="mb-2 comment-meta"><span class="badge bg-blue-lt">DECISION</span></div>
+<div class="mb-3">
+<label class="form-label" for="comment-edit-1">Text</label>
+<textarea class="form-control" id="comment-edit-1" name="text" rows="6">Use the authorization code flow.</textarea>
+</div>
+<div class="btn-list justify-content-end">
+<button type="button" class="btn" hx-get="/projects/demo/comments/1" hx-target="closest li" hx-swap="outerHTML">Cancel</button>
+<button type="submit" class="btn btn-primary">Save</button>
+</div>
 </form>
 </li>

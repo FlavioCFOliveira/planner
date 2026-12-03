@@ -3,20 +3,34 @@ source: crates/planner-web/tests/templates.rs
 expression: "html::normalise(&out)"
 ---
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-bs-theme="dark">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Error 400 - planner</title><link rel="stylesheet" href="/static/planner.HASH.css"></head>
-<body>
-<header class="site-header">
-<a class="brand" href="/">planner</a>
-</header>
-<main>
-<div id="errors" aria-live="polite"><div class="error" role="alert">
-<p><strong>Error 400</strong>: &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</p><ul class="field-errors"><li><span class="field">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span>: <span class="code">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span> (<span class="requirement">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span>)</li><li><span class="field">enddt</span>: The end date is earlier than the start date. (<span class="requirement">FR-SPR-017</span>)</li></ul><p><span class="code">VALIDATION_FAILED</span> (<span class="requirement">FR-SPR-017</span>)</p>
-<p class="muted">Request id: <span class="request-id">8f14e45f-ceea-467f-a8f1-9f2b3c1d0e7a</span></p>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Error 400 - planner</title><link rel="stylesheet" href="/static/tabler-1.8.0.min.HASH.css"><link rel="stylesheet" href="/static/planner.HASH.css"></head>
+<body class="border-top-wide border-primary">
+<a href="#content" class="visually-hidden-focusable skip-link">Skip to main content</a>
+<main class="page page-center" id="content">
+<div class="container-tight py-4">
+<div class="empty">
+<div class="empty-header">400</div>
+<div class="empty-subtitle w-100">
+<div id="errors" aria-live="polite"><div class="alert alert-danger" role="alert">
+<div class="alert-icon"><svg class="icon alert-icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-circle"/></svg></div>
+<div>
+<h3 class="alert-heading">Error 400</h3>
+<div class="alert-description">
+<p>&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</p><ul class="alert-list"><li><span class="field">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span>: <code class="code">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</code> (<span class="requirement">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span>)</li><li><span class="field">enddt</span>: The end date is earlier than the start date. (<span class="requirement">FR-SPR-017</span>)</li></ul><p><code class="code">VALIDATION_FAILED</code> (<span class="requirement">FR-SPR-017</span>)</p>
+<p class="text-secondary mb-0">Request id: <code class="request-id">8f14e45f-ceea-467f-a8f1-9f2b3c1d0e7a</code></p>
+</div>
+</div>
 </div></div>
+</div>
+<div class="empty-action">
+<a href="/" class="btn btn-primary"><svg class="icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-arrow-left"/></svg>Take me home</a>
+</div>
+</div>
+</div>
 </main>
 </body>
 </html>

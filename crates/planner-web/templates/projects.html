@@ -1,11 +1,25 @@
 {%- extends "layout.html" -%}
 {%- block title %}Projects - planner{% endblock -%}
+{%- block header %}
+<div class="page-header d-print-none">
+<div class="container-xl">
+<div class="row g-2 align-items-center">
+<div class="col">
+<h1 class="page-title">Projects</h1>
+</div>
+</div>
+</div>
+</div>
+{%- endblock -%}
 {%- block content %}
-<h1>Projects</h1>
-<table class="projects">
+<div class="card">
+<div class="table-responsive">
+<table class="table table-vcenter card-table">
 <thead><tr><th>Project</th><th>Role</th></tr></thead>
 <tbody>
 {% include "fragments/project_rows.html" %}
 </tbody>
 </table>
+</div>
+</div>
 {%- endblock %}

@@ -1,27 +1,32 @@
 {%- import "macros.html" as m -%}
-<section class="board-config">
+<div class="card mb-3 board-config">
 <form class="board-form" hx-patch="/projects/{{ project.name.as_str() }}/boards/{{ board.id.get() }}" hx-target="closest .board-config" hx-swap="outerHTML">
-<h2>Configure the board</h2>
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-<label for="board-config-name-{{ board.id.get() }}">Name</label>
-<input type="text" id="board-config-name-{{ board.id.get() }}" name="name" value="{{ board.name.as_str() }}">
-<h3>Columns</h3>
-<p class="muted">open</p>
-<ol class="board-config-columns" data-tag-cols>
+<div class="card-header">
+<h2 class="card-title">Configure the board</h2>
+</div>
+<div class="card-body">
+<div class="mb-3">
+<label class="form-label" for="board-config-name-{{ board.id.get() }}">Name</label>
+<input type="text" class="form-control" id="board-config-name-{{ board.id.get() }}" name="name" value="{{ board.name.as_str() }}">
+</div>
+<h3 class="card-title">Columns</h3>
+<div class="text-secondary mb-2">open</div>
+<ol class="list-group mb-2 board-config-columns" data-tag-cols>
 {%- for column in board.columns() %}
 {%- if let Some(tag_id) = column.kind.tag_id() %}
-<li><input type="hidden" name="tag" value="{{ tag_id.get() }}">{% for t in tags.tags %}{% if column.kind.tag_id().as_ref() == Some(t.id) %}{% call m::tag(t) %}{% endcall %}{% endif %}{% endfor +%} {%+ call m::tag_col_buttons() %}{% endcall %}</li>
+<li class="list-group-item d-flex align-items-center gap-2"><input type="hidden" name="tag" value="{{ tag_id.get() }}">{% for t in tags.tags %}{% if column.kind.tag_id().as_ref() == Some(t.id) %}{% call m::tag(t) %}{% endcall %}{% endif %}{% endfor %}{% call m::tag_col_buttons() %}{% endcall %}</li>
 {%- endif %}
 {%- endfor %}
 </ol>
-<p class="muted">closed</p>
+<div class="text-secondary mb-3">closed</div>
 {% call m::tag_col_add(tags.tags) %}{% endcall %}
-<p class="toolbar"><button type="submit">Save</button></p>
+</div>
+<div class="card-footer text-end">
+<button type="submit" class="btn btn-primary">Save</button>
+</div>
 </form>
-<details class="confirm">
-<summary>Delete this board</summary>
-<form hx-delete="/projects/{{ project.name.as_str() }}/boards/{{ board.id.get() }}" hx-swap="none">
-<button type="submit" class="danger">Delete</button>
-</form>
-</details>
-</section>
+<div class="card-footer">
+{% call m::confirm("board", board.id.get(), "Delete this board", "Delete this board?", "The board and its columns are deleted.") %}<button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/projects/{{ project.name.as_str() }}/boards/{{ board.id.get() }}" hx-swap="none">Delete</button>{% endcall %}
+</div>
+</div>

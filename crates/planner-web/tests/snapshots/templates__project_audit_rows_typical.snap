@@ -3,13 +3,13 @@ source: crates/planner-web/tests/templates.rs
 expression: "html::normalise(&out)"
 ---
 <tr>
-<td>2026-11-30 14:05:09 UTC</td>
+<td class="text-secondary text-nowrap">2026-11-30 14:05:09 UTC</td>
 <td><span class="user">Ana Silva</span></td>
-<td>GUI</td>
+<td class="text-secondary">GUI</td>
 <td>created work item #123</td>
 </tr><tr>
-<td>2026-11-30 14:05:09 UTC</td>
+<td class="text-secondary text-nowrap">2026-11-30 14:05:09 UTC</td>
 <td><span class="user">Rui Costa</span></td>
-<td>Ab3dEf6hIj9kLm2nOp5qRs8t</td>
+<td class="text-secondary">Ab3dEf6hIj9kLm2nOp5qRs8t</td>
 <td>modified comment #7</td>
-</tr><tr class="pager"><td colspan="4"><button type="button" class="secondary" hx-get="/projects/demo/audit" hx-vals='{"after": "2", "order": "desc"}' hx-target="closest tr" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator muted"> Loading…</span></td></tr>
+</tr><tr class="pager"><td colspan="4"><button type="button" class="btn btn-sm" hx-get="/projects/demo/audit" hx-vals='{"after": "2", "order": "desc"}' hx-target="closest tr" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator text-secondary ms-2"><span class="spinner-border spinner-border-sm" role="status"></span> Loading…</span></td></tr>

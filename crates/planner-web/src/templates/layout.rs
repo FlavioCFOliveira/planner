@@ -69,6 +69,10 @@ pub struct Layout<'a> {
 pub struct NavProject<'a> {
     /// The project of the page and the caller's rights on it (LA29).
     pub project: &'a ProjectContext,
+    /// The menu item of the page, marked active (`overview`, `workitems`, `boards`, `gantt`,
+    /// `sprints`, `releases`, `tags`, `audit`, `members`); a page that includes the template
+    /// declares it with `let section`.
+    pub section: &'a str,
 }
 
 /// `error.html`: a refusal or failure rendered as a full page (web-api.md Status mapping; LA13):

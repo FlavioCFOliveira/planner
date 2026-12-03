@@ -1,9 +1,14 @@
-<li class="comment" id="comment-{{ comment.id.get() }}">
+<li class="list-group-item comment" id="comment-{{ comment.id.get() }}">
 <form class="comment-form" hx-patch="/projects/{{ project.name.as_str() }}/comments/{{ comment.id.get() }}" hx-target="closest li" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-<p class="comment-meta"><span class="badge">{{ comment.kind().as_db_str() }}</span></p>
-<label for="comment-edit-{{ comment.id.get() }}">Text</label>
-<textarea id="comment-edit-{{ comment.id.get() }}" name="text" rows="6">{{ comment.text().as_str() }}</textarea>
-<p class="toolbar"><button type="submit">Save</button> <button type="button" class="secondary" hx-get="/projects/{{ project.name.as_str() }}/comments/{{ comment.id.get() }}" hx-target="closest li" hx-swap="outerHTML">Cancel</button></p>
+<div class="mb-2 comment-meta"><span class="badge bg-blue-lt">{{ comment.kind().as_db_str() }}</span></div>
+<div class="mb-3">
+<label class="form-label" for="comment-edit-{{ comment.id.get() }}">Text</label>
+<textarea class="form-control" id="comment-edit-{{ comment.id.get() }}" name="text" rows="6">{{ comment.text().as_str() }}</textarea>
+</div>
+<div class="btn-list justify-content-end">
+<button type="button" class="btn" hx-get="/projects/{{ project.name.as_str() }}/comments/{{ comment.id.get() }}" hx-target="closest li" hx-swap="outerHTML">Cancel</button>
+<button type="submit" class="btn btn-primary">Save</button>
+</div>
 </form>
 </li>

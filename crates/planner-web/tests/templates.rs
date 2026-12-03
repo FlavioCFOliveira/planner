@@ -31,7 +31,7 @@ use planner_web::templates::planning::{
     ReleaseFragment, ReleasesPage, SprintFragment, SprintsPage,
 };
 use planner_web::templates::projects::{MemberRow, Members, ProjectDesc, UserSearch};
-use planner_web::templates::tags::{TagRows, TagsPage};
+use planner_web::templates::tags::{TagForm, TagRows, TagsPage};
 use planner_web::templates::tokens::{TokenRow, TokenSecretFragment};
 use planner_web::templates::work_items::{
     WorkItemBlocks, WorkItemDetailPage, WorkItemForm, WorkItemList, WorkItemRow, WorkItemSummary,
@@ -650,7 +650,15 @@ fn has_photo_shows_the_photo_and_its_removal() {
                 csrf_token: CSRF,
             },
         );
-        assert_eq!(!elements(&dom, "img").is_empty(), has_photo);
+        // The photo is a Tabler avatar whose `style` names the photo URL (SE7 typed value).
+        let photo_style = format!(
+            "background-image: url(/users/{}/photo)",
+            profile.user.id.get()
+        );
+        assert_eq!(
+            with_attr(&dom, "style", &photo_style).len(),
+            usize::from(has_photo)
+        );
         assert_eq!(
             !with_attr(&dom, "hx-delete", "/profile/photo").is_empty(),
             has_photo
@@ -664,7 +672,7 @@ fn has_photo_shows_the_photo_and_its_removal() {
         };
         let dom = render("user_card", &UserCardFragment { card: &card });
         assert_eq!(
-            with_attr(&dom, "src", "/users/3/photo").len(),
+            with_attr(&dom, "style", "background-image: url(/users/3/photo)").len(),
             usize::from(has_photo)
         );
     }
@@ -1161,7 +1169,7 @@ fn the_error_fragment_shows_detail_and_fields() {
         request_id: REQUEST_ID,
     };
     let dom = render("error_fragment", &fragment);
-    let alert = with_class(&dom, "error");
+    let alert = with_class(&dom, "alert-danger");
     assert_eq!(alert.len(), 1);
     let all = text(&alert[0]);
     let items: Vec<String> = elements(&dom, "li").iter().map(text).collect();
@@ -1204,7 +1212,7 @@ fn the_error_fragment_shows_detail_and_fields() {
     };
     let dom = render("error_fragment", &conflict);
     assert_eq!(elements(&dom, "li").len(), 0);
-    let all = text(&with_class(&dom, "error")[0]);
+    let all = text(&with_class(&dom, "alert-danger")[0]);
     assert!(all.contains("The Sprint is not valid."), "{all}");
     assert!(all.contains("SPRINT_ALREADY_ACTIVE (FR-SPR-008)"), "{all}");
 
@@ -1426,7 +1434,29 @@ fn the_checks_reject_what_they_must() {
         r#"<form method="get" action="/x"><select name="sprint"></select></form>"#
     ));
     assert!(rejected("<p><script>alert(1)</script></p>"));
-    assert!(rejected(r#"<p style="color:red" onclick="x()">x</p>"#));
+    assert!(rejected(r#"<p onclick="x()">x</p>"#));
+    // SE7 (2026-12-03): a `style` attribute takes only typed values: a number or percentage, a
+    // `Color`, the photo URL of a user id; never free text.
+    assert!(!rejected(
+        r#"<span style="background-color: #A1b2C3"></span>"#
+    ));
+    assert!(!rejected(
+        r#"<div style="width: 42%; height: 1.5rem"></div>"#
+    ));
+    assert!(!rejected(
+        r#"<span style="background-image: url(/users/3/photo)"></span>"#
+    ));
+    assert!(rejected(r#"<p style="color:red">x</p>"#));
+    assert!(rejected(
+        r#"<p style="width: 1px; background: url(/x.png)">x</p>"#
+    ));
+    assert!(rejected(
+        r#"<span style="background-image: url(https://example.org/users/3/photo)"></span>"#
+    ));
+    assert!(rejected(
+        r#"<span style="background-color: #A1B2C3 !important"></span>"#
+    ));
+    assert!(rejected(r#"<span style="--x: 1"></span>"#));
     assert!(rejected("<p>2026-11-30 14:05:09</p>"));
     assert!(rejected("<p>2026-11-30T14:05:09 UTC</p>"));
     assert!(!rejected("<p>2026-11-30 14:05:09 UTC and 2026-12-01</p>"));
@@ -1442,4 +1472,61 @@ fn the_checks_reject_what_they_must() {
 #[should_panic(expected = "parse errors")]
 fn a_parse_error_fails() {
     let _ = html::parse("nested", "<form><form></form></form>");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Tag form colour (task #193; web-api.md W7, Tag colour)
+// ---------------------------------------------------------------------------------------------
+
+/// The tag forms edit the colour with a colour well, `<input type="color" class="form-control
+/// form-control-color" name="color">`, and the "No colour" checkbox `color_none` (value `1`):
+/// the create form checks it and leaves the well without a value; the edit form sets the well
+/// to the tag's colour and checks the box only for a tag without a colour. `value` is a plain
+/// optional text field (FR-TAG-002, FR-TAG-014): never `required`.
+#[test]
+fn the_tag_form_offers_the_colour_well_and_no_colour() {
+    let w = world(Variant::Typical);
+    let coloured = common::tag(7, "priority", Some("high"), Some(0x33_66_99), None);
+    let plain = common::tag(8, "backend", None, None, None);
+    for (tag, well, checked) in [
+        (None, None, true),
+        (Some(&coloured), Some("#336699"), false),
+        (Some(&plain), None, true),
+    ] {
+        let dom = render(
+            "tag_form",
+            &TagForm {
+                project: &w.project,
+                tag,
+                csrf_token: CSRF,
+            },
+        );
+        let wells = with_attr(&dom, "type", "color");
+        assert_eq!(wells.len(), 1);
+        assert_eq!(attr(&wells[0], "name").as_deref(), Some("color"));
+        assert_eq!(
+            attr(&wells[0], "class").as_deref(),
+            Some("form-control form-control-color")
+        );
+        assert_eq!(attr(&wells[0], "value").as_deref(), well, "{tag:?}");
+        assert_eq!(attr(&wells[0], "alpha"), None);
+        assert_eq!(attr(&wells[0], "colorspace"), None);
+        let boxes = with_attr(&dom, "name", "color_none");
+        assert_eq!(boxes.len(), 1);
+        assert_eq!(attr(&boxes[0], "type").as_deref(), Some("checkbox"));
+        assert_eq!(
+            attr(&boxes[0], "class").as_deref(),
+            Some("form-check-input")
+        );
+        assert_eq!(attr(&boxes[0], "value").as_deref(), Some("1"));
+        assert_eq!(attr(&boxes[0], "checked").is_some(), checked, "{tag:?}");
+        let labels: Vec<String> = with_class(&dom, "form-check")
+            .iter()
+            .map(|l| text(l).trim().to_owned())
+            .collect();
+        assert_eq!(labels, ["No colour"]);
+        let values = with_attr(&dom, "name", "value");
+        assert_eq!(values.len(), 1);
+        assert_eq!(attr(&values[0], "required"), None);
+    }
 }

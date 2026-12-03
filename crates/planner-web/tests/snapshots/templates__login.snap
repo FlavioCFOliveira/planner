@@ -3,15 +3,27 @@ source: crates/planner-web/tests/templates.rs
 expression: "html::normalise(&out)"
 ---
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-bs-theme="dark">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sign in - planner</title><link rel="stylesheet" href="/static/planner.HASH.css"></head>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Sign in - planner</title><link rel="stylesheet" href="/static/tabler-1.8.0.min.HASH.css"><link rel="stylesheet" href="/static/planner.HASH.css"></head>
 <body>
-<main class="login">
-<h1>planner</h1>
-<p><a class="button" href="/auth/login">Sign in</a></p>
+<a href="#content" class="visually-hidden-focusable skip-link">Skip to main content</a>
+<main class="page page-center" id="content">
+<div class="container container-tight py-4">
+<div class="text-center mb-4">
+<a href="/" class="navbar-brand navbar-brand-autodark">planner</a>
+</div>
+<div class="card card-md">
+<div class="card-body">
+<h1 class="h2 text-center mb-4">Sign in to planner</h1>
+<div class="form-footer">
+<a class="btn btn-primary w-100" href="/auth/login">Sign in</a>
+</div>
+</div>
+</div>
+</div>
 </main>
 </body>
 </html>

@@ -1,7 +1,18 @@
 {%- extends "layout.html" -%}
 {%- block title %}{{+ project.name.as_str() +}} - planner{% endblock -%}
-{%- block nav %}{% include "nav_project.html" %}{% endblock -%}
+{%- block nav %}{% let section = "overview" %}{% include "nav_project.html" %}{% endblock -%}
+{%- block header %}
+<div class="page-header d-print-none">
+<div class="container-xl">
+<div class="row g-2 align-items-center">
+<div class="col">
+<div class="page-pretitle">Project</div>
+<h1 class="page-title">{{ project.name.as_str() }}</h1>
+</div>
+</div>
+</div>
+</div>
+{%- endblock -%}
 {%- block content %}
-<h1>{{ project.name.as_str() }}</h1>
 {% include "fragments/project_desc.html" %}
 {%- endblock %}

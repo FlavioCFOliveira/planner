@@ -1,27 +1,27 @@
+{%- import "macros.html" as m -%}
 <tr>
 <td><a href="/projects/{{ project.name.as_str() }}/releases/{{ view.release.id.get() }}">{{ view.release.name().as_str() }}</a></td>
-<td>{% if let Some(desc) = view.release.desc() %}{{ desc.as_str() }}{% endif %}</td>
-<td>{{ view.release.plandt()|utc_date }}</td>
-<td>{% if view.release.releaseddt().is_some() %}{{ view.release.releaseddt()|utc_date }}{% else %}<span class="muted">unreleased</span>{% endif %}</td>
-<td class="toolbar">
+<td class="text-secondary">{% if let Some(desc) = view.release.desc() %}{{ desc.as_str() }}{% endif %}</td>
+<td class="text-secondary">{{ view.release.plandt()|utc_date }}</td>
+<td>{% if view.release.releaseddt().is_some() %}{{ view.release.releaseddt()|utc_date }}{% else %}<span class="badge bg-secondary-lt">unreleased</span>{% endif %}</td>
+<td>
+<div class="btn-list flex-nowrap">
 {%- if view.can_edit %}
-<button type="button" class="secondary" hx-get="/projects/{{ project.name.as_str() }}/releases/{{ view.release.id.get() }}/edit" hx-target="closest tr" hx-swap="outerHTML">Edit</button>
+<button type="button" class="btn btn-sm" hx-get="/projects/{{ project.name.as_str() }}/releases/{{ view.release.id.get() }}/edit" hx-target="closest tr" hx-swap="outerHTML">Edit</button>
 {%- endif %}
 {%- if view.can_release %}
 <form class="release-action" hx-post="/projects/{{ project.name.as_str() }}/releases/{{ view.release.id.get() }}/release" hx-target="closest tr" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-<label for="release-date-{{ view.release.id.get() }}">Release date</label>
-<input type="date" id="release-date-{{ view.release.id.get() }}" name="releaseddt">
-<button type="submit">Release</button>
+<div class="input-group input-group-sm flex-nowrap">
+<label class="input-group-text" for="release-date-{{ view.release.id.get() }}">Release date</label>
+<input type="date" class="form-control" id="release-date-{{ view.release.id.get() }}" name="releaseddt">
+<button type="submit" class="btn btn-primary">{% call m::icon("rocket", "") %}{% endcall %}Release</button>
+</div>
 </form>
 {%- endif %}
 {%- if view.can_delete %}
-<details class="confirm">
-<summary>Delete</summary>
-<form hx-delete="/projects/{{ project.name.as_str() }}/releases/{{ view.release.id.get() }}" hx-target="closest tr" hx-swap="outerHTML">
-<button type="submit" class="danger">Delete this Release</button>
-</form>
-</details>
+{% call m::confirm("release", view.release.id.get(), "Delete", "Delete this Release?", "The Release is deleted.") %}<button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/projects/{{ project.name.as_str() }}/releases/{{ view.release.id.get() }}" hx-target="closest tr" hx-swap="outerHTML">Delete this Release</button>{% endcall %}
 {%- endif %}
+</div>
 </td>
 </tr>

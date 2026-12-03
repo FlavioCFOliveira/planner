@@ -4,15 +4,13 @@ expression: "html::normalise(&out)"
 ---
 <form class="comment-form" hx-post="/projects/demo/workitems/1/comments" hx-target="#comment-list" hx-swap="beforeend">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<label for="comment-kind">Type</label>
-<select id="comment-kind" name="kind">
+<div class="mb-3">
+<label class="form-label" for="comment-kind">Type</label>
+<select class="form-select" id="comment-kind" name="kind">
 <option value="">Choose a type</option><option value="HYPOTHESIS">HYPOTHESIS</option><option value="TEST">TEST</option><option value="FINDING">FINDING</option><option value="DECISION">DECISION</option><option value="PROGRESS">PROGRESS</option><option value="UPDATE">UPDATE</option><option value="NOTE">NOTE</option><option value="QUESTION">QUESTION</option><option value="FOLLOW-UP">FOLLOW-UP</option><option value="BLOCKER">BLOCKER</option><option value="HANDOFF">HANDOFF</option><option value="ASSUMPTION">ASSUMPTION</option><option value="RISK">RISK</option><option value="REVIEW">REVIEW</option><option value="DEBT">DEBT</option></select>
-<label for="comment-text">Text</label>
-<textarea id="comment-text" name="text" rows="6"></textarea>
-<p class="toolbar"><button type="submit">Add comment</button></p>
-<details class="help">
+<details class="form-hint mt-2">
 <summary>Comment types</summary>
-<dl><dt>HYPOTHESIS</dt>
+<dl class="mb-0"><dt>HYPOTHESIS</dt>
 <dd>Something to verify or evaluate: a probable explanation, or a proposed approach not yet validated. It always requires a decision, even if that decision is to do nothing.</dd><dt>TEST</dt>
 <dd>Result of tests that were run: what happened and how (for example, all unit tests passed with no failures, or 7 of 100 tests passed, with the errors detailed).</dd><dt>FINDING</dt>
 <dd>A fact observed or discovered during the work, backed by evidence (from a TEST, investigation, reading code, and so on).</dd><dt>DECISION</dt>
@@ -29,4 +27,12 @@ expression: "html::normalise(&out)"
 <dd>Result of a review of the Work Item&#39;s work (code, design, documentation): what was reviewed, observations, and verdict (approved or changes requested).</dd><dt>DEBT</dt>
 <dd>Existing technical debt identified while working on the Work Item; it may give rise to a Refactoring.</dd></dl>
 </details>
+</div>
+<div class="mb-3">
+<label class="form-label" for="comment-text">Text</label>
+<textarea class="form-control" id="comment-text" name="text" rows="6"></textarea>
+</div>
+<div class="text-end">
+<button type="submit" class="btn btn-primary">Add comment</button>
+</div>
 </form>

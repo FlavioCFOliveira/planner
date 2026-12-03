@@ -2,8 +2,16 @@
 source: crates/planner-web/tests/templates.rs
 expression: "html::normalise(&out)"
 ---
-<li class="card" data-wiid="10">
-<p><a href="/projects/demo/workitems/10">#10</a> <span class="badge">feature</span></p>
-<p class="card-title">Sign-in with the identity provider</p><p class="tags"><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#D63A2F"/></svg>bug</span><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#007ACC"/></svg>priority::high</span></p></li><li class="card" data-wiid="11">
-<p><a href="/projects/demo/workitems/11">#11</a> <span class="badge">userstory</span></p>
-<p class="card-title">As a user I can see my projects</p></li><li class="pager"><button type="button" class="secondary" hx-get="/projects/demo/boards/1/columns/1/cards?sprint=2" hx-vals='{"after": "11"}' hx-target="closest li" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator muted"> Loading…</span></li>
+<li class="col-12" data-wiid="10">
+<div class="card card-sm">
+<div class="card-body">
+<div class="d-flex align-items-center gap-2 mb-1"><a href="/projects/demo/workitems/10">#10</a> <span class="badge">feature</span></div>
+<h3 class="card-title mb-0">Sign-in with the identity provider</h3><div class="tag-list mt-2"><span class="tag"><span class="badge badge-dot" style="background-color: #D63A2F"></span>bug</span><span class="tag"><span class="badge badge-dot" style="background-color: #007ACC"></span>priority::high</span></div></div>
+</div>
+</li><li class="col-12" data-wiid="11">
+<div class="card card-sm">
+<div class="card-body">
+<div class="d-flex align-items-center gap-2 mb-1"><a href="/projects/demo/workitems/11">#11</a> <span class="badge">userstory</span></div>
+<h3 class="card-title mb-0">As a user I can see my projects</h3></div>
+</div>
+</li><li class="col-12 pager"><button type="button" class="btn btn-sm" hx-get="/projects/demo/boards/1/columns/1/cards?sprint=2" hx-vals='{"after": "11"}' hx-target="closest li" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator text-secondary ms-2"><span class="spinner-border spinner-border-sm" role="status"></span> Loading…</span></li>

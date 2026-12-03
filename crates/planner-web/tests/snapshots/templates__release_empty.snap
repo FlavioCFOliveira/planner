@@ -4,8 +4,10 @@ expression: "html::normalise(&out)"
 ---
 <tr>
 <td><a href="/projects/demo/releases/1">R</a></td>
-<td></td>
-<td></td>
+<td class="text-secondary"></td>
+<td class="text-secondary"></td>
 <td>2026-11-30</td>
-<td class="toolbar"></td>
+<td>
+<div class="btn-list flex-nowrap"></div>
+</td>
 </tr>
