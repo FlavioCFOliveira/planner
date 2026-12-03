@@ -1775,6 +1775,222 @@ async fn fr_view_006_017_sprints_and_releases_drawn_whatever_the_filters() {
 }
 
 // =============================================================================================
+// Views: Work Item tree (business-outputs.md; FR-VIEW-019…027, BR-VIEW-001, BR-VIEW-002)
+// =============================================================================================
+
+/// A node as `(id, depth, progress as (closed, total))`.
+type TreeRow = (u32, u8, Option<(u32, u32)>);
+
+fn tree_rows(nodes: &[planner_business_contracts::dto::WorkItemTreeNode]) -> Vec<TreeRow> {
+    nodes
+        .iter()
+        .map(|n| {
+            (
+                n.id.get(),
+                n.depth,
+                n.progress.map(|pr| (pr.closed, pr.total)),
+            )
+        })
+        .collect()
+}
+
+impl Proj {
+    async fn tree(&self) -> planner_business_contracts::dto::WorkItemTree {
+        self.w
+            .views()
+            .work_item_tree(&self.viewer_c(), self.name)
+            .await
+            .expect("work item tree")
+    }
+
+    async fn child(&self, kind: &str, title: &str, parent: u32) -> u32 {
+        self.wi_with(kind, title, |i| i.parent = Some(parent)).await
+    }
+}
+
+#[tokio::test]
+async fn fr_view_021_023_025_epic_subtree_counts_hidden_closed_tasks() {
+    let p = Proj::new().await;
+    let epic = p.wi("epic", "Epic").await;
+    let feature = p.child("feature", "Feature", epic).await;
+    let story = p.child("userstory", "Story", feature).await;
+    let t4 = p.child("task", "T4", story).await;
+    let t5 = p.child("task", "T5", story).await;
+    let t6 = p.child("task", "T6", story).await;
+    p.close(t4).await;
+    let tree = p.tree().await;
+    assert_eq!(
+        tree_rows(&tree.roots),
+        vec![
+            (epic, 0, Some((1, 3))),
+            (feature, 1, Some((1, 3))),
+            (story, 2, Some((1, 3))),
+            (t5, 3, None),
+            (t6, 3, None),
+        ],
+        "FR-VIEW-021: closed #4 hidden but counted; BR-VIEW-002: no progress on a Task"
+    );
+    assert_eq!(tree.no_parent, Vec::new(), "FR-VIEW-022: no group");
+    let first = &tree.roots[0];
+    assert_eq!(
+        (first.kind, first.title.as_str()),
+        (planner_domain::enums::WorkItemKind::Epic, "Epic")
+    );
+}
+
+#[tokio::test]
+async fn fr_view_025_defect_and_spike_progress() {
+    let p = Proj::new().await;
+    let defect = p.wi("defect", "Defect").await;
+    let t11 = p.child("task", "T11", defect).await;
+    let t12 = p.child("task", "T12", defect).await;
+    p.close(t12).await;
+    let spike = p.wi("spike", "Spike").await;
+    let tree = p.tree().await;
+    assert_eq!(
+        tree_rows(&tree.roots),
+        vec![(defect, 0, Some((1, 2))), (t11, 1, None), (spike, 0, None)]
+    );
+}
+
+#[tokio::test]
+async fn fr_view_022_root_order_epics_then_defects_refactorings_spikes_by_id() {
+    let p = Proj::new().await;
+    let spike = p.wi("spike", "Spike").await;
+    let defect = p.wi("defect", "Defect").await;
+    let epic_a = p.wi("epic", "Epic A").await;
+    let refactoring = p.wi("refactoring", "Refactoring").await;
+    let epic_b = p.wi("epic", "Epic B").await;
+    let defect_b = p.wi("defect", "Defect B").await;
+    let ids: Vec<u32> = p.tree().await.roots.iter().map(|n| n.id.get()).collect();
+    assert_eq!(
+        ids,
+        vec![epic_a, epic_b, spike, defect, refactoring, defect_b]
+    );
+}
+
+#[tokio::test]
+async fn fr_view_022_no_parent_group_after_the_roots() {
+    let p = Proj::new().await;
+    let feature = p.wi("feature", "Feature").await;
+    let story = p.child("userstory", "Story", feature).await;
+    let lone_story = p.wi("userstory", "Lone story").await;
+    let lone_task = p.wi("task", "Lone task").await;
+    let epic = p.wi("epic", "Epic").await;
+    let tree = p.tree().await;
+    assert_eq!(tree_rows(&tree.roots), vec![(epic, 0, None)]);
+    assert_eq!(
+        tree_rows(&tree.no_parent),
+        vec![
+            (feature, 0, None),
+            (story, 1, None),
+            (lone_story, 0, None),
+            (lone_task, 0, None),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn fr_view_025_026_story_with_only_closed_tasks_has_no_child_node() {
+    let p = Proj::new().await;
+    let story = p.wi("userstory", "Story").await;
+    let t41 = p.child("task", "T41", story).await;
+    let t42 = p.child("task", "T42", story).await;
+    p.close(t41).await;
+    p.close(t42).await;
+    let tree = p.tree().await;
+    assert_eq!(tree_rows(&tree.no_parent), vec![(story, 0, Some((2, 2)))]);
+}
+
+#[tokio::test]
+async fn fr_view_021_closed_and_issue_items_are_never_nodes() {
+    let p = Proj::new().await;
+    let epic = p.wi("epic", "Closed epic").await;
+    let feature = p.child("feature", "Closed feature", epic).await;
+    p.close(feature).await;
+    p.close(epic).await;
+    let story = p.wi("userstory", "Story").await;
+    let task = p.child("task", "Task", story).await;
+    let issue = p.wi("issue", "Issue").await;
+    p.block(issue, task).await;
+    let tree = p.tree().await;
+    assert_eq!(tree.roots, Vec::new());
+    assert_eq!(
+        tree_rows(&tree.no_parent),
+        vec![(story, 0, Some((0, 1))), (task, 1, None)]
+    );
+}
+
+#[tokio::test]
+async fn fr_view_023_025_child_below_parent_by_id_and_tasks_under_closed_stories() {
+    let p = Proj::new().await;
+    // A child whose id is lower than its parent's.
+    let story_low = p.wi("userstory", "Low story").await;
+    let epic = p.wi("epic", "Epic").await;
+    let feature = p.child("feature", "Feature", epic).await;
+    p.w.work_items_unit()
+        .update_work_item(
+            &p.member_c(),
+            p.name,
+            story_low,
+            &WorkItemPatch {
+                parent: Some(Some(feature)),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("reparent");
+    // A closed User Story whose Tasks are closed still counts for its open ancestors.
+    let story_closed = p.child("userstory", "Closed story", feature).await;
+    let done = p.child("task", "Done", story_closed).await;
+    p.close(done).await;
+    p.close(story_closed).await;
+    let open_task = p.child("task", "Open", story_low).await;
+    let story_high = p.child("userstory", "High story", feature).await;
+    let tree = p.tree().await;
+    assert_eq!(
+        tree_rows(&tree.roots),
+        vec![
+            (epic, 0, Some((1, 2))),
+            (feature, 1, Some((1, 2))),
+            (story_low, 2, Some((0, 1))),
+            (open_task, 3, None),
+            (story_high, 2, None),
+        ]
+    );
+    assert_eq!(tree.no_parent, Vec::new());
+}
+
+#[tokio::test]
+async fn fr_view_027_empty_tree_and_fr_view_020_access() {
+    let p = Proj::new().await;
+    let empty = p.tree().await;
+    assert_eq!((empty.roots.len(), empty.no_parent.len()), (0, 0));
+    let epic = p.wi("epic", "Closed epic").await;
+    p.close(epic).await;
+    p.wi("issue", "Issue").await;
+    let tree = p.tree().await;
+    assert_eq!(
+        (tree.roots.len(), tree.no_parent.len()),
+        (0, 0),
+        "FR-VIEW-027: only an Issue and a closed Epic"
+    );
+    let spike = p.wi("spike", "Spike").await;
+    for caller in [p.member_c(), p.owner_c(), p.admin_c()] {
+        let tree =
+            p.w.views()
+                .work_item_tree(&caller, p.name)
+                .await
+                .expect("served");
+        assert_eq!(tree_rows(&tree.roots), vec![(spike, 0, None)]);
+    }
+    assert_code(
+        p.w.views().work_item_tree(&p.outsider_c(), p.name).await,
+        Code::NotFound,
+    );
+}
+
+// =============================================================================================
 // Audit (audit.md; FR-AUD-010…012)
 // =============================================================================================
 

@@ -5,7 +5,7 @@
 //! |-------|---------|----------|
 //! | `/` | GET | page: the readable projects (paged) |
 //! | `/projects` | GET | the page of `/` |
-//! | `/projects/{p}` | GET, PATCH (`desc`) | page: project with `desc` / fragment: `desc` |
+//! | `/projects/{p}` | GET, PATCH (`desc`) | page: the Overview, project with `desc` and the Work Item tree / fragment: `desc` |
 //! | `/projects/{p}/edit` | GET | fragment: `desc` form |
 //! | `/projects/{p}/members` | GET, POST (`user`, `role`) | page: members (paged) / fragment: member row |
 //! | `/projects/{p}/members/{user_id}` | PATCH (`role`), DELETE | fragment: member row / empty |
@@ -18,6 +18,7 @@ use planner_business_contracts::dto::{MemberPatch, NewMemberInput, ProjectSettin
 use planner_business_contracts::services::access::IAccessService;
 use planner_business_contracts::services::projects::IProjectService;
 use planner_business_contracts::services::registry::IServices;
+use planner_business_contracts::services::views::IViewService;
 
 use super::extract::{Web, WebPath, WebQuery, WebResult, WebState, Write, paged};
 use super::render::{empty, fragment, page};
@@ -70,10 +71,14 @@ async fn projects<S: IServices>(web: Web<S>, WebQuery(query): WebQuery) -> WebRe
     }))
 }
 
-/// `GET /projects/{p}`: the project page with its description.
+/// `GET /projects/{p}`: the Overview page, with the description and the Work Item tree
+/// (FR-PRJ-010, FR-VIEW-019…027).
 async fn project<S: IServices>(web: Web<S>, WebPath(p): WebPath<String>) -> WebResult {
     let settings = web
         .run(web.services.projects().get_settings(&web.caller, &p))
+        .await?;
+    let tree = web
+        .run(web.services.views().work_item_tree(&web.caller, &p))
         .await?;
     let project = web.project(&p).await?;
     Ok(page(
@@ -82,6 +87,7 @@ async fn project<S: IServices>(web: Web<S>, WebPath(p): WebPath<String>) -> WebR
             caller: &web.ctx,
             project: &project,
             settings: &settings,
+            tree: &tree,
         },
     ))
 }

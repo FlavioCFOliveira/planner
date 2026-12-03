@@ -1,10 +1,11 @@
 //! `IViewService`: contract of the views business unit (layered-architecture.md#business-units).
 //!
 //! functional-spec/project-views.md: the Gantt view model, and the
-//! unpaged `FilterOptions` and `TagOptions` (business-outputs.md, Sprints and Releases).
+//! unpaged `FilterOptions` and `TagOptions` (business-outputs.md, Sprints and Releases), and the
+//! Work Item tree of the Overview page (business-outputs.md, Work Item tree).
 
 use crate::caller::Caller;
-use crate::dto::{FilterInput, FilterOptions, GanttView, TagOptions};
+use crate::dto::{FilterInput, FilterOptions, GanttView, TagOptions, WorkItemTree};
 use crate::error::BusinessError;
 
 /// The views unit (layered-architecture.md, Business units). Every operation needs `read`.
@@ -34,4 +35,13 @@ pub trait IViewService: Send + Sync {
         caller: &Caller,
         project: &str,
     ) -> impl Future<Output = Result<TagOptions, BusinessError>> + Send;
+
+    /// The Work Item tree of the project Overview page: open non-Issue Work Items, with the
+    /// progress of their descendant Tasks (FR-VIEW-019…027, BR-VIEW-001, BR-VIEW-002;
+    /// business-outputs.md, Work Item tree). WEBSITE only: `GET /projects/{p}`.
+    fn work_item_tree(
+        &self,
+        caller: &Caller,
+        project: &str,
+    ) -> impl Future<Output = Result<WorkItemTree, BusinessError>> + Send;
 }

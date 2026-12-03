@@ -180,6 +180,61 @@
   background-color: #262626;
 }
 
+/* ---- Overview Work Item tree (architecture.md, Overview Work Item tree; FR-VIEW-019…027).
+   Nested lists, one level per 1.5rem; each nested item draws a vertical line (::before) and an
+   elbow to its node (::after) in Tabler's border colour; the last child's line ends at its
+   elbow. Nodes with children are native <details>/<summary>, so no script is needed. ---- */
+
+.planner-tree,
+.planner-tree ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.planner-tree ul {
+  padding-left: 1.5rem;
+}
+
+.planner-tree li {
+  position: relative;
+  padding-top: 0.25rem;
+}
+
+.planner-tree ul > li::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -0.75rem;
+  border-left: var(--tblr-border-width) solid var(--tblr-border-color);
+}
+
+.planner-tree ul > li:last-child::before {
+  bottom: auto;
+  height: 0.9375rem;
+}
+
+.planner-tree ul > li::after {
+  content: "";
+  position: absolute;
+  top: 0.9375rem;
+  left: -0.75rem;
+  width: 0.5rem;
+  border-top: var(--tblr-border-width) solid var(--tblr-border-color);
+}
+
+.planner-tree-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  vertical-align: middle;
+}
+
+.planner-tree-progress .progress {
+  width: 5rem;
+}
+
 /* ---- Tabler data: icon overrides ------------------------------------------------------
    architecture.md, Tabler CSS icon overrides (TOQ-043). SE7 admits no data: URL, and
    tabler.min.css 1.8.0 has 32 declarations with a data:image/svg+xml URL. Each rule below

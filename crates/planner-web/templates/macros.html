@@ -112,3 +112,29 @@
 </div>
 </div>
 {%- endmacro -%}
+
+{#- One node of the Overview Work Item tree (FR-VIEW-024, FR-VIEW-025; architecture.md,
+    Overview Work Item tree): kind badge, `#id`, title linking to the Work Item, then the
+    progress of its descendant Tasks when it has any. Phrasing content only, since it goes in a
+    `summary`. `p` is the project name. -#}
+{%- macro tree_node(p, node) -%}
+<span class="badge">{{ node.kind.as_db_str() }}</span> <span class="text-secondary">#{{ node.id.get() }}</span> <a href="/projects/{{ p.as_str() }}/workitems/{{ node.id.get() }}">{{ node.title.as_str() }}</a>
+{%- if let Some(progress) = node.progress %}
+{%- let n = crate::templates::overview::percent(progress) +%} <span class="planner-tree-progress"><span class="text-secondary">{{ progress.closed }}/{{ progress.total }}</span><span class="progress progress-sm"><span class="progress-bar" style="width:{{ n }}%" role="progressbar" aria-valuenow="{{ n }}" aria-valuemin="0" aria-valuemax="100" aria-label="{{ n }}% Complete"><span class="visually-hidden">{{ n }}% Complete</span></span></span></span>
+{%- endif %}
+{%- endmacro -%}
+
+{#- A pre-order list of Work Item tree nodes (business-outputs.md, Work Item tree), one loop and
+    no recursion: a node with a child node opens `<li><details><summary>…</summary><ul>`, open
+    on the load when `top_open` and it is a depth-0 node (FR-VIEW-026); a node without one is a
+    plain item, after which the levels that end are closed. `p` is the project name. -#}
+{%- macro tree_nodes(p, nodes, top_open) -%}
+{%- for node in nodes %}
+{%- if crate::templates::overview::has_children(nodes, loop.index0) %}
+<li><details{% if top_open && node.depth == 0 +%} open{% endif %}><summary>{% call tree_node(p, node) %}{% endcall %}</summary><ul>
+{%- else %}
+<li><span class="planner-tree-node">{% call tree_node(p, node) %}{% endcall %}</span></li>
+{%- for _ in 0..crate::templates::overview::closes(nodes, loop.index0) %}</ul></details></li>{% endfor %}
+{%- endif %}
+{%- endfor %}
+{%- endmacro -%}

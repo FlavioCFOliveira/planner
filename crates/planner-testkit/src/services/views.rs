@@ -1,7 +1,9 @@
 //! Fake of `IViewService`.
 
 use planner_business_contracts::caller::Caller;
-use planner_business_contracts::dto::{FilterInput, FilterOptions, GanttView, TagOptions};
+use planner_business_contracts::dto::{
+    FilterInput, FilterOptions, GanttView, TagOptions, WorkItemTree,
+};
 use planner_business_contracts::error::BusinessError;
 use planner_business_contracts::services::views::IViewService;
 
@@ -17,5 +19,6 @@ fake_service! {
         ) -> GanttView;
         fn filter_options(caller: &Caller => Caller, project: &str => String) -> FilterOptions;
         fn tag_options(caller: &Caller => Caller, project: &str => String) -> TagOptions;
+        fn work_item_tree(caller: &Caller => Caller, project: &str => String) -> WorkItemTree;
     }
 }

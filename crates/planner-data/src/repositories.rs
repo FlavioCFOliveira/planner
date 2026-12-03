@@ -23,7 +23,7 @@ use planner_domain::ids::{
 };
 use planner_domain::time::UtcDateTime;
 use planner_domain::values::{
-    IdpSubject, PhotoKey, ProjectName, SessionIdHash, TagName, TagValue, TokenSecretHash,
+    IdpSubject, PhotoKey, ProjectName, SessionIdHash, TagName, TagValue, Title, TokenSecretHash,
 };
 
 use crate::backend::IDataBackend;
@@ -426,6 +426,24 @@ pub struct WorkItemFilter {
     pub open_only: bool,
 }
 
+/// One row of the Work Item outline, the only read of the Work Item tree
+/// (layered-architecture.md Work Item outline; FR-VIEW-021…025): a fact row (R4), not an
+/// entity, read by [`IWorkItemRepository::list_outline`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkItemOutline {
+    /// The Work Item id.
+    pub id: WorkItemId,
+    /// The kind; never [`WorkItemKind::Issue`].
+    pub kind: WorkItemKind,
+    /// The parent Work Item id, as stored.
+    pub parent: Option<WorkItemId>,
+    /// Whether the Work Item is closed (`closeddt` set).
+    pub closed: bool,
+    /// The title of an open Work Item; `None` when closed, since closed Work Items are never
+    /// shown (FR-VIEW-021).
+    pub title: Option<Title>,
+}
+
 /// Repository of `planner_<project>`.`work_items` (R C U D).
 pub trait IWorkItemRepository<B: IDataBackend>:
     IRepository<Scope = ProjectName, Id = WorkItemId, Entity = WorkItem, Filter = WorkItemFilter>
@@ -472,6 +490,15 @@ pub trait IWorkItemRepository<B: IDataBackend>:
         project: &ProjectName,
         filter: &WorkItemFilter,
     ) -> impl Future<Output = Result<Vec<WorkItem>, DataError>> + Send;
+
+    /// The outline of every non-Issue Work Item, open and closed, in ascending id, unpaginated:
+    /// one primary-key scan for the Work Item tree (layered-architecture.md Work Item outline;
+    /// FR-VIEW-021…025). The title is read for open rows only.
+    fn list_outline(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        project: &ProjectName,
+    ) -> impl Future<Output = Result<Vec<WorkItemOutline>, DataError>> + Send;
 
     /// Clears `parent_id` and `parent_kind` of every child of `parent` (FR-WI-021,
     /// data-integrity-and-concurrency.md Work Item deletion step 3).

@@ -9,6 +9,7 @@
 use askama::Template;
 use planner_business_contracts::dto::{
     CallerContext, ProjectContext, ProjectMember, ReadableProject, ResultPage, UserSearchResult,
+    WorkItemTree,
 };
 use planner_domain::entities::ProjectSettings;
 use planner_domain::ids::{ProjectId, ProjectRoleId};
@@ -33,7 +34,9 @@ pub struct ProjectRows<'a> {
     pub page: &'a ResultPage<ReadableProject, ProjectId>,
 }
 
-/// `project.html`: the project page, its name and description (FR-PRJ-010).
+/// `project.html`: the project Overview page, its name and description (FR-PRJ-010), then the
+/// Work Item tree card, or "No open Work Items" when the tree is empty (FR-VIEW-019…027;
+/// architecture.md, Overview Work Item tree).
 #[derive(Debug, Template)]
 #[template(path = "project.html")]
 pub struct ProjectPage<'a> {
@@ -43,6 +46,8 @@ pub struct ProjectPage<'a> {
     pub project: &'a ProjectContext,
     /// The project settings: `desc`.
     pub settings: &'a ProjectSettings,
+    /// The Work Item tree.
+    pub tree: &'a WorkItemTree,
 }
 
 /// `fragments/project_desc.html`: the description block, the response to `PATCH /projects/{p}`;

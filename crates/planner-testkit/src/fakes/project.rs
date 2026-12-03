@@ -15,14 +15,14 @@ use planner_data::repositories::{
     ICommentRepository, IProjectAuditLogRepository, IProjectSettingsRepository, IReleaseRepository,
     ISprintRepository, ITagRepository, IWorkItemRepository, IWorkItemTagRepository,
     ProjectAuditLogFilter, ProjectSettingsFilter, ReleaseFilter, SprintFilter, TagFilter,
-    WorkItemFilter, WorkItemTagFilter,
+    WorkItemFilter, WorkItemOutline, WorkItemTagFilter,
 };
 use planner_domain::entities::{
     AuditEntry, Blocking, BlockingKey, Board, BoardCard, BoardCardKey, BoardColumn, Comment,
     NewAuditEntry, NewBoard, NewBoardColumn, NewComment, NewRelease, NewSprint, NewTag,
     NewWorkItem, ProjectSettings, Release, Sprint, Tag, WorkItem, WorkItemTag, WorkItemTagKey,
 };
-use planner_domain::enums::{BoardColumnKind, ProjectAuditEntity, SprintState};
+use planner_domain::enums::{BoardColumnKind, ProjectAuditEntity, SprintState, WorkItemKind};
 use planner_domain::ids::{
     AuditEntryId, BoardColumnId, BoardId, CommentId, ReleaseId, SprintId, TagId, WorkItemId,
 };
@@ -630,6 +630,33 @@ impl IWorkItemRepository<FakeBackend> for FakeWorkItemRepository {
                 .values()
                 .filter(|w| work_item_matches(w, filter))
                 .cloned()
+                .collect())
+        })
+    }
+
+    async fn list_outline(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+    ) -> Result<Vec<WorkItemOutline>, DataError> {
+        self.faults.check()?;
+        self.data.read(tx, |state| {
+            Ok(state
+                .project(project)?
+                .work_items
+                .rows
+                .values()
+                .filter(|w| w.kind() != WorkItemKind::Issue)
+                .map(|w| {
+                    let closed = w.closeddt().is_some();
+                    WorkItemOutline {
+                        id: w.id,
+                        kind: w.kind(),
+                        parent: w.parent().map(|p| p.id),
+                        closed,
+                        title: (!closed).then(|| w.title.clone()),
+                    }
+                })
                 .collect())
         })
     }

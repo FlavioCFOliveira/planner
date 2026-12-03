@@ -37,7 +37,7 @@ macro_rules! every_template {
             user_card, false => |w| t::identity::UserCardFragment { card: &w.user_card };
             projects, true => |w| t::projects::Projects { caller: &w.caller, page: &w.projects };
             project_rows, false => |w| t::projects::ProjectRows { page: &w.projects };
-            project_page, true => |w| t::projects::ProjectPage { caller: &w.caller, project: &w.project, settings: &w.settings };
+            project_page, true => |w| t::projects::ProjectPage { caller: &w.caller, project: &w.project, settings: &w.settings, tree: &w.tree };
             project_desc, true => |w| t::projects::ProjectDesc { project: &w.project, settings: &w.settings };
             project_desc_form, true => |w| t::projects::ProjectDescForm { project: &w.project, settings: &w.settings, csrf_token: $crate::common::CSRF };
             members, true => |w| t::projects::Members { caller: &w.caller, project: &w.project, page: &w.members };

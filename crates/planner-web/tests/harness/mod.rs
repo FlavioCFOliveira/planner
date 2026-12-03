@@ -601,6 +601,7 @@ pub fn script_all(s: &FakeServices, w: &World) {
     v.gantt.set_default(Ok(w.gantt.clone()));
     v.filter_options.set_default(Ok(w.options.clone()));
     v.tag_options.set_default(Ok(w.tag_options.clone()));
+    v.work_item_tree.set_default(Ok(w.tree.clone()));
 
     let au = s.audit();
     au.project_audit.set_default(Ok(w.project_audit.clone()));

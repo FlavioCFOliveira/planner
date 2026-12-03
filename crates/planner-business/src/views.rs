@@ -1,6 +1,7 @@
-//! The `Views` unit: the Gantt view model, and the unpaged `FilterOptions` and `TagOptions`
-//! (layered-architecture.md, Business units; project-views.md; business-outputs.md, Gantt view
-//! model, Sprints and Releases).
+//! The `Views` unit: the Gantt view model, the unpaged `FilterOptions` and `TagOptions`, and the
+//! Work Item tree of the Overview page (layered-architecture.md, Business units;
+//! project-views.md; business-outputs.md, Gantt view model, Sprints and Releases, Work Item
+//! tree).
 //!
 //! Every operation is a read that decides nothing, so it runs with plain reads after the plain
 //! permission check (layered-architecture.md, Transactions). The Gantt geometry is computed
@@ -12,14 +13,16 @@ use std::sync::Arc;
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
     FilterInput, FilterOptions, GanttAxis, GanttHistory, GanttLabel, GanttRelease, GanttRow,
-    GanttSpan, GanttSprint, GanttView, ReleaseOption, SprintOption, TagOptions,
+    GanttSpan, GanttSprint, GanttView, ReleaseOption, SprintOption, TagOptions, TaskProgress,
+    WorkItemTree, WorkItemTreeNode,
 };
 use planner_business_contracts::error::BusinessError;
 use planner_business_contracts::services::views::IViewService;
 use planner_data::backend::IDataBackend;
-use planner_data::repositories::{TagFilter, WorkItemFilter};
+use planner_data::repositories::{TagFilter, WorkItemFilter, WorkItemOutline};
 use planner_data::source::IDataSource;
 use planner_domain::entities::{Release, Sprint, WorkItem};
+use planner_domain::enums::WorkItemKind;
 use planner_domain::ids::{ReleaseId, SprintId, WorkItemId};
 use planner_domain::time::{UtcDate, UtcDateTime};
 use planner_domain::values::Title;
@@ -29,7 +32,7 @@ use crate::internal::calls;
 use crate::internal::clock::IClock;
 use crate::internal::permission::Need;
 use crate::internal::plumbing::project::tags;
-use crate::internal::refusal::from_op;
+use crate::internal::refusal::{self, from_op};
 use crate::internal::repositories::{ICentralRepositories, IProjectRepositories};
 use crate::internal::unit::{ProjectDeps, all_pages};
 
@@ -141,6 +144,21 @@ where
         .await
         .map_err(from_op)?;
         Ok(TagOptions { tags })
+    }
+
+    async fn work_item_tree(
+        &self,
+        caller: &Caller,
+        project: &str,
+    ) -> Result<WorkItemTree, BusinessError> {
+        let grant = self.deps.check_read(caller, project, Need::Read).await?;
+        let rows = calls::work_item_outline::<B, P::WorkItems>(
+            self.deps.project.work_items(),
+            grant.project.name(),
+        )
+        .await
+        .map_err(from_op)?;
+        work_item_tree(&rows).map_err(refusal::internal)
     }
 }
 
@@ -366,5 +384,276 @@ fn gantt_view(
                 released: r.releaseddt().map(|d| offset(d.get())),
             })
             .collect(),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Work Item tree
+// ---------------------------------------------------------------------------------------------
+
+/// The longest parent chain: Task → User Story → Feature → Epic (`ck_work_items_hierarchy`).
+const MAX_LINKS: u8 = 3;
+
+/// True for the kinds whose open Work Items are root nodes (FR-VIEW-022 items 1–2); they never
+/// have a parent (BR-WI-016).
+const fn is_root_kind(kind: WorkItemKind) -> bool {
+    matches!(
+        kind,
+        WorkItemKind::Epic | WorkItemKind::Defect | WorkItemKind::Refactoring | WorkItemKind::Spike
+    )
+}
+
+/// The Work Item tree of the outline `rows`, every non-Issue Work Item, open and closed, in
+/// ascending `id` (business-outputs.md, Work Item tree; FR-VIEW-021…025, BR-VIEW-001,
+/// BR-VIEW-002).
+///
+/// Parents are found by binary search in the rows; each Task adds itself to the counts of its
+/// at most 3 ancestors, closed ones included; children are kept in ascending `id` in one flat
+/// adjacency array; each list is emitted in pre-order with an explicit stack. Linear in the rows
+/// but for the binary searches.
+///
+/// # Errors
+///
+/// The defect found, when the rows break a guarantee of the outline read: ids not strictly
+/// ascending, a parent absent from the rows, a root kind with a parent, an open child of a
+/// closed parent (BR-VIEW-001), a parent chain longer than 3 links, or an open row without a
+/// title.
+fn work_item_tree(rows: &[WorkItemOutline]) -> Result<WorkItemTree, &'static str> {
+    let outline = Outline::new(rows)?;
+    let roots = outline.preorder(outline.top(|k| k == WorkItemKind::Epic).chain(outline.top(
+        |k| {
+            matches!(
+                k,
+                WorkItemKind::Defect | WorkItemKind::Refactoring | WorkItemKind::Spike
+            )
+        },
+    )))?;
+    let no_parent = outline.preorder(outline.top(|k| {
+        matches!(
+            k,
+            WorkItemKind::Feature | WorkItemKind::UserStory | WorkItemKind::Task
+        )
+    }))?;
+    Ok(WorkItemTree { roots, no_parent })
+}
+
+/// The outline rows with, for each row by index, its parent's index, its Task counts and its
+/// open children.
+struct Outline<'a> {
+    rows: &'a [WorkItemOutline],
+    parents: Vec<Option<usize>>,
+    progress: Vec<TaskProgress>,
+    /// `starts[i]..starts[i + 1]` is the range of row `i`'s open children in `children`.
+    starts: Vec<usize>,
+    children: Vec<usize>,
+}
+
+impl<'a> Outline<'a> {
+    fn new(rows: &'a [WorkItemOutline]) -> Result<Self, &'static str> {
+        if !rows.is_sorted_by(|a, b| a.id < b.id) {
+            return Err("work item outline not in strictly ascending id");
+        }
+        let parents = rows
+            .iter()
+            .map(|row| {
+                row.parent
+                    .map(|parent| {
+                        rows.binary_search_by_key(&parent, |r| r.id)
+                            .map_err(|_| "work item outline parent absent")
+                    })
+                    .transpose()
+            })
+            .collect::<Result<Vec<Option<usize>>, _>>()?;
+        let progress = task_progress(rows, &parents)?;
+        let (starts, children) = open_children(rows, &parents)?;
+        Ok(Self {
+            rows,
+            parents,
+            progress,
+            starts,
+            children,
+        })
+    }
+
+    /// The indices of the open parentless rows whose kind `kinds` selects, in ascending id.
+    fn top(&self, kinds: fn(WorkItemKind) -> bool) -> impl Iterator<Item = usize> + '_ {
+        self.rows
+            .iter()
+            .zip(&self.parents)
+            .enumerate()
+            .filter(move |(_, (row, parent))| !row.closed && parent.is_none() && kinds(row.kind))
+            .map(|(i, _)| i)
+    }
+
+    /// The nodes of the rows `top`, each followed by its subtree in pre-order (FR-VIEW-023).
+    fn preorder(
+        &self,
+        top: impl Iterator<Item = usize>,
+    ) -> Result<Vec<WorkItemTreeNode>, &'static str> {
+        let mut nodes = Vec::new();
+        let mut stack: Vec<(usize, u8)> = Vec::new();
+        for first in top {
+            stack.push((first, 0));
+            while let Some((i, depth)) = stack.pop() {
+                let row = &self.rows[i];
+                let counts = self.progress[i];
+                nodes.push(WorkItemTreeNode {
+                    id: row.id,
+                    kind: row.kind,
+                    title: row
+                        .title
+                        .clone()
+                        .ok_or("work item outline open row without a title")?,
+                    depth,
+                    progress: (counts.total > 0).then_some(counts),
+                });
+                // Reversed, so that the lowest id is popped first.
+                for &child in self.children[self.starts[i]..self.starts[i + 1]]
+                    .iter()
+                    .rev()
+                {
+                    stack.push((child, depth.saturating_add(1)));
+                }
+            }
+        }
+        Ok(nodes)
+    }
+}
+
+/// The Task counts of every row: each Task, open or closed, counts for each of its ancestors
+/// (FR-VIEW-025, BR-VIEW-002).
+fn task_progress(
+    rows: &[WorkItemOutline],
+    parents: &[Option<usize>],
+) -> Result<Vec<TaskProgress>, &'static str> {
+    let mut progress = vec![
+        TaskProgress {
+            closed: 0,
+            total: 0
+        };
+        rows.len()
+    ];
+    for (row, parent) in rows.iter().zip(parents) {
+        if row.kind != WorkItemKind::Task {
+            continue;
+        }
+        let mut at = *parent;
+        let mut links = 0_u8;
+        while let Some(ancestor) = at {
+            links += 1;
+            if links > MAX_LINKS {
+                return Err("work item outline parent chain longer than 3 links");
+            }
+            let counts = &mut progress[ancestor];
+            counts.total = counts.total.saturating_add(1);
+            if row.closed {
+                counts.closed = counts.closed.saturating_add(1);
+            }
+            at = parents[ancestor];
+        }
+    }
+    Ok(progress)
+}
+
+/// The open children of every row, in ascending id (FR-VIEW-023), as a flat adjacency array:
+/// `(starts, children)`, row `i`'s children being `children[starts[i]..starts[i + 1]]`.
+fn open_children(
+    rows: &[WorkItemOutline],
+    parents: &[Option<usize>],
+) -> Result<(Vec<usize>, Vec<usize>), &'static str> {
+    let mut starts = vec![0_usize; rows.len() + 1];
+    for (row, parent) in rows.iter().zip(parents) {
+        let Some(parent) = *parent else { continue };
+        if is_root_kind(row.kind) {
+            return Err("work item outline root kind with a parent");
+        }
+        if row.closed {
+            continue;
+        }
+        if rows[parent].closed {
+            return Err("work item outline open child of a closed parent");
+        }
+        starts[parent + 1] += 1;
+    }
+    for i in 1..starts.len() {
+        starts[i] += starts[i - 1];
+    }
+    let mut filled = starts.clone();
+    let mut children = vec![0_usize; starts[rows.len()]];
+    for (i, (row, parent)) in rows.iter().zip(parents).enumerate() {
+        if let (Some(parent), false) = (*parent, row.closed) {
+            children[filled[parent]] = i;
+            filled[parent] += 1;
+        }
+    }
+    Ok((starts, children))
+}
+
+#[cfg(test)]
+mod tests {
+    //! The defect paths of the Work Item tree build: rows that break a guarantee of the outline
+    //! read, which the fakes and the database cannot produce.
+
+    use planner_data::repositories::WorkItemOutline;
+    use planner_domain::enums::WorkItemKind;
+    use planner_domain::ids::WorkItemId;
+    use planner_domain::values::Title;
+
+    use super::work_item_tree;
+
+    fn row(id: u32, kind: WorkItemKind, parent: Option<u32>, closed: bool) -> WorkItemOutline {
+        WorkItemOutline {
+            id: WorkItemId::new(id).expect("id"),
+            kind,
+            parent: parent.map(|p| WorkItemId::new(p).expect("id")),
+            closed,
+            title: (!closed).then(|| Title::new("t").expect("title")),
+        }
+    }
+
+    #[test]
+    fn rows_breaking_the_outline_guarantees_are_defects() {
+        use WorkItemKind::{Defect, Epic, Feature, Task, UserStory};
+        let cases: [(&str, Vec<WorkItemOutline>); 6] = [
+            (
+                "not in strictly ascending id",
+                vec![row(2, Epic, None, false), row(1, Epic, None, false)],
+            ),
+            ("parent absent", vec![row(2, Feature, Some(1), false)]),
+            (
+                "root kind with a parent",
+                vec![row(1, Epic, None, false), row(2, Defect, Some(1), false)],
+            ),
+            (
+                "open child of a closed parent",
+                vec![row(1, Epic, None, true), row(2, Feature, Some(1), false)],
+            ),
+            (
+                "parent chain longer than 3 links",
+                vec![
+                    row(1, Feature, Some(4), false),
+                    row(2, UserStory, Some(1), false),
+                    row(3, Task, Some(2), false),
+                    row(4, Feature, Some(1), false),
+                ],
+            ),
+            (
+                "open row without a title",
+                vec![WorkItemOutline {
+                    title: None,
+                    ..row(1, Epic, None, false)
+                }],
+            ),
+        ];
+        for (what, rows) in cases {
+            let error = work_item_tree(&rows).expect_err(what);
+            assert!(error.ends_with(what), "{what}: {error}");
+        }
+    }
+
+    #[test]
+    fn empty_outline_is_an_empty_tree() {
+        let tree = work_item_tree(&[]).expect("tree");
+        assert_eq!((tree.roots.len(), tree.no_parent.len()), (0, 0));
     }
 }

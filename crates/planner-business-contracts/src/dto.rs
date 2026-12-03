@@ -8,7 +8,7 @@
 //! carries the `IdP` subject (FR-IDN-027): a user appears as [`UserRef`].
 
 use planner_domain::entities::{AuditEntry, Comment, Release, Sprint, Tag, WorkItem};
-use planner_domain::enums::{BoardColumnKind, Role, TokenLevel};
+use planner_domain::enums::{BoardColumnKind, Role, TokenLevel, WorkItemKind};
 use planner_domain::ids::{
     BoardColumnId, BoardId, ReleaseId, SprintId, TokenId, UserId, WorkItemId,
 };
@@ -387,6 +387,57 @@ pub struct GanttRelease {
     pub planned: Option<u32>,
     /// The date of `releaseddt`, when set (FR-VIEW-009).
     pub released: Option<u32>,
+}
+
+// ---------------------------------------------------------------------------------------------
+// Work Item tree
+// ---------------------------------------------------------------------------------------------
+//
+// The Work Item tree of the project Overview page, built by the Views unit (FR-VIEW-019…027,
+// BR-VIEW-001, BR-VIEW-002; business-outputs.md, Work Item tree). Each list holds its nodes in
+// pre-order: a node is followed by its subtree, so a node has a child node exactly when the next
+// node of the same list has its `depth` + 1.
+
+/// The Work Item tree (FR-VIEW-021…027). Both lists empty: the page shows "No open Work Items"
+/// in place of the tree (FR-VIEW-027).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WorkItemTree {
+    /// The root nodes, each followed by its subtree: every open Epic by ascending `id`, then
+    /// every open Defect, Refactoring and Spike together by ascending `id` (FR-VIEW-022 items
+    /// 1–2, FR-VIEW-023).
+    pub roots: Vec<WorkItemTreeNode>,
+    /// The nodes of the "No parent" group, each followed by its subtree: every open Feature,
+    /// User Story and Task without a parent, by ascending `id`. Empty: no group
+    /// (FR-VIEW-022 item 3).
+    pub no_parent: Vec<WorkItemTreeNode>,
+}
+
+/// A node of the Work Item tree: an open Work Item that is not an Issue (FR-VIEW-021,
+/// FR-VIEW-024).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkItemTreeNode {
+    /// The Work Item id; the node links to the Work Item from it.
+    pub id: WorkItemId,
+    /// The kind.
+    pub kind: WorkItemKind,
+    /// The title.
+    pub title: Title,
+    /// 0 for a root node and for a top node of the "No parent" group; a child's is its
+    /// parent's + 1 (FR-VIEW-023).
+    pub depth: u8,
+    /// The descendant Tasks at any depth, open and closed; `None` without one, so always for a
+    /// Task (FR-VIEW-025, BR-VIEW-002).
+    pub progress: Option<TaskProgress>,
+}
+
+/// The progress of a Work Item over its descendant Tasks (FR-VIEW-025): `0 ≤ closed ≤ total`,
+/// `total ≥ 1`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TaskProgress {
+    /// The number of closed descendant Tasks.
+    pub closed: u32,
+    /// The number of descendant Tasks.
+    pub total: u32,
 }
 
 // ---------------------------------------------------------------------------------------------

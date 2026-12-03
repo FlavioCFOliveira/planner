@@ -15,7 +15,7 @@ use planner_data::repositories::{
     BoardCardFilter, IBlockingRepository, IBoardCardRepository, IBoardRepository,
     IProjectRepository, IProjectRoleRepository, IReleaseRepository, ISessionRepository,
     ISprintRepository, ITokenGrantRepository, ITokenRepository, IUserRepository,
-    IWorkItemRepository, IWorkItemTagRepository, WorkItemFilter,
+    IWorkItemRepository, IWorkItemTagRepository, WorkItemFilter, WorkItemOutline,
 };
 use planner_domain::entities::{
     Board, BoardCard, NewUser, Project, ProjectRole, Release, Sprint, Token, User, WorkItem,
@@ -302,6 +302,28 @@ where
     async move {
         repository
             .list_all(None, project, filter)
+            .await
+            .on(work_items::TABLE)
+    }
+}
+
+/// `IWorkItemRepository::list_outline`, plain read: the outline of every non-Issue Work Item,
+/// open and closed, in ascending id (business-outputs.md, Work Item tree).
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn work_item_outline<'a, B, R>(
+    repository: &'a R,
+    project: &'a ProjectName,
+) -> impl Future<Output = Result<Vec<WorkItemOutline>, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: IWorkItemRepository<B> + Sync,
+{
+    async move {
+        repository
+            .list_outline(None, project)
             .await
             .on(work_items::TABLE)
     }

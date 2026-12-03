@@ -7,7 +7,7 @@ use planner_data::capabilities::{
 };
 use planner_data::error::DataError;
 use planner_data::page::{LockMode, Page, PageRequest};
-use planner_data::repositories::{IWorkItemRepository, WorkItemFilter};
+use planner_data::repositories::{IWorkItemRepository, WorkItemFilter, WorkItemOutline};
 use planner_domain::entities::{NewWorkItem, ParentRef, WorkItem};
 use planner_domain::enums::WorkItemKind;
 use planner_domain::ids::{ReleaseId, SprintId, WorkItemId};
@@ -84,6 +84,25 @@ fn entity(row: &base::Row) -> Result<WorkItem, DataError> {
         row.sprint_id.map(SprintId::new),
         row.release_id.map(ReleaseId::new),
     ))
+}
+
+/// A row of the outline query: `id`, `kind`, `parent_id`, `closed`, `title` (NULL when closed).
+type OutlineRow = (u32, String, Option<u32>, bool, Option<String>);
+
+fn outline(row: &OutlineRow) -> Result<WorkItemOutline, DataError> {
+    let (id, kind_literal, parent, closed, title) = row;
+    let title = match (closed, title) {
+        (false, Some(title)) => Some(Title::new(title).map_err(mapping::corrupt)?),
+        (true, None) => None,
+        _ => return Err(mapping::inconsistent(TABLE, "outline title of an open row")),
+    };
+    Ok(WorkItemOutline {
+        id: work_item_id(*id)?,
+        kind: kind("kind", kind_literal)?,
+        parent: parent.map(work_item_id).transpose()?,
+        closed: *closed,
+        title,
+    })
 }
 
 const fn key(id: WorkItemId) -> base::Key {
@@ -345,6 +364,27 @@ impl IWorkItemRepository<MariaDb> for WorkItemRepository {
                 None => return Ok(items),
             }
         }
+    }
+
+    async fn list_outline(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+    ) -> Result<Vec<WorkItemOutline>, DataError> {
+        // One primary-key scan (layered-architecture.md Work Item outline): no `description`,
+        // no title of a closed row, no Issue.
+        let db = project_database(project);
+        let rows: Vec<OutlineRow> = run!(
+            sqlx::query_as(AssertSqlSafe(format!(
+                "SELECT `id`, `kind`, `parent_id`, `closeddt` IS NOT NULL AS `closed`, \
+                 IF(`closeddt` IS NULL, `title`, NULL) AS `title` \
+                 FROM {db}.`work_items` WHERE `kind` <> 'issue' ORDER BY `id`"
+            ))),
+            fetch_all,
+            tx,
+            self.pool
+        )?;
+        rows.iter().map(outline).collect()
     }
 
     async fn clear_parent_of_children(

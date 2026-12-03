@@ -20,8 +20,9 @@ use planner_business_contracts::dto::{
     AdminUserView, AuditEntryView, BoardCardView, BoardColumnView, BoardView, CallerContext,
     CommentView, FilterOptions, GanttAxis, GanttHistory, GanttLabel, GanttRelease, GanttRow,
     GanttSpan, GanttSprint, GanttView, ProfileView, ProjectContext, ProjectMember, ReadableProject,
-    ReleaseOption, ReleaseView, ResultPage, SprintOption, SprintView, TagOptions, TokenGrantView,
-    TokenIssueChoices, TokenView, UserCard, UserRef, UserSearchResult, WorkItemDetail,
+    ReleaseOption, ReleaseView, ResultPage, SprintOption, SprintView, TagOptions, TaskProgress,
+    TokenGrantView, TokenIssueChoices, TokenView, UserCard, UserRef, UserSearchResult,
+    WorkItemDetail, WorkItemTree, WorkItemTreeNode,
 };
 use planner_domain::entities::{
     AuditEntry, Board, Comment, ParentRef, ProjectSettings, Release, Sprint, Tag, WorkItem,
@@ -393,6 +394,82 @@ pub fn span(from: u32, to: u32, inverted: bool) -> GanttSpan {
     GanttSpan { from, to, inverted }
 }
 
+/// A Work Item tree node; `progress` is `(closed, total)`.
+#[must_use]
+pub fn tree_node(
+    id: u32,
+    kind: WorkItemKind,
+    text: &str,
+    depth: u8,
+    progress: Option<(u32, u32)>,
+) -> WorkItemTreeNode {
+    WorkItemTreeNode {
+        id: wid(id),
+        kind,
+        title: title(text),
+        depth,
+        progress: progress.map(|(closed, total)| TaskProgress { closed, total }),
+    }
+}
+
+/// The tree of the Overview scenarios of project-views.md: Epic #1, Feature #2, User Story #3
+/// and its Tasks #5 and #6 (1/3 with closed #4); Defect #10 and its Task #11 (1/2); Spike #13;
+/// "No parent": Feature #30 and its User Story #31, User Story #32, Task #33.
+#[must_use]
+pub fn typical_tree() -> WorkItemTree {
+    use WorkItemKind::{Defect, Epic, Feature, Spike, Task, UserStory};
+    WorkItemTree {
+        roots: vec![
+            tree_node(1, Epic, "Sign-in", 0, Some((1, 3))),
+            tree_node(2, Feature, "Identity provider login", 1, Some((1, 3))),
+            tree_node(3, UserStory, "As a user I can sign in", 2, Some((1, 3))),
+            tree_node(5, Task, "Callback handler", 3, None),
+            tree_node(6, Task, "Session cookie", 3, None),
+            tree_node(10, Defect, "Logout keeps the session", 0, Some((1, 2))),
+            tree_node(11, Task, "Clear the cookie", 1, None),
+            tree_node(13, Spike, "Evaluate passkeys", 0, None),
+        ],
+        no_parent: vec![
+            tree_node(30, Feature, "Project list", 0, None),
+            tree_node(31, UserStory, "As a user I can see my projects", 1, None),
+            tree_node(32, UserStory, "As a user I can rename a project", 0, None),
+            tree_node(33, Task, "Update the README", 0, None),
+        ],
+    }
+}
+
+/// Every kind, depth and progress case with 200-character titles; both lists end on a deep
+/// node, so several levels close at once.
+#[must_use]
+pub fn maximal_tree(t200: &str) -> WorkItemTree {
+    use WorkItemKind::{Defect, Epic, Feature, Refactoring, Spike, Task, UserStory};
+    WorkItemTree {
+        roots: vec![
+            tree_node(1, Epic, t200, 0, Some((2, 3))),
+            tree_node(2, Feature, t200, 1, Some((2, 2))),
+            tree_node(3, UserStory, t200, 2, Some((2, 2))),
+            tree_node(4, Feature, t200, 1, Some((0, 1))),
+            tree_node(5, UserStory, t200, 2, Some((0, 1))),
+            tree_node(6, Task, t200, 3, None),
+            tree_node(7, Epic, t200, 0, None),
+            tree_node(8, Defect, t200, 0, None),
+            tree_node(9, Refactoring, t200, 0, Some((0, 2))),
+            tree_node(10, Task, t200, 1, None),
+            tree_node(11, Task, t200, 1, None),
+            tree_node(12, Spike, t200, 0, Some((16_777_214, 16_777_215))),
+            tree_node(13, Task, t200, 1, None),
+        ],
+        no_parent: vec![
+            tree_node(20, Feature, t200, 0, Some((1, 1))),
+            tree_node(21, UserStory, t200, 1, Some((1, 1))),
+            tree_node(22, Task, t200, 0, None),
+            tree_node(23, Feature, t200, 0, None),
+            tree_node(24, UserStory, t200, 1, Some((0, 1))),
+            tree_node(25, Task, t200, 2, None),
+        ],
+    }
+}
+
 /// A Gantt row with only its id and title; the test sets the marks.
 #[must_use]
 pub fn gantt_row(id: u32, text: &str) -> GanttRow {
@@ -521,6 +598,7 @@ pub struct World {
     pub error_requirement: Option<&'static str>,
     pub gantt: GanttView,
     pub gantt_filters: GanttFilters,
+    pub tree: WorkItemTree,
 }
 
 impl World {
@@ -676,6 +754,7 @@ fn empty() -> World {
             releases: Vec::new(),
         },
         gantt_filters: GanttFilters::default(),
+        tree: WorkItemTree::default(),
     }
 }
 
@@ -1107,6 +1186,7 @@ fn typical() -> World {
             sprint: None,
             release: Some(1),
         },
+        tree: typical_tree(),
         project,
     }
 }
@@ -1540,6 +1620,7 @@ fn maximal() -> World {
             sprint: Some(2),
             release: Some(1),
         },
+        tree: maximal_tree(&t200),
     }
 }
 

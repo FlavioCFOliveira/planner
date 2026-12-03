@@ -99,7 +99,14 @@ expression: "html::normalise(&out)"
 <div class="card-header">
 <h2 class="card-title">Description</h2></div>
 <div class="card-body"><p class="text-secondary mb-0">No description.</p></div>
+</div><section class="card mt-3 planner-overview">
+<div class="card-header">
+<h2 class="card-title">Work Item tree</h2>
+</div>
+<div class="card-body"><div class="empty">
+<p class="empty-title">No open Work Items</p>
 </div></div>
+</section></div>
 </div>
 </main>
 </div>

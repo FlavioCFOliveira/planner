@@ -16,7 +16,7 @@ use std::sync::LazyLock;
 use askama::Template;
 use common::{CSRF, REQUEST_ID, Variant, World, XSS};
 use html::{Dom, attr, elements, strings, text, with_attr, with_class};
-use planner_business_contracts::dto::{GanttRow, GanttView, UserCard};
+use planner_business_contracts::dto::{GanttRow, GanttView, UserCard, WorkItemTree};
 use planner_web::templates as t;
 use planner_web::templates::admin::{AdminProjectForm, AdminUserRow};
 use planner_web::templates::audit::PlatformAuditPage;
@@ -30,7 +30,7 @@ use planner_web::templates::layout::{ErrorFragment, ErrorPage, FieldError, Layou
 use planner_web::templates::planning::{
     ReleaseFragment, ReleasesPage, SprintFragment, SprintsPage,
 };
-use planner_web::templates::projects::{MemberRow, Members, ProjectDesc, UserSearch};
+use planner_web::templates::projects::{MemberRow, Members, ProjectDesc, ProjectPage, UserSearch};
 use planner_web::templates::tags::{TagForm, TagRows, TagsPage};
 use planner_web::templates::tokens::{TokenRow, TokenSecretFragment};
 use planner_web::templates::work_items::{
@@ -1618,4 +1618,286 @@ fn the_tag_form_offers_the_colour_well_and_no_colour() {
         assert_eq!(values.len(), 1);
         assert_eq!(attr(&values[0], "required"), None);
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Overview Work Item tree (FR-VIEW-019…027; architecture.md, Overview Work Item tree;
+// testing.md, Overview tree)
+// ---------------------------------------------------------------------------------------------
+
+/// A rendered tree node: id from its link, nesting depth, whether it is a `<details>` and
+/// whether that is `open`, the progress text and the bar width.
+#[derive(Debug, PartialEq, Eq)]
+struct RenderedNode {
+    id: u32,
+    depth: u8,
+    details: bool,
+    open: bool,
+    progress: Option<String>,
+    width: Option<String>,
+}
+
+/// The element children of `node`.
+fn element_children(node: &markup5ever_rcdom::Handle) -> Vec<markup5ever_rcdom::Handle> {
+    node.children
+        .borrow()
+        .iter()
+        .filter(|c| html::tag(c).is_some())
+        .cloned()
+        .collect()
+}
+
+fn child_named(node: &markup5ever_rcdom::Handle, name: &str) -> markup5ever_rcdom::Handle {
+    element_children(node)
+        .into_iter()
+        .find(|c| html::tag(c).as_deref() == Some(name))
+        .unwrap_or_else(|| panic!("no <{name}> child"))
+}
+
+/// The node content (`summary` or `span.planner-tree-node`) as a [`RenderedNode`]; checks that
+/// it holds phrasing content only (`span`, `a`).
+fn rendered(
+    content: &markup5ever_rcdom::Handle,
+    depth: u8,
+    details: Option<&markup5ever_rcdom::Handle>,
+) -> RenderedNode {
+    let mut link = None;
+    let mut progress = None;
+    let mut width = None;
+    html::walk(content, &mut |n| {
+        let Some(name) = html::tag(n) else { return };
+        if std::ptr::eq(n.as_ref(), content.as_ref()) {
+            return;
+        }
+        assert!(
+            name == "span" || name == "a",
+            "only phrasing content in a node: <{name}>"
+        );
+        let class = attr(n, "class").unwrap_or_default();
+        if name == "a" {
+            link = attr(n, "href");
+        } else if class == "planner-tree-progress" {
+            let label = element_children(n).into_iter().next().expect("label");
+            progress = Some(text(&label));
+        } else if class == "progress-bar" {
+            width = attr(n, "style");
+        }
+    });
+    let link = link.expect("title link");
+    RenderedNode {
+        id: link
+            .rsplit('/')
+            .next()
+            .and_then(|id| id.parse().ok())
+            .expect("id"),
+        depth,
+        details: details.is_some(),
+        open: details.is_some_and(|d| attr(d, "open").is_some()),
+        progress,
+        width,
+    }
+}
+
+/// The nodes of the list `ul` in document order, `depth` being the list's; the "No parent"
+/// group item is returned apart, with its `open` state and its nodes.
+fn rendered_list(
+    ul: &markup5ever_rcdom::Handle,
+    depth: u8,
+    out: &mut Vec<RenderedNode>,
+    group: &mut Option<(bool, Vec<RenderedNode>)>,
+) {
+    for li in element_children(ul) {
+        assert_eq!(html::tag(&li).as_deref(), Some("li"));
+        let inner = element_children(&li);
+        assert_eq!(inner.len(), 1, "one element per item");
+        let item = &inner[0];
+        match html::tag(item).as_deref() {
+            Some("details") => {
+                let summary = child_named(item, "summary");
+                let nested = child_named(item, "ul");
+                if depth == 0 && text(&summary) == "No parent" {
+                    assert!(group.is_none(), "one group");
+                    let mut nodes = Vec::new();
+                    rendered_list(&nested, 0, &mut nodes, &mut None);
+                    *group = Some((attr(item, "open").is_some(), nodes));
+                    continue;
+                }
+                out.push(rendered(&summary, depth, Some(item)));
+                rendered_list(&nested, depth + 1, out, group);
+            }
+            Some("span") => {
+                assert_eq!(attr(item, "class").as_deref(), Some("planner-tree-node"));
+                out.push(rendered(item, depth, None));
+            }
+            other => panic!("unexpected tree item {other:?}"),
+        }
+    }
+}
+
+/// What a list of the tree must render as (architecture.md, Overview Work Item tree).
+fn expected_nodes(
+    nodes: &[planner_business_contracts::dto::WorkItemTreeNode],
+    roots: bool,
+) -> Vec<RenderedNode> {
+    nodes
+        .iter()
+        .enumerate()
+        .map(|(i, node)| {
+            let details = nodes.get(i + 1).is_some_and(|n| n.depth == node.depth + 1);
+            RenderedNode {
+                id: node.id.get(),
+                depth: node.depth,
+                details,
+                open: details && roots && node.depth == 0,
+                progress: node.progress.map(|p| format!("{}/{}", p.closed, p.total)),
+                width: node
+                    .progress
+                    .map(|p| format!("width:{}%", u64::from(p.closed) * 100 / u64::from(p.total))),
+            }
+        })
+        .collect()
+}
+
+/// Renders the Overview page of `tree` and checks its tree against the view model; returns the
+/// parsed page.
+fn overview_case(name: &str, tree: &WorkItemTree, snapshot: bool) -> Dom {
+    let w = world(Variant::Typical);
+    let page = ProjectPage {
+        caller: &w.caller,
+        project: &w.project,
+        settings: &w.settings,
+        tree,
+    };
+    let dom = if snapshot {
+        check(name, &page)
+    } else {
+        render(name, &page)
+    };
+    let lists = with_class(&dom, "planner-tree");
+    let empty = tree.roots.is_empty() && tree.no_parent.is_empty();
+    let messages: Vec<String> = with_class(&dom, "empty-title").iter().map(text).collect();
+    if empty {
+        assert_eq!(lists.len(), 0, "{name}: no list when empty");
+        assert_eq!(messages, ["No open Work Items"], "FR-VIEW-027");
+        return dom;
+    }
+    assert_eq!(messages, Vec::<String>::new(), "{name}: no empty state");
+    assert_eq!(lists.len(), 1, "{name}: one tree");
+    let mut roots = Vec::new();
+    let mut group = None;
+    rendered_list(&lists[0], 0, &mut roots, &mut group);
+    assert_eq!(roots, expected_nodes(&tree.roots, true), "{name}: roots");
+    match group {
+        None => assert!(tree.no_parent.is_empty(), "{name}: group missing"),
+        Some((open, nodes)) => {
+            assert!(open, "{name}: FR-VIEW-026 the group is expanded");
+            assert_eq!(
+                nodes,
+                expected_nodes(&tree.no_parent, false),
+                "{name}: group"
+            );
+        }
+    }
+    dom
+}
+
+#[test]
+fn overview_tree_fixtures_render_the_view_model() {
+    for variant in Variant::ALL {
+        overview_case(
+            &format!("overview_tree_{variant:?}"),
+            &world(variant).tree,
+            false,
+        );
+    }
+}
+
+#[test]
+fn overview_tree_volume_of_10000_nodes() {
+    let volume = common::volume::Volume::new();
+    assert_eq!(
+        volume.tree.roots.len() + volume.tree.no_parent.len(),
+        10_000
+    );
+    overview_case("overview_tree_10000", &volume.tree, false);
+}
+
+#[test]
+fn overview_scenarios_fr_view_022_to_027() {
+    use planner_domain::enums::WorkItemKind::{Defect, Epic, Feature, Spike, Task, UserStory};
+    let node = common::tree_node;
+    // Epic #1 > Feature #2 > User Story #3 > Tasks #5, #6 (closed #4 counted): #2 and #3
+    // collapsed, #1 expanded, no group.
+    let dom = overview_case(
+        "overview_fr_view_025_epic",
+        &WorkItemTree {
+            roots: vec![
+                node(1, Epic, "Epic", 0, Some((1, 3))),
+                node(2, Feature, "Feature", 1, Some((1, 3))),
+                node(3, UserStory, "Story", 2, Some((1, 3))),
+                node(5, Task, "T5", 3, None),
+                node(6, Task, "T6", 3, None),
+            ],
+            no_parent: Vec::new(),
+        },
+        true,
+    );
+    let bars = with_class(&dom, "progress-bar");
+    assert_eq!(bars.len(), 3);
+    for bar in &bars {
+        assert_eq!(attr(bar, "style").as_deref(), Some("width:33%"));
+        assert_eq!(attr(bar, "aria-valuenow").as_deref(), Some("33"));
+        assert_eq!(attr(bar, "aria-label").as_deref(), Some("33% Complete"));
+    }
+    let badges: Vec<String> = with_class(&dom, "badge")
+        .iter()
+        .map(text)
+        .filter(|b| b != "member")
+        .collect();
+    assert!(
+        badges.starts_with(&[
+            "epic".to_owned(),
+            "feature".to_owned(),
+            "userstory".to_owned(),
+            "task".to_owned(),
+            "task".to_owned()
+        ]),
+        "{badges:?}"
+    );
+    // A User Story whose Tasks are all closed: full bar, no child, not collapsible; a Spike
+    // without Task: no progress; the group after the roots.
+    let dom = overview_case(
+        "overview_fr_view_022_group",
+        &WorkItemTree {
+            roots: vec![
+                node(10, Defect, "Defect", 0, Some((1, 2))),
+                node(11, Task, "T11", 1, None),
+                node(13, Spike, "Spike", 0, None),
+            ],
+            no_parent: vec![
+                node(30, Feature, "Feature", 0, None),
+                node(31, UserStory, "Story", 1, None),
+                node(40, UserStory, "Done story", 0, Some((2, 2))),
+                node(33, Task, "Task", 0, None),
+            ],
+        },
+        true,
+    );
+    let widths: Vec<String> = with_class(&dom, "progress-bar")
+        .iter()
+        .filter_map(|b| attr(b, "style"))
+        .collect();
+    assert_eq!(widths, ["width:50%", "width:100%"]);
+    let summaries: Vec<String> = elements(&dom, "summary").iter().map(text).collect();
+    assert_eq!(
+        summaries.iter().position(|s| s == "No parent"),
+        Some(1),
+        "the group follows the root nodes (#10 is the only collapsible root)"
+    );
+    // FR-VIEW-027.
+    overview_case(
+        "overview_fr_view_027_empty",
+        &WorkItemTree::default(),
+        false,
+    );
 }
