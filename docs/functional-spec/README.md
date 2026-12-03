@@ -27,7 +27,7 @@ The specification was bootstrapped on 2026-11-23 from the functional description
 | [comments.md](comments.md) | The per-project work log: comment fields and comment types. |
 | [sprints.md](sprints.md) | Sprints: fields, states, Work Item assignment, closing rule. |
 | [releases.md](releases.md) | Releases: fields, Work Item assignment, release rule. |
-| [project-views.md](project-views.md) | Work Item list and Gantt chart views, Sprint and Release filters. |
+| [project-views.md](project-views.md) | Work Item list and Gantt chart views, Sprint and Release filters, and the project Overview page with the Work Item tree. |
 | [kanban-boards.md](kanban-boards.md) | Boards, columns and card-move semantics. |
 | [audit-log.md](audit-log.md) | Project and platform audit logs. |
 | [cli.md](cli.md) | The AI-agent-oriented command-line interface. |
@@ -68,7 +68,7 @@ Module codes:
 | `CMT` | Comments | [comments.md](comments.md) |
 | `SPR` | Sprints | [sprints.md](sprints.md) |
 | `REL` | Releases | [releases.md](releases.md) |
-| `VIEW` | Project views (list, Gantt) | [project-views.md](project-views.md) |
+| `VIEW` | Project views (list, Gantt, Overview page) | [project-views.md](project-views.md) |
 | `KBN` | Kanban boards | [kanban-boards.md](kanban-boards.md) |
 | `AUD` | Audit log | [audit-log.md](audit-log.md) |
 | `CLI` | Command-line interface | [cli.md](cli.md) |

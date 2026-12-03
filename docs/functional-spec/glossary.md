@@ -1,7 +1,7 @@
 ---
 title: Glossary
 status: draft
-last-reviewed: 2026-11-30
+last-reviewed: 2026-12-03
 related: [README.md]
 ---
 
@@ -61,6 +61,10 @@ A user whose tokens and project roles have been removed by a platform administra
 
 A Work Item type: a problem or failure that makes the software behave differently from what is expected.
 
+### Descendant
+
+A Work Item below another in the hierarchy at any depth: a child, a child of a child, and so on (for example, a Task of a User Story of a Feature is a descendant of that Feature and of its Epic). See [work-items.md](work-items.md#hierarchy).
+
 ### `DEVICE-ID`
 
 An identifier of the origin of a request. The CLI generates a random one the first time it runs on a device and reuses it afterwards; the WEBSITE uses the reserved value `GUI`. See [cli-authentication.md](cli-authentication.md#device-id).
@@ -96,6 +100,10 @@ A project view that arranges Work Items in columns, behaving like GitLab issue b
 ### Open
 
 The state of a Work Item whose `closeddt` is empty.
+
+### Overview page
+
+The WEBSITE home page of a project, which shows the Work Item tree. See [project-views.md](project-views.md#overview-page).
 
 ### Parent
 
@@ -188,6 +196,10 @@ Any character that has the Unicode `White_Space` property. Leading and trailing 
 ### Work Item (WI)
 
 The central entity of planner. Every Work Item has a type (`kind`) and the base data structure. See [work-items.md](work-items.md).
+
+### Work Item tree
+
+The presentation, on the Overview page, of a project's open Work Items, Issues excepted, arranged by the hierarchy, with the progress of their descendant Tasks. See [project-views.md](project-views.md#overview-page).
 
 ### Work log
 
