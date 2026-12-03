@@ -1,7 +1,7 @@
 ---
 title: Layered architecture
 status: draft
-last-reviewed: 2026-12-02
+last-reviewed: 2026-12-03
 related: [README.md, business-outputs.md, architecture.md, domain-model.md, database-schema.md, data-integrity-and-concurrency.md, security.md, web-api.md, cli.md, testing.md]
 ---
 
@@ -282,7 +282,7 @@ Capabilities: **R** read, **C** create, **U** update, **D** delete. The specific
 | `comments` | `ICommentRepository` | project | R C U D | `CommentFilter { work_item }` (for `list_locked` in Work Item deletion); no specific method |
 | `boards` | `IBoardRepository` | project | R C U D | none: the X lock on the board before a column change ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#rule-enforcement), FR-KBN-024) is `get_locked` with `LockMode::Exclusive` |
 | `board_columns` | `IBoardColumnRepository` | project | R C U D | list columns defined by a tag |
-| `board_cards` | `IBoardCardRepository` | project | R C U D | `MAX(position)` of a column; append; renumber a column; page by `(position, work_item_id)` after a card (`ix_board_cards_order`) |
+| `board_cards` | `IBoardCardRepository` | project | R C U D | `MAX(position)` of a column; append; renumber a column `1…n` in a given order of `wiid`s (`renumber`, used by the reorder and by a positioned move, FR-KBN-015, FR-KBN-026; no new operation); page by `(position, work_item_id)` after a card (`ix_board_cards_order`) |
 | `audit_log` (project) | `IProjectAuditLogRepository` | project | R C | create many with one `createddt` (L5): the business layer's audit writer supplies the single `createddt` (**S**, [domain-model.md](domain-model.md#auditentry)); the data layer writes the values it is given |
 
 `audit_log` has no update or delete on any trait, matching the privileges of FR-AUD-006.
@@ -380,7 +380,7 @@ pub trait IServices: Send + Sync + 'static {
 | Tags | `ITagService` | [tags.md](../functional-spec/tags.md) | tags, work_item_tags, board_columns, board_cards, project audit log |
 | Sprints | `ISprintService` | [sprints.md](../functional-spec/sprints.md) | sprints, work_items, project audit log |
 | Releases | `IReleaseService` | [releases.md](../functional-spec/releases.md) | releases, work_items, project audit log |
-| Boards | `IBoardService` | [kanban-boards.md](../functional-spec/kanban-boards.md): boards, columns, card pages, card move, manual card order (a subset of a column's cards exchanges its own places in the column's order, FR-KBN-025, [web-api.md](web-api.md#board-column-pages)) | boards, board_columns, board_cards, work_items, work_item_tags, tags, project audit log |
+| Boards | `IBoardService` | [kanban-boards.md](../functional-spec/kanban-boards.md): boards, columns, card pages, card move with its optional position (input `anchor: Option<u32>`, `place: Option<String>`, validated by the unit, [web-api.md](web-api.md#board-column-pages); placed in the move's transaction, [data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#board-card-maintenance), FR-KBN-026), manual card order (a subset of a column's cards exchanges its own places in the column's order, FR-KBN-025, [web-api.md](web-api.md#board-column-pages)) | boards, board_columns, board_cards, work_items, work_item_tags, tags, project audit log |
 | Views | `IViewService` | [project-views.md](../functional-spec/project-views.md): Gantt and other views (view models only); `FilterOptions` and `TagOptions` ([business-outputs.md](business-outputs.md#sprints-and-releases); U, 2026-12-01) | sprints, releases, work_items, tags |
 | Audit | `IAuditService` | [audit-log.md](../functional-spec/audit-log.md): reading the logs | both audit logs |
 | Maintenance | `IMaintenanceService` | startup sequence, recovery, periodic tasks ([architecture.md](architecture.md#startup-sequence)) | projects, sessions, users; `IInstanceGuard`, `ISchemaMigrator`, `IProjectProvisioner`, `IPhotoStore` |

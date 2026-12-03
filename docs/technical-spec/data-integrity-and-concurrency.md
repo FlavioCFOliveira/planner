@@ -1,7 +1,7 @@
 ---
 title: Data integrity and concurrency
 status: draft
-last-reviewed: 2026-12-02
+last-reviewed: 2026-12-03
 related: [database-schema.md, domain-model.md, architecture.md, security.md, web-api.md, open-questions.md, ../functional-spec/closing-rules.md, ../functional-spec/kanban-boards.md, ../functional-spec/audit-log.md]
 ---
 
@@ -71,7 +71,7 @@ Every write to a project re-checks the caller's permission in the write's own tr
 | FR-ACC-018, FR-ACC-022, FR-IDN-012, FR-IDN-018: a role is granted only to an active user; deactivation removes every role | App | Role grant: S on the target user's `users` row, which must be active, before the `project_roles` insert; a deactivated user is refused with `ACC_USER_DEACTIVATED` ([web-api.md](web-api.md#business-rule-codes)). Deactivation: X on the user's `users` row before its locking read and deletion of the user's `project_roles` rows. The grant and the deactivation therefore serialise (L3: `users` before `project_roles`). (U, 2026-12-02) |
 | FR-ACC-012: first administrator, at any login of the configured `sub` | App ([security.md](security.md#first-administrator)) | Existing profile: X on every `users` row: the `is_admin = 1` read has no index and locks every row and gap, own row included [S95, S96] (U, 2026-12-02). New profile: S on all `users` rows with `is_admin = 1`, which blocks a concurrent grant [S48]; the insert is serialised by `uq_users_idp_subject`. |
 | FR-KBN-024: at most 50 tag columns; adding, removing or reordering a board's columns (FR-KBN-003, FR-KBN-016, FR-KBN-023) | App ([domain-model.md](domain-model.md#board-aggregate-with-columns) `Board`) | X on the `boards` row (`FOR UPDATE`), with X on its `board_columns` rows in the same step, before reading its columns, so concurrent column changes of one board serialise. (U, 2026-11-30) A tag deletion takes X on every board and column before the tag. (U, 2026-12-02) |
-| FR-KBN-021 / FR-KBN-015: append at bottom, reorder | App | X on the `board_columns` row, taken with the boards lock (L3), never after S on it, before computing `MAX(position) + 1` or renumbering. (U, 2026-12-02) |
+| FR-KBN-021 / FR-KBN-015 / FR-KBN-026: append at bottom, reorder, positioned move | App | X on the `board_columns` row, taken with the boards lock (L3), never after S on it, before computing `MAX(position) + 1` or renumbering, a positioned move's renumbering included (FR-KBN-026). (U, 2026-12-02) |
 | FR-AUD-006 / BR-AUD-001 | Decl. (privileges) | none |
 
 Insertions under a parent, Sprint or Release take S on that row. A close or state change takes X on it. Conflicting operations therefore serialise. Where both sides hold one lock and wait on the other, L4 resolves the deadlock by retrying.
@@ -105,6 +105,14 @@ Invariant: the `board_cards` rows of every column equal the contents defined by 
 - A WI entering a column is inserted at `MAX(position) + 1` (FR-KBN-021). The business layer reads `MAX(position)` of the column under the X lock on its `board_columns` row ([Rule enforcement](#rule-enforcement)) and refuses the operation with `KBN_POSITION_EXHAUSTED` ([web-api.md](web-api.md#business-rule-codes)) when the next position would exceed 4,294,967,295, the maximum of `board_cards.position` (`INT UNSIGNED`, [database-schema.md](database-schema.md#project-database-planner_project)). The data layer's range check (LA19) and strict mode are safety nets behind this check (LA22). (U, 2026-11-30) A WI leaving a column has its row deleted. The positions of other cards are unchanged.
 - When a column is added, the matching WIs already present are appended in ascending `id`. When a column is removed, WIs that newly qualify for `open` are appended there in ascending `id`. FR-KBN-021 does not order simultaneous entries, so this order is a technical choice.
 - Creating a board inserts its `open` and `closed` columns, and their cards in ascending `id`, in the same transaction.
+- A move that names a position (FR-KBN-026; fields in [web-api.md](web-api.md#board-column-pages)) is placed in the move's transaction, after the move's card maintenance has inserted, deleted or kept the rows of every column, so a card entering the target column is first appended at `MAX(position) + 1` as above, and `KBN_POSITION_EXHAUSTED` still applies to that append:
+  1. Under the X lock on the target column's `board_columns` row, already held by the move (L3), an X locking read of that column's `board_cards` rows (L7, as the reorder), ordered by `(position, work_item_id)`.
+  2. If the moved card is not among them (BR-KBN-003), the position has no effect: stop.
+  3. Remove the moved card from that order. If `anchor` names a card of the order, insert the moved card immediately before or after it, per `place`; otherwise (absent, or the moved card itself) append it at the end.
+  4. Renumber the column `1…n` in that order through `IBoardCardRepository::renumber`, as the reorder does ([layered-architecture.md](layered-architecture.md#repository-catalogue)). `position` is not unique ([database-schema.md](database-schema.md#project-database-planner_project)), so the update order of the rows is free. No position then exceeds the column's card count, so the renumbering cannot raise `KBN_POSITION_EXHAUSTED`.
+  5. No `board` audit entry: the move's one `modify` `workitem` entry covers it (FR-KBN-026, FR-AUD-014).
+
+  A move without a position never renumbers: an entering card is appended, a card already in the target column keeps its place. A refused move rolls back with its transaction, so no position changes (FR-KBN-026). An L4 retry re-runs the whole move, placement included.
 - A manual reorder (FR-KBN-015) rewrites positions within one column. It is audited as `modify` `board`. Automatic placement records no `board` entry (FR-KBN-015, FR-KBN-021).
 - Cost: every board holds one row per WI in its `closed` or `open` column, so storage is about boards × WIs.
 
@@ -133,5 +141,5 @@ Recovery: a project left in `provisioning` is rolled back (revoke any grants, dr
 | User deactivation (FR-IDN-010, FR-IDN-012, FR-IDN-014) | Locks per [the enforcement table](#rule-enforcement), in L3 order. Set `is_deactivated`; delete all the user's `project_roles`; set `revoked = 1` on the user's tokens not yet revoked (`ITokenRepository::revoke_all_of_user` in the deactivation transaction, which locks those tokens and returns their ids, [layered-architecture.md](layered-architecture.md#repository-catalogue); FR-AUTH-028 does not apply); delete all the user's `sessions` (U). Audit: `modify` `user`; `delete` `role` per role removed; `modify` `token` per token revoked (FR-AUD-014; mapping in [database-schema.md](database-schema.md#central-database-planner)). Session deletion is not audited. |
 | Logout | Delete the session row. Not audited. |
 | Photo replacement | File and row order in [architecture.md](architecture.md#user-photo-storage). |
-| Card move (UC-KBN-001) | Locks in L3 order: S on every board and X on every column; S on the WI's Sprint and Release; X on the WI, then the Work Item locks of a close or reopen with their checks (FR-KBN-013, FR-KBN-014); S on the target column's tag; the tag changes on `work_item_tags` (FR-KBN-008…012, FR-KBN-019); card maintenance on `board_cards`. One `modify` `workitem` entry. (Order: U, 2026-12-02) |
+| Card move (UC-KBN-001) | Locks in L3 order: S on every board and X on every column; S on the WI's Sprint and Release; X on the WI, then the Work Item locks of a close or reopen with their checks (FR-KBN-013, FR-KBN-014); S on the target column's tag; the tag changes on `work_item_tags` (FR-KBN-008…012, FR-KBN-019); card maintenance on `board_cards`; with a position, the placement of [Board card maintenance](#board-card-maintenance) (FR-KBN-026). One `modify` `workitem` entry. (Order: U, 2026-12-02) |
 | Role change | Update `project_roles.role` in place, so `entityid` stays stable. Audit `modify` `role`. |
