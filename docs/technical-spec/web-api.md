@@ -69,7 +69,7 @@ Cards are ordered by `(position, work_item_id)` (FR-KBN-015), not by id. (U)
   | `anchor` | The neighbour's `wiid`, an unsigned 32-bit integer like `wiid` | Given without `place`: field `place`, `REQUIRED`. Not such an integer: 400 `INVALID_REQUEST` instead ([Status mapping](#status-mapping)), as for `wiid`. |
   | `place` | `before` or `after`, exact, lower case | Given without `anchor`: field `anchor`, `REQUIRED`. Any other value: field `place`, `MALFORMED`. |
 
-  An `anchor` that names no card of the target column when the move is applied, a Work Item that does not exist included, or that names the moved card, is not refused: the card goes to the bottom of the target column (FR-KBN-026). Placement and renumbering: [data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#board-card-maintenance). `planner.js` derives the position from the drop ([WEBSITE routes](#website-routes), Board drag and drop).
+  An `anchor` that names no card of the target column when the move is applied, a Work Item that does not exist included, or that names the moved card, is not refused: the card goes to the bottom of the target column (FR-KBN-026). Placement and renumbering: [data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#board-card-maintenance). `planner.js` derives the position from the drop ([WEBSITE routes](#website-routes), Board drag and drop). (`anchor`, `place` and their validation: no user decision; implemented in `6542be8`, rmp #195)
 
 ## Errors
 
@@ -229,7 +229,7 @@ Releases: a `PATCH` of `/projects/{p}/releases/{id}` cannot set `releaseddt` on 
 
 Card move: a `wiid` that is not in the `from` column is refused with 404 `NOT_FOUND`. (U, 2026-12-02)
 
-No-op requests succeed, change nothing and write no audit entry: a card move with `from` equal to `to`, with or without a position, after its field validation (a move is to another column, FR-KBN-007; the position of a card within one column changes only by a reorder, FR-KBN-015); a column order that names no card, which is not a reordering: no renumbering either (FR-KBN-015, FR-KBN-025); a comment `PATCH` without `text`; a Release `PATCH` that clears `releaseddt` on an unreleased Release. (U, 2026-12-02)
+No-op requests succeed, change nothing and write no audit entry: a card move with `from` equal to `to`, with or without a position, after its field validation (a move is to another column, FR-KBN-007; the position of a card within one column changes only by a reorder, FR-KBN-015); a column order that names no card, which is not a reordering: no renumbering either (FR-KBN-015, FR-KBN-025); a comment `PATCH` without `text`; a Release `PATCH` that clears `releaseddt` on an unreleased Release. (U, 2026-12-02; a same-column move with a position: no user decision, implemented in `6542be8`, rmp #195)
 
 ## WEBSITE routes
 

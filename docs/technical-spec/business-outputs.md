@@ -158,7 +158,7 @@ pub struct GanttRelease { pub id: ReleaseId, pub name: Name200,
 
 ## Work Item tree
 
-The Work Item tree of the project Overview page (FR-VIEW-019…027, BR-VIEW-001, BR-VIEW-002). Proposal of the technical writer, 2026-12-03 (rmp #196), not yet accepted by the user. Built by the Views unit ([layered-architecture.md](layered-architecture.md#business-units)), operation `IViewService::work_item_tree(caller, project)`; WEBSITE only, no `/api/v1` resource ([web-api.md](web-api.md#decisions) W5).
+The Work Item tree of the project Overview page (FR-VIEW-019…027, BR-VIEW-001, BR-VIEW-002). (U, 2026-12-03; rmp #196) Built by the Views unit ([layered-architecture.md](layered-architecture.md#business-units)), operation `IViewService::work_item_tree(caller, project)`; WEBSITE only, no `/api/v1` resource ([web-api.md](web-api.md#decisions) W5).
 
 ```rust
 pub struct WorkItemTree     { pub roots: Vec<WorkItemTreeNode>, pub no_parent: Vec<WorkItemTreeNode> }

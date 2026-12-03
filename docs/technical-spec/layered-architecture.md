@@ -296,7 +296,7 @@ Aggregates are read whole and written per table (U, 2026-11-30):
 
 ### Work Item outline
 
-`IWorkItemRepository::list_outline(tx: Option<&mut B::Tx>, project: &ProjectName) -> Vec<WorkItemOutline>`, the only read of the [Work Item tree](business-outputs.md#work-item-tree) (FR-VIEW-021…025). Proposal of the technical writer, 2026-12-03 (rmp #196), not yet accepted by the user. Hand-written (R4, CG6), unpaginated like `list_all`.
+`IWorkItemRepository::list_outline(tx: Option<&mut B::Tx>, project: &ProjectName) -> Vec<WorkItemOutline>`, the only read of the [Work Item tree](business-outputs.md#work-item-tree) (FR-VIEW-021…025). (U, 2026-12-03; rmp #196) Hand-written (R4, CG6), unpaginated like `list_all`.
 
 ```rust
 // planner-data

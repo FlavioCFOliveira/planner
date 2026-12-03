@@ -93,7 +93,7 @@ A17. Reference: the scoped-label image of the GitLab "Labels" page [S115]. Requi
 
 ### Overview Work Item tree
 
-Requirements: FR-VIEW-019…027. Proposal of the technical writer, 2026-12-03 (rmp #196), not yet accepted by the user. Output: [business-outputs.md](business-outputs.md#work-item-tree). Page: `project.html` at `/projects/{p}`, navigation section `overview`: the description card (`fragments/project_desc.html`, FR-PRJ-010), then a card titled "Work Item tree" holding the tree.
+Requirements: FR-VIEW-019…027. (U, 2026-12-03; rmp #196) Output: [business-outputs.md](business-outputs.md#work-item-tree). Page: `project.html` at `/projects/{p}`, navigation section `overview`: the description card (`fragments/project_desc.html`, FR-PRJ-010), then a card titled "Work Item tree" holding the tree.
 
 | Aspect | Rule |
 |--------|------|
