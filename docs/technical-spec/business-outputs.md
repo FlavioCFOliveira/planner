@@ -28,7 +28,7 @@ pub struct UserSearchResult { pub items: Vec<UserRef>, pub more: bool }
 
 | Type | Field | Content | Source |
 |------|-------|---------|--------|
-| `ResultPage` | `items`, `next` | One keyset page; `next` is the last key of a full page, `None` on a shorter page. Distinct from `planner_data::Page`, which the presentation layer cannot name. Every list output is a `ResultPage`, except the board read, the Gantt view model, the Work Item tree, the user searches, the token issue choices, the filter options and the tag options. | [web-api.md](web-api.md#pagination) W3; [layered-architecture.md](layered-architecture.md#dependency-rules) |
+| `ResultPage` | `items`, `next` | One keyset page; `next` is the last key of a full page, `None` on a shorter page. Distinct from `planner_data::Page`, which the presentation layer cannot name. Every list output is a `ResultPage`, except the board read, the Gantt view model, the Work Item tree, the user searches, the token issue choices, the filter options, the tag options and the project switcher. | [web-api.md](web-api.md#pagination) W3; [layered-architecture.md](layered-architecture.md#dependency-rules) |
 | `UserRef` | `id` | The user `id`. | FR-IDN-025, FR-IDN-026 |
 | | `display` | `displayname`, else `name`; `None` when the profile has neither, which means the user has no name: the WEBSITE renders `User #<id>` (LA32), the WEB API and the CLI return the absent value. | FR-IDN-021, FR-IDN-023, FR-IDN-030, FR-IDN-031; [web-api.md](web-api.md#representation) Users |
 | `UserSearchResult` | `items`, `more` | The first 20 matches in order (a user without a name ordered as `User #<id>`); `more` when a 21st exists. Serves the project search and the administrator search. | FR-ACC-019, FR-ACC-020, FR-ACC-021; [web-api.md](web-api.md#user-search) |
@@ -40,6 +40,7 @@ pub struct CallerContext   { pub user: UserRef, pub is_admin: bool, pub csrf_tok
 pub struct ProjectContext  { pub name: ProjectName, pub role: Option<Role>,
                              pub can_write: bool, pub can_manage_settings: bool }
 pub struct ReadableProject { pub name: ProjectName, pub role: Option<Role> }
+pub struct ProjectSwitcher { pub projects: Vec<ReadableProject>, pub current: Option<ProjectName> }
 pub struct ProjectMember   { pub user: UserRef, pub role: Role }
 ```
 
@@ -51,7 +52,10 @@ pub struct ProjectMember   { pub user: UserRef, pub role: Role }
 | | `csrf_token` | The session's synchronizer token, base64url, for the forms and the `hx-headers:inherited` attribute. Returned by the Authentication unit with the session `Caller`. | [security.md](security.md#csrf) step 2 |
 | `ProjectContext` | `name`, `role` | The project of the page, by name, and the caller's role; `None` for an administrator without a role. | FR-ACC-002, FR-ACC-006; [web-api.md](web-api.md#decisions) W6 |
 | | `can_write`, `can_manage_settings` | Flags ([below](#rights-and-state-flags)). | LA29 |
-| `ReadableProject` | `name`, `role` | Item of the project list: the projects the caller can read ([security.md](security.md#authorisation)). Paged as `ResultPage<ReadableProject, ProjectId>`; for an administrator it is every project, which the administrator project page also uses. | FR-PRJ-001, FR-ACC-006, FR-ACC-007 |
+| `ReadableProject` | `name`, `role` | A project the caller can read ([security.md](security.md#authorisation)); for an administrator, every project. Paged by `list_projects` as `ResultPage<ReadableProject, ProjectId>`, in ascending id, for `/api/v1/projects` and the administrator project page (order of `/api/v1/projects`: TOQ-044); listed by `ProjectSwitcher`. | FR-PRJ-001, FR-ACC-006, FR-ACC-007 |
+| `ProjectSwitcher` | `projects` | The caller's project list, unpaged, ordered by name: sorted by the business layer as `str`, which Rust orders lexicographically by byte values, that is by code point [S130]; names are ASCII (FR-PRJ-005) and unique (FR-PRJ-006), so this is FR-PRJ-011's order with no tie. Feeds the switcher and the project list page. | FR-PRJ-011, FR-PRJ-012, FR-PRJ-018 |
+| | `current` | `remembered` when it parses as a `ProjectName` and names an item of `projects`; otherwise the first item's name; `None` when `projects` is empty. | FR-PRJ-016 |
+| | (operation) | `IProjectService::project_switcher(caller, remembered: Option<&str>)`, called once per full WEBSITE page. `remembered`: the page's project on a project page, otherwise the raw [remembered-project cookie](security.md#remembered-project-cookie). Session callers only; a token `Caller` is refused with 403 `FORBIDDEN` (FR-PRJ-023, FR-AUTH-024). Reads what `list_projects` reads: the caller's role rows and the active projects. | FR-PRJ-015…018, FR-PRJ-023; B (coordinator, 2026-12-03) |
 | `ProjectMember` | `user`, `role` | Item of the member list, `ResultPage<ProjectMember, ProjectRoleId>`. | FR-ACC-001, FR-ACC-009, FR-IDN-026 |
 
 ## Work Items and comments
@@ -223,7 +227,7 @@ pub struct AdminUserView { pub user: UserRef, pub is_admin: bool, pub is_deactiv
                            pub can_grant_admin: bool, pub can_remove_admin: bool }
 ```
 
-User list: `ResultPage<AdminUserView, UserId>` (FR-ACC-007, FR-ACC-013, FR-IDN-010, FR-IDN-015). Project list: `ResultPage<ReadableProject, ProjectId>` ([above](#caller-and-projects)). The initial `owner` of a new project is picked from a `UserSearchResult` (FR-ACC-015, FR-ACC-021). A profile, the caller's own or another user's, is a `ProfileView` ([below](#users-and-profiles)).
+User list: `ResultPage<AdminUserView, UserId>` (FR-ACC-007, FR-ACC-013, FR-IDN-010, FR-IDN-015). Administrator project page: `ResultPage<ReadableProject, ProjectId>` ([above](#caller-and-projects)). The initial `owner` of a new project is picked from a `UserSearchResult` (FR-ACC-015, FR-ACC-021). A profile, the caller's own or another user's, is a `ProfileView` ([below](#users-and-profiles)).
 
 ## Users and profiles
 

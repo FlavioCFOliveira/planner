@@ -22,6 +22,7 @@ Trust boundaries: the browser and the CLI reach the server only through the TLS-
 | SE5 | In-memory rate limiting per token and per client IP with `governor` 0.10.4 keyed limiters in the server's own axum middleware; `429` with `Retry-After`. | [Below](#rate-limiting). Single instance (A1). | U (values: B; middleware: B) |
 | SE6 | TLS terminates at a reverse proxy. The server listens on plain HTTP on an internal interface and trusts `X-Forwarded-For`/`X-Forwarded-Proto` only from configured proxies. | [Below](#reverse-proxy-and-client-address). | U |
 | SE7 | Content Security Policy on the WEBSITE: `default-src 'self'`, `style-src-attr 'unsafe-inline'`, `base-uri 'none'`, `form-action 'self'`, `frame-ancestors 'none'`; the header is set by the presentation layer. Inline `style` attributes are allowed; inline scripts, event-handler attributes and `<style>` elements stay blocked. htmx's injected indicator stylesheet is disabled and its rules are in `planner.css`; htmx settle is off (`defaultSettleDelay:0`, no `settle:` swap modifier). | [Below](#content-security-policy). | U (2026-12-01; settle off: U, 2026-12-03; `style-src-attr`: U, 2026-12-03) |
+| SE8 | The remembered project (FR-PRJ-014) is a host-only browser cookie, `__Host-planner_project`, holding the project name, written by the presentation layer on every full project page and independent of the session. | [Below](#remembered-project-cookie). FR-PRJ-014 keeps it per browser and across logins, so it is browser state, not a session or a database row. | B (coordinator, 2026-12-03) |
 
 ## OIDC login
 
@@ -80,9 +81,23 @@ Table: [database-schema.md](database-schema.md#central-database-planner) `sessio
 
 `SameSite` is defined in draft-ietf-httpbis-rfc6265bis, not yet an RFC [S43].
 
+## Remembered-project cookie
+
+SE8. Requirements: FR-PRJ-013…016, FR-PRJ-023. (B, coordinator, 2026-12-03)
+
+| Aspect | Rule |
+|--------|------|
+| Name | `__Host-planner_project`, the prefix and naming of the session and pre-login cookies. |
+| Value | The project name. A name matches `^[a-z][a-z0-9_]{0,49}$` (FR-PRJ-005), all `cookie-octet` characters [S43 §4.1.1], so it is written without quoting or encoding. Neither encrypted nor signed: the value is neither secret nor trusted (Read, Security). |
+| Attributes | `HttpOnly; Secure; SameSite=Lax; Path=/`, no `Domain`, `Max-Age=31536000` (365 days), below the 400-day limit to which user agents reduce a longer lifetime [S43 §5.5]. `HttpOnly`: no script reads it. |
+| Written | By the presentation layer (P8), on every 200 full-page response of a project page (FR-PRJ-013: a page route under `/projects/{p}` in [Project switcher targets](web-api.md#project-switcher-targets)), with the page's `ProjectContext.name`. A 200 render proves the user may open the page (FR-PRJ-015). Not written by htmx fragments ("Load more" rows included), error responses, `/api/v1`, or pages outside any project. Written even when the request already carries the same value: each write renews `Max-Age`, so a browser in use does not lose its remembered project (FR-PRJ-014); the server cannot compare ages, because a browser sends no cookie attributes. Cost: one `Set-Cookie` header on full project pages only. A project switch is a link to the target page ([web-api.md](web-api.md#project-switcher-targets)), so this one write serves both triggers of FR-PRJ-015. |
+| Read | On `/` and on every page outside any project, the raw value is passed as `remembered` to `IProjectService::project_switcher` ([business-outputs.md](business-outputs.md#caller-and-projects)). The business layer parses it as a `ProjectName` (FR-PRJ-005); a value that is absent, malformed, or names no project of the caller's project list counts as no remembered project (FR-PRJ-016). It is passed to no other operation and never used for authorisation: it only selects one of the projects the business layer returned for the caller. |
+| Session | Independent of the session: login, logout (`POST /auth/logout` expires `__Host-planner_session` only, [above](#website-sessions)), session expiry and deactivation leave it in place (FR-PRJ-014). |
+| Security | Holds no personal data. A forged or stale value changes only which project of the caller's own project list `/` opens. A cross-site top-level `GET` of a project page carries the `Lax` session cookie [S43] and so sets the cookie to a project the victim may open: the same effect, accepted. On a shared browser the next user inherits the value; it opens nothing they cannot consult (FR-PRJ-016), but the project name is readable in the browser's cookie storage, a consequence of the per-browser memory of FR-PRJ-014. |
+
 ## CSRF
 
-Applies to every WEBSITE request with method `POST`, `PUT`, `PATCH` or `DELETE`. WEBSITE `GET` requests never change state. `/api/v1` ignores cookies entirely, so it needs no CSRF defence.
+Applies to every WEBSITE request with method `POST`, `PUT`, `PATCH` or `DELETE`. WEBSITE `GET` requests never change server state; the only state a `GET` response changes is the [remembered-project cookie](#remembered-project-cookie), in the browser. `/api/v1` ignores cookies entirely, so it needs no CSRF defence.
 
 1. `SameSite=Lax` on the session cookie (above).
 2. Synchronizer token: the request MUST carry the session's `csrf_token` (base64url) in the form field `csrf_token` or the header `X-CSRF-Token`. htmx sends the header through `hx-headers:inherited` on `<body>`, whose value is static JSON: in htmx 4 an attribute reaches descendant elements only with the `:inherited` modifier, and `hx-headers` is not evaluated unless its value starts with `js:` or `javascript:` [S86]. The layout's `<meta name="csrf-token">` holds the same token; `planner.js` reads it there and sends it as `X-CSRF-Token` (U, 2026-12-01). htmx 4.0.2 sends the values of a `DELETE` request in the query string, like a `GET` [S87], so a `csrf_token` field would put the token in the URL: WEBSITE `hx-delete` forms carry no `csrf_token` field, and the `X-CSRF-Token` header from `hx-headers:inherited` covers them (U, 2026-12-01). `POST`, `PUT` and `PATCH` forms carry the field. It is compared in constant time. (Field and header names: B.)

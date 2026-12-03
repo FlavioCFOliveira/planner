@@ -21,7 +21,7 @@ REST over HTTPS (NFR-ARCH-003), JSON, under `/api/v1`. It serves the CLI and oth
 | W4 | Date-times RFC 3339 UTC with `Z`; dates `YYYY-MM-DD`; colours `#RRGGBB` upper case on output. | FR-PLT-005, NFR-DATA-001, FR-TAG-013, FR-TAG-015; [S39]. | U |
 | W5 | `/api/v1` contains exactly the operations FR-CLI-005 gives the CLI. WEBSITE-only operations (FR-CLI-006, FR-AUTH-017, FR-IDN-007) are WEBSITE routes, not API resources. | FR-AUTH-024 holds by construction: no token can reach an excluded operation. | B |
 | W6 | Projects are addressed by name in paths. | Names are unique and immutable (FR-PRJ-006, FR-PRJ-007) and are what agents know. | B |
-| W7 | The WEBSITE routes mirror the `/api/v1` resource paths without the prefix, plus the WEBSITE-only routes, as listed in [WEBSITE routes](#website-routes): pages for lists and details, create and edit forms as htmx fragments at `…/new` and `…/{id}/edit`, home `/` = the readable projects. The administrator user search (FR-ACC-021) is WEBSITE-only. | One path per resource for both interfaces; W5 keeps the WEBSITE-only operations out of `/api/v1`. | U (2026-12-01) |
+| W7 | The WEBSITE routes mirror the `/api/v1` resource paths without the prefix, plus the WEBSITE-only routes, as listed in [WEBSITE routes](#website-routes): pages for lists and details, create and edit forms as htmx fragments at `…/new` and `…/{id}/edit`, home `/` = the current project's Overview, else the project list page ([WEBSITE routes](#website-routes)). The administrator user search (FR-ACC-021) is WEBSITE-only. | One path per resource for both interfaces; W5 keeps the WEBSITE-only operations out of `/api/v1`. | U (2026-12-01; home: FR-PRJ-017, B, coordinator, 2026-12-03) |
 | W8 | `/api/v1` success statuses: a `POST` that creates a resource returns 201 with the JSON body and a `Location` header holding the new resource's `/api/v1` path (for example `/api/v1/projects/{p}/workitems/{id}`); any other operation that returns data returns 200; an operation that returns nothing (every `DELETE`, the blocking-link `PUT` and `DELETE`, the card move, the column order) returns 204 with no body. | One rule per class of operation. On a 204 the CLI still prints one JSON value ([cli.md](cli.md#output)). | U (2026-12-02) |
 
 ## Authentication
@@ -269,8 +269,8 @@ Level and role: **R**, **W** and the roles as in the [resource map](#resource-ma
 
 | Route | Methods | Response | Level | Serves |
 |-------|---------|----------|-------|--------|
-| `/` | GET | page: the readable projects (`ResultPage<ReadableProject, ProjectId>`) | S | FR-PRJ-001 |
-| `/projects` | GET | the page of `/` | S | FR-PRJ-001 |
+| `/` | GET | 303 See Other [S90 §15.4.4] to `/projects/{q}`, `q` = `ProjectSwitcher.current` ([business-outputs.md](business-outputs.md#caller-and-projects)), resolved from the [remembered-project cookie](security.md#remembered-project-cookie); with no current project, 200 with the page of `/projects` | S | FR-PRJ-016, FR-PRJ-017 |
+| `/projects` | GET | page: the project list page, `ProjectSwitcher.projects` in their order, unpaged; "No projects" in place of the list when it is empty | S | FR-PRJ-011, FR-PRJ-012 |
 | `/projects/{p}` | GET / PATCH (`desc`) | page: the Overview, project with `desc` and the Work Item tree (`WorkItemTree`, [architecture.md](architecture.md#overview-work-item-tree)) / fragment | R / W `owner` | FR-PRJ-010, FR-VIEW-019…027 |
 | `/projects/{p}/edit` | GET | fragment: `desc` form | W `owner` | FR-PRJ-010 |
 | `/projects/{p}/members` | GET / POST (`user`, `role`) | page: members, add form, search / fragment: member row | R / W `owner` | FR-ACC-001, FR-ACC-009, FR-ACC-018 |
@@ -347,6 +347,36 @@ The well carries no `alpha` and no `colorspace` attribute, so it submits `#` and
 Creating a blocking link: the form carries the URL template of `PUT /projects/{p}/workitems/{id}/blocks/{blocked_id}` in a `data-*` attribute; `planner.js` substitutes the typed Work Item id (as `{id}` when the Work Item shown is the blocked one, as `{blocked_id}` otherwise) and sends the `PUT` with the `X-CSRF-Token` header. The API path is kept. (U, 2026-12-01)
 
 Blocking-link requests: each `PUT` and `DELETE` on `/projects/{p}/workitems/{id}/blocks/{blocked_id}` carries `shown=<id>`, the id of the Work Item displayed on the page: in the query string for `DELETE`; as a form field or in the query string for `PUT`. The response is that Work Item's blocking-links fragment. A request whose `shown` is missing or names neither `{id}` nor `{blocked_id}` is refused with 400 `INVALID_REQUEST` by the presentation ([layered-architecture.md](layered-architecture.md) P6), without calling the business layer. (U, 2026-12-02)
+
+### Project switcher targets
+
+Every page that renders `layout.html` carries the project switcher ([architecture.md](architecture.md#project-switcher)). Each entry of the switcher is a plain link to its target page, computed by the presentation layer when the page is rendered, from the page's route template (axum `MatchedPath`) and this table. Requirements: FR-PRJ-013, FR-PRJ-018…022, UC-PRJ-001. (B, coordinator, 2026-12-03)
+
+| Page route | Kind (FR-PRJ-013) | Target in project `q` |
+|------------|-------------------|-----------------------|
+| `/projects/{p}` | project page (Overview) | `/projects/{q}` |
+| `/projects/{p}/members` | project page | `/projects/{q}/members` |
+| `/projects/{p}/workitems` | project page | `/projects/{q}/workitems` |
+| `/projects/{p}/workitems/{id}` | item page | `/projects/{q}/workitems` |
+| `/projects/{p}/tags` | project page | `/projects/{q}/tags` |
+| `/projects/{p}/sprints` | project page | `/projects/{q}/sprints` |
+| `/projects/{p}/sprints/{id}` | item page | `/projects/{q}/sprints` |
+| `/projects/{p}/releases` | project page | `/projects/{q}/releases` |
+| `/projects/{p}/releases/{id}` | item page | `/projects/{q}/releases` |
+| `/projects/{p}/boards` | project page | `/projects/{q}/boards` |
+| `/projects/{p}/boards/{id}` | item page | `/projects/{q}/boards` |
+| `/projects/{p}/gantt` | project page | `/projects/{q}/gantt` |
+| `/projects/{p}/audit` | project page | `/projects/{q}/audit` |
+| `/` (no current project), `/projects`, `/profile`, `/tokens`, `/admin/projects`, `/admin/users`, `/admin/users/{id}`, `/admin/audit` | outside any project | `/projects/{q}` |
+
+| Aspect | Rule |
+|--------|------|
+| Scope | The table lists every route that answers with a full page. Fragments, write routes, `/static`, `/auth/…`, the login page and the error page render no `layout.html`. A full-page route missing from the table is a defect ([testing.md](testing.md#layer-tests), Project switcher). |
+| No query | No target carries a query string, so no filter, `after`, `limit` or `order` reaches the chosen project (FR-PRJ-020). A project name needs no percent-encoding in a path (FR-PRJ-005). |
+| Own project | On a project page, the entry of the page's project does not navigate (FR-PRJ-022): a `<button type="button">` ([architecture.md](architecture.md#project-switcher)). On a page outside any project every entry is a link, the current project's included (FR-PRJ-019 rule 3). |
+| Permission | Every target is a `GET` page of level **R** with no role ([above](#website-routes)), which every project of the project list grants (FR-PRJ-011, [security.md](security.md#authorisation)), and the section list pages exist in every project. FR-PRJ-021's fallback is therefore reached by no target today. A page added later that needs more than **R**, or that does not exist in every project, MUST have `/projects/{q}` as its target (FR-PRJ-021). If the chosen project became unreadable between render and click (project deleted, role removed), the target page shows its own refusal; the Overview would be refused the same way. |
+| Remembered project | The target page writes the cookie when it renders ([security.md](security.md#remembered-project-cookie)); the switch itself changes nothing on the server. "All projects" links to `/projects`, outside any project, so the remembered project is unchanged (UC-PRJ-001 0a). |
+| Rejected | A switch route, for example `GET /switch/{p}?from=<path>` answering 303: it must validate a client-supplied path against open redirects and costs a redirect, while the target page writes the cookie anyway. A `POST` with CSRF token: a form per entry for a navigation that changes no server state. |
 
 ## User search
 
