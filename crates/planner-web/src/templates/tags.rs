@@ -9,8 +9,8 @@
 //!
 //! Every tag occurrence renders through the `tag` macro of `macros.html` as a GitLab-style
 //! scoped-label pill (architecture.md A17, Tag pills); [`tag_colors`] gives it the pill colour
-//! (the tag colour, or [`NO_COLOR`]) and the text colour on it ([`text_color`]), without
-//! allocating.
+//! (the tag colour, or [`NO_COLOR`]), the text colour on it ([`text_color`]) and the text
+//! colour of a scoped tag's value part ([`value_color`]), without allocating.
 
 use askama::Template;
 use planner_business_contracts::dto::{CallerContext, ProjectContext, ResultPage};
@@ -30,15 +30,47 @@ pub const NO_COLOR: Color = match Color::from_rgb(0x0073_7373) {
 /// colour on the tag colour; WCAG 2.2 "relative luminance", "contrast ratio").
 pub const LUMINANCE_THRESHOLD: f64 = 0.1791;
 
+/// The relative luminance from which a tag colour, as text on the value background `#262626`,
+/// reaches 4.5:1 (WCAG 2.2 SC 1.4.3): 4.5 × (0.019382 + 0.05) − 0.05, with 0.019382 the
+/// relative luminance of `#262626` (architecture.md A17, Value text colour).
+pub const VALUE_LUMINANCE_THRESHOLD: f64 = 0.26222;
+
+/// The value text colour of a scoped tag whose colour is too dark on the value background:
+/// `#e5e5e5`, Tabler's dark-mode body text colour (architecture.md A17, Value text colour).
+pub const VALUE_FALLBACK: &str = "#e5e5e5";
+
+/// The text colour of a scoped tag's value part, a typed value of the `style` attribute
+/// (security.md SE7): the tag colour, or [`VALUE_FALLBACK`]. Its `Display` writes `#RRGGBB`
+/// without allocating.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ValueColor {
+    /// The tag colour, which reaches 4.5:1 on `#262626`.
+    Tag(Color),
+    /// [`VALUE_FALLBACK`].
+    Fallback,
+}
+
+impl std::fmt::Display for ValueColor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Tag(color) => std::fmt::Display::fmt(color, f),
+            Self::Fallback => f.write_str(VALUE_FALLBACK),
+        }
+    }
+}
+
 /// The colours of a tag pill: `bg` the tag colour (or [`NO_COLOR`]), the pill's background
-/// and border; `fg` the text colour on it, `#000000` or `#ffffff`. Both are typed `#RRGGBB`
-/// values of the `style` attribute (security.md SE7).
+/// and border; `fg` the text colour on it, `#000000` or `#ffffff`; `value` the text colour of
+/// a scoped tag's value part. All are typed `#RRGGBB` values of the `style` attribute
+/// (security.md SE7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TagColors {
     /// The tag colour, or [`NO_COLOR`] for a tag without one.
     pub bg: Color,
     /// The text colour on `bg` ([`text_color`]).
     pub fg: &'static str,
+    /// The text colour of the value part on `#262626` ([`value_color`]).
+    pub value: ValueColor,
 }
 
 /// The pill colours of a tag whose colour is `color` (architecture.md A17).
@@ -49,6 +81,7 @@ pub fn tag_colors(color: &Option<Color>) -> TagColors {
     TagColors {
         bg,
         fg: text_color(bg),
+        value: value_color(bg),
     }
 }
 
@@ -77,6 +110,18 @@ pub fn text_color(color: Color) -> &'static str {
         "#000000"
     } else {
         "#ffffff"
+    }
+}
+
+/// The text colour of a scoped tag's value part on the value background `#262626`: the tag
+/// colour when its relative luminance is at least [`VALUE_LUMINANCE_THRESHOLD`] (contrast
+/// ratio ≥ 4.5:1), otherwise [`VALUE_FALLBACK`] (architecture.md A17, Value text colour).
+#[must_use]
+pub fn value_color(color: Color) -> ValueColor {
+    if relative_luminance(color) >= VALUE_LUMINANCE_THRESHOLD {
+        ValueColor::Tag(color)
+    } else {
+        ValueColor::Fallback
     }
 }
 
@@ -154,7 +199,10 @@ crate::render_size!(TagsPage<'_>, TagRows<'_>, TagRow<'_>, TagForm<'_>);
 mod tests {
     use planner_domain::values::Color;
 
-    use super::{NO_COLOR, relative_luminance, tag_colors, text_color};
+    use super::{
+        NO_COLOR, VALUE_FALLBACK, ValueColor, relative_luminance, tag_colors, text_color,
+        value_color,
+    };
 
     fn color(rgb: u32) -> Color {
         Color::from_rgb(rgb).expect("colour")
@@ -236,5 +284,64 @@ mod tests {
         let yellow = tag_colors(&Some(color(0xFF_D700)));
         assert_eq!(yellow.bg.to_string(), "#FFD700");
         assert_eq!(yellow.fg, "#000000");
+        assert_eq!(yellow.value, ValueColor::Tag(color(0xFF_D700)));
+        assert_eq!(none.value, ValueColor::Fallback);
+    }
+
+    /// The luminance of the value background `#262626`.
+    fn surface() -> f64 {
+        relative_luminance(color(0x26_2626))
+    }
+
+    #[test]
+    fn value_threshold_is_4_5_to_1_on_the_value_background() {
+        let s = surface();
+        assert!((s - 0.019_382).abs() < 1e-6, "{s}");
+        assert!((4.5 * (s + 0.05) - 0.05 - super::VALUE_LUMINANCE_THRESHOLD).abs() < 1e-5);
+    }
+
+    #[test]
+    fn value_colour_boundary_between_grey_levels() {
+        // Greys #8B8B8B (L 0.25818, 4.44:1) and #8C8C8C (L 0.26225, 4.50:1) straddle 0.26222.
+        let below = color(0x8B_8B8B);
+        let above = color(0x8C_8C8C);
+        assert!(relative_luminance(below) < 0.262_22);
+        assert!(relative_luminance(above) >= 0.262_22);
+        assert_eq!(value_color(below), ValueColor::Fallback);
+        assert_eq!(value_color(above), ValueColor::Tag(above));
+        assert!(ratio(relative_luminance(above), surface()) >= 4.5);
+        assert!(ratio(relative_luminance(below), surface()) < 4.5);
+    }
+
+    #[test]
+    fn value_colour_of_the_examples() {
+        // architecture.md A17: #fc6d26 5.30:1 keeps its colour; #e24329 3.65:1 and #737373
+        // 3.19:1 fall back to #e5e5e5.
+        let orange = color(0xFC_6D26);
+        assert_eq!(value_color(orange), ValueColor::Tag(orange));
+        assert_eq!(value_color(orange).to_string(), "#FC6D26");
+        assert!((ratio(relative_luminance(orange), surface()) - 5.30).abs() < 0.01);
+        assert_eq!(value_color(color(0xE2_4329)), ValueColor::Fallback);
+        assert_eq!(value_color(NO_COLOR), ValueColor::Fallback);
+        assert_eq!(ValueColor::Fallback.to_string(), VALUE_FALLBACK);
+        assert_eq!(VALUE_FALLBACK, "#e5e5e5");
+        // The fallback itself: 12.0:1 on #262626.
+        assert!((ratio(relative_luminance(color(0xE5_E5E5)), surface()) - 12.01).abs() < 0.01);
+    }
+
+    #[test]
+    fn the_value_colour_always_meets_4_5_on_the_value_background() {
+        for r in (0..=255_u32).step_by(15) {
+            for g in (0..=255_u32).step_by(15) {
+                for b in (0..=255_u32).step_by(15) {
+                    let c = color((r << 16) | (g << 8) | b);
+                    let l = match value_color(c) {
+                        ValueColor::Tag(t) => relative_luminance(t),
+                        ValueColor::Fallback => relative_luminance(color(0xE5_E5E5)),
+                    };
+                    assert!(ratio(l, surface()) >= 4.5, "{c}");
+                }
+            }
+        }
     }
 }

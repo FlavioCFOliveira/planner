@@ -55,13 +55,13 @@
 
 {#- A tag as a GitLab-style scoped-label pill on Tabler's `badge badge-pill` (architecture.md
     A17, Tag pills): a simple tag is one pill filled with the tag colour; a scoped tag is one
-    pill in two parts, `name` on the tag colour and `value` framed by it, with a visually
-    hidden `::` between them. The colours are typed `#RRGGBB` values computed by
-    `tags::tag_colors` (security.md SE7, `style` attribute values). -#}
+    pill in two parts, `name` on the tag colour and `value` on `#262626` in the value text
+    colour, with a visually hidden `::` between them. The colours are typed `#RRGGBB` values
+    computed by `tags::tag_colors` (security.md SE7, `style` attribute values). -#}
 {%- macro tag(t) -%}
 {%- let c = crate::templates::tags::tag_colors(t.color) -%}
 {%- if let Some(value) = t.value -%}
-<span class="badge badge-pill planner-tag planner-tag-scoped" style="border-color:{{ c.bg }}"><span class="planner-tag-name" style="background-color:{{ c.bg }};color:{{ c.fg }}">{{ t.name.as_str() }}</span><span class="visually-hidden">::</span><span class="planner-tag-value">{{ value.as_str() }}</span></span>
+<span class="badge badge-pill planner-tag planner-tag-scoped" style="border-color:{{ c.bg }}"><span class="planner-tag-name" style="background-color:{{ c.bg }};color:{{ c.fg }}">{{ t.name.as_str() }}</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:{{ c.value }}">{{ value.as_str() }}</span></span>
 {%- else -%}
 <span class="badge badge-pill planner-tag" style="background-color:{{ c.bg }};border-color:{{ c.bg }};color:{{ c.fg }}">{{ t.name.as_str() }}</span>
 {%- endif -%}

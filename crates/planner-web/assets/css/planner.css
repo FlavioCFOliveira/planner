@@ -150,7 +150,12 @@
 }
 
 /* ---- Tag pills: GitLab-style scoped labels on Tabler's badge badge-pill (architecture.md
-   A17, Tag pills). Colours come from the typed style attribute. -------------------------- */
+   A17, Tag pills). Colours come from the typed style attribute; the value background is
+   Tabler 1.8.0's dark card surface (gray-800). ------------------------------------------- */
+
+.planner-tag {
+  border-width: 2px;
+}
 
 .planner-tag-scoped {
   gap: 0;
@@ -164,7 +169,7 @@
 }
 
 .planner-tag-value {
-  color: var(--tblr-body-color);
+  background-color: #262626;
 }
 
 /* ---- Tabler data: icon overrides ------------------------------------------------------

@@ -7,6 +7,6 @@ expression: "html::normalise(&out)"
 <div class="card card-sm">
 <div class="card-body">
 <div class="d-flex align-items-center gap-2 mb-1"><a href="/projects/demo/workitems/10">#10</a> <span class="badge">feature</span></div>
-<h3 class="card-title mb-0">Sign-in with the identity provider</h3><div class="badges-list mt-2"><span class="badge badge-pill planner-tag" style="background-color:#D63A2F;border-color:#D63A2F;color:#ffffff">bug</span><span class="badge badge-pill planner-tag planner-tag-scoped" style="border-color:#007ACC"><span class="planner-tag-name" style="background-color:#007ACC;color:#000000">priority</span><span class="visually-hidden">::</span><span class="planner-tag-value">high</span></span></div></div>
+<h3 class="card-title mb-0">Sign-in with the identity provider</h3><div class="badges-list mt-2"><span class="badge badge-pill planner-tag" style="background-color:#D63A2F;border-color:#D63A2F;color:#ffffff">bug</span><span class="badge badge-pill planner-tag planner-tag-scoped" style="border-color:#007ACC"><span class="planner-tag-name" style="background-color:#007ACC;color:#000000">priority</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#e5e5e5">high</span></span></div></div>
 </div>
 </li>

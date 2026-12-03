@@ -1332,7 +1332,7 @@ fn tag_options_feed_apply_a_tag_and_the_board_forms() {
 /// A17, Tag pills): a simple tag is one pill filled with its colour; a scoped tag is a
 /// two-part pill, `name` on the colour, a visually hidden `::`, `value` framed by the colour;
 /// a colourless tag takes `#737373`; the text colour on the tag colour follows the 0.1791
-/// luminance rule. Typical fixture: `bug` #D63A2F, `priority::high` #007ACC, `frontend`.
+/// luminance rule, the value text colour the 0.26222 rule (tag colour or `#e5e5e5`). Typical fixture: `bug` #D63A2F, `priority::high` #007ACC, `frontend`.
 #[test]
 fn tag_pills_follow_a17() {
     let w = world(Variant::Typical);
@@ -1354,8 +1354,8 @@ fn tag_pills_follow_a17() {
         "background-color:#D63A2F;border-color:#D63A2F;color:#ffffff"
     );
     assert_eq!(text(&pills[0]), "bug");
-    // Scoped: L(#007ACC) = 0.183 > 0.1791, black text on the name part; the value part takes
-    // the body colour from planner.css and carries no style.
+    // Scoped: L(#007ACC) = 0.183 > 0.1791, black text on the name part; L < 0.26222 (3.36:1 on
+    // #262626), so the value text falls back to #e5e5e5.
     assert_eq!(
         class(&pills[1]),
         "badge badge-pill planner-tag planner-tag-scoped"
@@ -1368,7 +1368,7 @@ fn tag_pills_follow_a17() {
     assert_eq!(text(&name[0]), "priority");
     let value = with_class(&dom, "planner-tag-value");
     assert_eq!(value.len(), 1);
-    assert_eq!(attr(&value[0], "style"), None);
+    assert_eq!(style(&value[0]), "color:#e5e5e5");
     assert_eq!(text(&value[0]), "high");
     let hidden: Vec<String> = with_class(&dom, "visually-hidden")
         .iter()

@@ -133,7 +133,7 @@ expression: "html::normalise(&out)"
 </td></tr><tr>
 <td>priority</td>
 <td class="text-secondary">high</td>
-<td><span class="badge badge-pill planner-tag planner-tag-scoped" style="border-color:#007ACC"><span class="planner-tag-name" style="background-color:#007ACC;color:#000000">priority</span><span class="visually-hidden">::</span><span class="planner-tag-value">high</span></span></td>
+<td><span class="badge badge-pill planner-tag planner-tag-scoped" style="border-color:#007ACC"><span class="planner-tag-name" style="background-color:#007ACC;color:#000000">priority</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#e5e5e5">high</span></span></td>
 <td class="text-secondary"><span class="badge badge-dot" style="background-color: #007ACC"></span> #007ACC</td>
 <td class="text-secondary"></td><td>
 <div class="btn-list flex-nowrap">
