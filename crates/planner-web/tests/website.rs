@@ -18,7 +18,9 @@ use harness::{
     assert_no_operation, assert_no_store_absent, cookie_attributes, cookie_value, error, key,
     photo_len_for_total, session_caller,
 };
-use planner_business_contracts::dto::{LoginCallbackInput, LoginRedirect, LoginSession};
+use planner_business_contracts::dto::{
+    LoginCallbackInput, LoginRedirect, LoginSession, NewTagInput, TagPatch,
+};
 use planner_business_contracts::error::{BusinessError, Code, ErrorKind, FieldCode, FieldError};
 use planner_business_contracts::services::registry::IServices;
 use planner_testkit::services::FakeServices;
@@ -637,7 +639,7 @@ fn write_routes() -> Vec<Write> {
             Method::PUT,
             "/projects/demo/workitems/12/blocks/10",
             "shown=10",
-            Fragment("class=\"wi-blocks\""),
+            Fragment("class=\"card mb-3 wi-blocks\""),
             |s, e| {
                 s.work_items().add_blocking.push_err(e);
             },
@@ -646,7 +648,7 @@ fn write_routes() -> Vec<Write> {
             Method::DELETE,
             "/projects/demo/workitems/12/blocks/10?shown=10",
             "",
-            Fragment("class=\"wi-blocks\""),
+            Fragment("class=\"card mb-3 wi-blocks\""),
             |s, e| {
                 s.work_items().remove_blocking.push_err(e);
             },
@@ -844,7 +846,7 @@ fn write_routes() -> Vec<Write> {
             Method::PUT,
             "/profile/photo",
             PHOTO,
-            Fragment("class=\"photo\""),
+            Fragment("class=\"card mb-3 photo\""),
             |s, e| {
                 s.identity().set_own_photo.push_err(e);
             },
@@ -853,7 +855,7 @@ fn write_routes() -> Vec<Write> {
             Method::DELETE,
             "/profile/photo",
             "",
-            Fragment("class=\"photo\""),
+            Fragment("class=\"card mb-3 photo\""),
             |s, e| {
                 s.identity().remove_own_photo.push_err(e);
             },
@@ -901,7 +903,7 @@ fn write_routes() -> Vec<Write> {
             Method::PUT,
             "/admin/users/3/photo",
             PHOTO,
-            Fragment("class=\"photo\""),
+            Fragment("class=\"card mb-3 photo\""),
             |s, e| {
                 s.identity().set_user_photo.push_err(e);
             },
@@ -910,7 +912,7 @@ fn write_routes() -> Vec<Write> {
             Method::DELETE,
             "/admin/users/3/photo",
             "",
-            Fragment("class=\"photo\""),
+            Fragment("class=\"card mb-3 photo\""),
             |s, e| {
                 s.identity().remove_user_photo.push_err(e);
             },
@@ -1784,7 +1786,7 @@ async fn the_error_page_puts_the_error_fragment_in_the_errors_area() {
         .map(|(_, rest)| rest.trim_start())
         .expect("the layout's error area");
     assert!(
-        inside.starts_with("<div class=\"error\" role=\"alert\">"),
+        inside.starts_with("<div class=\"alert alert-danger\" role=\"alert\">"),
         "the error fragment is the content of the layout's error area: {text}"
     );
 }
@@ -2048,5 +2050,92 @@ async fn every_website_response_carries_the_csp_header() {
         let response = app.send(request).await;
         assert_csp(&response, &format!("{}", response.status));
         assert_no_store_absent(&response, "infrastructure");
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Tag forms (task #193): blank value, colour well and "No colour"
+// ---------------------------------------------------------------------------------------------
+
+/// The `POST …/tags` body a browser sends from the create form: every field, `value` empty,
+/// the colour well's value, and `color_none` when "No colour" is checked.
+fn tag_create_body(value: &str, color_none: bool) -> String {
+    let mut body = format!("csrf_token={CSRF}&name=backend&value={value}&color=%23336699&desc=");
+    if color_none {
+        body.push_str("&color_none=1");
+    }
+    body
+}
+
+/// FR-TAG-002, FR-TAG-014: the create form submits an empty or blank `value` as it is, and the
+/// business layer, not the presentation, makes the tag simple; web-api.md W7 Tag colour:
+/// `color_none` makes `color` absent whatever the well holds, otherwise `color` is the well's
+/// value.
+#[tokio::test]
+async fn the_tag_create_form_maps_value_and_the_colour_pair() {
+    let cases = [
+        ("", true, None),
+        ("%20%20", true, None),
+        ("", false, Some("#336699")),
+        ("high", false, Some("#336699")),
+    ];
+    for (value, color_none, color) in cases {
+        let app = App::scripted();
+        let response = app
+            .send(
+                Req::new(Method::POST, "/projects/demo/tags")
+                    .web_write()
+                    .form(tag_create_body(value, color_none)),
+            )
+            .await;
+        assert_eq!(response.status, StatusCode::OK, "{value:?} {color_none}");
+        let calls = app.services.tags().create_tag.calls();
+        let (_, project, input) = calls.last().expect("one create_tag call");
+        assert_eq!(project, "demo");
+        assert_eq!(
+            input,
+            &NewTagInput {
+                name: Some("backend".to_owned()),
+                desc: Some(String::new()),
+                color: color.map(str::to_owned),
+                value: Some(value.replace("%20", " ")),
+            },
+            "{value:?} {color_none}"
+        );
+    }
+}
+
+/// web-api.md W7 Tag colour: on the edit form, `color_none` clears the colour (`null` in a
+/// `PATCH`), whatever the well holds; without it the colour is the well's value; an empty
+/// `value` reaches the business layer as a clearing change (FR-TAG-009, FR-TAG-014).
+#[tokio::test]
+async fn the_tag_edit_form_clears_or_sets_the_colour() {
+    for (color_none, color) in [(true, Some(None)), (false, Some(Some("#336699")))] {
+        let app = App::scripted();
+        let mut body = format!("csrf_token={CSRF}&name=backend&value=&color=%23336699&desc=");
+        if color_none {
+            body.push_str("&color_none=1");
+        }
+        let response = app
+            .send(
+                Req::new(Method::PATCH, "/projects/demo/tags/2")
+                    .web_write()
+                    .form(body),
+            )
+            .await;
+        assert_eq!(response.status, StatusCode::OK, "{color_none}");
+        let calls = app.services.tags().update_tag.calls();
+        let (_, project, id, patch) = calls.last().expect("one update_tag call");
+        assert_eq!((project.as_str(), *id), ("demo", 2));
+        assert_eq!(
+            patch,
+            &TagPatch {
+                name: Some("backend".to_owned()),
+                desc: Some(Some(String::new())),
+                color: color.map(|c| c.map(str::to_owned)),
+                value: Some(Some(String::new())),
+            },
+            "{color_none}"
+        );
     }
 }

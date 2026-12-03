@@ -134,7 +134,12 @@ async fn tag_row<S: IServices>(web: &Web<S>, p: &str, tag: &Tag) -> WebResult {
     ))
 }
 
-/// `POST /projects/{p}/tags` (`name`, `value`, `color`, `desc`): the new tag's row.
+/// The form field of the "No colour" checkbox of the tag forms (web-api.md W7, Tag colour).
+const COLOR_NONE: &str = "color_none";
+
+/// `POST /projects/{p}/tags` (`name`, `value`, `color`, `color_none`, `desc`): the new tag's
+/// row. With `color_none` the tag has no colour, whatever the colour well holds (W7, Tag
+/// colour). An empty or blank `value` makes a simple tag (FR-TAG-014, in the business layer).
 async fn create_tag<S: IServices>(
     WebPath(p): WebPath<String>,
     Write { web, form }: Write<S>,
@@ -142,7 +147,11 @@ async fn create_tag<S: IServices>(
     let input = NewTagInput {
         name: form.text("name"),
         desc: form.text("desc"),
-        color: form.text("color"),
+        color: if form.get(COLOR_NONE).is_some() {
+            None
+        } else {
+            form.text("color")
+        },
         value: form.text("value"),
     };
     let tag = web
@@ -174,7 +183,8 @@ async fn tag<S: IServices>(web: Web<S>, WebPath((p, id)): WebPath<(String, u16)>
     tag_row(&web, &p, &tag).await
 }
 
-/// `PATCH /projects/{p}/tags/{id}`: the tag's row.
+/// `PATCH /projects/{p}/tags/{id}`: the tag's row. With `color_none` the colour is cleared,
+/// as `null` clears it (W7, Tag colour); without it the colour is the well's value.
 async fn update_tag<S: IServices>(
     WebPath((p, id)): WebPath<(String, u16)>,
     Write { web, form }: Write<S>,
@@ -182,7 +192,11 @@ async fn update_tag<S: IServices>(
     let patch = TagPatch {
         name: form.text("name"),
         desc: form.patch_text("desc"),
-        color: form.patch_text("color"),
+        color: if form.get(COLOR_NONE).is_some() {
+            Some(None)
+        } else {
+            form.patch_text("color")
+        },
         value: form.patch_text("value"),
     };
     let tag = web

@@ -3,8 +3,9 @@
 //!
 //! The structs borrow the domain `Tag`s as the services return them (LA28); the tag list is
 //! paged, `ResultPage<Tag, TagId>` with "Load more" (business-outputs.md `TagOptions`). Tag controls follow
-//! `ProjectContext::can_write` (FR-TAG-011, LA29). The colour swatch is an SVG `rect` filled
-//! from `Color`'s `Display` (`#RRGGBB`, FR-TAG-015), never a `style` attribute (SE7).
+//! `ProjectContext::can_write` (FR-TAG-011, LA29). The colour swatch is a Tabler status dot
+//! whose `style` attribute takes `Color`'s `Display` (`#RRGGBB`, FR-TAG-015), a typed value
+//! (security.md SE7, `style` attribute values).
 
 use askama::Template;
 use planner_business_contracts::dto::{CallerContext, ProjectContext, ResultPage};
@@ -57,7 +58,8 @@ pub struct TagRow<'a> {
 
 /// `fragments/tag_form.html`: the create form of `…/tags/new` (`tag` = `None`) and the edit
 /// form of `…/tags/{id}/edit`, which takes the place of the tag's row: name, value, colour,
-/// desc (FR-TAG-002, FR-TAG-009).
+/// desc (FR-TAG-002, FR-TAG-009). The colour is a colour well with the "No colour" checkbox
+/// `color_none` (web-api.md W7, Tag colour).
 #[derive(Debug, Template)]
 #[template(path = "fragments/tag_form.html")]
 pub struct TagForm<'a> {
@@ -67,6 +69,15 @@ pub struct TagForm<'a> {
     pub tag: Option<&'a Tag>,
     /// The session's synchronizer token.
     pub csrf_token: &'a str,
+}
+
+impl TagForm<'_> {
+    /// True when the "No colour" checkbox starts checked: always on the create form, and on the
+    /// edit form of a tag without a colour (web-api.md W7, Tag colour).
+    #[must_use]
+    pub fn color_none(&self) -> bool {
+        self.tag.is_none_or(|t| t.color.is_none())
+    }
 }
 
 crate::render_size!(TagsPage<'_>, TagRows<'_>, TagRow<'_>, TagForm<'_>);
