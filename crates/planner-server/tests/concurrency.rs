@@ -642,6 +642,7 @@ async fn two_card_moves_race() {
             wiid: Some(wiid),
             from: Some(open),
             to: Some(to),
+            ..Default::default()
         };
         let (m1, m2) = (mv(to1), mv(to2));
         let (a, b) = race(

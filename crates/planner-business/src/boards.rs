@@ -96,6 +96,67 @@ fn tag_columns(tags: &[u16]) -> Result<Vec<TagId>, BusinessError> {
     Ok(checked)
 }
 
+/// Where a positioned card move puts the card relative to its neighbour (FR-KBN-026).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Place {
+    /// Immediately before the neighbour.
+    Before,
+    /// Immediately after the neighbour.
+    After,
+}
+
+/// The position of a card move (FR-KBN-026): the neighbour's raw `wiid` and the side. The
+/// neighbour is not checked here: one that names no card of the target column when the move
+/// is applied sends the card to the bottom (web-api.md, Board column pages).
+type CardPosition = (u32, Place);
+
+/// Validates the optional `anchor` and `place` of a card move, given together or not at all
+/// (FR-KBN-026; web-api.md, Board column pages): one without the other refuses the missing one
+/// with `REQUIRED`, a `place` other than `before` or `after` is `MALFORMED`. Refusals are
+/// recorded in `fields`; returns the position when both are valid.
+fn card_position(
+    anchor: Option<u32>,
+    place: Option<&str>,
+    fields: &mut Fields,
+) -> Option<CardPosition> {
+    let side = match place {
+        None => None,
+        Some("before") => Some(Place::Before),
+        Some("after") => Some(Place::After),
+        Some(_) => {
+            fields.refuse("place", FieldCode::Malformed, "FR-KBN-026");
+            None
+        }
+    };
+    match (anchor, place) {
+        (Some(_), None) => fields.refuse("place", FieldCode::Required, "FR-KBN-026"),
+        (None, Some(_)) => fields.refuse("anchor", FieldCode::Required, "FR-KBN-026"),
+        _ => {}
+    }
+    anchor.zip(side)
+}
+
+/// The order of a column's cards after a positioned move (FR-KBN-026;
+/// data-integrity-and-concurrency.md, Board card maintenance): `order` without `moved`, with
+/// `moved` inserted immediately before or after the neighbour when the neighbour is in it,
+/// otherwise at the end.
+fn place_card(
+    order: &[WorkItemId],
+    moved: WorkItemId,
+    (anchor, place): CardPosition,
+) -> Vec<WorkItemId> {
+    let mut placed: Vec<WorkItemId> = order.iter().copied().filter(|w| *w != moved).collect();
+    let at = placed
+        .iter()
+        .position(|w| w.get() == anchor)
+        .map_or(placed.len(), |i| match place {
+            Place::Before => i,
+            Place::After => i + 1,
+        });
+    placed.insert(at, moved);
+    placed
+}
+
 /// The card filter of the Sprint and Release filters (FR-KBN-018).
 fn card_filter(
     column: BoardColumnId,
@@ -483,7 +544,8 @@ where
 /// Work Item's Sprint and Release and X on the Work Item; the card must be in `from` (a
 /// locking read, L7); S on the target column's tag; the tag changes of FR-KBN-008…012 (only those,
 /// FR-KBN-019); a close or reopen through the closing rules (FR-KBN-013, FR-KBN-014); the cards
-/// synced, the Work Item entering `to` at its bottom (FR-KBN-021); one `modify` `workitem`.
+/// synced, the Work Item entering `to` at its bottom (FR-KBN-021); with a position, the card
+/// then placed in `to` and that column renumbered `1…n` (FR-KBN-026); one `modify` `workitem`.
 /// A move to the column the card is in changes nothing.
 async fn move_in_tx<B, C, R, P>(
     tx: &mut B::Tx<'_>,
@@ -492,6 +554,7 @@ async fn move_in_tx<B, C, R, P>(
     name: &ProjectName,
     board_id: BoardId,
     (wiid, from, to): (WorkItemId, BoardColumnId, BoardColumnId),
+    position: Option<CardPosition>,
 ) -> Result<(), OpError>
 where
     B: IDataBackend,
@@ -582,6 +645,9 @@ where
         .cards()
         .sync_work_item::<B>(&mut *tx, name, &all_boards, &item)
         .await?;
+    if let Some(position) = position {
+        place_in_column::<B, P>(&mut *tx, repositories, name, (to, wiid), position).await?;
+    }
     let mut audit = AuditWriter::for_caller(caller);
     audit.project(
         AuditAction::Modify,
@@ -592,6 +658,43 @@ where
         .finish_at(now)
         .write_project::<B, P::AuditLog>(&mut *tx, repositories.audit_log(), name)
         .await
+}
+
+/// The placement of a positioned move (FR-KBN-026; data-integrity-and-concurrency.md, Board
+/// card maintenance), after the move's card maintenance and under the X lock on the column's
+/// `board_columns` row the move holds (L3): an X locking read of the column's cards (L7) in
+/// the order `(position, work_item_id)`; when the moved card is among them, it is placed at
+/// the position (or at the end when the neighbour is not in the column, or is the card itself)
+/// and the column is renumbered `1…n`. A card not in the column (BR-KBN-003) leaves it
+/// untouched. No `board` entry: the move's `modify` `workitem` covers it (FR-AUD-014).
+async fn place_in_column<B, P>(
+    tx: &mut B::Tx<'_>,
+    repositories: &P,
+    name: &ProjectName,
+    (column, wiid): (BoardColumnId, WorkItemId),
+    position: CardPosition,
+) -> Result<(), OpError>
+where
+    B: IDataBackend,
+    P: IProjectRepositories<B>,
+{
+    let mut cards = board_cards::list_locked::<B, P::BoardCards>(
+        repositories.board_cards(),
+        &mut *tx,
+        name,
+        &card_filter(column, None, None),
+        LockMode::Exclusive,
+    )
+    .await?;
+    if !cards.iter().any(|c| c.wiid() == wiid) {
+        return Ok(());
+    }
+    cards.sort_by_key(|c| (c.position(), c.wiid()));
+    let order: Vec<WorkItemId> = cards.iter().map(BoardCard::wiid).collect();
+    let order = place_card(&order, wiid, position);
+    calls::renumber::<B, P::BoardCards>(repositories.board_cards(), &mut *tx, name, column, &order)
+        .await?;
+    Ok(())
 }
 
 /// The transaction of a column reorder (FR-KBN-015, FR-KBN-025; web-api.md, Board column
@@ -907,6 +1010,7 @@ where
                 fields.refuse(field, FieldCode::Required, "UC-KBN-001");
             }
         }
+        let position = card_position(input.anchor, input.place.as_deref(), &mut fields);
         fields.finish()?;
         let (Some(wiid), Some(from), Some(to)) = (input.wiid, input.from, input.to) else {
             return Err(internal("card move accepted without a value"));
@@ -927,6 +1031,7 @@ where
                     name,
                     board,
                     card,
+                    position,
                 )
                 .await;
                 (tx, result)
@@ -962,5 +1067,64 @@ where
                 (tx, result)
             })
             .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ids(raw: &[u32]) -> Vec<WorkItemId> {
+        raw.iter()
+            .map(|r| WorkItemId::new(*r).expect("test ids are non-zero"))
+            .collect()
+    }
+
+    #[test]
+    fn place_card_before_after_and_fallback() {
+        let order = ids(&[1, 2, 3]);
+        let x = WorkItemId::new(9).expect("non-zero");
+        assert_eq!(
+            place_card(&order, x, (1, Place::Before)),
+            ids(&[9, 1, 2, 3])
+        );
+        assert_eq!(place_card(&order, x, (1, Place::After)), ids(&[1, 9, 2, 3]));
+        assert_eq!(place_card(&order, x, (3, Place::After)), ids(&[1, 2, 3, 9]));
+        assert_eq!(
+            place_card(&order, x, (7, Place::Before)),
+            ids(&[1, 2, 3, 9])
+        );
+        // The moved card already in the column, as its own neighbour: the end (FR-KBN-026).
+        let with = ids(&[1, 9, 2]);
+        assert_eq!(place_card(&with, x, (9, Place::Before)), ids(&[1, 2, 9]));
+        assert_eq!(place_card(&with, x, (2, Place::After)), ids(&[1, 2, 9]));
+        assert_eq!(place_card(&with, x, (1, Place::Before)), ids(&[9, 1, 2]));
+    }
+
+    #[test]
+    fn card_position_validation() {
+        let codes = |anchor, place| {
+            let mut fields = Fields::new();
+            let position = card_position(anchor, place, &mut fields);
+            (position, fields.finish().is_err())
+        };
+        assert_eq!(codes(None, None), (None, false));
+        assert_eq!(
+            codes(Some(4), Some("before")),
+            (Some((4, Place::Before)), false)
+        );
+        assert_eq!(
+            codes(Some(4), Some("after")),
+            (Some((4, Place::After)), false)
+        );
+        for (anchor, place) in [
+            (Some(4), None),
+            (None, Some("after")),
+            (Some(4), Some("After")),
+        ] {
+            let (position, refused) = codes(anchor, place);
+            assert_eq!(position, None);
+            assert!(refused, "{anchor:?} {place:?} must be refused");
+        }
     }
 }

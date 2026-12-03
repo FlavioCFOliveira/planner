@@ -8,7 +8,7 @@
 //! | `/projects/{p}/boards/{id}` | GET (`sprint`, `release`), PATCH (`name`, repeated `tag`), DELETE | page: `BoardView` / fragment: configuration / 200 with `HX-Redirect: /projects/{p}/boards` |
 //! | `/projects/{p}/boards/{id}/edit` | GET | fragment: configuration form |
 //! | `/projects/{p}/boards/{id}/columns/{column_id}/cards` | GET (`sprint`, `release`, `after`, `limit`) | fragment: next card page |
-//! | `/projects/{p}/boards/{id}/moves` | POST (`wiid`, `from`, `to`) | 204 |
+//! | `/projects/{p}/boards/{id}/moves` | POST (`wiid`, `from`, `to`; optional `anchor`, `place`) | 204 |
 //! | `/projects/{p}/boards/{id}/columns/{column_id}/order` | PUT (repeated `wiid`) | 204 |
 //!
 //! The create and configuration forms send the whole ordered list of tag columns, so a
@@ -281,7 +281,8 @@ async fn column_cards<S: IServices>(
     ))
 }
 
-/// `POST /projects/{p}/boards/{id}/moves` (`wiid`, `from`, `to`): 204.
+/// `POST /projects/{p}/boards/{id}/moves` (`wiid`, `from`, `to`; optional `anchor`, `place`,
+/// FR-KBN-026): 204.
 async fn move_card<S: IServices>(
     WebPath((p, id)): WebPath<(String, u16)>,
     Write { web, form }: Write<S>,
@@ -290,6 +291,8 @@ async fn move_card<S: IServices>(
         wiid: web.number("wiid", form.get("wiid"))?,
         from: web.number("from", form.get("from"))?,
         to: web.number("to", form.get("to"))?,
+        anchor: web.number("anchor", form.get("anchor"))?,
+        place: form.text("place"),
     };
     web.run(web.services.boards().move_card(&web.caller, &p, id, &input))
         .await?;

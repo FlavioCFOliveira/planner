@@ -1354,6 +1354,7 @@ async fn uc_kbn_001_card_move_changes_tags_closes_and_reopens() {
         wiid: Some(a),
         from: Some(from.get()),
         to: Some(to.get()),
+        ..Default::default()
     };
     let start = p.log().await.len();
     unit.move_card(&p.member_c(), p.name, bid, &mv(open, doing))
@@ -1419,6 +1420,7 @@ async fn uc_kbn_001_card_move_changes_tags_closes_and_reopens() {
                 wiid: Some(story),
                 from: Some(open.get()),
                 to: Some(closed.get()),
+                ..Default::default()
             },
         )
         .await,
@@ -1439,6 +1441,7 @@ async fn uc_kbn_001_card_move_changes_tags_closes_and_reopens() {
                 wiid: None,
                 from: None,
                 to: Some(1),
+                ..Default::default()
             },
         )
         .await,

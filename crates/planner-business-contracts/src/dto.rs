@@ -852,8 +852,8 @@ pub struct BoardPatch {
     pub tags: Option<Vec<u16>>,
 }
 
-/// `POST /projects/{p}/boards/{id}/moves` (`wiid`, `from`, `to` column ids) (UC-KBN-001,
-/// FR-KBN-007…014).
+/// `POST /projects/{p}/boards/{id}/moves` (`wiid`, `from`, `to` column ids; optional
+/// `anchor`, `place`) (UC-KBN-001, FR-KBN-007…014, FR-KBN-026).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CardMoveInput {
     /// The Work Item of the card.
@@ -862,6 +862,11 @@ pub struct CardMoveInput {
     pub from: Option<u16>,
     /// The target column id (FR-KBN-007).
     pub to: Option<u16>,
+    /// The neighbour card of the position in the target column, by `wiid`; given with
+    /// `place` or not at all (FR-KBN-026; web-api.md, Board column pages).
+    pub anchor: Option<u32>,
+    /// `before` or `after` the `anchor`; given with `anchor` or not at all (FR-KBN-026).
+    pub place: Option<String>,
 }
 
 /// `PUT /projects/{p}/boards/{id}/columns/{column_id}/order` (ordered `wiid` list)

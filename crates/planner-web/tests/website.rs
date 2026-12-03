@@ -1896,6 +1896,43 @@ async fn a_number_field_that_does_not_parse_is_invalid_request() {
 }
 
 #[tokio::test]
+async fn a_card_move_form_carries_its_position() {
+    // FR-KBN-026: a non-integer `anchor` is 400 INVALID_REQUEST before any operation.
+    let app = App::scripted();
+    let response = app
+        .send(
+            Req::new(Method::POST, "/projects/demo/boards/1/moves")
+                .web_write()
+                .form("wiid=10&from=1&to=2&anchor=eleven&place=before"),
+        )
+        .await;
+    assert_html(&response, StatusCode::BAD_REQUEST, "anchor");
+    assert!(response.text().contains("INVALID_REQUEST"));
+    assert_no_operation(&app.services, "");
+    // `anchor` and `place` reach the service as sent.
+    let app = App::scripted();
+    let response = app
+        .send(
+            Req::new(Method::POST, "/projects/demo/boards/1/moves")
+                .web_write()
+                .form("wiid=10&from=1&to=2&anchor=11&place=after"),
+        )
+        .await;
+    assert_eq!(
+        response.status,
+        StatusCode::NO_CONTENT,
+        "{}",
+        response.text()
+    );
+    let calls = app.services.boards().move_card.calls();
+    let input = &calls[0].3;
+    assert_eq!(
+        (input.anchor, input.place.as_deref()),
+        (Some(11), Some("after"))
+    );
+}
+
+#[tokio::test]
 async fn a_session_lookup_failure_is_rendered() {
     let app = App::bare();
     app.services

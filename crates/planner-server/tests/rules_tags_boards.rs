@@ -188,6 +188,7 @@ async fn move_card(
                 wiid: Some(wi),
                 from: Some(from),
                 to: Some(to),
+                ..Default::default()
             },
         )
         .await
@@ -1386,6 +1387,479 @@ async fn fr_kbn_015_016_025_board_refusals_over_http() {
     )
     .await;
     assert_problem(status, &body, 403, "FORBIDDEN");
+
+    env.stop().await;
+}
+
+// ---- positioned moves (FR-KBN-026) ---------------------------------------------------------
+
+/// A card move naming `anchor` and `place` (FR-KBN-026; web-api.md › Board column pages).
+async fn move_at(
+    env: &Env,
+    board: u16,
+    wi: u32,
+    from: u16,
+    to: u16,
+    anchor: Option<u32>,
+    place: Option<&str>,
+) -> Result<(), BusinessError> {
+    env.services()
+        .boards()
+        .move_card(
+            &env.member.caller,
+            PROJECT,
+            board,
+            &CardMoveInput {
+                wiid: Some(wi),
+                from: Some(from),
+                to: Some(to),
+                anchor,
+                place: place.map(str::to_owned),
+            },
+        )
+        .await
+}
+
+/// `ids` numbered `1…n` in order.
+fn numbered(ids: &[u32]) -> Vec<(u32, u32)> {
+    ids.iter()
+        .zip(1..)
+        .map(|(id, position)| (*id, position))
+        .collect()
+}
+
+/// An open task tagged `tags`.
+async fn tagged(env: &Env, tags: &[u16]) -> u32 {
+    let wi = env.wi("task", None).await;
+    for tag in tags {
+        apply(env, wi, *tag).await;
+    }
+    wi
+}
+
+/// testing.md › Card placement (FR-KBN-026), UC-KBN-001 2, 2a, 2b: `before` the first card (top),
+/// `after` and `before` a middle card, `after` the last card of the first page of a longer
+/// column; no position appends at `MAX(position) + 1` without renumbering (FR-KBN-021); an
+/// anchor that left the column, a nonexistent Work Item or the moved card itself sends the card
+/// to the bottom, renumbered; each move writes one `modify` `workitem` and no `board` entry
+/// (FR-AUD-014).
+#[tokio::test(flavor = "multi_thread")]
+async fn fr_kbn_026_positioned_moves_place_the_card() {
+    let env = Env::start().await;
+    let doing = tag(&env, "doing").await;
+    let review = tag(&env, "review").await;
+    let delivery = board(&env, "Delivery", &[doing, review]).await;
+    let doing_col = column(&env, delivery, tag_column(doing)).await;
+    let review_col = column(&env, delivery, tag_column(review)).await;
+
+    let [card_a, card_b, card_c] = [
+        tagged(&env, &[review]).await,
+        tagged(&env, &[review]).await,
+        tagged(&env, &[review]).await,
+    ];
+
+    // Top: X before A gives X, A, B, C at 1…4, one `modify` `workitem`, no `board` entry.
+    let card_x = tagged(&env, &[doing]).await;
+    let since = env.audit().await.len();
+    move_at(
+        &env,
+        delivery,
+        card_x,
+        doing_col,
+        review_col,
+        Some(card_a),
+        Some("before"),
+    )
+    .await
+    .expect("before the first card");
+    assert_eq!(tags_of(&env, card_x).await, [review], "FR-KBN-008");
+    assert_eq!(
+        positions(&env, review_col).await,
+        numbered(&[card_x, card_a, card_b, card_c])
+    );
+    assert_eq!(
+        keys(&env.audit_after(since).await),
+        [("modify", "workitem", card_x)]
+    );
+
+    // Middle: Y after A, then Z before B.
+    let card_y = tagged(&env, &[doing]).await;
+    move_at(
+        &env,
+        delivery,
+        card_y,
+        doing_col,
+        review_col,
+        Some(card_a),
+        Some("after"),
+    )
+    .await
+    .expect("after a middle card");
+    assert_eq!(
+        positions(&env, review_col).await,
+        numbered(&[card_x, card_a, card_y, card_b, card_c])
+    );
+    let card_z = tagged(&env, &[doing]).await;
+    let since = env.audit().await.len();
+    move_at(
+        &env,
+        delivery,
+        card_z,
+        doing_col,
+        review_col,
+        Some(card_b),
+        Some("before"),
+    )
+    .await
+    .expect("before a middle card");
+    assert_eq!(
+        positions(&env, review_col).await,
+        numbered(&[card_x, card_a, card_y, card_z, card_b, card_c])
+    );
+    assert_eq!(
+        keys(&env.audit_after(since).await),
+        [("modify", "workitem", card_z)]
+    );
+
+    // B leaves review (its row is deleted, a gap stays): positions 1, 2, 3, 4, 6.
+    move_card(
+        &env,
+        &env.member.caller,
+        delivery,
+        card_b,
+        review_col,
+        doing_col,
+    )
+    .await
+    .expect("B out of review");
+    assert_eq!(
+        positions(&env, review_col).await,
+        [
+            (card_x, 1),
+            (card_a, 2),
+            (card_y, 3),
+            (card_z, 4),
+            (card_c, 6)
+        ]
+    );
+
+    // No position: appended at MAX(position) + 1, nothing renumbered (FR-KBN-021).
+    let card_w = tagged(&env, &[doing]).await;
+    move_at(&env, delivery, card_w, doing_col, review_col, None, None)
+        .await
+        .expect("no position");
+    assert_eq!(
+        positions(&env, review_col).await,
+        [
+            (card_x, 1),
+            (card_a, 2),
+            (card_y, 3),
+            (card_z, 4),
+            (card_c, 6),
+            (card_w, 7)
+        ]
+    );
+
+    // 2a: the anchor B left the column: bottom, renumbered, no refusal.
+    let f1 = tagged(&env, &[doing]).await;
+    let since = env.audit().await.len();
+    move_at(
+        &env,
+        delivery,
+        f1,
+        doing_col,
+        review_col,
+        Some(card_b),
+        Some("before"),
+    )
+    .await
+    .expect("anchor no longer in the column");
+    assert_eq!(
+        positions(&env, review_col).await,
+        numbered(&[card_x, card_a, card_y, card_z, card_c, card_w, f1])
+    );
+    assert_eq!(
+        keys(&env.audit_after(since).await),
+        [("modify", "workitem", f1)]
+    );
+    // A nonexistent Work Item, and the moved card itself: bottom.
+    let f2 = tagged(&env, &[doing]).await;
+    move_at(
+        &env,
+        delivery,
+        f2,
+        doing_col,
+        review_col,
+        Some(999_999),
+        Some("after"),
+    )
+    .await
+    .expect("nonexistent anchor");
+    let f3 = tagged(&env, &[doing]).await;
+    move_at(
+        &env,
+        delivery,
+        f3,
+        doing_col,
+        review_col,
+        Some(f3),
+        Some("before"),
+    )
+    .await
+    .expect("the moved card as anchor");
+    assert_eq!(
+        positions(&env, review_col).await,
+        numbered(&[card_x, card_a, card_y, card_z, card_c, card_w, f1, f2, f3])
+    );
+    assert_eq!(tags_of(&env, f3).await, [review]);
+
+    // After the last card of the first page of a longer column: before the unloaded cards.
+    let qa = tag(&env, "qa").await;
+    let qa_board = board(&env, "QA", &[qa, doing]).await;
+    let qa_col = column(&env, qa_board, tag_column(qa)).await;
+    let q_doing_col = column(&env, qa_board, tag_column(doing)).await;
+    let mut long = Vec::new();
+    for _ in 0..52 {
+        long.push(tagged(&env, &[qa]).await);
+    }
+    let page = view(&env, qa_board, &FilterInput::default())
+        .await
+        .columns
+        .into_iter()
+        .find(|col| col.kind == tag_column(qa))
+        .expect("qa column");
+    assert!(
+        page.cards.next.is_some(),
+        "the column is longer than a page"
+    );
+    let last_loaded = page.cards.items.last().expect("a card").item.id.get();
+    let loaded = page.cards.items.len();
+    let mover = tagged(&env, &[doing]).await;
+    move_at(
+        &env,
+        qa_board,
+        mover,
+        q_doing_col,
+        qa_col,
+        Some(last_loaded),
+        Some("after"),
+    )
+    .await
+    .expect("after the last loaded card");
+    long.insert(loaded, mover);
+    assert_eq!(positions(&env, qa_col).await, numbered(&long));
+
+    env.stop().await;
+}
+
+/// testing.md › Card placement (FR-KBN-026), UC-KBN-001 2b: a card already in the target column
+/// (FR-KBN-005) is moved to the position when one is named and keeps its place otherwise;
+/// `closed` → `open` of a Work Item that keeps another column's tag leaves `open` untouched
+/// (BR-KBN-003); `from` = `to` with a position is a no-op; a move to `closed` refused by
+/// FR-KBN-013 with a position changes no row or position; `anchor` and `place` are given
+/// together (`REQUIRED`) and `place` is `before` or `after` (`MALFORMED`).
+#[tokio::test(flavor = "multi_thread")]
+async fn fr_kbn_026_card_already_in_column_refusals_and_validation() {
+    let env = Env::start().await;
+    let doing = tag(&env, "doing").await;
+    let review = tag(&env, "review").await;
+    let delivery = board(&env, "Delivery", &[doing, review]).await;
+    let open_col = column(&env, delivery, OPEN).await;
+    let doing_col = column(&env, delivery, tag_column(doing)).await;
+    let review_col = column(&env, delivery, tag_column(review)).await;
+    let closed_col = column(&env, delivery, CLOSED).await;
+
+    // A, X, B, C in review, X also in doing.
+    let card_a = tagged(&env, &[review]).await;
+    let card_x = tagged(&env, &[doing, review]).await;
+    let card_b = tagged(&env, &[review]).await;
+    let card_c = tagged(&env, &[review]).await;
+    assert_eq!(
+        positions(&env, review_col).await,
+        numbered(&[card_a, card_x, card_b, card_c])
+    );
+    let since = env.audit().await.len();
+    move_at(
+        &env,
+        delivery,
+        card_x,
+        doing_col,
+        review_col,
+        Some(card_c),
+        Some("after"),
+    )
+    .await
+    .expect("already in review, with a position");
+    assert_eq!(tags_of(&env, card_x).await, [review], "X loses doing");
+    assert_eq!(
+        positions(&env, review_col).await,
+        numbered(&[card_a, card_b, card_c, card_x])
+    );
+    assert_eq!(
+        keys(&env.audit_after(since).await),
+        [("modify", "workitem", card_x)]
+    );
+
+    // Without a position: Y keeps its place.
+    let card_y = tagged(&env, &[doing, review]).await;
+    let stored = positions(&env, review_col).await;
+    assert_eq!(stored, numbered(&[card_a, card_b, card_c, card_x, card_y]));
+    let card_t = tagged(&env, &[review]).await;
+    // Y in the middle: reorder it before C, then move it from doing without a position.
+    reorder(&env, delivery, review_col, &[card_y, card_c, card_x])
+        .await
+        .expect("reorder");
+    let stored = positions(&env, review_col).await;
+    assert_eq!(
+        stored.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+        [card_a, card_b, card_y, card_c, card_x, card_t]
+    );
+    move_at(&env, delivery, card_y, doing_col, review_col, None, None)
+        .await
+        .expect("already in review, no position");
+    assert_eq!(tags_of(&env, card_y).await, [review], "Y loses doing");
+    assert_eq!(positions(&env, review_col).await, stored, "unchanged");
+
+    // BR-KBN-003: closed → open of a Work Item that keeps review: the position has no effect.
+    let o1 = env.wi("task", None).await;
+    let o2 = env.wi("task", None).await;
+    let open_before = positions(&env, open_col).await;
+    assert!(open_before.iter().any(|(id, _)| *id == o1));
+    let twin = tagged(&env, &[doing, review]).await;
+    move_card(
+        &env,
+        &env.member.caller,
+        delivery,
+        twin,
+        doing_col,
+        closed_col,
+    )
+    .await
+    .expect("to closed, keeps review");
+    let review_before = positions(&env, review_col).await;
+    move_at(
+        &env,
+        delivery,
+        twin,
+        closed_col,
+        open_col,
+        Some(o2),
+        Some("before"),
+    )
+    .await
+    .expect("reopen into review");
+    assert!(env.get(twin).await.item.closeddt().is_none());
+    assert_eq!(
+        positions(&env, open_col).await,
+        open_before,
+        "open untouched"
+    );
+    // The reopened card enters review (BR-KBN-003) at its bottom, nothing renumbered
+    // (FR-KBN-021: the position applies to the target column only).
+    let mut review_after = review_before.clone();
+    let bottom = review_before.last().map_or(1, |(_, position)| position + 1);
+    review_after.push((twin, bottom));
+    assert_eq!(positions(&env, review_col).await, review_after);
+
+    // from = to with a position: a no-op, no entry.
+    let stored = positions(&env, review_col).await;
+    let since = env.audit().await.len();
+    move_at(
+        &env,
+        delivery,
+        card_x,
+        review_col,
+        review_col,
+        Some(card_a),
+        Some("before"),
+    )
+    .await
+    .expect("same column");
+    assert_eq!(positions(&env, review_col).await, stored);
+    assert_eq!(env.audit_after(since).await.len(), 0);
+
+    // FR-KBN-013: a refused move to closed with a position changes no row or position.
+    let k1 = env.wi("task", None).await;
+    let k2 = env.wi("task", None).await;
+    env.close(k1).await.expect("close k1");
+    env.close(k2).await.expect("close k2");
+    let parent = env.wi("userstory", None).await;
+    env.wi("task", Some(parent)).await;
+    apply(&env, parent, doing).await;
+    let (closed_before, doing_before, open_before) = (
+        positions(&env, closed_col).await,
+        positions(&env, doing_col).await,
+        positions(&env, open_col).await,
+    );
+    let since = env.audit().await.len();
+    assert_code(
+        move_at(
+            &env,
+            delivery,
+            parent,
+            doing_col,
+            closed_col,
+            Some(k1),
+            Some("before"),
+        )
+        .await,
+        Code::ClsOpenChildren,
+    );
+    assert_eq!(positions(&env, closed_col).await, closed_before);
+    assert_eq!(positions(&env, doing_col).await, doing_before);
+    assert_eq!(positions(&env, open_col).await, open_before);
+    assert_eq!(env.audit_after(since).await.len(), 0);
+
+    // Validation, before any lock.
+    let card_v = tagged(&env, &[doing]).await;
+    let error = assert_field(
+        move_at(
+            &env,
+            delivery,
+            card_v,
+            doing_col,
+            review_col,
+            Some(card_a),
+            None,
+        )
+        .await,
+        "place",
+        FieldCode::Required,
+    );
+    assert_eq!(error.errors()[0].requirement, "FR-KBN-026");
+    assert_field(
+        move_at(
+            &env,
+            delivery,
+            card_v,
+            doing_col,
+            review_col,
+            None,
+            Some("after"),
+        )
+        .await,
+        "anchor",
+        FieldCode::Required,
+    );
+    assert_field(
+        move_at(
+            &env,
+            delivery,
+            card_v,
+            doing_col,
+            review_col,
+            Some(card_a),
+            Some("Before"),
+        )
+        .await,
+        "place",
+        FieldCode::Malformed,
+    );
+    assert_eq!(
+        tags_of(&env, card_v).await,
+        [doing],
+        "refused: nothing moved"
+    );
 
     env.stop().await;
 }

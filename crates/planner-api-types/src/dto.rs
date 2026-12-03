@@ -723,7 +723,8 @@ pub struct BoardPatchRequest {
     pub tags: Option<Vec<u16>>,
 }
 
-/// `POST /projects/{p}/boards/{id}/moves` (`wiid`, `from`, `to` column ids) (UC-KBN-001).
+/// `POST /projects/{p}/boards/{id}/moves` (`wiid`, `from`, `to` column ids; optional
+/// `anchor`, `place`) (UC-KBN-001, FR-KBN-026).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CardMoveRequest {
@@ -736,6 +737,13 @@ pub struct CardMoveRequest {
     /// The target column id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to: Option<u16>,
+    /// The `wiid` of the neighbour card in the target column; given with `place` or not at
+    /// all (FR-KBN-026).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<u32>,
+    /// `before` or `after` the `anchor`; given with `anchor` or not at all (FR-KBN-026).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<String>,
 }
 
 /// `PUT /projects/{p}/boards/{id}/columns/{column_id}/order` (ordered `wiid` list)

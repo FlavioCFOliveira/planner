@@ -8,19 +8,33 @@
  }
  function back(e) { e.from.insertBefore(e.item, nx); }
  function end(e) {
-  var f = e.from, t = e.to, b = new URLSearchParams(), u, m = "POST";
+  var f = e.from, t = e.to, b = new URLSearchParams(), u, m = "POST", w, l, i;
   if (f === t) {
    if (e.oldIndex === e.newIndex) return;
    t.querySelectorAll("[data-wiid]").forEach(function (c) { b.append("wiid", c.dataset.wiid); });
    u = t.dataset.orderUrl; m = "PUT";
   } else {
-   b.append("wiid", e.item.dataset.wiid);
+   w = e.item.dataset.wiid;
+   b.append("wiid", w);
    b.append("from", f.dataset.columnId);
    b.append("to", t.dataset.columnId);
+   // FR-KBN-026: the neighbour among t's cards, skipping other copies of this wiid
+   l = [].filter.call(t.children, function (c) {
+    return c === e.item || (c.matches("[data-wiid]") && c.dataset.wiid !== w);
+   });
+   i = l.indexOf(e.item);
+   if (l[i + 1]) { b.append("anchor", l[i + 1].dataset.wiid); b.append("place", "before"); }
+   else if (i > 0) { b.append("anchor", l[i - 1].dataset.wiid); b.append("place", "after"); }
    u = t.dataset.moveUrl;
   }
   fetch(u, { method: m, body: b, headers: hdr(), credentials: "same-origin" }).then(function (r) {
-   if (r.status === 204) { if (f !== t) t.appendChild(e.item); return; } // FR-KBN-021
+   if (r.status === 204) {
+    // FR-KBN-026: the dropped card stays; a copy already in t was moved (position) or kept
+    if (f !== t) [].forEach.call(t.querySelectorAll('[data-wiid="' + w + '"]'), function (c) {
+     if (c !== e.item) (b.has("anchor") ? c : e.item).remove();
+    });
+    return;
+   }
    back(e);
    return r.text().then(function (h) {
     var x = d.getElementById("errors"); // W7 Refusals

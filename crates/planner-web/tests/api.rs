@@ -600,6 +600,13 @@ async fn unparsable_requests_are_invalid_request_without_an_operation_call() {
         Req::get("/api/v1/projects/demo/workitems/abc").bearer(),
         Req::new(Method::DELETE, "/api/v1/projects/demo/members/x").bearer(),
         Req::get("/api/v1/projects/demo/tags/70000").bearer(),
+        // FR-KBN-026: a non-integer `anchor` is INVALID_REQUEST, as for `wiid`.
+        Req::new(Method::POST, "/api/v1/projects/demo/boards/1/moves")
+            .bearer()
+            .json(r#"{"wiid": 10, "from": 1, "to": 2, "anchor": "eleven", "place": "before"}"#),
+        Req::new(Method::POST, "/api/v1/projects/demo/boards/1/moves")
+            .bearer()
+            .json(r#"{"wiid": 10, "from": 1, "to": 2, "anchor": -1, "place": "after"}"#),
     ];
     for request in cases {
         let app = App::scripted();
@@ -615,6 +622,46 @@ async fn unparsable_requests_are_invalid_request_without_an_operation_call() {
         assert!(problem.get("requirement").is_none(), "{problem}");
         assert!(problem.get("errors").is_none(), "{problem}");
         assert_no_operation(&app.services, &format!("{problem}"));
+    }
+}
+
+#[tokio::test]
+async fn a_card_move_passes_its_position_on() {
+    // FR-KBN-026: `anchor` and `place` reach the service as sent; the unit validates them.
+    for (body, anchor, place) in [
+        (
+            r#"{"wiid": 10, "from": 1, "to": 2, "anchor": 11, "place": "before"}"#,
+            Some(11),
+            Some("before"),
+        ),
+        (
+            r#"{"wiid": 10, "from": 1, "to": 2, "place": "aside"}"#,
+            None,
+            Some("aside"),
+        ),
+        (r#"{"wiid": 10, "from": 1, "to": 2}"#, None, None),
+    ] {
+        let app = App::scripted();
+        let response = app
+            .send(
+                Req::new(Method::POST, "/api/v1/projects/demo/boards/1/moves")
+                    .bearer()
+                    .json(body),
+            )
+            .await;
+        assert_eq!(
+            response.status,
+            StatusCode::NO_CONTENT,
+            "{}",
+            response.text()
+        );
+        let calls = app.services.boards().move_card.calls();
+        let input = &calls[0].3;
+        assert_eq!(
+            (input.anchor, input.place.as_deref()),
+            (anchor, place),
+            "{body}"
+        );
     }
 }
 

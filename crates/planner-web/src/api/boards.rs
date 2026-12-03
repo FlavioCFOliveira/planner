@@ -162,7 +162,8 @@ async fn column_cards<S: IServices>(
     Ok(Json(convert::page(cards, |card| convert::card(&card))))
 }
 
-/// `POST /projects/{p}/boards/{id}/moves` (`wiid`, `from`, `to` column ids) (UC-KBN-001).
+/// `POST /projects/{p}/boards/{id}/moves` (`wiid`, `from`, `to` column ids; optional
+/// `anchor`, `place`) (UC-KBN-001, FR-KBN-026).
 async fn move_card<S: IServices>(
     api: Api<S>,
     ApiPath((project, id)): ApiPath<(String, u16)>,
@@ -172,6 +173,8 @@ async fn move_card<S: IServices>(
         wiid: body.wiid,
         from: body.from,
         to: body.to,
+        anchor: body.anchor,
+        place: body.place,
     };
     api.services
         .boards()
