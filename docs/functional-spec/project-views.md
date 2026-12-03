@@ -2,7 +2,7 @@
 title: Project views
 status: draft
 last-reviewed: 2026-12-03
-related: [work-items.md, closing-rules.md, actors-and-roles.md, kanban-boards.md, sprints.md, releases.md, cli.md]
+related: [work-items.md, closing-rules.md, actors-and-roles.md, kanban-boards.md, sprints.md, releases.md, cli.md, multi-project.md]
 ---
 
 # Project views
@@ -11,7 +11,7 @@ related: [work-items.md, closing-rules.md, actors-and-roles.md, kanban-boards.md
 
 The WEBSITE offers several ways of viewing a project. The CLI offers the same views for AI agents ([cli.md](cli.md)). Kanban boards are specified in [kanban-boards.md](kanban-boards.md).
 
-In addition, the WEBSITE offers each project an Overview page, the project's home page, which shows the Work Item tree: the open Work Items arranged by the hierarchy of [work-items.md](work-items.md#hierarchy), with the progress of their Tasks ([Overview page](#overview-page)).
+In addition, the WEBSITE offers each project an Overview page, the project's home page, which shows the Work Item tree: the open Work Items arranged by the hierarchy of [work-items.md](work-items.md#hierarchy), with the progress of their Tasks ([Overview page](#overview-page)). The WEBSITE home shows the Overview page of the user's current project, and the project switcher moves the user between projects ([multi-project.md](multi-project.md#project-list-current-project-and-switcher)).
 
 ## Functional Requirements
 
@@ -84,7 +84,7 @@ In addition, the WEBSITE offers each project an Overview page, the project's hom
 
 ## Dependencies
 
-[work-items.md](work-items.md) (date fields, hierarchy), [closing-rules.md](closing-rules.md), [actors-and-roles.md](actors-and-roles.md), [sprints.md](sprints.md), [releases.md](releases.md), [kanban-boards.md](kanban-boards.md), [cli.md](cli.md).
+[work-items.md](work-items.md) (date fields, hierarchy), [closing-rules.md](closing-rules.md), [actors-and-roles.md](actors-and-roles.md), [sprints.md](sprints.md), [releases.md](releases.md), [kanban-boards.md](kanban-boards.md), [cli.md](cli.md), [multi-project.md](multi-project.md) (WEBSITE home, project switcher).
 
 ## Glossary References
 

@@ -32,7 +32,7 @@ The specification was bootstrapped on 2026-11-23 from the functional description
 | [audit-log.md](audit-log.md) | Project and platform audit logs. |
 | [cli.md](cli.md) | The AI-agent-oriented command-line interface. |
 | [cli-authentication.md](cli-authentication.md) | CLI tokens and the `DEVICE-ID`. |
-| [multi-project.md](multi-project.md) | Multiple projects and the central platform database. |
+| [multi-project.md](multi-project.md) | Multiple projects and the central platform database; the project list, and on the WEBSITE the current project, the project switcher and the WEBSITE home. |
 | [open-questions.md](open-questions.md) | Unresolved gaps and decisions pending. |
 
 ## Conventions

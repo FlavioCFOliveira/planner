@@ -1,8 +1,8 @@
 ---
 title: Multiple projects
 status: draft
-last-reviewed: 2026-11-30
-related: [overview.md, actors-and-roles.md, users-and-identity.md, audit-log.md]
+last-reviewed: 2026-12-03
+related: [overview.md, actors-and-roles.md, users-and-identity.md, audit-log.md, project-views.md, cli.md]
 ---
 
 # Multiple projects
@@ -10,6 +10,8 @@ related: [overview.md, actors-and-roles.md, users-and-identity.md, audit-log.md]
 ## Overview
 
 The platform supports multiple projects. Each project is isolated in its own database; a central database orchestrates the platform.
+
+On the WEBSITE, each user works in one project at a time, their current project. A project switcher, present on every page, moves the user between the projects they can access, and the WEBSITE home opens the Overview page of the current project ([Project list, current project and switcher](#project-list-current-project-and-switcher)). The requirements of that section were decided by the user on 2026-12-03.
 
 ## Functional Requirements
 
@@ -24,9 +26,64 @@ The platform supports multiple projects. Each project is isolated in its own dat
 - FR-PRJ-008: Only platform administrators SHALL be able to create and delete projects. Creating a project requires naming at least one `owner`, picked through the administrator user search (FR-ACC-015, FR-ACC-021).
 - FR-PRJ-009: WHEN a project is deleted, the system SHALL drop the project's database, remove every role and every token permission that refers to the project, and record the deletion in the central audit log.
 
+### Project list, current project and switcher
+
+- FR-PRJ-011: A user's project list SHALL hold every project the user can consult: each project in which the user holds the `viewer`, `member` or `owner` role (FR-ACC-005) and, for a platform administrator, every project (FR-ACC-006, FR-ACC-007). It SHALL hold no other project. The order of the project list is not yet decided (OQ-094).
+- FR-PRJ-012: The WEBSITE SHALL offer a project list page, which shows the user's project list (FR-PRJ-011). IF the user's project list is empty, THEN the project list page SHALL show the message "No projects" in place of the list.
+- FR-PRJ-013: A project page is a WEBSITE page that shows content of one project: the project's Overview page (FR-VIEW-019) or any other page of that project. An item page is a project page that shows one entity of the project designated by its identifier, such as a Work Item, a board, a Sprint, a Release or a tag. Every item page belongs to the section of the project that lists entities of that kind; the page of that section that lists them is the section's list page (for example, the Work Item list for a Work Item, the board list for a board). Pages that show no project's content, such as the project list page, the administration pages, the user's profile and the user's tokens, are outside any project.
+- FR-PRJ-014: The WEBSITE SHALL remember, for each browser, the user's remembered project: the project the user last used on that browser. The WEBSITE SHALL keep it across visits and logins on the same browser.
+- FR-PRJ-015: WHEN the user chooses a project in the project switcher (FR-PRJ-018), and WHEN the user opens a project page that they are allowed to open, by any means including a link or an address typed in the browser, the WEBSITE SHALL make that page's project the remembered project (FR-PRJ-014).
+- FR-PRJ-016: The user's current project SHALL be the remembered project (FR-PRJ-014) WHERE it is in the user's project list (FR-PRJ-011). WHERE no project is remembered, or the remembered project is no longer in the user's project list (for example because the project was deleted, or the user's role in it was removed), the current project SHALL be the first project of the user's project list. WHERE the user's project list is empty, the user SHALL have no current project.
+- FR-PRJ-017: WHEN the user opens the WEBSITE home, the WEBSITE SHALL show the Overview page (FR-VIEW-019) of the user's current project (FR-PRJ-016). IF the user has no current project, THEN the WEBSITE home SHALL show the project list page, with the message of FR-PRJ-012.
+- FR-PRJ-018: The WEBSITE SHALL offer a project switcher on every page shown to a logged-in user. The project switcher SHALL show the current project: on a project page, the project of that page; on a page outside any project, the user's current project (FR-PRJ-016), or no project WHERE the user has none. When opened, it SHALL list every project of the user's project list (FR-PRJ-011), in the order of that list, and SHALL offer, after them, an entry "All projects" that opens the project list page (FR-PRJ-012).
+- FR-PRJ-019: WHEN the user chooses, in the project switcher, a project other than the project of the page they are on, the WEBSITE SHALL open the target page in the chosen project, determined as follows:
+  1. on a project page that is not an item page, the target page SHALL be the same page of the chosen project;
+  2. on an item page, the target page SHALL be the list page of the item page's section in the chosen project (FR-PRJ-013); the identifier of the entity SHALL NOT be carried to the chosen project;
+  3. on a page outside any project, the target page SHALL be the Overview page of the chosen project.
+- FR-PRJ-020: The target page of FR-PRJ-019 SHALL be shown in its initial state: the Sprint and Release filters (FR-VIEW-006), paging and other choices made on the page the user leaves SHALL NOT be carried to the chosen project, because they may designate entities of the project the user leaves.
+- FR-PRJ-021: IF the user may not open the target page of FR-PRJ-019 in the chosen project, because their role in that project does not allow it or the page does not exist there, THEN the WEBSITE SHALL show the Overview page of the chosen project instead, which every user who can consult the project may open (FR-VIEW-020).
+- FR-PRJ-022: WHEN the user chooses, in the project switcher, the project of the page they are on, the WEBSITE SHALL leave the user on that page.
+- FR-PRJ-023: The remembered project, the current project, the project switcher and the WEBSITE home (FR-PRJ-014 to FR-PRJ-022) SHALL be offered by the WEBSITE only: the CLI SHALL NOT offer them (FR-CLI-006). The project list itself (FR-PRJ-011) is not WEBSITE-only.
+
 ## Business Rules
 
 - BR-PRJ-001: Tags, comments, boards, Sprints, Releases and Work Item identifiers are per project ([tags.md](tags.md), [comments.md](comments.md), [kanban-boards.md](kanban-boards.md), [sprints.md](sprints.md), [releases.md](releases.md), [work-items.md](work-items.md)).
+
+## Use Cases
+
+### UC-PRJ-001: Switch project on the WEBSITE
+
+- Actor: logged-in user, through the WEBSITE.
+- Trigger: the user opens the project switcher (FR-PRJ-018) and chooses a project.
+- Preconditions: the chosen project is in the user's project list (FR-PRJ-011).
+- Main flow:
+  1. The WEBSITE determines the target page in the chosen project (FR-PRJ-019, FR-PRJ-020).
+  2. The WEBSITE shows the target page.
+  3. The WEBSITE makes the chosen project the remembered project (FR-PRJ-015).
+- Alternate flows:
+  - 1a. The chosen project is the project of the page the user is on: the user stays on that page (FR-PRJ-022).
+  - 2a. The user may not open the target page in the chosen project: the WEBSITE shows the Overview page of the chosen project instead (FR-PRJ-021).
+  - 0a. Instead of a project, the user chooses "All projects": the WEBSITE shows the project list page (FR-PRJ-012), and the remembered project does not change.
+- Postconditions: the user is on a page of the chosen project, and the chosen project is the user's current project (FR-PRJ-016).
+
+Acceptance criteria:
+
+- Given a user with a role in projects `alpha` and `beta`, on the Work Item list of `alpha`, when they choose `beta` in the project switcher, then the WEBSITE shows the Work Item list of `beta`, and `beta` becomes the remembered project.
+- Given a user with a role in projects `alpha` and `beta`, on the Gantt chart of `alpha` filtered by a Sprint of `alpha`, when they choose `beta`, then the WEBSITE shows the Gantt chart of `beta` with no Sprint or Release filter.
+- Given a user with a role in projects `alpha` and `beta`, on the page of Work Item #42 of `alpha`, when they choose `beta`, then the WEBSITE shows the Work Item list of `beta`, not Work Item #42 of `beta`.
+- Given a user with a role in projects `alpha` and `beta`, on the page of board 3 of `alpha`, when they choose `beta`, then the WEBSITE shows the board list of `beta`.
+- Given a user with the `owner` role in `alpha` and the `viewer` role in `beta`, on a page of `alpha` that only an `owner` may open, when they choose `beta`, then the WEBSITE shows the Overview page of `beta`.
+- Given a platform administrator on an administration page, when they choose project `beta` in the project switcher, then the WEBSITE shows the Overview page of `beta`.
+- Given a user on their profile page, when they choose project `alpha`, then the WEBSITE shows the Overview page of `alpha`.
+- Given a user on the page of Work Item #42 of `alpha`, when they choose `alpha` in the project switcher, then the user stays on the page of Work Item #42 of `alpha`.
+- Given a user with a role in projects `alpha` and `beta` and `beta` remembered, when they open the WEBSITE home, then the WEBSITE shows the Overview page of `beta`.
+- Given a user with a role in `alpha` and `beta` and `alpha` remembered, when they open the address of the Work Item list of `beta` directly and then, later, the WEBSITE home on the same browser, then the WEBSITE shows the Overview page of `beta`.
+- Given a user with a role in projects `alpha` and `beta`, with `gamma` remembered and the user's role in `gamma` since removed, when they open the WEBSITE home, then the WEBSITE shows the Overview page of the first project of their project list (FR-PRJ-016).
+- Given a user with a role in projects `alpha` and `beta` and no remembered project on the browser, when they open the WEBSITE home, then the WEBSITE shows the Overview page of the first project of their project list.
+- Given a remembered project that has since been deleted, when the user opens the WEBSITE home, then the WEBSITE shows the Overview page of the first project of their project list, or, if that list is empty, the project list page with "No projects".
+- Given a user who holds no role in any project and is not a platform administrator, when they open the WEBSITE home, then the WEBSITE shows the project list page with the message "No projects", and the project switcher shows no current project and lists only "All projects".
+- Given a user with the `viewer` role in `alpha` only and projects `alpha` and `beta` on the platform, when they open the project switcher, then it lists `alpha` and not `beta`; given a platform administrator, it lists both.
+- Given a user on any page, when they choose "All projects" in the project switcher, then the WEBSITE shows the project list page and the remembered project does not change.
 
 ## Constraints
 
@@ -43,4 +100,4 @@ The platform supports multiple projects. Each project is isolated in its own dat
 
 ## Glossary References
 
-[Project](glossary.md#project), [Project database](glossary.md#project-database), [Central database](glossary.md#central-database).
+[Project](glossary.md#project), [Project database](glossary.md#project-database), [Central database](glossary.md#central-database), [Project list](glossary.md#project-list), [Project page](glossary.md#project-page), [Item page](glossary.md#item-page), [Remembered project](glossary.md#remembered-project), [Current project](glossary.md#current-project), [Project switcher](glossary.md#project-switcher), [WEBSITE home](glossary.md#website-home), [Overview page](glossary.md#overview-page).

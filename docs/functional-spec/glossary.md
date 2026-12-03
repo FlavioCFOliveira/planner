@@ -53,6 +53,10 @@ An entry in a project's work log, belonging to exactly one Work Item and having 
 
 The classification of a comment, for example `DECISION` or `PROGRESS`. See [comments.md](comments.md#comment-types).
 
+### Current project
+
+On the WEBSITE, the project the user is working in: the remembered project while the user can still consult it, otherwise the first project of the user's project list. A user whose project list is empty has none. See [multi-project.md](multi-project.md#project-list-current-project-and-switcher).
+
 ### Deactivated user
 
 A user whose tokens and project roles have been removed by a platform administrator. Users are deactivated, never deleted. See [users-and-identity.md](users-and-identity.md#deactivation).
@@ -93,6 +97,10 @@ A requirement marked `(INVIOLABLE)` after its identifier: it admits no exception
 
 A Work Item type: an item that blocks the progress of the team's work. It is not part of the hierarchy.
 
+### Item page
+
+A project page that shows one entity of the project designated by its identifier, such as a Work Item, a board, a Sprint, a Release or a tag. See [multi-project.md](multi-project.md#project-list-current-project-and-switcher).
+
 ### Kanban board
 
 A project view that arranges Work Items in columns, behaving like GitLab issue boards. See [kanban-boards.md](kanban-boards.md).
@@ -103,7 +111,7 @@ The state of a Work Item whose `closeddt` is empty.
 
 ### Overview page
 
-The WEBSITE home page of a project, which shows the Work Item tree. See [project-views.md](project-views.md#overview-page).
+The home page of a project on the WEBSITE, which shows the Work Item tree. It is distinct from the WEBSITE home. See [project-views.md](project-views.md#overview-page).
 
 ### Parent
 
@@ -117,6 +125,14 @@ A user with full privileges over the whole platform. See [actors-and-roles.md](a
 
 An isolated workspace with its own Work Items, tags, comments, boards and audit log, stored in its own database. See [multi-project.md](multi-project.md).
 
+### Project list
+
+The projects a user can consult: those in which the user holds a role and, for a platform administrator, every project. See [multi-project.md](multi-project.md#project-list-current-project-and-switcher).
+
+### Project page
+
+A WEBSITE page that shows content of one project, such as its Overview page, its Work Item list or an item page. See [multi-project.md](multi-project.md#project-list-current-project-and-switcher).
+
 ### Project settings
 
 The part of a project that only users with the `owner` role (and platform administrators) may change: membership, Kanban board configuration and the project description. See [actors-and-roles.md](actors-and-roles.md).
@@ -125,6 +141,10 @@ The part of a project that only users with the `owner` role (and platform admini
 
 The database of one project, named `planner_<project>`.
 
+### Project switcher
+
+The WEBSITE control, present on every page shown to a logged-in user, that shows the current project and lets the user move to another project of their project list. See [multi-project.md](multi-project.md#project-list-current-project-and-switcher).
+
 ### Refactoring
 
 A Work Item type: internal work to improve code quality, performance or architecture without changing user-visible behaviour (technical debt).
@@ -132,6 +152,10 @@ A Work Item type: internal work to improve code quality, performance or architec
 ### Release
 
 A version of the software that a project delivers, to which Work Items other than Issues may be assigned. A Release is released when its `releaseddt` is set. See [releases.md](releases.md).
+
+### Remembered project
+
+The project a user last used on a given browser, which the WEBSITE keeps across visits. See [multi-project.md](multi-project.md#project-list-current-project-and-switcher).
 
 ### Reopen
 
@@ -188,6 +212,10 @@ The REST application integration interface exposed by the server.
 ### WEBSITE (GUI)
 
 The graphical user interface exposed by the server.
+
+### WEBSITE home
+
+The WEBSITE's entry page. It shows the Overview page of the user's current project, or the project list page when the user has no current project. See [multi-project.md](multi-project.md#project-list-current-project-and-switcher).
 
 ### Whitespace
 
