@@ -151,16 +151,24 @@
 
 /* ---- Tag pills: GitLab-style scoped labels on Tabler's badge badge-pill (architecture.md
    A17, Tag pills). Colours come from the typed style attribute; the value background is
-   Tabler 1.8.0's dark card surface (gray-800). ------------------------------------------- */
+   Tabler 1.8.0's dark card surface (gray-800). Compact: 12 px text on a 12 px line, 2 px
+   padding and a 2 px border, 20 px high in every context (rem, not Tabler's em font size).
+   Seamless join: a scoped pill is filled with the tag colour under its border, so the
+   anti-aliased edges of the border and of the overflow clip blend colour into colour; the
+   parts stretch to the full inner height and carry no border or radius of their own. ---- */
 
 .planner-tag {
+  --tblr-badge-font-size: 0.75rem;
+  --tblr-badge-line-height: 0.75rem;
+  --tblr-badge-padding-y: 2px;
+  --tblr-badge-padding-x: 0.375rem;
   border-width: 2px;
 }
 
 .planner-tag-scoped {
   gap: 0;
+  align-items: stretch;
   padding: 0;
-  background: transparent;
 }
 
 .planner-tag-name,

@@ -1360,7 +1360,10 @@ fn tag_pills_follow_a17() {
         class(&pills[1]),
         "badge badge-pill planner-tag planner-tag-scoped"
     );
-    assert_eq!(style(&pills[1]), "border-color:#007ACC");
+    assert_eq!(
+        style(&pills[1]),
+        "background-color:#007ACC;border-color:#007ACC"
+    );
     assert_eq!(text(&pills[1]), "priority::high");
     let name = with_class(&dom, "planner-tag-name");
     assert_eq!(name.len(), 1);
