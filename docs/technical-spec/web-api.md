@@ -252,7 +252,7 @@ Level and role: **R**, **W** and the roles as in the [resource map](#resource-ma
 |-------|---------|----------|-------|--------|
 | `/` | GET | page: the readable projects (`ResultPage<ReadableProject, ProjectId>`) | S | FR-PRJ-001 |
 | `/projects` | GET | the page of `/` | S | FR-PRJ-001 |
-| `/projects/{p}` | GET / PATCH (`desc`) | page: project with `desc` / fragment | R / W `owner` | FR-PRJ-010 |
+| `/projects/{p}` | GET / PATCH (`desc`) | page: the Overview, project with `desc` and the Work Item tree (`WorkItemTree`, [architecture.md](architecture.md#overview-work-item-tree)) / fragment | R / W `owner` | FR-PRJ-010, FR-VIEW-019…027 |
 | `/projects/{p}/edit` | GET | fragment: `desc` form | W `owner` | FR-PRJ-010 |
 | `/projects/{p}/members` | GET / POST (`user`, `role`) | page: members, add form, search / fragment: member row | R / W `owner` | FR-ACC-001, FR-ACC-009, FR-ACC-018 |
 | `/projects/{p}/members/{user_id}` | PATCH (`role`) / DELETE | fragment: member row / empty (U, 2026-12-01) | W `owner` | FR-ACC-009, FR-ACC-014 |
@@ -368,6 +368,7 @@ Checked against the DDL of [database-schema.md](database-schema.md) and the NFR-
 | Tags of a Work Item; Work Items of a tag | PK of `work_item_tags`; `ix_work_item_tags_tag` | Covered |
 | Board column cards in order | `ix_board_cards_order (column_id, position)` + `work_item_id` (tie order) | Covered. Sprint/Release filter: PK lookups into `work_items`. |
 | Gantt (FR-VIEW-003…010) | Full `work_items` scan (10,000 rows), or the Sprint/Release index when filtered; all `sprints`, `releases` | Adequate: a list operation. No index added. |
+| Overview Work Item tree (FR-VIEW-019…027) | Full `work_items` primary-key scan (10,000 rows), Issues filtered out ([layered-architecture.md](layered-architecture.md#work-item-outline)) | Adequate: not a simple operation (NFR-PERF-004), WEBSITE only. No index added. |
 | Project audit log, keyset either direction | Primary key | Covered |
 | Projects readable by a user / members of a project | `ix_project_roles_user`; `uq_project_roles` | Covered |
 | Token by secret; session by id | `uq_tokens_secret_hash`; PK of `sessions` | Covered |

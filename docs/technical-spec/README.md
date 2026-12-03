@@ -17,10 +17,10 @@ The scope covers architecture and stack, the layered architecture, the domain mo
 
 | File | Purpose |
 |------|---------|
-| [architecture.md](architecture.md) | Topology (single instance), technology stack, components, WEBSITE presentation (Tabler, dark mode, tag pills), database access and pool, code generation, startup sequence, photo storage. |
+| [architecture.md](architecture.md) | Topology (single instance), technology stack, components, WEBSITE presentation (Tabler, dark mode, tag pills, Overview Work Item tree), database access and pool, code generation, startup sequence, photo storage. |
 | [layered-architecture.md](layered-architecture.md) | Data, business and presentation layers: responsibilities, crates, repository and service interfaces, data-layer validation, transactions, errors, HTTP protocol mechanisms, dependency-injection container, dependency rules and their enforcement. |
 | [domain-model.md](domain-model.md) | Rust domain types: identifiers, enums, value objects, entities, invariant placement; entity-relationship diagrams. |
-| [business-outputs.md](business-outputs.md) | Output types of the business contracts that the WEBSITE renders: pages, user references, project, Work Item, board, Gantt, audit, token and administration outputs; rights and state flags. |
+| [business-outputs.md](business-outputs.md) | Output types of the business contracts that the WEBSITE renders: pages, user references, project, Work Item, board, Gantt, Work Item tree, audit, token and administration outputs; rights and state flags. |
 | [database-schema.md](database-schema.md) | MariaDB conventions, server settings, DDL of the central and project databases, privileges, schema versioning, source register. |
 | [data-integrity-and-concurrency.md](data-integrity-and-concurrency.md) | Where each cross-row rule is enforced, the locking protocol, multi-step operations, project provisioning and crash recovery. |
 | [security.md](security.md) | OIDC login, first administrator, sessions, CSRF, Content Security Policy, CLI tokens, authorisation, rate limiting, reverse proxy. |

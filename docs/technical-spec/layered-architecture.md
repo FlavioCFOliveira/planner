@@ -275,7 +275,7 @@ Capabilities: **R** read, **C** create, **U** update, **D** delete. The specific
 | `project_settings` | `IProjectSettingsRepository` | project | R U | (the X lock on id 1 is `get_locked`) |
 | `sprints` | `ISprintRepository` | project | R C U D | get the active Sprint |
 | `releases` | `IReleaseRepository` | project | R C U D | — |
-| `work_items` | `IWorkItemRepository` | project | R C U D | `WorkItemFilter { parent }` (all children, for `list_locked` in [Work Item deletion](data-integrity-and-concurrency.md#work-item-deletion)); lock open children; lock open WIs of a Sprint / Release; clear the parent of all children of a WI |
+| `work_items` | `IWorkItemRepository` | project | R C U D | `WorkItemFilter { parent }` (all children, for `list_locked` in [Work Item deletion](data-integrity-and-concurrency.md#work-item-deletion)); lock open children; lock open WIs of a Sprint / Release; clear the parent of all children of a WI; `list_outline` ([below](#work-item-outline)) |
 | `blockings` | `IBlockingRepository` | project | R C D | `BlockingFilter { involving }` (links where the WI is blocker or blocked, for `list_locked` in Work Item deletion); lock open blocking Issues of a WI; reachability from one WI to another (`WITH RECURSIVE`, FR-WI-023) |
 | `tags` | `ITagRepository` | project | R C U D | find by (`name`, `value`) |
 | `work_item_tags` | `IWorkItemTagRepository` | project | R C D | list WIs carrying a tag; list tags of a WI |
@@ -293,6 +293,31 @@ Aggregates are read whole and written per table (U, 2026-11-30):
 
 - `ITokenRepository` returns `Token` with its grants; its `create` takes `NewToken` and writes only the `tokens` row. `ITokenGrantRepository` has `Entity` `TokenGrant`, `Id` `TokenGrantKey` (R3) and `New` `NewTokenGrant`; the business layer creates each grant from `NewToken::grants` in the same transaction.
 - `IBoardRepository` returns `Board` with its columns; its `create` and `update` write only the `boards` row. Under the X lock on the board, the business layer writes the columns through `IBoardColumnRepository` (`Entity` `BoardColumn`, `New` `NewBoardColumn`): `create` for `NewBoard::columns` and `add_tag_column`, `delete` after `remove_tag_column`, `update` of `position` after any column change ([domain-model.md](domain-model.md#board-aggregate-with-columns)).
+
+### Work Item outline
+
+`IWorkItemRepository::list_outline(tx: Option<&mut B::Tx>, project: &ProjectName) -> Vec<WorkItemOutline>`, the only read of the [Work Item tree](business-outputs.md#work-item-tree) (FR-VIEW-021…025). Proposal of the technical writer, 2026-12-03 (rmp #196), not yet accepted by the user. Hand-written (R4, CG6), unpaginated like `list_all`.
+
+```rust
+// planner-data
+pub struct WorkItemOutline { pub id: WorkItemId, pub kind: WorkItemKind, pub parent: Option<WorkItemId>,
+                             pub closed: bool, pub title: Option<Title> }   // title: None when closed
+```
+
+```sql
+SELECT id, kind, parent_id, closeddt IS NOT NULL AS closed,
+       IF(closeddt IS NULL, title, NULL) AS title
+FROM `planner_<project>`.`work_items`
+WHERE kind <> 'issue'
+ORDER BY id;
+```
+
+| Aspect | Rule |
+|--------|------|
+| Type | A fact row (R4), not an entity: domain-typed fields (LA8), no `restore`, declared in `planner-data` beside the filters. `list_all` is not used: it returns whole `WorkItem`s, `description` (`MEDIUMTEXT`) included. |
+| Rows | Every non-Issue Work Item, open and closed: closed rows carry the parent links and Task states the progress counts need (FR-VIEW-025). Issues have neither parent nor children (BR-WI-013, BR-WI-014, BR-WI-016), so they take no part. |
+| Title | Read for open rows only: closed rows are never shown (FR-VIEW-021). |
+| Access path | Primary-key scan, at most 10,000 rows at NFR-PERF-005 ([web-api.md](web-api.md#index-coverage)). |
 
 ### Other data-layer interfaces
 
@@ -381,7 +406,7 @@ pub trait IServices: Send + Sync + 'static {
 | Sprints | `ISprintService` | [sprints.md](../functional-spec/sprints.md) | sprints, work_items, project audit log |
 | Releases | `IReleaseService` | [releases.md](../functional-spec/releases.md) | releases, work_items, project audit log |
 | Boards | `IBoardService` | [kanban-boards.md](../functional-spec/kanban-boards.md): boards, columns, card pages, card move with its optional position (input `anchor: Option<u32>`, `place: Option<String>`, validated by the unit, [web-api.md](web-api.md#board-column-pages); placed in the move's transaction, [data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#board-card-maintenance), FR-KBN-026), manual card order (a subset of a column's cards exchanges its own places in the column's order, FR-KBN-025, [web-api.md](web-api.md#board-column-pages)) | boards, board_columns, board_cards, work_items, work_item_tags, tags, project audit log |
-| Views | `IViewService` | [project-views.md](../functional-spec/project-views.md): Gantt and other views (view models only); `FilterOptions` and `TagOptions` ([business-outputs.md](business-outputs.md#sprints-and-releases); U, 2026-12-01) | sprints, releases, work_items, tags |
+| Views | `IViewService` | [project-views.md](../functional-spec/project-views.md): Gantt and other views (view models only), the Work Item tree of the Overview page ([business-outputs.md](business-outputs.md#work-item-tree)); `FilterOptions` and `TagOptions` ([business-outputs.md](business-outputs.md#sprints-and-releases); U, 2026-12-01) | sprints, releases, work_items, tags |
 | Audit | `IAuditService` | [audit-log.md](../functional-spec/audit-log.md): reading the logs | both audit logs |
 | Maintenance | `IMaintenanceService` | startup sequence, recovery, periodic tasks ([architecture.md](architecture.md#startup-sequence)) | projects, sessions, users; `IInstanceGuard`, `ISchemaMigrator`, `IProjectProvisioner`, `IPhotoStore` |
 
@@ -515,6 +540,7 @@ Enforcement in CI (LA17):
 | Problem details, status mapping | presentation | LA13 |
 | Data validation failure, `CHECK` violation (4025), out-of-range value (1264) | business maps to `INTERNAL` and logs at ERROR | LA22 |
 | Gantt SVG | business: view model, positions in whole days computed with the business clock; presentation: SVG rendering, days scaled to pixels | [business-outputs.md](business-outputs.md#gantt-view-model) |
+| Overview Work Item tree | data: one flat read (`list_outline`); business: tree, order, `depth`, Task progress; presentation: nested markup from `depth`, progress percentage | [business-outputs.md](business-outputs.md#work-item-tree), [architecture.md](architecture.md#overview-work-item-tree) |
 | Rights and state flags of WEBSITE controls | business computes; presentation renders | LA29 |
 | Audit entry description (FR-AUD-008) | presentation | LA30 |
 | WEBSITE date and date-time formats (FR-PLT-008) | presentation | LA31 |

@@ -1,8 +1,8 @@
 ---
 title: Business output types
 status: draft
-last-reviewed: 2026-12-02
-related: [layered-architecture.md, domain-model.md, web-api.md, security.md, open-questions.md, ../functional-spec/project-views.md, ../functional-spec/actors-and-roles.md, ../functional-spec/users-and-identity.md, ../functional-spec/cli-authentication.md]
+last-reviewed: 2026-12-03
+related: [layered-architecture.md, domain-model.md, database-schema.md, architecture.md, web-api.md, security.md, open-questions.md, ../functional-spec/project-views.md, ../functional-spec/actors-and-roles.md, ../functional-spec/users-and-identity.md, ../functional-spec/cli-authentication.md]
 ---
 
 # Business output types
@@ -28,7 +28,7 @@ pub struct UserSearchResult { pub items: Vec<UserRef>, pub more: bool }
 
 | Type | Field | Content | Source |
 |------|-------|---------|--------|
-| `ResultPage` | `items`, `next` | One keyset page; `next` is the last key of a full page, `None` on a shorter page. Distinct from `planner_data::Page`, which the presentation layer cannot name. Every list output is a `ResultPage`, except the board read, the Gantt view model, the user searches, the token issue choices, the filter options and the tag options. | [web-api.md](web-api.md#pagination) W3; [layered-architecture.md](layered-architecture.md#dependency-rules) |
+| `ResultPage` | `items`, `next` | One keyset page; `next` is the last key of a full page, `None` on a shorter page. Distinct from `planner_data::Page`, which the presentation layer cannot name. Every list output is a `ResultPage`, except the board read, the Gantt view model, the Work Item tree, the user searches, the token issue choices, the filter options and the tag options. | [web-api.md](web-api.md#pagination) W3; [layered-architecture.md](layered-architecture.md#dependency-rules) |
 | `UserRef` | `id` | The user `id`. | FR-IDN-025, FR-IDN-026 |
 | | `display` | `displayname`, else `name`; `None` when the profile has neither, which means the user has no name: the WEBSITE renders `User #<id>` (LA32), the WEB API and the CLI return the absent value. | FR-IDN-021, FR-IDN-023, FR-IDN-030, FR-IDN-031; [web-api.md](web-api.md#representation) Users |
 | `UserSearchResult` | `items`, `more` | The first 20 matches in order (a user without a name ordered as `User #<id>`); `more` when a 21st exists. Serves the project search and the administrator search. | FR-ACC-019, FR-ACC-020, FR-ACC-021; [web-api.md](web-api.md#user-search) |
@@ -155,6 +155,36 @@ pub struct GanttRelease { pub id: ReleaseId, pub name: Name200,
 | `axis` | at least one row, Sprint or Release is drawn | `start` = the earliest drawn date; `days` = the number of days from `start` to the latest drawn date, both included; an open history bar draws the current UTC date | FR-VIEW-016 |
 | `axis` | nothing is drawn | `None`: the page shows "Nothing to show for these filters" and no axis | FR-VIEW-018 |
 | `GanttAxis::month_labels` | for each first day of a month within the axis | its offset and date | FR-VIEW-016 |
+
+## Work Item tree
+
+The Work Item tree of the project Overview page (FR-VIEW-019…027, BR-VIEW-001, BR-VIEW-002). Proposal of the technical writer, 2026-12-03 (rmp #196), not yet accepted by the user. Built by the Views unit ([layered-architecture.md](layered-architecture.md#business-units)), operation `IViewService::work_item_tree(caller, project)`; WEBSITE only, no `/api/v1` resource ([web-api.md](web-api.md#decisions) W5).
+
+```rust
+pub struct WorkItemTree     { pub roots: Vec<WorkItemTreeNode>, pub no_parent: Vec<WorkItemTreeNode> }
+pub struct WorkItemTreeNode { pub id: WorkItemId, pub kind: WorkItemKind, pub title: Title,
+                              pub depth: u8, pub progress: Option<TaskProgress> }
+pub struct TaskProgress     { pub closed: u32, pub total: u32 }   // 0 ≤ closed ≤ total, total ≥ 1
+```
+
+| Field | Content | Source |
+|-------|---------|--------|
+| `roots` | The root nodes, each followed by its subtree in pre-order: first every open Epic by ascending `id`, then every open Defect, Refactoring and Spike together by ascending `id`. | FR-VIEW-021, FR-VIEW-022 items 1–2, FR-VIEW-023 |
+| `no_parent` | The nodes of the "No parent" group, each followed by its subtree in pre-order: every open Feature, User Story and Task without a parent, by ascending `id`. Empty: the page shows no group. | FR-VIEW-022 item 3 |
+| Subtree | Below a node, a node for each open child by ascending `id`, recursively. Closed Work Items and Issues are never nodes. | FR-VIEW-021, FR-VIEW-023, BR-VIEW-001 |
+| `depth` | 0 for each root node and for each top node of `no_parent`; a child's `depth` is its parent's + 1. A node has a child node exactly when the next node of the same list has `depth` + 1. | FR-VIEW-023 |
+| `title` | The Work Item's `title`; the node links to the Work Item from `id`. | FR-VIEW-024 |
+| `progress` | `Some` when the Work Item has at least one descendant Task at any depth, open or closed: `total` = their number, `closed` = those closed. `None` otherwise, so always for a Task. The group itself carries none. | FR-VIEW-025, BR-VIEW-002 |
+| Empty tree | `roots` and `no_parent` both empty: the page shows "No open Work Items" in place of the tree. | FR-VIEW-027 |
+
+Build, in the Views unit, from the rows of `IWorkItemRepository::list_outline` ([layered-architecture.md](layered-architecture.md#work-item-outline)): every non-Issue Work Item, open and closed, in ascending `id`, read once with a plain read after the read permission check.
+
+1. Parent lookup: binary search of a parent `id` in the ascending rows.
+2. Progress: for each Task row, walk its parent chain to the top and add 1 to `total` of every ancestor, and to `closed` too when the Task is closed. The chain has at most 3 links (`ck_work_items_hierarchy`, [database-schema.md](database-schema.md#project-database-planner_project)), so the pass is linear in the rows. Closed rows are read for this step: a closed Task, or a closed User Story holding Tasks, still counts for its open ancestors (FR-VIEW-025).
+3. Children: each open row with a parent becomes a child of that parent, in ascending `id`. The parent is open (BR-VIEW-001) and present: one statement reads one consistent snapshot ([S95](database-schema.md#sources)), in which `fk_work_items_parent` holds and a parent is never an Issue.
+4. Lists: `roots` and `no_parent` by the rules above, each node followed by its subtree in pre-order.
+
+Rejected: a `WITH RECURSIVE` query counting each Task once per ancestor, plus a second query for the open nodes. Two statements instead of one, the same rows scanned, and the tree still assembled in Rust from a flat list. At NFR-PERF-005 the single read returns at most 10,000 rows.
 
 ## Audit entries
 
