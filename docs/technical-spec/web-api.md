@@ -17,7 +17,7 @@ REST over HTTPS (NFR-ARCH-003), JSON, under `/api/v1`. It serves the CLI and oth
 |---|----------|-----------|----|
 | W1 | Base path `/api/v1`. | A breaking change gets a new prefix; clients pinned to `v1` keep working. | U |
 | W2 | Errors are RFC 9457 problem details [S38] with two extension members: `code` (stable, machine-readable) and `requirement` (the ID the refusal enforces). | Agents branch on `code`, not on prose (NFR-USE-001). Extension members are allowed, and clients ignore those they do not know [S38 §3.2]. | U |
-| W3 | Keyset pagination by id: `?after=<id>&limit=N`. | Stable under concurrent inserts; served by primary keys ([index coverage](#index-coverage)). | U |
+| W3 | Keyset pagination by id: `?after=<id>&limit=N`. Exception: the project listing pages by project name ([Project listing](#project-listing)). | Stable under concurrent inserts; served by primary keys ([index coverage](#index-coverage)). | U (exception: U, 2026-12-03) |
 | W4 | Date-times RFC 3339 UTC with `Z`; dates `YYYY-MM-DD`; colours `#RRGGBB` upper case on output. | FR-PLT-005, NFR-DATA-001, FR-TAG-013, FR-TAG-015; [S39]. | U |
 | W5 | `/api/v1` contains exactly the operations FR-CLI-005 gives the CLI. WEBSITE-only operations (FR-CLI-006, FR-AUTH-017, FR-IDN-007) are WEBSITE routes, not API resources. | FR-AUTH-024 holds by construction: no token can reach an excluded operation. | B |
 | W6 | Projects are addressed by name in paths. | Names are unique and immutable (FR-PRJ-006, FR-PRJ-007) and are what agents know. | B |
@@ -51,7 +51,19 @@ Every request carries `Authorization: Bearer <token>` and `X-Device-Id` ([securi
 | `order` | A value other than `asc` or `desc` is refused with 400 `VALIDATION_FAILED`, one `errors` entry `{"field": "order", "code": "MALFORMED", "requirement": "W3"}`. | U (2026-12-02) |
 | Cursor range | A central audit-log `after` above 16,777,215, the maximum of its `MEDIUMINT UNSIGNED` ids ([database-schema.md](database-schema.md#decisions) D2), is refused with 400 `VALIDATION_FAILED`, one `errors` entry `{"field": "after", "code": "OUT_OF_RANGE", "requirement": "W3"}`. | U (2026-12-02) |
 | Response | `{"items": [...], "next": <id or null>}`. `next` is the last id of a full page, `null` on a shorter page. | B |
-| Scope | Every list resource, except the Gantt view (the timeline needs every element) and user search (first 20 results and a `more` flag, FR-ACC-020). Board columns use their own cursor ([below](#board-column-pages)). | B |
+| Scope | Every list resource, except the Gantt view (the timeline needs every element) and user search (first 20 results and a `more` flag, FR-ACC-020). Board columns use their own cursor ([below](#board-column-pages)); the project listing pages by name ([below](#project-listing)). | B |
+
+### Project listing
+
+`GET /api/v1/projects` and the administrator project page `/admin/projects` list the readable projects ordered by project name, ascending, by code point (FR-PRJ-011), not by id. (`/api/v1/projects`: U, 2026-12-03, rmp #198; `/admin/projects`: B, coordinator, 2026-12-03, one order for every project listing.)
+
+| Aspect | Rule |
+|--------|------|
+| Order | The order of `ProjectSwitcher.projects` ([business-outputs.md](business-outputs.md#caller-and-projects)); `order=desc` reverses it. A token's listing holds the projects of the user's project list that its grants let it read ([security.md](security.md#authorisation)), in the same order. |
+| `after` | A project name, exclusive: the page holds the names after it in the order (before it with `desc`). It need not name an existing project, so a cursor whose project was deleted still pages correctly. A value that does not match FR-PRJ-005 is refused with 400 `VALIDATION_FAILED`, one `errors` entry `{"field": "after", "code": "MALFORMED", "requirement": "W3"}`. |
+| `limit`, `order` | As in [Pagination](#pagination). |
+| Response | `{"items": [...], "next": <name or null>}`: `next` is the last name of a full page, a JSON string, `null` on a shorter page. Names are unique and immutable (FR-PRJ-006, FR-PRJ-007), so the cursor is stable. |
+| Cost | The business layer reads the caller's role rows and every active project, as before, and sorts in memory; no index serves the order and none is needed. |
 
 ### Board column pages
 
@@ -206,7 +218,7 @@ Prefix `/api/v1`; `{p}` = project name. Level per FR-AUTH-018: **R** = `read`, *
 
 | Resource | Methods | Level | Role | Serves |
 |----------|---------|-------|------|--------|
-| `/projects` | GET (projects the token can read) | R | — | FR-PRJ-001 |
+| `/projects` | GET (projects the token can read, by name, [Project listing](#project-listing)) | R | — | FR-PRJ-001, FR-PRJ-011 |
 | `/projects/{p}` | GET | R | — | FR-PRJ-010 |
 | `/projects/{p}` | PATCH (`desc`) | W | `owner` | FR-PRJ-010 |
 | `/projects/{p}/members` | GET | R | — | FR-ACC-001 |
@@ -371,7 +383,7 @@ Every page that renders `layout.html` carries the project switcher ([architectur
 
 | Aspect | Rule |
 |--------|------|
-| Scope | The table lists every route that answers with a full page. Fragments, write routes, `/static`, `/auth/…`, the login page and the error page render no `layout.html`. A full-page route missing from the table is a defect ([testing.md](testing.md#layer-tests), Project switcher). |
+| Scope | The table lists every route that answers with a full page. Fragments, write routes, `/static`, `/auth/…`, the login page and the error page render no `layout.html`. The error page is the one page shown to a signed-in user without the switcher: it keeps its minimal shell ([WEBSITE routes](#website-routes), Refusals) (U, 2026-12-03). A full-page route missing from the table is a defect ([testing.md](testing.md#layer-tests), Project switcher). |
 | No query | No target carries a query string, so no filter, `after`, `limit` or `order` reaches the chosen project (FR-PRJ-020). A project name needs no percent-encoding in a path (FR-PRJ-005). |
 | Own project | On a project page, the entry of the page's project does not navigate (FR-PRJ-022): a `<button type="button">` ([architecture.md](architecture.md#project-switcher)). On a page outside any project every entry is a link, the current project's included (FR-PRJ-019 rule 3). |
 | Permission | Every target is a `GET` page of level **R** with no role ([above](#website-routes)), which every project of the project list grants (FR-PRJ-011, [security.md](security.md#authorisation)), and the section list pages exist in every project. FR-PRJ-021's fallback is therefore reached by no target today. A page added later that needs more than **R**, or that does not exist in every project, MUST have `/projects/{q}` as its target (FR-PRJ-021). If the chosen project became unreadable between render and click (project deleted, role removed), the target page shows its own refusal; the Overview would be refused the same way. |

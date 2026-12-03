@@ -396,7 +396,7 @@ pub trait IServices: Send + Sync + 'static {
 
 | Unit | Interface | Functional area | Repositories and resources |
 |------|-----------|-----------------|----------------------------|
-| Projects | `IProjectService` | [multi-project.md](../functional-spec/multi-project.md): create, delete, settings; the readable projects (`ResultPage<ReadableProject, ProjectId>`), the project switcher (`ProjectSwitcher`: project list by name, current project; B, coordinator, 2026-12-03) and `ProjectContext` ([business-outputs.md](business-outputs.md#caller-and-projects); U, 2026-12-01) | projects, project_roles, token_grants, project_settings, both audit logs; `IProjectProvisioner` |
+| Projects | `IProjectService` | [multi-project.md](../functional-spec/multi-project.md): create, delete, settings; the readable projects by name (`ResultPage<ReadableProject, ProjectName>`, [web-api.md](web-api.md#project-listing)), the project switcher (`ProjectSwitcher`: project list by name, current project; B, coordinator, 2026-12-03) and `ProjectContext` ([business-outputs.md](business-outputs.md#caller-and-projects); U, 2026-12-01) | projects, project_roles, token_grants, project_settings, both audit logs; `IProjectProvisioner` |
 | Access | `IAccessService` | [actors-and-roles.md](../functional-spec/actors-and-roles.md): roles, administrators, user search | users, project_roles, projects, central audit log |
 | Identity | `IIdentityService` | [users-and-identity.md](../functional-spec/users-and-identity.md): profiles, OIDC login, first administrator, deactivation, photos; the administrator user list (`ResultPage<AdminUserView, UserId>`), `UserCard` and `ProfileView` ([business-outputs.md](business-outputs.md#administration); U, 2026-12-01) | users, project_roles, tokens, sessions, projects, central audit log; `IIdentityProvider`; `IPhotoStore` |
 | Authentication | `IAuthenticationService` | [cli-authentication.md](../functional-spec/cli-authentication.md) and WEBSITE sessions: authenticate a session (with CSRF token for state-changing requests) or a token, issue and revoke tokens, logout | sessions, tokens, token_grants, users, project_roles, central audit log |
@@ -527,7 +527,7 @@ Enforcement in CI (LA17):
 | Permission check in writes | business | internal component |
 | Board card maintenance | business | internal component |
 | Cycle detection FR-WI-023 | data computes reachability, business refuses | R4 |
-| Pagination parameters | presentation parses, business validates the functional bounds, data refuses `limit` = 0 and executes | R1 |
+| Pagination parameters | presentation parses, business validates the functional bounds, data refuses `limit` = 0 and executes | R1; the project listing: business sorts by name and pages in memory, validating the name cursor ([web-api.md](web-api.md#project-listing)) |
 | User search `more` flag | data returns up to 21 rows, business returns 20 and `more` | [web-api.md](web-api.md#user-search) |
 | Project provisioning, deletion, recovery | business orchestrates, data executes DDL | LA12 |
 | Migrations, instance guard | data executes, Maintenance unit orders the steps | LA12 |
