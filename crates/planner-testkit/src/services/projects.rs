@@ -2,12 +2,13 @@
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    NewProjectInput, PageInput, ProjectContext, ProjectSettingsPatch, ReadableProject, ResultPage,
+    NewProjectInput, PageInput, ProjectContext, ProjectSettingsPatch, ProjectSwitcher,
+    ReadableProject, ResultPage,
 };
 use planner_business_contracts::error::BusinessError;
 use planner_business_contracts::services::projects::IProjectService;
 use planner_domain::entities::ProjectSettings;
-use planner_domain::ids::ProjectId;
+use planner_domain::values::ProjectName;
 
 use super::fake_service;
 
@@ -16,8 +17,12 @@ fake_service! {
     FakeProjectService: IProjectService {
         fn list_projects(
             caller: &Caller => Caller,
-            page: &PageInput<u16> => PageInput<u16>,
-        ) -> ResultPage<ReadableProject, ProjectId>;
+            page: &PageInput<String> => PageInput<String>,
+        ) -> ResultPage<ReadableProject, ProjectName>;
+        fn project_switcher(
+            caller: &Caller => Caller,
+            remembered: Option<&str> => Option<String>,
+        ) -> ProjectSwitcher;
         fn project_context(caller: &Caller => Caller, project: &str => String) -> ProjectContext;
         fn write_context(caller: &Caller => Caller, project: &str => String) -> ProjectContext;
         fn settings_context(caller: &Caller => Caller, project: &str => String) -> ProjectContext;

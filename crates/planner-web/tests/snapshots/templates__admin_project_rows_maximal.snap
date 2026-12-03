@@ -48,4 +48,4 @@ expression: "html::normalise(&out)"
 </div>
 </div>
 </div></td>
-</tr><tr class="pager"><td colspan="3"><button type="button" class="btn btn-sm" hx-get="/admin/projects" hx-vals='{"after": "65535"}' hx-target="closest tr" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator text-secondary ms-2"><span class="spinner-border spinner-border-sm" role="status"></span> Loading…</span></td></tr>
+</tr><tr class="pager"><td colspan="3"><button type="button" class="btn btn-sm" hx-get="/admin/projects" hx-vals='{"after": "px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z"}' hx-target="closest tr" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator text-secondary ms-2"><span class="spinner-border spinner-border-sm" role="status"></span> Loading…</span></td></tr>

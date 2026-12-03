@@ -11,11 +11,13 @@ use std::fmt;
 
 use askama::Template;
 use planner_business_contracts::dto::{
-    BoardCardView, BoardView, CallerContext, FilterOptions, ProjectContext, ResultPage, TagOptions,
+    BoardCardView, BoardView, FilterOptions, ProjectContext, ResultPage, TagOptions,
 };
 use planner_domain::entities::Board;
 use planner_domain::ids::{BoardId, WorkItemId};
 use planner_domain::values::ProjectName;
+
+use super::layout::PageCaller;
 
 /// The active filters of a board: `sprint`, `release` (FR-KBN-018); they apply to every column
 /// page (web-api.md Board column pages).
@@ -86,7 +88,7 @@ impl fmt::Display for ColumnCardsUrl<'_> {
 #[template(path = "boards.html")]
 pub struct BoardsPage<'a> {
     /// The session caller (layout).
-    pub caller: &'a CallerContext,
+    pub caller: &'a PageCaller,
     /// The project and the caller's rights on it.
     pub project: &'a ProjectContext,
     /// The first page of the project's boards.
@@ -111,7 +113,7 @@ pub struct BoardItems<'a> {
 #[template(path = "board.html")]
 pub struct BoardPage<'a> {
     /// The session caller (layout).
-    pub caller: &'a CallerContext,
+    pub caller: &'a PageCaller,
     /// The project and the caller's rights on it.
     pub project: &'a ProjectContext,
     /// The board read.

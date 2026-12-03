@@ -595,8 +595,10 @@ async fn unparsable_requests_are_invalid_request_without_an_operation_call() {
             .body(Body::from(r#"{"user": 3}"#)),
         Req::get("/api/v1/projects?colour=red").bearer(),
         Req::get("/api/v1/projects?limit=abc").bearer(),
-        Req::get("/api/v1/projects?after=-1").bearer(),
-        Req::get("/api/v1/projects?after=65536").bearer(),
+        // The project listing's `after` is a name, refused by the business layer (web-api.md
+        // Project listing); an id cursor that does not parse or fit is P6's.
+        Req::get("/api/v1/projects/demo/members?after=-1").bearer(),
+        Req::get("/api/v1/projects/demo/sprints?after=65536").bearer(),
         Req::get("/api/v1/projects/demo/workitems/abc").bearer(),
         Req::new(Method::DELETE, "/api/v1/projects/demo/members/x").bearer(),
         Req::get("/api/v1/projects/demo/tags/70000").bearer(),
@@ -690,7 +692,7 @@ async fn the_limit_bound_is_business_validation() {
     assert_eq!(
         calls[0].1,
         PageInput {
-            after: Some(5),
+            after: Some("5".to_owned()),
             limit: Some(201),
             order: Some("sideways".to_owned()),
         }
@@ -704,7 +706,9 @@ async fn keyset_pages_serialise_next() {
     assert_eq!(response.status, StatusCode::OK);
     assert_eq!(response.header("content-type"), Some("application/json"));
     let body = response.json();
-    assert_eq!(body["next"], 3);
+    // The project listing pages by name: `next` is the last name, a JSON string (web-api.md
+    // Project listing).
+    assert_eq!(body["next"], "website");
     assert_eq!(body["items"].as_array().expect("items").len(), 3);
     assert_eq!(
         body["items"][0],
@@ -720,6 +724,52 @@ async fn keyset_pages_serialise_next() {
         });
     let body = app.send(Req::get("/api/v1/projects").bearer()).await.json();
     assert_eq!(body, serde_json::json!({"items": [], "next": null}));
+}
+
+#[tokio::test]
+async fn fr_prj_011_the_project_listing_cursor_is_a_project_name() {
+    // web-api.md Project listing: `after` is passed through as the name, `next` is a string.
+    let app = App::scripted();
+    let response = app
+        .send(Req::get("/api/v1/projects?after=demo&limit=2&order=desc").bearer())
+        .await;
+    assert_eq!(response.status, StatusCode::OK);
+    assert_eq!(response.json()["next"], "website");
+    let calls = app.services.projects().list_projects.calls();
+    assert_eq!(
+        calls[0].1,
+        PageInput {
+            after: Some("demo".to_owned()),
+            limit: Some(2),
+            order: Some("desc".to_owned()),
+        }
+    );
+    // A malformed name is the business layer's refusal, not a P6 one.
+    let app = App::scripted();
+    app.services
+        .projects()
+        .list_projects
+        .push_err(BusinessError::validation(
+            "One or more fields are invalid.",
+            vec![FieldError::new("after", FieldCode::Malformed, "W3")],
+        ));
+    let response = app
+        .send(Req::get("/api/v1/projects?after=9x").bearer())
+        .await;
+    assert_eq!(response.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        response.problem()["errors"],
+        serde_json::json!([{"field": "after", "code": "MALFORMED", "requirement": "W3"}])
+    );
+    assert_eq!(
+        app.services.projects().list_projects.calls()[0]
+            .1
+            .after
+            .as_deref(),
+        Some("9x")
+    );
+    // The switcher is a WEBSITE operation: no API request asks for it (FR-PRJ-023).
+    assert_eq!(app.services.projects().project_switcher.call_count(), 0);
 }
 
 #[tokio::test]

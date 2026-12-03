@@ -93,7 +93,7 @@ pub fn routes<S: IServices>() -> Router<WebState<S>> {
 /// `GET /projects/{p}/tags`: the tags page; an htmx request with `after` gets the following
 /// rows.
 async fn tags<S: IServices>(
-    web: Web<S>,
+    mut web: Web<S>,
     WebPath(p): WebPath<String>,
     WebQuery(query): WebQuery,
 ) -> WebResult {
@@ -102,6 +102,7 @@ async fn tags<S: IServices>(
         .run(web.services.tags().list_tags(&web.caller, &p, &input))
         .await?;
     let project = web.project(&p).await?;
+    web.load_switcher().await?;
     Ok(paged(if web.htmx && input.after.is_some() {
         fragment(
             StatusCode::OK,
@@ -243,7 +244,7 @@ async fn edit_tag<S: IServices>(
 /// `GET /projects/{p}/sprints`: the Sprints page; an htmx request with `after` gets the
 /// following rows.
 async fn sprints<S: IServices>(
-    web: Web<S>,
+    mut web: Web<S>,
     WebPath(p): WebPath<String>,
     WebQuery(query): WebQuery,
 ) -> WebResult {
@@ -252,6 +253,7 @@ async fn sprints<S: IServices>(
         .run(web.services.sprints().list_sprints(&web.caller, &p, &input))
         .await?;
     let project = web.project(&p).await?;
+    web.load_switcher().await?;
     Ok(paged(if web.htmx && input.after.is_some() {
         fragment(
             StatusCode::OK,
@@ -323,11 +325,15 @@ async fn new_sprint<S: IServices>(web: Web<S>, WebPath(p): WebPath<String>) -> W
 }
 
 /// `GET /projects/{p}/sprints/{id}`: the Sprint page.
-async fn sprint<S: IServices>(web: Web<S>, WebPath((p, id)): WebPath<(String, u16)>) -> WebResult {
+async fn sprint<S: IServices>(
+    mut web: Web<S>,
+    WebPath((p, id)): WebPath<(String, u16)>,
+) -> WebResult {
     let view = web
         .run(web.services.sprints().get_sprint(&web.caller, &p, id))
         .await?;
     let project = web.project(&p).await?;
+    web.load_switcher().await?;
     Ok(page(
         StatusCode::OK,
         &SprintPage {
@@ -419,7 +425,7 @@ async fn close_sprint<S: IServices>(
 /// `GET /projects/{p}/releases`: the Releases page; an htmx request with `after` gets the
 /// following rows.
 async fn releases<S: IServices>(
-    web: Web<S>,
+    mut web: Web<S>,
     WebPath(p): WebPath<String>,
     WebQuery(query): WebQuery,
 ) -> WebResult {
@@ -432,6 +438,7 @@ async fn releases<S: IServices>(
         )
         .await?;
     let project = web.project(&p).await?;
+    web.load_switcher().await?;
     Ok(paged(if web.htmx && input.after.is_some() {
         fragment(
             StatusCode::OK,
@@ -504,11 +511,15 @@ async fn new_release<S: IServices>(web: Web<S>, WebPath(p): WebPath<String>) -> 
 }
 
 /// `GET /projects/{p}/releases/{id}`: the Release page.
-async fn release<S: IServices>(web: Web<S>, WebPath((p, id)): WebPath<(String, u16)>) -> WebResult {
+async fn release<S: IServices>(
+    mut web: Web<S>,
+    WebPath((p, id)): WebPath<(String, u16)>,
+) -> WebResult {
     let view = web
         .run(web.services.releases().get_release(&web.caller, &p, id))
         .await?;
     let project = web.project(&p).await?;
+    web.load_switcher().await?;
     Ok(page(
         StatusCode::OK,
         &ReleasePage {

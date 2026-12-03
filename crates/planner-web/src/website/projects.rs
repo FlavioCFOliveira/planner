@@ -3,8 +3,8 @@
 //!
 //! | Route | Methods | Response |
 //! |-------|---------|----------|
-//! | `/` | GET | page: the readable projects (paged) |
-//! | `/projects` | GET | the page of `/` |
+//! | `/` | GET | 303 to `/projects/{q}`, `q` the current project (FR-PRJ-016, FR-PRJ-017); with no current project, 200 with the page of `/projects` |
+//! | `/projects` | GET | page: the project list page, the caller's project list in name order, unpaged; "No projects" when it is empty (FR-PRJ-011, FR-PRJ-012) |
 //! | `/projects/{p}` | GET, PATCH (`desc`) | page: the Overview, project with `desc` and the Work Item tree / fragment: `desc` |
 //! | `/projects/{p}/edit` | GET | fragment: `desc` form |
 //! | `/projects/{p}/members` | GET, POST (`user`, `role`) | page: members (paged) / fragment: member row |
@@ -12,19 +12,21 @@
 //! | `/projects/{p}/user-search` | GET (`q`) | fragment: `UserSearchResult` |
 
 use axum::Router;
-use axum::http::StatusCode;
+use axum::http::{HeaderValue, StatusCode};
+use axum::response::Response;
 use axum::routing::get;
-use planner_business_contracts::dto::{MemberPatch, NewMemberInput, ProjectSettingsPatch};
+use planner_business_contracts::dto::{
+    MemberPatch, NewMemberInput, ProjectSettingsPatch, ReadableProject,
+};
 use planner_business_contracts::services::access::IAccessService;
 use planner_business_contracts::services::projects::IProjectService;
 use planner_business_contracts::services::registry::IServices;
 use planner_business_contracts::services::views::IViewService;
 
 use super::extract::{FormNumbers, Web, WebPath, WebQuery, WebResult, WebState, Write, paged};
-use super::render::{empty, fragment, page};
+use super::render::{empty, fragment, page, see_other};
 use crate::templates::projects::{
-    MemberRow, MemberRows, Members, ProjectDesc, ProjectDescForm, ProjectPage, ProjectRows,
-    Projects, UserSearch,
+    MemberRow, MemberRows, Members, ProjectDesc, ProjectDescForm, ProjectPage, Projects, UserSearch,
 };
 
 /// The form the user search results submit with: the member add form of `members.html`.
@@ -33,7 +35,7 @@ const MEMBER_ADD_FORM: &str = "member-add";
 /// The routes of this module.
 pub fn routes<S: IServices>() -> Router<WebState<S>> {
     Router::new()
-        .route("/", get(projects::<S>))
+        .route("/", get(home::<S>))
         .route("/projects", get(projects::<S>))
         .route(
             "/projects/{p}",
@@ -51,29 +53,41 @@ pub fn routes<S: IServices>() -> Router<WebState<S>> {
         .route("/projects/{p}/user-search", get(user_search::<S>))
 }
 
-/// `GET /` and `GET /projects`: the readable projects; an htmx request with `after` gets the
-/// following rows.
-async fn projects<S: IServices>(web: Web<S>, WebQuery(query): WebQuery) -> WebResult {
-    let input = web.page::<u16>(&query)?;
-    let list = web
-        .run(web.services.projects().list_projects(&web.caller, &input))
-        .await?;
-    Ok(paged(if web.htmx && input.after.is_some() {
-        fragment(StatusCode::OK, &ProjectRows { page: &list })
-    } else {
-        page(
-            StatusCode::OK,
-            &Projects {
-                caller: &web.ctx,
-                page: &list,
-            },
-        )
-    }))
+/// `GET /`: the WEBSITE home, 303 See Other to the Overview of the current project, resolved
+/// from the remembered-project cookie by the extractor; with no current project, the project
+/// list page with "No projects" (FR-PRJ-016, FR-PRJ-017; web-api.md WEBSITE routes).
+async fn home<S: IServices>(mut web: Web<S>) -> WebResult {
+    web.load_switcher().await?;
+    let switcher = web.switcher()?;
+    if let Some(current) = &switcher.current
+        && let Ok(location) = HeaderValue::from_str(&format!("/projects/{}", current.as_str()))
+    {
+        return Ok(see_other(location));
+    }
+    Ok(project_list(&web, &switcher.projects))
+}
+
+/// `GET /projects`: the project list page (FR-PRJ-011, FR-PRJ-012).
+async fn projects<S: IServices>(mut web: Web<S>) -> WebResult {
+    web.load_switcher().await?;
+    let switcher = web.switcher()?;
+    Ok(project_list(&web, &switcher.projects))
+}
+
+/// The project list page of `projects`, the caller's project list.
+fn project_list<S>(web: &Web<S>, projects: &[ReadableProject]) -> Response {
+    page(
+        StatusCode::OK,
+        &Projects {
+            caller: &web.ctx,
+            projects,
+        },
+    )
 }
 
 /// `GET /projects/{p}`: the Overview page, with the description and the Work Item tree
 /// (FR-PRJ-010, FR-VIEW-019…027).
-async fn project<S: IServices>(web: Web<S>, WebPath(p): WebPath<String>) -> WebResult {
+async fn project<S: IServices>(mut web: Web<S>, WebPath(p): WebPath<String>) -> WebResult {
     let settings = web
         .run(web.services.projects().get_settings(&web.caller, &p))
         .await?;
@@ -81,6 +95,7 @@ async fn project<S: IServices>(web: Web<S>, WebPath(p): WebPath<String>) -> WebR
         .run(web.services.views().work_item_tree(&web.caller, &p))
         .await?;
     let project = web.project(&p).await?;
+    web.load_switcher().await?;
     Ok(page(
         StatusCode::OK,
         &ProjectPage {
@@ -138,7 +153,7 @@ async fn edit_settings<S: IServices>(web: Web<S>, WebPath(p): WebPath<String>) -
 /// `GET /projects/{p}/members`: the members page; an htmx request with `after` gets the
 /// following rows.
 async fn members<S: IServices>(
-    web: Web<S>,
+    mut web: Web<S>,
     WebPath(p): WebPath<String>,
     WebQuery(query): WebQuery,
 ) -> WebResult {
@@ -147,6 +162,7 @@ async fn members<S: IServices>(
         .run(web.services.access().list_members(&web.caller, &p, &input))
         .await?;
     let project = web.project(&p).await?;
+    web.load_switcher().await?;
     Ok(paged(if web.htmx && input.after.is_some() {
         fragment(
             StatusCode::OK,

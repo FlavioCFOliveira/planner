@@ -13,6 +13,11 @@
 {%- endblock -%}
 {%- block content %}
 <div class="card">
+{%- if projects.is_empty() %}
+<div class="card-body">
+<p class="text-secondary mb-0">No projects</p>
+</div>
+{%- else %}
 <div class="table-responsive">
 <table class="table table-vcenter card-table">
 <thead><tr><th>Project</th><th>Role</th></tr></thead>
@@ -21,5 +26,6 @@
 </tbody>
 </table>
 </div>
+{%- endif %}
 </div>
 {%- endblock %}

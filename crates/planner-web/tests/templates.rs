@@ -622,7 +622,7 @@ fn is_admin_shows_the_administration_links() {
     let w = world(Variant::Typical);
     let admin_links = |is_admin: bool| {
         let mut caller = w.caller.clone();
-        caller.is_admin = is_admin;
+        caller.ctx.is_admin = is_admin;
         let dom = render("layout", &Layout { caller: &caller });
         elements(&dom, "a")
             .iter()

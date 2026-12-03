@@ -20,6 +20,14 @@
 {%- endif -%}
 {%- endmacro -%}
 
+{#- The pager row of a list paged by project name (web-api.md Project listing): `next` is the
+    last project name of a full page. A project name needs no escaping in JSON (FR-PRJ-005). -#}
+{%- macro name_pager(url, next, cols) -%}
+{%- if let Some(key) = next -%}
+<tr class="pager"><td colspan="{{ cols }}"><button type="button" class="btn btn-sm" hx-get="{{ url }}" hx-vals='{"after": "{{ key.as_str() }}"}' hx-target="closest tr" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator text-secondary ms-2"><span class="spinner-border spinner-border-sm" role="status"></span> Loading…</span></td></tr>
+{%- endif -%}
+{%- endmacro -%}
+
 {#- One row of the Work Item list (FR-VIEW-002, FR-VIEW-006): id, kind, title linking to the
     detail, parent (`ParentRef`, DM7), Sprint, Release, `planstart`, `planend`, the closed
     state and `closeddt` (LA31). `p` is the project name. Ten columns. -#}

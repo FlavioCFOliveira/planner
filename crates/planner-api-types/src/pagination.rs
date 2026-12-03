@@ -25,11 +25,31 @@ pub struct PageQuery {
     pub order: Option<String>,
 }
 
-/// One keyset page: `{"items": [...], "next": <id or null>}` (web-api.md Pagination).
+/// The page parameters of the project listing: `?after=<name>&limit=N&order=asc|desc`, the
+/// cursor being a project name (web-api.md Project listing). The name is passed through as
+/// text; the business layer refuses one that is not a valid project name.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NamePageQuery {
+    /// The project name after which the page starts, exclusive; with `desc`, the page holds
+    /// the names before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
+    /// See [`PageQuery::limit`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+    /// See [`PageQuery::order`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order: Option<String>,
+}
+
+/// One keyset page: `{"items": [...], "next": <key or null>}` (web-api.md Pagination). The key
+/// `N` is an id, except for the project listing, whose key is the project name (web-api.md
+/// Project listing).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Page<T> {
+pub struct Page<T, N = u32> {
     /// The items of the page, in list order.
     pub items: Vec<T>,
-    /// The last id of a full page; `null` on a shorter page.
-    pub next: Option<u32>,
+    /// The last key of a full page; `null` on a shorter page.
+    pub next: Option<N>,
 }

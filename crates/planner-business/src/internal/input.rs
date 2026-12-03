@@ -287,22 +287,60 @@ pub fn page_request<A: Copy, K>(
     page: &PageInput<A>,
     key: impl FnOnce(A) -> Option<K>,
 ) -> Result<PageRequest<K>, BusinessError> {
-    let limit = match page.limit {
+    let after = match page.after.map(key) {
+        None => Ok(None),
+        Some(Some(after)) => Ok(Some(after)),
+        Some(None) => Err(()),
+    };
+    checked_page(
+        page.limit,
+        page.order.as_deref(),
+        after,
+        FieldCode::OutOfRange,
+    )
+}
+
+/// The page request of the project listing, whose cursor is a project name (web-api.md
+/// Project listing): `limit` and `order` as [`page_request`]; an `after` that is not a valid
+/// project name (FR-PRJ-005) is refused with `VALIDATION_FAILED`, field `after`, `MALFORMED`,
+/// requirement W3. It need not name an existing project.
+pub fn name_page_request(
+    page: &PageInput<String>,
+) -> Result<PageRequest<ProjectName>, BusinessError> {
+    let after = page
+        .after
+        .as_deref()
+        .map(ProjectName::new)
+        .transpose()
+        .map_err(|_| ());
+    checked_page(
+        page.limit,
+        page.order.as_deref(),
+        after,
+        FieldCode::Malformed,
+    )
+}
+
+/// The page request of the parsed parts of a page input, or the `VALIDATION_FAILED` refusal
+/// of every part that failed: `limit` (`OUT_OF_RANGE`), `order` (`MALFORMED`) and `after`
+/// (`after_code`), each with requirement W3.
+fn checked_page<K>(
+    limit: Option<u32>,
+    order: Option<&str>,
+    after: Result<Option<K>, ()>,
+    after_code: FieldCode,
+) -> Result<PageRequest<K>, BusinessError> {
+    let limit = match limit {
         None => Ok(DEFAULT_LIMIT),
         Some(limit) => u16::try_from(limit)
             .ok()
             .filter(|l| (1..=MAX_LIMIT).contains(l))
             .ok_or(()),
     };
-    let order = match page.order.as_deref().map(str::trim) {
+    let order = match order.map(str::trim) {
         None | Some("asc") => Ok(Order::Asc),
         Some("desc") => Ok(Order::Desc),
         Some(_) => Err(()),
-    };
-    let after = match page.after.map(key) {
-        None => Ok(None),
-        Some(Some(after)) => Ok(Some(after)),
-        Some(None) => Err(()),
     };
     match (limit, order, after) {
         (Ok(limit), Ok(order), Ok(after)) => Ok(PageRequest {
@@ -319,7 +357,7 @@ pub fn page_request<A: Copy, K>(
                 fields.refuse("order", FieldCode::Malformed, "W3");
             }
             if after.is_err() {
-                fields.refuse("after", FieldCode::OutOfRange, "W3");
+                fields.refuse("after", after_code, "W3");
             }
             Err(BusinessError::validation(
                 "One or more fields are invalid.",

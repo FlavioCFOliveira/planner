@@ -88,7 +88,7 @@ pub fn routes<S: IServices>() -> Router<WebState<S>> {
 /// `GET /projects/{p}/workitems`: the list with its filters; an htmx request with `after` gets
 /// the following rows.
 async fn list<S: IServices>(
-    web: Web<S>,
+    mut web: Web<S>,
     WebPath(p): WebPath<String>,
     WebQuery(query): WebQuery,
 ) -> WebResult {
@@ -124,6 +124,7 @@ async fn list<S: IServices>(
     let options = web
         .run(web.services.views().filter_options(&web.caller, &p))
         .await?;
+    web.load_switcher().await?;
     Ok(paged(page(
         StatusCode::OK,
         &WorkItemList {
@@ -192,7 +193,10 @@ async fn new_form<S: IServices>(web: Web<S>, WebPath(p): WebPath<String>) -> Web
 
 /// `GET /projects/{p}/workitems/{id}`: the detail page with its tags, blocking links, children
 /// (first page) and comments (first page).
-async fn detail<S: IServices>(web: Web<S>, WebPath((p, id)): WebPath<(String, u32)>) -> WebResult {
+async fn detail<S: IServices>(
+    mut web: Web<S>,
+    WebPath((p, id)): WebPath<(String, u32)>,
+) -> WebResult {
     let detail = web
         .run(web.services.work_items().get_work_item(&web.caller, &p, id))
         .await?;
@@ -218,6 +222,7 @@ async fn detail<S: IServices>(web: Web<S>, WebPath((p, id)): WebPath<(String, u3
         .run(web.services.views().tag_options(&web.caller, &p))
         .await?;
     let project = web.project(&p).await?;
+    web.load_switcher().await?;
     Ok(page(
         StatusCode::OK,
         &WorkItemDetailPage {

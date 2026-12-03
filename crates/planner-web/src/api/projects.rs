@@ -13,9 +13,9 @@ use planner_api_types::dto::{
     Member, MemberCreateRequest, MemberListResponse, MemberPatchRequest, ProjectItem,
     ProjectListResponse, ProjectPatchRequest, ProjectResponse, UserSearchQuery, UserSearchResponse,
 };
-use planner_api_types::pagination::PageQuery;
+use planner_api_types::pagination::{NamePageQuery, Page, PageQuery};
 use planner_business_contracts::dto::{
-    MemberPatch, NewMemberInput, ProjectMember, ProjectSettingsPatch, ReadableProject,
+    MemberPatch, NewMemberInput, PageInput, ProjectMember, ProjectSettingsPatch, ReadableProject,
 };
 use planner_business_contracts::services::access::IAccessService;
 use planner_business_contracts::services::projects::IProjectService;
@@ -65,21 +65,28 @@ fn member(member: ProjectMember) -> Member {
     }
 }
 
-/// `GET /projects`: the projects the token can read (FR-PRJ-001).
+/// `GET /projects`: the projects the token can read, by name; `after` is a project name,
+/// passed through to the business layer, and `next` the last name of a full page (FR-PRJ-001,
+/// FR-PRJ-011; web-api.md Project listing).
 async fn list_projects<S: IServices>(
     api: Api<S>,
-    ApiQuery(query): ApiQuery<PageQuery>,
+    ApiQuery(query): ApiQuery<NamePageQuery>,
 ) -> ApiResult<Json<ProjectListResponse>> {
-    let page = api.page_input::<u16>(query)?;
+    let page = PageInput {
+        after: query.after,
+        limit: query.limit,
+        order: query.order,
+    };
     let projects = api
         .services
         .projects()
         .list_projects(&api.caller, &page)
         .await
         .map_err(api.refused())?;
-    Ok(Json(convert::page(projects, |project| {
-        project_item(&project)
-    })))
+    Ok(Json(Page {
+        items: projects.items.iter().map(project_item).collect(),
+        next: projects.next.map(|name| name.as_str().to_owned()),
+    }))
 }
 
 /// `GET /projects/{p}`: the project and its description (FR-PRJ-010).

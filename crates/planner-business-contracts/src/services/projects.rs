@@ -1,14 +1,15 @@
 //! `IProjectService`: contract of the projects business unit (layered-architecture.md#business-units).
 //!
-//! functional-spec/multi-project.md: create, delete, settings; the
-//! project list and `ProjectContext` (business-outputs.md, Caller and projects).
+//! functional-spec/multi-project.md: create, delete, settings; the readable projects by name,
+//! the project switcher and `ProjectContext` (business-outputs.md, Caller and projects).
 
 use planner_domain::entities::ProjectSettings;
-use planner_domain::ids::ProjectId;
+use planner_domain::values::ProjectName;
 
 use crate::caller::Caller;
 use crate::dto::{
-    NewProjectInput, PageInput, ProjectContext, ProjectSettingsPatch, ReadableProject, ResultPage,
+    NewProjectInput, PageInput, ProjectContext, ProjectSettingsPatch, ProjectSwitcher,
+    ReadableProject, ResultPage,
 };
 use crate::error::BusinessError;
 
@@ -19,13 +20,29 @@ use crate::error::BusinessError;
 pub trait IProjectService: Send + Sync {
     /// The projects the caller can read: for an administrator every project, otherwise those
     /// where the caller holds a role; for a token, further limited to its grants (FR-PRJ-001,
-    /// FR-ACC-006, FR-ACC-007; security.md, Authorisation). Serves `/projects`, `/` and
-    /// `/admin/projects`.
+    /// FR-ACC-006, FR-ACC-007; security.md, Authorisation). Ordered by project name, ascending
+    /// (`order=desc` reverses it), and paged by name: `after` is a project name, exclusive,
+    /// that need not name an existing project; one that does not match FR-PRJ-005 is refused
+    /// with `VALIDATION_FAILED`, field `after`, `MALFORMED`, requirement W3 (FR-PRJ-011;
+    /// web-api.md Project listing). Serves `/api/v1/projects` and `/admin/projects`.
     fn list_projects(
         &self,
         caller: &Caller,
-        page: &PageInput<u16>,
-    ) -> impl Future<Output = Result<ResultPage<ReadableProject, ProjectId>, BusinessError>> + Send;
+        page: &PageInput<String>,
+    ) -> impl Future<Output = Result<ResultPage<ReadableProject, ProjectName>, BusinessError>> + Send;
+
+    /// The WEBSITE project switcher: the caller's project list, unpaged, in the order of
+    /// [`IProjectService::list_projects`], and the current project: `remembered` when it parses
+    /// as a project name and names a project of the list, otherwise the first project, `None`
+    /// with an empty list (FR-PRJ-011, FR-PRJ-016, FR-PRJ-018; business-outputs.md, Caller and
+    /// projects). `remembered` is the page's project on a project page, otherwise the raw
+    /// remembered-project cookie (security.md, Remembered-project cookie). Session callers
+    /// only: a token caller is refused with `FORBIDDEN` (FR-PRJ-023, FR-AUTH-024).
+    fn project_switcher(
+        &self,
+        caller: &Caller,
+        remembered: Option<&str>,
+    ) -> impl Future<Output = Result<ProjectSwitcher, BusinessError>> + Send;
 
     /// The project of a project page and the caller's rights on it; needs `read`
     /// (business-outputs.md, Caller and projects; LA29).

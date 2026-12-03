@@ -19,10 +19,11 @@ use harness::{
     photo_len_for_total, session_caller,
 };
 use planner_business_contracts::dto::{
-    LoginCallbackInput, LoginRedirect, LoginSession, NewTagInput, TagPatch,
+    LoginCallbackInput, LoginRedirect, LoginSession, NewTagInput, ProjectSwitcher, TagPatch,
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorKind, FieldCode, FieldError};
 use planner_business_contracts::services::registry::IServices;
+use planner_domain::values::ProjectName;
 use planner_testkit::services::FakeServices;
 use planner_web::http::p2_rate_limit::RateLimitConfig;
 
@@ -64,8 +65,7 @@ enum Shape {
 
 /// Every W7 `GET` route: path, shape, a key text of its rendered fixture, paged (`Vary`).
 const GET_ROUTES: &[(&str, Shape, &str, bool)] = &[
-    ("/", Shape::Page, "website", true),
-    ("/projects", Shape::Page, "website", true),
+    ("/projects", Shape::Page, "website", false),
     ("/projects/demo", Shape::Page, "The planner project.", false),
     (
         "/projects/demo/edit",
@@ -1414,6 +1414,8 @@ async fn logout_expires_the_session_cookie_and_redirects_with_303() {
     assert_eq!(response.header("location"), Some("/"));
     assert!(response.body.is_empty());
     assert_csp(&response, "logout");
+    // The remembered project survives the logout (security.md, Remembered-project cookie).
+    assert_eq!(response.set_cookie("__Host-planner_project"), None);
     let cookie = response
         .set_cookie("__Host-planner_session")
         .expect("the session cookie is expired");
@@ -2205,7 +2207,7 @@ async fn a_number_field_that_does_not_parse_is_invalid_request() {
     // P6: limit is a number; its bound is business (W3).
     for htmx in [false, true] {
         let app = App::scripted();
-        let mut request = Req::get("/projects?limit=abc").session();
+        let mut request = Req::get("/admin/projects?limit=abc").session();
         if htmx {
             request = request.htmx();
         }
@@ -2217,7 +2219,8 @@ async fn a_number_field_that_does_not_parse_is_invalid_request() {
     }
     // limit=201 is passed on.
     let app = App::scripted();
-    app.send(Req::get("/projects?limit=201").session()).await;
+    app.send(Req::get("/admin/projects?limit=201").session())
+        .await;
     assert_eq!(
         app.services.projects().list_projects.calls()[0].1.limit,
         Some(201)
@@ -2441,7 +2444,7 @@ async fn a_session_lookup_failure_is_rendered() {
 async fn the_general_bucket_refusal_is_rendered() {
     let app = App::scripted_with_limits(&burst_one(false));
     assert_eq!(
-        app.send(Req::get("/").session()).await.status,
+        app.send(Req::get("/projects").session()).await.status,
         StatusCode::OK
     );
     let response = app.send(Req::get("/").session()).await;
@@ -2663,4 +2666,493 @@ async fn the_tag_edit_form_clears_or_sets_the_colour() {
             "{color_none}"
         );
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Project switcher and remembered project (FR-PRJ-011…023, UC-PRJ-001; web-api.md Project
+// switcher targets; security.md, Remembered-project cookie; architecture.md A19)
+// ---------------------------------------------------------------------------------------------
+
+/// The marker of the switcher's toggle in the layout.
+const SWITCHER: &str = r#"aria-label="Switch project""#;
+
+/// The WEBSITE `GET` routes that answer with a fragment or no HTML at all: every `GET` route of
+/// the WEBSITE router is either here or a row of the route table, never both.
+const NOT_PAGE_ROUTES: &[&str] = &[
+    "/auth/login",
+    "/auth/callback",
+    "/projects/{p}/edit",
+    "/projects/{p}/user-search",
+    "/projects/{p}/workitems/new",
+    "/projects/{p}/workitems/{id}/edit",
+    "/projects/{p}/workitems/{id}/comments",
+    "/projects/{p}/workitems/{id}/comments/new",
+    "/projects/{p}/comments/{id}",
+    "/projects/{p}/comments/{id}/edit",
+    "/projects/{p}/tags/new",
+    "/projects/{p}/tags/{id}",
+    "/projects/{p}/tags/{id}/edit",
+    "/projects/{p}/sprints/new",
+    "/projects/{p}/sprints/{id}/edit",
+    "/projects/{p}/releases/new",
+    "/projects/{p}/releases/{id}/edit",
+    "/projects/{p}/boards/new",
+    "/projects/{p}/boards/{id}/edit",
+    "/projects/{p}/boards/{id}/columns/{column_id}/cards",
+    "/users/{id}",
+    "/users/{id}/photo",
+    "/profile/edit",
+    "/tokens/new",
+    "/admin/projects/new",
+    "/admin/user-search",
+    "/admin/users/{id}/edit",
+];
+
+/// The `GET` routes declared in the WEBSITE route modules, read from their source (axum has no
+/// route-listing API): the path of every `.route(…)` whose method router holds `get(`.
+fn website_get_routes() -> Vec<String> {
+    let sources = [
+        include_str!("../src/website/auth.rs"),
+        include_str!("../src/website/projects.rs"),
+        include_str!("../src/website/work_items.rs"),
+        include_str!("../src/website/planning.rs"),
+        include_str!("../src/website/boards.rs"),
+        include_str!("../src/website/views.rs"),
+        include_str!("../src/website/identity.rs"),
+        include_str!("../src/website/admin.rs"),
+    ];
+    let mut routes = Vec::new();
+    for source in sources {
+        for chunk in source.split(".route(").skip(1) {
+            // The arguments of this `.route(…)` call: up to its balanced closing parenthesis.
+            let mut depth = 1_u32;
+            let end = chunk
+                .char_indices()
+                .find(|&(_, c)| {
+                    match c {
+                        '(' => depth += 1,
+                        ')' => depth -= 1,
+                        _ => {}
+                    }
+                    depth == 0
+                })
+                .map_or(chunk.len(), |(i, _)| i);
+            let call = &chunk[..end];
+            let path = call.split('"').nth(1).expect("a route path literal");
+            if call.contains("get(") {
+                routes.push(path.to_owned());
+            }
+        }
+    }
+    routes
+}
+
+#[test]
+fn the_route_table_holds_every_full_page_route() {
+    use planner_web::website::switcher::{PAGE_ROUTES, page_route};
+    let routes = website_get_routes();
+    assert!(routes.len() > 40, "{routes:?}");
+    for route in &routes {
+        let page = page_route(route).is_some();
+        let other = NOT_PAGE_ROUTES.contains(&route.as_str());
+        assert!(page != other, "{route}: page {page}, not a page {other}");
+    }
+    for row in PAGE_ROUTES {
+        assert!(
+            routes.iter().any(|r| r == row.route),
+            "{} not declared",
+            row.route
+        );
+    }
+}
+
+#[tokio::test]
+async fn every_full_page_carries_the_switcher_and_no_fragment_does() {
+    for &(path, shape, _, _) in GET_ROUTES {
+        let app = App::scripted();
+        let response = app.send(Req::get(path).session()).await;
+        assert_eq!(
+            response.text().contains(SWITCHER),
+            shape == Shape::Page,
+            "{path}"
+        );
+        assert_eq!(
+            app.services.projects().project_switcher.call_count(),
+            usize::from(shape == Shape::Page),
+            "{path}: one switcher call per full page"
+        );
+    }
+    // `/` without a current project is the project list page, with the switcher.
+    let app = App::scripted();
+    app.services
+        .projects()
+        .project_switcher
+        .push_ok(ProjectSwitcher {
+            projects: Vec::new(),
+            current: None,
+        });
+    let response = app.send(Req::get("/").session()).await;
+    assert_html(&response, StatusCode::OK, "/ without project");
+    assert!(response.text().contains(SWITCHER));
+}
+
+/// The markup of the switcher's menu, up to its last entry, "All projects".
+fn switcher_menu(html: &str) -> String {
+    html.split(r#"<div class="dropdown-menu dropdown-menu-end dropdown-menu-scrollable">"#)
+        .nth(1)
+        .and_then(|rest| rest.split("All projects</a>").next())
+        .map(|menu| format!("{menu}All projects</a>"))
+        .expect("the switcher menu")
+}
+
+/// The switcher's entries of a rendered page: `(element:text, href, active)` per entry, in
+/// order.
+fn switcher_entries(html: &str) -> Vec<(String, Option<String>, bool)> {
+    switcher_menu(html)
+        .split('<')
+        .filter(|tag| {
+            tag.starts_with("a class=\"dropdown-item")
+                || tag.starts_with("button type=\"button\" class=\"dropdown-item")
+        })
+        .map(|tag| {
+            let (attributes, text) = tag.split_once('>').expect("a start tag");
+            let element = attributes.split(' ').next().unwrap_or_default();
+            let href = attributes
+                .split("href=\"")
+                .nth(1)
+                .and_then(|rest| rest.split('"').next())
+                .map(str::to_owned);
+            (
+                format!("{element}:{text}"),
+                href,
+                attributes.contains(" active") && attributes.contains(r#"aria-current="true""#),
+            )
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn uc_prj_001_each_entry_targets_its_page_in_the_chosen_project() {
+    // The typical switcher: `demo` (current), `ops`, `website` (web-api.md Project switcher
+    // targets, FR-PRJ-019…022).
+    let cases = [
+        ("/projects", "/projects/{q}", false),
+        ("/projects/demo", "/projects/{q}", true),
+        ("/projects/demo/members", "/projects/{q}/members", true),
+        (
+            "/projects/demo/workitems?sprint=3&after=7",
+            "/projects/{q}/workitems",
+            true,
+        ),
+        (
+            "/projects/demo/workitems/10",
+            "/projects/{q}/workitems",
+            true,
+        ),
+        ("/projects/demo/tags", "/projects/{q}/tags", true),
+        ("/projects/demo/sprints", "/projects/{q}/sprints", true),
+        ("/projects/demo/sprints/3", "/projects/{q}/sprints", true),
+        ("/projects/demo/releases", "/projects/{q}/releases", true),
+        ("/projects/demo/releases/1", "/projects/{q}/releases", true),
+        ("/projects/demo/boards", "/projects/{q}/boards", true),
+        ("/projects/demo/boards/1", "/projects/{q}/boards", true),
+        ("/projects/demo/gantt?sprint=3", "/projects/{q}/gantt", true),
+        ("/projects/demo/audit", "/projects/{q}/audit", true),
+        ("/profile", "/projects/{q}", false),
+        ("/tokens", "/projects/{q}", false),
+        ("/admin/projects", "/projects/{q}", false),
+        ("/admin/users", "/projects/{q}", false),
+        ("/admin/users/3", "/projects/{q}", false),
+        ("/admin/audit", "/projects/{q}", false),
+    ];
+    for (path, target, project_page) in cases {
+        let app = App::scripted();
+        let response = app.send(Req::get(path).session()).await;
+        assert_html(&response, StatusCode::OK, path);
+        let target_of = |q: &str| Some(target.replace("{q}", q));
+        let own = if project_page {
+            ("button:demo".to_owned(), None, true)
+        } else {
+            ("a:demo".to_owned(), target_of("demo"), true)
+        };
+        assert_eq!(
+            switcher_entries(response.text()),
+            vec![
+                own,
+                ("a:ops".to_owned(), target_of("ops"), false),
+                ("a:website".to_owned(), target_of("website"), false),
+                (
+                    "a:All projects".to_owned(),
+                    Some("/projects".to_owned()),
+                    false
+                ),
+            ],
+            "{path}"
+        );
+        // "All projects" comes last, after a divider.
+        assert!(
+            switcher_menu(response.text())
+                .ends_with(r#"<div class="dropdown-divider"></div><a class="dropdown-item" href="/projects">All projects</a>"#),
+            "{path}: {}",
+            switcher_menu(response.text())
+        );
+        // The toggle shows the current project.
+        assert!(response.text().contains("</svg>demo</a>"), "{path}");
+        // `remembered`: the page's project on a project page, the cookie elsewhere (none here).
+        let remembered = app.services.projects().project_switcher.calls()[0]
+            .1
+            .clone();
+        assert_eq!(
+            remembered.as_deref(),
+            project_page.then_some("demo"),
+            "{path}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_remembered_project_cookie_is_read_on_outside_pages_only() {
+    for (path, expected) in [
+        ("/", "ops"),
+        ("/profile", "ops"),
+        ("/projects/demo/tags", "demo"),
+    ] {
+        let app = App::scripted();
+        app.send(
+            Req::get(path)
+                .session()
+                .header("cookie", "__Host-planner_project=ops"),
+        )
+        .await;
+        assert_eq!(
+            app.services.projects().project_switcher.calls()[0]
+                .1
+                .as_deref(),
+            Some(expected),
+            "{path}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn fr_prj_017_home_redirects_to_the_current_project() {
+    // A cookie naming a project of the list, or one the business layer replaces with the first
+    // project (malformed or foreign): 303 to the current project's Overview.
+    for (cookie, current) in [("web", "web"), ("9x", "api"), ("gamma", "api")] {
+        let app = App::scripted();
+        app.services
+            .projects()
+            .project_switcher
+            .push_ok(ProjectSwitcher {
+                projects: Vec::new(),
+                current: Some(ProjectName::new(current).expect("name")),
+            });
+        let response = app
+            .send(
+                Req::get("/")
+                    .session()
+                    .header("cookie", &format!("__Host-planner_project={cookie}")),
+            )
+            .await;
+        assert_eq!(response.status, StatusCode::SEE_OTHER, "{cookie}");
+        assert_eq!(
+            response.header("location"),
+            Some(format!("/projects/{current}").as_str())
+        );
+        assert!(response.body.is_empty());
+        assert_csp(&response, "/");
+        assert_eq!(
+            app.services.projects().project_switcher.calls()[0]
+                .1
+                .as_deref(),
+            Some(cookie)
+        );
+        assert_eq!(response.set_cookie("__Host-planner_project"), None);
+    }
+    // No current project: the project list page with "No projects", the toggle "Projects" and
+    // "All projects" alone, without divider (FR-PRJ-012, FR-PRJ-018).
+    let app = App::scripted();
+    app.services
+        .projects()
+        .project_switcher
+        .push_ok(ProjectSwitcher {
+            projects: Vec::new(),
+            current: None,
+        });
+    let response = app.send(Req::get("/").session()).await;
+    assert_html(&response, StatusCode::OK, "/ empty");
+    let text = response.text();
+    assert!(text.contains("No projects"), "{text}");
+    assert!(text.contains("</svg>Projects</a>"), "{text}");
+    assert_eq!(
+        switcher_entries(text),
+        vec![(
+            "a:All projects".to_owned(),
+            Some("/projects".to_owned()),
+            false
+        )]
+    );
+    assert!(!switcher_menu(text).contains("dropdown-divider"), "{text}");
+}
+
+#[tokio::test]
+async fn fr_prj_012_the_project_list_page_lists_the_switcher_projects() {
+    let app = App::scripted();
+    let response = app
+        .send(Req::get("/projects?after=demo&limit=1").session())
+        .await;
+    assert_html(&response, StatusCode::OK, "/projects");
+    let text = response.text();
+    for name in ["demo", "ops", "website"] {
+        assert!(
+            text.contains(&format!("<td><a href=\"/projects/{name}\">{name}</a></td>")),
+            "{name}"
+        );
+    }
+    assert!(!text.contains("Load more"));
+    assert!(!text.contains("No projects"));
+    assert_eq!(app.services.projects().list_projects.call_count(), 0);
+    // No "Projects" entry in the menu row (A19).
+    assert!(!text.contains("<span class=\"nav-link-title\">Projects</span>"));
+}
+
+#[tokio::test]
+async fn fr_prj_015_a_full_project_page_writes_the_remembered_project() {
+    let project_pages = [
+        "/projects/demo",
+        "/projects/demo/members",
+        "/projects/demo/workitems",
+        "/projects/demo/workitems/10",
+        "/projects/demo/tags",
+        "/projects/demo/sprints",
+        "/projects/demo/sprints/3",
+        "/projects/demo/releases",
+        "/projects/demo/releases/1",
+        "/projects/demo/boards",
+        "/projects/demo/boards/1",
+        "/projects/demo/gantt",
+        "/projects/demo/audit",
+    ];
+    for path in project_pages {
+        let app = App::scripted();
+        // Even when the request already carries the same value: each write renews Max-Age.
+        let response = app
+            .send(
+                Req::get(path)
+                    .session()
+                    .header("cookie", "__Host-planner_project=demo"),
+            )
+            .await;
+        assert_eq!(response.status, StatusCode::OK, "{path}");
+        let cookie = response
+            .set_cookie("__Host-planner_project")
+            .unwrap_or_else(|| panic!("{path}: no remembered-project cookie"));
+        assert_eq!(cookie_value(cookie), "demo", "{path}");
+        let attributes = cookie_attributes(cookie);
+        for attribute in [
+            "httponly",
+            "secure",
+            "samesite=lax",
+            "path=/",
+            "max-age=31536000",
+        ] {
+            assert!(
+                attributes.iter().any(|a| a == attribute),
+                "{path}: {attribute}: {cookie}"
+            );
+        }
+        assert!(
+            !attributes.iter().any(|a| a.starts_with("domain")),
+            "{cookie}"
+        );
+        assert_eq!(response.headers_all("set-cookie").len(), 1, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn fr_prj_015_no_other_response_writes_the_remembered_project() {
+    let app = App::scripted();
+    let none = |response: &Resp, what: &str| {
+        assert_eq!(
+            response.set_cookie("__Host-planner_project"),
+            None,
+            "{what}"
+        );
+    };
+    // An htmx "Load more" rows fragment and a form fragment.
+    let rows = app
+        .send(
+            Req::get("/projects/demo/workitems?after=1")
+                .session()
+                .htmx(),
+        )
+        .await;
+    assert_eq!(rows.status, StatusCode::OK);
+    assert!(!rows.is_page());
+    none(&rows, "rows");
+    none(
+        &app.send(Req::get("/projects/demo/edit").session()).await,
+        "fragment",
+    );
+    // Pages outside any project and the home.
+    for path in GET_ROUTES
+        .iter()
+        .filter(|(path, shape, _, _)| *shape == Shape::Page && !path.starts_with("/projects/"))
+        .map(|(path, ..)| *path)
+        .chain(["/"])
+    {
+        none(&app.send(Req::get(path).session()).await, path);
+    }
+    // An error response of a project page.
+    let app = App::scripted();
+    app.services
+        .projects()
+        .get_settings
+        .push_err(error(ErrorKind::NotFound, Code::NotFound));
+    let response = app.send(Req::get("/projects/demo").session()).await;
+    assert_eq!(response.status, StatusCode::NOT_FOUND);
+    none(&response, "error page");
+    // A write and the WEB API.
+    let app = App::scripted();
+    none(
+        &app.send(
+            Req::new(Method::PATCH, "/projects/demo")
+                .web_write()
+                .form("desc=x"),
+        )
+        .await,
+        "write",
+    );
+    let response = app.send(Req::get("/api/v1/projects/demo").bearer()).await;
+    assert_eq!(response.status, StatusCode::OK);
+    none(&response, "/api/v1");
+}
+
+#[tokio::test]
+async fn fr_prj_018_the_error_page_carries_no_switcher() {
+    let app = App::scripted();
+    app.services
+        .projects()
+        .get_settings
+        .push_err(error(ErrorKind::NotFound, Code::NotFound));
+    let response = app.send(Req::get("/projects/demo").session()).await;
+    assert_eq!(response.status, StatusCode::NOT_FOUND);
+    assert!(response.is_page());
+    assert!(!response.text().contains(SWITCHER));
+    // A refused switcher is an error page too.
+    let app = App::scripted();
+    app.services
+        .projects()
+        .project_switcher
+        .push_err(error(ErrorKind::Unavailable, Code::PoolExhausted));
+    let response = app.send(Req::get("/profile").session()).await;
+    assert_eq!(response.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(!response.text().contains(SWITCHER));
+    // A P6 refusal calls no business operation, the switcher included.
+    let app = App::scripted();
+    let response = app
+        .send(Req::get("/admin/projects?limit=abc").session())
+        .await;
+    assert_eq!(response.status, StatusCode::BAD_REQUEST);
+    assert_eq!(app.services.projects().project_switcher.call_count(), 0);
 }

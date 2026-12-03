@@ -109,10 +109,11 @@ async fn user_photo<S: IServices>(web: Web<S>, WebPath(id): WebPath<u32>) -> Web
 }
 
 /// `GET /profile`: the own profile page.
-async fn profile<S: IServices>(web: Web<S>) -> WebResult {
+async fn profile<S: IServices>(mut web: Web<S>) -> WebResult {
     let profile = web
         .run(web.services.identity().own_profile(&web.caller))
         .await?;
+    web.load_switcher().await?;
     Ok(page(
         StatusCode::OK,
         &ProfilePage {
@@ -187,7 +188,7 @@ async fn remove_photo<S: IServices>(Write { web, .. }: Write<S>) -> WebResult {
 }
 
 /// `GET /tokens`: the caller's tokens; an htmx request with `after` gets the following rows.
-async fn tokens<S: IServices>(web: Web<S>, WebQuery(query): WebQuery) -> WebResult {
+async fn tokens<S: IServices>(mut web: Web<S>, WebQuery(query): WebQuery) -> WebResult {
     let input = web.page::<u32>(&query)?;
     let list = web
         .run(
@@ -196,6 +197,7 @@ async fn tokens<S: IServices>(web: Web<S>, WebQuery(query): WebQuery) -> WebResu
                 .list_tokens(&web.caller, &input),
         )
         .await?;
+    web.load_switcher().await?;
     Ok(paged(if web.htmx && input.after.is_some() {
         fragment(
             StatusCode::OK,

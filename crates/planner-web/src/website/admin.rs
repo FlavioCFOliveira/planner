@@ -80,13 +80,14 @@ pub fn routes<S: IServices>() -> Router<WebState<S>> {
         .route("/admin/audit", get(audit::<S>))
 }
 
-/// `GET /admin/projects`: the projects page; an htmx request with `after` gets the following
-/// rows.
-async fn projects<S: IServices>(web: Web<S>, WebQuery(query): WebQuery) -> WebResult {
-    let input = web.page::<u16>(&query)?;
+/// `GET /admin/projects`: the projects page, by name (web-api.md Project listing); an htmx
+/// request with `after`, a project name, gets the following rows.
+async fn projects<S: IServices>(mut web: Web<S>, WebQuery(query): WebQuery) -> WebResult {
+    let input = web.name_page(&query)?;
     let list = web
         .run(web.services.projects().list_projects(&web.caller, &input))
         .await?;
+    web.load_switcher().await?;
     Ok(paged(if web.htmx && input.after.is_some() {
         fragment(StatusCode::OK, &AdminProjectRows { page: &list })
     } else {
@@ -160,11 +161,12 @@ async fn user_search<S: IServices>(web: Web<S>, WebQuery(query): WebQuery) -> We
 }
 
 /// `GET /admin/users`: the users page; an htmx request with `after` gets the following rows.
-async fn users<S: IServices>(web: Web<S>, WebQuery(query): WebQuery) -> WebResult {
+async fn users<S: IServices>(mut web: Web<S>, WebQuery(query): WebQuery) -> WebResult {
     let input = web.page::<u32>(&query)?;
     let list = web
         .run(web.services.identity().list_users(&web.caller, &input))
         .await?;
+    web.load_switcher().await?;
     Ok(paged(if web.htmx && input.after.is_some() {
         fragment(
             StatusCode::OK,
@@ -190,10 +192,11 @@ const fn admin_path(profile: &ProfileView) -> ProfilePath {
 }
 
 /// `GET /admin/users/{id}`: the user's profile page.
-async fn user<S: IServices>(web: Web<S>, WebPath(id): WebPath<u32>) -> WebResult {
+async fn user<S: IServices>(mut web: Web<S>, WebPath(id): WebPath<u32>) -> WebResult {
     let profile = web
         .run(web.services.identity().user_profile(&web.caller, id))
         .await?;
+    web.load_switcher().await?;
     Ok(page(
         StatusCode::OK,
         &ProfilePage {
@@ -335,12 +338,13 @@ async fn remove_admin<S: IServices>(
 
 /// `GET /admin/audit` (`after`, `limit`, `order`): a page of the central audit log; an htmx
 /// request with `after` gets the following rows, in the requested order.
-async fn audit<S: IServices>(web: Web<S>, WebQuery(query): WebQuery) -> WebResult {
+async fn audit<S: IServices>(mut web: Web<S>, WebQuery(query): WebQuery) -> WebResult {
     let input = web.page::<u32>(&query)?;
     let entries = web
         .run(web.services.audit().platform_audit(&web.caller, &input))
         .await?;
     let order = audit_order(&query);
+    web.load_switcher().await?;
     Ok(paged(if web.htmx && input.after.is_some() {
         fragment(
             StatusCode::OK,

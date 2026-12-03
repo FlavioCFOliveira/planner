@@ -13,7 +13,8 @@ use planner_business::internal::secrets::{base64url, sha256};
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
     LoginCallbackInput, MemberPatch, NewMemberInput, NewProjectInput, PageInput, PhotoInput,
-    ProfilePatch, ProjectSettingsPatch, TokenGrantInput, TokenIssueInput,
+    ProfilePatch, ProjectSettingsPatch, ProjectSwitcher, ReadableProject, TokenGrantInput,
+    TokenIssueInput,
 };
 use planner_business_contracts::error::{Code, ErrorKind, FieldCode};
 use planner_business_contracts::services::access::IAccessService as _;
@@ -499,6 +500,210 @@ async fn fr_prj_001_project_list_is_filtered_by_effective_permission() {
         names(unit.list_projects(&token, &page).await.expect("list")),
         vec!["alpha"]
     );
+}
+
+fn project_names<K>(
+    page: &planner_business_contracts::dto::ResultPage<ReadableProject, K>,
+) -> Vec<&str> {
+    page.items.iter().map(|p| p.name.as_str()).collect()
+}
+
+fn switcher_names(switcher: &ProjectSwitcher) -> Vec<&str> {
+    switcher.projects.iter().map(|p| p.name.as_str()).collect()
+}
+
+fn name_page(after: Option<&str>, limit: Option<u32>, order: Option<&str>) -> PageInput<String> {
+    PageInput {
+        after: after.map(str::to_owned),
+        limit,
+        order: order.map(str::to_owned),
+    }
+}
+
+/// Projects `web_app`, `web2`, `api` and `web`, created in that order, besides `alpha`.
+async fn four_projects(p: &Proj) -> [ProjectId; 4] {
+    let mut ids = [p.id; 4];
+    for (slot, name) in ids.iter_mut().zip(["web_app", "web2", "api", "web"]) {
+        *slot = p.w.project(name).await;
+    }
+    ids
+}
+
+#[tokio::test]
+async fn fr_prj_011_the_project_switcher_lists_by_name() {
+    let p = Proj::new().await;
+    let ids = four_projects(&p).await;
+    let unit = p.w.projects_unit();
+    // An administrator gets every project, by code point (UC-PRJ-001 acceptance criteria).
+    let admin = unit
+        .project_switcher(&p.admin_c(), None)
+        .await
+        .expect("switcher");
+    assert_eq!(
+        switcher_names(&admin),
+        ["alpha", "api", "web", "web2", "web_app"]
+    );
+    assert!(admin.projects.iter().all(|p| p.role.is_none()));
+    // A viewer of one project gets only that one.
+    let viewer = unit
+        .project_switcher(&p.viewer_c(), None)
+        .await
+        .expect("switcher");
+    assert_eq!(switcher_names(&viewer), ["alpha"]);
+    assert_eq!(viewer.projects[0].role, Some(Role::Viewer));
+    // A member of `web` and `api` besides `alpha`, created after them, in name order.
+    p.w.role(ids[3], p.member, Role::Owner).await;
+    p.w.role(ids[2], p.member, Role::Viewer).await;
+    let member = unit
+        .project_switcher(&p.member_c(), None)
+        .await
+        .expect("switcher");
+    assert_eq!(switcher_names(&member), ["alpha", "api", "web"]);
+    // No role and not an administrator: an empty list and no current project.
+    let outsider = unit
+        .project_switcher(&p.outsider_c(), Some("alpha"))
+        .await
+        .expect("switcher");
+    assert_eq!(
+        outsider,
+        ProjectSwitcher {
+            projects: Vec::new(),
+            current: None
+        }
+    );
+}
+
+#[tokio::test]
+async fn fr_prj_016_the_current_project_falls_back_to_the_first() {
+    let p = Proj::new().await;
+    let ids = four_projects(&p).await;
+    let unit = p.w.projects_unit();
+    p.w.role(ids[2], p.member, Role::Member).await; // api
+    p.w.role(ids[3], p.member, Role::Member).await; // web
+    let current = |remembered: Option<&'static str>| {
+        let unit = &unit;
+        let caller = p.member_c();
+        async move {
+            unit.project_switcher(&caller, remembered)
+                .await
+                .expect("switcher")
+                .current
+                .map(|name| name.as_str().to_owned())
+        }
+    };
+    // The remembered project when it is in the list.
+    assert_eq!(current(Some("web")).await.as_deref(), Some("web"));
+    // Absent, malformed (not FR-PRJ-005), or naming a project outside the list: the first.
+    let long: &'static str = Box::leak("a".repeat(51).into_boxed_str());
+    for remembered in [
+        None,
+        Some("9x"),
+        Some("Web"),
+        Some(long),
+        Some(""),
+        Some("web2"),
+    ] {
+        assert_eq!(
+            current(remembered).await.as_deref(),
+            Some("alpha"),
+            "{remembered:?}"
+        );
+    }
+    // The remembered project deleted: the first of what remains.
+    unit.delete_project(&p.admin_c(), "alpha")
+        .await
+        .expect("delete");
+    assert_eq!(current(Some("alpha")).await.as_deref(), Some("api"));
+    // The role in the remembered project removed: the first of what remains.
+    let access = p.w.access();
+    access
+        .remove_member(&p.admin_c(), "api", p.member.get())
+        .await
+        .expect("remove role");
+    assert_eq!(current(Some("api")).await.as_deref(), Some("web"));
+}
+
+#[tokio::test]
+async fn fr_prj_023_the_project_switcher_refuses_a_token() {
+    let p = Proj::new().await;
+    let unit = p.w.projects_unit();
+    let token = p.token_c(p.member, TokenLevel::Read).await;
+    assert_code(unit.project_switcher(&token, None).await, Code::Forbidden);
+}
+
+#[tokio::test]
+async fn fr_prj_011_list_projects_pages_by_name() {
+    let p = Proj::new().await;
+    four_projects(&p).await;
+    let unit = p.w.projects_unit();
+    let admin = p.admin_c();
+    let list = |page: PageInput<String>| {
+        let unit = &unit;
+        let admin = admin.clone();
+        async move { unit.list_projects(&admin, &page).await }
+    };
+    let all = list(PageInput::default()).await.expect("list");
+    assert_eq!(
+        project_names(&all),
+        ["alpha", "api", "web", "web2", "web_app"]
+    );
+    assert_eq!(all.next, None);
+    // `next` is the last name of a full page; `after` gives the names after it.
+    let first = list(name_page(None, Some(2), None)).await.expect("list");
+    assert_eq!(project_names(&first), ["alpha", "api"]);
+    assert_eq!(first.next.as_ref().map(ProjectName::as_str), Some("api"));
+    let second = list(name_page(Some("api"), Some(2), None))
+        .await
+        .expect("list");
+    assert_eq!(project_names(&second), ["web", "web2"]);
+    let third = list(name_page(Some("web2"), Some(2), None))
+        .await
+        .expect("list");
+    assert_eq!(project_names(&third), ["web_app"]);
+    assert_eq!(third.next, None);
+    // With `desc`, the names before it, in reverse.
+    let desc = list(name_page(Some("web"), None, Some("desc")))
+        .await
+        .expect("list");
+    assert_eq!(project_names(&desc), ["api", "alpha"]);
+    let desc_all = list(name_page(None, Some(3), Some("desc")))
+        .await
+        .expect("list");
+    assert_eq!(project_names(&desc_all), ["web_app", "web2", "web"]);
+    assert_eq!(desc_all.next.as_ref().map(ProjectName::as_str), Some("web"));
+    // An `after` naming no project still pages.
+    let gap = list(name_page(Some("b"), None, None)).await.expect("list");
+    assert_eq!(project_names(&gap), ["web", "web2", "web_app"]);
+    // A malformed `after` is refused (W3).
+    for after in ["9x", "A", &"a".repeat(51)] {
+        assert_field(
+            list(name_page(Some(after), None, None)).await,
+            "after",
+            FieldCode::Malformed,
+        );
+    }
+}
+
+#[tokio::test]
+async fn fr_auth_008_a_token_lists_its_granted_projects_by_name() {
+    let p = Proj::new().await;
+    let ids = four_projects(&p).await;
+    let unit = p.w.projects_unit();
+    // A role in `web`, `api` and `alpha`; grants on `web` and `api` only (FR-PRJ-011
+    // acceptance criterion: `api`, then `web`, and not the third project).
+    p.w.role(ids[3], p.member, Role::Member).await;
+    p.w.role(ids[2], p.member, Role::Member).await;
+    let grants = vec![
+        grant(ids[3], TokenLevel::Read),
+        grant(ids[2], TokenLevel::Read),
+    ];
+    let id = p.w.token(p.member, "dev-1", 30, grants.clone()).await;
+    let token = token_caller(p.member, id, grants, "dev-1");
+    let page = unit
+        .list_projects(&token, &PageInput::default())
+        .await
+        .expect("list");
+    assert_eq!(project_names(&page), ["api", "web"]);
 }
 
 // =============================================================================================

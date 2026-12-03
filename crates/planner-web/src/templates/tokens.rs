@@ -8,11 +8,12 @@
 //! (FR-AUTH-003) and the grants are checked by the business layer (LA29).
 
 use askama::Template;
-use planner_business_contracts::dto::{CallerContext, ResultPage, TokenIssueChoices, TokenView};
+use planner_business_contracts::dto::{ResultPage, TokenIssueChoices, TokenView};
 use planner_domain::ids::TokenId;
 use planner_domain::values::TokenSecret;
 
 use super::filters;
+use super::layout::PageCaller;
 
 /// `tokens.html`: the caller's tokens of `/tokens`: id, `deviceid`, `issueddt`, `expiresdt`,
 /// the revoked or expired state and the grants; "New token" loading `/tokens/new`
@@ -21,7 +22,7 @@ use super::filters;
 #[template(path = "tokens.html")]
 pub struct TokensPage<'a> {
     /// The session caller (layout).
-    pub caller: &'a CallerContext,
+    pub caller: &'a PageCaller,
     /// The first page of the caller's tokens.
     pub page: &'a ResultPage<TokenView, TokenId>,
 }

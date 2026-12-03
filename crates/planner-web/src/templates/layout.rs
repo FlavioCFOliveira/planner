@@ -1,7 +1,9 @@
 //! The base layout, the project navigation, the error page and fragment, and the login page.
 //!
-//! Every page extends `layout.html` and therefore has a `caller: &CallerContext` field; every
-//! project page also has a `project: &ProjectContext` field, which `nav_project.html` reads.
+//! Every page extends `layout.html` and therefore has a `caller: &PageCaller` field: the
+//! session's `CallerContext` (to which [`PageCaller`] dereferences) and the project switcher of
+//! the page ([`SwitcherView`], architecture.md A19); every project page also has a
+//! `project: &ProjectContext` field, which `nav_project.html` reads.
 //! The structs borrow the business outputs as the services return them (LA28). The error
 //! templates take primitives only, so they do not depend on `BusinessError`: one struct serves
 //! every status of web-api.md Status mapping and `CSRF_REJECTED`. The error fragment shows the
@@ -10,8 +12,73 @@
 //! field-bound refusal, and the request id; `status`, `code` and `requirement` are carried in
 //! `data-` attributes only (architecture.md Error display, Error messages, A18).
 
+use std::ops::Deref;
+
 use askama::Template;
-use planner_business_contracts::dto::{CallerContext, ProjectContext};
+use planner_business_contracts::dto::{CallerContext, ProjectContext, ProjectSwitcher};
+
+/// The caller of a full page: the session's [`CallerContext`] and the page's project switcher
+/// (business-outputs.md, Caller and projects; architecture.md A19).
+///
+/// Dereferences to the `CallerContext`, so the templates read `caller.csrf_token`,
+/// `caller.user` and `caller.is_admin` as before, and a fragment that takes a
+/// `&CallerContext` accepts a `&PageCaller`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PageCaller {
+    /// The session caller, as the Authentication unit returned it.
+    pub ctx: CallerContext,
+    /// The project switcher of a full page (web-api.md Project switcher targets); `None` for
+    /// a request that renders no full page, such as an htmx rows request, in which case the
+    /// layout renders no switcher.
+    pub switcher: Option<SwitcherView>,
+}
+
+impl PageCaller {
+    /// The caller without a switcher.
+    #[must_use]
+    pub const fn new(ctx: CallerContext) -> Self {
+        Self {
+            ctx,
+            switcher: None,
+        }
+    }
+}
+
+impl Deref for PageCaller {
+    type Target = CallerContext;
+
+    fn deref(&self) -> &CallerContext {
+        &self.ctx
+    }
+}
+
+/// The project switcher of one page (architecture.md, Project switcher; FR-PRJ-018, FR-PRJ-022;
+/// web-api.md Project switcher targets).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SwitcherView {
+    /// The caller's project list and current project, from
+    /// `IProjectService::project_switcher`; on a project page the current project is the
+    /// page's project.
+    pub list: ProjectSwitcher,
+    /// The path of each entry's target after `/projects/{q}` (web-api.md Project switcher
+    /// targets): an entry links to `/projects/{q}{target}`, without query string.
+    pub target: &'static str,
+    /// True on a project page: the entry of the page's project is a non-navigating button
+    /// (FR-PRJ-022); on a page outside any project every entry is a link (FR-PRJ-019 rule 3).
+    pub project_page: bool,
+}
+
+impl SwitcherView {
+    /// The toggle's label: the current project (the page's project on a project page), or
+    /// "Projects" when the caller has none (FR-PRJ-018).
+    #[must_use]
+    pub fn label(&self) -> &str {
+        self.list
+            .current
+            .as_ref()
+            .map_or("Projects", |name| name.as_str())
+    }
+}
 
 /// One entry of the error fragment's list: an item of the `errors` of a `VALIDATION_FAILED`
 /// refusal (web-api.md Errors), or the one entry of a field-bound refusal (architecture.md
@@ -48,15 +115,19 @@ impl<'a> FieldError<'a> {
 /// Carries the CSRF token in `<meta name="csrf-token">`, in `hx-headers:inherited` on `<body>`
 /// and in the logout form; disables htmx's injected indicator CSS; loads the stylesheet and the
 /// scripts from their hashed `/static/{name}` URLs; shows the caller (LA32), the links to
-/// `/profile` and `/tokens` (FR-IDN-007, FR-AUTH-017) and, when `is_admin` is set, the
-/// administration links (FR-ACC-007; business-outputs.md Caller and projects); holds the page's one error area,
+/// `/profile` and `/tokens` (FR-IDN-007, FR-AUTH-017), the project switcher before the user
+/// block (architecture.md A19, Project switcher: the toggle labelled with the current project
+/// or "Projects", one entry per project of the project list, then "All projects" after a
+/// divider) and, when `is_admin` is set, the administration links (FR-ACC-007;
+/// business-outputs.md Caller and projects); holds the page's one error area,
 /// `<div id="errors">`, which refusals are retargeted to (web-api.md WEBSITE routes, Refusals).
 /// Rendered alone, its blocks are empty.
 #[derive(Debug, Template)]
 #[template(path = "layout.html")]
 pub struct Layout<'a> {
-    /// The session caller (business-outputs.md, Caller and projects).
-    pub caller: &'a CallerContext,
+    /// The session caller and the page's project switcher (business-outputs.md, Caller and
+    /// projects; architecture.md A19).
+    pub caller: &'a PageCaller,
 }
 
 /// `nav_project.html`: the navigation of a project page (FR-VIEW-001; web-api.md W7).

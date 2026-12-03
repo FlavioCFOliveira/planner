@@ -45,7 +45,7 @@ pub fn audit_order(query: &Fields) -> AuditOrder {
 
 /// `GET /projects/{p}/gantt` (`sprint`, `release`): the Gantt chart page.
 async fn gantt<S: IServices>(
-    web: Web<S>,
+    mut web: Web<S>,
     WebPath(p): WebPath<String>,
     WebQuery(query): WebQuery,
 ) -> WebResult {
@@ -64,6 +64,7 @@ async fn gantt<S: IServices>(
         .run(web.services.views().filter_options(&web.caller, &p))
         .await?;
     let project = web.project(&p).await?;
+    web.load_switcher().await?;
     Ok(page(
         StatusCode::OK,
         &GanttPage {
@@ -79,7 +80,7 @@ async fn gantt<S: IServices>(
 /// `GET /projects/{p}/audit` (`after`, `limit`, `order`): a page of the project audit log; an
 /// htmx request with `after` gets the following rows, in the requested order.
 async fn audit<S: IServices>(
-    web: Web<S>,
+    mut web: Web<S>,
     WebPath(p): WebPath<String>,
     WebQuery(query): WebQuery,
 ) -> WebResult {
@@ -89,6 +90,7 @@ async fn audit<S: IServices>(
         .await?;
     let project = web.project(&p).await?;
     let order = audit_order(&query);
+    web.load_switcher().await?;
     Ok(paged(if web.htmx && input.after.is_some() {
         fragment(
             StatusCode::OK,

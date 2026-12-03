@@ -2,7 +2,11 @@
 //! sessions, CSRF; web-api.md WEBSITE routes; P4, P6, P8).
 //!
 //! * [`Web`] authenticates a `GET` with the session cookie
-//!   (`IAuthenticationService::authenticate_session`).
+//!   (`IAuthenticationService::authenticate_session`); for a full-page request it notes the
+//!   value for `IProjectService::project_switcher` (the page's project on a project page, the
+//!   raw remembered-project cookie elsewhere), which the page handler asks once through
+//!   [`Web::load_switcher`] before rendering, for the layout's project switcher
+//!   ([`super::switcher`]; web-api.md Project switcher targets; security.md SE8).
 //! * [`Write`] authenticates a `POST`, `PUT`, `PATCH` or `DELETE`: P4 first (`Origin` equal to
 //!   the origin of `PLANNER_PUBLIC_URL`, else 403 `CSRF_REJECTED`), then the form body
 //!   (`application/x-www-form-urlencoded`; a `DELETE` carries none, security.md CSRF step 2),
@@ -32,13 +36,18 @@ use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use planner_business_contracts::caller::Caller;
-use planner_business_contracts::dto::{CallerContext, PageInput, PhotoInput, ProjectContext};
-use planner_business_contracts::error::{BusinessError, Code, FieldCode, FieldError as Refused};
+use planner_business_contracts::dto::{
+    CallerContext, PageInput, PhotoInput, ProjectContext, ProjectSwitcher,
+};
+use planner_business_contracts::error::{
+    BusinessError, Code, ErrorKind, FieldCode, FieldError as Refused,
+};
 use planner_business_contracts::services::authentication::IAuthenticationService;
 use planner_business_contracts::services::projects::IProjectService;
 use planner_business_contracts::services::registry::IServices;
 
 use super::render;
+use super::switcher::{self, PageRoute};
 use crate::error::{
     PresentationCode, PresentationRefusal, request_id_in, retry_after_of, status_of,
 };
@@ -46,7 +55,9 @@ use crate::http::p2_rate_limit::RateLimits;
 use crate::http::p4_origin::{PublicOrigin, origin_allowed};
 use crate::http::p7_request_id::{RequestId, RequestLog};
 use crate::http::p8_cookies::{self, CookieKeys};
-use crate::templates::layout::{ErrorFragment, ErrorPage, FieldError, Login};
+use crate::templates::layout::{
+    ErrorFragment, ErrorPage, FieldError, Login, PageCaller, SwitcherView,
+};
 use crate::templates::messages;
 
 /// `HX-Request` (htmx request header, S86).
@@ -320,14 +331,20 @@ pub struct Web<S> {
     pub services: Arc<S>,
     /// The caller returned by the Authentication unit.
     pub caller: Caller,
-    /// The caller as the layout renders it, with the CSRF token.
-    pub ctx: CallerContext,
+    /// The caller as the layout renders it, with the CSRF token and, on a full page, the
+    /// project switcher.
+    pub ctx: PageCaller,
     /// The P7 request id.
     pub request_id: RequestId,
     /// True for an htmx request (`HX-Request: true`).
     pub htmx: bool,
     /// The method and route of the request (architecture.md Field-bound refusals).
     pub route: Option<WebRoute>,
+    /// For a full-page request, the page's row of the route table and the `remembered` value
+    /// for `IProjectService::project_switcher`, which [`Web::load_switcher`] asks once the
+    /// handler has parsed its input and run its operations (P6 refusals call no business
+    /// operation).
+    switcher_request: Option<(PageRoute, Option<String>)>,
 }
 
 impl<S: IServices> Web<S> {
@@ -361,6 +378,56 @@ impl<S: IServices> Web<S> {
     #[must_use]
     pub fn csrf(&self) -> &str {
         &self.ctx.csrf_token
+    }
+
+    /// Loads the project switcher of a full page into `ctx`, once, right before the page is
+    /// rendered (web-api.md Project switcher targets): `remembered` is the page's project on
+    /// a project page, otherwise the raw remembered-project cookie (security.md,
+    /// Remembered-project cookie, Read). Does nothing for a request that renders no full page,
+    /// such as an htmx rows request.
+    ///
+    /// # Errors
+    ///
+    /// The refusal of `IProjectService::project_switcher`.
+    pub async fn load_switcher(&mut self) -> Result<(), WebError> {
+        let Some((route, remembered)) = self.switcher_request.take() else {
+            return Ok(());
+        };
+        let list = self
+            .run(
+                self.services
+                    .projects()
+                    .project_switcher(&self.caller, remembered.as_deref()),
+            )
+            .await?;
+        self.ctx.switcher = Some(SwitcherView {
+            list,
+            target: route.target,
+            project_page: route.project_page,
+        });
+        Ok(())
+    }
+
+    /// The caller's project list and current project, after [`Web::load_switcher`] (`/` and
+    /// `/projects` are always full pages unless they are htmx rows requests, which they never
+    /// are).
+    ///
+    /// # Errors
+    ///
+    /// None when the switcher is loaded; a defect (500) otherwise.
+    pub fn switcher(&self) -> Result<&ProjectSwitcher, WebError> {
+        self.ctx
+            .switcher
+            .as_ref()
+            .map(|view| &view.list)
+            .ok_or_else(|| {
+                tracing::error!("project switcher not loaded for a full page");
+                self.refused()(BusinessError::new(
+                    ErrorKind::Internal,
+                    Code::Internal,
+                    "The project switcher was not loaded.",
+                ))
+            })
     }
 
     /// The project of a project page and the caller's rights on it.
@@ -412,6 +479,21 @@ impl<S: IServices> Web<S> {
     pub fn page<K: FromStr>(&self, query: &Fields) -> Result<PageInput<K>, WebError> {
         Ok(PageInput {
             after: self.number("after", query.get("after"))?,
+            limit: self.number("limit", query.get("limit"))?,
+            order: query.get("order").map(str::to_owned),
+        })
+    }
+
+    /// The page parameters of a list paged by project name (web-api.md Project listing): `after`
+    /// is passed as text, validated by the business layer, and is absent when empty, as a
+    /// number would be (FR-PLT-006); `limit` must be a number (P6).
+    pub fn name_page(&self, query: &Fields) -> Result<PageInput<String>, WebError> {
+        Ok(PageInput {
+            after: query
+                .get("after")
+                .map(str::trim)
+                .filter(|after| !after.is_empty())
+                .map(str::to_owned),
             limit: self.number("limit", query.get("limit"))?,
             order: query.get("order").map(str::to_owned),
         })
@@ -506,7 +588,25 @@ impl<S: IServices> FromRequestParts<WebState<S>> for Web<S> {
             .authentication()
             .authenticate_session(cookie.as_deref())
             .await;
-        session(state, parts, authenticated, request_id, htmx)
+        let mut web = session(state, parts, authenticated, request_id, htmx)?;
+        web.switcher_request = switcher::full_page(
+            &parts.method,
+            &parts.headers,
+            &parts.uri,
+            parts
+                .extensions
+                .get::<MatchedPath>()
+                .map(MatchedPath::as_str),
+        )
+        .map(|route| {
+            let remembered = if route.project_page {
+                switcher::page_project(&parts.uri).map(str::to_owned)
+            } else {
+                p8_cookies::remembered_project(&parts.headers)
+            };
+            (route, remembered)
+        });
+        Ok(web)
     }
 }
 
@@ -528,10 +628,11 @@ fn session<S>(
             Ok(Web {
                 services: Arc::clone(&state.services),
                 caller,
-                ctx,
+                ctx: PageCaller::new(ctx),
                 request_id,
                 htmx,
                 route: WebRoute::of(parts),
+                switcher_request: None,
             })
         }
         Ok(None) => Err(unauthenticated(&parts.headers, &state.site.public_origin)),

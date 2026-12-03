@@ -493,7 +493,7 @@ pub fn assert_no_operation(services: &FakeServices, what: &str) {
     reason = "one line per operation of the contracts, one short binding per unit"
 )]
 pub fn script_all(s: &FakeServices, w: &World) {
-    let session = Some((session_caller(), w.caller.clone()));
+    let session = Some((session_caller(), w.caller.ctx.clone()));
     let auth = s.authentication();
     auth.authenticate_session.set_default(Ok(session.clone()));
     auth.authenticate_session_write.set_default(Ok(session));
@@ -507,6 +507,8 @@ pub fn script_all(s: &FakeServices, w: &World) {
 
     let p = s.projects();
     p.list_projects.set_default(Ok(w.projects.clone()));
+    p.project_switcher
+        .set_default(Ok(w.caller.switcher.clone().expect("switcher").list));
     p.project_context.set_default(Ok(w.project.clone()));
     p.write_context.set_default(Ok(w.project.clone()));
     p.settings_context.set_default(Ok(w.project.clone()));
@@ -654,7 +656,7 @@ impl SlowServices {
         authentication
             .inner
             .authenticate_session
-            .set_default(Ok(Some((session_caller(), world.caller.clone()))));
+            .set_default(Ok(Some((session_caller(), world.caller.ctx.clone()))));
         authentication
             .inner
             .authenticate_token

@@ -12,8 +12,10 @@
 use std::fmt;
 
 use askama::Template;
-use planner_business_contracts::dto::{CallerContext, ProfileView, UserCard};
+use planner_business_contracts::dto::{ProfileView, UserCard};
 use planner_domain::ids::UserId;
+
+use super::layout::PageCaller;
 
 /// The base path of a profile: `/profile` for the session user, `/admin/users/{id}` for an
 /// administrator editing a user (W7). The edit form is `{base}/edit`, the photo routes
@@ -42,7 +44,7 @@ impl fmt::Display for ProfilePath {
 #[template(path = "profile.html")]
 pub struct ProfilePage<'a> {
     /// The session caller (layout).
-    pub caller: &'a CallerContext,
+    pub caller: &'a PageCaller,
     /// The profile shown.
     pub profile: &'a ProfileView,
     /// `/profile` or `/admin/users/{id}`.

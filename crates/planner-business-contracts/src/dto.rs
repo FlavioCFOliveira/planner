@@ -88,10 +88,12 @@ pub struct ProjectContext {
     pub can_manage_settings: bool,
 }
 
-/// Item of the project list: a project the caller can read (security.md, Authorisation).
+/// A project the caller can read (security.md, Authorisation); for an administrator, every
+/// project.
 ///
-/// Paged as `ResultPage<ReadableProject, ProjectId>`; for an administrator it is every project,
-/// which the administrator project page also uses (FR-PRJ-001, FR-ACC-006, FR-ACC-007).
+/// Paged by name by `list_projects` as `ResultPage<ReadableProject, ProjectName>`, for
+/// `/api/v1/projects` and the administrator project page (web-api.md Project listing); listed
+/// unpaged by [`ProjectSwitcher`] (FR-PRJ-001, FR-PRJ-011, FR-ACC-006, FR-ACC-007).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReadableProject {
     /// The project name (FR-PRJ-001, FR-ACC-006, FR-ACC-007).
@@ -99,6 +101,29 @@ pub struct ReadableProject {
     /// The caller's role; `None` for an administrator without a role
     /// (FR-PRJ-001, FR-ACC-006, FR-ACC-007).
     pub role: Option<Role>,
+}
+
+/// The WEBSITE project switcher: the caller's project list and current project
+/// (business-outputs.md, Caller and projects; FR-PRJ-011, FR-PRJ-016, FR-PRJ-018).
+///
+/// Not a [`ResultPage`]: the project list is unpaged. It feeds the switcher of every full page
+/// and the project list page (FR-PRJ-012).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectSwitcher {
+    /// The caller's project list, ordered by project name, ascending, by code point
+    /// (FR-PRJ-011).
+    pub projects: Vec<ReadableProject>,
+    /// The remembered project when it names an item of `projects`, otherwise the first item's
+    /// name; `None` when `projects` is empty (FR-PRJ-016).
+    pub current: Option<ProjectName>,
+}
+
+impl ProjectSwitcher {
+    /// True when `name` is the current project (FR-PRJ-018).
+    #[must_use]
+    pub fn is_current(&self, name: &ProjectName) -> bool {
+        self.current.as_ref() == Some(name)
+    }
 }
 
 /// Item of the member list, `ResultPage<ProjectMember, ProjectRoleId>`

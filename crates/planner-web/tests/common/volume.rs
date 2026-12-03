@@ -10,8 +10,8 @@
 
 use planner_business_contracts::dto::{
     AuditEntryView, BoardCardView, BoardView, CallerContext, CommentView, FilterOptions, GanttRow,
-    GanttView, ProjectContext, ReadableProject, ReleaseOption, ResultPage, SprintOption,
-    TagOptions, WorkItemDetail, WorkItemTree,
+    GanttView, ProjectContext, ProjectSwitcher, ReadableProject, ReleaseOption, ResultPage,
+    SprintOption, TagOptions, WorkItemDetail, WorkItemTree,
 };
 use planner_domain::entities::{Board, ProjectSettings, Tag, WorkItem};
 use planner_domain::enums::{AuditAction, ProjectAuditEntity, Role, WorkItemKind};
@@ -19,6 +19,7 @@ use planner_domain::ids::{AuditEntryId, CommentId, ProjectId, ReleaseId, SprintI
 use planner_domain::values::DeviceId;
 use planner_web::templates::boards::BoardFilters;
 use planner_web::templates::gantt::GanttFilters;
+use planner_web::templates::layout::{PageCaller, SwitcherView};
 use planner_web::templates::work_items::WorkItemFilters;
 
 use super::{
@@ -32,7 +33,7 @@ pub const GANTT_DAYS: u32 = 730;
 /// The owned outputs of the seven benchmark pages.
 #[derive(Debug)]
 pub struct Volume {
-    pub caller: CallerContext,
+    pub caller: PageCaller,
     pub project: ProjectContext,
     pub options: FilterOptions,
     /// 200 Work Items.
@@ -87,6 +88,22 @@ impl Volume {
     #[must_use]
     #[allow(clippy::too_many_lines, reason = "fixture data: one field per output")]
     pub fn new() -> Self {
+        let mut v = Self::outputs();
+        // The switcher of a project page of a platform with the 500 projects (NFR-PERF-001):
+        // every page renders the whole project list in its switcher (architecture.md A19).
+        v.caller.switcher = Some(SwitcherView {
+            list: ProjectSwitcher {
+                projects: v.projects.items.clone(),
+                current: Some(v.project.name.clone()),
+            },
+            target: "/workitems",
+            project_page: true,
+        });
+        v
+    }
+
+    #[allow(clippy::too_many_lines, reason = "fixture data: one field per output")]
+    fn outputs() -> Self {
         let tags: Vec<Tag> = (1..=4_u16)
             .map(|i| tag(i, &format!("state-{i}"), None, Some(0x0033_6699), None))
             .collect();
@@ -104,11 +121,11 @@ impl Volume {
             "The change is implemented as agreed; the tests pass and the documentation is updated.";
         let kinds = planner_web::templates::comments::COMMENT_KINDS;
         Self {
-            caller: CallerContext {
+            caller: PageCaller::new(CallerContext {
                 user: user(2, Some("Ana Silva")),
                 is_admin: false,
                 csrf_token: CSRF.to_owned(),
-            },
+            }),
             project: ProjectContext {
                 name: project_name("demo"),
                 role: Some(Role::Member),
@@ -370,7 +387,7 @@ macro_rules! for_each_page {
             "projects_500",
             &planner_web::templates::projects::Projects {
                 caller: &v.caller,
-                page: &v.projects,
+                projects: &v.projects.items,
             }
         );
         $visit!(

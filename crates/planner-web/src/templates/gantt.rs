@@ -10,10 +10,11 @@
 
 use askama::Template;
 use planner_business_contracts::dto::{
-    CallerContext, FilterOptions, GanttAxis, GanttSpan, GanttView, ProjectContext,
+    FilterOptions, GanttAxis, GanttSpan, GanttView, ProjectContext,
 };
 
 use super::filters;
+use super::layout::PageCaller;
 
 /// Horizontal scale: pixels per UTC day.
 pub const PX_PER_DAY: u32 = 16;
@@ -44,7 +45,7 @@ pub struct GanttFilters {
 #[template(path = "gantt.html")]
 pub struct GanttPage<'a> {
     /// The session caller (layout).
-    pub caller: &'a CallerContext,
+    pub caller: &'a PageCaller,
     /// The project and the caller's rights on it.
     pub project: &'a ProjectContext,
     /// The Gantt view model.

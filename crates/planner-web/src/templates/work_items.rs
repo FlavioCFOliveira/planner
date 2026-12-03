@@ -11,8 +11,7 @@ use std::fmt;
 
 use askama::Template;
 use planner_business_contracts::dto::{
-    CallerContext, CommentView, FilterOptions, ProjectContext, ResultPage, TagOptions,
-    WorkItemDetail,
+    CommentView, FilterOptions, ProjectContext, ResultPage, TagOptions, WorkItemDetail,
 };
 use planner_domain::entities::{Tag, WorkItem};
 use planner_domain::enums::WorkItemKind;
@@ -20,6 +19,7 @@ use planner_domain::ids::{CommentId, ReleaseId, SprintId, TagId, WorkItemId};
 use planner_domain::values::ProjectName;
 
 use super::filters;
+use super::layout::PageCaller;
 
 /// The eight Work Item kinds with their definitions (BR-WI-001…008, work-items.md Type
 /// definitions): the options and the static help of the create form (FR-WI-001).
@@ -116,7 +116,7 @@ impl fmt::Display for WorkItemListUrl<'_> {
 #[template(path = "wi_list.html")]
 pub struct WorkItemList<'a> {
     /// The session caller (layout).
-    pub caller: &'a CallerContext,
+    pub caller: &'a PageCaller,
     /// The project and the caller's rights on it.
     pub project: &'a ProjectContext,
     /// The first page of Work Items under `filters`.
@@ -156,7 +156,7 @@ pub struct WorkItemRow<'a> {
 #[template(path = "wi_detail.html")]
 pub struct WorkItemDetailPage<'a> {
     /// The session caller (layout).
-    pub caller: &'a CallerContext,
+    pub caller: &'a PageCaller,
     /// The project and the caller's rights on it.
     pub project: &'a ProjectContext,
     /// The Work Item with its tags, blocking links and flags.

@@ -10,8 +10,11 @@
 //! `identity.rs`; the central audit log is `audit.rs`.
 
 use askama::Template;
-use planner_business_contracts::dto::{AdminUserView, CallerContext, ReadableProject, ResultPage};
-use planner_domain::ids::{ProjectId, UserId};
+use planner_business_contracts::dto::{AdminUserView, ReadableProject, ResultPage};
+use planner_domain::ids::UserId;
+use planner_domain::values::ProjectName;
+
+use super::layout::PageCaller;
 
 /// The id of the project create form: the `form` the `/admin/user-search` fragment binds its
 /// checkboxes to (`UserSearch::form`).
@@ -22,15 +25,16 @@ pub const PROJECT_ADD_FORM: &str = "admin-project-add";
 /// bodies; FR-ACC-015).
 pub const OWNER_FIELD: &str = "owner";
 
-/// `admin_projects.html`: every project, for `/admin/projects`; "New project" loading
+/// `admin_projects.html`: every project, by name (web-api.md Project listing), for
+/// `/admin/projects`; "New project" loading
 /// `/admin/projects/new` (FR-ACC-007, FR-PRJ-008).
 #[derive(Debug, Template)]
 #[template(path = "admin_projects.html")]
 pub struct AdminProjectsPage<'a> {
     /// The session caller (layout).
-    pub caller: &'a CallerContext,
+    pub caller: &'a PageCaller,
     /// The first page of projects.
-    pub page: &'a ResultPage<ReadableProject, ProjectId>,
+    pub page: &'a ResultPage<ReadableProject, ProjectName>,
 }
 
 /// `fragments/admin_project_rows.html`: the rows of a following page, with the pager row
@@ -39,7 +43,7 @@ pub struct AdminProjectsPage<'a> {
 #[template(path = "fragments/admin_project_rows.html")]
 pub struct AdminProjectRows<'a> {
     /// A page of projects.
-    pub page: &'a ResultPage<ReadableProject, ProjectId>,
+    pub page: &'a ResultPage<ReadableProject, ProjectName>,
 }
 
 /// `fragments/admin_project_row.html`: one project, the response to `POST /admin/projects`;
@@ -69,7 +73,7 @@ pub struct AdminProjectForm<'a> {
 #[template(path = "admin_users.html")]
 pub struct AdminUsersPage<'a> {
     /// The session caller (layout).
-    pub caller: &'a CallerContext,
+    pub caller: &'a PageCaller,
     /// The first page of users.
     pub page: &'a ResultPage<AdminUserView, UserId>,
 }

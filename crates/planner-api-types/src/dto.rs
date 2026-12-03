@@ -85,8 +85,9 @@ pub struct ProjectItem {
     pub role: Option<String>,
 }
 
-/// `GET /projects`.
-pub type ProjectListResponse = Page<ProjectItem>;
+/// `GET /projects`: paged by project name, `next` the last name of a full page (web-api.md
+/// Project listing).
+pub type ProjectListResponse = Page<ProjectItem, String>;
 
 /// `GET` and `PATCH /projects/{p}`: the project and its settings (FR-PRJ-010).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

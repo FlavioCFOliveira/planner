@@ -13,10 +13,12 @@
 //! colour of a scoped tag's value part ([`value_color`]), without allocating.
 
 use askama::Template;
-use planner_business_contracts::dto::{CallerContext, ProjectContext, ResultPage};
+use planner_business_contracts::dto::{ProjectContext, ResultPage};
 use planner_domain::entities::Tag;
 use planner_domain::ids::TagId;
 use planner_domain::values::Color;
+
+use super::layout::PageCaller;
 
 /// The pill colour of a tag without a colour: `#737373`, Tabler's `--tblr-secondary`
 /// (gray-500), substituted before rendering (architecture.md A17, Tag without colour).
@@ -131,7 +133,7 @@ pub fn value_color(color: Color) -> ValueColor {
 #[template(path = "tags.html")]
 pub struct TagsPage<'a> {
     /// The session caller (layout).
-    pub caller: &'a CallerContext,
+    pub caller: &'a PageCaller,
     /// The project and the caller's rights on it.
     pub project: &'a ProjectContext,
     /// The first page of the project's tags.

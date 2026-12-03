@@ -8,7 +8,8 @@ use std::sync::Arc;
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    NewProjectInput, PageInput, ProjectContext, ProjectSettingsPatch, ReadableProject, ResultPage,
+    NewProjectInput, PageInput, ProjectContext, ProjectSettingsPatch, ProjectSwitcher,
+    ReadableProject, ResultPage,
 };
 use planner_business_contracts::error::{BusinessError, Code, FieldCode};
 use planner_business_contracts::services::projects::IProjectService;
@@ -31,13 +32,15 @@ use crate::internal::actor;
 use crate::internal::audit_writer::AuditWriter;
 use crate::internal::calls;
 use crate::internal::clock::IClock;
-use crate::internal::input::{Fields, MAX_LIMIT, page_request, project_path};
+use crate::internal::input::{Fields, MAX_LIMIT, name_page_request, project_path};
 use crate::internal::permission::{
     CallerKind, LockModes, Need, PermissionGrant, effective_permission,
 };
 use crate::internal::plumbing::central::{project_roles, projects, users};
 use crate::internal::plumbing::project::project_settings;
-use crate::internal::refusal::{conflict, from_check, from_op, internal, project_not_found};
+use crate::internal::refusal::{
+    conflict, from_check, from_op, internal, project_not_found, require_session,
+};
 use crate::internal::repositories::ICentralRepositories;
 use crate::internal::tx_runner::{TxRunner, map_data_error};
 
@@ -88,6 +91,27 @@ where
     A: IProjectAuditLogRepository<B> + Send + Sync,
     V: IProjectProvisioner<B>,
 {
+    /// Every project `caller` can read, with the caller's role, ordered by name: the one
+    /// function `list_projects` and `project_switcher` take the readable projects from
+    /// (FR-PRJ-011; business-outputs.md, Caller and projects).
+    async fn readable_by_name(
+        &self,
+        caller: &Caller,
+    ) -> Result<Vec<ReadableProject>, BusinessError> {
+        let central = &*self.central;
+        let user = actor::active_user::<B, R::Users>(central.users(), caller).await?;
+        let mut projects: Vec<ReadableProject> = readable_projects::<B, R>(central, caller, &user)
+            .await?
+            .into_iter()
+            .map(|(project, role)| ReadableProject {
+                name: project.name().clone(),
+                role,
+            })
+            .collect();
+        sort_by_name(&mut projects);
+        Ok(projects)
+    }
+
     /// The plain permission check of a read of `project` needing `need` (L1 applies to writes
     /// only).
     async fn check_read(
@@ -430,30 +454,52 @@ where
         .collect())
 }
 
-/// One keyset page of `items`, which are in ascending key order (web-api.md W3).
-pub(crate) fn page_of<T, K: Copy + Ord>(
-    items: Vec<T>,
-    key: impl Fn(&T) -> K,
-    request: &PageRequest<K>,
-) -> ResultPage<T, K> {
-    let mut items: Vec<T> = match request.after {
-        None => items,
-        Some(after) => items
+/// Sorts `projects` by project name, ascending, by code point: `str` orders by byte values,
+/// which for the ASCII names of FR-PRJ-005 is code point order; names are unique (FR-PRJ-006),
+/// so there is no tie (FR-PRJ-011; business-outputs.md, Caller and projects).
+pub(crate) fn sort_by_name(projects: &mut [ReadableProject]) {
+    projects.sort_unstable_by(|a, b| a.name.as_str().cmp(b.name.as_str()));
+}
+
+/// One page of `projects`, which are sorted by name, after the name cursor of `request`
+/// (web-api.md Project listing): the names after `after` (before it with `desc`, in
+/// descending order), at most `limit`; `next` is the last name of a full page.
+pub(crate) fn name_page(
+    projects: Vec<ReadableProject>,
+    request: &PageRequest<ProjectName>,
+) -> ResultPage<ReadableProject, ProjectName> {
+    let limit = usize::from(request.limit);
+    let after = request.after.as_ref().map(ProjectName::as_str);
+    let items: Vec<ReadableProject> = match request.order {
+        Order::Asc => projects
             .into_iter()
-            .filter(|item| match request.order {
-                Order::Asc => key(item) > after,
-                Order::Desc => key(item) < after,
-            })
+            .filter(|p| after.is_none_or(|after| p.name.as_str() > after))
+            .take(limit)
+            .collect(),
+        Order::Desc => projects
+            .into_iter()
+            .rev()
+            .filter(|p| after.is_none_or(|after| p.name.as_str() < after))
+            .take(limit)
             .collect(),
     };
-    if request.order == Order::Desc {
-        items.reverse();
-    }
-    items.truncate(usize::from(request.limit));
-    let next = (items.len() == usize::from(request.limit))
-        .then(|| items.last().map(&key))
+    let next = (items.len() == limit)
+        .then(|| items.last().map(|p| p.name.clone()))
         .flatten();
     ResultPage { items, next }
+}
+
+/// The current project of FR-PRJ-016: `remembered` when it parses as a project name and names
+/// an item of `projects`, otherwise the first item's name; `None` when `projects` is empty.
+pub(crate) fn current_project(
+    projects: &[ReadableProject],
+    remembered: Option<&str>,
+) -> Option<ProjectName> {
+    let remembered = remembered.and_then(|r| ProjectName::new(r).ok());
+    remembered
+        .and_then(|r| projects.iter().find(|p| p.name == r))
+        .or_else(|| projects.first())
+        .map(|p| p.name.clone())
 }
 
 /// Refuses a named owner without a profile (`ACC_NO_PROFILE`, FR-ACC-018) or deactivated
@@ -539,24 +585,22 @@ where
     async fn list_projects(
         &self,
         caller: &Caller,
-        page: &PageInput<u16>,
-    ) -> Result<ResultPage<ReadableProject, ProjectId>, BusinessError> {
-        let request = page_request(page, |after| Some(ProjectId::new(after)))?;
-        let central = &*self.central;
-        let user = actor::active_user::<B, R::Users>(central.users(), caller).await?;
-        let readable = readable_projects::<B, R>(central, caller, &user).await?;
-        let page = page_of(readable, |(p, _)| p.id, &request);
-        Ok(ResultPage {
-            items: page
-                .items
-                .into_iter()
-                .map(|(project, role)| ReadableProject {
-                    name: project.name().clone(),
-                    role,
-                })
-                .collect(),
-            next: page.next,
-        })
+        page: &PageInput<String>,
+    ) -> Result<ResultPage<ReadableProject, ProjectName>, BusinessError> {
+        let request = name_page_request(page)?;
+        let readable = self.readable_by_name(caller).await?;
+        Ok(name_page(readable, &request))
+    }
+
+    async fn project_switcher(
+        &self,
+        caller: &Caller,
+        remembered: Option<&str>,
+    ) -> Result<ProjectSwitcher, BusinessError> {
+        require_session(caller)?;
+        let projects = self.readable_by_name(caller).await?;
+        let current = current_project(&projects, remembered);
+        Ok(ProjectSwitcher { projects, current })
     }
 
     async fn project_context(

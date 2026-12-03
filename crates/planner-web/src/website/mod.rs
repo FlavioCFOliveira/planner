@@ -5,7 +5,10 @@
 //! CSRF checks). It passes form and query values to one service operation as strings in the
 //! input DTOs (LA10), renders the sprint 4 templates through [`render`] (SE7 header, T9), and
 //! renders a refusal as the error fragment (htmx) or `error.html` ([`extract::WebError`]).
-//! Rights, flags and the `GUI` device come from the business layer (LA1, LA29).
+//! Rights, flags and the `GUI` device come from the business layer (LA1, LA29). Every full
+//! page carries the project switcher, and every 200 full project page writes the
+//! remembered-project cookie ([`switcher`]; web-api.md Project switcher targets; security.md
+//! SE8).
 //!
 //! # Routes
 //!
@@ -90,6 +93,7 @@ pub mod identity;
 pub mod planning;
 pub mod projects;
 pub mod render;
+pub mod switcher;
 pub mod views;
 pub mod work_items;
 
@@ -106,4 +110,6 @@ pub fn routes<S: IServices>() -> Router<WebState<S>> {
         .merge(views::routes::<S>())
         .merge(identity::routes::<S>())
         .merge(admin::routes::<S>())
+        // P8: the remembered-project cookie of the full project pages (security.md SE8).
+        .route_layer(axum::middleware::from_fn(switcher::remember_project))
 }

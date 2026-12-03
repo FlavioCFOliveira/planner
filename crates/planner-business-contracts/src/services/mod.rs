@@ -21,7 +21,7 @@
 //!
 //! | Resource | Method | Operation |
 //! |----------|--------|-----------|
-//! | `/projects` | GET | [`projects::IProjectService::list_projects`] |
+//! | `/projects` | GET | [`projects::IProjectService::list_projects`] (by name, web-api.md Project listing) |
 //! | `/projects/{p}` | GET | [`projects::IProjectService::get_settings`] |
 //! | `/projects/{p}` | PATCH | [`projects::IProjectService::update_settings`] |
 //! | `/projects/{p}/members` | GET | [`access::IAccessService::list_members`] |
@@ -84,13 +84,15 @@
 //! `…/{id}/edit`) has the level and role of the write it submits to (web-api.md WEBSITE
 //! routes, Forms): its operation refuses a caller without them, and the form's data comes from
 //! the reads named in the last column. A page also renders the [`crate::dto::CallerContext`]
-//! returned with the session `Caller`, and a project page the
-//! [`projects::IProjectService::project_context`].
+//! returned with the session `Caller`, a project page the
+//! [`projects::IProjectService::project_context`], and every full page the project switcher,
+//! [`projects::IProjectService::project_switcher`], called once per page (web-api.md Project
+//! switcher targets; the error page excepted).
 //!
 //! | Route | Method | Operation | Also read |
 //! |-------|--------|-----------|-----------|
-//! | `/` | GET | [`projects::IProjectService::list_projects`] | |
-//! | `/projects` | GET | [`projects::IProjectService::list_projects`] | |
+//! | `/` | GET | [`projects::IProjectService::project_switcher`]: 303 to the current project's Overview, else the project list page | |
+//! | `/projects` | GET | [`projects::IProjectService::project_switcher`]: the project list page, unpaged | |
 //! | `/projects/{p}` | GET | [`projects::IProjectService::get_settings`] | |
 //! | `/projects/{p}` | PATCH | [`projects::IProjectService::update_settings`] | |
 //! | `/projects/{p}/edit` | GET | [`projects::IProjectService::settings_context`] | `get_settings` |
@@ -166,7 +168,7 @@
 //! | `/tokens` | POST | [`authentication::IAuthenticationService::issue_token`] | |
 //! | `/tokens/new` | GET | [`authentication::IAuthenticationService::token_issue_choices`] | |
 //! | `/tokens/{id}/revoke` | POST | [`authentication::IAuthenticationService::revoke_token`] | |
-//! | `/admin/projects` | GET | [`projects::IProjectService::list_projects`] | |
+//! | `/admin/projects` | GET | [`projects::IProjectService::list_projects`] (by name) | |
 //! | `/admin/projects` | POST | [`projects::IProjectService::create_project`] | |
 //! | `/admin/projects/new` | GET | [`projects::IProjectService::new_project_form`] | |
 //! | `/admin/projects/{p}` | DELETE | [`projects::IProjectService::delete_project`] | |

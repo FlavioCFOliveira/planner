@@ -11,12 +11,13 @@
 use std::fmt;
 
 use askama::Template;
-use planner_business_contracts::dto::{AuditEntryView, CallerContext, ProjectContext, ResultPage};
+use planner_business_contracts::dto::{AuditEntryView, ProjectContext, ResultPage};
 use planner_domain::entities::AuditEntry;
 use planner_domain::enums::{AuditAction, PlatformAuditEntity, ProjectAuditEntity};
 use planner_domain::ids::AuditEntryId;
 
 use super::filters;
+use super::layout::PageCaller;
 
 /// The entity kind of an audit entry, with the label of its readable description (LA30).
 pub trait AuditEntityLabel: Copy {
@@ -125,7 +126,7 @@ pub const COLUMNS: u8 = 4;
 #[template(path = "audit.html")]
 pub struct AuditPage<'a, E: AuditEntityLabel> {
     /// The session caller (layout).
-    pub caller: &'a CallerContext,
+    pub caller: &'a PageCaller,
     /// The project of a project log; `None` for the central log.
     pub project: Option<&'a ProjectContext>,
     /// A page of entries in `order`.

@@ -6,13 +6,12 @@
 //! "New" buttons from `ProjectContext::can_write`.
 
 use askama::Template;
-use planner_business_contracts::dto::{
-    CallerContext, ProjectContext, ReleaseView, ResultPage, SprintView,
-};
+use planner_business_contracts::dto::{ProjectContext, ReleaseView, ResultPage, SprintView};
 use planner_domain::entities::{Release, Sprint};
 use planner_domain::ids::{ReleaseId, SprintId};
 
 use super::filters;
+use super::layout::PageCaller;
 
 /// `sprints.html`: the Sprints of `/projects/{p}/sprints`; "New Sprint" loading
 /// `…/sprints/new` when `can_write` (FR-SPR-002, FR-SPR-003).
@@ -20,7 +19,7 @@ use super::filters;
 #[template(path = "sprints.html")]
 pub struct SprintsPage<'a> {
     /// The session caller (layout).
-    pub caller: &'a CallerContext,
+    pub caller: &'a PageCaller,
     /// The project and the caller's rights on it.
     pub project: &'a ProjectContext,
     /// The first page of Sprints.
@@ -45,7 +44,7 @@ pub struct SprintRows<'a> {
 #[template(path = "sprint.html")]
 pub struct SprintPage<'a> {
     /// The session caller (layout).
-    pub caller: &'a CallerContext,
+    pub caller: &'a PageCaller,
     /// The project and the caller's rights on it.
     pub project: &'a ProjectContext,
     /// The Sprint with its flags.
@@ -87,7 +86,7 @@ pub struct SprintForm<'a> {
 #[template(path = "releases.html")]
 pub struct ReleasesPage<'a> {
     /// The session caller (layout).
-    pub caller: &'a CallerContext,
+    pub caller: &'a PageCaller,
     /// The project and the caller's rights on it.
     pub project: &'a ProjectContext,
     /// The first page of Releases.
@@ -112,7 +111,7 @@ pub struct ReleaseRows<'a> {
 #[template(path = "release.html")]
 pub struct ReleasePage<'a> {
     /// The session caller (layout).
-    pub caller: &'a CallerContext,
+    pub caller: &'a PageCaller,
     /// The project and the caller's rights on it.
     pub project: &'a ProjectContext,
     /// The Release with its flags.

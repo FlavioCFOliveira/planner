@@ -82,7 +82,7 @@ fn redirect_to(location: &str) -> Response {
 /// `GET /projects/{p}/boards`: the boards page; an htmx request with `after` gets the following
 /// items.
 async fn boards<S: IServices>(
-    web: Web<S>,
+    mut web: Web<S>,
     WebPath(p): WebPath<String>,
     WebQuery(query): WebQuery,
 ) -> WebResult {
@@ -91,6 +91,7 @@ async fn boards<S: IServices>(
         .run(web.services.boards().list_boards(&web.caller, &p, &input))
         .await?;
     let project = web.project(&p).await?;
+    web.load_switcher().await?;
     Ok(paged(if web.htmx && input.after.is_some() {
         fragment(
             StatusCode::OK,
@@ -153,7 +154,7 @@ async fn new_form<S: IServices>(web: Web<S>, WebPath(p): WebPath<String>) -> Web
 /// `GET /projects/{p}/boards/{id}` (`sprint`, `release`): the board page, each column with its
 /// first card page.
 async fn board<S: IServices>(
-    web: Web<S>,
+    mut web: Web<S>,
     WebPath((p, id)): WebPath<(String, u16)>,
     WebQuery(query): WebQuery,
 ) -> WebResult {
@@ -173,6 +174,7 @@ async fn board<S: IServices>(
         .run(web.services.views().filter_options(&web.caller, &p))
         .await?;
     let project = web.project(&p).await?;
+    web.load_switcher().await?;
     Ok(page(
         StatusCode::OK,
         &BoardPage {

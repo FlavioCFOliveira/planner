@@ -19,10 +19,10 @@ pub mod volume;
 use planner_business_contracts::dto::{
     AdminUserView, AuditEntryView, BoardCardView, BoardColumnView, BoardView, CallerContext,
     CommentView, FilterOptions, GanttAxis, GanttHistory, GanttLabel, GanttRelease, GanttRow,
-    GanttSpan, GanttSprint, GanttView, ProfileView, ProjectContext, ProjectMember, ReadableProject,
-    ReleaseOption, ReleaseView, ResultPage, SprintOption, SprintView, TagOptions, TaskProgress,
-    TokenGrantView, TokenIssueChoices, TokenView, UserCard, UserRef, UserSearchResult,
-    WorkItemDetail, WorkItemTree, WorkItemTreeNode,
+    GanttSpan, GanttSprint, GanttView, ProfileView, ProjectContext, ProjectMember, ProjectSwitcher,
+    ReadableProject, ReleaseOption, ReleaseView, ResultPage, SprintOption, SprintView, TagOptions,
+    TaskProgress, TokenGrantView, TokenIssueChoices, TokenView, UserCard, UserRef,
+    UserSearchResult, WorkItemDetail, WorkItemTree, WorkItemTreeNode,
 };
 use planner_domain::entities::{
     AuditEntry, Board, Comment, ParentRef, ProjectSettings, Release, Sprint, Tag, WorkItem,
@@ -32,8 +32,8 @@ use planner_domain::enums::{
     SprintState, TokenLevel, WorkItemKind,
 };
 use planner_domain::ids::{
-    AuditEntryId, BoardColumnId, BoardId, CommentId, ProjectId, ProjectRoleId, ReleaseId, SprintId,
-    TagId, TokenId, UserId, WorkItemId,
+    AuditEntryId, BoardColumnId, BoardId, CommentId, ProjectRoleId, ReleaseId, SprintId, TagId,
+    TokenId, UserId, WorkItemId,
 };
 use planner_domain::time::{UtcDate, UtcDateTime};
 use planner_domain::values::{
@@ -44,7 +44,7 @@ use planner_web::templates::audit::AuditOrder;
 use planner_web::templates::boards::BoardFilters;
 use planner_web::templates::gantt::GanttFilters;
 use planner_web::templates::identity::ProfilePath;
-use planner_web::templates::layout::FieldError;
+use planner_web::templates::layout::{FieldError, PageCaller, SwitcherView};
 use planner_web::templates::work_items::WorkItemFilters;
 use time::{Date, Month, PrimitiveDateTime, Time};
 
@@ -544,10 +544,10 @@ pub fn gantt_release(
 #[derive(Debug)]
 pub struct World {
     pub variant: Variant,
-    pub caller: CallerContext,
+    pub caller: PageCaller,
     pub project: ProjectContext,
     pub settings: ProjectSettings,
-    pub projects: ResultPage<ReadableProject, ProjectId>,
+    pub projects: ResultPage<ReadableProject, ProjectName>,
     pub project_item: ReadableProject,
     pub members: ResultPage<ProjectMember, ProjectRoleId>,
     pub member: ProjectMember,
@@ -605,12 +605,50 @@ pub struct World {
 impl World {
     #[must_use]
     pub fn new(variant: Variant) -> Self {
-        match variant {
+        let mut w = match variant {
             Variant::Empty => empty(),
             Variant::Typical => typical(),
             Variant::Maximal => maximal(),
-        }
+        };
+        w.caller.switcher = Some(switcher(&w));
+        w
     }
+}
+
+/// The project switcher of a variant (architecture.md A19): with no project and so no current
+/// project (empty, toggle "Projects"); on the Work Item list of the project page `demo`
+/// (typical, `demo` a non-navigating button); on a page outside any project with the first
+/// project current (maximal, every entry a link).
+fn switcher(w: &World) -> SwitcherView {
+    let projects = w.projects.items.clone();
+    match w.variant {
+        Variant::Empty => SwitcherView {
+            list: ProjectSwitcher {
+                projects,
+                current: None,
+            },
+            target: "/tags",
+            project_page: true,
+        },
+        Variant::Typical => SwitcherView {
+            list: ProjectSwitcher {
+                projects,
+                current: Some(w.project.name.clone()),
+            },
+            target: "/workitems",
+            project_page: true,
+        },
+        Variant::Maximal => SwitcherView {
+            list: current_first(projects),
+            target: "",
+            project_page: false,
+        },
+    }
+}
+
+fn current_first(projects: Vec<ReadableProject>) -> ProjectSwitcher {
+    let current = projects.first().map(|p| p.name.clone());
+    ProjectSwitcher { projects, current }
 }
 
 const fn empty_page<T, K>() -> ResultPage<T, K> {
@@ -637,11 +675,11 @@ fn empty() -> World {
     let cards = empty_page();
     World {
         variant: Variant::Empty,
-        caller: CallerContext {
+        caller: PageCaller::new(CallerContext {
             user: user(1, None),
             is_admin: false,
             csrf_token: CSRF.to_owned(),
-        },
+        }),
         project: ProjectContext {
             name: project_name("demo"),
             role: Some(Role::Viewer),
@@ -896,11 +934,11 @@ fn typical() -> World {
     ];
     World {
         variant: Variant::Typical,
-        caller: CallerContext {
+        caller: PageCaller::new(CallerContext {
             user: user(2, Some("Ana Silva")),
             is_admin: false,
             csrf_token: CSRF.to_owned(),
-        },
+        }),
         settings: ProjectSettings {
             desc: Some(long("The planner project.\nScrum and Kanban.")),
         },
@@ -911,15 +949,15 @@ fn typical() -> World {
                     role: Some(Role::Member),
                 },
                 ReadableProject {
-                    name: project_name("website"),
-                    role: Some(Role::Owner),
-                },
-                ReadableProject {
                     name: project_name("ops"),
                     role: Some(Role::Viewer),
                 },
+                ReadableProject {
+                    name: project_name("website"),
+                    role: Some(Role::Owner),
+                },
             ],
-            next: Some(ProjectId::new(3)),
+            next: Some(project_name("website")),
         },
         project_item: ReadableProject {
             name: project_name("website"),
@@ -1331,11 +1369,11 @@ fn maximal() -> World {
     };
     World {
         variant: Variant::Maximal,
-        caller: CallerContext {
+        caller: PageCaller::new(CallerContext {
             user: user(1, Some(XSS)),
             is_admin: true,
             csrf_token: CSRF.to_owned(),
-        },
+        }),
         project: ProjectContext {
             name: name.clone(),
             role: None,
@@ -1356,7 +1394,7 @@ fn maximal() -> World {
                     role: Some(Role::Owner),
                 },
             ],
-            next: Some(ProjectId::new(u16::MAX)),
+            next: Some(name.clone()),
         },
         project_item: ReadableProject {
             name: name.clone(),
