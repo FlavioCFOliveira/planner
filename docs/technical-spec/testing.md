@@ -2,7 +2,7 @@
 title: Testing
 status: draft
 last-reviewed: 2026-12-03
-related: [architecture.md, open-questions.md, data-integrity-and-concurrency.md, database-schema.md, security.md, web-api.md, cli.md, ../functional-spec/overview.md]
+related: [architecture.md, data-integrity-and-concurrency.md, database-schema.md, security.md, web-api.md, cli.md, ../functional-spec/overview.md]
 ---
 
 # Testing
@@ -62,7 +62,7 @@ T9. In `planner-web`. Crates: [architecture.md](architecture.md#decisions) A13.
 | Benchmarks | `criterion` benchmarks render each page fixture and report the median time and the output size. |
 | Allocations | `dhat` in testing mode (`dhat::Alloc` as global allocator, `HeapStats`) counts the heap allocations of one render, after a first render of the same fixture [S88]. Target: at most one allocation, the output buffer, for every template on its typical fixture, as well as for the benchmarked pages (U, 2026-12-01). dhat panics when more than one `Profiler` runs at a time [S88], so the counts run in one test function. The allocation test runs with the test suite. |
 | Time budgets | A per-page time budget is the median render time measured on the baseline machine, not on the CI runner. Baseline machine: the development Raspberry Pi 5 Model B Rev 1.1, aarch64, 4 × Cortex-A76 at up to 2.4 GHz, 15 GiB RAM (`free -h`), Debian GNU/Linux 12 (bookworm), kernel 6.12.115+rpt-rpi-2712, read on 2026-12-01. Results: [../benchmarks/templates-baseline.md](../benchmarks/templates-baseline.md) before optimisation and [../benchmarks/templates.md](../benchmarks/templates.md) after, each naming machine, toolchain and per-page medians. Budgets (U, 2026-12-01), the medians of [../benchmarks/templates.md](../benchmarks/templates.md) (commit `b2204ed`), measured on the baseline machine with a 1-minute load average below 1 (0.46 before, 0.80 after the run), rustc 1.100.0, criterion 0.8.2, every page at one allocation per render: Work Item list of 200 rows 194.49 µs; Work Item detail with 100 comments 86.31 µs; board of 6 columns × 50 cards 100.81 µs; Gantt of 10,000 rows 3,681.25 µs; audit page of 200 entries 119.46 µs; project list of 500 projects 46.54 µs. |
-| Browser check (manual) | With the WEBSITE wired to the services, in a current browser and under the SE7 policy ([security.md](security.md#content-security-policy)): drag and drop on a board moves and reorders cards, htmx requests and their indicators work, and the browser console reports no CSP violation. The check applies unchanged to the 2026-12-03 policy and covers the Tabler assets; until TOQ-043 is decided, the `data:` icons of Tabler's CSS are expected to be reported ([open-questions.md](open-questions.md)). An acceptance item of the WEBSITE wiring. (U, 2026-12-01; policy: U, 2026-12-03) |
+| Browser check (manual) | With the WEBSITE wired to the services, in a current browser and under the SE7 policy ([security.md](security.md#content-security-policy)): drag and drop on a board moves and reorders cards, htmx requests and their indicators work, and the browser console reports no CSP violation. The check applies unchanged to the 2026-12-03 policy and covers the Tabler assets: on pages with a checkbox, a radio button, a select, a validation state, a close button and a sortable table header, the icons of the [Tabler CSS overrides](architecture.md#tabler-css-icon-overrides) render, and none of Tabler's `data:` URLs is reported. An acceptance item of the WEBSITE wiring. (U, 2026-12-01; policy: U, 2026-12-03) |
 
 ## Integration tests
 
