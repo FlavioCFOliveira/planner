@@ -68,7 +68,7 @@ use planner_business_contracts::services::projects::IProjectService;
 use planner_business_contracts::services::registry::IServices;
 use planner_domain::values::IdpSubject;
 pub use planner_testkit::fixtures::{
-    Fixtures, NewSession, NewToken, NewUser, SessionFixture, TokenFixture,
+    Fixtures, NewSession, NewToken, NewUser, RootSql, SessionFixture, TokenFixture,
 };
 use planner_testkit::{DbSet, TestMariaDb};
 use planner_web::api::auth::X_DEVICE_ID;
@@ -319,6 +319,12 @@ impl TestServer {
     /// A fixture connection to this server's central database, as the runtime account.
     pub async fn fixtures(&self) -> Fixtures {
         Fixtures::connect(&self.db).await
+    }
+
+    /// A root connection to this server's database set, for rows no fixture writes (for
+    /// example backdating a login code or a refresh credential, T10).
+    pub async fn root(&self) -> RootSql {
+        RootSql::connect(&self.db).await
     }
 
     /// Inserts `user` and returns its id.

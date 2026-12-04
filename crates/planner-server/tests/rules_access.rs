@@ -38,6 +38,7 @@ use planner_business_contracts::services::audit::IAuditService;
 use planner_business_contracts::services::authentication::IAuthenticationService;
 use planner_business_contracts::services::comments::ICommentService;
 use planner_business_contracts::services::identity::IIdentityService;
+use planner_business_contracts::services::maintenance::IMaintenanceService;
 use planner_business_contracts::services::projects::IProjectService;
 use planner_business_contracts::services::registry::IServices;
 use planner_business_contracts::services::work_items::IWorkItemService;
@@ -784,12 +785,17 @@ fn pasted() -> String {
     format!("{}/oauth/code", support::PUBLIC_URL)
 }
 
-/// The parameters of an authorization request of `kind` from `device`.
-fn authorize_params(device: &str, kind: &str, state: &str) -> Vec<(String, String)> {
+/// The parameters of an authorization request of `kind` from `device` to `redirect_uri`.
+fn authorize_params(
+    device: &str,
+    kind: &str,
+    state: &str,
+    redirect_uri: &str,
+) -> Vec<(String, String)> {
     [
         ("response_type", "code"),
         ("client_id", "planner"),
-        ("redirect_uri", &pasted()),
+        ("redirect_uri", redirect_uri),
         ("code_challenge", CHALLENGE),
         ("code_challenge_method", "S256"),
         ("state", state),
@@ -809,8 +815,19 @@ async fn approve_over_http(
     device: &str,
     kind: &str,
 ) -> String {
+    approve_over_http_to(env, session, device, kind, &pasted()).await
+}
+
+/// [`approve_over_http`] with the pasted-code `redirect_uri` written as `redirect_uri`.
+async fn approve_over_http_to(
+    env: &Env,
+    session: &support::SessionFixture,
+    device: &str,
+    kind: &str,
+    redirect_uri: &str,
+) -> String {
     let state = "q".repeat(43);
-    let params = authorize_params(device, kind, &state);
+    let params = authorize_params(device, kind, &state, redirect_uri);
     let pairs: Vec<(&str, &str)> = params
         .iter()
         .map(|(n, v)| (n.as_str(), v.as_str()))
@@ -971,6 +988,184 @@ async fn fr_auth_030_to_033_052_056_062_064_071_cli_login_over_http() {
         .await
         .0,
         200
+    );
+    env.stop().await;
+}
+
+/// Over HTTP and MariaDB (rmp #204): a code exchange with a `code_verifier` that does not
+/// match the challenge is refused with `AUTH_PKCE_MISMATCH` (SE9, step 4), creates nothing and
+/// leaves the code usable; a code displayed 10 minutes ago (row backdated, T10) is refused with
+/// `AUTH_CODE_EXPIRED` (FR-AUTH-052); neither refusal writes an audit entry. The pasted-code
+/// `redirect_uri` is compared after normalisation (security.md, Authorization request): upper
+/// case scheme and host and the default port `:443` are accepted at consent and at exchange, a
+/// path prefix or a trailing `/` is not. FR-AUTH-070: a replaced refresh credential 30 days old
+/// is purged by the hourly task; presented again it is unknown (`REFRESH_INVALID`) and the
+/// token stays active. FR-AUD-016: the `create` and `modify` (FR-AUTH-048) entries carry the
+/// token's DEVICE-ID.
+#[tokio::test(flavor = "multi_thread")]
+async fn fr_auth_052_070_pkce_expiry_normalised_redirect_and_purge_over_http() {
+    let env = Env::start().await;
+    let session = &env.member.session;
+    let since = env.platform_audit().await.len();
+    let exchange_fields = |code: &str, verifier: &str, redirect: &str| {
+        let fields = [
+            ("grant_type", "authorization_code"),
+            ("client_id", "planner"),
+            ("code", code),
+            ("code_verifier", verifier),
+            ("redirect_uri", redirect),
+            ("token_kind", "login"),
+        ];
+        fields.map(|(n, v)| (n.to_owned(), v.to_owned()))
+    };
+    let post = |fields: [(String, String); 6]| {
+        let env = &env;
+        async move {
+            let pairs: Vec<(&str, &str)> = fields
+                .iter()
+                .map(|(n, v)| (n.as_str(), v.as_str()))
+                .collect();
+            token_endpoint(env, DEVICE, &pairs).await
+        }
+    };
+
+    // PKCE mismatch: refused, nothing written, the code still usable.
+    let code = approve_over_http(&env, session, DEVICE, "login").await;
+    let wrong = "w".repeat(43);
+    let (status, body) = post(exchange_fields(&code, &wrong, &pasted())).await;
+    assert_eq!(
+        (status, body["error"].as_str()),
+        (400, Some("invalid_grant"))
+    );
+    assert_eq!(body["code"], "AUTH_PKCE_MISMATCH");
+    assert_eq!(
+        env.platform_audit().await.len(),
+        since,
+        "a refusal writes nothing"
+    );
+    let (status, body) = post(exchange_fields(&code, VERIFIER, &pasted())).await;
+    assert_eq!(status, 200, "{body}");
+    let first = fixture_of(&body, DEVICE);
+    let mut root = env.server.root().await;
+
+    // FR-AUTH-070: the replaced credential, issued 30 days ago, is purged.
+    let r1 = first.refresh.clone().expect("refresh credential");
+    let refresh = |credential: String| {
+        let env = &env;
+        async move {
+            token_endpoint(
+                env,
+                DEVICE,
+                &[
+                    ("grant_type", "refresh_token"),
+                    ("client_id", "planner"),
+                    ("refresh_token", &credential),
+                ],
+            )
+            .await
+        }
+    };
+    let (status, body) = refresh(r1.clone()).await;
+    assert_eq!(status, 200, "{body}");
+    let second = fixture_of(&body, DEVICE);
+    let moved = root
+        .execute(&format!(
+            "UPDATE planner.refresh_credentials \
+             SET issueddt = UTC_TIMESTAMP() - INTERVAL 30 DAY \
+             WHERE secret_hash = UNHEX(SHA2('{r1}', 256)) AND replaced = 1"
+        ))
+        .await;
+    assert_eq!(moved, 1);
+    env.server
+        .services()
+        .maintenance()
+        .purge_login_credentials()
+        .await
+        .expect("purge");
+    let (status, body) = refresh(r1).await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (400, Some("REFRESH_INVALID"))
+    );
+    let path = format!("/api/v1/projects/{PROJECT}");
+    assert_eq!(
+        status_of(&env, Method::GET, &path, &second, None).await.0,
+        200,
+        "FR-AUTH-070: not revoked"
+    );
+
+    // Expired: displayed 10 minutes ago.
+    let late = approve_over_http(&env, session, DEVICE, "login").await;
+    let moved = root
+        .execute(&format!(
+            "UPDATE planner.auth_codes SET createddt = createddt - INTERVAL 10 MINUTE, \
+             expiresdt = expiresdt - INTERVAL 10 MINUTE \
+             WHERE code_hash = UNHEX(SHA2('{late}', 256))"
+        ))
+        .await;
+    assert_eq!(moved, 1);
+    let before = env.platform_audit().await.len();
+    let (status, body) = post(exchange_fields(&late, VERIFIER, &pasted())).await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (400, Some("AUTH_CODE_EXPIRED"))
+    );
+    assert_eq!(env.platform_audit().await.len(), before);
+    root.close().await;
+
+    // Normalised pasted-code redirect URI: scheme and host case, default port.
+    let upper = format!(
+        "{}:443/oauth/code",
+        support::PUBLIC_URL.to_ascii_uppercase()
+    );
+    let code = approve_over_http_to(&env, session, DEVICE, "login", &upper).await;
+    let (status, body) = post(exchange_fields(&code, VERIFIER, &pasted())).await;
+    assert_eq!(status, 200, "{body}");
+    let code = approve_over_http(&env, session, DEVICE, "login").await;
+    let (status, body) = post(exchange_fields(&code, VERIFIER, &upper)).await;
+    assert_eq!(status, 200, "{body}");
+    for other in [
+        format!("{}/prefix/oauth/code", support::PUBLIC_URL),
+        format!("{}/oauth/code/", support::PUBLIC_URL),
+    ] {
+        let params = authorize_params(DEVICE, "login", &"q".repeat(43), &other);
+        let pairs: Vec<(&str, &str)> = params
+            .iter()
+            .map(|(n, v)| (n.as_str(), v.as_str()))
+            .collect();
+        let response = env
+            .server
+            .client()
+            .web(
+                Method::GET,
+                &format!("/oauth/authorize?{}", support::form_urlencoded(&pairs)),
+                session,
+            )
+            .send()
+            .await
+            .expect("GET /oauth/authorize");
+        assert_eq!(response.status().as_u16(), 400, "{other}");
+        let page = response.text().await.expect("error page");
+        assert!(
+            page.contains("data-code=\"AUTH_REQUEST_INVALID\""),
+            "{other}: {page}"
+        );
+    }
+
+    // FR-AUD-016: one `create` `token` per created token and one `modify` `token` per token
+    // that the next login on the device revoked (FR-AUTH-048), each with the token's DEVICE-ID.
+    let central = env.platform_audit().await.split_off(since);
+    let actions: Vec<&str> = central.iter().map(|e| e.action).collect();
+    assert_eq!(
+        actions,
+        ["create", "modify", "create", "modify", "create"],
+        "{central:?}"
+    );
+    assert!(
+        central
+            .iter()
+            .all(|e| e.entity == "token" && e.deviceid == DEVICE && e.user == env.member.id),
+        "{central:?}"
     );
     env.stop().await;
 }
