@@ -3050,10 +3050,12 @@ dependencies = [
  "clap",
  "directories",
  "planner-api-types",
+ "planner-testkit",
  "rand 0.9.5",
  "reqwest",
  "serde",
  "serde_json",
+ "tokio",
  "toml",
  "windows-sys 0.61.2",
 ]

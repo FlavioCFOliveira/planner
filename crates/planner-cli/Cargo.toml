@@ -42,3 +42,9 @@ windows-sys = { workspace = true, features = [
 
 [dev-dependencies]
 assert_cmd.workspace = true
+
+# End-to-end tests against the real server (testing.md T3); Linux only (T8): the MariaDB test
+# container of planner-testkit needs Linux containers.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+planner-testkit.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread"] }
