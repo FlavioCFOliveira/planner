@@ -459,7 +459,7 @@ pub struct AuthCode { code_hash: CredentialHash, user: UserId, kind: TokenKind, 
 | `RefreshCredential::replace()` | `replaced` = true. Refuses a replaced credential: its reuse is detected by the business layer before (FR-AUTH-053). | FR-AUTH-039 |
 | `NewAuthCode::new(…, at)` | `createddt` = `at`, `expiresdt` = `at` + 10 min, not used. | FR-AUTH-052 |
 | `AuthCode::redeem(at)` | `used` = true. Refuses a used code and `at` ≥ `expiresdt`. | FR-AUTH-052 |
-| `AuthCode::record_token(token)` | `token` = the token the redemption created, in the same transaction. Refuses an unused code or one already recorded. A second use revokes that token (U, 2026-12-04). | FR-AUTH-052, FR-AUD-016 |
+| `AuthCode::record_token(token)` | `token` = the token the redemption created, in the same transaction. Refuses an unused code or one already recorded. A second use revokes that token. | FR-AUTH-052, FR-AUTH-071, FR-AUD-016 |
 
 Every constructor that adds a duration refuses a result past the largest representable `UtcDateTime` (`TokenExpiryOutOfRange`), a technical guard that cannot occur in practice; the business layer maps it to `INTERNAL`.
 
@@ -469,8 +469,8 @@ Every constructor that adds a duration refuses a result past the largest represe
 | Bound to one valid device id | FR-AUTH-009, FR-AUTH-023 | T, D |
 | `refresheddt ≥ issueddt`; `expiresdt > issueddt` | FR-AUTH-026, FR-AUTH-049 | T, D |
 | A setup token has no refresh credential | FR-AUTH-059 | T (`refresh` refuses), S |
-| Each refresh credential is used at most once; reuse revokes the token | FR-AUTH-039, FR-AUTH-053 | T (`replace`), S (under lock) |
-| A login code completes at most one login, within 10 min; a second use revokes the token of the first | FR-AUTH-052 | T (`redeem`), D (`ck_auth_codes_token`), S (under lock) |
+| Each refresh credential is used at most once; reuse of a kept replaced credential revokes the token | FR-AUTH-039, FR-AUTH-053, FR-AUTH-070 | T (`replace`), S (under lock) |
+| A login code completes at most one login, within 10 min; a second use revokes the token of the first | FR-AUTH-052, FR-AUTH-071 | T (`redeem`), D (`ck_auth_codes_token`), S (under lock) |
 | Effective permission = the user's current role; none without a role, administrators included | FR-AUTH-008, FR-AUTH-046 | S (per request) |
 | Deactivated users obtain no token | FR-AUTH-036, FR-IDN-014 | S (no session for consent; check at exchange) |
 

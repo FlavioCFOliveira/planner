@@ -12,7 +12,6 @@ What planner does is defined in the [functional specification](docs/functional-s
 | Python 3 | any 3.x | your platform's package manager (`make tpl-context-check` only) |
 | sqlx-cli | 0.9.1 | `cargo install sqlx-cli --version 0.9.1 --no-default-features --features mysql,rustls --locked` |
 | cargo-deny | 0.22.0 | `cargo install cargo-deny --version 0.22.0 --locked` |
-| actionlint | 1.7.12 | `go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12` |
 | k6 | 2.4.0 | [k6 releases](https://github.com/grafana/k6/releases/tag/v2.4.0) (performance test only) |
 
 To check the CLI for Windows from another platform: `rustup target add x86_64-pc-windows-gnu`, then `cargo check -p planner-cli --target x86_64-pc-windows-gnu`.
@@ -90,26 +89,29 @@ tpl cfg database add project --tls preferred \
 ```sh
 make sqlx-schema    # the accounts script and the central schema (also run by tpl-context)
 make tpl-context    # rebuild planner and planner_reference, write .tpl/context/{central,project}.json
-make tpl-context-check   # the CI dump check: the committed dumps match the catalogues
+make tpl-context-check   # the dump check: the committed dumps match the catalogues
 ```
 
 `make tpl-context` creates the reference project database `planner_reference`, dumps it and drops it again. Commit the changed dumps with the catalogue change.
 
 ## Gate commands
 
-The same commands run in CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)); `make gates` runs the first five in order.
+Every gate runs locally on this machine; there is no hosted CI. `make gates` runs `tools`, `fmt`, `clippy`, `deny`, `test`, `sqlx-check` and `tpl-context-check`, in that order, and stops at the first failure.
 
 | Gate | Command | Make target |
 |------|---------|-------------|
 | Format | `cargo fmt --all --check` | `make fmt` |
 | Lints | `cargo clippy --workspace --all-targets -- -D warnings` | `make clippy` |
 | Dependencies, licences, advisories, crate bans | `cargo deny check` | `make deny` |
-| Tests (Docker required) | `cargo test --workspace` | `make test` |
+| Pinned tools (tpl, cargo-deny, sqlx-cli) at their versions | — | `make tools` |
+| Server binary for the CLI end-to-end tests | `cargo build -p planner-server` | `make server-bin` |
+| Tests, CLI end-to-end included (Docker required) | `PLANNER_E2E_SERVER_BIN=target/debug/planner-server cargo test --workspace`, after `make server-bin` | `make test` |
+| CLI tests, end-to-end included (Docker required) | `PLANNER_E2E_SERVER_BIN=target/debug/planner-server cargo test -p planner-cli`, after `make server-bin` | `make cli-e2e` |
+| CLI tests that need no server | `cargo test -p planner-cli -- --skip e2e::` | `make cli-no-server` |
 | Offline query metadata is current | `cargo sqlx prepare --workspace --check` | `make sqlx-check` |
 | Regenerate `.sqlx/` | `cargo sqlx prepare --workspace` | `make sqlx-prepare` |
 | Committed schema dumps are current | — | `make tpl-context-check` |
 | Regenerate `.tpl/context/` | — | `make tpl-context` |
-| CI workflow | `actionlint .github/workflows/ci.yml` | — |
 | OCI image | `docker build -t planner:dev .` | — |
 
 Builds never need a database: [`.cargo/config.toml`](.cargo/config.toml) sets `SQLX_OFFLINE=true`. The two `sqlx` targets and the two `tpl-context` targets need a running MariaDB and `DATABASE_URL`, for example `export DATABASE_URL=mysql://root:dev-root@127.0.0.1:3307/planner`.

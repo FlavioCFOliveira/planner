@@ -311,12 +311,12 @@ Errors: an RFC 6749 error response [S135 §5.2], not a problem details object (W
 | `invalid_request` | `INVALID_REQUEST` | a member missing, repeated or malformed; `X-Device-Id` missing or malformed |
 | `unsupported_grant_type` | `INVALID_REQUEST` | another `grant_type` |
 | `invalid_client` | `AUTH_CLIENT_INVALID` | `client_id` other than `planner` |
-| `invalid_grant` | `AUTH_CODE_INVALID` | code unknown, already used (the token of its first use is then revoked), or bound to another `redirect_uri`, `token_kind` or `DEVICE-ID` (FR-AUTH-052) |
+| `invalid_grant` | `AUTH_CODE_INVALID` | code unknown, already used (the token of its first use is then revoked, FR-AUTH-071), or bound to another `redirect_uri`, `token_kind` or `DEVICE-ID` (FR-AUTH-052) |
 | `invalid_grant` | `AUTH_CODE_EXPIRED` | code displayed 10 min ago or more (FR-AUTH-052) |
 | `invalid_grant` | `AUTH_PKCE_MISMATCH` | `code_verifier` does not match the challenge [S37 §4.6] |
 | `invalid_grant` | `IDN_DEACTIVATED` | the code's user is deactivated (FR-AUTH-036) |
-| `invalid_grant` | `REFRESH_INVALID` | refresh credential unknown |
-| `invalid_grant` | `REFRESH_REUSED` | replaced refresh credential; the token is now revoked (FR-AUTH-053) |
+| `invalid_grant` | `REFRESH_INVALID` | refresh credential unknown, including a replaced one deleted after 30 days; no token is revoked (FR-AUTH-070) |
+| `invalid_grant` | `REFRESH_REUSED` | replaced refresh credential still kept; the token is now revoked (FR-AUTH-053) |
 | `invalid_grant` | `REFRESH_EXPIRED` | refresh credential expired (FR-AUTH-026) |
 | `invalid_grant` | `TOKEN_REVOKED` | the token is revoked (FR-AUTH-040) |
 | `invalid_grant` | `DEVICE_MISMATCH` | `X-Device-Id` differs from the token's (FR-AUTH-010) |

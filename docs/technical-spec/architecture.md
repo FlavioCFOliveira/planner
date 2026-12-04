@@ -505,7 +505,7 @@ A task in the server process runs every hour (U; interval: B) and once at startu
 | Part | Action | Source |
 |------|--------|--------|
 | Session purge | `DELETE` sessions whose `lastseendt` is older than the idle timeout; `DELETE` sessions whose `createddt` is older than the absolute timeout. | [security.md](security.md#website-sessions) |
-| Login code and refresh credential purge | `DELETE` `auth_codes` whose `expiresdt` has passed ([security.md](security.md#consent)) (P); `DELETE` `refresh_credentials` with `replaced = 1` whose `issueddt` is 30 days old or more ([security.md](security.md#refresh); U, 2026-12-04). | [database-schema.md](database-schema.md#central-database-planner) |
+| Login code and refresh credential purge | `DELETE` `auth_codes` whose `expiresdt` has passed ([security.md](security.md#consent)) (P); `DELETE` `refresh_credentials` with `replaced = 1` whose `issueddt` is 30 days old or more ([security.md](security.md#refresh); FR-AUTH-070). | [database-schema.md](database-schema.md#central-database-planner) |
 | Photo sweep | Delete every file in the photo directory named `<key>` or `<key>.tmp` whose name is not the hex of a current `users.photo_key` and whose modification time is older than `PLANNER_PHOTO_DELETE_DELAY` (default 48 h). A file with any other name is skipped by `IPhotoStore` listing and never touched (U, 2026-11-30). | [below](#user-photo-storage) |
 
 ## User photo storage
