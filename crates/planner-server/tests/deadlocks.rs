@@ -64,7 +64,7 @@ const P: &str = "locks";
 /// Repetitions of each pair.
 const N: u32 = 50;
 
-/// A server with the project [`P`] and a read+write token caller of its owner.
+/// A server with the project [`P`] and a token caller of its owner.
 struct World {
     server: TestServer,
     owner: Caller,

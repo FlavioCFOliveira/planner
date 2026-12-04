@@ -257,7 +257,7 @@ pub enum FieldCode {
     OutOfRange,
     /// An end date earlier than its start date (FR-SPR-017).
     EndBeforeStart,
-    /// An entry given twice in a list (FR-AUTH-006, FR-KBN-025).
+    /// An entry given twice in a list (FR-ACC-015, FR-KBN-025).
     Repeated,
     /// A column order that is not a permutation of the board's tag columns (FR-KBN-023).
     NotAPermutation,

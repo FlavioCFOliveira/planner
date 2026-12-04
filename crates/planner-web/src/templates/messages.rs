@@ -69,7 +69,6 @@ const AT_MOST_50: &str = "Use at most 50 characters.";
 const DEVICE_ID: &str = "Enter exactly 24 letters or digits.";
 const LONG_TEXT: &str = "The text is too long: the limit is 16,777,215 bytes.";
 const TAG_TEXT: &str = "Use 1 to 50 characters: lower-case letters, digits, _ or -.";
-const EXPIRY: &str = "Enter a whole number of days from 1 to 365.";
 const DROP_POSITION: &str = "The drop position is incomplete.";
 
 /// The rows of architecture.md Field messages, one entry per field and requirement.
@@ -79,12 +78,6 @@ const FIELD_MESSAGES: &[FieldMessage] = &[
     on("REQUIRED", "role", "Choose a role."),
     on("REQUIRED", "user", "Choose a user."),
     on("REQUIRED", "owners", "Choose at least one owner."),
-    cited(
-        "REQUIRED",
-        "project",
-        "DM6",
-        "Choose a permission for at least one project.",
-    ),
     on("REQUIRED", "anchor", DROP_POSITION),
     on("REQUIRED", "place", DROP_POSITION),
     generic("TOO_LONG", "The value is too long."),
@@ -131,7 +124,6 @@ const FIELD_MESSAGES: &[FieldMessage] = &[
     ),
     on("MALFORMED", "kind", FROM_LIST),
     on("MALFORMED", "role", FROM_LIST),
-    on("MALFORMED", "level", FROM_LIST),
     on("MALFORMED", "order", FROM_LIST),
     on("MALFORMED", "place", FROM_LIST),
     on("MALFORMED", "sprint", FROM_LIST),
@@ -144,8 +136,6 @@ const FIELD_MESSAGES: &[FieldMessage] = &[
     on("MALFORMED", "anchor", WORK_ITEM_ID),
     on("MALFORMED", "from", COLUMN_ID),
     on("MALFORMED", "to", COLUMN_ID),
-    on("MALFORMED", "expiry", EXPIRY),
-    on("OUT_OF_RANGE", "expiry", EXPIRY),
     generic("OUT_OF_RANGE", "The value is outside the allowed range."),
     on("OUT_OF_RANGE", "limit", "Use a page size of at most 200."),
     on(
@@ -164,7 +154,6 @@ const FIELD_MESSAGES: &[FieldMessage] = &[
     ),
     generic("REPEATED", "An entry is given more than once."),
     on("REPEATED", "owners", "An owner is chosen more than once."),
-    on("REPEATED", "project", "A project is listed more than once."),
     on("REPEATED", "wiid", "A card is named more than once."),
     generic(
         "NOT_A_PERMUTATION",
@@ -857,13 +846,6 @@ mod tests {
         ),
         (
             "REQUIRED",
-            "project",
-            Some("DM6"),
-            "Choose a permission for at least one project.",
-        ),
-        ("REQUIRED", "project", Some("FR-AUTH-006"), "Enter a value."),
-        (
-            "REQUIRED",
             "anchor",
             Some("FR-KBN-026"),
             "The drop position is incomplete.",
@@ -1033,7 +1015,6 @@ mod tests {
         ),
         ("MALFORMED", "kind", None, "Choose a value from the list."),
         ("MALFORMED", "role", None, "Choose a value from the list."),
-        ("MALFORMED", "level", None, "Choose a value from the list."),
         ("MALFORMED", "order", None, "Choose a value from the list."),
         ("MALFORMED", "place", None, "Choose a value from the list."),
         (
@@ -1097,18 +1078,6 @@ mod tests {
             "Enter a column id (a whole number above 0).",
         ),
         (
-            "MALFORMED",
-            "expiry",
-            None,
-            "Enter a whole number of days from 1 to 365.",
-        ),
-        (
-            "OUT_OF_RANGE",
-            "expiry",
-            None,
-            "Enter a whole number of days from 1 to 365.",
-        ),
-        (
             "OUT_OF_RANGE",
             "zz",
             None,
@@ -1144,12 +1113,6 @@ mod tests {
             "owners",
             None,
             "An owner is chosen more than once.",
-        ),
-        (
-            "REPEATED",
-            "project",
-            Some("FR-AUTH-006"),
-            "A project is listed more than once.",
         ),
         (
             "REPEATED",

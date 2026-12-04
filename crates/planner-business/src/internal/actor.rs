@@ -47,7 +47,7 @@ where
 
 /// The acting user of a session `caller` who is an administrator, read with a plain read;
 /// `FORBIDDEN` for a token caller or a user who is not an administrator (FR-ACC-007,
-/// FR-AUTH-019).
+/// FR-AUTH-047).
 #[expect(
     clippy::manual_async_fn,
     reason = "the future is declared Send so callers need no auto-trait leakage through \

@@ -458,7 +458,7 @@ fn la22_constraint_mapping_by_table_of_the_repository() {
 }
 
 // =============================================================================================
-// Effective permission (security.md Authorisation; FR-ACC-002…006, FR-AUTH-018/022, BR-ACC-003)
+// Effective permission (security.md Authorisation; FR-ACC-002…006, FR-AUTH-008/046, BR-ACC-003)
 // =============================================================================================
 
 const ROLES: [Option<Role>; 4] = [
@@ -1192,7 +1192,7 @@ async fn l5_a_project_operation_writes_its_entries_with_the_clock_instant() {
 }
 
 // =============================================================================================
-// Actor (FR-ACC-007, FR-AUTH-019) and outputs (business-outputs.md)
+// Actor (FR-ACC-007, FR-AUTH-047) and outputs (business-outputs.md)
 // =============================================================================================
 
 fn user_row(display: Option<&str>, name: Option<&str>, admin: bool, deactivated: bool) -> User {

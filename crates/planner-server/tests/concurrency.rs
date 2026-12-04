@@ -62,7 +62,7 @@ const P: &str = "conc";
 /// Repetitions of each race (task #122).
 const N: u32 = 50;
 
-/// A server with the project [`P`], its owner, a read+write token of the owner, and an
+/// A server with the project [`P`], its owner, a token of the owner, and an
 /// administrator session.
 struct World {
     server: TestServer,
@@ -727,7 +727,7 @@ async fn tag_apply_and_remove_race() {
 }
 
 /// Permission check in writes (FR-AUTH-008, NFR-SEC-001): a member's role removed while the
-/// member writes with a read+write token: the write succeeds (it came first) or is refused
+/// member writes with a token: the write succeeds (it came first) or is refused
 /// with `NOT_FOUND` (the removal came first: without a role the caller cannot read the
 /// project, web-api.md Status mapping); the removal always succeeds.
 #[tokio::test(flavor = "multi_thread")]
