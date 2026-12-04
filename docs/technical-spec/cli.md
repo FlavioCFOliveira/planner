@@ -39,7 +39,7 @@ Each project-scoped command takes `--project <name>`. The set equals FR-CLI-005 
 | `tag` | `list`, `show`, `create`, `update`, `delete` | `/projects/{p}/tags` |
 | `sprint` | `list`, `show`, `create`, `update`, `delete`, `activate`, `close` | `/projects/{p}/sprints` |
 | `release` | `list`, `show`, `create`, `update`, `delete`, `release` | `/projects/{p}/releases` |
-| `board` | `list`, `show` (`--sprint`, `--release`), `cards` (`--column`, `--after`, `--limit`), `create`, `update`, `delete`, `move`, `reorder` | `/projects/{p}/boards…` ([board column pages](web-api.md#board-column-pages)) |
+| `board` | `list`, `show` (`--sprint`, `--release`), `cards` (`--column`, `--sprint`, `--release`, `--after`, `--limit`), `create`, `update`, `delete`, `move`, `reorder` | `/projects/{p}/boards…` ([board column pages](web-api.md#board-column-pages)) |
 | `gantt` | `show` (`--sprint`, `--release`) | `/projects/{p}/gantt` |
 | `audit` | `list` | `/projects/{p}/audit` |
 | `user` | `show` (`id` and `display`; never the IdP subject, FR-IDN-027), `photo` (`--out <path>`: writes the WebP file and prints `{"path": …}`) | `/users/{id}`, `/users/{id}/photo` (FR-AUTH-027) (B) |

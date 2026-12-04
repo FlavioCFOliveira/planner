@@ -73,7 +73,7 @@ Cards are ordered by `(position, work_item_id)` (FR-KBN-015), not by id. (U)
 - `GET /projects/{p}/boards/{id}/columns/{column_id}/cards?after=<wiid>&limit=N` returns the following page. The server reads the card `(column_id, after)` to obtain its `(position, work_item_id)` and returns the cards after it in that order (`ix_board_cards_order`). `limit` follows [Pagination](#pagination).
 - If the card named by `after` is no longer in the column, the request is refused with 409 `BOARD_CURSOR_STALE` (B); the client restarts from the first page.
 - Sprint and Release filters apply to every page.
-- `PUT /projects/{p}/boards/{id}/columns/{column_id}/order` names any subset of the column's cards in their new relative order: the named cards take, in that order, the places in the column's order that those same cards occupied, and every other card keeps its place in the column's order. The column's positions are then renumbered `1…n` in the column's order, so the stored position of a card not named can change ([database-schema.md](database-schema.md#project-database-planner_project), `board_cards.position` growth). A card not in the column, or a card named twice, refuses the whole request with 400 `VALIDATION_FAILED` (FR-KBN-025). The rule is the same for `/api/v1` and the WEBSITE. (U, 2026-12-01; renumbering: U, 2026-12-02)
+- `PUT /projects/{p}/boards/{id}/columns/{column_id}/order` names any subset of the column's cards in their new relative order (`/api/v1` member `wiids`, an array of `wiid`s; absent is the empty array; WEBSITE: [Request bodies](#website-routes)): the named cards take, in that order, the places in the column's order that those same cards occupied, and every other card keeps its place in the column's order. The column's positions are then renumbered `1…n` in the column's order, so the stored position of a card not named can change ([database-schema.md](database-schema.md#project-database-planner_project), `board_cards.position` growth). A card not in the column, or a card named twice, refuses the whole request with 400 `VALIDATION_FAILED` (FR-KBN-025). The rule is the same for `/api/v1` and the WEBSITE. (U, 2026-12-01; renumbering: U, 2026-12-02)
 - `POST /projects/{p}/boards/{id}/moves` MAY name a position in the target column (FR-KBN-026) with two optional members, given together or not at all, the same for `/api/v1` (JSON) and the WEBSITE (form fields):
 
   | Member | Value | Refusal (400 `VALIDATION_FAILED`, requirement FR-KBN-026, before any lock) |
@@ -244,12 +244,12 @@ Prefix `/api/v1`; `{p}` = project name. Level per FR-AUTH-018: **R** = `read`, *
 | `/projects/{p}/releases/{id}` | GET / PATCH, DELETE | R / W | — | FR-REL-016, FR-REL-019, FR-REL-020 |
 | `/projects/{p}/releases/{id}/release` | POST (`releaseddt`) | W | — | FR-REL-004, FR-REL-005, FR-REL-013 |
 | `/projects/{p}/boards` | GET | R | — | FR-KBN-001 |
-| `/projects/{p}/boards` | POST | W | `owner` | FR-KBN-016 |
+| `/projects/{p}/boards` | POST (`name`, `tags`; Board configuration below) | W | `owner` | FR-KBN-016 |
 | `/projects/{p}/boards/{id}` | GET (`sprint`, `release`): columns, each with its first page of cards | R | — | FR-KBN-004…006, FR-KBN-018 |
 | `/projects/{p}/boards/{id}/columns/{column_id}/cards` | GET (`sprint`, `release`, `after`, `limit`) | R | — | FR-KBN-015, [board column pages](#board-column-pages) |
-| `/projects/{p}/boards/{id}` | PATCH (`name`, ordered column tags), DELETE | W | `owner` | FR-KBN-003, FR-KBN-016, FR-KBN-022, FR-KBN-023 |
+| `/projects/{p}/boards/{id}` | PATCH (`name`, `tags`; Board configuration below), DELETE | W | `owner` | FR-KBN-003, FR-KBN-016, FR-KBN-022, FR-KBN-023 |
 | `/projects/{p}/boards/{id}/moves` | POST (`wiid`, `from`, `to` column ids; optional `anchor`, `place`, [board column pages](#board-column-pages)) | W | — | UC-KBN-001, FR-KBN-026 |
-| `/projects/{p}/boards/{id}/columns/{column_id}/order` | PUT (ordered `wiid` list) | W | — | FR-KBN-015 |
+| `/projects/{p}/boards/{id}/columns/{column_id}/order` | PUT (`{"wiids": [<wiid>, …]}`, [board column pages](#board-column-pages)) | W | — | FR-KBN-015 |
 | `/projects/{p}/gantt` | GET (`sprint`, `release`) | R | — | FR-VIEW-003…010 |
 | `/projects/{p}/audit` | GET (`after`, `limit`, `order`) | R | — | FR-AUD-010, FR-AUD-012 |
 | `/projects/{p}/user-search` | GET (`q`) | R | `owner` | FR-ACC-019, FR-ACC-020 ([below](#user-search)) |
@@ -257,6 +257,8 @@ Prefix `/api/v1`; `{p}` = project name. Level per FR-AUTH-018: **R** = `read`, *
 | `/users/{id}/photo` | GET | any valid token | — | FR-AUTH-027 ([architecture.md](architecture.md#user-photo-storage)) |
 
 Releases: a `PATCH` of `/projects/{p}/releases/{id}` cannot set `releaseddt` on an unreleased Release; it is refused with 400 `VALIDATION_FAILED`, field `releaseddt`, code `NOT_SETTABLE`, requirement FR-REL-013. A `POST` of `/projects/{p}/releases` that carries `releaseddt` is refused the same way, requirement DM6: a Release is always created unreleased ([domain-model.md](domain-model.md#decisions)). A Release is released only by `POST …/release`, which sets the `releaseddt` the user enters (FR-REL-013, FR-REL-019). A `PATCH` that clears the `releaseddt` of a released Release is refused with `REL_UNRELEASE` (FR-REL-014). (U, 2026-12-02)
+
+Board configuration: `tags` is the array of the tag ids of the board's intermediate columns, in column order (FR-KBN-003, FR-KBN-023); `open` and `closed` are never listed. `POST`: absent is the empty array, a board with no tag column. `PATCH`: absent leaves the columns unchanged; given, it replaces them all: a listed tag keeps its column, an unlisted column is removed, a new tag adds a column, and the columns take the listed order. `[]` is accepted and removes every tag column (Intermediate columns are optional, kanban-boards.md Inputs / Outputs). A tag twice or more than 50 tags is refused (FR-KBN-020, FR-KBN-024). The WEBSITE sends the repeated field `tag` ([Request bodies](#website-routes)). (No user decision; implemented in `planner-api-types` `BoardCreateRequest`, `BoardPatchRequest` and `planner-business` `boards.rs`.)
 
 Card move: a `wiid` that is not in the `from` column is refused with 404 `NOT_FOUND`. (U, 2026-12-02)
 
@@ -319,7 +321,7 @@ Level and role: **R**, **W** and the roles as in the [resource map](#resource-ma
 | `/projects/{p}/boards/{id}/edit` | GET | fragment: board configuration form | W `owner` | FR-KBN-003, FR-KBN-016, FR-KBN-023 |
 | `/projects/{p}/boards/{id}/columns/{column_id}/cards` | GET (`sprint`, `release`, `after`, `limit`) | fragment: next card page | R | FR-KBN-015, [Board column pages](#board-column-pages) |
 | `/projects/{p}/boards/{id}/moves` | POST (`wiid`, `from`, `to`; optional `anchor`, `place`) | 204 | W | UC-KBN-001, FR-KBN-026 |
-| `/projects/{p}/boards/{id}/columns/{column_id}/order` | PUT (ordered `wiid` list) | 204 | W | FR-KBN-015 |
+| `/projects/{p}/boards/{id}/columns/{column_id}/order` | PUT (repeated `wiid`, in the new order) | 204 | W | FR-KBN-015 |
 | `/projects/{p}/gantt` | GET (`sprint`, `release`) | page: `GanttView` | R | FR-VIEW-003…018 |
 | `/projects/{p}/audit` | GET (`after`, `limit`, `order`) | page: `ResultPage<AuditEntryView<ProjectAuditEntity>, AuditEntryId>` with "Load more" and the order switch (`order=asc` / `order=desc`) | R | FR-AUD-010, FR-AUD-012 |
 | `/users/{id}` | GET | fragment: `UserCard` | S | FR-IDN-021, FR-IDN-030 (the read of FR-AUTH-027) |
@@ -330,7 +332,7 @@ Level and role: **R**, **W** and the roles as in the [resource map](#resource-ma
 | `/tokens` | GET / POST | page: `ResultPage<TokenView, TokenId>` / fragment: one-time display of the secret | S | FR-AUTH-001…009, FR-AUTH-017 |
 | `/tokens/new` | GET | fragment: issue form from `TokenIssueChoices` | S | FR-AUTH-006, FR-AUTH-009 |
 | `/tokens/{id}/revoke` | POST | fragment: token row | S (own token) | FR-AUTH-004, FR-AUTH-005, FR-AUTH-028 |
-| `/admin/projects` | GET / POST (`name`, owner user ids) | page / fragment: project row | A | FR-PRJ-008, FR-ACC-015 |
+| `/admin/projects` | GET / POST (`name`, repeated `owner`: user ids) | page / fragment: project row | A | FR-PRJ-008, FR-ACC-015 |
 | `/admin/projects/new` | GET | fragment: create form with the owner search | A | FR-ACC-015, FR-ACC-021 |
 | `/admin/projects/{p}` | DELETE | empty | A | FR-PRJ-008, FR-PRJ-009 |
 | `/admin/user-search` | GET (`q`) | fragment: `UserSearchResult` | A | FR-ACC-021 ([below](#user-search)) |
