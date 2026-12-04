@@ -36,7 +36,7 @@ use sha2::{Digest, Sha256};
 
 /// The central schema version this binary expects (D23): the number of the last migration of
 /// [`CENTRAL_CATALOGUE`].
-pub const CENTRAL_SCHEMA_VERSION: u16 = 1;
+pub const CENTRAL_SCHEMA_VERSION: u16 = 2;
 
 /// The project schema version this binary expects (D23): the number of the last migration of
 /// [`PROJECT_CATALOGUE`].
@@ -325,12 +325,20 @@ fn check_account_part(value: &str, part: &'static str) -> Result<(), TemplateErr
 }
 
 /// The central catalogue (database `planner`).
-pub static CENTRAL_CATALOGUE: &[CatalogueMigration] = &[CatalogueMigration {
-    number: 1,
-    name: "initial",
-    app_version: "0.1.0",
-    steps: CENTRAL_MIGRATION_1,
-}];
+pub static CENTRAL_CATALOGUE: &[CatalogueMigration] = &[
+    CatalogueMigration {
+        number: 1,
+        name: "initial",
+        app_version: "0.1.0",
+        steps: CENTRAL_MIGRATION_1,
+    },
+    CatalogueMigration {
+        number: 2,
+        name: "cli_login",
+        app_version: "0.1.0",
+        steps: CENTRAL_MIGRATION_2,
+    },
+];
 
 /// Migration 1 of the central catalogue: the initial schema (database-schema.md Central database
 /// `planner`).
@@ -432,6 +440,82 @@ const CENTRAL_MIGRATION_1: &[Step] = &[
     grant(SELECT_INSERT_UPDATE_DELETE, "`planner`.`sessions`"),
     grant(SELECT_INSERT, "`planner`.`audit_log`"),
     grant(SELECT, "`planner`.`schema_version`"),
+];
+
+/// Migration 2 of the central catalogue, `cli_login` (database-schema.md Central migration 2,
+/// D29): from tokens with per-project grants to the CLI login model, with `tokens.kind`, the
+/// access credential and its expiry, `refresheddt`, and the tables `refresh_credentials` and
+/// `auth_codes`. Every token issued with grants is revoked (step 1), without audit entry.
+const CENTRAL_MIGRATION_2: &[Step] = &[
+    Step::Dml {
+        statements: &["UPDATE `planner`.`tokens` SET revoked = 1 WHERE revoked = 0"],
+    },
+    ddl(r"DROP TABLE IF EXISTS `planner`.`token_grants`"),
+    ddl(
+        r"ALTER TABLE `planner`.`tokens` RENAME COLUMN IF EXISTS secret_hash TO access_hash, DROP INDEX IF EXISTS uq_tokens_secret_hash, ADD UNIQUE KEY IF NOT EXISTS uq_tokens_access_hash (access_hash)",
+    ),
+    ddl(
+        r"ALTER TABLE `planner`.`tokens` ADD COLUMN IF NOT EXISTS kind ENUM('login','setup-token') NULL AFTER user_id, ADD COLUMN IF NOT EXISTS access_expiresdt DATETIME NULL AFTER access_hash, ADD COLUMN IF NOT EXISTS refresheddt DATETIME NULL AFTER issueddt",
+    ),
+    Step::Dml {
+        statements: &[
+            "UPDATE `planner`.`tokens` SET kind = 'login', refresheddt = issueddt, \
+             access_expiresdt = issueddt WHERE kind IS NULL",
+        ],
+    },
+    ddl(
+        r"ALTER TABLE `planner`.`tokens` MODIFY kind ENUM('login','setup-token') NOT NULL, MODIFY access_expiresdt DATETIME NOT NULL, MODIFY refresheddt DATETIME NOT NULL",
+    ),
+    Step::Ddl {
+        statement: r"ALTER TABLE `planner`.`tokens` ADD CONSTRAINT ck_tokens_refreshed CHECK (refresheddt >= issueddt)",
+        guard: Some(DdlGuard::ConstraintAbsent {
+            table: "tokens",
+            constraint: "ck_tokens_refreshed",
+        }),
+    },
+    ddl(
+        r"CREATE TABLE IF NOT EXISTS `planner`.`refresh_credentials` (
+  id          INT UNSIGNED       NOT NULL AUTO_INCREMENT,
+  token_id    MEDIUMINT UNSIGNED NOT NULL,
+  secret_hash BINARY(32)         NOT NULL,
+  issueddt    DATETIME           NOT NULL,
+  replaced    TINYINT UNSIGNED   NOT NULL DEFAULT 0,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_refresh_credentials_hash (secret_hash),
+  KEY ix_refresh_credentials_token (token_id),
+  CONSTRAINT fk_refresh_credentials_token FOREIGN KEY (token_id) REFERENCES `planner`.`tokens` (id) ON DELETE RESTRICT,
+  CONSTRAINT ck_refresh_credentials_replaced CHECK (replaced IN (0,1))
+) ENGINE=InnoDB",
+    ),
+    grant(
+        SELECT_INSERT_UPDATE_DELETE,
+        "`planner`.`refresh_credentials`",
+    ),
+    ddl(r"CREATE TABLE IF NOT EXISTS `planner`.`auth_codes` (
+  code_hash      BINARY(32)         NOT NULL,
+  user_id        MEDIUMINT UNSIGNED NOT NULL,
+  kind           ENUM('login','setup-token') NOT NULL,
+  deviceid       CHAR(24) CHARACTER SET ascii COLLATE ascii_nopad_bin NOT NULL,
+  code_challenge CHAR(43) CHARACTER SET ascii COLLATE ascii_nopad_bin NOT NULL,
+  redirect_port  SMALLINT UNSIGNED  NULL,
+  createddt      DATETIME           NOT NULL,
+  expiresdt      DATETIME           NOT NULL,
+  used           TINYINT UNSIGNED   NOT NULL DEFAULT 0,
+  token_id       MEDIUMINT UNSIGNED NULL,
+  PRIMARY KEY (code_hash),
+  KEY ix_auth_codes_user (user_id),
+  KEY ix_auth_codes_token (token_id),
+  KEY ix_auth_codes_expires (expiresdt),
+  CONSTRAINT fk_auth_codes_user FOREIGN KEY (user_id) REFERENCES `planner`.`users` (id) ON DELETE RESTRICT,
+  CONSTRAINT fk_auth_codes_token FOREIGN KEY (token_id) REFERENCES `planner`.`tokens` (id) ON DELETE RESTRICT,
+  CONSTRAINT ck_auth_codes_deviceid  CHECK (deviceid REGEXP '(?-i)(?s)^[A-Za-z0-9]{24}(?!.)'),
+  CONSTRAINT ck_auth_codes_challenge CHECK (code_challenge REGEXP '(?-i)(?s)^[A-Za-z0-9_-]{43}(?!.)'),
+  CONSTRAINT ck_auth_codes_port      CHECK (redirect_port IS NULL OR redirect_port > 0),
+  CONSTRAINT ck_auth_codes_expiry    CHECK (expiresdt > createddt),
+  CONSTRAINT ck_auth_codes_used      CHECK (used IN (0,1)),
+  CONSTRAINT ck_auth_codes_token     CHECK ((used = 0 AND token_id IS NULL) OR (used = 1 AND token_id IS NOT NULL))
+) ENGINE=InnoDB"),
+    grant(SELECT_INSERT_UPDATE_DELETE, "`planner`.`auth_codes`"),
 ];
 
 /// The project catalogue (every database `planner_<project>`).

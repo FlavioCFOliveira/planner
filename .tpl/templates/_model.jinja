@@ -60,14 +60,20 @@
   "tokens": {
     "repository": "ITokenRepository",
     "caps": "RCU",
-    "mutable": ["revoked"],
+    "mutable": ["access_hash", "access_expiresdt", "refresheddt", "expiresdt", "revoked"],
     "filter": [{"field": "user", "column": "user_id"}],
   },
-  "token_grants": {
-    "repository": "ITokenGrantRepository",
-    "caps": "RC",
-    "mutable": [],
-    "filter": [{"field": "token", "column": "token_id", "required": true}],
+  "refresh_credentials": {
+    "repository": "IRefreshCredentialRepository",
+    "caps": "RCUD",
+    "mutable": ["replaced"],
+    "filter": [{"field": "token", "column": "token_id"}],
+  },
+  "auth_codes": {
+    "repository": "IAuthCodeRepository",
+    "caps": "RCUD",
+    "mutable": ["used", "token_id"],
+    "filter": [{"field": "user", "column": "user_id"}],
   },
   "sessions": {
     "repository": "ISessionRepository",

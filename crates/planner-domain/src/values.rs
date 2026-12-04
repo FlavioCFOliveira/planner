@@ -448,40 +448,6 @@ fn is_whatwg_email(text: &str) -> bool {
         && domain.as_bytes().split(|b| *b == b'.').all(is_label)
 }
 
-/// Token expiry in whole days: 1–365, default 30 (FR-AUTH-002, FR-AUTH-003).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct ExpiryDays(u16);
-
-impl ExpiryDays {
-    /// The default expiry, 30 days (FR-AUTH-002).
-    pub const DEFAULT: Self = Self(30);
-
-    /// Checks 1–365 days (FR-AUTH-003).
-    pub const fn new(days: u16) -> Result<Self, ValueError> {
-        if days >= 1 && days <= 365 {
-            Ok(Self(days))
-        } else {
-            Err(ValueError::new(
-                "ExpiryDays",
-                ValueRule::OutOfRange,
-                "FR-AUTH-002, FR-AUTH-003",
-            ))
-        }
-    }
-
-    /// The number of days (1–365).
-    #[must_use]
-    pub const fn get(self) -> u16 {
-        self.0
-    }
-}
-
-impl Default for ExpiryDays {
-    fn default() -> Self {
-        Self::DEFAULT
-    }
-}
-
 text_value!(
     /// OIDC `sub` of the single configured issuer: 1–255 characters, each in 0x20–0x7E
     /// (printable ASCII and space), with no space as first or last character (FR-IDN-001,
@@ -550,8 +516,9 @@ bytes_value!(
     16
 );
 bytes_value!(
-    /// SHA-256 of a token secret (FR-AUTH-001, NFR-SEC-001); `tokens.secret_hash`.
-    TokenSecretHash,
+    /// SHA-256 of a CLI credential (NFR-SEC-001, security.md SE4): `tokens.access_hash`,
+    /// `refresh_credentials.secret_hash`, `auth_codes.code_hash`.
+    CredentialHash,
     32
 );
 bytes_value!(
@@ -561,48 +528,172 @@ bytes_value!(
     32
 );
 
-/// A CLI token secret: `^plnr_[A-Za-z0-9_-]{43}$` (security.md SE4, CLI tokens). Exists only in
-/// memory, at issue and per request; never stored. `Debug` is redacted.
-pub struct TokenSecret(String);
+/// The type of a CLI credential, named by its prefix (security.md SE4, Credentials).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CredentialKind {
+    /// The access credential of a `login` token: `plnr_at_`.
+    Access,
+    /// A refresh credential: `plnr_rt_`.
+    Refresh,
+    /// A setup token: `plnr_st_`.
+    Setup,
+    /// A login code: `plnr_ac_`.
+    LoginCode,
+}
 
-impl TokenSecret {
-    /// Trims `input` and checks `^plnr_[A-Za-z0-9_-]{43}$`.
+impl CredentialKind {
+    /// Every kind, in declaration order.
+    pub const ALL: [Self; 4] = [Self::Access, Self::Refresh, Self::Setup, Self::LoginCode];
+
+    /// The prefix of a credential of this kind (security.md SE4).
+    #[must_use]
+    pub const fn prefix(self) -> &'static str {
+        match self {
+            Self::Access => "plnr_at_",
+            Self::Refresh => "plnr_rt_",
+            Self::Setup => "plnr_st_",
+            Self::LoginCode => "plnr_ac_",
+        }
+    }
+}
+
+/// A CLI credential: `^plnr_(at|rt|st|ac)_[A-Za-z0-9_-]{43}$`, the prefix naming its kind
+/// (security.md SE4, Credentials). Exists only in memory, at issue and per request; only its
+/// SHA-256 is stored ([`CredentialHash`]). `Debug` is redacted.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Credential {
+    kind: CredentialKind,
+    text: String,
+}
+
+impl Credential {
+    /// The number of base64url characters after the prefix: 32 bytes without padding.
+    pub const BODY_LEN: usize = 43;
+
+    /// Trims `input` (FR-PLT-006) and checks the form of one of the four kinds.
     pub fn new(input: &str) -> Result<Self, ValueError> {
-        const REQUIREMENT: &str = "SE4";
         let text = input.trim();
         if text.is_empty() {
             return Err(ValueError::new(
-                "TokenSecret",
+                "Credential",
                 ValueRule::Missing,
                 "FR-PLT-006",
             ));
         }
-        let valid = text.strip_prefix("plnr_").is_some_and(|body| {
-            body.len() == 43
-                && body
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-        });
-        if valid {
-            Ok(Self(text.to_owned()))
+        CredentialKind::ALL
+            .into_iter()
+            .find_map(|kind| {
+                text.strip_prefix(kind.prefix())
+                    .filter(|body| is_base64url_body(body))
+                    .map(|_| Self {
+                        kind,
+                        text: text.to_owned(),
+                    })
+            })
+            .ok_or(ValueError::new("Credential", ValueRule::Malformed, "SE4"))
+    }
+
+    /// As [`Credential::new`], refusing a credential of another kind than `kind` as
+    /// malformed: the server refuses a credential of the wrong type without a database read
+    /// (security.md, Credentials).
+    pub fn of_kind(input: &str, kind: CredentialKind) -> Result<Self, ValueError> {
+        let credential = Self::new(input)?;
+        if credential.kind == kind {
+            Ok(credential)
+        } else {
+            Err(ValueError::new("Credential", ValueRule::Malformed, "SE4"))
+        }
+    }
+
+    /// The kind named by the prefix.
+    #[must_use]
+    pub const fn kind(&self) -> CredentialKind {
+        self.kind
+    }
+
+    /// The credential itself, for hashing or for showing it once at issue.
+    #[must_use]
+    pub fn expose(&self) -> &str {
+        &self.text
+    }
+}
+
+impl fmt::Debug for Credential {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Credential({:?}, <redacted>)", self.kind)
+    }
+}
+
+/// Whether `body` is 43 characters of the base64url alphabet (RFC 4648 §5, no padding).
+fn is_base64url_body(body: &str) -> bool {
+    body.len() == Credential::BODY_LEN
+        && body
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+/// A PKCE `S256` code challenge: `^[A-Za-z0-9_-]{43}$`, BASE64URL(SHA256(verifier)) of a
+/// 43-character verifier (security.md SE9, Authorization request; RFC 7636 §4.2). Not trimmed:
+/// a protocol value compared exactly.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PkceChallenge(String);
+
+impl PkceChallenge {
+    /// Checks `^[A-Za-z0-9_-]{43}$`.
+    pub fn new(input: &str) -> Result<Self, ValueError> {
+        if input.is_empty() {
+            Err(ValueError::new(
+                "PkceChallenge",
+                ValueRule::Missing,
+                "FR-PLT-006",
+            ))
+        } else if is_base64url_body(input) {
+            Ok(Self(input.to_owned()))
         } else {
             Err(ValueError::new(
-                "TokenSecret",
+                "PkceChallenge",
                 ValueRule::Malformed,
-                REQUIREMENT,
+                "SE9",
             ))
         }
     }
 
-    /// The secret itself, for hashing or showing it once at issue.
+    /// The challenge.
     #[must_use]
-    pub fn expose(&self) -> &str {
+    pub fn as_str(&self) -> &str {
         &self.0
     }
 }
 
-impl fmt::Debug for TokenSecret {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("TokenSecret(<redacted>)")
+/// The redirect URI of a CLI login (security.md SE9, Authorization request): the loopback
+/// listener `http://127.0.0.1:<port>/callback`, or the pasted-code mode, whose URI is
+/// `PLANNER_PUBLIC_URL` + `/oauth/code`. Stored as `auth_codes.redirect_port`, NULL for the
+/// pasted-code mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RedirectTarget {
+    /// `http://127.0.0.1:<port>/callback`.
+    Loopback(std::num::NonZeroU16),
+    /// `PLANNER_PUBLIC_URL` + `/oauth/code`.
+    PastedCode,
+}
+
+impl RedirectTarget {
+    /// The loopback port; `None` for the pasted-code mode.
+    #[must_use]
+    pub const fn port(self) -> Option<u16> {
+        match self {
+            Self::Loopback(port) => Some(port.get()),
+            Self::PastedCode => None,
+        }
+    }
+
+    /// The target stored as `redirect_port`: `None` is the pasted-code mode; `Some(0)` is no
+    /// valid port and gives `None`.
+    #[must_use]
+    pub fn from_port(port: Option<u16>) -> Option<Self> {
+        match port {
+            None => Some(Self::PastedCode),
+            Some(port) => std::num::NonZeroU16::new(port).map(Self::Loopback),
+        }
     }
 }

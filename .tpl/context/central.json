@@ -252,6 +252,947 @@
           ]
         },
         {
+          "name": "auth_codes",
+          "table_type": "BASE TABLE",
+          "engine": "InnoDB",
+          "collation": "utf8mb4_nopad_bin",
+          "comment": "",
+          "columns": [
+            {
+              "name": "code_hash",
+              "table_name": "auth_codes",
+              "position": 1,
+              "column_type": "binary(32)",
+              "data_type": "binary",
+              "precision": null,
+              "scale": null,
+              "length": 32,
+              "unsigned": false,
+              "charset": null,
+              "collation": null,
+              "values": null,
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "user_id",
+              "table_name": "auth_codes",
+              "position": 2,
+              "column_type": "mediumint(8) unsigned",
+              "data_type": "mediumint",
+              "precision": 8,
+              "scale": 0,
+              "length": null,
+              "unsigned": true,
+              "charset": null,
+              "collation": null,
+              "values": null,
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "kind",
+              "table_name": "auth_codes",
+              "position": 3,
+              "column_type": "enum('login','setup-token')",
+              "data_type": "enum",
+              "precision": null,
+              "scale": null,
+              "length": 11,
+              "unsigned": false,
+              "charset": "utf8mb4",
+              "collation": "utf8mb4_nopad_bin",
+              "values": [
+                "login",
+                "setup-token"
+              ],
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "deviceid",
+              "table_name": "auth_codes",
+              "position": 4,
+              "column_type": "char(24)",
+              "data_type": "char",
+              "precision": null,
+              "scale": null,
+              "length": 24,
+              "unsigned": false,
+              "charset": "ascii",
+              "collation": "ascii_nopad_bin",
+              "values": null,
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "code_challenge",
+              "table_name": "auth_codes",
+              "position": 5,
+              "column_type": "char(43)",
+              "data_type": "char",
+              "precision": null,
+              "scale": null,
+              "length": 43,
+              "unsigned": false,
+              "charset": "ascii",
+              "collation": "ascii_nopad_bin",
+              "values": null,
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "redirect_port",
+              "table_name": "auth_codes",
+              "position": 6,
+              "column_type": "smallint(5) unsigned",
+              "data_type": "smallint",
+              "precision": 5,
+              "scale": 0,
+              "length": null,
+              "unsigned": true,
+              "charset": null,
+              "collation": null,
+              "values": null,
+              "nullable": true,
+              "default": {
+                "kind": "null"
+              },
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "createddt",
+              "table_name": "auth_codes",
+              "position": 7,
+              "column_type": "datetime",
+              "data_type": "datetime",
+              "precision": 0,
+              "scale": null,
+              "length": null,
+              "unsigned": false,
+              "charset": null,
+              "collation": null,
+              "values": null,
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "expiresdt",
+              "table_name": "auth_codes",
+              "position": 8,
+              "column_type": "datetime",
+              "data_type": "datetime",
+              "precision": 0,
+              "scale": null,
+              "length": null,
+              "unsigned": false,
+              "charset": null,
+              "collation": null,
+              "values": null,
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "used",
+              "table_name": "auth_codes",
+              "position": 9,
+              "column_type": "tinyint(3) unsigned",
+              "data_type": "tinyint",
+              "precision": 3,
+              "scale": 0,
+              "length": null,
+              "unsigned": true,
+              "charset": null,
+              "collation": null,
+              "values": null,
+              "nullable": false,
+              "default": {
+                "kind": "literal",
+                "value": "0"
+              },
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "token_id",
+              "table_name": "auth_codes",
+              "position": 10,
+              "column_type": "mediumint(8) unsigned",
+              "data_type": "mediumint",
+              "precision": 8,
+              "scale": 0,
+              "length": null,
+              "unsigned": true,
+              "charset": null,
+              "collation": null,
+              "values": null,
+              "nullable": true,
+              "default": {
+                "kind": "null"
+              },
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            }
+          ],
+          "indexes": [
+            {
+              "name": "PRIMARY",
+              "unique": true,
+              "columns": [
+                {
+                  "name": "code_hash",
+                  "direction": "A",
+                  "prefix_length": null
+                }
+              ],
+              "type": "BTREE",
+              "comment": "",
+              "ignored": false
+            },
+            {
+              "name": "ix_auth_codes_expires",
+              "unique": false,
+              "columns": [
+                {
+                  "name": "expiresdt",
+                  "direction": "A",
+                  "prefix_length": null
+                }
+              ],
+              "type": "BTREE",
+              "comment": "",
+              "ignored": false
+            },
+            {
+              "name": "ix_auth_codes_token",
+              "unique": false,
+              "columns": [
+                {
+                  "name": "token_id",
+                  "direction": "A",
+                  "prefix_length": null
+                }
+              ],
+              "type": "BTREE",
+              "comment": "",
+              "ignored": false
+            },
+            {
+              "name": "ix_auth_codes_user",
+              "unique": false,
+              "columns": [
+                {
+                  "name": "user_id",
+                  "direction": "A",
+                  "prefix_length": null
+                }
+              ],
+              "type": "BTREE",
+              "comment": "",
+              "ignored": false
+            }
+          ],
+          "primary_key": {
+            "name": "PRIMARY",
+            "unique": true,
+            "columns": [
+              {
+                "name": "code_hash",
+                "direction": "A",
+                "prefix_length": null
+              }
+            ],
+            "type": "BTREE",
+            "comment": "",
+            "ignored": false
+          },
+          "foreign_keys": [
+            {
+              "name": "fk_auth_codes_token",
+              "columns": [
+                {
+                  "column": "token_id",
+                  "referenced_column": "id"
+                }
+              ],
+              "referenced_table": {
+                "name": "tokens",
+                "table_type": "BASE TABLE",
+                "engine": "InnoDB",
+                "collation": "utf8mb4_nopad_bin",
+                "comment": "",
+                "columns": [
+                  {
+                    "name": "id",
+                    "table_name": "tokens",
+                    "position": 1,
+                    "column_type": "mediumint(8) unsigned",
+                    "data_type": "mediumint",
+                    "precision": 8,
+                    "scale": 0,
+                    "length": null,
+                    "unsigned": true,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": true,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "user_id",
+                    "table_name": "tokens",
+                    "position": 2,
+                    "column_type": "mediumint(8) unsigned",
+                    "data_type": "mediumint",
+                    "precision": 8,
+                    "scale": 0,
+                    "length": null,
+                    "unsigned": true,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "kind",
+                    "table_name": "tokens",
+                    "position": 3,
+                    "column_type": "enum('login','setup-token')",
+                    "data_type": "enum",
+                    "precision": null,
+                    "scale": null,
+                    "length": 11,
+                    "unsigned": false,
+                    "charset": "utf8mb4",
+                    "collation": "utf8mb4_nopad_bin",
+                    "values": [
+                      "login",
+                      "setup-token"
+                    ],
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "access_hash",
+                    "table_name": "tokens",
+                    "position": 4,
+                    "column_type": "binary(32)",
+                    "data_type": "binary",
+                    "precision": null,
+                    "scale": null,
+                    "length": 32,
+                    "unsigned": false,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "access_expiresdt",
+                    "table_name": "tokens",
+                    "position": 5,
+                    "column_type": "datetime",
+                    "data_type": "datetime",
+                    "precision": 0,
+                    "scale": null,
+                    "length": null,
+                    "unsigned": false,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "deviceid",
+                    "table_name": "tokens",
+                    "position": 6,
+                    "column_type": "char(24)",
+                    "data_type": "char",
+                    "precision": null,
+                    "scale": null,
+                    "length": 24,
+                    "unsigned": false,
+                    "charset": "ascii",
+                    "collation": "ascii_nopad_bin",
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "issueddt",
+                    "table_name": "tokens",
+                    "position": 7,
+                    "column_type": "datetime",
+                    "data_type": "datetime",
+                    "precision": 0,
+                    "scale": null,
+                    "length": null,
+                    "unsigned": false,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "refresheddt",
+                    "table_name": "tokens",
+                    "position": 8,
+                    "column_type": "datetime",
+                    "data_type": "datetime",
+                    "precision": 0,
+                    "scale": null,
+                    "length": null,
+                    "unsigned": false,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "expiresdt",
+                    "table_name": "tokens",
+                    "position": 9,
+                    "column_type": "datetime",
+                    "data_type": "datetime",
+                    "precision": 0,
+                    "scale": null,
+                    "length": null,
+                    "unsigned": false,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "revoked",
+                    "table_name": "tokens",
+                    "position": 10,
+                    "column_type": "tinyint(3) unsigned",
+                    "data_type": "tinyint",
+                    "precision": 3,
+                    "scale": 0,
+                    "length": null,
+                    "unsigned": true,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": {
+                      "kind": "literal",
+                      "value": "0"
+                    },
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  }
+                ],
+                "indexes": [
+                  {
+                    "name": "PRIMARY",
+                    "unique": true,
+                    "columns": [
+                      {
+                        "name": "id",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  },
+                  {
+                    "name": "ix_tokens_user",
+                    "unique": false,
+                    "columns": [
+                      {
+                        "name": "user_id",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  },
+                  {
+                    "name": "uq_tokens_access_hash",
+                    "unique": true,
+                    "columns": [
+                      {
+                        "name": "access_hash",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  }
+                ],
+                "primary_key": {
+                  "name": "PRIMARY",
+                  "unique": true,
+                  "columns": [
+                    {
+                      "name": "id",
+                      "direction": "A",
+                      "prefix_length": null
+                    }
+                  ],
+                  "type": "BTREE",
+                  "comment": "",
+                  "ignored": false
+                },
+                "foreign_keys": [
+                  "users"
+                ],
+                "referenced_by": [
+                  "auth_codes",
+                  "refresh_credentials"
+                ],
+                "triggers": [],
+                "check_constraints": [
+                  {
+                    "name": "ck_tokens_deviceid",
+                    "level": "Table",
+                    "clause": "`deviceid` regexp '(?-i)(?s)^[A-Za-z0-9]{24}(?!.)'"
+                  },
+                  {
+                    "name": "ck_tokens_expiry",
+                    "level": "Table",
+                    "clause": "`expiresdt` > `issueddt`"
+                  },
+                  {
+                    "name": "ck_tokens_refreshed",
+                    "level": "Table",
+                    "clause": "`refresheddt` >= `issueddt`"
+                  },
+                  {
+                    "name": "ck_tokens_revoked",
+                    "level": "Table",
+                    "clause": "`revoked` in (0,1)"
+                  }
+                ]
+              },
+              "referenced_key": "PRIMARY",
+              "match_option": "NONE",
+              "on_update": "RESTRICT",
+              "on_delete": "RESTRICT"
+            },
+            {
+              "name": "fk_auth_codes_user",
+              "columns": [
+                {
+                  "column": "user_id",
+                  "referenced_column": "id"
+                }
+              ],
+              "referenced_table": {
+                "name": "users",
+                "table_type": "BASE TABLE",
+                "engine": "InnoDB",
+                "collation": "utf8mb4_nopad_bin",
+                "comment": "",
+                "columns": [
+                  {
+                    "name": "id",
+                    "table_name": "users",
+                    "position": 1,
+                    "column_type": "mediumint(8) unsigned",
+                    "data_type": "mediumint",
+                    "precision": 8,
+                    "scale": 0,
+                    "length": null,
+                    "unsigned": true,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": true,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "idp_subject",
+                    "table_name": "users",
+                    "position": 2,
+                    "column_type": "varchar(255)",
+                    "data_type": "varchar",
+                    "precision": null,
+                    "scale": null,
+                    "length": 255,
+                    "unsigned": false,
+                    "charset": "ascii",
+                    "collation": "ascii_nopad_bin",
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "name",
+                    "table_name": "users",
+                    "position": 3,
+                    "column_type": "varchar(64)",
+                    "data_type": "varchar",
+                    "precision": null,
+                    "scale": null,
+                    "length": 64,
+                    "unsigned": false,
+                    "charset": "utf8mb4",
+                    "collation": "utf8mb4_nopad_bin",
+                    "values": null,
+                    "nullable": true,
+                    "default": {
+                      "kind": "null"
+                    },
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "email",
+                    "table_name": "users",
+                    "position": 4,
+                    "column_type": "varchar(64)",
+                    "data_type": "varchar",
+                    "precision": null,
+                    "scale": null,
+                    "length": 64,
+                    "unsigned": false,
+                    "charset": "utf8mb4",
+                    "collation": "utf8mb4_nopad_bin",
+                    "values": null,
+                    "nullable": true,
+                    "default": {
+                      "kind": "null"
+                    },
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "displayname",
+                    "table_name": "users",
+                    "position": 5,
+                    "column_type": "varchar(200)",
+                    "data_type": "varchar",
+                    "precision": null,
+                    "scale": null,
+                    "length": 200,
+                    "unsigned": false,
+                    "charset": "utf8mb4",
+                    "collation": "utf8mb4_nopad_bin",
+                    "values": null,
+                    "nullable": true,
+                    "default": {
+                      "kind": "null"
+                    },
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "photo_key",
+                    "table_name": "users",
+                    "position": 6,
+                    "column_type": "binary(16)",
+                    "data_type": "binary",
+                    "precision": null,
+                    "scale": null,
+                    "length": 16,
+                    "unsigned": false,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": true,
+                    "default": {
+                      "kind": "null"
+                    },
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "is_admin",
+                    "table_name": "users",
+                    "position": 7,
+                    "column_type": "tinyint(3) unsigned",
+                    "data_type": "tinyint",
+                    "precision": 3,
+                    "scale": 0,
+                    "length": null,
+                    "unsigned": true,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": {
+                      "kind": "literal",
+                      "value": "0"
+                    },
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "is_deactivated",
+                    "table_name": "users",
+                    "position": 8,
+                    "column_type": "tinyint(3) unsigned",
+                    "data_type": "tinyint",
+                    "precision": 3,
+                    "scale": 0,
+                    "length": null,
+                    "unsigned": true,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": {
+                      "kind": "literal",
+                      "value": "0"
+                    },
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  }
+                ],
+                "indexes": [
+                  {
+                    "name": "PRIMARY",
+                    "unique": true,
+                    "columns": [
+                      {
+                        "name": "id",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  },
+                  {
+                    "name": "uq_users_idp_subject",
+                    "unique": true,
+                    "columns": [
+                      {
+                        "name": "idp_subject",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  }
+                ],
+                "primary_key": {
+                  "name": "PRIMARY",
+                  "unique": true,
+                  "columns": [
+                    {
+                      "name": "id",
+                      "direction": "A",
+                      "prefix_length": null
+                    }
+                  ],
+                  "type": "BTREE",
+                  "comment": "",
+                  "ignored": false
+                },
+                "foreign_keys": [],
+                "referenced_by": [
+                  "auth_codes",
+                  "project_roles",
+                  "sessions",
+                  "tokens"
+                ],
+                "triggers": [],
+                "check_constraints": [
+                  {
+                    "name": "ck_users_displayname",
+                    "level": "Table",
+                    "clause": "`displayname` is null or `displayname` <> ''"
+                  },
+                  {
+                    "name": "ck_users_idp_subject",
+                    "level": "Table",
+                    "clause": "`idp_subject` <> '' and !(`idp_subject` regexp '(?-i)[^ -~]|^ | $')"
+                  },
+                  {
+                    "name": "ck_users_is_admin",
+                    "level": "Table",
+                    "clause": "`is_admin` in (0,1)"
+                  },
+                  {
+                    "name": "ck_users_is_deactivated",
+                    "level": "Table",
+                    "clause": "`is_deactivated` in (0,1)"
+                  }
+                ]
+              },
+              "referenced_key": "PRIMARY",
+              "match_option": "NONE",
+              "on_update": "RESTRICT",
+              "on_delete": "RESTRICT"
+            }
+          ],
+          "referenced_by": [],
+          "triggers": [],
+          "check_constraints": [
+            {
+              "name": "ck_auth_codes_challenge",
+              "level": "Table",
+              "clause": "`code_challenge` regexp '(?-i)(?s)^[A-Za-z0-9_-]{43}(?!.)'"
+            },
+            {
+              "name": "ck_auth_codes_deviceid",
+              "level": "Table",
+              "clause": "`deviceid` regexp '(?-i)(?s)^[A-Za-z0-9]{24}(?!.)'"
+            },
+            {
+              "name": "ck_auth_codes_expiry",
+              "level": "Table",
+              "clause": "`expiresdt` > `createddt`"
+            },
+            {
+              "name": "ck_auth_codes_port",
+              "level": "Table",
+              "clause": "`redirect_port` is null or `redirect_port` > 0"
+            },
+            {
+              "name": "ck_auth_codes_token",
+              "level": "Table",
+              "clause": "`used` = 0 and `token_id` is null or `used` = 1 and `token_id` is not null"
+            },
+            {
+              "name": "ck_auth_codes_used",
+              "level": "Table",
+              "clause": "`used` in (0,1)"
+            }
+          ]
+        },
+        {
           "name": "project_roles",
           "table_type": "BASE TABLE",
           "engine": "InnoDB",
@@ -540,8 +1481,7 @@
                 },
                 "foreign_keys": [],
                 "referenced_by": [
-                  "project_roles",
-                  "token_grants"
+                  "project_roles"
                 ],
                 "triggers": [],
                 "check_constraints": [
@@ -801,6 +1741,7 @@
                 },
                 "foreign_keys": [],
                 "referenced_by": [
+                  "auth_codes",
                   "project_roles",
                   "sessions",
                   "tokens"
@@ -1142,19 +2083,232 @@
                 "on_update": "RESTRICT",
                 "on_delete": "CASCADE"
               }
+            }
+          ],
+          "triggers": [],
+          "check_constraints": [
+            {
+              "name": "ck_projects_name",
+              "level": "Table",
+              "clause": "`name` regexp '(?-i)(?s)^[a-z][a-z0-9_]{0,49}(?!.)'"
+            }
+          ]
+        },
+        {
+          "name": "refresh_credentials",
+          "table_type": "BASE TABLE",
+          "engine": "InnoDB",
+          "collation": "utf8mb4_nopad_bin",
+          "comment": "",
+          "columns": [
+            {
+              "name": "id",
+              "table_name": "refresh_credentials",
+              "position": 1,
+              "column_type": "int(10) unsigned",
+              "data_type": "int",
+              "precision": 10,
+              "scale": 0,
+              "length": null,
+              "unsigned": true,
+              "charset": null,
+              "collation": null,
+              "values": null,
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": true,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
             },
             {
-              "table": {
-                "name": "token_grants",
+              "name": "token_id",
+              "table_name": "refresh_credentials",
+              "position": 2,
+              "column_type": "mediumint(8) unsigned",
+              "data_type": "mediumint",
+              "precision": 8,
+              "scale": 0,
+              "length": null,
+              "unsigned": true,
+              "charset": null,
+              "collation": null,
+              "values": null,
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "secret_hash",
+              "table_name": "refresh_credentials",
+              "position": 3,
+              "column_type": "binary(32)",
+              "data_type": "binary",
+              "precision": null,
+              "scale": null,
+              "length": 32,
+              "unsigned": false,
+              "charset": null,
+              "collation": null,
+              "values": null,
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "issueddt",
+              "table_name": "refresh_credentials",
+              "position": 4,
+              "column_type": "datetime",
+              "data_type": "datetime",
+              "precision": 0,
+              "scale": null,
+              "length": null,
+              "unsigned": false,
+              "charset": null,
+              "collation": null,
+              "values": null,
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "replaced",
+              "table_name": "refresh_credentials",
+              "position": 5,
+              "column_type": "tinyint(3) unsigned",
+              "data_type": "tinyint",
+              "precision": 3,
+              "scale": 0,
+              "length": null,
+              "unsigned": true,
+              "charset": null,
+              "collation": null,
+              "values": null,
+              "nullable": false,
+              "default": {
+                "kind": "literal",
+                "value": "0"
+              },
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            }
+          ],
+          "indexes": [
+            {
+              "name": "PRIMARY",
+              "unique": true,
+              "columns": [
+                {
+                  "name": "id",
+                  "direction": "A",
+                  "prefix_length": null
+                }
+              ],
+              "type": "BTREE",
+              "comment": "",
+              "ignored": false
+            },
+            {
+              "name": "ix_refresh_credentials_token",
+              "unique": false,
+              "columns": [
+                {
+                  "name": "token_id",
+                  "direction": "A",
+                  "prefix_length": null
+                }
+              ],
+              "type": "BTREE",
+              "comment": "",
+              "ignored": false
+            },
+            {
+              "name": "uq_refresh_credentials_hash",
+              "unique": true,
+              "columns": [
+                {
+                  "name": "secret_hash",
+                  "direction": "A",
+                  "prefix_length": null
+                }
+              ],
+              "type": "BTREE",
+              "comment": "",
+              "ignored": false
+            }
+          ],
+          "primary_key": {
+            "name": "PRIMARY",
+            "unique": true,
+            "columns": [
+              {
+                "name": "id",
+                "direction": "A",
+                "prefix_length": null
+              }
+            ],
+            "type": "BTREE",
+            "comment": "",
+            "ignored": false
+          },
+          "foreign_keys": [
+            {
+              "name": "fk_refresh_credentials_token",
+              "columns": [
+                {
+                  "column": "token_id",
+                  "referenced_column": "id"
+                }
+              ],
+              "referenced_table": {
+                "name": "tokens",
                 "table_type": "BASE TABLE",
                 "engine": "InnoDB",
                 "collation": "utf8mb4_nopad_bin",
                 "comment": "",
                 "columns": [
                   {
-                    "name": "token_id",
-                    "table_name": "token_grants",
+                    "name": "id",
+                    "table_name": "tokens",
                     "position": 1,
+                    "column_type": "mediumint(8) unsigned",
+                    "data_type": "mediumint",
+                    "precision": 8,
+                    "scale": 0,
+                    "length": null,
+                    "unsigned": true,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": true,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "user_id",
+                    "table_name": "tokens",
+                    "position": 2,
                     "column_type": "mediumint(8) unsigned",
                     "data_type": "mediumint",
                     "precision": 8,
@@ -1173,15 +2327,39 @@
                     "on_update": null
                   },
                   {
-                    "name": "project_id",
-                    "table_name": "token_grants",
-                    "position": 2,
-                    "column_type": "smallint(5) unsigned",
-                    "data_type": "smallint",
-                    "precision": 5,
-                    "scale": 0,
-                    "length": null,
-                    "unsigned": true,
+                    "name": "kind",
+                    "table_name": "tokens",
+                    "position": 3,
+                    "column_type": "enum('login','setup-token')",
+                    "data_type": "enum",
+                    "precision": null,
+                    "scale": null,
+                    "length": 11,
+                    "unsigned": false,
+                    "charset": "utf8mb4",
+                    "collation": "utf8mb4_nopad_bin",
+                    "values": [
+                      "login",
+                      "setup-token"
+                    ],
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "access_hash",
+                    "table_name": "tokens",
+                    "position": 4,
+                    "column_type": "binary(32)",
+                    "data_type": "binary",
+                    "precision": null,
+                    "scale": null,
+                    "length": 32,
+                    "unsigned": false,
                     "charset": null,
                     "collation": null,
                     "values": null,
@@ -1194,23 +2372,128 @@
                     "on_update": null
                   },
                   {
-                    "name": "level",
-                    "table_name": "token_grants",
-                    "position": 3,
-                    "column_type": "enum('read','read+write')",
-                    "data_type": "enum",
-                    "precision": null,
+                    "name": "access_expiresdt",
+                    "table_name": "tokens",
+                    "position": 5,
+                    "column_type": "datetime",
+                    "data_type": "datetime",
+                    "precision": 0,
                     "scale": null,
-                    "length": 10,
+                    "length": null,
                     "unsigned": false,
-                    "charset": "utf8mb4",
-                    "collation": "utf8mb4_nopad_bin",
-                    "values": [
-                      "read",
-                      "read+write"
-                    ],
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
                     "nullable": false,
                     "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "deviceid",
+                    "table_name": "tokens",
+                    "position": 6,
+                    "column_type": "char(24)",
+                    "data_type": "char",
+                    "precision": null,
+                    "scale": null,
+                    "length": 24,
+                    "unsigned": false,
+                    "charset": "ascii",
+                    "collation": "ascii_nopad_bin",
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "issueddt",
+                    "table_name": "tokens",
+                    "position": 7,
+                    "column_type": "datetime",
+                    "data_type": "datetime",
+                    "precision": 0,
+                    "scale": null,
+                    "length": null,
+                    "unsigned": false,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "refresheddt",
+                    "table_name": "tokens",
+                    "position": 8,
+                    "column_type": "datetime",
+                    "data_type": "datetime",
+                    "precision": 0,
+                    "scale": null,
+                    "length": null,
+                    "unsigned": false,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "expiresdt",
+                    "table_name": "tokens",
+                    "position": 9,
+                    "column_type": "datetime",
+                    "data_type": "datetime",
+                    "precision": 0,
+                    "scale": null,
+                    "length": null,
+                    "unsigned": false,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "revoked",
+                    "table_name": "tokens",
+                    "position": 10,
+                    "column_type": "tinyint(3) unsigned",
+                    "data_type": "tinyint",
+                    "precision": 3,
+                    "scale": 0,
+                    "length": null,
+                    "unsigned": true,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": {
+                      "kind": "literal",
+                      "value": "0"
+                    },
                     "comment": "",
                     "auto_increment": false,
                     "invisible": false,
@@ -1224,12 +2507,7 @@
                     "unique": true,
                     "columns": [
                       {
-                        "name": "token_id",
-                        "direction": "A",
-                        "prefix_length": null
-                      },
-                      {
-                        "name": "project_id",
+                        "name": "id",
                         "direction": "A",
                         "prefix_length": null
                       }
@@ -1239,11 +2517,25 @@
                     "ignored": false
                   },
                   {
-                    "name": "ix_token_grants_project",
+                    "name": "ix_tokens_user",
                     "unique": false,
                     "columns": [
                       {
-                        "name": "project_id",
+                        "name": "user_id",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  },
+                  {
+                    "name": "uq_tokens_access_hash",
+                    "unique": true,
+                    "columns": [
+                      {
+                        "name": "access_hash",
                         "direction": "A",
                         "prefix_length": null
                       }
@@ -1258,12 +2550,7 @@
                   "unique": true,
                   "columns": [
                     {
-                      "name": "token_id",
-                      "direction": "A",
-                      "prefix_length": null
-                    },
-                    {
-                      "name": "project_id",
+                      "name": "id",
                       "direction": "A",
                       "prefix_length": null
                     }
@@ -1273,35 +2560,49 @@
                   "ignored": false
                 },
                 "foreign_keys": [
-                  "projects",
-                  "tokens"
+                  "users"
                 ],
-                "referenced_by": [],
+                "referenced_by": [
+                  "auth_codes",
+                  "refresh_credentials"
+                ],
                 "triggers": [],
-                "check_constraints": []
-              },
-              "key": {
-                "name": "fk_token_grants_project",
-                "columns": [
+                "check_constraints": [
                   {
-                    "column": "project_id",
-                    "referenced_column": "id"
+                    "name": "ck_tokens_deviceid",
+                    "level": "Table",
+                    "clause": "`deviceid` regexp '(?-i)(?s)^[A-Za-z0-9]{24}(?!.)'"
+                  },
+                  {
+                    "name": "ck_tokens_expiry",
+                    "level": "Table",
+                    "clause": "`expiresdt` > `issueddt`"
+                  },
+                  {
+                    "name": "ck_tokens_refreshed",
+                    "level": "Table",
+                    "clause": "`refresheddt` >= `issueddt`"
+                  },
+                  {
+                    "name": "ck_tokens_revoked",
+                    "level": "Table",
+                    "clause": "`revoked` in (0,1)"
                   }
-                ],
-                "referenced_table": "projects",
-                "referenced_key": "PRIMARY",
-                "match_option": "NONE",
-                "on_update": "RESTRICT",
-                "on_delete": "CASCADE"
-              }
+                ]
+              },
+              "referenced_key": "PRIMARY",
+              "match_option": "NONE",
+              "on_update": "RESTRICT",
+              "on_delete": "RESTRICT"
             }
           ],
+          "referenced_by": [],
           "triggers": [],
           "check_constraints": [
             {
-              "name": "ck_projects_name",
+              "name": "ck_refresh_credentials_replaced",
               "level": "Table",
-              "clause": "`name` regexp '(?-i)(?s)^[a-z][a-z0-9_]{0,49}(?!.)'"
+              "clause": "`replaced` in (0,1)"
             }
           ]
         },
@@ -2138,6 +3439,7 @@
                 },
                 "foreign_keys": [],
                 "referenced_by": [
+                  "auth_codes",
                   "project_roles",
                   "sessions",
                   "tokens"
@@ -2181,540 +3483,6 @@
               "clause": "`lastseendt` >= `createddt`"
             }
           ]
-        },
-        {
-          "name": "token_grants",
-          "table_type": "BASE TABLE",
-          "engine": "InnoDB",
-          "collation": "utf8mb4_nopad_bin",
-          "comment": "",
-          "columns": [
-            {
-              "name": "token_id",
-              "table_name": "token_grants",
-              "position": 1,
-              "column_type": "mediumint(8) unsigned",
-              "data_type": "mediumint",
-              "precision": 8,
-              "scale": 0,
-              "length": null,
-              "unsigned": true,
-              "charset": null,
-              "collation": null,
-              "values": null,
-              "nullable": false,
-              "default": null,
-              "comment": "",
-              "auto_increment": false,
-              "invisible": false,
-              "generated": null,
-              "on_update": null
-            },
-            {
-              "name": "project_id",
-              "table_name": "token_grants",
-              "position": 2,
-              "column_type": "smallint(5) unsigned",
-              "data_type": "smallint",
-              "precision": 5,
-              "scale": 0,
-              "length": null,
-              "unsigned": true,
-              "charset": null,
-              "collation": null,
-              "values": null,
-              "nullable": false,
-              "default": null,
-              "comment": "",
-              "auto_increment": false,
-              "invisible": false,
-              "generated": null,
-              "on_update": null
-            },
-            {
-              "name": "level",
-              "table_name": "token_grants",
-              "position": 3,
-              "column_type": "enum('read','read+write')",
-              "data_type": "enum",
-              "precision": null,
-              "scale": null,
-              "length": 10,
-              "unsigned": false,
-              "charset": "utf8mb4",
-              "collation": "utf8mb4_nopad_bin",
-              "values": [
-                "read",
-                "read+write"
-              ],
-              "nullable": false,
-              "default": null,
-              "comment": "",
-              "auto_increment": false,
-              "invisible": false,
-              "generated": null,
-              "on_update": null
-            }
-          ],
-          "indexes": [
-            {
-              "name": "PRIMARY",
-              "unique": true,
-              "columns": [
-                {
-                  "name": "token_id",
-                  "direction": "A",
-                  "prefix_length": null
-                },
-                {
-                  "name": "project_id",
-                  "direction": "A",
-                  "prefix_length": null
-                }
-              ],
-              "type": "BTREE",
-              "comment": "",
-              "ignored": false
-            },
-            {
-              "name": "ix_token_grants_project",
-              "unique": false,
-              "columns": [
-                {
-                  "name": "project_id",
-                  "direction": "A",
-                  "prefix_length": null
-                }
-              ],
-              "type": "BTREE",
-              "comment": "",
-              "ignored": false
-            }
-          ],
-          "primary_key": {
-            "name": "PRIMARY",
-            "unique": true,
-            "columns": [
-              {
-                "name": "token_id",
-                "direction": "A",
-                "prefix_length": null
-              },
-              {
-                "name": "project_id",
-                "direction": "A",
-                "prefix_length": null
-              }
-            ],
-            "type": "BTREE",
-            "comment": "",
-            "ignored": false
-          },
-          "foreign_keys": [
-            {
-              "name": "fk_token_grants_project",
-              "columns": [
-                {
-                  "column": "project_id",
-                  "referenced_column": "id"
-                }
-              ],
-              "referenced_table": {
-                "name": "projects",
-                "table_type": "BASE TABLE",
-                "engine": "InnoDB",
-                "collation": "utf8mb4_nopad_bin",
-                "comment": "",
-                "columns": [
-                  {
-                    "name": "id",
-                    "table_name": "projects",
-                    "position": 1,
-                    "column_type": "smallint(5) unsigned",
-                    "data_type": "smallint",
-                    "precision": 5,
-                    "scale": 0,
-                    "length": null,
-                    "unsigned": true,
-                    "charset": null,
-                    "collation": null,
-                    "values": null,
-                    "nullable": false,
-                    "default": null,
-                    "comment": "",
-                    "auto_increment": true,
-                    "invisible": false,
-                    "generated": null,
-                    "on_update": null
-                  },
-                  {
-                    "name": "name",
-                    "table_name": "projects",
-                    "position": 2,
-                    "column_type": "varchar(50)",
-                    "data_type": "varchar",
-                    "precision": null,
-                    "scale": null,
-                    "length": 50,
-                    "unsigned": false,
-                    "charset": "ascii",
-                    "collation": "ascii_nopad_bin",
-                    "values": null,
-                    "nullable": false,
-                    "default": null,
-                    "comment": "",
-                    "auto_increment": false,
-                    "invisible": false,
-                    "generated": null,
-                    "on_update": null
-                  },
-                  {
-                    "name": "state",
-                    "table_name": "projects",
-                    "position": 3,
-                    "column_type": "enum('provisioning','active','deleting')",
-                    "data_type": "enum",
-                    "precision": null,
-                    "scale": null,
-                    "length": 12,
-                    "unsigned": false,
-                    "charset": "utf8mb4",
-                    "collation": "utf8mb4_nopad_bin",
-                    "values": [
-                      "provisioning",
-                      "active",
-                      "deleting"
-                    ],
-                    "nullable": false,
-                    "default": null,
-                    "comment": "",
-                    "auto_increment": false,
-                    "invisible": false,
-                    "generated": null,
-                    "on_update": null
-                  }
-                ],
-                "indexes": [
-                  {
-                    "name": "PRIMARY",
-                    "unique": true,
-                    "columns": [
-                      {
-                        "name": "id",
-                        "direction": "A",
-                        "prefix_length": null
-                      }
-                    ],
-                    "type": "BTREE",
-                    "comment": "",
-                    "ignored": false
-                  },
-                  {
-                    "name": "uq_projects_name",
-                    "unique": true,
-                    "columns": [
-                      {
-                        "name": "name",
-                        "direction": "A",
-                        "prefix_length": null
-                      }
-                    ],
-                    "type": "BTREE",
-                    "comment": "",
-                    "ignored": false
-                  }
-                ],
-                "primary_key": {
-                  "name": "PRIMARY",
-                  "unique": true,
-                  "columns": [
-                    {
-                      "name": "id",
-                      "direction": "A",
-                      "prefix_length": null
-                    }
-                  ],
-                  "type": "BTREE",
-                  "comment": "",
-                  "ignored": false
-                },
-                "foreign_keys": [],
-                "referenced_by": [
-                  "project_roles",
-                  "token_grants"
-                ],
-                "triggers": [],
-                "check_constraints": [
-                  {
-                    "name": "ck_projects_name",
-                    "level": "Table",
-                    "clause": "`name` regexp '(?-i)(?s)^[a-z][a-z0-9_]{0,49}(?!.)'"
-                  }
-                ]
-              },
-              "referenced_key": "PRIMARY",
-              "match_option": "NONE",
-              "on_update": "RESTRICT",
-              "on_delete": "CASCADE"
-            },
-            {
-              "name": "fk_token_grants_token",
-              "columns": [
-                {
-                  "column": "token_id",
-                  "referenced_column": "id"
-                }
-              ],
-              "referenced_table": {
-                "name": "tokens",
-                "table_type": "BASE TABLE",
-                "engine": "InnoDB",
-                "collation": "utf8mb4_nopad_bin",
-                "comment": "",
-                "columns": [
-                  {
-                    "name": "id",
-                    "table_name": "tokens",
-                    "position": 1,
-                    "column_type": "mediumint(8) unsigned",
-                    "data_type": "mediumint",
-                    "precision": 8,
-                    "scale": 0,
-                    "length": null,
-                    "unsigned": true,
-                    "charset": null,
-                    "collation": null,
-                    "values": null,
-                    "nullable": false,
-                    "default": null,
-                    "comment": "",
-                    "auto_increment": true,
-                    "invisible": false,
-                    "generated": null,
-                    "on_update": null
-                  },
-                  {
-                    "name": "user_id",
-                    "table_name": "tokens",
-                    "position": 2,
-                    "column_type": "mediumint(8) unsigned",
-                    "data_type": "mediumint",
-                    "precision": 8,
-                    "scale": 0,
-                    "length": null,
-                    "unsigned": true,
-                    "charset": null,
-                    "collation": null,
-                    "values": null,
-                    "nullable": false,
-                    "default": null,
-                    "comment": "",
-                    "auto_increment": false,
-                    "invisible": false,
-                    "generated": null,
-                    "on_update": null
-                  },
-                  {
-                    "name": "secret_hash",
-                    "table_name": "tokens",
-                    "position": 3,
-                    "column_type": "binary(32)",
-                    "data_type": "binary",
-                    "precision": null,
-                    "scale": null,
-                    "length": 32,
-                    "unsigned": false,
-                    "charset": null,
-                    "collation": null,
-                    "values": null,
-                    "nullable": false,
-                    "default": null,
-                    "comment": "",
-                    "auto_increment": false,
-                    "invisible": false,
-                    "generated": null,
-                    "on_update": null
-                  },
-                  {
-                    "name": "deviceid",
-                    "table_name": "tokens",
-                    "position": 4,
-                    "column_type": "char(24)",
-                    "data_type": "char",
-                    "precision": null,
-                    "scale": null,
-                    "length": 24,
-                    "unsigned": false,
-                    "charset": "ascii",
-                    "collation": "ascii_nopad_bin",
-                    "values": null,
-                    "nullable": false,
-                    "default": null,
-                    "comment": "",
-                    "auto_increment": false,
-                    "invisible": false,
-                    "generated": null,
-                    "on_update": null
-                  },
-                  {
-                    "name": "issueddt",
-                    "table_name": "tokens",
-                    "position": 5,
-                    "column_type": "datetime",
-                    "data_type": "datetime",
-                    "precision": 0,
-                    "scale": null,
-                    "length": null,
-                    "unsigned": false,
-                    "charset": null,
-                    "collation": null,
-                    "values": null,
-                    "nullable": false,
-                    "default": null,
-                    "comment": "",
-                    "auto_increment": false,
-                    "invisible": false,
-                    "generated": null,
-                    "on_update": null
-                  },
-                  {
-                    "name": "expiresdt",
-                    "table_name": "tokens",
-                    "position": 6,
-                    "column_type": "datetime",
-                    "data_type": "datetime",
-                    "precision": 0,
-                    "scale": null,
-                    "length": null,
-                    "unsigned": false,
-                    "charset": null,
-                    "collation": null,
-                    "values": null,
-                    "nullable": false,
-                    "default": null,
-                    "comment": "",
-                    "auto_increment": false,
-                    "invisible": false,
-                    "generated": null,
-                    "on_update": null
-                  },
-                  {
-                    "name": "revoked",
-                    "table_name": "tokens",
-                    "position": 7,
-                    "column_type": "tinyint(3) unsigned",
-                    "data_type": "tinyint",
-                    "precision": 3,
-                    "scale": 0,
-                    "length": null,
-                    "unsigned": true,
-                    "charset": null,
-                    "collation": null,
-                    "values": null,
-                    "nullable": false,
-                    "default": {
-                      "kind": "literal",
-                      "value": "0"
-                    },
-                    "comment": "",
-                    "auto_increment": false,
-                    "invisible": false,
-                    "generated": null,
-                    "on_update": null
-                  }
-                ],
-                "indexes": [
-                  {
-                    "name": "PRIMARY",
-                    "unique": true,
-                    "columns": [
-                      {
-                        "name": "id",
-                        "direction": "A",
-                        "prefix_length": null
-                      }
-                    ],
-                    "type": "BTREE",
-                    "comment": "",
-                    "ignored": false
-                  },
-                  {
-                    "name": "ix_tokens_user",
-                    "unique": false,
-                    "columns": [
-                      {
-                        "name": "user_id",
-                        "direction": "A",
-                        "prefix_length": null
-                      }
-                    ],
-                    "type": "BTREE",
-                    "comment": "",
-                    "ignored": false
-                  },
-                  {
-                    "name": "uq_tokens_secret_hash",
-                    "unique": true,
-                    "columns": [
-                      {
-                        "name": "secret_hash",
-                        "direction": "A",
-                        "prefix_length": null
-                      }
-                    ],
-                    "type": "BTREE",
-                    "comment": "",
-                    "ignored": false
-                  }
-                ],
-                "primary_key": {
-                  "name": "PRIMARY",
-                  "unique": true,
-                  "columns": [
-                    {
-                      "name": "id",
-                      "direction": "A",
-                      "prefix_length": null
-                    }
-                  ],
-                  "type": "BTREE",
-                  "comment": "",
-                  "ignored": false
-                },
-                "foreign_keys": [
-                  "users"
-                ],
-                "referenced_by": [
-                  "token_grants"
-                ],
-                "triggers": [],
-                "check_constraints": [
-                  {
-                    "name": "ck_tokens_deviceid",
-                    "level": "Table",
-                    "clause": "`deviceid` regexp '(?-i)(?s)^[A-Za-z0-9]{24}(?!.)'"
-                  },
-                  {
-                    "name": "ck_tokens_expiry",
-                    "level": "Table",
-                    "clause": "`expiresdt` > `issueddt`"
-                  },
-                  {
-                    "name": "ck_tokens_revoked",
-                    "level": "Table",
-                    "clause": "`revoked` in (0,1)"
-                  }
-                ]
-              },
-              "referenced_key": "PRIMARY",
-              "match_option": "NONE",
-              "on_update": "RESTRICT",
-              "on_delete": "CASCADE"
-            }
-          ],
-          "referenced_by": [],
-          "triggers": [],
-          "check_constraints": []
         },
         {
           "name": "tokens",
@@ -2766,9 +3534,33 @@
               "on_update": null
             },
             {
-              "name": "secret_hash",
+              "name": "kind",
               "table_name": "tokens",
               "position": 3,
+              "column_type": "enum('login','setup-token')",
+              "data_type": "enum",
+              "precision": null,
+              "scale": null,
+              "length": 11,
+              "unsigned": false,
+              "charset": "utf8mb4",
+              "collation": "utf8mb4_nopad_bin",
+              "values": [
+                "login",
+                "setup-token"
+              ],
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "access_hash",
+              "table_name": "tokens",
+              "position": 4,
               "column_type": "binary(32)",
               "data_type": "binary",
               "precision": null,
@@ -2787,28 +3579,7 @@
               "on_update": null
             },
             {
-              "name": "deviceid",
-              "table_name": "tokens",
-              "position": 4,
-              "column_type": "char(24)",
-              "data_type": "char",
-              "precision": null,
-              "scale": null,
-              "length": 24,
-              "unsigned": false,
-              "charset": "ascii",
-              "collation": "ascii_nopad_bin",
-              "values": null,
-              "nullable": false,
-              "default": null,
-              "comment": "",
-              "auto_increment": false,
-              "invisible": false,
-              "generated": null,
-              "on_update": null
-            },
-            {
-              "name": "issueddt",
+              "name": "access_expiresdt",
               "table_name": "tokens",
               "position": 5,
               "column_type": "datetime",
@@ -2829,9 +3600,72 @@
               "on_update": null
             },
             {
-              "name": "expiresdt",
+              "name": "deviceid",
               "table_name": "tokens",
               "position": 6,
+              "column_type": "char(24)",
+              "data_type": "char",
+              "precision": null,
+              "scale": null,
+              "length": 24,
+              "unsigned": false,
+              "charset": "ascii",
+              "collation": "ascii_nopad_bin",
+              "values": null,
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "issueddt",
+              "table_name": "tokens",
+              "position": 7,
+              "column_type": "datetime",
+              "data_type": "datetime",
+              "precision": 0,
+              "scale": null,
+              "length": null,
+              "unsigned": false,
+              "charset": null,
+              "collation": null,
+              "values": null,
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "refresheddt",
+              "table_name": "tokens",
+              "position": 8,
+              "column_type": "datetime",
+              "data_type": "datetime",
+              "precision": 0,
+              "scale": null,
+              "length": null,
+              "unsigned": false,
+              "charset": null,
+              "collation": null,
+              "values": null,
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "expiresdt",
+              "table_name": "tokens",
+              "position": 9,
               "column_type": "datetime",
               "data_type": "datetime",
               "precision": 0,
@@ -2852,7 +3686,7 @@
             {
               "name": "revoked",
               "table_name": "tokens",
-              "position": 7,
+              "position": 10,
               "column_type": "tinyint(3) unsigned",
               "data_type": "tinyint",
               "precision": 3,
@@ -2904,11 +3738,11 @@
               "ignored": false
             },
             {
-              "name": "uq_tokens_secret_hash",
+              "name": "uq_tokens_access_hash",
               "unique": true,
               "columns": [
                 {
-                  "name": "secret_hash",
+                  "name": "access_hash",
                   "direction": "A",
                   "prefix_length": null
                 }
@@ -3177,6 +4011,7 @@
                 },
                 "foreign_keys": [],
                 "referenced_by": [
+                  "auth_codes",
                   "project_roles",
                   "sessions",
                   "tokens"
@@ -3214,16 +4049,37 @@
           "referenced_by": [
             {
               "table": {
-                "name": "token_grants",
+                "name": "auth_codes",
                 "table_type": "BASE TABLE",
                 "engine": "InnoDB",
                 "collation": "utf8mb4_nopad_bin",
                 "comment": "",
                 "columns": [
                   {
-                    "name": "token_id",
-                    "table_name": "token_grants",
+                    "name": "code_hash",
+                    "table_name": "auth_codes",
                     "position": 1,
+                    "column_type": "binary(32)",
+                    "data_type": "binary",
+                    "precision": null,
+                    "scale": null,
+                    "length": 32,
+                    "unsigned": false,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "user_id",
+                    "table_name": "auth_codes",
+                    "position": 2,
                     "column_type": "mediumint(8) unsigned",
                     "data_type": "mediumint",
                     "precision": 8,
@@ -3242,12 +4098,346 @@
                     "on_update": null
                   },
                   {
-                    "name": "project_id",
-                    "table_name": "token_grants",
-                    "position": 2,
+                    "name": "kind",
+                    "table_name": "auth_codes",
+                    "position": 3,
+                    "column_type": "enum('login','setup-token')",
+                    "data_type": "enum",
+                    "precision": null,
+                    "scale": null,
+                    "length": 11,
+                    "unsigned": false,
+                    "charset": "utf8mb4",
+                    "collation": "utf8mb4_nopad_bin",
+                    "values": [
+                      "login",
+                      "setup-token"
+                    ],
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "deviceid",
+                    "table_name": "auth_codes",
+                    "position": 4,
+                    "column_type": "char(24)",
+                    "data_type": "char",
+                    "precision": null,
+                    "scale": null,
+                    "length": 24,
+                    "unsigned": false,
+                    "charset": "ascii",
+                    "collation": "ascii_nopad_bin",
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "code_challenge",
+                    "table_name": "auth_codes",
+                    "position": 5,
+                    "column_type": "char(43)",
+                    "data_type": "char",
+                    "precision": null,
+                    "scale": null,
+                    "length": 43,
+                    "unsigned": false,
+                    "charset": "ascii",
+                    "collation": "ascii_nopad_bin",
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "redirect_port",
+                    "table_name": "auth_codes",
+                    "position": 6,
                     "column_type": "smallint(5) unsigned",
                     "data_type": "smallint",
                     "precision": 5,
+                    "scale": 0,
+                    "length": null,
+                    "unsigned": true,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": true,
+                    "default": {
+                      "kind": "null"
+                    },
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "createddt",
+                    "table_name": "auth_codes",
+                    "position": 7,
+                    "column_type": "datetime",
+                    "data_type": "datetime",
+                    "precision": 0,
+                    "scale": null,
+                    "length": null,
+                    "unsigned": false,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "expiresdt",
+                    "table_name": "auth_codes",
+                    "position": 8,
+                    "column_type": "datetime",
+                    "data_type": "datetime",
+                    "precision": 0,
+                    "scale": null,
+                    "length": null,
+                    "unsigned": false,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "used",
+                    "table_name": "auth_codes",
+                    "position": 9,
+                    "column_type": "tinyint(3) unsigned",
+                    "data_type": "tinyint",
+                    "precision": 3,
+                    "scale": 0,
+                    "length": null,
+                    "unsigned": true,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": {
+                      "kind": "literal",
+                      "value": "0"
+                    },
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "token_id",
+                    "table_name": "auth_codes",
+                    "position": 10,
+                    "column_type": "mediumint(8) unsigned",
+                    "data_type": "mediumint",
+                    "precision": 8,
+                    "scale": 0,
+                    "length": null,
+                    "unsigned": true,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": true,
+                    "default": {
+                      "kind": "null"
+                    },
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  }
+                ],
+                "indexes": [
+                  {
+                    "name": "PRIMARY",
+                    "unique": true,
+                    "columns": [
+                      {
+                        "name": "code_hash",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  },
+                  {
+                    "name": "ix_auth_codes_expires",
+                    "unique": false,
+                    "columns": [
+                      {
+                        "name": "expiresdt",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  },
+                  {
+                    "name": "ix_auth_codes_token",
+                    "unique": false,
+                    "columns": [
+                      {
+                        "name": "token_id",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  },
+                  {
+                    "name": "ix_auth_codes_user",
+                    "unique": false,
+                    "columns": [
+                      {
+                        "name": "user_id",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  }
+                ],
+                "primary_key": {
+                  "name": "PRIMARY",
+                  "unique": true,
+                  "columns": [
+                    {
+                      "name": "code_hash",
+                      "direction": "A",
+                      "prefix_length": null
+                    }
+                  ],
+                  "type": "BTREE",
+                  "comment": "",
+                  "ignored": false
+                },
+                "foreign_keys": [
+                  "tokens",
+                  "users"
+                ],
+                "referenced_by": [],
+                "triggers": [],
+                "check_constraints": [
+                  {
+                    "name": "ck_auth_codes_challenge",
+                    "level": "Table",
+                    "clause": "`code_challenge` regexp '(?-i)(?s)^[A-Za-z0-9_-]{43}(?!.)'"
+                  },
+                  {
+                    "name": "ck_auth_codes_deviceid",
+                    "level": "Table",
+                    "clause": "`deviceid` regexp '(?-i)(?s)^[A-Za-z0-9]{24}(?!.)'"
+                  },
+                  {
+                    "name": "ck_auth_codes_expiry",
+                    "level": "Table",
+                    "clause": "`expiresdt` > `createddt`"
+                  },
+                  {
+                    "name": "ck_auth_codes_port",
+                    "level": "Table",
+                    "clause": "`redirect_port` is null or `redirect_port` > 0"
+                  },
+                  {
+                    "name": "ck_auth_codes_token",
+                    "level": "Table",
+                    "clause": "`used` = 0 and `token_id` is null or `used` = 1 and `token_id` is not null"
+                  },
+                  {
+                    "name": "ck_auth_codes_used",
+                    "level": "Table",
+                    "clause": "`used` in (0,1)"
+                  }
+                ]
+              },
+              "key": {
+                "name": "fk_auth_codes_token",
+                "columns": [
+                  {
+                    "column": "token_id",
+                    "referenced_column": "id"
+                  }
+                ],
+                "referenced_table": "tokens",
+                "referenced_key": "PRIMARY",
+                "match_option": "NONE",
+                "on_update": "RESTRICT",
+                "on_delete": "RESTRICT"
+              }
+            },
+            {
+              "table": {
+                "name": "refresh_credentials",
+                "table_type": "BASE TABLE",
+                "engine": "InnoDB",
+                "collation": "utf8mb4_nopad_bin",
+                "comment": "",
+                "columns": [
+                  {
+                    "name": "id",
+                    "table_name": "refresh_credentials",
+                    "position": 1,
+                    "column_type": "int(10) unsigned",
+                    "data_type": "int",
+                    "precision": 10,
+                    "scale": 0,
+                    "length": null,
+                    "unsigned": true,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": true,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "token_id",
+                    "table_name": "refresh_credentials",
+                    "position": 2,
+                    "column_type": "mediumint(8) unsigned",
+                    "data_type": "mediumint",
+                    "precision": 8,
                     "scale": 0,
                     "length": null,
                     "unsigned": true,
@@ -3263,23 +4453,65 @@
                     "on_update": null
                   },
                   {
-                    "name": "level",
-                    "table_name": "token_grants",
+                    "name": "secret_hash",
+                    "table_name": "refresh_credentials",
                     "position": 3,
-                    "column_type": "enum('read','read+write')",
-                    "data_type": "enum",
+                    "column_type": "binary(32)",
+                    "data_type": "binary",
                     "precision": null,
                     "scale": null,
-                    "length": 10,
+                    "length": 32,
                     "unsigned": false,
-                    "charset": "utf8mb4",
-                    "collation": "utf8mb4_nopad_bin",
-                    "values": [
-                      "read",
-                      "read+write"
-                    ],
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
                     "nullable": false,
                     "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "issueddt",
+                    "table_name": "refresh_credentials",
+                    "position": 4,
+                    "column_type": "datetime",
+                    "data_type": "datetime",
+                    "precision": 0,
+                    "scale": null,
+                    "length": null,
+                    "unsigned": false,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "replaced",
+                    "table_name": "refresh_credentials",
+                    "position": 5,
+                    "column_type": "tinyint(3) unsigned",
+                    "data_type": "tinyint",
+                    "precision": 3,
+                    "scale": 0,
+                    "length": null,
+                    "unsigned": true,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": {
+                      "kind": "literal",
+                      "value": "0"
+                    },
                     "comment": "",
                     "auto_increment": false,
                     "invisible": false,
@@ -3293,12 +4525,7 @@
                     "unique": true,
                     "columns": [
                       {
-                        "name": "token_id",
-                        "direction": "A",
-                        "prefix_length": null
-                      },
-                      {
-                        "name": "project_id",
+                        "name": "id",
                         "direction": "A",
                         "prefix_length": null
                       }
@@ -3308,11 +4535,25 @@
                     "ignored": false
                   },
                   {
-                    "name": "ix_token_grants_project",
+                    "name": "ix_refresh_credentials_token",
                     "unique": false,
                     "columns": [
                       {
-                        "name": "project_id",
+                        "name": "token_id",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  },
+                  {
+                    "name": "uq_refresh_credentials_hash",
+                    "unique": true,
+                    "columns": [
+                      {
+                        "name": "secret_hash",
                         "direction": "A",
                         "prefix_length": null
                       }
@@ -3327,12 +4568,7 @@
                   "unique": true,
                   "columns": [
                     {
-                      "name": "token_id",
-                      "direction": "A",
-                      "prefix_length": null
-                    },
-                    {
-                      "name": "project_id",
+                      "name": "id",
                       "direction": "A",
                       "prefix_length": null
                     }
@@ -3342,15 +4578,20 @@
                   "ignored": false
                 },
                 "foreign_keys": [
-                  "projects",
                   "tokens"
                 ],
                 "referenced_by": [],
                 "triggers": [],
-                "check_constraints": []
+                "check_constraints": [
+                  {
+                    "name": "ck_refresh_credentials_replaced",
+                    "level": "Table",
+                    "clause": "`replaced` in (0,1)"
+                  }
+                ]
               },
               "key": {
-                "name": "fk_token_grants_token",
+                "name": "fk_refresh_credentials_token",
                 "columns": [
                   {
                     "column": "token_id",
@@ -3361,7 +4602,7 @@
                 "referenced_key": "PRIMARY",
                 "match_option": "NONE",
                 "on_update": "RESTRICT",
-                "on_delete": "CASCADE"
+                "on_delete": "RESTRICT"
               }
             }
           ],
@@ -3376,6 +4617,11 @@
               "name": "ck_tokens_expiry",
               "level": "Table",
               "clause": "`expiresdt` > `issueddt`"
+            },
+            {
+              "name": "ck_tokens_refreshed",
+              "level": "Table",
+              "clause": "`refresheddt` >= `issueddt`"
             },
             {
               "name": "ck_tokens_revoked",
@@ -3620,6 +4866,361 @@
           },
           "foreign_keys": [],
           "referenced_by": [
+            {
+              "table": {
+                "name": "auth_codes",
+                "table_type": "BASE TABLE",
+                "engine": "InnoDB",
+                "collation": "utf8mb4_nopad_bin",
+                "comment": "",
+                "columns": [
+                  {
+                    "name": "code_hash",
+                    "table_name": "auth_codes",
+                    "position": 1,
+                    "column_type": "binary(32)",
+                    "data_type": "binary",
+                    "precision": null,
+                    "scale": null,
+                    "length": 32,
+                    "unsigned": false,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "user_id",
+                    "table_name": "auth_codes",
+                    "position": 2,
+                    "column_type": "mediumint(8) unsigned",
+                    "data_type": "mediumint",
+                    "precision": 8,
+                    "scale": 0,
+                    "length": null,
+                    "unsigned": true,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "kind",
+                    "table_name": "auth_codes",
+                    "position": 3,
+                    "column_type": "enum('login','setup-token')",
+                    "data_type": "enum",
+                    "precision": null,
+                    "scale": null,
+                    "length": 11,
+                    "unsigned": false,
+                    "charset": "utf8mb4",
+                    "collation": "utf8mb4_nopad_bin",
+                    "values": [
+                      "login",
+                      "setup-token"
+                    ],
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "deviceid",
+                    "table_name": "auth_codes",
+                    "position": 4,
+                    "column_type": "char(24)",
+                    "data_type": "char",
+                    "precision": null,
+                    "scale": null,
+                    "length": 24,
+                    "unsigned": false,
+                    "charset": "ascii",
+                    "collation": "ascii_nopad_bin",
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "code_challenge",
+                    "table_name": "auth_codes",
+                    "position": 5,
+                    "column_type": "char(43)",
+                    "data_type": "char",
+                    "precision": null,
+                    "scale": null,
+                    "length": 43,
+                    "unsigned": false,
+                    "charset": "ascii",
+                    "collation": "ascii_nopad_bin",
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "redirect_port",
+                    "table_name": "auth_codes",
+                    "position": 6,
+                    "column_type": "smallint(5) unsigned",
+                    "data_type": "smallint",
+                    "precision": 5,
+                    "scale": 0,
+                    "length": null,
+                    "unsigned": true,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": true,
+                    "default": {
+                      "kind": "null"
+                    },
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "createddt",
+                    "table_name": "auth_codes",
+                    "position": 7,
+                    "column_type": "datetime",
+                    "data_type": "datetime",
+                    "precision": 0,
+                    "scale": null,
+                    "length": null,
+                    "unsigned": false,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "expiresdt",
+                    "table_name": "auth_codes",
+                    "position": 8,
+                    "column_type": "datetime",
+                    "data_type": "datetime",
+                    "precision": 0,
+                    "scale": null,
+                    "length": null,
+                    "unsigned": false,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "used",
+                    "table_name": "auth_codes",
+                    "position": 9,
+                    "column_type": "tinyint(3) unsigned",
+                    "data_type": "tinyint",
+                    "precision": 3,
+                    "scale": 0,
+                    "length": null,
+                    "unsigned": true,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": {
+                      "kind": "literal",
+                      "value": "0"
+                    },
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "token_id",
+                    "table_name": "auth_codes",
+                    "position": 10,
+                    "column_type": "mediumint(8) unsigned",
+                    "data_type": "mediumint",
+                    "precision": 8,
+                    "scale": 0,
+                    "length": null,
+                    "unsigned": true,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": true,
+                    "default": {
+                      "kind": "null"
+                    },
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  }
+                ],
+                "indexes": [
+                  {
+                    "name": "PRIMARY",
+                    "unique": true,
+                    "columns": [
+                      {
+                        "name": "code_hash",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  },
+                  {
+                    "name": "ix_auth_codes_expires",
+                    "unique": false,
+                    "columns": [
+                      {
+                        "name": "expiresdt",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  },
+                  {
+                    "name": "ix_auth_codes_token",
+                    "unique": false,
+                    "columns": [
+                      {
+                        "name": "token_id",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  },
+                  {
+                    "name": "ix_auth_codes_user",
+                    "unique": false,
+                    "columns": [
+                      {
+                        "name": "user_id",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  }
+                ],
+                "primary_key": {
+                  "name": "PRIMARY",
+                  "unique": true,
+                  "columns": [
+                    {
+                      "name": "code_hash",
+                      "direction": "A",
+                      "prefix_length": null
+                    }
+                  ],
+                  "type": "BTREE",
+                  "comment": "",
+                  "ignored": false
+                },
+                "foreign_keys": [
+                  "tokens",
+                  "users"
+                ],
+                "referenced_by": [],
+                "triggers": [],
+                "check_constraints": [
+                  {
+                    "name": "ck_auth_codes_challenge",
+                    "level": "Table",
+                    "clause": "`code_challenge` regexp '(?-i)(?s)^[A-Za-z0-9_-]{43}(?!.)'"
+                  },
+                  {
+                    "name": "ck_auth_codes_deviceid",
+                    "level": "Table",
+                    "clause": "`deviceid` regexp '(?-i)(?s)^[A-Za-z0-9]{24}(?!.)'"
+                  },
+                  {
+                    "name": "ck_auth_codes_expiry",
+                    "level": "Table",
+                    "clause": "`expiresdt` > `createddt`"
+                  },
+                  {
+                    "name": "ck_auth_codes_port",
+                    "level": "Table",
+                    "clause": "`redirect_port` is null or `redirect_port` > 0"
+                  },
+                  {
+                    "name": "ck_auth_codes_token",
+                    "level": "Table",
+                    "clause": "`used` = 0 and `token_id` is null or `used` = 1 and `token_id` is not null"
+                  },
+                  {
+                    "name": "ck_auth_codes_used",
+                    "level": "Table",
+                    "clause": "`used` in (0,1)"
+                  }
+                ]
+              },
+              "key": {
+                "name": "fk_auth_codes_user",
+                "columns": [
+                  {
+                    "column": "user_id",
+                    "referenced_column": "id"
+                  }
+                ],
+                "referenced_table": "users",
+                "referenced_key": "PRIMARY",
+                "match_option": "NONE",
+                "on_update": "RESTRICT",
+                "on_delete": "RESTRICT"
+              }
+            },
             {
               "table": {
                 "name": "project_roles",
@@ -4068,9 +5669,33 @@
                     "on_update": null
                   },
                   {
-                    "name": "secret_hash",
+                    "name": "kind",
                     "table_name": "tokens",
                     "position": 3,
+                    "column_type": "enum('login','setup-token')",
+                    "data_type": "enum",
+                    "precision": null,
+                    "scale": null,
+                    "length": 11,
+                    "unsigned": false,
+                    "charset": "utf8mb4",
+                    "collation": "utf8mb4_nopad_bin",
+                    "values": [
+                      "login",
+                      "setup-token"
+                    ],
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "access_hash",
+                    "table_name": "tokens",
+                    "position": 4,
                     "column_type": "binary(32)",
                     "data_type": "binary",
                     "precision": null,
@@ -4089,28 +5714,7 @@
                     "on_update": null
                   },
                   {
-                    "name": "deviceid",
-                    "table_name": "tokens",
-                    "position": 4,
-                    "column_type": "char(24)",
-                    "data_type": "char",
-                    "precision": null,
-                    "scale": null,
-                    "length": 24,
-                    "unsigned": false,
-                    "charset": "ascii",
-                    "collation": "ascii_nopad_bin",
-                    "values": null,
-                    "nullable": false,
-                    "default": null,
-                    "comment": "",
-                    "auto_increment": false,
-                    "invisible": false,
-                    "generated": null,
-                    "on_update": null
-                  },
-                  {
-                    "name": "issueddt",
+                    "name": "access_expiresdt",
                     "table_name": "tokens",
                     "position": 5,
                     "column_type": "datetime",
@@ -4131,9 +5735,72 @@
                     "on_update": null
                   },
                   {
-                    "name": "expiresdt",
+                    "name": "deviceid",
                     "table_name": "tokens",
                     "position": 6,
+                    "column_type": "char(24)",
+                    "data_type": "char",
+                    "precision": null,
+                    "scale": null,
+                    "length": 24,
+                    "unsigned": false,
+                    "charset": "ascii",
+                    "collation": "ascii_nopad_bin",
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "issueddt",
+                    "table_name": "tokens",
+                    "position": 7,
+                    "column_type": "datetime",
+                    "data_type": "datetime",
+                    "precision": 0,
+                    "scale": null,
+                    "length": null,
+                    "unsigned": false,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "refresheddt",
+                    "table_name": "tokens",
+                    "position": 8,
+                    "column_type": "datetime",
+                    "data_type": "datetime",
+                    "precision": 0,
+                    "scale": null,
+                    "length": null,
+                    "unsigned": false,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": false,
+                    "default": null,
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "expiresdt",
+                    "table_name": "tokens",
+                    "position": 9,
                     "column_type": "datetime",
                     "data_type": "datetime",
                     "precision": 0,
@@ -4154,7 +5821,7 @@
                   {
                     "name": "revoked",
                     "table_name": "tokens",
-                    "position": 7,
+                    "position": 10,
                     "column_type": "tinyint(3) unsigned",
                     "data_type": "tinyint",
                     "precision": 3,
@@ -4206,11 +5873,11 @@
                     "ignored": false
                   },
                   {
-                    "name": "uq_tokens_secret_hash",
+                    "name": "uq_tokens_access_hash",
                     "unique": true,
                     "columns": [
                       {
-                        "name": "secret_hash",
+                        "name": "access_hash",
                         "direction": "A",
                         "prefix_length": null
                       }
@@ -4238,7 +5905,8 @@
                   "users"
                 ],
                 "referenced_by": [
-                  "token_grants"
+                  "auth_codes",
+                  "refresh_credentials"
                 ],
                 "triggers": [],
                 "check_constraints": [
@@ -4251,6 +5919,11 @@
                     "name": "ck_tokens_expiry",
                     "level": "Table",
                     "clause": "`expiresdt` > `issueddt`"
+                  },
+                  {
+                    "name": "ck_tokens_refreshed",
+                    "level": "Table",
+                    "clause": "`refresheddt` >= `issueddt`"
                   },
                   {
                     "name": "ck_tokens_revoked",

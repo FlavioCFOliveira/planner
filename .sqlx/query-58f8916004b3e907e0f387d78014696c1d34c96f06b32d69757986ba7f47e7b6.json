@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "DELETE FROM `planner`.`auth_codes` WHERE `expiresdt` <= ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "58f8916004b3e907e0f387d78014696c1d34c96f06b32d69757986ba7f47e7b6"
+}

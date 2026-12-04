@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "INSERT INTO `planner`.`auth_codes` (`code_hash`, `user_id`, `kind`, `deviceid`, `code_challenge`, `redirect_port`, `createddt`, `expiresdt`, `used`, `token_id`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 10
+    },
+    "nullable": []
+  },
+  "hash": "d34b17cf7203523de5581dba1f84353092577b7e6b4d6527ef26cf3cb25bb9a0"
+}

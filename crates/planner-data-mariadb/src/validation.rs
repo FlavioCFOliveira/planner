@@ -439,8 +439,51 @@ fn is_tag_token(text: &str) -> bool {
 pub(crate) mod central_checks {
     use super::{holds, is_cli_device_id};
     use crate::repositories::base::central::{
-        audit_log, projects, schema_version, sessions, tokens, users,
+        audit_log, auth_codes, projects, schema_version, sessions, tokens, users,
     };
+
+    /// `ck_auth_codes_deviceid`: `deviceid REGEXP '^[A-Za-z0-9]{24}$'`.
+    pub(crate) fn ck_auth_codes_deviceid(
+        row: &auth_codes::CheckRow<'_>,
+    ) -> Result<(), &'static str> {
+        holds(is_cli_device_id(row.deviceid), "deviceid")
+    }
+
+    /// `ck_auth_codes_challenge`: `code_challenge REGEXP '^[A-Za-z0-9_-]{43}$'`.
+    pub(crate) fn ck_auth_codes_challenge(
+        row: &auth_codes::CheckRow<'_>,
+    ) -> Result<(), &'static str> {
+        holds(
+            row.code_challenge.len() == 43
+                && row
+                    .code_challenge
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'),
+            "code_challenge",
+        )
+    }
+
+    /// `ck_auth_codes_port`: `redirect_port IS NULL OR redirect_port > 0`.
+    pub(crate) fn ck_auth_codes_port(row: &auth_codes::CheckRow<'_>) -> Result<(), &'static str> {
+        holds(
+            row.redirect_port.is_none_or(|port| port > 0),
+            "redirect_port",
+        )
+    }
+
+    /// `ck_auth_codes_expiry`: `expiresdt > createddt`.
+    pub(crate) fn ck_auth_codes_expiry(row: &auth_codes::CheckRow<'_>) -> Result<(), &'static str> {
+        holds(row.expiresdt > row.createddt, "expiresdt")
+    }
+
+    /// `ck_auth_codes_token`: `(used = 0 AND token_id IS NULL) OR (used = 1 AND token_id IS
+    /// NOT NULL)`.
+    pub(crate) fn ck_auth_codes_token(row: &auth_codes::CheckRow<'_>) -> Result<(), &'static str> {
+        holds(
+            (row.used == 0 && row.token_id.is_none()) || (row.used == 1 && row.token_id.is_some()),
+            "token_id",
+        )
+    }
 
     /// `ck_audit_log_deviceid`: `deviceid = 'GUI' OR deviceid REGEXP '^[A-Za-z0-9]{24}$'`.
     pub(crate) fn ck_audit_log_deviceid(row: &audit_log::CheckRow<'_>) -> Result<(), &'static str> {
@@ -481,6 +524,11 @@ pub(crate) mod central_checks {
     /// `ck_tokens_expiry`: `expiresdt > issueddt`.
     pub(crate) fn ck_tokens_expiry(row: &tokens::CheckRow<'_>) -> Result<(), &'static str> {
         holds(row.expiresdt > row.issueddt, "expiresdt")
+    }
+
+    /// `ck_tokens_refreshed`: `refresheddt >= issueddt`.
+    pub(crate) fn ck_tokens_refreshed(row: &tokens::CheckRow<'_>) -> Result<(), &'static str> {
+        holds(row.refresheddt >= row.issueddt, "refresheddt")
     }
 
     /// `ck_users_idp_subject`: `idp_subject <> '' AND idp_subject NOT REGEXP
@@ -678,12 +726,13 @@ mod tests {
             names,
             [
                 "audit_log",
+                "auth_codes",
                 "project_roles",
                 "projects",
+                "refresh_credentials",
                 "schema_migrations",
                 "schema_version",
                 "sessions",
-                "token_grants",
                 "tokens",
                 "users",
             ]
@@ -743,7 +792,11 @@ mod tests {
         assert_eq!(central::USERS.row_checks, ["ck_users_idp_subject"]);
         assert_eq!(
             central::TOKENS.row_checks,
-            ["ck_tokens_deviceid", "ck_tokens_expiry"]
+            [
+                "ck_tokens_deviceid",
+                "ck_tokens_expiry",
+                "ck_tokens_refreshed"
+            ]
         );
         assert_eq!(
             project::WORK_ITEMS.row_checks,

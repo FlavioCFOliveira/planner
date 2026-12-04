@@ -18,17 +18,17 @@ use std::fmt;
 use time::Duration;
 
 use crate::enums::{
-    AuditAction, BoardColumnKind, CommentKind, ProjectState, Role, SprintState, TokenLevel,
+    AuditAction, BoardColumnKind, CommentKind, ProjectState, Role, SprintState, TokenKind,
     WorkItemKind,
 };
 use crate::ids::{
-    AuditEntryId, BoardColumnId, BoardId, CommentId, ProjectId, ProjectRoleId, ReleaseId, SprintId,
-    TagId, TokenId, UserId, WorkItemId,
+    AuditEntryId, BoardColumnId, BoardId, CommentId, ProjectId, ProjectRoleId, RefreshCredentialId,
+    ReleaseId, SprintId, TagId, TokenId, UserId, WorkItemId,
 };
 use crate::time::{UtcDate, UtcDateTime};
 use crate::values::{
-    CliDeviceId, Color, DeviceId, Email, ExpiryDays, IdpSubject, LongText, Name64, Name200,
-    PhotoKey, ProjectName, SessionIdHash, TagName, TagValue, Title, TokenSecretHash,
+    CliDeviceId, Color, CredentialHash, DeviceId, Email, IdpSubject, LongText, Name64, Name200,
+    PhotoKey, PkceChallenge, ProjectName, RedirectTarget, SessionIdHash, TagName, TagValue, Title,
 };
 
 /// Maximum number of tag columns of a board (FR-KBN-024).
@@ -105,16 +105,28 @@ pub enum EntityError {
         /// State the change asked for.
         to: ProjectState,
     },
-    /// A token issued without any grant (DM6).
-    TokenWithoutGrant,
-    /// Two grants of one token for the same project (FR-AUTH-006).
-    TokenDuplicateGrant(ProjectId),
-    /// Technical guard, not a functional rule: `issueddt` plus the expiry days is past the
-    /// largest representable [`UtcDateTime`]. With 1–365 days it cannot occur in practice;
-    /// [`EntityError::requirement`] is `None` and the business layer maps it to `INTERNAL`.
+    /// Technical guard, not a functional rule: a date-time plus a token, credential or login
+    /// code lifetime is past the largest representable [`UtcDateTime`]. It cannot occur in
+    /// practice; [`EntityError::requirement`] is `None` and the business layer maps it to
+    /// `INTERNAL`.
     TokenExpiryOutOfRange,
     /// Revoking a token that is already revoked (FR-AUTH-028).
     TokenAlreadyRevoked,
+    /// Refreshing a setup token, which has no refresh credential (FR-AUTH-059).
+    TokenNotRefreshable,
+    /// Refreshing a revoked token (FR-AUTH-040).
+    TokenRefreshRevoked,
+    /// Refreshing a token whose current refresh credential has expired (FR-AUTH-026).
+    TokenRefreshExpired,
+    /// Replacing a refresh credential that is already replaced (FR-AUTH-039).
+    RefreshCredentialReplaced,
+    /// Redeeming a login code that has already completed a login (FR-AUTH-052).
+    AuthCodeUsed,
+    /// Redeeming a login code 10 minutes or more after its display (FR-AUTH-052).
+    AuthCodeExpired,
+    /// Recording the token of a login code that is not redeemed, or whose token is already
+    /// recorded (FR-AUTH-052).
+    AuthCodeTokenNotRecordable,
     /// A session touched at a date-time earlier than its creation (SE2).
     SessionTouchBeforeCreation,
 }
@@ -153,9 +165,14 @@ impl EntityError {
                 ..
             } => "FR-PRJ-009",
             Self::ProjectInvalidTransition { .. } => "DM2",
-            Self::TokenWithoutGrant => "DM6",
-            Self::TokenDuplicateGrant(_) => "FR-AUTH-006",
             Self::TokenAlreadyRevoked => "FR-AUTH-028",
+            Self::TokenNotRefreshable => "FR-AUTH-059",
+            Self::TokenRefreshRevoked => "FR-AUTH-040",
+            Self::TokenRefreshExpired => "FR-AUTH-026",
+            Self::RefreshCredentialReplaced => "FR-AUTH-039",
+            Self::AuthCodeUsed | Self::AuthCodeExpired | Self::AuthCodeTokenNotRecordable => {
+                "FR-AUTH-052"
+            }
             Self::SessionTouchBeforeCreation => "SE2",
         })
     }
@@ -245,12 +262,19 @@ impl fmt::Display for EntityError {
                 from.as_db_str(),
                 to.as_db_str()
             )?,
-            Self::TokenWithoutGrant => f.write_str("token has no grant")?,
-            Self::TokenDuplicateGrant(project) => {
-                write!(f, "token has two grants for project {}", project.get())?;
-            }
             Self::TokenExpiryOutOfRange => f.write_str("token expiry is out of range")?,
             Self::TokenAlreadyRevoked => f.write_str("token is already revoked")?,
+            Self::TokenNotRefreshable => f.write_str("a setup token cannot be refreshed")?,
+            Self::TokenRefreshRevoked => f.write_str("a revoked token cannot be refreshed")?,
+            Self::TokenRefreshExpired => f.write_str("the refresh credential has expired")?,
+            Self::RefreshCredentialReplaced => {
+                f.write_str("the refresh credential is already replaced")?;
+            }
+            Self::AuthCodeUsed => f.write_str("the login code was already used")?,
+            Self::AuthCodeExpired => f.write_str("the login code has expired")?,
+            Self::AuthCodeTokenNotRecordable => {
+                f.write_str("the login code's token cannot be recorded")?;
+            }
             Self::SessionTouchBeforeCreation => {
                 f.write_str("session touched before its creation")?;
             }
@@ -2189,104 +2213,90 @@ impl ProjectRole {
     }
 }
 
-/// The access level a token grants on one project (FR-AUTH-006).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TokenGrant {
-    /// Project.
-    pub project: ProjectId,
-    /// Level.
-    pub level: TokenLevel,
+/// The validity of the access credential of a `login` token: 8 hours from its issue
+/// (FR-AUTH-002; security.md SE10).
+pub const ACCESS_LIFETIME: Duration = Duration::hours(8);
+
+/// The validity of a refresh credential: 30 days from its issue, so a `login` token expires
+/// 30 days after its last use (FR-AUTH-026; security.md SE10).
+pub const REFRESH_LIFETIME: Duration = Duration::days(30);
+
+/// The validity of a setup token: 365 days from its creation (FR-AUTH-059; security.md SE10).
+pub const SETUP_LIFETIME: Duration = Duration::days(365);
+
+/// The validity of a login code: 10 minutes from its display (FR-AUTH-052; security.md SE10).
+pub const LOGIN_CODE_LIFETIME: Duration = Duration::minutes(10);
+
+/// How long a replaced refresh credential is kept after its issue before the hourly purge
+/// deletes it (FR-AUTH-070).
+pub const REPLACED_REFRESH_RETENTION: Duration = Duration::days(30);
+
+/// `at` plus `lifetime`, refused past the largest representable [`UtcDateTime`]
+/// ([`EntityError::TokenExpiryOutOfRange`], a technical guard). A whole number of seconds
+/// keeps the value in whole seconds, so `from_whole_seconds` accepts it.
+fn after(at: UtcDateTime, lifetime: Duration) -> Result<UtcDateTime, EntityError> {
+    at.get()
+        .checked_add(lifetime)
+        .and_then(UtcDateTime::from_whole_seconds)
+        .ok_or(EntityError::TokenExpiryOutOfRange)
 }
 
-/// Key of a `token_grants` row (R3).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct TokenGrantKey {
-    /// The token; column `token_id`.
-    pub token: TokenId,
-    /// The project; column `project_id`.
-    pub project: ProjectId,
-}
-
-/// A `token_grants` row not yet stored, from [`NewToken::grants`] (DM3).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct NewTokenGrant {
-    token: TokenId,
-    project: ProjectId,
-    level: TokenLevel,
-}
-
-impl NewTokenGrant {
-    /// The token; column `token_id`.
-    #[must_use]
-    pub const fn token(&self) -> TokenId {
-        self.token
-    }
-
-    /// The project; column `project_id`.
-    #[must_use]
-    pub const fn project(&self) -> ProjectId {
-        self.project
-    }
-
-    /// The level; column `level`.
-    #[must_use]
-    pub const fn level(&self) -> TokenLevel {
-        self.level
-    }
-}
-
-/// A token not yet stored: the [`Token`] without its id (DM3), built by [`NewToken::issue`].
+/// A token not yet stored: the [`Token`] without its id (DM3), built by [`NewToken::login`]
+/// or [`NewToken::setup`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewToken {
     user: UserId,
-    secret_hash: TokenSecretHash,
+    kind: TokenKind,
     deviceid: CliDeviceId,
+    access_hash: CredentialHash,
+    access_expiresdt: UtcDateTime,
     issueddt: UtcDateTime,
+    refresheddt: UtcDateTime,
     expiresdt: UtcDateTime,
-    grants: Vec<TokenGrant>,
 }
 
 impl NewToken {
-    /// Issues a token: `issueddt` is the UTC date-time of issue, `expiresdt` = `issueddt` +
-    /// `expiry` (FR-AUTH-002, FR-AUTH-003), not revoked; `grants` are fixed from now on
-    /// (FR-AUTH-007). A `GUI` device is unrepresentable (FR-AUTH-023).
-    ///
-    /// Refuses an empty `grants` (DM6) and two grants for one project (FR-AUTH-006). Technical
-    /// guard, not a functional rule: refuses `issueddt` + `expiry` past the largest
-    /// representable [`UtcDateTime`] ([`EntityError::TokenExpiryOutOfRange`], mapped to
-    /// `INTERNAL`); with 1–365 days this cannot occur in practice.
-    pub fn issue(
+    /// A token of kind `login` created by a login at `at`: `issueddt` = `refresheddt` = `at`,
+    /// `access_expiresdt` = `at` + 8 h, `expiresdt` = `at` + 30 days, not revoked
+    /// (FR-AUTH-002, FR-AUTH-009, FR-AUTH-025, FR-AUTH-026, FR-AUTH-049). The business layer
+    /// creates its first refresh credential in the same transaction. A `GUI` device is
+    /// unrepresentable (FR-AUTH-023).
+    pub fn login(
         user: UserId,
-        secret_hash: TokenSecretHash,
         deviceid: CliDeviceId,
-        issueddt: UtcDateTime,
-        expiry: ExpiryDays,
-        grants: Vec<TokenGrant>,
+        access_hash: CredentialHash,
+        at: UtcDateTime,
     ) -> Result<Self, EntityError> {
-        if grants.is_empty() {
-            return Err(EntityError::TokenWithoutGrant);
-        }
-        for (i, grant) in grants.iter().enumerate() {
-            let repeated = grants
-                .get(..i)
-                .is_some_and(|seen| seen.iter().any(|g| g.project == grant.project));
-            if repeated {
-                return Err(EntityError::TokenDuplicateGrant(grant.project));
-            }
-        }
-        // Adding whole days keeps the value in whole seconds, so `from_whole_seconds` accepts it.
-        let expiresdt = issueddt
-            .get()
-            .checked_add(Duration::days(i64::from(expiry.get())))
-            .and_then(UtcDateTime::from_whole_seconds)
-            .ok_or(EntityError::TokenExpiryOutOfRange)?;
         Ok(Self {
             user,
-            secret_hash,
+            kind: TokenKind::Login,
             deviceid,
-            issueddt,
+            access_hash,
+            access_expiresdt: after(at, ACCESS_LIFETIME)?,
+            issueddt: at,
+            refresheddt: at,
+            expiresdt: after(at, REFRESH_LIFETIME)?,
+        })
+    }
+
+    /// A setup token created by a login at `at`: `issueddt` = `refresheddt` = `at`,
+    /// `access_expiresdt` = `expiresdt` = `at` + 365 days (FR-AUTH-058, FR-AUTH-059).
+    pub fn setup(
+        user: UserId,
+        deviceid: CliDeviceId,
+        access_hash: CredentialHash,
+        at: UtcDateTime,
+    ) -> Result<Self, EntityError> {
+        let expiresdt = after(at, SETUP_LIFETIME)?;
+        Ok(Self {
+            user,
+            kind: TokenKind::SetupToken,
+            deviceid,
+            access_hash,
+            access_expiresdt: expiresdt,
+            issueddt: at,
+            refresheddt: at,
             expiresdt,
-            grants,
         })
     }
 
@@ -2296,10 +2306,10 @@ impl NewToken {
         self.user
     }
 
-    /// SHA-256 of the secret (FR-AUTH-001, NFR-SEC-001).
+    /// The kind (FR-AUTH-062).
     #[must_use]
-    pub const fn secret_hash(&self) -> &TokenSecretHash {
-        &self.secret_hash
+    pub const fn kind(&self) -> TokenKind {
+        self.kind
     }
 
     /// The bound CLI device (FR-AUTH-009, FR-AUTH-023).
@@ -2308,94 +2318,104 @@ impl NewToken {
         &self.deviceid
     }
 
-    /// Issue date-time (UTC).
+    /// SHA-256 of the access credential or of the setup token (NFR-SEC-001).
+    #[must_use]
+    pub const fn access_hash(&self) -> &CredentialHash {
+        &self.access_hash
+    }
+
+    /// Expiry of the access credential (UTC).
+    #[must_use]
+    pub const fn access_expiresdt(&self) -> UtcDateTime {
+        self.access_expiresdt
+    }
+
+    /// Creation date-time (UTC, FR-AUTH-025).
     #[must_use]
     pub const fn issueddt(&self) -> UtcDateTime {
         self.issueddt
     }
 
-    /// Expiry date-time (UTC): `issueddt` plus the expiry days.
+    /// Last use (UTC, FR-AUTH-049): the creation.
+    #[must_use]
+    pub const fn refresheddt(&self) -> UtcDateTime {
+        self.refresheddt
+    }
+
+    /// Expiry of the token (UTC, FR-AUTH-026, FR-AUTH-059).
     #[must_use]
     pub const fn expiresdt(&self) -> UtcDateTime {
         self.expiresdt
     }
 
-    /// Whether the token is revoked: always `false` at issue.
+    /// Whether the token is revoked: always `false` at creation.
     #[must_use]
     pub const fn revoked(&self) -> bool {
         false
     }
-
-    /// The grants to create once `create` has returned the token's id `token`: one
-    /// [`NewTokenGrant`] per grant validated by [`NewToken::issue`] (at least one, one per
-    /// project; FR-AUTH-006, FR-AUTH-007). The business layer creates each one.
-    #[must_use]
-    pub fn grants(&self, token: TokenId) -> Vec<NewTokenGrant> {
-        self.grants
-            .iter()
-            .map(|grant| NewTokenGrant {
-                token,
-                project: grant.project,
-                level: grant.level,
-            })
-            .collect()
-    }
 }
 
-/// A CLI token with its grants (cli-authentication.md).
+/// A CLI token of either kind (cli-authentication.md; domain-model.md Token). It carries no
+/// per-project grant: its permissions are the user's roles at each request (FR-AUTH-008).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Token {
     /// Id.
     pub id: TokenId,
     user: UserId,
-    secret_hash: TokenSecretHash,
+    kind: TokenKind,
     deviceid: CliDeviceId,
+    access_hash: CredentialHash,
+    access_expiresdt: UtcDateTime,
     issueddt: UtcDateTime,
+    refresheddt: UtcDateTime,
     expiresdt: UtcDateTime,
     revoked: bool,
-    grants: Vec<TokenGrant>,
 }
 
 impl Token {
-    /// Rebuilds a stored token and its grants from typed values (LA8, DM4). Validates nothing
-    /// beyond the types.
+    /// Rebuilds a stored token from typed values (LA8, DM4). Validates nothing beyond the
+    /// types.
     #[expect(
         clippy::too_many_arguments,
-        reason = "one argument per column of the stored row plus its grants (LA8)"
+        reason = "one argument per column of the stored row (LA8)"
     )]
     #[must_use]
     pub const fn restore(
         id: TokenId,
         user: UserId,
-        secret_hash: TokenSecretHash,
+        kind: TokenKind,
         deviceid: CliDeviceId,
+        access_hash: CredentialHash,
+        access_expiresdt: UtcDateTime,
         issueddt: UtcDateTime,
+        refresheddt: UtcDateTime,
         expiresdt: UtcDateTime,
         revoked: bool,
-        grants: Vec<TokenGrant>,
     ) -> Self {
         Self {
             id,
             user,
-            secret_hash,
+            kind,
             deviceid,
+            access_hash,
+            access_expiresdt,
             issueddt,
+            refresheddt,
             expiresdt,
             revoked,
-            grants,
         }
     }
 
-    /// The owning user.
+    /// The owning user (BR-AUTH-002).
     #[must_use]
     pub const fn user(&self) -> UserId {
         self.user
     }
 
-    /// SHA-256 of the secret (FR-AUTH-001, NFR-SEC-001).
+    /// The kind, never changed (FR-AUTH-062).
     #[must_use]
-    pub const fn secret_hash(&self) -> &TokenSecretHash {
-        &self.secret_hash
+    pub const fn kind(&self) -> TokenKind {
+        self.kind
     }
 
     /// The bound CLI device; a `GUI` token is unrepresentable (FR-AUTH-009, FR-AUTH-023).
@@ -2404,38 +2424,426 @@ impl Token {
         &self.deviceid
     }
 
-    /// Issue date-time (UTC), immutable (FR-AUTH-026).
+    /// SHA-256 of the current access credential, or of the setup token (NFR-SEC-001).
+    #[must_use]
+    pub const fn access_hash(&self) -> &CredentialHash {
+        &self.access_hash
+    }
+
+    /// Expiry of the current access credential (UTC, FR-AUTH-002, FR-AUTH-059).
+    #[must_use]
+    pub const fn access_expiresdt(&self) -> UtcDateTime {
+        self.access_expiresdt
+    }
+
+    /// Creation date-time (UTC), immutable (FR-AUTH-025, FR-AUTH-026).
     #[must_use]
     pub const fn issueddt(&self) -> UtcDateTime {
         self.issueddt
     }
 
-    /// Expiry date-time (UTC): `issueddt` plus the expiry days (FR-AUTH-002, FR-AUTH-003),
-    /// immutable (FR-AUTH-026).
+    /// Last use (UTC): the creation or the latest refresh (FR-AUTH-049).
+    #[must_use]
+    pub const fn refresheddt(&self) -> UtcDateTime {
+        self.refresheddt
+    }
+
+    /// Expiry of the token (UTC): `refresheddt` + 30 days for `login`, `issueddt` + 365 days
+    /// for a setup token (FR-AUTH-026, FR-AUTH-059).
     #[must_use]
     pub const fn expiresdt(&self) -> UtcDateTime {
         self.expiresdt
     }
 
-    /// Whether the token has been revoked (FR-AUTH-004).
+    /// Whether the token has been revoked (FR-AUTH-043).
     #[must_use]
     pub const fn revoked(&self) -> bool {
         self.revoked
     }
 
-    /// The grants, fixed at issue (FR-AUTH-007).
+    /// Whether the token is active at `now`: neither revoked nor expired (FR-AUTH-041). A
+    /// token is expired from the moment `now` reaches its `expiresdt`.
     #[must_use]
-    pub fn grants(&self) -> &[TokenGrant] {
-        &self.grants
+    pub fn is_active(&self, now: UtcDateTime) -> bool {
+        !self.revoked && now < self.expiresdt
     }
 
-    /// Revokes the token (FR-AUTH-004). Refuses a revoked token (FR-AUTH-028); deactivation
+    /// The last use the token list shows: `refresheddt` for a `login` token, none for a setup
+    /// token (FR-AUTH-044).
+    #[must_use]
+    pub const fn last_use(&self) -> Option<UtcDateTime> {
+        match self.kind {
+            TokenKind::Login => Some(self.refresheddt),
+            TokenKind::SetupToken => None,
+        }
+    }
+
+    /// Refreshes a `login` token at `at` with the hash of a new access credential:
+    /// `access_expiresdt` = `at` + 8 h, `refresheddt` = `at`, `expiresdt` = `at` + 30 days
+    /// (FR-AUTH-039, FR-AUTH-049). Refuses a setup token (FR-AUTH-059), a revoked token
+    /// (FR-AUTH-040) and `at` at or after `expiresdt` (FR-AUTH-026).
+    pub fn refresh(
+        &mut self,
+        access_hash: CredentialHash,
+        at: UtcDateTime,
+    ) -> Result<(), EntityError> {
+        if self.kind == TokenKind::SetupToken {
+            return Err(EntityError::TokenNotRefreshable);
+        }
+        if self.revoked {
+            return Err(EntityError::TokenRefreshRevoked);
+        }
+        if at >= self.expiresdt {
+            return Err(EntityError::TokenRefreshExpired);
+        }
+        let access_expiresdt = after(at, ACCESS_LIFETIME)?;
+        let expiresdt = after(at, REFRESH_LIFETIME)?;
+        self.access_hash = access_hash;
+        self.access_expiresdt = access_expiresdt;
+        self.refresheddt = at;
+        self.expiresdt = expiresdt;
+        Ok(())
+    }
+
+    /// Revokes the token (FR-AUTH-043). Refuses a revoked token (FR-AUTH-028); deactivation
     /// revokes only the tokens not yet revoked (FR-IDN-012), so it never meets this refusal.
     pub const fn revoke(&mut self) -> Result<(), EntityError> {
         if self.revoked {
             return Err(EntityError::TokenAlreadyRevoked);
         }
         self.revoked = true;
+        Ok(())
+    }
+}
+
+/// A refresh credential not yet stored (DM3), created with its `login` token and at each
+/// refresh (FR-AUTH-039).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewRefreshCredential {
+    token: TokenId,
+    secret_hash: CredentialHash,
+    issueddt: UtcDateTime,
+}
+
+impl NewRefreshCredential {
+    /// The credential of `token` issued at `at`, not replaced.
+    #[must_use]
+    pub const fn new(token: TokenId, secret_hash: CredentialHash, at: UtcDateTime) -> Self {
+        Self {
+            token,
+            secret_hash,
+            issueddt: at,
+        }
+    }
+
+    /// The token.
+    #[must_use]
+    pub const fn token(&self) -> TokenId {
+        self.token
+    }
+
+    /// SHA-256 of the credential.
+    #[must_use]
+    pub const fn secret_hash(&self) -> &CredentialHash {
+        &self.secret_hash
+    }
+
+    /// Issue date-time (UTC).
+    #[must_use]
+    pub const fn issueddt(&self) -> UtcDateTime {
+        self.issueddt
+    }
+
+    /// Whether the credential is replaced: always `false` at issue.
+    #[must_use]
+    pub const fn replaced(&self) -> bool {
+        false
+    }
+}
+
+/// A refresh credential of a `login` token, current or replaced (FR-AUTH-039, FR-AUTH-053;
+/// database-schema.md `refresh_credentials`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefreshCredential {
+    /// Id.
+    pub id: RefreshCredentialId,
+    token: TokenId,
+    secret_hash: CredentialHash,
+    issueddt: UtcDateTime,
+    replaced: bool,
+}
+
+impl RefreshCredential {
+    /// Rebuilds a stored refresh credential from typed values (LA8, DM4).
+    #[must_use]
+    pub const fn restore(
+        id: RefreshCredentialId,
+        token: TokenId,
+        secret_hash: CredentialHash,
+        issueddt: UtcDateTime,
+        replaced: bool,
+    ) -> Self {
+        Self {
+            id,
+            token,
+            secret_hash,
+            issueddt,
+            replaced,
+        }
+    }
+
+    /// The token.
+    #[must_use]
+    pub const fn token(&self) -> TokenId {
+        self.token
+    }
+
+    /// SHA-256 of the credential.
+    #[must_use]
+    pub const fn secret_hash(&self) -> &CredentialHash {
+        &self.secret_hash
+    }
+
+    /// Issue date-time (UTC).
+    #[must_use]
+    pub const fn issueddt(&self) -> UtcDateTime {
+        self.issueddt
+    }
+
+    /// Whether a refresh replaced the credential (FR-AUTH-039).
+    #[must_use]
+    pub const fn replaced(&self) -> bool {
+        self.replaced
+    }
+
+    /// Marks the credential replaced by a refresh (FR-AUTH-039). Refuses a replaced
+    /// credential: its reuse is detected by the business layer before (FR-AUTH-053).
+    pub const fn replace(&mut self) -> Result<(), EntityError> {
+        if self.replaced {
+            return Err(EntityError::RefreshCredentialReplaced);
+        }
+        self.replaced = true;
+        Ok(())
+    }
+}
+
+/// A login code not yet stored, written by the consent approval (security.md, Consent;
+/// database-schema.md `auth_codes`). Its key, the SHA-256 of the code, is supplied by the
+/// business layer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewAuthCode {
+    code_hash: CredentialHash,
+    user: UserId,
+    kind: TokenKind,
+    deviceid: CliDeviceId,
+    challenge: PkceChallenge,
+    redirect: RedirectTarget,
+    createddt: UtcDateTime,
+    expiresdt: UtcDateTime,
+}
+
+impl NewAuthCode {
+    /// A login code displayed at `at`: `expiresdt` = `at` + 10 min, not used, no token
+    /// (FR-AUTH-052).
+    pub fn new(
+        code_hash: CredentialHash,
+        user: UserId,
+        kind: TokenKind,
+        deviceid: CliDeviceId,
+        challenge: PkceChallenge,
+        redirect: RedirectTarget,
+        at: UtcDateTime,
+    ) -> Result<Self, EntityError> {
+        Ok(Self {
+            code_hash,
+            user,
+            kind,
+            deviceid,
+            challenge,
+            redirect,
+            createddt: at,
+            expiresdt: after(at, LOGIN_CODE_LIFETIME)?,
+        })
+    }
+
+    /// SHA-256 of the login code.
+    #[must_use]
+    pub const fn code_hash(&self) -> &CredentialHash {
+        &self.code_hash
+    }
+
+    /// The user who authorised the login.
+    #[must_use]
+    pub const fn user(&self) -> UserId {
+        self.user
+    }
+
+    /// The kind of token the login creates (FR-AUTH-062).
+    #[must_use]
+    pub const fn kind(&self) -> TokenKind {
+        self.kind
+    }
+
+    /// The `DEVICE-ID` the token is bound to (FR-AUTH-009).
+    #[must_use]
+    pub const fn deviceid(&self) -> &CliDeviceId {
+        &self.deviceid
+    }
+
+    /// The PKCE challenge.
+    #[must_use]
+    pub const fn challenge(&self) -> &PkceChallenge {
+        &self.challenge
+    }
+
+    /// The redirect URI.
+    #[must_use]
+    pub const fn redirect(&self) -> RedirectTarget {
+        self.redirect
+    }
+
+    /// Display date-time (UTC).
+    #[must_use]
+    pub const fn createddt(&self) -> UtcDateTime {
+        self.createddt
+    }
+
+    /// Expiry (UTC): `createddt` + 10 min.
+    #[must_use]
+    pub const fn expiresdt(&self) -> UtcDateTime {
+        self.expiresdt
+    }
+}
+
+/// A login code (FR-AUTH-052, FR-AUTH-071; database-schema.md `auth_codes`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuthCode {
+    code_hash: CredentialHash,
+    user: UserId,
+    kind: TokenKind,
+    deviceid: CliDeviceId,
+    challenge: PkceChallenge,
+    redirect: RedirectTarget,
+    createddt: UtcDateTime,
+    expiresdt: UtcDateTime,
+    used: bool,
+    token: Option<TokenId>,
+}
+
+impl AuthCode {
+    /// Rebuilds a stored login code from typed values (LA8, DM4).
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::similar_names,
+        reason = "one argument per column of the stored row, named as the column (LA8)"
+    )]
+    #[must_use]
+    pub const fn restore(
+        code_hash: CredentialHash,
+        user: UserId,
+        kind: TokenKind,
+        deviceid: CliDeviceId,
+        challenge: PkceChallenge,
+        redirect: RedirectTarget,
+        createddt: UtcDateTime,
+        expiresdt: UtcDateTime,
+        used: bool,
+        token: Option<TokenId>,
+    ) -> Self {
+        Self {
+            code_hash,
+            user,
+            kind,
+            deviceid,
+            challenge,
+            redirect,
+            createddt,
+            expiresdt,
+            used,
+            token,
+        }
+    }
+
+    /// SHA-256 of the login code: the key.
+    #[must_use]
+    pub const fn code_hash(&self) -> &CredentialHash {
+        &self.code_hash
+    }
+
+    /// The user who authorised the login.
+    #[must_use]
+    pub const fn user(&self) -> UserId {
+        self.user
+    }
+
+    /// The kind of token the login creates (FR-AUTH-062).
+    #[must_use]
+    pub const fn kind(&self) -> TokenKind {
+        self.kind
+    }
+
+    /// The `DEVICE-ID` the token is bound to (FR-AUTH-009).
+    #[must_use]
+    pub const fn deviceid(&self) -> &CliDeviceId {
+        &self.deviceid
+    }
+
+    /// The PKCE challenge.
+    #[must_use]
+    pub const fn challenge(&self) -> &PkceChallenge {
+        &self.challenge
+    }
+
+    /// The redirect URI.
+    #[must_use]
+    pub const fn redirect(&self) -> RedirectTarget {
+        self.redirect
+    }
+
+    /// Display date-time (UTC).
+    #[must_use]
+    pub const fn createddt(&self) -> UtcDateTime {
+        self.createddt
+    }
+
+    /// Expiry (UTC).
+    #[must_use]
+    pub const fn expiresdt(&self) -> UtcDateTime {
+        self.expiresdt
+    }
+
+    /// Whether the code has completed a login (FR-AUTH-052).
+    #[must_use]
+    pub const fn used(&self) -> bool {
+        self.used
+    }
+
+    /// The token its login created, once recorded (FR-AUTH-071).
+    #[must_use]
+    pub const fn token(&self) -> Option<TokenId> {
+        self.token
+    }
+
+    /// Redeems the code at `at`: `used` = true. Refuses a used code and `at` at or after
+    /// `expiresdt` (FR-AUTH-052).
+    pub fn redeem(&mut self, at: UtcDateTime) -> Result<(), EntityError> {
+        if self.used {
+            return Err(EntityError::AuthCodeUsed);
+        }
+        if at >= self.expiresdt {
+            return Err(EntityError::AuthCodeExpired);
+        }
+        self.used = true;
+        Ok(())
+    }
+
+    /// Records the token the redemption created, in the same transaction. Refuses an unused
+    /// code and one whose token is already recorded (FR-AUTH-052, FR-AUTH-071).
+    pub const fn record_token(&mut self, token: TokenId) -> Result<(), EntityError> {
+        if !self.used || self.token.is_some() {
+            return Err(EntityError::AuthCodeTokenNotRecordable);
+        }
+        self.token = Some(token);
         Ok(())
     }
 }

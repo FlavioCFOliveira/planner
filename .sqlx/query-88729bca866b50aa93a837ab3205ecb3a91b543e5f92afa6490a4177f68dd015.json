@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "UPDATE `planner`.`refresh_credentials` SET `replaced` = ? WHERE `id` = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "88729bca866b50aa93a837ab3205ecb3a91b543e5f92afa6490a4177f68dd015"
+}

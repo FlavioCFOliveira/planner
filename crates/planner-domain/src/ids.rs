@@ -142,6 +142,11 @@ id_full_range!(
     CommentId(u32)
 );
 id_full_range!(
+    /// Id of a refresh credential of a `login` token (`refresh_credentials.id`, `INT UNSIGNED`;
+    /// database-schema.md D2, D29).
+    RefreshCredentialId(u32)
+);
+id_full_range!(
     /// Id of an audit entry: `INT UNSIGNED` in project databases, `MEDIUMINT UNSIGNED` in the
     /// central database. One type serves both logs; the central range is checked by the data
     /// layer (LA19).
