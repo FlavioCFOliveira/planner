@@ -51,7 +51,7 @@ Every value the server reads. "Secret" values accept the `_FILE` form (O5). Defa
 | Variable | Meaning | Default | Source |
 |----------|---------|---------|--------|
 | `PLANNER_LISTEN_ADDR` | Internal HTTP listen address | `127.0.0.1:8080` (B); OCI image: O6 | SE6, O6 |
-| `PLANNER_PUBLIC_URL` | Public URL of the server; OIDC redirect base, the CLI login's pasted-code `redirect_uri` and the `Origin` check. Validated at startup step 1 ([architecture.md](architecture.md#startup-sequence)): an absolute URL with scheme `http` or `https`, a host, and no query or fragment; otherwise the server refuses to start (U, 2026-12-04) | required | SE1, SE3, SE9 |
+| `PLANNER_PUBLIC_URL` | Public `https` origin; OIDC redirect base, the CLI login's pasted-code `redirect_uri` and the `Origin` check. Validated at startup step 1 ([architecture.md](architecture.md#startup-sequence)): an absolute `https` URL with a host, an empty or `/` path, and no query or fragment, so the routes and the `__Host-` cookies sit at its root (SE1, SE3); otherwise the server refuses to start (U, 2026-12-04) | required | SE1, SE3, SE9 |
 | `PLANNER_TRUSTED_PROXIES` | CIDR list | `127.0.0.1/32,::1/128` (B) | SE6, O7 |
 | `PLANNER_DB_HOST`, `PLANNER_DB_PORT` | MariaDB address | required; `3306` | NFR-ARCH-004 |
 | `PLANNER_DB_RUNTIME_USER`, `PLANNER_DB_RUNTIME_PASSWORD` (secret) | Runtime account | required | D17, O11 (user) |
