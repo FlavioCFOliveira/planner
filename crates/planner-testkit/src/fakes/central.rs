@@ -5,20 +5,25 @@ use planner_data::capabilities::{
 };
 use planner_data::error::DataError;
 use planner_data::page::LockMode;
+use planner_data::page::{Page, PageRequest};
 use planner_data::repositories::{
-    CentralAuditLogFilter, ICentralAuditLogRepository, IProjectRepository, IProjectRoleRepository,
-    ISessionRepository, ITokenGrantRepository, ITokenRepository, IUserRepository, ProjectFilter,
-    ProjectRoleFilter, SessionFilter, TokenFilter, TokenGrantFilter, UserFilter,
+    AuthCodeFilter, CentralAuditLogFilter, IAuthCodeRepository, ICentralAuditLogRepository,
+    IProjectRepository, IProjectRoleRepository, IRefreshCredentialRepository, ISessionRepository,
+    ITokenRepository, IUserRepository, ProjectFilter, ProjectRoleFilter, RefreshCredentialFilter,
+    SessionFilter, TokenFilter, UserFilter,
 };
 use planner_domain::entities::{
-    AuditEntry, NewAuditEntry, NewProject, NewProjectRole, NewToken, NewTokenGrant, NewUser,
-    Project, ProjectRole, Session, Token, TokenGrant, TokenGrantKey, User,
+    AuditEntry, AuthCode, NewAuditEntry, NewAuthCode, NewProject, NewProjectRole,
+    NewRefreshCredential, NewToken, NewUser, Project, ProjectRole, RefreshCredential, Session,
+    Token, User,
 };
-use planner_domain::enums::{PlatformAuditEntity, ProjectState, Role};
-use planner_domain::ids::{AuditEntryId, ProjectId, ProjectRoleId, TokenId, UserId};
+use planner_domain::enums::{PlatformAuditEntity, ProjectState, Role, TokenKind};
+use planner_domain::ids::{
+    AuditEntryId, ProjectId, ProjectRoleId, RefreshCredentialId, TokenId, UserId,
+};
 use planner_domain::time::UtcDateTime;
 use planner_domain::values::{
-    IdpSubject, Name200, PhotoKey, ProjectName, SessionIdHash, TokenSecretHash,
+    CliDeviceId, CredentialHash, IdpSubject, Name200, PhotoKey, ProjectName, SessionIdHash,
 };
 
 use super::state::{State, require, small, unique};
@@ -224,7 +229,7 @@ impl IUserRepository<FakeBackend> for FakeUserRepository {
 // --- projects --------------------------------------------------------------------------------
 
 /// Fake of [`IProjectRepository`] (`planner`.`projects`). Deleting a project deletes its roles
-/// and token grants (`ON DELETE CASCADE`); its project database is the provisioner's.
+/// (`ON DELETE CASCADE`); its project database is the provisioner's.
 #[derive(Debug, Clone)]
 pub struct FakeProjectRepository {
     data: FakeData,
@@ -320,10 +325,6 @@ impl IDeleteRepository<FakeBackend> for FakeProjectRepository {
                 return Ok(false);
             }
             central.project_roles.rows.retain(|_, r| r.project() != *id);
-            central
-                .token_grants
-                .rows
-                .retain(|&(_, project), _| project != *id);
             Ok(true)
         })
     }
@@ -574,8 +575,7 @@ impl IProjectRoleRepository<FakeBackend> for FakeProjectRoleRepository {
 
 // --- tokens ----------------------------------------------------------------------------------
 
-/// Fake of [`ITokenRepository`] (`planner`.`tokens`). Tokens are read with their grants, in
-/// ascending project id; `create` and `update` write only the token row.
+/// Fake of [`ITokenRepository`] (`planner`.`tokens`). A token carries no grant (D29).
 #[derive(Debug, Clone)]
 pub struct FakeTokenRepository {
     data: FakeData,
@@ -591,27 +591,6 @@ impl IRepository for FakeTokenRepository {
     type Filter = TokenFilter;
 }
 
-/// `stored` (a row without grants) with its grants from `token_grants`.
-fn with_grants(state: &State, stored: &Token) -> Token {
-    let grants: Vec<TokenGrant> = state
-        .central
-        .token_grants
-        .rows
-        .range((stored.id, ProjectId::new(0))..=(stored.id, ProjectId::new(u16::MAX)))
-        .map(|(_, grant)| *grant)
-        .collect();
-    Token::restore(
-        stored.id,
-        stored.user(),
-        *stored.secret_hash(),
-        stored.deviceid().clone(),
-        stored.issueddt(),
-        stored.expiresdt(),
-        stored.revoked(),
-        grants,
-    )
-}
-
 impl View for FakeTokenRepository {
     type Key = TokenId;
     const TABLE: &'static str = "tokens";
@@ -625,13 +604,7 @@ impl View for FakeTokenRepository {
     }
 
     fn rows(state: &State, _: &CentralScope) -> Result<Vec<(TokenId, Token)>, DataError> {
-        Ok(state
-            .central
-            .tokens
-            .rows
-            .iter()
-            .map(|(id, token)| (*id, with_grants(state, token)))
-            .collect())
+        Ok(clone_rows(&state.central.tokens.rows))
     }
 
     fn matches(_: &State, _: &CentralScope, token: &Token, filter: &TokenFilter) -> bool {
@@ -640,20 +613,6 @@ impl View for FakeTokenRepository {
 }
 
 impl_read!(FakeTokenRepository);
-
-/// `token` (without grants) with `revoked`.
-fn token_revoked(token: &Token, revoked: bool) -> Token {
-    Token::restore(
-        token.id,
-        token.user(),
-        *token.secret_hash(),
-        token.deviceid().clone(),
-        token.issueddt(),
-        token.expiresdt(),
-        revoked,
-        Vec::new(),
-    )
-}
 
 impl ICreateRepository<FakeBackend> for FakeTokenRepository {
     type New = NewToken;
@@ -671,9 +630,9 @@ impl ICreateRepository<FakeBackend> for FakeTokenRepository {
                 .tokens
                 .rows
                 .values()
-                .any(|t| t.secret_hash() == new.secret_hash())
+                .any(|t| t.access_hash() == new.access_hash())
             {
-                return Err(unique("uq_tokens_secret_hash"));
+                return Err(unique("uq_tokens_access_hash"));
             }
             require(
                 central.users.rows.contains_key(&new.user()),
@@ -685,12 +644,14 @@ impl ICreateRepository<FakeBackend> for FakeTokenRepository {
                 Token::restore(
                     id,
                     new.user(),
-                    *new.secret_hash(),
+                    new.kind(),
                     new.deviceid().clone(),
+                    *new.access_hash(),
+                    new.access_expiresdt(),
                     new.issueddt(),
+                    new.refresheddt(),
                     new.expiresdt(),
                     new.revoked(),
-                    Vec::new(),
                 ),
             );
             Ok(id)
@@ -707,21 +668,90 @@ impl IUpdateRepository<FakeBackend> for FakeTokenRepository {
     ) -> Result<bool, DataError> {
         self.faults.check()?;
         self.data.write(tx, |state| {
-            let Some(stored) = state.central.tokens.rows.get_mut(&entity.id) else {
+            let central = &mut state.central;
+            if central
+                .tokens
+                .rows
+                .values()
+                .any(|t| t.id != entity.id && t.access_hash() == entity.access_hash())
+            {
+                return Err(unique("uq_tokens_access_hash"));
+            }
+            let Some(stored) = central.tokens.rows.get_mut(&entity.id) else {
                 return Ok(false);
             };
-            // Mutable: revoked (R6). The grants are not written.
-            *stored = token_revoked(stored, entity.revoked());
+            // Mutable: access_hash, access_expiresdt, refresheddt, expiresdt, revoked (R6).
+            *stored = Token::restore(
+                stored.id,
+                stored.user(),
+                stored.kind(),
+                stored.deviceid().clone(),
+                *entity.access_hash(),
+                entity.access_expiresdt(),
+                stored.issueddt(),
+                entity.refresheddt(),
+                entity.expiresdt(),
+                entity.revoked(),
+            );
             Ok(true)
         })
     }
 }
 
+/// `token` revoked.
+fn token_revoked(token: &Token) -> Token {
+    let mut revoked = token.clone();
+    // A revoked token is left as it is; the callers filter on `revoked()` first.
+    let _ = revoked.revoke();
+    revoked
+}
+
+/// The view of the active tokens of one user at one instant, for the keyset token list.
+struct ActiveTokensOf {
+    user: UserId,
+    now: UtcDateTime,
+}
+
+impl IRepository for ActiveTokensOf {
+    type Scope = ActiveTokensOf;
+    type Id = TokenId;
+    type Entity = Token;
+    type Filter = ();
+}
+
+impl View for ActiveTokensOf {
+    type Key = TokenId;
+    const TABLE: &'static str = "tokens";
+
+    fn key(id: &TokenId) -> TokenId {
+        *id
+    }
+
+    fn id(key: &TokenId) -> TokenId {
+        *key
+    }
+
+    fn rows(state: &State, scope: &ActiveTokensOf) -> Result<Vec<(TokenId, Token)>, DataError> {
+        Ok(state
+            .central
+            .tokens
+            .rows
+            .iter()
+            .filter(|(_, t)| t.user() == scope.user && t.is_active(scope.now))
+            .map(|(id, t)| (*id, t.clone()))
+            .collect())
+    }
+
+    fn matches(_: &State, _: &ActiveTokensOf, _: &Token, (): &()) -> bool {
+        true
+    }
+}
+
 impl ITokenRepository<FakeBackend> for FakeTokenRepository {
-    async fn find_by_secret_hash(
+    async fn find_by_access_hash(
         &self,
         tx: Option<&mut Tx<'_>>,
-        secret_hash: &TokenSecretHash,
+        access_hash: &CredentialHash,
     ) -> Result<Option<Token>, DataError> {
         self.faults.check()?;
         self.data.read(tx, |state| {
@@ -730,8 +760,47 @@ impl ITokenRepository<FakeBackend> for FakeTokenRepository {
                 .tokens
                 .rows
                 .values()
-                .find(|t| t.secret_hash() == secret_hash)
-                .map(|t| with_grants(state, t)))
+                .find(|t| t.access_hash() == access_hash)
+                .cloned())
+        })
+    }
+
+    async fn list_active_of_user(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        user: UserId,
+        now: UtcDateTime,
+        page: &PageRequest<TokenId>,
+    ) -> Result<Page<Token, TokenId>, DataError> {
+        self.faults.check()?;
+        self.data.read(tx, |state| {
+            super::view::list::<ActiveTokensOf>(state, &ActiveTokensOf { user, now }, &(), page)
+        })
+    }
+
+    async fn lock_active_logins_on_device(
+        &self,
+        tx: &mut Tx<'_>,
+        user: UserId,
+        deviceid: &CliDeviceId,
+        now: UtcDateTime,
+    ) -> Result<Vec<Token>, DataError> {
+        // The fakes do not model locks: a locking read is a plain read (module documentation).
+        self.faults.check()?;
+        self.data.read(Some(tx), |state| {
+            Ok(state
+                .central
+                .tokens
+                .rows
+                .values()
+                .filter(|t| {
+                    t.user() == user
+                        && t.kind() == TokenKind::Login
+                        && t.deviceid() == deviceid
+                        && t.is_active(now)
+                })
+                .cloned()
+                .collect())
         })
     }
 
@@ -739,14 +808,14 @@ impl ITokenRepository<FakeBackend> for FakeTokenRepository {
         &self,
         tx: &mut Tx<'_>,
         user: UserId,
-    ) -> Result<Vec<TokenId>, DataError> {
+    ) -> Result<Vec<(TokenId, CliDeviceId)>, DataError> {
         self.faults.check()?;
         self.data.write(Some(tx), |state| {
             let mut revoked = Vec::new();
             for token in state.central.tokens.rows.values_mut() {
                 if token.user() == user && !token.revoked() {
-                    *token = token_revoked(token, true);
-                    revoked.push(token.id);
+                    *token = token_revoked(token);
+                    revoked.push((token.id, token.deviceid().clone()));
                 }
             }
             Ok(revoked)
@@ -754,230 +823,320 @@ impl ITokenRepository<FakeBackend> for FakeTokenRepository {
     }
 }
 
-// --- token_grants ----------------------------------------------------------------------------
+// --- refresh_credentials ---------------------------------------------------------------------
 
-/// Fake of [`ITokenGrantRepository`] (`planner`.`token_grants`).
+/// Fake of [`IRefreshCredentialRepository`] (`planner`.`refresh_credentials`).
 #[derive(Debug, Clone)]
-pub struct FakeTokenGrantRepository {
+pub struct FakeRefreshCredentialRepository {
     data: FakeData,
     faults: Faults,
 }
 
-fake_common!(FakeTokenGrantRepository);
+fake_common!(FakeRefreshCredentialRepository);
 
-impl IRepository for FakeTokenGrantRepository {
+impl IRepository for FakeRefreshCredentialRepository {
     type Scope = CentralScope;
-    type Id = TokenGrantKey;
-    type Entity = TokenGrant;
-    type Filter = TokenGrantFilter;
+    type Id = RefreshCredentialId;
+    type Entity = RefreshCredential;
+    type Filter = RefreshCredentialFilter;
 }
 
-impl View for FakeTokenGrantRepository {
-    type Key = (TokenId, ProjectId);
-    const TABLE: &'static str = "token_grants";
+impl View for FakeRefreshCredentialRepository {
+    type Key = RefreshCredentialId;
+    const TABLE: &'static str = "refresh_credentials";
 
-    fn key(id: &TokenGrantKey) -> (TokenId, ProjectId) {
-        (id.token, id.project)
+    fn key(id: &RefreshCredentialId) -> RefreshCredentialId {
+        *id
     }
 
-    fn id(key: &(TokenId, ProjectId)) -> TokenGrantKey {
-        TokenGrantKey {
-            token: key.0,
-            project: key.1,
-        }
+    fn id(key: &RefreshCredentialId) -> RefreshCredentialId {
+        *key
     }
 
     fn rows(
         state: &State,
         _: &CentralScope,
-    ) -> Result<Vec<((TokenId, ProjectId), TokenGrant)>, DataError> {
-        Ok(clone_rows(&state.central.token_grants.rows))
+    ) -> Result<Vec<(RefreshCredentialId, RefreshCredential)>, DataError> {
+        Ok(clone_rows(&state.central.refresh_credentials.rows))
     }
 
-    fn matches(_: &State, _: &CentralScope, _: &TokenGrant, _: &TokenGrantFilter) -> bool {
-        // The token condition is on the key, which the entity does not carry: `list` and
-        // `list_locked` select the grants of the filter's token by key.
-        true
-    }
-}
-
-impl planner_data::capabilities::IReadRepository<FakeBackend> for FakeTokenGrantRepository {
-    async fn get(
-        &self,
-        tx: Option<&mut Tx<'_>>,
-        scope: &CentralScope,
-        id: &TokenGrantKey,
-    ) -> Result<Option<TokenGrant>, DataError> {
-        self.faults.check()?;
-        self.data
-            .read(tx, |state| super::view::get::<Self>(state, scope, id))
-    }
-
-    async fn exists(
-        &self,
-        tx: Option<&mut Tx<'_>>,
-        scope: &CentralScope,
-        id: &TokenGrantKey,
-    ) -> Result<bool, DataError> {
-        self.faults.check()?;
-        self.data.read(tx, |state| {
-            Ok(super::view::get::<Self>(state, scope, id)?.is_some())
-        })
-    }
-
-    async fn list(
-        &self,
-        tx: Option<&mut Tx<'_>>,
+    fn matches(
+        _: &State,
         _: &CentralScope,
-        filter: &TokenGrantFilter,
-        page: &planner_data::page::PageRequest<TokenGrantKey>,
-    ) -> Result<planner_data::page::Page<TokenGrant, TokenGrantKey>, DataError> {
-        self.faults.check()?;
-        self.data.read(tx, |state| {
-            // The filter's token is part of the key: list the grants of that token only.
-            let scoped = TokenGrantsOf(filter.token);
-            super::view::list::<TokenGrantsOf>(state, &scoped, &(), page)
-        })
-    }
-
-    async fn get_locked(
-        &self,
-        tx: &mut Tx<'_>,
-        scope: &CentralScope,
-        id: &TokenGrantKey,
-        _: LockMode,
-    ) -> Result<Option<TokenGrant>, DataError> {
-        self.faults.check()?;
-        self.data
-            .read(Some(tx), |state| super::view::get::<Self>(state, scope, id))
-    }
-
-    async fn list_locked(
-        &self,
-        tx: &mut Tx<'_>,
-        _: &CentralScope,
-        filter: &TokenGrantFilter,
-        _: LockMode,
-    ) -> Result<Vec<TokenGrant>, DataError> {
-        self.faults.check()?;
-        self.data
-            .read(Some(tx), |state| Ok(grants_of_token(state, filter.token)))
+        credential: &RefreshCredential,
+        filter: &RefreshCredentialFilter,
+    ) -> bool {
+        filter.token.is_none_or(|t| credential.token() == t)
     }
 }
 
-/// The grants of `token`, in ascending project id.
-fn grants_of_token(state: &State, token: TokenId) -> Vec<TokenGrant> {
-    state
-        .central
-        .token_grants
-        .rows
-        .range((token, ProjectId::new(0))..=(token, ProjectId::new(u16::MAX)))
-        .map(|(_, grant)| *grant)
-        .collect()
-}
+impl_read!(FakeRefreshCredentialRepository);
 
-/// The view of the grants of one token, for the keyset `list` of token grants.
-struct TokenGrantsOf(TokenId);
-
-impl IRepository for TokenGrantsOf {
-    type Scope = TokenGrantsOf;
-    type Id = TokenGrantKey;
-    type Entity = TokenGrant;
-    type Filter = ();
-}
-
-impl View for TokenGrantsOf {
-    type Key = (TokenId, ProjectId);
-    const TABLE: &'static str = "token_grants";
-
-    fn key(id: &TokenGrantKey) -> (TokenId, ProjectId) {
-        (id.token, id.project)
-    }
-
-    fn id(key: &(TokenId, ProjectId)) -> TokenGrantKey {
-        TokenGrantKey {
-            token: key.0,
-            project: key.1,
-        }
-    }
-
-    fn rows(
-        state: &State,
-        scope: &TokenGrantsOf,
-    ) -> Result<Vec<((TokenId, ProjectId), TokenGrant)>, DataError> {
-        Ok(grants_of_token(state, scope.0)
-            .into_iter()
-            .map(|grant| ((scope.0, grant.project), grant))
-            .collect())
-    }
-
-    fn matches(_: &State, _: &TokenGrantsOf, _: &TokenGrant, (): &()) -> bool {
-        true
-    }
-}
-
-impl ICreateRepository<FakeBackend> for FakeTokenGrantRepository {
-    type New = NewTokenGrant;
+impl ICreateRepository<FakeBackend> for FakeRefreshCredentialRepository {
+    type New = NewRefreshCredential;
 
     async fn create(
         &self,
         tx: Option<&mut Tx<'_>>,
         _: &CentralScope,
-        new: &NewTokenGrant,
-    ) -> Result<TokenGrantKey, DataError> {
+        new: &NewRefreshCredential,
+    ) -> Result<RefreshCredentialId, DataError> {
         self.faults.check()?;
         self.data.write(tx, |state| {
             let central = &mut state.central;
-            let key = (new.token(), new.project());
-            central.token_grants.check_primary(&key)?;
+            if central
+                .refresh_credentials
+                .rows
+                .values()
+                .any(|c| c.secret_hash() == new.secret_hash())
+            {
+                return Err(unique("uq_refresh_credentials_hash"));
+            }
             require(
                 central.tokens.rows.contains_key(&new.token()),
-                "fk_token_grants_token",
+                "fk_refresh_credentials_token",
             )?;
-            require(
-                central.projects.rows.contains_key(&new.project()),
-                "fk_token_grants_project",
-            )?;
-            central.token_grants.rows.insert(
-                key,
-                TokenGrant {
-                    project: new.project(),
-                    level: new.level(),
-                },
+            let id = central
+                .refresh_credentials
+                .next_id(|n| Ok::<_, std::convert::Infallible>(RefreshCredentialId::new(n)))?;
+            central.refresh_credentials.rows.insert(
+                id,
+                RefreshCredential::restore(
+                    id,
+                    new.token(),
+                    *new.secret_hash(),
+                    new.issueddt(),
+                    new.replaced(),
+                ),
             );
-            Ok(Self::id(&key))
+            Ok(id)
         })
     }
 }
 
-impl ITokenGrantRepository<FakeBackend> for FakeTokenGrantRepository {
-    async fn list_by_token(
+impl IUpdateRepository<FakeBackend> for FakeRefreshCredentialRepository {
+    async fn update(
         &self,
         tx: Option<&mut Tx<'_>>,
-        token: TokenId,
-    ) -> Result<Vec<TokenGrant>, DataError> {
+        _: &CentralScope,
+        entity: &RefreshCredential,
+    ) -> Result<bool, DataError> {
         self.faults.check()?;
-        self.data
-            .read(tx, |state| Ok(grants_of_token(state, token)))
+        self.data.write(tx, |state| {
+            let Some(stored) = state.central.refresh_credentials.rows.get_mut(&entity.id) else {
+                return Ok(false);
+            };
+            // Mutable: replaced (R6).
+            *stored = RefreshCredential::restore(
+                stored.id,
+                stored.token(),
+                *stored.secret_hash(),
+                stored.issueddt(),
+                entity.replaced(),
+            );
+            Ok(true)
+        })
     }
+}
 
-    async fn lock_tokens_on_project(
+impl IDeleteRepository<FakeBackend> for FakeRefreshCredentialRepository {
+    async fn delete(
         &self,
-        tx: &mut Tx<'_>,
-        project: ProjectId,
-        _: LockMode,
-    ) -> Result<Vec<TokenId>, DataError> {
-        // The fakes do not model locks: a locking read is a plain read (module documentation).
+        tx: Option<&mut Tx<'_>>,
+        _: &CentralScope,
+        id: &RefreshCredentialId,
+    ) -> Result<bool, DataError> {
         self.faults.check()?;
-        self.data.read(Some(tx), |state| {
+        self.data.write(tx, |state| {
+            Ok(state.central.refresh_credentials.rows.remove(id).is_some())
+        })
+    }
+}
+
+impl IRefreshCredentialRepository<FakeBackend> for FakeRefreshCredentialRepository {
+    async fn find_by_secret_hash(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        secret_hash: &CredentialHash,
+    ) -> Result<Option<RefreshCredential>, DataError> {
+        self.faults.check()?;
+        self.data.read(tx, |state| {
             Ok(state
                 .central
-                .token_grants
+                .refresh_credentials
                 .rows
-                .keys()
-                .filter(|&&(_, p)| p == project)
-                .map(|&(token, _)| token)
-                .collect())
+                .values()
+                .find(|c| c.secret_hash() == secret_hash)
+                .cloned())
+        })
+    }
+
+    async fn delete_replaced_until(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        issued_until: UtcDateTime,
+    ) -> Result<u64, DataError> {
+        self.faults.check()?;
+        self.data.write(tx, |state| {
+            let rows = &mut state.central.refresh_credentials.rows;
+            let before = rows.len();
+            rows.retain(|_, c| !(c.replaced() && c.issueddt() <= issued_until));
+            Ok(count(before - rows.len()))
+        })
+    }
+}
+
+// --- auth_codes ------------------------------------------------------------------------------
+
+/// Fake of [`IAuthCodeRepository`] (`planner`.`auth_codes`).
+#[derive(Debug, Clone)]
+pub struct FakeAuthCodeRepository {
+    data: FakeData,
+    faults: Faults,
+}
+
+fake_common!(FakeAuthCodeRepository);
+
+impl IRepository for FakeAuthCodeRepository {
+    type Scope = CentralScope;
+    type Id = CredentialHash;
+    type Entity = AuthCode;
+    type Filter = AuthCodeFilter;
+}
+
+impl View for FakeAuthCodeRepository {
+    type Key = [u8; 32];
+    const TABLE: &'static str = "auth_codes";
+
+    fn key(id: &CredentialHash) -> [u8; 32] {
+        *id.as_bytes()
+    }
+
+    fn id(key: &[u8; 32]) -> CredentialHash {
+        CredentialHash::new(*key)
+    }
+
+    fn rows(state: &State, _: &CentralScope) -> Result<Vec<([u8; 32], AuthCode)>, DataError> {
+        Ok(clone_rows(&state.central.auth_codes.rows))
+    }
+
+    fn matches(_: &State, _: &CentralScope, code: &AuthCode, filter: &AuthCodeFilter) -> bool {
+        filter.user.is_none_or(|u| code.user() == u)
+    }
+}
+
+impl_read!(FakeAuthCodeRepository);
+
+impl ICreateRepository<FakeBackend> for FakeAuthCodeRepository {
+    type New = NewAuthCode;
+
+    async fn create(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        _: &CentralScope,
+        new: &NewAuthCode,
+    ) -> Result<CredentialHash, DataError> {
+        self.faults.check()?;
+        self.data.write(tx, |state| {
+            let central = &mut state.central;
+            let key = *new.code_hash().as_bytes();
+            central.auth_codes.check_primary(&key)?;
+            require(
+                central.users.rows.contains_key(&new.user()),
+                "fk_auth_codes_user",
+            )?;
+            central.auth_codes.rows.insert(
+                key,
+                AuthCode::restore(
+                    *new.code_hash(),
+                    new.user(),
+                    new.kind(),
+                    new.deviceid().clone(),
+                    new.challenge().clone(),
+                    new.redirect(),
+                    new.createddt(),
+                    new.expiresdt(),
+                    false,
+                    None,
+                ),
+            );
+            Ok(*new.code_hash())
+        })
+    }
+}
+
+impl IUpdateRepository<FakeBackend> for FakeAuthCodeRepository {
+    async fn update(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        _: &CentralScope,
+        entity: &AuthCode,
+    ) -> Result<bool, DataError> {
+        self.faults.check()?;
+        self.data.write(tx, |state| {
+            let central = &mut state.central;
+            if let Some(token) = entity.token() {
+                require(
+                    central.tokens.rows.contains_key(&token),
+                    "fk_auth_codes_token",
+                )?;
+            }
+            let Some(stored) = central
+                .auth_codes
+                .rows
+                .get_mut(entity.code_hash().as_bytes())
+            else {
+                return Ok(false);
+            };
+            // Mutable: used, token_id (R6).
+            *stored = AuthCode::restore(
+                *stored.code_hash(),
+                stored.user(),
+                stored.kind(),
+                stored.deviceid().clone(),
+                stored.challenge().clone(),
+                stored.redirect(),
+                stored.createddt(),
+                stored.expiresdt(),
+                entity.used(),
+                entity.token(),
+            );
+            Ok(true)
+        })
+    }
+}
+
+impl IDeleteRepository<FakeBackend> for FakeAuthCodeRepository {
+    async fn delete(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        _: &CentralScope,
+        id: &CredentialHash,
+    ) -> Result<bool, DataError> {
+        self.faults.check()?;
+        self.data.write(tx, |state| {
+            Ok(state
+                .central
+                .auth_codes
+                .rows
+                .remove(id.as_bytes())
+                .is_some())
+        })
+    }
+}
+
+impl IAuthCodeRepository<FakeBackend> for FakeAuthCodeRepository {
+    async fn delete_expired(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        now: UtcDateTime,
+    ) -> Result<u64, DataError> {
+        self.faults.check()?;
+        self.data.write(tx, |state| {
+            let rows = &mut state.central.auth_codes.rows;
+            let before = rows.len();
+            rows.retain(|_, c| c.expiresdt() > now);
+            Ok(count(before - rows.len()))
         })
     }
 }

@@ -25,6 +25,9 @@ pub struct FakeMaintenanceService {
     pub instance_guard_lost: FakeMethod<(), Infallible>,
     /// The scripted results and recorded calls of [`IMaintenanceService::purge_sessions`].
     pub purge_sessions: FakeMethod<(), ()>,
+    /// The scripted results and recorded calls of
+    /// [`IMaintenanceService::purge_login_credentials`].
+    pub purge_login_credentials: FakeMethod<(), ()>,
     /// The scripted results and recorded calls of [`IMaintenanceService::sweep_photos`].
     pub sweep_photos: FakeMethod<(), ()>,
     /// The scripted results and recorded calls of [`IMaintenanceService::readiness`].
@@ -42,6 +45,7 @@ impl FakeMaintenanceService {
             startup: FakeMethod::new(NAME, "startup", &log),
             instance_guard_lost: FakeMethod::new(NAME, "instance_guard_lost", &log),
             purge_sessions: FakeMethod::new(NAME, "purge_sessions", &log),
+            purge_login_credentials: FakeMethod::new(NAME, "purge_login_credentials", &log),
             sweep_photos: FakeMethod::new(NAME, "sweep_photos", &log),
             readiness: FakeMethod::new(NAME, "readiness", &log),
             log,
@@ -95,6 +99,10 @@ impl IMaintenanceService for FakeMaintenanceService {
 
     fn purge_sessions(&self) -> impl Future<Output = Result<(), BusinessError>> + Send {
         std::future::ready(self.purge_sessions.call(()))
+    }
+
+    fn purge_login_credentials(&self) -> impl Future<Output = Result<(), BusinessError>> + Send {
+        std::future::ready(self.purge_login_credentials.call(()))
     }
 
     fn sweep_photos(&self) -> impl Future<Output = Result<(), BusinessError>> + Send {

@@ -66,8 +66,9 @@ use planner_data::migrator::{SchemaState, SchemaTarget};
 use planner_data::source::IDataSource;
 
 pub use central::{
-    FakeCentralAuditLogRepository, FakeProjectRepository, FakeProjectRoleRepository,
-    FakeSessionRepository, FakeTokenGrantRepository, FakeTokenRepository, FakeUserRepository,
+    FakeAuthCodeRepository, FakeCentralAuditLogRepository, FakeProjectRepository,
+    FakeProjectRoleRepository, FakeRefreshCredentialRepository, FakeSessionRepository,
+    FakeTokenRepository, FakeUserRepository,
 };
 pub use guard::{FakeInstanceGuard, FakeInstanceLock};
 pub use migrator::FakeSchemaMigrator;

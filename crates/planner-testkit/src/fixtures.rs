@@ -1,17 +1,19 @@
 //! Row fixtures for tests that run a real server over a fresh database set (testing.md ›
 //! Integration tests, T10, T11).
 //!
-//! Users, sessions and tokens are otherwise created only by an OIDC login or on the WEBSITE
-//! (FR-IDN-017, FR-AUTH-017), and `planner-testkit` holds no Identity Provider, so tests insert
-//! these rows directly, connected as the runtime account (which holds `INSERT` on `users`,
-//! `sessions`, `tokens` and `token_grants`; database-schema.md › Privileges). Projects are not
-//! inserted here: they are created through the server so that it provisions their databases
-//! itself (T11).
+//! Users and sessions are otherwise created only by an OIDC login, and tokens only by a CLI
+//! login (FR-IDN-017, FR-AUTH-045); `planner-testkit` holds no Identity Provider, so tests
+//! insert these rows directly, connected as the runtime account (which holds `INSERT` on
+//! `users`, `sessions`, `tokens` and `refresh_credentials`; database-schema.md › Privileges).
+//! A token carries no grant: its permissions are its user's roles (FR-AUTH-008). Projects are
+//! not inserted here: they are created through the server so that it provisions their
+//! databases itself (T11).
 //!
-//! The rows follow the formats of security.md: a session id and a token secret are 32 CSPRNG
-//! bytes (drawn by MariaDB's `RANDOM_BYTES`) in base64url without padding, the token secret
-//! prefixed with `plnr_`; only SHA-256 of the session id and of the token secret is stored; the
-//! session's `csrf_token` is stored as its 32 raw bytes and presented as their base64url text.
+//! The rows follow the formats of security.md: a session id and a credential are 32 CSPRNG
+//! bytes (drawn by MariaDB's `RANDOM_BYTES`) in base64url without padding, a credential
+//! prefixed with its type (`plnr_at_`, `plnr_rt_`, `plnr_st_`); only SHA-256 of the session id
+//! and of each credential is stored; the session's `csrf_token` is stored as its 32 raw bytes
+//! and presented as their base64url text.
 //!
 //! Date-times are written as offsets from the database server's current UTC time, never through
 //! a controlled clock (T10): a negative offset backdates the row.
@@ -23,22 +25,31 @@ use sqlx::{AssertSqlSafe, Connection, MySqlConnection, Row as _};
 
 use crate::mariadb::{DbSet, ROOT_PASSWORD};
 
-/// The level of a token grant on one project (`token_grants.level`, FR-AUTH-006).
+/// The kind of a token (`tokens.kind`, FR-AUTH-062).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GrantLevel {
-    /// `read`.
-    Read,
-    /// `read+write`.
-    ReadWrite,
+pub enum TokenKind {
+    /// `login`: an access credential (8 h) and a refresh credential (30 days from its issue).
+    Login,
+    /// `setup-token`: one credential valid for 365 days, no refresh.
+    SetupToken,
 }
 
-impl GrantLevel {
-    /// The `token_grants.level` value.
+impl TokenKind {
+    /// The `tokens.kind` value.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Read => "read",
-            Self::ReadWrite => "read+write",
+            Self::Login => "login",
+            Self::SetupToken => "setup-token",
+        }
+    }
+
+    /// The prefix of the credential presented as `Authorization: Bearer` (security.md SE4).
+    #[must_use]
+    pub const fn access_prefix(self) -> &'static str {
+        match self {
+            Self::Login => "plnr_at_",
+            Self::SetupToken => "plnr_st_",
         }
     }
 }
@@ -90,43 +101,76 @@ impl NewUser {
     }
 }
 
-/// A `tokens` row and its `token_grants` rows to insert.
+/// A `tokens` row to insert, with the first `refresh_credentials` row of a `login` token.
+///
+/// Offsets are seconds from the database server's current UTC time (negative: in the past).
+/// The rows must satisfy `ck_tokens_expiry` (`expiresdt` after `issueddt`) and
+/// `ck_tokens_refreshed` (`refresheddt` not before `issueddt`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewToken {
     /// `user_id`.
     pub user_id: u32,
+    /// `kind`.
+    pub kind: TokenKind,
     /// `deviceid` (24 ASCII letters and digits, FR-AUTH-013); `None` draws a random one.
     pub device_id: Option<String>,
-    /// `issueddt`, in seconds from now (negative: in the past).
+    /// `issueddt`.
     pub issued_offset_secs: i64,
-    /// `expiresdt`, in seconds from now (negative or zero: expired, FR-AUTH-026). Must be later
-    /// than `issueddt` (`ck_tokens_expiry`).
+    /// `refresheddt`, and the `issueddt` of the refresh credential of a `login` token.
+    pub refreshed_offset_secs: i64,
+    /// `access_expiresdt` (negative or zero: the access credential is expired, FR-AUTH-002).
+    pub access_expires_offset_secs: i64,
+    /// `expiresdt` (negative or zero: the token is expired, FR-AUTH-026, FR-AUTH-059).
     pub expires_offset_secs: i64,
     /// `revoked`.
     pub revoked: bool,
-    /// The grants: project id and level (FR-AUTH-006).
-    pub grants: Vec<(u16, GrantLevel)>,
 }
 
 impl NewToken {
-    /// A valid token of `user_id` without grants: issued one minute ago, expiring in 30 days,
-    /// not revoked, on a random device.
+    /// A valid token of kind `login` of `user_id`, as a login one minute ago creates it:
+    /// issued and refreshed one minute ago, access credential valid 8 h from then, expiring 30
+    /// days after its last use, not revoked, on a random device.
     #[must_use]
     pub const fn new(user_id: u32) -> Self {
         Self {
             user_id,
+            kind: TokenKind::Login,
             device_id: None,
             issued_offset_secs: -60,
-            expires_offset_secs: 30 * 86_400,
+            refreshed_offset_secs: -60,
+            access_expires_offset_secs: 8 * 3_600 - 60,
+            expires_offset_secs: 30 * 86_400 - 60,
             revoked: false,
-            grants: Vec::new(),
         }
     }
 
-    /// The same token with one more grant.
+    /// A valid setup token of `user_id`: created one minute ago, valid 365 days from then
+    /// (`access_expiresdt` = `expiresdt`), not revoked, on a random device.
     #[must_use]
-    pub fn grant(mut self, project_id: u16, level: GrantLevel) -> Self {
-        self.grants.push((project_id, level));
+    pub const fn setup(user_id: u32) -> Self {
+        Self {
+            user_id,
+            kind: TokenKind::SetupToken,
+            device_id: None,
+            issued_offset_secs: -60,
+            refreshed_offset_secs: -60,
+            access_expires_offset_secs: 365 * 86_400 - 60,
+            expires_offset_secs: 365 * 86_400 - 60,
+            revoked: false,
+        }
+    }
+
+    /// The same token bound to `device_id`.
+    #[must_use]
+    pub fn on_device(mut self, device_id: &str) -> Self {
+        self.device_id = Some(device_id.to_owned());
+        self
+    }
+
+    /// The same token, revoked.
+    #[must_use]
+    pub const fn revoked(mut self) -> Self {
+        self.revoked = true;
         self
     }
 }
@@ -136,10 +180,35 @@ impl NewToken {
 pub struct TokenFixture {
     /// `tokens.id`.
     pub id: u32,
-    /// The secret, for `Authorization: Bearer` (`plnr_` + 43 base64url characters).
+    /// `tokens.kind`.
+    pub kind: TokenKind,
+    /// The access credential (`plnr_at_…`) or the setup token (`plnr_st_…`), for
+    /// `Authorization: Bearer`.
     pub secret: String,
+    /// The refresh credential (`plnr_rt_…`) of a `login` token; `None` for a setup token.
+    pub refresh: Option<String>,
     /// The device id, for `X-Device-Id`.
     pub device_id: String,
+}
+
+/// A `tokens` row as read back, its date-times as offsets from the database server's current
+/// UTC time (T10).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TokenRow {
+    /// `user_id`.
+    pub user_id: u32,
+    /// `kind`: `login` or `setup-token`.
+    pub kind: String,
+    /// `deviceid`.
+    pub device_id: String,
+    /// `revoked`.
+    pub revoked: bool,
+    /// Seconds from now to `refresheddt` (negative: in the past).
+    pub refreshed_offset_secs: i64,
+    /// Seconds from now to `access_expiresdt`.
+    pub access_expires_offset_secs: i64,
+    /// Seconds from now to `expiresdt`.
+    pub expires_offset_secs: i64,
 }
 
 /// A `sessions` row to insert.
@@ -276,46 +345,138 @@ impl Fixtures {
         u32::try_from(result.last_insert_id()).expect("users.id fits MEDIUMINT UNSIGNED")
     }
 
-    /// Inserts a `tokens` row and its grants; returns the secret and device to present.
+    /// Inserts a `tokens` row and, for a `login` token, its current `refresh_credentials` row;
+    /// returns the credentials and device to present.
     ///
     /// # Panics
     ///
-    /// Panics when an insert fails (unknown user or project, expiry not after issue).
+    /// Panics when an insert fails (unknown user, a CHECK violation of the offsets).
     pub async fn insert_token(&mut self, token: &NewToken) -> TokenFixture {
-        let secret = format!("plnr_{}", base64url(&self.random_bytes().await));
+        let secret = format!(
+            "{}{}",
+            token.kind.access_prefix(),
+            base64url(&self.random_bytes().await)
+        );
         let device_id = match &token.device_id {
             Some(device) => device.clone(),
             None => alphanumeric(&self.random_bytes().await[..24]),
         };
         let result = sqlx::query(
-            "INSERT INTO tokens (user_id, secret_hash, deviceid, issueddt, expiresdt, revoked) \
-             VALUES (?, UNHEX(SHA2(?, 256)), ?, UTC_TIMESTAMP() + INTERVAL ? SECOND, \
+            "INSERT INTO tokens (user_id, kind, access_hash, access_expiresdt, deviceid, \
+             issueddt, refresheddt, expiresdt, revoked) \
+             VALUES (?, ?, UNHEX(SHA2(?, 256)), UTC_TIMESTAMP() + INTERVAL ? SECOND, ?, \
+             UTC_TIMESTAMP() + INTERVAL ? SECOND, UTC_TIMESTAMP() + INTERVAL ? SECOND, \
              UTC_TIMESTAMP() + INTERVAL ? SECOND, ?)",
         )
         .bind(token.user_id)
+        .bind(token.kind.as_str())
         .bind(&secret)
+        .bind(token.access_expires_offset_secs)
         .bind(&device_id)
         .bind(token.issued_offset_secs)
+        .bind(token.refreshed_offset_secs)
         .bind(token.expires_offset_secs)
         .bind(u8::from(token.revoked))
         .execute(&mut self.conn)
         .await
         .unwrap_or_else(|e| panic!("insert token of user {}: {e}", token.user_id));
         let id = u32::try_from(result.last_insert_id()).expect("tokens.id fits MEDIUMINT");
-        for (project_id, level) in &token.grants {
-            sqlx::query("INSERT INTO token_grants (token_id, project_id, level) VALUES (?, ?, ?)")
+        let refresh = match token.kind {
+            TokenKind::Login => {
+                let refresh = format!("plnr_rt_{}", base64url(&self.random_bytes().await));
+                sqlx::query(
+                    "INSERT INTO refresh_credentials (token_id, secret_hash, issueddt, replaced) \
+                     VALUES (?, UNHEX(SHA2(?, 256)), UTC_TIMESTAMP() + INTERVAL ? SECOND, 0)",
+                )
                 .bind(id)
-                .bind(project_id)
-                .bind(level.as_str())
+                .bind(&refresh)
+                .bind(token.refreshed_offset_secs)
                 .execute(&mut self.conn)
                 .await
-                .unwrap_or_else(|e| panic!("insert grant of token {id} on {project_id}: {e}"));
-        }
+                .unwrap_or_else(|e| panic!("insert the refresh credential of token {id}: {e}"));
+                Some(refresh)
+            }
+            TokenKind::SetupToken => None,
+        };
         TokenFixture {
             id,
+            kind: token.kind,
             secret,
+            refresh,
             device_id,
         }
+    }
+
+    /// The `tokens` row `id`, if any.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the read fails.
+    pub async fn token_row(&mut self, id: u32) -> Option<TokenRow> {
+        let row: Option<(u64, String, String, u8, i64, i64, i64)> = sqlx::query_as(
+            "SELECT CAST(user_id AS UNSIGNED), CAST(kind AS CHAR), deviceid, revoked, \
+             TIMESTAMPDIFF(SECOND, UTC_TIMESTAMP(), refresheddt), \
+             TIMESTAMPDIFF(SECOND, UTC_TIMESTAMP(), access_expiresdt), \
+             TIMESTAMPDIFF(SECOND, UTC_TIMESTAMP(), expiresdt) \
+             FROM tokens WHERE id = ?",
+        )
+        .bind(id)
+        .fetch_optional(&mut self.conn)
+        .await
+        .unwrap_or_else(|e| panic!("read token {id}: {e}"));
+        row.map(
+            |(user_id, kind, device_id, revoked, refreshed, access, expires)| TokenRow {
+                user_id: u32::try_from(user_id).expect("tokens.user_id fits MEDIUMINT"),
+                kind,
+                device_id,
+                revoked: revoked == 1,
+                refreshed_offset_secs: refreshed,
+                access_expires_offset_secs: access,
+                expires_offset_secs: expires,
+            },
+        )
+    }
+
+    /// Moves the lifetimes of token `id` to the given offsets from the database server's
+    /// current UTC time (T10: negative backdates): `access_expiresdt` and `expiresdt`; with
+    /// `issueddt` and `refresheddt` moved to `issued_offset_secs` so the CHECK constraints
+    /// hold. For a `login` token, the `issueddt` of its current refresh credential follows
+    /// `refresheddt`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the update fails (a CHECK violation) or matches no token.
+    pub async fn backdate_token(
+        &mut self,
+        id: u32,
+        issued_offset_secs: i64,
+        access_expires_offset_secs: i64,
+        expires_offset_secs: i64,
+    ) {
+        let result = sqlx::query(
+            "UPDATE tokens SET issueddt = UTC_TIMESTAMP() + INTERVAL ? SECOND, \
+             refresheddt = UTC_TIMESTAMP() + INTERVAL ? SECOND, \
+             access_expiresdt = UTC_TIMESTAMP() + INTERVAL ? SECOND, \
+             expiresdt = UTC_TIMESTAMP() + INTERVAL ? SECOND WHERE id = ?",
+        )
+        .bind(issued_offset_secs)
+        .bind(issued_offset_secs)
+        .bind(access_expires_offset_secs)
+        .bind(expires_offset_secs)
+        .bind(id)
+        .execute(&mut self.conn)
+        .await
+        .unwrap_or_else(|e| panic!("backdate token {id}: {e}"));
+        assert_eq!(result.rows_affected(), 1, "token {id} exists");
+        sqlx::query(
+            "UPDATE refresh_credentials SET issueddt = UTC_TIMESTAMP() + INTERVAL ? SECOND \
+             WHERE token_id = ? AND replaced = 0",
+        )
+        .bind(issued_offset_secs)
+        .bind(id)
+        .execute(&mut self.conn)
+        .await
+        .unwrap_or_else(|e| panic!("backdate the refresh credential of token {id}: {e}"));
     }
 
     /// Inserts a `sessions` row; returns the cookie value and the CSRF token to present.
@@ -441,29 +602,19 @@ impl Fixtures {
         (update, delete)
     }
 
-    /// The number of `project_roles` rows and of `token_grants` rows of project `project_id`
-    /// (FR-PRJ-009, FR-AUTH-020).
+    /// The number of `project_roles` rows of project `project_id` (FR-PRJ-009).
     ///
     /// # Panics
     ///
     /// Panics when the read fails.
-    pub async fn roles_and_grants(&mut self, project_id: u16) -> (u64, u64) {
+    pub async fn role_count(&mut self, project_id: u16) -> u64 {
         let roles: i64 =
             sqlx::query_scalar("SELECT COUNT(*) FROM project_roles WHERE project_id = ?")
                 .bind(project_id)
                 .fetch_one(&mut self.conn)
                 .await
                 .expect("count project_roles");
-        let grants: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM token_grants WHERE project_id = ?")
-                .bind(project_id)
-                .fetch_one(&mut self.conn)
-                .await
-                .expect("count token_grants");
-        (
-            u64::try_from(roles).expect("a count"),
-            u64::try_from(grants).expect("a count"),
-        )
+        u64::try_from(roles).expect("a count")
     }
 
     /// The `users` row whose `idp_subject` is `subject`, if any (an OIDC login creates it,

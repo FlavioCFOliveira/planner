@@ -14,7 +14,7 @@ use super::fake_service;
 fake_service! {
     /// The fake [`IIdentityService`] (module [`crate::services`]).
     FakeIdentityService: IIdentityService {
-        fn login_start() -> LoginRedirect;
+        fn login_start(return_to: Option<&str> => Option<String>) -> LoginRedirect;
         fn login_callback(input: &LoginCallbackInput => LoginCallbackInput) -> LoginSession;
         fn user_card(caller: &Caller => Caller, user_id: u32 => u32) -> UserCard;
         fn user_photo(caller: &Caller => Caller, user_id: u32 => u32) -> Option<Vec<u8>>;
