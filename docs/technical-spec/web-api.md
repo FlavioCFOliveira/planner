@@ -323,7 +323,7 @@ Errors: an RFC 6749 error response [S135 §5.2], not a problem details object (W
 | `invalid_grant` | `TOKEN_REVOKED` | the token is revoked (FR-AUTH-040) |
 | `invalid_grant` | `DEVICE_MISMATCH` | `X-Device-Id` differs from the token's (FR-AUTH-010) |
 
-`403 HTTPS_REQUIRED`, `429 RATE_LIMITED` and the 5xx of [Status mapping](#status-mapping) keep their problem details form: they are raised before the endpoint runs.
+`403 HTTPS_REQUIRED`, `429 RATE_LIMITED`, `413 PAYLOAD_TOO_LARGE` and the 5xx of [Status mapping](#status-mapping) keep their problem details form: they are not refusals of the token request itself; the 413 comes from the body limit of P5, applied to the form body (413: U, 2026-12-04).
 
 ### Own user and token
 
