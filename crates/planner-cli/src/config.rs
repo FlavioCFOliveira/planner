@@ -12,6 +12,8 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use directories::ProjectDirs;
+use rand::TryRngCore;
+use rand::rngs::OsRng;
 use serde::{Deserialize, Serialize};
 
 use crate::output::{self, CliError, ErrorCode};
@@ -46,6 +48,60 @@ impl Secret {
 impl std::fmt::Debug for Secret {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("Secret([REDACTED])")
+    }
+}
+
+/// A `DEVICE-ID`: 24 characters from `[A-Za-z0-9]` (FR-AUTH-013, FR-AUTH-023). `GUI` can never
+/// be one (FR-AUTH-016).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeviceId(String);
+
+impl DeviceId {
+    /// The length of a `DEVICE-ID`.
+    pub const LEN: usize = 24;
+
+    /// The alphabet `[A-Za-z0-9]`.
+    const ALPHABET: &[u8; 62] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+
+    /// The largest multiple of 62 that fits a byte: bytes at or above it are rejected, so
+    /// `byte % 62` is uniform (no modulo bias).
+    const REJECT_FROM: u8 = 248;
+
+    /// `value` when it matches `[A-Za-z0-9]{24}`.
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        (value.len() == Self::LEN && value.bytes().all(|b| b.is_ascii_alphanumeric()))
+            .then(|| Self(value.to_owned()))
+    }
+
+    /// Draws a new `DEVICE-ID` from the operating system's CSPRNG by rejection sampling
+    /// (FR-AUTH-013).
+    ///
+    /// Errors: the OS random source fails (exit 8, `IO_ERROR`).
+    pub fn generate() -> Result<Self, CliError> {
+        let mut id = String::with_capacity(Self::LEN);
+        let mut buf = [0_u8; 32];
+        while id.len() < Self::LEN {
+            OsRng.try_fill_bytes(&mut buf).map_err(|e| {
+                CliError::new(
+                    ErrorCode::IoError,
+                    format!("the operating system random source failed: {e}"),
+                )
+            })?;
+            for &byte in buf.iter().filter(|&&b| b < Self::REJECT_FROM) {
+                if id.len() == Self::LEN {
+                    break;
+                }
+                id.push(char::from(Self::ALPHABET[usize::from(byte % 62)]));
+            }
+        }
+        Ok(Self(id))
+    }
+
+    /// The `DEVICE-ID` text.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
     }
 }
 
@@ -120,12 +176,6 @@ impl ConfigStore {
         self.file.server_url.as_deref()
     }
 
-    /// The stored `device_id`, without validation.
-    #[must_use]
-    pub fn device_id(&self) -> Option<&str> {
-        self.file.device_id.as_deref()
-    }
-
     /// Whether a `token` is stored, without the environment override.
     #[must_use]
     pub fn has_token(&self) -> bool {
@@ -144,10 +194,28 @@ impl ConfigStore {
         self.save()
     }
 
-    /// Stores `device_id` and saves the file.
-    pub(crate) fn set_device_id(&mut self, device_id: String) -> Result<(), CliError> {
-        self.file.device_id = Some(device_id);
-        self.save()
+    /// The stored `DEVICE-ID`, or a new one generated and saved when there is none
+    /// (FR-AUTH-012, FR-AUTH-021). An existing value is reused unchanged, also after the
+    /// binary is replaced: it lives in the file only.
+    ///
+    /// Errors: a stored value that does not match `[A-Za-z0-9]{24}` (exit 8,
+    /// `CONFIG_UNREADABLE`; it is never overwritten); the file cannot be written (exit 8).
+    pub fn ensure_device_id(&mut self) -> Result<DeviceId, CliError> {
+        if let Some(stored) = &self.file.device_id {
+            return DeviceId::parse(stored).ok_or_else(|| {
+                CliError::new(
+                    ErrorCode::ConfigUnreadable,
+                    format!(
+                        "device_id in {} does not match [A-Za-z0-9]{{24}}",
+                        self.path.display()
+                    ),
+                )
+            });
+        }
+        let id = DeviceId::generate()?;
+        self.file.device_id = Some(id.as_str().to_owned());
+        self.save()?;
+        Ok(id)
     }
 
     /// Writes the file atomically: a new owner-only temporary file in the same directory,

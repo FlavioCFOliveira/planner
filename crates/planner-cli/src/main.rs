@@ -30,7 +30,10 @@ use crate::exit::Exit;
 /// planner CLI: JSON-only client of the planner WEB API, designed for AI agents.
 #[derive(Debug, Parser)]
 #[command(name = "planner", version, about, color = ColorChoice::Never)]
-struct Cli {}
+struct Cli {
+    #[command(subcommand)]
+    command: cmd::Command,
+}
 
 fn main() -> ExitCode {
     run().into()
@@ -38,9 +41,9 @@ fn main() -> ExitCode {
 
 /// Parses the command line and runs the command; every failure goes through `output`.
 fn run() -> Exit {
-    let _cli = match Cli::try_parse() {
+    let cli = match Cli::try_parse() {
         Ok(cli) => cli,
         Err(e) => return output::emit_clap_error(&e),
     };
-    Exit::Success
+    cmd::run(cli.command).unwrap_or_else(|e| output::emit_error(&e))
 }

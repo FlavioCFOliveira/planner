@@ -1,4 +1,8 @@
 //! One module per noun of the command map (docs/technical-spec/cli.md#command-map).
+//!
+//! Each noun module declares its verbs as a clap `Subcommand` enum and a `run` function that
+//! takes the parsed verb and a [`Context`], and returns the exit code of a printed outcome or
+//! a [`CliError`] (printed by `main` through `output`).
 
 pub mod audit;
 pub mod board;
@@ -14,3 +18,67 @@ pub mod sprint;
 pub mod tag;
 pub mod user;
 pub mod wi;
+
+use clap::Subcommand;
+
+use crate::config::{ConfigStore, DeviceId, Settings};
+use crate::exit::Exit;
+use crate::output::CliError;
+
+/// The nouns of `planner <noun> <verb>` (C2).
+#[derive(Debug, Subcommand)]
+pub enum Command {
+    /// The DEVICE-ID of this device.
+    #[command(name = "device-id", subcommand)]
+    DeviceId(device_id::DeviceIdCommand),
+}
+
+/// Runs a parsed command.
+pub fn run(command: Command) -> Result<Exit, CliError> {
+    match command {
+        Command::DeviceId(verb) => device_id::run(&verb, &Context::load()?),
+    }
+}
+
+/// Everything a command needs at run time: the configuration file, the effective settings
+/// and the `DEVICE-ID`.
+///
+/// Loading it ensures the `DEVICE-ID` exists (FR-AUTH-012). Commands that need neither
+/// configuration nor credentials (`planner schema`) do not load it.
+pub struct Context {
+    store: ConfigStore,
+    settings: Settings,
+    device_id: DeviceId,
+}
+
+impl Context {
+    /// Opens the configuration file, generates and saves the `DEVICE-ID` when absent, and
+    /// applies the environment overrides.
+    pub fn load() -> Result<Self, CliError> {
+        let mut store = ConfigStore::open()?;
+        let device_id = store.ensure_device_id()?;
+        let settings = Settings::resolve(&store)?;
+        Ok(Self {
+            store,
+            settings,
+            device_id,
+        })
+    }
+
+    /// The `DEVICE-ID` of this device.
+    #[must_use]
+    pub fn device_id(&self) -> &DeviceId {
+        &self.device_id
+    }
+
+    /// The effective settings (file values with the environment overrides).
+    #[must_use]
+    pub fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    /// The configuration file, for the local `config` commands.
+    pub fn store_mut(&mut self) -> &mut ConfigStore {
+        &mut self.store
+    }
+}
