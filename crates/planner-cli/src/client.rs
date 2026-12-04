@@ -49,10 +49,10 @@ pub struct ApiRequest {
 impl ApiRequest {
     /// A request with `method` on `/api/v1/<segments…>`.
     #[must_use]
-    pub fn new(method: Method, segments: &[&str]) -> Self {
+    pub fn new<S: AsRef<str>>(method: Method, segments: &[S]) -> Self {
         Self {
             method,
-            segments: segments.iter().map(|&s| s.to_owned()).collect(),
+            segments: segments.iter().map(|s| s.as_ref().to_owned()).collect(),
             query: Vec::new(),
             body: None,
         }
@@ -60,31 +60,31 @@ impl ApiRequest {
 
     /// `GET /api/v1/<segments…>`.
     #[must_use]
-    pub fn get(segments: &[&str]) -> Self {
+    pub fn get<S: AsRef<str>>(segments: &[S]) -> Self {
         Self::new(Method::GET, segments)
     }
 
     /// `POST /api/v1/<segments…>`.
     #[must_use]
-    pub fn post(segments: &[&str]) -> Self {
+    pub fn post<S: AsRef<str>>(segments: &[S]) -> Self {
         Self::new(Method::POST, segments)
     }
 
     /// `PUT /api/v1/<segments…>`.
     #[must_use]
-    pub fn put(segments: &[&str]) -> Self {
+    pub fn put<S: AsRef<str>>(segments: &[S]) -> Self {
         Self::new(Method::PUT, segments)
     }
 
     /// `PATCH /api/v1/<segments…>`.
     #[must_use]
-    pub fn patch(segments: &[&str]) -> Self {
+    pub fn patch<S: AsRef<str>>(segments: &[S]) -> Self {
         Self::new(Method::PATCH, segments)
     }
 
     /// `DELETE /api/v1/<segments…>`.
     #[must_use]
-    pub fn delete(segments: &[&str]) -> Self {
+    pub fn delete<S: AsRef<str>>(segments: &[S]) -> Self {
         Self::new(Method::DELETE, segments)
     }
 

@@ -39,6 +39,9 @@ pub enum Command {
     /// Project membership and roles.
     #[command(subcommand)]
     Member(member::MemberCommand),
+    /// Work Items: create, change, close, tag and block.
+    #[command(subcommand)]
+    Wi(wi::WiCommand),
     /// The DEVICE-ID of this device.
     #[command(name = "device-id", subcommand)]
     DeviceId(device_id::DeviceIdCommand),
@@ -49,6 +52,7 @@ pub fn run(command: Command) -> Result<Exit, CliError> {
     match command {
         Command::Project(verb) => project::run(verb, &Context::load()?),
         Command::Member(verb) => member::run(verb, &Context::load()?),
+        Command::Wi(verb) => wi::run(verb, &Context::load()?),
         Command::DeviceId(verb) => device_id::run(&verb, &Context::load()?),
     }
 }
