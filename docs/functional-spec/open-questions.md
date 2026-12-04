@@ -9,25 +9,11 @@ related: [README.md]
 
 ## Overview
 
-Each item is a gap or ambiguity that is not resolved; nothing here is a decision. When the user decides an item, the decision is written into the affected file and the item is removed from this list. Identifiers are never reused: OQ-001 to OQ-091 were all resolved on 2026-11-23 and removed; OQ-092 was resolved on 2026-12-01 and removed; OQ-093, OQ-094 and OQ-095 were resolved on 2026-12-03 and removed; OQ-096 to OQ-111 were resolved on 2026-12-04 and removed (see [Resolved on 2026-12-04](#resolved-on-2026-12-04)).
+Each item is a gap or ambiguity that is not resolved; nothing here is a decision. When the user decides an item, the decision is written into the affected file and the item is removed from this list. Identifiers are never reused: OQ-001 to OQ-091 were all resolved on 2026-11-23 and removed; OQ-092 was resolved on 2026-12-01 and removed; OQ-093, OQ-094 and OQ-095 were resolved on 2026-12-03 and removed; OQ-096 to OQ-113 were resolved on 2026-12-04 and removed (see [Resolved on 2026-12-04](#resolved-on-2026-12-04)).
 
 ## Open items
 
-### OQ-112: Problem reported when a request is rejected because the token is revoked
-
-- Source: [cli-authentication.md](cli-authentication.md) FR-AUTH-011, FR-AUTH-063, FR-AUTH-068.
-- Gap: FR-AUTH-063 gives the hint to run `planner auth login` when the CLI holds no token or its refresh is refused, and FR-AUTH-068 gives the hint to run `planner auth setup-token` when a setup token is expired. Neither covers a request rejected because the token was revoked (on the WEBSITE, by a new login elsewhere, or by deactivation) while its access credential had not yet expired.
-- Options:
-  1. (Recommended) The command fails as an authentication failure; for a token of kind `login`, the problem tells the user to run `planner auth login`; for a setup token, to run `planner auth setup-token`. Trade-off: the same remedy as for expiry, for each kind.
-  2. The same as option 1, and the problem also states that the token was revoked. Trade-off: more precise; tells a caller that the token was revoked, which may matter after a deactivation.
-
-### OQ-113: `planner auth status` when the CLI holds a token that cannot be used
-
-- Source: [cli-authentication.md](cli-authentication.md) FR-AUTH-063, FR-AUTH-064.
-- Gap: FR-AUTH-064 makes `planner auth status` succeed when the CLI holds no token. It does not say what it does when the CLI holds a token whose refresh is refused, or a setup token that is expired or revoked.
-- Options:
-  1. (Recommended) It succeeds and reports that the CLI is not logged in, with the server, the `DEVICE-ID`, the token's `kind`, why the token cannot be used, and the command to run. Trade-off: status always answers, which suits AI agents checking their state.
-  2. It fails as an authentication failure, under FR-AUTH-063 or FR-AUTH-068. Trade-off: one rule for every unusable token; status then fails where it would succeed with no token at all.
+None.
 
 ## Resolved on 2026-12-04
 
@@ -49,3 +35,5 @@ Each answer was decided by the user on 2026-12-04 and is written into the files 
 - OQ-109: the 1-year validity of a setup token is 365 days (FR-AUTH-059).
 - OQ-110: a setup token is bound to a `DEVICE-ID` generated for it alone and shown with it, and both are supplied through environment variables (FR-AUTH-058, FR-AUTH-060, FR-AUTH-061, FR-AUTH-014); the environment variables take precedence over the token kept on the device (FR-AUTH-061); a login never revokes a setup token (FR-AUTH-048); logout acts only on the token kept on the device (FR-AUTH-042); an expired setup token gives the hint to run `planner auth setup-token` (FR-AUTH-068).
 - OQ-111: the token list shows no last use for a setup token (FR-AUTH-044).
+- OQ-112: when a request is rejected because the token is revoked, the hint matches the token's kind: `planner auth login` for a token of kind `login`, `planner auth setup-token` for a setup token (FR-AUTH-069).
+- OQ-113: `planner auth status` with a token that cannot be used succeeds and reports that the CLI is not logged in, with the token's `kind`, the reason and the command to run (FR-AUTH-064).
