@@ -11,7 +11,7 @@ use crate::schema::Meta;
 /// `planner device-id <verb>`.
 #[derive(Debug, Subcommand)]
 pub enum DeviceIdCommand {
-    /// Print this device's DEVICE-ID, to supply when issuing a token on the WEBSITE.
+    /// Print this device's DEVICE-ID, the one the consent page of `planner auth login` shows.
     Show,
 }
 

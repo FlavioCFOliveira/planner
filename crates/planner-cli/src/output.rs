@@ -31,17 +31,38 @@ pub enum ErrorCode {
     IoError,
     /// Server URL neither `https` nor `http` on a loopback host.
     InsecureUrl,
-    /// No token configured (exit 3): the server's own code for a request without a token
+    /// No usable credential (exit 3): the server's own code for a request without a token
     /// (web-api.md, Status mapping; user decision 2026-12-04).
     TokenMissing,
+    /// `PLANNER_TOKEN` is not a setup token (exit 3, FR-AUTH-045).
+    TokenInvalid,
+    /// `PLANNER_TOKEN` set without `PLANNER_DEVICE_ID` (exit 8).
+    DeviceIdMissing,
+    /// `PLANNER_DEVICE_ID` does not match `[A-Za-z0-9]{24}` (exit 8, FR-AUTH-013).
+    DeviceIdInvalid,
     /// No server URL configured, neither in the file nor in `PLANNER_SERVER_URL` (exit 8;
     /// user decision 2026-12-04).
     ServerUrlMissing,
+    /// The user refused on the consent page (exit 3, FR-AUTH-035).
+    LoginRefused,
+    /// 10 minutes passed without completion (exit 3, FR-AUTH-066).
+    LoginTimeout,
+    /// Another `auth login` replaced the pending login (exit 3).
+    LoginSuperseded,
+    /// The server answered the authorization request with an `error` other than
+    /// `access_denied` (exit 2).
+    LoginRequestInvalid,
+    /// A pasted or `--code` value that is not `<code>#<state>` (exit 2).
+    LoginCodeMalformed,
+    /// The `state` of the value is not the pending login's (exit 2, FR-AUTH-056).
+    LoginStateMismatch,
+    /// `--code` with no pending login, or one 10 minutes old or more (exit 2, FR-AUTH-055).
+    LoginNotPending,
 }
 
 impl ErrorCode {
     /// Every local code, for `planner schema`.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 18] = [
         Self::Usage,
         Self::Network,
         Self::ConfigUnreadable,
@@ -49,8 +70,34 @@ impl ErrorCode {
         Self::IoError,
         Self::InsecureUrl,
         Self::TokenMissing,
+        Self::TokenInvalid,
+        Self::DeviceIdMissing,
+        Self::DeviceIdInvalid,
         Self::ServerUrlMissing,
+        Self::LoginRefused,
+        Self::LoginTimeout,
+        Self::LoginSuperseded,
+        Self::LoginRequestInvalid,
+        Self::LoginCodeMalformed,
+        Self::LoginStateMismatch,
+        Self::LoginNotPending,
     ];
+
+    /// Whether the code is raised only by `auth login` and `auth setup-token`; every other
+    /// local code can be raised by any command.
+    #[must_use]
+    pub const fn is_login_only(self) -> bool {
+        matches!(
+            self,
+            Self::LoginRefused
+                | Self::LoginTimeout
+                | Self::LoginSuperseded
+                | Self::LoginRequestInvalid
+                | Self::LoginCodeMalformed
+                | Self::LoginStateMismatch
+                | Self::LoginNotPending
+        )
+    }
 
     /// The `code` member.
     #[must_use]
@@ -63,7 +110,17 @@ impl ErrorCode {
             Self::IoError => "IO_ERROR",
             Self::InsecureUrl => "INSECURE_URL",
             Self::TokenMissing => "TOKEN_MISSING",
+            Self::TokenInvalid => "TOKEN_INVALID",
+            Self::DeviceIdMissing => "DEVICE_ID_MISSING",
+            Self::DeviceIdInvalid => "DEVICE_ID_INVALID",
             Self::ServerUrlMissing => "SERVER_URL_MISSING",
+            Self::LoginRefused => "LOGIN_REFUSED",
+            Self::LoginTimeout => "LOGIN_TIMEOUT",
+            Self::LoginSuperseded => "LOGIN_SUPERSEDED",
+            Self::LoginRequestInvalid => "LOGIN_REQUEST_INVALID",
+            Self::LoginCodeMalformed => "LOGIN_CODE_MALFORMED",
+            Self::LoginStateMismatch => "LOGIN_STATE_MISMATCH",
+            Self::LoginNotPending => "LOGIN_NOT_PENDING",
         }
     }
 
@@ -78,7 +135,17 @@ impl ErrorCode {
             Self::IoError => "Local I/O error",
             Self::InsecureUrl => "Insecure server URL",
             Self::TokenMissing => "Authentication required",
+            Self::TokenInvalid => "Invalid setup token",
+            Self::DeviceIdMissing => "DEVICE-ID missing",
+            Self::DeviceIdInvalid => "Invalid DEVICE-ID",
             Self::ServerUrlMissing => "Server URL missing",
+            Self::LoginRefused => "Login refused",
+            Self::LoginTimeout => "Login timed out",
+            Self::LoginSuperseded => "Login superseded",
+            Self::LoginRequestInvalid => "Login request invalid",
+            Self::LoginCodeMalformed => "Login code malformed",
+            Self::LoginStateMismatch => "Login state mismatch",
+            Self::LoginNotPending => "No pending login",
         }
     }
 
@@ -86,12 +153,23 @@ impl ErrorCode {
     #[must_use]
     pub const fn exit(self) -> Exit {
         match self {
-            Self::Usage | Self::InsecureUrl => Exit::Usage,
+            Self::Usage
+            | Self::InsecureUrl
+            | Self::LoginRequestInvalid
+            | Self::LoginCodeMalformed
+            | Self::LoginStateMismatch
+            | Self::LoginNotPending => Exit::Usage,
             Self::Network => Exit::Network,
-            Self::TokenMissing => Exit::Auth,
+            Self::TokenMissing
+            | Self::TokenInvalid
+            | Self::LoginRefused
+            | Self::LoginTimeout
+            | Self::LoginSuperseded => Exit::Auth,
             Self::ConfigUnreadable
             | Self::ConfigPermissions
             | Self::IoError
+            | Self::DeviceIdMissing
+            | Self::DeviceIdInvalid
             | Self::ServerUrlMissing => Exit::Local,
         }
     }
@@ -167,6 +245,29 @@ pub fn print_body(body: &[u8]) -> Result<(), CliError> {
     stdout_result(write_line(&mut io::stdout().lock(), body))
 }
 
+/// Writes `value` as one JSON line to stdout **without** scrubbing: only for the result of
+/// `auth setup-token`, which shows the setup token once (cli.md, Secrets; FR-AUTH-060).
+pub fn print_json_unscrubbed<T: Serialize>(value: &T) -> Result<Exit, CliError> {
+    let mut body = serde_json::to_vec(value).map_err(|e| {
+        CliError::new(
+            ErrorCode::IoError,
+            format!("cannot serialise the output: {e}"),
+        )
+    })?;
+    body.push(b'\n');
+    let mut out = io::stdout().lock();
+    stdout_result(out.write_all(&body).and_then(|()| out.flush()))?;
+    Ok(Exit::Success)
+}
+
+/// Writes one JSON event line to stderr and flushes it: the `login_url` line of `auth login`
+/// and `auth setup-token` (cli.md, Output). A failure to write is ignored, as for problems.
+pub fn print_event<T: Serialize>(value: &T) {
+    if let Ok(body) = serde_json::to_vec(value) {
+        print_problem(&body);
+    }
+}
+
 /// Maps a stdout write outcome: a closed pipe is a quiet success, any other error `IO_ERROR`.
 fn stdout_result(result: io::Result<()>) -> Result<(), CliError> {
     match result {
@@ -204,10 +305,7 @@ pub fn emit_api_response(status: u16, body: &[u8]) -> Result<Exit, CliError> {
     if is_object {
         print_problem(body);
     } else {
-        let title = reqwest::StatusCode::from_u16(status)
-            .ok()
-            .and_then(|s| s.canonical_reason())
-            .unwrap_or("Unknown status");
+        let title = reason_phrase(status);
         let detail =
             format!("the server answered {status} with a body that is not a problem object");
         let problem = ServerlessProblem {
@@ -221,6 +319,135 @@ pub fn emit_api_response(status: u16, body: &[u8]) -> Result<Exit, CliError> {
         }
     }
     Ok(exit)
+}
+
+/// The credential a request was sent with, which selects the command an authentication
+/// failure names (C14, cli.md Authentication hints).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CredentialKind {
+    /// The stored `login` token.
+    Login,
+    /// A setup token from `PLANNER_TOKEN`.
+    SetupToken,
+}
+
+impl CredentialKind {
+    /// The token `kind` (FR-AUTH-062).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Login => "login",
+            Self::SetupToken => "setup-token",
+        }
+    }
+
+    /// The command that gives a new credential of this kind.
+    #[must_use]
+    pub const fn command(self) -> &'static str {
+        match self {
+            Self::Login => "planner auth login",
+            Self::SetupToken => "planner auth setup-token",
+        }
+    }
+
+    /// The one-sentence `detail` of an authentication failure with this credential
+    /// (FR-AUTH-063, FR-AUTH-068, FR-AUTH-069).
+    #[must_use]
+    pub const fn hint(self) -> &'static str {
+        match self {
+            Self::Login => {
+                "The CLI's login token cannot be used; run `planner auth login` to log in again."
+            }
+            Self::SetupToken => {
+                "The setup token in PLANNER_TOKEN cannot be used; run `planner auth setup-token` \
+                 for a new one, then set PLANNER_TOKEN and PLANNER_DEVICE_ID to its token and \
+                 device_id."
+            }
+        }
+    }
+}
+
+/// The `detail` of `TOKEN_MISSING`: no stored login token and no `PLANNER_TOKEN` (FR-AUTH-063).
+pub const NOT_LOGGED_IN: &str = "The CLI is not logged in; run `planner auth login` (or set PLANNER_TOKEN and \
+     PLANNER_DEVICE_ID to a setup token).";
+
+/// Prints a failed response of a request sent with a `kind` credential: as
+/// [`emit_api_response`], except that the `detail` of a 401 problem is replaced by the hint of
+/// `kind` (C14); every other member is unchanged.
+pub fn emit_api_failure(status: u16, body: &[u8], kind: CredentialKind) -> Result<Exit, CliError> {
+    if status == 401
+        && let Ok(serde_json::Value::Object(mut problem)) = serde_json::from_slice(body)
+    {
+        problem.insert("detail".into(), kind.hint().into());
+        if let Ok(body) = serde_json::to_vec(&problem) {
+            print_problem(&body);
+            return Ok(Exit::Auth);
+        }
+    }
+    emit_api_response(status, body)
+}
+
+/// The problem written for a refusal of `POST /api/v1/oauth/token` (cli.md, Token endpoint
+/// failures): `status` the HTTP status, `title` its reason phrase, `code` and `requirement`
+/// from the body, `detail` the hint of `kind` for `invalid_grant`, else
+/// `error_description`.
+#[derive(Serialize)]
+struct TokenProblem<'a> {
+    title: &'a str,
+    status: u16,
+    detail: &'a str,
+    code: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    requirement: Option<&'a str>,
+}
+
+/// Prints the problem of a token endpoint refusal and returns its exit code: 3 for
+/// `invalid_grant` and `invalid_client`, 2 for `invalid_request` and
+/// `unsupported_grant_type`, else the exit code of the HTTP status.
+pub fn emit_token_refusal(
+    status: u16,
+    refusal: &crate::client::TokenError,
+    kind: CredentialKind,
+) -> Exit {
+    let exit = token_refusal_exit(status, &refusal.error);
+    let detail = if refusal.error == "invalid_grant" {
+        kind.hint()
+    } else {
+        refusal
+            .error_description
+            .as_deref()
+            .unwrap_or("The token endpoint refused the request.")
+    };
+    let problem = TokenProblem {
+        title: reason_phrase(status),
+        status,
+        detail,
+        code: refusal.code.as_deref().unwrap_or(&refusal.error),
+        requirement: refusal.requirement.as_deref(),
+    };
+    if let Ok(body) = serde_json::to_vec(&problem) {
+        print_problem(&body);
+    }
+    exit
+}
+
+/// The exit code of a token endpoint refusal with the RFC 6749 `error` (cli.md, Token endpoint
+/// failures).
+#[must_use]
+pub fn token_refusal_exit(status: u16, error: &str) -> Exit {
+    match error {
+        "invalid_grant" | "invalid_client" => Exit::Auth,
+        "invalid_request" | "unsupported_grant_type" => Exit::Usage,
+        _ => Exit::from_http(status),
+    }
+}
+
+/// The reason phrase of an HTTP status.
+fn reason_phrase(status: u16) -> &'static str {
+    reqwest::StatusCode::from_u16(status)
+        .ok()
+        .and_then(|s| s.canonical_reason())
+        .unwrap_or("Unknown status")
 }
 
 /// A problem object for a non-2xx response whose body is not one: `status` is the HTTP
@@ -476,6 +703,16 @@ mod tests {
             (ErrorCode::ConfigPermissions, "CONFIG_PERMISSIONS", 8),
             (ErrorCode::IoError, "IO_ERROR", 8),
             (ErrorCode::ServerUrlMissing, "SERVER_URL_MISSING", 8),
+            (ErrorCode::TokenInvalid, "TOKEN_INVALID", 3),
+            (ErrorCode::DeviceIdMissing, "DEVICE_ID_MISSING", 8),
+            (ErrorCode::DeviceIdInvalid, "DEVICE_ID_INVALID", 8),
+            (ErrorCode::LoginRefused, "LOGIN_REFUSED", 3),
+            (ErrorCode::LoginTimeout, "LOGIN_TIMEOUT", 3),
+            (ErrorCode::LoginSuperseded, "LOGIN_SUPERSEDED", 3),
+            (ErrorCode::LoginRequestInvalid, "LOGIN_REQUEST_INVALID", 2),
+            (ErrorCode::LoginCodeMalformed, "LOGIN_CODE_MALFORMED", 2),
+            (ErrorCode::LoginStateMismatch, "LOGIN_STATE_MISMATCH", 2),
+            (ErrorCode::LoginNotPending, "LOGIN_NOT_PENDING", 2),
         ];
         assert_eq!(table.len(), ErrorCode::ALL.len());
         for (code, name, exit) in table {
@@ -535,6 +772,36 @@ mod tests {
             "{\"detail\":\"unexpected argument '[REDACTED]' and [REDACTED]\"}"
         );
         serde_json::from_str::<serde_json::Value>(text).expect("still JSON");
+    }
+
+    /// cli.md, Token endpoint failures: exit 3 for `invalid_grant` and `invalid_client`, 2 for
+    /// `invalid_request` and `unsupported_grant_type`.
+    #[test]
+    fn token_refusal_exit_codes() {
+        assert_eq!(token_refusal_exit(400, "invalid_grant"), Exit::Auth);
+        assert_eq!(token_refusal_exit(401, "invalid_client"), Exit::Auth);
+        assert_eq!(token_refusal_exit(400, "invalid_request"), Exit::Usage);
+        assert_eq!(
+            token_refusal_exit(400, "unsupported_grant_type"),
+            Exit::Usage
+        );
+        assert_eq!(token_refusal_exit(400, "something_else"), Exit::Usage);
+    }
+
+    /// Hints name the command of the credential sent (C14).
+    #[test]
+    fn hints_name_the_command_of_the_credential() {
+        assert!(
+            CredentialKind::Login
+                .hint()
+                .contains("`planner auth login`")
+        );
+        assert!(
+            CredentialKind::SetupToken
+                .hint()
+                .contains("`planner auth setup-token`")
+        );
+        assert!(NOT_LOGGED_IN.contains("`planner auth login`"));
     }
 
     #[test]

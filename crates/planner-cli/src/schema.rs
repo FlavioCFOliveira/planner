@@ -15,7 +15,7 @@ use serde_json::{Map, Value, json};
 use crate::Cli;
 use crate::cmd;
 use crate::exit::Exit;
-use crate::output::ErrorCode;
+use crate::output::{self, ErrorCode};
 
 /// What a command declares for `planner schema` beyond its clap definition.
 #[derive(Debug, Clone, Copy)]
@@ -47,6 +47,7 @@ impl Scope {
 
 /// The declarations of every noun, keyed by the first element of the command path.
 const NOUNS: &[(&str, Scope, &[Meta])] = &[
+    ("auth", Scope::Api, cmd::auth::META),
     ("project", Scope::Api, cmd::project::META),
     ("member", Scope::Api, cmd::member::META),
     ("wi", Scope::Api, cmd::wi::META),
@@ -89,6 +90,115 @@ const COMMON_API_CODES: &[&str] = &[
     "RETRY_EXHAUSTED",
     "POOL_EXHAUSTED",
     "INTERNAL",
+];
+
+/// A refusal of `POST /api/v1/oauth/token` (web-api.md, Token endpoint, W9): an RFC 6749
+/// error body, which the CLI prints as a problem with `status` 400 and the exit code of its
+/// `error` (cli.md, Token endpoint failures).
+struct TokenCode {
+    /// The planner `code` member.
+    code: &'static str,
+    /// The RFC 6749 `error` member.
+    error: &'static str,
+    /// The requirement the refusal enforces.
+    requirement: Option<&'static str>,
+    /// One line: when the server returns it.
+    meaning: &'static str,
+}
+
+/// Shorthand for a [`TokenCode`] row.
+const fn token(
+    code: &'static str,
+    error: &'static str,
+    requirement: Option<&'static str>,
+    meaning: &'static str,
+) -> TokenCode {
+    TokenCode {
+        code,
+        error,
+        requirement,
+        meaning,
+    }
+}
+
+/// Every token endpoint refusal (web-api.md, Token endpoint).
+const TOKEN_CODES: &[TokenCode] = &[
+    token(
+        "INVALID_REQUEST",
+        "invalid_request",
+        None,
+        "The token request is malformed (a member missing, repeated or malformed, X-Device-Id missing), or its grant_type is not supported (error unsupported_grant_type)",
+    ),
+    token(
+        "AUTH_CLIENT_INVALID",
+        "invalid_client",
+        None,
+        "The client_id is not planner",
+    ),
+    token(
+        "AUTH_CODE_INVALID",
+        "invalid_grant",
+        Some("FR-AUTH-052"),
+        "The login code is unknown, already used (the token of its first use is then revoked, FR-AUTH-071), or was issued for another redirect_uri, token kind or DEVICE-ID; run the login again",
+    ),
+    token(
+        "AUTH_CODE_EXPIRED",
+        "invalid_grant",
+        Some("FR-AUTH-052"),
+        "The login code was displayed 10 minutes ago or more; run the login again",
+    ),
+    token(
+        "AUTH_PKCE_MISMATCH",
+        "invalid_grant",
+        Some("FR-AUTH-030"),
+        "The PKCE verifier does not match the login's challenge; run the login again",
+    ),
+    token(
+        "IDN_DEACTIVATED",
+        "invalid_grant",
+        Some("FR-AUTH-036"),
+        "The user who authorised the login is deactivated; no token was created",
+    ),
+    token(
+        "REFRESH_INVALID",
+        "invalid_grant",
+        Some("FR-AUTH-070"),
+        "The stored refresh credential is unknown; the stored token was removed; run planner auth login",
+    ),
+    token(
+        "REFRESH_REUSED",
+        "invalid_grant",
+        Some("FR-AUTH-053"),
+        "The stored refresh credential was already used, so the server revoked the whole token; the stored token was removed; run planner auth login",
+    ),
+    token(
+        "REFRESH_EXPIRED",
+        "invalid_grant",
+        Some("FR-AUTH-026"),
+        "The refresh credential expired after 30 days without use; the stored token was removed; run planner auth login",
+    ),
+    token(
+        "TOKEN_REVOKED",
+        "invalid_grant",
+        Some("FR-AUTH-040"),
+        "The login token is revoked; the stored token was removed; run planner auth login",
+    ),
+    token(
+        "DEVICE_MISMATCH",
+        "invalid_grant",
+        Some("FR-AUTH-010"),
+        "The login token belongs to another DEVICE-ID; the stored token was removed; run planner auth login",
+    ),
+];
+
+/// The token endpoint refusals any `api` command can meet when it refreshes the stored login
+/// token (cli.md, Credential storage and refresh).
+const REFRESH_CODES: &[&str] = &[
+    "REFRESH_INVALID",
+    "REFRESH_REUSED",
+    "REFRESH_EXPIRED",
+    "TOKEN_REVOKED",
+    "DEVICE_MISMATCH",
 ];
 
 /// The `errors[].code` values of a `VALIDATION_FAILED` problem, with their meanings
@@ -561,9 +671,11 @@ pub fn document() -> Value {
         "conventions": conventions(),
         "exit_codes": exit_codes(),
         "api_codes": api_codes(),
+        "token_codes": token_codes(),
         "local_codes": local_codes(),
         "common_codes": {
             "api": COMMON_API_CODES,
+            "refresh": REFRESH_CODES,
             "local": local_code_names(),
         },
         "field_codes": field_codes(),
@@ -784,15 +896,15 @@ fn conventions() -> Value {
     json!({
         "invocation": "planner <noun> <verb> [arguments]; planner schema; planner --version",
         "stdout": "on success, exactly one JSON value: the API response body unchanged ({} for an empty body)",
-        "stderr": "on failure, exactly one JSON problem object {title, status, detail, code, ...}; a server problem is passed unchanged, a local one has a code of local_codes and status = the exit code",
-        "codes": "a command can return its own codes plus the common_codes of its scope (api: the server codes and the local codes; local: the local codes); api_codes and local_codes give each code's meaning, status and exit code",
+        "stderr": "on failure, exactly one JSON problem object {title, status, detail, code, ...}; a server problem is passed unchanged except that the detail of an authentication failure names the command to run, a local one has a code of local_codes and status = the exit code; one exception: auth login and auth setup-token first write one line {event: login_url, url, browser_opened}, then a failure adds its problem as a second line",
+        "codes": "a command can return its own codes plus the common_codes of its scope (api: the server codes, the refresh codes when it uses the stored login token, and the local codes; local: the local codes); api_codes, token_codes and local_codes give each code's meaning, status and exit code",
         "groups": "a command's groups constrain its arguments: exactly_one means exactly one argument of the group must be given, at_most_one that at most one may be; each argument of an exactly_one group also carries required_one_of, the arguments of its group",
         "pagination": "a Page<T> is {items: [T], next}; pass next as --after for the following page; next is null on the last page",
         "patch": "on update commands an omitted option leaves the field unchanged; --clear-<field> sets it to null",
         "text_files": "--<field>-file <PATH> reads the text from a file; - reads stdin",
         "dates": "dates YYYY-MM-DD and date-times YYYY-MM-DDTHH:MM:SSZ, UTC",
         "users": "users are designated by their numeric user id",
-        "credentials": "PLANNER_SERVER_URL and PLANNER_TOKEN override the configuration file",
+        "credentials": "log in once with planner auth login; the CLI refreshes its token by itself and never logs in on its own; PLANNER_TOKEN with PLANNER_DEVICE_ID supplies a setup token (planner auth setup-token), which takes precedence over the stored token; PLANNER_SERVER_URL overrides the configured server URL",
     })
 }
 
@@ -801,7 +913,7 @@ fn exit_codes() -> Value {
     json!([
         { "code": 0, "meaning": "success (2xx)" },
         { "code": 2, "meaning": "usage: invalid arguments or server URL, or the server refused the input (400, 413, 422, other 4xx)" },
-        { "code": 3, "meaning": "authentication: 401, or no token configured" },
+        { "code": 3, "meaning": "authentication: 401, no usable credential, a token endpoint invalid_grant or invalid_client, or a login refused, timed out or superseded" },
         { "code": 4, "meaning": "permission: 403" },
         { "code": 5, "meaning": "not found: 404" },
         { "code": 6, "meaning": "business rule or conflict: 409" },
@@ -826,6 +938,23 @@ fn api_codes() -> Vec<Value> {
         .collect()
 }
 
+/// The token endpoint refusals, with their `error`, status, exit code and meaning.
+fn token_codes() -> Vec<Value> {
+    TOKEN_CODES
+        .iter()
+        .map(|c| {
+            json!({
+                "code": c.code,
+                "error": c.error,
+                "status": 400,
+                "exit": output::token_refusal_exit(400, c.error).code(),
+                "requirement": c.requirement,
+                "meaning": c.meaning,
+            })
+        })
+        .collect()
+}
+
 /// The field-error codes of a `VALIDATION_FAILED` problem, with their meanings.
 fn field_codes() -> Vec<Value> {
     FIELD_CODES
@@ -842,7 +971,33 @@ const fn local_meaning(code: ErrorCode) -> &'static str {
         ErrorCode::InsecureUrl => {
             "The server URL is not https and its host is not 127.0.0.1, ::1 or localhost"
         }
-        ErrorCode::TokenMissing => "No token in the configuration file and no PLANNER_TOKEN",
+        ErrorCode::TokenMissing => {
+            "The CLI is not logged in (no stored login token) and PLANNER_TOKEN is not set; run planner auth login"
+        }
+        ErrorCode::TokenInvalid => {
+            "PLANNER_TOKEN is not a setup token (plnr_st_...); run planner auth setup-token"
+        }
+        ErrorCode::DeviceIdMissing => "PLANNER_TOKEN is set without PLANNER_DEVICE_ID",
+        ErrorCode::DeviceIdInvalid => "PLANNER_DEVICE_ID does not match [A-Za-z0-9]{24}",
+        ErrorCode::LoginRefused => "The user refused on the consent page; no token was created",
+        ErrorCode::LoginTimeout => {
+            "Nothing completed the login within 10 minutes; the pending login ended; run the command again"
+        }
+        ErrorCode::LoginSuperseded => {
+            "Another planner auth login replaced this pending login while it waited"
+        }
+        ErrorCode::LoginRequestInvalid => {
+            "The server answered the authorization request with an error other than access_denied"
+        }
+        ErrorCode::LoginCodeMalformed => {
+            "A pasted or --code value is not <code>#<state>; copy the whole value of the code page"
+        }
+        ErrorCode::LoginStateMismatch => {
+            "The value's state is not the pending login's: it answers another login; no token was created"
+        }
+        ErrorCode::LoginNotPending => {
+            "auth login --code found no pending login on this device, or one 10 minutes old or more"
+        }
         ErrorCode::Network => {
             "Connection failure or timeout, or a failure response whose body is not a problem object"
         }
@@ -874,14 +1029,19 @@ fn local_codes() -> Vec<Value> {
         .collect()
 }
 
+/// The local codes any command can raise: every code but those of the login.
 fn local_code_names() -> Vec<&'static str> {
-    ErrorCode::ALL.iter().map(|code| code.as_str()).collect()
+    ErrorCode::ALL
+        .iter()
+        .filter(|code| !code.is_login_only())
+        .map(|code| code.as_str())
+        .collect()
 }
 
 /// The output shapes: field name → type. `T|null` is nullable; `[T]` is an array; a
 /// capitalised type is another shape.
 fn shapes() -> Value {
-    json!({
+    let mut shapes = json!({
         "User": { "id": "integer", "display": "string|null" },
         "ProjectItem": { "name": "string", "role": "owner|member|viewer|null" },
         "Project": { "name": "string", "desc": "string|null" },
@@ -972,6 +1132,41 @@ fn shapes() -> Value {
         "ServerUrl": { "server_url": "string" },
         "Schema": { "(this document)": "object" },
         "Page<ProjectItem>": { "items": "[ProjectItem]", "next": "string|null (a project name)" },
+    });
+    if let (Value::Object(all), Value::Object(auth)) = (&mut shapes, auth_shapes()) {
+        all.extend(auth);
+    }
+    shapes
+}
+
+/// The output shapes of the `auth` commands.
+fn auth_shapes() -> Value {
+    json!({
+        "LoginResult": {
+            "logged_in": "true",
+            "kind": "login",
+            "device_id": "string",
+            "access_expires": "datetime",
+            "refresh_expires": "datetime",
+        },
+        "SetupTokenResult": {
+            "kind": "setup-token",
+            "token": "string (plnr_st_..., shown once: set it as PLANNER_TOKEN)",
+            "device_id": "string (set it as PLANNER_DEVICE_ID)",
+            "expires": "datetime",
+        },
+        "LogoutResult": { "revoked": "boolean (whether the server revoked the token; the stored token is removed either way)" },
+        "AuthStatus": {
+            "logged_in": "boolean",
+            "server_url": "string|null",
+            "device_id": "string (the DEVICE-ID sent: PLANNER_DEVICE_ID with a setup token)",
+            "user": "{id: integer, name: string|null, displayname: string|null, display: string, email: string|null} (logged_in true only)",
+            "kind": "login|setup-token (absent when there is no credential)",
+            "access_expires": "datetime (logged_in true only)",
+            "refresh_expires": "datetime|null (logged_in true only; null for a setup token)",
+            "reason": "string (logged_in false with a credential: the server's code, e.g. REFRESH_EXPIRED, TOKEN_REVOKED)",
+            "run": "planner auth login|planner auth setup-token (with reason)",
+        },
     })
 }
 
@@ -1060,12 +1255,82 @@ mod tests {
     #[test]
     fn every_referenced_code_has_a_meaning() {
         for code in referenced_api_codes() {
-            let found = API_CODES.iter().find(|c| c.code == code);
-            assert!(found.is_some(), "{code} has no api_codes entry");
-            let entry = found.unwrap();
-            assert!(!entry.meaning.trim().is_empty(), "{code}: empty meaning");
-            assert!((400..600).contains(&entry.status), "{code}: status");
+            if let Some(entry) = API_CODES.iter().find(|c| c.code == code) {
+                assert!(!entry.meaning.trim().is_empty(), "{code}: empty meaning");
+                assert!((400..600).contains(&entry.status), "{code}: status");
+            } else if let Some(entry) = TOKEN_CODES.iter().find(|c| c.code == code) {
+                assert!(!entry.meaning.trim().is_empty(), "{code}: empty meaning");
+            } else {
+                let local = ErrorCode::ALL.iter().find(|c| c.as_str() == code);
+                assert!(local.is_some(), "{code} has no api, token or local entry");
+                assert!(!local_meaning(*local.unwrap()).trim().is_empty(), "{code}");
+            }
         }
+    }
+
+    /// Every token endpoint refusal is returned by a login command or by a refresh, and its
+    /// exit code follows its RFC 6749 `error` (cli.md, Token endpoint failures).
+    #[test]
+    fn every_token_code_is_referenced_and_maps_its_exit() {
+        let referenced = referenced_api_codes();
+        for entry in TOKEN_CODES {
+            assert!(
+                referenced.contains(&entry.code) || REFRESH_CODES.contains(&entry.code),
+                "{} is catalogued but no command returns it",
+                entry.code
+            );
+        }
+        for code in REFRESH_CODES {
+            let entry = TOKEN_CODES.iter().find(|c| c.code == *code);
+            assert_eq!(entry.map(|c| c.error), Some("invalid_grant"), "{code}");
+        }
+        for entry in token_codes() {
+            let expected = match entry["error"].as_str().unwrap() {
+                "invalid_grant" | "invalid_client" => 3,
+                _ => 2,
+            };
+            assert_eq!(entry["exit"], expected, "{entry}");
+        }
+        for code in cmd::auth::exchange_codes() {
+            assert!(TOKEN_CODES.iter().any(|c| c.code == *code), "{code}");
+        }
+    }
+
+    /// The login-only local codes are declared by the login commands, not common.
+    #[test]
+    fn login_local_codes_are_declared_not_common() {
+        let common = local_code_names();
+        for code in ErrorCode::ALL {
+            let declared = cmd::auth::META
+                .iter()
+                .any(|m| m.codes.contains(&code.as_str()));
+            assert_eq!(code.is_login_only(), declared, "{}", code.as_str());
+            assert_eq!(!code.is_login_only(), common.contains(&code.as_str()));
+        }
+    }
+
+    /// rmp #203 AC: the four `auth` commands and no `config set-token`.
+    #[test]
+    fn auth_commands_present_and_set_token_absent() {
+        let leaves = leaves();
+        for verb in ["login", "setup-token", "logout", "status"] {
+            assert!(
+                leaves.contains(&vec!["auth".to_owned(), verb.to_owned()]),
+                "auth {verb}"
+            );
+        }
+        assert!(!leaves.contains(&vec!["config".to_owned(), "set-token".to_owned()]));
+        let doc = document();
+        let login = doc["commands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["path"] == json!(["auth", "login"]))
+            .unwrap();
+        let code = &login["arguments"][0];
+        assert_eq!(code["name"], "--code");
+        assert_eq!(code["required"], false);
+        assert_eq!(code["value_name"], "CODE#STATE");
     }
 
     #[test]
@@ -1086,7 +1351,7 @@ mod tests {
     #[test]
     fn document_gives_every_code_a_meaning() {
         let doc = document();
-        for list in ["api_codes", "local_codes", "field_codes"] {
+        for list in ["api_codes", "token_codes", "local_codes", "field_codes"] {
             let entries = doc[list].as_array().unwrap();
             assert!(!entries.is_empty(), "{list}");
             for entry in entries {

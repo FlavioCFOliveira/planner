@@ -1,11 +1,15 @@
-//! Configuration file, device id and file permissions (C6, C9).
+//! Configuration file, device id, stored credentials, lock and file permissions (C6, C9, C12).
 //!
 //! docs/technical-spec/cli.md#configuration-and-credentials: `config.toml` in
 //! `ProjectDirs::from("", "", "planner")?.config_dir()`, with the keys `server_url`,
-//! `device_id` and `token`. Linux and macOS: directory 0700, file 0600, and a file readable by
-//! group or others is refused. Windows: an owner-only protected DACL (`acl_windows`), and a
-//! file whose DACL grants anyone else access is refused. `PLANNER_TOKEN` and `PLANNER_SERVER_URL` override the file; the
-//! `DEVICE-ID` has no override. Every refusal is exit 8.
+//! `device_id`, the `login` token (`access_token`, `access_expires`, `refresh_token`,
+//! `refresh_expires`), the table `pending_login` and `completed_state`. A legacy `token` key is
+//! accepted, ignored and dropped at the next write. Linux and macOS: directory 0700, file 0600,
+//! and a file readable by group or others is refused. Windows: an owner-only protected DACL
+//! (`acl_windows`), and a file whose DACL grants anyone else access is refused. The same rules
+//! apply to `config.lock`, whose exclusive lock serialises credential writes across processes
+//! (C12). `PLANNER_SERVER_URL` overrides `server_url`; `PLANNER_TOKEN` with `PLANNER_DEVICE_ID`
+//! supplies a setup token. Every refusal is exit 8.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -17,16 +21,31 @@ use rand::rngs::OsRng;
 use serde::{Deserialize, Serialize};
 
 use crate::output::{self, CliError, ErrorCode};
+use crate::utc;
 
-/// The environment variable that replaces `token`.
+/// The environment variable that supplies a setup token (FR-AUTH-061).
 pub const ENV_TOKEN: &str = "PLANNER_TOKEN";
+/// The environment variable that supplies the setup token's `DEVICE-ID` (FR-AUTH-061).
+pub const ENV_DEVICE_ID: &str = "PLANNER_DEVICE_ID";
 /// The environment variable that replaces `server_url`.
 pub const ENV_SERVER_URL: &str = "PLANNER_SERVER_URL";
 
 /// The configuration file name inside the configuration directory.
 const FILE_NAME: &str = "config.toml";
+/// The lock file name inside the configuration directory (C12).
+const LOCK_NAME: &str = "config.lock";
 
-/// A secret value (the token): never printed, never in `Debug` output.
+/// The prefix of a setup token (security.md, Credentials).
+const SETUP_TOKEN_PREFIX: &str = "plnr_st_";
+
+/// How long a login waits, and a pending login stays completable: 10 minutes (FR-AUTH-066).
+pub const LOGIN_LIFETIME_SECS: i64 = 600;
+
+/// A proactive refresh happens when the access credential expires within this many seconds
+/// (cli.md, Proactive refresh).
+pub const REFRESH_MARGIN_SECS: i64 = 60;
+
+/// A secret value (a credential, a PKCE verifier): never printed, never in `Debug` output.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Secret(String);
 
@@ -108,7 +127,7 @@ impl DeviceId {
 /// The on-disk contents of `config.toml` (cli.md, Contents). Unknown keys are refused, so a
 /// misspelt key is reported instead of silently ignored.
 ///
-/// No `Debug`: it holds the token in clear.
+/// No `Debug`: it holds credentials in clear.
 #[derive(Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FileConfig {
@@ -117,7 +136,100 @@ struct FileConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     device_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    token: Option<String>,
+    access_token: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    access_expires: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    refresh_token: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    refresh_expires: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    completed_state: Option<String>,
+    /// The token of the CLI before the CLI login: accepted, ignored, never written back
+    /// (central migration 2 revoked every such token).
+    #[serde(default, skip_serializing)]
+    #[expect(dead_code, reason = "read only to accept the legacy key")]
+    token: Option<toml::Value>,
+    /// Last: a TOML table follows the plain keys.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pending_login: Option<PendingFile>,
+}
+
+/// The `[pending_login]` table.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PendingFile {
+    state: String,
+    code_verifier: String,
+    created: String,
+}
+
+/// The stored `login` token (cli.md, Contents). It exists when `refresh_token` is stored; a
+/// missing or unreadable access credential or expiry only forces a refresh.
+#[derive(Debug, Clone)]
+pub struct LoginTokens {
+    /// The access credential, `plnr_at_…`.
+    pub access: Option<Secret>,
+    /// Its expiry, Unix seconds.
+    pub access_expires: Option<i64>,
+    /// The refresh credential, `plnr_rt_…`.
+    pub refresh: Secret,
+    /// The refresh credential's expiry as stored (RFC 3339), for `auth login` output.
+    pub refresh_expires: Option<String>,
+    /// The access expiry as stored (RFC 3339), for output.
+    pub access_expires_text: Option<String>,
+}
+
+impl LoginTokens {
+    /// The access credential when it is usable at `now`: present and expiring later than
+    /// `now` + 60 s (cli.md, Proactive refresh).
+    #[must_use]
+    pub fn usable_access(&self, now: i64) -> Option<&Secret> {
+        self.access
+            .as_ref()
+            .filter(|_| !needs_refresh(self.access_expires, now))
+    }
+}
+
+/// Whether a request must first refresh: the access expiry is unknown or at most 60 s away
+/// (cli.md, Proactive refresh).
+#[must_use]
+pub fn needs_refresh(access_expires: Option<i64>, now: i64) -> bool {
+    access_expires.is_none_or(|expires| expires <= now + REFRESH_MARGIN_SECS)
+}
+
+/// The credentials a successful token request returned, as they are stored.
+#[derive(Debug)]
+pub struct NewLoginTokens<'a> {
+    /// `access_token`.
+    pub access: &'a Secret,
+    /// `access_expiresdt`.
+    pub access_expires: Option<&'a str>,
+    /// `refresh_token`.
+    pub refresh: &'a Secret,
+    /// `expiresdt`.
+    pub refresh_expires: Option<&'a str>,
+}
+
+/// The pending login of this device (cli.md, Start).
+#[derive(Debug, Clone)]
+pub struct PendingLogin {
+    /// The `state`, 43 base64url characters.
+    pub state: String,
+    /// The PKCE verifier.
+    pub code_verifier: Secret,
+    /// When the login started, Unix seconds (`None` when unreadable: then it is expired).
+    pub created: Option<i64>,
+}
+
+impl PendingLogin {
+    /// Whether the pending login can still be completed at `now`: younger than 10 minutes
+    /// (FR-AUTH-055, FR-AUTH-066).
+    #[must_use]
+    pub fn is_live(&self, now: i64) -> bool {
+        self.created
+            .is_some_and(|created| now < created + LOGIN_LIFETIME_SECS)
+    }
 }
 
 /// The configuration file: its path and its stored values, before environment overrides.
@@ -158,21 +270,114 @@ impl ConfigStore {
             .read_to_string(&mut text)
             .map_err(|e| unreadable(&path, &e))?;
         let file: FileConfig = toml::from_str(&text).map_err(|e| invalid_toml(&path, &text, &e))?;
-        if let Some(token) = &file.token {
-            output::register_secret(token);
+        for secret in [&file.access_token, &file.refresh_token]
+            .into_iter()
+            .flatten()
+        {
+            output::register_secret(secret);
+        }
+        // The verifier is never printed; the `state` is not registered: it is part of the
+        // printed login URL.
+        if let Some(pending) = &file.pending_login {
+            output::register_secret(&pending.code_verifier);
         }
         Ok(Self { path, file })
+    }
+
+    /// Re-reads the file from disk: under the lock, the values another process wrote.
+    pub fn reopen(&self) -> Result<Self, CliError> {
+        Self::open_at(self.path.clone())
+    }
+
+    /// Takes the exclusive lock of this file's directory (C12); see [`ConfigLock`].
+    pub fn lock(&self) -> Result<ConfigLock, CliError> {
+        ConfigLock::acquire(self.dir()?)
+    }
+
+    /// The stored `server_url`, before the environment override.
+    #[cfg(test)]
+    #[must_use]
+    pub fn server_url(&self) -> Option<&str> {
+        self.file.server_url.as_deref()
+    }
+
+    /// The stored `login` token, when a refresh credential is stored.
+    #[must_use]
+    pub fn login_tokens(&self) -> Option<LoginTokens> {
+        let refresh = self.file.refresh_token.as_ref()?;
+        Some(LoginTokens {
+            access: self.file.access_token.clone().map(Secret::new),
+            access_expires: self.file.access_expires.as_deref().and_then(utc::parse),
+            refresh: Secret::new(refresh.clone()),
+            refresh_expires: self.file.refresh_expires.clone(),
+            access_expires_text: self.file.access_expires.clone(),
+        })
+    }
+
+    /// Replaces the stored `login` token (not saved until [`ConfigStore::save`]).
+    pub fn set_login_tokens(&mut self, tokens: &NewLoginTokens<'_>) {
+        self.file.access_token = Some(tokens.access.expose().to_owned());
+        self.file.access_expires = tokens.access_expires.map(str::to_owned);
+        self.file.refresh_token = Some(tokens.refresh.expose().to_owned());
+        self.file.refresh_expires = tokens.refresh_expires.map(str::to_owned);
+    }
+
+    /// Removes the stored `login` token (not saved until [`ConfigStore::save`]).
+    pub fn clear_login_tokens(&mut self) {
+        self.file.access_token = None;
+        self.file.access_expires = None;
+        self.file.refresh_token = None;
+        self.file.refresh_expires = None;
+    }
+
+    /// The pending login, if any.
+    #[must_use]
+    pub fn pending_login(&self) -> Option<PendingLogin> {
+        self.file.pending_login.as_ref().map(|p| PendingLogin {
+            state: p.state.clone(),
+            code_verifier: Secret::new(p.code_verifier.clone()),
+            created: utc::parse(&p.created),
+        })
+    }
+
+    /// Stores `pending` as the pending login, replacing any earlier one (not saved until
+    /// [`ConfigStore::save`]).
+    pub fn set_pending_login(&mut self, state: &str, code_verifier: &Secret, created: i64) {
+        self.file.pending_login = Some(PendingFile {
+            state: state.to_owned(),
+            code_verifier: code_verifier.expose().to_owned(),
+            created: utc::format(created),
+        });
+    }
+
+    /// Removes the pending login (not saved until [`ConfigStore::save`]).
+    pub fn clear_pending_login(&mut self) {
+        self.file.pending_login = None;
+    }
+
+    /// The `state` of the last login completed on this device.
+    #[must_use]
+    pub fn completed_state(&self) -> Option<&str> {
+        self.file.completed_state.as_deref()
+    }
+
+    /// Records `state` as the last completed login (not saved until [`ConfigStore::save`]).
+    pub fn set_completed_state(&mut self, state: &str) {
+        self.file.completed_state = Some(state.to_owned());
+    }
+
+    fn dir(&self) -> Result<&Path, CliError> {
+        self.path.parent().ok_or_else(|| {
+            CliError::new(
+                ErrorCode::ConfigUnreadable,
+                format!("{} has no parent directory", self.path.display()),
+            )
+        })
     }
 
     /// Stores `url` as `server_url` and saves the file.
     pub fn set_server_url(&mut self, url: String) -> Result<(), CliError> {
         self.file.server_url = Some(url);
-        self.save()
-    }
-
-    /// Stores `token` and saves the file.
-    pub fn set_token(&mut self, token: &Secret) -> Result<(), CliError> {
-        self.file.token = Some(token.expose().to_owned());
         self.save()
     }
 
@@ -203,13 +408,8 @@ impl ConfigStore {
     /// Writes the file atomically: a new owner-only temporary file in the same directory,
     /// flushed to disk, then renamed over `config.toml`. The directory is created owner-only
     /// when missing and made owner-only when present.
-    fn save(&self) -> Result<(), CliError> {
-        let dir = self.path.parent().ok_or_else(|| {
-            CliError::new(
-                ErrorCode::ConfigUnreadable,
-                format!("{} has no parent directory", self.path.display()),
-            )
-        })?;
+    pub fn save(&self) -> Result<(), CliError> {
+        let dir = self.dir()?;
         create_owner_only_dir(dir)?;
         let text = toml::to_string(&self.file).map_err(|e| {
             CliError::new(
@@ -231,27 +431,121 @@ impl ConfigStore {
     }
 }
 
-/// The effective settings of one run: the file values with the environment overrides applied
-/// (cli.md, Overrides).
+/// The exclusive lock on `config.lock` (C12): held while refreshing, completing a login,
+/// logging out and writing `pending_login`; released when dropped or when the process ends
+/// (`std::fs::File::lock`).
 #[derive(Debug)]
-pub struct Settings {
-    /// `PLANNER_SERVER_URL`, else the file's `server_url`.
-    pub server_url: Option<String>,
-    /// `PLANNER_TOKEN`, else the file's `token`.
-    pub token: Option<Secret>,
+pub struct ConfigLock {
+    _file: File,
 }
 
-impl Settings {
-    /// Applies the environment overrides to `store`. An empty variable counts as unset.
+impl ConfigLock {
+    /// Creates `config.lock` owner-only in `dir` when missing (never deleted), refuses one
+    /// accessible by anyone else, and blocks until its exclusive lock is free.
     ///
-    /// Errors: a variable that is not valid Unicode (exit 8, `CONFIG_UNREADABLE`).
-    pub fn resolve(store: &ConfigStore) -> Result<Self, CliError> {
-        let server_url = env_override(ENV_SERVER_URL)?.or_else(|| store.file.server_url.clone());
-        let token = env_override(ENV_TOKEN)?
-            .or_else(|| store.file.token.clone())
-            .map(Secret::new);
-        Ok(Self { server_url, token })
+    /// Errors: the directory or the file cannot be created or locked (exit 8,
+    /// `CONFIG_UNREADABLE`); the file is accessible by anyone else (exit 8,
+    /// `CONFIG_PERMISSIONS`).
+    pub fn acquire(dir: &Path) -> Result<Self, CliError> {
+        create_owner_only_dir(dir)?;
+        let path = dir.join(LOCK_NAME);
+        let mut options = OpenOptions::new();
+        options.read(true).write(true).create(true).truncate(false);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let file = options.open(&path).map_err(|e| write_error(&path, &e))?;
+        #[cfg(windows)]
+        crate::acl_windows::protect_file(&path)?;
+        check_owner_only(&file, &path)?;
+        file.lock().map_err(|e| {
+            CliError::new(
+                ErrorCode::ConfigUnreadable,
+                format!("cannot lock {}: {e}", path.display()),
+            )
+        })?;
+        Ok(Self { _file: file })
     }
+}
+
+/// The credential supplied by the environment (cli.md, Overrides; FR-AUTH-061).
+#[derive(Debug)]
+pub enum EnvCredential {
+    /// `PLANNER_TOKEN` unset or empty: the stored `login` token applies.
+    None,
+    /// A setup token and its `DEVICE-ID`.
+    Setup {
+        /// `PLANNER_TOKEN`.
+        token: Secret,
+        /// `PLANNER_DEVICE_ID`.
+        device_id: DeviceId,
+    },
+    /// `PLANNER_TOKEN` is set but is not a setup token (`TOKEN_INVALID`, FR-AUTH-045).
+    NotSetupToken {
+        /// `PLANNER_DEVICE_ID`.
+        device_id: DeviceId,
+    },
+}
+
+impl EnvCredential {
+    /// Reads `PLANNER_TOKEN` and `PLANNER_DEVICE_ID`. `PLANNER_DEVICE_ID` applies only with
+    /// `PLANNER_TOKEN` and is ignored otherwise.
+    ///
+    /// Errors: `PLANNER_TOKEN` set without `PLANNER_DEVICE_ID` (exit 8, `DEVICE_ID_MISSING`);
+    /// a `PLANNER_DEVICE_ID` outside `[A-Za-z0-9]{24}` (exit 8, `DEVICE_ID_INVALID`); a
+    /// variable that is not valid Unicode (exit 8, `CONFIG_UNREADABLE`).
+    pub fn from_env() -> Result<Self, CliError> {
+        Self::resolve(env_override(ENV_TOKEN)?, env_override(ENV_DEVICE_ID)?)
+    }
+
+    fn resolve(token: Option<String>, device_id: Option<String>) -> Result<Self, CliError> {
+        let Some(token) = token else {
+            return Ok(Self::None);
+        };
+        output::register_secret(&token);
+        let raw = device_id.ok_or_else(|| {
+            CliError::new(
+                ErrorCode::DeviceIdMissing,
+                "PLANNER_TOKEN is set but PLANNER_DEVICE_ID is not; set it to the device_id \
+                 printed by `planner auth setup-token`",
+            )
+        })?;
+        let device_id = DeviceId::parse(&raw).ok_or_else(|| {
+            CliError::new(
+                ErrorCode::DeviceIdInvalid,
+                "PLANNER_DEVICE_ID does not match [A-Za-z0-9]{24}",
+            )
+        })?;
+        if !is_setup_token(&token) {
+            return Ok(Self::NotSetupToken { device_id });
+        }
+        Ok(Self::Setup {
+            token: Secret::new(token),
+            device_id,
+        })
+    }
+}
+
+/// Whether `token` has the shape of a setup token: `plnr_st_` and 43 base64url characters
+/// (security.md, Credentials).
+#[must_use]
+pub fn is_setup_token(token: &str) -> bool {
+    token.strip_prefix(SETUP_TOKEN_PREFIX).is_some_and(|rest| {
+        rest.len() == 43
+            && rest
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    })
+}
+
+/// `PLANNER_SERVER_URL`, else the file's `server_url` (cli.md, Overrides). An empty variable
+/// counts as unset.
+///
+/// Errors: a variable that is not valid Unicode (exit 8, `CONFIG_UNREADABLE`).
+pub fn effective_server_url(store: &ConfigStore) -> Result<Option<String>, CliError> {
+    Ok(env_override(ENV_SERVER_URL)?.or_else(|| store.file.server_url.clone()))
 }
 
 /// The configuration file path: `config.toml` in the platform's per-user configuration
@@ -505,7 +799,19 @@ mod tests {
         assert_eq!(text, format!("device_id = \"{}\"\n", first.as_str()));
     }
 
-    /// Saving the server URL or the token keeps the `DEVICE-ID`.
+    const ACCESS: &str = "plnr_at_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    const REFRESH: &str = "plnr_rt_BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
+
+    fn store_tokens(store: &mut ConfigStore, access: &str, refresh: &str, access_expires: &str) {
+        store.set_login_tokens(&NewLoginTokens {
+            access: &Secret::new(access.to_owned()),
+            access_expires: Some(access_expires),
+            refresh: &Secret::new(refresh.to_owned()),
+            refresh_expires: Some("2027-01-03T10:00:00Z"),
+        });
+    }
+
+    /// Saving the server URL or the credentials keeps the `DEVICE-ID`.
     #[test]
     fn other_writes_keep_the_device_id() {
         let scratch = Scratch::new();
@@ -515,19 +821,219 @@ mod tests {
         store
             .set_server_url("https://planner.example.org/".to_owned())
             .expect("saved");
-        store
-            .set_token(&Secret::new("plnr_dW5pdC1rZWVwcy1kZXZpY2UtaWQ".to_owned()))
-            .expect("saved");
+        store_tokens(&mut store, ACCESS, REFRESH, "2026-12-04T18:00:00Z");
+        store.save().expect("saved");
         let mut reopened = ConfigStore::open_at(path).expect("readable");
         assert_eq!(reopened.ensure_device_id().expect("reused"), id);
+        assert_eq!(reopened.server_url(), Some("https://planner.example.org/"));
+        let tokens = reopened.login_tokens().expect("stored");
+        assert_eq!(tokens.access.as_ref().map(Secret::expose), Some(ACCESS));
+        assert_eq!(tokens.refresh.expose(), REFRESH);
         assert_eq!(
-            reopened.file.server_url.as_deref(),
-            Some("https://planner.example.org/")
+            tokens.access_expires,
+            utc::parse("2026-12-04T18:00:00Z"),
+            "parsed expiry"
         );
         assert_eq!(
-            reopened.file.token.as_deref(),
-            Some("plnr_dW5pdC1rZWVwcy1kZXZpY2UtaWQ")
+            tokens.refresh_expires.as_deref(),
+            Some("2027-01-03T10:00:00Z")
         );
+    }
+
+    /// cli.md, Contents: the full file format, `pending_login` as the last table.
+    #[test]
+    fn file_format_with_credentials_and_pending_login() {
+        let scratch = Scratch::new();
+        let path = scratch.config_path();
+        let mut store = ConfigStore::open_at(path.clone()).expect("empty");
+        store.file.server_url = Some("https://p.example.org/".to_owned());
+        store.file.device_id = Some("AbCdEfGhIjKlMnOpQrStUv12".to_owned());
+        store_tokens(&mut store, ACCESS, REFRESH, "2026-12-04T18:00:00Z");
+        let verifier = Secret::new("v".repeat(43));
+        store.set_pending_login(&"s".repeat(43), &verifier, 1_796_378_400);
+        store.set_completed_state(&"c".repeat(43));
+        store.save().expect("saved");
+        let text = fs::read_to_string(&path).expect("readable");
+        let expected = format!(
+            "server_url = \"https://p.example.org/\"\n\
+             device_id = \"AbCdEfGhIjKlMnOpQrStUv12\"\n\
+             access_token = \"{ACCESS}\"\n\
+             access_expires = \"2026-12-04T18:00:00Z\"\n\
+             refresh_token = \"{REFRESH}\"\n\
+             refresh_expires = \"2027-01-03T10:00:00Z\"\n\
+             completed_state = \"{c}\"\n\
+             \n\
+             [pending_login]\n\
+             state = \"{s}\"\n\
+             code_verifier = \"{v}\"\n\
+             created = \"2026-12-04T10:00:00Z\"\n",
+            c = "c".repeat(43),
+            s = "s".repeat(43),
+            v = "v".repeat(43),
+        );
+        assert_eq!(text, expected);
+        let reopened = ConfigStore::open_at(path).expect("readable");
+        let pending = reopened.pending_login().expect("pending");
+        assert_eq!(pending.state, "s".repeat(43));
+        assert_eq!(pending.code_verifier.expose(), "v".repeat(43));
+        assert_eq!(pending.created, Some(1_796_378_400));
+        assert!(pending.is_live(1_796_378_400 + 599));
+        assert!(!pending.is_live(1_796_378_400 + 600));
+        assert_eq!(reopened.completed_state(), Some("c".repeat(43).as_str()));
+    }
+
+    /// cli.md, Contents: a legacy `token` key is accepted, ignored (no login token) and
+    /// removed at the next write.
+    #[test]
+    fn legacy_token_key_is_ignored_and_dropped_at_the_next_write() {
+        let scratch = Scratch::new();
+        let path = scratch.config_path();
+        let mut store = ConfigStore::open_at(path.clone()).expect("empty");
+        store.ensure_device_id().expect("generated");
+        let device = fs::read_to_string(&path).expect("readable");
+        fs::write(
+            &path,
+            format!("{device}token = \"plnr_bGVnYWN5LXRva2VuLXZhbHVl\"\n"),
+        )
+        .expect("write");
+        let mut store = ConfigStore::open_at(path.clone()).expect("legacy key accepted");
+        assert!(
+            store.login_tokens().is_none(),
+            "the legacy token is not a login token"
+        );
+        store
+            .set_server_url("https://p.example.org/".to_owned())
+            .expect("saved");
+        let text = fs::read_to_string(&path).expect("readable");
+        assert!(!text.contains("token"), "{text}");
+        assert!(text.starts_with("server_url = "), "{text}");
+    }
+
+    /// Clearing the credentials keeps every other key.
+    #[test]
+    fn clearing_credentials_keeps_the_rest() {
+        let scratch = Scratch::new();
+        let path = scratch.config_path();
+        let mut store = ConfigStore::open_at(path.clone()).expect("empty");
+        let id = store.ensure_device_id().expect("generated");
+        store_tokens(&mut store, ACCESS, REFRESH, "2026-12-04T18:00:00Z");
+        store.set_completed_state(&"c".repeat(43));
+        store.save().expect("saved");
+        store.clear_login_tokens();
+        store.save().expect("saved");
+        let text = fs::read_to_string(&path).expect("readable");
+        assert_eq!(
+            text,
+            format!(
+                "device_id = \"{}\"\ncompleted_state = \"{}\"\n",
+                id.as_str(),
+                "c".repeat(43)
+            )
+        );
+    }
+
+    /// cli.md, Proactive refresh: refresh when the expiry is unknown or at most 60 s away.
+    #[test]
+    fn refresh_timing_decision() {
+        let now = 1_796_378_400;
+        assert!(needs_refresh(None, now));
+        assert!(needs_refresh(Some(now - 1), now));
+        assert!(needs_refresh(Some(now), now));
+        assert!(needs_refresh(Some(now + 60), now));
+        assert!(!needs_refresh(Some(now + 61), now));
+        assert!(!needs_refresh(Some(now + 8 * 3600), now));
+        let tokens = LoginTokens {
+            access: Some(Secret::new(ACCESS.to_owned())),
+            access_expires: Some(now + 61),
+            refresh: Secret::new(REFRESH.to_owned()),
+            refresh_expires: None,
+            access_expires_text: None,
+        };
+        assert!(tokens.usable_access(now).is_some());
+        assert!(tokens.usable_access(now + 1).is_none());
+        let no_access = LoginTokens {
+            access: None,
+            ..tokens
+        };
+        assert!(no_access.usable_access(now).is_none());
+    }
+
+    /// cli.md, Overrides: `PLANNER_DEVICE_ID` applies only with `PLANNER_TOKEN`; a token that
+    /// is not a setup token is reported, not used.
+    #[test]
+    fn environment_credential_resolution() {
+        let st = format!("plnr_st_{}", "S".repeat(43));
+        let dev = "AbCdEfGhIjKlMnOpQrStUv12";
+        assert!(matches!(
+            EnvCredential::resolve(None, Some(dev.to_owned())),
+            Ok(EnvCredential::None)
+        ));
+        match EnvCredential::resolve(Some(st.clone()), Some(dev.to_owned())) {
+            Ok(EnvCredential::Setup { token, device_id }) => {
+                assert_eq!(token.expose(), st);
+                assert_eq!(device_id.as_str(), dev);
+            }
+            other => panic!("{other:?}"),
+        }
+        let err = EnvCredential::resolve(Some(st.clone()), None).expect_err("missing");
+        assert_eq!(err.code(), ErrorCode::DeviceIdMissing);
+        assert_eq!(err.exit(), Exit::Local);
+        let err = EnvCredential::resolve(Some(st), Some("GUI".to_owned())).expect_err("bad");
+        assert_eq!(err.code(), ErrorCode::DeviceIdInvalid);
+        assert_eq!(err.exit(), Exit::Local);
+        for not_setup in [
+            ACCESS.to_owned(),
+            REFRESH.to_owned(),
+            "plnr_st_short".to_owned(),
+            format!("plnr_st_{}!", "S".repeat(42)),
+            "plnr_dW5pdC1sZWdhY3k".to_owned(),
+        ] {
+            assert!(
+                matches!(
+                    EnvCredential::resolve(Some(not_setup.clone()), Some(dev.to_owned())),
+                    Ok(EnvCredential::NotSetupToken { .. })
+                ),
+                "{not_setup}"
+            );
+        }
+    }
+
+    /// C12: the lock is exclusive across handles (`File::lock` locks are per open file
+    /// description, so a second handle in the same process blocks like another process).
+    #[test]
+    fn lock_is_exclusive_and_released_on_drop() {
+        let scratch = Scratch::new();
+        let dir = scratch.config_path().parent().expect("dir").to_owned();
+        let first = ConfigLock::acquire(&dir).expect("first lock");
+        let probe = File::options()
+            .read(true)
+            .write(true)
+            .open(dir.join(LOCK_NAME))
+            .expect("open");
+        assert!(
+            matches!(probe.try_lock(), Err(std::fs::TryLockError::WouldBlock)),
+            "held by the first handle"
+        );
+        drop(first);
+        probe.try_lock().expect("free after drop");
+        drop(probe);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let held = ConfigLock::acquire(&dir).expect("lock again");
+        let waiter_dir = dir.clone();
+        let waiter = std::thread::spawn(move || {
+            let lock = ConfigLock::acquire(&waiter_dir).expect("acquired after release");
+            tx.send(()).expect("send");
+            drop(lock);
+        });
+        assert!(
+            rx.recv_timeout(std::time::Duration::from_millis(200))
+                .is_err(),
+            "the second acquire blocks while the lock is held"
+        );
+        drop(held);
+        rx.recv_timeout(std::time::Duration::from_secs(5))
+            .expect("acquired after release");
+        waiter.join().expect("joined");
     }
 
     /// A stored value outside the pattern is refused and never overwritten.
@@ -577,11 +1083,14 @@ mod tests {
     #[test]
     fn secret_debug_is_redacted() {
         let secret = Secret::new("plnr_dW5pdC1kZWJ1Zy1yZWRhY3RlZA".to_owned());
-        let settings = Settings {
-            server_url: Some("https://p.example.org".to_owned()),
-            token: Some(secret.clone()),
+        let tokens = LoginTokens {
+            access: Some(secret.clone()),
+            access_expires: None,
+            refresh: secret.clone(),
+            refresh_expires: None,
+            access_expires_text: None,
         };
-        for rendered in [format!("{secret:?}"), format!("{settings:?}")] {
+        for rendered in [format!("{secret:?}"), format!("{tokens:?}")] {
             assert!(
                 !rendered.contains("dW5pdC1kZWJ1Zy1yZWRhY3RlZA"),
                 "{rendered}"
@@ -645,6 +1154,21 @@ mod tests {
                 .map(|e| e.expect("entry").file_name())
                 .collect();
             assert_eq!(entries, [std::ffi::OsString::from(FILE_NAME)]);
+        }
+
+        /// cli.md, Protection: `config.lock` is created 0600 and refused when too open.
+        #[test]
+        fn lock_file_is_0600_and_refused_when_open() {
+            let scratch = Scratch::new();
+            let dir = scratch.config_path().parent().expect("dir").to_owned();
+            drop(ConfigLock::acquire(&dir).expect("lock"));
+            let lock = dir.join(LOCK_NAME);
+            assert_eq!(mode(&lock), 0o600);
+            assert_eq!(mode(&dir), 0o700);
+            fs::set_permissions(&lock, fs::Permissions::from_mode(0o644)).expect("chmod");
+            let err = ConfigLock::acquire(&dir).expect_err("too open");
+            assert_eq!(err.code(), ErrorCode::ConfigPermissions);
+            assert_eq!(err.exit(), Exit::Local);
         }
 
         /// An existing directory that is too open is made owner-only on save.

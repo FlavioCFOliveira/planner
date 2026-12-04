@@ -13,8 +13,10 @@ mod client;
 mod cmd;
 mod config;
 pub mod exit;
+mod login;
 mod output;
 mod schema;
+mod utc;
 
 use clap::{ColorChoice, CommandFactory, Parser};
 // Dependency edges of the crate graph (layered-architecture.md LA9), used from sprint 3 on.
@@ -29,7 +31,7 @@ use crate::exit::Exit;
     version,
     about,
     after_help = "Run `planner schema` for every command, argument, output shape and error code \
-                  as one JSON document.",
+                  as one JSON document. Log in once with `planner auth login`.",
     color = ColorChoice::Never
 )]
 struct Cli {

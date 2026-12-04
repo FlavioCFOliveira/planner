@@ -1,8 +1,11 @@
 //! HTTP client of `/api/v1` (reqwest with rustls, C8).
 //!
 //! docs/technical-spec/cli.md, Configuration and credentials (Transport): every request sends
-//! `Authorization: Bearer <token>` and `X-Device-Id` (FR-CLI-004, FR-AUTH-014); the server URL
-//! MUST be `https`, except `http` on the loopback hosts `127.0.0.1`, `::1` and `localhost`.
+//! `X-Device-Id` (FR-AUTH-014) and, except the token endpoint, `Authorization: Bearer
+//! <credential>` (FR-CLI-004); the server URL MUST be `https`, except `http` on the loopback
+//! hosts `127.0.0.1`, `::1` and `localhost`. The token endpoint `POST /api/v1/oauth/token`
+//! speaks the OAuth 2.0 wire format (web-api.md W9): a form-encoded request and RFC 6749 JSON
+//! bodies.
 //!
 //! The client is blocking: one run makes one request, so an async runtime would add size and
 //! nothing else (cli.md is silent on the I/O model).
@@ -13,12 +16,13 @@ use std::io::Write;
 use std::path::Path;
 use std::time::Duration;
 
-use reqwest::blocking::{Client, Response};
-use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderName, HeaderValue};
+use reqwest::blocking::{Client, RequestBuilder, Response};
+use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderName, HeaderValue};
 use reqwest::redirect::Policy;
 use reqwest::{Method, Url};
+use serde::Deserialize;
 
-use crate::config::{DeviceId, Secret, Settings};
+use crate::config::{DeviceId, Secret};
 use crate::output::{CliError, ErrorCode};
 
 /// The request timeout (connect, send and whole response).
@@ -121,21 +125,111 @@ pub struct ApiResponse {
     pub body: Vec<u8>,
 }
 
-/// The client of `/api/v1`: base URL, credentials headers, 30 s timeout, no redirects.
+/// The credential headers of one request: the bearer credential and the `DEVICE-ID` sent with
+/// it.
+#[derive(Debug, Clone, Copy)]
+pub struct Bearer<'a> {
+    /// The access credential or the setup token.
+    pub token: &'a Secret,
+    /// The `DEVICE-ID` the credential is bound to.
+    pub device_id: &'a DeviceId,
+}
+
+/// A successful response of the token endpoint (web-api.md, Token endpoint). Unknown members
+/// are ignored [RFC 6749 §5.1]. The credentials are registered for redaction on receipt.
+#[derive(Debug, Deserialize)]
+pub struct TokenGrant {
+    /// `plnr_at_…` (login) or `plnr_st_…` (setup token).
+    #[serde(deserialize_with = "secret")]
+    pub access_token: Secret,
+    /// Seconds to the access credential's expiry.
+    #[serde(default)]
+    pub expires_in: Option<i64>,
+    /// `plnr_rt_…`; absent for a setup token.
+    #[serde(default, deserialize_with = "optional_secret")]
+    pub refresh_token: Option<Secret>,
+    /// The access credential's expiry (RFC 3339).
+    #[serde(default)]
+    pub access_expiresdt: Option<String>,
+    /// The refresh credential's expiry, or the setup token's (RFC 3339).
+    #[serde(default)]
+    pub expiresdt: Option<String>,
+}
+
+impl TokenGrant {
+    /// `access_expiresdt`, else the time `expires_in` seconds after `now`.
+    #[must_use]
+    pub fn access_expires(&self, now: i64) -> Option<String> {
+        self.access_expiresdt.clone().or_else(|| {
+            self.expires_in
+                .map(|seconds| crate::utc::format(now.saturating_add(seconds)))
+        })
+    }
+}
+
+fn secret<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Secret, D::Error> {
+    String::deserialize(d).map(Secret::new)
+}
+
+fn optional_secret<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Secret>, D::Error> {
+    Option::<String>::deserialize(d).map(|v| v.map(Secret::new))
+}
+
+/// An RFC 6749 error body of the token endpoint, with the planner members (web-api.md W9).
+#[derive(Debug, Deserialize)]
+pub struct TokenError {
+    /// `invalid_request`, `invalid_client`, `invalid_grant`, `unsupported_grant_type`, …
+    pub error: String,
+    /// One human sentence.
+    #[serde(default)]
+    pub error_description: Option<String>,
+    /// The planner problem code, for example `REFRESH_EXPIRED`.
+    #[serde(default)]
+    pub code: Option<String>,
+    /// The requirement the refusal enforces.
+    #[serde(default)]
+    pub requirement: Option<String>,
+}
+
+impl TokenError {
+    /// The planner `code`, else the RFC 6749 `error`.
+    #[must_use]
+    pub fn reason(&self) -> &str {
+        self.code.as_deref().unwrap_or(&self.error)
+    }
+}
+
+/// The outcome of a token request that reached the server.
+#[derive(Debug)]
+pub enum TokenReply {
+    /// 200 with a token response.
+    Granted(TokenGrant),
+    /// A 4xx RFC 6749 error body.
+    Refused {
+        /// The HTTP status.
+        status: u16,
+        /// The body.
+        error: TokenError,
+    },
+    /// Any other response (403 `HTTPS_REQUIRED`, 429, 5xx in problem form, or a body that is
+    /// neither), printed as any API failure.
+    Other(ApiResponse),
+}
+
+/// The client of `/api/v1`: base URL, 30 s timeout, no redirects. Credentials are given per
+/// request ([`Bearer`]).
 pub struct ApiClient {
     http: Client,
     base: Url,
 }
 
 impl ApiClient {
-    /// Builds the client from the effective settings.
+    /// Builds the client for the effective server URL.
     ///
     /// Errors, in this order: no server URL (exit 8, `SERVER_URL_MISSING`); a server URL that
-    /// does not parse (exit 2, `USAGE`) or is outside the policy (exit 2, `INSECURE_URL`); no token
-    /// (exit 3, `TOKEN_MISSING`); a token that is not a valid header value (exit 8,
-    /// `CONFIG_UNREADABLE`).
-    pub fn new(settings: &Settings, device_id: &DeviceId) -> Result<Self, CliError> {
-        let raw = settings.server_url.as_deref().ok_or_else(|| {
+    /// does not parse (exit 2, `USAGE`) or is outside the policy (exit 2, `INSECURE_URL`).
+    pub fn new(server_url: Option<&str>) -> Result<Self, CliError> {
+        let raw = server_url.ok_or_else(|| {
             CliError::new(
                 ErrorCode::ServerUrlMissing,
                 "no server URL configured; run `planner config set-server` or set \
@@ -143,19 +237,12 @@ impl ApiClient {
             )
         })?;
         let base = check_server_url(raw)?;
-        let token = settings.token.as_ref().ok_or_else(|| {
-            CliError::new(
-                ErrorCode::TokenMissing,
-                "no token configured; run `planner config set-token` or set PLANNER_TOKEN",
-            )
-        })?;
         let http = Client::builder()
             .timeout(TIMEOUT)
             // A redirect is never part of `/api/v1`; following one could carry the token to
             // another origin or downgrade it to plain http.
             .redirect(Policy::none())
             .user_agent(concat!("planner-cli/", env!("CARGO_PKG_VERSION")))
-            .default_headers(credential_headers(token, device_id)?)
             .build()
             .map_err(|e| {
                 CliError::new(
@@ -166,11 +253,22 @@ impl ApiClient {
         Ok(Self { http, base })
     }
 
-    /// Sends `request` and reads the whole response.
+    /// `<server URL>/<segments…>`: a WEBSITE address, for the login URLs.
+    #[must_use]
+    pub fn site_url(&self, segments: &[&str]) -> Url {
+        let mut url = self.base.clone();
+        if let Ok(mut path) = url.path_segments_mut() {
+            path.pop_if_empty().extend(segments);
+        }
+        url
+    }
+
+    /// Sends `request` with `bearer` and reads the whole response.
     ///
-    /// Errors: connection failure, timeout or a broken response (exit 7, `NETWORK`).
-    pub fn send(&self, request: &ApiRequest) -> Result<ApiResponse, CliError> {
-        let response = self.execute(request)?;
+    /// Errors: a credential that is not a valid header value (exit 8, `CONFIG_UNREADABLE`);
+    /// connection failure, timeout or a broken response (exit 7, `NETWORK`).
+    pub fn send(&self, request: &ApiRequest, bearer: Bearer<'_>) -> Result<ApiResponse, CliError> {
+        let response = self.execute(request, bearer)?;
         let status = response.status().as_u16();
         let body = response.bytes().map_err(network)?.to_vec();
         Ok(ApiResponse { status, body })
@@ -185,9 +283,10 @@ impl ApiClient {
     pub fn download(
         &self,
         request: &ApiRequest,
+        bearer: Bearer<'_>,
         dest: &Path,
     ) -> Result<Option<ApiResponse>, CliError> {
-        let mut response = self.execute(request)?;
+        let mut response = self.execute(request, bearer)?;
         let status = response.status();
         if !status.is_success() {
             let body = response.bytes().map_err(network)?.to_vec();
@@ -208,12 +307,49 @@ impl ApiClient {
         result.map(|()| None)
     }
 
-    fn execute(&self, request: &ApiRequest) -> Result<Response, CliError> {
+    /// `POST /api/v1/oauth/token` with the form `pairs` and `X-Device-Id: device_id`, no
+    /// bearer credential (web-api.md, Token endpoint).
+    ///
+    /// Errors: connection failure, timeout or a broken response (exit 7, `NETWORK`).
+    pub fn token(
+        &self,
+        device_id: &DeviceId,
+        pairs: &[(&str, &str)],
+    ) -> Result<TokenReply, CliError> {
+        let request = ApiRequest::post(&["oauth", "token"]);
+        let builder = self
+            .http
+            .post(self.url(&request))
+            .header(
+                CONTENT_TYPE,
+                HeaderValue::from_static("application/x-www-form-urlencoded"),
+            )
+            .body(form_body(pairs));
+        let response = with_device(builder, device_id).send().map_err(network)?;
+        let status = response.status().as_u16();
+        let body = response.bytes().map_err(network)?.to_vec();
+        if status == 200
+            && let Ok(grant) = serde_json::from_slice::<TokenGrant>(&body)
+        {
+            return Ok(TokenReply::Granted(grant));
+        }
+        if (400..500).contains(&status)
+            && let Ok(error) = serde_json::from_slice::<TokenError>(&body)
+        {
+            return Ok(TokenReply::Refused { status, error });
+        }
+        Ok(TokenReply::Other(ApiResponse { status, body }))
+    }
+
+    fn execute(&self, request: &ApiRequest, bearer: Bearer<'_>) -> Result<Response, CliError> {
         let mut builder = self.http.request(request.method.clone(), self.url(request));
         if let Some(body) = &request.body {
             builder = builder.json(body);
         }
-        builder.send().map_err(network)
+        builder = builder.header(AUTHORIZATION, bearer_value(bearer.token)?);
+        with_device(builder, bearer.device_id)
+            .send()
+            .map_err(network)
     }
 
     /// `<server URL>/api/v1/<segments…>?<query>`, every segment percent-encoded.
@@ -263,8 +399,8 @@ pub fn check_server_url(raw: &str) -> Result<Url, CliError> {
     Ok(url)
 }
 
-/// `Authorization: Bearer <token>` (marked sensitive) and `X-Device-Id`.
-fn credential_headers(token: &Secret, device_id: &DeviceId) -> Result<HeaderMap, CliError> {
+/// `Authorization: Bearer <token>`, marked sensitive.
+fn bearer_value(token: &Secret) -> Result<HeaderValue, CliError> {
     let mut bearer =
         HeaderValue::from_str(&format!("Bearer {}", token.expose())).map_err(|_| {
             CliError::new(
@@ -273,13 +409,24 @@ fn credential_headers(token: &Secret, device_id: &DeviceId) -> Result<HeaderMap,
             )
         })?;
     bearer.set_sensitive(true);
-    let mut headers = HeaderMap::with_capacity(2);
-    headers.insert(AUTHORIZATION, bearer);
-    // A `DeviceId` is 24 ASCII alphanumerics, always a valid header value.
-    if let Ok(device) = HeaderValue::from_str(device_id.as_str()) {
-        headers.insert(X_DEVICE_ID, device);
+    Ok(bearer)
+}
+
+/// Adds `X-Device-Id`. A `DeviceId` is 24 ASCII alphanumerics, always a valid header value.
+fn with_device(builder: RequestBuilder, device_id: &DeviceId) -> RequestBuilder {
+    match HeaderValue::from_str(device_id.as_str()) {
+        Ok(device) => builder.header(X_DEVICE_ID, device),
+        Err(_) => builder,
     }
-    Ok(headers)
+}
+
+/// `application/x-www-form-urlencoded` body of `pairs` [WHATWG URL, urlencoded serializer],
+/// through the `url` crate reqwest already uses (the reqwest `form` feature is not enabled,
+/// C8).
+fn form_body(pairs: &[(&str, &str)]) -> String {
+    let mut url = Url::parse("form:").unwrap_or_else(|_| unreachable!("a valid URL"));
+    url.query_pairs_mut().extend_pairs(pairs.iter().copied());
+    url.query().unwrap_or_default().to_owned()
 }
 
 fn network(e: reqwest::Error) -> CliError {
@@ -414,22 +561,82 @@ mod tests {
     }
 
     #[test]
-    fn credential_headers_carry_the_token_marked_sensitive_and_the_device() {
+    fn bearer_value_is_marked_sensitive() {
         let token = Secret::new("plnr_dW5pdC1oZWFkZXJzLXRva2Vu".to_owned());
-        let device = DeviceId::parse("AbCdEfGhIjKlMnOpQrStUv12").expect("valid id");
-        let headers = credential_headers(&token, &device).expect("valid headers");
-        let bearer = &headers[AUTHORIZATION];
+        let bearer = bearer_value(&token).expect("valid header");
         assert!(bearer.is_sensitive());
         assert_eq!(bearer, "Bearer plnr_dW5pdC1oZWFkZXJzLXRva2Vu");
-        assert_eq!(headers[X_DEVICE_ID], "AbCdEfGhIjKlMnOpQrStUv12");
     }
 
     #[test]
     fn a_token_that_is_not_a_header_value_is_refused_without_echo() {
         let token = Secret::new("plnr_bad\ntoken-value".to_owned());
-        let device = DeviceId::parse("AbCdEfGhIjKlMnOpQrStUv12").expect("valid id");
-        let err = credential_headers(&token, &device).expect_err("newline refused");
+        let err = bearer_value(&token).expect_err("newline refused");
         assert_eq!(err.code(), ErrorCode::ConfigUnreadable);
         assert!(!err.detail().contains("token-value"), "{}", err.detail());
+    }
+
+    #[test]
+    fn form_body_is_urlencoded() {
+        assert_eq!(
+            form_body(&[
+                ("grant_type", "authorization_code"),
+                ("redirect_uri", "http://127.0.0.1:4711/callback"),
+                ("x", "a b&c=d#e+"),
+            ]),
+            "grant_type=authorization_code&redirect_uri=http%3A%2F%2F127.0.0.1%3A4711%2Fcallback\
+             &x=a+b%26c%3Dd%23e%2B"
+        );
+    }
+
+    #[test]
+    fn site_urls_keep_the_base_path() {
+        assert_eq!(
+            client("https://p.example.org")
+                .site_url(&["oauth", "code"])
+                .as_str(),
+            "https://p.example.org/oauth/code"
+        );
+        assert_eq!(
+            client("https://p.example.org/base/")
+                .site_url(&["oauth", "authorize"])
+                .as_str(),
+            "https://p.example.org/base/oauth/authorize"
+        );
+    }
+
+    #[test]
+    fn token_bodies_parse() {
+        let grant: TokenGrant = serde_json::from_str(
+            r#"{"access_token":"plnr_at_x","token_type":"Bearer","expires_in":28800,
+                "refresh_token":"plnr_rt_y","token_kind":"login",
+                "access_expiresdt":"2026-12-04T18:00:00Z","expiresdt":"2027-01-03T10:00:00Z",
+                "device_id":"AbCdEfGhIjKlMnOpQrStUv12","extra":1}"#,
+        )
+        .expect("grant");
+        assert_eq!(grant.access_token.expose(), "plnr_at_x");
+        assert_eq!(
+            grant.refresh_token.as_ref().map(Secret::expose),
+            Some("plnr_rt_y")
+        );
+        assert_eq!(
+            grant.access_expires(0).as_deref(),
+            Some("2026-12-04T18:00:00Z")
+        );
+        let setup: TokenGrant = serde_json::from_str(
+            r#"{"access_token":"plnr_st_z","token_type":"Bearer","expires_in":60}"#,
+        )
+        .expect("grant");
+        assert!(setup.refresh_token.is_none());
+        assert_eq!(
+            setup.access_expires(0).as_deref(),
+            Some("1970-01-01T00:01:00Z")
+        );
+        let error: TokenError = serde_json::from_str(
+            r#"{"error":"invalid_grant","error_description":"expired","code":"REFRESH_EXPIRED",
+                "requirement":"FR-AUTH-026","request_id":"r1"}"#,
+        )
+        .expect("error");
+        assert_eq!(error.reason(), "REFRESH_EXPIRED");
     }
 }
