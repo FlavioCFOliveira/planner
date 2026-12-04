@@ -1,13 +1,6 @@
 //! `planner`: the AI-agent-oriented CLI, client of the planner WEB API (`/api/v1`).
 //!
 //! Not layered (LA18); depends on `planner-api-types` only among planner crates.
-// The internal API (client, context, output) is consumed by the WEB API command layer
-// (`cmd/<noun>.rs`), written after it: the expectation fails, and is removed, once every item
-// is used.
-#![expect(
-    dead_code,
-    reason = "internal API ahead of the noun/verb command layer"
-)]
 
 #[cfg(windows)]
 #[allow(unsafe_code)]
@@ -29,7 +22,14 @@ use crate::exit::Exit;
 
 /// planner CLI: JSON-only client of the planner WEB API, designed for AI agents.
 #[derive(Debug, Parser)]
-#[command(name = "planner", version, about, color = ColorChoice::Never)]
+#[command(
+    name = "planner",
+    version,
+    about,
+    after_help = "Run `planner schema` for every command, argument, output shape and error code \
+                  as one JSON document.",
+    color = ColorChoice::Never
+)]
 struct Cli {
     #[command(subcommand)]
     command: cmd::Command,

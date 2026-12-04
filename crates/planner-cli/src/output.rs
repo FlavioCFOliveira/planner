@@ -40,6 +40,18 @@ pub enum ErrorCode {
 }
 
 impl ErrorCode {
+    /// Every local code, for `planner schema`.
+    pub const ALL: [Self; 8] = [
+        Self::Usage,
+        Self::Network,
+        Self::ConfigUnreadable,
+        Self::ConfigPermissions,
+        Self::IoError,
+        Self::InsecureUrl,
+        Self::TokenMissing,
+        Self::ServerUrlMissing,
+    ];
+
     /// The `code` member.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -100,18 +112,6 @@ impl CliError {
             code,
             detail: detail.into(),
         }
-    }
-
-    /// The problem `code`.
-    #[must_use]
-    pub const fn code(&self) -> ErrorCode {
-        self.code
-    }
-
-    /// The problem `detail`.
-    #[must_use]
-    pub fn detail(&self) -> &str {
-        &self.detail
     }
 
     /// The exit code of this failure.

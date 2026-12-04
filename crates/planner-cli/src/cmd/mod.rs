@@ -72,6 +72,8 @@ pub enum Command {
     /// Local configuration: server URL and token.
     #[command(subcommand)]
     Config(config::ConfigCommand),
+    /// Print one JSON document describing every command, argument, output and error code.
+    Schema,
 }
 
 /// Runs a parsed command.
@@ -90,6 +92,7 @@ pub fn run(command: Command) -> Result<Exit, CliError> {
         Command::User(verb) => user::run(verb, &Context::load()?),
         Command::DeviceId(verb) => device_id::run(&verb, &Context::load()?),
         Command::Config(verb) => config::run(verb, &mut Context::load()?),
+        Command::Schema => schema::run(),
     }
 }
 
@@ -122,12 +125,6 @@ impl Context {
     #[must_use]
     pub fn device_id(&self) -> &DeviceId {
         &self.device_id
-    }
-
-    /// The effective settings (file values with the environment overrides).
-    #[must_use]
-    pub fn settings(&self) -> &Settings {
-        &self.settings
     }
 
     /// The configuration file, for the local `config` commands.

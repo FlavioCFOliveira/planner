@@ -164,24 +164,6 @@ impl ConfigStore {
         Ok(Self { path, file })
     }
 
-    /// The configuration file path.
-    #[must_use]
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
-
-    /// The stored `server_url`, without the environment override.
-    #[must_use]
-    pub fn server_url(&self) -> Option<&str> {
-        self.file.server_url.as_deref()
-    }
-
-    /// Whether a `token` is stored, without the environment override.
-    #[must_use]
-    pub fn has_token(&self) -> bool {
-        self.file.token.is_some()
-    }
-
     /// Stores `url` as `server_url` and saves the file.
     pub fn set_server_url(&mut self, url: String) -> Result<(), CliError> {
         self.file.server_url = Some(url);
