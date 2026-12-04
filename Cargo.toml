@@ -40,6 +40,8 @@ axum-extra = { version = "=0.12.6", features = ["cookie", "cookie-private"] }
 cookie = "=0.18.3"
 directories = "=6.0.0"
 windows-sys = "=0.61.2"
+# CLI configuration file format (cli.md, Configuration and credentials: format B).
+toml = "=1.2.3"
 testcontainers = "=0.28.0"
 # WEBSITE build-dependencies of planner-web (architecture.md A13).
 brotli = "=9.1.3"
