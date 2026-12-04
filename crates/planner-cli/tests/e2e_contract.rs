@@ -9,10 +9,19 @@
 mod support;
 
 use serde_json::{Value, json};
-use support::{Canned, FakeServer, Outcome, Sandbox, UNKNOWN_TOKEN, closed_url};
+use support::{
+    Canned, FUTURE, FakeServer, Outcome, Sandbox, UNKNOWN_ACCESS, UNKNOWN_REFRESH, closed_url,
+    setup_env,
+};
 
-/// A token-shaped secret for the local tests.
-const TOKEN: &str = "plnr_bG9jYWwtY29udHJhY3QtdGVzdC10b2tlbi0wMDAwMDAw";
+/// The access credential of the stored `login` token of the local tests.
+const TOKEN: &str = "plnr_at_bG9jYWwtY29udHJhY3QtdGVzdC10b2tlbi0wMDAwMDA";
+/// Its refresh credential.
+const REFRESH: &str = "plnr_rt_bG9jYWwtY29udHJhY3QtdGVzdC10b2tlbi0wMDAwMDA";
+/// A setup token for `PLANNER_TOKEN`.
+const SETUP: &str = "plnr_st_bG9jYWwtY29udHJhY3QtdGVzdC10b2tlbi0wMDAwMDA";
+/// The `DEVICE-ID` of [`SETUP`], for `PLANNER_DEVICE_ID`.
+const SETUP_DEVICE: &str = "SetupTokenDeviceId000001";
 
 fn is_device_id(text: &str) -> bool {
     text.len() == 24 && text.bytes().all(|b| b.is_ascii_alphanumeric())
@@ -161,6 +170,28 @@ mod local {
             .collect()
     }
 
+    /// cli.md, Output: every local `code` and its exit code.
+    const LOCAL_CODES: [(&str, u64); 18] = [
+        ("USAGE", 2),
+        ("INSECURE_URL", 2),
+        ("TOKEN_MISSING", 3),
+        ("TOKEN_INVALID", 3),
+        ("DEVICE_ID_MISSING", 8),
+        ("DEVICE_ID_INVALID", 8),
+        ("LOGIN_REFUSED", 3),
+        ("LOGIN_TIMEOUT", 3),
+        ("LOGIN_SUPERSEDED", 3),
+        ("LOGIN_REQUEST_INVALID", 2),
+        ("LOGIN_CODE_MALFORMED", 2),
+        ("LOGIN_STATE_MISMATCH", 2),
+        ("LOGIN_NOT_PENDING", 2),
+        ("NETWORK", 7),
+        ("CONFIG_UNREADABLE", 8),
+        ("CONFIG_PERMISSIONS", 8),
+        ("IO_ERROR", 8),
+        ("SERVER_URL_MISSING", 8),
+    ];
+
     /// cli.md, Help and schema: `planner schema` lists exactly the commands and arguments the
     /// parser defines, needs no configuration, and every command line built from it parses.
     #[test]
@@ -197,18 +228,7 @@ mod local {
                 )
             })
             .collect();
-        let expected: BTreeMap<&str, u64> = [
-            ("USAGE", 2),
-            ("INSECURE_URL", 2),
-            ("TOKEN_MISSING", 3),
-            ("NETWORK", 7),
-            ("CONFIG_UNREADABLE", 8),
-            ("CONFIG_PERMISSIONS", 8),
-            ("IO_ERROR", 8),
-            ("SERVER_URL_MISSING", 8),
-        ]
-        .into_iter()
-        .collect();
+        let expected: BTreeMap<&str, u64> = LOCAL_CODES.into_iter().collect();
         assert_eq!(locals, expected);
 
         // A minimal command line built from the schema alone parses: required arguments and
@@ -276,9 +296,9 @@ mod local {
         let Some(sandbox) = Sandbox::new() else {
             return;
         };
-        let out = sandbox.run_with(&["schema"], &[("PLANNER_TOKEN", TOKEN)], None);
+        let out = sandbox.run_with(&["schema"], &setup_env(SETUP, SETUP_DEVICE), None);
         out.success();
-        assert!(!out.stdout.contains(TOKEN));
+        assert!(!out.stdout.contains(SETUP));
     }
 
     /// `--version` is JSON on stdout, exit 0 (cli.md, Help and schema).
@@ -383,10 +403,10 @@ mod local {
         }
     }
 
-    /// `config set-server` and `config set-token`: JSON outputs, the token read from stdin and
-    /// never printed (cli.md, Configuration and credentials).
+    /// `config set-server` saves the URL and prints it; no command accepts a credential
+    /// entered by hand: `config set-token` does not exist (cli.md, Command map; FR-AUTH-045).
     #[test]
-    fn config_commands_save_values_and_never_print_the_token() {
+    fn config_set_server_saves_the_url_and_no_token_is_entered_by_hand() {
         let Some(sandbox) = Sandbox::new() else {
             return;
         };
@@ -395,23 +415,20 @@ mod local {
             out.success(),
             json!({ "server_url": "https://planner.example.org/" })
         );
-        let out = sandbox.run_with(&["config", "set-token"], &[], Some(&format!("  {TOKEN}\n")));
-        assert_eq!(out.success(), json!({}));
-        assert!(!out.stdout.contains(TOKEN) && !out.stderr.contains(TOKEN));
         let text = std::fs::read_to_string(sandbox.config_path()).expect("config");
-        assert!(text.contains(&format!("token = \"{TOKEN}\"")), "{text}");
         assert!(text.contains("server_url = \"https://planner.example.org/\""));
-        // Empty stdin, or a token with a space: usage error, nothing echoed.
-        sandbox
-            .run_with(&["config", "set-token"], &[], Some(""))
-            .local(2, "USAGE");
-        let out = sandbox.run_with(&["config", "set-token"], &[], Some("plnr_a b-secret-part"));
+        let out = sandbox.run_with(&["config", "set-token"], &[], Some(&format!("{TOKEN}\n")));
         out.local(2, "USAGE");
-        assert!(!out.stderr.contains("secret-part"), "{out:#?}");
+        assert!(!out.stderr.contains(TOKEN), "{out:#?}");
+        let text = std::fs::read_to_string(sandbox.config_path()).expect("config");
+        assert!(!text.contains(TOKEN), "{text}");
     }
 
-    /// Exit 8 `SERVER_URL_MISSING`, exit 3 `TOKEN_MISSING`, exit 7 `NETWORK` (cli.md,
-    /// Configuration and credentials, Missing values; Exit codes).
+    /// Exit 8 `SERVER_URL_MISSING`, exit 3 `TOKEN_MISSING` with the `planner auth login` hint
+    /// (FR-AUTH-063), exit 7 `NETWORK`; `PLANNER_TOKEN` without `PLANNER_DEVICE_ID` (8
+    /// `DEVICE_ID_MISSING`), with an invalid one (8 `DEVICE_ID_INVALID`), or holding no setup
+    /// token (3 `TOKEN_INVALID`) (cli.md, Configuration and credentials, Missing values,
+    /// Overrides; Exit codes).
     #[test]
     fn missing_values_and_unreachable_server() {
         let Some(sandbox) = Sandbox::new() else {
@@ -422,9 +439,24 @@ mod local {
             .local(8, "SERVER_URL_MISSING");
         let url = closed_url();
         sandbox.run(&["config", "set-server", &url]).success();
-        sandbox.run(&["project", "list"]).local(3, "TOKEN_MISSING");
-        let out = sandbox.run_with(&["project", "list"], &[("PLANNER_TOKEN", TOKEN)], None);
+        let problem = sandbox.run(&["project", "list"]).local(3, "TOKEN_MISSING");
+        assert!(
+            problem["detail"]
+                .as_str()
+                .is_some_and(|d| d.contains("`planner auth login`")),
+            "{problem}"
+        );
+        let out = sandbox.run_with(&["project", "list"], &setup_env(SETUP, SETUP_DEVICE), None);
         out.local(7, "NETWORK");
+        assert!(!out.stderr.contains(SETUP));
+        let out = sandbox.run_with(&["project", "list"], &[("PLANNER_TOKEN", SETUP)], None);
+        out.local(8, "DEVICE_ID_MISSING");
+        assert!(!out.stderr.contains(SETUP));
+        sandbox
+            .run_with(&["project", "list"], &setup_env(SETUP, "GUI"), None)
+            .local(8, "DEVICE_ID_INVALID");
+        let out = sandbox.run_with(&["project", "list"], &setup_env(TOKEN, SETUP_DEVICE), None);
+        out.local(3, "TOKEN_INVALID");
         assert!(!out.stderr.contains(TOKEN));
     }
 
@@ -446,7 +478,11 @@ mod local {
             sandbox
                 .run_with(
                     &["project", "list"],
-                    &[("PLANNER_SERVER_URL", url), ("PLANNER_TOKEN", TOKEN)],
+                    &[
+                        ("PLANNER_SERVER_URL", url),
+                        ("PLANNER_TOKEN", SETUP),
+                        ("PLANNER_DEVICE_ID", SETUP_DEVICE),
+                    ],
                     None,
                 )
                 .local(2, "INSECURE_URL");
@@ -458,7 +494,11 @@ mod local {
             sandbox
                 .run_with(
                     &["project", "list"],
-                    &[("PLANNER_SERVER_URL", url), ("PLANNER_TOKEN", TOKEN)],
+                    &[
+                        ("PLANNER_SERVER_URL", url),
+                        ("PLANNER_TOKEN", SETUP),
+                        ("PLANNER_DEVICE_ID", SETUP_DEVICE),
+                    ],
                     None,
                 )
                 .local(2, "USAGE");
@@ -487,7 +527,7 @@ mod local {
             return;
         };
         sandbox.device_id();
-        std::fs::write(sandbox.config_path(), format!("token = {TOKEN}\n")).expect("write");
+        std::fs::write(sandbox.config_path(), format!("access_token = {TOKEN}\n")).expect("write");
         let out = sandbox.run(&["device-id", "show"]);
         out.local(8, "CONFIG_UNREADABLE");
         assert!(!out.stderr.contains(TOKEN), "{out:#?}");
@@ -524,7 +564,7 @@ mod local {
         let Some(sandbox) = Sandbox::new() else {
             return;
         };
-        sandbox.configure(&closed_url(), TOKEN);
+        sandbox.store_login(&closed_url(), TOKEN, FUTURE, REFRESH, FUTURE);
         for mode in [0o644, 0o640, 0o604] {
             std::fs::set_permissions(sandbox.config_path(), std::fs::Permissions::from_mode(mode))
                 .expect("chmod");
@@ -542,7 +582,7 @@ mod local {
         let Some(sandbox) = Sandbox::new() else {
             return;
         };
-        sandbox.configure(&closed_url(), TOKEN);
+        sandbox.store_login(&closed_url(), TOKEN, FUTURE, REFRESH, FUTURE);
         let status = std::process::Command::new("icacls")
             .arg(sandbox.config_path())
             .args(["/grant", "*S-1-1-0:(R)"])
@@ -558,7 +598,7 @@ mod local {
     fn against(response: Canned) -> Option<(Sandbox, FakeServer)> {
         let sandbox = Sandbox::new()?;
         let server = FakeServer::start(response);
-        sandbox.configure(&server.url(), TOKEN);
+        sandbox.store_login(&server.url(), TOKEN, FUTURE, REFRESH, FUTURE);
         Some((sandbox, server))
     }
 
@@ -606,7 +646,7 @@ mod local {
     fn problem_statuses_map_to_exit_codes() {
         let cases = [
             ("400 Bad Request", "INVALID_REQUEST", 2),
-            ("401 Unauthorized", "TOKEN_INVALID", 3),
+            ("401 Unauthorized", "TOKEN_REVOKED", 3),
             ("403 Forbidden", "FORBIDDEN", 4),
             ("404 Not Found", "NOT_FOUND", 5),
             ("405 Method Not Allowed", "INVALID_REQUEST", 2),
@@ -626,8 +666,22 @@ mod local {
                 return;
             };
             let out = sandbox.run(&["project", "show", "--project", "p"]);
-            out.refused(exit, code);
-            assert_eq!(out.stderr, format!("{body}\n"), "{status}: unchanged");
+            let problem = out.refused(exit, code);
+            if exit == 3 {
+                // An authentication failure: only `detail` is replaced, by the hint (cli.md,
+                // Authentication hints; FR-AUTH-069).
+                let mut expected: Value = serde_json::from_str(&body).expect("JSON");
+                expected["detail"] = problem["detail"].clone();
+                assert_eq!(problem, expected, "{status}");
+                assert!(
+                    problem["detail"]
+                        .as_str()
+                        .is_some_and(|d| d.contains("`planner auth login`")),
+                    "{problem}"
+                );
+            } else {
+                assert_eq!(out.stderr, format!("{body}\n"), "{status}: unchanged");
+            }
         }
     }
 
@@ -674,29 +728,31 @@ mod local {
         }
     }
 
-    /// The token is redacted from a server problem that echoes it.
+    /// The credential in use is redacted from a server problem that echoes it.
     #[test]
     fn token_echoed_by_the_server_is_redacted() {
         let body = json!({
-            "title": "Unauthorized",
-            "status": 401,
+            "title": "Bad Request",
+            "status": 400,
             "detail": format!("token {TOKEN} is not known"),
-            "code": "TOKEN_INVALID",
+            "code": "INVALID_REQUEST",
         });
         let Some((sandbox, _server)) = against(Canned::new(
-            "401 Unauthorized",
+            "400 Bad Request",
             "application/problem+json",
             &body.to_string(),
         )) else {
             return;
         };
         let out = sandbox.run(&["project", "list"]);
-        let problem = out.refused(3, "TOKEN_INVALID");
+        let problem = out.refused(2, "INVALID_REQUEST");
         assert!(!out.stderr.contains(TOKEN), "{out:#?}");
         assert_eq!(problem["detail"], "token [REDACTED] is not known");
     }
 
-    /// `PLANNER_SERVER_URL` and `PLANNER_TOKEN` replace the file's values (cli.md, Overrides);
+    /// `PLANNER_SERVER_URL` replaces the file's server URL; `PLANNER_TOKEN` with
+    /// `PLANNER_DEVICE_ID` supplies a setup token sent with that DEVICE-ID in place of the
+    /// stored login token and the device's own (cli.md, Overrides; FR-AUTH-014, FR-AUTH-061);
     /// an empty variable counts as unset.
     #[test]
     fn environment_overrides_replace_the_file() {
@@ -704,13 +760,21 @@ mod local {
             return;
         };
         let server = FakeServer::start(Canned::new("200 OK", "application/json", "{}"));
-        sandbox.configure(&closed_url(), UNKNOWN_TOKEN);
+        sandbox.store_login(
+            &closed_url(),
+            UNKNOWN_ACCESS,
+            FUTURE,
+            UNKNOWN_REFRESH,
+            FUTURE,
+        );
+        let device = sandbox.device_id();
         sandbox
             .run_with(
                 &["project", "list"],
                 &[
                     ("PLANNER_SERVER_URL", &server.url()),
-                    ("PLANNER_TOKEN", TOKEN),
+                    ("PLANNER_TOKEN", SETUP),
+                    ("PLANNER_DEVICE_ID", SETUP_DEVICE),
                 ],
                 None,
             )
@@ -718,29 +782,60 @@ mod local {
         let received = server.received();
         assert_eq!(
             received[0].header("authorization"),
-            Some(format!("Bearer {TOKEN}").as_str())
+            Some(format!("Bearer {SETUP}").as_str())
         );
+        assert_eq!(received[0].header("x-device-id"), Some(SETUP_DEVICE));
+        // PLANNER_DEVICE_ID alone is ignored: the stored token and the device's own DEVICE-ID.
+        sandbox
+            .run_with(
+                &["project", "list"],
+                &[
+                    ("PLANNER_SERVER_URL", &server.url()),
+                    ("PLANNER_DEVICE_ID", SETUP_DEVICE),
+                ],
+                None,
+            )
+            .success();
+        let received = server.received();
+        assert_eq!(
+            received[1].header("authorization"),
+            Some(format!("Bearer {UNKNOWN_ACCESS}").as_str())
+        );
+        assert_eq!(received[1].header("x-device-id"), Some(device.as_str()));
         // Empty variables: the file's values (the closed port) apply.
         sandbox
             .run_with(
                 &["project", "list"],
-                &[("PLANNER_SERVER_URL", ""), ("PLANNER_TOKEN", "")],
+                &[
+                    ("PLANNER_SERVER_URL", ""),
+                    ("PLANNER_TOKEN", ""),
+                    ("PLANNER_DEVICE_ID", ""),
+                ],
                 None,
             )
             .local(7, "NETWORK");
-        assert_eq!(server.received().len(), 1);
+        assert_eq!(server.received().len(), 2);
     }
 }
 
 #[cfg(target_os = "linux")]
 mod e2e {
-    use planner_testkit::fixtures::GrantLevel;
-
     use super::*;
+    use crate::support::UNKNOWN_SETUP;
     use crate::support::server::{PROJECT, TestServer};
 
-    /// Against the real server: device binding (FR-AUTH-010), overrides, and the exit codes a
-    /// server produces (2, 3, 4, 5, 6), each with stdout empty and one problem on stderr.
+    /// Stores a fixture `login` token of `user` bound to `sandbox`'s DEVICE-ID.
+    fn logged_in(server: &mut TestServer, sandbox: &Sandbox, user: u32) -> (String, String) {
+        let device = sandbox.device_id();
+        let token = server.insert_login_token(user, &device);
+        let refresh = token.refresh.expect("refresh credential");
+        sandbox.store_login(&server.url(), &token.secret, FUTURE, &refresh, FUTURE);
+        (token.secret, refresh)
+    }
+
+    /// Against the real server: device binding (FR-AUTH-010), the setup-token and server URL
+    /// overrides (FR-AUTH-061, FR-AUTH-068, FR-AUTH-069), and the exit codes a server produces
+    /// (2, 3, 4, 5, 6), each with stdout empty and one problem on stderr.
     #[test]
     #[allow(
         clippy::too_many_lines,
@@ -752,70 +847,71 @@ mod e2e {
         let owner = server.owner_id;
 
         let sandbox = Sandbox::new().expect("sandbox");
-        let device = sandbox.device_id();
-        let token = server.insert_token(owner, &device, GrantLevel::ReadWrite);
-        sandbox.configure(&url, &token.secret);
+        let (access, refresh) = logged_in(&mut server, &sandbox, owner);
 
         // Exit 0: one JSON value on stdout.
         let page = sandbox.run(&["project", "list"]).success();
         assert_eq!(page["items"][0]["name"], PROJECT, "{page}");
 
-        // FR-AUTH-010: the token used from another device is refused.
+        // FR-AUTH-010: the login token used from another device is refused, with the login
+        // hint, and never printed.
         let other = Sandbox::new().expect("sandbox");
-        let other_device = other.device_id();
-        assert_ne!(other_device, device);
-        other.configure(&url, &token.secret);
+        assert_ne!(other.device_id(), sandbox.device_id());
+        other.store_login(&url, &access, FUTURE, &refresh, FUTURE);
         let out = other.run(&["project", "list"]);
-        out.refused(3, "DEVICE_MISMATCH");
-        assert!(!out.stderr.contains(&token.secret));
+        out.auth_refused("DEVICE_MISMATCH", "planner auth login");
+        assert!(!out.stderr.contains(&access));
 
-        // A token bound to the other device works there, not here.
-        let other_token = server.insert_token(owner, &other_device, GrantLevel::Read);
+        // A setup token works with its own DEVICE-ID from any device, and not with another
+        // (FR-AUTH-061, FR-AUTH-010); the stored login token is then ignored.
+        let setup_device = "SetupDeviceOfTheContract";
+        let setup = server.insert_setup_token(owner, setup_device);
         other
             .run_with(
                 &["project", "list"],
-                &[("PLANNER_TOKEN", &other_token.secret)],
+                &setup_env(&setup.secret, setup_device),
                 None,
             )
             .success();
-        sandbox
-            .run_with(
-                &["project", "list"],
-                &[("PLANNER_TOKEN", &other_token.secret)],
-                None,
-            )
-            .refused(3, "DEVICE_MISMATCH");
+        let out = sandbox.run_with(
+            &["project", "list"],
+            &setup_env(&setup.secret, &sandbox.device_id()),
+            None,
+        );
+        out.auth_refused("DEVICE_MISMATCH", "planner auth setup-token");
+        assert!(!out.stderr.contains(&setup.secret));
 
-        // PLANNER_TOKEN: an unknown token in the file, the right one in the environment.
+        // PLANNER_TOKEN: an unknown login token in the file, the setup token in the
+        // environment.
         let overridden = Sandbox::new().expect("sandbox");
-        let overridden_device = overridden.device_id();
-        let overridden_token =
-            server.insert_token(owner, &overridden_device, GrantLevel::ReadWrite);
-        overridden.configure(&url, UNKNOWN_TOKEN);
+        overridden.store_login(&url, UNKNOWN_ACCESS, FUTURE, UNKNOWN_REFRESH, FUTURE);
         overridden
             .run(&["project", "list"])
-            .refused(3, "TOKEN_INVALID");
+            .auth_refused("TOKEN_INVALID", "planner auth login");
         overridden
             .run_with(
                 &["project", "list"],
-                &[("PLANNER_TOKEN", &overridden_token.secret)],
+                &setup_env(&setup.secret, setup_device),
                 None,
             )
             .success();
         // PLANNER_SERVER_URL: a closed port in the file, the server in the environment; and
         // the policy applies to the variable.
-        overridden.configure(&closed_url(), &overridden_token.secret);
-        overridden.run(&["project", "list"]).local(7, "NETWORK");
         overridden
-            .run_with(&["project", "list"], &[("PLANNER_SERVER_URL", &url)], None)
+            .run(&["config", "set-server", &closed_url()])
+            .success();
+        let env = setup_env(&setup.secret, setup_device);
+        overridden
+            .run_with(&["project", "list"], &env, None)
+            .local(7, "NETWORK");
+        let with_url = [env[0], env[1], ("PLANNER_SERVER_URL", url.as_str())];
+        overridden
+            .run_with(&["project", "list"], &with_url, None)
             .success();
         let insecure = url.replace("127.0.0.1", "planner.example.org");
+        let with_insecure = [env[0], env[1], ("PLANNER_SERVER_URL", insecure.as_str())];
         overridden
-            .run_with(
-                &["project", "list"],
-                &[("PLANNER_SERVER_URL", &insecure)],
-                None,
-            )
+            .run_with(&["project", "list"], &with_insecure, None)
             .local(2, "INSECURE_URL");
 
         // Exit 5: unknown id.
@@ -873,11 +969,22 @@ mod e2e {
         sandbox
             .run(&["wi", "close", "--project", PROJECT, &epic_id])
             .refused(6, "CLS_OPEN_CHILDREN");
-        // Exit 4: a read-only token writing.
+        // Exit 4: a viewer's token writing (the token has its user's role, FR-AUTH-008).
+        let viewer = server.insert_user("viewer", false);
+        sandbox
+            .run(&[
+                "member",
+                "add",
+                "--project",
+                PROJECT,
+                "--user",
+                &viewer.to_string(),
+                "--role",
+                "viewer",
+            ])
+            .success();
         let reader = Sandbox::new().expect("sandbox");
-        let reader_device = reader.device_id();
-        let read_token = server.insert_token(owner, &reader_device, GrantLevel::Read);
-        reader.configure(&url, &read_token.secret);
+        logged_in(&mut server, &reader, viewer);
         reader
             .run(&["project", "show", "--project", PROJECT])
             .success();
@@ -895,14 +1002,23 @@ mod e2e {
                 "d",
             ])
             .refused(4, "FORBIDDEN");
-        // Exit 3: an unknown token.
+        // Exit 3: an unknown setup token, then a revoked one, each with the setup-token hint.
         sandbox
             .run_with(
                 &["project", "list"],
-                &[("PLANNER_TOKEN", UNKNOWN_TOKEN)],
+                &setup_env(UNKNOWN_SETUP, setup_device),
                 None,
             )
-            .refused(3, "TOKEN_INVALID");
+            .auth_refused("TOKEN_INVALID", "planner auth setup-token");
+        let session = server.session(owner);
+        server.revoke_on_website(&session, setup.id);
+        sandbox
+            .run_with(
+                &["project", "list"],
+                &setup_env(&setup.secret, setup_device),
+                None,
+            )
+            .auth_refused("TOKEN_REVOKED", "planner auth setup-token");
         drop(server);
     }
 }

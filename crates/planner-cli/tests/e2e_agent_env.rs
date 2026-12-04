@@ -15,9 +15,10 @@
 //! seeds the project, then writes into `PLANNER_AGENT_ENV_DIR`:
 //!
 //! * `bin/planner`: a copy of the CLI under test, so a rebuild does not change it mid-run;
-//! * `home/`, `xdg/`: the CLI's isolated home and configuration (DEVICE-ID, server, token);
-//! * `env.sh`: exports `HOME`, `XDG_CONFIG_HOME`, `PLANNER_SERVER_URL`, `PLANNER_TOKEN` and
-//!   prepends `bin/` to `PATH`;
+//! * `home/`, `xdg/`: the CLI's isolated home and configuration (its DEVICE-ID and server);
+//! * `env.sh`: exports `HOME`, `XDG_CONFIG_HOME`, `PLANNER_SERVER_URL`, and the owner's setup
+//!   token as `PLANNER_TOKEN` with its DEVICE-ID as `PLANNER_DEVICE_ID` (cli.md, Overrides;
+//!   FR-AUTH-061), and prepends `bin/` to `PATH`;
 //! * `schema.json`: the output of `planner schema`;
 //! * `seed.json`: the ids of the seeded rows and the process ids, for the coordinator only;
 //! * `ready`: written last, once everything above exists.
@@ -34,7 +35,6 @@ mod e2e {
     use std::process::{Command, Stdio};
     use std::time::Duration;
 
-    use planner_testkit::fixtures::GrantLevel;
     use serde_json::{Value, json};
 
     use crate::support::one_json;
@@ -49,16 +49,25 @@ mod e2e {
         bin: PathBuf,
         home: PathBuf,
         xdg: PathBuf,
+        /// `PLANNER_TOKEN` and `PLANNER_DEVICE_ID`, once the setup token exists.
+        setup: Option<(String, String)>,
     }
 
     impl Cli {
         /// Runs `planner <args>` with `stdin`; asserts success and returns the JSON value.
         #[track_caller]
         fn ok_with(&self, args: &[&str], stdin: Option<&str>) -> Value {
-            let mut child = Command::new(&self.bin)
+            let mut command = Command::new(&self.bin);
+            command
                 .env_clear()
                 .env("HOME", &self.home)
-                .env("XDG_CONFIG_HOME", &self.xdg)
+                .env("XDG_CONFIG_HOME", &self.xdg);
+            if let Some((token, device)) = &self.setup {
+                command
+                    .env("PLANNER_TOKEN", token)
+                    .env("PLANNER_DEVICE_ID", device);
+            }
+            let mut child = command
                 .args(args)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
@@ -129,27 +138,30 @@ mod e2e {
         }
         let bin = dir.join("bin/planner");
         std::fs::copy(env!("CARGO_BIN_EXE_planner"), &bin).expect("copy the planner binary");
-        let cli = Cli {
+        let mut cli = Cli {
             bin: bin.clone(),
             home: dir.join("home"),
             xdg: dir.join("xdg"),
+            setup: None,
         };
 
         let mut server = TestServer::start();
         let owner = server.owner_id;
         let bob = server.insert_user("bob", false);
 
-        // The token is bound to the CLI's DEVICE-ID (FR-AUTH-010, FR-AUTH-013).
+        // A setup token of the owner, on a DEVICE-ID of its own, as `planner auth setup-token`
+        // creates one (FR-AUTH-058, FR-AUTH-059); supplied through the environment
+        // (FR-AUTH-061). The fixture row stands for the browser login, which an agent run
+        // cannot play.
         let device = cli.ok(&["device-id", "show"])["device_id"]
             .as_str()
             .expect("device_id")
             .to_owned();
-        let token = server.insert_token(owner, &device, GrantLevel::ReadWrite);
+        let setup_device = "AgentEnvSetupTokenDevice";
+        let token = server.insert_setup_token(owner, setup_device);
         cli.ok(&["config", "set-server", &server.url()]);
-        assert_eq!(
-            cli.ok_with(&["config", "set-token"], Some(&token.secret)),
-            json!({})
-        );
+        cli.setup = Some((token.secret.clone(), setup_device.to_owned()));
+        assert_eq!(cli.ok(&["auth", "status"])["logged_in"], true);
 
         // Seed: tags, a board with two tag columns, a small hierarchy and an Issue card.
         cli.ok_p(&[
@@ -238,11 +250,13 @@ mod e2e {
              export XDG_CONFIG_HOME={xdg}\n\
              export PLANNER_SERVER_URL={url}\n\
              export PLANNER_TOKEN={token}\n\
+             export PLANNER_DEVICE_ID={setup_device}\n\
              export PATH={bin_dir}:\"$PATH\"\n",
             home = shell_quote(&cli.home.to_string_lossy()),
             xdg = shell_quote(&cli.xdg.to_string_lossy()),
             url = shell_quote(&server.url()),
             token = shell_quote(&token.secret),
+            setup_device = shell_quote(setup_device),
             bin_dir = shell_quote(&dir.join("bin").to_string_lossy()),
         );
         write(&dir.join("env.sh"), &env);
@@ -253,6 +267,7 @@ mod e2e {
             "server_pid": server.pid(),
             "harness_pid": std::process::id(),
             "device_id": device,
+            "setup_token_device_id": setup_device,
             "users": { "owner": owner, "bob": bob },
             "tags": {
                 "doing": doing["id"], "review": review["id"],

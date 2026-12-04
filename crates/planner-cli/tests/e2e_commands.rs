@@ -10,11 +10,10 @@ mod support;
 mod e2e {
     use std::collections::BTreeSet;
 
-    use planner_testkit::fixtures::GrantLevel;
     use serde_json::{Value, json};
 
-    use crate::support::Sandbox;
     use crate::support::server::{PROJECT, TestServer};
+    use crate::support::{FUTURE, Sandbox};
 
     /// The UTC date `offset_days` from today, `YYYY-MM-DD` (civil-from-days, H. Hinnant).
     fn date(offset_days: i64) -> String {
@@ -74,9 +73,11 @@ mod e2e {
             .collect()
     }
 
-    /// Every noun and verb once, exit 0 and the expected JSON shape; then the audit entries
-    /// written by these calls carry the token's user id and the CLI's DEVICE-ID (FR-CLI-003,
-    /// BR-CLI-001).
+    /// Every noun and verb once, exit 0 and the expected JSON shape, logged in by a real
+    /// `planner auth login` (loopback, FR-AUTH-030, FR-AUTH-033, FR-AUTH-054); then the audit
+    /// entries written by these calls carry the token's user id and the CLI's DEVICE-ID
+    /// (FR-CLI-003, BR-CLI-001, BR-AUTH-002); a setup token is created (FR-AUTH-058…060) and the
+    /// CLI logs out (FR-AUTH-042).
     #[test]
     #[allow(
         clippy::too_many_lines,
@@ -98,12 +99,17 @@ mod e2e {
             .as_str()
             .expect("device_id")
             .to_owned();
-        let token = server.insert_token(owner, &device, GrantLevel::ReadWrite);
         let set = agent.ok(&["config", "set-server", &server.url()]);
         assert_eq!(set["server_url"], format!("{}/", server.url()));
-        let out = sandbox.run_with(&["config", "set-token"], &[], Some(&token.secret));
-        assert_eq!(out.success(), json!({}));
-        agent.covered.insert("config set-token".to_owned());
+        let status = agent.ok(&["auth", "status"]);
+        assert_eq!(status["logged_in"], false, "{status}");
+        let session = server.session(owner);
+        let (login, _) = server.login(&sandbox, &session);
+        assert_eq!(login["device_id"], device.as_str());
+        agent.covered.insert("auth login".to_owned());
+        let status = agent.ok(&["auth", "status"]);
+        assert_eq!(status["logged_in"], true, "{status}");
+        assert_eq!(status["user"]["id"], owner, "{status}");
         let schema = agent.ok(&["schema"]);
         assert!(schema["commands"].is_array());
 
@@ -439,6 +445,21 @@ mod e2e {
             .collect();
         assert!(entities.len() >= 5, "{entities:?}");
 
+        // auth setup-token: a token for automation on a DEVICE-ID of its own, shown once.
+        let (outcome, _, _) =
+            server.browser_login(&sandbox, &session, &["auth", "setup-token"], "approve");
+        let setup = outcome.success();
+        agent.covered.insert("auth setup-token".to_owned());
+        assert_eq!(setup["kind"], "setup-token", "{setup}");
+        assert!(
+            setup["token"]
+                .as_str()
+                .is_some_and(|t| t.starts_with("plnr_st_"))
+        );
+        assert_ne!(setup["device_id"], device.as_str());
+        // auth logout revokes the stored login token.
+        assert_eq!(agent.ok(&["auth", "logout"]), json!({ "revoked": true }));
+
         // The whole command map was run.
         let expected: BTreeSet<String> = schema["commands"]
             .as_array()
@@ -459,6 +480,15 @@ mod e2e {
         drop(server);
     }
 
+    /// A sandbox holding a fixture `login` token of `user` bound to its DEVICE-ID.
+    fn logged_in(server: &mut TestServer, user: u32) -> Sandbox {
+        let sandbox = Sandbox::new().expect("sandbox");
+        let token = server.insert_login_token(user, &sandbox.device_id());
+        let refresh = token.refresh.as_deref().expect("refresh credential");
+        sandbox.store_login(&server.url(), &token.secret, FUTURE, refresh, FUTURE);
+        sandbox
+    }
+
     /// One representative refusal per business code family: `CLS_*` → 6, `FORBIDDEN` → 4,
     /// unknown id → 5, validation → 2 (testing.md T3).
     #[test]
@@ -467,10 +497,7 @@ mod e2e {
         let owner = server.owner_id;
         let viewer = server.insert_user("viewer", false);
 
-        let sandbox = Sandbox::new().expect("sandbox");
-        let device = sandbox.device_id();
-        let token = server.insert_token(owner, &device, GrantLevel::ReadWrite);
-        sandbox.configure(&server.url(), &token.secret);
+        let sandbox = logged_in(&mut server, owner);
         let p = PROJECT;
 
         // CLS_*: closing an Epic with an open child.
@@ -517,7 +544,7 @@ mod e2e {
             .run(&["tag", "create", "--project", p, "--name", "dup"])
             .refused(6, "TAG_DUPLICATE");
 
-        // FORBIDDEN: a viewer member with a read+write token cannot write (role check).
+        // FORBIDDEN: a viewer's token cannot write: the token has its user's role (FR-AUTH-008).
         let viewer_s = viewer.to_string();
         sandbox
             .run(&[
@@ -531,10 +558,7 @@ mod e2e {
                 "viewer",
             ])
             .success();
-        let viewer_box = Sandbox::new().expect("sandbox");
-        let viewer_device = viewer_box.device_id();
-        let viewer_token = server.insert_token(viewer, &viewer_device, GrantLevel::ReadWrite);
-        viewer_box.configure(&server.url(), &viewer_token.secret);
+        let viewer_box = logged_in(&mut server, viewer);
         viewer_box.run(&["wi", "list", "--project", p]).success();
         let problem = viewer_box
             .run(&["tag", "create", "--project", p, "--name", "nope"])

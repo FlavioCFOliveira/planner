@@ -142,14 +142,19 @@ impl Sandbox {
         self.scratch.path()
     }
 
-    /// The `planner` command with the isolated environment and no `PLANNER_*` variable.
+    /// The `planner` command as a `std::process::Command`, with the isolated environment, no
+    /// `PLANNER_*` variable and no browser: `DISPLAY` and `WAYLAND_DISPLAY` removed, so no
+    /// login opens one (cli.md, Browser opening). [`Sandbox::with_browser`] adds the fake one.
     #[must_use]
-    pub fn command(&self) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_planner"));
+    pub fn std_command(&self) -> std::process::Command {
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_planner"));
         for (name, _) in std::env::vars_os() {
             if name.to_string_lossy().starts_with("PLANNER_") {
                 command.env_remove(&name);
             }
+        }
+        for name in ["DISPLAY", "WAYLAND_DISPLAY"] {
+            command.env_remove(name);
         }
         #[cfg(not(windows))]
         {
@@ -158,8 +163,48 @@ impl Sandbox {
             command.env("HOME", &home);
             command.env("XDG_CONFIG_HOME", self.scratch.path().join("xdg"));
         }
+        command
+    }
+
+    /// The `planner` command with the isolated environment ([`Sandbox::std_command`]).
+    #[must_use]
+    pub fn command(&self) -> Command {
+        let mut command = Command::from_std(self.std_command());
         command.timeout(Duration::from_secs(60));
         command
+    }
+
+    /// Makes `command` see a usable browser (cli.md, Browser opening; testing.md, Loopback):
+    /// `DISPLAY` set, no `SSH_CONNECTION` or `SSH_TTY`, and `PATH` starting with a directory
+    /// whose `xdg-open` writes its argument to [`Sandbox::opened_url`] and exits 0.
+    #[cfg(unix)]
+    pub fn with_browser(&self, command: &mut std::process::Command) {
+        use std::os::unix::fs::PermissionsExt;
+        let bin = self.scratch.path().join("browser-bin");
+        std::fs::create_dir_all(&bin).expect("create the fake browser directory");
+        let opener = bin.join("xdg-open");
+        let target = self.scratch.path().join("opened-url");
+        std::fs::write(
+            &opener,
+            format!("#!/bin/sh\nprintf '%s' \"$1\" > '{}'\n", target.display()),
+        )
+        .expect("write the fake xdg-open");
+        std::fs::set_permissions(&opener, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod the fake xdg-open");
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let mut paths = vec![bin];
+        paths.extend(std::env::split_paths(&path));
+        command
+            .env("PATH", std::env::join_paths(paths).expect("PATH"))
+            .env("DISPLAY", ":99")
+            .env_remove("SSH_CONNECTION")
+            .env_remove("SSH_TTY");
+    }
+
+    /// The URL the fake `xdg-open` of [`Sandbox::with_browser`] received last, if any.
+    #[must_use]
+    pub fn opened_url(&self) -> Option<String> {
+        std::fs::read_to_string(self.scratch.path().join("opened-url")).ok()
     }
 
     /// Runs `planner <args>`.
@@ -176,12 +221,7 @@ impl Sandbox {
         }
         command.write_stdin(stdin.unwrap_or("").as_bytes().to_vec());
         let output = command.output().expect("run planner");
-        Outcome {
-            args: args.iter().map(|s| (*s).to_owned()).collect(),
-            code: output.status.code().expect("planner exits with a code"),
-            stdout: String::from_utf8(output.stdout).expect("stdout is UTF-8"),
-            stderr: String::from_utf8(output.stderr).expect("stderr is UTF-8"),
-        }
+        Outcome::of(args, &output)
     }
 
     /// The `DEVICE-ID` of this sandbox (`planner device-id show`).
@@ -193,16 +233,89 @@ impl Sandbox {
             .to_owned()
     }
 
-    /// Saves `url` and `token` with `config set-server` and `config set-token`.
-    pub fn configure(&self, url: &str, token: &str) {
+    /// Saves `url` with `config set-server`, then stores a `login` token as `planner auth
+    /// login` would (cli.md, Contents): `access`, valid until `access_expires`, and `refresh`,
+    /// valid until `refresh_expires` (RFC 3339 UTC). The keys are appended to the file the
+    /// CLI wrote, which holds no table yet, so its owner-only mode is kept.
+    pub fn store_login(
+        &self,
+        url: &str,
+        access: &str,
+        access_expires: &str,
+        refresh: &str,
+        refresh_expires: &str,
+    ) {
         self.run(&["config", "set-server", url]).success();
-        let out = self.run_with(&["config", "set-token"], &[], Some(token));
-        assert_eq!(out.success(), serde_json::json!({}));
+        self.set_login(access, access_expires, refresh, refresh_expires);
+    }
+
+    /// Replaces the stored `login` token keys of the configuration file (the rest is kept).
+    pub fn set_login(
+        &self,
+        access: &str,
+        access_expires: &str,
+        refresh: &str,
+        refresh_expires: &str,
+    ) {
+        let text = std::fs::read_to_string(&self.config).expect("read the configuration");
+        let mut kept: Vec<&str> = text
+            .lines()
+            .filter(|line| {
+                ![
+                    "access_token",
+                    "access_expires",
+                    "refresh_token",
+                    "refresh_expires",
+                ]
+                .iter()
+                .any(|key| line.starts_with(&format!("{key} =")))
+            })
+            .collect();
+        // Plain keys go before the first table (`[pending_login]`).
+        let at = kept
+            .iter()
+            .position(|line| line.starts_with('['))
+            .unwrap_or(kept.len());
+        let keys = [
+            format!("access_token = \"{access}\""),
+            format!("access_expires = \"{access_expires}\""),
+            format!("refresh_token = \"{refresh}\""),
+            format!("refresh_expires = \"{refresh_expires}\""),
+        ];
+        for (offset, key) in keys.iter().enumerate() {
+            kept.insert(at + offset, key);
+        }
+        let mut out = kept.join("\n");
+        out.push('\n');
+        // Truncating rewrite in place: the file keeps its owner-only mode.
+        std::fs::write(&self.config, out).expect("write the configuration");
+    }
+
+    /// The value of the top-level string key `key` of the configuration file, if any.
+    #[must_use]
+    pub fn config_value(&self, key: &str) -> Option<String> {
+        let text = std::fs::read_to_string(&self.config).ok()?;
+        text.lines()
+            .take_while(|line| !line.starts_with('['))
+            .find_map(|line| line.strip_prefix(&format!("{key} = ")))
+            .map(|value| value.trim_matches('"').to_owned())
     }
 }
 
+/// The environment that supplies a setup token (cli.md, Overrides; FR-AUTH-061).
+#[must_use]
+pub fn setup_env<'a>(token: &'a str, device_id: &'a str) -> [(&'static str, &'a str); 2] {
+    [("PLANNER_TOKEN", token), ("PLANNER_DEVICE_ID", device_id)]
+}
+
+/// A valid expiry for stored credentials.
+pub const FUTURE: &str = "2099-01-01T00:00:00Z";
+/// An expiry already passed: the CLI refreshes before the next request (cli.md, Proactive
+/// refresh).
+pub const PAST: &str = "2000-01-01T00:00:00Z";
+
 /// One run of the binary.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Outcome {
     /// The arguments, for messages.
     pub args: Vec<String>,
@@ -215,6 +328,31 @@ pub struct Outcome {
 }
 
 impl Outcome {
+    /// The outcome of a finished run of `planner <args>`.
+    #[must_use]
+    pub fn of(args: &[&str], output: &std::process::Output) -> Self {
+        Self {
+            args: args.iter().map(|s| (*s).to_owned()).collect(),
+            code: output.status.code().expect("planner exits with a code"),
+            stdout: String::from_utf8(output.stdout.clone()).expect("stdout is UTF-8"),
+            stderr: String::from_utf8(output.stderr.clone()).expect("stderr is UTF-8"),
+        }
+    }
+
+    /// Asserts an authentication failure (exit 3) with problem `code` whose `detail` names
+    /// `command` (`planner auth login` or `planner auth setup-token`; cli.md, Authentication
+    /// hints); returns the problem.
+    #[track_caller]
+    pub fn auth_refused(&self, problem_code: &str, command: &str) -> Value {
+        let problem = self.refused(3, problem_code);
+        let detail = problem["detail"].as_str().expect("detail");
+        assert!(
+            detail.contains(&format!("`{command}`")),
+            "the hint names {command}: {problem}"
+        );
+        problem
+    }
+
     /// Asserts exit 0, nothing on stderr and exactly one JSON value on stdout; returns it.
     #[track_caller]
     pub fn success(&self) -> Value {
@@ -444,8 +582,12 @@ pub fn closed_url() -> String {
     format!("http://127.0.0.1:{port}")
 }
 
-/// A token-shaped value that no server knows.
-pub const UNKNOWN_TOKEN: &str = "plnr_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+/// An access credential no server knows (`plnr_at_` + 43 base64url characters).
+pub const UNKNOWN_ACCESS: &str = "plnr_at_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+/// A refresh credential no server knows.
+pub const UNKNOWN_REFRESH: &str = "plnr_rt_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+/// A setup token no server knows.
+pub const UNKNOWN_SETUP: &str = "plnr_st_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
 #[cfg(windows)]
 mod windows_real {
@@ -497,6 +639,101 @@ mod windows_real {
                     let _ = std::fs::write(&self.path, bytes);
                 }
             }
+        }
+    }
+}
+
+/// A run of `planner auth login` or `planner auth setup-token` in progress: its first stderr
+/// line, the `login_url` event (cli.md, Login), has been read.
+pub struct LoginRun {
+    child: std::process::Child,
+    stderr: std::io::BufReader<std::process::ChildStderr>,
+    args: Vec<String>,
+    /// The `login_url` event.
+    pub event: Value,
+}
+
+impl LoginRun {
+    /// Starts `planner <args>` in `sandbox` with `env`, a usable fake browser when `browser`,
+    /// and stdin piped (kept open until [`LoginRun::finish`] or [`LoginRun::close_stdin`]) when
+    /// `stdin` is true, else the null device; reads the `login_url` event.
+    #[cfg(unix)]
+    pub fn start(
+        sandbox: &Sandbox,
+        args: &[&str],
+        env: &[(&str, &str)],
+        browser: bool,
+        stdin: bool,
+    ) -> Self {
+        use std::io::BufRead as _;
+        use std::process::Stdio;
+        let mut command = sandbox.std_command();
+        if browser {
+            sandbox.with_browser(&mut command);
+        }
+        command.args(args).envs(env.iter().copied());
+        let mut child = command
+            .stdin(if stdin { Stdio::piped() } else { Stdio::null() })
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn planner");
+        let mut stderr = std::io::BufReader::new(child.stderr.take().expect("stderr piped"));
+        let mut line = String::new();
+        stderr
+            .read_line(&mut line)
+            .expect("read the login_url line");
+        let event = one_json(&line).unwrap_or_else(|e| panic!("login_url line of {args:?}: {e}"));
+        assert_eq!(event["event"], "login_url", "{event}");
+        assert!(event["url"].is_string(), "{event}");
+        assert!(event["browser_opened"].is_boolean(), "{event}");
+        Self {
+            child,
+            stderr,
+            args: args.iter().map(|s| (*s).to_owned()).collect(),
+            event,
+        }
+    }
+
+    /// The printed URL of the event (the pasted-code URL, cli.md, Login).
+    #[must_use]
+    pub fn printed_url(&self) -> String {
+        self.event["url"].as_str().expect("url").to_owned()
+    }
+
+    /// Writes `line` and a newline to the run's stdin.
+    pub fn write_line(&mut self, line: &str) {
+        let stdin = self.child.stdin.as_mut().expect("stdin piped");
+        writeln!(stdin, "{line}").expect("write stdin");
+        stdin.flush().expect("flush stdin");
+    }
+
+    /// Closes the run's stdin (end of input).
+    pub fn close_stdin(&mut self) {
+        drop(self.child.stdin.take());
+    }
+
+    /// Waits for the run to end; returns its outcome, the `login_url` line excluded from
+    /// stderr, so [`Outcome::success`] and [`Outcome::failure`] apply.
+    pub fn finish(mut self) -> Outcome {
+        self.close_stdin();
+        let mut stdout = String::new();
+        self.child
+            .stdout
+            .take()
+            .expect("stdout piped")
+            .read_to_string(&mut stdout)
+            .expect("read stdout");
+        let mut stderr = String::new();
+        self.stderr
+            .read_to_string(&mut stderr)
+            .expect("read stderr");
+        let status = self.child.wait().expect("wait for planner");
+        Outcome {
+            args: self.args,
+            code: status.code().expect("planner exits with a code"),
+            stdout,
+            stderr,
         }
     }
 }

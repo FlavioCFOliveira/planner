@@ -4,9 +4,11 @@
 //! The binary is built before the tests (`cargo build -p planner-server`) and named by
 //! `PLANNER_E2E_SERVER_BIN`; a test fails when the variable is absent. The server listens on
 //! a free loopback port and the CLI connects over `http://127.0.0.1`, which both sides accept
-//! for loopback. Users and tokens are rows inserted through `planner-testkit` (token issue is
-//! WEBSITE-only, FR-AUTH-017); the project is created through the server by an administrator
-//! session (`POST /admin/projects`), so the server provisions its database itself (T11).
+//! for loopback. Users, WEBSITE sessions and fixture tokens are rows inserted through
+//! `planner-testkit`; a real CLI login is driven by [`TestServer::consent`], which plays the
+//! browser with a session row (testing.md, Logging in). Projects are created through the server
+//! by an administrator session (`POST /admin/projects`), so the server provisions their
+//! databases itself (T11).
 //!
 //! The database set holds the shared container's lock, so the servers of one test binary run
 //! one at a time. Dropping the [`TestServer`] kills the process before the lock is released.
@@ -18,12 +20,12 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use planner_testkit::fixtures::{
-    Fixtures, GrantLevel, NewSession, NewToken, NewUser, RootSql, TokenFixture,
+    Fixtures, NewSession, NewToken, NewUser, RootSql, SessionFixture, TokenFixture, TokenRow,
 };
 use planner_testkit::{DbSet, TestMariaDb};
 use tokio::runtime::Runtime;
 
-use super::Scratch;
+use super::{LoginRun, Outcome, Sandbox, Scratch};
 
 /// The variable naming the server binary (testing.md, End-to-end CLI tests).
 pub const SERVER_BIN: &str = "PLANNER_E2E_SERVER_BIN";
@@ -53,6 +55,9 @@ pub struct TestServer {
     pub project_id: u16,
     /// The owner of [`PROJECT`].
     pub owner_id: u32,
+    /// The administrator who creates the projects.
+    pub admin_id: u32,
+    admin_session: Option<SessionFixture>,
     fixtures: Option<Fixtures>,
     rt: Runtime,
     photo_dir: Scratch,
@@ -90,6 +95,8 @@ impl TestServer {
             log,
             project_id: 0,
             owner_id: 0,
+            admin_id: 0,
+            admin_session: None,
             fixtures: None,
             rt,
             photo_dir,
@@ -100,13 +107,9 @@ impl TestServer {
         server.fixtures = Some(fixtures);
         let admin = server.insert_user("admin", true);
         let owner_id = server.insert_user("owner", false);
-        let fixtures = server.fixtures.as_mut().expect("fixtures connected");
-        let session = server
-            .rt
-            .block_on(fixtures.insert_session(&NewSession::new(admin)));
-        server.create_project(&session.cookie, &session.csrf_token, owner_id);
-        let fixtures = server.fixtures.as_mut().expect("fixtures connected");
-        server.project_id = server.rt.block_on(fixtures.project_id(PROJECT));
+        server.admin_id = admin;
+        server.admin_session = Some(server.session(admin));
+        server.project_id = server.create_project(PROJECT, owner_id);
         server.owner_id = owner_id;
         server
     }
@@ -129,12 +132,286 @@ impl TestServer {
         self.rt.block_on(fixtures.insert_user(&user))
     }
 
-    /// Inserts a valid token of `user` on device `device_id` with `level` on the project.
-    pub fn insert_token(&mut self, user: u32, device_id: &str, level: GrantLevel) -> TokenFixture {
-        let mut token = NewToken::new(user).grant(self.project_id, level);
-        token.device_id = Some(device_id.to_owned());
-        let fixtures = self.fixtures.as_mut().expect("fixtures connected");
-        self.rt.block_on(fixtures.insert_token(&token))
+    /// Inserts a valid `login` token of `user` bound to `device_id` (its user's roles are its
+    /// permissions, FR-AUTH-008): what a login one minute ago leaves.
+    pub fn insert_login_token(&mut self, user: u32, device_id: &str) -> TokenFixture {
+        let token = NewToken::new(user).on_device(device_id);
+        let rt = &self.rt;
+        rt.block_on(
+            self.fixtures
+                .as_mut()
+                .expect("fixtures")
+                .insert_token(&token),
+        )
+    }
+
+    /// Inserts a valid setup token of `user` bound to `device_id` (FR-AUTH-058, FR-AUTH-059).
+    pub fn insert_setup_token(&mut self, user: u32, device_id: &str) -> TokenFixture {
+        let token = NewToken::setup(user).on_device(device_id);
+        let rt = &self.rt;
+        rt.block_on(
+            self.fixtures
+                .as_mut()
+                .expect("fixtures")
+                .insert_token(&token),
+        )
+    }
+
+    /// The `tokens` row `id`.
+    pub fn token_row(&mut self, id: u32) -> TokenRow {
+        let rt = &self.rt;
+        rt.block_on(self.fixtures.as_mut().expect("fixtures").token_row(id))
+            .unwrap_or_else(|| panic!("token {id} exists"))
+    }
+
+    /// Moves the lifetimes of token `id` (testkit `backdate_token`, T10).
+    pub fn backdate_token(&mut self, id: u32, issued: i64, access_expires: i64, expires: i64) {
+        let rt = &self.rt;
+        rt.block_on(self.fixtures.as_mut().expect("fixtures").backdate_token(
+            id,
+            issued,
+            access_expires,
+            expires,
+        ));
+    }
+
+    /// The ids of the tokens of `user`, oldest first, as `(id, kind, deviceid, revoked)`.
+    pub fn tokens_of(&mut self, user: u32) -> Vec<(u32, String, String, bool)> {
+        let sql = format!(
+            "SELECT CAST(id AS CHAR), CAST(kind AS CHAR), CAST(deviceid AS CHAR), \
+             CAST(revoked AS CHAR) FROM planner.tokens WHERE user_id = {user} ORDER BY id"
+        );
+        self.rt.block_on(async {
+            let mut root = RootSql::connect(&self.db).await;
+            let rows = root.rows(&sql).await;
+            root.close().await;
+            rows.into_iter()
+                .map(|row| {
+                    let text = |i: usize| row[i].clone().expect("not NULL");
+                    (
+                        text(0).parse().expect("id"),
+                        text(1),
+                        text(2),
+                        text(3) == "1",
+                    )
+                })
+                .collect()
+        })
+    }
+
+    /// The one active `login` token of `user` on `device_id`: neither revoked nor expired
+    /// (FR-AUTH-041).
+    #[track_caller]
+    pub fn active_login(&mut self, user: u32, device_id: &str) -> u32 {
+        let candidates: Vec<u32> = self
+            .tokens_of(user)
+            .into_iter()
+            .filter(|(_, kind, device, revoked)| kind == "login" && device == device_id && !revoked)
+            .map(|(id, ..)| id)
+            .collect();
+        let active: Vec<u32> = candidates
+            .into_iter()
+            .filter(|id| self.token_row(*id).expires_offset_secs > 0)
+            .collect();
+        assert_eq!(
+            active.len(),
+            1,
+            "one active login token of {user} on {device_id}"
+        );
+        active[0]
+    }
+
+    /// Runs `sql` as root on the server's database set; returns the affected rows.
+    pub fn root_execute(&self, sql: &str) -> u64 {
+        self.rt.block_on(async {
+            let mut root = RootSql::connect(&self.db).await;
+            let n = root.execute(sql).await;
+            root.close().await;
+            n
+        })
+    }
+
+    /// A new WEBSITE session of `user` (security.md, WEBSITE sessions).
+    pub fn session(&mut self, user: u32) -> SessionFixture {
+        let rt = &self.rt;
+        rt.block_on(
+            self.fixtures
+                .as_mut()
+                .expect("fixtures")
+                .insert_session(&NewSession::new(user)),
+        )
+    }
+
+    /// Creates project `name` owned by `owner` through `POST /admin/projects` as the
+    /// administrator (T11); returns its id.
+    pub fn create_project(&mut self, name: &str, owner: u32) -> u16 {
+        let body = form(&[("name", name), ("owner", &owner.to_string())]);
+        let session = self.admin_session.clone().expect("admin session");
+        let response = self.website_post(&session, "/admin/projects", body);
+        let status = response.status();
+        assert_eq!(
+            status,
+            reqwest::StatusCode::OK,
+            "POST /admin/projects: {}",
+            response.text().unwrap_or_default()
+        );
+        let rt = &self.rt;
+        rt.block_on(self.fixtures.as_mut().expect("fixtures").project_id(name))
+    }
+
+    /// Deactivates `user` as the administrator (`POST /admin/users/{id}/deactivate`,
+    /// FR-IDN-010), which revokes the user's tokens (BR-AUTH-004).
+    pub fn deactivate(&mut self, user: u32) {
+        let session = self.admin_session.clone().expect("admin session");
+        let response = self.website_post(
+            &session,
+            &format!("/admin/users/{user}/deactivate"),
+            String::new(),
+        );
+        assert!(
+            response.status().is_success(),
+            "deactivate {user}: {}",
+            response.text().unwrap_or_default()
+        );
+    }
+
+    /// Revokes token `id` on the WEBSITE as its owner's `session` (`POST /tokens/{id}/revoke`,
+    /// FR-AUTH-004).
+    pub fn revoke_on_website(&self, session: &SessionFixture, id: u32) {
+        let response = self.website_post(session, &format!("/tokens/{id}/revoke"), String::new());
+        assert!(
+            response.status().is_success(),
+            "revoke token {id}: {}",
+            response.text().unwrap_or_default()
+        );
+    }
+
+    /// The WEBSITE token list page of `session` (`GET /tokens`, FR-AUTH-044).
+    pub fn tokens_page(&self, session: &SessionFixture) -> String {
+        let response = client()
+            .get(format!("{}/tokens", self.url()))
+            .header("Cookie", format!("{SESSION_COOKIE}={}", session.cookie))
+            .send()
+            .expect("GET /tokens");
+        assert_eq!(response.status(), reqwest::StatusCode::OK);
+        response.text().expect("token page")
+    }
+
+    /// Plays the browser on the consent page (testing.md, Logging in): `GET` of
+    /// `authorize_url` with `session`, which must answer the consent page naming `device_id`,
+    /// then the consent form `POST`ed back with every request parameter, the CSRF token, an
+    /// `Origin` equal to the public origin and `decision` (`approve` or `deny`). Returns the
+    /// answer: the hand-back page (loopback) or the code page (pasted code).
+    pub fn consent(&self, session: &SessionFixture, authorize_url: &str, decision: &str) -> String {
+        let url = reqwest::Url::parse(authorize_url).expect("authorize URL");
+        let device = url
+            .query_pairs()
+            .find(|(k, _)| k == "device_id")
+            .map(|(_, v)| v.into_owned())
+            .expect("device_id parameter");
+        let page = client()
+            .get(url.clone())
+            .header("Cookie", format!("{SESSION_COOKIE}={}", session.cookie))
+            .send()
+            .expect("GET /oauth/authorize");
+        assert_eq!(page.status(), reqwest::StatusCode::OK, "consent page");
+        let text = page.text().expect("consent page");
+        assert!(
+            text.contains(&device),
+            "the consent page shows the DEVICE-ID (FR-AUTH-032)"
+        );
+        let mut fields: Vec<(String, String)> = url.query_pairs().into_owned().collect();
+        fields.push(("csrf_token".to_owned(), session.csrf_token.clone()));
+        fields.push(("decision".to_owned(), decision.to_owned()));
+        let pairs: Vec<(&str, &str)> = fields
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        let response = self.website_post(session, "/oauth/authorize", form(&pairs));
+        assert_eq!(response.status(), reqwest::StatusCode::OK, "consent POST");
+        response.text().expect("consent answer")
+    }
+
+    /// A complete loopback login of `sandbox` as the user of `session` (testing.md, Loopback):
+    /// `planner <args>` (`auth login` or `auth setup-token`) with the fake browser, the consent
+    /// answered with `decision`, the hand-back page's target followed to the CLI's listener.
+    /// Returns the run's outcome, the hand-back target (it holds the login code and `state`)
+    /// and the `Location` the listener answered.
+    pub fn browser_login(
+        &self,
+        sandbox: &Sandbox,
+        session: &SessionFixture,
+        args: &[&str],
+        decision: &str,
+    ) -> (Outcome, String, String) {
+        let run = LoginRun::start(sandbox, args, &[], true, false);
+        assert_eq!(run.event["browser_opened"], true, "{}", run.event);
+        let opened = sandbox.opened_url().expect("the browser received the URL");
+        let page = self.consent(session, &opened, decision);
+        let target = hand_back_target(&page);
+        let (status, location) = follow(&target);
+        assert_eq!(status, 302, "the listener redirects the browser: {target}");
+        let location = location.expect("a Location");
+        (run.finish(), target, location)
+    }
+
+    /// [`TestServer::browser_login`] of `auth login`, approved: asserts success and the
+    /// result page `outcome=authorized` (FR-AUTH-057); returns the result and the hand-back
+    /// target.
+    #[track_caller]
+    pub fn login(
+        &self,
+        sandbox: &Sandbox,
+        session: &SessionFixture,
+    ) -> (serde_json::Value, String) {
+        let (outcome, target, location) =
+            self.browser_login(sandbox, session, &["auth", "login"], "approve");
+        let result = outcome.success();
+        let device = result["device_id"].as_str().expect("device_id");
+        assert_eq!(
+            location,
+            format!(
+                "{}/oauth/result?outcome=authorized&device_id={device}",
+                self.url()
+            ),
+        );
+        (result, target)
+    }
+
+    /// A WEBSITE `POST` of a form `body` as `session` (security.md, CSRF).
+    fn website_post(
+        &self,
+        session: &SessionFixture,
+        path: &str,
+        body: String,
+    ) -> reqwest::blocking::Response {
+        client()
+            .post(format!("{}{path}", self.url()))
+            .header("Cookie", format!("{SESSION_COOKIE}={}", session.cookie))
+            .header("X-CSRF-Token", &session.csrf_token)
+            .header("Origin", PUBLIC_URL)
+            .header("Content-Type", "application/x-www-form-urlencoded")
+            .body(body)
+            .send()
+            .unwrap_or_else(|e| panic!("POST {path}: {e}"))
+    }
+
+    /// `POST /api/v1/oauth/token` with `fields` and `X-Device-Id: device_id`; returns the
+    /// status and the JSON body (web-api.md, Token endpoint).
+    pub fn token_endpoint(
+        &self,
+        device_id: &str,
+        fields: &[(&str, &str)],
+    ) -> (u16, serde_json::Value) {
+        let response = client()
+            .post(format!("{}/api/v1/oauth/token", self.url()))
+            .header("X-Device-Id", device_id)
+            .header("Content-Type", "application/x-www-form-urlencoded")
+            .body(form(fields))
+            .send()
+            .expect("POST /api/v1/oauth/token");
+        let status = response.status().as_u16();
+        (status, response.json().expect("a JSON body"))
     }
 
     /// Gives `user` a photo: a file in the photo directory and its key in `users.photo_key`
@@ -192,26 +469,6 @@ impl TestServer {
     pub fn log_text(&self) -> String {
         std::fs::read_to_string(&self.log).unwrap_or_default()
     }
-
-    /// `POST /admin/projects` as the administrator's session (security.md, CSRF).
-    fn create_project(&self, cookie: &str, csrf: &str, owner: u32) {
-        let response = reqwest::blocking::Client::new()
-            .post(format!("{}/admin/projects", self.url()))
-            .header("Cookie", format!("{SESSION_COOKIE}={cookie}"))
-            .header("X-CSRF-Token", csrf)
-            .header("Origin", PUBLIC_URL)
-            .header("Content-Type", "application/x-www-form-urlencoded")
-            .body(format!("name={PROJECT}&owner={owner}"))
-            .send()
-            .expect("POST /admin/projects");
-        let status = response.status();
-        assert_eq!(
-            status,
-            reqwest::StatusCode::OK,
-            "POST /admin/projects: {}",
-            response.text().unwrap_or_default()
-        );
-    }
 }
 
 impl Drop for TestServer {
@@ -223,6 +480,85 @@ impl Drop for TestServer {
         }
         let _ = std::fs::remove_file(&self.log);
     }
+}
+
+/// An HTTP client that follows no redirect: the test checks each hop.
+fn client() -> reqwest::blocking::Client {
+    reqwest::blocking::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .expect("HTTP client")
+}
+
+/// `application/x-www-form-urlencoded` text of `pairs`.
+pub fn form(pairs: &[(&str, &str)]) -> String {
+    let mut url = reqwest::Url::parse("form:").expect("form URL");
+    url.query_pairs_mut().extend_pairs(pairs);
+    url.query().unwrap_or_default().to_owned()
+}
+
+/// The target of the hand-back page's `<meta http-equiv="refresh">` (security.md SE12),
+/// HTML entities of the attribute decoded.
+#[must_use]
+pub fn hand_back_target(page: &str) -> String {
+    let start = page.find("content=\"0; url=").expect("a meta refresh") + "content=\"0; url=".len();
+    let end = start + page[start..].find('"').expect("end of the attribute");
+    decode_entities(&page[start..end])
+}
+
+/// `text` with its HTML character references decoded: decimal (`&#38;`), hexadecimal
+/// (`&#x26;`) and the named `&amp;`, `&quot;`, `&lt;`, `&gt;`.
+fn decode_entities(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('&') {
+        out.push_str(&rest[..at]);
+        let tail = &rest[at..];
+        let Some(end) = tail.find(';') else {
+            out.push_str(tail);
+            return out;
+        };
+        let name = &tail[1..end];
+        let decoded = match name {
+            "amp" => Some('&'),
+            "quot" => Some('"'),
+            "lt" => Some('<'),
+            "gt" => Some('>'),
+            _ => name
+                .strip_prefix("#x")
+                .or_else(|| name.strip_prefix("#X"))
+                .map_or_else(
+                    || name.strip_prefix('#').and_then(|d| d.parse::<u32>().ok()),
+                    |h| u32::from_str_radix(h, 16).ok(),
+                )
+                .and_then(char::from_u32),
+        };
+        if let Some(c) = decoded {
+            out.push(c);
+            rest = &tail[end + 1..];
+        } else {
+            out.push('&');
+            rest = &tail[1..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Follows a hand-back target (the CLI's loopback listener, as the browser does after the meta
+/// refresh); returns the status and the `Location` of its answer.
+#[must_use]
+pub fn follow(url: &str) -> (u16, Option<String>) {
+    let response = client()
+        .get(url)
+        .send()
+        .unwrap_or_else(|e| panic!("GET {url}: {e}"));
+    let location = response
+        .headers()
+        .get("location")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    (response.status().as_u16(), location)
 }
 
 /// A loopback port free at the time of the call.
@@ -266,6 +602,11 @@ fn spawn(bin: &Path, db: &DbSet, photo_dir: &Path, port: u16, log: &Path) -> Chi
         .env("PLANNER_RATE_TOKEN_BURST", "1000")
         .env("PLANNER_RATE_AUTHFAIL_PER_MIN", "1000")
         .env("PLANNER_RATE_AUTHFAIL_BURST", "1000")
+        // Logins play `/oauth/authorize` and the token endpoint many times from 127.0.0.1.
+        .env("PLANNER_RATE_LOGIN_PER_MIN", "1000")
+        .env("PLANNER_RATE_LOGIN_BURST", "1000")
+        .env("PLANNER_RATE_OAUTH_PER_MIN", "1000")
+        .env("PLANNER_RATE_OAUTH_BURST", "1000")
         .env("PLANNER_LOG", "info")
         .stdin(Stdio::null())
         .stdout(log)
