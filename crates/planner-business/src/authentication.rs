@@ -68,9 +68,11 @@ pub struct AuthenticationService<B, D, C, R> {
 impl<B, D, C, R> AuthenticationService<B, D, C, R> {
     /// The unit over its dependencies, each shared by the container (LA20), with the session
     /// timeouts of the configuration, `PLANNER_SESSION_IDLE_TIMEOUT` and
-    /// `PLANNER_SESSION_ABSOLUTE_TIMEOUT` (security.md SE2), and the origin of
-    /// `PLANNER_PUBLIC_URL`, whose `/oauth/code` is the redirect URI of the pasted-code mode
-    /// (security.md SE9).
+    /// `PLANNER_SESSION_ABSOLUTE_TIMEOUT` (security.md SE2), and `PLANNER_PUBLIC_URL`, whose
+    /// `/oauth/code` is the redirect URI of the pasted-code mode (security.md SE9), compared
+    /// after normalisation ([`planner_domain::values::normalise_http_url`]). The server
+    /// validates `PLANNER_PUBLIC_URL` at startup; a value that is no absolute `http(s)` URL is
+    /// used as given and matches nothing but itself.
     #[must_use]
     pub fn new(
         source: Arc<D>,
@@ -78,7 +80,7 @@ impl<B, D, C, R> AuthenticationService<B, D, C, R> {
         central: Arc<R>,
         idle_timeout: Duration,
         absolute_timeout: Duration,
-        public_origin: &str,
+        public_url: &str,
     ) -> Self {
         Self {
             source,
@@ -86,7 +88,8 @@ impl<B, D, C, R> AuthenticationService<B, D, C, R> {
             central,
             idle_timeout,
             absolute_timeout,
-            pasted_redirect: format!("{}/oauth/code", public_origin.trim_end_matches('/')),
+            pasted_redirect: planner_domain::values::pasted_redirect_uri(public_url)
+                .unwrap_or_else(|| format!("{}/oauth/code", public_url.trim_end_matches('/'))),
             backend: PhantomData,
         }
     }
@@ -252,13 +255,22 @@ fn with_query(redirect_uri: &str, pairs: &[(&str, &str)]) -> String {
 }
 
 impl<B, D, C, R> AuthenticationService<B, D, C, R> {
-    /// The redirect URI of `target` (security.md, Code exchange, step 4: rebuilt and compared
-    /// as a string).
-    fn redirect_uri(&self, target: RedirectTarget) -> String {
+    /// Whether `redirect_uri` is the redirect URI of `target` (security.md, Code exchange,
+    /// step 4): the loopback URI compared as a string; the pasted-code URI after normalisation
+    /// on both sides (U, 2026-12-04).
+    fn redirect_matches(&self, target: RedirectTarget, redirect_uri: &str) -> bool {
         match target {
-            RedirectTarget::Loopback(port) => format!("http://127.0.0.1:{port}/callback"),
-            RedirectTarget::PastedCode => self.pasted_redirect.clone(),
+            RedirectTarget::Loopback(port) => {
+                redirect_uri == format!("http://127.0.0.1:{port}/callback")
+            }
+            RedirectTarget::PastedCode => self.is_pasted(redirect_uri),
         }
+    }
+
+    /// Whether `redirect_uri` names the pasted-code mode.
+    fn is_pasted(&self, redirect_uri: &str) -> bool {
+        redirect_uri == self.pasted_redirect
+            || planner_domain::values::is_pasted_redirect(redirect_uri, &self.pasted_redirect)
     }
 
     /// Validates an authorization request in the order of security.md, Authorization request:
@@ -273,7 +285,7 @@ impl<B, D, C, R> AuthenticationService<B, D, C, R> {
         let Ok(Some(redirect_uri)) = single(params, "redirect_uri") else {
             return Err(page("The redirect_uri is missing or repeated."));
         };
-        let redirect = if redirect_uri == self.pasted_redirect {
+        let redirect = if self.is_pasted(redirect_uri) {
             RedirectTarget::PastedCode
         } else if let Some(port) = loopback_port(redirect_uri) {
             RedirectTarget::Loopback(port)
@@ -734,7 +746,7 @@ where
             )
             .into());
         }
-        if self.redirect_uri(code.redirect()) != input.redirect_uri
+        if !self.redirect_matches(code.redirect(), &input.redirect_uri)
             || code.kind() != input.kind
             || *code.deviceid() != input.deviceid
         {
