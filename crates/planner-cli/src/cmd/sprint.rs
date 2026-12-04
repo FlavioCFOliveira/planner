@@ -23,7 +23,8 @@ pub enum SprintCommand {
     Update(UpdateArgs),
     /// Delete a Sprint that has no Work Items and is not closed.
     Delete(IdArgs),
-    /// Make a planned Sprint active; one active Sprint per project.
+    /// Make a planned Sprint active (planned to active, FR-SPR-007); no other command starts
+    /// a Sprint; one active Sprint per project.
     Activate(IdArgs),
     /// Close an active Sprint whose Work Items are all closed.
     Close(IdArgs),

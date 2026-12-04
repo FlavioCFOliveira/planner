@@ -937,7 +937,11 @@ fn shapes() -> Value {
             "plandt": "date|null",
             "releaseddt": "date|null (null while unreleased)",
         },
-        "BoardColumn": { "id": "integer", "kind": "open|tag|closed", "tag": "integer|null" },
+        "BoardColumn": {
+            "id": "integer",
+            "kind": "open|tag|closed",
+            "tag": "integer|null (tag id; its name and value: board show or tag show)",
+        },
         "Board": { "id": "integer", "name": "string", "columns": "[BoardColumn]" },
         "Card": { "(WorkItem)": "every member of WorkItem", "tags": "[Tag]" },
         "BoardViewColumn": {

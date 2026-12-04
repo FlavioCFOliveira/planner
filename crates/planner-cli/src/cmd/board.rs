@@ -16,9 +16,11 @@ use crate::schema::Meta;
 /// `planner board <verb>`.
 #[derive(Debug, Subcommand)]
 pub enum BoardCommand {
-    /// List the project's Kanban boards with their columns (a page).
+    /// List the project's Kanban boards with their columns (a page); a tag column gives only
+    /// its tag id (columns[].tag): its tag's name and value are in board show or tag show.
     List(ListArgs),
-    /// Show a board: its columns, each with its first page of cards.
+    /// Show a board: its columns, each with its whole Tag (columns[].tag: id, name, value;
+    /// null for open and closed) and its first page of cards.
     Show(ShowArgs),
     /// List the next page of cards of one board column, in card order.
     Cards(CardsArgs),
@@ -28,7 +30,15 @@ pub enum BoardCommand {
     Update(UpdateArgs),
     /// Delete a board (role owner).
     Delete(IdArgs),
-    /// Move a card to another column, optionally before or after a card there.
+    /// Move a card to another column (FR-KBN-007 to FR-KBN-014, FR-KBN-019): it gains the
+    /// target column's tag and loses the source column's tag (open and closed have none);
+    /// moving to closed closes the Work Item (sets closeddt) and moving out of closed reopens
+    /// it, each refused with a CLS_* code when the closing rules forbid it; every other tag
+    /// stays, and the open column lists the open Work Items that have none of the board's
+    /// column tags, so a reopened card that keeps another column's tag shows there, not in
+    /// open (BR-KBN-003). With --anchor and --place the card goes before or after that card
+    /// of the target column, else to its bottom, or keeps its place if already there
+    /// (FR-KBN-021, FR-KBN-026). Prints {}: check the result with wi show or board show.
     Move(MoveArgs),
     /// Reorder cards within a column: the named cards take, in order, the places they hold.
     Reorder(ReorderArgs),

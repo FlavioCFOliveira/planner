@@ -43,33 +43,33 @@ pub enum WiCommand {
 /// A Work Item type, `kind` (FR-WI-001, BR-WI-001…008).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum Kind {
-    /// A large business initiative that cannot be delivered within one Sprint; broken down
+    /// Epic: a large business initiative that cannot be delivered within one Sprint; broken down
     /// into Features (BR-WI-001).
     #[value(name = "epic")]
     Epic,
-    /// A software component that delivers clear value to the end user, usually within one
+    /// Feature: a software component that delivers clear value to the end user, usually within one
     /// Release (BR-WI-002).
     #[value(name = "feature")]
     Feature,
-    /// A user need from that user's point of view: who, what and why (BR-WI-003).
+    /// User Story: a user need from that user's point of view: who, what and why (BR-WI-003).
     #[value(name = "userstory")]
     UserStory,
-    /// The technical breakdown of a User Story, Defect, Refactoring or Spike: the actual work
-    /// (BR-WI-004).
+    /// Task: the technical breakdown of a User Story, Defect, Refactoring or Spike: the actual
+    /// work (BR-WI-004).
     #[value(name = "task")]
     Task,
-    /// A problem or failure that makes the software behave differently from what is expected
+    /// Defect: a problem or failure that makes the software behave differently from what is expected
     /// (BR-WI-005).
     #[value(name = "defect")]
     Defect,
-    /// Internal work on code quality, performance or architecture without visible behaviour
+    /// Refactoring: internal work on code quality, performance or architecture without visible behaviour
     /// change: technical debt (BR-WI-006).
     #[value(name = "refactoring")]
     Refactoring,
-    /// Research or a prototype, needed before the real work can be estimated (BR-WI-007).
+    /// Spike: research or a prototype, needed before the real work can be estimated (BR-WI-007).
     #[value(name = "spike")]
     Spike,
-    /// A Work Item that blocks the progress of the team's work (BR-WI-008).
+    /// Issue: a Work Item that blocks the progress of the team's work (BR-WI-008).
     #[value(name = "issue")]
     Issue,
 }
