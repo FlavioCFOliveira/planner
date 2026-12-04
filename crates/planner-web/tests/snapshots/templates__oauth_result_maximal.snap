@@ -1,0 +1,28 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<!DOCTYPE html>
+<html lang="en" data-bs-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>planner CLI authorised- planner</title><link rel="stylesheet" href="/static/tabler-1.8.0.min.HASH.css"><link rel="stylesheet" href="/static/planner.HASH.css"></head>
+<body class="border-top-wide border-primary">
+<a href="#content" class="visually-hidden-focusable skip-link">Skip to main content</a>
+<main class="page page-center" id="content">
+<div class="container container-tight py-4">
+<div class="text-center mb-4">
+<span class="navbar-brand navbar-brand-autodark">planner</span>
+</div>
+<div class="card card-md">
+<div class="card-body">
+<h1 class="h2 text-center mb-4">planner CLI authorised</h1>
+<p>The planner CLI was authorised on the device with DEVICE-ID <code>Ab3dEf6hIj9kLm2nOp5qRs8t</code>.</p>
+<p class="text-secondary">You can close this page.</p>
+</div>
+</div>
+</div>
+</main>
+</body>
+</html>

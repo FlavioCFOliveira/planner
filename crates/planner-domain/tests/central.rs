@@ -2,17 +2,20 @@
 //! `Session` and `AuditEntry` (testing.md T1; domain-model.md Entities — central database).
 
 use planner_domain::entities::{
-    AuditEntry, EntityError, IDP_PROFILE_MAX_CHARS, NewAuditEntry, NewProject, NewProjectRole,
-    NewToken, NewUser, Project, ProjectRole, Session, Token, TokenGrant, User,
+    AuditEntry, AuthCode, EntityError, IDP_PROFILE_MAX_CHARS, NewAuditEntry, NewAuthCode,
+    NewProject, NewProjectRole, NewRefreshCredential, NewToken, NewUser, Project, ProjectRole,
+    RefreshCredential, Session, Token, User,
 };
 use planner_domain::enums::{
-    AuditAction, PlatformAuditEntity, ProjectAuditEntity, ProjectState, Role, TokenLevel,
+    AuditAction, PlatformAuditEntity, ProjectAuditEntity, ProjectState, Role, TokenKind,
 };
-use planner_domain::ids::{AuditEntryId, ProjectId, ProjectRoleId, TokenId, UserId};
+use planner_domain::ids::{
+    AuditEntryId, ProjectId, ProjectRoleId, RefreshCredentialId, TokenId, UserId,
+};
 use planner_domain::time::UtcDateTime;
 use planner_domain::values::{
-    CliDeviceId, DeviceId, Email, ExpiryDays, IdpSubject, Name64, Name200, PhotoKey, ProjectName,
-    SessionIdHash, TokenSecretHash,
+    CliDeviceId, CredentialHash, DeviceId, Email, IdpSubject, Name64, Name200, PhotoKey,
+    PkceChallenge, ProjectName, RedirectTarget, SessionIdHash,
 };
 use time::{Date, Month, PrimitiveDateTime, Time};
 
@@ -252,176 +255,236 @@ fn device() -> CliDeviceId {
     CliDeviceId::new("AbCdEfGhIjKlMnOpQrStUv01").unwrap()
 }
 
-fn grant(project: u16, level: TokenLevel) -> TokenGrant {
-    TokenGrant {
-        project: ProjectId::new(project),
-        level,
-    }
-}
-
-fn issue(
-    issueddt: UtcDateTime,
-    days: u16,
-    grants: Vec<TokenGrant>,
-) -> Result<NewToken, EntityError> {
-    NewToken::issue(
-        user_id(4),
-        TokenSecretHash::new([1; 32]),
-        device(),
-        issueddt,
-        ExpiryDays::new(days).unwrap(),
-        grants,
-    )
+fn hash(n: u8) -> CredentialHash {
+    CredentialHash::new([n; 32])
 }
 
 #[test]
-fn fr_auth_002_fr_auth_003_issue_sets_expiresdt_to_issueddt_plus_days() {
-    let issued = at(2026, Month::November, 30, 13, 14, 15);
-    for (days, expires) in [
-        (1, at(2026, Month::December, 1, 13, 14, 15)),
-        (30, at(2026, Month::December, 30, 13, 14, 15)),
-        (365, at(2027, Month::November, 30, 13, 14, 15)),
-    ] {
-        let token = issue(issued, days, vec![grant(1, TokenLevel::Read)]).unwrap();
-        assert_eq!(token.issueddt(), issued);
-        assert_eq!(token.expiresdt(), expires, "{days} days");
-        assert!(token.expiresdt() > token.issueddt());
-    }
-}
-
-#[test]
-fn fr_auth_002_expiry_crosses_year_end_and_leap_day() {
-    let token = issue(
-        at(2026, Month::December, 31, 23, 59, 59),
-        1,
-        vec![grant(1, TokenLevel::Read)],
-    )
-    .unwrap();
-    assert_eq!(token.expiresdt(), at(2027, Month::January, 1, 23, 59, 59));
-    let leap = issue(
-        at(2028, Month::February, 28, 0, 0, 0),
-        1,
-        vec![grant(1, TokenLevel::Read)],
-    )
-    .unwrap();
-    assert_eq!(leap.expiresdt(), at(2028, Month::February, 29, 0, 0, 0));
-    let year = issue(
-        at(2028, Month::January, 1, 0, 0, 0),
-        365,
-        vec![grant(1, TokenLevel::Read)],
-    )
-    .unwrap();
-    assert_eq!(year.expiresdt(), at(2028, Month::December, 31, 0, 0, 0));
-}
-
-#[test]
-fn fr_auth_001_fr_auth_023_new_token_keeps_user_hash_device_and_is_not_revoked() {
-    let token = issue(noon(), 30, vec![grant(1, TokenLevel::Read)]).unwrap();
-    assert_eq!(token.user(), user_id(4));
-    assert_eq!(token.secret_hash(), &TokenSecretHash::new([1; 32]));
-    assert_eq!(token.deviceid(), &device());
+fn fr_auth_002_fr_auth_026_login_token_lifetimes() {
+    let issued = at(2026, Month::November, 30, 10, 0, 0);
+    let token = NewToken::login(user_id(4), device(), hash(1), issued).unwrap();
+    assert_eq!(token.kind(), TokenKind::Login);
+    assert_eq!((token.issueddt(), token.refresheddt()), (issued, issued));
+    assert_eq!(
+        token.access_expiresdt(),
+        at(2026, Month::November, 30, 18, 0, 0)
+    );
+    assert_eq!(token.expiresdt(), at(2026, Month::December, 30, 10, 0, 0));
+    assert_eq!(
+        (token.user(), token.access_hash(), token.deviceid()),
+        (user_id(4), &hash(1), &device())
+    );
     assert!(!token.revoked());
 }
 
 #[test]
-fn fr_auth_006_fr_auth_007_grants_become_token_grant_rows_in_order() {
-    let token = issue(
-        noon(),
-        30,
-        vec![grant(2, TokenLevel::ReadWrite), grant(1, TokenLevel::Read)],
-    )
-    .unwrap();
-    let id = TokenId::new(11).unwrap();
-    let rows: Vec<_> = token
-        .grants(id)
-        .iter()
-        .map(|g| (g.token(), g.project(), g.level()))
-        .collect();
-    assert_eq!(
-        rows,
-        [
-            (id, ProjectId::new(2), TokenLevel::ReadWrite),
-            (id, ProjectId::new(1), TokenLevel::Read)
-        ]
-    );
+fn fr_auth_059_setup_token_lifetime_is_365_days() {
+    let issued = at(2028, Month::January, 1, 0, 0, 0);
+    let token = NewToken::setup(user_id(4), device(), hash(1), issued).unwrap();
+    assert_eq!(token.kind(), TokenKind::SetupToken);
+    assert_eq!(token.expiresdt(), at(2028, Month::December, 31, 0, 0, 0));
+    assert_eq!(token.access_expiresdt(), token.expiresdt());
+    assert_eq!(token.refresheddt(), issued);
 }
 
 #[test]
-fn dm6_issue_refuses_a_token_without_grants() {
-    let err = issue(noon(), 30, vec![]).unwrap_err();
-    assert_eq!(err, EntityError::TokenWithoutGrant);
-    assert_eq!(err.requirement(), Some("DM6"));
-}
-
-#[test]
-fn fr_auth_006_issue_refuses_two_grants_for_one_project() {
-    for grants in [
-        vec![grant(1, TokenLevel::Read), grant(1, TokenLevel::Read)],
-        vec![
-            grant(1, TokenLevel::Read),
-            grant(2, TokenLevel::Read),
-            grant(1, TokenLevel::ReadWrite),
-        ],
+fn creation_refuses_an_expiry_past_the_largest_date_time() {
+    let last_day =
+        UtcDateTime::from_whole_seconds(PrimitiveDateTime::new(Date::MAX, Time::MIDNIGHT)).unwrap();
+    for err in [
+        NewToken::login(user_id(4), device(), hash(1), last_day).unwrap_err(),
+        NewToken::setup(user_id(4), device(), hash(1), last_day).unwrap_err(),
     ] {
-        let err = issue(noon(), 30, grants).unwrap_err();
-        assert_eq!(err, EntityError::TokenDuplicateGrant(ProjectId::new(1)));
-        assert_eq!(err.requirement(), Some("FR-AUTH-006"));
+        assert_eq!(err, EntityError::TokenExpiryOutOfRange);
+        assert_eq!(err.requirement(), None);
+    }
+}
+
+fn token(kind: TokenKind, revoked: bool) -> Token {
+    Token::restore(
+        TokenId::new(8).unwrap(),
+        user_id(4),
+        kind,
+        device(),
+        hash(2),
+        at(2026, Month::November, 30, 20, 0, 0),
+        noon(),
+        noon(),
+        at(2026, Month::December, 30, 12, 0, 0),
+        revoked,
+    )
+}
+
+#[test]
+fn la8_token_restore_keeps_every_field() {
+    let t = token(TokenKind::Login, false);
+    assert_eq!(t.id, TokenId::new(8).unwrap());
+    assert_eq!(
+        (t.user(), t.kind(), t.access_hash(), t.deviceid()),
+        (user_id(4), TokenKind::Login, &hash(2), &device())
+    );
+    assert_eq!(
+        (t.issueddt(), t.refresheddt(), t.expiresdt()),
+        (noon(), noon(), at(2026, Month::December, 30, 12, 0, 0))
+    );
+    assert_eq!(
+        t.access_expiresdt(),
+        at(2026, Month::November, 30, 20, 0, 0)
+    );
+    assert!(!t.revoked());
+    assert_eq!(t.last_use(), Some(noon()));
+    assert_eq!(token(TokenKind::SetupToken, false).last_use(), None);
+}
+
+#[test]
+fn fr_auth_041_active_until_expiry_unless_revoked() {
+    let t = token(TokenKind::Login, false);
+    assert!(t.is_active(at(2026, Month::December, 30, 11, 59, 59)));
+    assert!(!t.is_active(at(2026, Month::December, 30, 12, 0, 0)));
+    assert!(!token(TokenKind::Login, true).is_active(noon()));
+}
+
+#[test]
+fn fr_auth_039_fr_auth_049_refresh_moves_every_lifetime() {
+    let mut t = token(TokenKind::Login, false);
+    let later = at(2026, Month::December, 29, 9, 15, 0);
+    t.refresh(hash(3), later).unwrap();
+    assert_eq!(t.access_hash(), &hash(3));
+    assert_eq!(t.refresheddt(), later);
+    assert_eq!(
+        t.access_expiresdt(),
+        at(2026, Month::December, 29, 17, 15, 0)
+    );
+    assert_eq!(t.expiresdt(), at(2027, Month::January, 28, 9, 15, 0));
+    assert_eq!(t.issueddt(), noon());
+}
+
+#[test]
+fn fr_auth_026_fr_auth_040_fr_auth_059_refresh_refusals() {
+    let expiry = at(2026, Month::December, 30, 12, 0, 0);
+    let cases = [
+        (
+            token(TokenKind::SetupToken, false),
+            noon(),
+            EntityError::TokenNotRefreshable,
+        ),
+        (
+            token(TokenKind::Login, true),
+            noon(),
+            EntityError::TokenRefreshRevoked,
+        ),
+        (
+            token(TokenKind::Login, false),
+            expiry,
+            EntityError::TokenRefreshExpired,
+        ),
+    ];
+    for (mut t, when, expected) in cases {
+        let before = t.clone();
+        assert_eq!(t.refresh(hash(3), when).unwrap_err(), expected);
+        assert_eq!(t, before, "a refused refresh changes nothing");
     }
 }
 
 #[test]
-fn issue_refuses_an_expiry_past_the_largest_date_time() {
-    let last_day =
-        UtcDateTime::from_whole_seconds(PrimitiveDateTime::new(Date::MAX, Time::MIDNIGHT)).unwrap();
-    let err = issue(last_day, 1, vec![grant(1, TokenLevel::Read)]).unwrap_err();
-    assert_eq!(err, EntityError::TokenExpiryOutOfRange);
-    assert_eq!(err.requirement(), None);
-}
-
-fn token(revoked: bool) -> Token {
-    Token::restore(
-        TokenId::new(8).unwrap(),
-        user_id(4),
-        TokenSecretHash::new([2; 32]),
-        device(),
-        noon(),
-        at(2026, Month::December, 30, 12, 0, 0),
-        revoked,
-        vec![grant(1, TokenLevel::ReadWrite)],
-    )
-}
-
-#[test]
-fn la8_fr_auth_026_token_restore_keeps_every_field() {
-    let t = token(false);
-    assert_eq!(t.id, TokenId::new(8).unwrap());
-    assert_eq!(
-        (t.user(), t.secret_hash(), t.deviceid()),
-        (user_id(4), &TokenSecretHash::new([2; 32]), &device())
-    );
-    assert_eq!(
-        (t.issueddt(), t.expiresdt()),
-        (noon(), at(2026, Month::December, 30, 12, 0, 0))
-    );
-    assert!(!t.revoked());
-    assert_eq!(t.grants(), [grant(1, TokenLevel::ReadWrite)]);
-}
-
-#[test]
-fn fr_auth_004_revoke_marks_the_token_revoked() {
-    let mut t = token(false);
+fn fr_auth_043_revoke_marks_the_token_revoked() {
+    let mut t = token(TokenKind::Login, false);
     t.revoke().unwrap();
     assert!(t.revoked());
-    assert_eq!(t, token(true));
+    assert_eq!(t, token(TokenKind::Login, true));
 }
 
 #[test]
 fn fr_auth_028_revoking_a_revoked_token_is_refused() {
-    let mut t = token(true);
+    let mut t = token(TokenKind::Login, true);
     let err = t.revoke().unwrap_err();
     assert_eq!(err, EntityError::TokenAlreadyRevoked);
     assert_eq!(err.requirement(), Some("FR-AUTH-028"));
-    assert_eq!(t, token(true));
+    assert_eq!(t, token(TokenKind::Login, true));
+}
+
+#[test]
+fn fr_auth_039_refresh_credential_is_replaced_once() {
+    let token_id = TokenId::new(8).unwrap();
+    let new = NewRefreshCredential::new(token_id, hash(5), noon());
+    assert_eq!(
+        (new.token(), new.secret_hash(), new.issueddt()),
+        (token_id, &hash(5), noon())
+    );
+    assert!(!new.replaced());
+    let mut credential = RefreshCredential::restore(
+        RefreshCredentialId::new(70_000),
+        token_id,
+        hash(5),
+        noon(),
+        false,
+    );
+    credential.replace().unwrap();
+    assert!(credential.replaced());
+    assert_eq!(
+        credential.replace().unwrap_err(),
+        EntityError::RefreshCredentialReplaced
+    );
+}
+
+fn challenge() -> PkceChallenge {
+    PkceChallenge::new("E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM").unwrap()
+}
+
+#[test]
+fn fr_auth_052_login_code_lives_10_minutes_and_is_redeemed_once() {
+    let shown = at(2026, Month::December, 4, 10, 0, 0);
+    let new = NewAuthCode::new(
+        hash(9),
+        user_id(4),
+        TokenKind::Login,
+        device(),
+        challenge(),
+        RedirectTarget::PastedCode,
+        shown,
+    )
+    .unwrap();
+    assert_eq!(new.expiresdt(), at(2026, Month::December, 4, 10, 10, 0));
+    let code = |used: bool, token: Option<TokenId>| {
+        AuthCode::restore(
+            hash(9),
+            user_id(4),
+            TokenKind::Login,
+            device(),
+            challenge(),
+            RedirectTarget::from_port(Some(53_682)).unwrap(),
+            shown,
+            new.expiresdt(),
+            used,
+            token,
+        )
+    };
+    let mut fresh = code(false, None);
+    fresh
+        .redeem(at(2026, Month::December, 4, 10, 9, 59))
+        .unwrap();
+    assert!(fresh.used());
+    let token_id = TokenId::new(3).unwrap();
+    fresh.record_token(token_id).unwrap();
+    assert_eq!(fresh.token(), Some(token_id));
+    assert_eq!(
+        fresh.record_token(token_id).unwrap_err(),
+        EntityError::AuthCodeTokenNotRecordable
+    );
+    assert_eq!(
+        code(false, None).record_token(token_id).unwrap_err(),
+        EntityError::AuthCodeTokenNotRecordable
+    );
+    assert_eq!(
+        code(false, None)
+            .redeem(at(2026, Month::December, 4, 10, 10, 0))
+            .unwrap_err(),
+        EntityError::AuthCodeExpired
+    );
+    assert_eq!(
+        code(true, Some(token_id)).redeem(shown).unwrap_err(),
+        EntityError::AuthCodeUsed
+    );
 }
 
 // ------------------------------------------------------------------------------------------

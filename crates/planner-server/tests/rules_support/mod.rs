@@ -26,7 +26,7 @@ use planner_business_contracts::services::registry::IServices;
 use planner_business_contracts::services::work_items::IWorkItemService;
 use planner_domain::time::UtcDateTime;
 
-use crate::support::{GrantLevel, NewUser, SessionFixture, TestServer, TokenFixture};
+use crate::support::{NewUser, SessionFixture, TestServer, TokenFixture};
 
 /// The project every rule suite works in.
 pub const PROJECT: &str = "p";
@@ -114,9 +114,9 @@ impl Env {
             .unwrap_or_else(|e| panic!("add member {user_id} as {role}: {e}"));
     }
 
-    /// A token of `user_id` with `level` on [`PROJECT`].
-    pub async fn token(&self, user_id: u32, level: GrantLevel) -> TokenFixture {
-        self.server.token(user_id, &[(PROJECT, level)]).await
+    /// A token of `user_id`: it has the user's role in [`PROJECT`] (FR-AUTH-008).
+    pub async fn token(&self, user_id: u32) -> TokenFixture {
+        self.server.token(user_id).await
     }
 
     /// Creates a Work Item of `kind` as the member, with `parent`; returns its id.

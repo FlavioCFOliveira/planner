@@ -50,15 +50,12 @@ fn a_render_allocates_at_most_once() {
         )+};
     }
     crate::every_template!(typical);
-    count!("login", &t::layout::Login);
+    count!("login", &t::layout::Login::default());
     count!(
         "admin_project_form",
         &t::admin::AdminProjectForm { csrf_token: CSRF }
     );
-    count!(
-        "token_secret",
-        &t::tokens::TokenSecretFragment { secret: &w.secret }
-    );
+    count!("oauth_refused", &t::oauth::RefusedPage);
     // The benchmarked pages, at their volumes.
     crate::for_each_page!(volume, count);
     for (name, blocks) in &counts {

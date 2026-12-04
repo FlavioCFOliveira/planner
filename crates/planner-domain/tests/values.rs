@@ -4,9 +4,9 @@
 //! `IdpSubject` trim Unicode `White_Space` first (FR-PLT-006) and count code points.
 
 use planner_domain::values::{
-    CliDeviceId, Color, DeviceId, Email, ExpiryDays, IdpSubject, LONG_TEXT_MAX_BYTES, LongText,
-    Name64, Name200, PhotoKey, ProjectName, SessionIdHash, TagName, TagValue, Title, TokenSecret,
-    TokenSecretHash, ValueError, ValueRule, optional_text,
+    CliDeviceId, Color, Credential, CredentialHash, CredentialKind, DeviceId, Email, IdpSubject,
+    LONG_TEXT_MAX_BYTES, LongText, Name64, Name200, PhotoKey, PkceChallenge, ProjectName,
+    RedirectTarget, SessionIdHash, TagName, TagValue, Title, ValueError, ValueRule, optional_text,
 };
 
 /// The rule a refused input broke, or `None` when it was accepted.
@@ -475,24 +475,6 @@ fn fr_idn_022_email_refuses_invalid_addresses() {
 }
 
 // ------------------------------------------------------------------------------------------
-// ExpiryDays
-// ------------------------------------------------------------------------------------------
-
-#[test]
-fn fr_auth_002_fr_auth_003_expiry_days_are_1_to_365_default_30() {
-    for days in [1, 2, 30, 364, 365] {
-        assert_eq!(ExpiryDays::new(days).unwrap().get(), days);
-    }
-    for days in [0, 366, u16::MAX] {
-        let err = ExpiryDays::new(days).unwrap_err();
-        assert_eq!(err.rule(), ValueRule::OutOfRange, "{days}");
-        assert_eq!(err.requirement(), "FR-AUTH-002, FR-AUTH-003");
-    }
-    assert_eq!(ExpiryDays::DEFAULT.get(), 30);
-    assert_eq!(ExpiryDays::default(), ExpiryDays::DEFAULT);
-}
-
-// ------------------------------------------------------------------------------------------
 // IdpSubject (DM1)
 // ------------------------------------------------------------------------------------------
 
@@ -579,49 +561,71 @@ fn fr_auth_001_byte_values_wrap_their_bytes() {
     let key: [u8; 16] = std::array::from_fn(|i| u8::try_from(i).unwrap());
     assert_eq!(PhotoKey::new(key).as_bytes(), &key);
     let hash: [u8; 32] = std::array::from_fn(|i| u8::try_from(255 - i).unwrap());
-    assert_eq!(TokenSecretHash::new(hash).as_bytes(), &hash);
+    assert_eq!(CredentialHash::new(hash).as_bytes(), &hash);
     assert_eq!(SessionIdHash::new(hash).as_bytes(), &hash);
     assert_ne!(SessionIdHash::new(hash), SessionIdHash::new([0; 32]));
 }
 
 // ------------------------------------------------------------------------------------------
-// TokenSecret (SE4)
+// Credential (SE4), PkceChallenge and RedirectTarget (SE9)
 // ------------------------------------------------------------------------------------------
 
 /// A 43-character body using every class of the alphabet.
 const BODY: &str = "AZaz09_-ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi";
 
 #[test]
-fn se4_token_secret_matches_plnr_and_43_url_safe_characters() {
+fn se4_credentials_have_one_prefix_per_kind_and_43_url_safe_characters() {
     assert_eq!(BODY.len(), 43);
-    let secret = format!("plnr_{BODY}");
-    assert_eq!(TokenSecret::new(&secret).unwrap().expose(), secret);
-    assert_eq!(
-        TokenSecret::new(&format!("\n{secret} ")).unwrap().expose(),
-        secret
-    );
+    for (prefix, kind) in [
+        ("plnr_at_", CredentialKind::Access),
+        ("plnr_rt_", CredentialKind::Refresh),
+        ("plnr_st_", CredentialKind::Setup),
+        ("plnr_ac_", CredentialKind::LoginCode),
+    ] {
+        let text = format!("{prefix}{BODY}");
+        let credential = Credential::new(&text).unwrap();
+        assert_eq!(
+            (credential.kind(), credential.expose()),
+            (kind, text.as_str())
+        );
+        assert_eq!(kind.prefix(), prefix);
+        assert_eq!(
+            Credential::new(&format!("\n{text} ")).unwrap().expose(),
+            text
+        );
+        assert!(Credential::of_kind(&text, kind).is_ok());
+        let other = CredentialKind::ALL
+            .into_iter()
+            .find(|k| *k != kind)
+            .unwrap();
+        let err = Credential::of_kind(&text, other).unwrap_err();
+        assert_eq!(
+            (err.rule(), err.requirement()),
+            (ValueRule::Malformed, "SE4")
+        );
+    }
 }
 
 #[test]
-fn se4_token_secret_refuses_other_forms() {
+fn se4_credentials_refuse_other_forms() {
     for malformed in [
-        format!("plnr_{}", &BODY[..42]),
-        format!("plnr_{BODY}A"),
-        format!("PLNR_{BODY}"),
-        format!("plnr-{BODY}"),
+        format!("plnr_at_{}", &BODY[..42]),
+        format!("plnr_at_{BODY}A"),
+        format!("PLNR_AT_{BODY}"),
+        format!("plnr_{BODY}"),
+        format!("plnr_xx_{BODY}"),
         BODY.to_owned(),
-        format!("plnr_{}+", &BODY[..42]),
-        format!("plnr_{}=", &BODY[..42]),
-        format!("plnr_{}/", &BODY[..42]),
-        format!("plnr_{}é", &BODY[..41]),
-        format!("plnr_{} ", &BODY[..21]) + &BODY[22..],
-        "plnr_".to_owned(),
+        format!("plnr_rt_{}+", &BODY[..42]),
+        format!("plnr_rt_{}=", &BODY[..42]),
+        format!("plnr_st_{}/", &BODY[..42]),
+        format!("plnr_ac_{}é", &BODY[..41]),
+        "plnr_at_".to_owned(),
     ] {
-        let err = TokenSecret::new(&malformed).unwrap_err();
+        let err = Credential::new(&malformed).unwrap_err();
         assert_eq!(err.rule(), ValueRule::Malformed, "{malformed:?}");
         assert_eq!(err.requirement(), "SE4");
     }
-    let err = TokenSecret::new("  ").unwrap_err();
+    let err = Credential::new("  ").unwrap_err();
     assert_eq!(
         (err.rule(), err.requirement()),
         (ValueRule::Missing, "FR-PLT-006")
@@ -629,11 +633,44 @@ fn se4_token_secret_refuses_other_forms() {
 }
 
 #[test]
-fn se4_token_secret_debug_is_redacted() {
-    let secret = TokenSecret::new(&format!("plnr_{BODY}")).unwrap();
-    let debug = format!("{secret:?}");
-    assert_eq!(debug, "TokenSecret(<redacted>)");
+fn se4_credential_debug_is_redacted() {
+    let credential = Credential::new(&format!("plnr_rt_{BODY}")).unwrap();
+    let debug = format!("{credential:?}");
+    assert_eq!(debug, "Credential(Refresh, <redacted>)");
     assert!(!debug.contains(BODY));
+}
+
+#[test]
+fn se9_pkce_challenge_is_43_url_safe_characters_untrimmed() {
+    assert_eq!(PkceChallenge::new(BODY).unwrap().as_str(), BODY);
+    for malformed in [
+        &BODY[..42],
+        &format!("{BODY}A"),
+        &format!(" {}", &BODY[1..]),
+        "a+b",
+    ] {
+        let err = PkceChallenge::new(malformed).unwrap_err();
+        assert_eq!(
+            (err.rule(), err.requirement()),
+            (ValueRule::Malformed, "SE9")
+        );
+    }
+    assert_eq!(
+        PkceChallenge::new("").unwrap_err().rule(),
+        ValueRule::Missing
+    );
+}
+
+#[test]
+fn se9_redirect_target_from_the_stored_port() {
+    assert_eq!(
+        RedirectTarget::from_port(None),
+        Some(RedirectTarget::PastedCode)
+    );
+    assert_eq!(RedirectTarget::from_port(Some(0)), None);
+    let loopback = RedirectTarget::from_port(Some(65_535)).unwrap();
+    assert_eq!(loopback.port(), Some(65_535));
+    assert_eq!(RedirectTarget::PastedCode.port(), None);
 }
 
 #[test]
@@ -647,7 +684,7 @@ fn value_error_display_names_type_rule_and_requirement() {
         "TagName is malformed (FR-TAG-012, FR-TAG-014)"
     );
     assert_eq!(
-        ExpiryDays::new(0).unwrap_err().to_string(),
-        "ExpiryDays is out of range (FR-AUTH-002, FR-AUTH-003)"
+        Credential::new("plnr_").unwrap_err().to_string(),
+        "Credential is malformed (SE4)"
     );
 }

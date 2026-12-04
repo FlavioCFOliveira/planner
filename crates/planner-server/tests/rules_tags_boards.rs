@@ -46,7 +46,7 @@ use rules_support::{
     Env, PROJECT, assert_code, assert_field, assert_problem, json, keys, named, within,
 };
 use serde_json::json;
-use support::{GrantLevel, Method};
+use support::Method;
 
 // ---- helpers -------------------------------------------------------------------------------
 
@@ -336,7 +336,7 @@ async fn fr_tag_001_to_004_007_008_012_to_015_tag_values_and_uniqueness() {
     );
 
     // Output over the WEB API: colour in upper case, scoped value separate from the name.
-    let token = env.token(env.member.id, GrantLevel::Read).await;
+    let token = env.token(env.member.id).await;
     let client = env.server.client();
     let (status, body) = json(
         client
@@ -1314,7 +1314,7 @@ async fn fr_kbn_015_016_025_board_refusals_over_http() {
     let doing_col = column(&env, b, tag_column(doing)).await;
     let a = env.wi("task", None).await;
     let x = env.wi("task", None).await;
-    let token = env.token(env.member.id, GrantLevel::ReadWrite).await;
+    let token = env.token(env.member.id).await;
     let client = env.server.client();
     let base = format!("/api/v1/projects/{PROJECT}/boards/{b}");
 

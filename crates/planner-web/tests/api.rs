@@ -1168,3 +1168,172 @@ async fn a_field_bound_code_is_unchanged_in_the_api() {
         "{problem}"
     );
 }
+
+// ---------------------------------------------------------------------------------------------
+// CLI login: token endpoint and own user (web-api.md W9, CLI login endpoints)
+// ---------------------------------------------------------------------------------------------
+
+fn issued() -> planner_business_contracts::dto::IssuedToken {
+    planner_business_contracts::dto::IssuedToken {
+        access_token: SECRET.to_owned(),
+        refresh_token: Some(format!("plnr_rt_{}", "r".repeat(43))),
+        kind: planner_domain::enums::TokenKind::Login,
+        access_expiresdt: common::datetime(2026, 12, 4, 18, 0, 0),
+        expiresdt: common::datetime(2027, 1, 3, 10, 0, 0),
+        expires_in: 28_800,
+        deviceid: planner_domain::values::CliDeviceId::new(DEVICE).expect("device"),
+    }
+}
+
+const EXCHANGE: &str = "grant_type=authorization_code&client_id=planner\
+    &code=plnr_ac_cccccccccccccccccccccccccccccccccccccccccccc&code_verifier=\
+    dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk&redirect_uri=http%3A%2F%2F127.0.0.1%3A53682%2Fcallback\
+    &token_kind=login";
+
+#[tokio::test]
+async fn w9_token_endpoint_success_is_the_rfc_6749_body_with_no_store() {
+    let app = App::bare();
+    app.services
+        .authentication()
+        .exchange_code
+        .push_ok(issued());
+    let response = app
+        .send(
+            Req::new(Method::POST, "/api/v1/oauth/token")
+                .header("x-device-id", DEVICE)
+                .form(EXCHANGE),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+    assert_eq!(response.header("cache-control"), Some("no-store"));
+    assert_eq!(response.header("pragma"), Some("no-cache"));
+    let body = response.json();
+    assert_eq!(body["access_token"], SECRET);
+    assert_eq!(body["token_type"], "Bearer");
+    assert_eq!(body["expires_in"], 28_800);
+    assert_eq!(body["token_kind"], "login");
+    assert_eq!(body["access_expiresdt"], "2026-12-04T18:00:00Z");
+    assert_eq!(body["device_id"], DEVICE);
+    let calls = app.services.authentication().exchange_code.calls();
+    assert_eq!(calls[0].0.device_id.as_deref(), Some(DEVICE));
+    assert_eq!(calls[0].0.token_kind.as_deref(), Some("login"));
+    assert_eq!(
+        calls[0].0.redirect_uri.as_deref(),
+        Some("http://127.0.0.1:53682/callback")
+    );
+}
+
+#[tokio::test]
+async fn w9_token_endpoint_refusals_are_rfc_6749_errors() {
+    // `invalid_grant`, with the planner members.
+    let app = App::bare();
+    app.services.authentication().refresh.push_err(
+        BusinessError::new(ErrorKind::Validation, Code::RefreshReused, "reused")
+            .with_requirement("FR-AUTH-053"),
+    );
+    let response = app
+        .send(Req::new(Method::POST, "/api/v1/oauth/token").form(format!(
+            "grant_type=refresh_token&client_id=planner&refresh_token=plnr_rt_{}",
+            "r".repeat(43)
+        )))
+        .await;
+    assert_eq!(response.status, StatusCode::BAD_REQUEST);
+    let body = response.json();
+    assert_eq!(body["error"], "invalid_grant");
+    assert_eq!(body["code"], "REFRESH_REUSED");
+    assert_eq!(body["requirement"], "FR-AUTH-053");
+    assert!(body["request_id"].as_str().is_some_and(|id| !id.is_empty()));
+    // A validation refusal is `invalid_request`.
+    let app = App::bare();
+    app.services
+        .authentication()
+        .exchange_code
+        .push_err(BusinessError::validation(
+            "bad",
+            vec![FieldError::new("code", FieldCode::Malformed, "SE4")],
+        ));
+    let response = app
+        .send(Req::new(Method::POST, "/api/v1/oauth/token").form(EXCHANGE))
+        .await;
+    let body = response.json();
+    assert_eq!(
+        (body["error"].as_str(), body["code"].as_str()),
+        (Some("invalid_request"), Some("INVALID_REQUEST"))
+    );
+    // P6 refusals call no service: a repeated member, no or an unknown grant type.
+    for (form, error) in [
+        (
+            "grant_type=refresh_token&grant_type=refresh_token",
+            "invalid_request",
+        ),
+        ("client_id=planner", "invalid_request"),
+        ("grant_type=password", "unsupported_grant_type"),
+    ] {
+        let app = App::bare();
+        let response = app
+            .send(Req::new(Method::POST, "/api/v1/oauth/token").form(form))
+            .await;
+        assert_eq!(response.status, StatusCode::BAD_REQUEST, "{form}");
+        assert_eq!(response.json()["error"], error, "{form}");
+        assert_eq!(response.json()["code"], "INVALID_REQUEST", "{form}");
+        assert_eq!(app.services.authentication().calls(), Vec::<&str>::new());
+    }
+}
+
+#[tokio::test]
+async fn w9_token_endpoint_requires_https_off_loopback() {
+    let app = App::bare();
+    let response = app
+        .send(
+            Req::new(Method::POST, "/api/v1/oauth/token")
+                .peer("198.51.100.7")
+                .form(EXCHANGE),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::FORBIDDEN);
+    assert_eq!(response.problem()["code"], "HTTPS_REQUIRED");
+    assert_eq!(app.services.authentication().calls(), Vec::<&str>::new());
+}
+
+#[tokio::test]
+async fn fr_auth_042_064_me_and_logout_routes() {
+    let app = App::scripted();
+    let world = common::World::new(common::Variant::Typical);
+    let at = world.token.issueddt;
+    app.services
+        .authentication()
+        .me
+        .push_ok(planner_business_contracts::dto::MeView {
+            user: planner_business_contracts::dto::OwnUser {
+                id: planner_domain::ids::UserId::new(2).expect("id"),
+                name: Some("Ana Silva".to_owned()),
+                display: Some("ana".to_owned()),
+                displayname: Some("ana".to_owned()),
+                email: None,
+            },
+            token: planner_business_contracts::dto::OwnToken {
+                id: planner_domain::ids::TokenId::new(7).expect("id"),
+                kind: planner_domain::enums::TokenKind::SetupToken,
+                deviceid: planner_domain::values::CliDeviceId::new(DEVICE).expect("device"),
+                issueddt: at,
+                refresheddt: at,
+                expiresdt: at,
+                access_expiresdt: at,
+            },
+        });
+    let response = app.send(Req::get("/api/v1/me").bearer()).await;
+    assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+    let body = response.json();
+    assert_eq!(body["user"]["id"], 2);
+    assert_eq!(body["user"]["email"], serde_json::Value::Null);
+    assert_eq!(body["token"]["kind"], "setup-token");
+    assert_eq!(body["token"]["deviceid"], DEVICE);
+    let response = app
+        .send(Req::new(Method::DELETE, "/api/v1/me/token").bearer())
+        .await;
+    assert_eq!(response.status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        app.services.authentication().revoke_own_token.calls(),
+        vec![(token_caller(7),)]
+    );
+}

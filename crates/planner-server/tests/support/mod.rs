@@ -68,7 +68,7 @@ use planner_business_contracts::services::projects::IProjectService;
 use planner_business_contracts::services::registry::IServices;
 use planner_domain::values::IdpSubject;
 pub use planner_testkit::fixtures::{
-    Fixtures, GrantLevel, NewSession, NewToken, NewUser, SessionFixture, TokenFixture,
+    Fixtures, NewSession, NewToken, NewUser, SessionFixture, TokenFixture,
 };
 use planner_testkit::{DbSet, TestMariaDb};
 use planner_web::api::auth::X_DEVICE_ID;
@@ -360,16 +360,10 @@ impl TestServer {
         inserted
     }
 
-    /// Inserts a valid token of `user_id` with `grants` given by project name.
-    pub async fn token(&self, user_id: u32, grants: &[(&str, GrantLevel)]) -> TokenFixture {
-        let mut fixtures = self.fixtures().await;
-        let mut token = NewToken::new(user_id);
-        for (project, level) in grants {
-            token = token.grant(fixtures.project_id(project).await, *level);
-        }
-        let inserted = fixtures.insert_token(&token).await;
-        fixtures.close().await;
-        inserted
+    /// Inserts a valid token of kind `login` of `user_id`; it has the user's roles
+    /// (FR-AUTH-008).
+    pub async fn token(&self, user_id: u32) -> TokenFixture {
+        self.insert_token(&NewToken::new(user_id)).await
     }
 
     /// The `Caller` of `session`, as the WEBSITE authenticates it (a state-changing request:

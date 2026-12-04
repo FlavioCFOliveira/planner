@@ -3,10 +3,10 @@
 
 use planner_domain::entities::EntityError;
 use planner_domain::enums::{ProjectState, SprintState, WorkItemKind};
-use planner_domain::ids::{BoardColumnId, ProjectId, TagId};
+use planner_domain::ids::{BoardColumnId, TagId};
 
 /// Every variant with its requirement and its rendering.
-const CASES: [(EntityError, Option<&str>, &str); 26] = [
+const CASES: [(EntityError, Option<&str>, &str); 31] = [
     (
         EntityError::WorkItemParentNotAllowed {
             kind: WorkItemKind::Task,
@@ -128,16 +128,6 @@ const CASES: [(EntityError, Option<&str>, &str); 26] = [
         "project cannot change from provisioning to deleting (FR-PRJ-009)",
     ),
     (
-        EntityError::TokenWithoutGrant,
-        Some("DM6"),
-        "token has no grant (DM6)",
-    ),
-    (
-        EntityError::TokenDuplicateGrant(ProjectId::new(3)),
-        Some("FR-AUTH-006"),
-        "token has two grants for project 3 (FR-AUTH-006)",
-    ),
-    (
         EntityError::TokenExpiryOutOfRange,
         None,
         "token expiry is out of range",
@@ -146,6 +136,41 @@ const CASES: [(EntityError, Option<&str>, &str); 26] = [
         EntityError::TokenAlreadyRevoked,
         Some("FR-AUTH-028"),
         "token is already revoked (FR-AUTH-028)",
+    ),
+    (
+        EntityError::TokenNotRefreshable,
+        Some("FR-AUTH-059"),
+        "a setup token cannot be refreshed (FR-AUTH-059)",
+    ),
+    (
+        EntityError::TokenRefreshRevoked,
+        Some("FR-AUTH-040"),
+        "a revoked token cannot be refreshed (FR-AUTH-040)",
+    ),
+    (
+        EntityError::TokenRefreshExpired,
+        Some("FR-AUTH-026"),
+        "the refresh credential has expired (FR-AUTH-026)",
+    ),
+    (
+        EntityError::RefreshCredentialReplaced,
+        Some("FR-AUTH-039"),
+        "the refresh credential is already replaced (FR-AUTH-039)",
+    ),
+    (
+        EntityError::AuthCodeUsed,
+        Some("FR-AUTH-052"),
+        "the login code was already used (FR-AUTH-052)",
+    ),
+    (
+        EntityError::AuthCodeExpired,
+        Some("FR-AUTH-052"),
+        "the login code has expired (FR-AUTH-052)",
+    ),
+    (
+        EntityError::AuthCodeTokenNotRecordable,
+        Some("FR-AUTH-052"),
+        "the login code's token cannot be recorded (FR-AUTH-052)",
     ),
     (
         EntityError::SessionTouchBeforeCreation,

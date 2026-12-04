@@ -227,12 +227,6 @@ const GET_ROUTES: &[(&str, Shape, &str, bool)] = &[
     ),
     ("/tokens", Shape::Page, "id=\"token-rows\"", true),
     (
-        "/tokens/new",
-        Shape::Fragment,
-        "id=\"token-deviceid\"",
-        false,
-    ),
-    (
         "/admin/projects",
         Shape::Page,
         "id=\"admin-project-rows\"",
@@ -501,6 +495,9 @@ async fn the_audit_load_more_carries_after_and_the_order() {
 enum Expect {
     /// 200 with a fragment containing the text.
     Fragment(&'static str),
+    /// 200 with a full page containing the text: the consent decision, answered with its own
+    /// page (security.md SE12).
+    Page(&'static str),
     /// 200 with an empty body.
     Empty,
     /// 204 without a body.
@@ -526,7 +523,7 @@ const PHOTO: &str = "<photo>";
 
 #[allow(clippy::too_many_lines, reason = "one entry per W7 write route")]
 fn write_routes() -> Vec<Write> {
-    use Expect::{Empty, Fragment, NoContent, Redirect};
+    use Expect::{Empty, Fragment, NoContent, Page, Redirect};
     let w = |method: Method, path, form, expect, fail: Fail| Write {
         method,
         path,
@@ -862,11 +859,11 @@ fn write_routes() -> Vec<Write> {
         ),
         w(
             Method::POST,
-            "/tokens",
-            "deviceid=Ab3dEf6hIj9kLm2nOp5qRs8t&expiry=30&project=demo&level=read&project=ops&level=",
-            Fragment(harness::SECRET),
+            "/oauth/authorize",
+            "client_id=planner&decision=approve",
+            Page("plnr_ac_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcde"),
             |s, e| {
-                s.authentication().issue_token.push_err(e);
+                s.authentication().consent.push_err(e);
             },
         ),
         w(
@@ -997,6 +994,16 @@ async fn every_write_route_returns_its_w7_response() {
                     response.text()
                 );
             }
+            Expect::Page(text) => {
+                assert_eq!(
+                    response.status,
+                    StatusCode::OK,
+                    "{what}: {}",
+                    response.text()
+                );
+                assert!(response.is_page(), "{what}: a page");
+                assert!(response.text().contains(text), "{what}: `{text}` missing");
+            }
             Expect::Empty => {
                 assert_eq!(
                     response.status,
@@ -1026,8 +1033,8 @@ async fn every_write_route_returns_its_w7_response() {
                 assert!(response.body.is_empty(), "{what}");
             }
         }
-        // Cache-Control: no-store on the token secret only (security.md, CLI tokens).
-        if route.path == "/tokens" {
+        // Cache-Control: no-store on the login pages only (security.md, Consent).
+        if route.path == "/oauth/authorize" {
             assert_eq!(response.header("cache-control"), Some("no-store"), "{what}");
         } else {
             assert_no_store_absent(&response, &what);
@@ -1879,6 +1886,7 @@ async fn callback(app: &App, cookie: Option<&str>) -> (Resp, LoginCallbackInput)
         .push_ok(LoginSession {
             session_id: "new-session-id".to_owned(),
             max_age: 604_800,
+            return_to: None,
         });
     let mut request = Req::get("/auth/callback?state=s1&code=c1");
     if let Some(cookie) = cookie {
@@ -2702,7 +2710,8 @@ const NOT_PAGE_ROUTES: &[&str] = &[
     "/users/{id}",
     "/users/{id}/photo",
     "/profile/edit",
-    "/tokens/new",
+    "/oauth/authorize",
+    "/oauth/result",
     "/admin/projects/new",
     "/admin/user-search",
     "/admin/users/{id}/edit",
@@ -2713,6 +2722,7 @@ const NOT_PAGE_ROUTES: &[&str] = &[
 fn website_get_routes() -> Vec<String> {
     let sources = [
         include_str!("../src/website/auth.rs"),
+        include_str!("../src/website/oauth.rs"),
         include_str!("../src/website/projects.rs"),
         include_str!("../src/website/work_items.rs"),
         include_str!("../src/website/planning.rs"),
@@ -3163,4 +3173,134 @@ async fn fr_prj_018_the_error_page_carries_no_switcher() {
         .await;
     assert_eq!(response.status, StatusCode::BAD_REQUEST);
     assert_eq!(app.services.projects().project_switcher.call_count(), 0);
+}
+
+// ---------------------------------------------------------------------------------------------
+// CLI login pages (security.md, Authorization request, Consent; FR-AUTH-031…035, FR-AUTH-057)
+// ---------------------------------------------------------------------------------------------
+
+#[tokio::test]
+async fn fr_auth_031_consent_without_a_session_links_the_sign_in_back_here() {
+    let app = App::bare();
+    app.services
+        .authentication()
+        .authenticate_session
+        .push_ok(None);
+    let response = app
+        .send(Req::get("/oauth/authorize?client_id=planner&state=abc"))
+        .await;
+    assert_eq!(response.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(response.header("www-authenticate"), Some(SESSION_CHALLENGE));
+    assert!(
+        response.text().contains(
+            "href=\"/auth/login?return=%2Foauth%2Fauthorize%3Fclient_id%3Dplanner%26state%3Dabc\""
+        ),
+        "{}",
+        response.text()
+    );
+    assert_eq!(app.services.authentication().authorize.call_count(), 0);
+}
+
+#[tokio::test]
+async fn fr_auth_032_consent_page_and_the_loopback_redirect() {
+    let app = App::scripted();
+    let response = app
+        .send(Req::get("/oauth/authorize?client_id=planner&device_id=x").session())
+        .await;
+    assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+    assert!(response.is_page());
+    assert_eq!(response.header("cache-control"), Some("no-store"));
+    assert!(
+        response
+            .text()
+            .contains("name=\"decision\" value=\"approve\"")
+    );
+    assert!(!response.text().contains(SWITCHER), "its own minimal shell");
+    let calls = app.services.authentication().authorize.calls();
+    assert_eq!(
+        calls[0].1.params,
+        [
+            ("client_id".to_owned(), "planner".to_owned()),
+            ("device_id".to_owned(), "x".to_owned())
+        ]
+    );
+    let app = App::scripted();
+    app.services.authentication().authorize.push_ok(
+        planner_business_contracts::dto::AuthorizeOutcome::Redirect {
+            location: "http://127.0.0.1:1/callback?error=invalid_request".to_owned(),
+        },
+    );
+    let response = app.send(Req::get("/oauth/authorize").session()).await;
+    assert_eq!(response.status, StatusCode::SEE_OTHER);
+    assert_eq!(
+        response.header("location"),
+        Some("http://127.0.0.1:1/callback?error=invalid_request")
+    );
+}
+
+#[tokio::test]
+async fn se12_the_consent_decision_answers_with_a_hand_back_page_never_a_redirect() {
+    let app = App::scripted();
+    app.services.authentication().consent.push_ok(
+        planner_business_contracts::dto::ConsentOutcome::HandBack {
+            location: "http://127.0.0.1:53682/callback?code=c&state=s".to_owned(),
+        },
+    );
+    let response = app
+        .send(
+            Req::new(Method::POST, "/oauth/authorize")
+                .web_write()
+                .form("client_id=planner&decision=approve"),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+    assert_eq!(response.header("referrer-policy"), Some("no-referrer"));
+    assert_eq!(response.header("cache-control"), Some("no-store"));
+    assert!(response.text().contains(
+        "<meta http-equiv=\"refresh\" content=\"0; url=http://127.0.0.1:53682/callback?code=c&#38;state=s\">"
+    ));
+    // The synchronizer token is not passed on as a request parameter.
+    let calls = app.services.authentication().consent.calls();
+    assert!(
+        calls[0]
+            .1
+            .params
+            .iter()
+            .all(|(name, _)| name != "csrf_token")
+    );
+    // Without the Origin check passing, nothing runs (P4).
+    let app = App::scripted();
+    let response = app
+        .send(
+            Req::new(Method::POST, "/oauth/authorize")
+                .session()
+                .form("decision=approve"),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::FORBIDDEN);
+    assert_eq!(app.services.authentication().consent.call_count(), 0);
+}
+
+#[tokio::test]
+async fn fr_auth_057_the_result_page_names_the_device() {
+    let app = App::bare();
+    let response = app
+        .send(Req::get(
+            "/oauth/result?outcome=authorized&device_id=Ab3dEf6hIj9kLm2nOp5qRs8t",
+        ))
+        .await;
+    assert_eq!(response.status, StatusCode::OK);
+    assert!(
+        response
+            .text()
+            .contains("<code>Ab3dEf6hIj9kLm2nOp5qRs8t</code>")
+    );
+    for query in [
+        "outcome=done&device_id=Ab3dEf6hIj9kLm2nOp5qRs8t",
+        "outcome=refused&device_id=GUI",
+    ] {
+        let response = app.send(Req::get(&format!("/oauth/result?{query}"))).await;
+        assert_eq!(response.status, StatusCode::BAD_REQUEST, "{query}");
+    }
+    assert_no_operation(&app.services, "result page");
 }

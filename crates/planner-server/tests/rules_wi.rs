@@ -40,7 +40,7 @@ use rules_support::{
     Env, PROJECT, assert_code, assert_field, assert_problem, json, keys, new_wi, today, within,
 };
 use serde_json::json;
-use support::{GrantLevel, Method};
+use support::Method;
 
 const KINDS: [&str; 8] = [
     "epic",
@@ -844,7 +844,7 @@ async fn fr_wi_011_012_014_br_wi_018_dates_and_independent_assignments() {
 #[tokio::test(flavor = "multi_thread")]
 async fn fr_wi_013_patch_null_versus_omitted_over_http() {
     let env = Env::start().await;
-    let token = env.token(env.member.id, GrantLevel::ReadWrite).await;
+    let token = env.token(env.member.id).await;
     let client = env.server.client();
     let base = format!("/api/v1/projects/{PROJECT}/workitems");
 

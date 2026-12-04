@@ -3,7 +3,7 @@
 
 use planner_domain::enums::{
     AuditAction, BoardColumnKind, CommentKind, PlatformAuditEntity, ProjectAuditEntity,
-    ProjectState, Role, SprintState, TokenLevel, WorkItemKind,
+    ProjectState, Role, SprintState, TokenKind, WorkItemKind,
 };
 use planner_domain::ids::TagId;
 
@@ -107,17 +107,17 @@ fn fr_acc_002_role_literals_round_trip() {
 }
 
 #[test]
-fn fr_auth_006_token_level_literals_round_trip() {
+fn fr_auth_062_token_kind_literals_round_trip() {
     round_trip(
         &[
-            (TokenLevel::Read, "read"),
-            (TokenLevel::ReadWrite, "read+write"),
+            (TokenKind::Login, "login"),
+            (TokenKind::SetupToken, "setup-token"),
         ],
-        TokenLevel::as_db_str,
-        TokenLevel::from_db_str,
+        TokenKind::as_db_str,
+        TokenKind::from_db_str,
     );
-    assert_eq!(TokenLevel::from_db_str("readwrite"), None);
-    assert_eq!(TokenLevel::from_db_str("read_write"), None);
+    assert_eq!(TokenKind::from_db_str("setup_token"), None);
+    assert_eq!(TokenKind::from_db_str("Login"), None);
 }
 
 #[test]

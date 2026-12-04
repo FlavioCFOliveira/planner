@@ -56,7 +56,7 @@ use planner_domain::values::ProjectName;
 use race_support::{
     Counts, Direct, RaceCounts, Tally, assert_no_failure, count_transactions, outcome, race,
 };
-use support::{GrantLevel, TestServer};
+use support::TestServer;
 
 /// The project of every test.
 const P: &str = "locks";
@@ -79,7 +79,7 @@ impl World {
         let owner = server.user("owner-1").await;
         let admin_session = server.session(admin).await;
         server.create_project(&admin_session, P, &[owner]).await;
-        let token = server.token(owner, &[(P, GrantLevel::ReadWrite)]).await;
+        let token = server.token(owner).await;
         let owner = server.token_caller(&token).await;
         let direct = Direct::open(&server).await;
         Self {

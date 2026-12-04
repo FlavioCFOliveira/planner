@@ -166,7 +166,10 @@ macro_rules! every_template {
             tokens, true => |w| t::tokens::TokensPage { caller: &w.caller, page: &w.tokens };
             token_rows, false => |w| t::tokens::TokenRows { page: &w.tokens, csrf_token: $crate::common::CSRF };
             token_row, false => |w| t::tokens::TokenRow { token: &w.token, csrf_token: $crate::common::CSRF };
-            token_form, false => |w| t::tokens::TokenForm { choices: &w.choices, csrf_token: $crate::common::CSRF };
+            oauth_consent, true => |w| t::oauth::ConsentPage { view: &w.consent, csrf_token: $crate::common::CSRF };
+            oauth_handback, false => |_w| t::oauth::HandBackPage { location: $crate::common::HAND_BACK };
+            oauth_code, false => |_w| t::oauth::CodePage { value: $crate::common::LOGIN_CODE };
+            oauth_result, false => |_w| t::oauth::LoginResultPage::new(t::oauth::LoginOutcome::Authorized, "Ab3dEf6hIj9kLm2nOp5qRs8t");
         }
     };
 }

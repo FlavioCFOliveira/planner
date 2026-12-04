@@ -39,9 +39,7 @@ use planner_data::page::{Order, PageRequest};
 use planner_data::photo_store::{IPhotoStore as _, PhotoFileName};
 use planner_data::repositories::BoardCardFilter;
 use planner_domain::entities::{NewProject, Session};
-use planner_domain::enums::{
-    AuditAction, BoardColumnKind, ProjectAuditEntity, ProjectState, TokenLevel,
-};
+use planner_domain::enums::{AuditAction, BoardColumnKind, ProjectAuditEntity, ProjectState};
 use planner_domain::ids::BoardColumnId;
 use planner_domain::values::{PhotoKey, ProjectName, SessionIdHash};
 use support::*;
@@ -504,7 +502,8 @@ async fn business_outputs_work_item_flags_and_rights() {
             .await,
         Code::Forbidden,
     );
-    let read = p.token_c(p.member, TokenLevel::Read).await;
+    // A token has its user's role (FR-AUTH-008): a viewer's token cannot write.
+    let read = p.token_c(p.viewer).await;
     assert_code(
         wi.create_work_item(&read, p.name, &wi_input("task")).await,
         Code::Forbidden,
@@ -514,10 +513,10 @@ async fn business_outputs_work_item_flags_and_rights() {
             .await,
         Code::NotFound,
     );
-    let rw = p.token_c(p.member, TokenLevel::ReadWrite).await;
+    let rw = p.token_c(p.member).await;
     wi.create_work_item(&rw, p.name, &wi_input("task"))
         .await
-        .expect("read+write token");
+        .expect("member token");
     // The token's entry carries its device (FR-AUD-005).
     let log = p.log().await;
     assert_eq!(
@@ -2049,7 +2048,7 @@ async fn fr_aud_010_project_log_both_orders_with_actor() {
         .expect("page 2");
     assert_eq!(second.items[0].entry.entityid(), b);
     // A read token reads the project log (FR-AUD-012).
-    let token = p.token_c(p.viewer, TokenLevel::Read).await;
+    let token = p.token_c(p.viewer).await;
     unit.project_audit(&token, p.name, &PageInput::default())
         .await
         .expect("token reads");
@@ -2079,7 +2078,7 @@ async fn fr_aud_011_012_central_log_admin_session_only() {
             .await,
         Code::Forbidden,
     );
-    let token = p.token_c(p.admin, TokenLevel::ReadWrite).await;
+    let token = p.token_c(p.admin).await;
     assert_code(
         unit.platform_audit(&token, &PageInput::default()).await,
         Code::Forbidden,

@@ -54,7 +54,7 @@ use planner_domain::enums::{BoardColumnKind, Role, SprintState};
 use planner_domain::ids::{ProjectId, TagId, UserId};
 use planner_domain::values::{ProjectName, TagName};
 use race_support::{Counts, Direct, Tally, assert_no_failure, count_transactions, outcome, race};
-use support::{GrantLevel, Method, StatusCode, TestServer, TokenFixture};
+use support::{Method, StatusCode, TestServer, TokenFixture};
 
 /// The project of every test.
 const P: &str = "conc";
@@ -85,7 +85,7 @@ impl World {
         let owner = server.user("owner-1").await;
         let admin_session = server.session(admin).await;
         server.create_project(&admin_session, P, &[owner]).await;
-        let owner_token = server.token(owner, &[(P, GrantLevel::ReadWrite)]).await;
+        let owner_token = server.token(owner).await;
         let owner_caller = server.token_caller(&owner_token).await;
         let admin_caller = server.session_caller(&admin_session).await;
         Self {
@@ -735,10 +735,7 @@ async fn role_removal_vs_write_race() {
     let world = World::start().await;
     let member = world.server.user("member-1").await;
     world.add_member(member, "member").await;
-    let token = world
-        .server
-        .token(member, &[(P, GrantLevel::ReadWrite)])
-        .await;
+    let token = world.server.token(member).await;
     let member_caller = world.server.token_caller(&token).await;
     let access = world.server.services().access();
     let counts = Counts::start();
@@ -780,10 +777,7 @@ async fn deactivation_vs_write_with_token_race() {
     for i in 0..N {
         let user = world.server.user(&format!("writer-{i}")).await;
         world.add_member(user, "member").await;
-        let token = world
-            .server
-            .token(user, &[(P, GrantLevel::ReadWrite)])
-            .await;
+        let token = world.server.token(user).await;
         let caller = world.server.token_caller(&token).await;
         let (a, b) = race(
             i,

@@ -35,8 +35,7 @@ use planner_data::error::{DataError, ForeignKeyKind};
 use planner_data::page::Order;
 use planner_domain::entities::{Board, EntityError, NewUser, User};
 use planner_domain::enums::{
-    AuditAction, PlatformAuditEntity, ProjectAuditEntity, Role, SprintState, TokenLevel,
-    WorkItemKind,
+    AuditAction, PlatformAuditEntity, ProjectAuditEntity, Role, SprintState, WorkItemKind,
 };
 use planner_domain::ids::{BoardColumnId, BoardId, TagId, UserId};
 use planner_domain::values::{DeviceId, IdpSubject, Name200, ProjectName};
@@ -502,66 +501,31 @@ fn security_authorisation_session_non_admin_has_the_role_rights_fr_acc_002_to_00
 }
 
 #[test]
-fn security_authorisation_token_administrator_gets_the_grant_fr_auth_022() {
-    for role in ROLES {
-        let rw = effective_permission(
-            CallerKind::Token {
-                grant: Some(TokenLevel::ReadWrite),
-            },
-            true,
-            role,
-        );
-        assert!(rw.allows(Need::OwnerWrite), "{role:?}");
-        let r = effective_permission(
-            CallerKind::Token {
-                grant: Some(TokenLevel::Read),
-            },
-            true,
-            role,
-        );
-        assert_eq!(r.level(), Some(Level::Read), "{role:?}");
+fn security_authorisation_token_gives_exactly_the_role_fr_auth_008() {
+    for admin in [false, true] {
+        let p = effective_permission(CallerKind::Token, admin, Some(Role::Owner));
+        assert!(p.allows(Need::OwnerWrite), "{admin}");
+        let p = effective_permission(CallerKind::Token, admin, Some(Role::Member));
         assert!(
-            r.allows(Need::OwnerRead) && !r.allows(Need::Write),
-            "{role:?}"
+            p.allows(Need::Write) && !p.allows(Need::OwnerWrite),
+            "{admin}"
         );
+        assert_code(p.require(Need::OwnerRead), Code::Forbidden);
+        let p = effective_permission(CallerKind::Token, admin, Some(Role::Viewer));
+        assert_eq!(p.level(), Some(Level::Read), "{admin}");
+        assert_code(p.require(Need::Write), Code::Forbidden);
     }
 }
 
 #[test]
-fn security_authorisation_token_non_admin_grant_limited_by_role_fr_auth_018() {
-    let rw = Some(TokenLevel::ReadWrite);
-    let r = Some(TokenLevel::Read);
-    let p = effective_permission(CallerKind::Token { grant: rw }, false, Some(Role::Owner));
-    assert!(p.allows(Need::OwnerWrite));
-    let p = effective_permission(CallerKind::Token { grant: r }, false, Some(Role::Owner));
-    assert!(p.allows(Need::OwnerRead) && !p.allows(Need::OwnerWrite) && !p.allows(Need::Write));
-    let p = effective_permission(CallerKind::Token { grant: rw }, false, Some(Role::Member));
-    assert!(p.allows(Need::Write) && !p.allows(Need::OwnerWrite));
-    let p = effective_permission(CallerKind::Token { grant: r }, false, Some(Role::Member));
-    assert!(p.allows(Need::Read) && !p.allows(Need::Write));
-    // A viewer gets `read` whatever the grant.
-    let p = effective_permission(CallerKind::Token { grant: rw }, false, Some(Role::Viewer));
-    assert_eq!(p.level(), Some(Level::Read));
-    assert_code(p.require(Need::Write), Code::Forbidden);
-}
-
-#[test]
-fn security_authorisation_token_without_grant_or_role_has_no_access_fr_auth_008() {
+fn security_authorisation_token_without_role_has_no_access_administrators_included_fr_auth_046() {
     for admin in [true, false] {
-        for role in ROLES {
-            let p = effective_permission(CallerKind::Token { grant: None }, admin, role);
-            assert!(!p.can_read(), "{admin} {role:?}");
-            assert_code(p.require(Need::Read), Code::NotFound);
-        }
+        let p = effective_permission(CallerKind::Token, admin, None);
+        assert!(!p.can_read(), "{admin}");
+        assert_code(p.require(Need::Read), Code::NotFound);
     }
-    let p = effective_permission(
-        CallerKind::Token {
-            grant: Some(TokenLevel::ReadWrite),
-        },
-        false,
-        None,
-    );
-    assert!(!p.can_read());
+    // On the WEBSITE an administrator without a role holds every right (BR-ACC-003).
+    assert!(effective_permission(CallerKind::Session, true, None).allows(Need::OwnerWrite));
 }
 
 #[test]
@@ -585,15 +549,12 @@ fn fr_cmt_006_007_010_comment_change_rights() {
     assert_code(viewer.require_comment_change(true), Code::Forbidden);
     let admin = effective_permission(CallerKind::Session, true, None);
     assert!(admin.allows_comment_change(false));
-    // FR-AUTH-018: a read token cannot change even its own comment.
-    let read_token = effective_permission(
-        CallerKind::Token {
-            grant: Some(TokenLevel::Read),
-        },
-        false,
-        Some(Role::Member),
-    );
-    assert!(!read_token.allows_comment_change(true));
+    // FR-AUTH-008: a token has its user's role: a viewer's token cannot change even its own
+    // comment; a member's token can change the member's own comment.
+    let viewer_token = effective_permission(CallerKind::Token, false, Some(Role::Viewer));
+    assert!(!viewer_token.allows_comment_change(true));
+    let member_token = effective_permission(CallerKind::Token, false, Some(Role::Member));
+    assert!(member_token.allows_comment_change(true));
 }
 
 // --- the check against stored rows -----------------------------------------------------------
@@ -628,9 +589,14 @@ async fn permission_check_reads_role_admin_status_and_token_rows() {
     assert_eq!(check(&p, &p.viewer_c(), Need::Write).await, Code::Forbidden);
     assert_eq!(check(&p, &p.admin_c(), Need::OwnerWrite).await, GRANTED);
     assert_eq!(check(&p, &p.outsider_c(), Need::Read).await, Code::NotFound);
-    let token = p.token_c(p.member, TokenLevel::Read).await;
+    let token = p.token_c(p.viewer).await;
     assert_eq!(check(&p, &token, Need::Read).await, GRANTED);
     assert_eq!(check(&p, &token, Need::Write).await, Code::Forbidden);
+    let token = p.token_c(p.member).await;
+    assert_eq!(check(&p, &token, Need::Write).await, GRANTED);
+    // FR-AUTH-046: an administrator's token without a role in the project.
+    let token = p.token_c(p.admin).await;
+    assert_eq!(check(&p, &token, Need::Read).await, Code::NotFound);
 }
 
 #[tokio::test]
@@ -657,28 +623,28 @@ async fn permission_check_refuses_a_project_not_active_with_not_found() {
 }
 
 #[tokio::test]
-async fn permission_check_token_refusals_fr_auth_010_011_026() {
+async fn permission_check_token_refusals_fr_auth_002_010_011_041() {
     let p = Proj::new().await;
-    let grants = vec![grant(p.id, TokenLevel::ReadWrite)];
-    let id = p.w.token(p.member, "dev-1", 1, grants.clone()).await;
+    let id = p.w.token(p.member, "dev-1").await;
     // Device mismatch.
-    let other = token_caller(p.member, id, grants.clone(), "dev-2");
+    let other = token_caller(p.member, id, "dev-2");
     assert_eq!(check(&p, &other, Need::Read).await, Code::DeviceMismatch);
     // Unknown token.
     let unknown = token_caller(
         p.member,
         planner_domain::ids::TokenId::new(999).expect("id"),
-        grants.clone(),
         "dev-1",
     );
     assert_eq!(check(&p, &unknown, Need::Read).await, Code::TokenInvalid);
-    // Expired exactly at expiresdt = now (FR-AUTH-026).
-    let caller = token_caller(p.member, id, grants.clone(), "dev-1");
+    // The access credential expires exactly 8 h after its issue (FR-AUTH-002).
+    let caller = token_caller(p.member, id, "dev-1");
+    p.w.clock
+        .advance(std::time::Duration::from_secs(8 * 3_600 - 1));
     assert_eq!(check(&p, &caller, Need::Read).await, GRANTED);
-    p.w.clock.advance(std::time::Duration::from_hours(24));
+    p.w.clock.advance(std::time::Duration::from_secs(1));
     assert_eq!(check(&p, &caller, Need::Read).await, Code::TokenExpired);
     // Revoked.
-    let id2 = p.w.token(p.member, "dev-1", 30, grants.clone()).await;
+    let id2 = p.w.token(p.member, "dev-1").await;
     let mut row =
         p.w.tokens
             .get(None, &CentralScope, &id2)
@@ -689,7 +655,7 @@ async fn permission_check_token_refusals_fr_auth_010_011_026() {
     planner_data::capabilities::IUpdateRepository::update(&p.w.tokens, None, &CentralScope, &row)
         .await
         .expect("update");
-    let caller2 = token_caller(p.member, id2, grants, "dev-1");
+    let caller2 = token_caller(p.member, id2, "dev-1");
     assert_eq!(check(&p, &caller2, Need::Read).await, Code::TokenRevoked);
 }
 
@@ -700,7 +666,6 @@ async fn permission_check_token_refusals_fr_auth_010_011_026() {
 #[test]
 #[allow(clippy::too_many_lines, reason = "one table row per domain refusal")]
 fn entity_refusal_maps_each_rule_to_its_code_and_requirement() {
-    use planner_domain::ids::ProjectId;
     let cases: Vec<(EntityError, Code, &str)> = vec![
         (
             EntityError::UserAlreadyDeactivated,
@@ -811,7 +776,7 @@ fn entity_refusal_maps_each_rule_to_its_code_and_requirement() {
         Code::Internal
     );
     assert_eq!(
-        entity_refusal(EntityError::TokenDuplicateGrant(ProjectId::new(1))).code(),
+        entity_refusal(EntityError::RefreshCredentialReplaced).code(),
         Code::Internal
     );
 }
@@ -821,7 +786,6 @@ fn fr_auth_017_require_session_refuses_a_token_caller_with_forbidden() {
     let token = token_caller(
         UserId::new(1).expect("id"),
         planner_domain::ids::TokenId::new(1).expect("id"),
-        vec![],
         "dev-1",
     );
     assert_code(require_session(&token), Code::Forbidden);
@@ -1200,7 +1164,6 @@ fn br_auth_001_token_entries_carry_the_token_device() {
     let caller = token_caller(
         user,
         planner_domain::ids::TokenId::new(1).expect("id"),
-        vec![],
         "laptop-1",
     );
     let mut writer = AuditWriter::for_caller(&caller);
@@ -1262,7 +1225,7 @@ fn actor_active_and_administrator_checks() {
 #[tokio::test]
 async fn fr_auth_019_admin_session_refuses_tokens_and_non_admins() {
     let p = Proj::new().await;
-    let token = p.token_c(p.admin, TokenLevel::ReadWrite).await;
+    let token = p.token_c(p.admin).await;
     assert_code(
         actor::admin_session::<FakeBackend, _>(&p.w.users, &token).await,
         Code::Forbidden,

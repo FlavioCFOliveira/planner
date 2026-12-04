@@ -30,13 +30,15 @@ use axum_extra::extract::cookie::Key;
 use http_body::{Frame, SizeHint};
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    CallerContext, PageInput, ResultPage, TokenIssueChoices, TokenIssueInput, TokenView,
+    AuthorizeInput, AuthorizeOutcome, CallerContext, CodeExchangeInput, ConsentOutcome,
+    IssuedToken, MeView, PageInput, RefreshInput, ResultPage, TokenView,
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorKind};
 use planner_business_contracts::services::authentication::IAuthenticationService;
 use planner_business_contracts::services::registry::IServices;
+use planner_domain::enums::TokenKind;
 use planner_domain::ids::{TokenId, UserId};
-use planner_domain::values::{CliDeviceId, SessionIdHash, TokenSecret};
+use planner_domain::values::{CliDeviceId, SessionIdHash};
 use planner_testkit::services::{
     FakeAccessService, FakeAuditService, FakeAuthenticationService, FakeBoardService,
     FakeCommentService, FakeIdentityService, FakeMaintenanceService, FakeProjectService,
@@ -61,8 +63,8 @@ pub const ORIGIN: &str = "https://planner.example";
 /// `PLANNER_TRUSTED_PROXIES` of every test router.
 pub const TRUSTED_PROXIES: &str = "10.0.0.0/8";
 
-/// A token secret of the SE4 form (`plnr_` + 43 base64url characters).
-pub const SECRET: &str = "plnr_abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ";
+/// An access credential of the SE4 form (`plnr_at_` + 43 base64url characters).
+pub const SECRET: &str = "plnr_at_abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ";
 
 /// A CLI device id (FR-AUTH-013).
 pub const DEVICE: &str = "Ab3dEf6hIj9kLm2nOp5qRs8t";
@@ -100,7 +102,7 @@ pub fn token_caller(token: u32) -> Caller {
     Caller::token(
         UserId::new(2).expect("user id"),
         TokenId::new(token).expect("token id"),
-        Vec::new(),
+        TokenKind::Login,
         CliDeviceId::new(DEVICE).expect("device id"),
     )
 }
@@ -500,10 +502,13 @@ pub fn script_all(s: &FakeServices, w: &World) {
     auth.authenticate_token.set_default(Ok(token_caller(7)));
     auth.logout.set_default(Ok(()));
     auth.list_tokens.set_default(Ok(w.tokens.clone()));
-    auth.token_issue_choices.set_default(Ok(w.choices.clone()));
-    auth.issue_token
-        .set_default_with(|| Ok(TokenSecret::new(SECRET).expect("secret")));
     auth.revoke_token.set_default(Ok(w.token.clone()));
+    auth.authorize
+        .set_default(Ok(AuthorizeOutcome::Consent(Box::new(w.consent.clone()))));
+    auth.consent.set_default(Ok(ConsentOutcome::CodePage {
+        value: crate::common::LOGIN_CODE.to_owned(),
+    }));
+    auth.revoke_own_token.set_default(Ok(()));
 
     let p = s.projects();
     p.list_projects.set_default(Ok(w.projects.clone()));
@@ -724,27 +729,53 @@ impl IAuthenticationService for SlowAuthentication {
         self.inner.list_tokens(caller, page)
     }
 
-    fn token_issue_choices(
-        &self,
-        caller: &Caller,
-    ) -> impl Future<Output = Result<TokenIssueChoices, BusinessError>> + Send {
-        self.inner.token_issue_choices(caller)
-    }
-
-    fn issue_token(
-        &self,
-        caller: &Caller,
-        input: &TokenIssueInput,
-    ) -> impl Future<Output = Result<TokenSecret, BusinessError>> + Send {
-        self.inner.issue_token(caller, input)
-    }
-
     fn revoke_token(
         &self,
         caller: &Caller,
         token_id: u32,
     ) -> impl Future<Output = Result<TokenView, BusinessError>> + Send {
         self.inner.revoke_token(caller, token_id)
+    }
+
+    fn authorize(
+        &self,
+        caller: &Caller,
+        input: &AuthorizeInput,
+    ) -> impl Future<Output = Result<AuthorizeOutcome, BusinessError>> + Send {
+        self.inner.authorize(caller, input)
+    }
+
+    fn consent(
+        &self,
+        caller: &Caller,
+        input: &AuthorizeInput,
+    ) -> impl Future<Output = Result<ConsentOutcome, BusinessError>> + Send {
+        self.inner.consent(caller, input)
+    }
+
+    fn exchange_code(
+        &self,
+        input: &CodeExchangeInput,
+    ) -> impl Future<Output = Result<IssuedToken, BusinessError>> + Send {
+        self.inner.exchange_code(input)
+    }
+
+    fn refresh(
+        &self,
+        input: &RefreshInput,
+    ) -> impl Future<Output = Result<IssuedToken, BusinessError>> + Send {
+        self.inner.refresh(input)
+    }
+
+    fn me(&self, caller: &Caller) -> impl Future<Output = Result<MeView, BusinessError>> + Send {
+        self.inner.me(caller)
+    }
+
+    fn revoke_own_token(
+        &self,
+        caller: &Caller,
+    ) -> impl Future<Output = Result<(), BusinessError>> + Send {
+        self.inner.revoke_own_token(caller)
     }
 }
 
@@ -820,7 +851,7 @@ pub fn assert_no_store_absent(response: &Resp, what: &str) {
             .headers_all("cache-control")
             .iter()
             .any(|value| value.to_ascii_lowercase().contains("no-store")),
-        "{what}: Cache-Control no-store only on the token secret"
+        "{what}: Cache-Control no-store only on the login pages and the token endpoint"
     );
 }
 

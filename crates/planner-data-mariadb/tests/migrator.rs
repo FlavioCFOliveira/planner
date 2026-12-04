@@ -182,13 +182,15 @@ async fn initial_setup_runs_the_migrations_and_records_migration_rows() {
     )
     .await;
     assert_eq!(baselines, 0);
-    // Migration 1 created every central table besides the two bookkeeping tables.
+    // The migrations created every central table besides the two bookkeeping tables:
+    // migration 1 seven, migration 2 dropped `token_grants` and added `refresh_credentials`
+    // and `auth_codes` (database-schema.md, Central migration 2).
     let tables = scalar(
         &mut root,
         "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = 'planner'",
     )
     .await;
-    assert_eq!(tables, 9);
+    assert_eq!(tables, 10);
 }
 
 #[tokio::test]
@@ -199,43 +201,106 @@ async fn central_run_resumed_after_each_step_ends_at_the_uninterrupted_schema() 
         central_dump(&set).await
     };
     let central = SchemaTarget::Central;
-    let steps = u16::try_from(CENTRAL_CATALOGUE[0].steps.len()).expect("fits");
-    for k in 0..=steps {
-        // Variant a: stop after k steps; variant b (DDL and GRANT steps): also run the statement
-        // of step k without its counter update, as a crash between the two would leave it.
-        let variants: &[bool] = if k < steps { &[false, true] } else { &[false] };
-        for &statement_ran in variants {
-            let set = TestMariaDb::fresh_set().await;
-            let config = config(&set);
-            let first = migrator(&config);
-            first
-                .bootstrap(UtcDateTime::now())
-                .await
-                .expect("bootstrap");
-            run_steps(&first, &central, 1, 0, k).await;
-            first.close().await.expect("close");
-            if statement_ran {
-                run_statement_only(&set, &central, &CENTRAL_CATALOGUE[0].steps[usize::from(k)])
-                    .await;
-            }
+    for migration in CENTRAL_CATALOGUE {
+        let number = migration.number;
+        let index = usize::from(number - 1);
+        let steps = u16::try_from(migration.steps.len()).expect("fits");
+        for k in 0..=steps {
+            // Variant a: stop after k steps; variant b (DDL and GRANT steps): also run the
+            // statement of step k without its counter update, as a crash between the two would
+            // leave it. A DML step runs with its counter update in one transaction (D20).
+            let crash_leaves_statement =
+                k < steps && !matches!(migration.steps[usize::from(k)], Step::Dml { .. });
+            let variants: &[bool] = if crash_leaves_statement {
+                &[false, true]
+            } else {
+                &[false]
+            };
+            for &statement_ran in variants {
+                let set = TestMariaDb::fresh_set().await;
+                let config = config(&set);
+                let first = migrator(&config);
+                first
+                    .bootstrap(UtcDateTime::now())
+                    .await
+                    .expect("bootstrap");
+                for earlier in 1..number {
+                    finish_migration(&first, &central, earlier, 0).await;
+                }
+                run_steps(&first, &central, number, 0, k).await;
+                first.close().await.expect("close");
+                if statement_ran {
+                    run_statement_only(&set, &central, &migration.steps[usize::from(k)]).await;
+                }
 
-            let second = migrator(&config);
-            let schema = versioned(&second, &central).await;
-            assert_eq!((schema.version, schema.step), (0, k));
-            assert_eq!(schema.history[0].status, MigrationStatus::Running);
-            finish_migration(&second, &central, 1, k).await;
-            let schema = versioned(&second, &central).await;
-            assert_eq!((schema.version, schema.step), (1, 0));
-            assert_eq!(schema.history[0].attempts, 2);
-            assert_eq!(schema.history[0].status, MigrationStatus::Applied);
-            second.close().await.expect("close");
-            assert_eq!(
-                central_dump(&set).await,
-                reference,
-                "resumed at step {k} (statement ran: {statement_ran})"
-            );
+                let second = migrator(&config);
+                let schema = versioned(&second, &central).await;
+                assert_eq!((schema.version, schema.step), (number - 1, k));
+                assert_eq!(schema.history[index].status, MigrationStatus::Running);
+                finish_migration(&second, &central, number, k).await;
+                let schema = versioned(&second, &central).await;
+                assert_eq!((schema.version, schema.step), (number, 0));
+                assert_eq!(schema.history[index].attempts, 2);
+                assert_eq!(schema.history[index].status, MigrationStatus::Applied);
+                migrate_from(&second, &central, number).await;
+                second.close().await.expect("close");
+                assert_eq!(
+                    central_dump(&set).await,
+                    reference,
+                    "migration {number} resumed at step {k} (statement ran: {statement_ran})"
+                );
+            }
         }
     }
+}
+
+/// Central migration 2 `cli_login` on a database at version 1 holding a token with a grant:
+/// the token is revoked, filled with `kind` `login`, `refresheddt` = `access_expiresdt` =
+/// `issueddt`, and `token_grants` is gone (database-schema.md, Central migration 2; D29).
+#[tokio::test]
+async fn migration_2_revokes_the_tokens_issued_with_grants() {
+    let set = TestMariaDb::fresh_set().await;
+    let migrator = migrator(&config(&set));
+    let central = SchemaTarget::Central;
+    migrator
+        .bootstrap(UtcDateTime::now())
+        .await
+        .expect("bootstrap");
+    finish_migration(&migrator, &central, 1, 0).await;
+    let mut root = root(&set).await;
+    for sql in [
+        "INSERT INTO planner.users (id, idp_subject) VALUES (1, 'u')",
+        "INSERT INTO planner.projects (id, name, state) VALUES (1, 'p', 'active')",
+        "INSERT INTO planner.tokens (id, user_id, secret_hash, deviceid, issueddt, expiresdt) \
+         VALUES (1, 1, UNHEX(SHA2('t', 256)), 'AbCdEfGhIjKlMnOpQrStUv12', \
+         '2026-01-01 00:00:00', '2026-02-01 00:00:00')",
+        "INSERT INTO planner.token_grants (token_id, project_id, level) VALUES (1, 1, 'read')",
+    ] {
+        exec(&mut root, sql).await;
+    }
+    finish_migration(&migrator, &central, 2, 0).await;
+    let schema = versioned(&migrator, &central).await;
+    assert_eq!((schema.version, schema.step), (2, 0));
+    assert_eq!(
+        scalar(
+            &mut root,
+            "SELECT COUNT(*) FROM planner.tokens WHERE id = 1 AND revoked = 1 \
+             AND kind = 'login' AND refresheddt = issueddt AND access_expiresdt = issueddt \
+             AND access_hash = UNHEX(SHA2('t', 256))",
+        )
+        .await,
+        1
+    );
+    assert_eq!(
+        scalar(
+            &mut root,
+            "SELECT COUNT(*) FROM information_schema.TABLES \
+             WHERE TABLE_SCHEMA = 'planner' AND TABLE_NAME = 'token_grants'",
+        )
+        .await,
+        0
+    );
+    migrator.close().await.expect("close");
 }
 
 #[tokio::test]
@@ -620,7 +685,14 @@ async fn checksum_is_the_same_for_two_runtime_account_names() {
     let grants = table_grants(&mut root, "planner", "zz_other_runtime").await;
     let default_grants = table_grants(&mut root, "planner", &set.runtime.user).await;
     exec(&mut root, "DROP USER 'zz_other_runtime'@'%'").await;
-    assert_eq!(grants.len(), 8, "{grants:#?}");
+    // Eight tables of migration 1, two of migration 2, and the grant on `token_grants`, which
+    // `DROP TABLE` leaves in `mysql.tables_priv` (TOQ-048, observed on MariaDB 11.8): a
+    // leftover naming a table that no longer exists.
+    assert_eq!(grants.len(), 10, "{grants:#?}");
+    assert!(
+        grants.iter().any(|g| g.starts_with("token_grants|")),
+        "{grants:#?}"
+    );
     assert_eq!(default_grants, Vec::<String>::new());
     let checksums = |history: &[planner_data::migrator::MigrationHistoryRow]| {
         history.iter().map(|row| row.checksum).collect::<Vec<_>>()
