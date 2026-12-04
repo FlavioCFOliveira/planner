@@ -1,7 +1,7 @@
 ---
 title: Database schema
 status: draft
-last-reviewed: 2026-12-03
+last-reviewed: 2026-12-04
 related: [domain-model.md, data-integrity-and-concurrency.md, architecture.md, security.md, open-questions.md, ../functional-spec/multi-project.md, ../functional-spec/overview.md]
 ---
 
@@ -655,3 +655,5 @@ Consulted 2026-11-23. Documentation pages describe current releases. Version-spe
 | S130 | Rust standard library 1.100.1, `impl Ord for str`, consulted 2026-12-03: "Strings are ordered lexicographically by their byte values. This orders Unicode code points based on their positions in the code charts.": <https://doc.rust-lang.org/std/primitive.str.html#impl-Ord-for-str> |
 | S131 | MDN browser-compat-data, `mdn/browser-compat-data` `main` (package version 8.1.12), consulted 2026-12-04, `css/properties/mask-image.json`, `mask-repeat.json`, `mask-position.json`, `mask-size.json`: unprefixed support from Chrome 120, Edge 120, Firefox 53, Safari 15.4 for each of the four properties: <https://github.com/mdn/browser-compat-data/tree/main/css/properties>; MDN page: <https://developer.mozilla.org/docs/Web/CSS/Reference/Properties/mask-image> |
 | S132 | W3C, Scalable Vector Graphics (SVG) 2, <https://www.w3.org/TR/SVG2/styling.html>, consulted 2026-12-04 (document date not shown in the retrieved content), §6.6 "Presentation attributes": "Presentation attributes contribute to the author level of the cascade, followed by all other author-level style sheets, and have specificity 0." |
+| S133 | reqwest 0.13.5 documentation, `redirect::Policy`, consulted 2026-12-04: `Policy::none` "Create a `Policy` that does not follow any redirect."; default: "The default value will catch redirect loops, and has a maximum of 10 redirects it will follow in a chain before returning an error.": <https://docs.rs/reqwest/0.13.5/reqwest/redirect/struct.Policy.html> |
+| S134 | crates.io API, consulted 2026-12-04: `option-ext` 0.2.0, licence `MPL-2.0`: <https://crates.io/api/v1/crates/option-ext/0.2.0>; dependencies of `dirs-sys` 0.5.0 (`option-ext` ^0.2.0, normal, all targets): <https://crates.io/api/v1/crates/dirs-sys/0.5.0/dependencies>; dependencies of `directories` 6.0.0 (`dirs-sys` ^0.5.0): <https://crates.io/api/v1/crates/directories/6.0.0/dependencies>. cargo-deny `[licenses]` configuration, `exceptions` ("meant to allow additional licenses only for particular crates"; entries select the crate by PackageSpec, `allow` "the exact same as the general `allow` field"; example `{ allow = ["CDDL-1.0"], crate = "inferno" }`), consulted 2026-12-04: <https://embarkstudios.github.io/cargo-deny/checks/licenses/cfg.html>. Local test, 2026-12-04, by the technical writer, cargo-deny 0.22.0, `cargo deny --offline check licenses` on the workspace's `Cargo.lock`: with the committed `deny.toml`, `error[rejected]` for `option-ext v0.2.0`; with the exception added, `licenses ok`. |

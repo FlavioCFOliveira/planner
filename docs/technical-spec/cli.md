@@ -1,7 +1,7 @@
 ---
 title: CLI
 status: draft
-last-reviewed: 2026-12-02
+last-reviewed: 2026-12-04
 related: [web-api.md, security.md, architecture.md, ../functional-spec/cli.md, ../functional-spec/cli-authentication.md]
 ---
 
@@ -57,13 +57,33 @@ List commands accept `--after`, `--limit` and `--order` and return the API's `{"
 
 - `--help` on any command: text, one line of purpose, then arguments with types and defaults. No examples longer than one line.
 - `planner schema` prints one JSON document: for each command, its path (`["wi","create"]`), purpose, arguments (name, type, required, default, allowed values, repeatable), the output shape, and the problem `code` values it can return ([web-api.md](web-api.md#business-rule-codes)). It needs no server and no credentials. It is generated from the clap definition [S32] plus a static table of codes, so it cannot drift from the parser. (Generation method: B.)
+- `planner --version` prints `{"version": "<semver>"}` on stdout and exits 0: every output of the CLI is JSON (C4). `--help` alone stays text. (U, 2026-12-04, rmp #133)
 
 ## Output
 
 | Stream | Content | By |
 |--------|---------|----|
 | stdout | On success, exactly one JSON value: the API response body, unchanged; on a 204 with no body ([web-api.md](web-api.md#decisions) W8), `{}`. | U (stream: B; 204: U, 2026-12-02) |
-| stderr | On failure, exactly one JSON object: the problem details from the server, unchanged, or for local failures an object of the same shape with a CLI `code` (`USAGE`, `NETWORK`, `CONFIG_UNREADABLE`, `CONFIG_PERMISSIONS`, `IO_ERROR`, `INSECURE_URL`). | U (stream: B; local codes: B) |
+| stderr | On failure, exactly one JSON object: the problem details from the server, unchanged; a [synthesized problem](#non-problem-failure-responses) when a failure response's body is not one; or, for a local failure, a local problem. | U (stream: B) |
+
+Local problem: `{"title", "status", "detail", "code"}`. `status` holds the process exit code of [Exit codes](#exit-codes), not an HTTP status: a local failure has none. Rejected: an HTTP-like status; omitting `status`. (U, 2026-12-04, rmp #133)
+
+| Local `code` | Exit | By |
+|--------------|------|----|
+| `USAGE` | 2 | B |
+| `INSECURE_URL` | 2 | B |
+| `TOKEN_MISSING` | 3 | U (2026-12-04, rmp #132) |
+| `NETWORK` | 7 | B |
+| `CONFIG_UNREADABLE` | 8 | B |
+| `CONFIG_PERMISSIONS` | 8 | B |
+| `IO_ERROR` | 8 | B |
+| `SERVER_URL_MISSING` | 8 | U (2026-12-04, rmp #129) |
+
+`TOKEN_MISSING` is the code the server returns for a request without a token ([web-api.md](web-api.md#status-mapping)); the CLI uses the same code. When it occurs: [Configuration and credentials](#configuration-and-credentials).
+
+### Non-problem failure responses
+
+A non-2xx response whose body is not a problem object (for example an HTML page from a proxy) is replaced on stderr by a synthesized problem: `status` the HTTP status, `title` its reason phrase, `code` `NETWORK`; the exit code follows the HTTP status ([Exit codes](#exit-codes)). Rejected: a new `UPSTREAM_ERROR` code. (U, 2026-12-04, rmp #132)
 
 Date-times are printed as the API returns them, in UTC with `Z` (FR-PLT-007).
 
@@ -72,15 +92,15 @@ Date-times are printed as the API returns them, in UTC with `Z` (FR-PLT-007).
 | Code | Meaning | From |
 |------|---------|------|
 | 0 | Success | 2xx |
-| 2 | Usage: invalid arguments, or the server refused the input | parse error; 400, 413, 422 |
+| 2 | Usage: invalid arguments, or the server refused the input | parse error; server URL that does not parse; 400, 413, 422, any other 4xx |
 | 3 | Authentication | 401; no token configured |
 | 4 | Permission | 403 |
 | 5 | Not found | 404 |
 | 6 | Business rule or conflict | 409 |
-| 7 | Network or server | connection failure, timeout, 408, 429, 5xx (including 503) |
-| 8 | Local failure: configuration unreadable or invalid, file permissions too open or not settable, local I/O error | CLI |
+| 7 | Network or server | connection failure, timeout, 408, 429, 5xx (including 503), 1xx, 3xx, any other status |
+| 8 | Local failure: configuration unreadable or invalid, no server URL configured, file permissions too open or not settable, local I/O error | CLI |
 
-Mapping of 400/422 to 2 and of 429 to 7: B. Mapping of 413 to 2 and of 408 and 503 to 7: U (2026-12-01). Exit code 8: U. A non-`https`, non-loopback server URL is a usage error (2, `INSECURE_URL`) (B).
+Mapping of 400/422 to 2 and of 429 to 7: B. Mapping of 413 to 2 and of 408 and 503 to 7: U (2026-12-01). Exit code 8: U. A non-`https`, non-loopback server URL is a usage error (2, `INSECURE_URL`) (B). Statuses the table does not name: any other 4xx → 2; 1xx, 3xx and any other status → 7 (U, 2026-12-04, rmp #132). A 3xx reaches this mapping because the CLI follows no redirect ([Configuration and credentials](#configuration-and-credentials), Transport).
 
 ## Configuration and credentials
 
@@ -91,5 +111,7 @@ Mapping of 400/422 to 2 and of 429 to 7: B. Mapping of 413 to 2 and of 408 and 5
 | Contents | `server_url`, `device_id`, `token`. | U |
 | `DEVICE-ID` | 24 characters from `[A-Za-z0-9]`, drawn with the operating system's CSPRNG (FR-AUTH-013), generated when the CLI runs and finds none, and written to the file (FR-AUTH-012); an existing value is reused (FR-AUTH-021). Never `GUI` (FR-AUTH-016; the pattern excludes it). | U |
 | Overrides | `PLANNER_TOKEN` replaces `token`; `PLANNER_SERVER_URL` replaces `server_url`. The `DEVICE-ID` has no override. | U |
-| Transport | Every request sends `Authorization: Bearer` and `X-Device-Id` ([security.md](security.md#cli-tokens)). The server URL MUST be `https`, except that `http` is accepted when the host is `127.0.0.1`, `::1` or `localhost`. | U |
+| Missing values | No token in the file and no `PLANNER_TOKEN`: exit 3, `TOKEN_MISSING`. No server URL in the file and no `PLANNER_SERVER_URL`: exit 8, `SERVER_URL_MISSING`. Rejected: `CONFIG_UNREADABLE` for a missing server URL. | U (2026-12-04, rmp #129, #132) |
+| Transport | Every request sends `Authorization: Bearer` and `X-Device-Id` ([security.md](security.md#cli-tokens)). The server URL MUST be `https`, except that `http` is accepted when the host is `127.0.0.1`, `::1` or `localhost`. A server URL that fails this scheme and host policy: exit 2, `INSECURE_URL`; one that is not a URL at all: exit 2, `USAGE`. Rejected: `CONFIG_UNREADABLE` for either. | U (URL refusals: U, 2026-12-04, rmp #132) |
+| Redirects | Not followed: `reqwest` `redirect::Policy::none()` ("does not follow any redirect" [S133]; the default follows up to 10 [S133]). A redirect is never part of `/api/v1`, and following one could carry the token to another origin. A 3xx is a failure ([Exit codes](#exit-codes)). | Implemented in `planner-cli` `client.rs`, rmp #132; recorded by U, 2026-12-04 |
 | Secrets | The token never appears in output, errors or `planner schema`. | B |
