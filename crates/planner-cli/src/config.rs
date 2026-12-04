@@ -3,7 +3,8 @@
 //! docs/technical-spec/cli.md#configuration-and-credentials: `config.toml` in
 //! `ProjectDirs::from("", "", "planner")?.config_dir()`, with the keys `server_url`,
 //! `device_id` and `token`. Linux and macOS: directory 0700, file 0600, and a file readable by
-//! group or others is refused. `PLANNER_TOKEN` and `PLANNER_SERVER_URL` override the file; the
+//! group or others is refused. Windows: an owner-only protected DACL (`acl_windows`), and a
+//! file whose DACL grants anyone else access is refused. `PLANNER_TOKEN` and `PLANNER_SERVER_URL` override the file; the
 //! `DEVICE-ID` has no override. Every refusal is exit 8.
 
 use std::fs::{self, File, OpenOptions};
@@ -284,7 +285,13 @@ fn check_owner_only(handle: &File, path: &Path) -> Result<(), CliError> {
     Ok(())
 }
 
-#[cfg(not(unix))]
+/// Refuses a configuration file whose DACL grants access to anyone else (cli.md, Protection).
+#[cfg(windows)]
+fn check_owner_only(_handle: &File, path: &Path) -> Result<(), CliError> {
+    crate::acl_windows::verify_owner_only(path)
+}
+
+#[cfg(not(any(unix, windows)))]
 fn check_owner_only(_handle: &File, _path: &Path) -> Result<(), CliError> {
     Ok(())
 }
@@ -306,7 +313,14 @@ fn create_owner_only_dir(dir: &Path) -> Result<(), CliError> {
     })
 }
 
-#[cfg(not(unix))]
+/// Creates `dir` (and missing parents) and sets its owner-only protected DACL.
+#[cfg(windows)]
+fn create_owner_only_dir(dir: &Path) -> Result<(), CliError> {
+    fs::create_dir_all(dir).map_err(|e| write_error(dir, &e))?;
+    crate::acl_windows::protect_dir(dir)
+}
+
+#[cfg(not(any(unix, windows)))]
 fn create_owner_only_dir(dir: &Path) -> Result<(), CliError> {
     fs::create_dir_all(dir).map_err(|e| write_error(dir, &e))
 }
@@ -321,6 +335,10 @@ fn write_owner_only(path: &Path, bytes: &[u8]) -> Result<(), CliError> {
         options.mode(0o600);
     }
     let mut handle = options.open(path).map_err(|e| write_error(path, &e))?;
+    // The file inherits the directory's owner-only entry; its own protected DACL is set
+    // before any byte is written, and the rename keeps it.
+    #[cfg(windows)]
+    crate::acl_windows::protect_file(path)?;
     handle
         .write_all(bytes)
         .and_then(|()| handle.sync_all())
