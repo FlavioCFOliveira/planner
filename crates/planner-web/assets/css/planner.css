@@ -258,6 +258,23 @@
   margin-inline: auto;
 }
 
+/* Tabler's nav-overflow toggle: tabler.min.js injects its default moreIcon as an inline svg
+   in .nav-overflow-icon; it is hidden and the span draws the dots icon as a mask, with the box
+   of Tabler's .nav-overflow-icon .icon rule and the toggle's colour (A15, Overflow icon). */
+.nav-overflow-icon svg {
+  display: none;
+}
+
+.nav-overflow-icon {
+  width: var(--tblr-nav-link-icon-width, var(--tblr-nav-overflow-icon-size));
+  height: var(--tblr-nav-link-icon-height, var(--tblr-nav-overflow-icon-size));
+  background-color: currentColor;
+  mask-image: url("vendor/tabler-icons/icon-dots.svg");
+  mask-repeat: no-repeat;
+  mask-position: center;
+  mask-size: contain;
+}
+
 .ti-alert-circle {
   mask-image: url("vendor/tabler-icons/icon-alert-circle.svg");
 }
