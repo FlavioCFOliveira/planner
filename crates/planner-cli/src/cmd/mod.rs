@@ -63,9 +63,15 @@ pub enum Command {
     /// The project audit log.
     #[command(subcommand)]
     Audit(audit::AuditCommand),
+    /// Users: name to display and photo.
+    #[command(subcommand)]
+    User(user::UserCommand),
     /// The DEVICE-ID of this device.
     #[command(name = "device-id", subcommand)]
     DeviceId(device_id::DeviceIdCommand),
+    /// Local configuration: server URL and token.
+    #[command(subcommand)]
+    Config(config::ConfigCommand),
 }
 
 /// Runs a parsed command.
@@ -81,7 +87,9 @@ pub fn run(command: Command) -> Result<Exit, CliError> {
         Command::Board(verb) => board::run(verb, &Context::load()?),
         Command::Gantt(verb) => gantt::run(verb, &Context::load()?),
         Command::Audit(verb) => audit::run(verb, &Context::load()?),
+        Command::User(verb) => user::run(verb, &Context::load()?),
         Command::DeviceId(verb) => device_id::run(&verb, &Context::load()?),
+        Command::Config(verb) => config::run(verb, &mut Context::load()?),
     }
 }
 
