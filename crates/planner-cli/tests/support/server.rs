@@ -175,6 +175,18 @@ impl TestServer {
         }
     }
 
+    /// The path of the server's log (JSON lines); removed when the server is dropped.
+    #[must_use]
+    pub fn log_path(&self) -> &Path {
+        &self.log
+    }
+
+    /// The process id of the server.
+    #[must_use]
+    pub fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
     /// The server's log (JSON lines), for failure messages.
     #[must_use]
     pub fn log_text(&self) -> String {
