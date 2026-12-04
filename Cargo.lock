@@ -3047,6 +3047,7 @@ name = "planner-cli"
 version = "0.1.0"
 dependencies = [
  "assert_cmd",
+ "base64 0.22.1",
  "clap",
  "directories",
  "planner-api-types",
@@ -3055,6 +3056,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "tokio",
  "toml",
  "windows-sys 0.61.2",
