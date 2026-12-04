@@ -659,14 +659,19 @@ fn replace_all(haystack: &[u8], needle: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// `input` with every `plnr_` followed by one or more base64url characters replaced by
-/// [`REDACTED`], or `None` when there is none.
+/// The shortest base64url run after `plnr_` that is redacted as token-shaped. A credential
+/// carries 43 characters after its type (security.md, Credentials); a shorter run, such as the
+/// bare type prefix `plnr_st_` that the CLI's own guidance names, is no secret and is kept.
+const MIN_TOKEN_RUN: usize = 8;
+
+/// `input` with every `plnr_` followed by at least [`MIN_TOKEN_RUN`] base64url characters
+/// replaced by [`REDACTED`], or `None` when there is none.
 fn redact_token_runs(input: &[u8]) -> Option<Vec<u8>> {
     let is_b64url = |b: u8| b.is_ascii_alphanumeric() || b == b'-' || b == b'_';
     let token_len_at = |i: usize| -> Option<usize> {
         let rest = input[i..].strip_prefix(TOKEN_PREFIX)?;
         let run = rest.iter().take_while(|&&b| is_b64url(b)).count();
-        (run > 0).then_some(TOKEN_PREFIX.len() + run)
+        (run >= MIN_TOKEN_RUN).then_some(TOKEN_PREFIX.len() + run)
     };
     let first = (0..input.len()).find_map(|i| token_len_at(i).map(|len| (i, len)))?;
     let mut out = Vec::with_capacity(input.len());
@@ -817,6 +822,17 @@ mod tests {
     fn scrub_leaves_clean_text_borrowed() {
         let input = b"{\"detail\":\"plnr_ alone is not a token\"}";
         assert!(matches!(scrub(input), Cow::Borrowed(_)));
+    }
+
+    /// The bare type prefix in the CLI's own guidance is kept; a token-shaped run is not
+    /// (rmp #204: the `TOKEN_INVALID` detail read "not a setup token ([REDACTED]...)").
+    #[test]
+    fn a_type_prefix_alone_is_kept_and_a_token_run_redacted() {
+        let input = b"{\"detail\":\"not a setup token (plnr_st_...)\"}";
+        assert!(matches!(scrub(input), Cow::Borrowed(_)));
+        let scrubbed = scrub(b"x plnr_st_abcdefgh y plnr_abcdefgh z");
+        assert_eq!(&*scrubbed, b"x [REDACTED] y [REDACTED] z");
+        assert_eq!(&*scrub(b"plnr_st_abcd"), b"plnr_st_abcd");
     }
 
     #[test]
