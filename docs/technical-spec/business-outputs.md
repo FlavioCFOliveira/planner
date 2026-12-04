@@ -1,8 +1,8 @@
 ---
 title: Business output types
 status: draft
-last-reviewed: 2026-12-01
-related: [layered-architecture.md, domain-model.md, web-api.md, security.md, open-questions.md, ../functional-spec/project-views.md, ../functional-spec/actors-and-roles.md, ../functional-spec/users-and-identity.md, ../functional-spec/cli-authentication.md]
+last-reviewed: 2026-12-03
+related: [layered-architecture.md, domain-model.md, database-schema.md, architecture.md, web-api.md, security.md, open-questions.md, ../functional-spec/project-views.md, ../functional-spec/actors-and-roles.md, ../functional-spec/users-and-identity.md, ../functional-spec/cli-authentication.md]
 ---
 
 # Business output types
@@ -28,7 +28,7 @@ pub struct UserSearchResult { pub items: Vec<UserRef>, pub more: bool }
 
 | Type | Field | Content | Source |
 |------|-------|---------|--------|
-| `ResultPage` | `items`, `next` | One keyset page; `next` is the last key of a full page, `None` on a shorter page. Distinct from `planner_data::Page`, which the presentation layer cannot name. Every list output is a `ResultPage`, except the board read, the Gantt view model, the user searches, the token issue choices, the filter options and the tag options. | [web-api.md](web-api.md#pagination) W3; [layered-architecture.md](layered-architecture.md#dependency-rules) |
+| `ResultPage` | `items`, `next` | One keyset page; `next` is the last key of a full page, `None` on a shorter page. Distinct from `planner_data::Page`, which the presentation layer cannot name. Every list output is a `ResultPage`, except the board read, the Gantt view model, the Work Item tree, the user searches, the token issue choices, the filter options, the tag options and the project switcher. | [web-api.md](web-api.md#pagination) W3; [layered-architecture.md](layered-architecture.md#dependency-rules) |
 | `UserRef` | `id` | The user `id`. | FR-IDN-025, FR-IDN-026 |
 | | `display` | `displayname`, else `name`; `None` when the profile has neither, which means the user has no name: the WEBSITE renders `User #<id>` (LA32), the WEB API and the CLI return the absent value. | FR-IDN-021, FR-IDN-023, FR-IDN-030, FR-IDN-031; [web-api.md](web-api.md#representation) Users |
 | `UserSearchResult` | `items`, `more` | The first 20 matches in order (a user without a name ordered as `User #<id>`); `more` when a 21st exists. Serves the project search and the administrator search. | FR-ACC-019, FR-ACC-020, FR-ACC-021; [web-api.md](web-api.md#user-search) |
@@ -40,6 +40,7 @@ pub struct CallerContext   { pub user: UserRef, pub is_admin: bool, pub csrf_tok
 pub struct ProjectContext  { pub name: ProjectName, pub role: Option<Role>,
                              pub can_write: bool, pub can_manage_settings: bool }
 pub struct ReadableProject { pub name: ProjectName, pub role: Option<Role> }
+pub struct ProjectSwitcher { pub projects: Vec<ReadableProject>, pub current: Option<ProjectName> }
 pub struct ProjectMember   { pub user: UserRef, pub role: Role }
 ```
 
@@ -51,7 +52,10 @@ pub struct ProjectMember   { pub user: UserRef, pub role: Role }
 | | `csrf_token` | The session's synchronizer token, base64url, for the forms and the `hx-headers:inherited` attribute. Returned by the Authentication unit with the session `Caller`. | [security.md](security.md#csrf) step 2 |
 | `ProjectContext` | `name`, `role` | The project of the page, by name, and the caller's role; `None` for an administrator without a role. | FR-ACC-002, FR-ACC-006; [web-api.md](web-api.md#decisions) W6 |
 | | `can_write`, `can_manage_settings` | Flags ([below](#rights-and-state-flags)). | LA29 |
-| `ReadableProject` | `name`, `role` | Item of the project list: the projects the caller can read ([security.md](security.md#authorisation)). Paged as `ResultPage<ReadableProject, ProjectId>`; for an administrator it is every project, which the administrator project page also uses. | FR-PRJ-001, FR-ACC-006, FR-ACC-007 |
+| `ReadableProject` | `name`, `role` | A project the caller can read ([security.md](security.md#authorisation)); for an administrator, every project. Paged by `list_projects` as `ResultPage<ReadableProject, ProjectName>`, by name, for `/api/v1/projects` and the administrator project page ([web-api.md](web-api.md#project-listing)); listed by `ProjectSwitcher`. Both take the readable projects from one business function, which sorts them by name. (U, 2026-12-03; administrator page: B, coordinator, 2026-12-03) | FR-PRJ-001, FR-ACC-006, FR-ACC-007 |
+| `ProjectSwitcher` | `projects` | The caller's project list, unpaged, ordered by name: sorted by the business layer as `str`, which Rust orders lexicographically by byte values, that is by code point [S130]; names are ASCII (FR-PRJ-005) and unique (FR-PRJ-006), so this is FR-PRJ-011's order with no tie. Feeds the switcher and the project list page. | FR-PRJ-011, FR-PRJ-012, FR-PRJ-018 |
+| | `current` | `remembered` when it parses as a `ProjectName` and names an item of `projects`; otherwise the first item's name; `None` when `projects` is empty. | FR-PRJ-016 |
+| | (operation) | `IProjectService::project_switcher(caller, remembered: Option<&str>)`, called once per full WEBSITE page. `remembered`: the page's project on a project page, otherwise the raw [remembered-project cookie](security.md#remembered-project-cookie). Session callers only; a token `Caller` is refused with 403 `FORBIDDEN` (FR-PRJ-023, FR-AUTH-024). Reads what `list_projects` reads: the caller's role rows and the active projects. | FR-PRJ-015…018, FR-PRJ-023; B (coordinator, 2026-12-03) |
 | `ProjectMember` | `user`, `role` | Item of the member list, `ResultPage<ProjectMember, ProjectRoleId>`. | FR-ACC-001, FR-ACC-009, FR-IDN-026 |
 
 ## Work Items and comments
@@ -142,10 +146,10 @@ pub struct GanttRelease { pub id: ReleaseId, pub name: Name200,
 
 | Field | Set when | Value | Source |
 |-------|----------|-------|--------|
-| `rows` | a Work Item selected by the Sprint and Release filters has at least one bar or marker | one row per such Work Item, by ascending `id`; no row for any other | FR-VIEW-006, FR-VIEW-015 |
+| `rows` | a Work Item selected by the Sprint and Release filters has at least one bar or marker | one row per such Work Item, by ascending `id`; no row for any other. A Sprint or Release filter that matches nothing returns no rows (U, 2026-12-02). | FR-VIEW-006, FR-VIEW-015 |
 | `GanttRow::plan` | `planstart` and `planend` are both set | `planstart` to `planend` | FR-VIEW-004, FR-VIEW-014 |
 | `GanttRow::plan_marker` | exactly one of them is set | that date | FR-VIEW-011 |
-| `GanttRow::history` | open, with `starteddt` | `starteddt` to the current UTC date, `open = true` | FR-VIEW-012, FR-VIEW-014 |
+| `GanttRow::history` | open, with `starteddt` | `starteddt` to the current UTC date, `open = true`; `inverted` when the date of `starteddt` is after the current UTC date (FR-VIEW-014 by date; U, 2026-12-02) | FR-VIEW-012, FR-VIEW-014 |
 | `GanttRow::history` | closed, with `starteddt` | `starteddt` to `closeddt`, `open = false` | FR-VIEW-005, FR-VIEW-014 |
 | `GanttRow::history` | open or closed, without `starteddt` | `None` | FR-VIEW-012, FR-VIEW-013 |
 | `GanttRow::close_marker` | closed, without `starteddt` | the date of `closeddt` | FR-VIEW-013 |
@@ -155,6 +159,36 @@ pub struct GanttRelease { pub id: ReleaseId, pub name: Name200,
 | `axis` | at least one row, Sprint or Release is drawn | `start` = the earliest drawn date; `days` = the number of days from `start` to the latest drawn date, both included; an open history bar draws the current UTC date | FR-VIEW-016 |
 | `axis` | nothing is drawn | `None`: the page shows "Nothing to show for these filters" and no axis | FR-VIEW-018 |
 | `GanttAxis::month_labels` | for each first day of a month within the axis | its offset and date | FR-VIEW-016 |
+
+## Work Item tree
+
+The Work Item tree of the project Overview page (FR-VIEW-019…027, BR-VIEW-001, BR-VIEW-002). (U, 2026-12-03; rmp #196) Built by the Views unit ([layered-architecture.md](layered-architecture.md#business-units)), operation `IViewService::work_item_tree(caller, project)`; WEBSITE only, no `/api/v1` resource ([web-api.md](web-api.md#decisions) W5).
+
+```rust
+pub struct WorkItemTree     { pub roots: Vec<WorkItemTreeNode>, pub no_parent: Vec<WorkItemTreeNode> }
+pub struct WorkItemTreeNode { pub id: WorkItemId, pub kind: WorkItemKind, pub title: Title,
+                              pub depth: u8, pub progress: Option<TaskProgress> }
+pub struct TaskProgress     { pub closed: u32, pub total: u32 }   // 0 ≤ closed ≤ total, total ≥ 1
+```
+
+| Field | Content | Source |
+|-------|---------|--------|
+| `roots` | The root nodes, each followed by its subtree in pre-order: first every open Epic by ascending `id`, then every open Defect, Refactoring and Spike together by ascending `id`. | FR-VIEW-021, FR-VIEW-022 items 1–2, FR-VIEW-023 |
+| `no_parent` | The nodes of the "No parent" group, each followed by its subtree in pre-order: every open Feature, User Story and Task without a parent, by ascending `id`. Empty: the page shows no group. | FR-VIEW-022 item 3 |
+| Subtree | Below a node, a node for each open child by ascending `id`, recursively. Closed Work Items and Issues are never nodes. | FR-VIEW-021, FR-VIEW-023, BR-VIEW-001 |
+| `depth` | 0 for each root node and for each top node of `no_parent`; a child's `depth` is its parent's + 1. A node has a child node exactly when the next node of the same list has `depth` + 1. | FR-VIEW-023 |
+| `title` | The Work Item's `title`; the node links to the Work Item from `id`. | FR-VIEW-024 |
+| `progress` | `Some` when the Work Item has at least one descendant Task at any depth, open or closed: `total` = their number, `closed` = those closed. `None` otherwise, so always for a Task. The group itself carries none. | FR-VIEW-025, BR-VIEW-002 |
+| Empty tree | `roots` and `no_parent` both empty: the page shows "No open Work Items" in place of the tree. | FR-VIEW-027 |
+
+Build, in the Views unit, from the rows of `IWorkItemRepository::list_outline` ([layered-architecture.md](layered-architecture.md#work-item-outline)): every non-Issue Work Item, open and closed, in ascending `id`, read once with a plain read after the read permission check.
+
+1. Parent lookup: binary search of a parent `id` in the ascending rows.
+2. Progress: for each Task row, walk its parent chain to the top and add 1 to `total` of every ancestor, and to `closed` too when the Task is closed. The chain has at most 3 links (`ck_work_items_hierarchy`, [database-schema.md](database-schema.md#project-database-planner_project)), so the pass is linear in the rows. Closed rows are read for this step: a closed Task, or a closed User Story holding Tasks, still counts for its open ancestors (FR-VIEW-025).
+3. Children: each open row with a parent becomes a child of that parent, in ascending `id`. The parent is open (BR-VIEW-001) and present: one statement reads one consistent snapshot ([S95](database-schema.md#sources)), in which `fk_work_items_parent` holds and a parent is never an Issue.
+4. Lists: `roots` and `no_parent` by the rules above, each node followed by its subtree in pre-order.
+
+Rejected: a `WITH RECURSIVE` query counting each Task once per ancestor, plus a second query for the open nodes. Two statements instead of one, the same rows scanned, and the tree still assembled in Rust from a flat list. At NFR-PERF-005 the single read returns at most 10,000 rows.
 
 ## Audit entries
 
@@ -193,7 +227,7 @@ pub struct AdminUserView { pub user: UserRef, pub is_admin: bool, pub is_deactiv
                            pub can_grant_admin: bool, pub can_remove_admin: bool }
 ```
 
-User list: `ResultPage<AdminUserView, UserId>` (FR-ACC-007, FR-ACC-013, FR-IDN-010, FR-IDN-015). Project list: `ResultPage<ReadableProject, ProjectId>` ([above](#caller-and-projects)). The initial `owner` of a new project is picked from a `UserSearchResult` (FR-ACC-015, FR-ACC-021). A profile, the caller's own or another user's, is a `ProfileView` ([below](#users-and-profiles)).
+User list: `ResultPage<AdminUserView, UserId>` (FR-ACC-007, FR-ACC-013, FR-IDN-010, FR-IDN-015). Administrator project page: `ResultPage<ReadableProject, ProjectName>` ([above](#caller-and-projects)). The initial `owner` of a new project is picked from a `UserSearchResult` (FR-ACC-015, FR-ACC-021). A profile, the caller's own or another user's, is a `ProfileView` ([below](#users-and-profiles)).
 
 ## Users and profiles
 

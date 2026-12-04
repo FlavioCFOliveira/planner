@@ -11,7 +11,7 @@ mod support_repo;
 use planner_data::capabilities::{
     ICreateRepository, IDeleteRepository, IReadRepository, IUpdateRepository,
 };
-use planner_data::error::ForeignKeyKind;
+use planner_data::error::{DataError, ForeignKeyKind};
 use planner_data::page::{LockMode, Order, PageRequest};
 use planner_data::repositories::{BlockingFilter, IBlockingRepository};
 use planner_data_mariadb::repositories::project::{BlockingRepository, WorkItemRepository};
@@ -19,13 +19,33 @@ use planner_data_mariadb::validation::RULE_LIMIT;
 use planner_domain::entities::{Blocking, BlockingKey};
 use planner_domain::enums::WorkItemKind;
 use planner_domain::ids::WorkItemId;
+use planner_domain::values::ProjectName;
+use std::time::{Duration, Instant};
+
 use support_repo::{
-    Env, MEDIUMINT_MAX, assert_fk, assert_invalid, assert_other, assert_unique, create_work_item,
-    database, dt, set_auto_increment,
+    Env, MEDIUMINT_MAX, assert_fk, assert_invalid, assert_other, assert_retryable, assert_unique,
+    create_work_item, database, dt, set_auto_increment,
 };
 
 fn link(from: WorkItemId, to: WorkItemId) -> Blocking {
     Blocking::new((from, WorkItemKind::Issue), to).expect("valid link")
+}
+
+/// `lock_is_reachable` (shared) in a transaction of its own, rolled back.
+async fn reachable(
+    env: &Env,
+    repo: &BlockingRepository,
+    p: &ProjectName,
+    from: WorkItemId,
+    to: WorkItemId,
+) -> bool {
+    let mut tx = env.begin().await;
+    let found = repo
+        .lock_is_reachable(&mut tx, p, from, to, LockMode::Shared)
+        .await
+        .expect("reachable");
+    env.rollback(tx).await;
+    found
 }
 
 fn key(from: WorkItemId, to: WorkItemId) -> BlockingKey {
@@ -94,26 +114,22 @@ async fn read_create_delete_and_reachability() {
     );
 
     // Reachability along blocker → blocked, paths of one or more links.
-    assert!(repo.is_reachable(None, &p, wa, wb).await.expect("wa→wb"));
-    assert!(repo.is_reachable(None, &p, wa, wc).await.expect("wa→wb→wc"));
-    assert!(!repo.is_reachable(None, &p, wc, wa).await.expect("wc↛wa"));
-    assert!(!repo.is_reachable(None, &p, wb, wa).await.expect("wb↛wa"));
-    assert!(!repo.is_reachable(None, &p, wa, wd).await.expect("wa↛wd"));
+    assert!(reachable(&env, &repo, &p, wa, wb).await);
+    assert!(reachable(&env, &repo, &p, wa, wc).await);
+    assert!(!reachable(&env, &repo, &p, wc, wa).await);
+    assert!(!reachable(&env, &repo, &p, wb, wa).await);
+    assert!(!reachable(&env, &repo, &p, wa, wd).await);
     // FR-WI-023 checks wa new link blocker → blocked with is_reachable(blocked, blocker):
     // wb → wa would close A→B→A, wc → wa would close A→B→C→A, wd → wa closes nothing.
-    assert!(repo.is_reachable(None, &p, wa, wb).await.expect("A→B→A"));
-    assert!(repo.is_reachable(None, &p, wa, wc).await.expect("A→B→C→A"));
-    assert!(!repo.is_reachable(None, &p, wa, wd).await.expect("no cycle"));
+    assert!(reachable(&env, &repo, &p, wa, wb).await);
+    assert!(reachable(&env, &repo, &p, wa, wc).await);
+    assert!(!reachable(&env, &repo, &p, wa, wd).await);
     // On wa stored cycle the recursion still ends.
     repo.create(None, &p, &link(wc, wa)).await.expect("wc→wa");
-    assert!(
-        repo.is_reachable(None, &p, wa, wa)
-            .await
-            .expect("cycle wa→wa")
-    );
-    assert!(repo.is_reachable(None, &p, wc, wb).await.expect("wc→wa→wb"));
-    assert!(!repo.is_reachable(None, &p, wa, wd).await.expect("wa↛wd"));
-    assert!(!repo.is_reachable(None, &p, wd, wd).await.expect("wd↛wd"));
+    assert!(reachable(&env, &repo, &p, wa, wa).await);
+    assert!(reachable(&env, &repo, &p, wc, wb).await);
+    assert!(!reachable(&env, &repo, &p, wa, wd).await);
+    assert!(!reachable(&env, &repo, &p, wd, wd).await);
 
     // Pages on the composite key, involving filter.
     let all = BlockingFilter::default();
@@ -259,7 +275,7 @@ async fn locking_reads_and_transactions() {
         .await
         .expect("link in tx");
     assert!(
-        repo.is_reachable(Some(&mut tx), &p, i1, i2)
+        repo.lock_is_reachable(&mut tx, &p, i1, i2, LockMode::Shared)
             .await
             .expect("reachable")
     );
@@ -269,12 +285,7 @@ async fn locking_reads_and_transactions() {
             .expect("delete")
     );
     env.rollback(tx).await;
-    assert!(
-        !repo
-            .is_reachable(None, &p, i1, i2)
-            .await
-            .expect("rolled back")
-    );
+    assert!(!reachable(&env, &repo, &p, i1, i2).await);
     assert!(
         repo.exists(None, &p, &key(i3, blocked))
             .await
@@ -292,11 +303,7 @@ async fn locking_reads_and_transactions() {
         repo.get(None, &p, &key(big1, big2)).await.expect("get"),
         Some(link(big1, big2))
     );
-    assert!(
-        repo.is_reachable(None, &p, big1, big2)
-            .await
-            .expect("reachable")
-    );
+    assert!(reachable(&env, &repo, &p, big1, big2).await);
     let mut tx = env.begin().await;
     assert_eq!(
         repo.lock_open_blockers(&mut tx, &p, big2, LockMode::Shared)
@@ -305,4 +312,63 @@ async fn locking_reads_and_transactions() {
         [big1]
     );
     env.rollback(tx).await;
+}
+
+/// L7 (task #186): `lock_is_reachable`, run after a consistent read opened the transaction's snapshot and a
+/// concurrent commit changed the answer, never returns the snapshot's answer, in either mode:
+/// it returns the current answer, or `Retryable` when `innodb_snapshot_isolation` refuses a
+/// locking read of a record newer than the snapshot (1020), which re-runs the transaction
+/// (L4). Run as the first statement of a transaction, it returns the current answer and keeps
+/// the links it followed locked, so deleting one waits for the lock (1205 after the 5 s
+/// `innodb_lock_wait_timeout`, DA8 → Retryable).
+#[tokio::test]
+async fn lock_is_reachable_never_reads_the_snapshot_and_locks_the_path() {
+    let (env, p) = Env::project().await;
+    let repo = BlockingRepository::new(env.pool.clone());
+    let wa = create_work_item(&env, &p, WorkItemKind::Issue).await;
+    let wb = create_work_item(&env, &p, WorkItemKind::Issue).await;
+    let wc = create_work_item(&env, &p, WorkItemKind::Issue).await;
+    repo.create(None, &p, &link(wa, wb)).await.expect("wa→wb");
+
+    for mode in [LockMode::Shared, LockMode::Exclusive] {
+        let mut tx = env.begin().await;
+        assert!(
+            !repo
+                .exists(Some(&mut tx), &p, &key(wb, wc))
+                .await
+                .expect("exists")
+        );
+        repo.create(None, &p, &link(wb, wc)).await.expect("wb→wc");
+        assert!(
+            !repo
+                .exists(Some(&mut tx), &p, &key(wb, wc))
+                .await
+                .expect("exists"),
+            "the snapshot predates the link"
+        );
+        let after_snapshot = repo.lock_is_reachable(&mut tx, &p, wa, wc, mode).await;
+        eprintln!("lock_is_reachable {mode:?} after the snapshot: {after_snapshot:?}");
+        assert!(
+            matches!(after_snapshot, Ok(true) | Err(DataError::Retryable)),
+            "{mode:?}: {after_snapshot:?}"
+        );
+        env.rollback(tx).await;
+
+        let mut tx = env.begin().await;
+        assert!(
+            repo.lock_is_reachable(&mut tx, &p, wa, wc, mode)
+                .await
+                .expect("reachable"),
+            "{mode:?}: the committed link is seen"
+        );
+        let started = Instant::now();
+        assert_retryable(repo.delete(None, &p, &key(wb, wc)).await);
+        assert!(
+            started.elapsed() >= Duration::from_secs(4),
+            "{mode:?}: the delete waited for the lock ({:?})",
+            started.elapsed()
+        );
+        env.rollback(tx).await;
+        assert!(repo.delete(None, &p, &key(wb, wc)).await.expect("delete"));
+    }
 }

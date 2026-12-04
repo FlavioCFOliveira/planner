@@ -8,7 +8,8 @@
 //! (security.md CSRF step 2: `DELETE` is checked by the `X-CSRF-Token` header only, since htmx
 //! sends the values of a `DELETE` in the URL), on markup that escaped from a text
 //! field, on a date-time without the `UTC` marker (FR-PLT-007, FR-PLT-008, LA31), and on a
-//! construct the SE7 policy forbids (security.md, Templates and scripts).
+//! construct the SE7 policy forbids (security.md, Templates and scripts), a `style` attribute
+//! with a value that is not typed included.
 
 use std::fmt::Write as _;
 
@@ -265,9 +266,55 @@ fn check_token(input: &Handle, csrf: &str, out: &mut Vec<String>) {
     }
 }
 
-/// SE7: no inline script, no event handler, no `style`, no `hx-on`, no `js:` or `javascript:`
-/// value, no `hx-trigger` event filter; a script element is an empty one with `src`. Markup
-/// that escaped from a text field fails here: the payload opens an inline `<script>`.
+/// True when `value` is a typed value of a `style` attribute (security.md SE7, `style`
+/// attribute values): a number or percentage (`42`, `42%`, `1.5rem`), a `Color` (`#RRGGBB`,
+/// FR-TAG-013), or the server-built photo URL of a user id (`url(/users/<id>/photo)`).
+fn typed_style_value(value: &str) -> bool {
+    let number = |v: &str| {
+        let digits = v.trim_end_matches(|c: char| c.is_ascii_alphabetic() || c == '%');
+        let unit = &v[digits.len()..];
+        !digits.is_empty()
+            && digits.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+            && matches!(unit, "" | "%" | "px" | "rem" | "em")
+    };
+    let color = |v: &str| {
+        v.len() == 7 && v.starts_with('#') && v[1..].bytes().all(|b| b.is_ascii_hexdigit())
+    };
+    let photo = |v: &str| {
+        v.strip_prefix("url(/users/")
+            .and_then(|rest| rest.strip_suffix("/photo)"))
+            .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+    };
+    number(value) || color(value) || photo(value)
+}
+
+/// The declarations of a `style` attribute that do not take a typed value, or whose property
+/// is not a plain CSS property name (custom properties and vendor prefixes included).
+fn untyped_declarations(style: &str) -> Vec<String> {
+    style
+        .split(';')
+        .map(str::trim)
+        .filter(|d| !d.is_empty())
+        .filter(|declaration| {
+            let Some((property, value)) = declaration.split_once(':') else {
+                return true;
+            };
+            let property = property.trim();
+            property.is_empty()
+                || property.starts_with('-')
+                || !property
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b == b'-')
+                || !typed_style_value(value.trim())
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
+/// SE7: no inline script, no event handler, no `hx-on`, no `js:` or `javascript:` value, no
+/// `hx-trigger` event filter, and a `style` attribute only with typed values (security.md SE7,
+/// `style` attribute values); a script element is an empty one with `src`. Markup that escaped
+/// from a text field fails here: the payload opens an inline `<script>`.
 fn se7_rule(dom: &Dom, out: &mut Vec<String>) {
     walk(dom.root(), &mut |n| {
         let Some(name) = tag(n) else { return };
@@ -279,8 +326,13 @@ fn se7_rule(dom: &Dom, out: &mut Vec<String>) {
         }
         for (key, value) in attrs(n) {
             let lower = value.trim().to_ascii_lowercase();
-            if key == "style"
-                || key.starts_with("on")
+            if key == "style" {
+                for declaration in untyped_declarations(&value) {
+                    out.push(format!("<{name}> style declaration {declaration:?}"));
+                }
+                continue;
+            }
+            if key.starts_with("on")
                 || key.starts_with("hx-on")
                 || lower.starts_with("js:")
                 || lower.starts_with("javascript:")

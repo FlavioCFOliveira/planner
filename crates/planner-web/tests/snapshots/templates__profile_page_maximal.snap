@@ -3,53 +3,142 @@ source: crates/planner-web/tests/templates.rs
 expression: "html::normalise(&out)"
 ---
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-bs-theme="dark">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="csrf-token" content="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<meta name="htmx-config" content="includeIndicatorCSS:false">
-<title>&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé - planner</title><link rel="stylesheet" href="/static/planner.HASH.css"><script src="/static/htmx-4.0.2.min.HASH.js" defer></script><script src="/static/Sortable-1.15.7.min.HASH.js" defer></script><script src="/static/planner.HASH.js" defer></script></head>
+<meta name="htmx-config" content="includeIndicatorCSS:false,defaultSettleDelay:0">
+<title>&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé - planner</title><link rel="stylesheet" href="/static/tabler-1.8.0.min.HASH.css"><link rel="stylesheet" href="/static/planner.HASH.css"><script src="/static/htmx-4.0.2.min.HASH.js" defer></script><script src="/static/Sortable-1.15.7.min.HASH.js" defer></script><script src="/static/tabler-1.8.0.min.HASH.js" defer></script><script src="/static/planner.HASH.js" defer></script></head>
 <body hx-headers:inherited='{"X-CSRF-Token": "dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM"}'>
-<header class="site-header">
-<a class="brand" href="/">planner</a><nav class="nav-admin" aria-label="Administration">
-<ul class="nav">
-<li><a href="/admin/projects">Projects</a></li>
-<li><a href="/admin/users">Users</a></li>
-<li><a href="/admin/audit">Audit log</a></li>
-</ul>
-</nav><nav class="nav-user" aria-label="Account">
-<ul class="nav">
-<li><a href="/profile">Profile</a></li>
-<li><a href="/tokens">CLI tokens</a></li>
-</ul>
-</nav><span class="caller"><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></span>
-<form method="post" action="/auth/logout">
+<a href="#content" class="visually-hidden-focusable skip-link">Skip to main content</a>
+<div class="page">
+<header class="navbar navbar-expand-md d-print-none">
+<div class="container-xl">
+<button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar-menu" aria-controls="navbar-menu" aria-expanded="false" aria-label="Toggle primary navigation">
+<span class="navbar-toggler-icon"></span>
+</button>
+<div class="navbar-brand navbar-brand-autodark pe-0 pe-md-3">
+<a href="/">planner</a>
+</div>
+<div class="navbar-nav flex-row order-md-last"><div class="nav-item dropdown me-3">
+<a href="#" class="nav-link dropdown-toggle" data-bs-toggle="dropdown" aria-label="Switch project" aria-expanded="false"><span class="nav-link-icon"><span class="icon ti ti-folders" aria-hidden="true"></span></span><span class="nav-link-title">px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z</span></a>
+<div class="dropdown-menu dropdown-menu-end dropdown-menu-scrollable"><a class="dropdown-item active" aria-current="true" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z">px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z</a><a class="dropdown-item" href="/projects/demo">demo</a><div class="dropdown-divider"></div><a class="dropdown-item" href="/projects">All projects</a>
+</div>
+</div><div class="nav-item dropdown"><a href="#" class="nav-link d-flex lh-1 p-0 px-2" data-bs-toggle="dropdown" aria-label="Open user menu">
+<span class="avatar avatar-sm"><span class="icon ti ti-user" aria-hidden="true"></span></span>
+<div class="d-none d-xl-block ps-2">
+<div><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></div><div class="mt-1 small text-secondary">Administrator</div></div>
+</a>
+<div class="dropdown-menu dropdown-menu-end dropdown-menu-arrow">
+<a class="dropdown-item" href="/profile"><span class="icon ti ti-user dropdown-item-icon" aria-hidden="true"></span>Profile</a>
+<a class="dropdown-item" href="/tokens"><span class="icon ti ti-key dropdown-item-icon" aria-hidden="true"></span>CLI tokens</a>
+<div class="dropdown-divider"></div>
+<form novalidate method="post" action="/auth/logout">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<button type="submit" class="link">Sign out</button>
+<button type="submit" class="dropdown-item"><span class="icon ti ti-logout dropdown-item-icon" aria-hidden="true"></span>Sign out</button>
 </form>
-</header><main>
-<div id="errors" aria-live="polite"></div><h1>&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</h1><section class="profile">
-<dl>
-<dt>Name</dt>
-<dd>&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</dd>
-<dt>E-mail</dt>
-<dd>&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</dd>
-<dt>Display name</dt>
-<dd>&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</dd>
-</dl>
-<p class="toolbar"><button type="button" class="secondary" hx-get="/admin/users/16777215/edit" hx-target="closest .profile" hx-swap="outerHTML">Edit</button></p>
-</section><section class="photo">
-<h2>Photo</h2><p><img src="/users/9/photo" alt="Photo" width="128" height="128"></p><form hx-put="/admin/users/16777215/photo" enctype="multipart/form-data" hx-target="closest .photo" hx-swap="outerHTML">
+</div>
+</div>
+</div>
+</div>
+</header>
+<div class="navbar-expand-md">
+<div class="collapse navbar-collapse" id="navbar-menu">
+<div class="navbar">
+<div class="container-xl">
+<div class="row flex-column flex-md-row flex-fill align-items-center">
+<div class="col">
+<nav aria-label="Primary" class="nav-overflow" data-bs-toggle="nav-overflow">
+<ul class="navbar-nav"></ul>
+</nav>
+</div><div class="col col-md-auto">
+<div class="navbar-side">
+<ul class="navbar-nav">
+<li class="nav-item dropdown">
+<a class="nav-link dropdown-toggle" href="#" data-bs-toggle="dropdown" data-bs-auto-close="outside" role="button" aria-haspopup="true" aria-expanded="false"><span class="nav-link-icon"><span class="icon ti ti-shield-lock" aria-hidden="true"></span></span><span class="nav-link-title">Administration</span></a>
+<div class="dropdown-menu dropdown-menu-end">
+<a class="dropdown-item" href="/admin/projects">Projects</a>
+<a class="dropdown-item" href="/admin/users">Users</a>
+<a class="dropdown-item" href="/admin/audit">Audit log</a>
+</div>
+</li>
+</ul>
+</div>
+</div></div>
+</div>
+</div>
+</div>
+</div>
+<div class="page-wrapper">
+<main id="content" class="d-flex flex-column flex-fill"><div class="page-header d-print-none">
+<div class="container-xl">
+<div class="row g-2 align-items-center">
+<div class="col">
+<div class="page-pretitle">Profile</div>
+<h1 class="page-title">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</h1>
+</div>
+</div>
+</div>
+</div><div class="page-body">
+<div class="container-xl">
+<div id="errors" tabindex="-1"></div><div class="row g-3">
+<div class="col-lg-7"><section class="card mb-3 profile">
+<div class="card-header">
+<h2 class="card-title">Profile</h2>
+<div class="card-actions">
+<button type="button" class="btn btn-sm" hx-get="/admin/users/16777215/edit" hx-target="closest .profile" hx-swap="outerHTML"><span class="icon ti ti-pencil" aria-hidden="true"></span>Edit</button>
+</div>
+</div>
+<div class="card-body">
+<div class="datagrid">
+<div class="datagrid-item"><div class="datagrid-title">Name</div><div class="datagrid-content">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</div></div>
+<div class="datagrid-item"><div class="datagrid-title">E-mail</div><div class="datagrid-content">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</div></div>
+<div class="datagrid-item"><div class="datagrid-title">Display name</div><div class="datagrid-content">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</div></div>
+</div>
+</div>
+</section></div>
+<div class="col-lg-5"><section class="card mb-3 photo">
+<div class="card-header">
+<h2 class="card-title">Photo</h2>
+</div>
+<div class="card-body">
+<div class="row align-items-center g-3">
+<div class="col-auto"><span class="avatar avatar-xl" style="background-image: url(/users/9/photo)" role="img" aria-label="Photo"></span></div>
+<div class="col">
+<form novalidate hx-put="/admin/users/16777215/photo" enctype="multipart/form-data" hx-target="closest .photo" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<label for="photo-file-9">New photo</label>
-<input type="file" id="photo-file-9" name="photo">
-<button type="submit">Upload</button>
-</form><details class="confirm">
-<summary>Remove photo</summary>
-<form hx-delete="/admin/users/16777215/photo" hx-target="closest .photo" hx-swap="outerHTML">
-<button type="submit" class="danger">Remove</button>
+<label class="form-label" for="photo-file-9">New photo</label>
+<div class="input-group">
+<input type="file" class="form-control" id="photo-file-9" name="photo">
+<button type="submit" class="btn"><span class="icon ti ti-upload" aria-hidden="true"></span>Upload</button>
+</div>
 </form>
-</details></section></main>
+</div><div class="col-auto"><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-photo-9">Remove photo</button>
+<div class="modal modal-blur fade" id="delete-photo-9" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-photo-9-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-status bg-danger"></div>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-photo-9-title">Remove the photo?</h3>
+<div class="text-secondary">The photo is deleted.</div>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/admin/users/16777215/photo" hx-target="closest .photo" hx-swap="outerHTML">Remove</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></div></div></div>
+</section></div>
+</div></div>
+</div>
+</main>
+</div>
+</div>
 </body>
 </html>

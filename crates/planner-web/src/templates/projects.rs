@@ -2,47 +2,55 @@
 //! (FR-PRJ-001, FR-PRJ-010, FR-ACC-001, FR-ACC-009, FR-ACC-014, FR-ACC-019…021; web-api.md W7).
 //!
 //! The structs borrow the business outputs as the services return them (LA28): pages take the
-//! `&CallerContext` of the layout and, inside a project, the `&ProjectContext` of the project
+//! `&PageCaller` of the layout and, inside a project, the `&ProjectContext` of the project
 //! navigation. Settings controls render only when `ProjectContext::can_manage_settings` allows
 //! (LA29). A fragment with a form carries the session's `csrf_token` (security.md CSRF step 2).
 
 use askama::Template;
 use planner_business_contracts::dto::{
-    CallerContext, ProjectContext, ProjectMember, ReadableProject, ResultPage, UserSearchResult,
+    ProjectContext, ProjectMember, ReadableProject, ResultPage, UserSearchResult, WorkItemTree,
 };
 use planner_domain::entities::ProjectSettings;
-use planner_domain::ids::{ProjectId, ProjectRoleId};
+use planner_domain::ids::ProjectRoleId;
 
-/// `projects.html`: the projects the caller can read, with the caller's role, for `/` and
-/// `/projects` (FR-PRJ-001, FR-ACC-006).
+use super::layout::PageCaller;
+
+/// `projects.html`: the project list page, for `/projects` and for `/` without a current
+/// project: the caller's project list with the caller's role, in name order, unpaged; "No
+/// projects" in place of the list when it is empty (FR-PRJ-011, FR-PRJ-012, FR-PRJ-017,
+/// FR-ACC-006).
 #[derive(Debug, Template)]
 #[template(path = "projects.html")]
 pub struct Projects<'a> {
     /// The session caller (layout).
-    pub caller: &'a CallerContext,
-    /// The first page of readable projects.
-    pub page: &'a ResultPage<ReadableProject, ProjectId>,
+    pub caller: &'a PageCaller,
+    /// The caller's project list (`ProjectSwitcher::projects`).
+    pub projects: &'a [ReadableProject],
 }
 
-/// `fragments/project_rows.html`: the rows of a following page of the project list, with the
-/// pager row (web-api.md W7 Pages); `projects.html` includes it for the first page.
+/// `fragments/project_rows.html`: the rows of the project list, which `projects.html`
+/// includes (FR-PRJ-012).
 #[derive(Debug, Template)]
 #[template(path = "fragments/project_rows.html")]
 pub struct ProjectRows<'a> {
-    /// A page of readable projects.
-    pub page: &'a ResultPage<ReadableProject, ProjectId>,
+    /// The caller's project list.
+    pub projects: &'a [ReadableProject],
 }
 
-/// `project.html`: the project page, its name and description (FR-PRJ-010).
+/// `project.html`: the project Overview page, its name and description (FR-PRJ-010), then the
+/// Work Item tree card, or "No open Work Items" when the tree is empty (FR-VIEW-019…027;
+/// architecture.md, Overview Work Item tree).
 #[derive(Debug, Template)]
 #[template(path = "project.html")]
 pub struct ProjectPage<'a> {
     /// The session caller (layout).
-    pub caller: &'a CallerContext,
+    pub caller: &'a PageCaller,
     /// The project and the caller's rights on it.
     pub project: &'a ProjectContext,
     /// The project settings: `desc`.
     pub settings: &'a ProjectSettings,
+    /// The Work Item tree.
+    pub tree: &'a WorkItemTree,
 }
 
 /// `fragments/project_desc.html`: the description block, the response to `PATCH /projects/{p}`;
@@ -75,7 +83,7 @@ pub struct ProjectDescForm<'a> {
 #[template(path = "members.html")]
 pub struct Members<'a> {
     /// The session caller (layout).
-    pub caller: &'a CallerContext,
+    pub caller: &'a PageCaller,
     /// The project and the caller's rights on it.
     pub project: &'a ProjectContext,
     /// The first page of members.

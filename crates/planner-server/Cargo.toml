@@ -25,7 +25,17 @@ planner-data-fs.workspace = true
 planner-web.workspace = true
 planner-api-types.workspace = true
 clap.workspace = true
+axum.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "signal", "time"] }
+tracing.workspace = true
+tracing-subscriber.workspace = true
+cookie = { workspace = true, features = ["private"] }
+base64.workspace = true
 
 [dev-dependencies]
 assert_cmd.workspace = true
 serde_json.workspace = true
+# The in-process test server harness of tests/support (testing.md › Integration tests).
+planner-testkit.workspace = true
+reqwest.workspace = true
+tokio = { workspace = true, features = ["sync"] }

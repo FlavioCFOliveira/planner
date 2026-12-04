@@ -21,7 +21,6 @@ use std::error::Error;
 
 use planner_data::migrator::{CatalogueKind, ISchemaMigrator, SchemaState, SchemaTarget};
 use planner_data_mariadb::migrator::SchemaMigrator;
-use planner_data_mariadb::pool::open_migration;
 use planner_domain::time::UtcDateTime;
 
 #[tokio::main(flavor = "current_thread")]
@@ -29,7 +28,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     // Only the migration connection is opened; the runtime account is used for its name in the
     // GRANT steps, and the provisioning account is not used.
     let config = support::config_from_env()?;
-    let migrator = SchemaMigrator::new(open_migration(&config).await?, &config);
+    let migrator = SchemaMigrator::new(&config);
     let result = migrate_central(&migrator).await;
     migrator.close().await?;
     result

@@ -1,6 +1,6 @@
 {
   "db_name": "MySQL",
-  "query": "SELECT g.`token_id` AS `token_id: u32` FROM `planner`.`token_grants` AS g WHERE g.`project_id` = ? ORDER BY g.`token_id` ASC",
+  "query": "SELECT g.`token_id` AS `token_id: u32` FROM `planner`.`token_grants` AS g WHERE g.`project_id` = ? ORDER BY g.`token_id` ASC FOR UPDATE",
   "describe": {
     "columns": [
       {
@@ -27,5 +27,5 @@
       false
     ]
   },
-  "hash": "ebfae90574d9b3a90344d1173880a4b795d7188523e4cff409b3d2e3783c1673"
+  "hash": "c9a60e56bfacdab13fa66ed196fd903e147b43d077b734531880e1d7149e20aa"
 }

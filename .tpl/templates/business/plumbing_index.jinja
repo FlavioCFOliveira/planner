@@ -1,0 +1,15 @@
+{#-
+  The CRUD plumbing of every table with a repository of one database (architecture.md CG7),
+  included as `internal::plumbing::<db>`: one module per table holding business/plumbing.
+  Render without --table, with --set db=central|project.
+-#}
+{%- import "_model.jinja" as model -%}
+{%- if vars.db not in ["central", "project"] %}{{ fail("render business/plumbing_index with --set db=central|project") }}{% endif -%}
+{%- set dbmodel = model.central if vars.db == "central" else model.project -%}
+{%- for t in database.tables if t.name in dbmodel %}
+
+/// `{{ t.name }}`: the capability operations of `{{ dbmodel[t.name].repository }}` ({{ dbmodel[t.name].caps }}).
+pub mod {{ t.name }} {
+    include!(concat!(env!("OUT_DIR"), "/tpl/{{ vars.db }}/plumbing/{{ t.name }}.rs"));
+}
+{%- endfor %}

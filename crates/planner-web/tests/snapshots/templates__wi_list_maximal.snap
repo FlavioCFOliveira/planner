@@ -3,169 +3,255 @@ source: crates/planner-web/tests/templates.rs
 expression: "html::normalise(&out)"
 ---
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-bs-theme="dark">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="csrf-token" content="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<meta name="htmx-config" content="includeIndicatorCSS:false">
-<title>Work Items - px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z - planner</title><link rel="stylesheet" href="/static/planner.HASH.css"><script src="/static/htmx-4.0.2.min.HASH.js" defer></script><script src="/static/Sortable-1.15.7.min.HASH.js" defer></script><script src="/static/planner.HASH.js" defer></script></head>
+<meta name="htmx-config" content="includeIndicatorCSS:false,defaultSettleDelay:0">
+<title>Work Items - px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z - planner</title><link rel="stylesheet" href="/static/tabler-1.8.0.min.HASH.css"><link rel="stylesheet" href="/static/planner.HASH.css"><script src="/static/htmx-4.0.2.min.HASH.js" defer></script><script src="/static/Sortable-1.15.7.min.HASH.js" defer></script><script src="/static/tabler-1.8.0.min.HASH.js" defer></script><script src="/static/planner.HASH.js" defer></script></head>
 <body hx-headers:inherited='{"X-CSRF-Token": "dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM"}'>
-<header class="site-header">
-<a class="brand" href="/">planner</a><nav class="nav-admin" aria-label="Administration">
-<ul class="nav">
-<li><a href="/admin/projects">Projects</a></li>
-<li><a href="/admin/users">Users</a></li>
-<li><a href="/admin/audit">Audit log</a></li>
-</ul>
-</nav><nav class="nav-user" aria-label="Account">
-<ul class="nav">
-<li><a href="/profile">Profile</a></li>
-<li><a href="/tokens">CLI tokens</a></li>
-</ul>
-</nav><span class="caller"><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></span>
-<form method="post" action="/auth/logout">
+<a href="#content" class="visually-hidden-focusable skip-link">Skip to main content</a>
+<div class="page">
+<header class="navbar navbar-expand-md d-print-none">
+<div class="container-xl">
+<button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar-menu" aria-controls="navbar-menu" aria-expanded="false" aria-label="Toggle primary navigation">
+<span class="navbar-toggler-icon"></span>
+</button>
+<div class="navbar-brand navbar-brand-autodark pe-0 pe-md-3">
+<a href="/">planner</a>
+</div>
+<div class="navbar-nav flex-row order-md-last"><div class="nav-item dropdown me-3">
+<a href="#" class="nav-link dropdown-toggle" data-bs-toggle="dropdown" aria-label="Switch project" aria-expanded="false"><span class="nav-link-icon"><span class="icon ti ti-folders" aria-hidden="true"></span></span><span class="nav-link-title">px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z</span></a>
+<div class="dropdown-menu dropdown-menu-end dropdown-menu-scrollable"><a class="dropdown-item active" aria-current="true" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z">px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z</a><a class="dropdown-item" href="/projects/demo">demo</a><div class="dropdown-divider"></div><a class="dropdown-item" href="/projects">All projects</a>
+</div>
+</div><div class="nav-item dropdown"><a href="#" class="nav-link d-flex lh-1 p-0 px-2" data-bs-toggle="dropdown" aria-label="Open user menu">
+<span class="avatar avatar-sm"><span class="icon ti ti-user" aria-hidden="true"></span></span>
+<div class="d-none d-xl-block ps-2">
+<div><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></div><div class="mt-1 small text-secondary">Administrator</div></div>
+</a>
+<div class="dropdown-menu dropdown-menu-end dropdown-menu-arrow">
+<a class="dropdown-item" href="/profile"><span class="icon ti ti-user dropdown-item-icon" aria-hidden="true"></span>Profile</a>
+<a class="dropdown-item" href="/tokens"><span class="icon ti ti-key dropdown-item-icon" aria-hidden="true"></span>CLI tokens</a>
+<div class="dropdown-divider"></div>
+<form novalidate method="post" action="/auth/logout">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<button type="submit" class="link">Sign out</button>
+<button type="submit" class="dropdown-item"><span class="icon ti ti-logout dropdown-item-icon" aria-hidden="true"></span>Sign out</button>
 </form>
-</header><nav class="nav-project" aria-label="Project">
-<ul class="nav">
-<li class="project-name"><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z">px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z</a></li>
-<li><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems">Work Items</a></li>
-<li><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/boards">Boards</a></li>
-<li><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/gantt">Gantt</a></li>
-<li><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints">Sprints</a></li>
-<li><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases">Releases</a></li>
-<li><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags">Tags</a></li>
-<li><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/audit">Audit log</a></li>
-<li><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/members">Members</a></li>
+</div>
+</div>
+</div>
+</div>
+</header>
+<div class="navbar-expand-md">
+<div class="collapse navbar-collapse" id="navbar-menu">
+<div class="navbar">
+<div class="container-xl">
+<div class="row flex-column flex-md-row flex-fill align-items-center">
+<div class="col">
+<nav aria-label="Primary" class="nav-overflow" data-bs-toggle="nav-overflow">
+<ul class="navbar-nav"><li class="nav-item">
+<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z"><span class="nav-link-icon"><span class="icon ti ti-home" aria-hidden="true"></span></span><span class="nav-link-title">Overview</span></a>
+</li>
+<li class="nav-item active">
+<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems" aria-current="page"><span class="nav-link-icon"><span class="icon ti ti-list-details" aria-hidden="true"></span></span><span class="nav-link-title">Work Items</span></a>
+</li>
+<li class="nav-item">
+<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/boards"><span class="nav-link-icon"><span class="icon ti ti-layout-kanban" aria-hidden="true"></span></span><span class="nav-link-title">Boards</span></a>
+</li>
+<li class="nav-item">
+<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/gantt"><span class="nav-link-icon"><span class="icon ti ti-chart-bar" aria-hidden="true"></span></span><span class="nav-link-title">Gantt</span></a>
+</li>
+<li class="nav-item">
+<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints"><span class="nav-link-icon"><span class="icon ti ti-run" aria-hidden="true"></span></span><span class="nav-link-title">Sprints</span></a>
+</li>
+<li class="nav-item">
+<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases"><span class="nav-link-icon"><span class="icon ti ti-package" aria-hidden="true"></span></span><span class="nav-link-title">Releases</span></a>
+</li>
+<li class="nav-item">
+<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags"><span class="nav-link-icon"><span class="icon ti ti-tags" aria-hidden="true"></span></span><span class="nav-link-title">Tags</span></a>
+</li>
+<li class="nav-item">
+<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/audit"><span class="nav-link-icon"><span class="icon ti ti-history" aria-hidden="true"></span></span><span class="nav-link-title">Audit log</span></a>
+</li>
+<li class="nav-item">
+<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/members"><span class="nav-link-icon"><span class="icon ti ti-users" aria-hidden="true"></span></span><span class="nav-link-title">Members</span></a>
+</li></ul>
+</nav>
+</div><div class="col col-md-auto">
+<div class="navbar-side">
+<ul class="navbar-nav">
+<li class="nav-item dropdown">
+<a class="nav-link dropdown-toggle" href="#" data-bs-toggle="dropdown" data-bs-auto-close="outside" role="button" aria-haspopup="true" aria-expanded="false"><span class="nav-link-icon"><span class="icon ti ti-shield-lock" aria-hidden="true"></span></span><span class="nav-link-title">Administration</span></a>
+<div class="dropdown-menu dropdown-menu-end">
+<a class="dropdown-item" href="/admin/projects">Projects</a>
+<a class="dropdown-item" href="/admin/users">Users</a>
+<a class="dropdown-item" href="/admin/audit">Audit log</a>
+</div>
+</li>
 </ul>
-</nav><main>
-<div id="errors" aria-live="polite"></div><h1>Work Items</h1>
-<form class="toolbar filters" method="get" action="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems">
-<label for="wi-filter-sprint">Sprint</label>
-<select id="wi-filter-sprint" name="sprint">
+</div>
+</div></div>
+</div>
+</div>
+</div>
+</div>
+<div class="page-wrapper">
+<main id="content" class="d-flex flex-column flex-fill"><div class="page-header d-print-none">
+<div class="container-xl">
+<div class="row g-2 align-items-center">
+<div class="col">
+<div class="page-pretitle">px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z</div>
+<h1 class="page-title">Work Items</h1>
+</div><div class="col-auto ms-auto d-print-none">
+<div class="btn-list">
+<button type="button" class="btn btn-primary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/new" hx-target="#wi-form-slot" hx-swap="innerHTML"><span class="icon ti ti-plus" aria-hidden="true"></span>New Work Item</button>
+</div>
+</div></div>
+</div>
+</div><div class="page-body">
+<div class="container-xl">
+<div id="errors" tabindex="-1"></div><form novalidate class="card card-body mb-3" method="get" action="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems">
+<div class="row g-2 align-items-end">
+<div class="col-sm-auto">
+<label class="form-label" for="wi-filter-sprint">Sprint</label>
+<select class="form-select" id="wi-filter-sprint" name="sprint">
 <option value="">Any</option><option value="3">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</option><option value="2" selected>&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</option><option value="1">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</option></select>
-<label for="wi-filter-release">Release</label>
-<select id="wi-filter-release" name="release">
+</div>
+<div class="col-sm-auto">
+<label class="form-label" for="wi-filter-release">Release</label>
+<select class="form-select" id="wi-filter-release" name="release">
 <option value="">Any</option><option value="2">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</option><option value="1" selected>&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</option></select>
-<label for="wi-filter-parent">Parent</label>
-<input type="text" id="wi-filter-parent" name="parent" inputmode="numeric" value="99">
-<button type="submit" class="secondary">Filter</button>
-</form><p class="toolbar"><button type="button" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/new" hx-target="#wi-form-slot" hx-swap="innerHTML">New Work Item</button></p>
-<div id="wi-form-slot"></div><table class="workitems">
+</div>
+<div class="col-sm-auto">
+<label class="form-label" for="wi-filter-parent">Parent</label>
+<input type="text" class="form-control" id="wi-filter-parent" name="parent" inputmode="numeric" value="99">
+</div>
+<div class="col-sm-auto">
+<button type="submit" class="btn"><span class="icon ti ti-filter" aria-hidden="true"></span>Filter</button>
+</div>
+</div>
+</form><div id="wi-form-slot"></div><div class="card">
+<div class="table-responsive">
+<table class="table table-vcenter card-table">
 <thead><tr><th>Id</th><th>Kind</th><th>Title</th><th>Parent</th><th>Sprint</th><th>Release</th><th>Planned start</th><th>Planned end</th><th>State</th><th>Closed</th></tr></thead>
 <tbody id="wi-rows"><tr>
-<td>#101</td>
-<td>task</td>
+<td class="text-secondary">#101</td>
+<td><span class="badge">task</span></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/101">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/99">#99</a> userstory</td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/65535">#65535</a></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/65535">#65535</a></td>
-<td>2026-12-20</td>
-<td>2026-12-01</td>
-<td>open</td>
-<td></td>
+<td class="text-secondary">2026-12-20</td>
+<td class="text-secondary">2026-12-01</td>
+<td><span class="badge bg-green-lt">open</span></td>
+<td class="text-secondary"></td>
 </tr><tr>
-<td>#102</td>
-<td>task</td>
+<td class="text-secondary">#102</td>
+<td><span class="badge">task</span></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/102">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/99">#99</a> userstory</td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/65535">#65535</a></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/65535">#65535</a></td>
-<td>2026-12-20</td>
-<td>2026-12-01</td>
-<td>closed</td>
-<td>2026-12-01 00:00:00 UTC</td>
+<td class="text-secondary">2026-12-20</td>
+<td class="text-secondary">2026-12-01</td>
+<td><span class="badge bg-secondary-lt">closed</span></td>
+<td class="text-secondary">2026-12-01 00:00:00 UTC</td>
 </tr><tr>
-<td>#103</td>
-<td>task</td>
+<td class="text-secondary">#103</td>
+<td><span class="badge">task</span></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/103">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/99">#99</a> userstory</td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/65535">#65535</a></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/65535">#65535</a></td>
-<td>2026-12-20</td>
-<td>2026-12-01</td>
-<td>open</td>
-<td></td>
+<td class="text-secondary">2026-12-20</td>
+<td class="text-secondary">2026-12-01</td>
+<td><span class="badge bg-green-lt">open</span></td>
+<td class="text-secondary"></td>
 </tr><tr>
-<td>#104</td>
-<td>task</td>
+<td class="text-secondary">#104</td>
+<td><span class="badge">task</span></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/104">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/99">#99</a> userstory</td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/65535">#65535</a></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/65535">#65535</a></td>
-<td>2026-12-20</td>
-<td>2026-12-01</td>
-<td>closed</td>
-<td>2026-12-01 00:00:00 UTC</td>
+<td class="text-secondary">2026-12-20</td>
+<td class="text-secondary">2026-12-01</td>
+<td><span class="badge bg-secondary-lt">closed</span></td>
+<td class="text-secondary">2026-12-01 00:00:00 UTC</td>
 </tr><tr>
-<td>#105</td>
-<td>task</td>
+<td class="text-secondary">#105</td>
+<td><span class="badge">task</span></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/105">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/99">#99</a> userstory</td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/65535">#65535</a></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/65535">#65535</a></td>
-<td>2026-12-20</td>
-<td>2026-12-01</td>
-<td>open</td>
-<td></td>
+<td class="text-secondary">2026-12-20</td>
+<td class="text-secondary">2026-12-01</td>
+<td><span class="badge bg-green-lt">open</span></td>
+<td class="text-secondary"></td>
 </tr><tr>
-<td>#106</td>
-<td>task</td>
+<td class="text-secondary">#106</td>
+<td><span class="badge">task</span></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/106">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/99">#99</a> userstory</td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/65535">#65535</a></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/65535">#65535</a></td>
-<td>2026-12-20</td>
-<td>2026-12-01</td>
-<td>closed</td>
-<td>2026-12-01 00:00:00 UTC</td>
+<td class="text-secondary">2026-12-20</td>
+<td class="text-secondary">2026-12-01</td>
+<td><span class="badge bg-secondary-lt">closed</span></td>
+<td class="text-secondary">2026-12-01 00:00:00 UTC</td>
 </tr><tr>
-<td>#107</td>
-<td>task</td>
+<td class="text-secondary">#107</td>
+<td><span class="badge">task</span></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/107">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/99">#99</a> userstory</td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/65535">#65535</a></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/65535">#65535</a></td>
-<td>2026-12-20</td>
-<td>2026-12-01</td>
-<td>open</td>
-<td></td>
+<td class="text-secondary">2026-12-20</td>
+<td class="text-secondary">2026-12-01</td>
+<td><span class="badge bg-green-lt">open</span></td>
+<td class="text-secondary"></td>
 </tr><tr>
-<td>#108</td>
-<td>task</td>
+<td class="text-secondary">#108</td>
+<td><span class="badge">task</span></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/108">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/99">#99</a> userstory</td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/65535">#65535</a></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/65535">#65535</a></td>
-<td>2026-12-20</td>
-<td>2026-12-01</td>
-<td>closed</td>
-<td>2026-12-01 00:00:00 UTC</td>
+<td class="text-secondary">2026-12-20</td>
+<td class="text-secondary">2026-12-01</td>
+<td><span class="badge bg-secondary-lt">closed</span></td>
+<td class="text-secondary">2026-12-01 00:00:00 UTC</td>
 </tr><tr>
-<td>#109</td>
-<td>task</td>
+<td class="text-secondary">#109</td>
+<td><span class="badge">task</span></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/109">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/99">#99</a> userstory</td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/65535">#65535</a></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/65535">#65535</a></td>
-<td>2026-12-20</td>
-<td>2026-12-01</td>
-<td>open</td>
-<td></td>
+<td class="text-secondary">2026-12-20</td>
+<td class="text-secondary">2026-12-01</td>
+<td><span class="badge bg-green-lt">open</span></td>
+<td class="text-secondary"></td>
 </tr><tr>
-<td>#110</td>
-<td>issue</td>
+<td class="text-secondary">#110</td>
+<td><span class="badge">issue</span></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></td>
 <td></td>
 <td></td>
 <td></td>
-<td>2026-12-20</td>
-<td>2026-12-01</td>
-<td>closed</td>
-<td>2026-12-01 00:00:00 UTC</td>
-</tr><tr class="pager"><td colspan="10"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems?sprint=2&#38;release=1&#38;parent=99" hx-vals='{"after": "110"}' hx-target="closest tr" hx-swap="outerHTML">Load more</button><span class="htmx-indicator muted"> Loading…</span></td></tr></tbody>
-</table></main>
+<td class="text-secondary">2026-12-20</td>
+<td class="text-secondary">2026-12-01</td>
+<td><span class="badge bg-secondary-lt">closed</span></td>
+<td class="text-secondary">2026-12-01 00:00:00 UTC</td>
+</tr><tr class="pager"><td colspan="10"><button type="button" class="btn btn-sm" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems?sprint=2&#38;release=1&#38;parent=99" hx-vals='{"after": "110"}' hx-target="closest tr" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator text-secondary ms-2"><span class="spinner-border spinner-border-sm" role="status"></span> Loading…</span></td></tr></tbody>
+</table>
+</div>
+</div></div>
+</div>
+</main>
+</div>
+</div>
 </body>
 </html>

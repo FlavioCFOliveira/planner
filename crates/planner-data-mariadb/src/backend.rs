@@ -18,7 +18,7 @@ impl IDataBackend for MariaDb {
     type Tx<'c> = Transaction<'c, MySql>;
 }
 
-/// Begins, commits and rolls back transactions on the runtime pool (DA1). A transaction may span
+/// Begins, commits and rolls back transactions on the runtime pool (DA1), and pings it (P9). A transaction may span
 /// any number of repositories and both kinds of database.
 #[derive(Debug, Clone)]
 pub struct DataSource {
@@ -44,5 +44,17 @@ impl IDataSource<MariaDb> for DataSource {
 
     async fn rollback(&self, tx: Transaction<'static, MySql>) -> Result<(), DataError> {
         tx.rollback().await.map_err(map_error)
+    }
+
+    /// `SELECT 1` on a connection of the runtime pool, which returns to the pool when the
+    /// statement completes. It names no table, so it is a runtime-checked query (DA3 applies
+    /// to central-database SQL). Driver errors are mapped as for every statement:
+    /// `PoolExhausted` when no connection is acquired within the timeout (DA7).
+    async fn ping(&self) -> Result<(), DataError> {
+        sqlx::query("SELECT 1")
+            .execute(self.pool.inner())
+            .await
+            .map(|_| ())
+            .map_err(map_error)
     }
 }

@@ -3,14 +3,14 @@ source: crates/planner-web/tests/templates.rs
 expression: "html::normalise(&out)"
 ---
 <tr>
-<td>#1</td>
-<td>task</td>
+<td class="text-secondary">#1</td>
+<td><span class="badge">task</span></td>
 <td><a href="/projects/demo/workitems/1">A</a></td>
 <td></td>
 <td></td>
 <td></td>
-<td></td>
-<td></td>
-<td>open</td>
-<td></td>
+<td class="text-secondary"></td>
+<td class="text-secondary"></td>
+<td><span class="badge bg-green-lt">open</span></td>
+<td class="text-secondary"></td>
 </tr>

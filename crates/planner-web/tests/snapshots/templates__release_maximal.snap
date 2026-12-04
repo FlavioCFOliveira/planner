@@ -4,19 +4,37 @@ expression: "html::normalise(&out)"
 ---
 <tr>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/2">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></td>
-<td>&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+<td class="text-secondary">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
 Second line of a long description.</td>
-<td>2026-12-31</td>
-<td><span class="muted">unreleased</span></td>
-<td class="toolbar"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/2/edit" hx-target="closest tr" hx-swap="outerHTML">Edit</button><form class="release-action" hx-post="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/2/release" hx-target="closest tr" hx-swap="outerHTML">
+<td class="text-secondary">2026-12-31</td>
+<td><span class="badge bg-secondary-lt">unreleased</span></td>
+<td>
+<div class="btn-list flex-nowrap"><button type="button" class="btn btn-sm" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/2/edit" hx-target="closest tr" hx-swap="outerHTML">Edit</button><form novalidate class="release-action" hx-post="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/2/release" hx-target="closest tr" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<label for="release-date-2">Release date</label>
-<input type="date" id="release-date-2" name="releaseddt">
-<button type="submit">Release</button>
-</form><details class="confirm">
-<summary>Delete</summary>
-<form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/2" hx-target="closest tr" hx-swap="outerHTML">
-<button type="submit" class="danger">Delete this Release</button>
-</form>
-</details></td>
+<div class="input-group input-group-sm flex-nowrap">
+<label class="input-group-text" for="release-date-2">Release date</label>
+<input type="date" class="form-control" id="release-date-2" name="releaseddt" required>
+<button type="submit" class="btn btn-primary"><span class="icon ti ti-rocket" aria-hidden="true"></span>Release</button>
+</div>
+</form><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-release-2">Delete</button>
+<div class="modal modal-blur fade" id="delete-release-2" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-release-2-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-status bg-danger"></div>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-release-2-title">Delete this Release?</h3>
+<div class="text-secondary">The Release is deleted.</div>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/2" hx-target="closest tr" hx-swap="outerHTML">Delete this Release</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></div>
+</td>
 </tr>

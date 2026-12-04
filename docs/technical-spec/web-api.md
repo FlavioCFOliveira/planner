@@ -1,7 +1,7 @@
 ---
 title: WEB API
 status: draft
-last-reviewed: 2026-12-01
+last-reviewed: 2026-12-03
 related: [architecture.md, security.md, cli.md, data-integrity-and-concurrency.md, database-schema.md, ../functional-spec/cli.md, ../functional-spec/cli-authentication.md, ../functional-spec/actors-and-roles.md]
 ---
 
@@ -17,11 +17,12 @@ REST over HTTPS (NFR-ARCH-003), JSON, under `/api/v1`. It serves the CLI and oth
 |---|----------|-----------|----|
 | W1 | Base path `/api/v1`. | A breaking change gets a new prefix; clients pinned to `v1` keep working. | U |
 | W2 | Errors are RFC 9457 problem details [S38] with two extension members: `code` (stable, machine-readable) and `requirement` (the ID the refusal enforces). | Agents branch on `code`, not on prose (NFR-USE-001). Extension members are allowed, and clients ignore those they do not know [S38 §3.2]. | U |
-| W3 | Keyset pagination by id: `?after=<id>&limit=N`. | Stable under concurrent inserts; served by primary keys ([index coverage](#index-coverage)). | U |
+| W3 | Keyset pagination by id: `?after=<id>&limit=N`. Exception: the project listing pages by project name ([Project listing](#project-listing)). | Stable under concurrent inserts; served by primary keys ([index coverage](#index-coverage)). | U (exception: U, 2026-12-03) |
 | W4 | Date-times RFC 3339 UTC with `Z`; dates `YYYY-MM-DD`; colours `#RRGGBB` upper case on output. | FR-PLT-005, NFR-DATA-001, FR-TAG-013, FR-TAG-015; [S39]. | U |
 | W5 | `/api/v1` contains exactly the operations FR-CLI-005 gives the CLI. WEBSITE-only operations (FR-CLI-006, FR-AUTH-017, FR-IDN-007) are WEBSITE routes, not API resources. | FR-AUTH-024 holds by construction: no token can reach an excluded operation. | B |
 | W6 | Projects are addressed by name in paths. | Names are unique and immutable (FR-PRJ-006, FR-PRJ-007) and are what agents know. | B |
-| W7 | The WEBSITE routes mirror the `/api/v1` resource paths without the prefix, plus the WEBSITE-only routes, as listed in [WEBSITE routes](#website-routes): pages for lists and details, create and edit forms as htmx fragments at `…/new` and `…/{id}/edit`, home `/` = the readable projects. The administrator user search (FR-ACC-021) is WEBSITE-only. | One path per resource for both interfaces; W5 keeps the WEBSITE-only operations out of `/api/v1`. | U (2026-12-01) |
+| W7 | The WEBSITE routes mirror the `/api/v1` resource paths without the prefix, plus the WEBSITE-only routes, as listed in [WEBSITE routes](#website-routes): pages for lists and details, create and edit forms as htmx fragments at `…/new` and `…/{id}/edit`, home `/` = the current project's Overview, else the project list page ([WEBSITE routes](#website-routes)). The administrator user search (FR-ACC-021) is WEBSITE-only. | One path per resource for both interfaces; W5 keeps the WEBSITE-only operations out of `/api/v1`. | U (2026-12-01; home: FR-PRJ-017, B, coordinator, 2026-12-03) |
+| W8 | `/api/v1` success statuses: a `POST` that creates a resource returns 201 with the JSON body and a `Location` header holding the new resource's `/api/v1` path (for example `/api/v1/projects/{p}/workitems/{id}`); any other operation that returns data returns 200; an operation that returns nothing (every `DELETE`, the blocking-link `PUT` and `DELETE`, the card move, the column order) returns 204 with no body. | One rule per class of operation. On a 204 the CLI still prints one JSON value ([cli.md](cli.md#output)). | U (2026-12-02) |
 
 ## Authentication
 
@@ -46,9 +47,23 @@ Every request carries `Authorization: Bearer <token>` and `X-Device-Id` ([securi
 | Aspect | Rule | By |
 |--------|------|----|
 | Parameters | `after` (an id, exclusive), `limit`, `order` (`asc` default, `desc`). With `desc`, `after` returns ids lower than it. | Parameters: U. `order`: B |
-| Limit | Default 50, maximum 200. A larger value is refused (400). | B |
+| Limit | Default 50, maximum 200. A larger value is refused by the business layer with 400 `VALIDATION_FAILED`, one `errors` entry `{"field": "limit", "code": "OUT_OF_RANGE", "requirement": "W3"}`. | Values: B. Refusal: U (2026-12-01) |
+| `order` | A value other than `asc` or `desc` is refused with 400 `VALIDATION_FAILED`, one `errors` entry `{"field": "order", "code": "MALFORMED", "requirement": "W3"}`. | U (2026-12-02) |
+| Cursor range | A central audit-log `after` above 16,777,215, the maximum of its `MEDIUMINT UNSIGNED` ids ([database-schema.md](database-schema.md#decisions) D2), is refused with 400 `VALIDATION_FAILED`, one `errors` entry `{"field": "after", "code": "OUT_OF_RANGE", "requirement": "W3"}`. | U (2026-12-02) |
 | Response | `{"items": [...], "next": <id or null>}`. `next` is the last id of a full page, `null` on a shorter page. | B |
-| Scope | Every list resource, except the Gantt view (the timeline needs every element) and user search (first 20 results and a `more` flag, FR-ACC-020). Board columns use their own cursor ([below](#board-column-pages)). | B |
+| Scope | Every list resource, except the Gantt view (the timeline needs every element) and user search (first 20 results and a `more` flag, FR-ACC-020). Board columns use their own cursor ([below](#board-column-pages)); the project listing pages by name ([below](#project-listing)). | B |
+
+### Project listing
+
+`GET /api/v1/projects` and the administrator project page `/admin/projects` list the readable projects ordered by project name, ascending, by code point (FR-PRJ-011), not by id. (`/api/v1/projects`: U, 2026-12-03, rmp #198; `/admin/projects`: B, coordinator, 2026-12-03, one order for every project listing.)
+
+| Aspect | Rule |
+|--------|------|
+| Order | The order of `ProjectSwitcher.projects` ([business-outputs.md](business-outputs.md#caller-and-projects)); `order=desc` reverses it. A token's listing holds the projects of the user's project list that its grants let it read ([security.md](security.md#authorisation)), in the same order. |
+| `after` | A project name, exclusive: the page holds the names after it in the order (before it with `desc`). It need not name an existing project, so a cursor whose project was deleted still pages correctly. A value that does not match FR-PRJ-005 is refused with 400 `VALIDATION_FAILED`, one `errors` entry `{"field": "after", "code": "MALFORMED", "requirement": "W3"}`. |
+| `limit`, `order` | As in [Pagination](#pagination). |
+| Response | `{"items": [...], "next": <name or null>}`: `next` is the last name of a full page, a JSON string, `null` on a shorter page. Names are unique and immutable (FR-PRJ-006, FR-PRJ-007), so the cursor is stable. |
+| Cost | The business layer reads the caller's role rows and every active project, as before, and sorts in memory; no index serves the order and none is needed. |
 
 ### Board column pages
 
@@ -58,45 +73,82 @@ Cards are ordered by `(position, work_item_id)` (FR-KBN-015), not by id. (U)
 - `GET /projects/{p}/boards/{id}/columns/{column_id}/cards?after=<wiid>&limit=N` returns the following page. The server reads the card `(column_id, after)` to obtain its `(position, work_item_id)` and returns the cards after it in that order (`ix_board_cards_order`). `limit` follows [Pagination](#pagination).
 - If the card named by `after` is no longer in the column, the request is refused with 409 `BOARD_CURSOR_STALE` (B); the client restarts from the first page.
 - Sprint and Release filters apply to every page.
-- `PUT /projects/{p}/boards/{id}/columns/{column_id}/order` names any subset of the column's cards in their new relative order: those cards exchange among themselves the positions they already occupy, and every other card keeps its position. A card not in the column, or a card named twice, refuses the whole request with 400 `VALIDATION_FAILED` (FR-KBN-025). The rule is the same for `/api/v1` and the WEBSITE. (U, 2026-12-01)
+- `PUT /projects/{p}/boards/{id}/columns/{column_id}/order` names any subset of the column's cards in their new relative order: the named cards take, in that order, the places in the column's order that those same cards occupied, and every other card keeps its place in the column's order. The column's positions are then renumbered `1…n` in the column's order, so the stored position of a card not named can change ([database-schema.md](database-schema.md#project-database-planner_project), `board_cards.position` growth). A card not in the column, or a card named twice, refuses the whole request with 400 `VALIDATION_FAILED` (FR-KBN-025). The rule is the same for `/api/v1` and the WEBSITE. (U, 2026-12-01; renumbering: U, 2026-12-02)
+- `POST /projects/{p}/boards/{id}/moves` MAY name a position in the target column (FR-KBN-026) with two optional members, given together or not at all, the same for `/api/v1` (JSON) and the WEBSITE (form fields):
+
+  | Member | Value | Refusal (400 `VALIDATION_FAILED`, requirement FR-KBN-026, before any lock) |
+  |--------|-------|------------------|
+  | `anchor` | The neighbour's `wiid`, an unsigned 32-bit integer like `wiid` | Given without `place`: field `place`, `REQUIRED`. Not such an integer: `/api/v1` 400 `INVALID_REQUEST` instead ([Status mapping](#status-mapping)), as for `wiid`; WEBSITE field `anchor`, `MALFORMED` ([WEBSITE form numbers](#website-form-numbers)). |
+  | `place` | `before` or `after`, exact, lower case | Given without `anchor`: field `anchor`, `REQUIRED`. Any other value: field `place`, `MALFORMED`. |
+
+  An `anchor` that names no card of the target column when the move is applied, a Work Item that does not exist included, or that names the moved card, is not refused: the card goes to the bottom of the target column (FR-KBN-026). Placement and renumbering: [data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#board-card-maintenance). `planner.js` derives the position from the drop ([WEBSITE routes](#website-routes), Board drag and drop). (`anchor`, `place` and their validation: no user decision; implemented in `6542be8`, rmp #195)
 
 ## Errors
 
-Problem members: `type` omitted (it then means `about:blank` [S38 §3.1]), `title` (HTTP reason phrase), `status`, `detail` (one human sentence), `code`, `requirement` (when a requirement applies), `request_id`, and for validation `errors`: `[{"field", "code", "requirement"}]`. The CLI maps statuses to exit codes ([cli.md](cli.md#exit-codes)). Mapping and codes: B, within the user's decision W2.
+Problem members: `type` omitted (it then means `about:blank` [S38 §3.1]), `title` (HTTP reason phrase), `status`, `detail` (one human sentence), `code`, `requirement` (when a requirement applies), `request_id`, and for validation `errors`: `[{"field", "code", "requirement"}]`. A problem the presentation layer raises itself, not from a `BusinessError` (for example `INVALID_REQUEST`, `HTTPS_REQUIRED`, `TOKEN_MISSING`, `RATE_LIMITED`, `PAYLOAD_TOO_LARGE`, `REQUEST_TIMEOUT`, `PROCESSING_TIMEOUT`, `CSRF_REJECTED`), carries no `requirement` member (U, 2026-12-02). The CLI maps statuses to exit codes ([cli.md](cli.md#exit-codes)). Mapping and codes: B, within the user's decision W2.
 
 ### Field-error codes
 
-The `code` of each `errors` entry of a `VALIDATION_FAILED` response is one of this closed set (U, 2026-12-01). `requirement` is always set: the requirement of the field's rule, or of FR-PLT-006 for a value empty after trimming. Where a value type serves several fields (`Name200`, `LongText`), the business layer cites the requirement of the field refused. The business layer emits exactly these codes (`BusinessError`); the WEBSITE derives each field's message from `code` and `requirement` ([WEBSITE routes](#website-routes), Refusals). The domain kinds are those of `planner-domain`: `ValueRule` of `ValueError` and the field-level variants of `EntityError`.
+The `code` of each `errors` entry of a `VALIDATION_FAILED` response is one of this closed set (U, 2026-12-01). `requirement` is always set: the requirement of the field's rule, or of FR-PLT-006 for a value empty after trimming, or W3 for `limit`, `order` and `after` ([Pagination](#pagination)), or DM6 for `releaseddt` at Release creation ([Resource map](#resource-map), Releases). Where a value type serves several fields (`Name200`, `LongText`), the business layer cites the requirement of the field refused. The business layer emits exactly these codes (`BusinessError`), and the presentation layer emits `MALFORMED` for the [WEBSITE form numbers](#website-form-numbers); the WEBSITE derives each field's message from `code`, `field` and `requirement` ([architecture.md](architecture.md#field-messages)). The domain kinds are those of `planner-domain`: `ValueRule` of `ValueError` and the field-level variants of `EntityError`.
 
 | `code` | Meaning | Comes from |
 |--------|---------|------------|
-| `REQUIRED` | A required value is missing, or text is empty after trimming | `ValueRule::Missing`; `EntityError::TokenWithoutGrant` (DM6) |
-| `TOO_LONG` | Longer than the type's maximum (code points, or bytes for `LongText`) | `ValueRule::TooLong` |
+| `REQUIRED` | A required value is missing, or text is empty after trimming | `ValueRule::Missing`; `EntityError::TokenWithoutGrant` (DM6); `anchor` or `place` of a card move given without the other (FR-KBN-026) |
+| `TOO_LONG` | Longer than the type's maximum (code points, or bytes for `LongText`); a photo file over 2 MiB | `ValueRule::TooLong`; the photo upload ([architecture.md](architecture.md#user-photo-storage); U, 2026-12-01), no domain kind |
 | `TOO_SHORT` | A search term shorter than 2 code points after trimming | the user searches (FR-ACC-020, FR-ACC-021); no domain kind |
-| `MALFORMED` | Not of the form the type requires (character set, pattern, colour, e-mail, date or date-time format) | `ValueRule::Malformed`; an input the business layer cannot parse in its documented format ([Representation](#representation), [WEBSITE routes](#website-routes)) |
+| `MALFORMED` | Not of the form the type requires (character set, pattern, colour, e-mail, date or date-time format) | `ValueRule::Malformed`; an input the business layer cannot parse in its documented format ([Representation](#representation), [WEBSITE routes](#website-routes)); a WEBSITE form number the presentation layer cannot parse ([WEBSITE form numbers](#website-form-numbers)); a card move `place` other than `before` or `after` (FR-KBN-026) |
 | `OUT_OF_RANGE` | A number or position outside the allowed range | `ValueRule::OutOfRange`; `EntityError::BoardColumnIndexOutOfRange` (FR-KBN-023) |
 | `END_BEFORE_START` | An end date earlier than its start date | `EntityError::SprintEndBeforeStart` (FR-SPR-017) |
 | `REPEATED` | An entry given twice in a list | `EntityError::TokenDuplicateGrant` (FR-AUTH-006); a card named twice in a reorder (FR-KBN-025) |
 | `NOT_A_PERMUTATION` | A column order that is not a permutation of the board's tag columns | `EntityError::BoardOrderNotPermutation` (FR-KBN-023) |
 | `NOT_IN_COLUMN` | A reorder names a card that is not in the column | FR-KBN-025; no domain kind |
+| `NOT_SETTABLE` | The field cannot be set by this operation | `releaseddt` in a Release `POST` or `PATCH` ([Resource map](#resource-map), Releases); no domain kind (U, 2026-12-02) |
 
 The other `EntityError` variants are not field errors: those with a code in [Business-rule codes](#business-rule-codes) map to it (409); `BoardColumnNotOnBoard` maps to `NOT_FOUND` and `TokenExpiryOutOfRange` to `INTERNAL` ([domain-model.md](domain-model.md#construction-and-change)). `ProjectInvalidTransition` and `SessionTouchBeforeCreation` arise only from system code paths, so they are defects: `INTERNAL` (500), logged at ERROR as LA22 states ([layered-architecture.md](layered-architecture.md#decisions)) (U, 2026-12-01).
 
+### WEBSITE form numbers
+
+A WEBSITE write's form field that the presentation layer parses as a number (P6), and that is neither empty nor such a number after trimming, is refused with 400 `VALIDATION_FAILED` and one `errors` entry `{field, "MALFORMED", requirement}` per such field, without calling the business layer; the entries of one request are refused together. `/api/v1` keeps 400 `INVALID_REQUEST` for the same input ([Status mapping](#status-mapping)). The `field` is the functional name the business layer uses for the same member, so the entry resolves as a business entry does ([architecture.md](architecture.md#field-to-control)); the `requirement` is that of the field's rule. (U, 2026-12-03, rmp #197; `field` and `requirement` per row: B)
+
+| Route | Form field | `field` | `requirement` |
+|-------|------------|---------|---------------|
+| `POST /projects/{p}/workitems`, `PATCH /projects/{p}/workitems/{id}` | `parent` | `parent` | FR-WI-015 |
+| same | `sprint` | `sprint` | FR-SPR-010 |
+| same | `release` | `release` | FR-REL-006 |
+| `POST /projects/{p}/members` | `user` | `user` | FR-ACC-009 |
+| `POST /admin/projects` | `owner` (repeated) | `owners` | FR-ACC-015 |
+| `POST /projects/{p}/boards`, `PATCH /projects/{p}/boards/{id}` | `tag` (repeated) | `tags` | FR-KBN-003 |
+| `POST /projects/{p}/boards/{id}/moves` | `wiid`, `from`, `to` | the same | UC-KBN-001 |
+| same | `anchor` | `anchor` | FR-KBN-026 |
+| `PUT /projects/{p}/boards/{id}/columns/{column_id}/order` | `wiid` (repeated) | `wiid` | FR-KBN-025 |
+
+Every other WEBSITE form value, dates and date-times included, is passed to the business layer as a string, which refuses it with its own field error (LA10; [WEBSITE routes](#website-routes), Request bodies).
+
 ### Status mapping
+
+A `BusinessError` takes the status this table gives its `code`, otherwise the status of its kind ([layered-architecture.md](layered-architecture.md#contracts), LA33).
 
 | Situation | Status | `code` |
 |-----------|--------|--------|
-| Malformed JSON, unknown member, bad parameter | 400 | `INVALID_REQUEST` |
-| Field rule, refused by the business layer's validation (U, 2026-11-30) | 400 | `VALIDATION_FAILED` |
+| Malformed JSON, unknown member, parameter that does not parse; on the WEBSITE, a path or query parameter that does not parse, and form fields that do not come in their pairs (`project`, `level`) | 400 | `INVALID_REQUEST` |
+| WEBSITE form field that does not parse as a number ([WEBSITE form numbers](#website-form-numbers)) | 400 | `VALIDATION_FAILED` (U, 2026-12-03) |
+| Photo over the decoder limits, `image::Limits` (FR-IDN-006; [architecture.md](architecture.md#user-photo-storage)): a refusal of the input, status fixed by the code (LA33) | 400 | `IMAGE_TOO_LARGE` (U, 2026-12-02) |
+| Login callback without `code`, with an `error` parameter, with the pre-login cookie absent, undecryptable, expired or already used, or with a `state` or `nonce` that does not match ([security.md](security.md#oidc-login)) | 400 | `AUTH_LOGIN_INVALID` (U, 2026-12-02) |
+| Field rule, refused by the business layer's validation (U, 2026-11-30), including `limit` above 200 ([Pagination](#pagination); U, 2026-12-01) | 400 | `VALIDATION_FAILED` |
 | Missing or invalid token, device mismatch (FR-AUTH-011) | 401 | `TOKEN_MISSING`, `TOKEN_INVALID`, `TOKEN_EXPIRED`, `TOKEN_REVOKED`, `DEVICE_MISMATCH` |
-| Insufficient level or role | 403 | `FORBIDDEN` |
+| Insufficient level or role; a token caller on a WEBSITE-only operation (FR-AUTH-024); any operation, read or write, platform or project, whose acting user is deactivated ([security.md](security.md#authorisation); U, 2026-12-02); a deactivated user's token gets 401 `TOKEN_REVOKED` instead, because token checks come first (FR-AUTH-029, [security.md](security.md#cli-tokens)) | 403 | `FORBIDDEN` |
+| Login of a deactivated user (FR-IDN-014; [security.md](security.md#oidc-login)) | 403 | `IDN_DEACTIVATED` (U, 2026-12-02) |
 | Token request not received over HTTPS | 403 | `HTTPS_REQUIRED` |
 | Project not visible to the caller (no `read`), or entity absent | 404 | `NOT_FOUND`. A project the caller cannot read is indistinguishable from a missing one, so project names do not leak. |
 | Business-rule refusal ([below](#business-rule-codes)) | 409 | rule code |
 | Duplicate key 1062 [S26] | 409 | code of the unique index or, for a primary key (`PRIMARY`), of the table's primary key ([below](#business-rule-codes); [layered-architecture.md](layered-architecture.md#errors)), else `DUPLICATE` |
 | FK `RESTRICT` 1451 [S26] | 409 | `SPR_HAS_ITEMS` / `REL_HAS_ITEMS` by FK name, else `IN_USE` |
 | Referenced row missing 1452 [S26] | 422 | `REFERENCE_NOT_FOUND` |
+| Request body incomplete when the 30 s timer expires (P5) | 408 | `REQUEST_TIMEOUT` (U, 2026-12-01) |
+| Request body over the route's limit (P5) | 413 | `PAYLOAD_TOO_LARGE` (U, 2026-12-01) |
 | Rate limit | 429 | `RATE_LIMITED`, with `Retry-After` [S42] |
+| Identity Provider unreachable, or its response invalid, during login, including at `GET /auth/login` ([security.md](security.md#oidc-login)) | 503 | `AUTH_IDP_UNAVAILABLE` (U, 2026-12-02) |
+| Body complete, response not ready when the 30 s timer expires (P5) | 503 | `PROCESSING_TIMEOUT`, without `Retry-After` (U, 2026-12-01) |
 | Deadlock 1213, snapshot conflict 1020 or lock wait timeout 1205 [S26], after the L4 retries | 503 | `RETRY_EXHAUSTED`, with `Retry-After: 1` |
 | No pool connection within 2 s (DA7) | 503 | `POOL_EXHAUSTED`, with `Retry-After: 1` (code: B) |
 | Auto-increment exhausted: error 167, SQLSTATE 22003 [S48] ([database-schema.md](database-schema.md#decisions) D2), reported as `DataError::IdSpaceExhausted` ([layered-architecture.md](layered-architecture.md#errors)) | 500 | `ID_SPACE_EXHAUSTED` |
@@ -149,12 +201,13 @@ The other `EntityError` variants are not field errors: those with a code in [Bus
 | FR-KBN-013, FR-KBN-014 | the `CLS_*` code of the failed rule | service |
 | FR-KBN-021 (position bound) | `KBN_POSITION_EXHAUSTED` | service ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#board-card-maintenance)) |
 | FR-ACC-002 (already a member) | `ACC_ALREADY_MEMBER` | `uq_project_roles` |
-| FR-ACC-014 | `ACC_LAST_OWNER` | service |
+| FR-ACC-014, FR-IDN-018 (deactivation of a last owner; U, 2026-12-02) | `ACC_LAST_OWNER` | service |
+| FR-ACC-016, FR-IDN-020 (removal of administrator status from, or deactivation of, the last active administrator) | `ACC_LAST_ADMIN` | service (U, 2026-12-02) |
 | FR-ACC-018 | `ACC_NO_PROFILE` | service |
+| FR-ACC-022 | `ACC_USER_DEACTIVATED` | service, under the S lock on the target user's row ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#rule-enforcement)) (U, 2026-12-02) |
 | FR-IDN-028 | `IDN_ALREADY_DEACTIVATED` | service (type check) |
 | FR-IDN-029 | `IDN_NOT_DEACTIVATED` | service (type check) |
 | FR-AUTH-028 | `AUTH_ALREADY_REVOKED` | service (type check) |
-| FR-IDN-006 (decoder limits) | `IMAGE_TOO_LARGE` | `image::Limits` ([architecture.md](architecture.md#user-photo-storage)) |
 | FR-KBN-015 (board column page cursor) | `BOARD_CURSOR_STALE` | service |
 
 A rule enforced by a PK, UNIQUE or FK constraint reports the same code whether the service refuses it or the database raises 1062, 1451 or 1452 [S26]. A rule backed by a CHECK or a column range is always refused by the service; the database refusal is a defect (`INTERNAL`, [above](#status-mapping)). Field rules that are not refusals of a state transition (for example FR-SPR-017, FR-WI-025) are `VALIDATION_FAILED` entries carrying their requirement.
@@ -165,7 +218,7 @@ Prefix `/api/v1`; `{p}` = project name. Level per FR-AUTH-018: **R** = `read`, *
 
 | Resource | Methods | Level | Role | Serves |
 |----------|---------|-------|------|--------|
-| `/projects` | GET (projects the token can read) | R | — | FR-PRJ-001 |
+| `/projects` | GET (projects the token can read, by name, [Project listing](#project-listing)) | R | — | FR-PRJ-001, FR-PRJ-011 |
 | `/projects/{p}` | GET | R | — | FR-PRJ-010 |
 | `/projects/{p}` | PATCH (`desc`) | W | `owner` | FR-PRJ-010 |
 | `/projects/{p}/members` | GET | R | — | FR-ACC-001 |
@@ -195,13 +248,19 @@ Prefix `/api/v1`; `{p}` = project name. Level per FR-AUTH-018: **R** = `read`, *
 | `/projects/{p}/boards/{id}` | GET (`sprint`, `release`): columns, each with its first page of cards | R | — | FR-KBN-004…006, FR-KBN-018 |
 | `/projects/{p}/boards/{id}/columns/{column_id}/cards` | GET (`sprint`, `release`, `after`, `limit`) | R | — | FR-KBN-015, [board column pages](#board-column-pages) |
 | `/projects/{p}/boards/{id}` | PATCH (`name`, ordered column tags), DELETE | W | `owner` | FR-KBN-003, FR-KBN-016, FR-KBN-022, FR-KBN-023 |
-| `/projects/{p}/boards/{id}/moves` | POST (`wiid`, `from`, `to` column ids) | W | — | UC-KBN-001 |
+| `/projects/{p}/boards/{id}/moves` | POST (`wiid`, `from`, `to` column ids; optional `anchor`, `place`, [board column pages](#board-column-pages)) | W | — | UC-KBN-001, FR-KBN-026 |
 | `/projects/{p}/boards/{id}/columns/{column_id}/order` | PUT (ordered `wiid` list) | W | — | FR-KBN-015 |
 | `/projects/{p}/gantt` | GET (`sprint`, `release`) | R | — | FR-VIEW-003…010 |
 | `/projects/{p}/audit` | GET (`after`, `limit`, `order`) | R | — | FR-AUD-010, FR-AUD-012 |
 | `/projects/{p}/user-search` | GET (`q`) | R | `owner` | FR-ACC-019, FR-ACC-020 ([below](#user-search)) |
 | `/users/{id}` | GET: `id` and `display` (FR-IDN-021) | any valid token | — | FR-AUTH-027 |
 | `/users/{id}/photo` | GET | any valid token | — | FR-AUTH-027 ([architecture.md](architecture.md#user-photo-storage)) |
+
+Releases: a `PATCH` of `/projects/{p}/releases/{id}` cannot set `releaseddt` on an unreleased Release; it is refused with 400 `VALIDATION_FAILED`, field `releaseddt`, code `NOT_SETTABLE`, requirement FR-REL-013. A `POST` of `/projects/{p}/releases` that carries `releaseddt` is refused the same way, requirement DM6: a Release is always created unreleased ([domain-model.md](domain-model.md#decisions)). A Release is released only by `POST …/release`, which sets the `releaseddt` the user enters (FR-REL-013, FR-REL-019). A `PATCH` that clears the `releaseddt` of a released Release is refused with `REL_UNRELEASE` (FR-REL-014). (U, 2026-12-02)
+
+Card move: a `wiid` that is not in the `from` column is refused with 404 `NOT_FOUND`. (U, 2026-12-02)
+
+No-op requests succeed, change nothing and write no audit entry: a card move with `from` equal to `to`, with or without a position, after its field validation (a move is to another column, FR-KBN-007; the position of a card within one column changes only by a reorder, FR-KBN-015); a column order that names no card, which is not a reordering: no renumbering either (FR-KBN-015, FR-KBN-025); a comment `PATCH` without `text`; a Release `PATCH` that clears `releaseddt` on an unreleased Release. (U, 2026-12-02; a same-column move with a position: no user decision, implemented in `6542be8`, rmp #195)
 
 ## WEBSITE routes
 
@@ -210,20 +269,21 @@ W7. The WEBSITE is session-authenticated ([security.md](security.md#website-sess
 | Aspect | Rule |
 |--------|------|
 | Paths and methods | A route that mirrors a [resource map](#resource-map) path has its parameters, methods, level and role. A write submits to the resource itself with the method of the resource map. htmx sends every `PUT`, `PATCH` and `DELETE`. |
-| Pages | A list or a detail is a page (`GET`). A page whose list is paged returns, for an htmx request (`HX-Request: true` [S86]) carrying `after`, the fragment of the following rows; such pages send `Vary: HX-Request` [S86]. |
+| Pages | A list or a detail is a page (`GET`). A page whose list is paged returns, for an htmx request (`HX-Request: true` [S86]) carrying `after`, the fragment of the following rows; such pages send `Vary: HX-Request` [S86]. The page offers "Load more", that htmx request; its button carries `hx-indicator="next .htmx-indicator"`, so the sibling "Loading…" span receives `htmx-request` and shows while the request is in flight [S103] (U, 2026-12-03). The audit-log pages follow this rule too, with no previous/next links; their order switch reloads the page with `order`, and "Load more" keeps the current `order` (U, 2026-12-02). |
 | Forms | A create form is a fragment at `GET …/new`; an edit form is a fragment at `GET …/{id}/edit`. Each has the level and role of the write it submits to. Delete confirmations and action forms (Release date, tag application, membership role) are part of the page or fragment that offers them. |
-| Request bodies | Every WEBSITE write sends `application/x-www-form-urlencoded`, including the board card move (`wiid`, `from`, `to`) and column order requests that `planner.js` sends; the column order is the repeated field `wiid`, in the new order. The board create and configuration forms send the tag columns as the repeated field `tag`, in column order; `planner.js` reorders, adds and removes them in the form before submission. The photo routes send `multipart/form-data` with the file in the field `photo`. `POST /tokens` sends `deviceid`, `expiry` (days) and the repeated pair `project`, `level`, one pair per listed project, in order, with no script; an empty `level` means the project is not covered, and the business layer ignores that pair (U, 2026-12-01). `POST /admin/projects` sends `name` and the repeated field `owner` (user ids). Date-times are entered with `<input type="datetime-local" step="1">`, labelled "UTC", whose value `YYYY-MM-DDTHH:MM:SS` (seconds kept) is a UTC date-time; dates with `<input type="date">` (`YYYY-MM-DD`). The presentation layer passes these values as strings and the business layer parses them (LA10); FR-PLT-008 governs display only. (U, 2026-12-01) |
+| Request bodies | Every WEBSITE write sends `application/x-www-form-urlencoded`, including the board card move (`wiid`, `from`, `to`, and `anchor`, `place` when the drop gives a position) and column order requests that `planner.js` sends; the column order is the repeated field `wiid`, in the new order. The board create and configuration forms send the tag columns as the repeated field `tag`, in column order; `planner.js` reorders, adds and removes them in the form before submission. The photo routes send `multipart/form-data` with the file in the field `photo`. `POST /tokens` sends `deviceid`, `expiry` (days) and the repeated pair `project`, `level`, one pair per listed project, in order, with no script; an empty `level` means the project is not covered, and the business layer ignores that pair (U, 2026-12-01). `POST /admin/projects` sends `name` and the repeated field `owner` (user ids). Date-times are entered with `<input type="datetime-local" step="1">`, labelled "UTC", whose value `YYYY-MM-DDTHH:MM:SS` (seconds kept) is a UTC date-time; dates with `<input type="date">` (`YYYY-MM-DD`). The presentation layer passes these values as strings and the business layer parses them (LA10); FR-PLT-008 governs display only. (U, 2026-12-01) |
+| Board drag and drop | On SortableJS `onEnd` [S118], when `evt.to` differs from `evt.from`, `planner.js` sends the card move with `to` = the column of `evt.to`. Position: among the cards of `evt.to` in DOM order (the elements of the `draggable` selector, `evt.newDraggableIndex` counting only these [S118]), skipping any other card with the moved card's `wiid` (FR-KBN-005): the card after `evt.item` gives `anchor` = its `wiid`, `place=before`; otherwise the card before it gives `place=after`; otherwise, an empty column, no position. A drop after the last loaded card of a partly loaded column therefore names that card with `after` (FR-KBN-026). A drop within one list (`evt.to` = `evt.from`) sends the column order request ([Board column pages](#board-column-pages)). |
 | Write responses | Success: the fragment that replaces the changed element; a deletion returns an empty body with 200, which htmx swaps in; the board move and order requests of `planner.js` return 204. `POST /projects/{p}/boards` returns 200 with `HX-Redirect: /projects/{p}/boards/{id}`, a full page load of the new board, since W7 pages are full pages (htmx ignores response headers on 3xx [S86]); `PATCH /projects/{p}/boards/{id}` returns the updated configuration fragment. `DELETE /projects/{p}/boards/{id}` returns 200 with `HX-Redirect: /projects/{p}/boards`, the project's board list. (U, 2026-12-01) |
-| Refusals | Every page has one fixed error area, `<div id="errors">`. The error fragment shows the `BusinessError`'s `detail`, and for `VALIDATION_FAILED` each refused field with its message, a text the presentation layer derives from the field error's `code` and `requirement` through a catalogue in `planner-web` (`BusinessError` and the `/api/v1` problem details carry no message member); then `code`, `requirement` when present, and `request_id` ([Errors](#errors)) (U, 2026-12-01). An error response carries the error fragment, the status of [Status mapping](#status-mapping) and `HX-Retarget: #errors`, which replaces the request's target before the swap [S86], so the request's own target is untouched; htmx 4 swaps 4xx and 5xx responses [S86]. `planner.js` puts the error fragment of a refused move or order into the same area. (U, 2026-12-01) |
-| Protocol mechanisms | P1–P9 as in [layered-architecture.md](layered-architecture.md#http-protocol-mechanisms): every non-`GET` route passes the CSRF checks (P4, [security.md](security.md#csrf)); P5 limits the photo routes to 2 MiB. |
+| Refusals | Every page has one fixed error area, `<div id="errors">`. The error fragment, its content and how field errors move next to their controls are in [architecture.md](architecture.md#error-display). Each field's message comes from a catalogue in `planner-web`, keyed on the field error's `code`, `field` and `requirement` ([architecture.md](architecture.md#field-messages)); `BusinessError` and the `/api/v1` problem details carry no message member (U, 2026-12-01; display: U, 2026-12-03). An error response carries the error fragment, the status of [Status mapping](#status-mapping), `HX-Retarget: #errors` and `HX-Reswap: innerHTML`. The retarget replaces the request's target before the swap [S86], so the request's own target, the submitting form included, is untouched; `innerHTML` keeps the `#errors` element whatever `hx-swap` the request carried. htmx 4 swaps 4xx and 5xx responses [S86]. `planner.js` puts the error fragment of a refused move or order into the same area. (U, 2026-12-01; `HX-Reswap`: implemented in `planner-web` `website/render.rs`, no user decision) A form number that does not parse is a field error, not a general one ([WEBSITE form numbers](#website-form-numbers)). Every error on a request without `HX-Request: true` is answered with the error page, `error.html` of `planner-web`, with the error's status: its own minimal shell, the brand link to `/` and the error fragment in `<div id="errors">`, without its close button. It never renders the logged-in layout, with or without a session. (U, 2026-12-01; minimal shell: U, 2026-12-02) The refusals P5 raises (413 `PAYLOAD_TOO_LARGE`, 408 `REQUEST_TIMEOUT`, 503 `PROCESSING_TIMEOUT`) use the same error fragment, with `HX-Retarget: #errors`, on an htmx request, and the error page on any other request. (U, 2026-12-01) |
+| Protocol mechanisms | P1–P9 as in [layered-architecture.md](layered-architecture.md#http-protocol-mechanisms): every non-`GET` route passes the CSRF checks (P4, [security.md](security.md#csrf)); P5 sets the timeouts and the body limits, including those of the photo routes. |
 
-Level and role: **R**, **W** and the roles as in the [resource map](#resource-map); **A** = administrator (session); **S** = any session; **—** = no session.
+Level and role: **R**, **W** and the roles as in the [resource map](#resource-map); **A** = administrator (session); **S** = any session; **—** = no session. A request without a valid session to a route that needs one gets 401 with the login page ([security.md](security.md#website-sessions)).
 
 | Route | Methods | Response | Level | Serves |
 |-------|---------|----------|-------|--------|
-| `/` | GET | page: the readable projects (`ResultPage<ReadableProject, ProjectId>`) | S | FR-PRJ-001 |
-| `/projects` | GET | the page of `/` | S | FR-PRJ-001 |
-| `/projects/{p}` | GET / PATCH (`desc`) | page: project with `desc` / fragment | R / W `owner` | FR-PRJ-010 |
+| `/` | GET | 303 See Other [S90 §15.4.4] to `/projects/{q}`, `q` = `ProjectSwitcher.current` ([business-outputs.md](business-outputs.md#caller-and-projects)), resolved from the [remembered-project cookie](security.md#remembered-project-cookie); with no current project, 200 with the page of `/projects` | S | FR-PRJ-016, FR-PRJ-017 |
+| `/projects` | GET | page: the project list page, `ProjectSwitcher.projects` in their order, unpaged; "No projects" in place of the list when it is empty | S | FR-PRJ-011, FR-PRJ-012 |
+| `/projects/{p}` | GET / PATCH (`desc`) | page: the Overview, project with `desc` and the Work Item tree (`WorkItemTree`, [architecture.md](architecture.md#overview-work-item-tree)) / fragment | R / W `owner` | FR-PRJ-010, FR-VIEW-019…027 |
 | `/projects/{p}/edit` | GET | fragment: `desc` form | W `owner` | FR-PRJ-010 |
 | `/projects/{p}/members` | GET / POST (`user`, `role`) | page: members, add form, search / fragment: member row | R / W `owner` | FR-ACC-001, FR-ACC-009, FR-ACC-018 |
 | `/projects/{p}/members/{user_id}` | PATCH (`role`) / DELETE | fragment: member row / empty (U, 2026-12-01) | W `owner` | FR-ACC-009, FR-ACC-014 |
@@ -234,7 +294,7 @@ Level and role: **R**, **W** and the roles as in the [resource map](#resource-ma
 | `/projects/{p}/workitems/{id}/edit` | GET | fragment: edit form | W | FR-WI-022 |
 | `/projects/{p}/workitems/{id}/close`, `/reopen` | POST | fragment: Work Item | W | FR-WI-007, FR-WI-008 |
 | `/projects/{p}/workitems/{id}/tags/{tag_id}` | PUT, DELETE | fragment: the Work Item's tags | W | FR-TAG-005, FR-TAG-006 |
-| `/projects/{p}/workitems/{id}/blocks/{blocked_id}` | PUT, DELETE | fragment: the Work Item's blocking links | W | FR-WI-009, FR-WI-017, FR-WI-023 |
+| `/projects/{p}/workitems/{id}/blocks/{blocked_id}` | PUT, DELETE (`shown`) | fragment: the blocking links of the Work Item named by `shown` ([below](#website-routes)) | W | FR-WI-009, FR-WI-017, FR-WI-023 |
 | `/projects/{p}/workitems/{id}/comments` | GET (`after`, `limit`) / POST | fragment: comment page / fragment: comment | R / W | FR-CMT-002, FR-CMT-004 |
 | `/projects/{p}/workitems/{id}/comments/new` | GET | fragment: comment form | W | FR-CMT-004, FR-CMT-005 |
 | `/projects/{p}/comments/{id}` | GET / PATCH, DELETE | fragment: comment | R / W per [resource map](#resource-map) | FR-CMT-006, FR-CMT-007, FR-CMT-010 |
@@ -258,10 +318,10 @@ Level and role: **R**, **W** and the roles as in the [resource map](#resource-ma
 | `/projects/{p}/boards/{id}` | GET (`sprint`, `release`) / PATCH, DELETE | page: `BoardView` / fragment | R / W `owner` | FR-KBN-002…006, FR-KBN-018, FR-KBN-023 |
 | `/projects/{p}/boards/{id}/edit` | GET | fragment: board configuration form | W `owner` | FR-KBN-003, FR-KBN-016, FR-KBN-023 |
 | `/projects/{p}/boards/{id}/columns/{column_id}/cards` | GET (`sprint`, `release`, `after`, `limit`) | fragment: next card page | R | FR-KBN-015, [Board column pages](#board-column-pages) |
-| `/projects/{p}/boards/{id}/moves` | POST (`wiid`, `from`, `to`) | 204 | W | UC-KBN-001 |
+| `/projects/{p}/boards/{id}/moves` | POST (`wiid`, `from`, `to`; optional `anchor`, `place`) | 204 | W | UC-KBN-001, FR-KBN-026 |
 | `/projects/{p}/boards/{id}/columns/{column_id}/order` | PUT (ordered `wiid` list) | 204 | W | FR-KBN-015 |
 | `/projects/{p}/gantt` | GET (`sprint`, `release`) | page: `GanttView` | R | FR-VIEW-003…018 |
-| `/projects/{p}/audit` | GET (`after`, `limit`, `order`) | page | R | FR-AUD-010, FR-AUD-012 |
+| `/projects/{p}/audit` | GET (`after`, `limit`, `order`) | page: `ResultPage<AuditEntryView<ProjectAuditEntity>, AuditEntryId>` with "Load more" and the order switch (`order=asc` / `order=desc`) | R | FR-AUD-010, FR-AUD-012 |
 | `/users/{id}` | GET | fragment: `UserCard` | S | FR-IDN-021, FR-IDN-030 (the read of FR-AUTH-027) |
 | `/users/{id}/photo` | GET | `image/webp`, or 404 without a photo | S | FR-IDN-006 ([architecture.md](architecture.md#user-photo-storage)). `/api/v1/users/{id}/photo` ignores cookies ([Authentication](#authentication)). |
 | `/profile` | GET / PATCH (`name`, `email`, `displayname`) | page: own `ProfileView` / fragment | S | FR-IDN-006…008, FR-IDN-022 |
@@ -280,14 +340,55 @@ Level and role: **R**, **W** and the roles as in the [resource map](#resource-ma
 | `/admin/users/{id}/photo` | PUT (`multipart/form-data`), DELETE | fragment: photo | A | FR-IDN-006, FR-IDN-007 |
 | `/admin/users/{id}/deactivate`, `/reactivate` | POST | fragment: user row | A | FR-IDN-010, FR-IDN-015 |
 | `/admin/users/{id}/admin` | PUT, DELETE | fragment: user row | A | FR-ACC-013, FR-ACC-016 |
-| `/admin/audit` | GET (`after`, `limit`, `order`) | page: central audit log | A | FR-AUD-011, FR-AUD-012 |
+| `/admin/audit` | GET (`after`, `limit`, `order`) | page: central audit log, `ResultPage<AuditEntryView<PlatformAuditEntity>, AuditEntryId>` with "Load more" and the order switch (`order=asc` / `order=desc`) | A | FR-AUD-011, FR-AUD-012 |
 | `/static/{name}` | GET | asset | — | [architecture.md](architecture.md#decisions) A5 |
 | `/auth/login`, `/auth/callback`, `/auth/logout` | as in [security.md](security.md#oidc-login), [security.md](security.md#website-sessions) | redirect | as stated there | FR-IDN-001, FR-IDN-002 |
 | `/health`, `/ready` | GET | P9 | — | O3 |
 
 Applying a tag: one `hx-put` button per project tag not yet applied to the Work Item, each with its own `…/tags/{tag_id}` URL; no `<select>`, no script. (U, 2026-12-01)
 
+Tag colour: the tag create and edit forms edit `color` (FR-TAG-002, FR-TAG-013) with a native colour well, `<input type="color" class="form-control form-control-color" name="color">`, Tabler's colour-picker pattern [S105], and a checkbox `<input class="form-check-input" type="checkbox" name="color_none" value="1">` labelled "No colour". A colour well always holds a colour and cannot be emptied by the user [S111], so the checkbox carries the absence. The edit form sets `value` to the tag's colour, and checks `color_none` when the tag has none; the create form checks `color_none`. Without a `value`, the well shows opaque black [S111]. The presentation layer (P6) maps the submitted pair, with no script: (U, 2026-12-03)
+
+| Form | `color_none` present | `color_none` absent |
+|------|----------------------|---------------------|
+| Create (`POST …/tags`) | `color` absent, whatever the well holds | `color` = the well's value |
+| Edit (`PATCH …/tags/{id}`) | `color` cleared, as `null` clears it in a `PATCH` ([Representation](#representation)) | `color` = the well's value |
+
+The well carries no `alpha` and no `colorspace` attribute, so it submits `#` and six lower-case hexadecimal digits [S111], which FR-TAG-013 accepts and FR-TAG-015 compares case-insensitively. Choosing a colour while "No colour" is checked saves no colour.
+
 Creating a blocking link: the form carries the URL template of `PUT /projects/{p}/workitems/{id}/blocks/{blocked_id}` in a `data-*` attribute; `planner.js` substitutes the typed Work Item id (as `{id}` when the Work Item shown is the blocked one, as `{blocked_id}` otherwise) and sends the `PUT` with the `X-CSRF-Token` header. The API path is kept. (U, 2026-12-01)
+
+Blocking-link requests: each `PUT` and `DELETE` on `/projects/{p}/workitems/{id}/blocks/{blocked_id}` carries `shown=<id>`, the id of the Work Item displayed on the page: in the query string for `DELETE`; as a form field or in the query string for `PUT`. The response is that Work Item's blocking-links fragment. A request whose `shown` is missing or names neither `{id}` nor `{blocked_id}` is refused with 400 `INVALID_REQUEST` by the presentation ([layered-architecture.md](layered-architecture.md) P6), without calling the business layer. (U, 2026-12-02)
+
+### Project switcher targets
+
+Every page that renders `layout.html` carries the project switcher ([architecture.md](architecture.md#project-switcher)). Each entry of the switcher is a plain link to its target page, computed by the presentation layer when the page is rendered, from the page's route template (axum `MatchedPath`) and this table. Requirements: FR-PRJ-013, FR-PRJ-018…022, UC-PRJ-001. (B, coordinator, 2026-12-03)
+
+| Page route | Kind (FR-PRJ-013) | Target in project `q` |
+|------------|-------------------|-----------------------|
+| `/projects/{p}` | project page (Overview) | `/projects/{q}` |
+| `/projects/{p}/members` | project page | `/projects/{q}/members` |
+| `/projects/{p}/workitems` | project page | `/projects/{q}/workitems` |
+| `/projects/{p}/workitems/{id}` | item page | `/projects/{q}/workitems` |
+| `/projects/{p}/tags` | project page | `/projects/{q}/tags` |
+| `/projects/{p}/sprints` | project page | `/projects/{q}/sprints` |
+| `/projects/{p}/sprints/{id}` | item page | `/projects/{q}/sprints` |
+| `/projects/{p}/releases` | project page | `/projects/{q}/releases` |
+| `/projects/{p}/releases/{id}` | item page | `/projects/{q}/releases` |
+| `/projects/{p}/boards` | project page | `/projects/{q}/boards` |
+| `/projects/{p}/boards/{id}` | item page | `/projects/{q}/boards` |
+| `/projects/{p}/gantt` | project page | `/projects/{q}/gantt` |
+| `/projects/{p}/audit` | project page | `/projects/{q}/audit` |
+| `/` (no current project), `/projects`, `/profile`, `/tokens`, `/admin/projects`, `/admin/users`, `/admin/users/{id}`, `/admin/audit` | outside any project | `/projects/{q}` |
+
+| Aspect | Rule |
+|--------|------|
+| Scope | The table lists every route that answers with a full page. Fragments, write routes, `/static`, `/auth/…`, the login page and the error page render no `layout.html`. The error page is the one page shown to a signed-in user without the switcher: it keeps its minimal shell ([WEBSITE routes](#website-routes), Refusals) (U, 2026-12-03). A full-page route missing from the table is a defect ([testing.md](testing.md#layer-tests), Project switcher). |
+| No query | No target carries a query string, so no filter, `after`, `limit` or `order` reaches the chosen project (FR-PRJ-020). A project name needs no percent-encoding in a path (FR-PRJ-005). |
+| Own project | On a project page, the entry of the page's project does not navigate (FR-PRJ-022): a `<button type="button">` ([architecture.md](architecture.md#project-switcher)). On a page outside any project every entry is a link, the current project's included (FR-PRJ-019 rule 3). |
+| Permission | Every target is a `GET` page of level **R** with no role ([above](#website-routes)), which every project of the project list grants (FR-PRJ-011, [security.md](security.md#authorisation)), and the section list pages exist in every project. FR-PRJ-021's fallback is therefore reached by no target today. A page added later that needs more than **R**, or that does not exist in every project, MUST have `/projects/{q}` as its target (FR-PRJ-021). If the chosen project became unreadable between render and click (project deleted, role removed), the target page shows its own refusal; the Overview would be refused the same way. |
+| Remembered project | The target page writes the cookie when it renders ([security.md](security.md#remembered-project-cookie)); the switch itself changes nothing on the server. "All projects" links to `/projects`, outside any project, so the remembered project is unchanged (UC-PRJ-001 0a). |
+| Rejected | A switch route, for example `GET /switch/{p}?from=<path>` answering 303: it must validate a client-supplied path against open redirects and costs a redirect, while the target page writes the cookie anyway. A `POST` with CSRF token: a form per entry for a navigation that changes no server state. |
 
 ## User search
 
@@ -328,6 +429,7 @@ Checked against the DDL of [database-schema.md](database-schema.md) and the NFR-
 | Tags of a Work Item; Work Items of a tag | PK of `work_item_tags`; `ix_work_item_tags_tag` | Covered |
 | Board column cards in order | `ix_board_cards_order (column_id, position)` + `work_item_id` (tie order) | Covered. Sprint/Release filter: PK lookups into `work_items`. |
 | Gantt (FR-VIEW-003…010) | Full `work_items` scan (10,000 rows), or the Sprint/Release index when filtered; all `sprints`, `releases` | Adequate: a list operation. No index added. |
+| Overview Work Item tree (FR-VIEW-019…027) | Full `work_items` primary-key scan (10,000 rows), Issues filtered out ([layered-architecture.md](layered-architecture.md#work-item-outline)) | Adequate: not a simple operation (NFR-PERF-004), WEBSITE only. No index added. |
 | Project audit log, keyset either direction | Primary key | Covered |
 | Projects readable by a user / members of a project | `ix_project_roles_user`; `uq_project_roles` | Covered |
 | Token by secret; session by id | `uq_tokens_secret_hash`; PK of `sessions` | Covered |

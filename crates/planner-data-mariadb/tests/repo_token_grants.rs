@@ -8,7 +8,7 @@
 mod support_repo;
 
 use planner_data::capabilities::{CentralScope, ICreateRepository, IReadRepository};
-use planner_data::error::ForeignKeyKind;
+use planner_data::error::{DataError, ForeignKeyKind};
 use planner_data::page::{LockMode, Order, PageRequest};
 use planner_data::repositories::{ITokenGrantRepository, TokenGrantFilter};
 use planner_data_mariadb::repositories::central::{TokenGrantRepository, TokenRepository};
@@ -17,8 +17,11 @@ use planner_domain::entities::{NewToken, TokenGrant, TokenGrantKey};
 use planner_domain::enums::TokenLevel;
 use planner_domain::ids::{ProjectId, TokenId, UserId};
 use planner_domain::values::{CliDeviceId, ExpiryDays, TokenSecretHash};
+use std::time::{Duration, Instant};
+
 use support_repo::{
-    Env, assert_fk, assert_invalid, assert_other, assert_unique, create_project, create_user, dt,
+    Env, assert_fk, assert_invalid, assert_other, assert_retryable, assert_unique, create_project,
+    create_user, dt,
 };
 
 const S: CentralScope = CentralScope;
@@ -36,6 +39,17 @@ fn new_token(user: UserId, hash: u8, grants: &[(ProjectId, TokenLevel)]) -> NewT
             .collect(),
     )
     .expect("valid token")
+}
+
+/// `lock_tokens_on_project` (shared) in a transaction of its own, rolled back.
+async fn tokens_on(env: &Env, repo: &TokenGrantRepository, project: ProjectId) -> Vec<TokenId> {
+    let mut tx = env.begin().await;
+    let ids = repo
+        .lock_tokens_on_project(&mut tx, project, LockMode::Shared)
+        .await
+        .expect("on project");
+    env.rollback(tx).await;
+    ids
 }
 
 fn key(token: TokenId, project: ProjectId) -> TokenGrantKey {
@@ -124,16 +138,9 @@ async fn read_create_and_specific_methods() {
             .collect::<Vec<_>>(),
         [p1, p2, p3]
     );
+    assert_eq!(tokens_on(&env, &repo, p2).await, [t1, t2]);
     assert_eq!(
-        repo.list_tokens_on_project(None, p2)
-            .await
-            .expect("on project"),
-        [t1, t2]
-    );
-    assert_eq!(
-        repo.list_tokens_on_project(None, ProjectId::new(999))
-            .await
-            .expect("on project"),
+        tokens_on(&env, &repo, ProjectId::new(999)).await,
         Vec::<TokenId>::new()
     );
 
@@ -220,7 +227,7 @@ async fn read_create_and_specific_methods() {
         .await
         .expect("create grant in tx");
     assert_eq!(
-        repo.list_tokens_on_project(Some(&mut tx), p3)
+        repo.lock_tokens_on_project(&mut tx, p3, LockMode::Exclusive)
             .await
             .expect("on project"),
         [t1, t3]
@@ -233,12 +240,7 @@ async fn read_create_and_specific_methods() {
         1
     );
     env.rollback(tx).await;
-    assert_eq!(
-        repo.list_tokens_on_project(None, p3)
-            .await
-            .expect("on project"),
-        [t1]
-    );
+    assert_eq!(tokens_on(&env, &repo, p3).await, [t1]);
 }
 
 /// Token ids above 255 round-trip (regression test of the FINDING of task #45).
@@ -268,12 +270,7 @@ async fn mediumint_ids_above_255_round_trip() {
         repo.list_by_token(None, t).await.expect("by token"),
         [grant]
     );
-    assert_eq!(
-        repo.list_tokens_on_project(None, p)
-            .await
-            .expect("on project"),
-        [t]
-    );
+    assert_eq!(tokens_on(&env, &repo, p).await, [t]);
     let page = repo
         .list(
             None,
@@ -284,4 +281,79 @@ async fn mediumint_ids_above_255_round_trip() {
         .await
         .expect("list");
     assert_eq!((page.items, page.next), (vec![grant], Some(key(t, p))));
+}
+
+/// L7 (task #186): `lock_tokens_on_project`, run after a consistent read opened the transaction's snapshot and a
+/// concurrent commit changed the answer, never returns the snapshot's answer, in either mode:
+/// it returns the current answer, or `Retryable` when `innodb_snapshot_isolation` refuses a
+/// locking read of a record newer than the snapshot (1020), which re-runs the transaction
+/// (L4). Run as the first statement of a transaction, it returns the current answer and keeps
+/// the project's grants and the gap after them locked, so a new grant on the project waits for the lock (1205 after the 5 s
+/// `innodb_lock_wait_timeout`, DA8 → Retryable).
+#[tokio::test]
+async fn lock_tokens_on_project_never_reads_the_snapshot_and_locks_the_range() {
+    let env = Env::central().await;
+    let tokens = TokenRepository::new(env.pool.clone());
+    let repo = TokenGrantRepository::new(env.pool.clone());
+    let u = create_user(&env, "u").await;
+    let p = create_project(&env, "p").await;
+    let n1 = new_token(u, 1, &[(p, TokenLevel::Read)]);
+    let t1 = tokens.create(None, &S, &n1).await.expect("create token");
+    repo.create(None, &S, &n1.grants(t1)[0])
+        .await
+        .expect("create grant");
+
+    for (hash, mode) in [(2, LockMode::Shared), (4, LockMode::Exclusive)] {
+        let mut tx = env.begin().await;
+        assert_eq!(
+            repo.list_by_token(Some(&mut tx), t1)
+                .await
+                .expect("by token")
+                .len(),
+            1
+        );
+        let issued = new_token(u, hash, &[(p, TokenLevel::ReadWrite)]);
+        let t2 = tokens
+            .create(None, &S, &issued)
+            .await
+            .expect("create token");
+        repo.create(None, &S, &issued.grants(t2)[0])
+            .await
+            .expect("create grant");
+        assert!(
+            repo.list_by_token(Some(&mut tx), t2)
+                .await
+                .expect("by token")
+                .is_empty(),
+            "the snapshot predates the grant"
+        );
+        let after_snapshot = repo.lock_tokens_on_project(&mut tx, p, mode).await;
+        eprintln!("lock_tokens_on_project {mode:?} after the snapshot: {after_snapshot:?}");
+        match &after_snapshot {
+            Ok(ids) => assert_eq!(ids.last(), Some(&t2), "{mode:?}: {ids:?}"),
+            Err(error) => assert!(matches!(error, DataError::Retryable), "{mode:?}: {error:?}"),
+        }
+        env.rollback(tx).await;
+
+        let mut tx = env.begin().await;
+        let on_project = repo
+            .lock_tokens_on_project(&mut tx, p, mode)
+            .await
+            .expect("on project");
+        assert_eq!(on_project.first(), Some(&t1), "{mode:?}: {on_project:?}");
+        assert_eq!(on_project.last(), Some(&t2), "{mode:?}: {on_project:?}");
+        let late = new_token(u, hash + 1, &[(p, TokenLevel::Read)]);
+        let t3 = tokens.create(None, &S, &late).await.expect("create token");
+        let started = Instant::now();
+        assert_retryable(repo.create(None, &S, &late.grants(t3)[0]).await);
+        assert!(
+            started.elapsed() >= Duration::from_secs(4),
+            "{mode:?}: the grant waited for the lock ({:?})",
+            started.elapsed()
+        );
+        env.rollback(tx).await;
+        repo.create(None, &S, &late.grants(t3)[0])
+            .await
+            .expect("create grant after the rollback");
+    }
 }

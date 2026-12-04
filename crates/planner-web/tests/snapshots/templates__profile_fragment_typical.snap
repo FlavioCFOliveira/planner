@@ -2,14 +2,18 @@
 source: crates/planner-web/tests/templates.rs
 expression: "html::normalise(&out)"
 ---
-<section class="profile">
-<dl>
-<dt>Name</dt>
-<dd>Ana Silva</dd>
-<dt>E-mail</dt>
-<dd>ana@example.com</dd>
-<dt>Display name</dt>
-<dd>Ana</dd>
-</dl>
-<p class="toolbar"><button type="button" class="secondary" hx-get="/profile/edit" hx-target="closest .profile" hx-swap="outerHTML">Edit</button></p>
+<section class="card mb-3 profile">
+<div class="card-header">
+<h2 class="card-title">Profile</h2>
+<div class="card-actions">
+<button type="button" class="btn btn-sm" hx-get="/profile/edit" hx-target="closest .profile" hx-swap="outerHTML"><span class="icon ti ti-pencil" aria-hidden="true"></span>Edit</button>
+</div>
+</div>
+<div class="card-body">
+<div class="datagrid">
+<div class="datagrid-item"><div class="datagrid-title">Name</div><div class="datagrid-content">Ana Silva</div></div>
+<div class="datagrid-item"><div class="datagrid-title">E-mail</div><div class="datagrid-content">ana@example.com</div></div>
+<div class="datagrid-item"><div class="datagrid-title">Display name</div><div class="datagrid-content">Ana</div></div>
+</div>
+</div>
 </section>

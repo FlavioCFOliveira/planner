@@ -2,16 +2,30 @@
 source: crates/planner-web/tests/templates.rs
 expression: "html::normalise(&out)"
 ---
-<nav class="nav-project" aria-label="Project">
-<ul class="nav">
-<li class="project-name"><a href="/projects/demo">demo</a></li>
-<li><a href="/projects/demo/workitems">Work Items</a></li>
-<li><a href="/projects/demo/boards">Boards</a></li>
-<li><a href="/projects/demo/gantt">Gantt</a></li>
-<li><a href="/projects/demo/sprints">Sprints</a></li>
-<li><a href="/projects/demo/releases">Releases</a></li>
-<li><a href="/projects/demo/tags">Tags</a></li>
-<li><a href="/projects/demo/audit">Audit log</a></li>
-<li><a href="/projects/demo/members">Members</a></li>
-</ul>
-</nav>
+<li class="nav-item">
+<a class="nav-link" href="/projects/demo"><span class="nav-link-icon"><span class="icon ti ti-home" aria-hidden="true"></span></span><span class="nav-link-title">Overview</span></a>
+</li>
+<li class="nav-item">
+<a class="nav-link" href="/projects/demo/workitems"><span class="nav-link-icon"><span class="icon ti ti-list-details" aria-hidden="true"></span></span><span class="nav-link-title">Work Items</span></a>
+</li>
+<li class="nav-item">
+<a class="nav-link" href="/projects/demo/boards"><span class="nav-link-icon"><span class="icon ti ti-layout-kanban" aria-hidden="true"></span></span><span class="nav-link-title">Boards</span></a>
+</li>
+<li class="nav-item">
+<a class="nav-link" href="/projects/demo/gantt"><span class="nav-link-icon"><span class="icon ti ti-chart-bar" aria-hidden="true"></span></span><span class="nav-link-title">Gantt</span></a>
+</li>
+<li class="nav-item">
+<a class="nav-link" href="/projects/demo/sprints"><span class="nav-link-icon"><span class="icon ti ti-run" aria-hidden="true"></span></span><span class="nav-link-title">Sprints</span></a>
+</li>
+<li class="nav-item">
+<a class="nav-link" href="/projects/demo/releases"><span class="nav-link-icon"><span class="icon ti ti-package" aria-hidden="true"></span></span><span class="nav-link-title">Releases</span></a>
+</li>
+<li class="nav-item active">
+<a class="nav-link" href="/projects/demo/tags" aria-current="page"><span class="nav-link-icon"><span class="icon ti ti-tags" aria-hidden="true"></span></span><span class="nav-link-title">Tags</span></a>
+</li>
+<li class="nav-item">
+<a class="nav-link" href="/projects/demo/audit"><span class="nav-link-icon"><span class="icon ti ti-history" aria-hidden="true"></span></span><span class="nav-link-title">Audit log</span></a>
+</li>
+<li class="nav-item">
+<a class="nav-link" href="/projects/demo/members"><span class="nav-link-icon"><span class="icon ti ti-users" aria-hidden="true"></span></span><span class="nav-link-title">Members</span></a>
+</li>

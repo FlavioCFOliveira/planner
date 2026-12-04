@@ -5,7 +5,7 @@
 use std::collections::{BTreeSet, VecDeque};
 
 use planner_data::capabilities::{
-    ICreateRepository, IDeleteRepository, IRepository, IUpdateRepository,
+    ICreateRepository, IDeleteRepository, IReadRepository, IRepository, IUpdateRepository,
 };
 use planner_data::error::DataError;
 use planner_data::page::{LockMode, Page};
@@ -15,14 +15,14 @@ use planner_data::repositories::{
     ICommentRepository, IProjectAuditLogRepository, IProjectSettingsRepository, IReleaseRepository,
     ISprintRepository, ITagRepository, IWorkItemRepository, IWorkItemTagRepository,
     ProjectAuditLogFilter, ProjectSettingsFilter, ReleaseFilter, SprintFilter, TagFilter,
-    WorkItemFilter, WorkItemTagFilter,
+    WorkItemFilter, WorkItemOutline, WorkItemTagFilter,
 };
 use planner_domain::entities::{
     AuditEntry, Blocking, BlockingKey, Board, BoardCard, BoardCardKey, BoardColumn, Comment,
     NewAuditEntry, NewBoard, NewBoardColumn, NewComment, NewRelease, NewSprint, NewTag,
     NewWorkItem, ProjectSettings, Release, Sprint, Tag, WorkItem, WorkItemTag, WorkItemTagKey,
 };
-use planner_domain::enums::{BoardColumnKind, ProjectAuditEntity, SprintState};
+use planner_domain::enums::{BoardColumnKind, ProjectAuditEntity, SprintState, WorkItemKind};
 use planner_domain::ids::{
     AuditEntryId, BoardColumnId, BoardId, CommentId, ReleaseId, SprintId, TagId, WorkItemId,
 };
@@ -634,6 +634,33 @@ impl IWorkItemRepository<FakeBackend> for FakeWorkItemRepository {
         })
     }
 
+    async fn list_outline(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+    ) -> Result<Vec<WorkItemOutline>, DataError> {
+        self.faults.check()?;
+        self.data.read(tx, |state| {
+            Ok(state
+                .project(project)?
+                .work_items
+                .rows
+                .values()
+                .filter(|w| w.kind() != WorkItemKind::Issue)
+                .map(|w| {
+                    let closed = w.closeddt().is_some();
+                    WorkItemOutline {
+                        id: w.id,
+                        kind: w.kind(),
+                        parent: w.parent().map(|p| p.id),
+                        closed,
+                        title: (!closed).then(|| w.title.clone()),
+                    }
+                })
+                .collect())
+        })
+    }
+
     async fn clear_parent_of_children(
         &self,
         tx: Option<&mut Tx<'_>>,
@@ -772,15 +799,17 @@ impl IBlockingRepository<FakeBackend> for FakeBlockingRepository {
         })
     }
 
-    async fn is_reachable(
+    async fn lock_is_reachable(
         &self,
-        tx: Option<&mut Tx<'_>>,
+        tx: &mut Tx<'_>,
         project: &ProjectName,
         from: WorkItemId,
         to: WorkItemId,
+        _: LockMode,
     ) -> Result<bool, DataError> {
+        // The fakes do not model locks: a locking read is a plain read (module documentation).
         self.faults.check()?;
-        self.data.read(tx, |state| {
+        self.data.read(Some(tx), |state| {
             let db = state.project(project)?;
             // The recursive CTE: the Work Items blocked by `from`, then those they block, …
             let mut reached = BTreeSet::new();
@@ -1336,7 +1365,30 @@ impl IDeleteRepository<FakeBackend> for FakeBoardRepository {
     }
 }
 
-impl IBoardRepository<FakeBackend> for FakeBoardRepository {}
+impl IBoardRepository<FakeBackend> for FakeBoardRepository {
+    async fn lock_with_columns(
+        &self,
+        tx: &mut Tx<'_>,
+        scope: &ProjectName,
+        id: BoardId,
+        _board: LockMode,
+        _columns: LockMode,
+    ) -> Result<Option<Board>, DataError> {
+        // The fakes model no locks: a locking read is a read in `tx` (module docs).
+        self.get_locked(tx, scope, &id, LockMode::Exclusive).await
+    }
+
+    async fn lock_all_with_columns(
+        &self,
+        tx: &mut Tx<'_>,
+        scope: &ProjectName,
+        _boards: LockMode,
+        _columns: LockMode,
+    ) -> Result<Vec<Board>, DataError> {
+        self.list_locked(tx, scope, &BoardFilter {}, LockMode::Exclusive)
+            .await
+    }
+}
 
 // --- board_columns ---------------------------------------------------------------------------
 
@@ -1625,14 +1677,16 @@ impl IDeleteRepository<FakeBackend> for FakeBoardCardRepository {
 }
 
 impl IBoardCardRepository<FakeBackend> for FakeBoardCardRepository {
-    async fn max_position(
+    async fn lock_max_position(
         &self,
-        tx: Option<&mut Tx<'_>>,
+        tx: &mut Tx<'_>,
         project: &ProjectName,
         column: BoardColumnId,
+        _: LockMode,
     ) -> Result<Option<u32>, DataError> {
+        // The fakes do not model locks: a locking read is a plain read (module documentation).
         self.faults.check()?;
-        self.data.read(tx, |state| {
+        self.data.read(Some(tx), |state| {
             Ok(state
                 .project(project)?
                 .board_cards

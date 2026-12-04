@@ -2,22 +2,43 @@
 source: crates/planner-web/tests/templates.rs
 expression: "html::normalise(&out)"
 ---
-<section class="board-config">
-<form class="board-form" hx-patch="/projects/demo/boards/1" hx-target="closest .board-config" hx-swap="outerHTML">
-<h2>Configure the board</h2>
+<div class="card mb-3 board-config">
+<form novalidate class="board-form" hx-patch="/projects/demo/boards/1" hx-target="closest .board-config" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<label for="board-config-name-1">Name</label>
-<input type="text" id="board-config-name-1" name="name" value="Delivery">
-<h3>Columns</h3>
-<p class="muted">open</p>
-<ol class="board-config-columns" data-tag-cols><li><input type="hidden" name="tag" value="1"><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#D63A2F"/></svg>bug</span> <button type="button" class="link" data-col="up">Up</button> <button type="button" class="link" data-col="down">Down</button> <button type="button" class="link" data-col="del">Remove</button></li><li><input type="hidden" name="tag" value="2"><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#007ACC"/></svg>priority::high</span> <button type="button" class="link" data-col="up">Up</button> <button type="button" class="link" data-col="down">Down</button> <button type="button" class="link" data-col="del">Remove</button></li></ol>
-<p class="muted">closed</p><p class="toolbar"><select data-tag-add aria-label="Tag of the new column"><option value="">Choose a tag</option><option value="1">bug</option><option value="2">priority::high</option><option value="3">frontend</option></select> <button type="button" class="secondary" data-col="add">Add column</button></p>
-<template data-tag-tpl><li><input type="hidden" name="tag" value=""><span class="tag"></span> <button type="button" class="link" data-col="up">Up</button> <button type="button" class="link" data-col="down">Down</button> <button type="button" class="link" data-col="del">Remove</button></li></template><p class="toolbar"><button type="submit">Save</button></p>
+<div class="card-header">
+<h2 class="card-title">Configure the board</h2>
+</div>
+<div class="card-body">
+<div class="mb-3">
+<label class="form-label" for="board-config-name-1">Name</label>
+<input type="text" class="form-control" id="board-config-name-1" name="name" required value="Delivery">
+</div>
+<h3 class="card-title">Columns</h3>
+<div class="text-secondary mb-2">open</div>
+<ol class="list-group mb-2 board-config-columns" data-tag-cols><li class="list-group-item d-flex align-items-center gap-2"><input type="hidden" name="tag" value="1"><span class="badge badge-pill planner-tag" style="background-color:#D63A2F;border-color:#D63A2F;color:#ffffff">bug</span><span class="btn-list ms-auto"><button type="button" class="btn btn-sm" data-col="up">Up</button><button type="button" class="btn btn-sm" data-col="down">Down</button><button type="button" class="btn btn-sm btn-ghost-danger" data-col="del">Remove</button></span></li><li class="list-group-item d-flex align-items-center gap-2"><input type="hidden" name="tag" value="2"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#007ACC;border-color:#007ACC"><span class="planner-tag-name" style="background-color:#007ACC;color:#000000">priority</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#e5e5e5">high</span></span><span class="btn-list ms-auto"><button type="button" class="btn btn-sm" data-col="up">Up</button><button type="button" class="btn btn-sm" data-col="down">Down</button><button type="button" class="btn btn-sm btn-ghost-danger" data-col="del">Remove</button></span></li></ol>
+<div class="text-secondary mb-3">closed</div><div class="input-group mb-3"><select class="form-select" data-tag-add data-error-for="tags" aria-label="Tag of the new column"><option value="">Choose a tag</option><option value="1">bug</option><option value="2">priority::high</option><option value="3">frontend</option></select><button type="button" class="btn" data-col="add">Add column</button></div><template data-tag-tpl="1"><li class="list-group-item d-flex align-items-center gap-2"><input type="hidden" name="tag" value="1"><span class="badge badge-pill planner-tag" style="background-color:#D63A2F;border-color:#D63A2F;color:#ffffff">bug</span><span class="btn-list ms-auto"><button type="button" class="btn btn-sm" data-col="up">Up</button><button type="button" class="btn btn-sm" data-col="down">Down</button><button type="button" class="btn btn-sm btn-ghost-danger" data-col="del">Remove</button></span></li></template><template data-tag-tpl="2"><li class="list-group-item d-flex align-items-center gap-2"><input type="hidden" name="tag" value="2"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#007ACC;border-color:#007ACC"><span class="planner-tag-name" style="background-color:#007ACC;color:#000000">priority</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#e5e5e5">high</span></span><span class="btn-list ms-auto"><button type="button" class="btn btn-sm" data-col="up">Up</button><button type="button" class="btn btn-sm" data-col="down">Down</button><button type="button" class="btn btn-sm btn-ghost-danger" data-col="del">Remove</button></span></li></template><template data-tag-tpl="3"><li class="list-group-item d-flex align-items-center gap-2"><input type="hidden" name="tag" value="3"><span class="badge badge-pill planner-tag" style="background-color:#737373;border-color:#737373;color:#ffffff">frontend</span><span class="btn-list ms-auto"><button type="button" class="btn btn-sm" data-col="up">Up</button><button type="button" class="btn btn-sm" data-col="down">Down</button><button type="button" class="btn btn-sm btn-ghost-danger" data-col="del">Remove</button></span></li></template></div>
+<div class="card-footer text-end">
+<button type="submit" class="btn btn-primary">Save</button>
+</div>
 </form>
-<details class="confirm">
-<summary>Delete this board</summary>
-<form hx-delete="/projects/demo/boards/1" hx-swap="none">
-<button type="submit" class="danger">Delete</button>
-</form>
-</details>
-</section>
+<div class="card-footer"><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-board-1">Delete this board</button>
+<div class="modal modal-blur fade" id="delete-board-1" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-board-1-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-status bg-danger"></div>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-board-1-title">Delete this board?</h3>
+<div class="text-secondary">The board and its columns are deleted.</div>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/projects/demo/boards/1" hx-swap="none">Delete</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></div>
+</div>

@@ -1,8 +1,12 @@
 {%- import "macros.html" as m -%}
-<li class="card" data-wiid="{{ card.item.id.get() }}">
-<p><a href="/projects/{{ project.name.as_str() }}/workitems/{{ card.item.id.get() }}">#{{ card.item.id.get() }}</a> <span class="badge">{{ card.item.kind().as_db_str() }}</span></p>
-<p class="card-title">{{ card.item.title.as_str() }}</p>
+<li class="col-12" data-wiid="{{ card.item.id.get() }}">
+<div class="card card-sm">
+<div class="card-body">
+<div class="d-flex align-items-center gap-2 mb-1"><a href="/projects/{{ project.name.as_str() }}/workitems/{{ card.item.id.get() }}">#{{ card.item.id.get() }}</a> <span class="badge">{{ card.item.kind().as_db_str() }}</span></div>
+<h3 class="card-title mb-0">{{ card.item.title.as_str() }}</h3>
 {%- if !card.tags.is_empty() %}
-<p class="tags">{% for t in card.tags %}{% call m::tag(t) %}{% endcall %}{% endfor %}</p>
+<div class="badges-list mt-2">{% for t in card.tags %}{% call m::tag(t) %}{% endcall %}{% endfor %}</div>
 {%- endif %}
+</div>
+</div>
 </li>

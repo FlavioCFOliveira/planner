@@ -23,7 +23,7 @@ use planner_domain::ids::{
 };
 use planner_domain::time::UtcDateTime;
 use planner_domain::values::{
-    IdpSubject, PhotoKey, ProjectName, SessionIdHash, TagName, TagValue, TokenSecretHash,
+    IdpSubject, PhotoKey, ProjectName, SessionIdHash, TagName, TagValue, Title, TokenSecretHash,
 };
 
 use crate::backend::IDataBackend;
@@ -247,11 +247,14 @@ pub trait ITokenGrantRepository<B: IDataBackend>:
         token: TokenId,
     ) -> impl Future<Output = Result<Vec<TokenGrant>, DataError>> + Send;
 
-    /// The tokens holding a grant on `project`, in ascending token id (FR-AUD-014).
-    fn list_tokens_on_project(
+    /// The tokens holding a grant on `project`, in ascending token id (FR-AUD-014), by a
+    /// locking read: the grants on `project` locked with `mode`, current whatever the
+    /// transaction's snapshot (data-integrity-and-concurrency.md L7).
+    fn lock_tokens_on_project(
         &self,
-        tx: Option<&mut B::Tx<'_>>,
+        tx: &mut B::Tx<'_>,
         project: ProjectId,
+        mode: LockMode,
     ) -> impl Future<Output = Result<Vec<TokenId>, DataError>> + Send;
 }
 
@@ -423,6 +426,24 @@ pub struct WorkItemFilter {
     pub open_only: bool,
 }
 
+/// One row of the Work Item outline, the only read of the Work Item tree
+/// (layered-architecture.md Work Item outline; FR-VIEW-021…025): a fact row (R4), not an
+/// entity, read by [`IWorkItemRepository::list_outline`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkItemOutline {
+    /// The Work Item id.
+    pub id: WorkItemId,
+    /// The kind; never [`WorkItemKind::Issue`].
+    pub kind: WorkItemKind,
+    /// The parent Work Item id, as stored.
+    pub parent: Option<WorkItemId>,
+    /// Whether the Work Item is closed (`closeddt` set).
+    pub closed: bool,
+    /// The title of an open Work Item; `None` when closed, since closed Work Items are never
+    /// shown (FR-VIEW-021).
+    pub title: Option<Title>,
+}
+
 /// Repository of `planner_<project>`.`work_items` (R C U D).
 pub trait IWorkItemRepository<B: IDataBackend>:
     IRepository<Scope = ProjectName, Id = WorkItemId, Entity = WorkItem, Filter = WorkItemFilter>
@@ -470,6 +491,15 @@ pub trait IWorkItemRepository<B: IDataBackend>:
         filter: &WorkItemFilter,
     ) -> impl Future<Output = Result<Vec<WorkItem>, DataError>> + Send;
 
+    /// The outline of every non-Issue Work Item, open and closed, in ascending id, unpaginated:
+    /// one primary-key scan for the Work Item tree (layered-architecture.md Work Item outline;
+    /// FR-VIEW-021…025). The title is read for open rows only.
+    fn list_outline(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        project: &ProjectName,
+    ) -> impl Future<Output = Result<Vec<WorkItemOutline>, DataError>> + Send;
+
     /// Clears `parent_id` and `parent_kind` of every child of `parent` (FR-WI-021,
     /// data-integrity-and-concurrency.md Work Item deletion step 3).
     fn clear_parent_of_children(
@@ -508,13 +538,16 @@ pub trait IBlockingRepository<B: IDataBackend>:
     ) -> impl Future<Output = Result<Vec<WorkItemId>, DataError>> + Send;
 
     /// Whether `to` is reachable from `from` by following links from blocker to blocked
-    /// (`WITH RECURSIVE`; FR-WI-023).
-    fn is_reachable(
+    /// (`WITH RECURSIVE`; FR-WI-023), by a locking read: every link followed is locked with
+    /// `mode`, so the answer is current whatever the transaction's snapshot
+    /// (data-integrity-and-concurrency.md L7).
+    fn lock_is_reachable(
         &self,
-        tx: Option<&mut B::Tx<'_>>,
+        tx: &mut B::Tx<'_>,
         project: &ProjectName,
         from: WorkItemId,
         to: WorkItemId,
+        mode: LockMode,
     ) -> impl Future<Output = Result<bool, DataError>> + Send;
 }
 
@@ -610,7 +643,14 @@ pub struct BoardFilter {}
 /// Repository of `planner_<project>`.`boards` (R C U D). The entity is read with its columns;
 /// `create` and `update` write only the `boards` row ([`IBoardColumnRepository`] writes the
 /// columns). The X lock on the board before a column change (FR-KBN-024) is `get_locked` with
-/// [`LockMode::Exclusive`].
+/// [`LockMode::Exclusive`]; `get_locked` and `list_locked` lock the columns with the board's
+/// mode.
+///
+/// The boards and columns step of L3 (data-integrity-and-concurrency.md) locks the `boards`
+/// rows and their `board_columns` rows in one step, each with its own mode: S on the boards
+/// and X on the columns for an operation that maintains cards or reorders a column, S on both
+/// for a Work Item deletion, X on both for a board configuration change or a tag deletion. A
+/// column is never locked S by a transaction that later needs it X.
 pub trait IBoardRepository<B: IDataBackend>:
     IRepository<Scope = ProjectName, Id = BoardId, Entity = Board, Filter = BoardFilter>
     + IReadRepository<B>
@@ -618,6 +658,28 @@ pub trait IBoardRepository<B: IDataBackend>:
     + IUpdateRepository<B>
     + IDeleteRepository<B>
 {
+    /// The board `id` with its columns, read with locking reads (L7): the `boards` row locked
+    /// with `board`, then its `board_columns` rows locked with `columns`, in ascending id (L3).
+    /// `None`, with nothing beyond the board's key locked, when the board does not exist.
+    fn lock_with_columns(
+        &self,
+        tx: &mut B::Tx<'_>,
+        project: &ProjectName,
+        id: BoardId,
+        board: LockMode,
+        columns: LockMode,
+    ) -> impl Future<Output = Result<Option<Board>, DataError>> + Send;
+
+    /// Every board of `project` with its columns, read with locking reads (L7): all `boards`
+    /// rows locked with `boards`, then all `board_columns` rows locked with `columns`, each
+    /// table in ascending id (L3).
+    fn lock_all_with_columns(
+        &self,
+        tx: &mut B::Tx<'_>,
+        project: &ProjectName,
+        boards: LockMode,
+        columns: LockMode,
+    ) -> impl Future<Output = Result<Vec<Board>, DataError>> + Send;
 }
 
 // --- board_columns ---------------------------------------------------------------------------
@@ -682,17 +744,20 @@ pub trait IBoardCardRepository<B: IDataBackend>:
     + IUpdateRepository<B>
     + IDeleteRepository<B>
 {
-    /// `MAX(position)` of `column`; `None` when the column has no card (FR-KBN-021).
-    fn max_position(
+    /// `MAX(position)` of `column`, `None` when the column has no card (FR-KBN-021), by a
+    /// locking read: the column's last cards are locked with `mode`, so the maximum is current
+    /// whatever the transaction's snapshot (data-integrity-and-concurrency.md L7).
+    fn lock_max_position(
         &self,
-        tx: Option<&mut B::Tx<'_>>,
+        tx: &mut B::Tx<'_>,
         project: &ProjectName,
         column: BoardColumnId,
+        mode: LockMode,
     ) -> impl Future<Output = Result<Option<u32>, DataError>> + Send;
 
     /// Inserts a card in `column` for each of `wiids`, in order, at `first_position`,
     /// `first_position + 1`, … (FR-KBN-021). The business layer computes `first_position` from
-    /// [`IBoardCardRepository::max_position`] under the X lock on the column (R6).
+    /// [`IBoardCardRepository::lock_max_position`] under the X lock on the column (R6, L7).
     fn append(
         &self,
         tx: Option<&mut B::Tx<'_>>,

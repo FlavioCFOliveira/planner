@@ -1,7 +1,7 @@
 ---
 title: Kanban boards
 status: draft
-last-reviewed: 2026-12-01
+last-reviewed: 2026-12-03
 related: [tags.md, closing-rules.md, work-items.md, project-views.md, actors-and-roles.md, cli.md]
 ---
 
@@ -34,9 +34,9 @@ Kanban boards arrange a project's Work Items in columns. They behave in every re
 
 ### Card order
 
-- FR-KBN-015: The system SHALL let users with the `owner` or `member` role, and platform administrators, order cards manually within each column of each board, and SHALL persist that order. Each manual reordering SHALL be recorded in the project audit log as a `modify` entry with `entity` `board`. A reordering follows FR-KBN-025.
-- FR-KBN-025: A request to reorder the cards of a column SHALL name any subset of that column's cards, in their new relative order. The system SHALL place the named cards, in that order, in the positions those same cards already occupy, so that the set of positions they occupy does not change, and every card of the column that the request does not name SHALL keep its position. IF the request names a card that is not in the column, or names a card more than once, THEN the system SHALL refuse it. This lets a client reorder a column it has loaded only in part.
-- FR-KBN-021: WHEN a card enters a column, for any reason (a move, a new Work Item, a tag change or a change of state made outside the board), the system SHALL place it at the bottom of that column. This automatic placement SHALL NOT be recorded as a change to the board; the change that caused it is recorded as a `modify` entry with `entity` `workitem` (FR-AUD-014).
+- FR-KBN-015: The system SHALL let users with the `owner` or `member` role, and platform administrators, order cards manually within each column of each board, and SHALL persist that order. Each manual reordering SHALL be recorded in the project audit log as a `modify` entry with `entity` `board`. A reordering follows FR-KBN-025; a request that names no card is not a reordering and is not recorded.
+- FR-KBN-025: A request to reorder the cards of a column SHALL name a subset of that column's cards, in their new relative order. IF the request names no card, THEN the system SHALL change nothing, SHALL NOT renumber the column's positions, and SHALL append no audit entry; such a request is not a reordering. The system SHALL place the named cards, in that order, in the places in the column's order that those same cards already occupy, so that the set of places they occupy does not change, and every card of the column that the request does not name SHALL keep its place in the column's order. After the reorder, the system SHALL number the positions of the column's cards consecutively from 1 to n, where n is the number of cards in the column, following the column's order; the stored position number of a card that the request does not name can therefore change, while its place relative to the other cards that the request does not name does not. IF the request names a card that is not in the column, or names a card more than once, THEN the system SHALL refuse it. This lets a client reorder a column it has loaded only in part.
+- FR-KBN-021: WHEN a card enters a column, for any reason (a move, a new Work Item, a tag change or a change of state made outside the board), the system SHALL place it at the bottom of that column, unless a move names a position in its target column (FR-KBN-026). This automatic placement SHALL NOT be recorded as a change to the board; the change that caused it is recorded as a `modify` entry with `entity` `workitem` (FR-AUD-014).
 
 ### Moving cards
 
@@ -49,6 +49,7 @@ Kanban boards arrange a project's Work Items in columns. They behave in every re
 - FR-KBN-013: IF a card is moved to `closed` and the Work Item cannot be closed under [closing-rules.md](closing-rules.md), THEN the system SHALL refuse the move.
 - FR-KBN-014: IF a card is moved out of `closed` and the Work Item cannot be reopened under FR-CLS-002, FR-CLS-003 or FR-CLS-006, THEN the system SHALL refuse the move.
 - FR-KBN-019: A move SHALL change only the tags named in FR-KBN-008 to FR-KBN-012. Every other tag of the Work Item, including the tags of other columns of the same board, SHALL remain.
+- FR-KBN-026: A request to move a card MAY name a position in the target column, for any target column, `open` and `closed` included. A position SHALL name one card of the target column, the neighbour, and whether the moved card goes immediately before or immediately after it. WHEN a move that names a position makes the card enter the target column, or is made to a target column in which the card already appears (FR-KBN-005), the system SHALL place the card at that position as part of the move, and the other cards of the target column SHALL keep their order. IF, when the move is applied, the neighbour is not a card of the target column, or is the moved card itself, THEN the system SHALL apply the move all the same and SHALL place the card at the bottom of the target column; it SHALL NOT refuse the move for that reason. After the placement, the system SHALL number the positions of the target column's cards consecutively from 1 to n, where n is the number of cards in the column, following the column's order. The placement is part of the move: it SHALL NOT be recorded as a change to the board, and the move is recorded as a `modify` entry with `entity` `workitem` (FR-AUD-014). Naming a position SHALL require no permission beyond the permission to move the card. A move without a position to a target column in which the card already appears SHALL leave the card's place in that column unchanged. A refused move (FR-KBN-013, FR-KBN-014) SHALL change no position. The position applies to the target column only: any other column the card enters as a consequence of the move follows FR-KBN-021, and IF the card is not in the target column after the move (BR-KBN-003), THEN the position SHALL have no effect. Because the neighbour is a card rather than an absolute index, a client that has loaded the target column only in part can name a position (as with FR-KBN-025).
 
 ## Business Rules
 
@@ -61,15 +62,17 @@ Kanban boards arrange a project's Work Items in columns. They behave in every re
 ### UC-KBN-001: Move a card
 
 - Actor: user with the `owner` or `member` role, through the WEBSITE, or AI agent, through the CLI.
-- Trigger: the actor moves a card from a source column to a target column.
+- Trigger: the actor moves a card from a source column to a target column, optionally naming the position in the target column where the card is dropped (FR-KBN-026).
 - Preconditions: the board exists and shows the card in the source column.
 - Main flow:
   1. The system applies the transition rule for the source and target columns (FR-KBN-008 to FR-KBN-012).
-  2. The card appears in the target column.
+  2. The card appears in the target column at the named position (FR-KBN-026), or at the bottom of the target column when the move names no position (FR-KBN-021).
 - Alternate flows:
   - 1a. The target is `closed` and the closing rules are not met: the system refuses the move and nothing changes (FR-KBN-013).
   - 1b. The source is `closed` and the Work Item cannot be reopened: the system refuses the move and nothing changes (FR-KBN-014).
-- Postconditions: the Work Item's tags and state match the target column.
+  - 2a. The named neighbour is no longer a card of the target column, or is the moved card itself: the system applies the move and places the card at the bottom of the target column (FR-KBN-026).
+  - 2b. The card already appears in the target column: with a position, the card is placed at that position; without one, it keeps its place (FR-KBN-026).
+- Postconditions: the Work Item's tags and state match the target column, and the target column's positions are numbered 1 to n when the move named a position.
 
 Acceptance criteria:
 
@@ -83,7 +86,7 @@ Acceptance criteria:
 - Given a closed Task whose parent User Story is closed, when its card is moved to `open`, then the move is refused.
 - Given a board with a column defined by `doing`, when the owner adds a second column defined by `doing`, then the request is refused.
 - Given a board with 50 tag columns besides `open` and `closed`, when the owner adds a 51st tag column, then the request is refused (FR-KBN-024).
-- Given a column with three cards, when a fourth card is moved into it, then it is placed at the bottom, and no audit entry with `entity` `board` is appended.
+- Given a column with three cards, when a fourth card is moved into it without a position, then it is placed at the bottom, and no audit entry with `entity` `board` is appended.
 - Given a column with three cards, when a `member` manually moves the bottom card to the top, then an entry with `action` `modify` and `entity` `board` is appended.
 - Given a user with the `member` role, when they add a column to a board, then the request is refused.
 - Given a board named `Delivery`, when the owner creates another board named `Delivery` in the same project, then the request is refused.
@@ -91,8 +94,18 @@ Acceptance criteria:
 - Given a board named `Versão`, when the owner creates another board named `Versao` in the same project, or renames another board to `Versao`, then the request is refused.
 - Given a board `open`, `doing`, `review`, `closed`, when the owner reorders the intermediate columns, then the board shows `open`, `review`, `doing`, `closed`.
 - Given a column holding cards A, B, C, D, E in that order, when a `member` reorders it naming only E, B in that order, then the column holds A, E, C, D, B (FR-KBN-025).
+- Given a column holding cards A, B, C, D, E in that order, when a `member` reorders it naming only E, B in that order, then A, E, C, D, B hold positions 1, 2, 3, 4, 5 respectively, and A, C, D keep their places in the column's order (FR-KBN-025).
 - Given a column holding cards A, B, C, when a `member` reorders it naming C, B, A, then the column holds C, B, A.
 - Given a column holding cards A, B, C and a card X in another column, when a `member` reorders the column naming A, X, then the request is refused; when they name A, A, then the request is refused.
+- Given a column holding cards A, B, C, when a `member` sends a reorder request for it that names no card, then the column still holds A, B, C with unchanged positions, and no audit entry with `entity` `board` is appended (FR-KBN-015, FR-KBN-025).
+- Given a board `open`, `doing`, `review`, `closed`, a `review` column holding cards A, B, C in that order, and an open Work Item X tagged `doing`, when X's card is moved to `review` immediately before A, then X loses `doing` and gains `review`, X, A, B, C hold positions 1, 2, 3, 4 respectively, and the only audit entry appended is a `modify` entry with `entity` `workitem` (FR-KBN-026).
+- Given a `review` column holding cards A, B, C in that order and an open Work Item X tagged `doing`, when X's card is moved to `review` immediately after A, then the column holds A, X, B, C with positions 1, 2, 3, 4 (FR-KBN-026).
+- Given a `review` column holding cards A, B, C, D, E in that order, of which a client has loaded only A, B, C, when X's card is moved to `review` immediately after C, then the column holds A, B, C, X, D, E with positions 1 to 6 (FR-KBN-026).
+- Given a `review` column holding cards A, B, C in that order, when X's card is moved to `review` without a position, then the column holds A, B, C, X (FR-KBN-021).
+- Given a `review` column holding cards A, B, C in that order, and card B moved out of `review` by another user before X's move is applied, when X's card is moved to `review` immediately before B, then the move is applied, X gains `review`, and the column holds A, C, X with positions 1, 2, 3 (FR-KBN-026).
+- Given a `closed` column holding cards A, B and an open User Story with an open Task, when the User Story's card is moved to `closed` immediately before A, then the move is refused and the `closed` column still holds A, B with unchanged positions (FR-KBN-013, FR-KBN-026).
+- Given a board `open`, `doing`, `review`, `closed`, a `review` column holding cards A, X, B, C in that order, and an open Work Item X tagged `doing` and `review`, when X's card is moved from `doing` to `review` immediately after C, then X loses `doing`, the `review` column holds A, B, C, X with positions 1, 2, 3, 4, and no audit entry with `entity` `board` is appended (FR-KBN-026).
+- Given a `review` column holding cards A, X, B, C in that order, and an open Work Item X tagged `doing` and `review`, when X's card is moved from `doing` to `review` without a position, then X loses `doing` and the `review` column still holds A, X, B, C (FR-KBN-026).
 
 ## Inputs / Outputs
 
@@ -102,6 +115,15 @@ Board:
 |-------|-------------|----------|
 | `name` | Name of the board, 1 to 200 characters, unique within the project, ignoring letter case and diacritics (FR-KBN-022). | Yes |
 | Intermediate columns | Ordered list of tags, each defining one column; no tag twice (FR-KBN-020); at most 50 (FR-KBN-024). | No |
+
+Card move:
+
+| Field | Description | Required |
+|-------|-------------|----------|
+| Card | The card to move, identified by its Work Item. | Yes |
+| Source column | The column the card is moved from (FR-KBN-007). | Yes |
+| Target column | The column the card is moved to. | Yes |
+| Position | The neighbour, a card of the target column, and whether the moved card goes immediately before or immediately after it (FR-KBN-026). Without it, the card goes to the bottom of the target column (FR-KBN-021). | No |
 
 ## Dependencies
 

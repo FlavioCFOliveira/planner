@@ -3,17 +3,33 @@ source: crates/planner-web/tests/templates.rs
 expression: "html::normalise(&out)"
 ---
 <tr>
-<td>#16777215</td>
+<td class="text-secondary">#16777215</td>
 <td><code>Ab3dEf6hIj9kLm2nOp5qRs8t</code></td>
-<td>2024-02-29 00:00:00 UTC</td>
-<td>2025-02-28 23:59:59 UTC</td>
-<td>expired</td>
-<td><ul class="grants"><li>project_00 read+write</li><li>project_01 read+write</li><li>project_02 read+write</li><li>project_03 read+write</li><li>project_04 read+write</li><li>project_05 read+write</li><li>project_06 read+write</li><li>project_07 read+write</li><li>project_08 read+write</li><li>project_09 read+write</li><li>project_10 read+write</li><li>project_11 read+write</li><li>project_12 read+write</li><li>project_13 read+write</li><li>project_14 read+write</li><li>project_15 read+write</li><li>project_16 read+write</li><li>project_17 read+write</li><li>project_18 read+write</li><li>project_19 read+write</li></ul></td>
-<td class="toolbar"><details class="confirm">
-<summary>Revoke</summary>
-<form hx-post="/tokens/16777215/revoke" hx-target="closest tr" hx-swap="outerHTML">
+<td class="text-secondary">2024-02-29 00:00:00 UTC</td>
+<td class="text-secondary">2025-02-28 23:59:59 UTC</td>
+<td><span class="badge bg-secondary-lt">expired</span></td>
+<td><ul class="list-unstyled mb-0 grants"><li>project_00 <span class="text-secondary">read+write</span></li><li>project_01 <span class="text-secondary">read+write</span></li><li>project_02 <span class="text-secondary">read+write</span></li><li>project_03 <span class="text-secondary">read+write</span></li><li>project_04 <span class="text-secondary">read+write</span></li><li>project_05 <span class="text-secondary">read+write</span></li><li>project_06 <span class="text-secondary">read+write</span></li><li>project_07 <span class="text-secondary">read+write</span></li><li>project_08 <span class="text-secondary">read+write</span></li><li>project_09 <span class="text-secondary">read+write</span></li><li>project_10 <span class="text-secondary">read+write</span></li><li>project_11 <span class="text-secondary">read+write</span></li><li>project_12 <span class="text-secondary">read+write</span></li><li>project_13 <span class="text-secondary">read+write</span></li><li>project_14 <span class="text-secondary">read+write</span></li><li>project_15 <span class="text-secondary">read+write</span></li><li>project_16 <span class="text-secondary">read+write</span></li><li>project_17 <span class="text-secondary">read+write</span></li><li>project_18 <span class="text-secondary">read+write</span></li><li>project_19 <span class="text-secondary">read+write</span></li></ul></td>
+<td><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-token-16777215">Revoke</button>
+<div class="modal modal-blur fade" id="delete-token-16777215" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-token-16777215-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-status bg-danger"></div>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-token-16777215-title">Revoke this token?</h3>
+<div class="text-secondary">The CLI can no longer use this token.</div>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><form novalidate hx-post="/tokens/16777215/revoke" hx-target="closest tr" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<button type="submit" class="danger">Revoke this token</button>
-</form>
-</details></td>
+<button type="submit" data-bs-dismiss="modal" class="btn btn-danger w-100">Revoke this token</button>
+</form></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></td>
 </tr>

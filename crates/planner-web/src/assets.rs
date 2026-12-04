@@ -177,11 +177,12 @@ mod tests {
     use super::{asset_url, serve};
     use crate::website::render::CONTENT_SECURITY_POLICY;
 
-    /// The embedded assets: logical name, source bytes, `Content-Type`.
-    const ASSETS: [(&str, &[u8], &str); 4] = [
+    /// The embedded assets: logical name, served bytes, `Content-Type`. `planner.css` is served
+    /// as `build.rs` rewrote it: its `url()` paths replaced by the assets' `/static/` URLs.
+    const ASSETS: [(&str, &[u8], &str); 8] = [
         (
             "css/planner.css",
-            include_bytes!("../assets/css/planner.css"),
+            include_bytes!(concat!(env!("OUT_DIR"), "/rewritten/css/planner.css")),
             "text/css; charset=utf-8",
         ),
         (
@@ -199,7 +200,30 @@ mod tests {
             include_bytes!("../assets/vendor/Sortable-1.15.7.min.js"),
             "text/javascript; charset=utf-8",
         ),
+        (
+            "vendor/tabler-1.8.0.min.css",
+            include_bytes!("../assets/vendor/tabler-1.8.0.min.css"),
+            "text/css; charset=utf-8",
+        ),
+        (
+            "vendor/tabler-1.8.0.min.js",
+            include_bytes!("../assets/vendor/tabler-1.8.0.min.js"),
+            "text/javascript; charset=utf-8",
+        ),
+        (
+            "vendor/tabler-icons/icon-plus.svg",
+            include_bytes!("../assets/vendor/tabler-icons/icon-plus.svg"),
+            "image/svg+xml",
+        ),
+        (
+            "vendor/tabler-icons/ti-check.svg",
+            include_bytes!("../assets/vendor/tabler-icons/ti-check.svg"),
+            "image/svg+xml",
+        ),
     ];
+
+    /// The source of `planner.css`, before `build.rs` rewrites its `url()` paths.
+    const CSS_SOURCE: &str = include_str!("../assets/css/planner.css");
 
     const CSS: &[u8] = ASSETS[0].1;
 
@@ -272,6 +296,89 @@ mod tests {
         assert_eq!(asset_url("planner.css"), None);
         assert_eq!(asset_url("vendor/SHA256SUMS"), None);
         assert_eq!(asset_url("vendor/htmx-4.0.2.LICENSE"), None);
+        assert_eq!(asset_url("vendor/tabler-1.8.0.LICENSE"), None);
+        assert_eq!(asset_url("vendor/tabler-icons/SHA256SUMS"), None);
+        assert_eq!(
+            asset_url("vendor/tabler-icons/tabler-icons-3.55.0.LICENSE"),
+            None
+        );
+    }
+
+    /// Every `url()` of `planner.css` names an asset below `assets/` in the source and that
+    /// asset's `/static/` URL in the served body: the 32 overrides of Tabler's `data:` icons
+    /// (architecture.md, Tabler CSS icon overrides), none left as a `data:` URL, and one
+    /// `icon-{name}.svg` per template icon (architecture.md, Template icons).
+    #[test]
+    fn planner_css_urls_are_rewritten_to_asset_urls() {
+        let served = std::str::from_utf8(CSS).expect("UTF-8 CSS");
+        let paths: Vec<&str> = CSS_SOURCE
+            .split("url(\"")
+            .skip(1)
+            .map(|rest| rest.split_once('"').expect("closing quote").0)
+            .collect();
+        let overrides = paths
+            .iter()
+            .filter(|p| p.starts_with("vendor/tabler-icons/ti-"))
+            .count();
+        assert_eq!(overrides, 32, "one url() per override");
+        let urls: Vec<&str> = served
+            .split("url(\"")
+            .skip(1)
+            .map(|rest| rest.split_once('"').expect("closing quote").0)
+            .collect();
+        assert_eq!(urls.len(), paths.len());
+        for (path, url) in paths.iter().zip(&urls) {
+            assert!(
+                path.starts_with("vendor/tabler-icons/ti-")
+                    || path.starts_with("vendor/tabler-icons/icon-"),
+                "{path}"
+            );
+            assert_eq!(asset_url(path), Some(*url), "{path}");
+        }
+        assert!(!served.contains("url(\"data:") && !served.contains("url(data:"));
+    }
+
+    /// The names of the icons the templates render: the first argument of every call of the
+    /// `icon` macro (`m::icon("name", …)`, or `icon("name", …)` inside `macros.html`).
+    fn template_icon_names() -> std::collections::BTreeSet<String> {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
+        let mut names = std::collections::BTreeSet::new();
+        let mut stack = vec![dir];
+        while let Some(dir) = stack.pop() {
+            for entry in std::fs::read_dir(&dir).expect("read templates") {
+                let path = entry.expect("entry").path();
+                if path.is_dir() {
+                    stack.push(path);
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path).expect("read template");
+                for (at, _) in text.match_indices("icon(\"") {
+                    let before = text[..at].chars().next_back();
+                    if before.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+                        continue;
+                    }
+                    let rest = &text[at + "icon(\"".len()..];
+                    let name = rest.split_once('"').expect("closing quote").0;
+                    names.insert(name.to_owned());
+                }
+            }
+        }
+        names
+    }
+
+    /// Every icon a template renders has its `.ti-{name}` rule, whose `url()` names
+    /// `icon-{name}.svg` (architecture.md, Template icons); `build.rs` fails the build when that
+    /// file is missing.
+    #[test]
+    fn every_template_icon_has_a_mask_rule() {
+        let names = template_icon_names();
+        assert!(names.len() >= 27, "{names:?}");
+        for name in &names {
+            let rule = format!(
+                ".ti-{name} {{\n  mask-image: url(\"vendor/tabler-icons/icon-{name}.svg\");\n}}"
+            );
+            assert!(CSS_SOURCE.contains(&rule), "missing rule for `{name}`");
+        }
     }
 
     #[test]

@@ -3,456 +3,735 @@ source: crates/planner-web/tests/templates.rs
 expression: "html::normalise(&out)"
 ---
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-bs-theme="dark">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="csrf-token" content="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<meta name="htmx-config" content="includeIndicatorCSS:false">
-<title>#110 &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé - px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z - planner</title><link rel="stylesheet" href="/static/planner.HASH.css"><script src="/static/htmx-4.0.2.min.HASH.js" defer></script><script src="/static/Sortable-1.15.7.min.HASH.js" defer></script><script src="/static/planner.HASH.js" defer></script></head>
+<meta name="htmx-config" content="includeIndicatorCSS:false,defaultSettleDelay:0">
+<title>#110 &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé - px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z - planner</title><link rel="stylesheet" href="/static/tabler-1.8.0.min.HASH.css"><link rel="stylesheet" href="/static/planner.HASH.css"><script src="/static/htmx-4.0.2.min.HASH.js" defer></script><script src="/static/Sortable-1.15.7.min.HASH.js" defer></script><script src="/static/tabler-1.8.0.min.HASH.js" defer></script><script src="/static/planner.HASH.js" defer></script></head>
 <body hx-headers:inherited='{"X-CSRF-Token": "dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM"}'>
-<header class="site-header">
-<a class="brand" href="/">planner</a><nav class="nav-admin" aria-label="Administration">
-<ul class="nav">
-<li><a href="/admin/projects">Projects</a></li>
-<li><a href="/admin/users">Users</a></li>
-<li><a href="/admin/audit">Audit log</a></li>
-</ul>
-</nav><nav class="nav-user" aria-label="Account">
-<ul class="nav">
-<li><a href="/profile">Profile</a></li>
-<li><a href="/tokens">CLI tokens</a></li>
-</ul>
-</nav><span class="caller"><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></span>
-<form method="post" action="/auth/logout">
+<a href="#content" class="visually-hidden-focusable skip-link">Skip to main content</a>
+<div class="page">
+<header class="navbar navbar-expand-md d-print-none">
+<div class="container-xl">
+<button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar-menu" aria-controls="navbar-menu" aria-expanded="false" aria-label="Toggle primary navigation">
+<span class="navbar-toggler-icon"></span>
+</button>
+<div class="navbar-brand navbar-brand-autodark pe-0 pe-md-3">
+<a href="/">planner</a>
+</div>
+<div class="navbar-nav flex-row order-md-last"><div class="nav-item dropdown me-3">
+<a href="#" class="nav-link dropdown-toggle" data-bs-toggle="dropdown" aria-label="Switch project" aria-expanded="false"><span class="nav-link-icon"><span class="icon ti ti-folders" aria-hidden="true"></span></span><span class="nav-link-title">px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z</span></a>
+<div class="dropdown-menu dropdown-menu-end dropdown-menu-scrollable"><a class="dropdown-item active" aria-current="true" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z">px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z</a><a class="dropdown-item" href="/projects/demo">demo</a><div class="dropdown-divider"></div><a class="dropdown-item" href="/projects">All projects</a>
+</div>
+</div><div class="nav-item dropdown"><a href="#" class="nav-link d-flex lh-1 p-0 px-2" data-bs-toggle="dropdown" aria-label="Open user menu">
+<span class="avatar avatar-sm"><span class="icon ti ti-user" aria-hidden="true"></span></span>
+<div class="d-none d-xl-block ps-2">
+<div><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></div><div class="mt-1 small text-secondary">Administrator</div></div>
+</a>
+<div class="dropdown-menu dropdown-menu-end dropdown-menu-arrow">
+<a class="dropdown-item" href="/profile"><span class="icon ti ti-user dropdown-item-icon" aria-hidden="true"></span>Profile</a>
+<a class="dropdown-item" href="/tokens"><span class="icon ti ti-key dropdown-item-icon" aria-hidden="true"></span>CLI tokens</a>
+<div class="dropdown-divider"></div>
+<form novalidate method="post" action="/auth/logout">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<button type="submit" class="link">Sign out</button>
+<button type="submit" class="dropdown-item"><span class="icon ti ti-logout dropdown-item-icon" aria-hidden="true"></span>Sign out</button>
 </form>
-</header><nav class="nav-project" aria-label="Project">
-<ul class="nav">
-<li class="project-name"><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z">px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z</a></li>
-<li><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems">Work Items</a></li>
-<li><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/boards">Boards</a></li>
-<li><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/gantt">Gantt</a></li>
-<li><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints">Sprints</a></li>
-<li><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases">Releases</a></li>
-<li><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags">Tags</a></li>
-<li><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/audit">Audit log</a></li>
-<li><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/members">Members</a></li>
+</div>
+</div>
+</div>
+</div>
+</header>
+<div class="navbar-expand-md">
+<div class="collapse navbar-collapse" id="navbar-menu">
+<div class="navbar">
+<div class="container-xl">
+<div class="row flex-column flex-md-row flex-fill align-items-center">
+<div class="col">
+<nav aria-label="Primary" class="nav-overflow" data-bs-toggle="nav-overflow">
+<ul class="navbar-nav"><li class="nav-item">
+<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z"><span class="nav-link-icon"><span class="icon ti ti-home" aria-hidden="true"></span></span><span class="nav-link-title">Overview</span></a>
+</li>
+<li class="nav-item active">
+<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems" aria-current="page"><span class="nav-link-icon"><span class="icon ti ti-list-details" aria-hidden="true"></span></span><span class="nav-link-title">Work Items</span></a>
+</li>
+<li class="nav-item">
+<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/boards"><span class="nav-link-icon"><span class="icon ti ti-layout-kanban" aria-hidden="true"></span></span><span class="nav-link-title">Boards</span></a>
+</li>
+<li class="nav-item">
+<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/gantt"><span class="nav-link-icon"><span class="icon ti ti-chart-bar" aria-hidden="true"></span></span><span class="nav-link-title">Gantt</span></a>
+</li>
+<li class="nav-item">
+<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints"><span class="nav-link-icon"><span class="icon ti ti-run" aria-hidden="true"></span></span><span class="nav-link-title">Sprints</span></a>
+</li>
+<li class="nav-item">
+<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases"><span class="nav-link-icon"><span class="icon ti ti-package" aria-hidden="true"></span></span><span class="nav-link-title">Releases</span></a>
+</li>
+<li class="nav-item">
+<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags"><span class="nav-link-icon"><span class="icon ti ti-tags" aria-hidden="true"></span></span><span class="nav-link-title">Tags</span></a>
+</li>
+<li class="nav-item">
+<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/audit"><span class="nav-link-icon"><span class="icon ti ti-history" aria-hidden="true"></span></span><span class="nav-link-title">Audit log</span></a>
+</li>
+<li class="nav-item">
+<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/members"><span class="nav-link-icon"><span class="icon ti ti-users" aria-hidden="true"></span></span><span class="nav-link-title">Members</span></a>
+</li></ul>
+</nav>
+</div><div class="col col-md-auto">
+<div class="navbar-side">
+<ul class="navbar-nav">
+<li class="nav-item dropdown">
+<a class="nav-link dropdown-toggle" href="#" data-bs-toggle="dropdown" data-bs-auto-close="outside" role="button" aria-haspopup="true" aria-expanded="false"><span class="nav-link-icon"><span class="icon ti ti-shield-lock" aria-hidden="true"></span></span><span class="nav-link-title">Administration</span></a>
+<div class="dropdown-menu dropdown-menu-end">
+<a class="dropdown-item" href="/admin/projects">Projects</a>
+<a class="dropdown-item" href="/admin/users">Users</a>
+<a class="dropdown-item" href="/admin/audit">Audit log</a>
+</div>
+</li>
 </ul>
-</nav><main>
-<div id="errors" aria-live="polite"></div><section class="wi-summary" id="wi-summary">
-<h1>#110 &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</h1>
-<dl class="fields">
-<dt>Kind</dt><dd>issue</dd>
-<dt>Description</dt><dd><div class="desc">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
-Second line of a long description.</div></dd>
-<dt>Parent</dt><dd><span class="muted">none</span></dd>
-<dt>Planned start</dt><dd>2026-12-20</dd>
-<dt>Planned end</dt><dd>2026-12-01</dd>
-<dt>Started</dt><dd>2026-12-31 23:59:59 UTC</dd>
-<dt>Closed</dt><dd>2026-12-01 00:00:00 UTC</dd>
-<dt>Sprint</dt><dd><span class="muted">none</span></dd>
-<dt>Release</dt><dd><span class="muted">none</span></dd>
-</dl><div class="toolbar"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/edit" hx-target="closest .wi-summary" hx-swap="outerHTML">Edit</button><form hx-post="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/close" hx-target="closest .wi-summary" hx-swap="outerHTML">
+</div>
+</div></div>
+</div>
+</div>
+</div>
+</div>
+<div class="page-wrapper">
+<main id="content" class="d-flex flex-column flex-fill"><div class="page-body">
+<div class="container-xl">
+<div id="errors" tabindex="-1"></div><section class="card mb-3 wi-summary" id="wi-summary">
+<div class="card-header">
+<div>
+<div class="card-subtitle">issue</div>
+<h1 class="card-title">#110 &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</h1>
+</div><div class="card-actions btn-list"><button type="button" class="btn btn-sm" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/edit" hx-target="closest .wi-summary" hx-swap="outerHTML"><span class="icon ti ti-pencil" aria-hidden="true"></span>Edit</button><form novalidate hx-post="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/close" hx-target="closest .wi-summary" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<button type="submit">Close</button>
-</form><form hx-post="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/reopen" hx-target="closest .wi-summary" hx-swap="outerHTML">
+<button type="submit" class="btn btn-sm btn-success"><span class="icon ti ti-check" aria-hidden="true"></span>Close</button>
+</form><form novalidate hx-post="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/reopen" hx-target="closest .wi-summary" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<button type="submit">Reopen</button>
-</form><details class="confirm">
-<summary>Delete</summary>
-<form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110" hx-target="closest .wi-summary" hx-swap="outerHTML">
-<button type="submit" class="danger">Delete this Work Item</button>
-</form>
-</details></div></section><section class="wi-tags">
-<h2>Tags</h2><ul class="tags"><li><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFFE"/></svg>tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/1" hx-target="closest .wi-tags" hx-swap="outerHTML">
-<button type="submit" class="link">Remove</button>
-</form></li><li><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFFD"/></svg>tag-02-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/2" hx-target="closest .wi-tags" hx-swap="outerHTML">
-<button type="submit" class="link">Remove</button>
-</form></li><li><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFFC"/></svg>tag-03-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/3" hx-target="closest .wi-tags" hx-swap="outerHTML">
-<button type="submit" class="link">Remove</button>
-</form></li><li><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFFB"/></svg>tag-04-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/4" hx-target="closest .wi-tags" hx-swap="outerHTML">
-<button type="submit" class="link">Remove</button>
-</form></li><li><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFFA"/></svg>tag-05-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/5" hx-target="closest .wi-tags" hx-swap="outerHTML">
-<button type="submit" class="link">Remove</button>
-</form></li><li><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFF9"/></svg>tag-06-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/6" hx-target="closest .wi-tags" hx-swap="outerHTML">
-<button type="submit" class="link">Remove</button>
-</form></li><li><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFF8"/></svg>tag-07-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/7" hx-target="closest .wi-tags" hx-swap="outerHTML">
-<button type="submit" class="link">Remove</button>
-</form></li><li><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFF7"/></svg>tag-08-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/8" hx-target="closest .wi-tags" hx-swap="outerHTML">
-<button type="submit" class="link">Remove</button>
-</form></li><li><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFF6"/></svg>tag-09-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/9" hx-target="closest .wi-tags" hx-swap="outerHTML">
-<button type="submit" class="link">Remove</button>
-</form></li><li><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFF5"/></svg>tag-10-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/10" hx-target="closest .wi-tags" hx-swap="outerHTML">
-<button type="submit" class="link">Remove</button>
-</form></li><li><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFF4"/></svg>tag-11-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/11" hx-target="closest .wi-tags" hx-swap="outerHTML">
-<button type="submit" class="link">Remove</button>
-</form></li><li><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFF3"/></svg>tag-12-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/12" hx-target="closest .wi-tags" hx-swap="outerHTML">
-<button type="submit" class="link">Remove</button>
-</form></li><li><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFF2"/></svg>tag-13-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/13" hx-target="closest .wi-tags" hx-swap="outerHTML">
-<button type="submit" class="link">Remove</button>
-</form></li><li><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFF1"/></svg>tag-14-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/14" hx-target="closest .wi-tags" hx-swap="outerHTML">
-<button type="submit" class="link">Remove</button>
-</form></li><li><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFF0"/></svg>tag-15-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/15" hx-target="closest .wi-tags" hx-swap="outerHTML">
-<button type="submit" class="link">Remove</button>
-</form></li><li><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFEF"/></svg>tag-16-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/16" hx-target="closest .wi-tags" hx-swap="outerHTML">
-<button type="submit" class="link">Remove</button>
-</form></li><li><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFEE"/></svg>tag-17-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/17" hx-target="closest .wi-tags" hx-swap="outerHTML">
-<button type="submit" class="link">Remove</button>
-</form></li><li><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFED"/></svg>tag-18-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/18" hx-target="closest .wi-tags" hx-swap="outerHTML">
-<button type="submit" class="link">Remove</button>
-</form></li><li><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFEC"/></svg>tag-19-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/19" hx-target="closest .wi-tags" hx-swap="outerHTML">
-<button type="submit" class="link">Remove</button>
-</form></li><li><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFEB"/></svg>tag-20-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/20" hx-target="closest .wi-tags" hx-swap="outerHTML">
-<button type="submit" class="link">Remove</button>
-</form></li><li><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFEA"/></svg>tag-21-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/21" hx-target="closest .wi-tags" hx-swap="outerHTML">
-<button type="submit" class="link">Remove</button>
-</form></li><li><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFE9"/></svg>tag-22-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/22" hx-target="closest .wi-tags" hx-swap="outerHTML">
-<button type="submit" class="link">Remove</button>
-</form></li><li><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFE8"/></svg>tag-23-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/23" hx-target="closest .wi-tags" hx-swap="outerHTML">
-<button type="submit" class="link">Remove</button>
-</form></li><li><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFE7"/></svg>tag-24-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/24" hx-target="closest .wi-tags" hx-swap="outerHTML">
-<button type="submit" class="link">Remove</button>
-</form></li><li><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFE6"/></svg>tag-25-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/25" hx-target="closest .wi-tags" hx-swap="outerHTML">
-<button type="submit" class="link">Remove</button>
-</form></li></ul><details class="tag-apply">
-<summary>Apply a tag</summary>
-<ul class="tags"><li><form hx-put="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/26" hx-target="closest .wi-tags" hx-swap="outerHTML">
+<button type="submit" class="btn btn-sm"><span class="icon ti ti-refresh" aria-hidden="true"></span>Reopen</button>
+</form><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-workitem-110">Delete</button>
+<div class="modal modal-blur fade" id="delete-workitem-110" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-workitem-110-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-status bg-danger"></div>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-workitem-110-title">Delete this Work Item?</h3>
+<div class="text-secondary">The Work Item is deleted.</div>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110" hx-target="closest .wi-summary" hx-swap="outerHTML">Delete this Work Item</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></div></div>
+<div class="card-body">
+<div class="datagrid">
+<div class="datagrid-item"><div class="datagrid-title">Kind</div><div class="datagrid-content">issue</div></div>
+<div class="datagrid-item"><div class="datagrid-title">Parent</div><div class="datagrid-content"><span class="text-secondary">none</span></div></div>
+<div class="datagrid-item"><div class="datagrid-title">Planned start</div><div class="datagrid-content">2026-12-20</div></div>
+<div class="datagrid-item"><div class="datagrid-title">Planned end</div><div class="datagrid-content">2026-12-01</div></div>
+<div class="datagrid-item"><div class="datagrid-title">Started</div><div class="datagrid-content">2026-12-31 23:59:59 UTC</div></div>
+<div class="datagrid-item"><div class="datagrid-title">Closed</div><div class="datagrid-content">2026-12-01 00:00:00 UTC</div></div>
+<div class="datagrid-item"><div class="datagrid-title">Sprint</div><div class="datagrid-content"><span class="text-secondary">none</span></div></div>
+<div class="datagrid-item"><div class="datagrid-title">Release</div><div class="datagrid-content"><span class="text-secondary">none</span></div></div>
+</div>
+<div class="datagrid mt-3">
+<div class="datagrid-item"><div class="datagrid-title">Description</div><div class="datagrid-content desc">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+Second line of a long description.</div></div>
+</div>
+</div>
+</section><div class="row g-3">
+<div class="col-lg-6"><section class="card mb-3 wi-tags">
+<div class="card-header">
+<h2 class="card-title">Tags</h2><div class="card-actions dropdown">
+<button type="button" class="btn btn-sm dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false"><span class="icon ti ti-plus" aria-hidden="true"></span>Apply a tag</button>
+<div class="dropdown-menu dropdown-menu-end"><form novalidate hx-put="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/26" hx-target="closest .wi-tags" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<button type="submit" class="link"><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFE5"/></svg>tag-26-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></button>
-</form></li><li><form hx-put="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/27" hx-target="closest .wi-tags" hx-swap="outerHTML">
+<button type="submit" class="dropdown-item"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFE5;border-color:#FFFFE5"><span class="planner-tag-name" style="background-color:#FFFFE5;color:#000000">tag-26-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFE5">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span></button>
+</form><form novalidate hx-put="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/27" hx-target="closest .wi-tags" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<button type="submit" class="link"><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFE4"/></svg>tag-27-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></button>
-</form></li><li><form hx-put="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/28" hx-target="closest .wi-tags" hx-swap="outerHTML">
+<button type="submit" class="dropdown-item"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFE4;border-color:#FFFFE4"><span class="planner-tag-name" style="background-color:#FFFFE4;color:#000000">tag-27-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFE4">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span></button>
+</form><form novalidate hx-put="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/28" hx-target="closest .wi-tags" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<button type="submit" class="link"><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFE3"/></svg>tag-28-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></button>
-</form></li><li><form hx-put="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/29" hx-target="closest .wi-tags" hx-swap="outerHTML">
+<button type="submit" class="dropdown-item"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFE3;border-color:#FFFFE3"><span class="planner-tag-name" style="background-color:#FFFFE3;color:#000000">tag-28-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFE3">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span></button>
+</form><form novalidate hx-put="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/29" hx-target="closest .wi-tags" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<button type="submit" class="link"><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFE2"/></svg>tag-29-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></button>
-</form></li><li><form hx-put="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/30" hx-target="closest .wi-tags" hx-swap="outerHTML">
+<button type="submit" class="dropdown-item"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFE2;border-color:#FFFFE2"><span class="planner-tag-name" style="background-color:#FFFFE2;color:#000000">tag-29-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFE2">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span></button>
+</form><form novalidate hx-put="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/30" hx-target="closest .wi-tags" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<button type="submit" class="link"><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFE1"/></svg>tag-30-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></button>
-</form></li><li><form hx-put="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/31" hx-target="closest .wi-tags" hx-swap="outerHTML">
+<button type="submit" class="dropdown-item"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFE1;border-color:#FFFFE1"><span class="planner-tag-name" style="background-color:#FFFFE1;color:#000000">tag-30-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFE1">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span></button>
+</form><form novalidate hx-put="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/31" hx-target="closest .wi-tags" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<button type="submit" class="link"><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFE0"/></svg>tag-31-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></button>
-</form></li><li><form hx-put="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/32" hx-target="closest .wi-tags" hx-swap="outerHTML">
+<button type="submit" class="dropdown-item"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFE0;border-color:#FFFFE0"><span class="planner-tag-name" style="background-color:#FFFFE0;color:#000000">tag-31-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFE0">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span></button>
+</form><form novalidate hx-put="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/32" hx-target="closest .wi-tags" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<button type="submit" class="link"><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFDF"/></svg>tag-32-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></button>
-</form></li><li><form hx-put="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/33" hx-target="closest .wi-tags" hx-swap="outerHTML">
+<button type="submit" class="dropdown-item"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFDF;border-color:#FFFFDF"><span class="planner-tag-name" style="background-color:#FFFFDF;color:#000000">tag-32-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFDF">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span></button>
+</form><form novalidate hx-put="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/33" hx-target="closest .wi-tags" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<button type="submit" class="link"><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFDE"/></svg>tag-33-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></button>
-</form></li><li><form hx-put="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/34" hx-target="closest .wi-tags" hx-swap="outerHTML">
+<button type="submit" class="dropdown-item"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFDE;border-color:#FFFFDE"><span class="planner-tag-name" style="background-color:#FFFFDE;color:#000000">tag-33-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFDE">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span></button>
+</form><form novalidate hx-put="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/34" hx-target="closest .wi-tags" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<button type="submit" class="link"><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFDD"/></svg>tag-34-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></button>
-</form></li><li><form hx-put="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/35" hx-target="closest .wi-tags" hx-swap="outerHTML">
+<button type="submit" class="dropdown-item"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFDD;border-color:#FFFFDD"><span class="planner-tag-name" style="background-color:#FFFFDD;color:#000000">tag-34-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFDD">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span></button>
+</form><form novalidate hx-put="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/35" hx-target="closest .wi-tags" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<button type="submit" class="link"><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFDC"/></svg>tag-35-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></button>
-</form></li><li><form hx-put="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/36" hx-target="closest .wi-tags" hx-swap="outerHTML">
+<button type="submit" class="dropdown-item"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFDC;border-color:#FFFFDC"><span class="planner-tag-name" style="background-color:#FFFFDC;color:#000000">tag-35-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFDC">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span></button>
+</form><form novalidate hx-put="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/36" hx-target="closest .wi-tags" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<button type="submit" class="link"><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFDB"/></svg>tag-36-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></button>
-</form></li><li><form hx-put="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/37" hx-target="closest .wi-tags" hx-swap="outerHTML">
+<button type="submit" class="dropdown-item"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFDB;border-color:#FFFFDB"><span class="planner-tag-name" style="background-color:#FFFFDB;color:#000000">tag-36-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFDB">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span></button>
+</form><form novalidate hx-put="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/37" hx-target="closest .wi-tags" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<button type="submit" class="link"><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFDA"/></svg>tag-37-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></button>
-</form></li><li><form hx-put="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/38" hx-target="closest .wi-tags" hx-swap="outerHTML">
+<button type="submit" class="dropdown-item"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFDA;border-color:#FFFFDA"><span class="planner-tag-name" style="background-color:#FFFFDA;color:#000000">tag-37-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFDA">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span></button>
+</form><form novalidate hx-put="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/38" hx-target="closest .wi-tags" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<button type="submit" class="link"><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFD9"/></svg>tag-38-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></button>
-</form></li><li><form hx-put="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/39" hx-target="closest .wi-tags" hx-swap="outerHTML">
+<button type="submit" class="dropdown-item"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFD9;border-color:#FFFFD9"><span class="planner-tag-name" style="background-color:#FFFFD9;color:#000000">tag-38-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFD9">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span></button>
+</form><form novalidate hx-put="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/39" hx-target="closest .wi-tags" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<button type="submit" class="link"><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFD8"/></svg>tag-39-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></button>
-</form></li><li><form hx-put="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/40" hx-target="closest .wi-tags" hx-swap="outerHTML">
+<button type="submit" class="dropdown-item"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFD8;border-color:#FFFFD8"><span class="planner-tag-name" style="background-color:#FFFFD8;color:#000000">tag-39-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFD8">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span></button>
+</form><form novalidate hx-put="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/40" hx-target="closest .wi-tags" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<button type="submit" class="link"><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFD7"/></svg>tag-40-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></button>
-</form></li><li><form hx-put="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/41" hx-target="closest .wi-tags" hx-swap="outerHTML">
+<button type="submit" class="dropdown-item"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFD7;border-color:#FFFFD7"><span class="planner-tag-name" style="background-color:#FFFFD7;color:#000000">tag-40-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFD7">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span></button>
+</form><form novalidate hx-put="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/41" hx-target="closest .wi-tags" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<button type="submit" class="link"><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFD6"/></svg>tag-41-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></button>
-</form></li><li><form hx-put="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/42" hx-target="closest .wi-tags" hx-swap="outerHTML">
+<button type="submit" class="dropdown-item"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFD6;border-color:#FFFFD6"><span class="planner-tag-name" style="background-color:#FFFFD6;color:#000000">tag-41-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFD6">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span></button>
+</form><form novalidate hx-put="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/42" hx-target="closest .wi-tags" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<button type="submit" class="link"><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFD5"/></svg>tag-42-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></button>
-</form></li><li><form hx-put="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/43" hx-target="closest .wi-tags" hx-swap="outerHTML">
+<button type="submit" class="dropdown-item"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFD5;border-color:#FFFFD5"><span class="planner-tag-name" style="background-color:#FFFFD5;color:#000000">tag-42-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFD5">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span></button>
+</form><form novalidate hx-put="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/43" hx-target="closest .wi-tags" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<button type="submit" class="link"><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFD4"/></svg>tag-43-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></button>
-</form></li><li><form hx-put="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/44" hx-target="closest .wi-tags" hx-swap="outerHTML">
+<button type="submit" class="dropdown-item"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFD4;border-color:#FFFFD4"><span class="planner-tag-name" style="background-color:#FFFFD4;color:#000000">tag-43-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFD4">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span></button>
+</form><form novalidate hx-put="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/44" hx-target="closest .wi-tags" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<button type="submit" class="link"><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFD3"/></svg>tag-44-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></button>
-</form></li><li><form hx-put="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/45" hx-target="closest .wi-tags" hx-swap="outerHTML">
+<button type="submit" class="dropdown-item"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFD3;border-color:#FFFFD3"><span class="planner-tag-name" style="background-color:#FFFFD3;color:#000000">tag-44-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFD3">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span></button>
+</form><form novalidate hx-put="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/45" hx-target="closest .wi-tags" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<button type="submit" class="link"><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFD2"/></svg>tag-45-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></button>
-</form></li><li><form hx-put="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/46" hx-target="closest .wi-tags" hx-swap="outerHTML">
+<button type="submit" class="dropdown-item"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFD2;border-color:#FFFFD2"><span class="planner-tag-name" style="background-color:#FFFFD2;color:#000000">tag-45-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFD2">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span></button>
+</form><form novalidate hx-put="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/46" hx-target="closest .wi-tags" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<button type="submit" class="link"><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFD1"/></svg>tag-46-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></button>
-</form></li><li><form hx-put="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/47" hx-target="closest .wi-tags" hx-swap="outerHTML">
+<button type="submit" class="dropdown-item"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFD1;border-color:#FFFFD1"><span class="planner-tag-name" style="background-color:#FFFFD1;color:#000000">tag-46-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFD1">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span></button>
+</form><form novalidate hx-put="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/47" hx-target="closest .wi-tags" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<button type="submit" class="link"><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFD0"/></svg>tag-47-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></button>
-</form></li><li><form hx-put="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/48" hx-target="closest .wi-tags" hx-swap="outerHTML">
+<button type="submit" class="dropdown-item"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFD0;border-color:#FFFFD0"><span class="planner-tag-name" style="background-color:#FFFFD0;color:#000000">tag-47-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFD0">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span></button>
+</form><form novalidate hx-put="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/48" hx-target="closest .wi-tags" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<button type="submit" class="link"><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFCF"/></svg>tag-48-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></button>
-</form></li><li><form hx-put="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/49" hx-target="closest .wi-tags" hx-swap="outerHTML">
+<button type="submit" class="dropdown-item"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFCF;border-color:#FFFFCF"><span class="planner-tag-name" style="background-color:#FFFFCF;color:#000000">tag-48-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFCF">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span></button>
+</form><form novalidate hx-put="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/49" hx-target="closest .wi-tags" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<button type="submit" class="link"><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFCE"/></svg>tag-49-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></button>
-</form></li><li><form hx-put="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/50" hx-target="closest .wi-tags" hx-swap="outerHTML">
+<button type="submit" class="dropdown-item"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFCE;border-color:#FFFFCE"><span class="planner-tag-name" style="background-color:#FFFFCE;color:#000000">tag-49-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFCE">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span></button>
+</form><form novalidate hx-put="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/50" hx-target="closest .wi-tags" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<button type="submit" class="link"><span class="tag"><svg class="swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" fill="#FFFFCD"/></svg>tag-50-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></button>
-</form></li></ul>
-</details></section><section class="wi-blocks">
-<h2>Blocking links</h2>
-<h3>Blocked by</h3><ul><li><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/1">#1</a><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/1/blocks/110" hx-target="closest .wi-blocks" hx-swap="outerHTML">
-<button type="submit" class="link">Remove</button>
-</form></li><li><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/2">#2</a><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/2/blocks/110" hx-target="closest .wi-blocks" hx-swap="outerHTML">
-<button type="submit" class="link">Remove</button>
-</form></li></ul><form method="post" data-block-url="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/{id}/blocks/110" data-block-role="blocked" hx-target="closest .wi-blocks" hx-swap="outerHTML">
+<button type="submit" class="dropdown-item"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFCD;border-color:#FFFFCD"><span class="planner-tag-name" style="background-color:#FFFFCD;color:#000000">tag-50-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFCD">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span></button>
+</form></div>
+</div></div>
+<div class="card-body"><div class="badges-list"><span class="d-inline-flex align-items-center gap-1"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFFE;border-color:#FFFFFE"><span class="planner-tag-name" style="background-color:#FFFFFE;color:#000000">tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFFE">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span><button type="button" class="btn-close" aria-label="Remove tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/1" hx-target="closest .wi-tags" hx-swap="outerHTML"></button></span><span class="d-inline-flex align-items-center gap-1"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFFD;border-color:#FFFFFD"><span class="planner-tag-name" style="background-color:#FFFFFD;color:#000000">tag-02-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFFD">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span><button type="button" class="btn-close" aria-label="Remove tag-02-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/2" hx-target="closest .wi-tags" hx-swap="outerHTML"></button></span><span class="d-inline-flex align-items-center gap-1"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFFC;border-color:#FFFFFC"><span class="planner-tag-name" style="background-color:#FFFFFC;color:#000000">tag-03-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFFC">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span><button type="button" class="btn-close" aria-label="Remove tag-03-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/3" hx-target="closest .wi-tags" hx-swap="outerHTML"></button></span><span class="d-inline-flex align-items-center gap-1"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFFB;border-color:#FFFFFB"><span class="planner-tag-name" style="background-color:#FFFFFB;color:#000000">tag-04-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFFB">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span><button type="button" class="btn-close" aria-label="Remove tag-04-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/4" hx-target="closest .wi-tags" hx-swap="outerHTML"></button></span><span class="d-inline-flex align-items-center gap-1"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFFA;border-color:#FFFFFA"><span class="planner-tag-name" style="background-color:#FFFFFA;color:#000000">tag-05-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFFA">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span><button type="button" class="btn-close" aria-label="Remove tag-05-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/5" hx-target="closest .wi-tags" hx-swap="outerHTML"></button></span><span class="d-inline-flex align-items-center gap-1"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFF9;border-color:#FFFFF9"><span class="planner-tag-name" style="background-color:#FFFFF9;color:#000000">tag-06-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFF9">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span><button type="button" class="btn-close" aria-label="Remove tag-06-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/6" hx-target="closest .wi-tags" hx-swap="outerHTML"></button></span><span class="d-inline-flex align-items-center gap-1"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFF8;border-color:#FFFFF8"><span class="planner-tag-name" style="background-color:#FFFFF8;color:#000000">tag-07-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFF8">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span><button type="button" class="btn-close" aria-label="Remove tag-07-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/7" hx-target="closest .wi-tags" hx-swap="outerHTML"></button></span><span class="d-inline-flex align-items-center gap-1"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFF7;border-color:#FFFFF7"><span class="planner-tag-name" style="background-color:#FFFFF7;color:#000000">tag-08-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFF7">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span><button type="button" class="btn-close" aria-label="Remove tag-08-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/8" hx-target="closest .wi-tags" hx-swap="outerHTML"></button></span><span class="d-inline-flex align-items-center gap-1"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFF6;border-color:#FFFFF6"><span class="planner-tag-name" style="background-color:#FFFFF6;color:#000000">tag-09-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFF6">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span><button type="button" class="btn-close" aria-label="Remove tag-09-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/9" hx-target="closest .wi-tags" hx-swap="outerHTML"></button></span><span class="d-inline-flex align-items-center gap-1"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFF5;border-color:#FFFFF5"><span class="planner-tag-name" style="background-color:#FFFFF5;color:#000000">tag-10-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFF5">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span><button type="button" class="btn-close" aria-label="Remove tag-10-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/10" hx-target="closest .wi-tags" hx-swap="outerHTML"></button></span><span class="d-inline-flex align-items-center gap-1"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFF4;border-color:#FFFFF4"><span class="planner-tag-name" style="background-color:#FFFFF4;color:#000000">tag-11-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFF4">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span><button type="button" class="btn-close" aria-label="Remove tag-11-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/11" hx-target="closest .wi-tags" hx-swap="outerHTML"></button></span><span class="d-inline-flex align-items-center gap-1"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFF3;border-color:#FFFFF3"><span class="planner-tag-name" style="background-color:#FFFFF3;color:#000000">tag-12-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFF3">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span><button type="button" class="btn-close" aria-label="Remove tag-12-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/12" hx-target="closest .wi-tags" hx-swap="outerHTML"></button></span><span class="d-inline-flex align-items-center gap-1"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFF2;border-color:#FFFFF2"><span class="planner-tag-name" style="background-color:#FFFFF2;color:#000000">tag-13-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFF2">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span><button type="button" class="btn-close" aria-label="Remove tag-13-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/13" hx-target="closest .wi-tags" hx-swap="outerHTML"></button></span><span class="d-inline-flex align-items-center gap-1"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFF1;border-color:#FFFFF1"><span class="planner-tag-name" style="background-color:#FFFFF1;color:#000000">tag-14-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFF1">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span><button type="button" class="btn-close" aria-label="Remove tag-14-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/14" hx-target="closest .wi-tags" hx-swap="outerHTML"></button></span><span class="d-inline-flex align-items-center gap-1"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFF0;border-color:#FFFFF0"><span class="planner-tag-name" style="background-color:#FFFFF0;color:#000000">tag-15-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFF0">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span><button type="button" class="btn-close" aria-label="Remove tag-15-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/15" hx-target="closest .wi-tags" hx-swap="outerHTML"></button></span><span class="d-inline-flex align-items-center gap-1"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFEF;border-color:#FFFFEF"><span class="planner-tag-name" style="background-color:#FFFFEF;color:#000000">tag-16-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFEF">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span><button type="button" class="btn-close" aria-label="Remove tag-16-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/16" hx-target="closest .wi-tags" hx-swap="outerHTML"></button></span><span class="d-inline-flex align-items-center gap-1"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFEE;border-color:#FFFFEE"><span class="planner-tag-name" style="background-color:#FFFFEE;color:#000000">tag-17-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFEE">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span><button type="button" class="btn-close" aria-label="Remove tag-17-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/17" hx-target="closest .wi-tags" hx-swap="outerHTML"></button></span><span class="d-inline-flex align-items-center gap-1"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFED;border-color:#FFFFED"><span class="planner-tag-name" style="background-color:#FFFFED;color:#000000">tag-18-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFED">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span><button type="button" class="btn-close" aria-label="Remove tag-18-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/18" hx-target="closest .wi-tags" hx-swap="outerHTML"></button></span><span class="d-inline-flex align-items-center gap-1"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFEC;border-color:#FFFFEC"><span class="planner-tag-name" style="background-color:#FFFFEC;color:#000000">tag-19-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFEC">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span><button type="button" class="btn-close" aria-label="Remove tag-19-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/19" hx-target="closest .wi-tags" hx-swap="outerHTML"></button></span><span class="d-inline-flex align-items-center gap-1"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFEB;border-color:#FFFFEB"><span class="planner-tag-name" style="background-color:#FFFFEB;color:#000000">tag-20-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFEB">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span><button type="button" class="btn-close" aria-label="Remove tag-20-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/20" hx-target="closest .wi-tags" hx-swap="outerHTML"></button></span><span class="d-inline-flex align-items-center gap-1"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFEA;border-color:#FFFFEA"><span class="planner-tag-name" style="background-color:#FFFFEA;color:#000000">tag-21-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFEA">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span><button type="button" class="btn-close" aria-label="Remove tag-21-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/21" hx-target="closest .wi-tags" hx-swap="outerHTML"></button></span><span class="d-inline-flex align-items-center gap-1"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFE9;border-color:#FFFFE9"><span class="planner-tag-name" style="background-color:#FFFFE9;color:#000000">tag-22-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFE9">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span><button type="button" class="btn-close" aria-label="Remove tag-22-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/22" hx-target="closest .wi-tags" hx-swap="outerHTML"></button></span><span class="d-inline-flex align-items-center gap-1"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFE8;border-color:#FFFFE8"><span class="planner-tag-name" style="background-color:#FFFFE8;color:#000000">tag-23-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFE8">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span><button type="button" class="btn-close" aria-label="Remove tag-23-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/23" hx-target="closest .wi-tags" hx-swap="outerHTML"></button></span><span class="d-inline-flex align-items-center gap-1"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFE7;border-color:#FFFFE7"><span class="planner-tag-name" style="background-color:#FFFFE7;color:#000000">tag-24-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFE7">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span><button type="button" class="btn-close" aria-label="Remove tag-24-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/24" hx-target="closest .wi-tags" hx-swap="outerHTML"></button></span><span class="d-inline-flex align-items-center gap-1"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFE6;border-color:#FFFFE6"><span class="planner-tag-name" style="background-color:#FFFFE6;color:#000000">tag-25-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFE6">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span><button type="button" class="btn-close" aria-label="Remove tag-25-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/25" hx-target="closest .wi-tags" hx-swap="outerHTML"></button></span></div></div>
+</section></div>
+<div class="col-lg-6"><section class="card mb-3 wi-blocks">
+<div class="card-header">
+<h2 class="card-title">Blocking links</h2>
+</div>
+<div class="card-body">
+<div class="row g-3">
+<div class="col-md-6">
+<h3 class="card-title">Blocked by</h3><div class="tag-list mb-3"><span class="tag"><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/1">#1</a><button type="button" class="btn-close" aria-label="Remove #1" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/1/blocks/110?shown=110" hx-target="closest .wi-blocks" hx-swap="outerHTML"></button></span><span class="tag"><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/2">#2</a><button type="button" class="btn-close" aria-label="Remove #2" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/2/blocks/110?shown=110" hx-target="closest .wi-blocks" hx-swap="outerHTML"></button></span></div><form novalidate method="post" data-block-url="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/{id}/blocks/110?shown=110" data-block-role="blocked" data-wiid-message="Enter a Work Item id (a whole number above 0)." hx-target="closest .wi-blocks" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<label for="wi-blocked-by-110">Blocking Issue id</label>
-<input type="text" id="wi-blocked-by-110" name="wiid" inputmode="numeric">
-<button type="submit" class="secondary">Add</button>
-</form><h3>Blocks</h3><ul><li><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/3">#3</a><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/blocks/3" hx-target="closest .wi-blocks" hx-swap="outerHTML">
-<button type="submit" class="link">Remove</button>
-</form></li><li><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/16777215">#16777215</a><form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/blocks/16777215" hx-target="closest .wi-blocks" hx-swap="outerHTML">
-<button type="submit" class="link">Remove</button>
-</form></li></ul><form method="post" data-block-url="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/blocks/{blocked_id}" data-block-role="blocker" hx-target="closest .wi-blocks" hx-swap="outerHTML">
+<label class="form-label" for="wi-blocked-by-110">Blocking Issue id</label>
+<div class="input-group">
+<input type="text" class="form-control" id="wi-blocked-by-110" name="wiid" inputmode="numeric">
+<button type="submit" class="btn">Add</button>
+</div>
+</form></div>
+<div class="col-md-6">
+<h3 class="card-title">Blocks</h3><div class="tag-list mb-3"><span class="tag"><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/3">#3</a><button type="button" class="btn-close" aria-label="Remove #3" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/blocks/3?shown=110" hx-target="closest .wi-blocks" hx-swap="outerHTML"></button></span><span class="tag"><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/16777215">#16777215</a><button type="button" class="btn-close" aria-label="Remove #16777215" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/blocks/16777215?shown=110" hx-target="closest .wi-blocks" hx-swap="outerHTML"></button></span></div><form novalidate method="post" data-block-url="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/blocks/{blocked_id}?shown=110" data-block-role="blocker" data-wiid-message="Enter a Work Item id (a whole number above 0)." hx-target="closest .wi-blocks" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<label for="wi-blocks-110">Blocked Work Item id</label>
-<input type="text" id="wi-blocks-110" name="wiid" inputmode="numeric">
-<button type="submit" class="secondary">Add</button>
-</form></section><section class="wi-children">
-<h2>Children</h2>
-<table class="workitems">
+<label class="form-label" for="wi-blocks-110">Blocked Work Item id</label>
+<div class="input-group">
+<input type="text" class="form-control" id="wi-blocks-110" name="wiid" inputmode="numeric">
+<button type="submit" class="btn">Add</button>
+</div>
+</form></div>
+</div>
+</div>
+</section></div>
+</div>
+<section class="card mb-3 wi-children">
+<div class="card-header">
+<h2 class="card-title">Children</h2>
+</div>
+<div class="table-responsive">
+<table class="table table-vcenter card-table">
 <thead><tr><th>Id</th><th>Kind</th><th>Title</th><th>Parent</th><th>Sprint</th><th>Release</th><th>Planned start</th><th>Planned end</th><th>State</th><th>Closed</th></tr></thead>
 <tbody><tr>
-<td>#101</td>
-<td>task</td>
+<td class="text-secondary">#101</td>
+<td><span class="badge">task</span></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/101">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/99">#99</a> userstory</td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/65535">#65535</a></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/65535">#65535</a></td>
-<td>2026-12-20</td>
-<td>2026-12-01</td>
-<td>open</td>
-<td></td>
+<td class="text-secondary">2026-12-20</td>
+<td class="text-secondary">2026-12-01</td>
+<td><span class="badge bg-green-lt">open</span></td>
+<td class="text-secondary"></td>
 </tr><tr>
-<td>#102</td>
-<td>task</td>
+<td class="text-secondary">#102</td>
+<td><span class="badge">task</span></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/102">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/99">#99</a> userstory</td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/65535">#65535</a></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/65535">#65535</a></td>
-<td>2026-12-20</td>
-<td>2026-12-01</td>
-<td>closed</td>
-<td>2026-12-01 00:00:00 UTC</td>
+<td class="text-secondary">2026-12-20</td>
+<td class="text-secondary">2026-12-01</td>
+<td><span class="badge bg-secondary-lt">closed</span></td>
+<td class="text-secondary">2026-12-01 00:00:00 UTC</td>
 </tr><tr>
-<td>#103</td>
-<td>task</td>
+<td class="text-secondary">#103</td>
+<td><span class="badge">task</span></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/103">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/99">#99</a> userstory</td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/65535">#65535</a></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/65535">#65535</a></td>
-<td>2026-12-20</td>
-<td>2026-12-01</td>
-<td>open</td>
-<td></td>
+<td class="text-secondary">2026-12-20</td>
+<td class="text-secondary">2026-12-01</td>
+<td><span class="badge bg-green-lt">open</span></td>
+<td class="text-secondary"></td>
 </tr><tr>
-<td>#104</td>
-<td>task</td>
+<td class="text-secondary">#104</td>
+<td><span class="badge">task</span></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/104">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/99">#99</a> userstory</td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/65535">#65535</a></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/65535">#65535</a></td>
-<td>2026-12-20</td>
-<td>2026-12-01</td>
-<td>closed</td>
-<td>2026-12-01 00:00:00 UTC</td>
+<td class="text-secondary">2026-12-20</td>
+<td class="text-secondary">2026-12-01</td>
+<td><span class="badge bg-secondary-lt">closed</span></td>
+<td class="text-secondary">2026-12-01 00:00:00 UTC</td>
 </tr><tr>
-<td>#105</td>
-<td>task</td>
+<td class="text-secondary">#105</td>
+<td><span class="badge">task</span></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/105">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/99">#99</a> userstory</td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/65535">#65535</a></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/65535">#65535</a></td>
-<td>2026-12-20</td>
-<td>2026-12-01</td>
-<td>open</td>
-<td></td>
+<td class="text-secondary">2026-12-20</td>
+<td class="text-secondary">2026-12-01</td>
+<td><span class="badge bg-green-lt">open</span></td>
+<td class="text-secondary"></td>
 </tr><tr>
-<td>#106</td>
-<td>task</td>
+<td class="text-secondary">#106</td>
+<td><span class="badge">task</span></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/106">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/99">#99</a> userstory</td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/65535">#65535</a></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/65535">#65535</a></td>
-<td>2026-12-20</td>
-<td>2026-12-01</td>
-<td>closed</td>
-<td>2026-12-01 00:00:00 UTC</td>
+<td class="text-secondary">2026-12-20</td>
+<td class="text-secondary">2026-12-01</td>
+<td><span class="badge bg-secondary-lt">closed</span></td>
+<td class="text-secondary">2026-12-01 00:00:00 UTC</td>
 </tr><tr>
-<td>#107</td>
-<td>task</td>
+<td class="text-secondary">#107</td>
+<td><span class="badge">task</span></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/107">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/99">#99</a> userstory</td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/65535">#65535</a></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/65535">#65535</a></td>
-<td>2026-12-20</td>
-<td>2026-12-01</td>
-<td>open</td>
-<td></td>
+<td class="text-secondary">2026-12-20</td>
+<td class="text-secondary">2026-12-01</td>
+<td><span class="badge bg-green-lt">open</span></td>
+<td class="text-secondary"></td>
 </tr><tr>
-<td>#108</td>
-<td>task</td>
+<td class="text-secondary">#108</td>
+<td><span class="badge">task</span></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/108">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/99">#99</a> userstory</td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/65535">#65535</a></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/65535">#65535</a></td>
-<td>2026-12-20</td>
-<td>2026-12-01</td>
-<td>closed</td>
-<td>2026-12-01 00:00:00 UTC</td>
+<td class="text-secondary">2026-12-20</td>
+<td class="text-secondary">2026-12-01</td>
+<td><span class="badge bg-secondary-lt">closed</span></td>
+<td class="text-secondary">2026-12-01 00:00:00 UTC</td>
 </tr><tr>
-<td>#109</td>
-<td>task</td>
+<td class="text-secondary">#109</td>
+<td><span class="badge">task</span></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/109">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/99">#99</a> userstory</td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/65535">#65535</a></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/65535">#65535</a></td>
-<td>2026-12-20</td>
-<td>2026-12-01</td>
-<td>open</td>
-<td></td>
+<td class="text-secondary">2026-12-20</td>
+<td class="text-secondary">2026-12-01</td>
+<td><span class="badge bg-green-lt">open</span></td>
+<td class="text-secondary"></td>
 </tr><tr>
-<td>#110</td>
-<td>issue</td>
+<td class="text-secondary">#110</td>
+<td><span class="badge">issue</span></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></td>
 <td></td>
 <td></td>
 <td></td>
-<td>2026-12-20</td>
-<td>2026-12-01</td>
-<td>closed</td>
-<td>2026-12-01 00:00:00 UTC</td>
-</tr><tr class="pager"><td colspan="10"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems?parent=110" hx-vals='{"after": "110"}' hx-target="closest tr" hx-swap="outerHTML">Load more</button><span class="htmx-indicator muted"> Loading…</span></td></tr></tbody>
+<td class="text-secondary">2026-12-20</td>
+<td class="text-secondary">2026-12-01</td>
+<td><span class="badge bg-secondary-lt">closed</span></td>
+<td class="text-secondary">2026-12-01 00:00:00 UTC</td>
+</tr><tr class="pager"><td colspan="10"><button type="button" class="btn btn-sm" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems?parent=110" hx-vals='{"after": "110"}' hx-target="closest tr" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator text-secondary ms-2"><span class="spinner-border spinner-border-sm" role="status"></span> Loading…</span></td></tr></tbody>
 </table>
-</section><section class="comments" id="comments">
-<h2>Comments</h2>
-<ol class="comments" id="comment-list"><li class="comment" id="comment-1">
-<p class="comment-meta"><span class="badge">HYPOTHESIS</span> <span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span> <span class="muted">2026-11-30 14:05:09 UTC</span> <span class="muted">(edited 2026-12-31 23:59:59 UTC)</span></p>
+</div>
+</section><section class="card mb-3 comments" id="comments">
+<div class="card-header">
+<h2 class="card-title">Comments</h2><div class="card-actions">
+<button type="button" class="btn btn-sm btn-primary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/comments/new" hx-target="#comment-form-slot" hx-swap="innerHTML"><span class="icon ti ti-message-plus" aria-hidden="true"></span>New comment</button>
+</div></div>
+<ol class="list-group list-group-flush comments" id="comment-list"><li class="list-group-item comment" id="comment-1">
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="badge bg-blue-lt">HYPOTHESIS</span> <strong><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></strong> <span class="text-secondary">2026-11-30 14:05:09 UTC</span> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-sm" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/1/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-comment-1">Delete</button>
+<div class="modal modal-blur fade" id="delete-comment-1" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-comment-1-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-status bg-danger"></div>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-comment-1-title">Delete this comment?</h3>
+<div class="text-secondary">The comment is deleted.</div>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/1" hx-target="closest li" hx-swap="outerHTML">Delete this comment</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></span></div>
 <div class="comment-text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
-Second line of a long description.</div><div class="toolbar"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/1/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><details class="confirm">
-<summary>Delete</summary>
-<form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/1" hx-target="closest li" hx-swap="outerHTML">
-<button type="submit" class="danger">Delete this comment</button>
-</form>
-</details></div></li><li class="comment" id="comment-2">
-<p class="comment-meta"><span class="badge">TEST</span> <span class="user">User #9</span> <span class="muted">2026-11-30 14:05:09 UTC</span> <span class="muted">(edited 2026-12-31 23:59:59 UTC)</span></p>
+Second line of a long description.</div>
+</li><li class="list-group-item comment" id="comment-2">
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="badge bg-blue-lt">TEST</span> <strong><span class="user">User #9</span></strong> <span class="text-secondary">2026-11-30 14:05:09 UTC</span> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-sm" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/2/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-comment-2">Delete</button>
+<div class="modal modal-blur fade" id="delete-comment-2" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-comment-2-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-status bg-danger"></div>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-comment-2-title">Delete this comment?</h3>
+<div class="text-secondary">The comment is deleted.</div>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/2" hx-target="closest li" hx-swap="outerHTML">Delete this comment</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></span></div>
 <div class="comment-text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
-Second line of a long description.</div><div class="toolbar"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/2/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><details class="confirm">
-<summary>Delete</summary>
-<form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/2" hx-target="closest li" hx-swap="outerHTML">
-<button type="submit" class="danger">Delete this comment</button>
-</form>
-</details></div></li><li class="comment" id="comment-3">
-<p class="comment-meta"><span class="badge">FINDING</span> <span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span> <span class="muted">2026-11-30 14:05:09 UTC</span> <span class="muted">(edited 2026-12-31 23:59:59 UTC)</span></p>
+Second line of a long description.</div>
+</li><li class="list-group-item comment" id="comment-3">
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="badge bg-blue-lt">FINDING</span> <strong><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></strong> <span class="text-secondary">2026-11-30 14:05:09 UTC</span> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-sm" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/3/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-comment-3">Delete</button>
+<div class="modal modal-blur fade" id="delete-comment-3" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-comment-3-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-status bg-danger"></div>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-comment-3-title">Delete this comment?</h3>
+<div class="text-secondary">The comment is deleted.</div>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/3" hx-target="closest li" hx-swap="outerHTML">Delete this comment</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></span></div>
 <div class="comment-text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
-Second line of a long description.</div><div class="toolbar"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/3/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><details class="confirm">
-<summary>Delete</summary>
-<form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/3" hx-target="closest li" hx-swap="outerHTML">
-<button type="submit" class="danger">Delete this comment</button>
-</form>
-</details></div></li><li class="comment" id="comment-4">
-<p class="comment-meta"><span class="badge">DECISION</span> <span class="user">User #9</span> <span class="muted">2026-11-30 14:05:09 UTC</span> <span class="muted">(edited 2026-12-31 23:59:59 UTC)</span></p>
+Second line of a long description.</div>
+</li><li class="list-group-item comment" id="comment-4">
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="badge bg-blue-lt">DECISION</span> <strong><span class="user">User #9</span></strong> <span class="text-secondary">2026-11-30 14:05:09 UTC</span> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-sm" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/4/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-comment-4">Delete</button>
+<div class="modal modal-blur fade" id="delete-comment-4" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-comment-4-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-status bg-danger"></div>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-comment-4-title">Delete this comment?</h3>
+<div class="text-secondary">The comment is deleted.</div>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/4" hx-target="closest li" hx-swap="outerHTML">Delete this comment</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></span></div>
 <div class="comment-text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
-Second line of a long description.</div><div class="toolbar"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/4/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><details class="confirm">
-<summary>Delete</summary>
-<form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/4" hx-target="closest li" hx-swap="outerHTML">
-<button type="submit" class="danger">Delete this comment</button>
-</form>
-</details></div></li><li class="comment" id="comment-5">
-<p class="comment-meta"><span class="badge">PROGRESS</span> <span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span> <span class="muted">2026-11-30 14:05:09 UTC</span> <span class="muted">(edited 2026-12-31 23:59:59 UTC)</span></p>
+Second line of a long description.</div>
+</li><li class="list-group-item comment" id="comment-5">
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="badge bg-blue-lt">PROGRESS</span> <strong><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></strong> <span class="text-secondary">2026-11-30 14:05:09 UTC</span> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-sm" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/5/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-comment-5">Delete</button>
+<div class="modal modal-blur fade" id="delete-comment-5" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-comment-5-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-status bg-danger"></div>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-comment-5-title">Delete this comment?</h3>
+<div class="text-secondary">The comment is deleted.</div>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/5" hx-target="closest li" hx-swap="outerHTML">Delete this comment</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></span></div>
 <div class="comment-text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
-Second line of a long description.</div><div class="toolbar"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/5/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><details class="confirm">
-<summary>Delete</summary>
-<form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/5" hx-target="closest li" hx-swap="outerHTML">
-<button type="submit" class="danger">Delete this comment</button>
-</form>
-</details></div></li><li class="comment" id="comment-6">
-<p class="comment-meta"><span class="badge">UPDATE</span> <span class="user">User #9</span> <span class="muted">2026-11-30 14:05:09 UTC</span> <span class="muted">(edited 2026-12-31 23:59:59 UTC)</span></p>
+Second line of a long description.</div>
+</li><li class="list-group-item comment" id="comment-6">
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="badge bg-blue-lt">UPDATE</span> <strong><span class="user">User #9</span></strong> <span class="text-secondary">2026-11-30 14:05:09 UTC</span> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-sm" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/6/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-comment-6">Delete</button>
+<div class="modal modal-blur fade" id="delete-comment-6" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-comment-6-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-status bg-danger"></div>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-comment-6-title">Delete this comment?</h3>
+<div class="text-secondary">The comment is deleted.</div>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/6" hx-target="closest li" hx-swap="outerHTML">Delete this comment</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></span></div>
 <div class="comment-text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
-Second line of a long description.</div><div class="toolbar"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/6/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><details class="confirm">
-<summary>Delete</summary>
-<form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/6" hx-target="closest li" hx-swap="outerHTML">
-<button type="submit" class="danger">Delete this comment</button>
-</form>
-</details></div></li><li class="comment" id="comment-7">
-<p class="comment-meta"><span class="badge">NOTE</span> <span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span> <span class="muted">2026-11-30 14:05:09 UTC</span> <span class="muted">(edited 2026-12-31 23:59:59 UTC)</span></p>
+Second line of a long description.</div>
+</li><li class="list-group-item comment" id="comment-7">
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="badge bg-blue-lt">NOTE</span> <strong><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></strong> <span class="text-secondary">2026-11-30 14:05:09 UTC</span> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-sm" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/7/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-comment-7">Delete</button>
+<div class="modal modal-blur fade" id="delete-comment-7" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-comment-7-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-status bg-danger"></div>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-comment-7-title">Delete this comment?</h3>
+<div class="text-secondary">The comment is deleted.</div>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/7" hx-target="closest li" hx-swap="outerHTML">Delete this comment</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></span></div>
 <div class="comment-text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
-Second line of a long description.</div><div class="toolbar"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/7/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><details class="confirm">
-<summary>Delete</summary>
-<form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/7" hx-target="closest li" hx-swap="outerHTML">
-<button type="submit" class="danger">Delete this comment</button>
-</form>
-</details></div></li><li class="comment" id="comment-8">
-<p class="comment-meta"><span class="badge">QUESTION</span> <span class="user">User #9</span> <span class="muted">2026-11-30 14:05:09 UTC</span> <span class="muted">(edited 2026-12-31 23:59:59 UTC)</span></p>
+Second line of a long description.</div>
+</li><li class="list-group-item comment" id="comment-8">
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="badge bg-blue-lt">QUESTION</span> <strong><span class="user">User #9</span></strong> <span class="text-secondary">2026-11-30 14:05:09 UTC</span> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-sm" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/8/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-comment-8">Delete</button>
+<div class="modal modal-blur fade" id="delete-comment-8" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-comment-8-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-status bg-danger"></div>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-comment-8-title">Delete this comment?</h3>
+<div class="text-secondary">The comment is deleted.</div>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/8" hx-target="closest li" hx-swap="outerHTML">Delete this comment</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></span></div>
 <div class="comment-text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
-Second line of a long description.</div><div class="toolbar"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/8/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><details class="confirm">
-<summary>Delete</summary>
-<form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/8" hx-target="closest li" hx-swap="outerHTML">
-<button type="submit" class="danger">Delete this comment</button>
-</form>
-</details></div></li><li class="comment" id="comment-9">
-<p class="comment-meta"><span class="badge">FOLLOW-UP</span> <span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span> <span class="muted">2026-11-30 14:05:09 UTC</span> <span class="muted">(edited 2026-12-31 23:59:59 UTC)</span></p>
+Second line of a long description.</div>
+</li><li class="list-group-item comment" id="comment-9">
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="badge bg-blue-lt">FOLLOW-UP</span> <strong><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></strong> <span class="text-secondary">2026-11-30 14:05:09 UTC</span> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-sm" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/9/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-comment-9">Delete</button>
+<div class="modal modal-blur fade" id="delete-comment-9" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-comment-9-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-status bg-danger"></div>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-comment-9-title">Delete this comment?</h3>
+<div class="text-secondary">The comment is deleted.</div>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/9" hx-target="closest li" hx-swap="outerHTML">Delete this comment</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></span></div>
 <div class="comment-text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
-Second line of a long description.</div><div class="toolbar"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/9/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><details class="confirm">
-<summary>Delete</summary>
-<form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/9" hx-target="closest li" hx-swap="outerHTML">
-<button type="submit" class="danger">Delete this comment</button>
-</form>
-</details></div></li><li class="comment" id="comment-10">
-<p class="comment-meta"><span class="badge">BLOCKER</span> <span class="user">User #9</span> <span class="muted">2026-11-30 14:05:09 UTC</span> <span class="muted">(edited 2026-12-31 23:59:59 UTC)</span></p>
+Second line of a long description.</div>
+</li><li class="list-group-item comment" id="comment-10">
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="badge bg-blue-lt">BLOCKER</span> <strong><span class="user">User #9</span></strong> <span class="text-secondary">2026-11-30 14:05:09 UTC</span> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-sm" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/10/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-comment-10">Delete</button>
+<div class="modal modal-blur fade" id="delete-comment-10" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-comment-10-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-status bg-danger"></div>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-comment-10-title">Delete this comment?</h3>
+<div class="text-secondary">The comment is deleted.</div>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/10" hx-target="closest li" hx-swap="outerHTML">Delete this comment</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></span></div>
 <div class="comment-text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
-Second line of a long description.</div><div class="toolbar"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/10/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><details class="confirm">
-<summary>Delete</summary>
-<form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/10" hx-target="closest li" hx-swap="outerHTML">
-<button type="submit" class="danger">Delete this comment</button>
-</form>
-</details></div></li><li class="comment" id="comment-11">
-<p class="comment-meta"><span class="badge">HANDOFF</span> <span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span> <span class="muted">2026-11-30 14:05:09 UTC</span> <span class="muted">(edited 2026-12-31 23:59:59 UTC)</span></p>
+Second line of a long description.</div>
+</li><li class="list-group-item comment" id="comment-11">
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="badge bg-blue-lt">HANDOFF</span> <strong><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></strong> <span class="text-secondary">2026-11-30 14:05:09 UTC</span> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-sm" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/11/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-comment-11">Delete</button>
+<div class="modal modal-blur fade" id="delete-comment-11" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-comment-11-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-status bg-danger"></div>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-comment-11-title">Delete this comment?</h3>
+<div class="text-secondary">The comment is deleted.</div>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/11" hx-target="closest li" hx-swap="outerHTML">Delete this comment</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></span></div>
 <div class="comment-text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
-Second line of a long description.</div><div class="toolbar"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/11/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><details class="confirm">
-<summary>Delete</summary>
-<form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/11" hx-target="closest li" hx-swap="outerHTML">
-<button type="submit" class="danger">Delete this comment</button>
-</form>
-</details></div></li><li class="comment" id="comment-12">
-<p class="comment-meta"><span class="badge">ASSUMPTION</span> <span class="user">User #9</span> <span class="muted">2026-11-30 14:05:09 UTC</span> <span class="muted">(edited 2026-12-31 23:59:59 UTC)</span></p>
+Second line of a long description.</div>
+</li><li class="list-group-item comment" id="comment-12">
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="badge bg-blue-lt">ASSUMPTION</span> <strong><span class="user">User #9</span></strong> <span class="text-secondary">2026-11-30 14:05:09 UTC</span> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-sm" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/12/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-comment-12">Delete</button>
+<div class="modal modal-blur fade" id="delete-comment-12" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-comment-12-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-status bg-danger"></div>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-comment-12-title">Delete this comment?</h3>
+<div class="text-secondary">The comment is deleted.</div>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/12" hx-target="closest li" hx-swap="outerHTML">Delete this comment</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></span></div>
 <div class="comment-text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
-Second line of a long description.</div><div class="toolbar"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/12/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><details class="confirm">
-<summary>Delete</summary>
-<form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/12" hx-target="closest li" hx-swap="outerHTML">
-<button type="submit" class="danger">Delete this comment</button>
-</form>
-</details></div></li><li class="comment" id="comment-13">
-<p class="comment-meta"><span class="badge">RISK</span> <span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span> <span class="muted">2026-11-30 14:05:09 UTC</span> <span class="muted">(edited 2026-12-31 23:59:59 UTC)</span></p>
+Second line of a long description.</div>
+</li><li class="list-group-item comment" id="comment-13">
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="badge bg-blue-lt">RISK</span> <strong><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></strong> <span class="text-secondary">2026-11-30 14:05:09 UTC</span> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-sm" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/13/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-comment-13">Delete</button>
+<div class="modal modal-blur fade" id="delete-comment-13" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-comment-13-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-status bg-danger"></div>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-comment-13-title">Delete this comment?</h3>
+<div class="text-secondary">The comment is deleted.</div>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/13" hx-target="closest li" hx-swap="outerHTML">Delete this comment</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></span></div>
 <div class="comment-text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
-Second line of a long description.</div><div class="toolbar"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/13/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><details class="confirm">
-<summary>Delete</summary>
-<form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/13" hx-target="closest li" hx-swap="outerHTML">
-<button type="submit" class="danger">Delete this comment</button>
-</form>
-</details></div></li><li class="comment" id="comment-14">
-<p class="comment-meta"><span class="badge">REVIEW</span> <span class="user">User #9</span> <span class="muted">2026-11-30 14:05:09 UTC</span> <span class="muted">(edited 2026-12-31 23:59:59 UTC)</span></p>
+Second line of a long description.</div>
+</li><li class="list-group-item comment" id="comment-14">
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="badge bg-blue-lt">REVIEW</span> <strong><span class="user">User #9</span></strong> <span class="text-secondary">2026-11-30 14:05:09 UTC</span> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-sm" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/14/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-comment-14">Delete</button>
+<div class="modal modal-blur fade" id="delete-comment-14" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-comment-14-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-status bg-danger"></div>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-comment-14-title">Delete this comment?</h3>
+<div class="text-secondary">The comment is deleted.</div>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/14" hx-target="closest li" hx-swap="outerHTML">Delete this comment</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></span></div>
 <div class="comment-text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
-Second line of a long description.</div><div class="toolbar"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/14/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><details class="confirm">
-<summary>Delete</summary>
-<form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/14" hx-target="closest li" hx-swap="outerHTML">
-<button type="submit" class="danger">Delete this comment</button>
-</form>
-</details></div></li><li class="comment" id="comment-15">
-<p class="comment-meta"><span class="badge">DEBT</span> <span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span> <span class="muted">2026-11-30 14:05:09 UTC</span> <span class="muted">(edited 2026-12-31 23:59:59 UTC)</span></p>
+Second line of a long description.</div>
+</li><li class="list-group-item comment" id="comment-15">
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="badge bg-blue-lt">DEBT</span> <strong><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></strong> <span class="text-secondary">2026-11-30 14:05:09 UTC</span> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-sm" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/15/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-comment-15">Delete</button>
+<div class="modal modal-blur fade" id="delete-comment-15" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-comment-15-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-status bg-danger"></div>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-comment-15-title">Delete this comment?</h3>
+<div class="text-secondary">The comment is deleted.</div>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/15" hx-target="closest li" hx-swap="outerHTML">Delete this comment</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></span></div>
 <div class="comment-text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
-Second line of a long description.</div><div class="toolbar"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/15/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button><details class="confirm">
-<summary>Delete</summary>
-<form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/15" hx-target="closest li" hx-swap="outerHTML">
-<button type="submit" class="danger">Delete this comment</button>
-</form>
-</details></div></li><li class="pager"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/comments" hx-vals='{"after": "4294967295"}' hx-target="closest li" hx-swap="outerHTML">Load more</button><span class="htmx-indicator muted"> Loading…</span></li></ol><p class="toolbar"><button type="button" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/comments/new" hx-target="#comment-form-slot" hx-swap="innerHTML">New comment</button></p>
-<div id="comment-form-slot"></div></section></main>
+Second line of a long description.</div>
+</li><li class="list-group-item pager"><button type="button" class="btn btn-sm" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/comments" hx-vals='{"after": "4294967295"}' hx-target="closest li" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator text-secondary ms-2"><span class="spinner-border spinner-border-sm" role="status"></span> Loading…</span></li></ol><div class="card-body" id="comment-form-slot"></div></section></div>
+</div>
+</main>
+</div>
+</div>
 </body>
 </html>

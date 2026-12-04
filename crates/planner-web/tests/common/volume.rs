@@ -2,36 +2,38 @@
 //! and the allocation test (task #68; testing.md T9).
 //!
 //! Built as the fixtures of [`super::World`]: domain values from test code, outputs directly.
-//! The six pages: a Work Item list of 200 rows (one page of the list, W3 maximum), a Work Item
+//! The seven pages: a Work Item list of 200 rows (one page of the list, W3 maximum), a Work Item
 //! detail with 100 comments, a board of 6 columns × 50 cards, a Gantt chart of 10,000 rows
-//! (every Work Item of a project), 50 Sprints and 20 Releases, an audit page of 200 entries
-//! and a project list of 500 projects.
+//! (every Work Item of a project), 50 Sprints and 20 Releases, an audit page of 200 entries,
+//! a project list of 500 projects, and the Overview page with a Work Item tree of 10,000 open
+//! Work Items.
 
 use planner_business_contracts::dto::{
     AuditEntryView, BoardCardView, BoardView, CallerContext, CommentView, FilterOptions, GanttRow,
-    GanttView, ProjectContext, ReadableProject, ReleaseOption, ResultPage, SprintOption,
-    TagOptions, WorkItemDetail,
+    GanttView, ProjectContext, ProjectSwitcher, ReadableProject, ReleaseOption, ResultPage,
+    SprintOption, TagOptions, WorkItemDetail, WorkItemTree,
 };
-use planner_domain::entities::{Board, Tag, WorkItem};
+use planner_domain::entities::{Board, ProjectSettings, Tag, WorkItem};
 use planner_domain::enums::{AuditAction, ProjectAuditEntity, Role, WorkItemKind};
 use planner_domain::ids::{AuditEntryId, CommentId, ProjectId, ReleaseId, SprintId, WorkItemId};
 use planner_domain::values::DeviceId;
 use planner_web::templates::boards::BoardFilters;
 use planner_web::templates::gantt::GanttFilters;
+use planner_web::templates::layout::{PageCaller, SwitcherView};
 use planner_web::templates::work_items::WorkItemFilters;
 
 use super::{
     CSRF, Wi, audit_entry, axis, board, board_view, comment, date, datetime, device, gantt_release,
-    gantt_row, gantt_sprint, history, name200, project_name, span, tag, user, wid,
+    gantt_row, gantt_sprint, history, name200, project_name, span, tag, tree_node, user, wid,
 };
 
 /// Days of the Gantt axis: two years.
 pub const GANTT_DAYS: u32 = 730;
 
-/// The owned outputs of the six benchmark pages.
+/// The owned outputs of the seven benchmark pages.
 #[derive(Debug)]
 pub struct Volume {
-    pub caller: CallerContext,
+    pub caller: PageCaller,
     pub project: ProjectContext,
     pub options: FilterOptions,
     /// 200 Work Items.
@@ -52,6 +54,10 @@ pub struct Volume {
     pub audit: ResultPage<AuditEntryView<ProjectAuditEntity>, AuditEntryId>,
     /// 500 projects.
     pub projects: ResultPage<ReadableProject, ProjectId>,
+    /// The Overview description.
+    pub settings: ProjectSettings,
+    /// 10,000 open Work Items.
+    pub tree: WorkItemTree,
 }
 
 /// A realistic title of about 50 characters for the Work Item `id`.
@@ -82,6 +88,22 @@ impl Volume {
     #[must_use]
     #[allow(clippy::too_many_lines, reason = "fixture data: one field per output")]
     pub fn new() -> Self {
+        let mut v = Self::outputs();
+        // The switcher of a project page of a platform with the 500 projects (NFR-PERF-001):
+        // every page renders the whole project list in its switcher (architecture.md A19).
+        v.caller.switcher = Some(SwitcherView {
+            list: ProjectSwitcher {
+                projects: v.projects.items.clone(),
+                current: Some(v.project.name.clone()),
+            },
+            target: "/workitems",
+            project_page: true,
+        });
+        v
+    }
+
+    #[allow(clippy::too_many_lines, reason = "fixture data: one field per output")]
+    fn outputs() -> Self {
         let tags: Vec<Tag> = (1..=4_u16)
             .map(|i| tag(i, &format!("state-{i}"), None, Some(0x0033_6699), None))
             .collect();
@@ -99,11 +121,11 @@ impl Volume {
             "The change is implemented as agreed; the tests pass and the documentation is updated.";
         let kinds = planner_web::templates::comments::COMMENT_KINDS;
         Self {
-            caller: CallerContext {
+            caller: PageCaller::new(CallerContext {
                 user: user(2, Some("Ana Silva")),
                 is_admin: false,
                 csrf_token: CSRF.to_owned(),
-            },
+            }),
             project: ProjectContext {
                 name: project_name("demo"),
                 role: Some(Role::Member),
@@ -142,6 +164,15 @@ impl Volume {
                 items: (2..=11).map(work_item).collect(),
                 next: None,
             },
+            settings: ProjectSettings {
+                desc: Some(
+                    planner_domain::values::LongText::new(
+                        "The planner project: planning to release.",
+                    )
+                    .expect("desc"),
+                ),
+            },
+            tree: tree(),
             comments: ResultPage {
                 items: (1..=100_u32)
                     .map(|i| CommentView {
@@ -254,8 +285,50 @@ fn gantt() -> GanttView {
     }
 }
 
-/// Calls `$visit!(name, &template)` for each of the six pages of `$volume`, in the order of
-/// task #68: Work Item list, Work Item detail, board, Gantt chart, audit page, project list.
+/// A Work Item tree of 10,000 open Work Items (NFR-PERF-005) with every kind, depth and
+/// progress case: 9,000 nodes in the roots, blocks of an Epic with two Features, each with a
+/// User Story of Tasks, then a Defect with Tasks, a Refactoring and a Spike; 1,000 nodes in the
+/// "No parent" group, Features with User Stories and Tasks, and lone Tasks.
+fn tree() -> WorkItemTree {
+    use WorkItemKind::{Defect, Epic, Feature, Refactoring, Spike, Task, UserStory};
+    let mut next = 0_u32;
+    let mut node = |kind, depth, progress| {
+        next += 1;
+        tree_node(next, kind, &wi_title(next), depth, progress)
+    };
+    let mut roots = Vec::with_capacity(9_000);
+    while roots.len() < 9_000 {
+        roots.push(node(Epic, 0, Some((3, 8))));
+        for closed in [0, 3] {
+            roots.push(node(Feature, 1, Some((closed, 4))));
+            roots.push(node(UserStory, 2, Some((closed, 4))));
+            for _ in 0..4 - closed {
+                roots.push(node(Task, 3, None));
+            }
+        }
+        roots.push(node(Defect, 0, Some((1, 3))));
+        roots.push(node(Task, 1, None));
+        roots.push(node(Task, 1, None));
+        roots.push(node(Refactoring, 0, Some((2, 2))));
+        roots.push(node(Spike, 0, None));
+        roots.push(node(Epic, 0, None));
+    }
+    roots.truncate(9_000);
+    let mut no_parent = Vec::with_capacity(1_000);
+    while no_parent.len() < 1_000 {
+        no_parent.push(node(Feature, 0, Some((1, 2))));
+        no_parent.push(node(UserStory, 1, Some((1, 2))));
+        no_parent.push(node(Task, 2, None));
+        no_parent.push(node(UserStory, 0, None));
+        no_parent.push(node(Task, 0, None));
+    }
+    no_parent.truncate(1_000);
+    WorkItemTree { roots, no_parent }
+}
+
+/// Calls `$visit!(name, &template)` for each of the seven pages of `$volume`, in the order of
+/// task #68 (Work Item list, Work Item detail, board, Gantt chart, audit page, project list),
+/// then the Overview page of task #196.
 #[macro_export]
 macro_rules! for_each_page {
     ($volume:expr, $visit:ident) => {{
@@ -314,7 +387,16 @@ macro_rules! for_each_page {
             "projects_500",
             &planner_web::templates::projects::Projects {
                 caller: &v.caller,
-                page: &v.projects,
+                projects: &v.projects.items,
+            }
+        );
+        $visit!(
+            "overview_tree_10000",
+            &planner_web::templates::projects::ProjectPage {
+                caller: &v.caller,
+                project: &v.project,
+                settings: &v.settings,
+                tree: &v.tree,
             }
         );
     }};

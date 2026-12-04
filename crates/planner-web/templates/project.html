@@ -1,7 +1,40 @@
 {%- extends "layout.html" -%}
+{%- import "macros.html" as m -%}
 {%- block title %}{{+ project.name.as_str() +}} - planner{% endblock -%}
-{%- block nav %}{% include "nav_project.html" %}{% endblock -%}
+{%- block nav %}{% let section = "overview" %}{% include "nav_project.html" %}{% endblock -%}
+{%- block header %}
+<div class="page-header d-print-none">
+<div class="container-xl">
+<div class="row g-2 align-items-center">
+<div class="col">
+<div class="page-pretitle">Project</div>
+<h1 class="page-title">{{ project.name.as_str() }}</h1>
+</div>
+</div>
+</div>
+</div>
+{%- endblock -%}
 {%- block content %}
-<h1>{{ project.name.as_str() }}</h1>
 {% include "fragments/project_desc.html" %}
+<section class="card mt-3 planner-overview">
+<div class="card-header">
+<h2 class="card-title">Work Item tree</h2>
+</div>
+<div class="card-body">
+{%- if tree.roots.is_empty() && tree.no_parent.is_empty() %}
+<div class="empty">
+<p class="empty-title">No open Work Items</p>
+</div>
+{%- else %}
+<ul class="planner-tree">
+{%- call m::tree_nodes(project.name, tree.roots, true) %}{% endcall %}
+{%- if !tree.no_parent.is_empty() %}
+<li><details open><summary>No parent</summary><ul>
+{%- call m::tree_nodes(project.name, tree.no_parent, false) %}{% endcall -%}
+</ul></details></li>
+{%- endif %}
+</ul>
+{%- endif %}
+</div>
+</section>
 {%- endblock %}

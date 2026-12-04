@@ -6,6 +6,9 @@
 //!   dev-dependency exceptions;
 //! * a `pub struct` of an implementation crate (`planner-data-mariadb`, `planner-data-fs`,
 //!   `planner-business`) must not be named in another crate's sources, except `planner-server`.
+//!   A name counts when it is reached through the implementation crate (a path or `use` tree
+//!   rooted at the crate, its Cargo rename or an alias of it, or a glob import of it); a bare
+//!   identifier of the same name, a comment or a string literal does not.
 //!
 //! External-crate bans are enforced by `cargo deny check bans` (`deny.toml`); TOQ-028 confirmed
 //! that cargo-deny 0.22.0 accepts workspace members as `wrappers`.
@@ -139,6 +142,8 @@ struct Package {
     dir: PathBuf,
     /// (dependency name, cargo `kind`: `None` normal, `Some("dev")`, `Some("build")`).
     deps: Vec<(String, Option<String>)>,
+    /// Dependency name → its Cargo rename, the identifier the sources use instead.
+    renames: BTreeMap<String, String>,
 }
 
 /// Every workspace package.
@@ -171,7 +176,23 @@ fn planner_packages() -> Vec<Package> {
                         .then(|| (dep.to_owned(), d["kind"].as_str().map(str::to_owned)))
                 })
                 .collect();
-            Package { name, dir, deps }
+            let renames = p["dependencies"]
+                .as_array()
+                .expect("dependencies")
+                .iter()
+                .filter_map(|d| {
+                    let dep = d["name"].as_str()?;
+                    let rename = d["rename"].as_str()?;
+                    dep.starts_with("planner-")
+                        .then(|| (dep.to_owned(), rename.replace('-', "_")))
+                })
+                .collect();
+            Package {
+                name,
+                dir,
+                deps,
+                renames,
+            }
         })
         .collect()
 }
@@ -238,14 +259,201 @@ fn pub_structs(crate_dir: &Path) -> BTreeSet<String> {
     names
 }
 
-/// Whether `ident` appears in `text` as a whole identifier.
-fn names_identifier(text: &str, ident: &str) -> bool {
-    let is_ident = |c: char| c.is_alphanumeric() || c == '_';
-    text.match_indices(ident).any(|(i, _)| {
-        let before = text[..i].chars().next_back();
-        let after = text[i + ident.len()..].chars().next();
-        !before.is_some_and(is_ident) && !after.is_some_and(is_ident)
-    })
+/// A token of the light Rust lexer used by [`implementation_names_used`]: comments, string and
+/// character literals and numbers are dropped, so only code is matched.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Token {
+    Ident(String),
+    PathSep,
+    Punct(char),
+}
+
+fn is_ident_start(c: char) -> bool {
+    c.is_alphabetic() || c == '_'
+}
+
+fn is_ident_continue(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+/// The end (exclusive) of a raw string literal whose `r` is at `i`, if one starts there.
+fn raw_string_end(chars: &[char], i: usize) -> Option<usize> {
+    let mut j = i + 1;
+    while chars.get(j) == Some(&'#') {
+        j += 1;
+    }
+    if chars.get(j) != Some(&'"') {
+        return None;
+    }
+    let hashes = j - i - 1;
+    let mut k = j + 1;
+    while k < chars.len() {
+        if chars[k] == '"' && (1..=hashes).all(|h| chars.get(k + h) == Some(&'#')) {
+            return Some(k + 1 + hashes);
+        }
+        k += 1;
+    }
+    Some(chars.len())
+}
+
+/// Tokenises Rust source, skipping whitespace, comments (nested block comments included),
+/// string, byte-string, raw-string and character literals, and numeric literals.
+fn tokens(text: &str) -> Vec<Token> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        let next = chars.get(i + 1).copied();
+        if c.is_whitespace() {
+            i += 1;
+        } else if c == '/' && next == Some('/') {
+            while i < chars.len() && chars[i] != '\n' {
+                i += 1;
+            }
+        } else if c == '/' && next == Some('*') {
+            let mut depth = 0usize;
+            while i < chars.len() {
+                if chars[i] == '/' && chars.get(i + 1) == Some(&'*') {
+                    depth += 1;
+                    i += 2;
+                } else if chars[i] == '*' && chars.get(i + 1) == Some(&'/') {
+                    depth -= 1;
+                    i += 2;
+                    if depth == 0 {
+                        break;
+                    }
+                } else {
+                    i += 1;
+                }
+            }
+        } else if let Some(end) = (c == 'r')
+            .then(|| raw_string_end(&chars, i))
+            .flatten()
+            .or_else(|| {
+                (c == 'b' && next == Some('r'))
+                    .then(|| raw_string_end(&chars, i + 1))
+                    .flatten()
+            })
+        {
+            i = end;
+        } else if c == '"' {
+            i += 1;
+            while i < chars.len() && chars[i] != '"' {
+                i += if chars[i] == '\\' { 2 } else { 1 };
+            }
+            i += 1;
+        } else if c == '\'' {
+            if next == Some('\\') {
+                i += 2;
+                while i < chars.len() && chars[i] != '\'' {
+                    i += 1;
+                }
+                i += 1;
+            } else if chars.get(i + 2) == Some(&'\'') {
+                i += 3;
+            } else {
+                // A lifetime or a label: its name is lexed as an identifier, which is harmless.
+                i += 1;
+            }
+        } else if is_ident_start(c) {
+            let start = i;
+            while i < chars.len() && is_ident_continue(chars[i]) {
+                i += 1;
+            }
+            out.push(Token::Ident(chars[start..i].iter().collect()));
+        } else if c.is_ascii_digit() {
+            while i < chars.len() && is_ident_continue(chars[i]) {
+                i += 1;
+            }
+        } else if c == ':' && next == Some(':') {
+            out.push(Token::PathSep);
+            i += 2;
+        } else {
+            out.push(Token::Punct(c));
+            i += 1;
+        }
+    }
+    out
+}
+
+/// Collects every identifier of the path or use tree that starts at `toks[i]` (just after a
+/// `root::`), `*` for a glob; returns the index after the tree.
+fn path_tree(toks: &[Token], mut i: usize, out: &mut BTreeSet<String>) -> usize {
+    match toks.get(i) {
+        Some(Token::Ident(segment)) => {
+            out.insert(segment.clone());
+            i += 1;
+            match toks.get(i) {
+                Some(Token::PathSep) => path_tree(toks, i + 1, out),
+                Some(Token::Ident(kw)) if kw == "as" => i + 2,
+                _ => i,
+            }
+        }
+        Some(Token::Punct('*')) => {
+            out.insert("*".to_owned());
+            i + 1
+        }
+        Some(Token::Punct('{')) => {
+            i += 1;
+            loop {
+                match toks.get(i) {
+                    None => return i,
+                    Some(Token::Punct('}')) => return i + 1,
+                    Some(Token::Punct(',')) => i += 1,
+                    Some(_) => {
+                        let after = path_tree(toks, i, out);
+                        i = if after == i { i + 1 } else { after };
+                    }
+                }
+            }
+        }
+        _ => i,
+    }
+}
+
+/// The names of `names` that `text` really uses from the crate whose identifier roots are
+/// `roots` (its crate name and any Cargo rename): through a path that starts with a root
+/// (`planner_business::units::Clock`, `use planner_business::{Clock, units::X}`), or through
+/// an alias of a root (`use planner_business as pb;`, `extern crate planner_business as pb;`).
+/// A glob import of the crate is reported as `*`. A bare identifier is not a use: it may be
+/// another crate's item of the same name (`governor::clock::Clock`) or a comment.
+fn implementation_names_used(
+    text: &str,
+    roots: &BTreeSet<String>,
+    names: &BTreeSet<String>,
+) -> BTreeSet<String> {
+    let toks = tokens(text);
+    let mut roots = roots.clone();
+    loop {
+        let aliases: Vec<String> = toks
+            .windows(3)
+            .filter_map(|w| match w {
+                [Token::Ident(root), Token::Ident(kw), Token::Ident(alias)]
+                    if kw == "as" && roots.contains(root) && alias != "_" =>
+                {
+                    Some(alias.clone())
+                }
+                _ => None,
+            })
+            .filter(|alias| !roots.contains(alias))
+            .collect();
+        if aliases.is_empty() {
+            break;
+        }
+        roots.extend(aliases);
+    }
+    let mut used = BTreeSet::new();
+    for (i, tok) in toks.iter().enumerate() {
+        if let Token::Ident(root) = tok
+            && roots.contains(root)
+            && toks.get(i + 1) == Some(&Token::PathSep)
+        {
+            path_tree(&toks, i + 2, &mut used);
+        }
+    }
+    used.retain(|n| n == "*" || names.contains(n));
+    used
 }
 
 #[test]
@@ -261,12 +469,14 @@ fn implementation_types_are_named_only_in_their_crate_and_planner_server() {
             .iter()
             .filter(|p| p.name != owner.name && p.name != "planner-server")
         {
+            let mut roots = BTreeSet::from([owner.name.replace('-', "_")]);
+            roots.extend(other.renames.get(&owner.name).cloned());
             let mut files = Vec::new();
             rust_files(&other.dir.join("src"), &mut files);
             rust_files(&other.dir.join("tests"), &mut files);
             for file in files {
                 let text = fs::read_to_string(&file).expect("read source file");
-                for name in names.iter().filter(|n| names_identifier(&text, n)) {
+                for name in implementation_names_used(&text, &roots, &names) {
                     violations.push(format!(
                         "{}::{name} named in {}",
                         owner.name,
@@ -284,8 +494,48 @@ fn implementation_types_are_named_only_in_their_crate_and_planner_server() {
 }
 
 #[test]
-fn identifier_matching_ignores_longer_identifiers() {
-    assert!(names_identifier("let s: PhotoStore = x;", "PhotoStore"));
-    assert!(!names_identifier("trait IPhotoStore {}", "PhotoStore"));
-    assert!(!names_identifier("PhotoStoreConfig", "PhotoStore"));
+fn only_paths_from_the_implementation_crate_are_uses() {
+    let roots = BTreeSet::from(["planner_business".to_owned()]);
+    let names: BTreeSet<String> = ["Clock", "Fields", "PhotoStore"].map(str::to_owned).into();
+    let used = |text: &str| -> Vec<String> {
+        implementation_names_used(text, &roots, &names)
+            .into_iter()
+            .collect()
+    };
+    let none: Vec<String> = Vec::new();
+    // Not uses: bare identifiers, other crates' items, comments, literals, longer names.
+    assert_eq!(used("trait Clock {} fn f(c: impl Clock) {}"), none);
+    assert_eq!(used("use governor::clock::{Clock, DefaultClock};"), none);
+    assert_eq!(
+        used("// planner_business::Clock\n/* use planner_business::Clock; */"),
+        none
+    );
+    assert_eq!(
+        used(r##"let s = "planner_business::Clock"; let r = r#"planner_business::Clock"#;"##),
+        none
+    );
+    assert_eq!(
+        used("use planner_business_contracts::Clock; struct PhotoStoreConfig;"),
+        none
+    );
+    assert_eq!(used("use planner_business as _;"), none);
+    // Uses: imports, qualified paths, nested trees, aliases, globs.
+    assert_eq!(used("use planner_business::Clock;"), ["Clock"]);
+    assert_eq!(
+        used("use planner_business::{units::{Clock, X}, Fields as F};"),
+        ["Clock", "Fields"]
+    );
+    assert_eq!(
+        used("let c = ::planner_business::units::Clock::<u8>::new();"),
+        ["Clock"]
+    );
+    assert_eq!(
+        used("use planner_business as pb;\nfn f(_: pb::PhotoStore) {}"),
+        ["PhotoStore"]
+    );
+    assert_eq!(
+        used("extern crate planner_business as pb; use pb::Clock;"),
+        ["Clock"]
+    );
+    assert_eq!(used("use planner_business::units::*;"), ["*"]);
 }

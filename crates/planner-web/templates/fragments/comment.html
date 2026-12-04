@@ -1,21 +1,17 @@
 {%- import "macros.html" as m -%}
-<li class="comment" id="comment-{{ view.comment.id.get() }}">
-<p class="comment-meta"><span class="badge">{{ view.comment.kind().as_db_str() }}</span> {%+ call m::user(view.author) %}{% endcall +%} <span class="muted">{{ view.comment.createddt()|utc_datetime }}</span>
-{%- if let Some(edited) = view.comment.editeddt() +%} <span class="muted">(edited {{+ edited|utc_datetime }})</span>{% endif %}</p>
-<div class="comment-text">{{ view.comment.text().as_str() }}</div>
+<li class="list-group-item comment" id="comment-{{ view.comment.id.get() }}">
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="badge bg-blue-lt">{{ view.comment.kind().as_db_str() }}</span> <strong>{% call m::user(view.author) %}{% endcall %}</strong> <span class="text-secondary">{{ view.comment.createddt()|utc_datetime }}</span>
+{%- if let Some(edited) = view.comment.editeddt() +%} <span class="text-secondary">(edited {{+ edited|utc_datetime }})</span>{% endif %}
 {%- if view.can_edit || view.can_delete %}
-<div class="toolbar">
+<span class="btn-list ms-auto">
 {%- if view.can_edit %}
-<button type="button" class="secondary" hx-get="/projects/{{ project.name.as_str() }}/comments/{{ view.comment.id.get() }}/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button>
+<button type="button" class="btn btn-sm" hx-get="/projects/{{ project.name.as_str() }}/comments/{{ view.comment.id.get() }}/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button>
 {%- endif %}
 {%- if view.can_delete %}
-<details class="confirm">
-<summary>Delete</summary>
-<form hx-delete="/projects/{{ project.name.as_str() }}/comments/{{ view.comment.id.get() }}" hx-target="closest li" hx-swap="outerHTML">
-<button type="submit" class="danger">Delete this comment</button>
-</form>
-</details>
+{% call m::confirm("comment", view.comment.id.get(), "Delete", "Delete this comment?", "The comment is deleted.") %}<button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/projects/{{ project.name.as_str() }}/comments/{{ view.comment.id.get() }}" hx-target="closest li" hx-swap="outerHTML">Delete this comment</button>{% endcall %}
+{%- endif %}
+</span>
 {%- endif %}
 </div>
-{%- endif %}
+<div class="comment-text">{{ view.comment.text().as_str() }}</div>
 </li>

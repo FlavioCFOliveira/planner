@@ -19,9 +19,10 @@ pub mod volume;
 use planner_business_contracts::dto::{
     AdminUserView, AuditEntryView, BoardCardView, BoardColumnView, BoardView, CallerContext,
     CommentView, FilterOptions, GanttAxis, GanttHistory, GanttLabel, GanttRelease, GanttRow,
-    GanttSpan, GanttSprint, GanttView, ProfileView, ProjectContext, ProjectMember, ReadableProject,
-    ReleaseOption, ReleaseView, ResultPage, SprintOption, SprintView, TagOptions, TokenGrantView,
-    TokenIssueChoices, TokenView, UserCard, UserRef, UserSearchResult, WorkItemDetail,
+    GanttSpan, GanttSprint, GanttView, ProfileView, ProjectContext, ProjectMember, ProjectSwitcher,
+    ReadableProject, ReleaseOption, ReleaseView, ResultPage, SprintOption, SprintView, TagOptions,
+    TaskProgress, TokenGrantView, TokenIssueChoices, TokenView, UserCard, UserRef,
+    UserSearchResult, WorkItemDetail, WorkItemTree, WorkItemTreeNode,
 };
 use planner_domain::entities::{
     AuditEntry, Board, Comment, ParentRef, ProjectSettings, Release, Sprint, Tag, WorkItem,
@@ -31,8 +32,8 @@ use planner_domain::enums::{
     SprintState, TokenLevel, WorkItemKind,
 };
 use planner_domain::ids::{
-    AuditEntryId, BoardColumnId, BoardId, CommentId, ProjectId, ProjectRoleId, ReleaseId, SprintId,
-    TagId, TokenId, UserId, WorkItemId,
+    AuditEntryId, BoardColumnId, BoardId, CommentId, ProjectRoleId, ReleaseId, SprintId, TagId,
+    TokenId, UserId, WorkItemId,
 };
 use planner_domain::time::{UtcDate, UtcDateTime};
 use planner_domain::values::{
@@ -43,7 +44,7 @@ use planner_web::templates::audit::AuditOrder;
 use planner_web::templates::boards::BoardFilters;
 use planner_web::templates::gantt::GanttFilters;
 use planner_web::templates::identity::ProfilePath;
-use planner_web::templates::layout::FieldError;
+use planner_web::templates::layout::{FieldError, PageCaller, SwitcherView};
 use planner_web::templates::work_items::WorkItemFilters;
 use time::{Date, Month, PrimitiveDateTime, Time};
 
@@ -393,6 +394,82 @@ pub fn span(from: u32, to: u32, inverted: bool) -> GanttSpan {
     GanttSpan { from, to, inverted }
 }
 
+/// A Work Item tree node; `progress` is `(closed, total)`.
+#[must_use]
+pub fn tree_node(
+    id: u32,
+    kind: WorkItemKind,
+    text: &str,
+    depth: u8,
+    progress: Option<(u32, u32)>,
+) -> WorkItemTreeNode {
+    WorkItemTreeNode {
+        id: wid(id),
+        kind,
+        title: title(text),
+        depth,
+        progress: progress.map(|(closed, total)| TaskProgress { closed, total }),
+    }
+}
+
+/// The tree of the Overview scenarios of project-views.md: Epic #1, Feature #2, User Story #3
+/// and its Tasks #5 and #6 (1/3 with closed #4); Defect #10 and its Task #11 (1/2); Spike #13;
+/// "No parent": Feature #30 and its User Story #31, User Story #32, Task #33.
+#[must_use]
+pub fn typical_tree() -> WorkItemTree {
+    use WorkItemKind::{Defect, Epic, Feature, Spike, Task, UserStory};
+    WorkItemTree {
+        roots: vec![
+            tree_node(1, Epic, "Sign-in", 0, Some((1, 3))),
+            tree_node(2, Feature, "Identity provider login", 1, Some((1, 3))),
+            tree_node(3, UserStory, "As a user I can sign in", 2, Some((1, 3))),
+            tree_node(5, Task, "Callback handler", 3, None),
+            tree_node(6, Task, "Session cookie", 3, None),
+            tree_node(10, Defect, "Logout keeps the session", 0, Some((1, 2))),
+            tree_node(11, Task, "Clear the cookie", 1, None),
+            tree_node(13, Spike, "Evaluate passkeys", 0, None),
+        ],
+        no_parent: vec![
+            tree_node(30, Feature, "Project list", 0, None),
+            tree_node(31, UserStory, "As a user I can see my projects", 1, None),
+            tree_node(32, UserStory, "As a user I can rename a project", 0, None),
+            tree_node(33, Task, "Update the README", 0, None),
+        ],
+    }
+}
+
+/// Every kind, depth and progress case with 200-character titles; both lists end on a deep
+/// node, so several levels close at once.
+#[must_use]
+pub fn maximal_tree(t200: &str) -> WorkItemTree {
+    use WorkItemKind::{Defect, Epic, Feature, Refactoring, Spike, Task, UserStory};
+    WorkItemTree {
+        roots: vec![
+            tree_node(1, Epic, t200, 0, Some((2, 3))),
+            tree_node(2, Feature, t200, 1, Some((2, 2))),
+            tree_node(3, UserStory, t200, 2, Some((2, 2))),
+            tree_node(4, Feature, t200, 1, Some((0, 1))),
+            tree_node(5, UserStory, t200, 2, Some((0, 1))),
+            tree_node(6, Task, t200, 3, None),
+            tree_node(7, Epic, t200, 0, None),
+            tree_node(8, Defect, t200, 0, None),
+            tree_node(9, Refactoring, t200, 0, Some((0, 2))),
+            tree_node(10, Task, t200, 1, None),
+            tree_node(11, Task, t200, 1, None),
+            tree_node(12, Spike, t200, 0, Some((16_777_214, 16_777_215))),
+            tree_node(13, Task, t200, 1, None),
+        ],
+        no_parent: vec![
+            tree_node(20, Feature, t200, 0, Some((1, 1))),
+            tree_node(21, UserStory, t200, 1, Some((1, 1))),
+            tree_node(22, Task, t200, 0, None),
+            tree_node(23, Feature, t200, 0, None),
+            tree_node(24, UserStory, t200, 1, Some((0, 1))),
+            tree_node(25, Task, t200, 2, None),
+        ],
+    }
+}
+
 /// A Gantt row with only its id and title; the test sets the marks.
 #[must_use]
 pub fn gantt_row(id: u32, text: &str) -> GanttRow {
@@ -467,10 +544,10 @@ pub fn gantt_release(
 #[derive(Debug)]
 pub struct World {
     pub variant: Variant,
-    pub caller: CallerContext,
+    pub caller: PageCaller,
     pub project: ProjectContext,
     pub settings: ProjectSettings,
-    pub projects: ResultPage<ReadableProject, ProjectId>,
+    pub projects: ResultPage<ReadableProject, ProjectName>,
     pub project_item: ReadableProject,
     pub members: ResultPage<ProjectMember, ProjectRoleId>,
     pub member: ProjectMember,
@@ -515,23 +592,63 @@ pub struct World {
     pub profile_path: ProfilePath,
     pub user_card: UserCard,
     pub error_status: u16,
-    pub error_detail: &'static str,
+    pub error_heading: &'static str,
+    pub error_message: &'static str,
     pub error_fields: Vec<FieldError<'static>>,
     pub error_code: &'static str,
     pub error_requirement: Option<&'static str>,
     pub gantt: GanttView,
     pub gantt_filters: GanttFilters,
+    pub tree: WorkItemTree,
 }
 
 impl World {
     #[must_use]
     pub fn new(variant: Variant) -> Self {
-        match variant {
+        let mut w = match variant {
             Variant::Empty => empty(),
             Variant::Typical => typical(),
             Variant::Maximal => maximal(),
-        }
+        };
+        w.caller.switcher = Some(switcher(&w));
+        w
     }
+}
+
+/// The project switcher of a variant (architecture.md A19): with no project and so no current
+/// project (empty, toggle "Projects"); on the Work Item list of the project page `demo`
+/// (typical, `demo` a non-navigating button); on a page outside any project with the first
+/// project current (maximal, every entry a link).
+fn switcher(w: &World) -> SwitcherView {
+    let projects = w.projects.items.clone();
+    match w.variant {
+        Variant::Empty => SwitcherView {
+            list: ProjectSwitcher {
+                projects,
+                current: None,
+            },
+            target: "/tags",
+            project_page: true,
+        },
+        Variant::Typical => SwitcherView {
+            list: ProjectSwitcher {
+                projects,
+                current: Some(w.project.name.clone()),
+            },
+            target: "/workitems",
+            project_page: true,
+        },
+        Variant::Maximal => SwitcherView {
+            list: current_first(projects),
+            target: "",
+            project_page: false,
+        },
+    }
+}
+
+fn current_first(projects: Vec<ReadableProject>) -> ProjectSwitcher {
+    let current = projects.first().map(|p| p.name.clone());
+    ProjectSwitcher { projects, current }
 }
 
 const fn empty_page<T, K>() -> ResultPage<T, K> {
@@ -558,11 +675,11 @@ fn empty() -> World {
     let cards = empty_page();
     World {
         variant: Variant::Empty,
-        caller: CallerContext {
+        caller: PageCaller::new(CallerContext {
             user: user(1, None),
             is_admin: false,
             csrf_token: CSRF.to_owned(),
-        },
+        }),
         project: ProjectContext {
             name: project_name("demo"),
             role: Some(Role::Viewer),
@@ -665,7 +782,8 @@ fn empty() -> World {
             has_photo: false,
         },
         error_status: 404,
-        error_detail: "Not found.",
+        error_heading: "Not found",
+        error_message: "This item was not found. It may have been deleted, or you may not have access to it.",
         error_fields: Vec::new(),
         error_code: "NOT_FOUND",
         error_requirement: None,
@@ -676,6 +794,7 @@ fn empty() -> World {
             releases: Vec::new(),
         },
         gantt_filters: GanttFilters::default(),
+        tree: WorkItemTree::default(),
     }
 }
 
@@ -815,11 +934,11 @@ fn typical() -> World {
     ];
     World {
         variant: Variant::Typical,
-        caller: CallerContext {
+        caller: PageCaller::new(CallerContext {
             user: user(2, Some("Ana Silva")),
             is_admin: false,
             csrf_token: CSRF.to_owned(),
-        },
+        }),
         settings: ProjectSettings {
             desc: Some(long("The planner project.\nScrum and Kanban.")),
         },
@@ -830,15 +949,15 @@ fn typical() -> World {
                     role: Some(Role::Member),
                 },
                 ReadableProject {
-                    name: project_name("website"),
-                    role: Some(Role::Owner),
-                },
-                ReadableProject {
                     name: project_name("ops"),
                     role: Some(Role::Viewer),
                 },
+                ReadableProject {
+                    name: project_name("website"),
+                    role: Some(Role::Owner),
+                },
             ],
-            next: Some(ProjectId::new(3)),
+            next: Some(project_name("website")),
         },
         project_item: ReadableProject {
             name: project_name("website"),
@@ -885,7 +1004,7 @@ fn typical() -> World {
                 .collect(),
         },
         wi_filters: WorkItemFilters {
-            sprint: Some(SprintId::new(2)),
+            sprint: Some(2),
             release: None,
             parent: None,
         },
@@ -926,7 +1045,7 @@ fn typical() -> World {
             next: None,
         },
         board_filters: BoardFilters {
-            sprint: Some(SprintId::new(2)),
+            sprint: Some(2),
             release: None,
         },
         card: card_page.items[0].clone(),
@@ -1073,7 +1192,8 @@ fn typical() -> World {
             has_photo: true,
         },
         error_status: 409,
-        error_detail: "Another Sprint of the project is already active.",
+        error_heading: "Could not make this change",
+        error_message: "Another Sprint of this project is already active. Close it first.",
         error_fields: Vec::new(),
         error_code: "SPRINT_ALREADY_ACTIVE",
         error_requirement: Some("FR-SPR-008"),
@@ -1105,8 +1225,9 @@ fn typical() -> World {
         },
         gantt_filters: GanttFilters {
             sprint: None,
-            release: Some(ReleaseId::new(1)),
+            release: Some(1),
         },
+        tree: typical_tree(),
         project,
     }
 }
@@ -1248,11 +1369,11 @@ fn maximal() -> World {
     };
     World {
         variant: Variant::Maximal,
-        caller: CallerContext {
+        caller: PageCaller::new(CallerContext {
             user: user(1, Some(XSS)),
             is_admin: true,
             csrf_token: CSRF.to_owned(),
-        },
+        }),
         project: ProjectContext {
             name: name.clone(),
             role: None,
@@ -1273,7 +1394,7 @@ fn maximal() -> World {
                     role: Some(Role::Owner),
                 },
             ],
-            next: Some(ProjectId::new(u16::MAX)),
+            next: Some(name.clone()),
         },
         project_item: ReadableProject {
             name: name.clone(),
@@ -1328,9 +1449,9 @@ fn maximal() -> World {
                 .collect(),
         },
         wi_filters: WorkItemFilters {
-            sprint: Some(SprintId::new(2)),
-            release: Some(ReleaseId::new(1)),
-            parent: Some(wid(99)),
+            sprint: Some(2),
+            release: Some(1),
+            parent: Some(99),
         },
         detail: WorkItemDetail {
             item: work_items[9].clone(),
@@ -1363,8 +1484,8 @@ fn maximal() -> World {
         board_view: board_view(&board0, &tags, &cards, true),
         board: board0,
         board_filters: BoardFilters {
-            sprint: Some(SprintId::new(2)),
-            release: Some(ReleaseId::new(1)),
+            sprint: Some(2),
+            release: Some(1),
         },
         card,
         column_cards: cards,
@@ -1520,26 +1641,25 @@ fn maximal() -> World {
             has_photo: true,
         },
         error_status: 400,
-        error_detail: XSS,
+        error_heading: XSS,
+        error_message: XSS,
         error_fields: vec![
             FieldError {
                 field: XSS,
                 code: XSS,
                 requirement: Some(XSS),
+                message: XSS,
             },
-            FieldError {
-                field: "enddt",
-                code: "END_BEFORE_START",
-                requirement: Some("FR-SPR-017"),
-            },
+            FieldError::new("enddt", "END_BEFORE_START", Some("FR-SPR-017")),
         ],
         error_code: "VALIDATION_FAILED",
         error_requirement: Some("FR-SPR-017"),
         gantt: maximal_gantt(&t200),
         gantt_filters: GanttFilters {
-            sprint: Some(SprintId::new(2)),
-            release: Some(ReleaseId::new(1)),
+            sprint: Some(2),
+            release: Some(1),
         },
+        tree: maximal_tree(&t200),
     }
 }
 

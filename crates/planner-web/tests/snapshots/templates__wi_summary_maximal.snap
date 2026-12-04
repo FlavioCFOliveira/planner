@@ -2,28 +2,51 @@
 source: crates/planner-web/tests/templates.rs
 expression: "html::normalise(&out)"
 ---
-<section class="wi-summary" id="wi-summary">
-<h1>#110 &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</h1>
-<dl class="fields">
-<dt>Kind</dt><dd>issue</dd>
-<dt>Description</dt><dd><div class="desc">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
-Second line of a long description.</div></dd>
-<dt>Parent</dt><dd><span class="muted">none</span></dd>
-<dt>Planned start</dt><dd>2026-12-20</dd>
-<dt>Planned end</dt><dd>2026-12-01</dd>
-<dt>Started</dt><dd>2026-12-31 23:59:59 UTC</dd>
-<dt>Closed</dt><dd>2026-12-01 00:00:00 UTC</dd>
-<dt>Sprint</dt><dd><span class="muted">none</span></dd>
-<dt>Release</dt><dd><span class="muted">none</span></dd>
-</dl><div class="toolbar"><button type="button" class="secondary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/edit" hx-target="closest .wi-summary" hx-swap="outerHTML">Edit</button><form hx-post="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/close" hx-target="closest .wi-summary" hx-swap="outerHTML">
+<section class="card mb-3 wi-summary" id="wi-summary">
+<div class="card-header">
+<div>
+<div class="card-subtitle">issue</div>
+<h1 class="card-title">#110 &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</h1>
+</div><div class="card-actions btn-list"><button type="button" class="btn btn-sm" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/edit" hx-target="closest .wi-summary" hx-swap="outerHTML"><span class="icon ti ti-pencil" aria-hidden="true"></span>Edit</button><form novalidate hx-post="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/close" hx-target="closest .wi-summary" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<button type="submit">Close</button>
-</form><form hx-post="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/reopen" hx-target="closest .wi-summary" hx-swap="outerHTML">
+<button type="submit" class="btn btn-sm btn-success"><span class="icon ti ti-check" aria-hidden="true"></span>Close</button>
+</form><form novalidate hx-post="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/reopen" hx-target="closest .wi-summary" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<button type="submit">Reopen</button>
-</form><details class="confirm">
-<summary>Delete</summary>
-<form hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110" hx-target="closest .wi-summary" hx-swap="outerHTML">
-<button type="submit" class="danger">Delete this Work Item</button>
-</form>
-</details></div></section>
+<button type="submit" class="btn btn-sm"><span class="icon ti ti-refresh" aria-hidden="true"></span>Reopen</button>
+</form><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-workitem-110">Delete</button>
+<div class="modal modal-blur fade" id="delete-workitem-110" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-workitem-110-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-status bg-danger"></div>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-workitem-110-title">Delete this Work Item?</h3>
+<div class="text-secondary">The Work Item is deleted.</div>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110" hx-target="closest .wi-summary" hx-swap="outerHTML">Delete this Work Item</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></div></div>
+<div class="card-body">
+<div class="datagrid">
+<div class="datagrid-item"><div class="datagrid-title">Kind</div><div class="datagrid-content">issue</div></div>
+<div class="datagrid-item"><div class="datagrid-title">Parent</div><div class="datagrid-content"><span class="text-secondary">none</span></div></div>
+<div class="datagrid-item"><div class="datagrid-title">Planned start</div><div class="datagrid-content">2026-12-20</div></div>
+<div class="datagrid-item"><div class="datagrid-title">Planned end</div><div class="datagrid-content">2026-12-01</div></div>
+<div class="datagrid-item"><div class="datagrid-title">Started</div><div class="datagrid-content">2026-12-31 23:59:59 UTC</div></div>
+<div class="datagrid-item"><div class="datagrid-title">Closed</div><div class="datagrid-content">2026-12-01 00:00:00 UTC</div></div>
+<div class="datagrid-item"><div class="datagrid-title">Sprint</div><div class="datagrid-content"><span class="text-secondary">none</span></div></div>
+<div class="datagrid-item"><div class="datagrid-title">Release</div><div class="datagrid-content"><span class="text-secondary">none</span></div></div>
+</div>
+<div class="datagrid mt-3">
+<div class="datagrid-item"><div class="datagrid-title">Description</div><div class="datagrid-content desc">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+Second line of a long description.</div></div>
+</div>
+</div>
+</section>

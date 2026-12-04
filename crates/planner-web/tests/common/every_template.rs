@@ -13,10 +13,11 @@ macro_rules! every_template {
     ($callback:ident) => {
         $callback! {
             layout, true => |w| t::layout::Layout { caller: &w.caller };
-            nav_project, false => |w| t::layout::NavProject { project: &w.project };
+            nav_project, false => |w| t::layout::NavProject { project: &w.project, section: "tags" };
             error_page, false => |w| t::layout::ErrorPage {
                 status: w.error_status,
-                detail: w.error_detail,
+                heading: w.error_heading,
+                message: w.error_message,
                 fields: &w.error_fields,
                 code: w.error_code,
                 requirement: w.error_requirement,
@@ -24,7 +25,8 @@ macro_rules! every_template {
             };
             error_fragment, false => |w| t::layout::ErrorFragment {
                 status: w.error_status,
-                detail: w.error_detail,
+                heading: w.error_heading,
+                message: w.error_message,
                 fields: &w.error_fields,
                 code: w.error_code,
                 requirement: w.error_requirement,
@@ -35,9 +37,9 @@ macro_rules! every_template {
             profile_form, true => |w| t::identity::ProfileForm { profile: &w.profile, base: w.profile_path, csrf_token: $crate::common::CSRF };
             photo_fragment, false => |w| t::identity::PhotoFragment { profile: &w.profile, base: w.profile_path, csrf_token: $crate::common::CSRF };
             user_card, false => |w| t::identity::UserCardFragment { card: &w.user_card };
-            projects, true => |w| t::projects::Projects { caller: &w.caller, page: &w.projects };
-            project_rows, false => |w| t::projects::ProjectRows { page: &w.projects };
-            project_page, true => |w| t::projects::ProjectPage { caller: &w.caller, project: &w.project, settings: &w.settings };
+            projects, true => |w| t::projects::Projects { caller: &w.caller, projects: &w.projects.items };
+            project_rows, false => |w| t::projects::ProjectRows { projects: &w.projects.items };
+            project_page, true => |w| t::projects::ProjectPage { caller: &w.caller, project: &w.project, settings: &w.settings, tree: &w.tree };
             project_desc, true => |w| t::projects::ProjectDesc { project: &w.project, settings: &w.settings };
             project_desc_form, true => |w| t::projects::ProjectDescForm { project: &w.project, settings: &w.settings, csrf_token: $crate::common::CSRF };
             members, true => |w| t::projects::Members { caller: &w.caller, project: &w.project, page: &w.members };
@@ -105,8 +107,8 @@ macro_rules! every_template {
             card, true => |w| t::boards::CardFragment { project: &w.project, card: &w.card };
             column_cards, true => |w| t::boards::ColumnCards {
                 project: &w.project,
-                board_id: w.board_view.id,
-                column_id: w.board_view.columns[0].id,
+                board_id: w.board_view.id.get(),
+                column_id: w.board_view.columns[0].id.get(),
                 page: &w.column_cards,
                 filters: w.board_filters,
             };
@@ -137,6 +139,16 @@ macro_rules! every_template {
             };
             platform_audit, true => |w| t::audit::PlatformAuditPage {
                 caller: &w.caller,
+                project: None,
+                page: &w.platform_audit,
+                order: w.audit_order,
+            };
+            project_audit_rows, true => |w| t::audit::ProjectAuditRows {
+                project: Some(&w.project),
+                page: &w.project_audit,
+                order: w.audit_order,
+            };
+            platform_audit_rows, false => |w| t::audit::PlatformAuditRows {
                 project: None,
                 page: &w.platform_audit,
                 order: w.audit_order,

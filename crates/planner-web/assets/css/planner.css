@@ -1,554 +1,9 @@
-/* planner WEBSITE stylesheet (architecture.md A4, A5). Hand-written, no framework.
-   SE7: no inline style exists, so every visual rule of the templates and of the Gantt SVG
-   lives here, including the htmx indicator rules (htmx includeIndicatorCSS:false). */
-
-:root {
-  --fg: #1f2328;
-  --muted: #59636e;
-  --bg: #ffffff;
-  --panel: #f6f8fa;
-  --line: #d1d9e0;
-  --accent: #0b5cad;
-  --accent-fg: #ffffff;
-  --danger: #b42318;
-  --danger-bg: #fdecea;
-  --ok: #1a7f37;
-  --plan: #6e9fd8;
-  --history: #2f855a;
-  --sprint: #e9eef6;
-  --release: #8250df;
-  --radius: 4px;
-  --gap: 0.75rem;
-}
-
-*,
-*::before,
-*::after {
-  box-sizing: border-box;
-}
-
-html {
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial,
-    "Noto Sans", "Liberation Sans", sans-serif;
-  font-size: 100%;
-  line-height: 1.5;
-  color: var(--fg);
-  background: var(--bg);
-}
-
-body {
-  margin: 0;
-}
-
-h1,
-h2,
-h3 {
-  line-height: 1.25;
-  margin: 1rem 0 0.5rem;
-}
-
-h1 {
-  font-size: 1.5rem;
-}
-
-h2 {
-  font-size: 1.25rem;
-}
-
-h3 {
-  font-size: 1.05rem;
-}
-
-a {
-  color: var(--accent);
-}
-
-code,
-pre,
-.mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
-  font-size: 0.9em;
-}
-
-pre,
-.desc,
-.comment-text {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.muted {
-  color: var(--muted);
-}
-
-.hidden {
-  display: none;
-}
-
-/* ---- Header and navigation ---------------------------------------------------------- */
-
-.site-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--gap);
-  padding: 0.5rem 1rem;
-  border-bottom: 1px solid var(--line);
-  background: var(--panel);
-}
-
-.site-header .brand {
-  font-weight: 700;
-  color: var(--fg);
-  text-decoration: none;
-  margin-right: auto;
-}
-
-.site-header .caller {
-  color: var(--muted);
-}
-
-.site-header form {
-  margin: 0;
-}
-
-.nav {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.25rem 1rem;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.nav a {
-  text-decoration: none;
-}
-
-.nav a[aria-current="page"] {
-  font-weight: 700;
-  text-decoration: underline;
-}
-
-.nav-admin {
-  font-size: 0.9rem;
-}
-
-.nav-user {
-  font-size: 0.9rem;
-}
-
-.nav-project {
-  padding: 0.5rem 1rem;
-  border-bottom: 1px solid var(--line);
-}
-
-.nav-project .project-name {
-  font-weight: 700;
-  margin-right: 0.5rem;
-}
-
-main {
-  padding: 1rem;
-  max-width: 100%;
-}
-
-.toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem;
-  margin: 0.5rem 0;
-}
-
-/* ---- Tables --------------------------------------------------------------------------- */
-
-table {
-  border-collapse: collapse;
-  width: 100%;
-  margin: 0.5rem 0;
-}
-
-th,
-td {
-  text-align: left;
-  vertical-align: top;
-  padding: 0.375rem 0.5rem;
-  border-bottom: 1px solid var(--line);
-}
-
-th {
-  font-weight: 600;
-  background: var(--panel);
-}
-
-td.num,
-th.num {
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-
-tr.pager td {
-  text-align: center;
-  border-bottom: 0;
-}
-
-/* ---- Forms and buttons ---------------------------------------------------------------- */
-
-form {
-  margin: 0.5rem 0;
-}
-
-fieldset {
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  margin: 0.5rem 0;
-  padding: 0.5rem 0.75rem;
-}
-
-label {
-  display: block;
-  font-weight: 600;
-  margin: 0.5rem 0 0.25rem;
-}
-
-label.inline {
-  display: inline;
-  font-weight: 400;
-  margin: 0 0.5rem 0 0;
-}
-
-input,
-select,
-textarea,
-button {
-  font: inherit;
-  color: inherit;
-}
-
-input[type="text"],
-input[type="search"],
-input[type="email"],
-input[type="date"],
-input[type="datetime-local"],
-input[type="number"],
-input[type="color"],
-select,
-textarea {
-  padding: 0.3rem 0.45rem;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--bg);
-  max-width: 100%;
-}
-
-textarea {
-  width: 100%;
-  min-height: 6rem;
-}
-
-.form-actions {
-  display: flex;
-  gap: 0.5rem;
-  margin-top: 0.75rem;
-}
-
-.help {
-  font-size: 0.875rem;
-  color: var(--muted);
-  margin: 0.25rem 0;
-}
-
-button,
-.button {
-  display: inline-block;
-  padding: 0.3rem 0.8rem;
-  border: 1px solid var(--accent);
-  border-radius: var(--radius);
-  background: var(--accent);
-  color: var(--accent-fg);
-  text-decoration: none;
-  cursor: pointer;
-}
-
-button.secondary,
-.button.secondary {
-  background: var(--bg);
-  color: var(--accent);
-}
-
-button.danger,
-.button.danger {
-  border-color: var(--danger);
-  background: var(--danger);
-  color: var(--accent-fg);
-}
-
-button.link {
-  border: 0;
-  background: none;
-  color: var(--accent);
-  padding: 0;
-  text-decoration: underline;
-}
-
-button:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-
-:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-/* ---- Messages and errors -------------------------------------------------------------- */
-
-.error {
-  border: 1px solid var(--danger);
-  border-radius: var(--radius);
-  background: var(--danger-bg);
-  color: var(--danger);
-  padding: 0.5rem 0.75rem;
-  margin: 0.5rem 0;
-}
-
-.error .code,
-.error .request-id {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
-}
-
-.notice {
-  border: 1px solid var(--ok);
-  border-radius: var(--radius);
-  padding: 0.5rem 0.75rem;
-  margin: 0.5rem 0;
-}
-
-.secret {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
-  overflow-wrap: anywhere;
-  padding: 0.5rem;
-  background: var(--panel);
-  border: 1px dashed var(--line);
-}
-
-.login {
-  max-width: 24rem;
-  margin: 4rem auto;
-  text-align: center;
-}
-
-/* ---- Tags, users and comments --------------------------------------------------------- */
-
-.tag {
-  display: inline-block;
-  padding: 0 0.4rem;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  font-size: 0.85rem;
-  white-space: nowrap;
-}
-
-.tag-swatch {
-  vertical-align: middle;
-}
-
-.user {
-  white-space: nowrap;
-}
-
-.user-photo {
-  border-radius: 50%;
-  vertical-align: middle;
-}
-
-.comment {
-  border-top: 1px solid var(--line);
-  padding: 0.5rem 0;
-}
-
-.comment .meta {
-  font-size: 0.875rem;
-  color: var(--muted);
-}
-
-.badge {
-  display: inline-block;
-  padding: 0 0.35rem;
-  border-radius: var(--radius);
-  background: var(--panel);
-  border: 1px solid var(--line);
-  font-size: 0.8rem;
-}
-
-/* ---- Kanban board --------------------------------------------------------------------- */
-
-.board {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--gap);
-  overflow-x: auto;
-  padding-bottom: 0.5rem;
-}
-
-.board-column {
-  flex: 0 0 16rem;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  padding: 0.5rem;
-}
-
-.board-column > h2,
-.board-column > h3 {
-  font-size: 1rem;
-  margin: 0 0 0.5rem;
-}
-
-.board-cards {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  min-height: 2.5rem;
-}
-
-.card {
-  background: var(--bg);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  padding: 0.4rem 0.5rem;
-  margin: 0 0 0.4rem;
-}
-
-.card .card-id {
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
-
-[data-move-url] .card {
-  cursor: grab;
-}
-
-/* SortableJS default classes (ghostClass, chosenClass, dragClass). */
-.sortable-ghost {
-  opacity: 0.4;
-}
-
-.sortable-chosen {
-  outline: 2px solid var(--accent);
-}
-
-.sortable-drag {
-  cursor: grabbing;
-}
-
-/* ---- Gantt chart ---------------------------------------------------------------------- */
-
-.gantt {
-  overflow-x: auto;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--bg);
-}
-
-.gantt svg {
-  display: block;
-}
-
-.gantt-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem 1rem;
-  margin: 0.5rem 0;
-  padding: 0;
-  list-style: none;
-  font-size: 0.875rem;
-}
-
-.gantt-legend svg {
-  vertical-align: middle;
-}
-
-.g-grid {
-  stroke: var(--line);
-  stroke-width: 1;
-}
-
-.g-grid-month {
-  stroke: var(--muted);
-  stroke-width: 1;
-}
-
-.g-label {
-  fill: var(--muted);
-  font-size: 11px;
-}
-
-.g-row-label {
-  fill: var(--fg);
-  font-size: 12px;
-}
-
-.g-row-alt {
-  fill: var(--panel);
-}
-
-.g-bar-plan {
-  fill: var(--plan);
-}
-
-.g-bar-history {
-  fill: var(--history);
-}
-
-.g-open {
-  fill: none;
-  stroke: var(--history);
-  stroke-width: 2;
-  stroke-dasharray: 3 2;
-}
-
-.g-inverted {
-  fill: none;
-  stroke: var(--danger);
-  stroke-width: 2;
-}
-
-.g-marker-plan {
-  fill: var(--plan);
-  stroke: var(--fg);
-  stroke-width: 1;
-}
-
-.g-marker-close {
-  fill: var(--fg);
-}
-
-.g-sprint {
-  fill: var(--sprint);
-}
-
-.g-sprint-label {
-  fill: var(--accent);
-  font-size: 11px;
-}
-
-.g-release-planned {
-  stroke: var(--release);
-  stroke-width: 2;
-  stroke-dasharray: 4 3;
-}
-
-.g-release-released {
-  stroke: var(--release);
-  stroke-width: 2;
-}
-
-.g-release-label {
-  fill: var(--release);
-  font-size: 11px;
-}
+/* planner WEBSITE stylesheet, loaded after tabler.min.css (architecture.md A15, WEBSITE
+   presentation). It holds only what Tabler 1.8.0 does not provide: the htmx indicator rules
+   (htmx includeIndicatorCSS:false, security.md SE7), text that keeps its line breaks, the board
+   columns and SortableJS states, the Gantt chart SVG, the template icons, and the overrides of
+   Tabler's data: icons.
+   Colours come from Tabler's custom properties, so the dark colour mode applies (A16). */
 
 /* ---- htmx indicators (SE7: htmx's injected stylesheet is disabled) -------------------- */
 
@@ -564,19 +19,545 @@ button:disabled {
   transition: opacity 200ms ease-in;
 }
 
-/* ---- Small screens -------------------------------------------------------------------- */
+/* ---- Multi-line text: descriptions and comments keep their line breaks --------------- */
 
-@media (max-width: 40rem) {
-  main {
-    padding: 0.5rem;
-  }
+.desc,
+.comment-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 
-  th,
-  td {
-    padding: 0.3rem;
-  }
+/* ---- Kanban board: one column per board column, scrolled sideways -------------------- */
 
-  .board-column {
-    flex-basis: 80vw;
-  }
+.board-column {
+  min-width: 16rem;
+}
+
+.board-cards {
+  min-height: 2.5rem;
+}
+
+[data-move-url] [data-wiid] {
+  cursor: grab;
+}
+
+/* SortableJS default classes (ghostClass, chosenClass, dragClass). */
+.sortable-ghost {
+  opacity: 0.4;
+}
+
+.sortable-chosen .card {
+  outline: 2px solid var(--tblr-primary);
+}
+
+.sortable-drag {
+  cursor: grabbing;
+}
+
+/* ---- Gantt chart ---------------------------------------------------------------------- */
+
+.gantt {
+  overflow-x: auto;
+  border-top: var(--tblr-border-width) solid var(--tblr-border-color);
+}
+
+.gantt svg {
+  display: block;
+}
+
+.gantt-legend svg {
+  vertical-align: middle;
+}
+
+.g-grid {
+  stroke: var(--tblr-border-color);
+  stroke-width: 1;
+}
+
+.g-grid-month {
+  stroke: var(--tblr-secondary);
+  stroke-width: 1;
+}
+
+.g-label {
+  fill: var(--tblr-secondary);
+  font-size: 11px;
+}
+
+.g-row-label {
+  fill: var(--tblr-body-color);
+  font-size: 12px;
+}
+
+.g-row-alt {
+  fill: var(--tblr-bg-surface-secondary);
+}
+
+.g-bar-plan {
+  fill: var(--tblr-azure);
+}
+
+.g-bar-history {
+  fill: var(--tblr-green);
+}
+
+.g-open {
+  fill: none;
+  stroke: var(--tblr-green);
+  stroke-width: 2;
+  stroke-dasharray: 3 2;
+}
+
+.g-inverted {
+  fill: none;
+  stroke: var(--tblr-red);
+  stroke-width: 2;
+}
+
+.g-marker-plan {
+  fill: var(--tblr-azure);
+  stroke: var(--tblr-body-color);
+  stroke-width: 1;
+}
+
+.g-marker-close {
+  fill: var(--tblr-body-color);
+}
+
+.g-sprint {
+  fill: var(--tblr-primary);
+  fill-opacity: 0.12;
+}
+
+.g-sprint-label {
+  fill: var(--tblr-primary);
+  font-size: 11px;
+}
+
+.g-release-planned {
+  stroke: var(--tblr-purple);
+  stroke-width: 2;
+  stroke-dasharray: 4 3;
+}
+
+.g-release-released {
+  stroke: var(--tblr-purple);
+  stroke-width: 2;
+}
+
+.g-release-label {
+  fill: var(--tblr-purple);
+  font-size: 11px;
+}
+
+/* ---- Tag pills: GitLab-style scoped labels on Tabler's badge badge-pill (architecture.md
+   A17, Tag pills). Colours come from the typed style attribute; the value background is
+   Tabler 1.8.0's dark card surface (gray-800). Compact: 12 px text on a 12 px line, 2 px
+   padding and a 2 px border, 20 px high in every context (rem, not Tabler's em font size).
+   Seamless join: a scoped pill is filled with the tag colour under its border, so the
+   anti-aliased edges of the border and of the overflow clip blend colour into colour; the
+   parts stretch to the full inner height and carry no border or radius of their own. ---- */
+
+.planner-tag {
+  --tblr-badge-font-size: 0.75rem;
+  --tblr-badge-line-height: 0.75rem;
+  --tblr-badge-padding-y: 2px;
+  --tblr-badge-padding-x: 0.375rem;
+  border-width: 2px;
+}
+
+.planner-tag-scoped {
+  gap: 0;
+  align-items: stretch;
+  padding: 0;
+}
+
+.planner-tag-name,
+.planner-tag-value {
+  padding: var(--tblr-badge-padding-y) var(--tblr-badge-padding-x);
+}
+
+.planner-tag-value {
+  background-color: #262626;
+}
+
+/* ---- Overview Work Item tree (architecture.md, Overview Work Item tree; FR-VIEW-019…027).
+   Nested lists, one level per 1.5rem; each nested item draws a vertical line (::before) and an
+   elbow to its node (::after) in Tabler's border colour; the last child's line ends at its
+   elbow. Nodes with children are native <details>/<summary>, so no script is needed. ---- */
+
+.planner-tree,
+.planner-tree ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.planner-tree ul {
+  padding-left: 1.5rem;
+}
+
+.planner-tree li {
+  position: relative;
+  padding-top: 0.25rem;
+}
+
+.planner-tree ul > li::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -0.75rem;
+  border-left: var(--tblr-border-width) solid var(--tblr-border-color);
+}
+
+.planner-tree ul > li:last-child::before {
+  bottom: auto;
+  height: 0.9375rem;
+}
+
+.planner-tree ul > li::after {
+  content: "";
+  position: absolute;
+  top: 0.9375rem;
+  left: -0.75rem;
+  width: 0.5rem;
+  border-top: var(--tblr-border-width) solid var(--tblr-border-color);
+}
+
+.planner-tree-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  vertical-align: middle;
+}
+
+.planner-tree-progress .progress {
+  width: 5rem;
+}
+
+/* ---- Template icons: CSS masks over Tabler Icons files ----------------------------------
+   architecture.md, Template icons (A15). Macro icon renders a span with the classes
+   "icon ti ti-<name>"; Tabler's .icon and its context rules give the box size and the colour,
+   and the mask draws the copy of the @tabler/icons 3.55.0 outline file (stroke 1.5) in the
+   text colour. build.rs rewrites each URL path below assets/ to the asset's /static/ URL and
+   fails the build on a path that names no embedded asset. One .ti-<name> rule per icon in use;
+   a new icon needs its file and its rule. */
+
+.ti {
+  background-color: currentColor;
+  mask-repeat: no-repeat;
+  mask-position: center;
+  mask-size: contain;
+}
+
+/* Tabler's .nav-link-icon svg rule, for the span. */
+.nav-link-icon .icon {
+  display: block;
+  height: 100%;
+  margin-inline: auto;
+}
+
+/* Tabler's nav-overflow toggle: tabler.min.js injects its default moreIcon as an inline svg
+   in .nav-overflow-icon; it is hidden and the span draws the dots icon as a mask, with the box
+   of Tabler's .nav-overflow-icon .icon rule and the toggle's colour (A15, Overflow icon). */
+.nav-overflow-icon svg {
+  display: none;
+}
+
+.nav-overflow-icon {
+  width: var(--tblr-nav-link-icon-width, var(--tblr-nav-overflow-icon-size));
+  height: var(--tblr-nav-link-icon-height, var(--tblr-nav-overflow-icon-size));
+  background-color: currentColor;
+  mask-image: url("vendor/tabler-icons/icon-dots.svg");
+  mask-repeat: no-repeat;
+  mask-position: center;
+  mask-size: contain;
+}
+
+.ti-alert-circle {
+  mask-image: url("vendor/tabler-icons/icon-alert-circle.svg");
+}
+
+.ti-alert-triangle {
+  mask-image: url("vendor/tabler-icons/icon-alert-triangle.svg");
+}
+
+.ti-arrow-left {
+  mask-image: url("vendor/tabler-icons/icon-arrow-left.svg");
+}
+
+.ti-chart-bar {
+  mask-image: url("vendor/tabler-icons/icon-chart-bar.svg");
+}
+
+.ti-check {
+  mask-image: url("vendor/tabler-icons/icon-check.svg");
+}
+
+.ti-filter {
+  mask-image: url("vendor/tabler-icons/icon-filter.svg");
+}
+
+.ti-folders {
+  mask-image: url("vendor/tabler-icons/icon-folders.svg");
+}
+
+.ti-history {
+  mask-image: url("vendor/tabler-icons/icon-history.svg");
+}
+
+.ti-home {
+  mask-image: url("vendor/tabler-icons/icon-home.svg");
+}
+
+.ti-key {
+  mask-image: url("vendor/tabler-icons/icon-key.svg");
+}
+
+.ti-layout-kanban {
+  mask-image: url("vendor/tabler-icons/icon-layout-kanban.svg");
+}
+
+.ti-list-details {
+  mask-image: url("vendor/tabler-icons/icon-list-details.svg");
+}
+
+.ti-logout {
+  mask-image: url("vendor/tabler-icons/icon-logout.svg");
+}
+
+.ti-message-plus {
+  mask-image: url("vendor/tabler-icons/icon-message-plus.svg");
+}
+
+.ti-package {
+  mask-image: url("vendor/tabler-icons/icon-package.svg");
+}
+
+.ti-pencil {
+  mask-image: url("vendor/tabler-icons/icon-pencil.svg");
+}
+
+.ti-player-play {
+  mask-image: url("vendor/tabler-icons/icon-player-play.svg");
+}
+
+.ti-plus {
+  mask-image: url("vendor/tabler-icons/icon-plus.svg");
+}
+
+.ti-refresh {
+  mask-image: url("vendor/tabler-icons/icon-refresh.svg");
+}
+
+.ti-rocket {
+  mask-image: url("vendor/tabler-icons/icon-rocket.svg");
+}
+
+.ti-run {
+  mask-image: url("vendor/tabler-icons/icon-run.svg");
+}
+
+.ti-settings {
+  mask-image: url("vendor/tabler-icons/icon-settings.svg");
+}
+
+.ti-shield-lock {
+  mask-image: url("vendor/tabler-icons/icon-shield-lock.svg");
+}
+
+.ti-tags {
+  mask-image: url("vendor/tabler-icons/icon-tags.svg");
+}
+
+.ti-upload {
+  mask-image: url("vendor/tabler-icons/icon-upload.svg");
+}
+
+.ti-user {
+  mask-image: url("vendor/tabler-icons/icon-user.svg");
+}
+
+.ti-users {
+  mask-image: url("vendor/tabler-icons/icon-users.svg");
+}
+
+/* ---- Tabler data: icon overrides ------------------------------------------------------
+   architecture.md, Tabler CSS icon overrides (TOQ-043). SE7 admits no data: URL, and
+   tabler.min.css 1.8.0 has 32 declarations with a data:image/svg+xml URL. Each rule below
+   repeats one declaration's selector, in the same (top-level) context, with the same
+   property set to a same-origin Tabler Icons 3.55.0 file; loaded later, it wins the cascade.
+   build.rs rewrites each URL path below assets/ to the asset's /static/ URL and fails the
+   build on a path that names no embedded asset. Numbers follow the mapping table of the spec.
+   Upgrade duty: compare this list with the data: URLs of every new tabler.min.css. */
+
+/* 1 */
+.form-select {
+  --tblr-control-select-bg: url("vendor/tabler-icons/ti-chevron-down-select-light.svg");
+}
+
+/* 2 */
+.form-select {
+  --tblr-control-select-bg-dark: url("vendor/tabler-icons/ti-chevron-down-select-dark.svg");
+}
+
+/* 3 */
+.form-check-input[type=checkbox] {
+  --tblr-form-check-icon: url("vendor/tabler-icons/ti-check.svg");
+}
+
+/* 4 */
+.form-check-input[type=radio] {
+  --tblr-form-check-icon: url("vendor/tabler-icons/ti-point.svg");
+}
+
+/* 5 */
+.form-check-input[type=checkbox]:indeterminate {
+  --tblr-form-check-icon: url("vendor/tabler-icons/ti-minus.svg");
+}
+
+/* 6 */
+.form-control.is-valid,
+.was-validated .form-control:valid {
+  background-image: url("vendor/tabler-icons/ti-check-valid.svg");
+}
+
+/* 7 */
+form[data-bs-validate=valid] .form-control:is(:user-valid) {
+  background-image: url("vendor/tabler-icons/ti-check-valid.svg");
+}
+
+/* 8 */
+.form-select.is-valid:not([multiple]):not([size]),
+.form-select.is-valid:not([multiple])[size="1"],
+.was-validated .form-select:valid:not([multiple]):not([size]),
+.was-validated .form-select:valid:not([multiple])[size="1"] {
+  --tblr-form-select-bg-icon: url("vendor/tabler-icons/ti-check-valid.svg");
+}
+
+/* 9 */
+form[data-bs-validate=valid] .form-select:is(:user-valid):not([multiple]):not([size]),
+form[data-bs-validate=valid] .form-select:is(:user-valid):not([multiple])[size="1"] {
+  --tblr-form-select-bg-icon: url("vendor/tabler-icons/ti-check-valid.svg");
+}
+
+/* 10 */
+.form-control.is-invalid,
+.was-validated .form-control:invalid {
+  background-image: url("vendor/tabler-icons/ti-x-invalid.svg");
+}
+
+/* 11 */
+form[data-bs-validate] .form-control:is(:user-invalid) {
+  background-image: url("vendor/tabler-icons/ti-x-invalid.svg");
+}
+
+/* 12 */
+.form-select.is-invalid:not([multiple]):not([size]),
+.form-select.is-invalid:not([multiple])[size="1"],
+.was-validated .form-select:invalid:not([multiple]):not([size]),
+.was-validated .form-select:invalid:not([multiple])[size="1"] {
+  --tblr-form-select-bg-icon: url("vendor/tabler-icons/ti-x-invalid.svg");
+}
+
+/* 13 */
+form[data-bs-validate] .form-select:is(:user-invalid):not([multiple]):not([size]),
+form[data-bs-validate] .form-select:is(:user-invalid):not([multiple])[size="1"] {
+  --tblr-form-select-bg-icon: url("vendor/tabler-icons/ti-x-invalid.svg");
+}
+
+/* 14 */
+.navbar {
+  --tblr-navbar-toggler-icon-bg: url("vendor/tabler-icons/ti-menu-2.svg");
+}
+
+/* 15 */
+.carousel-control-prev-icon {
+  mask-image: url("vendor/tabler-icons/ti-chevron-left.svg");
+}
+
+/* 16 */
+.carousel-control-next-icon {
+  mask-image: url("vendor/tabler-icons/ti-chevron-right.svg");
+}
+
+/* 17 */
+[data-vc-arrow]:before {
+  mask-image: url("vendor/tabler-icons/ti-chevron-down.svg");
+}
+
+/* 18 */
+.btn-close {
+  --tblr-btn-close-bg: url("vendor/tabler-icons/ti-x.svg");
+}
+
+/* 19 */
+.file-icon {
+  --tblr-file-icon-outline: url("vendor/tabler-icons/ti-file.svg");
+}
+
+/* 20 */
+.form-colorinput-color:before {
+  background-image: url("vendor/tabler-icons/ti-check-white.svg");
+}
+
+/* 21 */
+.form-colorinput-light .form-colorinput-color:before {
+  background-image: url("vendor/tabler-icons/ti-check-dark.svg");
+}
+
+/* 22 */
+.form-imagecheck-input:checked~.form-imagecheck-figure:before {
+  background-image: url("vendor/tabler-icons/ti-check-white.svg");
+}
+
+/* 23 */
+.form-imagecheck-input[type=radio]:checked~.form-imagecheck-figure:before {
+  background-image: url("vendor/tabler-icons/ti-point-white.svg");
+}
+
+/* 24 */
+.form-selectgroup-input[type=checkbox]:checked+.form-selectgroup-label .form-selectgroup-check {
+  background-image: url("vendor/tabler-icons/ti-check-white.svg");
+}
+
+/* 25 */
+.form-selectgroup-input[type=radio]:checked+.form-selectgroup-label .form-selectgroup-check {
+  background-image: url("vendor/tabler-icons/ti-point-white.svg");
+}
+
+/* 26 */
+.number-input>:is(.btn[data-bs-number-input-action=decrement],.btn[data-tblr-number-input-action=decrement]) {
+  --tblr-number-input-icon: url("vendor/tabler-icons/ti-minus.svg");
+}
+
+/* 27 */
+.number-input>:is(.btn[data-bs-number-input-action=increment],.btn[data-tblr-number-input-action=increment]) {
+  --tblr-number-input-icon: url("vendor/tabler-icons/ti-plus.svg");
+}
+
+/* 28 */
+.was-validated .combobox-native:valid+.combobox-toggle {
+  --tblr-form-select-bg-icon: url("vendor/tabler-icons/ti-check-valid.svg");
+}
+
+/* 29 */
+.was-validated .combobox-native:invalid+.combobox-toggle {
+  --tblr-form-select-bg-icon: url("vendor/tabler-icons/ti-x-invalid.svg");
+}
+
+/* 30 */
+.table-sort:after {
+  mask-image: url("vendor/tabler-icons/ti-selector.svg");
+}
+
+/* 31 */
+.table-sort.asc:after {
+  mask-image: url("vendor/tabler-icons/ti-chevron-up.svg");
+}
+
+/* 32 */
+.table-sort.desc:after {
+  mask-image: url("vendor/tabler-icons/ti-chevron-down.svg");
 }

@@ -1,8 +1,8 @@
 ---
 title: Tags
 status: draft
-last-reviewed: 2026-11-23
-related: [work-items.md, kanban-boards.md, actors-and-roles.md]
+last-reviewed: 2026-12-02
+related: [work-items.md, kanban-boards.md, actors-and-roles.md, overview.md]
 ---
 
 # Tags
@@ -22,7 +22,7 @@ Tags classify Work Items. The model follows GitLab labels: simple tags and scope
 - FR-TAG-007: IF a tag is created or edited so that its `name` and `value` equal those of another tag in the same project, THEN the system SHALL refuse the request.
 - FR-TAG-012: A tag's `name` and `value` SHALL consist only of lowercase ASCII letters `a`–`z`, digits `0`–`9`, hyphen (`-`) and underscore (`_`). As a consequence, neither can contain `::`.
 - FR-TAG-013: A tag's `color`, when set, SHALL have the form `#RRGGBB`, where each of `RR`, `GG` and `BB` is two hexadecimal digits.
-- FR-TAG-014: A tag's `name` SHALL be 1 to 50 characters. A tag's `value` SHALL be either absent (simple tag) or 1 to 50 characters; it SHALL NOT be an empty string.
+- FR-TAG-014: A tag's `name` SHALL be 1 to 50 characters. A tag's `value` SHALL be either absent (simple tag) or 1 to 50 characters. A `value` that is empty or consists only of whitespace after trimming SHALL be treated as absent, so the tag is a simple tag (FR-PLT-006 in [overview.md](overview.md)).
 - FR-TAG-015: Hexadecimal digits in `color` SHALL be accepted in either letter case; values that differ only in case (for example `#ff0000` and `#FF0000`) denote the same colour.
 - FR-TAG-008: The system SHALL allow a simple tag and one or more scoped tags to share the same `name` (for example `prioridade` and `prioridade::1-critica`).
 - FR-TAG-009: The system SHALL allow every field of a tag to be edited. An edited tag remains applied to the same Work Items and keeps defining the same board columns.
@@ -45,7 +45,8 @@ Tags classify Work Items. The model follows GitLab labels: simple tags and scope
 - Given a request to create a tag named `Frontend` or `front end`, then it is refused.
 - Given a request to create a tag with `color` `#F00`, then it is refused.
 - Given a request to create a tag with `color` `#ff0000`, then it is accepted.
-- Given a request to create a tag with a 51-character `name`, or with an empty-string `value`, then it is refused.
+- Given a request to create a tag with a 51-character `name`, then it is refused.
+- Given no tag named `backend` in the project, when a user creates a tag with `name` `backend` and a `value` that is an empty string or only spaces, then the simple tag `backend` is created with no `value` (FR-TAG-014, FR-PLT-006).
 
 ## Inputs / Outputs
 

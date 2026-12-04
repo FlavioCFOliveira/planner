@@ -1,7 +1,7 @@
 ---
 title: Actors and roles
 status: draft
-last-reviewed: 2026-12-01
+last-reviewed: 2026-12-02
 related: [users-and-identity.md, cli-authentication.md, multi-project.md, comments.md, audit-log.md]
 ---
 
@@ -32,6 +32,7 @@ This file defines who uses planner and what each actor may do. How users are ide
 - FR-ACC-008: The project settings SHALL be exactly: membership (which users belong to the project and their roles), Kanban board configuration, and the project description (`desc`, FR-PRJ-010).
 - FR-ACC-009: A user with the `owner` role SHALL be able to add users to the project, remove them, and assign their roles.
 - FR-ACC-018: Roles SHALL be granted only to users who have a profile, that is, users who have logged in successfully at least once (FR-IDN-017). This applies to FR-ACC-009 and FR-ACC-015.
+- FR-ACC-022: IF a request would give a project role to a deactivated user, THEN the system SHALL refuse it. This applies to FR-ACC-009 and FR-ACC-015, and is consistent with FR-IDN-012, which removes a deactivated user's roles.
 - FR-ACC-019: Within a project, a user with the `owner` role SHALL be able to search the active (not deactivated) users by `name`, `displayname` or `email`, through the WEBSITE, the WEB API and the CLI, so that they can add users to the project under FR-ACC-009. For each user found, the result SHALL hold the user `id` (FR-IDN-025), which the membership operations of FR-ACC-009 take to designate the user (FR-IDN-026), and the name to display (FR-IDN-021), and nothing else. Deactivated users SHALL NOT appear in the result. Users with the `member` or `viewer` role SHALL NOT be able to search. This search is a project-membership operation, not user management (FR-ACC-007).
 - FR-ACC-020: In the search of FR-ACC-019, a user SHALL match WHEN the search term occurs as a substring of the user's `name`, `displayname` or `email`, ignoring differences of letter case and of accents or other diacritics. The term SHALL be trimmed as FR-PLT-006 states; IF the trimmed term is shorter than 2 Unicode code points, THEN the system SHALL refuse the search. The matching users SHALL be ordered by their name to display (FR-IDN-021), ignoring differences of letter case and of accents or other diacritics, with ties broken by ascending user `id` (FR-IDN-025). A user with neither a `displayname` nor a `name` SHALL be ordered as if their name to display were `User #<id>` (FR-IDN-030), although the result returns that name as absent (FR-IDN-031). A search SHALL return the first 20 users in that order, and the result SHALL indicate whether more users matched.
 - FR-ACC-014: Every project SHALL have at least one user with the `owner` role. IF a request would remove or demote the last `owner` of a project, by anyone and including the `owner` themselves, THEN the system SHALL refuse it.
@@ -92,6 +93,7 @@ This file defines who uses planner and what each actor may do. How users are ide
 - Given one active administrator and one deactivated administrator, when the active one removes their own status, then the request is refused.
 - Given a user with the `member` role, when they change a Kanban board's columns, then the request is refused.
 - Given a person who has never logged in, when an `owner` tries to give them a role, then the request is refused.
+- Given a deactivated user, when an `owner` tries to add them to the project with any role, or an administrator names them as `owner` of a new project, then the request is refused (FR-ACC-022).
 - Given an active user with `displayname` `ana` and a deactivated user with `name` `Ana Costa`, when an `owner` of a project searches for `ana` through the CLI, then the result holds the active user's user `id` and `ana`, and does not hold the deactivated user.
 - Given a user with the `member` role in a project, when they search users through the WEB API, then the request is refused.
 - Given an active user with `name` `José Ribeiro`, when an `owner` searches for `JOSE` or for `ribe`, then the result holds that user.

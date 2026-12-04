@@ -1,8 +1,25 @@
 {%- extends "layout.html" -%}
 {%- block title %}{% if let Some(name) = profile.user.display %}{{ name }}{% else %}User #{{ profile.user.id.get() }}{% endif +%} - planner{% endblock -%}
+{%- block header %}
+<div class="page-header d-print-none">
+<div class="container-xl">
+<div class="row g-2 align-items-center">
+<div class="col">
+<div class="page-pretitle">Profile</div>
+<h1 class="page-title">{% if let Some(name) = profile.user.display %}{{ name }}{% else %}User #{{ profile.user.id.get() }}{% endif %}</h1>
+</div>
+</div>
+</div>
+</div>
+{%- endblock -%}
 {%- block content %}
-<h1>{% if let Some(name) = profile.user.display %}{{ name }}{% else %}User #{{ profile.user.id.get() }}{% endif %}</h1>
 {%- let csrf_token = caller.csrf_token.as_str() %}
+<div class="row g-3">
+<div class="col-lg-7">
 {% include "fragments/profile.html" %}
+</div>
+<div class="col-lg-5">
 {% include "fragments/photo.html" %}
+</div>
+</div>
 {%- endblock %}

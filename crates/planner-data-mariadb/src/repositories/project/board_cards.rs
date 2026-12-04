@@ -222,11 +222,12 @@ impl IDeleteRepository<MariaDb> for BoardCardRepository {
 }
 
 impl IBoardCardRepository<MariaDb> for BoardCardRepository {
-    async fn max_position(
+    async fn lock_max_position(
         &self,
-        tx: Option<&mut Tx<'_>>,
+        tx: &mut Tx<'_>,
         project: &ProjectName,
         column: BoardColumnId,
+        mode: LockMode,
     ) -> Result<Option<u32>, DataError> {
         validation::check(
             &validation::project::BOARD_CARDS,
@@ -234,16 +235,17 @@ impl IBoardCardRepository<MariaDb> for BoardCardRepository {
             Value::Unsigned(u64::from(column.get())),
         )?;
         let db = project_database(project);
-        // `ix_board_cards_order`: the last entry of the column's range.
-        run!(
-            sqlx::query_scalar::<_, Option<u32>>(AssertSqlSafe(format!(
-                "SELECT MAX(t.`position`) FROM {db}.`board_cards` AS t WHERE t.`column_id` = ?"
-            )))
-            .bind(column.get()),
-            fetch_one,
-            tx,
-            self.pool
-        )
+        let lock = mapping::lock_clause(mode);
+        // `ix_board_cards_order`: the last entry of the column's range. The locking read reads
+        // the latest version of the entries it visits, not the transaction's snapshot (L7,
+        // [S95]).
+        sqlx::query_scalar::<_, Option<u32>>(AssertSqlSafe(format!(
+            "SELECT MAX(t.`position`) FROM {db}.`board_cards` AS t WHERE t.`column_id` = ? {lock}"
+        )))
+        .bind(column.get())
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(crate::error_map::map_error)
     }
 
     async fn append(

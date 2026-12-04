@@ -1,0 +1,31 @@
+{
+  "db_name": "MySQL",
+  "query": "SELECT g.`token_id` AS `token_id: u32` FROM `planner`.`token_grants` AS g WHERE g.`project_id` = ? ORDER BY g.`token_id` ASC LOCK IN SHARE MODE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "token_id: u32",
+        "type_info": {
+          "type": "Int24",
+          "flags": "NOT_NULL | PRIMARY_KEY | UNSIGNED | NO_DEFAULT_VALUE",
+          "collation": 63,
+          "max_size": 8
+        },
+        "origin": {
+          "Table": {
+            "table": "planner.token_grants",
+            "name": "token_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "8aeebeed16c24720d11d1c4e1eb20da983e1f5d201637fca6e5843df24f27253"
+}

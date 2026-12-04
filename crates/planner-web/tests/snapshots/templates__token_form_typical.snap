@@ -2,30 +2,44 @@
 source: crates/planner-web/tests/templates.rs
 expression: "html::normalise(&out)"
 ---
-<form class="token-form" hx-post="/tokens" hx-target="this" hx-swap="outerHTML">
-<h2>New token</h2>
+<form novalidate class="card mb-3 token-form" hx-post="/tokens" hx-target="this" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<label for="token-deviceid">DEVICE-ID</label>
-<input type="text" id="token-deviceid" name="deviceid" autocomplete="off" spellcheck="false">
-<table class="token-grants">
+<div class="card-header">
+<h2 class="card-title">New token</h2>
+</div>
+<div class="card-body">
+<div class="row g-3 mb-3">
+<div class="col-md-8">
+<label class="form-label" for="token-deviceid">DEVICE-ID</label>
+<input type="text" class="form-control" id="token-deviceid" name="deviceid" required pattern="[A-Za-z0-9]{24}" autocomplete="off" spellcheck="false">
+</div>
+<div class="col-md-4">
+<label class="form-label" for="token-expiry">Expiry (days)</label>
+<input type="text" class="form-control" id="token-expiry" name="expiry" inputmode="numeric" value="30">
+</div>
+</div>
+<div class="table-responsive">
+<table class="table table-vcenter token-grants">
 <thead><tr><th>Project</th><th>Permission</th></tr></thead>
 <tbody><tr>
 <td><input type="hidden" name="project" value="demo"><label for="token-grant-demo">demo</label></td>
-<td><select id="token-grant-demo" name="level">
+<td><select class="form-select form-select-sm w-auto" id="token-grant-demo" name="level">
 <option value="">none</option>
 <option value="read">read</option>
 <option value="read+write">read+write</option>
 </select></td>
 </tr><tr>
 <td><input type="hidden" name="project" value="ops"><label for="token-grant-ops">ops</label></td>
-<td><select id="token-grant-ops" name="level">
+<td><select class="form-select form-select-sm w-auto" id="token-grant-ops" name="level">
 <option value="">none</option>
 <option value="read">read</option>
 <option value="read+write">read+write</option>
 </select></td>
 </tr></tbody>
 </table>
-<label for="token-expiry">Expiry (days)</label>
-<input type="text" id="token-expiry" name="expiry" inputmode="numeric" value="30">
-<p class="toolbar"><button type="submit">Issue</button></p>
+</div>
+</div>
+<div class="card-footer text-end">
+<button type="submit" class="btn btn-primary">Issue</button>
+</div>
 </form>

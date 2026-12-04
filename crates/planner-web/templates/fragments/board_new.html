@@ -1,13 +1,21 @@
 {%- import "macros.html" as m -%}
-<form class="board-form" hx-post="/projects/{{ project.name.as_str() }}/boards" hx-swap="none">
-<h2>New board</h2>
+<form novalidate class="card mb-3 board-form" hx-post="/projects/{{ project.name.as_str() }}/boards" hx-swap="none">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-<label for="board-new-name">Name</label>
-<input type="text" id="board-new-name" name="name" value="">
-<h3>Columns</h3>
-<p class="muted">open</p>
-<ol class="board-config-columns" data-tag-cols></ol>
-<p class="muted">closed</p>
+<div class="card-header">
+<h2 class="card-title">New board</h2>
+</div>
+<div class="card-body">
+<div class="mb-3">
+<label class="form-label" for="board-new-name">Name</label>
+<input type="text" class="form-control" id="board-new-name" name="name" required value="">
+</div>
+<h3 class="card-title">Columns</h3>
+<div class="text-secondary mb-2">open</div>
+<ol class="list-group mb-2 board-config-columns" data-tag-cols></ol>
+<div class="text-secondary mb-3">closed</div>
 {% call m::tag_col_add(tags.tags) %}{% endcall %}
-<p class="toolbar"><button type="submit">Create</button></p>
+</div>
+<div class="card-footer text-end">
+<button type="submit" class="btn btn-primary">Create</button>
+</div>
 </form>

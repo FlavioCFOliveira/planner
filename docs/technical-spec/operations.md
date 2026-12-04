@@ -1,7 +1,7 @@
 ---
 title: Operations
 status: draft
-last-reviewed: 2026-11-30
+last-reviewed: 2026-12-02
 related: [architecture.md, security.md, database-schema.md, testing.md]
 ---
 
@@ -24,7 +24,7 @@ Build artefacts, deployment, configuration, observability and backup of the serv
 | O7 | The OCI image keeps the loopback default of `PLANNER_TRUSTED_PROXIES`. When running the container, the operator MUST set it to the reverse proxy's address. | A broad default range is rejected: any host in it could spoof `X-Forwarded-For`. | U (2026-11-30) |
 | O8 | Licence allow-list of the build, checked by `cargo-deny` 0.22.0 `[licenses] allow` (a dependency whose licence expression none of these satisfies fails the check) [S67]: `MIT`, `Apache-2.0`, `BSD-2-Clause`, `BSD-3-Clause`, `ISC`, `Unicode-3.0`, `Zlib`, `CDLA-Permissive-2.0`. | `CDLA-Permissive-2.0` is the licence of `webpki-roots` 1.0.x (Mozilla CA bundle data), which `sqlx` 0.9.1 pulls through feature `tls-rustls` (= `tls-rustls-ring` → `tls-rustls-ring-webpki`) [S66]. | U (2026-11-30) |
 | O9 | The operator script that creates the three accounts (runtime, migration, provisioning) takes the account host as a parameter, with no default. The operator restricts it to the planner server's address. The runbook documents it. | Each account accepts connections only from the planner server. | U (2026-11-30) |
-| O10 | Development environment (`dev/compose.yaml`, MariaDB container published only on the host's loopback address `127.0.0.1`, port 3307; no other host address is bound) and the `planner-testkit` test container (ephemeral, local; [testing.md](testing.md#decisions) T5) only: the three accounts use host `'%'` and `PLANNER_DB_RUNTIME_HOST=%`. Production follows O9. | Connections reach either container through the Docker bridge, whose address is not fixed (Compose can change it; each test container is new), so no fixed host can be named. | U (2026-11-30) |
+| O10 | Every development container of `dev/compose.yaml` is published only on the host's loopback address `127.0.0.1`; no other host address is bound: MariaDB on port 3307, Keycloak on port 8180 (U, 2026-12-02). In the development MariaDB and the `planner-testkit` test container (ephemeral, local; [testing.md](testing.md#decisions) T5) only, the three accounts use host `'%'` and `PLANNER_DB_RUNTIME_HOST=%`. Production follows O9. | Connections reach either MariaDB container through the Docker bridge, whose address is not fixed (Compose can change it; each test container is new), so no fixed host can be named. | U (2026-11-30, 2026-12-02) |
 | O11 | The server refuses to start when `PLANNER_DB_RUNTIME_USER` or `PLANNER_DB_RUNTIME_HOST` contains `'`, `\` or a control character. Enforced in two places: `planner-server` checks both values when it loads the configuration and refuses to start; the data layer (`planner-data-mariadb`) checks them again whenever it renders a GRANT or REVOKE template, and refuses to render. (Placement: U, 2026-11-30.) | Both are substituted into the text of GRANT and REVOKE steps (D27), which take no bound parameters, so these characters could break or alter the statement. | U (2026-11-30) |
 | O12 | No MariaDB service creates `planner`: the development Compose file and the CI MariaDB service do not set `MARIADB_DATABASE`. `planner` is created only by the operator script, with the D3 `CREATE DATABASE` statement ([database-schema.md](database-schema.md#decisions)). | A database pre-created by the image takes the server default collation `utf8mb4_uca1400_ai_ci`, not D3's, and its tables inherit it; the committed schema dumps record these collations ([architecture.md](architecture.md#code-generation) CG3, CG4). | U (2026-11-30) |
 
@@ -77,7 +77,7 @@ Every value the server reads. "Secret" values accept the `_FILE` form (O5). Defa
 | `PLANNER_RATE_AUTHFAIL_PER_MIN`, `PLANNER_RATE_AUTHFAIL_BURST` | Failed-token bucket, per IP | `10`, `10` (B) | SE5 |
 | `PLANNER_LOG` | `tracing` level filter | `info` (B) | O2 |
 
-Fixed values, not configuration: pool acquire timeout 2 s (DA7); session `innodb_lock_wait_timeout` 5 s (DA8); periodic task interval 1 h.
+Fixed values, not configuration: pool acquire timeout 2 s (DA7); session `innodb_lock_wait_timeout` 5 s (DA8); periodic task interval 1 h; request timeouts and request body limits ([layered-architecture.md](layered-architecture.md#http-protocol-mechanisms) P5).
 
 ## Observability
 
@@ -85,10 +85,11 @@ Fixed values, not configuration: pool acquire timeout 2 s (DA7); session `innodb
 |--------|------|----|
 | Format | One JSON object per line on stdout [S33]. | U |
 | Request id | Taken from `X-Request-Id` when sent by a trusted proxy, otherwise generated. Returned in the `X-Request-Id` response header and in problem details (`request_id`); attached to every log line of the request. | U (header handling: B) |
+| Failed start | Every failed start ends with one ERROR line `startup failed`, the last line of the run, whose field `step` names the failed step: `configuration` (step 1), `container` (wiring, LA20), `startup` (steps 2–7, Maintenance unit), `listener` (step 8) ([architecture.md](architecture.md#startup-sequence)); field `cause` gives the reason. When a migration failed, it follows [`migration_failed`](#migration-log). | U (2026-12-02) |
 | Request log | One line per request: request id, method, route template, status, latency in ms from receipt to response, client IP, user id when known, project when applicable. The latency field is the NFR-PERF-003 measurement point (measured at the server, excluding network transit). | B |
 | Never logged | Token secrets, `Authorization` headers, session ids, `Cookie` and `Set-Cookie` headers, CSRF tokens, OIDC codes, `state`, `nonce` and PKCE verifiers, the OIDC client secret, database passwords. Request and response bodies are not logged. | U (list beyond the decision: B) |
 | `/health` | 200 while the process runs. No authentication. | U |
-| `/ready` | 200 after the startup sequence completed and while a pool connection answers `SELECT 1`; 503 otherwise. No authentication. | U (condition: B) |
+| `/ready` | 200 after the startup sequence completed and while `IDataSource::ping` succeeds ([layered-architecture.md](layered-architecture.md#other-data-layer-interfaces)), checked by the Maintenance unit (P9); 503 otherwise. No authentication. | U (condition: B; `ping`: U, 2026-12-01) |
 | Metrics | None. | U |
 
 ### Migration log
@@ -99,10 +100,10 @@ Every migration run writes structured lines (O2) with `target = "planner::migrat
 |-------|-------|--------|
 | `migration_plan` | INFO | database, current `version` and `step`, expected version, list of pending migrations (number, name, app version) |
 | `migration_started` / `migration_applied` | INFO | database, migration number and name, app version, attempt, duration in ms (applied) |
-| `migration_step` | DEBUG | database, migration, step index / total, step kind, duration in ms |
+| `migration_step` | DEBUG | database, migration, step index / total, duration in ms; no step kind (U, 2026-12-02) |
 | `migration_failed` | ERROR | see below |
-| `migration_backup_assumed` | WARN | databases and migrations about to run; text: the operator is assumed to have taken a backup (D25) |
-| `migration_refused` | ERROR | database, reason (`unknown_state`, `database_newer`, `checksum_mismatch`, `evolution_impossible`), found and expected versions, migration number and both checksums when relevant, remediation |
+| `migration_backup_assumed` | WARN | written once per run, before the first applied migration: the first database to migrate, its pending migrations; text: the operator is assumed to have taken a backup (D25) (once per run: U, 2026-12-02) |
+| `migration_refused` | ERROR | database, reason (`unknown_state`, `database_newer`, `checksum_mismatch`, `evolution_impossible`), found and expected versions, migration number and both checksums when relevant, remediation ([below](#remediation-of-migration_refused)) |
 | `schema_check_complete` | INFO | every database with its final version, expected versions, total duration in ms |
 
 `migration_failed` carries, in one line:
@@ -116,11 +117,28 @@ Every migration run writes structured lines (O2) with `target = "planner::migrat
 | `step`, `steps_total`, `step_kind` | the failing step; `step_kind` is `ddl`, `grant` or `dml`, and is omitted when the step does not exist in the catalogue (U, 2026-11-30) |
 | `statement` | the SQL text of the failing statement (catalogue SQL is static and contains no secret) |
 | `db_error_code`, `sqlstate`, `db_message` | from the MariaDB error [S26] |
-| `transaction` | `rolled_back` (DML), `statement_reversed` (atomic DDL), or `not_transactional` (GRANT, idempotent) |
+| `transaction` | `rolled_back` (DML), `statement_reversed` (atomic DDL), or `not_transactional` (GRANT, idempotent); omitted whenever `step_kind` is omitted (U, 2026-12-02) |
 | `state_left` | `version` and `step` now recorded in `schema_version` |
 | `remediation` | fixed text: the step is pending and the next start retries it; fix the cause reported in `db_message` (privileges, data rejected by the step, server settings), then restart |
+| `summary` | the summary recorded in `schema_migrations.last_error`, untruncated: `step <n>; code <code>; SQLSTATE <sqlstate>; <message>`, the code and SQLSTATE parts omitted when absent (U, 2026-12-02) |
 
-The same summary (code, SQLSTATE, message, step) is stored in `schema_migrations.last_error` when possible, truncated to the column's 65,535 bytes ([database-schema.md](database-schema.md#history-d21)); this line keeps the full text. The process then exits non-zero (D22). The log line is written before exit, so it is the last line of the run.
+The same summary (code, SQLSTATE, message, step) is stored in `schema_migrations.last_error` when possible, truncated to the column's 65,535 bytes ([database-schema.md](database-schema.md#history-d21)); this line keeps the full text. The process then exits non-zero (D22). The next and last line of the run is `startup failed` ([Observability](#observability), Failed start). (U, 2026-12-02)
+
+A failure that has no event above is logged at ERROR with `target = "planner::migration"`: a data error while inspecting a database, bootstrapping it, or starting or completing a migration; a database not at the expected version in startup step 6 ([architecture.md](architecture.md#startup-sequence)). (U, 2026-12-02)
+
+#### Remediation of `migration_refused`
+
+The `remediation` field is one fixed text per refused state, as implemented in `crates/planner-business/src/maintenance.rs` ([database-schema.md](database-schema.md#detection)). (U, 2026-12-02)
+
+| Reason | State | `remediation` |
+|--------|-------|---------------|
+| `unknown_state` | `planner` absent | `the database planner does not exist: create it (operations.md Deployment step 2), then restart; the application never creates it` |
+| `unknown_state` | project database absent | `the database of an active project does not exist: restore it from the backup, then restart` |
+| `unknown_state` | no `schema_version` row in a resumable state (a project database empty or with a bootstrap in progress; any database with other tables and no `schema_version` row) | `the database has no schema_version row in a state the application can resume: restore it from the backup or repair it, then restart` |
+| `evolution_impossible` | the catalogue fails its integrity check | `the binary's migration catalogue fails its integrity check: run a release whose catalogue is sound` |
+| `evolution_impossible` | a migration in progress is absent from the catalogue | `a migration in progress is not in this binary's catalogue: run the release that started it` |
+| `database_newer` | `version` > expected | `the database was migrated by a newer planner release: run that release or a later one` |
+| `checksum_mismatch` | an applied migration's checksum differs | `an applied migration differs from the one this binary carries: run the release that applied it, or restore the database from the backup` |
 
 ## Backup and restore
 

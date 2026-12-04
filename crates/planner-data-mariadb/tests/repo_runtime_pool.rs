@@ -1,6 +1,7 @@
 //! The runtime pool and the driver-error mapping shared by every repository (task #45; DA4,
 //! DA7, DA8; layered-architecture.md Errors: 1213/1020/1205 → `Retryable`, pool acquire timeout
-//! → `PoolExhausted`). Codes a test cannot provoke are unit-tested in `src/error_map.rs`.
+//! → `PoolExhausted`); `IDataSource::ping` (task #180; P9). Codes a test cannot provoke are
+//! unit-tested in `src/error_map.rs`.
 
 mod support_repo;
 
@@ -12,6 +13,7 @@ use planner_data::capabilities::{
 };
 use planner_data::error::DataError;
 use planner_data::page::LockMode;
+use planner_data::source::IDataSource;
 use planner_data_mariadb::pool::{ACQUIRE_TIMEOUT, LOCK_WAIT_TIMEOUT_S};
 use planner_data_mariadb::repositories::central::UserRepository;
 use planner_domain::entities::NewUser;
@@ -169,4 +171,28 @@ async fn pool_acquire_timeout_is_pool_exhausted() {
     );
     env.rollback(tx).await;
     assert!(repo.get(None, &S, &u).await.expect("get").is_some());
+}
+
+#[tokio::test]
+async fn ping_succeeds_on_an_open_pool_and_returns_the_connection() {
+    // One connection: a second ping and a transaction after it prove the connection went back
+    // to the pool.
+    let env = Env::central_with_pool_max(NonZeroU32::new(1).expect("1 is not zero")).await;
+    env.source.ping().await.expect("ping an open pool");
+    env.source
+        .ping()
+        .await
+        .expect("ping again on the same connection");
+    let tx = env.begin().await;
+    env.rollback(tx).await;
+}
+
+#[tokio::test]
+async fn ping_fails_after_close() {
+    let env = Env::central().await;
+    env.pool.close().await;
+    match env.source.ping().await {
+        Err(DataError::Other(_)) => {}
+        other => panic!("expected a DataError::Other from a closed pool, got {other:?}"),
+    }
 }

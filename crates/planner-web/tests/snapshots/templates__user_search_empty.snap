@@ -2,4 +2,4 @@
 source: crates/planner-web/tests/templates.rs
 expression: "html::normalise(&out)"
 ---
-<div class="user-search"><p class="muted">No user found.</p></div>
+<div class="user-search"><p class="text-secondary mb-0">No user found.</p></div>

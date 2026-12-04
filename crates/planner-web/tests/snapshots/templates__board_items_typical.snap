@@ -2,4 +2,4 @@
 source: crates/planner-web/tests/templates.rs
 expression: "html::normalise(&out)"
 ---
-<li><a href="/projects/demo/boards/1">Delivery</a></li><li><a href="/projects/demo/boards/2">Support</a></li>
+<li class="list-group-item"><a href="/projects/demo/boards/1"><span class="icon ti ti-layout-kanban me-2" aria-hidden="true"></span>Delivery</a></li><li class="list-group-item"><a href="/projects/demo/boards/2"><span class="icon ti ti-layout-kanban me-2" aria-hidden="true"></span>Support</a></li>

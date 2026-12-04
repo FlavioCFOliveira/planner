@@ -1,22 +1,35 @@
-<section class="photo">
-<h2>Photo</h2>
+{%- import "macros.html" as m -%}
+<section class="card mb-3 photo">
+<div class="card-header">
+<h2 class="card-title">Photo</h2>
+</div>
+<div class="card-body">
+<div class="row align-items-center g-3">
+<div class="col-auto">
 {%- if profile.has_photo %}
-<p><img src="/users/{{ profile.user.id.get() }}/photo" alt="Photo" width="128" height="128"></p>
+<span class="avatar avatar-xl" style="background-image: url(/users/{{ profile.user.id.get() }}/photo)" role="img" aria-label="Photo"></span>
 {%- else %}
-<p class="muted">No photo</p>
+<span class="avatar avatar-xl">{% call m::icon("user", "") %}{% endcall %}</span>
 {%- endif %}
-<form hx-put="{{ base }}/photo" enctype="multipart/form-data" hx-target="closest .photo" hx-swap="outerHTML">
+</div>
+<div class="col">
+<form novalidate hx-put="{{ base }}/photo" enctype="multipart/form-data" hx-target="closest .photo" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-<label for="photo-file-{{ profile.user.id.get() }}">New photo</label>
-<input type="file" id="photo-file-{{ profile.user.id.get() }}" name="photo">
-<button type="submit">Upload</button>
+<label class="form-label" for="photo-file-{{ profile.user.id.get() }}">New photo</label>
+<div class="input-group">
+<input type="file" class="form-control" id="photo-file-{{ profile.user.id.get() }}" name="photo">
+<button type="submit" class="btn">{% call m::icon("upload", "") %}{% endcall %}Upload</button>
+</div>
 </form>
+</div>
 {%- if profile.has_photo %}
-<details class="confirm">
-<summary>Remove photo</summary>
-<form hx-delete="{{ base }}/photo" hx-target="closest .photo" hx-swap="outerHTML">
-<button type="submit" class="danger">Remove</button>
-</form>
-</details>
+<div class="col-auto">
+{% call m::confirm("photo", profile.user.id.get(), "Remove photo", "Remove the photo?", "The photo is deleted.") %}<button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="{{ base }}/photo" hx-target="closest .photo" hx-swap="outerHTML">Remove</button>{% endcall %}
+</div>
 {%- endif %}
+</div>
+{%- if !profile.has_photo %}
+<p class="text-secondary mt-3 mb-0">No photo</p>
+{%- endif %}
+</div>
 </section>

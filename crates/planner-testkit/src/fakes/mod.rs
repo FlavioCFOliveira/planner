@@ -304,6 +304,11 @@ impl IDataSource<FakeBackend> for FakeDataSource {
         drop(tx);
         Ok(())
     }
+
+    /// `Ok(())`, or the error queued with `fail_next`.
+    async fn ping(&self) -> Result<(), DataError> {
+        self.faults.check()
+    }
 }
 
 /// A `DataError::Other` with `message`.

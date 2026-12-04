@@ -4,24 +4,44 @@ expression: "html::normalise(&out)"
 ---
 <tr>
 <td><a href="/projects/demo/releases/1">1.0.0</a></td>
-<td>First release.</td>
-<td>2026-12-15</td>
-<td><span class="muted">unreleased</span></td>
-<td class="toolbar"><button type="button" class="secondary" hx-get="/projects/demo/releases/1/edit" hx-target="closest tr" hx-swap="outerHTML">Edit</button><form class="release-action" hx-post="/projects/demo/releases/1/release" hx-target="closest tr" hx-swap="outerHTML">
+<td class="text-secondary">First release.</td>
+<td class="text-secondary">2026-12-15</td>
+<td><span class="badge bg-secondary-lt">unreleased</span></td>
+<td>
+<div class="btn-list flex-nowrap"><button type="button" class="btn btn-sm" hx-get="/projects/demo/releases/1/edit" hx-target="closest tr" hx-swap="outerHTML">Edit</button><form novalidate class="release-action" hx-post="/projects/demo/releases/1/release" hx-target="closest tr" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<label for="release-date-1">Release date</label>
-<input type="date" id="release-date-1" name="releaseddt">
-<button type="submit">Release</button>
-</form><details class="confirm">
-<summary>Delete</summary>
-<form hx-delete="/projects/demo/releases/1" hx-target="closest tr" hx-swap="outerHTML">
-<button type="submit" class="danger">Delete this Release</button>
-</form>
-</details></td>
+<div class="input-group input-group-sm flex-nowrap">
+<label class="input-group-text" for="release-date-1">Release date</label>
+<input type="date" class="form-control" id="release-date-1" name="releaseddt" required>
+<button type="submit" class="btn btn-primary"><span class="icon ti ti-rocket" aria-hidden="true"></span>Release</button>
+</div>
+</form><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-release-1">Delete</button>
+<div class="modal modal-blur fade" id="delete-release-1" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-release-1-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-status bg-danger"></div>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-release-1-title">Delete this Release?</h3>
+<div class="text-secondary">The Release is deleted.</div>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/projects/demo/releases/1" hx-target="closest tr" hx-swap="outerHTML">Delete this Release</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></div>
+</td>
 </tr><tr>
 <td><a href="/projects/demo/releases/2">0.9.0</a></td>
-<td></td>
-<td>2026-11-20</td>
+<td class="text-secondary"></td>
+<td class="text-secondary">2026-11-20</td>
 <td>2026-11-21</td>
-<td class="toolbar"></td>
+<td>
+<div class="btn-list flex-nowrap"></div>
+</td>
 </tr>

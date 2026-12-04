@@ -1,41 +1,46 @@
-<section class="wi-summary" id="wi-summary">
-<h1>#{{ detail.item.id.get() +}} {{+ detail.item.title.as_str() }}</h1>
-<dl class="fields">
-<dt>Kind</dt><dd>{{ detail.item.kind().as_db_str() }}</dd>
-<dt>Description</dt><dd><div class="desc">{{ detail.item.desc.as_str() }}</div></dd>
-<dt>Parent</dt><dd>{% if let Some(parent) = detail.item.parent() %}<a href="/projects/{{ project.name.as_str() }}/workitems/{{ parent.id.get() }}">#{{ parent.id.get() }}</a> {{+ parent.kind.as_db_str() }}{% else %}<span class="muted">none</span>{% endif %}</dd>
-<dt>Planned start</dt><dd>{{ detail.item.planstart|utc_date }}</dd>
-<dt>Planned end</dt><dd>{{ detail.item.planend|utc_date }}</dd>
-<dt>Started</dt><dd>{{ detail.item.starteddt|utc_datetime }}</dd>
-<dt>Closed</dt><dd>{% if detail.item.closeddt().is_some() %}{{ detail.item.closeddt()|utc_datetime }}{% else %}<span class="muted">open</span>{% endif %}</dd>
-<dt>Sprint</dt><dd>{% if let Some(sprint) = detail.item.sprint() %}<a href="/projects/{{ project.name.as_str() }}/sprints/{{ sprint.get() }}">#{{ sprint.get() }}</a>{% else %}<span class="muted">none</span>{% endif %}</dd>
-<dt>Release</dt><dd>{% if let Some(release) = detail.item.release() %}<a href="/projects/{{ project.name.as_str() }}/releases/{{ release.get() }}">#{{ release.get() }}</a>{% else %}<span class="muted">none</span>{% endif %}</dd>
-</dl>
+{%- import "macros.html" as m -%}
+<section class="card mb-3 wi-summary" id="wi-summary">
+<div class="card-header">
+<div>
+<div class="card-subtitle">{{ detail.item.kind().as_db_str() }}</div>
+<h1 class="card-title">#{{ detail.item.id.get() +}} {{+ detail.item.title.as_str() }}</h1>
+</div>
 {%- if project.can_write || detail.can_close || detail.can_reopen %}
-<div class="toolbar">
+<div class="card-actions btn-list">
 {%- if project.can_write %}
-<button type="button" class="secondary" hx-get="/projects/{{ project.name.as_str() }}/workitems/{{ detail.item.id.get() }}/edit" hx-target="closest .wi-summary" hx-swap="outerHTML">Edit</button>
+<button type="button" class="btn btn-sm" hx-get="/projects/{{ project.name.as_str() }}/workitems/{{ detail.item.id.get() }}/edit" hx-target="closest .wi-summary" hx-swap="outerHTML">{% call m::icon("pencil", "") %}{% endcall %}Edit</button>
 {%- endif %}
 {%- if detail.can_close %}
-<form hx-post="/projects/{{ project.name.as_str() }}/workitems/{{ detail.item.id.get() }}/close" hx-target="closest .wi-summary" hx-swap="outerHTML">
+<form novalidate hx-post="/projects/{{ project.name.as_str() }}/workitems/{{ detail.item.id.get() }}/close" hx-target="closest .wi-summary" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-<button type="submit">Close</button>
+<button type="submit" class="btn btn-sm btn-success">{% call m::icon("check", "") %}{% endcall %}Close</button>
 </form>
 {%- endif %}
 {%- if detail.can_reopen %}
-<form hx-post="/projects/{{ project.name.as_str() }}/workitems/{{ detail.item.id.get() }}/reopen" hx-target="closest .wi-summary" hx-swap="outerHTML">
+<form novalidate hx-post="/projects/{{ project.name.as_str() }}/workitems/{{ detail.item.id.get() }}/reopen" hx-target="closest .wi-summary" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-<button type="submit">Reopen</button>
+<button type="submit" class="btn btn-sm">{% call m::icon("refresh", "") %}{% endcall %}Reopen</button>
 </form>
 {%- endif %}
 {%- if project.can_write %}
-<details class="confirm">
-<summary>Delete</summary>
-<form hx-delete="/projects/{{ project.name.as_str() }}/workitems/{{ detail.item.id.get() }}" hx-target="closest .wi-summary" hx-swap="outerHTML">
-<button type="submit" class="danger">Delete this Work Item</button>
-</form>
-</details>
+{% call m::confirm("workitem", detail.item.id.get(), "Delete", "Delete this Work Item?", "The Work Item is deleted.") %}<button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/projects/{{ project.name.as_str() }}/workitems/{{ detail.item.id.get() }}" hx-target="closest .wi-summary" hx-swap="outerHTML">Delete this Work Item</button>{% endcall %}
 {%- endif %}
 </div>
 {%- endif %}
+</div>
+<div class="card-body">
+<div class="datagrid">
+<div class="datagrid-item"><div class="datagrid-title">Kind</div><div class="datagrid-content">{{ detail.item.kind().as_db_str() }}</div></div>
+<div class="datagrid-item"><div class="datagrid-title">Parent</div><div class="datagrid-content">{% if let Some(parent) = detail.item.parent() %}<a href="/projects/{{ project.name.as_str() }}/workitems/{{ parent.id.get() }}">#{{ parent.id.get() }}</a> {{+ parent.kind.as_db_str() }}{% else %}<span class="text-secondary">none</span>{% endif %}</div></div>
+<div class="datagrid-item"><div class="datagrid-title">Planned start</div><div class="datagrid-content">{{ detail.item.planstart|utc_date }}</div></div>
+<div class="datagrid-item"><div class="datagrid-title">Planned end</div><div class="datagrid-content">{{ detail.item.planend|utc_date }}</div></div>
+<div class="datagrid-item"><div class="datagrid-title">Started</div><div class="datagrid-content">{{ detail.item.starteddt|utc_datetime }}</div></div>
+<div class="datagrid-item"><div class="datagrid-title">Closed</div><div class="datagrid-content">{% if detail.item.closeddt().is_some() %}{{ detail.item.closeddt()|utc_datetime }}{% else %}<span class="badge bg-green-lt">open</span>{% endif %}</div></div>
+<div class="datagrid-item"><div class="datagrid-title">Sprint</div><div class="datagrid-content">{% if let Some(sprint) = detail.item.sprint() %}<a href="/projects/{{ project.name.as_str() }}/sprints/{{ sprint.get() }}">#{{ sprint.get() }}</a>{% else %}<span class="text-secondary">none</span>{% endif %}</div></div>
+<div class="datagrid-item"><div class="datagrid-title">Release</div><div class="datagrid-content">{% if let Some(release) = detail.item.release() %}<a href="/projects/{{ project.name.as_str() }}/releases/{{ release.get() }}">#{{ release.get() }}</a>{% else %}<span class="text-secondary">none</span>{% endif %}</div></div>
+</div>
+<div class="datagrid mt-3">
+<div class="datagrid-item"><div class="datagrid-title">Description</div><div class="datagrid-content desc">{{ detail.item.desc.as_str() }}</div></div>
+</div>
+</div>
 </section>

@@ -194,25 +194,42 @@ impl ITokenGrantRepository<MariaDb> for TokenGrantRepository {
         by_token(tx, &self.pool, token.get()).await
     }
 
-    async fn list_tokens_on_project(
+    async fn lock_tokens_on_project(
         &self,
-        tx: Option<&mut Tx<'_>>,
+        tx: &mut Tx<'_>,
         project: ProjectId,
+        mode: LockMode,
     ) -> Result<Vec<TokenId>, DataError> {
         validation::check(
             &TOKEN_GRANTS,
             "project_id",
             Value::Unsigned(project.get().into()),
         )?;
-        let query = sqlx::query_scalar!(
-            "SELECT g.`token_id` AS `token_id: u32` \
-             FROM `planner`.`token_grants` AS g \
-             WHERE g.`project_id` = ? ORDER BY g.`token_id` ASC",
-            project.get()
-        );
-        run!(query, tx, self.pool, fetch_all)?
-            .into_iter()
-            .map(token_id)
-            .collect()
+        // `ix_token_grants_project`, whose entries carry the primary key; the locking read reads
+        // the latest version of the grants, not the transaction's snapshot (L7, [S95]).
+        let ids = match mode {
+            LockMode::Exclusive => {
+                sqlx::query_scalar!(
+                    "SELECT g.`token_id` AS `token_id: u32` \
+                     FROM `planner`.`token_grants` AS g \
+                     WHERE g.`project_id` = ? ORDER BY g.`token_id` ASC FOR UPDATE",
+                    project.get()
+                )
+                .fetch_all(&mut **tx)
+                .await
+            }
+            LockMode::Shared => {
+                sqlx::query_scalar!(
+                    "SELECT g.`token_id` AS `token_id: u32` \
+                     FROM `planner`.`token_grants` AS g \
+                     WHERE g.`project_id` = ? ORDER BY g.`token_id` ASC LOCK IN SHARE MODE",
+                    project.get()
+                )
+                .fetch_all(&mut **tx)
+                .await
+            }
+        }
+        .map_err(crate::error_map::map_error)?;
+        ids.into_iter().map(token_id).collect()
     }
 }

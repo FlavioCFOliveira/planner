@@ -1,7 +1,7 @@
 ---
 title: planner functional specification
 status: draft
-last-reviewed: 2026-12-01
+last-reviewed: 2026-12-03
 related: []
 ---
 
@@ -11,7 +11,7 @@ related: []
 
 This folder is the single source of truth for what planner does: its requirements, business rules, actors, use cases and vocabulary. It states *what* the system does, not *how* it is built. Technical design, architecture decisions and code are out of scope.
 
-The specification was bootstrapped on 2026-11-23 from the functional description then held in the repository's `README.md` and `CLAUDE.md`. Every requirement here traces either to that description or to a decision the user made in answer to the open questions raised during and after the bootstrap (decisions of 2026-11-23 and later, the latest dated 2026-12-01). Remaining gaps are recorded in [open-questions.md](open-questions.md), not resolved.
+The specification was bootstrapped on 2026-11-23 from the functional description then held in the repository's `README.md` and `CLAUDE.md`. Every requirement here traces either to that description or to a decision the user made in answer to the open questions raised during and after the bootstrap (decisions of 2026-11-23 and later, the latest dated 2026-12-03). Remaining gaps are recorded in [open-questions.md](open-questions.md), not resolved.
 
 ## Index
 
@@ -27,12 +27,12 @@ The specification was bootstrapped on 2026-11-23 from the functional description
 | [comments.md](comments.md) | The per-project work log: comment fields and comment types. |
 | [sprints.md](sprints.md) | Sprints: fields, states, Work Item assignment, closing rule. |
 | [releases.md](releases.md) | Releases: fields, Work Item assignment, release rule. |
-| [project-views.md](project-views.md) | Work Item list and Gantt chart views, Sprint and Release filters. |
+| [project-views.md](project-views.md) | Work Item list and Gantt chart views, Sprint and Release filters, and the project Overview page with the Work Item tree. |
 | [kanban-boards.md](kanban-boards.md) | Boards, columns and card-move semantics. |
 | [audit-log.md](audit-log.md) | Project and platform audit logs. |
 | [cli.md](cli.md) | The AI-agent-oriented command-line interface. |
 | [cli-authentication.md](cli-authentication.md) | CLI tokens and the `DEVICE-ID`. |
-| [multi-project.md](multi-project.md) | Multiple projects and the central platform database. |
+| [multi-project.md](multi-project.md) | Multiple projects and the central platform database; the project list, and on the WEBSITE the current project, the project switcher and the WEBSITE home. |
 | [open-questions.md](open-questions.md) | Unresolved gaps and decisions pending. |
 
 ## Conventions
@@ -68,7 +68,7 @@ Module codes:
 | `CMT` | Comments | [comments.md](comments.md) |
 | `SPR` | Sprints | [sprints.md](sprints.md) |
 | `REL` | Releases | [releases.md](releases.md) |
-| `VIEW` | Project views (list, Gantt) | [project-views.md](project-views.md) |
+| `VIEW` | Project views (list, Gantt, Overview page) | [project-views.md](project-views.md) |
 | `KBN` | Kanban boards | [kanban-boards.md](kanban-boards.md) |
 | `AUD` | Audit log | [audit-log.md](audit-log.md) |
 | `CLI` | Command-line interface | [cli.md](cli.md) |

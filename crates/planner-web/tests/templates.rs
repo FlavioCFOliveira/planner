@@ -16,7 +16,7 @@ use std::sync::LazyLock;
 use askama::Template;
 use common::{CSRF, REQUEST_ID, Variant, World, XSS};
 use html::{Dom, attr, elements, strings, text, with_attr, with_class};
-use planner_business_contracts::dto::{GanttRow, GanttView, UserCard};
+use planner_business_contracts::dto::{GanttRow, GanttView, UserCard, WorkItemTree};
 use planner_web::templates as t;
 use planner_web::templates::admin::{AdminProjectForm, AdminUserRow};
 use planner_web::templates::audit::PlatformAuditPage;
@@ -27,11 +27,12 @@ use planner_web::templates::identity::{
     PhotoFragment, ProfileForm, ProfilePage, ProfilePath, UserCardFragment,
 };
 use planner_web::templates::layout::{ErrorFragment, ErrorPage, FieldError, Layout, Login};
+use planner_web::templates::messages;
 use planner_web::templates::planning::{
     ReleaseFragment, ReleasesPage, SprintFragment, SprintsPage,
 };
-use planner_web::templates::projects::{MemberRow, Members, ProjectDesc, UserSearch};
-use planner_web::templates::tags::{TagRows, TagsPage};
+use planner_web::templates::projects::{MemberRow, Members, ProjectDesc, ProjectPage, UserSearch};
+use planner_web::templates::tags::{TagForm, TagRows, TagsPage};
 use planner_web::templates::tokens::{TokenRow, TokenSecretFragment};
 use planner_web::templates::work_items::{
     WorkItemBlocks, WorkItemDetailPage, WorkItemForm, WorkItemList, WorkItemRow, WorkItemSummary,
@@ -490,8 +491,8 @@ fn can_write_drives_the_project_controls() {
     flags(
         "wi_blocks",
         [&[
-            "hx-delete /projects/demo/workitems/12/blocks/10",
-            "data-block-url /projects/demo/workitems/{id}/blocks/10",
+            "hx-delete /projects/demo/workitems/12/blocks/10?shown=10",
+            "data-block-url /projects/demo/workitems/{id}/blocks/10?shown=10",
         ]],
         |[on]| {
             controls(&render(
@@ -518,10 +519,10 @@ fn can_block_drives_the_blocks_form() {
         "wi_blocks",
         [
             &[
-                "hx-delete /projects/demo/workitems/12/blocks/10",
-                "data-block-url /projects/demo/workitems/{id}/blocks/10",
+                "hx-delete /projects/demo/workitems/12/blocks/10?shown=10",
+                "data-block-url /projects/demo/workitems/{id}/blocks/10?shown=10",
             ],
-            &["data-block-url /projects/demo/workitems/10/blocks/{blocked_id}"],
+            &["data-block-url /projects/demo/workitems/10/blocks/{blocked_id}?shown=10"],
         ],
         |[can_write, can_block]| {
             let mut project = w.project.clone();
@@ -558,7 +559,7 @@ fn can_block_drives_the_blocks_form() {
             with_attr(
                 &dom,
                 "data-block-url",
-                "/projects/demo/workitems/10/blocks/{blocked_id}"
+                "/projects/demo/workitems/10/blocks/{blocked_id}?shown=10"
             )
             .len(),
             usize::from(can_block)
@@ -621,7 +622,7 @@ fn is_admin_shows_the_administration_links() {
     let w = world(Variant::Typical);
     let admin_links = |is_admin: bool| {
         let mut caller = w.caller.clone();
-        caller.is_admin = is_admin;
+        caller.ctx.is_admin = is_admin;
         let dom = render("layout", &Layout { caller: &caller });
         elements(&dom, "a")
             .iter()
@@ -650,7 +651,15 @@ fn has_photo_shows_the_photo_and_its_removal() {
                 csrf_token: CSRF,
             },
         );
-        assert_eq!(!elements(&dom, "img").is_empty(), has_photo);
+        // The photo is a Tabler avatar whose `style` names the photo URL (SE7 typed value).
+        let photo_style = format!(
+            "background-image: url(/users/{}/photo)",
+            profile.user.id.get()
+        );
+        assert_eq!(
+            with_attr(&dom, "style", &photo_style).len(),
+            usize::from(has_photo)
+        );
         assert_eq!(
             !with_attr(&dom, "hx-delete", "/profile/photo").is_empty(),
             has_photo
@@ -664,7 +673,7 @@ fn has_photo_shows_the_photo_and_its_removal() {
         };
         let dom = render("user_card", &UserCardFragment { card: &card });
         assert_eq!(
-            with_attr(&dom, "src", "/users/3/photo").len(),
+            with_attr(&dom, "style", "background-image: url(/users/3/photo)").len(),
             usize::from(has_photo)
         );
     }
@@ -1088,8 +1097,8 @@ fn gantt_sprints_and_releases_whatever_the_filters_fr_view_017() {
         releases: vec![common::gantt_release(1, "1.0.0", Some(15), Some(19))],
     };
     let filters = GanttFilters {
-        sprint: Some(planner_domain::ids::SprintId::new(3)),
-        release: Some(planner_domain::ids::ReleaseId::new(1)),
+        sprint: Some(3),
+        release: Some(1),
     };
     let dom = gantt_case("fr_view_017_no_rows", &view, filters);
     assert_eq!(marks(&dom, "g-sprint"), 1);
@@ -1116,7 +1125,7 @@ fn gantt_nothing_to_show_fr_view_018() {
         releases: Vec::new(),
     };
     let filters = GanttFilters {
-        sprint: Some(planner_domain::ids::SprintId::new(2)),
+        sprint: Some(2),
         release: None,
     };
     let dom = gantt_case("fr_view_018_empty", &view, filters);
@@ -1130,53 +1139,108 @@ fn gantt_nothing_to_show_fr_view_018() {
 // Sprint 4 conformance decisions (task #166)
 // ---------------------------------------------------------------------------------------------
 
-/// The error fragment shows the `detail`, then for `VALIDATION_FAILED` each refused field, then
-/// `code`, `requirement` and the request id (web-api.md WEBSITE routes, Refusals). A field with
-/// no catalogue entry is shown by its `code` and `requirement`.
+/// The error fragment (architecture.md Error display, Error messages, A18; testing.md Error
+/// display): Tabler's dismissible danger alert with the catalogue heading and message (never
+/// `detail`), one `li` per refused field carrying `data-field`, `data-code`,
+/// `data-requirement` and the catalogue message, and the request id; `status`, `code` and
+/// `requirement` are in `data-` attributes only. The error page renders it without the close
+/// button.
 #[test]
-fn the_error_fragment_shows_detail_and_fields() {
+#[allow(
+    clippy::too_many_lines,
+    reason = "one fixture per case of testing.md Error display"
+)]
+fn the_error_fragment_carries_codes_in_data_attributes() {
     let fields = [
-        FieldError {
-            field: "enddt",
-            code: "FIELD_CODE",
-            requirement: Some("FR-SPR-017"),
-        },
-        FieldError {
-            field: "name",
-            code: "OTHER_CODE",
-            requirement: None,
-        },
-        FieldError {
-            field: "enddt",
-            code: "END_BEFORE_START",
-            requirement: Some("FR-SPR-017"),
-        },
+        FieldError::new("name", "MALFORMED", Some("FR-TAG-012")),
+        FieldError::new("enddt", "END_BEFORE_START", Some("FR-SPR-017")),
+        FieldError::new("zz", "FIELD_CODE", Some("FR-X-001")),
     ];
     let fragment = ErrorFragment {
         status: 400,
-        detail: "The Sprint is not valid.",
+        heading: messages::error_heading("VALIDATION_FAILED", 400),
+        message: messages::error_message("VALIDATION_FAILED", None, 400),
         fields: &fields,
         code: "VALIDATION_FAILED",
         requirement: None,
         request_id: REQUEST_ID,
     };
     let dom = render("error_fragment", &fragment);
-    let alert = with_class(&dom, "error");
+    let alert = with_class(&dom, "alert-danger");
     assert_eq!(alert.len(), 1);
-    let all = text(&alert[0]);
-    let items: Vec<String> = elements(&dom, "li").iter().map(text).collect();
+    let class = attr(&alert[0], "class").unwrap_or_default();
+    assert!(class.contains("alert-dismissible"), "{class}");
+    assert_eq!(attr(&alert[0], "role").as_deref(), Some("alert"));
+    assert_eq!(attr(&alert[0], "data-status").as_deref(), Some("400"));
+    assert_eq!(
+        attr(&alert[0], "data-code").as_deref(),
+        Some("VALIDATION_FAILED")
+    );
+    assert_eq!(attr(&alert[0], "data-requirement"), None);
+    assert_eq!(
+        with_class(&dom, "alert-heading")
+            .iter()
+            .map(text)
+            .collect::<Vec<_>>(),
+        ["Check your input"]
+    );
+    let close = with_class(&dom, "btn-close");
+    assert_eq!(close.len(), 1);
+    assert_eq!(attr(&close[0], "data-bs-dismiss").as_deref(), Some("alert"));
+    assert_eq!(attr(&close[0], "type").as_deref(), Some("button"));
+    assert_eq!(attr(&close[0], "aria-label").as_deref(), Some("close"));
+    let items: Vec<[Option<String>; 4]> = elements(&dom, "li")
+        .iter()
+        .map(|li| {
+            [
+                attr(li, "data-field"),
+                attr(li, "data-code"),
+                attr(li, "data-requirement"),
+                Some(text(li)),
+            ]
+        })
+        .collect();
+    let row = |parts: [&str; 4]| parts.map(|p| Some(p.to_owned()));
     assert_eq!(
         items,
         [
-            "enddt: FIELD_CODE (FR-SPR-017)",
-            "name: OTHER_CODE",
-            "enddt: The end date is earlier than the start date. (FR-SPR-017)"
+            row([
+                "name",
+                "MALFORMED",
+                "FR-TAG-012",
+                "name: Use 1 to 50 characters: lower-case letters, digits, _ or -."
+            ]),
+            row([
+                "enddt",
+                "END_BEFORE_START",
+                "FR-SPR-017",
+                "enddt: The end date must be on or after the start date."
+            ]),
+            row([
+                "zz",
+                "FIELD_CODE",
+                "FR-X-001",
+                "zz: This value was refused."
+            ]),
         ]
     );
-    let order = [
-        "The Sprint is not valid.",
-        "enddt: FIELD_CODE",
+    let all = text(&alert[0]);
+    for hidden in [
         "VALIDATION_FAILED",
+        "MALFORMED",
+        "END_BEFORE_START",
+        "FIELD_CODE",
+        "FR-",
+        "400",
+        "Error ",
+    ] {
+        assert!(!all.contains(hidden), "{hidden} visible: {all}");
+    }
+    let order = [
+        "Check your input",
+        "Some values were not accepted. Correct them and try again.",
+        "name: Use",
+        "Request id:",
         REQUEST_ID,
     ];
     let positions: Vec<usize> = order
@@ -1187,31 +1251,119 @@ fn the_error_fragment_shows_detail_and_fields() {
         })
         .collect();
     assert!(positions.is_sorted(), "{all}");
-    // An unknown code falls back to `field: CODE (requirement)`; a known one reads its text.
-    assert_eq!(fields[0].message(), None);
-    assert_eq!(fields[1].message(), None);
     assert_eq!(
-        fields[2].message(),
-        Some("The end date is earlier than the start date.")
+        with_class(&dom, "message")
+            .iter()
+            .map(text)
+            .collect::<Vec<_>>(),
+        fields.iter().map(|f| f.message).collect::<Vec<_>>()
     );
 
-    // Only a `VALIDATION_FAILED` refusal lists fields.
+    // A 409 business rule: no list; heading of its status, the code's message; code and
+    // requirement in data- attributes only.
     let conflict = ErrorFragment {
-        code: "SPRINT_ALREADY_ACTIVE",
-        requirement: Some("FR-SPR-008"),
+        code: "ACC_LAST_OWNER",
+        requirement: Some("FR-ACC-014"),
         status: 409,
+        heading: messages::error_heading("ACC_LAST_OWNER", 409),
+        message: messages::error_message("ACC_LAST_OWNER", Some("FR-ACC-014"), 409),
+        fields: &[],
         ..fragment
     };
     let dom = render("error_fragment", &conflict);
     assert_eq!(elements(&dom, "li").len(), 0);
-    let all = text(&with_class(&dom, "error")[0]);
-    assert!(all.contains("The Sprint is not valid."), "{all}");
-    assert!(all.contains("SPRINT_ALREADY_ACTIVE (FR-SPR-008)"), "{all}");
+    let alert = &with_class(&dom, "alert-danger")[0];
+    assert_eq!(attr(alert, "data-status").as_deref(), Some("409"));
+    assert_eq!(attr(alert, "data-code").as_deref(), Some("ACC_LAST_OWNER"));
+    assert_eq!(
+        attr(alert, "data-requirement").as_deref(),
+        Some("FR-ACC-014")
+    );
+    let all = text(alert);
+    assert!(
+        all.contains("Could not make this change")
+            && all.contains(
+                "A project must keep at least one owner. Make another member an owner first."
+            ),
+        "{all}"
+    );
+    assert!(
+        !all.contains("ACC_LAST_OWNER") && !all.contains("FR-ACC-014"),
+        "{all}"
+    );
+    assert_eq!(with_class(&dom, "btn-close").len(), 1);
 
-    // The error page includes the same fragment.
+    // A field-bound refusal: the heading of its status, the VALIDATION_FAILED message and one
+    // entry carrying the business code (architecture.md Field-bound refusals).
+    let bound = messages::field_bound(
+        "TAG_DUPLICATE",
+        Some("FR-TAG-007"),
+        "POST",
+        "/projects/{p}/tags",
+    )
+    .expect("field-bound");
+    let entry = [FieldError {
+        field: bound.field,
+        code: "TAG_DUPLICATE",
+        requirement: Some("FR-TAG-007"),
+        message: bound.message,
+    }];
+    let tag = ErrorFragment {
+        code: "TAG_DUPLICATE",
+        requirement: Some("FR-TAG-007"),
+        status: 409,
+        heading: messages::error_heading("TAG_DUPLICATE", 409),
+        message: messages::error_message("VALIDATION_FAILED", None, 409),
+        fields: &entry,
+        ..fragment
+    };
+    let dom = render("error_fragment", &tag);
+    let alert = &with_class(&dom, "alert-danger")[0];
+    assert_eq!(attr(alert, "data-code").as_deref(), Some("TAG_DUPLICATE"));
+    let li = elements(&dom, "li");
+    assert_eq!(li.len(), 1);
+    assert_eq!(attr(&li[0], "data-field").as_deref(), Some("name"));
+    assert_eq!(attr(&li[0], "data-code").as_deref(), Some("TAG_DUPLICATE"));
+    assert_eq!(
+        text(&li[0]),
+        "name: A tag with this name and value already exists in this project."
+    );
+    assert!(
+        text(alert)
+            .trim_start()
+            .starts_with("Could not make this change"),
+        "{}",
+        text(alert)
+    );
+
+    // A 500.
+    let failure = ErrorFragment {
+        code: "INTERNAL",
+        requirement: None,
+        status: 500,
+        heading: messages::error_heading("INTERNAL", 500),
+        message: messages::error_message("INTERNAL", None, 500),
+        fields: &[],
+        ..fragment
+    };
+    let dom = render("error_fragment", &failure);
+    let alert = &with_class(&dom, "alert-danger")[0];
+    assert_eq!(attr(alert, "data-status").as_deref(), Some("500"));
+    let all = text(alert);
+    assert!(
+        all.contains("Something went wrong")
+            && all.contains("give the request id to an administrator")
+            && all.contains(REQUEST_ID),
+        "{all}"
+    );
+    assert!(!all.contains("INTERNAL") && !all.contains("500"), "{all}");
+
+    // The error page includes the same fragment, without the close button; its #errors
+    // carries neither aria-live nor tabindex.
     let page = ErrorPage {
         status: 400,
-        detail: "The Sprint is not valid.",
+        heading: fragment.heading,
+        message: fragment.message,
         fields: &fields,
         code: "VALIDATION_FAILED",
         requirement: None,
@@ -1219,6 +1371,24 @@ fn the_error_fragment_shows_detail_and_fields() {
     };
     let dom = render("error_page", &page);
     assert_eq!(elements(&dom, "li").len(), 3);
+    assert!(with_class(&dom, "btn-close").is_empty());
+    assert!(with_class(&dom, "alert-dismissible").is_empty());
+    let area = with_attr(&dom, "id", "errors");
+    assert_eq!(area.len(), 1);
+    assert_eq!(attr(&area[0], "aria-live"), None);
+    assert_eq!(attr(&area[0], "tabindex"), None);
+}
+
+/// `layout.html`: `#errors` is focusable by script, outside the tab sequence, and is no live
+/// region, the alert's `role="alert"` being one (A18).
+#[test]
+fn the_error_area_is_focusable_without_a_live_region() {
+    let w = world(Variant::Typical);
+    let dom = render("layout", &Layout { caller: &w.caller });
+    let area = with_attr(&dom, "id", "errors");
+    assert_eq!(area.len(), 1);
+    assert_eq!(attr(&area[0], "tabindex").as_deref(), Some("-1"));
+    assert_eq!(attr(&area[0], "aria-live"), None);
 }
 
 /// The profile page is titled with the name to display, or `User #<id>` (LA32; N4), for the
@@ -1318,6 +1488,95 @@ fn tag_options_feed_apply_a_tag_and_the_board_forms() {
         },
     );
     assert_eq!(ids(&dom), want);
+}
+
+/// Tags render as GitLab-style scoped-label pills from the one `tag` macro (architecture.md
+/// A17, Tag pills): a simple tag is one pill filled with its colour; a scoped tag is a
+/// two-part pill, `name` on the colour, a visually hidden `::`, `value` framed by the colour;
+/// a colourless tag takes `#737373`; the text colour on the tag colour follows the 0.1791
+/// luminance rule, the value text colour the 0.26222 rule (tag colour or `#e5e5e5`). Typical fixture: `bug` #D63A2F, `priority::high` #007ACC, `frontend`.
+#[test]
+fn tag_pills_follow_a17() {
+    let w = world(Variant::Typical);
+    let dom = render(
+        "tag_rows",
+        &TagRows {
+            project: &w.project,
+            page: &w.tags,
+        },
+    );
+    let pills = with_class(&dom, "planner-tag");
+    assert_eq!(pills.len(), 3);
+    let class = |n| attr(n, "class").expect("class");
+    let style = |n| attr(n, "style").expect("style");
+    // Simple, coloured: L(#D63A2F) = 0.17 < 0.1791, white text.
+    assert_eq!(class(&pills[0]), "badge badge-pill planner-tag");
+    assert_eq!(
+        style(&pills[0]),
+        "background-color:#D63A2F;border-color:#D63A2F;color:#ffffff"
+    );
+    assert_eq!(text(&pills[0]), "bug");
+    // Scoped: L(#007ACC) = 0.183 > 0.1791, black text on the name part; L < 0.26222 (3.36:1 on
+    // #262626), so the value text falls back to #e5e5e5.
+    assert_eq!(
+        class(&pills[1]),
+        "badge badge-pill planner-tag planner-tag-scoped"
+    );
+    assert_eq!(
+        style(&pills[1]),
+        "background-color:#007ACC;border-color:#007ACC"
+    );
+    assert_eq!(text(&pills[1]), "priority::high");
+    let name = with_class(&dom, "planner-tag-name");
+    assert_eq!(name.len(), 1);
+    assert_eq!(style(&name[0]), "background-color:#007ACC;color:#000000");
+    assert_eq!(text(&name[0]), "priority");
+    let value = with_class(&dom, "planner-tag-value");
+    assert_eq!(value.len(), 1);
+    assert_eq!(style(&value[0]), "color:#e5e5e5");
+    assert_eq!(text(&value[0]), "high");
+    let hidden: Vec<String> = with_class(&dom, "visually-hidden")
+        .iter()
+        .map(text)
+        .filter(|t| t == "::")
+        .collect();
+    assert_eq!(hidden.len(), 1);
+    // Colourless: #737373, white text; no aria-label on any pill.
+    assert_eq!(
+        style(&pills[2]),
+        "background-color:#737373;border-color:#737373;color:#ffffff"
+    );
+    assert_eq!(text(&pills[2]), "frontend");
+    assert!(pills.iter().all(|p| attr(p, "aria-label").is_none()));
+
+    // The same pills in "Apply a tag" (`priority::high`, `frontend`) and in the applied tags.
+    let pill_texts =
+        |dom: &Dom| -> Vec<String> { with_class(dom, "planner-tag").iter().map(text).collect() };
+    let dom = render(
+        "wi_tags",
+        &WorkItemTags {
+            project: &w.project,
+            wiid: w.detail.item.id,
+            tags: &w.detail.tags,
+            tag_options: &w.tag_options,
+            csrf_token: CSRF,
+        },
+    );
+    assert_eq!(pill_texts(&dom), ["priority::high", "frontend", "bug"]);
+    // The board-form select keeps plain `name::value` options.
+    let dom = render(
+        "board_new",
+        &BoardNew {
+            project: &w.project,
+            tags: &w.tag_options,
+            csrf_token: CSRF,
+        },
+    );
+    let options: Vec<String> = elements(&dom, "option").iter().map(text).collect();
+    assert!(
+        options.contains(&"priority::high".to_owned()),
+        "{options:?}"
+    );
 }
 
 /// The tag and board list pages are paged: a full page ends with "Load more", requesting the
@@ -1426,7 +1685,29 @@ fn the_checks_reject_what_they_must() {
         r#"<form method="get" action="/x"><select name="sprint"></select></form>"#
     ));
     assert!(rejected("<p><script>alert(1)</script></p>"));
-    assert!(rejected(r#"<p style="color:red" onclick="x()">x</p>"#));
+    assert!(rejected(r#"<p onclick="x()">x</p>"#));
+    // SE7 (2026-12-03): a `style` attribute takes only typed values: a number or percentage, a
+    // `Color`, the photo URL of a user id; never free text.
+    assert!(!rejected(
+        r#"<span style="background-color: #A1b2C3"></span>"#
+    ));
+    assert!(!rejected(
+        r#"<div style="width: 42%; height: 1.5rem"></div>"#
+    ));
+    assert!(!rejected(
+        r#"<span style="background-image: url(/users/3/photo)"></span>"#
+    ));
+    assert!(rejected(r#"<p style="color:red">x</p>"#));
+    assert!(rejected(
+        r#"<p style="width: 1px; background: url(/x.png)">x</p>"#
+    ));
+    assert!(rejected(
+        r#"<span style="background-image: url(https://example.org/users/3/photo)"></span>"#
+    ));
+    assert!(rejected(
+        r#"<span style="background-color: #A1B2C3 !important"></span>"#
+    ));
+    assert!(rejected(r#"<span style="--x: 1"></span>"#));
     assert!(rejected("<p>2026-11-30 14:05:09</p>"));
     assert!(rejected("<p>2026-11-30T14:05:09 UTC</p>"));
     assert!(!rejected("<p>2026-11-30 14:05:09 UTC and 2026-12-01</p>"));
@@ -1442,4 +1723,980 @@ fn the_checks_reject_what_they_must() {
 #[should_panic(expected = "parse errors")]
 fn a_parse_error_fails() {
     let _ = html::parse("nested", "<form><form></form></form>");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Tag form colour (task #193; web-api.md W7, Tag colour)
+// ---------------------------------------------------------------------------------------------
+
+/// The tag forms edit the colour with a colour well, `<input type="color" class="form-control
+/// form-control-color" name="color">`, and the "No colour" checkbox `color_none` (value `1`):
+/// the create form checks it and leaves the well without a value; the edit form sets the well
+/// to the tag's colour and checks the box only for a tag without a colour. `value` is a plain
+/// optional text field (FR-TAG-002, FR-TAG-014): never `required`.
+#[test]
+fn the_tag_form_offers_the_colour_well_and_no_colour() {
+    let w = world(Variant::Typical);
+    let coloured = common::tag(7, "priority", Some("high"), Some(0x33_66_99), None);
+    let plain = common::tag(8, "backend", None, None, None);
+    for (tag, well, checked) in [
+        (None, None, true),
+        (Some(&coloured), Some("#336699"), false),
+        (Some(&plain), None, true),
+    ] {
+        let dom = render(
+            "tag_form",
+            &TagForm {
+                project: &w.project,
+                tag,
+                csrf_token: CSRF,
+            },
+        );
+        let wells = with_attr(&dom, "type", "color");
+        assert_eq!(wells.len(), 1);
+        assert_eq!(attr(&wells[0], "name").as_deref(), Some("color"));
+        assert_eq!(
+            attr(&wells[0], "class").as_deref(),
+            Some("form-control form-control-color")
+        );
+        assert_eq!(attr(&wells[0], "value").as_deref(), well, "{tag:?}");
+        assert_eq!(attr(&wells[0], "alpha"), None);
+        assert_eq!(attr(&wells[0], "colorspace"), None);
+        let boxes = with_attr(&dom, "name", "color_none");
+        assert_eq!(boxes.len(), 1);
+        assert_eq!(attr(&boxes[0], "type").as_deref(), Some("checkbox"));
+        assert_eq!(
+            attr(&boxes[0], "class").as_deref(),
+            Some("form-check-input")
+        );
+        assert_eq!(attr(&boxes[0], "value").as_deref(), Some("1"));
+        assert_eq!(attr(&boxes[0], "checked").is_some(), checked, "{tag:?}");
+        let labels: Vec<String> = with_class(&dom, "form-check")
+            .iter()
+            .map(|l| text(l).trim().to_owned())
+            .collect();
+        assert_eq!(labels, ["No colour"]);
+        let values = with_attr(&dom, "name", "value");
+        assert_eq!(values.len(), 1);
+        assert_eq!(attr(&values[0], "required"), None);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Overview Work Item tree (FR-VIEW-019…027; architecture.md, Overview Work Item tree;
+// testing.md, Overview tree)
+// ---------------------------------------------------------------------------------------------
+
+/// A rendered tree node: id from its link, nesting depth, whether it is a `<details>` and
+/// whether that is `open`, the progress text and the bar width.
+#[derive(Debug, PartialEq, Eq)]
+struct RenderedNode {
+    id: u32,
+    depth: u8,
+    details: bool,
+    open: bool,
+    progress: Option<String>,
+    width: Option<String>,
+}
+
+/// The element children of `node`.
+fn element_children(node: &markup5ever_rcdom::Handle) -> Vec<markup5ever_rcdom::Handle> {
+    node.children
+        .borrow()
+        .iter()
+        .filter(|c| html::tag(c).is_some())
+        .cloned()
+        .collect()
+}
+
+fn child_named(node: &markup5ever_rcdom::Handle, name: &str) -> markup5ever_rcdom::Handle {
+    element_children(node)
+        .into_iter()
+        .find(|c| html::tag(c).as_deref() == Some(name))
+        .unwrap_or_else(|| panic!("no <{name}> child"))
+}
+
+/// The node content (`summary` or `span.planner-tree-node`) as a [`RenderedNode`]; checks that
+/// it holds phrasing content only (`span`, `a`).
+fn rendered(
+    content: &markup5ever_rcdom::Handle,
+    depth: u8,
+    details: Option<&markup5ever_rcdom::Handle>,
+) -> RenderedNode {
+    let mut link = None;
+    let mut progress = None;
+    let mut width = None;
+    html::walk(content, &mut |n| {
+        let Some(name) = html::tag(n) else { return };
+        if std::ptr::eq(n.as_ref(), content.as_ref()) {
+            return;
+        }
+        assert!(
+            name == "span" || name == "a",
+            "only phrasing content in a node: <{name}>"
+        );
+        let class = attr(n, "class").unwrap_or_default();
+        if name == "a" {
+            link = attr(n, "href");
+        } else if class == "planner-tree-progress" {
+            let label = element_children(n).into_iter().next().expect("label");
+            progress = Some(text(&label));
+        } else if class == "progress-bar" {
+            width = attr(n, "style");
+        }
+    });
+    let link = link.expect("title link");
+    RenderedNode {
+        id: link
+            .rsplit('/')
+            .next()
+            .and_then(|id| id.parse().ok())
+            .expect("id"),
+        depth,
+        details: details.is_some(),
+        open: details.is_some_and(|d| attr(d, "open").is_some()),
+        progress,
+        width,
+    }
+}
+
+/// The nodes of the list `ul` in document order, `depth` being the list's; the "No parent"
+/// group item is returned apart, with its `open` state and its nodes.
+fn rendered_list(
+    ul: &markup5ever_rcdom::Handle,
+    depth: u8,
+    out: &mut Vec<RenderedNode>,
+    group: &mut Option<(bool, Vec<RenderedNode>)>,
+) {
+    for li in element_children(ul) {
+        assert_eq!(html::tag(&li).as_deref(), Some("li"));
+        let inner = element_children(&li);
+        assert_eq!(inner.len(), 1, "one element per item");
+        let item = &inner[0];
+        match html::tag(item).as_deref() {
+            Some("details") => {
+                let summary = child_named(item, "summary");
+                let nested = child_named(item, "ul");
+                if depth == 0 && text(&summary) == "No parent" {
+                    assert!(group.is_none(), "one group");
+                    let mut nodes = Vec::new();
+                    rendered_list(&nested, 0, &mut nodes, &mut None);
+                    *group = Some((attr(item, "open").is_some(), nodes));
+                    continue;
+                }
+                out.push(rendered(&summary, depth, Some(item)));
+                rendered_list(&nested, depth + 1, out, group);
+            }
+            Some("span") => {
+                assert_eq!(attr(item, "class").as_deref(), Some("planner-tree-node"));
+                out.push(rendered(item, depth, None));
+            }
+            other => panic!("unexpected tree item {other:?}"),
+        }
+    }
+}
+
+/// What a list of the tree must render as (architecture.md, Overview Work Item tree).
+fn expected_nodes(
+    nodes: &[planner_business_contracts::dto::WorkItemTreeNode],
+    roots: bool,
+) -> Vec<RenderedNode> {
+    nodes
+        .iter()
+        .enumerate()
+        .map(|(i, node)| {
+            let details = nodes.get(i + 1).is_some_and(|n| n.depth == node.depth + 1);
+            RenderedNode {
+                id: node.id.get(),
+                depth: node.depth,
+                details,
+                open: details && roots && node.depth == 0,
+                progress: node.progress.map(|p| format!("{}/{}", p.closed, p.total)),
+                width: node
+                    .progress
+                    .map(|p| format!("width:{}%", u64::from(p.closed) * 100 / u64::from(p.total))),
+            }
+        })
+        .collect()
+}
+
+/// Renders the Overview page of `tree` and checks its tree against the view model; returns the
+/// parsed page.
+fn overview_case(name: &str, tree: &WorkItemTree, snapshot: bool) -> Dom {
+    let w = world(Variant::Typical);
+    let page = ProjectPage {
+        caller: &w.caller,
+        project: &w.project,
+        settings: &w.settings,
+        tree,
+    };
+    let dom = if snapshot {
+        check(name, &page)
+    } else {
+        render(name, &page)
+    };
+    let lists = with_class(&dom, "planner-tree");
+    let empty = tree.roots.is_empty() && tree.no_parent.is_empty();
+    let messages: Vec<String> = with_class(&dom, "empty-title").iter().map(text).collect();
+    if empty {
+        assert_eq!(lists.len(), 0, "{name}: no list when empty");
+        assert_eq!(messages, ["No open Work Items"], "FR-VIEW-027");
+        return dom;
+    }
+    assert_eq!(messages, Vec::<String>::new(), "{name}: no empty state");
+    assert_eq!(lists.len(), 1, "{name}: one tree");
+    let mut roots = Vec::new();
+    let mut group = None;
+    rendered_list(&lists[0], 0, &mut roots, &mut group);
+    assert_eq!(roots, expected_nodes(&tree.roots, true), "{name}: roots");
+    match group {
+        None => assert!(tree.no_parent.is_empty(), "{name}: group missing"),
+        Some((open, nodes)) => {
+            assert!(open, "{name}: FR-VIEW-026 the group is expanded");
+            assert_eq!(
+                nodes,
+                expected_nodes(&tree.no_parent, false),
+                "{name}: group"
+            );
+        }
+    }
+    dom
+}
+
+#[test]
+fn overview_tree_fixtures_render_the_view_model() {
+    for variant in Variant::ALL {
+        overview_case(
+            &format!("overview_tree_{variant:?}"),
+            &world(variant).tree,
+            false,
+        );
+    }
+}
+
+#[test]
+fn overview_tree_volume_of_10000_nodes() {
+    let volume = common::volume::Volume::new();
+    assert_eq!(
+        volume.tree.roots.len() + volume.tree.no_parent.len(),
+        10_000
+    );
+    overview_case("overview_tree_10000", &volume.tree, false);
+}
+
+#[test]
+fn overview_scenarios_fr_view_022_to_027() {
+    use planner_domain::enums::WorkItemKind::{Defect, Epic, Feature, Spike, Task, UserStory};
+    let node = common::tree_node;
+    // Epic #1 > Feature #2 > User Story #3 > Tasks #5, #6 (closed #4 counted): #2 and #3
+    // collapsed, #1 expanded, no group.
+    let dom = overview_case(
+        "overview_fr_view_025_epic",
+        &WorkItemTree {
+            roots: vec![
+                node(1, Epic, "Epic", 0, Some((1, 3))),
+                node(2, Feature, "Feature", 1, Some((1, 3))),
+                node(3, UserStory, "Story", 2, Some((1, 3))),
+                node(5, Task, "T5", 3, None),
+                node(6, Task, "T6", 3, None),
+            ],
+            no_parent: Vec::new(),
+        },
+        true,
+    );
+    let bars = with_class(&dom, "progress-bar");
+    assert_eq!(bars.len(), 3);
+    for bar in &bars {
+        assert_eq!(attr(bar, "style").as_deref(), Some("width:33%"));
+        assert_eq!(attr(bar, "aria-valuenow").as_deref(), Some("33"));
+        assert_eq!(attr(bar, "aria-label").as_deref(), Some("33% Complete"));
+    }
+    let badges: Vec<String> = with_class(&dom, "badge")
+        .iter()
+        .map(text)
+        .filter(|b| b != "member")
+        .collect();
+    assert!(
+        badges.starts_with(&[
+            "epic".to_owned(),
+            "feature".to_owned(),
+            "userstory".to_owned(),
+            "task".to_owned(),
+            "task".to_owned()
+        ]),
+        "{badges:?}"
+    );
+    // A User Story whose Tasks are all closed: full bar, no child, not collapsible; a Spike
+    // without Task: no progress; the group after the roots.
+    let dom = overview_case(
+        "overview_fr_view_022_group",
+        &WorkItemTree {
+            roots: vec![
+                node(10, Defect, "Defect", 0, Some((1, 2))),
+                node(11, Task, "T11", 1, None),
+                node(13, Spike, "Spike", 0, None),
+            ],
+            no_parent: vec![
+                node(30, Feature, "Feature", 0, None),
+                node(31, UserStory, "Story", 1, None),
+                node(40, UserStory, "Done story", 0, Some((2, 2))),
+                node(33, Task, "Task", 0, None),
+            ],
+        },
+        true,
+    );
+    let widths: Vec<String> = with_class(&dom, "progress-bar")
+        .iter()
+        .filter_map(|b| attr(b, "style"))
+        .collect();
+    assert_eq!(widths, ["width:50%", "width:100%"]);
+    let summaries: Vec<String> = elements(&dom, "summary").iter().map(text).collect();
+    assert_eq!(
+        summaries.iter().position(|s| s == "No parent"),
+        Some(1),
+        "the group follows the root nodes (#10 is the only collapsible root)"
+    );
+    // FR-VIEW-027.
+    overview_case(
+        "overview_fr_view_027_empty",
+        &WorkItemTree::default(),
+        false,
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Error display per form family (architecture.md Error display, A18; task #197)
+// ---------------------------------------------------------------------------------------------
+
+/// Every `<form>` of every template carries `novalidate`, and no control carries `maxlength`
+/// (A18, Constraint attributes).
+macro_rules! form_rules {
+    ($($test:ident, $text:literal => |$w:ident| $build:expr;)+) => {
+        #[test]
+        fn every_form_is_novalidate_without_maxlength() {
+            $(
+                for variant in Variant::ALL {
+                    let $w = world(variant);
+                    let name = format!("{}_{}", stringify!($test), variant.name());
+                    let dom = render(&name, &$build);
+                    for form in elements(&dom, "form") {
+                        assert!(attr(&form, "novalidate").is_some(), "{name}: form without novalidate");
+                    }
+                    assert!(with_any_attr(&dom, "maxlength").is_empty(), "{name}: maxlength");
+                }
+            )+
+        }
+    };
+}
+
+crate::every_template!(form_rules);
+
+type Node = markup5ever_rcdom::Handle;
+
+/// Every element of `dom` carrying the attribute `name`.
+fn with_any_attr(dom: &Dom, name: &str) -> Vec<Node> {
+    let mut out = Vec::new();
+    html::walk(dom.root(), &mut |n| {
+        if attr(n, name).is_some() {
+            out.push(n.clone());
+        }
+    });
+    out
+}
+
+/// The parent of `node`.
+fn parent_of(node: &Node) -> Option<Node> {
+    let weak = node.parent.take();
+    let up = weak.as_ref().and_then(std::rc::Weak::upgrade);
+    node.parent.set(weak);
+    up
+}
+
+/// `node` and its ancestors, nearest first.
+fn self_and_ancestors(node: &Node) -> Vec<Node> {
+    let mut out = vec![node.clone()];
+    while let Some(up) = parent_of(out.last().expect("node")) {
+        out.push(up);
+    }
+    out
+}
+
+/// True when `node` is `ancestor` or lies inside it.
+fn inside(node: &Node, ancestor: &Node) -> bool {
+    self_and_ancestors(node)
+        .iter()
+        .any(|n| std::rc::Rc::ptr_eq(n, ancestor))
+}
+
+/// The elements of `dom` in document order, `<template>` contents excluded, as the browser's
+/// DOM queries see them.
+fn live_elements(dom: &Dom) -> Vec<Node> {
+    fn visit(node: &Node, out: &mut Vec<Node>) {
+        if html::tag(node).is_some() {
+            out.push(node.clone());
+        }
+        for child in node.children.borrow().iter() {
+            visit(child, out);
+        }
+    }
+    let mut out = Vec::new();
+    visit(dom.root(), &mut out);
+    out
+}
+
+/// The form owner of a control: the form its `form` attribute names, else its nearest `<form>`
+/// ancestor (HTML, form owner).
+fn form_owner(dom: &Dom, control: &Node) -> Option<Node> {
+    if let Some(id) = attr(control, "form") {
+        return live_elements(dom)
+            .into_iter()
+            .find(|n| attr(n, "id").as_deref() == Some(&id));
+    }
+    self_and_ancestors(control)
+        .into_iter()
+        .skip(1)
+        .find(|n| html::tag(n).as_deref() == Some("form"))
+}
+
+/// `form.elements`: the listed elements whose form owner is `form`.
+fn form_elements(dom: &Dom, form: &Node) -> Vec<Node> {
+    const LISTED: [&str; 7] = [
+        "button", "fieldset", "input", "object", "output", "select", "textarea",
+    ];
+    live_elements(dom)
+        .into_iter()
+        .filter(|n| html::tag(n).is_some_and(|t| LISTED.contains(&t.as_str())))
+        .filter(|n| form_owner(dom, n).is_some_and(|f| std::rc::Rc::ptr_eq(&f, form)))
+        .collect()
+}
+
+/// The scope of `form`: its nearest `[data-error-scope]` ancestor or itself.
+fn error_scope(form: &Node) -> Node {
+    self_and_ancestors(form)
+        .into_iter()
+        .find(|n| attr(n, "data-error-scope").is_some())
+        .unwrap_or_else(|| form.clone())
+}
+
+/// A18 Field to control, steps 1 and 2: the anchor `[data-error-for~=field]` in the scope, else
+/// the single control of `form.elements` named `field` that is not hidden and not disabled.
+fn resolve(dom: &Dom, form: &Node, field: &str) -> Option<Node> {
+    let scope = error_scope(form);
+    let anchor = live_elements(dom).into_iter().find(|n| {
+        attr(n, "data-error-for").is_some_and(|v| v.split_ascii_whitespace().any(|f| f == field))
+            && inside(n, &scope)
+    });
+    if anchor.is_some() {
+        return anchor;
+    }
+    let mut named: Vec<Node> = form_elements(dom, form)
+        .into_iter()
+        .filter(|c| {
+            attr(c, "name").as_deref() == Some(field)
+                && attr(c, "type").as_deref() != Some("hidden")
+                && attr(c, "disabled").is_none()
+        })
+        .collect();
+    if named.len() == 1 { named.pop() } else { None }
+}
+
+/// The key of a control in the family tables: `#id`, else `name=<name>`.
+fn control_key(node: &Node) -> String {
+    attr(node, "id").map_or_else(
+        || format!("name={}", attr(node, "name").unwrap_or_default()),
+        |id| format!("#{id}"),
+    )
+}
+
+/// The constraint attributes of a control (A18 Constraint attributes): `required`, `pattern`,
+/// and `email` for `type="email"`.
+fn constraints(node: &Node) -> Vec<String> {
+    let mut out = Vec::new();
+    if attr(node, "required").is_some() {
+        out.push("required".to_owned());
+    }
+    if let Some(pattern) = attr(node, "pattern") {
+        out.push(format!("pattern={pattern}"));
+    }
+    if attr(node, "type").as_deref() == Some("email") {
+        out.push("email".to_owned());
+    }
+    out
+}
+
+/// One form family of A18 Field to control over one rendered fixture.
+///
+/// * `form`: picks the family's forms by an attribute (`hx-post`, `hx-patch`, `data-block-url`,
+///   `id`, ...) whose value contains the given text;
+/// * `cases`: each field the family's write can refuse and the key of the control it resolves
+///   to (a key prefix, for ids that carry an entity id), `None` when it stays in the alert;
+/// * `constrained`: each control key prefix with its constraint attributes; every other
+///   control of the form carries none.
+fn family(
+    name: &str,
+    dom: &Dom,
+    form: (&str, &str),
+    cases: &[(&str, Option<&str>)],
+    constrained: &[(&str, &[&str])],
+) {
+    let forms: Vec<Node> = elements(dom, "form")
+        .into_iter()
+        .filter(|f| attr(f, form.0).is_some_and(|v| v.contains(form.1)))
+        .collect();
+    assert!(!forms.is_empty(), "{name}: no form with {form:?}");
+    for f in &forms {
+        assert!(attr(f, "novalidate").is_some(), "{name}: novalidate");
+        for (field, want) in cases {
+            let got = resolve(dom, f, field).map(|c| control_key(&c));
+            match want {
+                Some(prefix) => assert!(
+                    got.as_deref().is_some_and(|k| k.starts_with(prefix)),
+                    "{name}: {field} resolves to {got:?}, expected {prefix}"
+                ),
+                None => assert_eq!(got, None, "{name}: {field} must stay in the alert"),
+            }
+        }
+        for control in form_elements(dom, f) {
+            let key = control_key(&control);
+            let want: Vec<String> = constrained
+                .iter()
+                .find(|(prefix, _)| key.starts_with(prefix))
+                .map_or_else(Vec::new, |(_, attrs)| {
+                    attrs.iter().map(|a| (*a).to_owned()).collect()
+                });
+            assert_eq!(
+                constraints(&control),
+                want,
+                "{name}: constraint attributes of {key}"
+            );
+        }
+    }
+    // Each anchor lies inside the scope of a form of the family.
+    for anchor in with_any_attr(dom, "data-error-for") {
+        assert!(
+            forms.iter().any(|f| inside(&anchor, &error_scope(f))),
+            "{name}: anchor {} outside every scope",
+            control_key(&anchor)
+        );
+    }
+}
+
+const TAG_PATTERN: &str = "pattern=[a-z0-9_\\-]{1,50}";
+
+#[test]
+fn admin_projects_and_project_description_resolve_their_fields() {
+    let dom = render("admin_project_form", &AdminProjectForm { csrf_token: CSRF });
+    family(
+        "admin_project_form",
+        &dom,
+        ("hx-post", "/admin/projects"),
+        &[
+            ("name", Some("#admin-project-name")),
+            ("owners", Some("#admin-project-owner-search")),
+        ],
+        &[(
+            "#admin-project-name",
+            &["required", "pattern=[a-z][a-z0-9_]{0,49}"],
+        )],
+    );
+    for variant in Variant::ALL {
+        let w = world(variant);
+        let dom = render(
+            "project_desc_form",
+            &t::projects::ProjectDescForm {
+                project: &w.project,
+                settings: &w.settings,
+                csrf_token: CSRF,
+            },
+        );
+        family(
+            "project_desc_form",
+            &dom,
+            ("hx-patch", "/projects/"),
+            &[("desc", Some("#project-desc"))],
+            &[],
+        );
+    }
+}
+
+#[test]
+fn members_resolve_role_and_the_user_anchor() {
+    let w = world(Variant::Maximal);
+    let dom = render(
+        "members",
+        &Members {
+            caller: &w.caller,
+            project: &w.project,
+            page: &w.members,
+        },
+    );
+    family(
+        "members",
+        &dom,
+        ("id", "member-add"),
+        &[
+            ("role", Some("#member-add-role")),
+            ("user", Some("#member-search")),
+        ],
+        &[],
+    );
+    let dom = render(
+        "member_row",
+        &MemberRow {
+            project: &w.project,
+            member: &w.member,
+            csrf_token: CSRF,
+        },
+    );
+    family(
+        "member_row",
+        &dom,
+        ("hx-patch", "/members/"),
+        &[("role", Some("name=role"))],
+        &[],
+    );
+    // User searches (step 3): the search input itself is the control named `q`.
+    let searches: Vec<Node> = with_attr(&dom_of_members(w), "name", "q");
+    assert_eq!(searches.len(), 1);
+    assert!(attr(&searches[0], "hx-get").is_some());
+}
+
+fn dom_of_members(w: &World) -> Dom {
+    render(
+        "members",
+        &Members {
+            caller: &w.caller,
+            project: &w.project,
+            page: &w.members,
+        },
+    )
+}
+
+#[test]
+fn work_items_and_their_actions_resolve_their_fields() {
+    for variant in Variant::ALL {
+        let w = world(variant);
+        let dom = render(
+            "wi_form",
+            &WorkItemForm {
+                project: &w.project,
+                item: w.edited.as_ref(),
+                options: &w.options,
+                csrf_token: CSRF,
+            },
+        );
+        let create = w.edited.is_none();
+        let mut cases = vec![
+            ("title", Some("#wi-title")),
+            ("desc", Some("#wi-desc")),
+            ("parent", Some("#wi-parent")),
+            ("sprint", Some("#wi-sprint")),
+            ("release", Some("#wi-release")),
+            ("planstart", Some("#wi-planstart")),
+            ("planend", Some("#wi-planend")),
+            ("starteddt", Some("#wi-starteddt")),
+        ];
+        let mut constrained: Vec<(&str, &[&str])> = vec![("#wi-title", &["required"])];
+        if create {
+            cases.push(("kind", Some("#wi-kind")));
+            constrained.push(("#wi-kind", &["required"]));
+        }
+        family(
+            "wi_form",
+            &dom,
+            (if create { "hx-post" } else { "hx-patch" }, "/workitems"),
+            &cases,
+            &constrained,
+        );
+    }
+    let w = world(Variant::Maximal);
+    let dom = render(
+        "wi_blocks",
+        &WorkItemBlocks {
+            project: &w.project,
+            wiid: w.detail.item.id,
+            blocked_by: &w.detail.blocked_by,
+            blocks: &w.detail.blocks,
+            can_block: w.detail.can_block,
+            csrf_token: CSRF,
+        },
+    );
+    family(
+        "wi_blocks",
+        &dom,
+        ("data-block-url", "/blocks/"),
+        &[("wiid", Some("#wi-block"))],
+        &[],
+    );
+    // The client check of a blocking-link id reads its message from the catalogue.
+    for form in with_any_attr(&dom, "data-block-url") {
+        assert_eq!(
+            attr(&form, "data-wiid-message").as_deref(),
+            Some("Enter a Work Item id (a whole number above 0).")
+        );
+    }
+}
+
+#[test]
+fn comments_and_tags_resolve_their_fields() {
+    let w = world(Variant::Typical);
+    let dom = render(
+        "comment_form",
+        &t::comments::CommentForm {
+            project: &w.project,
+            wiid: w.detail.item.id,
+            csrf_token: CSRF,
+        },
+    );
+    family(
+        "comment_form",
+        &dom,
+        ("hx-post", "/comments"),
+        &[
+            ("kind", Some("#comment-kind")),
+            ("text", Some("#comment-text")),
+        ],
+        &[
+            ("#comment-kind", &["required"]),
+            ("#comment-text", &["required"]),
+        ],
+    );
+    let dom = render(
+        "comment_edit",
+        &t::comments::CommentEdit {
+            project: &w.project,
+            comment: &w.comment_view.comment,
+            csrf_token: CSRF,
+        },
+    );
+    family(
+        "comment_edit",
+        &dom,
+        ("hx-patch", "/comments/"),
+        &[("text", Some("#comment-edit-"))],
+        &[("#comment-edit-", &["required"])],
+    );
+    for variant in Variant::ALL {
+        let w = world(variant);
+        let dom = render(
+            "tag_form",
+            &TagForm {
+                project: &w.project,
+                tag: w.edited_tag.as_ref(),
+                csrf_token: CSRF,
+            },
+        );
+        family(
+            "tag_form",
+            &dom,
+            (
+                if w.edited_tag.is_some() {
+                    "hx-patch"
+                } else {
+                    "hx-post"
+                },
+                "/tags",
+            ),
+            &[
+                ("name", Some("#tag-name")),
+                ("value", Some("#tag-value")),
+                ("color", Some("#tag-color")),
+                ("desc", Some("#tag-desc")),
+            ],
+            &[
+                ("#tag-name", &["required", TAG_PATTERN]),
+                ("#tag-value", &[TAG_PATTERN]),
+            ],
+        );
+    }
+}
+
+#[test]
+fn sprints_and_releases_resolve_their_fields() {
+    for variant in Variant::ALL {
+        let w = world(variant);
+        let dom = render(
+            "sprint_form",
+            &t::planning::SprintForm {
+                project: &w.project,
+                sprint: w.edited_sprint.as_ref(),
+                csrf_token: CSRF,
+            },
+        );
+        family(
+            "sprint_form",
+            &dom,
+            (
+                if w.edited_sprint.is_some() {
+                    "hx-patch"
+                } else {
+                    "hx-post"
+                },
+                "/sprints",
+            ),
+            &[
+                ("name", Some("#sprint-name")),
+                ("goal", Some("#sprint-goal")),
+                ("startdt", Some("#sprint-startdt")),
+                ("enddt", Some("#sprint-enddt")),
+            ],
+            &[
+                ("#sprint-name", &["required"]),
+                ("#sprint-startdt", &["required"]),
+                ("#sprint-enddt", &["required"]),
+            ],
+        );
+        let dom = render(
+            "release_form",
+            &t::planning::ReleaseForm {
+                project: &w.project,
+                release: w.edited_release.as_ref(),
+                csrf_token: CSRF,
+            },
+        );
+        family(
+            "release_form",
+            &dom,
+            (
+                if w.edited_release.is_some() {
+                    "hx-patch"
+                } else {
+                    "hx-post"
+                },
+                "/releases",
+            ),
+            &[
+                ("name", Some("#release-name")),
+                ("desc", Some("#release-desc")),
+                ("plandt", Some("#release-plandt")),
+                ("releaseddt", None),
+            ],
+            &[("#release-name", &["required"])],
+        );
+    }
+    let w = world(Variant::Maximal);
+    let dom = render(
+        "release",
+        &ReleaseFragment {
+            project: &w.project,
+            view: &w.release_view,
+            csrf_token: CSRF,
+        },
+    );
+    family(
+        "release action",
+        &dom,
+        ("hx-post", "/release"),
+        &[("releaseddt", Some("#release-date-"))],
+        &[("#release-date-", &["required"])],
+    );
+}
+
+#[test]
+fn boards_resolve_name_and_the_tags_anchor() {
+    for variant in Variant::ALL {
+        let w = world(variant);
+        let dom = render(
+            "board_new",
+            &BoardNew {
+                project: &w.project,
+                tags: &w.tag_options,
+                csrf_token: CSRF,
+            },
+        );
+        family(
+            "board_new",
+            &dom,
+            ("hx-post", "/boards"),
+            &[("name", Some("#board-new-name")), ("tags", Some("name="))],
+            &[("#board-new-name", &["required"])],
+        );
+        let anchors = with_attr(&dom, "data-error-for", "tags");
+        assert_eq!(anchors.len(), 1);
+        assert!(attr(&anchors[0], "data-tag-add").is_some());
+        let dom = render(
+            "board_config",
+            &BoardConfig {
+                project: &w.project,
+                board: &w.board,
+                tags: &w.tag_options,
+                csrf_token: CSRF,
+            },
+        );
+        family(
+            "board_config",
+            &dom,
+            ("hx-patch", "/boards/"),
+            &[
+                ("name", Some("#board-config-name-")),
+                ("tags", Some("name=")),
+            ],
+            &[("#board-config-name-", &["required"])],
+        );
+    }
+}
+
+#[test]
+fn profiles_and_tokens_resolve_their_fields() {
+    for variant in Variant::ALL {
+        let w = world(variant);
+        let dom = render(
+            "profile_form",
+            &ProfileForm {
+                profile: &w.profile,
+                base: w.profile_path,
+                csrf_token: CSRF,
+            },
+        );
+        family(
+            "profile_form",
+            &dom,
+            ("hx-patch", ""),
+            &[
+                ("name", Some("#profile-name")),
+                ("email", Some("#profile-email")),
+                ("displayname", Some("#profile-displayname")),
+            ],
+            &[("#profile-email", &["email"])],
+        );
+        let dom = render(
+            "photo_fragment",
+            &PhotoFragment {
+                profile: &w.profile,
+                base: w.profile_path,
+                csrf_token: CSRF,
+            },
+        );
+        family(
+            "photo_fragment",
+            &dom,
+            ("hx-put", "/photo"),
+            &[("photo", Some("#photo-file-"))],
+            &[],
+        );
+    }
+    let w = world(Variant::Typical);
+    assert!(
+        w.choices.projects.len() > 1,
+        "the fixture repeats project and level"
+    );
+    let dom = render(
+        "token_form",
+        &t::tokens::TokenForm {
+            choices: &w.choices,
+            csrf_token: CSRF,
+        },
+    );
+    family(
+        "token_form",
+        &dom,
+        ("hx-post", "/tokens"),
+        &[
+            ("deviceid", Some("#token-deviceid")),
+            ("expiry", Some("#token-expiry")),
+            ("project", None),
+            ("level", None),
+        ],
+        &[("#token-deviceid", &["required", "pattern=[A-Za-z0-9]{24}"])],
+    );
 }

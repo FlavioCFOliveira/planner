@@ -13,7 +13,7 @@ use planner_data::capabilities::{
 };
 use planner_data::error::ForeignKeyKind;
 use planner_data::page::{LockMode, Order, PageRequest};
-use planner_data::repositories::{IWorkItemRepository, WorkItemFilter};
+use planner_data::repositories::{IWorkItemRepository, WorkItemFilter, WorkItemOutline};
 use planner_data_mariadb::repositories::project::WorkItemRepository;
 use planner_data_mariadb::validation::{RULE_DATE_RANGE, RULE_LIMIT};
 use planner_domain::entities::{NewWorkItem, ParentRef, WorkItem};
@@ -643,6 +643,103 @@ async fn mediumint_ids_above_255_round_trip() {
             .await
             .expect("children"),
         [task]
+    );
+    env.rollback(tx).await;
+}
+
+/// `list_outline` (layered-architecture.md Work Item outline; testing.md Work Item outline):
+/// every non-Issue Work Item in ascending id, no Issue, `closed` and `parent` as stored, the
+/// title on open rows only; ids above 255 (MEDIUMINT).
+#[tokio::test]
+async fn list_outline_reads_every_non_issue_row_with_open_titles_only() {
+    let (env, p) = Env::project().await;
+    let repo = WorkItemRepository::new(env.pool.clone());
+    set_auto_increment(&env, &database(&p), "work_items", 300).await;
+    let create = |new: NewWorkItem| {
+        let repo = repo.clone();
+        let p = p.clone();
+        async move { repo.create(None, &p, &new).await.expect("create") }
+    };
+    let close = |id: WorkItemId| {
+        let repo = repo.clone();
+        let p = p.clone();
+        async move {
+            let mut item = repo.get(None, &p, &id).await.expect("get").expect("exists");
+            item.close(dt(2026, 12, 3, 10, 0, 0)).expect("close");
+            assert!(repo.update(None, &p, &item).await.expect("update"));
+        }
+    };
+    assert_eq!(
+        repo.list_outline(None, &p).await.expect("empty"),
+        Vec::<WorkItemOutline>::new()
+    );
+    let epic = create(new_work_item(WorkItemKind::Epic, "epic", None, None, None)).await;
+    let issue = create(new_work_item(
+        WorkItemKind::Issue,
+        "issue",
+        None,
+        None,
+        None,
+    ))
+    .await;
+    let feature = create(new_work_item(
+        WorkItemKind::Feature,
+        "feature",
+        parent(epic, WorkItemKind::Epic),
+        None,
+        None,
+    ))
+    .await;
+    let story = create(new_work_item(
+        WorkItemKind::UserStory,
+        "story",
+        parent(feature, WorkItemKind::Feature),
+        None,
+        None,
+    ))
+    .await;
+    let done = create(new_work_item(
+        WorkItemKind::Task,
+        "done",
+        parent(story, WorkItemKind::UserStory),
+        None,
+        None,
+    ))
+    .await;
+    let spike = create(new_work_item(
+        WorkItemKind::Spike,
+        "spike",
+        None,
+        None,
+        None,
+    ))
+    .await;
+    close(done).await;
+    assert!(issue.get() > 255 && epic.get() >= 300);
+
+    let outline = |id, kind, parent: Option<WorkItemId>, title: Option<&str>| WorkItemOutline {
+        id,
+        kind,
+        parent,
+        closed: title.is_none(),
+        title: title.map(|t| Title::new(t).expect("title")),
+    };
+    let expected = vec![
+        outline(epic, WorkItemKind::Epic, None, Some("epic")),
+        outline(feature, WorkItemKind::Feature, Some(epic), Some("feature")),
+        outline(story, WorkItemKind::UserStory, Some(feature), Some("story")),
+        outline(done, WorkItemKind::Task, Some(story), None),
+        outline(spike, WorkItemKind::Spike, None, Some("spike")),
+    ];
+    assert_eq!(
+        repo.list_outline(None, &p).await.expect("outline"),
+        expected
+    );
+    // Inside a transaction, the same rows.
+    let mut tx = env.begin().await;
+    assert_eq!(
+        repo.list_outline(Some(&mut tx), &p).await.expect("in tx"),
+        expected
     );
     env.rollback(tx).await;
 }

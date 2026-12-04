@@ -1,31 +1,58 @@
 {%- extends "layout.html" -%}
 {%- block title %}Members - {{+ project.name.as_str() +}} - planner{% endblock -%}
-{%- block nav %}{% include "nav_project.html" %}{% endblock -%}
+{%- block nav %}{% let section = "members" %}{% include "nav_project.html" %}{% endblock -%}
+{%- block header %}
+<div class="page-header d-print-none">
+<div class="container-xl">
+<div class="row g-2 align-items-center">
+<div class="col">
+<div class="page-pretitle">{{ project.name.as_str() }}</div>
+<h1 class="page-title">Members</h1>
+</div>
+</div>
+</div>
+</div>
+{%- endblock -%}
 {%- block content %}
-<h1>Members</h1>
 {%- let csrf_token = caller.csrf_token.as_str() %}
 {%- if project.can_manage_settings %}
-<section class="member-add">
-<h2>Add a member</h2>
-<label for="member-search">Find a user</label>
-<input type="search" id="member-search" name="q" autocomplete="off" hx-get="/projects/{{ project.name.as_str() }}/user-search" hx-trigger="input changed delay:300ms" hx-target="#member-search-results">
-<div id="member-search-results"></div>
-<form id="member-add" hx-post="/projects/{{ project.name.as_str() }}/members" hx-target="#member-rows" hx-swap="afterbegin">
+<section class="card mb-3 member-add">
+<div class="card-header">
+<h2 class="card-title">Add a member</h2>
+</div>
+<div class="card-body" data-error-scope>
+<div class="mb-3">
+<label class="form-label" for="member-search">Find a user</label>
+<input type="search" class="form-control" id="member-search" name="q" data-error-for="user" autocomplete="off" hx-get="/projects/{{ project.name.as_str() }}/user-search" hx-trigger="input changed delay:300ms" hx-target="#member-search-results">
+</div>
+<div id="member-search-results" class="mb-3"></div>
+<form novalidate id="member-add" hx-post="/projects/{{ project.name.as_str() }}/members" hx-target="#member-rows" hx-swap="afterbegin">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-<label for="member-add-role">Role</label>
-<select id="member-add-role" name="role">
+<div class="row g-2 align-items-end">
+<div class="col-sm-auto">
+<label class="form-label" for="member-add-role">Role</label>
+<select class="form-select" id="member-add-role" name="role">
 <option value="owner">owner</option>
 <option value="member">member</option>
 <option value="viewer">viewer</option>
 </select>
-<button type="submit">Add</button>
+</div>
+<div class="col-sm-auto">
+<button type="submit" class="btn btn-primary">Add</button>
+</div>
+</div>
 </form>
+</div>
 </section>
 {%- endif %}
-<table class="members">
-<thead><tr><th>User</th><th>Role</th>{% if project.can_manage_settings %}<th></th>{% endif %}</tr></thead>
+<div class="card">
+<div class="table-responsive">
+<table class="table table-vcenter card-table">
+<thead><tr><th>User</th><th>Role</th>{% if project.can_manage_settings %}<th class="w-1"><span class="visually-hidden">Actions</span></th>{% endif %}</tr></thead>
 <tbody id="member-rows">
 {% include "fragments/member_rows.html" %}
 </tbody>
 </table>
+</div>
+</div>
 {%- endblock %}

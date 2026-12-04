@@ -1,4 +1,5 @@
-//! `IDataSource`: begins transactions and lends pooled connections.
+//! `IDataSource`: begins transactions, lends pooled connections and checks that the pool
+//! answers.
 
 use crate::backend::IDataBackend;
 use crate::error::DataError;
@@ -17,4 +18,10 @@ pub trait IDataSource<B: IDataBackend>: Send + Sync {
 
     /// Rolls back `tx` and returns its connection to the pool.
     fn rollback(&self, tx: B::Tx<'static>) -> impl Future<Output = Result<(), DataError>> + Send;
+
+    /// Runs a light statement on a pooled connection and returns the connection to the pool;
+    /// a failure, including no connection within the acquire timeout, is a [`DataError`]. Used
+    /// by the Maintenance unit's readiness check (layered-architecture.md P9; operations.md
+    /// Observability `/ready`).
+    fn ping(&self) -> impl Future<Output = Result<(), DataError>> + Send;
 }
