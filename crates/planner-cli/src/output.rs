@@ -119,6 +119,18 @@ impl CliError {
     pub const fn exit(&self) -> Exit {
         self.code.exit()
     }
+
+    /// The problem `code` of this failure.
+    #[cfg(test)]
+    pub(crate) const fn code(&self) -> ErrorCode {
+        self.code
+    }
+
+    /// The `detail` sentence of this failure, before scrubbing.
+    #[cfg(test)]
+    pub(crate) fn detail(&self) -> &str {
+        &self.detail
+    }
 }
 
 /// The local problem object: the members of a server problem that apply to a local failure
@@ -209,17 +221,22 @@ struct ServerlessProblem<'a> {
 
 /// Writes `err` as a local problem object to stderr and returns its exit code.
 pub fn emit_error(err: &CliError) -> Exit {
+    // Serialising four string/integer members cannot fail.
+    if let Some(body) = problem_json(err) {
+        print_problem(&body);
+    }
+    err.exit()
+}
+
+/// The local problem object of `err`, unscrubbed (scrubbing happens on write).
+fn problem_json(err: &CliError) -> Option<Vec<u8>> {
     let problem = LocalProblem {
         title: err.code.title(),
         status: err.exit().code(),
         detail: &err.detail,
         code: err.code.as_str(),
     };
-    // Serialising four string/integer members cannot fail.
-    if let Ok(body) = serde_json::to_vec(&problem) {
-        print_problem(&body);
-    }
-    err.exit()
+    serde_json::to_vec(&problem).ok()
 }
 
 /// Handles a clap parse outcome that is not a parsed command line.
@@ -434,6 +451,108 @@ mod tests {
     use clap::{Arg, ArgAction, ColorChoice, Command};
 
     use super::*;
+
+    /// cli.md, Output: the local codes and their exit codes.
+    #[test]
+    fn local_codes_map_to_the_exit_codes_of_the_table() {
+        let table = [
+            (ErrorCode::Usage, "USAGE", 2),
+            (ErrorCode::InsecureUrl, "INSECURE_URL", 2),
+            (ErrorCode::TokenMissing, "TOKEN_MISSING", 3),
+            (ErrorCode::Network, "NETWORK", 7),
+            (ErrorCode::ConfigUnreadable, "CONFIG_UNREADABLE", 8),
+            (ErrorCode::ConfigPermissions, "CONFIG_PERMISSIONS", 8),
+            (ErrorCode::IoError, "IO_ERROR", 8),
+            (ErrorCode::ServerUrlMissing, "SERVER_URL_MISSING", 8),
+        ];
+        assert_eq!(table.len(), ErrorCode::ALL.len());
+        for (code, name, exit) in table {
+            assert!(ErrorCode::ALL.contains(&code));
+            assert_eq!(code.as_str(), name);
+            assert_eq!(code.exit().code(), exit, "{name}");
+        }
+    }
+
+    /// A local problem is `{title, status, detail, code}` with `status` = the exit code.
+    #[test]
+    fn local_problem_shape() {
+        for code in ErrorCode::ALL {
+            let err = CliError::new(code, "something failed");
+            let body = problem_json(&err).expect("serialisable");
+            let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
+            let object = value.as_object().expect("an object");
+            let mut keys: Vec<&str> = object.keys().map(String::as_str).collect();
+            keys.sort_unstable();
+            assert_eq!(keys, ["code", "detail", "status", "title"]);
+            assert_eq!(value["status"], u64::from(code.exit().code()));
+            assert_eq!(value["code"], code.as_str());
+            assert_eq!(value["title"], code.title());
+            assert_eq!(value["detail"], "something failed");
+        }
+    }
+
+    /// A registered secret is redacted from every local problem, whatever its code, and the
+    /// output stays one JSON object.
+    #[test]
+    fn registered_secret_is_absent_from_every_error_rendering() {
+        let secret = "unit-scrub-secret-0c8f2a";
+        register_secret(secret);
+        for code in ErrorCode::ALL {
+            let err = CliError::new(code, format!("failed near {secret} and again {secret}."));
+            let body = problem_json(&err).expect("serialisable");
+            let scrubbed = scrub(&body);
+            let text = std::str::from_utf8(&scrubbed).expect("UTF-8");
+            assert!(!text.contains(secret), "{text}");
+            assert!(text.contains("[REDACTED]"), "{text}");
+            let value: serde_json::Value = serde_json::from_str(text).expect("still JSON");
+            assert!(value.is_object());
+        }
+    }
+
+    /// A token-shaped run is redacted even when it was never registered (a token echoed in a
+    /// clap error or in an invalid configuration file).
+    #[test]
+    fn unregistered_token_shaped_runs_are_redacted() {
+        let token = "plnr_Zm9vYmFyYmF6cXV4LXRva2VuX3VucmVnaXN0ZXJlZA";
+        let input = format!("{{\"detail\":\"unexpected argument '{token}' and {token}x\"}}");
+        let scrubbed = scrub(input.as_bytes());
+        let text = std::str::from_utf8(&scrubbed).expect("UTF-8");
+        assert!(!text.contains("plnr_Z"), "{text}");
+        assert_eq!(
+            text,
+            "{\"detail\":\"unexpected argument '[REDACTED]' and [REDACTED]\"}"
+        );
+        serde_json::from_str::<serde_json::Value>(text).expect("still JSON");
+    }
+
+    #[test]
+    fn scrub_leaves_clean_text_borrowed() {
+        let input = b"{\"detail\":\"plnr_ alone is not a token\"}";
+        assert!(matches!(scrub(input), Cow::Borrowed(_)));
+    }
+
+    #[test]
+    fn short_secrets_are_not_registered() {
+        register_secret("short");
+        let scrubbed = scrub(b"a short word");
+        assert_eq!(&*scrubbed, b"a short word");
+    }
+
+    /// The token in a clap error (for example passed by mistake as an argument) is redacted
+    /// from the `USAGE` problem.
+    #[test]
+    fn token_in_a_clap_error_is_redacted() {
+        let token = "plnr_dG9rZW4tcGFzc2VkLWFzLWFuLWFyZ3VtZW50";
+        let err = command()
+            .try_get_matches_from(["planner", "create", token])
+            .expect_err("unexpected argument");
+        let problem = CliError::new(ErrorCode::Usage, usage_detail(&err.render().to_string()));
+        let body = problem_json(&problem).expect("serialisable");
+        let scrubbed = scrub(&body);
+        let text = std::str::from_utf8(&scrubbed).expect("UTF-8");
+        assert!(!text.contains(token), "{text}");
+        assert!(text.contains("[REDACTED]"), "{text}");
+    }
 
     fn command() -> Command {
         Command::new("planner")

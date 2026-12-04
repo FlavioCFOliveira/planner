@@ -405,3 +405,271 @@ fn sync_dir(dir: &Path) {
 
 #[cfg(not(unix))]
 fn sync_dir(_dir: &Path) {}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    use super::*;
+    use crate::exit::Exit;
+
+    /// A scratch directory under the system temporary directory, removed on drop.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new() -> Self {
+            static NEXT: AtomicU32 = AtomicU32::new(0);
+            // Unique per process and per test: a relaxed counter is enough.
+            let n = NEXT.fetch_add(1, Ordering::Relaxed);
+            let path =
+                std::env::temp_dir().join(format!("planner-cli-unit-{}-{n}", std::process::id()));
+            let _ = fs::remove_dir_all(&path);
+            fs::create_dir_all(&path).expect("create the scratch directory");
+            Self(path)
+        }
+
+        /// `config.toml` inside a `planner` directory that does not exist yet.
+        fn config_path(&self) -> PathBuf {
+            self.0.join("planner").join(FILE_NAME)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn is_device_id(text: &str) -> bool {
+        text.len() == 24 && text.bytes().all(|b| b.is_ascii_alphanumeric())
+    }
+
+    /// FR-AUTH-013: 10,000 generations all match `^[A-Za-z0-9]{24}$`.
+    #[test]
+    fn ten_thousand_generated_device_ids_match_the_pattern() {
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..10_000 {
+            let id = DeviceId::generate().expect("OS random source");
+            assert!(is_device_id(id.as_str()), "{}", id.as_str());
+            seen.insert(id.as_str().to_owned());
+        }
+        // 62^24 values: a collision among 10,000 draws would mean a broken generator.
+        assert_eq!(seen.len(), 10_000);
+    }
+
+    /// The generator uses the whole alphabet, so no character class is lost.
+    #[test]
+    fn generated_device_ids_cover_the_alphabet() {
+        let mut used = std::collections::HashSet::new();
+        for _ in 0..2_000 {
+            used.extend(
+                DeviceId::generate()
+                    .expect("OS random source")
+                    .as_str()
+                    .bytes(),
+            );
+        }
+        assert_eq!(used.len(), 62);
+    }
+
+    #[test]
+    fn device_id_parse_accepts_only_the_pattern() {
+        assert!(DeviceId::parse("AbCdEfGhIjKlMnOpQrStUv12").is_some());
+        for bad in [
+            "",
+            "GUI",
+            "AbCdEfGhIjKlMnOpQrStUv1",
+            "AbCdEfGhIjKlMnOpQrStUv123",
+            "AbCdEfGhIjKlMnOpQrStUv1-",
+            "AbCdEfGhIjKlMnOpQrStUv1é",
+            " bCdEfGhIjKlMnOpQrStUv12",
+        ] {
+            assert!(DeviceId::parse(bad).is_none(), "{bad:?}");
+        }
+    }
+
+    /// FR-AUTH-012, FR-AUTH-021: generated once and written; reused by the same store and by
+    /// a later run that reopens the file.
+    #[test]
+    fn device_id_is_generated_once_then_reused() {
+        let scratch = Scratch::new();
+        let path = scratch.config_path();
+        let mut store = ConfigStore::open_at(path.clone()).expect("missing file is empty");
+        assert!(!path.exists(), "nothing is written before a value exists");
+        let first = store.ensure_device_id().expect("generated");
+        assert!(path.exists());
+        assert_eq!(store.ensure_device_id().expect("reused"), first);
+        let mut reopened = ConfigStore::open_at(path.clone()).expect("readable");
+        assert_eq!(reopened.ensure_device_id().expect("reused"), first);
+        let text = fs::read_to_string(&path).expect("readable");
+        assert_eq!(text, format!("device_id = \"{}\"\n", first.as_str()));
+    }
+
+    /// Saving the server URL or the token keeps the `DEVICE-ID`.
+    #[test]
+    fn other_writes_keep_the_device_id() {
+        let scratch = Scratch::new();
+        let path = scratch.config_path();
+        let mut store = ConfigStore::open_at(path.clone()).expect("empty");
+        let id = store.ensure_device_id().expect("generated");
+        store
+            .set_server_url("https://planner.example.org/".to_owned())
+            .expect("saved");
+        store
+            .set_token(&Secret::new("plnr_dW5pdC1rZWVwcy1kZXZpY2UtaWQ".to_owned()))
+            .expect("saved");
+        let mut reopened = ConfigStore::open_at(path).expect("readable");
+        assert_eq!(reopened.ensure_device_id().expect("reused"), id);
+        assert_eq!(
+            reopened.file.server_url.as_deref(),
+            Some("https://planner.example.org/")
+        );
+        assert_eq!(
+            reopened.file.token.as_deref(),
+            Some("plnr_dW5pdC1rZWVwcy1kZXZpY2UtaWQ")
+        );
+    }
+
+    /// A stored value outside the pattern is refused and never overwritten.
+    #[test]
+    fn invalid_stored_device_id_is_refused_and_kept() {
+        let scratch = Scratch::new();
+        let path = scratch.config_path();
+        let mut store = ConfigStore::open_at(path.clone()).expect("empty");
+        store.file.device_id = Some("GUI".to_owned());
+        store.save().expect("saved");
+        let mut reopened = ConfigStore::open_at(path.clone()).expect("readable");
+        let err = reopened
+            .ensure_device_id()
+            .expect_err("GUI is not a DEVICE-ID");
+        assert_eq!(err.code(), ErrorCode::ConfigUnreadable);
+        assert_eq!(err.exit(), Exit::Local);
+        assert_eq!(
+            fs::read_to_string(&path).expect("readable"),
+            "device_id = \"GUI\"\n"
+        );
+    }
+
+    #[test]
+    fn unknown_keys_and_invalid_toml_are_unreadable_without_echoing_the_token() {
+        let scratch = Scratch::new();
+        let path = scratch.config_path();
+        // Create the directory and a valid owner-only file first.
+        let mut store = ConfigStore::open_at(path.clone()).expect("empty");
+        store.ensure_device_id().expect("generated");
+        let token = "plnr_dW5pdC1pbnZhbGlkLXRvbWwtdG9rZW4";
+        for text in [
+            format!("tokn = \"{token}\"\n"),
+            format!("token = {token}\n"),
+            format!("token = \"{token}\n"),
+            "server_url = 3\n".to_owned(),
+        ] {
+            fs::write(&path, &text).expect("write");
+            let err = ConfigStore::open_at(path.clone()).err().expect("refused");
+            assert_eq!(err.code(), ErrorCode::ConfigUnreadable, "{text}");
+            assert_eq!(err.exit(), Exit::Local);
+            let rendered = crate::output::scrub(err.detail().as_bytes()).into_owned();
+            let rendered = String::from_utf8(rendered).expect("UTF-8");
+            assert!(!rendered.contains(token), "{rendered}");
+        }
+    }
+
+    #[test]
+    fn secret_debug_is_redacted() {
+        let secret = Secret::new("plnr_dW5pdC1kZWJ1Zy1yZWRhY3RlZA".to_owned());
+        let settings = Settings {
+            server_url: Some("https://p.example.org".to_owned()),
+            token: Some(secret.clone()),
+        };
+        for rendered in [format!("{secret:?}"), format!("{settings:?}")] {
+            assert!(
+                !rendered.contains("dW5pdC1kZWJ1Zy1yZWRhY3RlZA"),
+                "{rendered}"
+            );
+            assert!(rendered.contains("[REDACTED]"), "{rendered}");
+        }
+    }
+
+    #[cfg(unix)]
+    mod unix {
+        use std::os::unix::fs::PermissionsExt;
+
+        use super::*;
+
+        fn mode(path: &Path) -> u32 {
+            fs::metadata(path).expect("metadata").permissions().mode() & 0o7777
+        }
+
+        /// cli.md, Protection: directory 0700 and file 0600 when created.
+        #[test]
+        fn created_directory_is_0700_and_file_is_0600() {
+            let scratch = Scratch::new();
+            let path = scratch.config_path();
+            let mut store = ConfigStore::open_at(path.clone()).expect("empty");
+            store.ensure_device_id().expect("generated");
+            assert_eq!(mode(path.parent().expect("dir")), 0o700);
+            assert_eq!(mode(&path), 0o600);
+            // A rewrite (temporary file and rename) keeps the mode.
+            store
+                .set_server_url("https://p.example.org/".to_owned())
+                .expect("saved");
+            assert_eq!(mode(&path), 0o600);
+            // No temporary file is left behind.
+            let entries: Vec<_> = fs::read_dir(path.parent().expect("dir"))
+                .expect("listable")
+                .map(|e| e.expect("entry").file_name())
+                .collect();
+            assert_eq!(entries, [std::ffi::OsString::from(FILE_NAME)]);
+        }
+
+        /// An existing directory that is too open is made owner-only on save.
+        #[test]
+        fn existing_open_directory_is_made_0700() {
+            let scratch = Scratch::new();
+            let path = scratch.config_path();
+            let dir = path.parent().expect("dir");
+            fs::create_dir_all(dir).expect("create");
+            fs::set_permissions(dir, fs::Permissions::from_mode(0o755)).expect("chmod");
+            let mut store = ConfigStore::open_at(path.clone()).expect("empty");
+            store.ensure_device_id().expect("generated");
+            assert_eq!(mode(dir), 0o700);
+        }
+
+        /// A file readable or writable by group or others is refused: exit 8,
+        /// `CONFIG_PERMISSIONS`.
+        #[test]
+        fn file_accessible_by_group_or_others_is_refused_with_exit_8() {
+            let scratch = Scratch::new();
+            let path = scratch.config_path();
+            let mut store = ConfigStore::open_at(path.clone()).expect("empty");
+            store.ensure_device_id().expect("generated");
+            for bad in [0o644, 0o640, 0o604, 0o620, 0o602, 0o660, 0o666, 0o777] {
+                fs::set_permissions(&path, fs::Permissions::from_mode(bad)).expect("chmod");
+                let err = ConfigStore::open_at(path.clone()).err().expect("refused");
+                assert_eq!(err.code(), ErrorCode::ConfigPermissions, "{bad:o}");
+                assert_eq!(err.exit(), Exit::Local, "{bad:o}");
+            }
+            for good in [0o600, 0o400] {
+                fs::set_permissions(&path, fs::Permissions::from_mode(good)).expect("chmod");
+                assert!(ConfigStore::open_at(path.clone()).is_ok(), "{good:o}");
+            }
+        }
+
+        /// A file that cannot be read is `CONFIG_UNREADABLE`, exit 8 (skipped as root, who
+        /// reads any file).
+        #[test]
+        fn unreadable_file_is_exit_8() {
+            let scratch = Scratch::new();
+            let path = scratch.config_path();
+            let mut store = ConfigStore::open_at(path.clone()).expect("empty");
+            store.ensure_device_id().expect("generated");
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).expect("chmod");
+            if File::open(&path).is_ok() {
+                return;
+            }
+            let err = ConfigStore::open_at(path).err().expect("refused");
+            assert_eq!(err.code(), ErrorCode::ConfigUnreadable);
+            assert_eq!(err.exit(), Exit::Local);
+        }
+    }
+}

@@ -11,6 +11,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[lib]
+name = "planner_cli"
+path = "src/lib.rs"
+
 [[bin]]
 name = "planner"
 path = "src/main.rs"

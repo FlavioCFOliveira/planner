@@ -312,3 +312,124 @@ fn chain(e: &dyn std::error::Error) -> String {
     }
     text
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::exit::Exit;
+
+    #[test]
+    fn https_is_accepted_on_any_host() {
+        for raw in [
+            "https://planner.example.org",
+            "https://planner.example.org:8443/base/",
+            "https://10.0.0.7",
+            "https://[2001:db8::1]",
+            "https://localhost",
+        ] {
+            assert!(check_server_url(raw).is_ok(), "{raw}");
+        }
+    }
+
+    #[test]
+    fn http_is_accepted_on_loopback_hosts() {
+        for raw in [
+            "http://127.0.0.1",
+            "http://127.0.0.1:8080",
+            "http://[::1]",
+            "http://[::1]:8080/",
+            "http://localhost",
+            "http://localhost:3000",
+            "http://LOCALHOST:3000",
+        ] {
+            assert!(check_server_url(raw).is_ok(), "{raw}");
+        }
+    }
+
+    #[test]
+    fn http_elsewhere_is_insecure_url_exit_2() {
+        for raw in [
+            "http://planner.example.org",
+            "http://10.0.0.7",
+            "http://127.0.0.2",
+            "http://192.168.1.1:8080",
+            "http://[2001:db8::1]",
+            "http://localhost.example.org",
+            "http://127.0.0.1.example.org",
+            "http://0.0.0.0",
+            "ftp://127.0.0.1",
+            "file:///etc/passwd",
+            "ws://localhost",
+        ] {
+            let err = check_server_url(raw).expect_err(raw);
+            assert_eq!(err.code(), ErrorCode::InsecureUrl, "{raw}");
+            assert_eq!(err.exit(), Exit::Usage, "{raw}");
+        }
+    }
+
+    #[test]
+    fn a_value_that_is_not_a_url_is_usage_exit_2() {
+        for raw in [
+            "",
+            "planner.example.org",
+            "://x",
+            "http://",
+            "https://exa mple.org",
+        ] {
+            let err = check_server_url(raw).expect_err(raw);
+            assert_eq!(err.code(), ErrorCode::Usage, "{raw}");
+            assert_eq!(err.exit(), Exit::Usage, "{raw}");
+        }
+    }
+
+    #[test]
+    fn query_and_fragment_are_dropped() {
+        let url = check_server_url("https://planner.example.org/p?x=1#y").expect("valid");
+        assert_eq!(url.as_str(), "https://planner.example.org/p");
+    }
+
+    fn client(base: &str) -> ApiClient {
+        ApiClient {
+            http: Client::new(),
+            base: check_server_url(base).expect("valid"),
+        }
+    }
+
+    #[test]
+    fn request_urls_are_under_api_v1_with_encoded_segments() {
+        let request = ApiRequest::get(&["projects", "a b/c", "workitems"])
+            .query("limit", 50)
+            .query_opt("after", None::<u32>)
+            .query_opt("sprint", Some(3));
+        for base in ["https://p.example.org", "https://p.example.org/"] {
+            assert_eq!(
+                client(base).url(&request).as_str(),
+                "https://p.example.org/api/v1/projects/a%20b%2Fc/workitems?limit=50&sprint=3"
+            );
+        }
+        assert_eq!(
+            client("https://p.example.org/base/").url(&request).as_str(),
+            "https://p.example.org/base/api/v1/projects/a%20b%2Fc/workitems?limit=50&sprint=3"
+        );
+    }
+
+    #[test]
+    fn credential_headers_carry_the_token_marked_sensitive_and_the_device() {
+        let token = Secret::new("plnr_dW5pdC1oZWFkZXJzLXRva2Vu".to_owned());
+        let device = DeviceId::parse("AbCdEfGhIjKlMnOpQrStUv12").expect("valid id");
+        let headers = credential_headers(&token, &device).expect("valid headers");
+        let bearer = &headers[AUTHORIZATION];
+        assert!(bearer.is_sensitive());
+        assert_eq!(bearer, "Bearer plnr_dW5pdC1oZWFkZXJzLXRva2Vu");
+        assert_eq!(headers[X_DEVICE_ID], "AbCdEfGhIjKlMnOpQrStUv12");
+    }
+
+    #[test]
+    fn a_token_that_is_not_a_header_value_is_refused_without_echo() {
+        let token = Secret::new("plnr_bad\ntoken-value".to_owned());
+        let device = DeviceId::parse("AbCdEfGhIjKlMnOpQrStUv12").expect("valid id");
+        let err = credential_headers(&token, &device).expect_err("newline refused");
+        assert_eq!(err.code(), ErrorCode::ConfigUnreadable);
+        assert!(!err.detail().contains("token-value"), "{}", err.detail());
+    }
+}
