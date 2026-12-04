@@ -49,10 +49,10 @@ pub struct ShowArgs {
 pub struct UpdateArgs {
     #[command(flatten)]
     project: ProjectArg,
-    /// New description.
+    /// New description. Required: give this or --clear-desc.
     #[arg(long, value_name = "TEXT")]
     desc: Option<String>,
-    /// Clear the description (sends null).
+    /// Clear the description (sends null). Required: give this or --desc.
     #[arg(long)]
     clear_desc: bool,
 }

@@ -14,6 +14,7 @@ use serde_json::{Map, Value, json};
 
 use crate::Cli;
 use crate::cmd;
+use crate::exit::Exit;
 use crate::output::ErrorCode;
 
 /// What a command declares for `planner schema` beyond its clap definition.
@@ -90,19 +91,447 @@ const COMMON_API_CODES: &[&str] = &[
     "INTERNAL",
 ];
 
-/// The `errors[].code` values of a `VALIDATION_FAILED` problem (web-api.md, Field-error
-/// codes).
-const FIELD_CODES: &[&str] = &[
-    "REQUIRED",
-    "TOO_LONG",
-    "TOO_SHORT",
-    "MALFORMED",
-    "OUT_OF_RANGE",
-    "END_BEFORE_START",
-    "REPEATED",
-    "NOT_A_PERMUTATION",
-    "NOT_IN_COLUMN",
-    "NOT_SETTABLE",
+/// The `errors[].code` values of a `VALIDATION_FAILED` problem, with their meanings
+/// (web-api.md, Field-error codes).
+const FIELD_CODES: &[(&str, &str)] = &[
+    (
+        "REQUIRED",
+        "A required value is missing, or text is empty after trimming; also --anchor or --place given without the other",
+    ),
+    (
+        "TOO_LONG",
+        "Longer than the type's maximum (characters, or bytes for long text); a photo file over 2 MiB",
+    ),
+    (
+        "TOO_SHORT",
+        "A search term shorter than 2 characters after trimming",
+    ),
+    (
+        "MALFORMED",
+        "Not of the form the type requires: character set, pattern, colour, e-mail, date or date-time format",
+    ),
+    (
+        "OUT_OF_RANGE",
+        "A number or position outside the allowed range",
+    ),
+    (
+        "END_BEFORE_START",
+        "An end date earlier than its start date",
+    ),
+    ("REPEATED", "An entry given twice in a list"),
+    (
+        "NOT_A_PERMUTATION",
+        "A column order that is not a permutation of the board's tag columns",
+    ),
+    (
+        "NOT_IN_COLUMN",
+        "A reorder names a card that is not in the column",
+    ),
+    ("NOT_SETTABLE", "The field cannot be set by this operation"),
+];
+
+/// A problem `code` the server can return, as the schema's `api_codes` catalogue describes it.
+struct ApiCode {
+    /// The `code` member.
+    code: &'static str,
+    /// The HTTP status the server returns it with (web-api.md, Status mapping).
+    status: u16,
+    /// The requirement the refusal enforces, when it enforces one (web-api.md, Business-rule
+    /// codes).
+    requirement: Option<&'static str>,
+    /// One line: when the server returns it.
+    meaning: &'static str,
+}
+
+/// Shorthand for an [`ApiCode`] row.
+const fn api(
+    code: &'static str,
+    status: u16,
+    requirement: Option<&'static str>,
+    meaning: &'static str,
+) -> ApiCode {
+    ApiCode {
+        code,
+        status,
+        requirement,
+        meaning,
+    }
+}
+
+/// Every problem code a command of the CLI can receive from the server: the common codes of
+/// the `api` scope and every code a command declares. Status: web-api.md, Status mapping;
+/// requirement: web-api.md, Business-rule codes; meaning: the code's requirement and the
+/// message of architecture.md, Messages.
+const API_CODES: &[ApiCode] = &[
+    // Common to every `/api/v1` request.
+    api(
+        "INVALID_REQUEST",
+        400,
+        None,
+        "The request could not be read: malformed JSON, an unknown member, or a parameter that does not parse",
+    ),
+    api(
+        "VALIDATION_FAILED",
+        400,
+        None,
+        "A field rule refused a value (including --limit above 200); errors[] gives each field with a field_codes code and its requirement",
+    ),
+    api("TOKEN_MISSING", 401, None, "The request carried no token"),
+    api(
+        "TOKEN_INVALID",
+        401,
+        None,
+        "The token is unknown or the Authorization header is malformed",
+    ),
+    api(
+        "TOKEN_EXPIRED",
+        401,
+        Some("FR-AUTH-011"),
+        "The token has expired",
+    ),
+    api(
+        "TOKEN_REVOKED",
+        401,
+        Some("FR-AUTH-011"),
+        "The token is revoked; a deactivated user's tokens are revoked (FR-AUTH-029)",
+    ),
+    api(
+        "DEVICE_MISMATCH",
+        401,
+        Some("FR-AUTH-011"),
+        "The token was issued for another device: the request's DEVICE-ID differs from the token's (FR-AUTH-010)",
+    ),
+    api(
+        "FORBIDDEN",
+        403,
+        None,
+        "The caller's project role or platform level does not allow the operation, or the acting user is deactivated",
+    ),
+    api(
+        "HTTPS_REQUIRED",
+        403,
+        None,
+        "A token request was not received over HTTPS",
+    ),
+    api(
+        "NOT_FOUND",
+        404,
+        None,
+        "The entity does not exist, or the project is not visible to the caller (the two are indistinguishable)",
+    ),
+    api(
+        "REQUEST_TIMEOUT",
+        408,
+        None,
+        "The request body did not arrive within 30 s; retry",
+    ),
+    api(
+        "PAYLOAD_TOO_LARGE",
+        413,
+        None,
+        "The request body is over the route's size limit",
+    ),
+    api(
+        "RATE_LIMITED",
+        429,
+        None,
+        "Too many requests in a short time; wait the Retry-After seconds, then retry",
+    ),
+    api(
+        "PROCESSING_TIMEOUT",
+        503,
+        None,
+        "The server did not finish within 30 s; the change may have been made, so read it back before retrying",
+    ),
+    api(
+        "RETRY_EXHAUSTED",
+        503,
+        None,
+        "The server is busy (database conflicts persisted after its retries); nothing was changed; retry after Retry-After",
+    ),
+    api(
+        "POOL_EXHAUSTED",
+        503,
+        None,
+        "The server is busy (no database connection within 2 s); nothing was changed; retry after Retry-After",
+    ),
+    api(
+        "INTERNAL",
+        500,
+        None,
+        "A server defect; retry, and report the problem's request_id if it happens again",
+    ),
+    // Declared by commands.
+    api(
+        "REFERENCE_NOT_FOUND",
+        422,
+        None,
+        "An entity the request refers to by id (for example a parent, Sprint, Release or tag) does not exist",
+    ),
+    api(
+        "ID_SPACE_EXHAUSTED",
+        500,
+        None,
+        "No more entities of this kind can be created: their id space is exhausted",
+    ),
+    api(
+        "CLS_OPEN_CHILDREN",
+        409,
+        Some("FR-CLS-001"),
+        "The Work Item has open children; close them first",
+    ),
+    api(
+        "CLS_BLOCKED_BY_OPEN_ISSUE",
+        409,
+        Some("FR-CLS-001"),
+        "The Work Item is blocked by an open Issue; close the Issue or remove the blocking link first",
+    ),
+    api(
+        "CLS_PARENT_CLOSED",
+        409,
+        Some("FR-CLS-002"),
+        "The parent is closed: a Work Item cannot be created under, or reopened under, a closed parent",
+    ),
+    api(
+        "CLS_BLOCKS_CLOSED_ITEM",
+        409,
+        Some("FR-CLS-003"),
+        "An Issue that blocks a closed Work Item cannot be created or reopened; remove that blocking link first",
+    ),
+    api(
+        "CLS_LINK_TO_CLOSED_ITEM",
+        409,
+        Some("FR-CLS-004"),
+        "An open Issue cannot be made to block a closed Work Item",
+    ),
+    api(
+        "CLS_NEW_PARENT_CLOSED",
+        409,
+        Some("FR-CLS-005"),
+        "The parent of an open Work Item cannot be set to a closed Work Item",
+    ),
+    api(
+        "CLS_REOPEN_FROZEN",
+        409,
+        Some("FR-CLS-006"),
+        "The Work Item is assigned to a closed Sprint or a released Release, so it cannot be reopened",
+    ),
+    api(
+        "CLS_ALREADY_CLOSED",
+        409,
+        Some("FR-CLS-007"),
+        "The Work Item is already closed; its closeddt is unchanged",
+    ),
+    api(
+        "CLS_NOT_CLOSED",
+        409,
+        Some("FR-CLS-008"),
+        "The Work Item is already open",
+    ),
+    api(
+        "WI_PARENT_NOT_ALLOWED",
+        409,
+        Some("FR-WI-016"),
+        "A Work Item of this kind cannot have a parent of that kind (allowed parent > child: epic > feature > userstory > task; defect, refactoring, spike > task; epic, issue, defect, refactoring and spike have no parent)",
+    ),
+    api(
+        "WI_BLOCKER_NOT_ISSUE",
+        409,
+        Some("FR-WI-009"),
+        "Only an Issue can block another Work Item",
+    ),
+    api(
+        "WI_SELF_BLOCK",
+        409,
+        Some("FR-WI-009"),
+        "A Work Item cannot block itself",
+    ),
+    api(
+        "WI_LINK_EXISTS",
+        409,
+        Some("FR-WI-017"),
+        "This blocking link already exists",
+    ),
+    api(
+        "WI_BLOCKING_CYCLE",
+        409,
+        Some("FR-WI-023"),
+        "The blocking link would create a cycle of blocking links",
+    ),
+    api(
+        "WI_DELETE_FROZEN",
+        409,
+        Some("FR-WI-024"),
+        "The Work Item is assigned to a closed Sprint or a released Release, so it cannot be deleted",
+    ),
+    api(
+        "SPR_INVALID_TRANSITION",
+        409,
+        Some("FR-SPR-007"),
+        "A Sprint can only go from planned to active, and from active to closed",
+    ),
+    api(
+        "SPR_ALREADY_ACTIVE",
+        409,
+        Some("FR-SPR-008"),
+        "Another Sprint of the project is already active; close it first",
+    ),
+    api(
+        "SPR_OPEN_ITEMS",
+        409,
+        Some("FR-SPR-009"),
+        "The Sprint has open Work Items; close them or move them to another Sprint first",
+    ),
+    api(
+        "SPR_KIND_NOT_ALLOWED",
+        409,
+        Some("FR-SPR-011"),
+        "Epics and Features cannot be assigned to a Sprint",
+    ),
+    api(
+        "SPR_NAME_TAKEN",
+        409,
+        Some("FR-SPR-016"),
+        "Another Sprint of the project has this name (letter case and accents ignored)",
+    ),
+    api(
+        "SPR_ASSIGNMENT_FROZEN",
+        409,
+        Some("FR-SPR-020"),
+        "The Sprint is closed, so Work Items cannot be assigned to it, removed from it or moved out of it; a planned or active Sprint accepts open and closed Work Items (FR-SPR-019)",
+    ),
+    api(
+        "SPR_HAS_ITEMS",
+        409,
+        Some("FR-SPR-021"),
+        "The Sprint has Work Items assigned, so it cannot be deleted; move them out first",
+    ),
+    api(
+        "SPR_FROZEN",
+        409,
+        Some("FR-SPR-022"),
+        "The Sprint is closed and can no longer be edited",
+    ),
+    api(
+        "SPR_DELETE_CLOSED",
+        409,
+        Some("FR-SPR-023"),
+        "A closed Sprint cannot be deleted",
+    ),
+    api(
+        "REL_OPEN_ITEMS",
+        409,
+        Some("FR-REL-005"),
+        "The Release has open Work Items, so it cannot be released; close them or move them to another Release first",
+    ),
+    api(
+        "REL_KIND_NOT_ALLOWED",
+        409,
+        Some("FR-REL-007"),
+        "Issues cannot be assigned to a Release",
+    ),
+    api(
+        "REL_NAME_TAKEN",
+        409,
+        Some("FR-REL-012"),
+        "Another Release of the project has this name (letter case and accents ignored)",
+    ),
+    api(
+        "REL_ASSIGNMENT_FROZEN",
+        409,
+        Some("FR-REL-015"),
+        "The Release is released, so Work Items cannot be assigned to it, removed from it or moved out of it",
+    ),
+    api(
+        "REL_HAS_ITEMS",
+        409,
+        Some("FR-REL-016"),
+        "The Release has Work Items assigned, so it cannot be deleted; move them out first",
+    ),
+    api(
+        "REL_DATE_IN_FUTURE",
+        409,
+        Some("FR-REL-018"),
+        "The release date cannot be later than today (UTC)",
+    ),
+    api(
+        "REL_FROZEN",
+        409,
+        Some("FR-REL-019"),
+        "The Release is released and can no longer be edited, its release date included",
+    ),
+    api(
+        "REL_DELETE_RELEASED",
+        409,
+        Some("FR-REL-020"),
+        "A released Release cannot be deleted",
+    ),
+    api(
+        "TAG_ALREADY_APPLIED",
+        409,
+        Some("FR-TAG-006"),
+        "The Work Item already has this tag",
+    ),
+    api(
+        "TAG_DUPLICATE",
+        409,
+        Some("FR-TAG-007"),
+        "Another tag of the project has this name and value",
+    ),
+    api(
+        "KBN_DUPLICATE_COLUMN",
+        409,
+        Some("FR-KBN-020"),
+        "A tag can define only one column of a board",
+    ),
+    api(
+        "KBN_NAME_TAKEN",
+        409,
+        Some("FR-KBN-022"),
+        "Another board of the project has this name (letter case and accents ignored)",
+    ),
+    api(
+        "KBN_TOO_MANY_COLUMNS",
+        409,
+        Some("FR-KBN-024"),
+        "A board can have at most 50 tag columns",
+    ),
+    api(
+        "KBN_POSITION_EXHAUSTED",
+        409,
+        Some("FR-KBN-021"),
+        "A board column the card would enter has no room for another card; reorder that column (board reorder), then retry",
+    ),
+    api(
+        "BOARD_CURSOR_STALE",
+        409,
+        Some("FR-KBN-015"),
+        "The card given as --after is no longer in the column; restart from the first page",
+    ),
+    api(
+        "ACC_ALREADY_MEMBER",
+        409,
+        Some("FR-ACC-002"),
+        "The user is already a member of the project",
+    ),
+    api(
+        "ACC_LAST_OWNER",
+        409,
+        Some("FR-ACC-014"),
+        "A project must keep at least one owner; make another member an owner first",
+    ),
+    api(
+        "ACC_NO_PROFILE",
+        409,
+        Some("FR-ACC-018"),
+        "The user has never signed in, so they cannot be given a role yet",
+    ),
+    api(
+        "ACC_USER_DEACTIVATED",
+        409,
+        Some("FR-ACC-022"),
+        "The user is deactivated and cannot be given a role",
+    ),
 ];
 
 /// The `Meta` of the command at `path`, with the scope of its noun.
@@ -131,12 +560,13 @@ pub fn document() -> Value {
         "version": env!("CARGO_PKG_VERSION"),
         "conventions": conventions(),
         "exit_codes": exit_codes(),
+        "api_codes": api_codes(),
         "local_codes": local_codes(),
         "common_codes": {
             "api": COMMON_API_CODES,
             "local": local_code_names(),
         },
-        "field_codes": FIELD_CODES,
+        "field_codes": field_codes(),
         "shapes": shapes(),
         "commands": commands,
     })
@@ -217,6 +647,9 @@ fn argument(command: &Command, arg: &Arg) -> Value {
         }
     }
     out.insert("required".into(), json!(arg.is_required_set()));
+    if let Some(members) = required_group_of(command, arg) {
+        out.insert("required_one_of".into(), json!(members));
+    }
     out.insert("default".into(), default_of(arg, kind));
     out.insert(
         "repeatable".into(),
@@ -302,6 +735,24 @@ fn value_type(arg: &Arg) -> (&'static str, Option<(u64, u64)>) {
     }
 }
 
+/// The arguments of the `exactly_one` group `arg` belongs to, if any: one of them must be
+/// given although each is `required: false` on its own.
+fn required_group_of(command: &Command, arg: &Arg) -> Option<Vec<String>> {
+    command.get_groups().find_map(|group| {
+        let mut group = group.clone();
+        if group.is_multiple() || !group.is_required_set() {
+            return None;
+        }
+        group.get_args().any(|id| id == arg.get_id()).then(|| {
+            group
+                .get_args()
+                .filter_map(|id| command.get_arguments().find(|a| a.get_id() == id))
+                .map(arg_name)
+                .collect()
+        })
+    })
+}
+
 /// The argument groups that constrain the command: exactly one of (`required`) or at most one
 /// of their arguments. The groups clap derives for every flattened struct constrain nothing
 /// and are left out.
@@ -334,7 +785,8 @@ fn conventions() -> Value {
         "invocation": "planner <noun> <verb> [arguments]; planner schema; planner --version",
         "stdout": "on success, exactly one JSON value: the API response body unchanged ({} for an empty body)",
         "stderr": "on failure, exactly one JSON problem object {title, status, detail, code, ...}; a server problem is passed unchanged, a local one has a code of local_codes and status = the exit code",
-        "codes": "a command can return its own codes plus the common_codes of its scope (api: the server codes and the local codes; local: the local codes)",
+        "codes": "a command can return its own codes plus the common_codes of its scope (api: the server codes and the local codes; local: the local codes); api_codes and local_codes give each code's meaning, status and exit code",
+        "groups": "a command's groups constrain its arguments: exactly_one means exactly one argument of the group must be given, at_most_one that at most one may be; each argument of an exactly_one group also carries required_one_of, the arguments of its group",
         "pagination": "a Page<T> is {items: [T], next}; pass next as --after for the following page; next is null on the last page",
         "patch": "on update commands an omitted option leaves the field unchanged; --clear-<field> sets it to null",
         "text_files": "--<field>-file <PATH> reads the text from a file; - reads stdin",
@@ -358,7 +810,56 @@ fn exit_codes() -> Value {
     ])
 }
 
-/// The codes of local problems, with their exit codes.
+/// The problem codes the server can return, with their status, exit code and meaning.
+fn api_codes() -> Vec<Value> {
+    API_CODES
+        .iter()
+        .map(|c| {
+            json!({
+                "code": c.code,
+                "status": c.status,
+                "exit": Exit::from_http(c.status).code(),
+                "requirement": c.requirement,
+                "meaning": c.meaning,
+            })
+        })
+        .collect()
+}
+
+/// The field-error codes of a `VALIDATION_FAILED` problem, with their meanings.
+fn field_codes() -> Vec<Value> {
+    FIELD_CODES
+        .iter()
+        .map(|(code, meaning)| json!({ "code": code, "meaning": meaning }))
+        .collect()
+}
+
+/// When the CLI raises a local problem with this code (cli.md, Output and Configuration and
+/// credentials).
+const fn local_meaning(code: ErrorCode) -> &'static str {
+    match code {
+        ErrorCode::Usage => "Invalid arguments, or a server URL that is not a URL",
+        ErrorCode::InsecureUrl => {
+            "The server URL is not https and its host is not 127.0.0.1, ::1 or localhost"
+        }
+        ErrorCode::TokenMissing => "No token in the configuration file and no PLANNER_TOKEN",
+        ErrorCode::Network => {
+            "Connection failure or timeout, or a failure response whose body is not a problem object"
+        }
+        ErrorCode::ConfigUnreadable => "The configuration file cannot be read or is invalid",
+        ErrorCode::ConfigPermissions => {
+            "The configuration file is accessible by anyone but its owner, or its directory cannot be made owner-only"
+        }
+        ErrorCode::IoError => {
+            "A local file or stdin cannot be read or written, or the HTTP client cannot be initialised"
+        }
+        ErrorCode::ServerUrlMissing => {
+            "No server URL in the configuration file and no PLANNER_SERVER_URL"
+        }
+    }
+}
+
+/// The codes of local problems, with their exit codes and meanings.
 fn local_codes() -> Vec<Value> {
     ErrorCode::ALL
         .iter()
@@ -367,6 +868,7 @@ fn local_codes() -> Vec<Value> {
                 "code": code.as_str(),
                 "title": code.title(),
                 "exit": code.exit().code(),
+                "meaning": local_meaning(*code),
             })
         })
         .collect()
@@ -536,6 +1038,100 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Every code a command can return, by declaration or as a common `api` code.
+    fn referenced_api_codes() -> Vec<&'static str> {
+        let mut codes: Vec<&str> = NOUNS
+            .iter()
+            .flat_map(|(_, _, metas)| metas.iter())
+            .flat_map(|m| m.codes.iter().copied())
+            .chain(COMMON_API_CODES.iter().copied())
+            .collect();
+        codes.sort_unstable();
+        codes.dedup();
+        codes
+    }
+
+    #[test]
+    fn every_referenced_code_has_a_meaning() {
+        for code in referenced_api_codes() {
+            let found = API_CODES.iter().find(|c| c.code == code);
+            assert!(found.is_some(), "{code} has no api_codes entry");
+            let entry = found.unwrap();
+            assert!(!entry.meaning.trim().is_empty(), "{code}: empty meaning");
+            assert!((400..600).contains(&entry.status), "{code}: status");
+        }
+    }
+
+    #[test]
+    fn every_catalogued_code_is_referenced_once() {
+        let referenced = referenced_api_codes();
+        let mut seen = Vec::new();
+        for entry in API_CODES {
+            assert!(
+                referenced.contains(&entry.code),
+                "{} is catalogued but no command returns it",
+                entry.code
+            );
+            assert!(!seen.contains(&entry.code), "{} twice", entry.code);
+            seen.push(entry.code);
+        }
+    }
+
+    #[test]
+    fn document_gives_every_code_a_meaning() {
+        let doc = document();
+        for list in ["api_codes", "local_codes", "field_codes"] {
+            let entries = doc[list].as_array().unwrap();
+            assert!(!entries.is_empty(), "{list}");
+            for entry in entries {
+                assert!(entry["code"].is_string(), "{list}: {entry}");
+                let meaning = entry["meaning"].as_str().unwrap_or_default();
+                assert!(!meaning.trim().is_empty(), "{list}: {entry}");
+            }
+        }
+        for entry in doc["api_codes"].as_array().unwrap() {
+            let status = u16::try_from(entry["status"].as_u64().unwrap()).unwrap();
+            assert_eq!(
+                entry["exit"].as_u64(),
+                Some(u64::from(Exit::from_http(status).code())),
+                "{entry}"
+            );
+        }
+        assert_eq!(
+            doc["local_codes"].as_array().unwrap().len(),
+            ErrorCode::ALL.len()
+        );
+    }
+
+    #[test]
+    fn exactly_one_group_members_carry_required_one_of() {
+        let doc = document();
+        let mut checked = 0;
+        for command in doc["commands"].as_array().unwrap() {
+            let arguments = command["arguments"].as_array().unwrap();
+            let mut in_required_group: Vec<&Value> = Vec::new();
+            for group in command["groups"].as_array().unwrap() {
+                if group["rule"] != "exactly_one" {
+                    continue;
+                }
+                for name in group["arguments"].as_array().unwrap() {
+                    let arg = arguments.iter().find(|a| a["name"] == *name).unwrap();
+                    assert_eq!(arg["required_one_of"], group["arguments"], "{arg}");
+                    in_required_group.push(name);
+                    checked += 1;
+                }
+            }
+            for arg in arguments {
+                if !in_required_group.contains(&&arg["name"]) {
+                    assert!(arg.get("required_one_of").is_none(), "{arg}");
+                }
+            }
+        }
+        // wi create (--desc, --desc-file), comment add and edit (--text, --text-file),
+        // project update (--desc, --clear-desc).
+        assert!(checked >= 8, "{checked}");
     }
 
     #[test]

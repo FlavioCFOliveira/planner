@@ -125,10 +125,10 @@ pub struct IdArgs {
 #[derive(Debug, Args)]
 #[group(required = true, multiple = false)]
 pub struct TextInput {
-    /// Comment text.
+    /// Comment text. Required: give this or --text-file.
     #[arg(long, value_name = "TEXT")]
     text: Option<String>,
-    /// Read the comment text from a file; `-` reads stdin.
+    /// Read the comment text from a file; `-` reads stdin. Required: give this or --text.
     #[arg(long, value_name = "PATH")]
     text_file: Option<PathBuf>,
 }

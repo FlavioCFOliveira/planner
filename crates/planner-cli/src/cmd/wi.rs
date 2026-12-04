@@ -120,10 +120,10 @@ pub struct IdArgs {
 #[derive(Debug, Args)]
 #[group(required = true, multiple = false)]
 pub struct DescRequired {
-    /// Description text.
+    /// Description text. Required: give this or --desc-file.
     #[arg(long, value_name = "TEXT")]
     desc: Option<String>,
-    /// Read the description from a file; `-` reads stdin.
+    /// Read the description from a file; `-` reads stdin. Required: give this or --desc.
     #[arg(long, value_name = "PATH")]
     desc_file: Option<PathBuf>,
 }
