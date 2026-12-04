@@ -590,6 +590,31 @@ mod tests {
         }
     }
 
+    /// cli.md, Protection (Windows): a file whose DACL grants access to anyone else is
+    /// refused, exit 8 `CONFIG_PERMISSIONS`. The extra entry is a read ACE for Everyone
+    /// (`S-1-1-0`), added with `icacls`. Proven in Windows CI only.
+    #[cfg(windows)]
+    #[test]
+    fn file_with_an_extra_ace_is_refused_with_exit_8() {
+        let scratch = Scratch::new();
+        let path = scratch.config_path();
+        let mut store = ConfigStore::open_at(path.clone()).expect("empty");
+        store.ensure_device_id().expect("generated");
+        assert!(
+            ConfigStore::open_at(path.clone()).is_ok(),
+            "owner-only file"
+        );
+        let status = std::process::Command::new("icacls")
+            .arg(&path)
+            .args(["/grant", "*S-1-1-0:(R)"])
+            .status()
+            .expect("run icacls");
+        assert!(status.success(), "icacls /grant");
+        let err = ConfigStore::open_at(path).err().expect("refused");
+        assert_eq!(err.code(), ErrorCode::ConfigPermissions);
+        assert_eq!(err.exit(), Exit::Local);
+    }
+
     #[cfg(unix)]
     mod unix {
         use std::os::unix::fs::PermissionsExt;
