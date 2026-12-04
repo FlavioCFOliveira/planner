@@ -142,6 +142,17 @@ pub enum Step {
         /// Fully qualified table (DA2), e.g. `` `planner`.`users` ``.
         object: &'static str,
     },
+    /// One `REVOKE` from the runtime account: `REVOKE <privileges> ON <object> FROM
+    /// '{runtime_user}'@'{runtime_host}'`. A table-level grant stays in `mysql.tables_priv`
+    /// after its table is dropped, so a migration that drops a table revokes its grant
+    /// explicitly. Idempotent: the executor ignores [`REVOKE_MISSING_GRANT_ERROR`] (the grant
+    /// is already gone) and no other error (database-schema.md, Step kinds; U, 2026-12-04).
+    Revoke {
+        /// Privilege list, e.g. `SELECT, INSERT`.
+        privileges: &'static str,
+        /// Fully qualified table (DA2).
+        object: &'static str,
+    },
     /// Data statements, run with the `schema_version` update in one transaction. None of them
     /// may commit implicitly (\[S13\]).
     Dml {
@@ -157,6 +168,7 @@ impl Step {
         match self {
             Self::Ddl { .. } => StepKind::Ddl,
             Self::Grant { .. } => StepKind::Grant,
+            Self::Revoke { .. } => StepKind::Revoke,
             Self::Dml { .. } => StepKind::Dml,
         }
     }
@@ -170,6 +182,9 @@ impl Step {
                 "GRANT {privileges} ON {object} TO \
                  '{RUNTIME_USER_PLACEHOLDER}'@'{RUNTIME_HOST_PLACEHOLDER}'"
             ))],
+            Self::Revoke { privileges, object } => {
+                vec![Cow::Owned(revoke_template(privileges, object))]
+            }
             Self::Dml { statements } => statements.iter().copied().map(Cow::Borrowed).collect(),
         }
     }
@@ -186,6 +201,7 @@ impl Step {
         let tag: &[u8] = match self {
             Self::Ddl { .. } => b"DDL",
             Self::Grant { .. } => b"GRANT",
+            Self::Revoke { .. } => b"REVOKE",
             Self::Dml { .. } => b"DML",
         };
         hash_element(hasher, tag);
@@ -450,6 +466,9 @@ const CENTRAL_MIGRATION_2: &[Step] = &[
     Step::Dml {
         statements: &["UPDATE `planner`.`tokens` SET revoked = 1 WHERE revoked = 0"],
     },
+    // The grant of migration 1 on `token_grants` would outlive the table in
+    // `mysql.tables_priv` (TOQ-048, verified on MariaDB 11.8): revoked before the DROP.
+    revoke(SELECT_INSERT_UPDATE_DELETE, "`planner`.`token_grants`"),
     ddl(r"DROP TABLE IF EXISTS `planner`.`token_grants`"),
     ddl(
         r"ALTER TABLE `planner`.`tokens` RENAME COLUMN IF EXISTS secret_hash TO access_hash, DROP INDEX IF EXISTS uq_tokens_secret_hash, ADD UNIQUE KEY IF NOT EXISTS uq_tokens_access_hash (access_hash)",
@@ -793,11 +812,8 @@ pub fn revoke_statements(
         .rev()
         .flat_map(|migration| migration.steps.iter().rev())
         .filter_map(|step| match step {
-            Step::Grant { privileges, object } => Some(format!(
-                "REVOKE {privileges} ON {object} FROM \
-                 '{RUNTIME_USER_PLACEHOLDER}'@'{RUNTIME_HOST_PLACEHOLDER}'"
-            )),
-            Step::Ddl { .. } | Step::Dml { .. } => None,
+            Step::Grant { privileges, object } => Some(revoke_template(privileges, object)),
+            Step::Ddl { .. } | Step::Revoke { .. } | Step::Dml { .. } => None,
         })
         .map(|template| context.substitute(&template))
         .collect()
@@ -821,6 +837,20 @@ const SELECT: &str = "SELECT";
 /// A runtime GRANT step.
 const fn grant(privileges: &'static str, object: &'static str) -> Step {
     Step::Grant { privileges, object }
+}
+
+/// A runtime REVOKE step.
+const fn revoke(privileges: &'static str, object: &'static str) -> Step {
+    Step::Revoke { privileges, object }
+}
+
+/// `REVOKE <privileges> ON <object> FROM '{runtime_user}'@'{runtime_host}'`, placeholders
+/// not substituted.
+fn revoke_template(privileges: &str, object: &str) -> String {
+    format!(
+        "REVOKE {privileges} ON {object} FROM \
+         '{RUNTIME_USER_PLACEHOLDER}'@'{RUNTIME_HOST_PLACEHOLDER}'"
+    )
 }
 
 #[cfg(test)]
@@ -1042,6 +1072,34 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn every_revoke_step_renders_to_one_revoke_statement() {
+        let context = RenderContext::new(&SchemaTarget::Central, "rt", "%").expect("valid");
+        let mut seen = 0;
+        for (_, catalogue, _) in catalogues() {
+            for migration in catalogue {
+                for step in migration.steps {
+                    if let Step::Revoke { .. } = step {
+                        let statements = step.render(&context).expect("renders");
+                        assert_eq!(statements.len(), 1);
+                        assert!(statements[0].starts_with("REVOKE "), "{}", statements[0]);
+                        assert!(
+                            statements[0].ends_with(" FROM 'rt'@'%'"),
+                            "{}",
+                            statements[0]
+                        );
+                        assert_eq!(step.kind(), StepKind::Revoke);
+                        seen += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(
+            seen, 1,
+            "central migration 2 revokes the grant on token_grants"
+        );
     }
 
     #[test]

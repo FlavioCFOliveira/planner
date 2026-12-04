@@ -494,7 +494,7 @@ fn catalogue_tables(
         .flat_map(|migration| migration.steps.iter())
         .filter_map(|step| match step {
             Step::Ddl { statement, .. } => Some(normalise(statement)),
-            Step::Grant { .. } | Step::Dml { .. } => None,
+            Step::Grant { .. } | Step::Revoke { .. } | Step::Dml { .. } => None,
         })
         .collect();
     statements

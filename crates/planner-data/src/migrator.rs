@@ -140,6 +140,8 @@ pub enum StepKind {
     Ddl,
     /// One `GRANT` statement.
     Grant,
+    /// One `REVOKE` statement; a grant already gone (MariaDB error 1147) counts as success.
+    Revoke,
     /// Data statements in one transaction.
     Dml,
 }

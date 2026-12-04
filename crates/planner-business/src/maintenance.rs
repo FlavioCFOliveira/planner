@@ -242,6 +242,7 @@ const fn step_kind_name(kind: StepKind) -> &'static str {
     match kind {
         StepKind::Ddl => "ddl",
         StepKind::Grant => "grant",
+        StepKind::Revoke => "revoke",
         StepKind::Dml => "dml",
     }
 }
@@ -252,7 +253,7 @@ const fn step_transaction(kind: StepKind) -> &'static str {
     match kind {
         StepKind::Dml => "rolled_back",
         StepKind::Ddl => "statement_reversed",
-        StepKind::Grant => "not_transactional",
+        StepKind::Grant | StepKind::Revoke => "not_transactional",
     }
 }
 

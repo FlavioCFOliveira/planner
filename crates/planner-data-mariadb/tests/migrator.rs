@@ -206,7 +206,7 @@ async fn central_run_resumed_after_each_step_ends_at_the_uninterrupted_schema() 
         let index = usize::from(number - 1);
         let steps = u16::try_from(migration.steps.len()).expect("fits");
         for k in 0..=steps {
-            // Variant a: stop after k steps; variant b (DDL and GRANT steps): also run the
+            // Variant a: stop after k steps; variant b (DDL, GRANT and REVOKE steps): also run the
             // statement of step k without its counter update, as a crash between the two would
             // leave it. A DML step runs with its counter update in one transaction (D20).
             let crash_leaves_statement =
@@ -256,7 +256,8 @@ async fn central_run_resumed_after_each_step_ends_at_the_uninterrupted_schema() 
 
 /// Central migration 2 `cli_login` on a database at version 1 holding a token with a grant:
 /// the token is revoked, filled with `kind` `login`, `refresheddt` = `access_expiresdt` =
-/// `issueddt`, and `token_grants` is gone (database-schema.md, Central migration 2; D29).
+/// `issueddt`, and `token_grants` is gone with its grant (database-schema.md, Central migration
+/// 2; D29; TOQ-048).
 #[tokio::test]
 async fn migration_2_revokes_the_tokens_issued_with_grants() {
     let set = TestMariaDb::fresh_set().await;
@@ -300,7 +301,65 @@ async fn migration_2_revokes_the_tokens_issued_with_grants() {
         .await,
         0
     );
+    // The runtime account's grant on the dropped table was revoked, not left behind.
+    assert_eq!(
+        scalar(
+            &mut root,
+            "SELECT COUNT(*) FROM mysql.tables_priv \
+             WHERE Db = 'planner' AND Table_name = 'token_grants'",
+        )
+        .await,
+        0
+    );
     migrator.close().await.expect("close");
+}
+
+/// Central migration 2 re-run after its REVOKE step ran but before its counter moved (a crash
+/// between the two): the second REVOKE meets MariaDB error 1147 (the grant is already gone),
+/// which the REVOKE step kind counts as success, and the migration completes with no runtime
+/// grant on `token_grants` (database-schema.md, Step kinds, Central migration 2; TOQ-049).
+#[tokio::test]
+async fn migration_2_rerun_after_its_revoke_step_ran() {
+    let set = TestMariaDb::fresh_set().await;
+    let config = config(&set);
+    let central = SchemaTarget::Central;
+    let revoke = CENTRAL_CATALOGUE[1]
+        .steps
+        .iter()
+        .position(|step| matches!(step, Step::Revoke { .. }))
+        .expect("migration 2 has a REVOKE step");
+    let revoke_k = u16::try_from(revoke).expect("fits");
+    let first = migrator(&config);
+    first
+        .bootstrap(UtcDateTime::now())
+        .await
+        .expect("bootstrap");
+    finish_migration(&first, &central, 1, 0).await;
+    let mut root = root(&set).await;
+    let grant_rows = "SELECT COUNT(*) FROM mysql.tables_priv \
+                      WHERE Db = 'planner' AND Table_name = 'token_grants'";
+    assert_eq!(
+        scalar(&mut root, grant_rows).await,
+        1,
+        "migration 1 granted it"
+    );
+    run_steps(&first, &central, 2, 0, revoke_k).await;
+    first.close().await.expect("close");
+    // The REVOKE statement runs, its counter update does not.
+    run_statement_only(&set, &central, &CENTRAL_CATALOGUE[1].steps[revoke]).await;
+    assert_eq!(scalar(&mut root, grant_rows).await, 0);
+
+    let second = migrator(&config);
+    let schema = versioned(&second, &central).await;
+    assert_eq!((schema.version, schema.step), (1, revoke_k));
+    finish_migration(&second, &central, 2, revoke_k).await;
+    let schema = versioned(&second, &central).await;
+    assert_eq!((schema.version, schema.step), (2, 0));
+    assert_eq!(schema.history[1].status, MigrationStatus::Applied);
+    second.close().await.expect("close");
+    assert_eq!(scalar(&mut root, grant_rows).await, 0);
+    let grants = table_grants(&mut root, "planner", &set.runtime.user).await;
+    assert_eq!(grants.len(), 9, "{grants:#?}");
 }
 
 #[tokio::test]
@@ -685,12 +744,12 @@ async fn checksum_is_the_same_for_two_runtime_account_names() {
     let grants = table_grants(&mut root, "planner", "zz_other_runtime").await;
     let default_grants = table_grants(&mut root, "planner", &set.runtime.user).await;
     exec(&mut root, "DROP USER 'zz_other_runtime'@'%'").await;
-    // Eight tables of migration 1, two of migration 2, and the grant on `token_grants`, which
-    // `DROP TABLE` leaves in `mysql.tables_priv` (TOQ-048, observed on MariaDB 11.8): a
-    // leftover naming a table that no longer exists.
-    assert_eq!(grants.len(), 10, "{grants:#?}");
+    // Eight tables of migration 1 less `token_grants`, whose grant migration 2 revokes before
+    // dropping the table (a dropped table's grant would stay in `mysql.tables_priv`, TOQ-048),
+    // and two tables of migration 2.
+    assert_eq!(grants.len(), 9, "{grants:#?}");
     assert!(
-        grants.iter().any(|g| g.starts_with("token_grants|")),
+        !grants.iter().any(|g| g.starts_with("token_grants|")),
         "{grants:#?}"
     );
     assert_eq!(default_grants, Vec::<String>::new());
