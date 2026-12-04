@@ -1172,6 +1172,21 @@ async fn d24_no_schema_query_after_startup() {
         .send()
         .await
         .expect("GET /");
+    // The home of a user with a current project is a 303 to its Overview (web-api.md WEBSITE
+    // routes, `/`; FR-PRJ-016, FR-PRJ-017).
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(
+        response
+            .headers()
+            .get(reqwest::header::LOCATION)
+            .and_then(|v| v.to_str().ok()),
+        Some("/projects/alpha")
+    );
+    let response = client
+        .web(Method::GET, "/projects/alpha", &session)
+        .send()
+        .await
+        .expect("GET /projects/alpha");
     assert_eq!(response.status(), StatusCode::OK);
     let maintenance = instance.services().maintenance();
     maintenance.purge_sessions().await.expect("session purge");
@@ -1237,8 +1252,8 @@ fn database_sql(project: &str) -> String {
 /// * `provisioning`, crashed after creation step 1 (row only, no database, no grant);
 /// * `provisioning`, crashed inside step 2 (database created, no table, no grant);
 /// * `provisioning`, crashed after step 2 (database, tables and grants complete);
-/// * `deleting`, crashed after deletion step 1 (database and grants intact, a token grant and
-///   the roles still there);
+/// * `deleting`, crashed after deletion step 1 (database and grants intact, the roles still
+///   there);
 /// * `deleting`, crashed inside step 2 (part of the grants revoked, database present);
 /// * `deleting`, crashed after step 2 (grants revoked, database dropped, row left).
 ///
