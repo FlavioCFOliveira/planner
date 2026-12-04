@@ -20,8 +20,14 @@ use crate::error::BusinessError;
 pub trait IIdentityService: Send + Sync {
     /// Starts a WEBSITE login: `state`, `nonce` and PKCE verifier, the pre-login cookie content
     /// and the authorization URL (FR-IDN-001, FR-IDN-024; security.md SE1, OIDC login,
-    /// step 2). No caller: the request has no session. `GET /auth/login`.
-    fn login_start(&self) -> impl Future<Output = Result<LoginRedirect, BusinessError>> + Send;
+    /// step 2). `return_to` is the raw `return` parameter: kept in the pre-login cookie when it
+    /// is a relative reference starting with `/oauth/authorize?` of at most 2,048 characters,
+    /// ignored otherwise (FR-AUTH-031; no open redirect). No caller: the request has no
+    /// session. `GET /auth/login`.
+    fn login_start(
+        &self,
+        return_to: Option<&str>,
+    ) -> impl Future<Output = Result<LoginRedirect, BusinessError>> + Send;
 
     /// Completes a WEBSITE login: checks the pre-login cookie and `state`, exchanges the code,
     /// validates the ID Token, refuses a deactivated user, creates the profile on first login,

@@ -93,6 +93,25 @@ codes! {
     /// The synchronizer token of a state-changing WEBSITE request is missing or wrong
     /// (security.md, CSRF, step 2).
     CsrfRejected => "CSRF_REJECTED",
+    /// An invalid authorization request of the CLI login, answered on the WEBSITE error page
+    /// (security.md, Authorization request; status 400 by code, LA33).
+    AuthRequestInvalid => "AUTH_REQUEST_INVALID",
+    /// Token endpoint: a `client_id` other than `planner` (web-api.md, Token endpoint; 400).
+    AuthClientInvalid => "AUTH_CLIENT_INVALID",
+    /// Token endpoint: a login code unknown, already used, or bound to another `redirect_uri`,
+    /// `token_kind` or `DEVICE-ID` (FR-AUTH-052; 400).
+    AuthCodeInvalid => "AUTH_CODE_INVALID",
+    /// Token endpoint: a login code displayed 10 minutes ago or more (FR-AUTH-052; 400).
+    AuthCodeExpired => "AUTH_CODE_EXPIRED",
+    /// Token endpoint: the `code_verifier` does not match the challenge (RFC 7636 §4.6; 400).
+    AuthPkceMismatch => "AUTH_PKCE_MISMATCH",
+    /// Token endpoint: a refresh credential unknown (FR-AUTH-040, FR-AUTH-070; 400).
+    RefreshInvalid => "REFRESH_INVALID",
+    /// Token endpoint: a replaced refresh credential, whose token is now revoked (FR-AUTH-053;
+    /// 400).
+    RefreshReused => "REFRESH_REUSED",
+    /// Token endpoint: a refresh credential expired (FR-AUTH-026; 400).
+    RefreshExpired => "REFRESH_EXPIRED",
     /// A project not visible to the caller, or an entity absent (web-api.md Status mapping).
     NotFound => "NOT_FOUND",
     /// A duplicate key with no code of its own (web-api.md Status mapping).

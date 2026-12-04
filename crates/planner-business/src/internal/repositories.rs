@@ -2,8 +2,8 @@
 //! units; LA3, LA20).
 //!
 //! Every unit that serves a project-scoped operation uses `projects`, `users`, `project_roles`
-//! and `tokens` for the permission check, and the central units also use `token_grants`,
-//! `sessions` and the central audit log (layered-architecture.md, Business units). Rather than
+//! and `tokens` for the permission check, and the central units also use
+//! `refresh_credentials`, `auth_codes`, `sessions` and the central audit log (layered-architecture.md, Business units). Rather than
 //! one type parameter per central repository on every `<Unit>Service`, a unit is generic over
 //! one [`ICentralRepositories`], whose associated types name the repositories; dispatch stays
 //! static (LA3). [`CentralRepositories`] is its implementation, built once by the
@@ -11,11 +11,11 @@
 
 use planner_data::backend::IDataBackend;
 use planner_data::repositories::{
-    IBlockingRepository, IBoardCardRepository, IBoardColumnRepository, IBoardRepository,
-    ICentralAuditLogRepository, ICommentRepository, IProjectAuditLogRepository, IProjectRepository,
-    IProjectRoleRepository, IProjectSettingsRepository, IReleaseRepository, ISessionRepository,
-    ISprintRepository, ITagRepository, ITokenGrantRepository, ITokenRepository, IUserRepository,
-    IWorkItemRepository, IWorkItemTagRepository,
+    IAuthCodeRepository, IBlockingRepository, IBoardCardRepository, IBoardColumnRepository,
+    IBoardRepository, ICentralAuditLogRepository, ICommentRepository, IProjectAuditLogRepository,
+    IProjectRepository, IProjectRoleRepository, IProjectSettingsRepository,
+    IRefreshCredentialRepository, IReleaseRepository, ISessionRepository, ISprintRepository,
+    ITagRepository, ITokenRepository, IUserRepository, IWorkItemRepository, IWorkItemTagRepository,
 };
 
 use crate::internal::cards::CardMaintenance;
@@ -34,8 +34,10 @@ pub trait ICentralRepositories<B: IDataBackend>: Send + Sync {
     type ProjectRoles: IProjectRoleRepository<B> + Send + Sync;
     /// `planner`.`tokens`.
     type Tokens: ITokenRepository<B> + Send + Sync;
-    /// `planner`.`token_grants`.
-    type TokenGrants: ITokenGrantRepository<B> + Send + Sync;
+    /// `planner`.`refresh_credentials`.
+    type RefreshCredentials: IRefreshCredentialRepository<B> + Send + Sync;
+    /// `planner`.`auth_codes`.
+    type AuthCodes: IAuthCodeRepository<B> + Send + Sync;
     /// `planner`.`sessions`.
     type Sessions: ISessionRepository<B> + Send + Sync;
     /// `planner`.`audit_log`.
@@ -49,8 +51,10 @@ pub trait ICentralRepositories<B: IDataBackend>: Send + Sync {
     fn project_roles(&self) -> &Self::ProjectRoles;
     /// `planner`.`tokens`.
     fn tokens(&self) -> &Self::Tokens;
-    /// `planner`.`token_grants`.
-    fn token_grants(&self) -> &Self::TokenGrants;
+    /// `planner`.`refresh_credentials`.
+    fn refresh_credentials(&self) -> &Self::RefreshCredentials;
+    /// `planner`.`auth_codes`.
+    fn auth_codes(&self) -> &Self::AuthCodes;
     /// `planner`.`sessions`.
     fn sessions(&self) -> &Self::Sessions;
     /// `planner`.`audit_log`.
@@ -75,25 +79,31 @@ pub trait ICentralRepositories<B: IDataBackend>: Send + Sync {
 /// The central repositories, one value each (LA2 naming: `ICentralRepositories` /
 /// `CentralRepositories`).
 #[derive(Debug)]
-pub struct CentralRepositories<U, P, R, T, G, S, A> {
+pub struct CentralRepositories<U, P, R, T, F, C, S, A> {
     users: U,
     projects: P,
     project_roles: R,
     tokens: T,
-    token_grants: G,
+    refresh_credentials: F,
+    auth_codes: C,
     sessions: S,
     audit_log: A,
 }
 
-impl<U, P, R, T, G, S, A> CentralRepositories<U, P, R, T, G, S, A> {
+impl<U, P, R, T, F, C, S, A> CentralRepositories<U, P, R, T, F, C, S, A> {
     /// The central repositories.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one repository per central table (layered-architecture.md, Repository catalogue)"
+    )]
     #[must_use]
     pub const fn new(
         users: U,
         projects: P,
         project_roles: R,
         tokens: T,
-        token_grants: G,
+        refresh_credentials: F,
+        auth_codes: C,
         sessions: S,
         audit_log: A,
     ) -> Self {
@@ -102,21 +112,24 @@ impl<U, P, R, T, G, S, A> CentralRepositories<U, P, R, T, G, S, A> {
             projects,
             project_roles,
             tokens,
-            token_grants,
+            refresh_credentials,
+            auth_codes,
             sessions,
             audit_log,
         }
     }
 }
 
-impl<B, U, P, R, T, G, S, A> ICentralRepositories<B> for CentralRepositories<U, P, R, T, G, S, A>
+impl<B, U, P, R, T, F, C, S, A> ICentralRepositories<B>
+    for CentralRepositories<U, P, R, T, F, C, S, A>
 where
     B: IDataBackend,
     U: IUserRepository<B> + Send + Sync,
     P: IProjectRepository<B> + Send + Sync,
     R: IProjectRoleRepository<B> + Send + Sync,
     T: ITokenRepository<B> + Send + Sync,
-    G: ITokenGrantRepository<B> + Send + Sync,
+    F: IRefreshCredentialRepository<B> + Send + Sync,
+    C: IAuthCodeRepository<B> + Send + Sync,
     S: ISessionRepository<B> + Send + Sync,
     A: ICentralAuditLogRepository<B> + Send + Sync,
 {
@@ -124,7 +137,8 @@ where
     type Projects = P;
     type ProjectRoles = R;
     type Tokens = T;
-    type TokenGrants = G;
+    type RefreshCredentials = F;
+    type AuthCodes = C;
     type Sessions = S;
     type AuditLog = A;
 
@@ -144,8 +158,12 @@ where
         &self.tokens
     }
 
-    fn token_grants(&self) -> &G {
-        &self.token_grants
+    fn refresh_credentials(&self) -> &F {
+        &self.refresh_credentials
+    }
+
+    fn auth_codes(&self) -> &C {
+        &self.auth_codes
     }
 
     fn sessions(&self) -> &S {

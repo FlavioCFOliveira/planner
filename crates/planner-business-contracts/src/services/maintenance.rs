@@ -25,6 +25,11 @@ pub trait IMaintenanceService: Send + Sync {
     /// (architecture.md, Periodic tasks; security.md SE2).
     fn purge_sessions(&self) -> impl Future<Output = Result<(), BusinessError>> + Send;
 
+    /// The login code and refresh credential purge: deletes the login codes whose `expiresdt`
+    /// has passed and the replaced refresh credentials issued 30 days ago or more
+    /// (architecture.md, Periodic tasks; FR-AUTH-052, FR-AUTH-070).
+    fn purge_login_credentials(&self) -> impl Future<Output = Result<(), BusinessError>> + Send;
+
     /// The photo sweep: deletes the unreferenced photo files older than
     /// `PLANNER_PHOTO_DELETE_DELAY` (architecture.md, Periodic tasks; User photo storage).
     fn sweep_photos(&self) -> impl Future<Output = Result<(), BusinessError>> + Send;

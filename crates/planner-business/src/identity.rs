@@ -129,8 +129,8 @@ fn idp_refusal(error: &IdpError) -> BusinessError {
 }
 
 /// The content of the pre-login cookie (security.md, Pre-login cookie): `state`, `nonce`, the
-/// PKCE verifier and the expiry, produced and checked here; the presentation layer only seals
-/// it (P8).
+/// PKCE verifier, the expiry and the optional `return` path, produced and checked here; the
+/// presentation layer only seals it (P8).
 #[derive(Debug, PartialEq, Eq)]
 struct Prelogin {
     state: String,
@@ -138,20 +138,28 @@ struct Prelogin {
     verifier: String,
     /// The expiry, in seconds since the Unix epoch (UTC).
     expires: i64,
+    /// The `return` path after sign-in (FR-AUTH-031), already accepted by [`return_path`].
+    return_to: Option<String>,
 }
 
 impl Prelogin {
-    /// The serialised form: the four values joined by `.` (base64url never contains `.`).
+    /// The serialised form: the four values joined by `.` (base64url never contains `.`), then
+    /// `.` and the `return` path when there is one; the path may contain `.`, so it is last.
     fn encode(&self) -> String {
-        format!(
+        let mut text = format!(
             "{}.{}.{}.{}",
             self.state, self.nonce, self.verifier, self.expires
-        )
+        );
+        if let Some(path) = &self.return_to {
+            text.push('.');
+            text.push_str(path);
+        }
+        text
     }
 
     /// The content of `text`, `None` when it is not of the serialised form.
     fn decode(text: &str) -> Option<Self> {
-        let mut parts = text.split('.');
+        let mut parts = text.splitn(5, '.');
         let (state, nonce, verifier, expires) =
             (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
         let random = |p: &str| {
@@ -159,16 +167,35 @@ impl Prelogin {
                 && p.bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
         };
-        if parts.next().is_some() || !random(state) || !random(nonce) || !random(verifier) {
+        if !random(state) || !random(nonce) || !random(verifier) {
             return None;
         }
+        let return_to = match parts.next() {
+            None => None,
+            Some(path) => Some(return_path(path)?.to_owned()),
+        };
         Some(Self {
             state: state.to_owned(),
             nonce: nonce.to_owned(),
             verifier: verifier.to_owned(),
             expires: expires.parse().ok()?,
+            return_to,
         })
     }
+}
+
+/// The longest `return` path kept (security.md, OIDC login, step 2).
+const RETURN_MAX_CHARS: usize = 2048;
+
+/// `path` when it is a `return` value the login keeps: a relative reference starting with
+/// `/oauth/authorize?`, at most 2,048 characters, every character visible ASCII; `None`
+/// otherwise, and the value is then ignored, so there is no open redirect (FR-AUTH-031;
+/// security.md, OIDC login, step 2).
+fn return_path(path: &str) -> Option<&str> {
+    (path.starts_with("/oauth/authorize?")
+        && path.len() <= RETURN_MAX_CHARS
+        && path.bytes().all(|b| b.is_ascii_graphic()))
+    .then_some(path)
 }
 
 /// Seconds since the Unix epoch of `at`.
@@ -705,8 +732,9 @@ where
             role.id.get(),
         );
     }
-    for token in &revoked {
-        audit.central(AuditAction::Modify, PlatformAuditEntity::Token, token.get());
+    // Each revocation is recorded with the token's own `DEVICE-ID` (FR-AUD-016).
+    for (token, deviceid) in &revoked {
+        audit.token(AuditAction::Modify, token.get(), deviceid);
     }
     audit
         .finish(clock)
@@ -724,13 +752,15 @@ where
     I: IIdentityProvider,
     P: IPhotoStore,
 {
-    async fn login_start(&self) -> Result<LoginRedirect, BusinessError> {
-        // security.md, OIDC login, step 2: 32 CSPRNG bytes each, base64url.
+    async fn login_start(&self, return_to: Option<&str>) -> Result<LoginRedirect, BusinessError> {
+        // security.md, OIDC login, step 2: 32 CSPRNG bytes each, base64url; a `return` value
+        // that is not a consent page path is ignored.
         let prelogin = Prelogin {
             state: base64url(&random_32()),
             nonce: base64url(&random_32()),
             verifier: base64url(&random_32()),
             expires: unix_seconds(self.clock.now()) + PRELOGIN_LIFETIME.whole_seconds(),
+            return_to: return_to.and_then(return_path).map(str::to_owned),
         };
         let authorization_url = self
             .idp
@@ -805,6 +835,7 @@ where
         Ok(LoginSession {
             session_id,
             max_age: u32::try_from(self.absolute_timeout.as_secs()).unwrap_or(u32::MAX),
+            return_to: prelogin.return_to,
         })
     }
 

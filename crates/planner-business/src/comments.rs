@@ -194,7 +194,7 @@ where
 {
     // The rights depend on the authorship, known after the comment is read: the check runs
     // with `read`, then the comment rights decide (`allows_comment_change` includes
-    // `read+write`, FR-AUTH-018).
+    // the write level of the role, FR-AUTH-008).
     let grant = check_write::<B, R, C>(&mut *tx, central, clock, caller, name, Need::Read).await?;
     let mut comment = comments::get_locked::<B, P::Comments>(
         repositories.comments(),

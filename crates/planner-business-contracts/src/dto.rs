@@ -8,12 +8,12 @@
 //! carries the `IdP` subject (FR-IDN-027): a user appears as [`UserRef`].
 
 use planner_domain::entities::{AuditEntry, Comment, Release, Sprint, Tag, WorkItem};
-use planner_domain::enums::{BoardColumnKind, Role, TokenLevel, WorkItemKind};
+use planner_domain::enums::{BoardColumnKind, Role, TokenKind, WorkItemKind};
 use planner_domain::ids::{
     BoardColumnId, BoardId, ReleaseId, SprintId, TokenId, UserId, WorkItemId,
 };
 use planner_domain::time::{UtcDate, UtcDateTime};
-use planner_domain::values::{CliDeviceId, ExpiryDays, Name200, ProjectName, Title};
+use planner_domain::values::{CliDeviceId, Name200, ProjectName, Title};
 
 // ---------------------------------------------------------------------------------------------
 // Common types
@@ -23,8 +23,7 @@ use planner_domain::values::{CliDeviceId, ExpiryDays, Name200, ProjectName, Titl
 ///
 /// Distinct from `planner_data::Page`, which the presentation layer cannot name
 /// (layered-architecture.md, Dependency rules). Every list output is a `ResultPage`, except the
-/// board read, the Gantt view model, the user searches, the token issue choices, the filter
-/// options and the tag options.
+/// board read, the Gantt view model, the user searches, the filter options and the tag options.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResultPage<T, K> {
     /// The items of the page, in the order of the list (web-api.md W3).
@@ -484,46 +483,159 @@ pub struct AuditEntryView<E> {
 // Tokens
 // ---------------------------------------------------------------------------------------------
 
-/// Item of the caller's token list, `ResultPage<TokenView, TokenId>`; no secret or hash
-/// (FR-AUTH-005, FR-AUTH-017).
+/// Item of the caller's token list, `ResultPage<TokenView, TokenId>`: the caller's active
+/// tokens only; no credential or hash (FR-AUTH-005, FR-AUTH-041, FR-AUTH-044).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TokenView {
-    /// The token id (FR-AUTH-005).
+    /// The token id.
     pub id: TokenId,
-    /// The CLI device the token was issued for (FR-AUTH-005).
+    /// The kind (FR-AUTH-062).
+    pub kind: TokenKind,
+    /// The `DEVICE-ID` the token is bound to (FR-AUTH-009).
     pub deviceid: CliDeviceId,
-    /// The issue date-time (FR-AUTH-005).
+    /// The creation date-time (FR-AUTH-025).
     pub issueddt: UtcDateTime,
-    /// The expiry date-time (FR-AUTH-005).
+    /// `refresheddt` for a `login` token; `None` for a setup token, which shows no last use
+    /// (FR-AUTH-044, FR-AUTH-049).
+    pub last_use: Option<UtcDateTime>,
+    /// The expiry date-time (FR-AUTH-026, FR-AUTH-059).
     pub expiresdt: UtcDateTime,
-    /// True when the token is revoked (FR-AUTH-005).
-    pub revoked: bool,
-    /// `expiresdt` ≤ the current UTC date-time, from the business clock (FR-AUTH-026).
-    pub expired: bool,
-    /// One per covered project, with its name and level (FR-AUTH-006, FR-AUTH-007).
-    pub grants: Vec<TokenGrantView>,
-    /// The token is not revoked (LA29; FR-AUTH-004, FR-AUTH-028).
+    /// Always true in the list, which holds active tokens only; false in the row answering a
+    /// revocation, the token being revoked (LA29; FR-AUTH-004, FR-AUTH-028).
     pub can_revoke: bool,
 }
 
-/// One grant of a token (FR-AUTH-006, FR-AUTH-007).
+/// The parameters of a valid authorization request, echoed by the consent form as hidden
+/// fields (security.md, Authorization request, Consent).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TokenGrantView {
-    /// The covered project, by name (FR-AUTH-006, FR-AUTH-007).
-    pub project: ProjectName,
-    /// The level granted on it (FR-AUTH-006, FR-AUTH-007).
-    pub level: TokenLevel,
+pub struct AuthorizeRequest {
+    /// `response_type`: `code`.
+    pub response_type: String,
+    /// `client_id`: `planner`.
+    pub client_id: String,
+    /// `redirect_uri`: the loopback URI or `PLANNER_PUBLIC_URL` + `/oauth/code`.
+    pub redirect_uri: String,
+    /// `code_challenge`.
+    pub code_challenge: String,
+    /// `code_challenge_method`: `S256`.
+    pub code_challenge_method: String,
+    /// `state`.
+    pub state: String,
+    /// `device_id`.
+    pub device_id: String,
+    /// `token_kind`: `login` or `setup-token`.
+    pub token_kind: String,
 }
 
-/// The choices offered when the caller issues a token.
+/// The consent page of a CLI login (FR-AUTH-032; security.md, Consent).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TokenIssueChoices {
-    /// The projects the caller can read (security.md, Authorisation): for an administrator
-    /// every project, otherwise those where the caller holds a role
-    /// (FR-AUTH-006, FR-AUTH-008, FR-AUTH-022).
-    pub projects: Vec<ProjectName>,
-    /// 30 days (FR-AUTH-002).
-    pub default_expiry: ExpiryDays,
+pub struct ConsentView {
+    /// The `DEVICE-ID` of the device that requests the authorisation.
+    pub deviceid: CliDeviceId,
+    /// The signed-in user, with the name to display (FR-IDN-021, FR-IDN-030).
+    pub user: UserRef,
+    /// The requested kind of token (FR-AUTH-062).
+    pub kind: TokenKind,
+    /// The validated parameters, echoed as hidden fields.
+    pub request: AuthorizeRequest,
+}
+
+/// The answer to `GET /oauth/authorize` (security.md, Authorization request).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AuthorizeOutcome {
+    /// The consent page.
+    Consent(Box<ConsentView>),
+    /// A parameter other than `client_id` and `redirect_uri` is invalid in the loopback mode:
+    /// 303 to `redirect_uri?error=invalid_request&state=…`.
+    Redirect {
+        /// The redirect target.
+        location: String,
+    },
+}
+
+/// The answer to the consent `POST` (FR-AUTH-033, FR-AUTH-035, FR-AUTH-056; security.md,
+/// Consent). The login code is shown once and never stored in clear.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConsentOutcome {
+    /// The hand-back page to the loopback listener: `redirect_uri` with `code` and `state`, or
+    /// with `error` and `state` (SE12: a page, never a redirect).
+    HandBack {
+        /// The target of the meta refresh and of the link.
+        location: String,
+    },
+    /// The code page of the pasted-code mode, showing `<code>#<state>`.
+    CodePage {
+        /// The value to paste: the login code, `#`, the `state`.
+        value: String,
+    },
+    /// The refusal page of the pasted-code mode, with no code (FR-AUTH-035).
+    Refused,
+}
+
+/// The credentials a successful code exchange or refresh issues (web-api.md, Token endpoint).
+/// The credentials are shown once and never stored in clear.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IssuedToken {
+    /// The access credential (`plnr_at_…`) or the setup token (`plnr_st_…`).
+    pub access_token: String,
+    /// The refresh credential (`plnr_rt_…`) of a `login` token; `None` for a setup token.
+    pub refresh_token: Option<String>,
+    /// The kind (FR-AUTH-062).
+    pub kind: TokenKind,
+    /// The expiry of the access credential (FR-AUTH-002, FR-AUTH-059).
+    pub access_expiresdt: UtcDateTime,
+    /// The expiry of the token: of the refresh credential for `login` (FR-AUTH-026), of the
+    /// setup token otherwise (FR-AUTH-059).
+    pub expiresdt: UtcDateTime,
+    /// Seconds from the issue to `access_expiresdt` (`expires_in`).
+    pub expires_in: u64,
+    /// The `DEVICE-ID` the token is bound to (FR-AUTH-009).
+    pub deviceid: CliDeviceId,
+}
+
+/// The token's own user, `GET /api/v1/me` (FR-AUTH-064): the only read of `email` through a
+/// token, limited to the token's own user.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnUser {
+    /// The user `id` (FR-IDN-025).
+    pub id: UserId,
+    /// The profile `name`.
+    pub name: Option<String>,
+    /// The name to display (FR-IDN-021).
+    pub display: Option<String>,
+    /// The profile `displayname`.
+    pub displayname: Option<String>,
+    /// The profile `email`.
+    pub email: Option<String>,
+}
+
+/// The token of the request, `GET /api/v1/me` (FR-AUTH-064).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnToken {
+    /// The token id.
+    pub id: TokenId,
+    /// The kind (FR-AUTH-062).
+    pub kind: TokenKind,
+    /// The `DEVICE-ID` the token is bound to.
+    pub deviceid: CliDeviceId,
+    /// The creation date-time (FR-AUTH-025).
+    pub issueddt: UtcDateTime,
+    /// The last use (FR-AUTH-049).
+    pub refresheddt: UtcDateTime,
+    /// The expiry of the token (FR-AUTH-026, FR-AUTH-059).
+    pub expiresdt: UtcDateTime,
+    /// The expiry of the access credential (FR-AUTH-002, FR-AUTH-059).
+    pub access_expiresdt: UtcDateTime,
+}
+
+/// `GET /api/v1/me`: the token's own user and the token (FR-AUTH-064; web-api.md, Own user and
+/// token).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MeView {
+    /// The token's user.
+    pub user: OwnUser,
+    /// The token.
+    pub token: OwnToken,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -619,6 +731,9 @@ pub struct LoginSession {
     /// The cookie `Max-Age` in seconds: the remaining absolute lifetime of the session
     /// (security.md SE2, Website sessions).
     pub max_age: u32,
+    /// The `return` path kept in the pre-login cookie, the redirect target after sign-in;
+    /// `None` for the WEBSITE home (security.md, OIDC login, step 6; FR-AUTH-031).
+    pub return_to: Option<String>,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -977,28 +1092,45 @@ pub struct PhotoInput {
     pub content: Vec<u8>,
 }
 
-/// `POST /tokens` (`deviceid`, `expiry`, repeated `project`/`level` pairs) (FR-AUTH-001…009,
-/// FR-AUTH-023; web-api.md WEBSITE routes, Request bodies).
+/// `GET /oauth/authorize` and the consent `POST /oauth/authorize`: every parameter of the
+/// query string or form, in order, as the request carries them; the consent form also carries
+/// `decision` (security.md, Authorization request, Consent). The business layer parses them,
+/// refusing a missing or repeated parameter.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct TokenIssueInput {
-    /// The `DEVICE-ID` the token is for (FR-AUTH-009, FR-AUTH-023).
-    pub deviceid: Option<String>,
-    /// The expiry in whole days, 1–365; absent means the default, 30 (FR-AUTH-002,
-    /// FR-AUTH-003).
-    pub expiry: Option<String>,
-    /// One pair per listed project, in order (FR-AUTH-006).
-    pub grants: Vec<TokenGrantInput>,
+pub struct AuthorizeInput {
+    /// The parameters, `(name, value)` in request order; `csrf_token` excluded.
+    pub params: Vec<(String, String)>,
 }
 
-/// One `project`/`level` pair of [`TokenIssueInput`]; an empty `level` leaves the project
-/// uncovered and the business layer ignores the pair (web-api.md WEBSITE routes, Request
-/// bodies).
+/// `POST /api/v1/oauth/token` with `grant_type=authorization_code` (web-api.md, Token
+/// endpoint): the members, each present at most once (P6), and the `X-Device-Id` header.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct TokenGrantInput {
-    /// The project name (FR-AUTH-006).
-    pub project: String,
-    /// `read`, `read+write`, or empty (FR-AUTH-006).
-    pub level: String,
+pub struct CodeExchangeInput {
+    /// `client_id`.
+    pub client_id: Option<String>,
+    /// `code`: the login code, `plnr_ac_…`.
+    pub code: Option<String>,
+    /// `code_verifier`: the PKCE verifier.
+    pub code_verifier: Option<String>,
+    /// `redirect_uri`, as in the authorization request.
+    pub redirect_uri: Option<String>,
+    /// `token_kind`: `login` or `setup-token`.
+    pub token_kind: Option<String>,
+    /// `replaced_refresh_token`: the refresh credential the CLI holds (FR-AUTH-048).
+    pub replaced_refresh_token: Option<String>,
+    /// The `X-Device-Id` header (FR-AUTH-014).
+    pub device_id: Option<String>,
+}
+
+/// `POST /api/v1/oauth/token` with `grant_type=refresh_token` (web-api.md, Token endpoint).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RefreshInput {
+    /// `client_id`.
+    pub client_id: Option<String>,
+    /// `refresh_token`: `plnr_rt_…`.
+    pub refresh_token: Option<String>,
+    /// The `X-Device-Id` header (FR-AUTH-014).
+    pub device_id: Option<String>,
 }
 
 /// `GET /auth/callback`: the unsealed pre-login cookie and the callback parameters

@@ -260,9 +260,8 @@ where
     }
 
     /// Step 1 of the deletion (data-integrity-and-concurrency.md, Project deletion): X on the
-    /// `projects` row, state `deleting`, and the central entries `delete` `project`, `delete`
-    /// `role` per role and `modify` `token` per token with a grant on the project (FR-AUD-013,
-    /// FR-AUD-014). Returns the project id.
+    /// `projects` row, state `deleting`, and the central entries `delete` `project` and `delete`
+    /// `role` per role (FR-AUD-013, FR-AUD-014); tokens are unaffected. Returns the project id.
     async fn start_deletion(
         &self,
         caller: &Caller,
@@ -313,17 +312,6 @@ where
                         LockMode::Shared,
                     )
                     .await?;
-                    // Grants are fixed at issue and removed only by this deletion, which holds
-                    // X on the `projects` row (data-integrity-and-concurrency.md). Read with a
-                    // locking read: the snapshot opened by the name lookup predates the wait
-                    // for that lock, during which a token issue may commit a grant (L7).
-                    let tokens = calls::lock_tokens_on_project::<B, R::TokenGrants>(
-                        central.token_grants(),
-                        &mut tx,
-                        project.id,
-                        LockMode::Shared,
-                    )
-                    .await?;
                     let mut audit = AuditWriter::for_caller(caller);
                     audit.central(
                         AuditAction::Delete,
@@ -337,9 +325,6 @@ where
                             role.id.get(),
                         );
                     }
-                    for token in &tokens {
-                        audit.central(AuditAction::Modify, PlatformAuditEntity::Token, token.get());
-                    }
                     audit
                         .finish(clock)
                         .write_central::<B, R::AuditLog>(&mut tx, central.audit_log())
@@ -352,8 +337,8 @@ where
             .await
     }
 
-    /// Step 3 of the deletion: deletes the `projects` row; the foreign keys cascade its roles
-    /// and token grants (FR-AUTH-020).
+    /// Step 3 of the deletion: deletes the `projects` row; the foreign key cascades its roles.
+    /// Tokens are unaffected: they carry no grant (FR-AUTH-008).
     async fn finish_deletion(&self, id: ProjectId) -> Result<(), BusinessError> {
         let central = &*self.central;
         TxRunner::<B, D>::new(&*self.source)
@@ -416,8 +401,8 @@ where
 
 /// Every active project `caller` can read, with the caller's role, in ascending id
 /// (security.md, Authorisation): for an administrator every project, otherwise those where
-/// the caller holds a role; for a token, further limited to its grants (FR-PRJ-001,
-/// FR-ACC-006, FR-ACC-007, FR-AUTH-008, FR-AUTH-022). `user` is the caller's `users` row.
+/// the caller holds a role; for a token, those where its user holds a role, administrators
+/// included (FR-PRJ-001, FR-PRJ-011, FR-ACC-006, FR-ACC-007, FR-AUTH-008, FR-AUTH-046). `user` is the caller's `users` row.
 pub(crate) async fn readable_projects<B, R>(
     central: &R,
     caller: &Caller,
@@ -439,13 +424,7 @@ where
             let kind = if caller.is_session() {
                 CallerKind::Session
             } else {
-                CallerKind::Token {
-                    grant: caller
-                        .grants()
-                        .iter()
-                        .find(|g| g.project == project.id)
-                        .map(|g| g.level),
-                }
+                CallerKind::Token
             };
             effective_permission(kind, user.is_admin(), role)
                 .can_read()

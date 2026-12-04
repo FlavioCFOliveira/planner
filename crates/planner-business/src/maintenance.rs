@@ -34,7 +34,7 @@ use planner_data::photo_store::{IPhotoStore, PhotoFileName};
 use planner_data::provisioner::IProjectProvisioner;
 use planner_data::repositories::ProjectFilter;
 use planner_data::source::IDataSource;
-use planner_domain::entities::Project;
+use planner_domain::entities::{Project, REPLACED_REFRESH_RETENTION};
 use planner_domain::enums::ProjectState;
 use planner_domain::time::UtcDateTime;
 use planner_domain::values::PhotoKey;
@@ -959,6 +959,33 @@ where
         Ok(())
     }
 
+    /// The login code and refresh credential purge: one `DELETE` of the login codes whose
+    /// `expiresdt` has passed and one of the replaced refresh credentials issued 30 days ago
+    /// or more (architecture.md, Periodic tasks; FR-AUTH-052, FR-AUTH-070). Idempotent.
+    async fn purge_login(&self) -> Result<(), BusinessError> {
+        let now = self.clock.now();
+        let codes = calls::delete_expired_codes::<B, R::AuthCodes>(self.central.auth_codes(), now)
+            .await
+            .map_err(from_op)?;
+        let issued_before = now
+            .get()
+            .checked_sub(REPLACED_REFRESH_RETENTION)
+            .and_then(UtcDateTime::from_whole_seconds)
+            .unwrap_or(now);
+        let credentials = calls::delete_replaced_refresh::<B, R::RefreshCredentials>(
+            self.central.refresh_credentials(),
+            issued_before,
+        )
+        .await
+        .map_err(from_op)?;
+        tracing::info!(
+            codes,
+            credentials,
+            "login code and refresh credential purge completed"
+        );
+        Ok(())
+    }
+
     /// The photo sweep: deletes every `<key>` or `<key>.tmp` file whose key is not a current
     /// `users.photo_key` and whose modification time is older than
     /// `PLANNER_PHOTO_DELETE_DELAY`; a file with another name is never listed, so never
@@ -1019,6 +1046,7 @@ where
         self.startup_steps().await?;
         // Step 7: the periodic parts, once.
         self.purge().await?;
+        self.purge_login().await?;
         self.sweep().await?;
         // Release pairs with the Acquire load of `readiness`.
         self.started.store(true, Ordering::Release);
@@ -1043,6 +1071,10 @@ where
 
     async fn purge_sessions(&self) -> Result<(), BusinessError> {
         self.purge().await
+    }
+
+    async fn purge_login_credentials(&self) -> Result<(), BusinessError> {
+        self.purge_login().await
     }
 
     async fn sweep_photos(&self) -> Result<(), BusinessError> {

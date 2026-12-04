@@ -5,6 +5,8 @@
 //! transaction, all with one `createddt` taken once from the business clock (L5). They are
 //! attributed to the acting user (BR-ACC-002, BR-AUTH-002) with the request's device: `GUI` for
 //! a session caller (FR-AUTH-015), the token's device id otherwise (BR-AUTH-001, FR-AUD-005).
+//! The one exception is the entries for tokens, which record the token's own `DEVICE-ID`
+//! whatever the request's origin ([`AuditWriter::token`]; FR-AUD-005, FR-AUD-016).
 //!
 //! An operation adds its entries with [`AuditWriter::central`] and [`AuditWriter::project`],
 //! then stamps them once with [`AuditWriter::finish`] and writes each log through its
@@ -19,18 +21,20 @@ use planner_domain::entities::NewAuditEntry;
 use planner_domain::enums::{AuditAction, PlatformAuditEntity, ProjectAuditEntity};
 use planner_domain::ids::UserId;
 use planner_domain::time::UtcDateTime;
-use planner_domain::values::{DeviceId, ProjectName};
+use planner_domain::values::{CliDeviceId, DeviceId, ProjectName};
 
 use crate::internal::clock::IClock;
 use crate::internal::constraints::{self, Table};
 use crate::internal::tx_runner::{OnTable, OpError};
 
-/// One entry before it is stamped: action, entity and its id.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// One entry before it is stamped: action, entity and its id, and the device of a token
+/// entry, which replaces the request's (FR-AUD-016).
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Pending<E> {
     action: AuditAction,
     entity: E,
     entityid: u32,
+    deviceid: Option<DeviceId>,
 }
 
 /// Collects the audit entries of one operation (L5).
@@ -69,6 +73,18 @@ impl AuditWriter {
             action,
             entity,
             entityid,
+            deviceid: None,
+        });
+    }
+
+    /// Adds a central entry for a token, `create` or `modify` `token`, recorded with the
+    /// token's own `DEVICE-ID` whatever the request's origin (FR-AUD-005, FR-AUD-016).
+    pub fn token(&mut self, action: AuditAction, token: u32, deviceid: &CliDeviceId) {
+        self.central.push(Pending {
+            action,
+            entity: PlatformAuditEntity::Token,
+            entityid: token,
+            deviceid: Some(DeviceId::Device(deviceid.clone())),
         });
     }
 
@@ -78,6 +94,7 @@ impl AuditWriter {
             action,
             entity,
             entityid,
+            deviceid: None,
         });
     }
 
@@ -115,7 +132,7 @@ fn stamp<E: Copy>(
             NewAuditEntry::new(
                 createddt,
                 user,
-                deviceid.clone(),
+                p.deviceid.as_ref().unwrap_or(deviceid).clone(),
                 p.action,
                 p.entity,
                 p.entityid,

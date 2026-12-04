@@ -10,25 +10,28 @@
 use planner_data::backend::IDataBackend;
 use planner_data::capabilities::CentralScope;
 use planner_data::error::DataError;
-use planner_data::page::{LockMode, Page};
+use planner_data::page::{LockMode, Page, PageRequest};
 use planner_data::repositories::{
-    BoardCardFilter, IBlockingRepository, IBoardCardRepository, IBoardRepository,
-    IProjectRepository, IProjectRoleRepository, IReleaseRepository, ISessionRepository,
-    ISprintRepository, ITokenGrantRepository, ITokenRepository, IUserRepository,
+    BoardCardFilter, IAuthCodeRepository, IBlockingRepository, IBoardCardRepository,
+    IBoardRepository, IProjectRepository, IProjectRoleRepository, IRefreshCredentialRepository,
+    IReleaseRepository, ISessionRepository, ISprintRepository, ITokenRepository, IUserRepository,
     IWorkItemRepository, IWorkItemTagRepository, WorkItemFilter, WorkItemOutline,
 };
 use planner_domain::entities::{
-    Board, BoardCard, NewUser, Project, ProjectRole, Release, Sprint, Token, User, WorkItem,
+    Board, BoardCard, NewUser, Project, ProjectRole, RefreshCredential, Release, Sprint, Token,
+    User, WorkItem,
 };
 use planner_domain::enums::ProjectState;
 use planner_domain::ids::{
     BoardColumnId, BoardId, ProjectId, ReleaseId, SprintId, TagId, TokenId, UserId, WorkItemId,
 };
 use planner_domain::time::UtcDateTime;
-use planner_domain::values::{IdpSubject, PhotoKey, ProjectName, SessionIdHash, TokenSecretHash};
+use planner_domain::values::{
+    CliDeviceId, CredentialHash, IdpSubject, PhotoKey, ProjectName, SessionIdHash,
+};
 
 use crate::internal::plumbing::central::{
-    project_roles, projects, sessions, token_grants, tokens, users,
+    auth_codes, project_roles, projects, refresh_credentials, sessions, tokens, users,
 };
 use crate::internal::plumbing::project::{
     blockings, board_cards, boards, releases, sprints, work_item_tags, work_items,
@@ -562,37 +565,15 @@ where
     }
 }
 
-/// `ITokenGrantRepository::lock_tokens_on_project` (FR-AUD-014; L7).
+/// `ITokenRepository::find_by_access_hash`, plain read (security.md, Request
+/// authentication, Validation).
 #[expect(
     clippy::manual_async_fn,
     reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
 )]
-pub fn lock_tokens_on_project<'a, B, R>(
+pub fn token_by_access_hash<'a, B, R>(
     repository: &'a R,
-    tx: &'a mut B::Tx<'_>,
-    project: ProjectId,
-    mode: LockMode,
-) -> impl Future<Output = Result<Vec<TokenId>, OpError>> + Send + 'a
-where
-    B: IDataBackend,
-    R: ITokenGrantRepository<B> + Sync,
-{
-    async move {
-        repository
-            .lock_tokens_on_project(tx, project, mode)
-            .await
-            .on(token_grants::TABLE)
-    }
-}
-
-/// `ITokenRepository::find_by_secret_hash`, plain read (security.md, CLI tokens, Validation).
-#[expect(
-    clippy::manual_async_fn,
-    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
-)]
-pub fn token_by_secret_hash<'a, B, R>(
-    repository: &'a R,
-    hash: &'a TokenSecretHash,
+    hash: &'a CredentialHash,
 ) -> impl Future<Output = Result<Option<Token>, OpError>> + Send + 'a
 where
     B: IDataBackend,
@@ -600,9 +581,121 @@ where
 {
     async move {
         repository
-            .find_by_secret_hash(None, hash)
+            .find_by_access_hash(None, hash)
             .await
             .on(tokens::TABLE)
+    }
+}
+
+/// `ITokenRepository::list_active_of_user`, plain read (FR-AUTH-044).
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn active_tokens_of_user<'a, B, R>(
+    repository: &'a R,
+    user: UserId,
+    now: UtcDateTime,
+    page: &'a PageRequest<TokenId>,
+) -> impl Future<Output = Result<Page<Token, TokenId>, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: ITokenRepository<B> + Sync,
+{
+    async move {
+        repository
+            .list_active_of_user(None, user, now, page)
+            .await
+            .on(tokens::TABLE)
+    }
+}
+
+/// `ITokenRepository::lock_active_logins_on_device` in `tx` (FR-AUTH-048).
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn lock_logins_on_device<'a, B, R>(
+    repository: &'a R,
+    tx: &'a mut B::Tx<'_>,
+    user: UserId,
+    deviceid: &'a CliDeviceId,
+    now: UtcDateTime,
+) -> impl Future<Output = Result<Vec<Token>, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: ITokenRepository<B> + Sync,
+{
+    async move {
+        repository
+            .lock_active_logins_on_device(tx, user, deviceid, now)
+            .await
+            .on(tokens::TABLE)
+    }
+}
+
+/// `IRefreshCredentialRepository::find_by_secret_hash`, plain read in `tx` (security.md,
+/// Refresh; Code exchange, step 3).
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn refresh_by_secret_hash<'a, B, R>(
+    repository: &'a R,
+    tx: &'a mut B::Tx<'_>,
+    hash: &'a CredentialHash,
+) -> impl Future<Output = Result<Option<RefreshCredential>, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: IRefreshCredentialRepository<B> + Sync,
+{
+    async move {
+        repository
+            .find_by_secret_hash(Some(tx), hash)
+            .await
+            .on(refresh_credentials::TABLE)
+    }
+}
+
+/// `IRefreshCredentialRepository::delete_replaced_until`, autocommit (FR-AUTH-070).
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn delete_replaced_refresh<B, R>(
+    repository: &R,
+    issued_until: UtcDateTime,
+) -> impl Future<Output = Result<u64, OpError>> + Send + '_
+where
+    B: IDataBackend,
+    R: IRefreshCredentialRepository<B> + Sync,
+{
+    async move {
+        repository
+            .delete_replaced_until(None, issued_until)
+            .await
+            .on(refresh_credentials::TABLE)
+    }
+}
+
+/// `IAuthCodeRepository::delete_expired`, autocommit (FR-AUTH-052).
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn delete_expired_codes<B, R>(
+    repository: &R,
+    now: UtcDateTime,
+) -> impl Future<Output = Result<u64, OpError>> + Send + '_
+where
+    B: IDataBackend,
+    R: IAuthCodeRepository<B> + Sync,
+{
+    async move {
+        repository
+            .delete_expired(None, now)
+            .await
+            .on(auth_codes::TABLE)
     }
 }
 
@@ -615,7 +708,7 @@ pub fn revoke_tokens_of_user<'a, B, R>(
     repository: &'a R,
     tx: &'a mut B::Tx<'_>,
     user: UserId,
-) -> impl Future<Output = Result<Vec<TokenId>, OpError>> + Send + 'a
+) -> impl Future<Output = Result<Vec<(TokenId, CliDeviceId)>, OpError>> + Send + 'a
 where
     B: IDataBackend,
     R: ITokenRepository<B> + Sync,
