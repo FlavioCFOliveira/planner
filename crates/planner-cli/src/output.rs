@@ -159,10 +159,24 @@ pub fn print_json<T: Serialize>(value: &T) -> Result<Exit, CliError> {
 
 /// Writes a response body unchanged (but scrubbed) and a newline to stdout; an empty body is
 /// written as `{}` (cli.md, Output: 204 with no body).
+///
+/// A reader that closed the pipe (`planner … | head -1`) is not a failure: the rest of the
+/// output is dropped quietly, with no problem on stderr.
 pub fn print_body(body: &[u8]) -> Result<(), CliError> {
     let body = if body.is_empty() { b"{}" } else { body };
-    write_line(&mut io::stdout().lock(), body)
-        .map_err(|e| CliError::new(ErrorCode::IoError, format!("cannot write to stdout: {e}")))
+    stdout_result(write_line(&mut io::stdout().lock(), body))
+}
+
+/// Maps a stdout write outcome: a closed pipe is a quiet success, any other error `IO_ERROR`.
+fn stdout_result(result: io::Result<()>) -> Result<(), CliError> {
+    match result {
+        Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        Err(e) => Err(CliError::new(
+            ErrorCode::IoError,
+            format!("cannot write to stdout: {e}"),
+        )),
+        Ok(()) => Ok(()),
+    }
 }
 
 /// Writes a JSON object unchanged (but scrubbed) and a newline to stderr.
@@ -251,12 +265,10 @@ pub fn emit_clap_error(err: &clap::Error) -> Exit {
             print_json(&serde_json::json!({ "version": env!("CARGO_PKG_VERSION") }))
                 .unwrap_or_else(|e| emit_error(&e))
         }
-        ErrorKind::DisplayHelp => match err.print() {
+        // A closed stdout pipe (`planner --help | head -1`) exits quietly.
+        ErrorKind::DisplayHelp => match stdout_result(err.print()) {
             Ok(()) => Exit::Success,
-            Err(e) => emit_error(&CliError::new(
-                ErrorCode::IoError,
-                format!("cannot write to stdout: {e}"),
-            )),
+            Err(e) => emit_error(&e),
         },
         // A command group invoked without its verb: clap renders the whole help as the
         // "error", which is not one human sentence.
@@ -523,6 +535,15 @@ mod tests {
             "{\"detail\":\"unexpected argument '[REDACTED]' and [REDACTED]\"}"
         );
         serde_json::from_str::<serde_json::Value>(text).expect("still JSON");
+    }
+
+    #[test]
+    fn broken_pipe_on_stdout_is_quiet() {
+        let broken = io::Error::from(io::ErrorKind::BrokenPipe);
+        assert!(stdout_result(Err(broken)).is_ok());
+        let other = io::Error::from(io::ErrorKind::PermissionDenied);
+        let err = stdout_result(Err(other)).expect_err("other errors fail");
+        assert_eq!(err.code(), ErrorCode::IoError);
     }
 
     #[test]
