@@ -68,7 +68,7 @@ This file defines who uses planner and what each actor may do. How users are ide
 | Search active users outside any project, to pick a new project's initial `owner` (FR-ACC-021) | No | No | No | Yes |
 | Edit the project description (setting) | No | No | Yes | Yes |
 | Edit one's own profile (WEBSITE only) | Yes | Yes | Yes | Yes |
-| Log in from the CLI; list and revoke one's own tokens ([cli-authentication.md](cli-authentication.md)) | Yes | Yes | Yes | Yes |
+| Log in from the CLI; create setup tokens; list and revoke one's own tokens ([cli-authentication.md](cli-authentication.md)) | Yes | Yes | Yes | Yes |
 | Edit another user's profile (WEBSITE only) | No | No | No | Yes |
 | Create and delete projects | No | No | No | Yes |
 | Manage users and administrator status; read the central audit log | No | No | No | Yes |

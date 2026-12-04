@@ -11,7 +11,7 @@ Terms are listed alphabetically. Each term is used with this meaning throughout 
 
 ### Access credential
 
-The short-lived part of a token, valid for 1 hour, that the CLI presents with every request to the WEB API. See [cli-authentication.md](cli-authentication.md#tokens-and-credentials).
+The part of a token that the CLI presents with every request to the WEB API: valid for 8 hours in a login token, and for 1 year in a setup token, which has no other credential. See [cli-authentication.md](cli-authentication.md#tokens-and-credentials).
 
 ### AI agent
 
@@ -119,7 +119,7 @@ A project view that arranges Work Items in columns, behaving like GitLab issue b
 
 ### Login code
 
-The code the WEBSITE displays after the user authorises a login started on a device without a usable browser; the user pastes it into the CLI to complete the login. See [cli-authentication.md](cli-authentication.md#login).
+The value the WEBSITE displays, with a means to copy it, after the user authorises a login whose authorisation is not handed back automatically. It combines the code with the identification of the login it answers; it completes at most one login and is valid for 10 minutes. The user pastes it on the standard input of `planner auth login`, or gives it to a separate invocation of the CLI. See [cli-authentication.md](cli-authentication.md#login).
 
 ### Open
 
@@ -189,6 +189,10 @@ A fixed set of permissions a user holds in a project: `owner`, `member` or `view
 
 A tag with a name and a sub-value, written `name::value`.
 
+### Setup token
+
+A token of kind `setup-token`, created by `planner auth setup-token` through the same browser login as a login token, for continuous integration and other automation. It is a single access credential valid for 1 year, with no refresh credential, shown once and supplied to the CLI through an environment variable. See [cli-authentication.md](cli-authentication.md#setup-tokens).
+
 ### Simple tag
 
 A tag with a name only.
@@ -211,7 +215,7 @@ A Work Item type: the technical breakdown of a User Story, Defect, Refactoring o
 
 ### Token
 
-The authorisation that a user's login from the CLI, or from another WEB API client, creates for one device, bound to its `DEVICE-ID`. It is made of an access credential and a refresh credential, and gives exactly the user's access in every project where the user holds a role, at the time of each request. Tokens are created only by logging in, and are listed and revoked on the WEBSITE. See [cli-authentication.md](cli-authentication.md).
+The authorisation that a user's login from the CLI, or from another WEB API client, creates for one device, bound to its `DEVICE-ID`. It is of one of two kinds: a login token, created by `planner auth login` and made of an access credential and a refresh credential, or a setup token. Either kind gives exactly the user's access in every project where the user holds a role, at the time of each request. Tokens are created only through the CLI's browser login, and are listed and revoked on the WEBSITE. See [cli-authentication.md](cli-authentication.md).
 
 ### UTC
 
