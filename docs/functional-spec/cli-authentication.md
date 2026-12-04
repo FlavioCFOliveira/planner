@@ -13,7 +13,7 @@ The user logs in from the CLI. The CLI opens the user's browser on the WEBSITE; 
 
 A login creates a token for the user, bound to the device the CLI runs on, identified by its `DEVICE-ID`. A token is made of a short-lived access credential, which the CLI presents with every request, and a refresh credential, which the CLI uses on its own to obtain new access credentials. A token gives exactly the access its user has, at the time of each request, in every project where the user holds a role; it carries no per-project grants. Tokens are created only by logging in; the WEBSITE lists and revokes them, and logging out of the CLI revokes the CLI's current token. The `DEVICE-ID` also records the origin of every change in the audit log.
 
-These rules were decided by the user on 2026-12-04, together with the answers to the open questions they raised (former OQ-096 to OQ-106), replacing tokens issued on the WEBSITE with per-project grants and an expiry chosen at issue. Withdrawn requirements are kept, marked deprecated, under [Deprecated requirements](#deprecated-requirements).
+These rules were decided by the user on 2026-12-04, together with the answers to the open questions they raised (former OQ-096 to OQ-107), replacing tokens issued on the WEBSITE with per-project grants and an expiry chosen at issue. Withdrawn requirements are kept, marked deprecated, under [Deprecated requirements](#deprecated-requirements).
 
 ## Functional Requirements
 
@@ -29,7 +29,7 @@ These rules were decided by the user on 2026-12-04, together with the answers to
 - FR-AUTH-050: The CLI SHALL accept an explicit option of `planner auth login` that forces the pasted-code mode (FR-AUTH-034) even where a browser is usable.
 - FR-AUTH-051: In the pasted-code mode, the login SHALL take two non-interactive invocations of the CLI: the first SHALL print the address of the consent page and end without waiting for any input; a second invocation, given the login code, SHALL complete the login. Neither invocation SHALL prompt for input. The CLI SHALL keep the pending login on the device between the two invocations. The names of the commands and options are left to the technical specification.
 - FR-AUTH-052: A login code SHALL complete at most one login, and SHALL be valid for 10 minutes from the moment the WEBSITE displays it. IF a login code that has already completed a login, or that was displayed 10 minutes ago or more, is given to the CLI, THEN the system SHALL refuse the login and create no token.
-- FR-AUTH-048: WHEN a login completes on a device whose CLI already holds a token, the CLI SHALL replace that token with the new one, and the system SHALL revoke every other active token of the same user bound to the same `DEVICE-ID`.
+- FR-AUTH-048: WHEN a login completes on a device whose CLI already holds a token, the CLI SHALL replace that token with the new one, and the system SHALL revoke the replaced token, whoever its user is, and every other active token of the user who logged in that is bound to the same `DEVICE-ID`. No token is thereby left active without a CLI holding it. Leaving the replaced token of another user active, and refusing the login until `planner auth logout`, were considered and rejected by the user on 2026-12-04.
 
 ### Tokens and credentials
 
@@ -121,7 +121,7 @@ The following identifiers are withdrawn and kept so that they are never reused.
   3. The WEBSITE shows the consent page with the `DEVICE-ID`, the user's name to display and the statement of the access granted (FR-AUTH-032).
   4. The user authorises the CLI.
   5. The system creates a token bound to the `DEVICE-ID`, and the WEBSITE hands the authorisation back to the CLI automatically (FR-AUTH-033).
-  6. The CLI keeps the token on the device, replacing any token it held, and reports that the login succeeded; the system revokes the user's other active tokens bound to the same `DEVICE-ID` (FR-AUTH-048).
+  6. The CLI keeps the token on the device, replacing any token it held, and reports that the login succeeded; the system revokes the replaced token, whoever its user is, and the user's other active tokens bound to the same `DEVICE-ID` (FR-AUTH-048).
 - Alternate flows:
   - 3a. The user is not signed in to the WEBSITE: the WEBSITE has the user sign in through the Identity Provider, then shows the consent page (FR-AUTH-031).
   - 2a. The CLI detects no usable browser, or the pasted-code mode is forced (FR-AUTH-050): the CLI prints the address of the consent page and ends; the user opens it in a browser on any device and authorises the CLI; the WEBSITE displays a login code; within 10 minutes, the user gives the code to a second invocation of the CLI, which completes the login (FR-AUTH-034, FR-AUTH-051, FR-AUTH-052).
@@ -167,6 +167,7 @@ Acceptance criteria:
 - Given a login code that has already completed a login, when it is given to the CLI again, then the login is refused and no token is created.
 - Given a login code displayed at 10:00 UTC, when it is given to the CLI at 10:09 UTC, then the login completes; when it is given at 10:10 UTC or later, then the login is refused and no token is created.
 - Given user `u` whose CLI on device `A` holds token `T1`, and another active token `T2` of `u` also bound to `A`, when `u` logs in again on that device, then the CLI holds the new token only, and `T1` and `T2` are revoked; `u`'s tokens bound to other devices are unchanged.
+- Given a CLI on device `A` holding an active token `T1` of user `u`, when user `v` logs in on that device, then the CLI holds `v`'s new token only, `T1` is revoked and no longer appears in `u`'s token list, and an entry for the revocation of `T1`, with `deviceid` `A`, is appended to the central audit log (FR-AUD-016).
 - Given a user with 50 active tokens, when they log in from another device, then the login succeeds.
 - Given a login in progress, when the user refuses on the consent page, then no token is created, no login code is displayed, and the CLI that receives the refusal reports that the login was refused.
 - Given a deactivated user, when they try to log in from the CLI, then the login fails and no token is created.
@@ -217,6 +218,3 @@ A token has no permission field: its permissions are the user's roles at the tim
 
 [Token](glossary.md#token), [Access credential](glossary.md#access-credential), [Refresh credential](glossary.md#refresh-credential), [Consent page](glossary.md#consent-page), [Login code](glossary.md#login-code), [`DEVICE-ID`](glossary.md#device-id), [Role](glossary.md#role), [Display name](glossary.md#display-name).
 
-## Open Questions
-
-OQ-107 in [open-questions.md](open-questions.md).

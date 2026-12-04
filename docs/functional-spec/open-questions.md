@@ -9,18 +9,11 @@ related: [README.md]
 
 ## Overview
 
-Each item is a gap or ambiguity that is not resolved; nothing here is a decision. When the user decides an item, the decision is written into the affected file and the item is removed from this list. Identifiers are never reused: OQ-001 to OQ-091 were all resolved on 2026-11-23 and removed; OQ-092 was resolved on 2026-12-01 and removed; OQ-093, OQ-094 and OQ-095 were resolved on 2026-12-03 and removed; OQ-096 to OQ-106 were resolved on 2026-12-04 and removed (see [Resolved on 2026-12-04](#resolved-on-2026-12-04)).
+Each item is a gap or ambiguity that is not resolved; nothing here is a decision. When the user decides an item, the decision is written into the affected file and the item is removed from this list. Identifiers are never reused: OQ-001 to OQ-091 were all resolved on 2026-11-23 and removed; OQ-092 was resolved on 2026-12-01 and removed; OQ-093, OQ-094 and OQ-095 were resolved on 2026-12-03 and removed; OQ-096 to OQ-107 were resolved on 2026-12-04 and removed (see [Resolved on 2026-12-04](#resolved-on-2026-12-04)).
 
 ## Open items
 
-### OQ-107: A new login on a device whose token belongs to another user
-
-- Source: [cli-authentication.md](cli-authentication.md) FR-AUTH-048, FR-AUTH-043; [audit-log.md](audit-log.md) FR-AUD-016.
-- Gap: FR-AUTH-048, decided on 2026-12-04, has a new login replace the token the CLI holds and revoke the other active tokens of the same user bound to the same `DEVICE-ID`. When the token the CLI holds belongs to a different user, it is replaced on the device but is not among the new user's tokens, so nothing revokes it: it stays active, held by no CLI, until it expires or its owner revokes it on the WEBSITE.
-- Options:
-  1. (Recommended) The system also revokes the replaced token, whatever its user. Trade-off: no token is left active without a CLI to use or log out of it; one user's login ends another user's token on that device, which that user then sees disappear from their list.
-  2. The replaced token stays active until it expires or its owner revokes it. Trade-off: one user's action never touches another user's token; leaves an orphan token for up to 30 days.
-  3. The CLI refuses the login while it holds another user's active token, and asks for `planner auth logout` first. Trade-off: explicit and touches no one's token silently; adds a step, which an AI agent must handle.
+None.
 
 ## Resolved on 2026-12-04
 
@@ -37,3 +30,4 @@ Each answer was decided by the user on 2026-12-04 and is written into the files 
 - OQ-104: logout always removes the token from the device, and reports whether the server revoked it (FR-AUTH-042).
 - OQ-105: presenting a refresh credential that was already replaced revokes the whole token (FR-AUTH-053).
 - OQ-106: the central audit log records the creation of a token by a login, its revocation by logout and its revocation by other means, with the token's `DEVICE-ID`; refreshes are not recorded. Recording refreshes too, and recording creation and revocation only, were rejected ([audit-log.md](audit-log.md) FR-AUD-005, FR-AUD-007, FR-AUD-016).
+- OQ-107: a new login also revokes the replaced token, whoever its user is, so no token is left orphaned; the entry for that revocation is recorded in the central audit log with the token's `DEVICE-ID`. Leaving it active, and refusing the login until logout, were rejected (FR-AUTH-048; [audit-log.md](audit-log.md) FR-AUD-016).
