@@ -48,6 +48,12 @@ pub enum Command {
     /// Project tags, simple or scoped (`name::value`).
     #[command(subcommand)]
     Tag(tag::TagCommand),
+    /// Sprints: planned, active, closed.
+    #[command(subcommand)]
+    Sprint(sprint::SprintCommand),
+    /// Releases: unreleased until their release date is set.
+    #[command(subcommand)]
+    Release(release::ReleaseCommand),
     /// The DEVICE-ID of this device.
     #[command(name = "device-id", subcommand)]
     DeviceId(device_id::DeviceIdCommand),
@@ -61,6 +67,8 @@ pub fn run(command: Command) -> Result<Exit, CliError> {
         Command::Wi(verb) => wi::run(verb, &Context::load()?),
         Command::Comment(verb) => comment::run(verb, &Context::load()?),
         Command::Tag(verb) => tag::run(verb, &Context::load()?),
+        Command::Sprint(verb) => sprint::run(verb, &Context::load()?),
+        Command::Release(verb) => release::run(verb, &Context::load()?),
         Command::DeviceId(verb) => device_id::run(&verb, &Context::load()?),
     }
 }
