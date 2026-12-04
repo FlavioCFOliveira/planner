@@ -54,6 +54,15 @@ pub enum Command {
     /// Releases: unreleased until their release date is set.
     #[command(subcommand)]
     Release(release::ReleaseCommand),
+    /// Kanban boards: columns, cards, moves and card order.
+    #[command(subcommand)]
+    Board(board::BoardCommand),
+    /// The Gantt chart of the project's Work Items.
+    #[command(subcommand)]
+    Gantt(gantt::GanttCommand),
+    /// The project audit log.
+    #[command(subcommand)]
+    Audit(audit::AuditCommand),
     /// The DEVICE-ID of this device.
     #[command(name = "device-id", subcommand)]
     DeviceId(device_id::DeviceIdCommand),
@@ -69,6 +78,9 @@ pub fn run(command: Command) -> Result<Exit, CliError> {
         Command::Tag(verb) => tag::run(verb, &Context::load()?),
         Command::Sprint(verb) => sprint::run(verb, &Context::load()?),
         Command::Release(verb) => release::run(verb, &Context::load()?),
+        Command::Board(verb) => board::run(verb, &Context::load()?),
+        Command::Gantt(verb) => gantt::run(verb, &Context::load()?),
+        Command::Audit(verb) => audit::run(verb, &Context::load()?),
         Command::DeviceId(verb) => device_id::run(&verb, &Context::load()?),
     }
 }
