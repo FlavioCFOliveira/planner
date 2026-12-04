@@ -3,7 +3,7 @@ source: crates/planner-web/tests/templates.rs
 expression: "html::normalise(&out)"
 ---
 <div class="alert alert-danger alert-dismissible" role="alert" data-status="400" data-code="VALIDATION_FAILED" data-requirement="FR-SPR-017">
-<div class="alert-icon"><svg class="icon alert-icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-circle"/></svg></div>
+<div class="alert-icon"><span class="icon ti ti-alert-circle alert-icon" aria-hidden="true"></span></div>
 <div>
 <h3 class="alert-heading">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</h3>
 <div class="alert-description">

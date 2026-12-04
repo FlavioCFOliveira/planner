@@ -1,7 +1,8 @@
 /* planner WEBSITE stylesheet, loaded after tabler.min.css (architecture.md A15, WEBSITE
    presentation). It holds only what Tabler 1.8.0 does not provide: the htmx indicator rules
    (htmx includeIndicatorCSS:false, security.md SE7), text that keeps its line breaks, the board
-   columns and SortableJS states, the Gantt chart SVG, and the overrides of Tabler's data: icons.
+   columns and SortableJS states, the Gantt chart SVG, the template icons, and the overrides of
+   Tabler's data: icons.
    Colours come from Tabler's custom properties, so the dark colour mode applies (A16). */
 
 /* ---- htmx indicators (SE7: htmx's injected stylesheet is disabled) -------------------- */
@@ -233,6 +234,136 @@
 
 .planner-tree-progress .progress {
   width: 5rem;
+}
+
+/* ---- Template icons: CSS masks over Tabler Icons files ----------------------------------
+   architecture.md, Template icons (A15). Macro icon renders a span with the classes
+   "icon ti ti-<name>"; Tabler's .icon and its context rules give the box size and the colour,
+   and the mask draws the copy of the @tabler/icons 3.55.0 outline file (stroke 1.5) in the
+   text colour. build.rs rewrites each URL path below assets/ to the asset's /static/ URL and
+   fails the build on a path that names no embedded asset. One .ti-<name> rule per icon in use;
+   a new icon needs its file and its rule. */
+
+.ti {
+  background-color: currentColor;
+  mask-repeat: no-repeat;
+  mask-position: center;
+  mask-size: contain;
+}
+
+/* Tabler's .nav-link-icon svg rule, for the span. */
+.nav-link-icon .icon {
+  display: block;
+  height: 100%;
+  margin-inline: auto;
+}
+
+.ti-alert-circle {
+  mask-image: url("vendor/tabler-icons/icon-alert-circle.svg");
+}
+
+.ti-alert-triangle {
+  mask-image: url("vendor/tabler-icons/icon-alert-triangle.svg");
+}
+
+.ti-arrow-left {
+  mask-image: url("vendor/tabler-icons/icon-arrow-left.svg");
+}
+
+.ti-chart-bar {
+  mask-image: url("vendor/tabler-icons/icon-chart-bar.svg");
+}
+
+.ti-check {
+  mask-image: url("vendor/tabler-icons/icon-check.svg");
+}
+
+.ti-filter {
+  mask-image: url("vendor/tabler-icons/icon-filter.svg");
+}
+
+.ti-folders {
+  mask-image: url("vendor/tabler-icons/icon-folders.svg");
+}
+
+.ti-history {
+  mask-image: url("vendor/tabler-icons/icon-history.svg");
+}
+
+.ti-home {
+  mask-image: url("vendor/tabler-icons/icon-home.svg");
+}
+
+.ti-key {
+  mask-image: url("vendor/tabler-icons/icon-key.svg");
+}
+
+.ti-layout-kanban {
+  mask-image: url("vendor/tabler-icons/icon-layout-kanban.svg");
+}
+
+.ti-list-details {
+  mask-image: url("vendor/tabler-icons/icon-list-details.svg");
+}
+
+.ti-logout {
+  mask-image: url("vendor/tabler-icons/icon-logout.svg");
+}
+
+.ti-message-plus {
+  mask-image: url("vendor/tabler-icons/icon-message-plus.svg");
+}
+
+.ti-package {
+  mask-image: url("vendor/tabler-icons/icon-package.svg");
+}
+
+.ti-pencil {
+  mask-image: url("vendor/tabler-icons/icon-pencil.svg");
+}
+
+.ti-player-play {
+  mask-image: url("vendor/tabler-icons/icon-player-play.svg");
+}
+
+.ti-plus {
+  mask-image: url("vendor/tabler-icons/icon-plus.svg");
+}
+
+.ti-refresh {
+  mask-image: url("vendor/tabler-icons/icon-refresh.svg");
+}
+
+.ti-rocket {
+  mask-image: url("vendor/tabler-icons/icon-rocket.svg");
+}
+
+.ti-run {
+  mask-image: url("vendor/tabler-icons/icon-run.svg");
+}
+
+.ti-settings {
+  mask-image: url("vendor/tabler-icons/icon-settings.svg");
+}
+
+.ti-shield-lock {
+  mask-image: url("vendor/tabler-icons/icon-shield-lock.svg");
+}
+
+.ti-tags {
+  mask-image: url("vendor/tabler-icons/icon-tags.svg");
+}
+
+.ti-upload {
+  mask-image: url("vendor/tabler-icons/icon-upload.svg");
+}
+
+.ti-user {
+  mask-image: url("vendor/tabler-icons/icon-user.svg");
+}
+
+.ti-users {
+  mask-image: url("vendor/tabler-icons/icon-users.svg");
 }
 
 /* ---- Tabler data: icon overrides ------------------------------------------------------

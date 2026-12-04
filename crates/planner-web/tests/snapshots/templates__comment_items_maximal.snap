@@ -9,7 +9,7 @@ expression: "html::normalise(&out)"
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-comment-1-title">Delete this comment?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-comment-1-title">Delete this comment?</h3>
 <div class="text-secondary">The comment is deleted.</div>
 </div>
 <div class="modal-footer">
@@ -32,7 +32,7 @@ Second line of a long description.</div>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-comment-2-title">Delete this comment?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-comment-2-title">Delete this comment?</h3>
 <div class="text-secondary">The comment is deleted.</div>
 </div>
 <div class="modal-footer">
@@ -55,7 +55,7 @@ Second line of a long description.</div>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-comment-3-title">Delete this comment?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-comment-3-title">Delete this comment?</h3>
 <div class="text-secondary">The comment is deleted.</div>
 </div>
 <div class="modal-footer">
@@ -78,7 +78,7 @@ Second line of a long description.</div>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-comment-4-title">Delete this comment?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-comment-4-title">Delete this comment?</h3>
 <div class="text-secondary">The comment is deleted.</div>
 </div>
 <div class="modal-footer">
@@ -101,7 +101,7 @@ Second line of a long description.</div>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-comment-5-title">Delete this comment?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-comment-5-title">Delete this comment?</h3>
 <div class="text-secondary">The comment is deleted.</div>
 </div>
 <div class="modal-footer">
@@ -124,7 +124,7 @@ Second line of a long description.</div>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-comment-6-title">Delete this comment?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-comment-6-title">Delete this comment?</h3>
 <div class="text-secondary">The comment is deleted.</div>
 </div>
 <div class="modal-footer">
@@ -147,7 +147,7 @@ Second line of a long description.</div>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-comment-7-title">Delete this comment?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-comment-7-title">Delete this comment?</h3>
 <div class="text-secondary">The comment is deleted.</div>
 </div>
 <div class="modal-footer">
@@ -170,7 +170,7 @@ Second line of a long description.</div>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-comment-8-title">Delete this comment?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-comment-8-title">Delete this comment?</h3>
 <div class="text-secondary">The comment is deleted.</div>
 </div>
 <div class="modal-footer">
@@ -193,7 +193,7 @@ Second line of a long description.</div>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-comment-9-title">Delete this comment?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-comment-9-title">Delete this comment?</h3>
 <div class="text-secondary">The comment is deleted.</div>
 </div>
 <div class="modal-footer">
@@ -216,7 +216,7 @@ Second line of a long description.</div>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-comment-10-title">Delete this comment?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-comment-10-title">Delete this comment?</h3>
 <div class="text-secondary">The comment is deleted.</div>
 </div>
 <div class="modal-footer">
@@ -239,7 +239,7 @@ Second line of a long description.</div>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-comment-11-title">Delete this comment?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-comment-11-title">Delete this comment?</h3>
 <div class="text-secondary">The comment is deleted.</div>
 </div>
 <div class="modal-footer">
@@ -262,7 +262,7 @@ Second line of a long description.</div>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-comment-12-title">Delete this comment?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-comment-12-title">Delete this comment?</h3>
 <div class="text-secondary">The comment is deleted.</div>
 </div>
 <div class="modal-footer">
@@ -285,7 +285,7 @@ Second line of a long description.</div>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-comment-13-title">Delete this comment?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-comment-13-title">Delete this comment?</h3>
 <div class="text-secondary">The comment is deleted.</div>
 </div>
 <div class="modal-footer">
@@ -308,7 +308,7 @@ Second line of a long description.</div>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-comment-14-title">Delete this comment?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-comment-14-title">Delete this comment?</h3>
 <div class="text-secondary">The comment is deleted.</div>
 </div>
 <div class="modal-footer">
@@ -331,7 +331,7 @@ Second line of a long description.</div>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-comment-15-title">Delete this comment?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-comment-15-title">Delete this comment?</h3>
 <div class="text-secondary">The comment is deleted.</div>
 </div>
 <div class="modal-footer">

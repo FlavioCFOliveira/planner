@@ -1,9 +1,11 @@
 {#- Shared macros of the WEBSITE templates (Tabler 1.8.0 markup, architecture.md A15). -#}
 
-{#- A Tabler Icons sprite icon (architecture.md, WEBSITE presentation, Icons): `name` without
-    the `tabler-` prefix; `class` holds the extra classes, empty for none. -#}
+{#- A Tabler Icons icon, drawn as a CSS mask (architecture.md, Template icons): `name` is the
+    Tabler Icons name, which needs its `.ti-{name}` rule in `planner.css` and its file
+    `assets/vendor/tabler-icons/icon-{name}.svg`; `class` holds the extra classes, empty for
+    none. -#}
 {%- macro icon(name, class) -%}
-<svg class="icon{% if !class.is_empty() +%} {{+ class }}{% endif %}" aria-hidden="true" focusable="false"><use xlink:href="{{ crate::templates::sprite() }}#tabler-{{ name }}"/></svg>
+<span class="icon ti ti-{{ name }}{% if !class.is_empty() +%} {{+ class }}{% endif %}" aria-hidden="true"></span>
 {%- endmacro -%}
 
 {#- A user: the name to display, or `User #<id>` when it is absent (LA32, FR-IDN-030). -#}

@@ -8,14 +8,14 @@ expression: "html::normalise(&out)"
 </div>
 <div class="card-body">
 <div class="row align-items-center g-3">
-<div class="col-auto"><span class="avatar avatar-xl"><svg class="icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-user"/></svg></span></div>
+<div class="col-auto"><span class="avatar avatar-xl"><span class="icon ti ti-user" aria-hidden="true"></span></span></div>
 <div class="col">
 <form novalidate hx-put="/profile/photo" enctype="multipart/form-data" hx-target="closest .photo" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <label class="form-label" for="photo-file-1">New photo</label>
 <div class="input-group">
 <input type="file" class="form-control" id="photo-file-1" name="photo">
-<button type="submit" class="btn"><svg class="icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-upload"/></svg>Upload</button>
+<button type="submit" class="btn"><span class="icon ti ti-upload" aria-hidden="true"></span>Upload</button>
 </div>
 </form>
 </div></div><p class="text-secondary mt-3 mb-0">No photo</p></div>

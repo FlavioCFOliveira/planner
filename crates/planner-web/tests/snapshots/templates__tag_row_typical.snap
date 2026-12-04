@@ -15,7 +15,7 @@ expression: "html::normalise(&out)"
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-tag-2-title">Delete this tag?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-tag-2-title">Delete this tag?</h3>
 <div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div>
 </div>
 <div class="modal-footer">

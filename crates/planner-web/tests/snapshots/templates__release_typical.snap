@@ -13,7 +13,7 @@ expression: "html::normalise(&out)"
 <div class="input-group input-group-sm flex-nowrap">
 <label class="input-group-text" for="release-date-1">Release date</label>
 <input type="date" class="form-control" id="release-date-1" name="releaseddt" required>
-<button type="submit" class="btn btn-primary"><svg class="icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-rocket"/></svg>Release</button>
+<button type="submit" class="btn btn-primary"><span class="icon ti ti-rocket" aria-hidden="true"></span>Release</button>
 </div>
 </form><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-release-1">Delete</button>
 <div class="modal modal-blur fade" id="delete-release-1" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-release-1-title" aria-hidden="true">
@@ -21,7 +21,7 @@ expression: "html::normalise(&out)"
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-release-1-title">Delete this Release?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-release-1-title">Delete this Release?</h3>
 <div class="text-secondary">The Release is deleted.</div>
 </div>
 <div class="modal-footer">

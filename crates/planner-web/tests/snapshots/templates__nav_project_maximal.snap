@@ -3,29 +3,29 @@ source: crates/planner-web/tests/templates.rs
 expression: "html::normalise(&out)"
 ---
 <li class="nav-item">
-<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z"><span class="nav-link-icon"><svg class="icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-home"/></svg></span><span class="nav-link-title">Overview</span></a>
+<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z"><span class="nav-link-icon"><span class="icon ti ti-home" aria-hidden="true"></span></span><span class="nav-link-title">Overview</span></a>
 </li>
 <li class="nav-item">
-<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems"><span class="nav-link-icon"><svg class="icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-list-details"/></svg></span><span class="nav-link-title">Work Items</span></a>
+<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems"><span class="nav-link-icon"><span class="icon ti ti-list-details" aria-hidden="true"></span></span><span class="nav-link-title">Work Items</span></a>
 </li>
 <li class="nav-item">
-<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/boards"><span class="nav-link-icon"><svg class="icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-layout-kanban"/></svg></span><span class="nav-link-title">Boards</span></a>
+<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/boards"><span class="nav-link-icon"><span class="icon ti ti-layout-kanban" aria-hidden="true"></span></span><span class="nav-link-title">Boards</span></a>
 </li>
 <li class="nav-item">
-<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/gantt"><span class="nav-link-icon"><svg class="icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-chart-bar"/></svg></span><span class="nav-link-title">Gantt</span></a>
+<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/gantt"><span class="nav-link-icon"><span class="icon ti ti-chart-bar" aria-hidden="true"></span></span><span class="nav-link-title">Gantt</span></a>
 </li>
 <li class="nav-item">
-<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints"><span class="nav-link-icon"><svg class="icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-run"/></svg></span><span class="nav-link-title">Sprints</span></a>
+<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints"><span class="nav-link-icon"><span class="icon ti ti-run" aria-hidden="true"></span></span><span class="nav-link-title">Sprints</span></a>
 </li>
 <li class="nav-item">
-<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases"><span class="nav-link-icon"><svg class="icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-package"/></svg></span><span class="nav-link-title">Releases</span></a>
+<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases"><span class="nav-link-icon"><span class="icon ti ti-package" aria-hidden="true"></span></span><span class="nav-link-title">Releases</span></a>
 </li>
 <li class="nav-item active">
-<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags" aria-current="page"><span class="nav-link-icon"><svg class="icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-tags"/></svg></span><span class="nav-link-title">Tags</span></a>
+<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags" aria-current="page"><span class="nav-link-icon"><span class="icon ti ti-tags" aria-hidden="true"></span></span><span class="nav-link-title">Tags</span></a>
 </li>
 <li class="nav-item">
-<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/audit"><span class="nav-link-icon"><svg class="icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-history"/></svg></span><span class="nav-link-title">Audit log</span></a>
+<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/audit"><span class="nav-link-icon"><span class="icon ti ti-history" aria-hidden="true"></span></span><span class="nav-link-title">Audit log</span></a>
 </li>
 <li class="nav-item">
-<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/members"><span class="nav-link-icon"><svg class="icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-users"/></svg></span><span class="nav-link-title">Members</span></a>
+<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/members"><span class="nav-link-icon"><span class="icon ti ti-users" aria-hidden="true"></span></span><span class="nav-link-title">Members</span></a>
 </li>

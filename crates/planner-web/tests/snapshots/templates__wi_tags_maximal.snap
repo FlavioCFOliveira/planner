@@ -5,7 +5,7 @@ expression: "html::normalise(&out)"
 <section class="card mb-3 wi-tags">
 <div class="card-header">
 <h2 class="card-title">Tags</h2><div class="card-actions dropdown">
-<button type="button" class="btn btn-sm dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false"><svg class="icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-plus"/></svg>Apply a tag</button>
+<button type="button" class="btn btn-sm dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false"><span class="icon ti ti-plus" aria-hidden="true"></span>Apply a tag</button>
 <div class="dropdown-menu dropdown-menu-end"><form novalidate hx-put="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/tags/26" hx-target="closest .wi-tags" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="dropdown-item"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFE5;border-color:#FFFFE5"><span class="planner-tag-name" style="background-color:#FFFFE5;color:#000000">tag-26-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFE5">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span></button>

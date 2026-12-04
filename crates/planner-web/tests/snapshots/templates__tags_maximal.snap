@@ -22,21 +22,21 @@ expression: "html::normalise(&out)"
 <a href="/">planner</a>
 </div>
 <div class="navbar-nav flex-row order-md-last"><div class="nav-item dropdown me-3">
-<a href="#" class="nav-link dropdown-toggle px-0" data-bs-toggle="dropdown" aria-label="Switch project" aria-expanded="false"><svg class="icon me-1" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-folders"/></svg>px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z</a>
+<a href="#" class="nav-link dropdown-toggle" data-bs-toggle="dropdown" aria-label="Switch project" aria-expanded="false"><span class="nav-link-icon"><span class="icon ti ti-folders" aria-hidden="true"></span></span><span class="nav-link-title">px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z</span></a>
 <div class="dropdown-menu dropdown-menu-end dropdown-menu-scrollable"><a class="dropdown-item active" aria-current="true" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z">px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z</a><a class="dropdown-item" href="/projects/demo">demo</a><div class="dropdown-divider"></div><a class="dropdown-item" href="/projects">All projects</a>
 </div>
 </div><div class="nav-item dropdown"><a href="#" class="nav-link d-flex lh-1 p-0 px-2" data-bs-toggle="dropdown" aria-label="Open user menu">
-<span class="avatar avatar-sm"><svg class="icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-user"/></svg></span>
+<span class="avatar avatar-sm"><span class="icon ti ti-user" aria-hidden="true"></span></span>
 <div class="d-none d-xl-block ps-2">
 <div><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></div><div class="mt-1 small text-secondary">Administrator</div></div>
 </a>
 <div class="dropdown-menu dropdown-menu-end dropdown-menu-arrow">
-<a class="dropdown-item" href="/profile"><svg class="icon dropdown-item-icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-user"/></svg>Profile</a>
-<a class="dropdown-item" href="/tokens"><svg class="icon dropdown-item-icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-key"/></svg>CLI tokens</a>
+<a class="dropdown-item" href="/profile"><span class="icon ti ti-user dropdown-item-icon" aria-hidden="true"></span>Profile</a>
+<a class="dropdown-item" href="/tokens"><span class="icon ti ti-key dropdown-item-icon" aria-hidden="true"></span>CLI tokens</a>
 <div class="dropdown-divider"></div>
 <form novalidate method="post" action="/auth/logout">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<button type="submit" class="dropdown-item"><svg class="icon dropdown-item-icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-logout"/></svg>Sign out</button>
+<button type="submit" class="dropdown-item"><span class="icon ti ti-logout dropdown-item-icon" aria-hidden="true"></span>Sign out</button>
 </form>
 </div>
 </div>
@@ -51,38 +51,38 @@ expression: "html::normalise(&out)"
 <div class="col">
 <nav aria-label="Primary" class="nav-overflow" data-bs-toggle="nav-overflow">
 <ul class="navbar-nav"><li class="nav-item">
-<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z"><span class="nav-link-icon"><svg class="icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-home"/></svg></span><span class="nav-link-title">Overview</span></a>
+<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z"><span class="nav-link-icon"><span class="icon ti ti-home" aria-hidden="true"></span></span><span class="nav-link-title">Overview</span></a>
 </li>
 <li class="nav-item">
-<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems"><span class="nav-link-icon"><svg class="icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-list-details"/></svg></span><span class="nav-link-title">Work Items</span></a>
+<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems"><span class="nav-link-icon"><span class="icon ti ti-list-details" aria-hidden="true"></span></span><span class="nav-link-title">Work Items</span></a>
 </li>
 <li class="nav-item">
-<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/boards"><span class="nav-link-icon"><svg class="icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-layout-kanban"/></svg></span><span class="nav-link-title">Boards</span></a>
+<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/boards"><span class="nav-link-icon"><span class="icon ti ti-layout-kanban" aria-hidden="true"></span></span><span class="nav-link-title">Boards</span></a>
 </li>
 <li class="nav-item">
-<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/gantt"><span class="nav-link-icon"><svg class="icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-chart-bar"/></svg></span><span class="nav-link-title">Gantt</span></a>
+<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/gantt"><span class="nav-link-icon"><span class="icon ti ti-chart-bar" aria-hidden="true"></span></span><span class="nav-link-title">Gantt</span></a>
 </li>
 <li class="nav-item">
-<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints"><span class="nav-link-icon"><svg class="icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-run"/></svg></span><span class="nav-link-title">Sprints</span></a>
+<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints"><span class="nav-link-icon"><span class="icon ti ti-run" aria-hidden="true"></span></span><span class="nav-link-title">Sprints</span></a>
 </li>
 <li class="nav-item">
-<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases"><span class="nav-link-icon"><svg class="icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-package"/></svg></span><span class="nav-link-title">Releases</span></a>
+<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases"><span class="nav-link-icon"><span class="icon ti ti-package" aria-hidden="true"></span></span><span class="nav-link-title">Releases</span></a>
 </li>
 <li class="nav-item active">
-<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags" aria-current="page"><span class="nav-link-icon"><svg class="icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-tags"/></svg></span><span class="nav-link-title">Tags</span></a>
+<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags" aria-current="page"><span class="nav-link-icon"><span class="icon ti ti-tags" aria-hidden="true"></span></span><span class="nav-link-title">Tags</span></a>
 </li>
 <li class="nav-item">
-<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/audit"><span class="nav-link-icon"><svg class="icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-history"/></svg></span><span class="nav-link-title">Audit log</span></a>
+<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/audit"><span class="nav-link-icon"><span class="icon ti ti-history" aria-hidden="true"></span></span><span class="nav-link-title">Audit log</span></a>
 </li>
 <li class="nav-item">
-<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/members"><span class="nav-link-icon"><svg class="icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-users"/></svg></span><span class="nav-link-title">Members</span></a>
+<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/members"><span class="nav-link-icon"><span class="icon ti ti-users" aria-hidden="true"></span></span><span class="nav-link-title">Members</span></a>
 </li></ul>
 </nav>
 </div><div class="col col-md-auto">
 <div class="navbar-side">
 <ul class="navbar-nav">
 <li class="nav-item dropdown">
-<a class="nav-link dropdown-toggle" href="#" data-bs-toggle="dropdown" data-bs-auto-close="outside" role="button" aria-haspopup="true" aria-expanded="false"><span class="nav-link-icon"><svg class="icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-shield-lock"/></svg></span><span class="nav-link-title">Administration</span></a>
+<a class="nav-link dropdown-toggle" href="#" data-bs-toggle="dropdown" data-bs-auto-close="outside" role="button" aria-haspopup="true" aria-expanded="false"><span class="nav-link-icon"><span class="icon ti ti-shield-lock" aria-hidden="true"></span></span><span class="nav-link-title">Administration</span></a>
 <div class="dropdown-menu dropdown-menu-end">
 <a class="dropdown-item" href="/admin/projects">Projects</a>
 <a class="dropdown-item" href="/admin/users">Users</a>
@@ -105,7 +105,7 @@ expression: "html::normalise(&out)"
 <h1 class="page-title">Tags</h1>
 </div><div class="col-auto ms-auto d-print-none">
 <div class="btn-list">
-<button type="button" class="btn btn-primary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags/new" hx-target="#tag-form-slot" hx-swap="innerHTML"><svg class="icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-plus"/></svg>New tag</button>
+<button type="button" class="btn btn-primary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags/new" hx-target="#tag-form-slot" hx-swap="innerHTML"><span class="icon ti ti-plus" aria-hidden="true"></span>New tag</button>
 </div>
 </div></div>
 </div>
@@ -129,7 +129,7 @@ Second line of a long description.</td><td>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-tag-1-title">Delete this tag?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-tag-1-title">Delete this tag?</h3>
 <div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div>
 </div>
 <div class="modal-footer">
@@ -157,7 +157,7 @@ Second line of a long description.</td><td>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-tag-2-title">Delete this tag?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-tag-2-title">Delete this tag?</h3>
 <div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div>
 </div>
 <div class="modal-footer">
@@ -185,7 +185,7 @@ Second line of a long description.</td><td>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-tag-3-title">Delete this tag?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-tag-3-title">Delete this tag?</h3>
 <div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div>
 </div>
 <div class="modal-footer">
@@ -213,7 +213,7 @@ Second line of a long description.</td><td>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-tag-4-title">Delete this tag?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-tag-4-title">Delete this tag?</h3>
 <div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div>
 </div>
 <div class="modal-footer">
@@ -241,7 +241,7 @@ Second line of a long description.</td><td>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-tag-5-title">Delete this tag?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-tag-5-title">Delete this tag?</h3>
 <div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div>
 </div>
 <div class="modal-footer">
@@ -269,7 +269,7 @@ Second line of a long description.</td><td>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-tag-6-title">Delete this tag?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-tag-6-title">Delete this tag?</h3>
 <div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div>
 </div>
 <div class="modal-footer">
@@ -297,7 +297,7 @@ Second line of a long description.</td><td>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-tag-7-title">Delete this tag?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-tag-7-title">Delete this tag?</h3>
 <div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div>
 </div>
 <div class="modal-footer">
@@ -325,7 +325,7 @@ Second line of a long description.</td><td>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-tag-8-title">Delete this tag?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-tag-8-title">Delete this tag?</h3>
 <div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div>
 </div>
 <div class="modal-footer">
@@ -353,7 +353,7 @@ Second line of a long description.</td><td>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-tag-9-title">Delete this tag?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-tag-9-title">Delete this tag?</h3>
 <div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div>
 </div>
 <div class="modal-footer">
@@ -381,7 +381,7 @@ Second line of a long description.</td><td>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-tag-10-title">Delete this tag?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-tag-10-title">Delete this tag?</h3>
 <div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div>
 </div>
 <div class="modal-footer">
@@ -409,7 +409,7 @@ Second line of a long description.</td><td>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-tag-11-title">Delete this tag?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-tag-11-title">Delete this tag?</h3>
 <div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div>
 </div>
 <div class="modal-footer">
@@ -437,7 +437,7 @@ Second line of a long description.</td><td>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-tag-12-title">Delete this tag?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-tag-12-title">Delete this tag?</h3>
 <div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div>
 </div>
 <div class="modal-footer">
@@ -465,7 +465,7 @@ Second line of a long description.</td><td>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-tag-13-title">Delete this tag?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-tag-13-title">Delete this tag?</h3>
 <div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div>
 </div>
 <div class="modal-footer">
@@ -493,7 +493,7 @@ Second line of a long description.</td><td>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-tag-14-title">Delete this tag?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-tag-14-title">Delete this tag?</h3>
 <div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div>
 </div>
 <div class="modal-footer">
@@ -521,7 +521,7 @@ Second line of a long description.</td><td>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-tag-15-title">Delete this tag?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-tag-15-title">Delete this tag?</h3>
 <div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div>
 </div>
 <div class="modal-footer">
@@ -549,7 +549,7 @@ Second line of a long description.</td><td>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-tag-16-title">Delete this tag?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-tag-16-title">Delete this tag?</h3>
 <div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div>
 </div>
 <div class="modal-footer">
@@ -577,7 +577,7 @@ Second line of a long description.</td><td>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-tag-17-title">Delete this tag?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-tag-17-title">Delete this tag?</h3>
 <div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div>
 </div>
 <div class="modal-footer">
@@ -605,7 +605,7 @@ Second line of a long description.</td><td>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-tag-18-title">Delete this tag?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-tag-18-title">Delete this tag?</h3>
 <div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div>
 </div>
 <div class="modal-footer">
@@ -633,7 +633,7 @@ Second line of a long description.</td><td>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-tag-19-title">Delete this tag?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-tag-19-title">Delete this tag?</h3>
 <div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div>
 </div>
 <div class="modal-footer">
@@ -661,7 +661,7 @@ Second line of a long description.</td><td>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-tag-20-title">Delete this tag?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-tag-20-title">Delete this tag?</h3>
 <div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div>
 </div>
 <div class="modal-footer">
@@ -689,7 +689,7 @@ Second line of a long description.</td><td>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-tag-21-title">Delete this tag?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-tag-21-title">Delete this tag?</h3>
 <div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div>
 </div>
 <div class="modal-footer">
@@ -717,7 +717,7 @@ Second line of a long description.</td><td>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-tag-22-title">Delete this tag?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-tag-22-title">Delete this tag?</h3>
 <div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div>
 </div>
 <div class="modal-footer">
@@ -745,7 +745,7 @@ Second line of a long description.</td><td>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-tag-23-title">Delete this tag?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-tag-23-title">Delete this tag?</h3>
 <div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div>
 </div>
 <div class="modal-footer">
@@ -773,7 +773,7 @@ Second line of a long description.</td><td>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-tag-24-title">Delete this tag?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-tag-24-title">Delete this tag?</h3>
 <div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div>
 </div>
 <div class="modal-footer">
@@ -801,7 +801,7 @@ Second line of a long description.</td><td>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-tag-25-title">Delete this tag?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-tag-25-title">Delete this tag?</h3>
 <div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div>
 </div>
 <div class="modal-footer">
@@ -829,7 +829,7 @@ Second line of a long description.</td><td>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-tag-26-title">Delete this tag?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-tag-26-title">Delete this tag?</h3>
 <div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div>
 </div>
 <div class="modal-footer">
@@ -857,7 +857,7 @@ Second line of a long description.</td><td>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-tag-27-title">Delete this tag?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-tag-27-title">Delete this tag?</h3>
 <div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div>
 </div>
 <div class="modal-footer">
@@ -885,7 +885,7 @@ Second line of a long description.</td><td>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-tag-28-title">Delete this tag?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-tag-28-title">Delete this tag?</h3>
 <div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div>
 </div>
 <div class="modal-footer">
@@ -913,7 +913,7 @@ Second line of a long description.</td><td>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-tag-29-title">Delete this tag?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-tag-29-title">Delete this tag?</h3>
 <div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div>
 </div>
 <div class="modal-footer">
@@ -941,7 +941,7 @@ Second line of a long description.</td><td>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-tag-30-title">Delete this tag?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-tag-30-title">Delete this tag?</h3>
 <div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div>
 </div>
 <div class="modal-footer">
@@ -969,7 +969,7 @@ Second line of a long description.</td><td>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-tag-31-title">Delete this tag?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-tag-31-title">Delete this tag?</h3>
 <div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div>
 </div>
 <div class="modal-footer">
@@ -997,7 +997,7 @@ Second line of a long description.</td><td>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-tag-32-title">Delete this tag?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-tag-32-title">Delete this tag?</h3>
 <div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div>
 </div>
 <div class="modal-footer">
@@ -1025,7 +1025,7 @@ Second line of a long description.</td><td>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-tag-33-title">Delete this tag?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-tag-33-title">Delete this tag?</h3>
 <div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div>
 </div>
 <div class="modal-footer">
@@ -1053,7 +1053,7 @@ Second line of a long description.</td><td>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-tag-34-title">Delete this tag?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-tag-34-title">Delete this tag?</h3>
 <div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div>
 </div>
 <div class="modal-footer">
@@ -1081,7 +1081,7 @@ Second line of a long description.</td><td>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-tag-35-title">Delete this tag?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-tag-35-title">Delete this tag?</h3>
 <div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div>
 </div>
 <div class="modal-footer">
@@ -1109,7 +1109,7 @@ Second line of a long description.</td><td>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-tag-36-title">Delete this tag?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-tag-36-title">Delete this tag?</h3>
 <div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div>
 </div>
 <div class="modal-footer">
@@ -1137,7 +1137,7 @@ Second line of a long description.</td><td>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-tag-37-title">Delete this tag?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-tag-37-title">Delete this tag?</h3>
 <div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div>
 </div>
 <div class="modal-footer">
@@ -1165,7 +1165,7 @@ Second line of a long description.</td><td>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-tag-38-title">Delete this tag?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-tag-38-title">Delete this tag?</h3>
 <div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div>
 </div>
 <div class="modal-footer">
@@ -1193,7 +1193,7 @@ Second line of a long description.</td><td>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-tag-39-title">Delete this tag?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-tag-39-title">Delete this tag?</h3>
 <div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div>
 </div>
 <div class="modal-footer">
@@ -1221,7 +1221,7 @@ Second line of a long description.</td><td>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-tag-40-title">Delete this tag?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-tag-40-title">Delete this tag?</h3>
 <div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div>
 </div>
 <div class="modal-footer">
@@ -1249,7 +1249,7 @@ Second line of a long description.</td><td>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-tag-41-title">Delete this tag?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-tag-41-title">Delete this tag?</h3>
 <div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div>
 </div>
 <div class="modal-footer">
@@ -1277,7 +1277,7 @@ Second line of a long description.</td><td>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-tag-42-title">Delete this tag?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-tag-42-title">Delete this tag?</h3>
 <div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div>
 </div>
 <div class="modal-footer">
@@ -1305,7 +1305,7 @@ Second line of a long description.</td><td>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-tag-43-title">Delete this tag?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-tag-43-title">Delete this tag?</h3>
 <div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div>
 </div>
 <div class="modal-footer">
@@ -1333,7 +1333,7 @@ Second line of a long description.</td><td>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-tag-44-title">Delete this tag?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-tag-44-title">Delete this tag?</h3>
 <div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div>
 </div>
 <div class="modal-footer">
@@ -1361,7 +1361,7 @@ Second line of a long description.</td><td>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-tag-45-title">Delete this tag?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-tag-45-title">Delete this tag?</h3>
 <div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div>
 </div>
 <div class="modal-footer">
@@ -1389,7 +1389,7 @@ Second line of a long description.</td><td>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-tag-46-title">Delete this tag?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-tag-46-title">Delete this tag?</h3>
 <div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div>
 </div>
 <div class="modal-footer">
@@ -1417,7 +1417,7 @@ Second line of a long description.</td><td>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-tag-47-title">Delete this tag?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-tag-47-title">Delete this tag?</h3>
 <div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div>
 </div>
 <div class="modal-footer">
@@ -1445,7 +1445,7 @@ Second line of a long description.</td><td>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-tag-48-title">Delete this tag?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-tag-48-title">Delete this tag?</h3>
 <div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div>
 </div>
 <div class="modal-footer">
@@ -1473,7 +1473,7 @@ Second line of a long description.</td><td>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-tag-49-title">Delete this tag?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-tag-49-title">Delete this tag?</h3>
 <div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div>
 </div>
 <div class="modal-footer">
@@ -1501,7 +1501,7 @@ Second line of a long description.</td><td>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-tag-50-title">Delete this tag?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-tag-50-title">Delete this tag?</h3>
 <div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div>
 </div>
 <div class="modal-footer">

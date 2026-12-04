@@ -15,7 +15,7 @@ expression: "html::normalise(&out)"
 <label class="form-label" for="photo-file-2">New photo</label>
 <div class="input-group">
 <input type="file" class="form-control" id="photo-file-2" name="photo">
-<button type="submit" class="btn"><svg class="icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-upload"/></svg>Upload</button>
+<button type="submit" class="btn"><span class="icon ti ti-upload" aria-hidden="true"></span>Upload</button>
 </div>
 </form>
 </div><div class="col-auto"><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-photo-2">Remove photo</button>
@@ -24,7 +24,7 @@ expression: "html::normalise(&out)"
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-photo-2-title">Remove the photo?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-photo-2-title">Remove the photo?</h3>
 <div class="text-secondary">The photo is deleted.</div>
 </div>
 <div class="modal-footer">

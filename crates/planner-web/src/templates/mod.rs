@@ -16,15 +16,3 @@ pub mod tags;
 pub mod tokens;
 pub mod urls;
 pub mod work_items;
-
-/// The path below `assets/` of the Tabler Icons sprite (`@tabler/icons-sprite` 3.55.0,
-/// architecture.md A15).
-pub const SPRITE_ASSET: &str = "vendor/tabler-sprite-3.55.0.svg";
-
-/// The content-hashed URL of the Tabler Icons sprite, which every template icon references as
-/// `{sprite}#tabler-{name}` (architecture.md, WEBSITE presentation, Icons). The sprite is an
-/// embedded asset, so the URL is always known; the empty string is unreachable.
-#[must_use]
-pub fn sprite() -> &'static str {
-    crate::assets::asset_url(SPRITE_ASSET).unwrap_or_default()
-}

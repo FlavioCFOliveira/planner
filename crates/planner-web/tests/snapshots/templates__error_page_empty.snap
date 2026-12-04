@@ -16,7 +16,7 @@ expression: "html::normalise(&out)"
 <div class="empty-header">404</div>
 <div class="empty-subtitle w-100">
 <div id="errors"><div class="alert alert-danger" role="alert" data-status="404" data-code="NOT_FOUND">
-<div class="alert-icon"><svg class="icon alert-icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-circle"/></svg></div>
+<div class="alert-icon"><span class="icon ti ti-alert-circle alert-icon" aria-hidden="true"></span></div>
 <div>
 <h3 class="alert-heading">Not found</h3>
 <div class="alert-description">
@@ -25,7 +25,7 @@ expression: "html::normalise(&out)"
 </div></div></div>
 </div>
 <div class="empty-action">
-<a href="/" class="btn btn-primary"><svg class="icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-arrow-left"/></svg>Take me home</a>
+<a href="/" class="btn btn-primary"><span class="icon ti ti-arrow-left" aria-hidden="true"></span>Take me home</a>
 </div>
 </div>
 </div>

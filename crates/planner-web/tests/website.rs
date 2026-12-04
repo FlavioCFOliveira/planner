@@ -2897,7 +2897,12 @@ async fn uc_prj_001_each_entry_targets_its_page_in_the_chosen_project() {
             switcher_menu(response.text())
         );
         // The toggle shows the current project.
-        assert!(response.text().contains("</svg>demo</a>"), "{path}");
+        assert!(
+            response
+                .text()
+                .contains(r#"<span class="nav-link-title">demo</span></a>"#),
+            "{path}"
+        );
         // `remembered`: the page's project on a project page, the cookie elsewhere (none here).
         let remembered = app.services.projects().project_switcher.calls()[0]
             .1
@@ -2983,7 +2988,10 @@ async fn fr_prj_017_home_redirects_to_the_current_project() {
     assert_html(&response, StatusCode::OK, "/ empty");
     let text = response.text();
     assert!(text.contains("No projects"), "{text}");
-    assert!(text.contains("</svg>Projects</a>"), "{text}");
+    assert!(
+        text.contains(r#"<span class="nav-link-title">Projects</span></a>"#),
+        "{text}"
+    );
     assert_eq!(
         switcher_entries(text),
         vec![(

@@ -211,8 +211,8 @@ mod tests {
             "text/javascript; charset=utf-8",
         ),
         (
-            "vendor/tabler-sprite-3.55.0.svg",
-            include_bytes!("../assets/vendor/tabler-sprite-3.55.0.svg"),
+            "vendor/tabler-icons/icon-plus.svg",
+            include_bytes!("../assets/vendor/tabler-icons/icon-plus.svg"),
             "image/svg+xml",
         ),
         (
@@ -305,8 +305,9 @@ mod tests {
     }
 
     /// Every `url()` of `planner.css` names an asset below `assets/` in the source and that
-    /// asset's `/static/` URL in the served body (architecture.md, Tabler CSS icon overrides):
-    /// the 32 overrides of Tabler's `data:` icons, none left as a `data:` URL.
+    /// asset's `/static/` URL in the served body: the 32 overrides of Tabler's `data:` icons
+    /// (architecture.md, Tabler CSS icon overrides), none left as a `data:` URL, and one
+    /// `icon-{name}.svg` per template icon (architecture.md, Template icons).
     #[test]
     fn planner_css_urls_are_rewritten_to_asset_urls() {
         let served = std::str::from_utf8(CSS).expect("UTF-8 CSS");
@@ -315,7 +316,11 @@ mod tests {
             .skip(1)
             .map(|rest| rest.split_once('"').expect("closing quote").0)
             .collect();
-        assert_eq!(paths.len(), 32, "one url() per override");
+        let overrides = paths
+            .iter()
+            .filter(|p| p.starts_with("vendor/tabler-icons/ti-"))
+            .count();
+        assert_eq!(overrides, 32, "one url() per override");
         let urls: Vec<&str> = served
             .split("url(\"")
             .skip(1)
@@ -323,10 +328,57 @@ mod tests {
             .collect();
         assert_eq!(urls.len(), paths.len());
         for (path, url) in paths.iter().zip(&urls) {
-            assert!(path.starts_with("vendor/tabler-icons/ti-"), "{path}");
+            assert!(
+                path.starts_with("vendor/tabler-icons/ti-")
+                    || path.starts_with("vendor/tabler-icons/icon-"),
+                "{path}"
+            );
             assert_eq!(asset_url(path), Some(*url), "{path}");
         }
         assert!(!served.contains("url(\"data:") && !served.contains("url(data:"));
+    }
+
+    /// The names of the icons the templates render: the first argument of every call of the
+    /// `icon` macro (`m::icon("name", …)`, or `icon("name", …)` inside `macros.html`).
+    fn template_icon_names() -> std::collections::BTreeSet<String> {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
+        let mut names = std::collections::BTreeSet::new();
+        let mut stack = vec![dir];
+        while let Some(dir) = stack.pop() {
+            for entry in std::fs::read_dir(&dir).expect("read templates") {
+                let path = entry.expect("entry").path();
+                if path.is_dir() {
+                    stack.push(path);
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path).expect("read template");
+                for (at, _) in text.match_indices("icon(\"") {
+                    let before = text[..at].chars().next_back();
+                    if before.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+                        continue;
+                    }
+                    let rest = &text[at + "icon(\"".len()..];
+                    let name = rest.split_once('"').expect("closing quote").0;
+                    names.insert(name.to_owned());
+                }
+            }
+        }
+        names
+    }
+
+    /// Every icon a template renders has its `.ti-{name}` rule, whose `url()` names
+    /// `icon-{name}.svg` (architecture.md, Template icons); `build.rs` fails the build when that
+    /// file is missing.
+    #[test]
+    fn every_template_icon_has_a_mask_rule() {
+        let names = template_icon_names();
+        assert!(names.len() >= 27, "{names:?}");
+        for name in &names {
+            let rule = format!(
+                ".ti-{name} {{\n  mask-image: url(\"vendor/tabler-icons/icon-{name}.svg\");\n}}"
+            );
+            assert!(CSS_SOURCE.contains(&rule), "missing rule for `{name}`");
+        }
     }
 
     #[test]

@@ -11,14 +11,14 @@ expression: "html::normalise(&out)"
 <td>
 <div class="btn-list flex-nowrap"><button type="button" class="btn btn-sm" hx-get="/projects/demo/sprints/3/edit" hx-target="closest tr" hx-swap="outerHTML">Edit</button><form novalidate hx-post="/projects/demo/sprints/3/activate" hx-target="closest tr" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<button type="submit" class="btn btn-sm btn-primary"><svg class="icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-player-play"/></svg>Activate</button>
+<button type="submit" class="btn btn-sm btn-primary"><span class="icon ti ti-player-play" aria-hidden="true"></span>Activate</button>
 </form><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-sprint-3">Delete</button>
 <div class="modal modal-blur fade" id="delete-sprint-3" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-sprint-3-title" aria-hidden="true">
 <div class="modal-dialog modal-sm modal-dialog-centered">
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-sprint-3-title">Delete this Sprint?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-sprint-3-title">Delete this Sprint?</h3>
 <div class="text-secondary">The Sprint is deleted.</div>
 </div>
 <div class="modal-footer">
@@ -42,14 +42,14 @@ expression: "html::normalise(&out)"
 <td>
 <div class="btn-list flex-nowrap"><button type="button" class="btn btn-sm" hx-get="/projects/demo/sprints/2/edit" hx-target="closest tr" hx-swap="outerHTML">Edit</button><form novalidate hx-post="/projects/demo/sprints/2/close" hx-target="closest tr" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<button type="submit" class="btn btn-sm btn-success"><svg class="icon" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-check"/></svg>Close</button>
+<button type="submit" class="btn btn-sm btn-success"><span class="icon ti ti-check" aria-hidden="true"></span>Close</button>
 </form><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-sprint-2">Delete</button>
 <div class="modal modal-blur fade" id="delete-sprint-2" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-sprint-2-title" aria-hidden="true">
 <div class="modal-dialog modal-sm modal-dialog-centered">
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><svg class="icon mb-2 text-danger icon-lg" aria-hidden="true" focusable="false"><use xlink:href="/static/tabler-sprite-3.55.0.HASH.svg#tabler-alert-triangle"/></svg><h3 id="delete-sprint-2-title">Delete this Sprint?</h3>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-sprint-2-title">Delete this Sprint?</h3>
 <div class="text-secondary">The Sprint is deleted.</div>
 </div>
 <div class="modal-footer">
