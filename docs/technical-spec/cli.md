@@ -34,12 +34,12 @@ Each project-scoped command takes `--project <name>`. The set equals FR-CLI-005 
 |------|-------|--------------|
 | `project` | `list`, `show`, `update` (`--desc`) | `/projects`, `/projects/{p}` |
 | `member` | `list`, `search` (`--q`; prints `{"items", "more"}`), `add`, `set-role`, `remove` | `/projects/{p}/members`, `/projects/{p}/user-search` (FR-ACC-019, FR-ACC-020) |
-| `wi` | `list` (`--sprint`, `--release`, `--parent`), `show`, `create`, `update`, `delete`, `close`, `reopen`, `tag`, `untag`, `block`, `unblock` | `/projects/{p}/workitems…` |
-| `comment` | `list` (`--wi`), `show`, `add`, `edit`, `delete` | `…/comments` |
+| `wi` | `list` (`--sprint`, `--release`, `--parent`), `show`, `create`, `update` (no `--kind`: the kind never changes, FR-WI-010), `delete`, `close`, `reopen`, `tag`, `untag`, `block`, `unblock` | `/projects/{p}/workitems…` |
+| `comment` | `list` (`--wi`), `show`, `add`, `edit <id>` (`--text` or `--text-file`, one required; no `--kind`: a comment's type is fixed at creation, user decision 2026-12-04), `delete` | `…/comments` |
 | `tag` | `list`, `show`, `create`, `update`, `delete` | `/projects/{p}/tags` |
 | `sprint` | `list`, `show`, `create`, `update`, `delete`, `activate`, `close` | `/projects/{p}/sprints` |
-| `release` | `list`, `show`, `create`, `update`, `delete`, `release` | `/projects/{p}/releases` |
-| `board` | `list`, `show` (`--sprint`, `--release`), `cards` (`--column`, `--sprint`, `--release`, `--after`, `--limit`), `create`, `update`, `delete`, `move`, `reorder` | `/projects/{p}/boards…` ([board column pages](web-api.md#board-column-pages)) |
+| `release` | `list`, `show`, `create`, `update` (no `--releaseddt`: only `release` sets it, FR-REL-013, FR-REL-014, FR-REL-019), `delete`, `release` | `/projects/{p}/releases` |
+| `board` | `list`, `show` (`--sprint`, `--release`), `cards` (`--column`, `--sprint`, `--release`, `--after`, `--limit`), `create`, `update`, `delete`, `move <id> --wi --from --to [--anchor <wiid> --place before\|after]` (positioned move, FR-KBN-026; `--anchor` and `--place` both or neither; neither: bottom of the column, FR-KBN-021), `reorder` | `/projects/{p}/boards…` ([board column pages](web-api.md#board-column-pages)) |
 | `gantt` | `show` (`--sprint`, `--release`) | `/projects/{p}/gantt` |
 | `audit` | `list` | `/projects/{p}/audit` |
 | `user` | `show` (`id` and `display`; never the IdP subject, FR-IDN-027), `photo` (`--out <path>`: writes the WebP file and prints `{"path": …}`) | `/users/{id}`, `/users/{id}/photo` (FR-AUTH-027) (B) |
