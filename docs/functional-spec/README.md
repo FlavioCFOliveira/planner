@@ -47,6 +47,8 @@ Functional requirements use the EARS patterns: "The system SHALL ..."; "WHEN <ev
 
 Each requirement, rule, use case and open question has a stable identifier. Identifiers are never renumbered or reused; a withdrawn item keeps its identifier and is marked deprecated.
 
+A deprecated item stays in its file, in a subsection named "Deprecated requirements" at the end of the section that held it, one line per item, in this form: `- <ID> (DEPRECATED <YYYY-MM-DD>): Superseded by <IDs>. It <one sentence stating what the item required>.` Where nothing supersedes the item, `Superseded by <IDs>.` is replaced by `No longer applicable: <reason>.` References elsewhere in the specification point to the superseding items, never to a deprecated one.
+
 | Prefix | Meaning | Format |
 |--------|---------|--------|
 | `FR` | Functional requirement | `FR-<MODULE>-<NNN>` |
