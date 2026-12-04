@@ -44,11 +44,12 @@
 <div class="navbar-nav flex-row order-md-last">
 {#- The project switcher (architecture.md A19, Project switcher; FR-PRJ-018, FR-PRJ-022): Tabler's
     navbar action dropdown (`NavbarSideLanguage.astro` at `@tabler/core@1.8.0`), at every width,
-    scrollable, without arrow. On a project page the page's project is a non-navigating
-    button; every other entry links to its target (web-api.md Project switcher targets). -#}
+    scrollable, with the `dropdown-toggle` caret and without the menu arrow. On a project page the
+    page's project is a non-navigating button; every other entry links to its target (web-api.md
+    Project switcher targets). -#}
 {%- if let Some(switcher) = caller.switcher %}
 <div class="nav-item dropdown me-3">
-<a href="#" class="nav-link px-0" data-bs-toggle="dropdown" aria-label="Switch project" aria-expanded="false">{% call m::icon("folders", "me-1") %}{% endcall %}{{ switcher.label() }}</a>
+<a href="#" class="nav-link dropdown-toggle px-0" data-bs-toggle="dropdown" aria-label="Switch project" aria-expanded="false">{% call m::icon("folders", "me-1") %}{% endcall %}{{ switcher.label() }}</a>
 <div class="dropdown-menu dropdown-menu-end dropdown-menu-scrollable">
 {%- for item in switcher.list.projects %}
 {%- if switcher.list.is_current(item.name) %}
