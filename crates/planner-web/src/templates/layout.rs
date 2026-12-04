@@ -115,7 +115,7 @@ impl<'a> FieldError<'a> {
 /// Carries the CSRF token in `<meta name="csrf-token">`, in `hx-headers:inherited` on `<body>`
 /// and in the logout form; disables htmx's injected indicator CSS; loads the stylesheet and the
 /// scripts from their hashed `/static/{name}` URLs; shows the caller (LA32), the links to
-/// `/profile` and `/tokens` (FR-IDN-007, FR-AUTH-017), the project switcher before the user
+/// `/profile` and `/tokens` (FR-IDN-007, FR-AUTH-044), the project switcher before the user
 /// block (architecture.md A19, Project switcher: the toggle labelled with the current project
 /// or "Projects", one entry per project of the project list, then "All projects" after a
 /// divider) and, when `is_admin` is set, the administration links (FR-ACC-007;
@@ -216,15 +216,19 @@ impl ErrorFragment<'_> {
 }
 
 /// `login.html`: one "Sign in" link to `GET /auth/login`, the start of the OIDC login
-/// (security.md OIDC login; FR-IDN-001).
+/// (security.md OIDC login; FR-IDN-001). On `GET /oauth/authorize` the link carries `return`
+/// = that request's path and query, so the consent page follows the sign-in (FR-AUTH-031).
 #[derive(Debug, Default, Template)]
 #[template(path = "login.html")]
-pub struct Login;
+pub struct Login<'a> {
+    /// The `return` value, already percent-encoded for a query string; `None` for none.
+    pub return_to: Option<&'a str>,
+}
 
 crate::render_size!(
     Layout<'_>,
     NavProject<'_>,
     ErrorPage<'_>,
     ErrorFragment<'_>,
-    Login
+    Login<'_>
 );

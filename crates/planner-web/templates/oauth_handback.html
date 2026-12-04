@@ -1,0 +1,33 @@
+{#- Hand-back page of the CLI login (security.md SE12, Consent): a meta refresh navigation to the
+    loopback listener, never a redirect, with a link for a browser that does not follow it. -#}
+<!DOCTYPE html>
+<html lang="en" data-bs-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="refresh" content="0; url={{ location }}">
+<title>Returning to the planner CLI - planner</title>
+{%- if let Some(href) = crate::assets::asset_url("vendor/tabler-1.8.0.min.css") %}
+<link rel="stylesheet" href="{{ href }}">
+{%- endif %}
+{%- if let Some(href) = crate::assets::asset_url("css/planner.css") %}
+<link rel="stylesheet" href="{{ href }}">
+{%- endif %}
+</head>
+<body class="border-top-wide border-primary">
+<a href="#content" class="visually-hidden-focusable skip-link">Skip to main content</a>
+<main class="page page-center" id="content">
+<div class="container container-tight py-4">
+<div class="text-center mb-4">
+<span class="navbar-brand navbar-brand-autodark">planner</span>
+</div>
+<div class="card card-md">
+<div class="card-body">
+<h1 class="h2 text-center mb-4">Returning to the planner CLI</h1>
+<p>If nothing happens, <a href="{{ location }}">continue to the planner CLI</a>.</p>
+</div>
+</div>
+</div>
+</main>
+</body>
+</html>

@@ -126,7 +126,7 @@ pub fn unauthenticated(headers: &HeaderMap, public: &PublicOrigin) -> Response {
             .unwrap_or_else(|| HeaderValue::from_static("/"));
         return render::redirect(target);
     }
-    let mut response = render::page(StatusCode::UNAUTHORIZED, &Login);
+    let mut response = render::page(StatusCode::UNAUTHORIZED, &Login::default());
     response.headers_mut().insert(
         header::WWW_AUTHENTICATE,
         HeaderValue::from_static(WWW_AUTHENTICATE_SESSION),

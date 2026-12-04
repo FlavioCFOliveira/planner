@@ -886,6 +886,94 @@ pub struct AuditEntry {
 /// `GET /projects/{p}/audit`.
 pub type AuditListResponse = Page<AuditEntry>;
 
+// ---------------------------------------------------------------------------------------------
+// CLI login: token endpoint and own user (web-api.md W9, CLI login endpoints)
+// ---------------------------------------------------------------------------------------------
+
+/// The success body of `POST /api/v1/oauth/token`, both grants (RFC 6749 §5.1; web-api.md,
+/// Token endpoint). `token_kind`, `access_expiresdt`, `expiresdt` and `device_id` are
+/// extension members.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OAuthTokenResponse {
+    /// The access credential `plnr_at_…`, or the setup token `plnr_st_…`.
+    pub access_token: String,
+    /// Always `Bearer`.
+    pub token_type: String,
+    /// Seconds until `access_expiresdt`: `28800` for `login`.
+    pub expires_in: u64,
+    /// The refresh credential `plnr_rt_…`; absent for a setup token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refresh_token: Option<String>,
+    /// `login` or `setup-token`.
+    pub token_kind: String,
+    /// Expiry of the access credential, `YYYY-MM-DDTHH:MM:SSZ`.
+    pub access_expiresdt: String,
+    /// Expiry of the refresh credential (`login`) or of the setup token.
+    pub expiresdt: String,
+    /// The token's `DEVICE-ID`.
+    pub device_id: String,
+}
+
+/// The error body of `POST /api/v1/oauth/token`: RFC 6749 §5.2 with the W2 members `code`,
+/// `requirement` and `request_id` (web-api.md W9).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OAuthErrorResponse {
+    /// `invalid_request`, `unsupported_grant_type`, `invalid_client` or `invalid_grant`.
+    pub error: String,
+    /// One human sentence.
+    pub error_description: String,
+    /// The stable planner code, for example `AUTH_CODE_INVALID`.
+    pub code: String,
+    /// The requirement the refusal enforces, when one applies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requirement: Option<String>,
+    /// The request id (P7).
+    pub request_id: String,
+}
+
+/// The token's own user in `GET /api/v1/me` (FR-AUTH-064).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MeUser {
+    /// The user `id`.
+    pub id: u32,
+    /// The profile `name`; `null` when absent.
+    pub name: Option<String>,
+    /// The name to display (FR-IDN-021); `null` without a name.
+    pub display: Option<String>,
+    /// The profile `displayname`; `null` when absent.
+    pub displayname: Option<String>,
+    /// The profile `email`; `null` when absent.
+    pub email: Option<String>,
+}
+
+/// The token of the request in `GET /api/v1/me` (FR-AUTH-064).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MeToken {
+    /// The token id.
+    pub id: u32,
+    /// `login` or `setup-token`.
+    pub kind: String,
+    /// The token's `DEVICE-ID`.
+    pub deviceid: String,
+    /// Creation, `YYYY-MM-DDTHH:MM:SSZ`.
+    pub issueddt: String,
+    /// Last use (creation or latest refresh).
+    pub refresheddt: String,
+    /// Expiry of the token.
+    pub expiresdt: String,
+    /// Expiry of the access credential.
+    pub access_expiresdt: String,
+}
+
+/// `GET /api/v1/me` (web-api.md, Own user and token).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MeResponse {
+    /// The token's user.
+    pub user: MeUser,
+    /// The token.
+    pub token: MeToken,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,6 +1,6 @@
 //! WEBSITE pages of users, the own profile, the photo and CLI tokens (FR-IDN-006…008,
-//! FR-IDN-021, FR-IDN-022, FR-IDN-030, FR-AUTH-001…009, FR-AUTH-017, FR-AUTH-028; web-api.md
-//! WEBSITE routes; security.md, CLI tokens).
+//! FR-IDN-021, FR-IDN-022, FR-IDN-030, FR-AUTH-004, FR-AUTH-005, FR-AUTH-028, FR-AUTH-044,
+//! FR-AUTH-045; web-api.md WEBSITE routes).
 //!
 //! | Route | Methods | Response |
 //! |-------|---------|----------|
@@ -9,12 +9,10 @@
 //! | `/profile` | GET, PATCH (`name`, `email`, `displayname`) | page: own `ProfileView` / fragment |
 //! | `/profile/edit` | GET | fragment: profile form |
 //! | `/profile/photo` | PUT (`multipart/form-data`, field `photo`; body limit 2,162,688 bytes, P5), DELETE | fragment: photo |
-//! | `/tokens` | GET, POST (`deviceid`, `expiry`, repeated `project`, `level`) | page: tokens (paged) / fragment: the secret, once |
-//! | `/tokens/new` | GET | fragment: issue form |
+//! | `/tokens` | GET | page: the active tokens (paged); no issue form (FR-AUTH-045) |
 //! | `/tokens/{id}/revoke` | POST | fragment: token row |
 //!
-//! The secret fragment of `POST /tokens` is the only response that sends
-//! `Cache-Control: no-store` (security.md, CLI tokens, Issue response). A user without a photo
+//! A user without a photo
 //! gets a bare 404: the service reports no error, and the presentation layer may not raise the
 //! business code `NOT_FOUND` (LA13).
 
@@ -24,20 +22,20 @@ use axum::extract::DefaultBodyLimit;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::Response;
 use axum::routing::{get, post};
-use planner_business_contracts::dto::{ProfilePatch, TokenGrantInput, TokenIssueInput};
+use planner_business_contracts::dto::ProfilePatch;
 use planner_business_contracts::services::authentication::IAuthenticationService;
 use planner_business_contracts::services::identity::IIdentityService;
 use planner_business_contracts::services::registry::IServices;
 
 use super::extract::{
-    Fields, PhotoWrite, Web, WebError, WebPath, WebQuery, WebResult, WebState, Write, paged,
+    Fields, PhotoWrite, Web, WebPath, WebQuery, WebResult, WebState, Write, paged,
 };
 use super::render::{CONTENT_SECURITY_POLICY, fragment, page};
 use crate::http::p5_body_limit::PHOTO_BODY_LIMIT;
 use crate::templates::identity::{
     PhotoFragment, ProfileForm, ProfileFragment, ProfilePage, ProfilePath, UserCardFragment,
 };
-use crate::templates::tokens::{TokenForm, TokenRow, TokenRows, TokenSecretFragment, TokensPage};
+use crate::templates::tokens::{TokenRow, TokenRows, TokensPage};
 
 /// The media type of a stored photo (architecture.md, User photo storage).
 const IMAGE_WEBP: &str = "image/webp";
@@ -55,8 +53,7 @@ pub fn routes<S: IServices>() -> Router<WebState<S>> {
                 .delete(remove_photo::<S>)
                 .layer(DefaultBodyLimit::max(PHOTO_BODY_LIMIT)),
         )
-        .route("/tokens", get(tokens::<S>).post(issue_token::<S>))
-        .route("/tokens/new", get(new_token::<S>))
+        .route("/tokens", get(tokens::<S>))
         .route("/tokens/{id}/revoke", post(revoke_token::<S>))
 }
 
@@ -217,65 +214,7 @@ async fn tokens<S: IServices>(mut web: Web<S>, WebQuery(query): WebQuery) -> Web
     }))
 }
 
-/// The issue input of a token form: `deviceid`, `expiry` and the `project`, `level` pairs in
-/// order (web-api.md WEBSITE routes, Request bodies). An empty `level` is passed on: the
-/// business layer ignores that pair.
-fn issue_input<S: IServices>(web: &Web<S>, form: &Fields) -> Result<TokenIssueInput, WebError> {
-    let projects: Vec<&str> = form.all("project").collect();
-    let levels: Vec<&str> = form.all("level").collect();
-    if projects.len() != levels.len() {
-        return Err(web.invalid("The fields `project` and `level` must come in pairs.".to_owned()));
-    }
-    Ok(TokenIssueInput {
-        deviceid: form.text("deviceid"),
-        expiry: form.text("expiry"),
-        grants: projects
-            .into_iter()
-            .zip(levels)
-            .map(|(project, level)| TokenGrantInput {
-                project: project.to_owned(),
-                level: level.to_owned(),
-            })
-            .collect(),
-    })
-}
-
-/// `POST /tokens`: the one-time display of the secret, with `Cache-Control: no-store`.
-async fn issue_token<S: IServices>(Write { web, form }: Write<S>) -> WebResult {
-    let input = issue_input(&web, &form)?;
-    let secret = web
-        .run(
-            web.services
-                .authentication()
-                .issue_token(&web.caller, &input),
-        )
-        .await?;
-    let mut response = fragment(StatusCode::OK, &TokenSecretFragment { secret: &secret });
-    response
-        .headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    Ok(response)
-}
-
-/// `GET /tokens/new`: the issue form from `TokenIssueChoices`.
-async fn new_token<S: IServices>(web: Web<S>) -> WebResult {
-    let choices = web
-        .run(
-            web.services
-                .authentication()
-                .token_issue_choices(&web.caller),
-        )
-        .await?;
-    Ok(fragment(
-        StatusCode::OK,
-        &TokenForm {
-            choices: &choices,
-            csrf_token: web.csrf(),
-        },
-    ))
-}
-
-/// `POST /tokens/{id}/revoke`: the token row.
+/// `POST /tokens/{id}/revoke`: the token row, revoked (FR-AUTH-004).
 async fn revoke_token<S: IServices>(
     WebPath(id): WebPath<u32>,
     Write { web, .. }: Write<S>,

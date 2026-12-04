@@ -49,9 +49,17 @@ pub const fn status_of_kind(kind: ErrorKind) -> StatusCode {
 #[must_use]
 pub const fn status_of_code(code: Code) -> Option<StatusCode> {
     Some(match code {
-        Code::ValidationFailed | Code::ImageTooLarge | Code::AuthLoginInvalid => {
-            StatusCode::BAD_REQUEST
-        }
+        Code::ValidationFailed
+        | Code::ImageTooLarge
+        | Code::AuthLoginInvalid
+        | Code::AuthRequestInvalid
+        | Code::AuthClientInvalid
+        | Code::AuthCodeInvalid
+        | Code::AuthCodeExpired
+        | Code::AuthPkceMismatch
+        | Code::RefreshInvalid
+        | Code::RefreshReused
+        | Code::RefreshExpired => StatusCode::BAD_REQUEST,
         Code::TokenMissing
         | Code::TokenInvalid
         | Code::TokenExpired

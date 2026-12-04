@@ -9,6 +9,7 @@ pub mod gantt;
 pub mod identity;
 pub mod layout;
 pub mod messages;
+pub mod oauth;
 pub mod overview;
 pub mod planning;
 pub mod projects;

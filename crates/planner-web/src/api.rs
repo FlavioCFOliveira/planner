@@ -49,6 +49,9 @@
 //! | `/projects/{p}/audit` | GET |
 //! | `/users/{id}` | GET |
 //! | `/users/{id}/photo` | GET |
+//! | `/me` | GET |
+//! | `/me/token` | DELETE |
+//! | `/oauth/token` | POST, outside the token authentication ([`oauth`]) |
 
 use std::sync::Arc;
 
@@ -60,6 +63,8 @@ pub mod boards;
 pub mod comments;
 pub mod convert;
 pub mod extract;
+pub mod me;
+pub mod oauth;
 pub mod projects;
 pub mod releases;
 pub mod sprints;
@@ -85,6 +90,7 @@ pub fn routes<S: IServices>() -> Router<Arc<S>> {
             .merge(sprints::routes::<S>())
             .merge(releases::routes::<S>())
             .merge(boards::routes::<S>())
-            .merge(views::routes::<S>()),
+            .merge(views::routes::<S>())
+            .merge(me::routes::<S>()),
     )
 }

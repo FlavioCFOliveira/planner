@@ -265,6 +265,11 @@ const ERROR_MESSAGES: &[(&str, Option<&str>, &str)] = &[
         None,
         "Sign-in could not be completed. Sign in again.",
     ),
+    (
+        "AUTH_REQUEST_INVALID",
+        None,
+        "This sign-in request from the command line is not valid. Start it again with `planner auth login`.",
+    ),
     ("FORBIDDEN", None, "You do not have permission to do this."),
     (
         "IDN_DEACTIVATED",
@@ -1193,8 +1198,8 @@ mod tests {
         }
     }
 
-    /// Codes only `/api/v1` returns: no entry, the fallbacks apply (architecture.md Error
-    /// messages).
+    /// Codes only `/api/v1` returns, the token endpoint's included: no entry, the fallbacks
+    /// apply (architecture.md Error messages).
     const API_ONLY: &[&str] = &[
         "TOKEN_MISSING",
         "TOKEN_INVALID",
@@ -1202,6 +1207,13 @@ mod tests {
         "TOKEN_REVOKED",
         "DEVICE_MISMATCH",
         "HTTPS_REQUIRED",
+        "AUTH_CLIENT_INVALID",
+        "AUTH_CODE_INVALID",
+        "AUTH_CODE_EXPIRED",
+        "AUTH_PKCE_MISMATCH",
+        "REFRESH_INVALID",
+        "REFRESH_REUSED",
+        "REFRESH_EXPIRED",
     ];
 
     #[test]
@@ -1291,6 +1303,12 @@ mod tests {
             None,
             400,
             "Sign-in could not be completed. Sign in again.",
+        ),
+        (
+            "AUTH_REQUEST_INVALID",
+            None,
+            400,
+            "This sign-in request from the command line is not valid. Start it again with `planner auth login`.",
         ),
         (
             "FORBIDDEN",

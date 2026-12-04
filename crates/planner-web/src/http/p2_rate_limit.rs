@@ -1,14 +1,15 @@
 //! P2 in-memory rate limiting per client IP and per token id (SE5; security.md, Rate
 //! limiting).
 //!
-//! Four `governor` 0.10.4 keyed limiters (`RateLimiter::keyed`, `check_key`), one per bucket:
+//! Five `governor` 0.10.4 keyed limiters (`RateLimiter::keyed`, `check_key`), one per bucket:
 //!
 //! | Bucket | Key | Applies to | Middleware |
 //! |--------|-----|------------|------------|
 //! | General | client IP (P1) | every request, before authentication | [`general_limit`] |
 //! | Token | token id of the `Caller` | authenticated `/api/v1` requests | [`token_limit`] |
-//! | Login | client IP | `/auth/login`, `/auth/callback` | [`login_limit`] |
-//! | Failed token authentication | client IP | `/api/v1` requests refused with 401 | [`crate::api::auth::token_auth`] |
+//! | Login | client IP | `/auth/login`, `/auth/callback`, `/oauth/authorize` | [`login_limit`] |
+//! | Token endpoint | client IP | `POST /api/v1/oauth/token`, before any database read | [`crate::api::oauth`] |
+//! | Failed token authentication | client IP | `/api/v1` requests refused with 401, and token-endpoint refusals with `invalid_grant` | [`crate::api::auth::token_auth`], [`crate::api::oauth`] |
 //!
 //! A request passes every bucket that applies to it; otherwise it is refused with 429
 //! `RATE_LIMITED` and `Retry-After` in whole seconds ([`RateLimited`]). Rates and bursts are the
@@ -43,7 +44,7 @@ use planner_business_contracts::caller::Caller;
 use crate::error::{ApiError, request_id_in};
 use crate::http::p1_client_address::ClientInfo;
 
-/// The rates and bursts of the four buckets: the `PLANNER_RATE_*` values (operations.md,
+/// The rates and bursts of the five buckets: the `PLANNER_RATE_*` values (operations.md,
 /// Configuration).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RateLimitConfig {
@@ -59,6 +60,10 @@ pub struct RateLimitConfig {
     pub login_per_min: NonZeroU32,
     /// `PLANNER_RATE_LOGIN_BURST`: login bucket burst.
     pub login_burst: NonZeroU32,
+    /// `PLANNER_RATE_OAUTH_PER_MIN`: token endpoint bucket, requests per minute.
+    pub oauth_per_min: NonZeroU32,
+    /// `PLANNER_RATE_OAUTH_BURST`: token endpoint bucket burst.
+    pub oauth_burst: NonZeroU32,
     /// `PLANNER_RATE_AUTHFAIL_PER_MIN`: failed-authentication bucket, 401 responses per minute.
     pub authfail_per_min: NonZeroU32,
     /// `PLANNER_RATE_AUTHFAIL_BURST`: failed-authentication bucket burst.
@@ -67,7 +72,7 @@ pub struct RateLimitConfig {
 
 impl Default for RateLimitConfig {
     /// The defaults of security.md, Rate limiting: 200/s burst 400, 20/s burst 40, 10/min burst
-    /// 10, 10/min burst 10.
+    /// 10, 30/min burst 30, 10/min burst 10.
     fn default() -> Self {
         let n = |value: u32| NonZeroU32::new(value).unwrap_or(NonZeroU32::MIN);
         Self {
@@ -77,6 +82,8 @@ impl Default for RateLimitConfig {
             token_burst: n(40),
             login_per_min: n(10),
             login_burst: n(10),
+            oauth_per_min: n(30),
+            oauth_burst: n(30),
             authfail_per_min: n(10),
             authfail_burst: n(10),
         }
@@ -103,19 +110,20 @@ impl RateLimited {
 type InformedKeyedLimiter<K> =
     RateLimiter<K, DefaultKeyedStateStore<K>, DefaultClock, StateInformationMiddleware>;
 
-/// The four buckets (SE5). Shared by the middlewares as `Arc<RateLimits>`.
+/// The five buckets (SE5). Shared by the middlewares as `Arc<RateLimits>`.
 #[derive(Debug)]
 pub struct RateLimits {
     general: DefaultKeyedRateLimiter<IpAddr>,
     token: DefaultKeyedRateLimiter<u32>,
     login: DefaultKeyedRateLimiter<IpAddr>,
+    oauth: DefaultKeyedRateLimiter<IpAddr>,
     auth_fail: InformedKeyedLimiter<IpAddr>,
     /// Per client IP, the instant before which the failed-authentication bucket is empty.
     auth_fail_blocked: Mutex<HashMap<IpAddr, Instant>>,
 }
 
 impl RateLimits {
-    /// The four buckets with the rates and bursts of `config`.
+    /// The five buckets with the rates and bursts of `config`.
     #[must_use]
     pub fn new(config: &RateLimitConfig) -> Self {
         Self {
@@ -127,6 +135,9 @@ impl RateLimits {
             ),
             login: RateLimiter::keyed(
                 Quota::per_minute(config.login_per_min).allow_burst(config.login_burst),
+            ),
+            oauth: RateLimiter::keyed(
+                Quota::per_minute(config.oauth_per_min).allow_burst(config.oauth_burst),
             ),
             auth_fail: RateLimiter::keyed(
                 Quota::per_minute(config.authfail_per_min).allow_burst(config.authfail_burst),
@@ -152,6 +163,11 @@ impl RateLimits {
     /// Charges the login bucket of `ip`.
     pub fn check_login(&self, ip: IpAddr) -> Result<(), RateLimited> {
         Self::charge(&self.login, &ip)
+    }
+
+    /// Charges the token endpoint bucket of `ip`.
+    pub fn check_oauth(&self, ip: IpAddr) -> Result<(), RateLimited> {
+        Self::charge(&self.oauth, &ip)
     }
 
     /// Checks, without charging, that the failed-authentication bucket of `ip` is not empty.
@@ -188,12 +204,13 @@ impl RateLimits {
         }
     }
 
-    /// Evicts the idle keys of the four buckets and the expired block deadlines (security.md,
+    /// Evicts the idle keys of the five buckets and the expired block deadlines (security.md,
     /// Rate limiting; called by the hourly task).
     pub fn retain_recent(&self) {
         self.general.retain_recent();
         self.token.retain_recent();
         self.login.retain_recent();
+        self.oauth.retain_recent();
         self.auth_fail.retain_recent();
         let now = Instant::now();
         self.blocked().retain(|_, until| *until > now);
@@ -310,6 +327,8 @@ mod tests {
             token_burst: n(burst),
             login_per_min: n(1),
             login_burst: n(burst),
+            oauth_per_min: n(1),
+            oauth_burst: n(burst),
             authfail_per_min: n(1),
             authfail_burst: n(burst),
         }
@@ -331,6 +350,12 @@ mod tests {
         assert!(limits.check_login(ip(1)).is_ok());
         let refusal = limits.check_login(ip(1)).unwrap_err();
         assert!((1..=60).contains(&refusal.retry_after_secs));
+        assert!(
+            limits.check_oauth(ip(1)).is_ok(),
+            "the token endpoint has its own bucket"
+        );
+        assert!(limits.check_oauth(ip(1)).is_ok());
+        assert!(limits.check_oauth(ip(1)).is_err());
     }
 
     #[test]

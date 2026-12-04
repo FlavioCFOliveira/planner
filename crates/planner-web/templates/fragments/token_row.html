@@ -1,15 +1,11 @@
 {%- import "macros.html" as m -%}
 <tr>
 <td class="text-secondary">#{{ token.id.get() }}</td>
+<td><span class="badge bg-secondary-lt">{{ token.kind.as_db_str() }}</span>{% if !token.can_revoke +%} <span class="badge bg-red-lt">revoked</span>{% endif %}</td>
 <td><code>{{ token.deviceid.as_str() }}</code></td>
 <td class="text-secondary">{{ token.issueddt|utc_datetime }}</td>
+<td class="text-secondary">{% if let Some(used) = token.last_use %}{{ used|utc_datetime }}{% else %}<span class="visually-hidden">none</span>&mdash;{% endif %}</td>
 <td class="text-secondary">{{ token.expiresdt|utc_datetime }}</td>
-<td>{% if token.revoked %}<span class="badge bg-red-lt">revoked</span>{% else if token.expired %}<span class="badge bg-secondary-lt">expired</span>{% else %}<span class="badge bg-green-lt">active</span>{% endif %}</td>
-<td><ul class="list-unstyled mb-0 grants">
-{%- for grant in token.grants %}
-<li>{{ grant.project.as_str() +}} <span class="text-secondary">{{ grant.level.as_db_str() }}</span></li>
-{%- endfor %}
-</ul></td>
 <td>
 {%- if token.can_revoke %}
 {% call m::confirm("token", token.id.get(), "Revoke", "Revoke this token?", "The CLI can no longer use this token.") %}<form novalidate hx-post="/tokens/{{ token.id.get() }}/revoke" hx-target="closest tr" hx-swap="outerHTML">

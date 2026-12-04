@@ -72,7 +72,8 @@ type Central = CentralRepositories<
     central::ProjectRepository,
     central::ProjectRoleRepository,
     central::TokenRepository,
-    central::TokenGrantRepository,
+    central::RefreshCredentialRepository,
+    central::AuthCodeRepository,
     central::SessionRepository,
     central::CentralAuditLogRepository,
 >;
@@ -244,6 +245,7 @@ impl Container {
                 Arc::clone(&central),
                 config.session_idle_timeout,
                 config.session_absolute_timeout,
+                config.public_origin.as_str(),
             ),
             work_items: WorkItemService::new(
                 Arc::clone(&source),
@@ -355,7 +357,8 @@ fn central_repositories(pool: &RuntimePool) -> Central {
         central::ProjectRepository::new(pool.clone()),
         central::ProjectRoleRepository::new(pool.clone()),
         central::TokenRepository::new(pool.clone()),
-        central::TokenGrantRepository::new(pool.clone()),
+        central::RefreshCredentialRepository::new(pool.clone()),
+        central::AuthCodeRepository::new(pool.clone()),
         central::SessionRepository::new(pool.clone()),
         central::CentralAuditLogRepository::new(pool.clone()),
     )
