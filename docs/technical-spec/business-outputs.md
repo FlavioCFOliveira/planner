@@ -263,7 +263,7 @@ LA29. A flag is true when the caller, a session user, holds the right ([security
 | `SprintView` | `can_close` | `can_write`, and the Sprint is `active` | FR-SPR-007 |
 | `ReleaseView` | `can_edit`, `can_release`, `can_delete` | `can_write`, and the Release is unreleased | FR-REL-013, FR-REL-019, FR-REL-020 |
 | `BoardView` | `can_move` | `can_write` | FR-KBN-015, UC-KBN-001 |
-| `TokenView` | `can_revoke` | always true: the list holds active tokens only | FR-AUTH-004, FR-AUTH-028, FR-AUTH-044 |
+| `TokenView` | `can_revoke` | true in the list, which holds active tokens only; false in the row answered by a revocation ([web-api.md](web-api.md#website-routes), `/tokens/{id}/revoke`; U, 2026-12-04) | FR-AUTH-004, FR-AUTH-028, FR-AUTH-044 |
 | `AdminUserView` | `can_deactivate` / `can_reactivate` | the user is active / deactivated | FR-IDN-010, FR-IDN-015, FR-IDN-028, FR-IDN-029 |
 | `AdminUserView` | `can_grant_admin` / `can_remove_admin` | the user is not / is an administrator | FR-ACC-013 |
 

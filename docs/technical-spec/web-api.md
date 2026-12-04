@@ -23,7 +23,7 @@ REST over HTTPS (NFR-ARCH-003), JSON, under `/api/v1`. It serves the CLI and oth
 | W6 | Projects are addressed by name in paths. | Names are unique and immutable (FR-PRJ-006, FR-PRJ-007) and are what agents know. | B |
 | W7 | The WEBSITE routes mirror the `/api/v1` resource paths without the prefix, plus the WEBSITE-only routes, as listed in [WEBSITE routes](#website-routes): pages for lists and details, create and edit forms as htmx fragments at `…/new` and `…/{id}/edit`, home `/` = the current project's Overview, else the project list page ([WEBSITE routes](#website-routes)). The administrator user search (FR-ACC-021) is WEBSITE-only. | One path per resource for both interfaces; W5 keeps the WEBSITE-only operations out of `/api/v1`. | U (2026-12-01; home: FR-PRJ-017, B, coordinator, 2026-12-03) |
 | W8 | `/api/v1` success statuses: a `POST` that creates a resource returns 201 with the JSON body and a `Location` header holding the new resource's `/api/v1` path (for example `/api/v1/projects/{p}/workitems/{id}`); any other operation that returns data returns 200; an operation that returns nothing (every `DELETE`, the blocking-link `PUT` and `DELETE`, the card move, the column order) returns 204 with no body. | One rule per class of operation. On a 204 the CLI still prints one JSON value ([cli.md](cli.md#output)). | U (2026-12-02) |
-| W9 | `POST /api/v1/oauth/token` follows the OAuth 2.0 wire format: form-encoded request, RFC 6749 JSON success and error bodies [S135 §4.1.3, §5.1, §5.2, §6], with the W2 members `code`, `requirement`, `request_id` added to its errors. It is the one exception to W2 ([CLI login endpoints](#cli-login-endpoints)). | Other WEB API clients log in under the CLI's rules (FR-AUTH-024) and can then use standard OAuth 2.0 client libraries; agents still branch on `code`. | P |
+| W9 | `POST /api/v1/oauth/token` follows the OAuth 2.0 wire format: form-encoded request, RFC 6749 JSON success and error bodies [S135 §4.1.3, §5.1, §5.2, §6], with the W2 members `code`, `requirement`, `request_id` added to its errors. It is the one exception to W2 ([CLI login endpoints](#cli-login-endpoints)). | Other WEB API clients log in under the CLI's rules (FR-AUTH-024) and can then use standard OAuth 2.0 client libraries; agents still branch on `code`. | P (members as implemented: U, 2026-12-04) |
 
 ## Authentication
 
@@ -137,7 +137,7 @@ A `BusinessError` takes the status this table gives its `code`, otherwise the st
 | Login callback without `code`, with an `error` parameter, with the pre-login cookie absent, undecryptable, expired or already used, or with a `state` or `nonce` that does not match ([security.md](security.md#oidc-login)) | 400 | `AUTH_LOGIN_INVALID` (U, 2026-12-02) |
 | Field rule, refused by the business layer's validation (U, 2026-11-30), including `limit` above 200 ([Pagination](#pagination); U, 2026-12-01) | 400 | `VALIDATION_FAILED` |
 | Invalid authorization request of the CLI login ([security.md](security.md#authorization-request)), on the WEBSITE | 400 | `AUTH_REQUEST_INVALID` (P) |
-| Token endpoint refusal ([CLI login endpoints](#cli-login-endpoints), W9) | 400 | `INVALID_REQUEST`, `AUTH_CLIENT_INVALID`, `AUTH_CODE_INVALID`, `AUTH_CODE_EXPIRED`, `AUTH_PKCE_MISMATCH`, `IDN_DEACTIVATED`, `REFRESH_INVALID`, `REFRESH_REUSED`, `REFRESH_EXPIRED`, `TOKEN_REVOKED`, `DEVICE_MISMATCH` in an RFC 6749 error body (P) |
+| Token endpoint refusal ([CLI login endpoints](#cli-login-endpoints), W9) | 400 | `INVALID_REQUEST`, `AUTH_CLIENT_INVALID`, `AUTH_CODE_INVALID`, `AUTH_CODE_EXPIRED`, `AUTH_PKCE_MISMATCH`, `IDN_DEACTIVATED`, `REFRESH_INVALID`, `REFRESH_REUSED`, `REFRESH_EXPIRED`, `TOKEN_REVOKED`, `DEVICE_MISMATCH` in an RFC 6749 error body (U, 2026-12-04) |
 | Missing or invalid credential, device mismatch (FR-AUTH-011) | 401 | `TOKEN_MISSING`, `TOKEN_INVALID`, `TOKEN_EXPIRED`, `TOKEN_REVOKED`, `DEVICE_MISMATCH` |
 | Insufficient level or role; a token caller on a WEBSITE-only operation (FR-AUTH-024); any operation, read or write, platform or project, whose acting user is deactivated ([security.md](security.md#authorisation); U, 2026-12-02); a deactivated user's token gets 401 `TOKEN_REVOKED` instead, because token checks come first (FR-AUTH-029, [security.md](security.md#request-authentication)) | 403 | `FORBIDDEN` |
 | Login of a deactivated user (FR-IDN-014; [security.md](security.md#oidc-login)) | 403 | `IDN_DEACTIVATED` (U, 2026-12-02) |
@@ -289,7 +289,9 @@ Flow and checks: [security.md](security.md#cli-login). W9. (P unless marked.)
 | `replaced_refresh_token` | optional, `login` only: the refresh credential the CLI holds, so the server revokes it (FR-AUTH-048) | — |
 | `refresh_token` | — | `plnr_rt_…` |
 
-Success: 200, `Content-Type: application/json`, `Cache-Control: no-store`, `Pragma: no-cache` [S135 §5.1]:
+Unknown members are ignored. A member present twice, known or not, is `invalid_request`. (U, 2026-12-04)
+
+Success: 200, `Content-Type: application/json`, `Cache-Control: no-store`, `Pragma: no-cache` [S135 §5.1]; exactly these members, in this order (U, 2026-12-04):
 
 | Member | `login` (exchange and refresh) | `setup-token` |
 |--------|--------------------------------|---------------|
@@ -304,7 +306,7 @@ Success: 200, `Content-Type: application/json`, `Cache-Control: no-store`, `Prag
 
 `token_kind`, `access_expiresdt`, `expiresdt` and `device_id` are extension members; a client ignores members it does not recognise [S135 §5.1].
 
-Errors: an RFC 6749 error response [S135 §5.2], not a problem details object (W9): status 400, `application/json`, members `error`, `error_description`, and the planner members `code`, `requirement` and `request_id` of W2.
+Errors: an RFC 6749 error response [S135 §5.2], not a problem details object (W9): status 400 (`invalid_client` included), `application/json`, `Cache-Control: no-store`, `Pragma: no-cache`, members in this order: `error`, `error_description`, and the planner members `code`, `requirement` (omitted when no requirement applies) and `request_id` of W2. Codes, the `invalid_grant` list included: U, 2026-12-04.
 
 | `error` | `code` | Situation |
 |---------|--------|-----------|
@@ -405,7 +407,7 @@ Level and role: **R**, **W** and the roles as in the [resource map](#resource-ma
 | `/profile/edit` | GET | fragment: profile form | S | FR-IDN-007 |
 | `/profile/photo` | PUT (`multipart/form-data`), DELETE | fragment: photo | S | FR-IDN-006, FR-IDN-007 |
 | `/tokens` | GET | page: `ResultPage<TokenView, TokenId>` of the user's active tokens; no issue form (FR-AUTH-045) | S | FR-AUTH-005, FR-AUTH-044 |
-| `/tokens/{id}/revoke` | POST | fragment: token row | S (own token) | FR-AUTH-004, FR-AUTH-005, FR-AUTH-028 |
+| `/tokens/{id}/revoke` | POST | fragment: the revoked token's row, with a "revoked" badge and no Revoke button (`can_revoke` false); the row stays until the list is loaded again, which omits it (U, 2026-12-04) | S (own token) | FR-AUTH-004, FR-AUTH-005, FR-AUTH-028 |
 | `/admin/projects` | GET / POST (`name`, repeated `owner`: user ids) | page / fragment: project row | A | FR-PRJ-008, FR-ACC-015 |
 | `/admin/projects/new` | GET | fragment: create form with the owner search | A | FR-ACC-015, FR-ACC-021 |
 | `/admin/projects/{p}` | DELETE | empty | A | FR-PRJ-008, FR-PRJ-009 |

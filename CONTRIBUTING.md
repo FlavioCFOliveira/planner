@@ -14,8 +14,6 @@ What planner does is defined in the [functional specification](docs/functional-s
 | cargo-deny | 0.22.0 | `cargo install cargo-deny --version 0.22.0 --locked` |
 | k6 | 2.4.0 | [k6 releases](https://github.com/grafana/k6/releases/tag/v2.4.0) (performance test only) |
 
-To check the CLI for Windows from another platform: `rustup target add x86_64-pc-windows-gnu`, then `cargo check -p planner-cli --target x86_64-pc-windows-gnu`.
-
 ## Local environment
 
 [`dev/compose.yaml`](dev/compose.yaml) runs MariaDB 11.8 (with [`deploy/mariadb/planner.cnf`](deploy/mariadb/planner.cnf)) and Keycloak 26.8.2 (with the realm [`dev/keycloak/planner-realm.json`](dev/keycloak/planner-realm.json)).
