@@ -1,7 +1,7 @@
 ---
 title: Business output types
 status: draft
-last-reviewed: 2026-12-03
+last-reviewed: 2026-12-04
 related: [layered-architecture.md, domain-model.md, database-schema.md, architecture.md, web-api.md, security.md, open-questions.md, ../functional-spec/project-views.md, ../functional-spec/actors-and-roles.md, ../functional-spec/users-and-identity.md, ../functional-spec/cli-authentication.md]
 ---
 
@@ -28,7 +28,7 @@ pub struct UserSearchResult { pub items: Vec<UserRef>, pub more: bool }
 
 | Type | Field | Content | Source |
 |------|-------|---------|--------|
-| `ResultPage` | `items`, `next` | One keyset page; `next` is the last key of a full page, `None` on a shorter page. Distinct from `planner_data::Page`, which the presentation layer cannot name. Every list output is a `ResultPage`, except the board read, the Gantt view model, the Work Item tree, the user searches, the token issue choices, the filter options, the tag options and the project switcher. | [web-api.md](web-api.md#pagination) W3; [layered-architecture.md](layered-architecture.md#dependency-rules) |
+| `ResultPage` | `items`, `next` | One keyset page; `next` is the last key of a full page, `None` on a shorter page. Distinct from `planner_data::Page`, which the presentation layer cannot name. Every list output is a `ResultPage`, except the board read, the Gantt view model, the Work Item tree, the user searches, the filter options, the tag options and the project switcher. | [web-api.md](web-api.md#pagination) W3; [layered-architecture.md](layered-architecture.md#dependency-rules) |
 | `UserRef` | `id` | The user `id`. | FR-IDN-025, FR-IDN-026 |
 | | `display` | `displayname`, else `name`; `None` when the profile has neither, which means the user has no name: the WEBSITE renders `User #<id>` (LA32), the WEB API and the CLI return the absent value. | FR-IDN-021, FR-IDN-023, FR-IDN-030, FR-IDN-031; [web-api.md](web-api.md#representation) Users |
 | `UserSearchResult` | `items`, `more` | The first 20 matches in order (a user without a name ordered as `User #<id>`); `more` when a 21st exists. Serves the project search and the administrator search. | FR-ACC-019, FR-ACC-020, FR-ACC-021; [web-api.md](web-api.md#user-search) |
@@ -48,7 +48,7 @@ pub struct ProjectMember   { pub user: UserRef, pub role: Role }
 |------|-------|---------|--------|
 | `CallerContext` | `user` | The session user, for the layout header. | FR-IDN-021 |
 | | `is_admin` | Shows the administrator navigation and pages. | FR-ACC-007 |
-| | (layout header) | Links to `/profile` and `/tokens` for the signed-in user, and to the administration pages when `is_admin` is set ([web-api.md](web-api.md#website-routes)). | FR-IDN-007, FR-AUTH-017, FR-ACC-007; U (2026-12-01) |
+| | (layout header) | Links to `/profile` and `/tokens` for the signed-in user, and to the administration pages when `is_admin` is set ([web-api.md](web-api.md#website-routes)). | FR-IDN-007, FR-AUTH-044, FR-ACC-007; U (2026-12-01) |
 | | `csrf_token` | The session's synchronizer token, base64url, for the forms and the `hx-headers:inherited` attribute. Returned by the Authentication unit with the session `Caller`. | [security.md](security.md#csrf) step 2 |
 | `ProjectContext` | `name`, `role` | The project of the page, by name, and the caller's role; `None` for an administrator without a role. | FR-ACC-002, FR-ACC-006; [web-api.md](web-api.md#decisions) W6 |
 | | `can_write`, `can_manage_settings` | Flags ([below](#rights-and-state-flags)). | LA29 |
@@ -201,23 +201,23 @@ Lists: `ResultPage<AuditEntryView<ProjectAuditEntity>, AuditEntryId>` (FR-AUD-01
 ## Tokens
 
 ```rust
-pub struct TokenView         { pub id: TokenId, pub deviceid: CliDeviceId,
-                               pub issueddt: UtcDateTime, pub expiresdt: UtcDateTime,
-                               pub revoked: bool, pub expired: bool,
-                               pub grants: Vec<TokenGrantView>, pub can_revoke: bool }
-pub struct TokenGrantView    { pub project: ProjectName, pub level: TokenLevel }
-pub struct TokenIssueChoices { pub projects: Vec<ProjectName>, pub default_expiry: ExpiryDays }
+pub struct TokenView   { pub id: TokenId, pub kind: TokenKind, pub deviceid: CliDeviceId,
+                         pub issueddt: UtcDateTime, pub last_use: Option<UtcDateTime>,
+                         pub expiresdt: UtcDateTime, pub can_revoke: bool }
+pub struct ConsentView { pub deviceid: CliDeviceId, pub user: UserRef, pub kind: TokenKind,
+                         pub request: AuthorizeRequest }   // the validated parameters, echoed as hidden fields
+pub enum ConsentOutcome { HandBack { location: String },            // redirect_uri with code and state, or error
+                          CodePage { value: String },               // "<code>#<state>"
+                          Refused }
 ```
 
 | Field | Content | Source |
 |-------|---------|--------|
-| Token list | `ResultPage<TokenView, TokenId>` of the caller's tokens. No secret or hash. | FR-AUTH-005, FR-AUTH-017 |
-| `expired` | `expiresdt` ≤ the current UTC date-time, from the business clock. | FR-AUTH-026 |
-| `grants` | One per covered project, with its name and level. | FR-AUTH-006, FR-AUTH-007 |
+| Token list | `ResultPage<TokenView, TokenId>` of the caller's active tokens only: not revoked, `expiresdt` after the current UTC date-time from the business clock. No credential or hash. | FR-AUTH-005, FR-AUTH-041, FR-AUTH-044 |
+| `last_use` | `refresheddt` for a `login` token; `None` for a setup token, which shows no last use (U, 2026-12-04). | FR-AUTH-044, FR-AUTH-049 |
 | `can_revoke` | Flag ([below](#rights-and-state-flags)). | LA29 |
-| `TokenIssueChoices::projects` | The projects the caller can read ([security.md](security.md#authorisation)): for an administrator every project, otherwise those where the caller holds a role. A grant elsewhere would give no permission, and offering it would reveal the project's name ([web-api.md](web-api.md#status-mapping), 404). | FR-AUTH-006, FR-AUTH-008, FR-AUTH-022 |
-| `default_expiry` | 30 days. | FR-AUTH-002 |
-| Issue form | One `project`/`level` pair per listed project; an empty `level` leaves the project uncovered ([web-api.md](web-api.md#website-routes)). | FR-AUTH-006; U (2026-12-01) |
+| `ConsentView` | The consent page: `DEVICE-ID`, the user's name to display, the requested kind ([security.md](security.md#consent)). | FR-AUTH-032 |
+| `ConsentOutcome` | The answer to the consent `POST`: the hand-back page's target, the code page's value, or the refusal page. The value is shown once and never stored in clear. | FR-AUTH-033, FR-AUTH-035, FR-AUTH-056 |
 
 ## Administration
 
@@ -263,7 +263,7 @@ LA29. A flag is true when the caller, a session user, holds the right ([security
 | `SprintView` | `can_close` | `can_write`, and the Sprint is `active` | FR-SPR-007 |
 | `ReleaseView` | `can_edit`, `can_release`, `can_delete` | `can_write`, and the Release is unreleased | FR-REL-013, FR-REL-019, FR-REL-020 |
 | `BoardView` | `can_move` | `can_write` | FR-KBN-015, UC-KBN-001 |
-| `TokenView` | `can_revoke` | the token is not revoked | FR-AUTH-004, FR-AUTH-028 |
+| `TokenView` | `can_revoke` | always true: the list holds active tokens only | FR-AUTH-004, FR-AUTH-028, FR-AUTH-044 |
 | `AdminUserView` | `can_deactivate` / `can_reactivate` | the user is active / deactivated | FR-IDN-010, FR-IDN-015, FR-IDN-028, FR-IDN-029 |
 | `AdminUserView` | `can_grant_admin` / `can_remove_admin` | the user is not / is an administrator | FR-ACC-013 |
 

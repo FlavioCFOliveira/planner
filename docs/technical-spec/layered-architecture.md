@@ -1,7 +1,7 @@
 ---
 title: Layered architecture
 status: draft
-last-reviewed: 2026-12-03
+last-reviewed: 2026-12-04
 related: [README.md, business-outputs.md, architecture.md, domain-model.md, database-schema.md, data-integrity-and-concurrency.md, security.md, web-api.md, cli.md, testing.md]
 ---
 
@@ -85,9 +85,9 @@ Dotted edges are those of the test-only crate `planner-testkit`; every server cr
 | LA14 | Business units follow the functional areas ([below](#business-units)), each with an `I<Unit>Service`. Shared rules are internal business components. | Units match the functional specification, so a requirement maps to one unit. | U |
 | LA15 | The presentation layer receives the services through a registry trait `IServices` (one associated type per service) and is generic over `S: IServices`. The registry is built by the DI container (LA20). | Static dispatch, consistent with LA3. | U |
 | LA16 | Each layer is tested in isolation: repositories and the photo store against their real storage; business with fake repositories plus MariaDB integration for concurrency; presentation with fake services ([testing.md](testing.md)). | Each layer's contract is proven without the others; locks still need the real server (T2). | U |
-| LA17 | The dependency rules between crates are written in [Dependency rules](#dependency-rules) and checked automatically in CI. A forbidden dependency fails the build. | LA1 is enforced by machine, not by review alone. | U |
+| LA17 | The dependency rules between crates are written in [Dependency rules](#dependency-rules) and checked automatically by `make deny` and the architecture test of `make test`, both part of `make gates`, run locally (no hosted CI, U, 2026-12-04). A forbidden dependency fails the gate. | LA1 is enforced by machine, not by review alone. | U |
 | LA18 | The CLI is not organised in layers. It shares the WEB API's JSON types through `planner-api-types`. | The CLI is only a client of the application. One contract crate makes server and CLI diverge at compile time, not in production. | U |
-| LA19 | The data layer validates every input before it reaches storage, never assuming the other layers deliver valid data: the constraints of the column and of the row it writes, and the pagination parameters ([Data validation](#data-validation)). Uniqueness and foreign keys stay enforced by the database and are reported as `DataError`, without prior queries. The rules are defined in each implementation crate from that product's schema; in `planner-data-mariadb` they are generated at build time from the committed schema dumps, whose agreement with the catalogues CI checks ([architecture.md](architecture.md#code-generation) CG4, CG6). | Persistence safety belongs to the layer that persists; each storage product has its own physical limits. | U (generation: 2026-11-30) |
+| LA19 | The data layer validates every input before it reaches storage, never assuming the other layers deliver valid data: the constraints of the column and of the row it writes, and the pagination parameters ([Data validation](#data-validation)). Uniqueness and foreign keys stay enforced by the database and are reported as `DataError`, without prior queries. The rules are defined in each implementation crate from that product's schema; in `planner-data-mariadb` they are generated at build time from the committed schema dumps, whose agreement with the catalogues `make tpl-context-check` checks ([architecture.md](architecture.md#code-generation) CG4, CG6). | Persistence safety belongs to the layer that persists; each storage product has its own physical limits. | U (generation: 2026-11-30) |
 | LA20 | At startup the application wires the layers with a dependency-injection container: `Container` in `planner-server`, a typed, hand-written module that is the only place where implementations are registered and constructed. Resolution is checked at compile time: a missing dependency does not compile. | The user's requirement of a DI container; static resolution keeps LA3 and fails at build, never at runtime. | U |
 | LA21 | `planner-domain` belongs to the business layer: it is the business model. The data and presentation layers use its types (read fields, pass values) but only the business layer constructs them from input. | The constructors enforce functional rules (**T** invariants), which are business validation; no code sits outside a layer. | U |
 | LA22 | The business layer validates every field rule and refuses with `VALIDATION_FAILED` (400). A refusal that still comes from the data layer (`DataError::InvalidInput`) or from the database (`DataError::CheckViolation`, error 4025; out-of-range value, error 1264) is a defect of the business layer, which let invalid data through. The business layer maps it to `INTERNAL` (500) and logs it at ERROR with what the error names: table, column and rule for `InvalidInput`, the constraint for `CheckViolation`, the driver error otherwise ([Errors](#errors)). Clients never rely on it for validation messages. | The business layer owns validation messages; a refusal by the data layer or by a `CHECK` means a business validation is missing. The data-layer checks and the `CHECK` constraints are safety nets. | U (2026-11-24; extended to 4025 and 1264: 2026-11-30) |
@@ -119,10 +119,10 @@ The complete list of checks and refusals the presentation layer performs (LA23).
 |---|-----------|--------|
 | P1 | Client IP and scheme from trusted proxies (`X-Forwarded-For`, `X-Forwarded-Proto`). | SE6, [security.md](security.md#reverse-proxy-and-client-address) |
 | P2 | In-memory rate limiting per IP and per token id, `429` with `Retry-After`. | SE5, [security.md](security.md#rate-limiting) |
-| P3 | Refusal of a token request that did not arrive over HTTPS (403 `HTTPS_REQUIRED`), with the loopback exception. | [security.md](security.md#cli-tokens) |
+| P3 | Refusal of a token request that did not arrive over HTTPS (403 `HTTPS_REQUIRED`), the token endpoint included, with the loopback exception. | [security.md](security.md#request-authentication) |
 | P4 | The `Origin` check of state-changing WEBSITE requests (CSRF step 3, 403 `CSRF_REJECTED`). | [security.md](security.md#csrf) |
 | P5 | Request limits: a body size limit per route, 1 MiB (1,048,576 bytes) by default and 2 MiB + 64 KiB (2,162,688 bytes) on the photo routes, which admits the 2 MiB file and its `multipart/form-data` overhead; one 30 s timer per request on every route, started when the request head arrives. A body over its limit is refused with 413 `PAYLOAD_TOO_LARGE` [S90 §15.5.14]. When the timer expires, a request whose body is still incomplete is refused with 408 `REQUEST_TIMEOUT` [S90 §15.5.9], any other with 503 `PROCESSING_TIMEOUT`, without `Retry-After` ([web-api.md](web-api.md#status-mapping)). (U, 2026-12-01) | [architecture.md](architecture.md#user-photo-storage) |
-| P6 | Parsing of the HTTP request: method, route, headers, `Authorization: Bearer` scheme, body format; a malformed request is refused (400, or 401 for a malformed `Authorization` header) without calling the business layer. | [web-api.md](web-api.md), [security.md](security.md#cli-tokens) |
+| P6 | Parsing of the HTTP request: method, route, headers, `Authorization: Bearer` scheme, body format; a malformed request is refused (400, or 401 for a malformed `Authorization` header) without calling the business layer. | [web-api.md](web-api.md), [security.md](security.md#request-authentication) |
 | P7 | Request id: accept from a trusted proxy or generate; attach to the response and logs. | [operations.md](operations.md#observability) |
 | P8 | Cookie attributes (`__Host-` prefix, `HttpOnly`, `Secure`, `SameSite=Lax`, `Max-Age`), the encryption of the pre-login cookie with `PLANNER_COOKIE_KEY`, and the writing and raw reading of the remembered-project cookie. | [security.md](security.md#website-sessions), [security.md](security.md#pre-login-cookie), [security.md](security.md#remembered-project-cookie) |
 | P9 | `/health` and `/ready` responses (`/ready` calls `IMaintenanceService::readiness` (U, 2026-12-02), which reports whether startup completed and `IDataSource::ping` succeeds; U, 2026-12-01). | O3, [operations.md](operations.md#observability) |
@@ -257,7 +257,7 @@ LA19, LA22. Each `<Table>Repository` of an implementation crate checks, before a
 
 A failure returns `DataError::InvalidInput { table, column, rule }` and issues no statement. Uniqueness, foreign keys and multi-row rules are not pre-checked: the database enforces them and the driver error is mapped ([Errors](#errors)).
 
-The rules are generated from the committed dumps, and CI checks the dumps against the schema the catalogues build ([architecture.md](architecture.md#code-generation) CG4); this replaces a comparison of the rules with `information_schema` ([testing.md](testing.md#layer-tests)).
+The rules are generated from the committed dumps, and `make tpl-context-check` checks the dumps against the schema the catalogues build ([architecture.md](architecture.md#code-generation) CG4); this replaces a comparison of the rules with `information_schema` ([testing.md](testing.md#layer-tests)).
 
 ### Repository catalogue
 
@@ -268,8 +268,9 @@ Capabilities: **R** read, **C** create, **U** update, **D** delete. The specific
 | `users` | `IUserRepository` | central | R C U | find by `idp_subject`; lock all administrators (`is_admin = 1`); search by name to display (`LIMIT` given by the caller, [web-api.md](web-api.md#user-search)); list all `photo_key` values (photo sweep) |
 | `projects` | `IProjectRepository` | central | R C U D | find by name; list by `state` |
 | `project_roles` | `IProjectRoleRepository` | central | R C U D | get/lock by (`project_id`, `user_id`) including the gap lock of a missing row; list owners of a project; list projects where a user is owner; delete all of a user |
-| `tokens` | `ITokenRepository` | central | R C U | find by `secret_hash`; revoke all of a user (`revoke_all_of_user`): sets `revoked = 1` only on the user's tokens not yet revoked and returns their ids in ascending order, one audit entry each (FR-IDN-012, FR-AUD-014, DM5; U, 2026-11-30). It takes `tx: &mut B::Tx`, not optional, like the locking reads (LA4): `SELECT … FOR UPDATE` of those tokens, then `UPDATE`, in the business layer's transaction, so the lock is one the business layer asked for (R5). `UPDATE … RETURNING` exists only from MariaDB 13.0 [S81], above the 11.8 minimum (D1). (U, 2026-11-30) |
-| `token_grants` | `ITokenGrantRepository` | central | R C | list by token; list tokens granted on a project |
+| `tokens` | `ITokenRepository` | central | R C U | find by `access_hash`; get/lock by id; list the active tokens of a user (token list, FR-AUTH-044); lock the active `login` tokens of a user on a `DEVICE-ID` (FR-AUTH-048); revoke all of a user (`revoke_all_of_user`): sets `revoked = 1` only on the user's tokens not yet revoked and returns their ids in ascending order, one audit entry each (FR-IDN-012, FR-AUD-014, DM5; U, 2026-11-30). It takes `tx: &mut B::Tx`, not optional, like the locking reads (LA4): `SELECT … FOR UPDATE` of those tokens, then `UPDATE`, in the business layer's transaction, so the lock is one the business layer asked for (R5). `UPDATE … RETURNING` exists only from MariaDB 13.0 [S81], above the 11.8 minimum (D1). (U, 2026-11-30) |
+| `refresh_credentials` | `IRefreshCredentialRepository` | central | R C U D | find by `secret_hash`; lock by id; delete replaced rows (retention, TOQ-046) |
+| `auth_codes` | `IAuthCodeRepository` | central | R C U D | find and lock by `code_hash`; delete expired (hourly purge) |
 | `sessions` | `ISessionRepository` | central | R C U D | touch `lastseendt`: `UPDATE … SET lastseendt = ? WHERE id_hash = ? AND createddt <= ?`, the new `lastseendt` bound in both places, so `ck_sessions_seen` is guarded in SQL; no row matched (the session is absent, or its `createddt` is later than the new value) means the touch is refused; a touch with the unchanged value matches (U, 2026-11-30); delete all of a user; delete expired by idle and absolute limits |
 | `audit_log` (central) | `ICentralAuditLogRepository` | central | R C | create many with one `createddt` (L5): the business layer's audit writer supplies the single `createddt` (**S**, [domain-model.md](domain-model.md#auditentry)); the data layer writes the values it is given |
 | `project_settings` | `IProjectSettingsRepository` | project | R U | (the X lock on id 1 is `get_locked`) |
@@ -291,7 +292,7 @@ The link tables use the domain types of [domain-model.md](domain-model.md#link-t
 
 Aggregates are read whole and written per table (U, 2026-11-30):
 
-- `ITokenRepository` returns `Token` with its grants; its `create` takes `NewToken` and writes only the `tokens` row. `ITokenGrantRepository` has `Entity` `TokenGrant`, `Id` `TokenGrantKey` (R3) and `New` `NewTokenGrant`; the business layer creates each grant from `NewToken::grants` in the same transaction.
+- `ITokenRepository` returns `Token` and writes only the `tokens` row; the business layer creates and replaces `refresh_credentials` rows through `IRefreshCredentialRepository` in the same transaction ([security.md](security.md#refresh)). `IAuthCodeRepository` has `Entity` `AuthCode` and `Id` `CredentialHash`, supplied by the business layer (DM3).
 - `IBoardRepository` returns `Board` with its columns; its `create` and `update` write only the `boards` row. Under the X lock on the board, the business layer writes the columns through `IBoardColumnRepository` (`Entity` `BoardColumn`, `New` `NewBoardColumn`): `create` for `NewBoard::columns` and `add_tag_column`, `delete` after `remove_tag_column`, `update` of `position` after any column change ([domain-model.md](domain-model.md#board-aggregate-with-columns)).
 
 ### Work Item outline
@@ -389,17 +390,17 @@ pub trait IServices: Send + Sync + 'static {
 ```
 
 - Inputs are primitive DTOs (LA10). Outputs are domain types or the output types of [business-outputs.md](business-outputs.md) (LA28).
-- `Caller` identifies who acts: a session user, or a token with its user, grants and device. The presentation layer obtains it only from the Authentication unit and passes it unchanged; it never constructs one.
+- `Caller` identifies who acts: a session user, or a token with its id, kind, user and device. The presentation layer obtains it only from the Authentication unit and passes it unchanged; it never constructs one.
 - `BusinessError` carries the `code` and `requirement` of [web-api.md](web-api.md#errors) and a kind. The presentation layer derives the status from the `code` where [web-api.md](web-api.md#status-mapping) fixes one, otherwise from the kind (LA33): validation 400, not found 404, conflict 409, forbidden 403, unauthenticated 401, unavailable 503, internal 500 (U, 2026-12-01).
 
 ### Business units
 
 | Unit | Interface | Functional area | Repositories and resources |
 |------|-----------|-----------------|----------------------------|
-| Projects | `IProjectService` | [multi-project.md](../functional-spec/multi-project.md): create, delete, settings; the readable projects by name (`ResultPage<ReadableProject, ProjectName>`, [web-api.md](web-api.md#project-listing)), the project switcher (`ProjectSwitcher`: project list by name, current project; B, coordinator, 2026-12-03) and `ProjectContext` ([business-outputs.md](business-outputs.md#caller-and-projects); U, 2026-12-01) | projects, project_roles, token_grants, project_settings, both audit logs; `IProjectProvisioner` |
+| Projects | `IProjectService` | [multi-project.md](../functional-spec/multi-project.md): create, delete, settings; the readable projects by name (`ResultPage<ReadableProject, ProjectName>`, [web-api.md](web-api.md#project-listing)), the project switcher (`ProjectSwitcher`: project list by name, current project; B, coordinator, 2026-12-03) and `ProjectContext` ([business-outputs.md](business-outputs.md#caller-and-projects); U, 2026-12-01) | projects, project_roles, project_settings, both audit logs; `IProjectProvisioner` |
 | Access | `IAccessService` | [actors-and-roles.md](../functional-spec/actors-and-roles.md): roles, administrators, user search | users, project_roles, projects, central audit log |
 | Identity | `IIdentityService` | [users-and-identity.md](../functional-spec/users-and-identity.md): profiles, OIDC login, first administrator, deactivation, photos; the administrator user list (`ResultPage<AdminUserView, UserId>`), `UserCard` and `ProfileView` ([business-outputs.md](business-outputs.md#administration); U, 2026-12-01) | users, project_roles, tokens, sessions, projects, central audit log; `IIdentityProvider`; `IPhotoStore` |
-| Authentication | `IAuthenticationService` | [cli-authentication.md](../functional-spec/cli-authentication.md) and WEBSITE sessions: authenticate a session (with CSRF token for state-changing requests) or a token, issue and revoke tokens, logout | sessions, tokens, token_grants, users, project_roles, central audit log |
+| Authentication | `IAuthenticationService` | [cli-authentication.md](../functional-spec/cli-authentication.md) and WEBSITE sessions: authenticate a session (with CSRF token for state-changing requests) or a token; the CLI login: authorization request, consent, code exchange, refresh ([security.md](security.md#cli-login)); revoke tokens, logout, own user and token (`GET /api/v1/me`) | sessions, tokens, refresh_credentials, auth_codes, users, project_roles, central audit log |
 | WorkItems | `IWorkItemService` | [work-items.md](../functional-spec/work-items.md), [closing-rules.md](../functional-spec/closing-rules.md): CRUD, hierarchy, close and reopen, blocking links, tag application | work_items, blockings, work_item_tags, sprints, releases, project_settings, board_columns, board_cards, comments, project audit log |
 | Comments | `ICommentService` | [comments.md](../functional-spec/comments.md) | comments, work_items, project audit log |
 | Tags | `ITagService` | [tags.md](../functional-spec/tags.md) | tags, work_item_tags, board_columns, board_cards, project audit log |
@@ -505,7 +506,7 @@ Dev-dependency exceptions (LA24):
 
 Direct dependencies of planner crates (LA26): `sqlx` is allowed only in `planner-data-mariadb` (LA25) and in `planner-testkit`, whose MariaDB setup (accounts, required settings, a fresh database set per test) runs SQL from the test process, as does its performance seeder (T11); `testcontainers` (T5) is a dependency of `planner-testkit`. `openidconnect` and `image` are allowed only in `planner-business`; `axum` and `askama` only in `planner-web` and `planner-server`.
 
-Enforcement in CI (LA17):
+Enforcement by local gates (LA17):
 
 | Check | Mechanism |
 |-------|-----------|

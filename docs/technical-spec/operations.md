@@ -26,7 +26,7 @@ Build artefacts, deployment, configuration, observability and backup of the serv
 | O9 | The operator script that creates the three accounts (runtime, migration, provisioning) takes the account host as a parameter, with no default. The operator restricts it to the planner server's address. The runbook documents it. | Each account accepts connections only from the planner server. | U (2026-11-30) |
 | O10 | Every development container of `dev/compose.yaml` is published only on the host's loopback address `127.0.0.1`; no other host address is bound: MariaDB on port 3307, Keycloak on port 8180 (U, 2026-12-02). In the development MariaDB and the `planner-testkit` test container (ephemeral, local; [testing.md](testing.md#decisions) T5) only, the three accounts use host `'%'` and `PLANNER_DB_RUNTIME_HOST=%`. Production follows O9. | Connections reach either MariaDB container through the Docker bridge, whose address is not fixed (Compose can change it; each test container is new), so no fixed host can be named. | U (2026-11-30, 2026-12-02) |
 | O11 | The server refuses to start when `PLANNER_DB_RUNTIME_USER` or `PLANNER_DB_RUNTIME_HOST` contains `'`, `\` or a control character. Enforced in two places: `planner-server` checks both values when it loads the configuration and refuses to start; the data layer (`planner-data-mariadb`) checks them again whenever it renders a GRANT or REVOKE template, and refuses to render. (Placement: U, 2026-11-30.) | Both are substituted into the text of GRANT and REVOKE steps (D27), which take no bound parameters, so these characters could break or alter the statement. | U (2026-11-30) |
-| O12 | No MariaDB service creates `planner`: the development Compose file and the CI MariaDB service do not set `MARIADB_DATABASE`. `planner` is created only by the operator script, with the D3 `CREATE DATABASE` statement ([database-schema.md](database-schema.md#decisions)). | A database pre-created by the image takes the server default collation `utf8mb4_uca1400_ai_ci`, not D3's, and its tables inherit it; the committed schema dumps record these collations ([architecture.md](architecture.md#code-generation) CG3, CG4). | U (2026-11-30) |
+| O12 | No MariaDB service creates `planner`: the development Compose file, which every local gate uses (no hosted CI, U 2026-12-04), does not set `MARIADB_DATABASE`. `planner` is created only by the operator script, with the D3 `CREATE DATABASE` statement ([database-schema.md](database-schema.md#decisions)). | A database pre-created by the image takes the server default collation `utf8mb4_uca1400_ai_ci`, not D3's, and its tables inherit it; the committed schema dumps record these collations ([architecture.md](architecture.md#code-generation) CG3, CG4). | U (2026-11-30) |
 
 ## Packaging
 
@@ -51,7 +51,7 @@ Every value the server reads. "Secret" values accept the `_FILE` form (O5). Defa
 | Variable | Meaning | Default | Source |
 |----------|---------|---------|--------|
 | `PLANNER_LISTEN_ADDR` | Internal HTTP listen address | `127.0.0.1:8080` (B); OCI image: O6 | SE6, O6 |
-| `PLANNER_PUBLIC_URL` | Public `https` origin; OIDC redirect base and `Origin` check | required | SE1, SE3 |
+| `PLANNER_PUBLIC_URL` | Public `https` origin; OIDC redirect base, the CLI login's pasted-code `redirect_uri` and the `Origin` check | required | SE1, SE3, SE9 |
 | `PLANNER_TRUSTED_PROXIES` | CIDR list | `127.0.0.1/32,::1/128` (B) | SE6, O7 |
 | `PLANNER_DB_HOST`, `PLANNER_DB_PORT` | MariaDB address | required; `3306` | NFR-ARCH-004 |
 | `PLANNER_DB_RUNTIME_USER`, `PLANNER_DB_RUNTIME_PASSWORD` (secret) | Runtime account | required | D17, O11 (user) |
@@ -75,6 +75,7 @@ Every value the server reads. "Secret" values accept the `_FILE` form (O5). Defa
 | `PLANNER_RATE_TOKEN_RPS`, `PLANNER_RATE_TOKEN_BURST` | Per-token bucket | `20`, `40` (B) | SE5 |
 | `PLANNER_RATE_LOGIN_PER_MIN`, `PLANNER_RATE_LOGIN_BURST` | Login bucket, per IP | `10`, `10` (B) | SE5 |
 | `PLANNER_RATE_AUTHFAIL_PER_MIN`, `PLANNER_RATE_AUTHFAIL_BURST` | Failed-token bucket, per IP | `10`, `10` (B) | SE5 |
+| `PLANNER_RATE_OAUTH_PER_MIN`, `PLANNER_RATE_OAUTH_BURST` | Token endpoint bucket, per IP | `30`, `30` (P) | SE5, SE9 |
 | `PLANNER_LOG` | `tracing` level filter | `info` (B) | O2 |
 
 Fixed values, not configuration: pool acquire timeout 2 s (DA7); session `innodb_lock_wait_timeout` 5 s (DA8); periodic task interval 1 h; request timeouts and request body limits ([layered-architecture.md](layered-architecture.md#http-protocol-mechanisms) P5).
@@ -87,7 +88,7 @@ Fixed values, not configuration: pool acquire timeout 2 s (DA7); session `innodb
 | Request id | Taken from `X-Request-Id` when sent by a trusted proxy, otherwise generated. Returned in the `X-Request-Id` response header and in problem details (`request_id`); attached to every log line of the request. | U (header handling: B) |
 | Failed start | Every failed start ends with one ERROR line `startup failed`, the last line of the run, whose field `step` names the failed step: `configuration` (step 1), `container` (wiring, LA20), `startup` (steps 2–7, Maintenance unit), `listener` (step 8) ([architecture.md](architecture.md#startup-sequence)); field `cause` gives the reason. When a migration failed, it follows [`migration_failed`](#migration-log). | U (2026-12-02) |
 | Request log | One line per request: request id, method, route template, status, latency in ms from receipt to response, client IP, user id when known, project when applicable. The latency field is the NFR-PERF-003 measurement point (measured at the server, excluding network transit). | B |
-| Never logged | Token secrets, `Authorization` headers, session ids, `Cookie` and `Set-Cookie` headers, CSRF tokens, OIDC codes, `state`, `nonce` and PKCE verifiers, the OIDC client secret, database passwords. Request and response bodies are not logged. | U (list beyond the decision: B) |
+| Never logged | CLI credentials of every type (access, refresh, setup token, login code, the `code#state` value) and PKCE verifiers and challenges of the CLI login, the bodies and query strings of `/api/v1/oauth/token` and `/oauth/authorize`, `Authorization` headers, session ids, `Cookie` and `Set-Cookie` headers, CSRF tokens, OIDC codes, `state`, `nonce` and PKCE verifiers, the OIDC client secret, database passwords. Request and response bodies are not logged. | U (list beyond the decision: B) |
 | `/health` | 200 while the process runs. No authentication. | U |
 | `/ready` | 200 after the startup sequence completed and while `IDataSource::ping` succeeds ([layered-architecture.md](layered-architecture.md#other-data-layer-interfaces)), checked by the Maintenance unit (P9); 503 otherwise. No authentication. | U (condition: B; `ping`: U, 2026-12-01) |
 | Metrics | None. | U |

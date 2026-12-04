@@ -1,7 +1,7 @@
 ---
 title: Domain model
 status: draft
-last-reviewed: 2026-12-01
+last-reviewed: 2026-12-04
 related: [layered-architecture.md, database-schema.md, data-integrity-and-concurrency.md, security.md, ../functional-spec/work-items.md, ../functional-spec/glossary.md]
 ---
 
@@ -30,7 +30,7 @@ Decider key: [README.md](README.md#conventions). Source ids `[Sn]` refer to the 
 | DM3 | Where the database assigns the id (`AUTO_INCREMENT`, [database-schema.md](database-schema.md#decisions) D2), the creation constructor builds `New<Entity>`: the entity without its id, with private fields and read accessors. It is the `New` type of `ICreateRepository::create`, which returns the id ([layered-architecture.md](layered-architecture.md#capability-traits) R6, LA8). The constructors and `New<Entity>` types live in `planner-domain`. `Session` and the [link types](#link-tables), whose keys the business layer supplies, are created as themselves. | The id does not exist before the insert (D2), so a constructor cannot return the entity itself. | U (2026-11-30) |
 | DM4 | `restore(..)` is the data layer's only way to rebuild a stored entity (LA8). It validates nothing beyond the types: a stored row already satisfies the **D** constraints. Sole exception: `Board::restore` builds the column order and refuses a repeated tag ([Board](#board-aggregate-with-columns)). | FR-KBN-002 is held by the shape of `Board`, which every constructor builds; FR-KBN-020 is checked in the same pass. | U (2026-11-30) |
 | DM5 | A method that changes a state refuses to repeat it: `close` of a closed Work Item (FR-CLS-007), `reopen` of an open one (FR-CLS-008), `deactivate` of a deactivated user (FR-IDN-028), `reactivate` of an active one (FR-IDN-029), `revoke` of a revoked token (FR-AUTH-028). The other transitions already refuse their repetition: `Sprint::activate`/`close` (FR-SPR-007), `Release::release` (FR-REL-019), `Project::activate`/`start_deletion` (DM2). | The user decided that a repetition is an error; the requirements cited record it. | U (2026-11-30) |
-| DM6 | Three creation rules with no functional requirement: a comment's `kind` is fixed at creation; a token is issued with at least one grant; a Release is always created unreleased. | No requirement allows a `kind` change, a token without projects, or a release date at creation. | U (2026-11-30) |
+| DM6 | Two creation rules with no functional requirement: a comment's `kind` is fixed at creation; a Release is always created unreleased. The former third rule, a token issued with at least one grant, went with the grants (FR-AUTH-006 deprecated, 2026-12-04). | No requirement allows a `kind` change or a release date at creation. | U (2026-11-30) |
 | DM7 | `WorkItem.parent` and `NewWorkItem` carry `Option<ParentRef>`, where `ParentRef { id: WorkItemId, kind: WorkItemKind }`, not the id alone. The business layer supplies `kind` from the parent it already reads under an S lock ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#rule-enforcement), FR-CLS-002, FR-CLS-005). `NewWorkItem::new` and `set_parent` check `may_have_parent_of` (BR-WI-014, BR-WI-016). | `work_items` stores `parent_kind` (composite FK, `ck_work_items_hierarchy`, `ck_work_items_parent_pair`), so the data layer writes and validates it (LA19) from the entity, without an extra query. | U (2026-11-30) |
 
 ## Primitive and identifier types
@@ -45,7 +45,7 @@ pub struct ProjectId(u16);     pub struct SprintId(u16);       pub struct Releas
 pub struct BoardId(u16);       pub struct BoardColumnId(u16);  pub struct TagId(u16);
 pub struct UserId(u32);        pub struct ProjectRoleId(u32);  pub struct TokenId(u32);   // MEDIUMINT
 pub struct WorkItemId(u32);                                                              // MEDIUMINT
-pub struct CommentId(u32);                                                               // INT
+pub struct CommentId(u32);     pub struct RefreshCredentialId(u32);                      // INT
 pub struct AuditEntryId(u32);  // INT in project databases, MEDIUMINT in the central database
 ```
 
@@ -63,7 +63,7 @@ Each variant maps one-to-one to the ENUM literal in the schema.
 | `CommentKind` | `Hypothesis`, `Test`, `Finding`, `Decision`, `Progress`, `Update`, `Note`, `Question`, `FollowUp` (`FOLLOW-UP`), `Blocker`, `Handoff`, `Assumption`, `Risk`, `Review`, `Debt`. The literal is the upper-case name. | BR-CMT-001 |
 | `SprintState` | `Planned`, `Active`, `Closed` | FR-SPR-005 |
 | `Role` | `Owner`, `Member`, `Viewer` | FR-ACC-002, BR-ACC-001 |
-| `TokenLevel` | `Read` `read`, `ReadWrite` `read+write` | FR-AUTH-006 |
+| `TokenKind` | `Login` `login`, `SetupToken` `setup-token` | FR-AUTH-062 |
 | `AuditAction` | `Create`, `Modify`, `Delete` | audit-log.md Inputs / Outputs |
 | `ProjectAuditEntity` | `WorkItem` `workitem`, `Comment`, `Tag`, `Board`, `Sprint`, `Release`, `Project` | FR-AUD-009, FR-AUD-015 |
 | `PlatformAuditEntity` | `Project`, `User`, `Role`, `Token` | FR-AUD-007 |
@@ -97,18 +97,19 @@ All text value objects except `IdpSubject` (DM1) receive the input after trimmin
 | `CliDeviceId` | `^[A-Za-z0-9]{24}$` | FR-AUTH-013, FR-AUTH-023 | CHECK |
 | `DeviceId` | `enum DeviceId { Gui, Device(CliDeviceId) }`. Literal `GUI` for `Gui`. | FR-AUTH-015, FR-AUTH-016, FR-AUD-005 | CHECK |
 | `Email` | 1–64 code points, WHATWG "valid e-mail address" | FR-IDN-022 (planner edits only) | `VARCHAR(64)` |
-| `ExpiryDays` | Integer 1–365, default 30 | FR-AUTH-002, FR-AUTH-003 | `expiresdt > issueddt` only |
 | `IdpSubject` | OIDC `sub`: 1–255 characters in 0x20–0x7E, no space at either end, not trimmed (DM1). The single issuer is server configuration. | FR-IDN-001, FR-IDN-003, DM1; [database-schema.md](database-schema.md#central-database-planner) | `VARCHAR(255)` ascii, UNIQUE, CHECK |
 | `PhotoKey` | `[u8; 16]`, random, generated by planner on each upload | decision U ([architecture.md](architecture.md#user-photo-storage)) | `BINARY(16)` |
-| `TokenSecretHash` | `[u8; 32]`, SHA-256 of the secret | FR-AUTH-001, NFR-SEC-001 | `BINARY(32)` UNIQUE |
-| `TokenSecret` | `^plnr_[A-Za-z0-9_-]{43}$`; exists only in memory, at issue and per request | decision U ([security.md](security.md#cli-tokens)) | not stored |
+| `CredentialHash` | `[u8; 32]`, SHA-256 of a credential | NFR-SEC-001, SE4 | `BINARY(32)` UNIQUE or PK |
+| `Credential` | `^plnr_(at\|rt\|st\|ac)_[A-Za-z0-9_-]{43}$`, one variant per prefix (access, refresh, setup token, login code); exists only in memory, at issue and per request | SE4 ([security.md](security.md#credentials)) | not stored |
+| `PkceChallenge` | `^[A-Za-z0-9_-]{43}$`, BASE64URL(SHA256(verifier)) | SE9, [S37 §4.2] | `CHAR(43)` ascii, CHECK |
+| `RedirectTarget` | `enum { Loopback(NonZeroU16), PastedCode }`: `http://127.0.0.1:<port>/callback` or `PLANNER_PUBLIC_URL` + `/oauth/code` | SE9 | `redirect_port`, NULL for `PastedCode`, CHECK |
 | `SessionIdHash` | `[u8; 32]`, SHA-256 of the session cookie value | decision U ([security.md](security.md#website-sessions)) | `BINARY(32)` PK |
 
 An optional text that is empty after trimming becomes `None` and is stored as NULL, never `''` (FR-PLT-006). Optional text columns carry `CHECK (col IS NULL OR col <> '')`.
 
 ## Construction and change
 
-DM2–DM4 apply to every entity below. Each entity lists its operations: the creation constructor, then the methods that change it. A private field has a read accessor of the same name. A refused operation returns `EntityError`, which names the requirement, and changes nothing. Where no functional requirement applies, it names the technical decision instead: `Project::activate` DM2 (`start_deletion` FR-PRJ-009), an empty token grant list DM6, `Session::touch` SE2. A refusal by `Project::activate`, `Project::start_deletion` or `Session::touch` can arise only from system code paths: the business layer treats it as a defect, `INTERNAL` with an ERROR log ([web-api.md](web-api.md#field-error-codes); U, 2026-12-01). Checks marked **S** are made by the business layer around the call.
+DM2–DM4 apply to every entity below. Each entity lists its operations: the creation constructor, then the methods that change it. A private field has a read accessor of the same name. A refused operation returns `EntityError`, which names the requirement, and changes nothing. Where no functional requirement applies, it names the technical decision instead: `Project::activate` DM2 (`start_deletion` FR-PRJ-009), `Session::touch` SE2. A refusal by `Project::activate`, `Project::start_deletion` or `Session::touch` can arise only from system code paths: the business layer treats it as a defect, `INTERNAL` with an ERROR log ([web-api.md](web-api.md#field-error-codes); U, 2026-12-01). Checks marked **S** are made by the business layer around the call.
 
 ## Entities — project database
 
@@ -426,45 +427,51 @@ Recovery deletes a project left in `provisioning` or `deleting`; that is a row d
 | One role per user per project | FR-ACC-002 | D (UNIQUE) |
 | Roles only for existing profiles | FR-ACC-018 | D (FK) |
 | At least one owner; one named at creation | FR-ACC-014, FR-ACC-015 | S |
-| Deletion removes roles and grants | FR-PRJ-009, FR-AUTH-020 | D (cascade) |
+| Deletion removes roles | FR-PRJ-009 | D (cascade) |
 
-### Token (aggregate with grants)
+### Token
 
 ```rust
 pub struct Token {
     pub id: TokenId,
     user: UserId,
-    secret_hash: TokenSecretHash,
+    kind: TokenKind,                   // immutable (FR-AUTH-062)
     deviceid: CliDeviceId,             // a Gui token is unrepresentable (FR-AUTH-023)
+    access_hash: CredentialHash,       // current access credential, or the setup token
+    access_expiresdt: UtcDateTime,
     issueddt: UtcDateTime,             // immutable (FR-AUTH-026)
-    expiresdt: UtcDateTime,            // issueddt + ExpiryDays
+    refresheddt: UtcDateTime,          // FR-AUTH-049
+    expiresdt: UtcDateTime,            // login: refresheddt + 30 days; setup-token: issueddt + 365 days
     revoked: bool,
-    grants: Vec<TokenGrant>,           // fixed at issue (FR-AUTH-007)
 }
-pub struct TokenGrant { pub project: ProjectId, pub level: TokenLevel }
-pub struct NewTokenGrant { token: TokenId, project: ProjectId, level: TokenLevel } // token_grants row
-pub struct TokenGrantKey { pub token: TokenId, pub project: ProjectId }
+pub struct RefreshCredential { pub id: RefreshCredentialId, token: TokenId, secret_hash: CredentialHash, issueddt: UtcDateTime, replaced: bool }
+pub struct AuthCode { code_hash: CredentialHash, user: UserId, kind: TokenKind, deviceid: CliDeviceId,
+                      challenge: PkceChallenge, redirect: RedirectTarget, createddt: UtcDateTime,
+                      expiresdt: UtcDateTime, used: bool }
 ```
-
-`ITokenRepository::create` writes only the `tokens` row and returns the id. In the same transaction the business layer creates each grant with `ITokenGrantRepository::create` ([layered-architecture.md](layered-architecture.md#repository-catalogue), LA6). (U, 2026-11-30)
 
 | Operation | Effect; **T** refusal | Source |
 |-----------|-----------------------|--------|
-| `NewToken::issue(user, secret_hash, deviceid, issueddt, expiry, grants)` | `issueddt` is the UTC date-time of issue; `expiresdt` = `issueddt` + `expiry` (`ExpiryDays`); not revoked. Refuses an empty `grants` and two grants for one project. Technical guard, not a functional rule: refuses `issueddt` + `expiry` past the largest representable `UtcDateTime` (`TokenExpiryOutOfRange`); with 1–365 days this cannot occur in practice, and the business layer maps it to `INTERNAL`. | DM6, FR-AUTH-002, FR-AUTH-003, FR-AUTH-006, FR-AUTH-007, FR-AUTH-009, FR-AUTH-023, FR-AUTH-025 |
-| `NewToken::grants(token)` | After `create` returns the token's id: one `NewTokenGrant` per grant validated by `issue`, for the business layer to create. It replaces the read accessor of the private `grants` field, which would have the same name (U, 2026-11-30). | FR-AUTH-006, FR-AUTH-007 |
-| `revoke()` | `revoked` = true. Refuses a revoked token. Deactivation revokes only the user's tokens not yet revoked, so FR-AUTH-028 never refuses it. | FR-AUTH-004, FR-AUTH-028, FR-IDN-012 |
+| `NewToken::login(user, deviceid, access_hash, at)` | `kind` `Login`; `issueddt` = `refresheddt` = `at`; `access_expiresdt` = `at` + 8 h; `expiresdt` = `at` + 30 days; not revoked. The business layer creates the first `NewRefreshCredential` (`issueddt` = `at`) in the same transaction. | FR-AUTH-002, FR-AUTH-009, FR-AUTH-025, FR-AUTH-026, FR-AUTH-049 |
+| `NewToken::setup(user, deviceid, access_hash, at)` | `kind` `SetupToken`; `issueddt` = `refresheddt` = `at`; `access_expiresdt` = `expiresdt` = `at` + 365 days. | FR-AUTH-058, FR-AUTH-059 |
+| `refresh(access_hash, at)` | New `access_hash`; `access_expiresdt` = `at` + 8 h; `refresheddt` = `at`; `expiresdt` = `at` + 30 days. Refuses a `SetupToken`, a revoked token, and `at` ≥ `expiresdt`. | FR-AUTH-039, FR-AUTH-040, FR-AUTH-049, FR-AUTH-059 |
+| `revoke()` | `revoked` = true. Refuses a revoked token. Deactivation revokes only the user's tokens not yet revoked, so FR-AUTH-028 never refuses it. | FR-AUTH-004, FR-AUTH-028, FR-AUTH-043, FR-IDN-012 |
+| `RefreshCredential::replace()` | `replaced` = true. Refuses a replaced credential: its reuse is detected by the business layer before (FR-AUTH-053). | FR-AUTH-039 |
+| `NewAuthCode::new(…, at)` | `createddt` = `at`, `expiresdt` = `at` + 10 min, not used. | FR-AUTH-052 |
+| `AuthCode::redeem(at)` | `used` = true. Refuses a used code and `at` ≥ `expiresdt`. | FR-AUTH-052 |
 
-`TokenGrant` is a value inside the aggregate with no rule of its own; at least one grant and one level per project are checked by `NewToken::issue`, and `NewTokenGrant` values come only from `NewToken::grants`. No method adds or removes a grant (FR-AUTH-007); grants of a deleted project go by database cascade (FR-AUTH-020).
+Every constructor that adds a duration refuses a result past the largest representable `UtcDateTime` (`TokenExpiryOutOfRange`), a technical guard that cannot occur in practice; the business layer maps it to `INTERNAL`.
 
 | Invariant | Source | Where |
 |-----------|--------|-------|
-| Has an expiry; expiry is 1–365 days | FR-AUTH-002, FR-AUTH-003 | T, D (`expiresdt > issueddt`) |
-| `issueddt` and `expiresdt` are never edited | FR-AUTH-026 | T (private fields, no setter) |
+| `kind`, `issueddt` and `deviceid` never change; `expiresdt` changes only by refresh | FR-AUTH-009, FR-AUTH-026, FR-AUTH-062 | T (private fields, no setter) |
 | Bound to one valid device id | FR-AUTH-009, FR-AUTH-023 | T, D |
-| One level per project | FR-AUTH-006 | T (`NewToken::issue`), D (PK) |
-| At least one grant | DM6 | T (`NewToken::issue`) |
-| Effective permission = grant ∩ role (administrators: the grant) | FR-AUTH-008, FR-AUTH-022 | S (per request) |
-| Deactivated users cannot issue tokens | FR-IDN-014 | S |
+| `refresheddt ≥ issueddt`; `expiresdt > issueddt` | FR-AUTH-026, FR-AUTH-049 | T, D |
+| A setup token has no refresh credential | FR-AUTH-059 | T (`refresh` refuses), S |
+| Each refresh credential is used at most once; reuse revokes the token | FR-AUTH-039, FR-AUTH-053 | T (`replace`), S (under lock) |
+| A login code completes at most one login, within 10 min | FR-AUTH-052 | T (`redeem`), S (under lock) |
+| Effective permission = the user's current role; none without a role, administrators included | FR-AUTH-008, FR-AUTH-046 | S (per request) |
+| Deactivated users obtain no token | FR-AUTH-036, FR-IDN-014 | S (no session for consent; check at exchange) |
 
 ### Session
 
@@ -501,8 +508,8 @@ erDiagram
     projects ||--o{ project_roles : "has"
     users ||--o{ tokens : "issues"
     users ||--o{ sessions : "signed in as"
-    tokens ||--o{ token_grants : "grants"
-    projects ||--o{ token_grants : "covered by"
+    tokens ||--o{ refresh_credentials : "rotates"
+    users ||--o{ auth_codes : "authorises"
     users ||..o{ audit_log : "performs (logical)"
 ```
 

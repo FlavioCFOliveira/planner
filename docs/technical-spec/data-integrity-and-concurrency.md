@@ -1,7 +1,7 @@
 ---
 title: Data integrity and concurrency
 status: draft
-last-reviewed: 2026-12-03
+last-reviewed: 2026-12-04
 related: [database-schema.md, domain-model.md, architecture.md, security.md, web-api.md, open-questions.md, ../functional-spec/closing-rules.md, ../functional-spec/kanban-boards.md, ../functional-spec/audit-log.md]
 ---
 
@@ -17,7 +17,7 @@ Row-local rules are declarative ([database-schema.md](database-schema.md)). A ru
 |---|------|
 | L1 | Every check that decides whether a write is allowed reads with a locking read: `SELECT … FOR UPDATE` (X) or `SELECT … LOCK IN SHARE MODE` (S) [S15]. The check and the write run in one transaction. A plain consistent read never decides a write. |
 | L2 | A transaction that changes the state another rule depends on takes X on that row. A transaction whose validity depends on a row's state takes at least S on it. |
-| L3 | Global lock order, to reduce deadlocks. Central rows first: `planner`.`projects` rows → `users` rows → `project_roles` rows → `tokens` rows → `sessions` rows, each table by ascending primary key. Then project rows: `boards` rows, with their `board_columns` rows in the same step (S on every board and X on every column for an operation that maintains cards, S on both for a Work Item deletion, S on the board and X on its columns for a column reorder, X on both for a board configuration change and on every board for a tag deletion; never S on a column first) → `sprints` → `releases` rows → Work Item rows (the Work Item written first, X; then the others in the mode needed, each locking read by ascending id) → `comments`, `blockings` rows → `tags` rows → `work_item_tags` rows → `board_cards` rows → `project_settings` row. Under X on a board and its columns, that board's columns and cards, S on `work_item_tags`, and the S locks of foreign-key checks on `tags` and `work_items` [S96] may follow in any order [S96, S101]. Rows a transaction inserts are outside the order: an `INSERT` locks the inserted index record without a gap lock [S96, S101]. A transaction that needs X on a row locks it X at its first lock, never S first and X later: two holders of S both waiting for X would deadlock [S95, S98]. Cycles between operations whose target Work Items are linked (parent, blocking) are resolved by L4. A locking read locks every index record it visits, and at REPEATABLE READ the gap before each, so a condition on a column without an index locks every row of the table and every gap [S95, S96]. (Extension to central rows: U. Ordering within the central tables: B. Project rows, modes and exceptions: U, 2026-12-02.) |
+| L3 | Global lock order, to reduce deadlocks. Central rows first: `planner`.`projects` rows → `users` rows → `project_roles` rows → `tokens` rows → `refresh_credentials` rows → `auth_codes` rows → `sessions` rows, each table by ascending primary key. Then project rows: `boards` rows, with their `board_columns` rows in the same step (S on every board and X on every column for an operation that maintains cards, S on both for a Work Item deletion, S on the board and X on its columns for a column reorder, X on both for a board configuration change and on every board for a tag deletion; never S on a column first) → `sprints` → `releases` rows → Work Item rows (the Work Item written first, X; then the others in the mode needed, each locking read by ascending id) → `comments`, `blockings` rows → `tags` rows → `work_item_tags` rows → `board_cards` rows → `project_settings` row. Under X on a board and its columns, that board's columns and cards, S on `work_item_tags`, and the S locks of foreign-key checks on `tags` and `work_items` [S96] may follow in any order [S96, S101]. Rows a transaction inserts are outside the order: an `INSERT` locks the inserted index record without a gap lock [S96, S101]. A transaction that needs X on a row locks it X at its first lock, never S first and X later: two holders of S both waiting for X would deadlock [S95, S98]. Cycles between operations whose target Work Items are linked (parent, blocking) are resolved by L4. A locking read locks every index record it visits, and at REPEATABLE READ the gap before each, so a condition on a column without an index locks every row of the table and every gap [S95, S96]. (Extension to central rows: U. Ordering within the central tables: B. Project rows, modes and exceptions: U, 2026-12-02.) |
 | L4 | On deadlock (error 1213), snapshot conflict (error 1020, `ER_CHECKREAD`, raised when `innodb_snapshot_isolation=ON` [S14]) or lock wait timeout (error 1205, after the 5 s session `innodb_lock_wait_timeout` of [database-schema.md](database-schema.md#required-server-settings)) [S26], the business layer rolls back the whole transaction and retries it, at most 3 times; the data layer reports these errors as `DataError::Retryable` ([layered-architecture.md](layered-architecture.md#errors)). A 1205 rolls back only the statement [S14], so the explicit rollback is required. Delay before retry *n* (full jitter): uniform in [0, 10·4ⁿ⁻¹] ms, that is up to 10, 40 and 160 ms. When the retries are exhausted the request fails with HTTP 503 ([web-api.md](web-api.md#errors)). (U) |
 | L5 | The audit entries of an operation (FR-AUD-002, FR-AUD-014) are inserted in the operation's transaction, all with one `createddt`. |
 | L6 | A transaction that holds row locks awaits nothing but the database: no IdP call, no file I/O, no client I/O. Locks and pool connections are then held only for database time. (B) |
@@ -25,16 +25,15 @@ Row-local rules are declarative ([database-schema.md](database-schema.md)). A ru
 
 ## Permission check in writes
 
-Every write to a project re-checks the caller's permission in the write's own transaction, under S locks, so a role, token or project removed concurrently cannot let the write through (FR-AUTH-008, FR-AUTH-011, FR-AUTH-022, NFR-SEC-001). Order per L3. (U)
+Every write to a project re-checks the caller's permission in the write's own transaction, under S locks, so a role, token or project removed concurrently cannot let the write through (FR-AUTH-008, FR-AUTH-011, FR-AUTH-046, NFR-SEC-001). Order per L3. (U)
 
 | Row | Lock | Write refused unless |
 |-----|------|----------------------|
 | `planner`.`projects` row of the target project | S | `state = 'active'` |
 | `planner`.`users` row of the acting user | S | `is_deactivated = 0`, otherwise refused with 403 `FORBIDDEN`, administrator or not (for example a request already in flight when the user was deactivated; U, 2026-12-02); `is_admin` is read here |
-| `planner`.`project_roles` row (`project_id`, `user_id`) via `uq_project_roles` | S | the role permits the operation, or the user is an administrator. A missing row is locked as a gap, which blocks a concurrent insert [S48]. |
-| `planner`.`tokens` row (token requests only) | S | not revoked, `expiresdt` in the future, `deviceid` equals the request's `X-Device-Id` |
+| `planner`.`project_roles` row (`project_id`, `user_id`) via `uq_project_roles` | S | the role permits the operation, or, for a session caller only, the user is an administrator (a token gives an administrator only the role, FR-AUTH-046). A missing row is locked as a gap, which blocks a concurrent insert [S48]. |
+| `planner`.`tokens` row (token requests only) | S | not revoked, `access_expiresdt` and `expiresdt` in the future, `deviceid` equals the request's `X-Device-Id` ([security.md](security.md#request-authentication)) |
 
-- `token_grants` rows are not locked. They are fixed at issue (FR-AUTH-007) and removed only by project deletion, which first takes X on the `projects` row.
 - An operation that itself needs X on one of these rows (membership change, user deactivation) takes X there instead of S (L3).
 - Read requests check permission with plain consistent reads (L1 applies to writes only); a deactivated acting user is refused there too with 403 `FORBIDDEN` (U, 2026-12-02).
 - Evaluation of the effective permission: [security.md](security.md#authorisation).
@@ -128,9 +127,9 @@ Creation (FR-PRJ-008, FR-ACC-015):
 
 Deletion (FR-PRJ-009, FR-AUD-013):
 
-1. Central transaction: X on the `projects` row, `state='deleting'`, audit `delete` `project`, `delete` `role` per role, and `modify` `token` per token with a grant for the project (FR-AUD-014). The audit entries are written here because the decision is irreversible from this point, and recovery does not know the actor.
+1. Central transaction: X on the `projects` row, `state='deleting'`, audit `delete` `project`, and `delete` `role` per role (FR-AUD-014). Tokens are unaffected: they carry no grant, and a request on the deleted project is refused as not found. The audit entries are written here because the decision is irreversible from this point, and recovery does not know the actor.
 2. `REVOKE` the application's grants on the project database ([Privileges](database-schema.md#privileges)). `DROP DATABASE IF EXISTS planner_<name>`.
-3. Central transaction: `DELETE` the `projects` row. Cascades remove roles and token grants (FR-AUTH-020).
+3. Central transaction: `DELETE` the `projects` row. The cascade removes the roles.
 
 Recovery: a project left in `provisioning` is rolled back (revoke any grants, drop its database if it exists, delete the row, no audit entry). A project left in `deleting` is completed from step 2. Every step is idempotent. Recovery runs at server startup, before requests are accepted ([architecture.md](architecture.md#startup-sequence)). One server instance runs at a time (U), so every project found in `provisioning` or `deleting` at startup belongs to a crashed sequence; no cross-instance coordination exists.
 
