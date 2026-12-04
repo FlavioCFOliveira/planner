@@ -247,15 +247,83 @@ pub fn emit_clap_error(err: &clap::Error) -> Exit {
             ErrorCode::Usage,
             "a subcommand is required; see `planner --help` or `planner schema`",
         )),
-        _ => {
-            // Colour is disabled on the command, so `Display` is plain text. The first line
-            // is the sentence; the rest is usage and a tip meant for humans.
-            let rendered = err.render().to_string();
-            let first = rendered.lines().next().unwrap_or_default();
-            let detail = first.strip_prefix("error: ").unwrap_or(first).trim();
-            emit_error(&CliError::new(ErrorCode::Usage, detail))
+        _ => emit_error(&CliError::new(
+            ErrorCode::Usage,
+            usage_detail(&err.render().to_string()),
+        )),
+    }
+}
+
+/// The `detail` of a `USAGE` problem from clap's rendered error, on one line.
+///
+/// Colour is disabled on the command, so the rendering is plain text; any ANSI escape is
+/// removed anyway. Kept: the sentence, the items listed under it (the names of missing
+/// arguments, joined with `, `) and the hints that follow (possible values, a similar
+/// command), joined with `; `. Dropped: the `error: ` prefix, the `Usage:` line and the
+/// `For more information` line, which only repeat what `--help` and `planner schema` give.
+fn usage_detail(rendered: &str) -> String {
+    let plain = strip_ansi(rendered);
+    let mut paragraphs: Vec<String> = Vec::new();
+    let mut current = String::new();
+    // Whether the indented lines being read are items of the list the sentence announces.
+    let mut listing = false;
+    for line in plain.lines() {
+        let item = line.trim();
+        if item.starts_with("Usage:") || item.starts_with("For more information") {
+            break;
+        }
+        if item.is_empty() {
+            listing = false;
+            if !current.is_empty() {
+                paragraphs.push(std::mem::take(&mut current));
+            }
+            continue;
+        }
+        let item = item.strip_prefix("error: ").unwrap_or(item);
+        let indented = line.starts_with(char::is_whitespace);
+        if current.is_empty() {
+            current.push_str(item);
+            listing = paragraphs.is_empty() && item.ends_with(':');
+        } else if listing && indented && current.ends_with(':') {
+            current.push(' ');
+            current.push_str(item);
+        } else if listing && indented {
+            current.push_str(", ");
+            current.push_str(item);
+        } else {
+            listing = false;
+            current.push_str("; ");
+            current.push_str(item);
         }
     }
+    if !current.is_empty() {
+        paragraphs.push(current);
+    }
+    paragraphs.join("; ")
+}
+
+/// `text` without ANSI CSI escape sequences (`ESC [ … final byte`).
+fn strip_ansi(text: &str) -> Cow<'_, str> {
+    if !text.contains('\u{1b}') {
+        return Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c != '\u{1b}' {
+            out.push(c);
+            continue;
+        }
+        if chars.next() == Some('[') {
+            // Parameters and intermediates up to the final byte `@`..=`~`.
+            for c in chars.by_ref() {
+                if ('@'..='~').contains(&c) {
+                    break;
+                }
+            }
+        }
+    }
+    Cow::Owned(out)
 }
 
 fn write_line(out: &mut impl Write, body: &[u8]) -> io::Result<()> {
@@ -359,4 +427,85 @@ fn redact_token_runs(input: &[u8]) -> Option<Vec<u8>> {
         }
     }
     Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::{Arg, ArgAction, ColorChoice, Command};
+
+    use super::*;
+
+    fn command() -> Command {
+        Command::new("planner")
+            .color(ColorChoice::Never)
+            .subcommand_required(true)
+            .subcommand(
+                Command::new("create")
+                    .arg(
+                        Arg::new("kind")
+                            .long("kind")
+                            .required(true)
+                            .value_parser(["epic", "task"]),
+                    )
+                    .arg(Arg::new("title").long("title").required(true))
+                    .arg(
+                        Arg::new("verbose")
+                            .long("verbose")
+                            .action(ArgAction::SetTrue),
+                    ),
+            )
+            .subcommand(Command::new("list"))
+    }
+
+    fn detail(args: &[&str]) -> String {
+        let err = command()
+            .try_get_matches_from(args)
+            .expect_err("the command line is invalid");
+        usage_detail(&err.render().to_string())
+    }
+
+    #[test]
+    fn missing_arguments_are_named() {
+        let detail = detail(&["planner", "create"]);
+        assert_eq!(
+            detail,
+            "the following required arguments were not provided: --kind <kind>, --title <title>"
+        );
+    }
+
+    #[test]
+    fn possible_values_are_kept_and_usage_dropped() {
+        let detail = detail(&["planner", "create", "--kind", "x", "--title", "t"]);
+        assert!(
+            detail.starts_with("invalid value 'x' for '--kind <kind>'"),
+            "{detail}"
+        );
+        assert!(
+            detail.contains("'--kind <kind>'; [possible values: epic, task]"),
+            "{detail}"
+        );
+        assert!(!detail.contains("Usage:"), "{detail}");
+        assert!(!detail.contains("--help"), "{detail}");
+        assert!(!detail.contains('\n'), "{detail}");
+    }
+
+    #[test]
+    fn similar_subcommand_tip_is_kept() {
+        let detail = detail(&["planner", "lst"]);
+        assert!(
+            detail.starts_with("unrecognized subcommand 'lst'"),
+            "{detail}"
+        );
+        assert!(detail.contains("'list'"), "{detail}");
+    }
+
+    #[test]
+    fn ansi_escapes_are_removed() {
+        let rendered = "\u{1b}[1m\u{1b}[31merror:\u{1b}[0m the following required arguments \
+                        were not provided:\n  \u{1b}[32m--kind <KIND>\u{1b}[0m\n\n\u{1b}[1mUsage:\u{1b}[0m x\n";
+        assert_eq!(
+            usage_detail(rendered),
+            "the following required arguments were not provided: --kind <KIND>"
+        );
+    }
 }
