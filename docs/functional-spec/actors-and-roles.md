@@ -1,7 +1,7 @@
 ---
 title: Actors and roles
 status: draft
-last-reviewed: 2026-12-02
+last-reviewed: 2026-12-04
 related: [users-and-identity.md, cli-authentication.md, multi-project.md, comments.md, audit-log.md]
 ---
 
@@ -17,7 +17,7 @@ This file defines who uses planner and what each actor may do. How users are ide
 |-------|-------------|
 | User | A person authenticated through the Identity Provider, holding a role in zero or more projects. |
 | Platform administrator | A user with full privileges over the whole platform. There may be several. |
-| AI agent | An automated agent that operates the CLI with a token issued to a user. It acts on that user's behalf and holds no identity of its own. |
+| AI agent | An automated agent that operates the CLI with a token created by a user's login from the CLI. It acts on that user's behalf and holds no identity of its own. |
 | Identity Provider | The external system that performs registration and login. |
 
 ## Functional Requirements
@@ -43,7 +43,7 @@ This file defines who uses planner and what each actor may do. How users are ide
 - FR-ACC-007: The platform administrator SHALL be able to create and delete projects, manage users, assign roles in any project and access every project. Managing users consists of deactivating and reactivating users ([users-and-identity.md](users-and-identity.md#deactivation)) and granting and removing platform administrator status.
 - FR-ACC-010: Only platform administrators SHALL be able to create projects.
 - FR-ACC-015: WHEN a platform administrator creates a project, the system SHALL require the administrator to name at least one user as `owner` of that project. The administrator SHALL pick the initial `owner` through the administrator user search of FR-ACC-021.
-- FR-ACC-021: A platform administrator SHALL be able to search the active (not deactivated) users outside any project, so that they can pick the initial `owner` of a project under FR-ACC-015. This search SHALL follow the rules of the project user search for the result and for deactivated users (FR-ACC-019) and for matching, trimming, minimum term length, ordering and the 20-user limit (FR-ACC-020). Only platform administrators SHALL be able to use it; users who are not platform administrators SHALL NOT be able to use it, whatever their project roles. It SHALL be offered on the WEBSITE, where projects are created; it is a platform-level operation, so a token SHALL NOT give access to it (FR-AUTH-019) and the CLI SHALL NOT offer it (FR-CLI-006).
+- FR-ACC-021: A platform administrator SHALL be able to search the active (not deactivated) users outside any project, so that they can pick the initial `owner` of a project under FR-ACC-015. This search SHALL follow the rules of the project user search for the result and for deactivated users (FR-ACC-019) and for matching, trimming, minimum term length, ordering and the 20-user limit (FR-ACC-020). Only platform administrators SHALL be able to use it; users who are not platform administrators SHALL NOT be able to use it, whatever their project roles. It SHALL be offered on the WEBSITE, where projects are created; it is a platform-level operation, so a token SHALL NOT give access to it (FR-AUTH-047) and the CLI SHALL NOT offer it (FR-CLI-006).
 - FR-ACC-011: The system SHALL allow several users to be platform administrators at the same time.
 - FR-ACC-012: The first platform administrator SHALL be designated by a server configuration value that holds that user's IdP user id.
 - FR-ACC-013: A platform administrator SHALL be able to grant platform administrator status to another user and to remove it from any administrator, including themselves.
@@ -68,15 +68,18 @@ This file defines who uses planner and what each actor may do. How users are ide
 | Search active users outside any project, to pick a new project's initial `owner` (FR-ACC-021) | No | No | No | Yes |
 | Edit the project description (setting) | No | No | Yes | Yes |
 | Edit one's own profile (WEBSITE only) | Yes | Yes | Yes | Yes |
+| Log in from the CLI; list and revoke one's own tokens ([cli-authentication.md](cli-authentication.md)) | Yes | Yes | Yes | Yes |
 | Edit another user's profile (WEBSITE only) | No | No | No | Yes |
 | Create and delete projects | No | No | No | Yes |
 | Manage users and administrator status; read the central audit log | No | No | No | Yes |
+
+The role columns apply alike on the WEBSITE and through a token (FR-AUTH-008). The Administrator column applies on the WEBSITE only: through a token, a platform administrator holds in each project only the permissions of the role they hold there, and none in a project where they hold no role (FR-AUTH-046).
 
 ## Business Rules
 
 - BR-ACC-001: Roles are fixed; no other per-project role exists.
 - BR-ACC-002: Every change a user makes, through the WEBSITE or the CLI, is attributed to that user.
-- BR-ACC-003: Wherever this specification grants a permission to a project role, platform administrators also hold it in every project (FR-ACC-006). Through the CLI, an administrator's permissions are bounded by the token grant (FR-AUTH-022).
+- BR-ACC-003: Wherever this specification grants a permission to a project role, platform administrators also hold it in every project (FR-ACC-006). This does not apply through a token: an administrator's token gives only the permissions of the role the administrator holds in each project, and no access to a project where they hold no role (FR-AUTH-046).
 
 ## Acceptance Criteria
 

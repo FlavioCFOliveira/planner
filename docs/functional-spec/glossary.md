@@ -1,13 +1,17 @@
 ---
 title: Glossary
 status: draft
-last-reviewed: 2026-12-03
+last-reviewed: 2026-12-04
 related: [README.md]
 ---
 
 # Glossary
 
 Terms are listed alphabetically. Each term is used with this meaning throughout the specification.
+
+### Access credential
+
+The short-lived part of a token, valid for 1 hour, that the CLI presents with every request to the WEB API. See [cli-authentication.md](cli-authentication.md#tokens-and-credentials).
 
 ### AI agent
 
@@ -52,6 +56,10 @@ An entry in a project's work log, belonging to exactly one Work Item and having 
 ### Comment type
 
 The classification of a comment, for example `DECISION` or `PROGRESS`. See [comments.md](comments.md#comment-types).
+
+### Consent page
+
+The WEBSITE page on which a signed-in user authorises, or refuses, a login from the CLI or another WEB API client; it shows the `DEVICE-ID` of the requesting device. See [cli-authentication.md](cli-authentication.md#login).
 
 ### Current project
 
@@ -109,6 +117,10 @@ A project page that shows one entity of the project designated by its identifier
 
 A project view that arranges Work Items in columns, behaving like GitLab issue boards. See [kanban-boards.md](kanban-boards.md).
 
+### Login code
+
+The code the WEBSITE displays after the user authorises a login started on a device without a usable browser; the user pastes it into the CLI to complete the login. See [cli-authentication.md](cli-authentication.md#login).
+
 ### Open
 
 The state of a Work Item whose `closeddt` is empty.
@@ -148,6 +160,10 @@ The database of one project, named `planner_<project>`.
 ### Project switcher
 
 The WEBSITE control, present on every page shown to a logged-in user, that shows the current project and lets the user move to another project of their project list. See [multi-project.md](multi-project.md#project-list-current-project-and-switcher).
+
+### Refresh credential
+
+The part of a token that the CLI presents, on its own, to obtain a new access credential. Each refresh replaces it; it expires after 30 days without use. See [cli-authentication.md](cli-authentication.md#tokens-and-credentials).
 
 ### Refactoring
 
@@ -195,7 +211,7 @@ A Work Item type: the technical breakdown of a User Story, Defect, Refactoring o
 
 ### Token
 
-A credential issued on the WEBSITE that lets the CLI act on behalf of a user, bound to one `DEVICE-ID`. See [cli-authentication.md](cli-authentication.md).
+The authorisation that a user's login from the CLI, or from another WEB API client, creates for one device, bound to its `DEVICE-ID`. It is made of an access credential and a refresh credential, and gives exactly the user's access in every project where the user holds a role, at the time of each request. Tokens are created only by logging in, and are listed and revoked on the WEBSITE. See [cli-authentication.md](cli-authentication.md).
 
 ### UTC
 

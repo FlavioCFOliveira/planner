@@ -1,7 +1,7 @@
 ---
 title: Multiple projects
 status: draft
-last-reviewed: 2026-12-03
+last-reviewed: 2026-12-04
 related: [overview.md, actors-and-roles.md, users-and-identity.md, audit-log.md, project-views.md, cli.md]
 ---
 
@@ -24,11 +24,11 @@ On the WEBSITE, each user works in one project at a time, their current project.
 - FR-PRJ-007: The system SHALL NOT allow a project to be renamed.
 - FR-PRJ-010: A project SHALL have an optional description, `desc`, in addition to its name. `desc` SHALL have no functional length limit. It is a project setting (FR-ACC-008): users with the `owner` role and platform administrators SHALL be able to edit it.
 - FR-PRJ-008: Only platform administrators SHALL be able to create and delete projects. Creating a project requires naming at least one `owner`, picked through the administrator user search (FR-ACC-015, FR-ACC-021).
-- FR-PRJ-009: WHEN a project is deleted, the system SHALL drop the project's database, remove every role and every token permission that refers to the project, and record the deletion in the central audit log.
+- FR-PRJ-009: WHEN a project is deleted, the system SHALL drop the project's database, remove every role that refers to the project, and record the deletion in the central audit log.
 
 ### Project list, current project and switcher
 
-- FR-PRJ-011: A user's project list SHALL hold every project the user can consult: each project in which the user holds the `viewer`, `member` or `owner` role (FR-ACC-005) and, for a platform administrator, every project (FR-ACC-006, FR-ACC-007). It SHALL hold no other project. The project list SHALL be ordered by project name, ascending, comparing names character by character by Unicode code point, a name that is a prefix of another coming first. Because a project name holds only lowercase letters `a`–`z`, digits `0`–`9` and underscore (FR-PRJ-005), this order is alphabetical, with digits before underscore and underscore before letters; because names are unique (FR-PRJ-006), no two projects tie. This order SHALL apply to the project list page (FR-PRJ-012), the project switcher (FR-PRJ-018) and the choice of the first project of the project list (FR-PRJ-016), and to every listing of projects offered by the WEB API and the CLI, including the listing of the projects a token can read, which its grants may limit to part of the user's project list (FR-AUTH-008, FR-AUTH-022).
+- FR-PRJ-011: A user's project list SHALL hold every project the user can consult: each project in which the user holds the `viewer`, `member` or `owner` role (FR-ACC-005) and, for a platform administrator, every project (FR-ACC-006, FR-ACC-007). It SHALL hold no other project. The project list SHALL be ordered by project name, ascending, comparing names character by character by Unicode code point, a name that is a prefix of another coming first. Because a project name holds only lowercase letters `a`–`z`, digits `0`–`9` and underscore (FR-PRJ-005), this order is alphabetical, with digits before underscore and underscore before letters; because names are unique (FR-PRJ-006), no two projects tie. This order SHALL apply to the project list page (FR-PRJ-012), the project switcher (FR-PRJ-018) and the choice of the first project of the project list (FR-PRJ-016), and to every listing of projects offered by the WEB API and the CLI, including the listing of projects made with a token. A listing made with a token SHALL hold only the projects in which the token's user holds a role (FR-AUTH-008); for a platform administrator, it SHALL NOT hold the projects in which the administrator holds no role (FR-AUTH-046).
 - FR-PRJ-012: The WEBSITE SHALL offer a project list page, which shows the user's project list (FR-PRJ-011). IF the user's project list is empty, THEN the project list page SHALL show the message "No projects" in place of the list.
 - FR-PRJ-013: A project page is a WEBSITE page that shows content of one project: the project's Overview page (FR-VIEW-019) or any other page of that project. An item page is a project page that shows one entity of the project designated by its identifier, such as a Work Item, a board, a Sprint, a Release or a tag. Every item page belongs to the section of the project that lists entities of that kind; the page of that section that lists them is the section's list page (for example, the Work Item list for a Work Item, the board list for a board). Pages that show no project's content, such as the project list page, the administration pages, the user's profile and the user's tokens, are outside any project.
 - FR-PRJ-014: The WEBSITE SHALL remember, for each browser, the user's remembered project: the project the user last used on that browser. The WEBSITE SHALL keep it across visits and logins on the same browser.
@@ -85,7 +85,8 @@ Acceptance criteria:
 - Given a user who holds no role in any project and is not a platform administrator, when they open the WEBSITE home, then the WEBSITE shows the project list page with the message "No projects", and the project switcher shows no current project and lists only "All projects".
 - Given a user with the `viewer` role in `alpha` only and projects `alpha` and `beta` on the platform, when they open the project switcher, then it lists `alpha` and not `beta`; given a platform administrator, it lists both.
 - Given a logged-in user who requests a page that the WEBSITE cannot show, when the error page is shown, then it shows no project switcher; on every other page shown to that user, the project switcher is present.
-- Given a token with grants on projects `web` and `api` of a user who also has a role in `docs`, when an AI agent lists the projects through the CLI, then the result lists `api`, then `web`, and not `docs`.
+- Given a user with a role in projects `web`, `docs` and `api` and an active token, when an AI agent lists the projects through the CLI, then the result lists `api`, then `docs`, then `web`.
+- Given a platform administrator with a role in project `web` only, projects `web` and `api` on the platform, and an active token, when an AI agent lists the projects through the CLI, then the result lists `web` and not `api`.
 - Given a user on any page, when they choose "All projects" in the project switcher, then the WEBSITE shows the project list page and the remembered project does not change.
 
 ## Constraints
@@ -99,7 +100,7 @@ Acceptance criteria:
 - Given a project named `web`, when an administrator creates another project named `web`, then the request is refused.
 - Given an existing project, when anyone tries to rename it, then the request is refused.
 - Given a user with the `member` role, when they edit the project `desc`, then the request is refused; when an `owner` edits it, then the change is accepted.
-- Given a project with members and tokens granting access to it, when an administrator deletes it, then its database is dropped, the roles and token permissions are removed, and the deletion is recorded in the central audit log.
+- Given a project with members who hold active tokens, when an administrator deletes it, then its database is dropped, its roles are removed, the deletion is recorded in the central audit log, and the members' tokens remain active for their other projects.
 
 ## Glossary References
 

@@ -1,7 +1,7 @@
 ---
 title: Audit log
 status: draft
-last-reviewed: 2026-12-03
+last-reviewed: 2026-12-04
 related: [cli-authentication.md, multi-project.md, actors-and-roles.md]
 ---
 
@@ -28,7 +28,7 @@ The audit log records which state changes users make, through the WEBSITE or the
 - FR-AUD-014: The system SHALL record one entry for each object that an operation creates, modifies or deletes, including objects affected as a consequence of another object's change. This rule SHALL apply to project audit logs and to the central audit log alike. In particular:
   - deleting a Work Item records a `delete` entry for the Work Item, a `delete` entry for each of its comments, and a `modify` entry for each child whose `parent` is cleared and for each Work Item at the other end of a removed blocking link;
   - deleting a tag records a `delete` entry for the tag, a `modify` entry with `entity` `workitem` for each Work Item it is removed from, and a `modify` entry with `entity` `board` for each board that loses a column;
-  - deleting a project records, in the central audit log, a `delete` entry for the project and one entry for each role and each token permission removed (FR-PRJ-009);
+  - deleting a project records, in the central audit log, a `delete` entry for the project and one entry for each role removed (FR-PRJ-009);
   - deactivating a user records, in the central audit log, a `modify` entry for the user, one entry for each token revoked and one entry for each project role removed (FR-IDN-012);
   - only a manual reordering of cards (FR-KBN-015) records a `modify` entry with `entity` `board`; the placement of a card that enters a column, at the bottom of the column (FR-KBN-021) or at the position named by a move (FR-KBN-026), records no entry with `entity` `board`, because the change that caused it is already recorded as a `modify` entry with `entity` `workitem`.
 - FR-AUD-015: WHEN a user edits a project's description (`desc`, FR-PRJ-010), the system SHALL append an entry with `entity` `project` to that project's audit log, and SHALL NOT record the edit in the central audit log.
@@ -56,7 +56,7 @@ The audit log records which state changes users make, through the WEBSITE or the
 - Given a user reading a Work Item, then no audit entry is written.
 - Given a user modifying Work Item #44 through the WEBSITE, then an entry with `action` `modify`, `entity` `workitem`, `entityid` 44 and `deviceid` `GUI` is appended.
 - Given a Work Item with two comments, when it is deleted, then three `delete` entries are appended: one for the Work Item and one for each comment.
-- Given a project with two roles and one token permission referring to it, when an administrator deletes it, then four entries are appended to the central audit log: one for the project, one for each role and one for the token permission.
+- Given a project with two roles referring to it, when an administrator deletes it, then three entries are appended to the central audit log: one for the project and one for each role.
 - Given a user with two tokens and roles in two projects, when an administrator deactivates the user, then five entries are appended to the central audit log: one for the user, one for each token and one for each role.
 - Given a project, when an `owner` edits its `desc`, then an entry with `action` `modify` and `entity` `project` is appended to that project's audit log, and no entry is appended to the central audit log.
 - Given an existing audit entry, when any user tries to edit or delete it, then the request is refused.

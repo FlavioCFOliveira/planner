@@ -31,7 +31,7 @@ The specification was bootstrapped on 2026-11-23 from the functional description
 | [kanban-boards.md](kanban-boards.md) | Boards, columns and card-move semantics. |
 | [audit-log.md](audit-log.md) | Project and platform audit logs. |
 | [cli.md](cli.md) | The AI-agent-oriented command-line interface. |
-| [cli-authentication.md](cli-authentication.md) | CLI tokens and the `DEVICE-ID`. |
+| [cli-authentication.md](cli-authentication.md) | CLI login through the WEBSITE, user-wide tokens with access and refresh credentials, logout and revocation, and the `DEVICE-ID`. |
 | [multi-project.md](multi-project.md) | Multiple projects and the central platform database; the project list, and on the WEBSITE the current project, the project switcher and the WEBSITE home. |
 | [open-questions.md](open-questions.md) | Unresolved gaps and decisions pending. |
 
@@ -72,7 +72,7 @@ Module codes:
 | `KBN` | Kanban boards | [kanban-boards.md](kanban-boards.md) |
 | `AUD` | Audit log | [audit-log.md](audit-log.md) |
 | `CLI` | Command-line interface | [cli.md](cli.md) |
-| `AUTH` | CLI authentication and `DEVICE-ID` | [cli-authentication.md](cli-authentication.md) |
+| `AUTH` | CLI login, tokens and `DEVICE-ID` | [cli-authentication.md](cli-authentication.md) |
 | `PRJ` | Projects and tenancy | [multi-project.md](multi-project.md) |
 
 NFR categories: `ARCH` (architecture and technology constraints, in [overview.md](overview.md)), `DATA` (data persistence constraints, in [overview.md](overview.md)), `PERF` (capacity and performance, in [overview.md](overview.md)), `SEC` (security, in [cli-authentication.md](cli-authentication.md)), `USE` (usability, in [cli.md](cli.md)).
