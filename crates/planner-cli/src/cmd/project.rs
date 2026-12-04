@@ -1,6 +1,6 @@
 //! `project`: list, show, update (FR-PRJ-001, FR-PRJ-010, FR-PRJ-011, FR-CLI-008).
 
-use clap::{Args, Subcommand};
+use clap::{ArgGroup, Args, Subcommand};
 use planner_api_types::dto::ProjectPatchRequest;
 
 use crate::client::ApiRequest;
@@ -42,16 +42,18 @@ pub struct ShowArgs {
     project: ProjectArg,
 }
 
-/// `project update`.
+/// `project update`: exactly one of `--desc` and `--clear-desc`, declared as a group so that
+/// `planner schema` describes the rule (`exactly_one`).
 #[derive(Debug, Args)]
+#[command(group(ArgGroup::new("change").args(["desc", "clear_desc"]).required(true)))]
 pub struct UpdateArgs {
     #[command(flatten)]
     project: ProjectArg,
     /// New description.
-    #[arg(long, value_name = "TEXT", required_unless_present = "clear_desc")]
+    #[arg(long, value_name = "TEXT")]
     desc: Option<String>,
     /// Clear the description (sends null).
-    #[arg(long, conflicts_with = "desc")]
+    #[arg(long)]
     clear_desc: bool,
 }
 
