@@ -3022,6 +3022,8 @@ dependencies = [
  "assert_cmd",
  "clap",
  "planner-api-types",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
