@@ -4,6 +4,7 @@
 //! takes the parsed verb and a [`Context`], and returns the exit code of a printed outcome or
 //! a [`CliError`] (printed by `main` through `output`).
 
+mod args;
 pub mod audit;
 pub mod board;
 pub mod comment;
@@ -32,6 +33,12 @@ use crate::output::{self, CliError};
 /// The nouns of `planner <noun> <verb>` (C2).
 #[derive(Debug, Subcommand)]
 pub enum Command {
+    /// Projects the token can read.
+    #[command(subcommand)]
+    Project(project::ProjectCommand),
+    /// Project membership and roles.
+    #[command(subcommand)]
+    Member(member::MemberCommand),
     /// The DEVICE-ID of this device.
     #[command(name = "device-id", subcommand)]
     DeviceId(device_id::DeviceIdCommand),
@@ -40,6 +47,8 @@ pub enum Command {
 /// Runs a parsed command.
 pub fn run(command: Command) -> Result<Exit, CliError> {
     match command {
+        Command::Project(verb) => project::run(verb, &Context::load()?),
+        Command::Member(verb) => member::run(verb, &Context::load()?),
         Command::DeviceId(verb) => device_id::run(&verb, &Context::load()?),
     }
 }
