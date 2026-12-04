@@ -31,6 +31,10 @@ pub enum ErrorCode {
     IoError,
     /// Server URL neither `https` nor `http` on a loopback host.
     InsecureUrl,
+    /// No token configured (exit 3). Provisional: cli.md lists no local code for this case;
+    /// the server's own code for a request without a token is used (web-api.md, Status
+    /// mapping).
+    TokenMissing,
 }
 
 impl ErrorCode {
@@ -44,6 +48,7 @@ impl ErrorCode {
             Self::ConfigPermissions => "CONFIG_PERMISSIONS",
             Self::IoError => "IO_ERROR",
             Self::InsecureUrl => "INSECURE_URL",
+            Self::TokenMissing => "TOKEN_MISSING",
         }
     }
 
@@ -57,6 +62,7 @@ impl ErrorCode {
             Self::ConfigPermissions => "Configuration permissions",
             Self::IoError => "Local I/O error",
             Self::InsecureUrl => "Insecure server URL",
+            Self::TokenMissing => "Authentication required",
         }
     }
 
@@ -66,6 +72,7 @@ impl ErrorCode {
         match self {
             Self::Usage | Self::InsecureUrl => Exit::Usage,
             Self::Network => Exit::Network,
+            Self::TokenMissing => Exit::Auth,
             Self::ConfigUnreadable | Self::ConfigPermissions | Self::IoError => Exit::Local,
         }
     }
@@ -145,6 +152,52 @@ pub fn print_body(body: &[u8]) -> Result<(), CliError> {
 /// still tells the class of failure.
 pub fn print_problem(body: &[u8]) {
     let _ = write_line(&mut io::stderr().lock(), body);
+}
+
+/// Prints a server response and returns its exit code (cli.md, Output and Exit codes).
+///
+/// 2xx: the body unchanged on stdout (`{}` when empty). Any other status: the body unchanged
+/// on stderr when it is a JSON object (the server's problem details); otherwise a problem
+/// object of the same shape with the HTTP status, its reason phrase and the code `NETWORK`
+/// (a body that is not a problem comes from something other than planner, typically a
+/// proxy).
+pub fn emit_api_response(status: u16, body: &[u8]) -> Result<Exit, CliError> {
+    let exit = Exit::from_http(status);
+    if exit == Exit::Success {
+        print_body(body)?;
+        return Ok(exit);
+    }
+    let is_object = serde_json::from_slice::<serde_json::Value>(body).is_ok_and(|v| v.is_object());
+    if is_object {
+        print_problem(body);
+    } else {
+        let title = reqwest::StatusCode::from_u16(status)
+            .ok()
+            .and_then(|s| s.canonical_reason())
+            .unwrap_or("Unknown status");
+        let detail =
+            format!("the server answered {status} with a body that is not a problem object");
+        let problem = ServerlessProblem {
+            title,
+            status,
+            detail: &detail,
+            code: ErrorCode::Network.as_str(),
+        };
+        if let Ok(body) = serde_json::to_vec(&problem) {
+            print_problem(&body);
+        }
+    }
+    Ok(exit)
+}
+
+/// A problem object for a non-2xx response whose body is not one: `status` is the HTTP
+/// status.
+#[derive(Serialize)]
+struct ServerlessProblem<'a> {
+    title: &'a str,
+    status: u16,
+    detail: &'a str,
+    code: &'a str,
 }
 
 /// Writes `err` as a local problem object to stderr and returns its exit code.

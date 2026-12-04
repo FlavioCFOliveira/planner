@@ -20,6 +20,7 @@ planner-api-types.workspace = true
 clap.workspace = true
 directories.workspace = true
 rand.workspace = true
+reqwest = { workspace = true, features = ["blocking"] }
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true

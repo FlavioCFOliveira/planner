@@ -19,11 +19,15 @@ pub mod tag;
 pub mod user;
 pub mod wi;
 
-use clap::Subcommand;
+use std::path::Path;
 
+use clap::Subcommand;
+use serde_json::json;
+
+use crate::client::{ApiClient, ApiRequest};
 use crate::config::{ConfigStore, DeviceId, Settings};
 use crate::exit::Exit;
-use crate::output::CliError;
+use crate::output::{self, CliError};
 
 /// The nouns of `planner <noun> <verb>` (C2).
 #[derive(Debug, Subcommand)]
@@ -80,5 +84,27 @@ impl Context {
     /// The configuration file, for the local `config` commands.
     pub fn store_mut(&mut self) -> &mut ConfigStore {
         &mut self.store
+    }
+
+    /// The WEB API client, built from the effective settings: checks the server URL policy
+    /// and that a token is configured.
+    pub fn client(&self) -> Result<ApiClient, CliError> {
+        ApiClient::new(&self.settings, &self.device_id)
+    }
+
+    /// Sends `request` and prints the outcome: on 2xx the body unchanged on stdout, otherwise
+    /// the problem on stderr; returns the exit code of the status.
+    pub fn call(&self, request: &ApiRequest) -> Result<Exit, CliError> {
+        let response = self.client()?.send(request)?;
+        output::emit_api_response(response.status, &response.body)
+    }
+
+    /// Sends `request` for a binary resource (the user photo): on 2xx streams the body into
+    /// `dest` and prints `{"path": "<dest>"}`; otherwise prints the problem.
+    pub fn download(&self, request: &ApiRequest, dest: &Path) -> Result<Exit, CliError> {
+        match self.client()?.download(request, dest)? {
+            None => output::print_json(&json!({ "path": dest.to_string_lossy() })),
+            Some(response) => output::emit_api_response(response.status, &response.body),
+        }
     }
 }

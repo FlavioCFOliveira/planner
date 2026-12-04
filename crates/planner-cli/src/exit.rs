@@ -29,6 +29,25 @@ pub enum Exit {
 }
 
 impl Exit {
+    /// The exit code of an HTTP response status (cli.md, Exit codes).
+    ///
+    /// Statuses the table does not name: other 4xx → 2 (the server refused the input), and
+    /// 1xx, 3xx (redirects are not followed) and anything else → 7 (provisional, see the
+    /// open questions of rmp #132).
+    #[must_use]
+    pub const fn from_http(status: u16) -> Self {
+        match status {
+            200..=299 => Self::Success,
+            401 => Self::Auth,
+            403 => Self::Permission,
+            404 => Self::NotFound,
+            409 => Self::Conflict,
+            408 | 429 => Self::Network,
+            400..=499 => Self::Usage,
+            _ => Self::Network,
+        }
+    }
+
     /// The numeric exit code.
     #[must_use]
     pub const fn code(self) -> u8 {
