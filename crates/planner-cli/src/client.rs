@@ -130,14 +130,14 @@ pub struct ApiClient {
 impl ApiClient {
     /// Builds the client from the effective settings.
     ///
-    /// Errors, in this order: no server URL, or one that does not parse (exit 8,
-    /// `CONFIG_UNREADABLE`); a server URL outside the policy (exit 2, `INSECURE_URL`); no token
+    /// Errors, in this order: no server URL (exit 8, `SERVER_URL_MISSING`); a server URL that
+    /// does not parse (exit 2, `USAGE`) or is outside the policy (exit 2, `INSECURE_URL`); no token
     /// (exit 3, `TOKEN_MISSING`); a token that is not a valid header value (exit 8,
     /// `CONFIG_UNREADABLE`).
     pub fn new(settings: &Settings, device_id: &DeviceId) -> Result<Self, CliError> {
         let raw = settings.server_url.as_deref().ok_or_else(|| {
             CliError::new(
-                ErrorCode::ConfigUnreadable,
+                ErrorCode::ServerUrlMissing,
                 "no server URL configured; run `planner config set-server` or set \
                  PLANNER_SERVER_URL",
             )
@@ -235,12 +235,12 @@ impl ApiClient {
 /// Parses `raw` and applies the transport policy: `https`, or `http` with host `127.0.0.1`,
 /// `::1` or `localhost`. Query and fragment are dropped.
 ///
-/// Errors: not a URL (exit 8, `CONFIG_UNREADABLE`); outside the policy (exit 2,
-/// `INSECURE_URL`).
+/// Errors: not a URL (exit 2, `USAGE`); outside the policy (exit 2, `INSECURE_URL`) (user
+/// decision 2026-12-04).
 pub fn check_server_url(raw: &str) -> Result<Url, CliError> {
     let mut url = Url::parse(raw).map_err(|e| {
         CliError::new(
-            ErrorCode::ConfigUnreadable,
+            ErrorCode::Usage,
             format!("the server URL is not a valid URL: {e}"),
         )
     })?;

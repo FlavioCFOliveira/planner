@@ -31,10 +31,12 @@ pub enum ErrorCode {
     IoError,
     /// Server URL neither `https` nor `http` on a loopback host.
     InsecureUrl,
-    /// No token configured (exit 3). Provisional: cli.md lists no local code for this case;
-    /// the server's own code for a request without a token is used (web-api.md, Status
-    /// mapping).
+    /// No token configured (exit 3): the server's own code for a request without a token
+    /// (web-api.md, Status mapping; user decision 2026-12-04).
     TokenMissing,
+    /// No server URL configured, neither in the file nor in `PLANNER_SERVER_URL` (exit 8;
+    /// user decision 2026-12-04).
+    ServerUrlMissing,
 }
 
 impl ErrorCode {
@@ -49,6 +51,7 @@ impl ErrorCode {
             Self::IoError => "IO_ERROR",
             Self::InsecureUrl => "INSECURE_URL",
             Self::TokenMissing => "TOKEN_MISSING",
+            Self::ServerUrlMissing => "SERVER_URL_MISSING",
         }
     }
 
@@ -63,6 +66,7 @@ impl ErrorCode {
             Self::IoError => "Local I/O error",
             Self::InsecureUrl => "Insecure server URL",
             Self::TokenMissing => "Authentication required",
+            Self::ServerUrlMissing => "Server URL missing",
         }
     }
 
@@ -73,7 +77,10 @@ impl ErrorCode {
             Self::Usage | Self::InsecureUrl => Exit::Usage,
             Self::Network => Exit::Network,
             Self::TokenMissing => Exit::Auth,
-            Self::ConfigUnreadable | Self::ConfigPermissions | Self::IoError => Exit::Local,
+            Self::ConfigUnreadable
+            | Self::ConfigPermissions
+            | Self::IoError
+            | Self::ServerUrlMissing => Exit::Local,
         }
     }
 }
@@ -217,13 +224,17 @@ pub fn emit_error(err: &CliError) -> Exit {
 
 /// Handles a clap parse outcome that is not a parsed command line.
 ///
-/// `--help` and `--version` print clap's text to stdout and exit 0 (cli.md, Help and schema:
-/// `--help` is text). Every other parse error becomes a `USAGE` problem object on stderr,
-/// exit 2.
+/// `--help` prints clap's text to stdout and exits 0 (cli.md, Help and schema: `--help` is
+/// text). `--version` prints `{"version": "<semver>"}` on stdout and exits 0 (user decision
+/// 2026-12-04). Every other parse error becomes a `USAGE` problem object on stderr, exit 2.
 pub fn emit_clap_error(err: &clap::Error) -> Exit {
     use clap::error::ErrorKind;
     match err.kind() {
-        ErrorKind::DisplayHelp | ErrorKind::DisplayVersion => match err.print() {
+        ErrorKind::DisplayVersion => {
+            print_json(&serde_json::json!({ "version": env!("CARGO_PKG_VERSION") }))
+                .unwrap_or_else(|e| emit_error(&e))
+        }
+        ErrorKind::DisplayHelp => match err.print() {
             Ok(()) => Exit::Success,
             Err(e) => emit_error(&CliError::new(
                 ErrorCode::IoError,
