@@ -1,7 +1,7 @@
 ---
 title: Overview
 status: draft
-last-reviewed: 2026-11-30
+last-reviewed: 2026-12-04
 related: [glossary.md, multi-project.md, cli.md, sprints.md, releases.md]
 ---
 
@@ -24,6 +24,8 @@ In scope:
 - users authenticated through an external Identity Provider, per-project roles and a platform administrator;
 - a command-line interface operated primarily by AI agents, authenticated by device-bound tokens;
 - audit logs at project and platform level.
+
+Future scope, not required now: the CLI on macOS and Windows ([FR-CLI-007](cli.md#functional-requirements)).
 
 ## Functional Requirements
 

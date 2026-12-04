@@ -11,7 +11,7 @@ Terms are listed alphabetically. Each term is used with this meaning throughout 
 
 ### Access credential
 
-The part of a token that the CLI presents with every request to the WEB API: valid for 8 hours in a login token, and for 1 year in a setup token, which has no other credential. See [cli-authentication.md](cli-authentication.md#tokens-and-credentials).
+The part of a token that the CLI presents with every request to the WEB API: valid for 8 hours in a login token, and for 365 days in a setup token, which has no other credential. See [cli-authentication.md](cli-authentication.md#tokens-and-credentials).
 
 ### AI agent
 
@@ -191,7 +191,7 @@ A tag with a name and a sub-value, written `name::value`.
 
 ### Setup token
 
-A token of kind `setup-token`, created by `planner auth setup-token` through the same browser login as a login token, for continuous integration and other automation. It is a single access credential valid for 1 year, with no refresh credential, shown once and supplied to the CLI through an environment variable. See [cli-authentication.md](cli-authentication.md#setup-tokens).
+A token of kind `setup-token`, created by `planner auth setup-token` through the same browser login as a login token, for continuous integration and other automation. It is a single access credential valid for 365 days, with no refresh credential, bound to a `DEVICE-ID` generated for it alone, shown once with that `DEVICE-ID`, and supplied to the CLI with it through environment variables. See [cli-authentication.md](cli-authentication.md#setup-tokens).
 
 ### Simple tag
 

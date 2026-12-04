@@ -24,7 +24,7 @@ AI agents (primary), operating on behalf of the user who logged the CLI in (UC-A
 - FR-CLI-005: The CLI SHALL offer every operation the WEBSITE offers, within the permissions of its token, except the operations excluded by FR-CLI-006.
 - FR-CLI-006: The CLI SHALL NOT offer: listing tokens, or revoking any token other than its own current token (the CLI obtains its tokens only through the browser login of `planner auth login` and `planner auth setup-token`, FR-AUTH-030, FR-AUTH-058, and revokes its current token by `planner auth logout`, FR-AUTH-042); entering a token or a credential by hand, except a setup token supplied through the environment variable of FR-AUTH-061 (FR-AUTH-045); creating or deleting projects; deactivating or reactivating users; granting or removing platform administrator status; editing user profiles; reading the central audit log; the administrator user search outside any project (FR-ACC-021); the Overview page and its Work Item tree (FR-VIEW-019); the remembered project, the current project, the project switcher and the WEBSITE home (FR-PRJ-023). The user search for project membership (FR-ACC-019) is a project-membership operation, not user management, and is not excluded.
 - FR-CLI-008: WHEN the CLI lists projects, it SHALL list them in the order of the project list, by project name, ascending (FR-PRJ-011).
-- FR-CLI-007: The CLI SHALL run on Linux, macOS and Windows.
+- FR-CLI-007: The CLI SHALL run on Linux. Support for macOS and Windows is future scope: it is not required now, and it is not withdrawn. Validating the CLI on macOS and Windows now was considered and rejected by the user on 2026-12-04.
 
 ## Non-Functional Requirements
 
