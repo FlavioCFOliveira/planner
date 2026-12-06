@@ -41,6 +41,16 @@ const SETUP_TOKEN_PREFIX: &str = "plnr_st_";
 /// How long a login waits, and a pending login stays completable: 10 minutes (FR-AUTH-066).
 pub const LOGIN_LIFETIME_SECS: i64 = 600;
 
+/// Whether a login started at `created` (Unix seconds; `None` when unreadable) can still
+/// complete at `now` (Unix seconds, wall clock): younger than [`LOGIN_LIFETIME_SECS`]. The one
+/// deadline of a waiting `auth login` (the saved `pending_login.created`), of `auth login
+/// --code`, and of a waiting `auth setup-token` (its in-memory `created`) (FR-AUTH-055,
+/// FR-AUTH-066).
+#[must_use]
+pub fn login_live(created: Option<i64>, now: i64) -> bool {
+    created.is_some_and(|created| now < created + LOGIN_LIFETIME_SECS)
+}
+
 /// A proactive refresh happens when the access credential expires within this many seconds
 /// (cli.md, Proactive refresh).
 pub const REFRESH_MARGIN_SECS: i64 = 60;
@@ -227,8 +237,7 @@ impl PendingLogin {
     /// (FR-AUTH-055, FR-AUTH-066).
     #[must_use]
     pub fn is_live(&self, now: i64) -> bool {
-        self.created
-            .is_some_and(|created| now < created + LOGIN_LIFETIME_SECS)
+        login_live(self.created, now)
     }
 }
 

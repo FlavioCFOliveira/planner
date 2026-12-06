@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use super::{Context, Credential, Refresh, is_token_expired, problem_code, refresh_locked};
 use crate::client::{ApiClient, ApiRequest, ApiResponse, Bearer, TokenReply};
-use crate::config::{ConfigStore, DeviceId, LOGIN_LIFETIME_SECS, NewLoginTokens, Secret};
+use crate::config::{ConfigStore, DeviceId, NewLoginTokens, PendingLogin, Secret, login_live};
 use crate::exit::Exit;
 use crate::login::{self, AuthorizeParams, CLIENT_ID, Callback, Event, Outcome, TokenKind};
 use crate::output::{self, CliError, CredentialKind, ErrorCode};
@@ -157,7 +157,8 @@ type Exchanged = (bool, Exit);
 /// `auth login` (without `--code`) and `auth setup-token`.
 fn browser_login(ctx: &Context, kind: TokenKind) -> Result<Exit, CliError> {
     let api = ctx.api()?;
-    let start = Instant::now();
+    // Start (cli.md): the wall-clock time the deadline counts from.
+    let created = utc::now();
     let state = login::random_value()?;
     let verifier = Secret::new(login::random_value()?);
     let challenge = login::challenge(verifier.expose());
@@ -168,7 +169,7 @@ fn browser_login(ctx: &Context, kind: TokenKind) -> Result<Exit, CliError> {
     if kind == TokenKind::Login {
         let _lock = ctx.store.lock()?;
         let mut fresh = ctx.store.reopen()?;
-        fresh.set_pending_login(&state, &verifier, utc::now());
+        fresh.set_pending_login(&state, &verifier, created);
         fresh.save()?;
     }
     let params = AuthorizeParams {
@@ -208,22 +209,33 @@ fn browser_login(ctx: &Context, kind: TokenKind) -> Result<Exit, CliError> {
         verifier: &verifier,
         device_id: &device_id,
     };
-    let lifetime = Duration::from_secs(LOGIN_LIFETIME_SECS.unsigned_abs());
-    let deadline = start + lifetime;
-    let mut last_check = Instant::now();
+    // One deadline for both commands (FR-AUTH-066): `created` + 10 minutes on the wall clock,
+    // checked once per second. `login` re-reads the saved `pending_login` at each tick, so its
+    // deadline is the saved `created`, the rule `--code` applies, and a completion or
+    // replacement by another invocation is noticed (FR-AUTH-067). `setup-token` saves nothing
+    // (FR-AUTH-058, FR-AUTH-060): its deadline is its in-memory `created`. The monotonic clock
+    // only paces the tick.
+    let mut last_tick = Instant::now();
     loop {
         let now = Instant::now();
-        if now >= deadline {
-            return flow.timeout();
-        }
-        if kind == TokenKind::Login && now.duration_since(last_check) >= Duration::from_secs(1) {
-            last_check = now;
-            let fresh = ctx.store.reopen()?;
-            if !holds_pending(&fresh, &state) {
-                return consumed(&fresh, &state, &device_id);
+        if now.duration_since(last_tick) >= TICK {
+            last_tick = now;
+            let step = match kind {
+                TokenKind::Login => {
+                    let fresh = ctx.store.reopen()?;
+                    let step = wait_step(fresh.pending_login().as_ref(), &state, utc::now());
+                    if step == WaitStep::Consumed {
+                        return consumed(&fresh, &state, &device_id);
+                    }
+                    step
+                }
+                TokenKind::SetupToken => deadline_step(Some(created), utc::now()),
+            };
+            if step == WaitStep::Expired {
+                return flow.timeout();
             }
         }
-        match rx.recv_timeout((deadline - now).min(Duration::from_secs(1))) {
+        match rx.recv_timeout(TICK) {
             Ok(Event::Line(line)) => {
                 if line.trim().is_empty() {
                     continue;
@@ -356,15 +368,18 @@ impl Flow<'_> {
         }
     }
 
-    /// After 10 minutes (cli.md, Timeout): the pending login ends if it is still this one.
+    /// After 10 minutes (cli.md, Timeout): for `login`, under the lock, the pending login ends
+    /// if it is still this one; if another invocation consumed it meanwhile, that outcome
+    /// applies instead (cli.md, Pending consumed).
     fn timeout(&self) -> Result<Exit, CliError> {
         if self.kind == TokenKind::Login {
             let _lock = self.ctx.store.lock()?;
             let mut fresh = self.ctx.store.reopen()?;
-            if holds_pending(&fresh, self.state) {
-                fresh.clear_pending_login();
-                fresh.save()?;
+            if !holds_pending(&fresh, self.state) {
+                return consumed(&fresh, self.state, self.device_id);
             }
+            fresh.clear_pending_login();
+            fresh.save()?;
         }
         Err(CliError::new(
             ErrorCode::LoginTimeout,
@@ -385,6 +400,42 @@ struct LoginCode<'a> {
 /// Authorization request).
 fn paste_redirect_uri(api: &ApiClient) -> String {
     api.site_url(&["oauth", "code"]).into()
+}
+
+/// What a waiting `auth login` does after re-reading its pending login (cli.md, Wait).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WaitStep {
+    /// The pending login is still this one and younger than 10 minutes.
+    Wait,
+    /// The pending login no longer holds this `state` (cli.md, Pending consumed).
+    Consumed,
+    /// The pending login is still this one and its saved `created` is 10 minutes old or more,
+    /// or unreadable (FR-AUTH-066, cli.md Timeout).
+    Expired,
+}
+
+/// How often a waiting login checks its deadline and, for `login`, its pending login (cli.md,
+/// Wait).
+const TICK: Duration = Duration::from_secs(1);
+
+/// [`WaitStep::Wait`] while a login started at `created` is live at `now` ([`login_live`],
+/// the deadline `--code` applies too), else [`WaitStep::Expired`].
+fn deadline_step(created: Option<i64>, now: i64) -> WaitStep {
+    if login_live(created, now) {
+        WaitStep::Wait
+    } else {
+        WaitStep::Expired
+    }
+}
+
+/// The [`WaitStep`] of the `auth login` with `state` given the saved `pending` login at `now`
+/// (Unix seconds): consumed when it holds another login or none, else the [`deadline_step`] of
+/// its saved `created`.
+fn wait_step(pending: Option<&PendingLogin>, state: &str, now: i64) -> WaitStep {
+    match pending {
+        Some(p) if p.state == state => deadline_step(p.created, now),
+        _ => WaitStep::Consumed,
+    }
 }
 
 /// Whether `store` still holds the pending login with `state`.
@@ -718,6 +769,81 @@ impl StatusReport<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::LOGIN_LIFETIME_SECS;
+
+    const STATE: &str = "sssssssssssssssssssssssssssssssssssssssssss";
+
+    fn pending(state: &str, created: Option<i64>) -> PendingLogin {
+        PendingLogin {
+            state: state.to_owned(),
+            code_verifier: Secret::new("v".repeat(43)),
+            created,
+        }
+    }
+
+    /// FR-AUTH-066: a waiting login keeps waiting while its saved `created` is younger than
+    /// 10 minutes, and ends from exactly 10 minutes on, the `--code` rule.
+    #[test]
+    fn wait_step_follows_the_saved_deadline() {
+        let created = 1_796_378_400;
+        let p = pending(STATE, Some(created));
+        for now in [created - 5, created, created + LOGIN_LIFETIME_SECS - 1] {
+            assert_eq!(wait_step(Some(&p), STATE, now), WaitStep::Wait, "{now}");
+            assert!(p.is_live(now));
+        }
+        for now in [created + LOGIN_LIFETIME_SECS, created + 86_400] {
+            assert_eq!(wait_step(Some(&p), STATE, now), WaitStep::Expired, "{now}");
+            assert!(!p.is_live(now), "--code refuses at the same moment");
+        }
+    }
+
+    /// FR-AUTH-066: `auth setup-token`, whose `created` is in memory only, has the same
+    /// deadline as `auth login` and `--code`: live up to 10 minutes after `created`, expired
+    /// from exactly 10 minutes on.
+    #[test]
+    fn deadline_step_of_an_in_memory_created() {
+        let created = 1_796_378_400;
+        for now in [created, created + LOGIN_LIFETIME_SECS - 1] {
+            assert_eq!(deadline_step(Some(created), now), WaitStep::Wait, "{now}");
+        }
+        for now in [created + LOGIN_LIFETIME_SECS, created + 86_400] {
+            assert_eq!(
+                deadline_step(Some(created), now),
+                WaitStep::Expired,
+                "{now}"
+            );
+        }
+        let saved = pending(STATE, Some(created));
+        for now in [
+            created + LOGIN_LIFETIME_SECS - 1,
+            created + LOGIN_LIFETIME_SECS,
+        ] {
+            assert_eq!(
+                deadline_step(Some(created), now),
+                wait_step(Some(&saved), STATE, now),
+                "one deadline for setup-token and login at {now}"
+            );
+        }
+    }
+
+    /// FR-AUTH-066: an unreadable saved `created` counts as expired, as for `--code`.
+    #[test]
+    fn wait_step_of_an_unreadable_created_is_expired() {
+        let p = pending(STATE, None);
+        assert_eq!(wait_step(Some(&p), STATE, 0), WaitStep::Expired);
+    }
+
+    /// cli.md, Pending consumed: no pending login, or one of another login, is consumed,
+    /// whatever its age (completion or replacement wins over the deadline).
+    #[test]
+    fn wait_step_of_a_consumed_pending_login() {
+        let created = 1_796_378_400;
+        assert_eq!(wait_step(None, STATE, created), WaitStep::Consumed);
+        let other = pending(&"o".repeat(43), Some(created));
+        for now in [created, created + 2 * LOGIN_LIFETIME_SECS] {
+            assert_eq!(wait_step(Some(&other), STATE, now), WaitStep::Consumed);
+        }
+    }
 
     fn device() -> DeviceId {
         DeviceId::parse("AbCdEfGhIjKlMnOpQrStUv12").expect("valid")
