@@ -5,8 +5,12 @@
 //! Logins are real: `planner auth login` (or `auth setup-token`) runs with a fake `xdg-open`,
 //! the test plays the browser with a WEBSITE session row of `planner-testkit` (consent `GET`,
 //! then the form `POST`ed with the CSRF token and `Origin`) and follows the hand-back page to
-//! the CLI's loopback listener (testing.md, Loopback). Where only access matters, fixture tokens
-//! are written into the isolated configuration instead.
+//! the CLI's loopback listener (testing.md, Loopback). Pasted-code logins take the printed URL
+//! of the `login_url` line, play the consent the same way and hand the code page's
+//! `<code>#<state>` to the CLI on its standard input or through `auth login --code`. The server
+//! sits behind the harness's https front, so the pasted-code redirect URI matches
+//! `PLANNER_PUBLIC_URL`. Where only access matters, fixture tokens are written into the
+//! isolated configuration instead.
 //!
 //! Linux only (T8): the whole file sits in the module `e2e`, skipped by the filter
 //! `--skip e2e::` and compiled on Linux only.
@@ -19,8 +23,9 @@ mod e2e {
 
     use serde_json::{Value, json};
 
-    use crate::support::server::{PROJECT, TestServer};
+    use crate::support::server::{PROJECT, TestServer, code_page_value};
     use crate::support::{FUTURE, LoginRun, Outcome, PAST, Sandbox, setup_env};
+    use planner_testkit::fixtures::SessionFixture;
 
     fn is_device_id(text: &str) -> bool {
         text.len() == 24 && text.bytes().all(|b| b.is_ascii_alphanumeric())
@@ -252,6 +257,198 @@ mod e2e {
         server.login(&sandbox, &session);
         first.finish().local(3, "LOGIN_SUPERSEDED");
         sandbox.run(&["project", "list"]).success();
+        drop(server);
+    }
+
+    /// The query parameter `name` of `url`.
+    fn query(url: &str, name: &str) -> String {
+        reqwest::Url::parse(url)
+            .expect("a URL")
+            .query_pairs()
+            .find(|(k, _)| k == name)
+            .map_or_else(|| panic!("{name} in {url}"), |(_, v)| v.into_owned())
+    }
+
+    /// Starts `planner <args>` with no usable browser and stdin piped, approves the consent of
+    /// its printed URL as the user of `session`, and returns the run and the code page's
+    /// `<code>#<state>`. Asserts the printed URL's pasted-code redirect URI (cli.md, URLs).
+    fn pasted(
+        server: &TestServer,
+        sandbox: &Sandbox,
+        session: &SessionFixture,
+        args: &[&str],
+    ) -> (LoginRun, String) {
+        let run = LoginRun::start(sandbox, args, &[], false, true);
+        assert_eq!(run.event["browser_opened"], false, "{}", run.event);
+        let printed = run.printed_url();
+        assert_eq!(
+            query(&printed, "redirect_uri"),
+            format!("{}/oauth/code", server.url())
+        );
+        let value = code_page_value(&server.consent(session, &printed, "approve"));
+        let (_, state) = value.split_once('#').expect("<code>#<state>");
+        assert_eq!(
+            state,
+            query(&printed, "state"),
+            "the value answers this login"
+        );
+        (run, value)
+    }
+
+    /// Sets `created` of the stored `pending_login` (cli.md, Contents) to `created`.
+    fn backdate_pending(sandbox: &Sandbox, created: &str) {
+        let text = std::fs::read_to_string(sandbox.config_path()).expect("read the configuration");
+        assert!(text.contains("[pending_login]"), "a pending login: {text}");
+        let out: String = text
+            .lines()
+            .map(|line| {
+                if line.starts_with("created = ") {
+                    format!("created = \"{created}\"\n")
+                } else {
+                    format!("{line}\n")
+                }
+            })
+            .collect();
+        // Truncating rewrite in place: the file keeps its owner-only mode.
+        std::fs::write(sandbox.config_path(), out).expect("write the configuration");
+    }
+
+    /// The pasted-code mode and `auth login --code` (cli.md, Login).
+    ///
+    /// FR-AUTH-054, FR-AUTH-056, FR-AUTH-033: with no browser, the `<code>#<state>` of the code
+    /// page pasted on stdin completes `auth login`; `auth status` is logged in, the refresh
+    /// credential is stored and one active token is bound to the CLI's DEVICE-ID.
+    /// FR-AUTH-055, FR-AUTH-067: `auth login --code` in a second process completes the pending
+    /// login of a running first invocation, which reports the same success and exits 0.
+    /// FR-AUTH-056: a pasted value of another login ends the run with `LOGIN_STATE_MISMATCH`
+    /// (exit 2) and creates no token; the pending login stays and `--code` completes it. A
+    /// value that is not `<code>#<state>` ends it with `LOGIN_CODE_MALFORMED` (exit 2), on stdin
+    /// and through `--code`. FR-AUTH-055, FR-AUTH-066: `--code` with no pending login, or with a
+    /// pending login 10 minutes old or more, is refused with `LOGIN_NOT_PENDING` (exit 2), and
+    /// that login code, never exchanged, creates no token (FR-AUTH-033). FR-AUTH-058…061: `auth
+    /// setup-token` by pasted code prints the setup token once on stdout, stores nothing, and the
+    /// printed token works through `PLANNER_TOKEN` and `PLANNER_DEVICE_ID`.
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one server for the whole pasted-code walk"
+    )]
+    fn pasted_code_and_code_option() {
+        let mut server = TestServer::start();
+        let ana = server.insert_user("ana", false);
+        let session = server.session(ana);
+        let sandbox = sandbox_of(&server);
+        let device = sandbox.device_id();
+
+        // Nothing pending yet.
+        sandbox
+            .run(&["auth", "login", "--code", "abc#def"])
+            .local(2, "LOGIN_NOT_PENDING");
+
+        // Pasted on stdin.
+        let (mut run, value) = pasted(&server, &sandbox, &session, &["auth", "login"]);
+        run.write_line(&value);
+        let result = run.finish().success();
+        assert_eq!(result["logged_in"], true, "{result}");
+        assert_eq!(result["kind"], "login");
+        assert_eq!(result["device_id"], device.as_str());
+        let status = sandbox.run(&["auth", "status"]).success();
+        assert_eq!(status["logged_in"], true, "{status}");
+        assert_eq!(status["user"]["id"], ana);
+        assert_eq!(status["refresh_expires"], result["refresh_expires"]);
+        let (_, refresh, _) = stored(&sandbox);
+        assert!(
+            refresh.starts_with("plnr_rt_"),
+            "the refresh credential is stored"
+        );
+        let first_token = server.active_login(ana, &device);
+        sandbox.run(&["project", "list"]).success();
+        // Completed: nothing pending any more, the same value included.
+        sandbox
+            .run(&["auth", "login", "--code", &value])
+            .local(2, "LOGIN_NOT_PENDING");
+
+        // `--code` from a second process while the first still runs.
+        let (first, value) = pasted(&server, &sandbox, &session, &["auth", "login"]);
+        let second = sandbox.run(&["auth", "login", "--code", &value]).success();
+        assert_eq!(second["logged_in"], true, "{second}");
+        assert_eq!(second["device_id"], device.as_str());
+        let first = first.finish().success();
+        assert_eq!(
+            first, second,
+            "FR-AUTH-067: the first reports the same login"
+        );
+        assert!(
+            server.token_row(first_token).revoked,
+            "FR-AUTH-048: replaced"
+        );
+        let second_token = server.active_login(ana, &device);
+        sandbox.run(&["project", "list"]).success();
+
+        // A pasted value of another login: refused, no token; `--code` completes the login.
+        let before = server.tokens_of(ana).len();
+        let (mut run, value) = pasted(&server, &sandbox, &session, &["auth", "login"]);
+        let code = value.split_once('#').expect("<code>#<state>").0;
+        let other_state = "s".repeat(43);
+        run.write_line(&format!("{code}#{other_state}"));
+        run.finish().local(2, "LOGIN_STATE_MISMATCH");
+        assert_eq!(server.tokens_of(ana).len(), before, "no token created");
+        sandbox
+            .run(&["auth", "login", "--code", &format!("{code}#{other_state}")])
+            .local(2, "LOGIN_STATE_MISMATCH");
+        sandbox.run(&["auth", "login", "--code", &value]).success();
+        assert!(server.token_row(second_token).revoked);
+        server.active_login(ana, &device);
+
+        // A malformed value, then a pending login 10 minutes old: its code creates no token.
+        let (mut run, value) = pasted(&server, &sandbox, &session, &["auth", "login"]);
+        run.write_line("not-a-login-code");
+        run.finish().local(2, "LOGIN_CODE_MALFORMED");
+        for malformed in ["no-hash", "#state-only", "code#", "a#b#c"] {
+            sandbox
+                .run(&["auth", "login", "--code", malformed])
+                .local(2, "LOGIN_CODE_MALFORMED");
+        }
+        let before = server.tokens_of(ana).len();
+        backdate_pending(&sandbox, PAST);
+        sandbox
+            .run(&["auth", "login", "--code", &value])
+            .local(2, "LOGIN_NOT_PENDING");
+        assert_eq!(server.tokens_of(ana).len(), before, "FR-AUTH-033: no token");
+        sandbox.run(&["project", "list"]).success();
+
+        // auth setup-token by pasted code; the token is taken from its stdout.
+        let config_before = std::fs::read_to_string(sandbox.config_path()).expect("config");
+        let (mut run, value) = pasted(&server, &sandbox, &session, &["auth", "setup-token"]);
+        let printed = run.printed_url();
+        assert_eq!(query(&printed, "token_kind"), "setup-token");
+        let setup_device = query(&printed, "device_id");
+        assert!(is_device_id(&setup_device) && setup_device != device);
+        run.write_line(&value);
+        let setup = run.finish().success();
+        assert_eq!(setup["kind"], "setup-token", "{setup}");
+        assert_eq!(setup["device_id"], setup_device.as_str());
+        let token = setup["token"].as_str().expect("token");
+        assert!(
+            token.starts_with("plnr_st_") && token.len() == 51,
+            "{setup}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(sandbox.config_path()).expect("config"),
+            config_before,
+            "FR-AUTH-060: nothing stored"
+        );
+        let automation = sandbox_of(&server);
+        let env = setup_env(token, &setup_device);
+        automation
+            .run_with(&["project", "list"], &env, None)
+            .success();
+        let status = automation
+            .run_with(&["auth", "status"], &env, None)
+            .success();
+        assert_eq!(status["logged_in"], true, "{status}");
+        assert_eq!(status["kind"], "setup-token");
+        assert_eq!(status["user"]["id"], ana);
         drop(server);
     }
 
