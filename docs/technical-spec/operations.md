@@ -115,10 +115,10 @@ Every migration run writes structured lines (O2) with `target = "planner::migrat
 | `app_version` | the running binary's version |
 | `from_version`, `target_version` | the database's version when the run started and the version expected |
 | `migration`, `migration_name`, `migration_app_version` | the failing migration |
-| `step`, `steps_total`, `step_kind` | the failing step; `step_kind` is `ddl`, `grant` or `dml`, and is omitted when the step does not exist in the catalogue (U, 2026-11-30) |
+| `step`, `steps_total`, `step_kind` | the failing step; `step_kind` is `ddl`, `grant`, `revoke` or `dml`, and is omitted when the step does not exist in the catalogue (U, 2026-11-30) |
 | `statement` | the SQL text of the failing statement (catalogue SQL is static and contains no secret) |
 | `db_error_code`, `sqlstate`, `db_message` | from the MariaDB error [S26] |
-| `transaction` | `rolled_back` (DML), `statement_reversed` (atomic DDL), or `not_transactional` (GRANT, idempotent); omitted whenever `step_kind` is omitted (U, 2026-12-02) |
+| `transaction` | `rolled_back` (DML), `statement_reversed` (atomic DDL), or `not_transactional` (GRANT or REVOKE, idempotent); omitted whenever `step_kind` is omitted (U, 2026-12-02) |
 | `state_left` | `version` and `step` now recorded in `schema_version` |
 | `remediation` | fixed text: the step is pending and the next start retries it; fix the cause reported in `db_message` (privileges, data rejected by the step, server settings), then restart |
 | `summary` | the summary recorded in `schema_migrations.last_error`, untruncated: `step <n>; code <code>; SQLSTATE <sqlstate>; <message>`, the code and SQLSTATE parts omitted when absent (U, 2026-12-02) |

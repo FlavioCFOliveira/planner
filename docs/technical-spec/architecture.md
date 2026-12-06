@@ -213,7 +213,6 @@ The catalogue `crate::templates::messages` of `planner-web` maps an entry to its
 | `REQUIRED` | — | Enter a value. |
 | `REQUIRED` | `kind`, `role`, `user` | Choose a kind. / Choose a role. / Choose a user. |
 | `REQUIRED` | `owners` | Choose at least one owner. |
-| `REQUIRED` | `project` (DM6) | Choose a permission for at least one project. |
 | `REQUIRED` | `anchor`, `place` | The drop position is incomplete. |
 | `TOO_LONG` | — | The value is too long. |
 | `TOO_LONG` | `title`; `name` (FR-SPR-024, FR-REL-021, FR-KBN-022); `displayname` | Use at most 200 characters. |
@@ -231,17 +230,16 @@ The catalogue `crate::templates::messages` of `planner-web` maps an entry to its
 | `MALFORMED` | `color` | Choose a colour. |
 | `MALFORMED` | `planstart`, `planend`, `startdt`, `enddt`, `plandt`, `releaseddt` | Enter a date as YYYY-MM-DD. |
 | `MALFORMED` | `starteddt` | Enter a UTC date and time as YYYY-MM-DDTHH:MM:SS. |
-| `MALFORMED` | `kind`, `role`, `level`, `order`, `place`, `sprint`, `release`, `user`, `owners`, `tags` | Choose a value from the list. |
+| `MALFORMED` | `kind`, `role`, `order`, `place`, `sprint`, `release`, `user`, `owners`, `tags` | Choose a value from the list. |
 | `MALFORMED` | `parent`, `wiid`, `anchor` | Enter a Work Item id (a whole number above 0). |
 | `MALFORMED` | `from`, `to` | Enter a column id (a whole number above 0). |
-| `MALFORMED`, `OUT_OF_RANGE` | `expiry` | Enter a whole number of days from 1 to 365. |
 | `OUT_OF_RANGE` | — | The value is outside the allowed range. |
 | `OUT_OF_RANGE` | `limit` | Use a page size of at most 200. |
 | `OUT_OF_RANGE` | `after` | This page position is out of range. Start again from the first page. |
 | `OUT_OF_RANGE` | `tags` | A column position is outside the board. |
 | `END_BEFORE_START` | — | The end date must be on or after the start date. |
 | `REPEATED` | — | An entry is given more than once. |
-| `REPEATED` | `owners`, `project`, `wiid` | An owner is chosen more than once. / A project is listed more than once. / A card is named more than once. |
+| `REPEATED` | `owners`, `wiid` | An owner is chosen more than once. / A card is named more than once. |
 | `NOT_A_PERMUTATION` | — | Name each tag column of the board exactly once. |
 | `NOT_IN_COLUMN` | — | A card named is not in this column. |
 | `NOT_SETTABLE` | — | This value cannot be set here. |
