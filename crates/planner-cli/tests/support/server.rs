@@ -3,8 +3,12 @@
 //!
 //! The binary is built before the tests (`cargo build -p planner-server`) and named by
 //! `PLANNER_E2E_SERVER_BIN`; a test fails when the variable is absent. The server listens on
-//! a free loopback port and the CLI connects over `http://127.0.0.1`, which both sides accept
-//! for loopback. Users, WEBSITE sessions and fixture tokens are rows inserted through
+//! a free loopback port in plain HTTP behind a [`TlsFront`], a TLS-terminating proxy with a CA
+//! generated at run time, as production sits behind Caddy (operations.md). `PLANNER_PUBLIC_URL`
+//! and the CLI's server URL are the front's `https://127.0.0.1:<port>`, so the pasted-code
+//! redirect URI `<server URL>/oauth/code` is the one the server accepts (security.md,
+//! Authorization request). The CLI trusts the CA through `SSL_CERT_FILE`
+//! ([`TestServer::sandbox`]); the harness's HTTP client through its root certificates. Users, WEBSITE sessions and fixture tokens are rows inserted through
 //! `planner-testkit`; a real CLI login is driven by [`TestServer::consent`], which plays the
 //! browser with a session row (testing.md, Logging in). Projects are created through the server
 //! by an administrator session (`POST /admin/projects`), so the server provisions their
@@ -25,13 +29,11 @@ use planner_testkit::fixtures::{
 use planner_testkit::{DbSet, TestMariaDb};
 use tokio::runtime::Runtime;
 
+use super::tls::TlsFront;
 use super::{LoginRun, Outcome, Sandbox, Scratch};
 
 /// The variable naming the server binary (testing.md, End-to-end CLI tests).
 pub const SERVER_BIN: &str = "PLANNER_E2E_SERVER_BIN";
-
-/// `PLANNER_PUBLIC_URL`: the origin the `Origin` check of `/admin/projects` expects.
-const PUBLIC_URL: &str = "https://planner.test";
 
 /// `PLANNER_COOKIE_KEY`: standard base64 of 64 bytes 0x5a.
 const COOKIE_KEY: &str =
@@ -50,6 +52,8 @@ const STARTUP_TIMEOUT: Duration = Duration::from_secs(180);
 pub struct TestServer {
     child: Child,
     port: u16,
+    front: TlsFront,
+    http: reqwest::blocking::Client,
     log: PathBuf,
     /// The project's id (`projects.id`).
     pub project_id: u16,
@@ -61,6 +65,7 @@ pub struct TestServer {
     fixtures: Option<Fixtures>,
     rt: Runtime,
     photo_dir: Scratch,
+    _tls_dir: Scratch,
     db: DbSet,
 }
 
@@ -88,10 +93,23 @@ impl TestServer {
         let photo_dir = Scratch::new("photos");
         let log = photo_dir.path().with_extension("log");
         let port = free_port();
-        let child = spawn(Path::new(&bin), &db, photo_dir.path(), port, &log);
+        let tls_dir = Scratch::new("tls");
+        let front = TlsFront::start(&rt, tls_dir.path(), port);
+        let public_url = format!("https://127.0.0.1:{}", front.port());
+        let http = client(Some(front.ca_pem()));
+        let child = spawn(
+            Path::new(&bin),
+            &db,
+            photo_dir.path(),
+            port,
+            &log,
+            &public_url,
+        );
         let mut server = Self {
             child,
             port,
+            front,
+            http,
             log,
             project_id: 0,
             owner_id: 0,
@@ -100,6 +118,7 @@ impl TestServer {
             fixtures: None,
             rt,
             photo_dir,
+            _tls_dir: tls_dir,
             db,
         };
         server.wait_ready();
@@ -114,10 +133,23 @@ impl TestServer {
         server
     }
 
-    /// `http://127.0.0.1:<port>`.
+    /// `https://127.0.0.1:<port>` of the TLS front: `PLANNER_PUBLIC_URL` and the CLI's server
+    /// URL.
     #[must_use]
     pub fn url(&self) -> String {
-        format!("http://127.0.0.1:{}", self.port)
+        format!("https://127.0.0.1:{}", self.front.port())
+    }
+
+    /// The CA certificate file of the TLS front (PEM).
+    #[must_use]
+    pub fn ca_file(&self) -> &Path {
+        self.front.ca_file()
+    }
+
+    /// A new sandbox whose CLI trusts this server's CA ([`Sandbox::trusting`]).
+    #[must_use]
+    pub fn sandbox(&self) -> Sandbox {
+        Sandbox::new().expect("sandbox").trusting(self.ca_file())
     }
 
     /// Inserts an active user with subject `subject` (name, e-mail and display name derived
@@ -288,7 +320,8 @@ impl TestServer {
 
     /// The WEBSITE token list page of `session` (`GET /tokens`, FR-AUTH-044).
     pub fn tokens_page(&self, session: &SessionFixture) -> String {
-        let response = client()
+        let response = self
+            .http
             .get(format!("{}/tokens", self.url()))
             .header("Cookie", format!("{SESSION_COOKIE}={}", session.cookie))
             .send()
@@ -309,7 +342,8 @@ impl TestServer {
             .find(|(k, _)| k == "device_id")
             .map(|(_, v)| v.into_owned())
             .expect("device_id parameter");
-        let page = client()
+        let page = self
+            .http
             .get(url.clone())
             .header("Cookie", format!("{SESSION_COOKIE}={}", session.cookie))
             .send()
@@ -385,11 +419,11 @@ impl TestServer {
         path: &str,
         body: String,
     ) -> reqwest::blocking::Response {
-        client()
+        self.http
             .post(format!("{}{path}", self.url()))
             .header("Cookie", format!("{SESSION_COOKIE}={}", session.cookie))
             .header("X-CSRF-Token", &session.csrf_token)
-            .header("Origin", PUBLIC_URL)
+            .header("Origin", self.url())
             .header("Content-Type", "application/x-www-form-urlencoded")
             .body(body)
             .send()
@@ -403,7 +437,8 @@ impl TestServer {
         device_id: &str,
         fields: &[(&str, &str)],
     ) -> (u16, serde_json::Value) {
-        let response = client()
+        let response = self
+            .http
             .post(format!("{}/api/v1/oauth/token", self.url()))
             .header("X-Device-Id", device_id)
             .header("Content-Type", "application/x-www-form-urlencoded")
@@ -482,12 +517,16 @@ impl Drop for TestServer {
     }
 }
 
-/// An HTTP client that follows no redirect: the test checks each hop.
-fn client() -> reqwest::blocking::Client {
-    reqwest::blocking::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .expect("HTTP client")
+/// An HTTP client that follows no redirect (the test checks each hop) and, given `ca` (PEM),
+/// trusts that CA only.
+fn client(ca: Option<&str>) -> reqwest::blocking::Client {
+    let mut builder =
+        reqwest::blocking::Client::builder().redirect(reqwest::redirect::Policy::none());
+    if let Some(pem) = ca {
+        let ca = reqwest::Certificate::from_pem(pem.as_bytes()).expect("the test CA");
+        builder = builder.tls_certs_only([ca]);
+    }
+    builder.build().expect("HTTP client")
 }
 
 /// `application/x-www-form-urlencoded` text of `pairs`.
@@ -503,6 +542,16 @@ pub fn form(pairs: &[(&str, &str)]) -> String {
 pub fn hand_back_target(page: &str) -> String {
     let start = page.find("content=\"0; url=").expect("a meta refresh") + "content=\"0; url=".len();
     let end = start + page[start..].find('"').expect("end of the attribute");
+    decode_entities(&page[start..end])
+}
+
+/// The value `<code>#<state>` the code page shows (FR-AUTH-056; `oauth_code.html`), HTML
+/// entities decoded.
+#[must_use]
+pub fn code_page_value(page: &str) -> String {
+    let marker = "<code id=\"login-code\">";
+    let start = page.find(marker).expect("the code page's value") + marker.len();
+    let end = start + page[start..].find("</code>").expect("end of the value");
     decode_entities(&page[start..end])
 }
 
@@ -545,11 +594,11 @@ fn decode_entities(text: &str) -> String {
     out
 }
 
-/// Follows a hand-back target (the CLI's loopback listener, as the browser does after the meta
+/// Follows a hand-back target (the CLI's plain-HTTP loopback listener, as the browser does after the meta
 /// refresh); returns the status and the `Location` of its answer.
 #[must_use]
 pub fn follow(url: &str) -> (u16, Option<String>) {
-    let response = client()
+    let response = client(None)
         .get(url)
         .send()
         .unwrap_or_else(|e| panic!("GET {url}: {e}"));
@@ -568,13 +617,20 @@ fn free_port() -> u16 {
 }
 
 /// Spawns the server with a clean environment: only the variables below (operations.md O5).
-fn spawn(bin: &Path, db: &DbSet, photo_dir: &Path, port: u16, log: &Path) -> Child {
+fn spawn(
+    bin: &Path,
+    db: &DbSet,
+    photo_dir: &Path,
+    port: u16,
+    log: &Path,
+    public_url: &str,
+) -> Child {
     let log = File::create(log).expect("create the server log");
     let err = log.try_clone().expect("clone the log handle");
     Command::new(bin)
         .env_clear()
         .env("PLANNER_LISTEN_ADDR", format!("127.0.0.1:{port}"))
-        .env("PLANNER_PUBLIC_URL", PUBLIC_URL)
+        .env("PLANNER_PUBLIC_URL", public_url)
         .env("PLANNER_TRUSTED_PROXIES", "127.0.0.1/32,::1/128")
         .env("PLANNER_DB_HOST", &db.host)
         .env("PLANNER_DB_PORT", db.port.to_string())

@@ -846,7 +846,7 @@ mod e2e {
         let url = server.url();
         let owner = server.owner_id;
 
-        let sandbox = Sandbox::new().expect("sandbox");
+        let sandbox = server.sandbox();
         let (access, refresh) = logged_in(&mut server, &sandbox, owner);
 
         // Exit 0: one JSON value on stdout.
@@ -855,7 +855,7 @@ mod e2e {
 
         // FR-AUTH-010: the login token used from another device is refused, with the login
         // hint, and never printed.
-        let other = Sandbox::new().expect("sandbox");
+        let other = server.sandbox();
         assert_ne!(other.device_id(), sandbox.device_id());
         other.store_login(&url, &access, FUTURE, &refresh, FUTURE);
         let out = other.run(&["project", "list"]);
@@ -883,7 +883,7 @@ mod e2e {
 
         // PLANNER_TOKEN: an unknown login token in the file, the setup token in the
         // environment.
-        let overridden = Sandbox::new().expect("sandbox");
+        let overridden = server.sandbox();
         overridden.store_login(&url, UNKNOWN_ACCESS, FUTURE, UNKNOWN_REFRESH, FUTURE);
         overridden
             .run(&["project", "list"])
@@ -908,7 +908,8 @@ mod e2e {
         overridden
             .run_with(&["project", "list"], &with_url, None)
             .success();
-        let insecure = url.replace("127.0.0.1", "planner.example.org");
+        // Plain http on a host that is not loopback.
+        let insecure = url.replace("https://127.0.0.1", "http://planner.example.org");
         let with_insecure = [env[0], env[1], ("PLANNER_SERVER_URL", insecure.as_str())];
         overridden
             .run_with(&["project", "list"], &with_insecure, None)
@@ -983,7 +984,7 @@ mod e2e {
                 "viewer",
             ])
             .success();
-        let reader = Sandbox::new().expect("sandbox");
+        let reader = server.sandbox();
         logged_in(&mut server, &reader, viewer);
         reader
             .run(&["project", "show", "--project", PROJECT])

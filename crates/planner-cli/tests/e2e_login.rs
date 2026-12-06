@@ -42,7 +42,7 @@ mod e2e {
 
     /// A sandbox whose server URL is `server`'s.
     fn sandbox_of(server: &TestServer) -> Sandbox {
-        let sandbox = Sandbox::new().expect("sandbox");
+        let sandbox = server.sandbox();
         sandbox
             .run(&["config", "set-server", &server.url()])
             .success();
@@ -379,7 +379,7 @@ mod e2e {
 
     /// Stores a fixture `login` token of `user` bound to a new sandbox.
     fn logged_in(server: &mut TestServer, user: u32) -> Sandbox {
-        let sandbox = Sandbox::new().expect("sandbox");
+        let sandbox = server.sandbox();
         let device = sandbox.device_id();
         let token = server.insert_login_token(user, &device);
         let refresh = token.refresh.expect("refresh credential");

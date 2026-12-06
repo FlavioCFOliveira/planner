@@ -20,7 +20,10 @@
 
 #[cfg(target_os = "linux")]
 pub mod server;
+#[cfg(target_os = "linux")]
+pub mod tls;
 
+use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -92,6 +95,8 @@ fn walk(dir: &Path) -> Vec<PathBuf> {
 pub struct Sandbox {
     scratch: Scratch,
     config: PathBuf,
+    /// Extra environment of every command ([`Sandbox::trusting`]).
+    env: Vec<(&'static str, OsString)>,
     #[cfg(windows)]
     _real: windows_real::RealConfig,
 }
@@ -113,6 +118,7 @@ impl Sandbox {
             Some(Self {
                 scratch,
                 config,
+                env: Vec::new(),
                 _real: real,
             })
         }
@@ -121,13 +127,31 @@ impl Sandbox {
             let config = scratch
                 .path()
                 .join("home/Library/Application Support/planner/config.toml");
-            Some(Self { scratch, config })
+            Some(Self {
+                scratch,
+                config,
+                env: Vec::new(),
+            })
         }
         #[cfg(not(any(windows, target_os = "macos")))]
         {
             let config = scratch.path().join("xdg/planner/config.toml");
-            Some(Self { scratch, config })
+            Some(Self {
+                scratch,
+                config,
+                env: Vec::new(),
+            })
         }
+    }
+
+    /// This sandbox with `ca` (a PEM bundle) as the CLI's whole trust store: `SSL_CERT_FILE`
+    /// set and `SSL_CERT_DIR` removed. On Linux the TLS stack of the CLI (reqwest with
+    /// rustls-platform-verifier, which reads the system roots through `rustls-native-certs`)
+    /// then loads its roots from that file only, as for any user of a private CA.
+    #[must_use]
+    pub fn trusting(mut self, ca: &Path) -> Self {
+        self.env.push(("SSL_CERT_FILE", ca.as_os_str().to_owned()));
+        self
     }
 
     /// The path of `config.toml` the CLI uses in this sandbox.
@@ -143,7 +167,8 @@ impl Sandbox {
     }
 
     /// The `planner` command as a `std::process::Command`, with the isolated environment, no
-    /// `PLANNER_*` variable and no browser: `DISPLAY` and `WAYLAND_DISPLAY` removed, so no
+    /// `PLANNER_*` variable, the system trust store unless [`Sandbox::trusting`] replaced it,
+    /// and no browser: `DISPLAY` and `WAYLAND_DISPLAY` removed, so no
     /// login opens one (cli.md, Browser opening). [`Sandbox::with_browser`] adds the fake one.
     #[must_use]
     pub fn std_command(&self) -> std::process::Command {
@@ -153,8 +178,16 @@ impl Sandbox {
                 command.env_remove(&name);
             }
         }
-        for name in ["DISPLAY", "WAYLAND_DISPLAY"] {
+        for name in [
+            "DISPLAY",
+            "WAYLAND_DISPLAY",
+            "SSL_CERT_FILE",
+            "SSL_CERT_DIR",
+        ] {
             command.env_remove(name);
+        }
+        for (name, value) in &self.env {
+            command.env(name, value);
         }
         #[cfg(not(windows))]
         {

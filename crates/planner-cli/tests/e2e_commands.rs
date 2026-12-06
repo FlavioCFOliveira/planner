@@ -89,7 +89,7 @@ mod e2e {
         let bob = server.insert_user("bob", false);
         let photo = server.set_photo(owner);
 
-        let sandbox = Sandbox::new().expect("sandbox");
+        let sandbox = server.sandbox();
         let mut agent = Agent {
             sandbox: &sandbox,
             covered: BTreeSet::new(),
@@ -482,7 +482,7 @@ mod e2e {
 
     /// A sandbox holding a fixture `login` token of `user` bound to its DEVICE-ID.
     fn logged_in(server: &mut TestServer, user: u32) -> Sandbox {
-        let sandbox = Sandbox::new().expect("sandbox");
+        let sandbox = server.sandbox();
         let token = server.insert_login_token(user, &sandbox.device_id());
         let refresh = token.refresh.as_deref().expect("refresh credential");
         sandbox.store_login(&server.url(), &token.secret, FUTURE, refresh, FUTURE);

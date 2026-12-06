@@ -49,4 +49,6 @@ assert_cmd.workspace = true
 # container of planner-testkit needs Linux containers.
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 planner-testkit.workspace = true
-tokio = { workspace = true, features = ["rt-multi-thread"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "net", "io-util"] }
+rcgen.workspace = true
+tokio-rustls.workspace = true

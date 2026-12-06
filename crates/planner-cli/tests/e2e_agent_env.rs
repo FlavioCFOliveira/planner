@@ -16,7 +16,9 @@
 //!
 //! * `bin/planner`: a copy of the CLI under test, so a rebuild does not change it mid-run;
 //! * `home/`, `xdg/`: the CLI's isolated home and configuration (its DEVICE-ID and server);
-//! * `env.sh`: exports `HOME`, `XDG_CONFIG_HOME`, `PLANNER_SERVER_URL`, and the owner's setup
+//! * `ca.pem`: the CA of the server's TLS front, generated at run time (the e2e harness);
+//! * `env.sh`: exports `HOME`, `XDG_CONFIG_HOME`, `PLANNER_SERVER_URL` (the front's `https`
+//!   origin), `SSL_CERT_FILE` (`ca.pem`, the CLI's trust store), and the owner's setup
 //!   token as `PLANNER_TOKEN` with its DEVICE-ID as `PLANNER_DEVICE_ID` (cli.md, Overrides;
 //!   FR-AUTH-061), and prepends `bin/` to `PATH`;
 //! * `schema.json`: the output of `planner schema`;
@@ -49,6 +51,8 @@ mod e2e {
         bin: PathBuf,
         home: PathBuf,
         xdg: PathBuf,
+        /// The server's CA (PEM), the CLI's trust store through `SSL_CERT_FILE`.
+        ca: PathBuf,
         /// `PLANNER_TOKEN` and `PLANNER_DEVICE_ID`, once the setup token exists.
         setup: Option<(String, String)>,
     }
@@ -61,7 +65,8 @@ mod e2e {
             command
                 .env_clear()
                 .env("HOME", &self.home)
-                .env("XDG_CONFIG_HOME", &self.xdg);
+                .env("XDG_CONFIG_HOME", &self.xdg)
+                .env("SSL_CERT_FILE", &self.ca);
             if let Some((token, device)) = &self.setup {
                 command
                     .env("PLANNER_TOKEN", token)
@@ -129,7 +134,14 @@ mod e2e {
         let dir = PathBuf::from(std::env::var_os(ENV_DIR).unwrap_or_else(|| {
             panic!("{ENV_DIR} is not set: name the directory that receives the environment")
         }));
-        for stale in ["ready", "stop", "env.sh", "schema.json", "seed.json"] {
+        for stale in [
+            "ready",
+            "stop",
+            "env.sh",
+            "schema.json",
+            "seed.json",
+            "ca.pem",
+        ] {
             let _ = std::fs::remove_file(dir.join(stale));
         }
         for fresh in ["bin", "home", "xdg"] {
@@ -142,10 +154,12 @@ mod e2e {
             bin: bin.clone(),
             home: dir.join("home"),
             xdg: dir.join("xdg"),
+            ca: dir.join("ca.pem"),
             setup: None,
         };
 
         let mut server = TestServer::start();
+        std::fs::copy(server.ca_file(), &cli.ca).expect("copy the server's CA");
         let owner = server.owner_id;
         let bob = server.insert_user("bob", false);
 
@@ -249,12 +263,14 @@ mod e2e {
              export HOME={home}\n\
              export XDG_CONFIG_HOME={xdg}\n\
              export PLANNER_SERVER_URL={url}\n\
+             export SSL_CERT_FILE={ca}\n\
              export PLANNER_TOKEN={token}\n\
              export PLANNER_DEVICE_ID={setup_device}\n\
              export PATH={bin_dir}:\"$PATH\"\n",
             home = shell_quote(&cli.home.to_string_lossy()),
             xdg = shell_quote(&cli.xdg.to_string_lossy()),
             url = shell_quote(&server.url()),
+            ca = shell_quote(&cli.ca.to_string_lossy()),
             token = shell_quote(&token.secret),
             setup_device = shell_quote(setup_device),
             bin_dir = shell_quote(&dir.join("bin").to_string_lossy()),
