@@ -19,7 +19,9 @@ mod support;
 
 #[cfg(target_os = "linux")]
 mod e2e {
+    use std::os::unix::fs::PermissionsExt as _;
     use std::process::Stdio;
+    use std::time::{Duration, Instant};
 
     use serde_json::{Value, json};
 
@@ -309,8 +311,13 @@ mod e2e {
                 }
             })
             .collect();
-        // Truncating rewrite in place: the file keeps its owner-only mode.
-        std::fs::write(sandbox.config_path(), out).expect("write the configuration");
+        // Replaced atomically, owner-only, as the CLI writes it (cli.md, Protection): a running
+        // invocation re-reads the file every second and must never see it half-written.
+        let temporary = sandbox.config_path().with_extension("toml.test-tmp");
+        std::fs::write(&temporary, out).expect("write the configuration");
+        std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(0o600))
+            .expect("chmod the configuration");
+        std::fs::rename(&temporary, sandbox.config_path()).expect("replace the configuration");
     }
 
     /// The pasted-code mode and `auth login --code` (cli.md, Login).
@@ -325,7 +332,9 @@ mod e2e {
     /// value that is not `<code>#<state>` ends it with `LOGIN_CODE_MALFORMED` (exit 2), on stdin
     /// and through `--code`. FR-AUTH-055, FR-AUTH-066: `--code` with no pending login, or with a
     /// pending login 10 minutes old or more, is refused with `LOGIN_NOT_PENDING` (exit 2), and
-    /// that login code, never exchanged, creates no token (FR-AUTH-033). FR-AUTH-058…061: `auth
+    /// that login code, never exchanged, creates no token (FR-AUTH-033). FR-AUTH-066: a running
+    /// `auth login` whose saved `created` becomes 10 minutes old ends promptly with
+    /// `LOGIN_TIMEOUT` (exit 3), its pending login removed, and its code then creates no token. FR-AUTH-058…061: `auth
     /// setup-token` by pasted code prints the setup token once on stdout, stores nothing, and the
     /// printed token works through `PLANNER_TOKEN` and `PLANNER_DEVICE_ID`.
     #[test]
@@ -411,6 +420,29 @@ mod e2e {
         }
         let before = server.tokens_of(ana).len();
         backdate_pending(&sandbox, PAST);
+        sandbox
+            .run(&["auth", "login", "--code", &value])
+            .local(2, "LOGIN_NOT_PENDING");
+        assert_eq!(server.tokens_of(ana).len(), before, "FR-AUTH-033: no token");
+        sandbox.run(&["project", "list"]).success();
+
+        // A running login ends on its saved deadline: `created` moved 10 minutes back while it
+        // waits (FR-AUTH-066). It re-reads the pending login once per second.
+        let before = server.tokens_of(ana).len();
+        let (run, value) = pasted(&server, &sandbox, &session, &["auth", "login"]);
+        backdate_pending(&sandbox, PAST);
+        let backdated = Instant::now();
+        run.finish().local(3, "LOGIN_TIMEOUT");
+        assert!(
+            backdated.elapsed() < Duration::from_secs(10),
+            "ended within a few one-second ticks: {:?}",
+            backdated.elapsed()
+        );
+        let text = std::fs::read_to_string(sandbox.config_path()).expect("config");
+        assert!(
+            !text.contains("[pending_login]"),
+            "the pending login ended: {text}"
+        );
         sandbox
             .run(&["auth", "login", "--code", &value])
             .local(2, "LOGIN_NOT_PENDING");
