@@ -592,7 +592,7 @@ where
             // Initial setup or a bootstrap in progress: bootstrap idempotently, then migrate
             // from version 0 (D26).
             self.migrator
-                .bootstrap(self.clock.now())
+                .bootstrap(self.clock.now().to_whole_seconds())
                 .await
                 .map_err(|e| migration_data_failure(&database, "bootstrap", &e))?;
             state = self.inspect(target, &database).await?;
@@ -670,7 +670,11 @@ where
             .map_or(1, |r| r.attempts.saturating_add(1));
         let started = Instant::now();
         self.migrator
-            .start_migration(target, migration.number, self.clock.now())
+            .start_migration(
+                target,
+                migration.number,
+                self.clock.now().to_whole_seconds(),
+            )
             .await
             .map_err(|e| migration_data_failure(database, "start_migration", &e))?;
         tracing::info!(
@@ -686,7 +690,12 @@ where
             let step_started = Instant::now();
             if let Err(error) = self
                 .migrator
-                .run_step(target, migration.number, step, self.clock.now())
+                .run_step(
+                    target,
+                    migration.number,
+                    step,
+                    self.clock.now().to_whole_seconds(),
+                )
                 .await
             {
                 return Err(self
@@ -711,7 +720,11 @@ where
             );
         }
         self.migrator
-            .complete_migration(target, migration.number, self.clock.now())
+            .complete_migration(
+                target,
+                migration.number,
+                self.clock.now().to_whole_seconds(),
+            )
             .await
             .map_err(|e| migration_data_failure(database, "complete_migration", &e))?;
         tracing::info!(
@@ -946,7 +959,8 @@ where
     /// idle timeout or whose `createddt` is older than the absolute timeout (security.md SE2).
     /// Idempotent.
     async fn purge(&self) -> Result<(), BusinessError> {
-        let now = self.clock.now();
+        let instant = self.clock.now();
+        let now = instant.to_whole_seconds();
         let idle_before = before(now, self.settings.session_idle_timeout);
         let created_before = before(now, self.settings.session_absolute_timeout);
         let deleted = calls::delete_expired_sessions::<B, R::Sessions>(
@@ -964,7 +978,8 @@ where
     /// `expiresdt` has passed and one of the replaced refresh credentials issued 30 days ago
     /// or more (architecture.md, Periodic tasks; FR-AUTH-052, FR-AUTH-070). Idempotent.
     async fn purge_login(&self) -> Result<(), BusinessError> {
-        let now = self.clock.now();
+        let instant = self.clock.now();
+        let now = instant.to_whole_seconds();
         let codes = calls::delete_expired_codes::<B, R::AuthCodes>(self.central.auth_codes(), now)
             .await
             .map_err(from_op)?;
@@ -999,7 +1014,10 @@ where
             .map_err(from_op)?
             .into_iter()
             .collect();
-        let cutoff = before(self.clock.now(), self.settings.photo_delete_delay);
+        let cutoff = before(
+            self.clock.now().to_whole_seconds(),
+            self.settings.photo_delete_delay,
+        );
         let files = self
             .photos
             .list()

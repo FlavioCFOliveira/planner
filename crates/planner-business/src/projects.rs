@@ -31,6 +31,7 @@ use planner_domain::values::{LongText, ProjectName, optional_text};
 use crate::internal::actor;
 use crate::internal::audit_writer::AuditWriter;
 use crate::internal::calls;
+use crate::internal::changes;
 use crate::internal::clock::IClock;
 use crate::internal::input::{Fields, MAX_LIMIT, name_page_request, project_path};
 use crate::internal::permission::{
@@ -248,7 +249,7 @@ where
                         audit.central(AuditAction::Create, PlatformAuditEntity::Role, role.get());
                     }
                     audit
-                        .finish(clock)
+                        .finish(clock)?
                         .write_central::<B, R::AuditLog>(&mut tx, central.audit_log())
                         .await?;
                     Ok(project)
@@ -326,7 +327,7 @@ where
                         );
                     }
                     audit
-                        .finish(clock)
+                        .finish(clock)?
                         .write_central::<B, R::AuditLog>(&mut tx, central.audit_log())
                         .await?;
                     Ok(project.id)
@@ -658,17 +659,18 @@ where
                         );
                     };
                     if let Some(desc) = desc {
+                        let before = current.clone();
                         current.desc.clone_from(desc);
                         project_settings::update::<B, S>(settings, &mut tx, name, &current).await?;
                         // FR-AUD-015: project log only, `entityid` the central project id.
                         let mut audit = AuditWriter::for_caller(caller);
-                        audit.project(
-                            AuditAction::Modify,
+                        audit.project_modify(
                             ProjectAuditEntity::Project,
                             u32::from(grant.project.id.get()),
+                            changes::project_settings(&before, &current),
                         );
                         audit
-                            .finish(clock)
+                            .finish(clock)?
                             .write_project::<B, A>(&mut tx, audit_log, name)
                             .await?;
                     }
@@ -697,7 +699,7 @@ where
         // back.
         let id = self.reserve(caller, &name, &owners).await?;
         self.provisioner
-            .create(&name, self.clock.now())
+            .create(&name, self.clock.now().to_whole_seconds())
             .await
             .map_err(|e| {
                 tracing::error!(project = name.as_str(), error = %e, "project provisioning failed");

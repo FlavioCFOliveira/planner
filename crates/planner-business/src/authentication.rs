@@ -558,7 +558,8 @@ where
         else {
             return Ok(None);
         };
-        let now = self.clock.now();
+        let instant = self.clock.now();
+        let now = instant.to_whole_seconds();
         if self.expired(&session, now) {
             calls::delete_session::<B, R::Sessions>(central.sessions(), &hash)
                 .await
@@ -640,7 +641,8 @@ where
         else {
             return Err(invalid().into());
         };
-        let now = self.clock.now();
+        let instant = self.clock.now();
+        let now = instant.to_whole_seconds();
         if code.used() {
             // A second use revokes the token of the first, then refuses (FR-AUTH-071).
             if let Some(id) = code.token() {
@@ -657,7 +659,7 @@ where
                         AuditWriter::new(token.user(), DeviceId::Device(token.deviceid().clone()));
                     self.revoke_in(tx, token, &mut audit).await?;
                     audit
-                        .finish_at(now)
+                        .finish_at(instant)?
                         .write_central::<B, R::AuditLog>(tx, central.audit_log())
                         .await?;
                 }
@@ -794,7 +796,7 @@ where
         auth_codes::update::<B, R::AuthCodes>(central.auth_codes(), tx, &code).await?;
         audit.token(AuditAction::Create, id.get(), &input.deviceid);
         audit
-            .finish_at(now)
+            .finish_at(instant)?
             .write_central::<B, R::AuditLog>(tx, central.audit_log())
             .await?;
         let token = Token::restore(
@@ -865,7 +867,8 @@ where
                 grant_refusal(Code::TokenRevoked, "FR-AUTH-040", "The token is revoked.").into(),
             );
         }
-        let now = self.clock.now();
+        let instant = self.clock.now();
+        let now = instant.to_whole_seconds();
         if credential.replaced() {
             // The server cannot tell the legitimate client from an attacker: the whole token
             // goes (FR-AUTH-053).
@@ -873,7 +876,7 @@ where
                 AuditWriter::new(token.user(), DeviceId::Device(token.deviceid().clone()));
             self.revoke_in(tx, token, &mut audit).await?;
             audit
-                .finish_at(now)
+                .finish_at(instant)?
                 .write_central::<B, R::AuditLog>(tx, central.audit_log())
                 .await?;
             return Ok(Err(grant_refusal(
@@ -964,7 +967,8 @@ where
         if token.revoked() {
             return Err(unauthenticated(Code::TokenRevoked, "The token is revoked."));
         }
-        let now = self.clock.now();
+        let instant = self.clock.now();
+        let now = instant.to_whole_seconds();
         if token.access_expiresdt() <= now || token.expiresdt() <= now {
             return Err(unauthenticated(Code::TokenExpired, "The token is expired."));
         }
@@ -1004,7 +1008,7 @@ where
         let page = calls::active_tokens_of_user::<B, R::Tokens>(
             self.central.tokens(),
             caller.user(),
-            self.clock.now(),
+            self.clock.now().to_whole_seconds(),
             &request,
         )
         .await
@@ -1052,7 +1056,7 @@ where
                     let mut audit = AuditWriter::for_caller(caller);
                     audit.token(AuditAction::Modify, token.id.get(), token.deviceid());
                     audit
-                        .finish(clock)
+                        .finish(clock)?
                         .write_central::<B, R::AuditLog>(&mut tx, central.audit_log())
                         .await?;
                     Ok(token)
@@ -1154,7 +1158,7 @@ where
                         request_ref.deviceid.clone(),
                         request_ref.challenge.clone(),
                         request_ref.redirect,
-                        clock.now(),
+                        clock.now().to_whole_seconds(),
                     )
                     .map_err(defect)?;
                     // No audit entry: a token is not yet created (FR-AUD-016).
@@ -1271,7 +1275,7 @@ where
                     let mut audit = AuditWriter::for_caller(caller);
                     audit.token(AuditAction::Modify, token.id.get(), token.deviceid());
                     audit
-                        .finish(clock)
+                        .finish(clock)?
                         .write_central::<B, R::AuditLog>(&mut tx, central.audit_log())
                         .await?;
                     Ok(())

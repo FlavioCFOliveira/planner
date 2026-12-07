@@ -287,6 +287,32 @@ pub struct BoardColumnView {
     pub cards: ResultPage<BoardCardView, WorkItemId>,
 }
 
+/// A board's configuration: its columns in board order, each tag column with its whole tag
+/// (FR-KBN-027; business-outputs.md Board read, W13). The output of the board list, of board
+/// creation and of a board configuration change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoardSummary {
+    /// The board id.
+    pub id: BoardId,
+    /// The board name, 1 to 200 characters (FR-KBN-022).
+    pub name: Name200,
+    /// In board order: `open`, the tag columns by position, `closed` (FR-KBN-002, FR-KBN-023,
+    /// FR-KBN-027).
+    pub columns: Vec<BoardColumnSummary>,
+}
+
+/// One column of a [`BoardSummary`], and of the `columns` of `KBN_SOURCE_AMBIGUOUS`
+/// (FR-KBN-027, FR-KBN-030).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoardColumnSummary {
+    /// The column id.
+    pub id: BoardColumnId,
+    /// The column kind (FR-KBN-002, FR-KBN-003).
+    pub kind: BoardColumnKind,
+    /// The whole tag of a tag column; `None` for `open` and `closed` (FR-KBN-027, BR-KBN-001).
+    pub tag: Option<Tag>,
+}
+
 /// One card of a board column.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoardCardView {
@@ -784,16 +810,24 @@ pub struct FilterInput {
     pub release: Option<u16>,
 }
 
-/// The Work Item list request: `sprint`, `release`, `parent`, `after`, `limit`, `order`
-/// (FR-VIEW-002, FR-VIEW-006, FR-WI-015; web-api.md Resource map).
+/// The Work Item list request: `sprint`, `release`, `parent`, `kind` (repeatable), `title`,
+/// `state`, `after`, `limit`, `order` (FR-VIEW-002, FR-VIEW-006, FR-VIEW-028…033, FR-WI-015;
+/// web-api.md Resource map, Work Item list filters). The WEBSITE passes none of `kinds`,
+/// `title` and `state` (FR-VIEW-028).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WorkItemListInput {
     /// The Sprint id to filter by (FR-VIEW-006).
     pub sprint: Option<u16>,
     /// The Release id to filter by (FR-VIEW-006).
     pub release: Option<u16>,
-    /// The parent Work Item id: the children of that Work Item (FR-WI-015).
+    /// The parent Work Item id: the children of that Work Item (FR-WI-015, FR-VIEW-029).
     pub parent: Option<u32>,
+    /// The kinds to keep, as given; empty drops the filter (FR-VIEW-030).
+    pub kinds: Vec<String>,
+    /// The text the title must contain, as given (FR-VIEW-031).
+    pub title: Option<String>,
+    /// `open` or `closed`, as given (FR-VIEW-032).
+    pub state: Option<String>,
     /// The page (web-api.md Pagination).
     pub page: PageInput<u32>,
 }
@@ -1043,13 +1077,14 @@ pub struct BoardPatch {
     pub tags: Option<Vec<u16>>,
 }
 
-/// `POST /projects/{p}/boards/{id}/moves` (`wiid`, `from`, `to` column ids; optional
-/// `anchor`, `place`) (UC-KBN-001, FR-KBN-007…014, FR-KBN-026).
+/// `POST /projects/{p}/boards/{id}/moves` (`wiid`, `to` column id; optional `from` column id,
+/// `anchor`, `place`) (UC-KBN-001, FR-KBN-007…014, FR-KBN-026, FR-KBN-029).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CardMoveInput {
     /// The Work Item of the card.
     pub wiid: Option<u32>,
-    /// The source column id (FR-KBN-007).
+    /// The source column id (FR-KBN-007); absent, the column of the board holding the card
+    /// (FR-KBN-029, FR-KBN-030).
     pub from: Option<u16>,
     /// The target column id (FR-KBN-007).
     pub to: Option<u16>,
@@ -1058,6 +1093,26 @@ pub struct CardMoveInput {
     pub anchor: Option<u32>,
     /// `before` or `after` the `anchor`; given with `anchor` or not at all (FR-KBN-026).
     pub place: Option<String>,
+}
+
+/// `POST …/sprints/{id}/assign`, `…/unassign`, `…/releases/{id}/assign`, `…/unassign`
+/// (`wiids`): the Work Items of a bulk assignment, as given (FR-SPR-025…029, FR-REL-022…026;
+/// web-api.md Bulk assignment).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BulkAssignmentInput {
+    /// The named Work Items, in request order; `None` when the member is absent.
+    pub wiids: Option<Vec<u32>>,
+}
+
+/// The outcome of an applied bulk assignment or unassignment: the Work Items whose `sprint`
+/// (`release`) changed and those left unchanged, each in request order (FR-SPR-025…028,
+/// FR-REL-022…025; business-outputs.md Sprints and Releases).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BulkAssignmentResult {
+    /// The changed Work Items.
+    pub changed: Vec<WorkItemId>,
+    /// The Work Items accepted unchanged (already in the target of an assign).
+    pub unchanged: Vec<WorkItemId>,
 }
 
 /// `PUT /projects/{p}/boards/{id}/columns/{column_id}/order` (ordered `wiid` list)

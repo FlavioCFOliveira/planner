@@ -4,7 +4,8 @@ use std::sync::Arc;
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    NewSprintInput, PageInput, ResultPage, SprintPatch, SprintView,
+    BulkAssignmentInput, BulkAssignmentResult, NewSprintInput, PageInput, ResultPage, SprintPatch,
+    SprintView,
 };
 use planner_business_contracts::error::{BusinessError, Code, FieldCode};
 use planner_business_contracts::services::sprints::ISprintService;
@@ -18,8 +19,10 @@ use planner_domain::ids::SprintId;
 use planner_domain::time::UtcDate;
 use planner_domain::values::{LongText, Name200, ProjectName};
 
+use crate::bulk::{self, Direction, Target};
 use crate::internal::audit_writer::AuditWriter;
 use crate::internal::calls;
+use crate::internal::changes;
 use crate::internal::clock::IClock;
 use crate::internal::input::{Fields, page_request, project_path};
 use crate::internal::permission::Need;
@@ -218,10 +221,10 @@ where
         // `uq_sprints_name` (SPR_NAME_TAKEN) and `uq_sprints_one_active` (SPR_ALREADY_ACTIVE)
         // refuse through the constraint mapping.
         sprints::update::<B, P::Sprints>(repositories.sprints(), &mut *tx, name, &sprint).await?;
-        audit.project(
-            AuditAction::Modify,
+        audit.project_modify(
             ProjectAuditEntity::Sprint,
             u32::from(id.get()),
+            changes::sprint(&before, &sprint),
         );
         write_audit::<B, P, C>(&mut *tx, repositories, clock, name, audit).await?;
     }
@@ -236,6 +239,38 @@ where
     R: ICentralRepositories<B>,
     P: IProjectRepositories<B>,
 {
+    /// Runs a bulk assignment or unassignment of the Sprint `id` in its transaction
+    /// (web-api.md Bulk assignment).
+    async fn bulk(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u16,
+        (input, direction): (&BulkAssignmentInput, Direction),
+    ) -> Result<BulkAssignmentResult, BusinessError> {
+        let name = project_path(project)?;
+        let target = Target::Sprint(id);
+        let wiids = bulk::named(input, target)?;
+        let (central, clock, repositories) =
+            (&*self.deps.central, &*self.deps.clock, &*self.deps.project);
+        let (name, wiids) = (&name, wiids.as_slice());
+        self.deps
+            .runner()
+            .run(|mut tx| async move {
+                let result = bulk::bulk_in_tx::<B, C, R, P>(
+                    &mut tx,
+                    (central, clock, repositories),
+                    caller,
+                    name,
+                    (target, direction),
+                    wiids,
+                )
+                .await;
+                (tx, result)
+            })
+            .await
+    }
+
     /// Runs a change of the Sprint `id` in its transaction.
     async fn change(
         &self,
@@ -438,5 +473,27 @@ where
         id: u16,
     ) -> Result<SprintView, BusinessError> {
         self.changed(caller, project, id, Change::Close).await
+    }
+
+    async fn assign(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u16,
+        input: &BulkAssignmentInput,
+    ) -> Result<BulkAssignmentResult, BusinessError> {
+        self.bulk(caller, project, id, (input, Direction::Assign))
+            .await
+    }
+
+    async fn unassign(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u16,
+        input: &BulkAssignmentInput,
+    ) -> Result<BulkAssignmentResult, BusinessError> {
+        self.bulk(caller, project, id, (input, Direction::Unassign))
+            .await
     }
 }

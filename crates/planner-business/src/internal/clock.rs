@@ -6,12 +6,15 @@
 //! concern). The controlled clock that tests bind to [`IClock`] is test code of this crate
 //! (LA24); no fake lives here.
 
-use planner_domain::time::{UtcDate, UtcDateTime};
+use planner_domain::time::{UtcDate, UtcDateTimeMs};
 
 /// The source of the current UTC instant (LA2 naming: `IClock` / [`Clock`]).
+///
+/// An operation reads it once, after the locking reads that decide its write (L9); a
+/// whole-second field takes that instant truncated to the second (DM8).
 pub trait IClock: Send + Sync {
-    /// The current UTC instant, in whole seconds (D6, NFR-DATA-001).
-    fn now(&self) -> UtcDateTime;
+    /// The current UTC instant, truncated to the millisecond (DM8, NFR-DATA-001).
+    fn now(&self) -> UtcDateTimeMs;
 
     /// The current UTC date (FR-PLT-005): the date of [`IClock::now`].
     fn today(&self) -> UtcDate {
@@ -19,7 +22,7 @@ pub trait IClock: Send + Sync {
     }
 }
 
-/// The system clock: the UTC time of the host, truncated to whole seconds.
+/// The system clock: the UTC time of the host, truncated to the millisecond.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Clock;
 
@@ -32,7 +35,7 @@ impl Clock {
 }
 
 impl IClock for Clock {
-    fn now(&self) -> UtcDateTime {
-        UtcDateTime::now()
+    fn now(&self) -> UtcDateTimeMs {
+        UtcDateTimeMs::now()
     }
 }

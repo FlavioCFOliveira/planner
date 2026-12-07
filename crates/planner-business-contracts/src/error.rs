@@ -18,6 +18,8 @@ use std::borrow::Cow;
 use std::error::Error;
 use std::fmt;
 
+use crate::dto::BoardColumnSummary;
+
 /// The kind of a [`BusinessError`]: the closed list of layered-architecture.md Contracts
 /// (U, 2026-12-01; LA33).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -231,6 +233,21 @@ codes! {
     AuthAlreadyRevoked => "AUTH_ALREADY_REVOKED",
     /// FR-KBN-015 (board column page cursor).
     BoardCursorStale => "BOARD_CURSOR_STALE",
+    /// FR-KBN-030 (omitted source column, card in two or more columns), with `columns`.
+    KbnSourceAmbiguous => "KBN_SOURCE_AMBIGUOUS",
+    /// FR-KBN-030 (omitted source column, card in no column of the board).
+    KbnCardNotOnBoard => "KBN_CARD_NOT_ON_BOARD",
+    /// FR-SPR-027 (bulk assignment or unassignment refused), with `failures`.
+    SprBulkRefused => "SPR_BULK_REFUSED",
+    /// FR-REL-024 (bulk assignment or unassignment refused), with `failures`.
+    RelBulkRefused => "REL_BULK_REFUSED",
+    /// FR-SPR-026: a `failures` code only (bulk unassignment of a Work Item not in the Sprint).
+    SprNotAssigned => "SPR_NOT_ASSIGNED",
+    /// FR-REL-023: a `failures` code only (bulk unassignment of a Work Item not in the
+    /// Release).
+    RelNotAssigned => "REL_NOT_ASSIGNED",
+    /// FR-SPR-027, FR-REL-024: a `failures` code only (a `wiid` named more than once).
+    Repeated => "REPEATED",
 }
 
 impl fmt::Display for Code {
@@ -307,8 +324,9 @@ impl fmt::Display for FieldCode {
     }
 }
 
-/// One refused field of a `VALIDATION_FAILED` error: `{field, code, requirement}`
-/// (web-api.md Errors, Field-error codes).
+/// One refused field of a `VALIDATION_FAILED` error: `{field, code, requirement}`, and
+/// `value` where the requirement says the refusal names the value (web-api.md Errors,
+/// Field-error codes; FR-VIEW-030).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FieldError {
     /// The refused input member, by its functional name (for example `title`, `limit`).
@@ -318,6 +336,8 @@ pub struct FieldError {
     /// Always set: the requirement of the field's rule, FR-PLT-006 for a value empty after
     /// trimming, or W3 for `limit` (web-api.md Field-error codes).
     pub requirement: &'static str,
+    /// The refused input as given, where the requirement names it (FR-VIEW-030).
+    pub value: Option<String>,
 }
 
 impl FieldError {
@@ -332,8 +352,37 @@ impl FieldError {
             field: field.into(),
             code,
             requirement,
+            value: None,
         }
     }
+
+    /// The same error naming the refused `value` (FR-VIEW-030).
+    #[must_use]
+    pub fn with_value(mut self, value: impl Into<String>) -> Self {
+        self.value = Some(value.into());
+        self
+    }
+}
+
+/// One failing Work Item of a refused bulk assignment: its `wiid` as given, the first failing
+/// reason and its requirement (web-api.md Bulk assignment; business-outputs.md).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BulkFailure {
+    /// The raw input: a `NOT_FOUND` or `REPEATED` item may not be a valid Work Item id.
+    pub wiid: u32,
+    /// The reason.
+    pub code: Code,
+    /// The requirement of the reason.
+    pub requirement: &'static str,
+}
+
+/// The extension member of a refusal beyond the W2 members (web-api.md Errors).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ErrorExtension {
+    /// `failures` of `SPR_BULK_REFUSED` and `REL_BULK_REFUSED`, in first-occurrence order.
+    Failures(Vec<BulkFailure>),
+    /// `columns` of `KBN_SOURCE_AMBIGUOUS`: the columns holding the card, in board order.
+    Columns(Vec<BoardColumnSummary>),
 }
 
 /// The error of every business operation (LA13).
@@ -347,6 +396,7 @@ pub struct BusinessError {
     requirement: Option<&'static str>,
     detail: String,
     errors: Vec<FieldError>,
+    extension: Option<Box<ErrorExtension>>,
 }
 
 impl BusinessError {
@@ -360,6 +410,7 @@ impl BusinessError {
             requirement: None,
             detail: detail.into(),
             errors: Vec::new(),
+            extension: None,
         }
     }
 
@@ -373,7 +424,15 @@ impl BusinessError {
             requirement: None,
             detail: detail.into(),
             errors,
+            extension: None,
         }
+    }
+
+    /// The same error carrying the extension member `extension` (web-api.md Errors).
+    #[must_use]
+    pub fn with_extension(mut self, extension: ErrorExtension) -> Self {
+        self.extension = Some(Box::new(extension));
+        self
     }
 
     /// The same error carrying `requirement`, the ID the refusal enforces (web-api.md W2).
@@ -411,6 +470,12 @@ impl BusinessError {
     #[must_use]
     pub fn errors(&self) -> &[FieldError] {
         &self.errors
+    }
+
+    /// The extension member, when the refusal carries one (web-api.md Errors).
+    #[must_use]
+    pub fn extension(&self) -> Option<&ErrorExtension> {
+        self.extension.as_deref()
     }
 }
 

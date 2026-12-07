@@ -21,11 +21,12 @@ use planner_domain::values::{
 
 use crate::internal::audit_writer::AuditWriter;
 use crate::internal::calls;
+use crate::internal::changes::{self, WorkItemChanges};
 use crate::internal::clock::IClock;
 use crate::internal::input::{Fields, page_request, project_path};
 use crate::internal::permission::Need;
 use crate::internal::plumbing::project::{tags, work_item_tags};
-use crate::internal::refusal::{from_op, internal, not_found};
+use crate::internal::refusal::{entity_refusal, from_op, internal, not_found};
 use crate::internal::repositories::{ICentralRepositories, IProjectRepositories};
 use crate::internal::tx_runner::OpError;
 use crate::internal::unit::{ProjectDeps, check_write, result_page, write_audit};
@@ -211,10 +212,10 @@ where
                                     &tag,
                                 )
                                 .await?;
-                                audit.project(
-                                    AuditAction::Modify,
+                                audit.project_modify(
                                     ProjectAuditEntity::Tag,
                                     u32::from(id.get()),
+                                    changes::tag(&before, &tag),
                                 );
                             }
                             tag
@@ -315,6 +316,17 @@ where
     .iter()
     .map(planner_domain::entities::WorkItemTag::wiid)
     .collect();
+    // L8: the whole tag set of each Work Item that loses the tag, S (its row of this tag is
+    // already held X), before the cascade deletes that row.
+    let carrying_ids: Vec<WorkItemId> = carrying.iter().copied().collect();
+    let tag_sets = calls::lock_tag_sets::<B, P::WorkItemTags>(
+        repositories.work_item_tags(),
+        &mut *tx,
+        name,
+        &carrying_ids,
+        LockMode::Shared,
+    )
+    .await?;
     let columns: BTreeMap<BoardId, (&Board, BoardColumnId)> = columns_of_tag(&locked, id);
     let mut entering = Vec::with_capacity(columns.len());
     for (board, column) in columns.values() {
@@ -337,18 +349,23 @@ where
         ProjectAuditEntity::Tag,
         u32::from(id.get()),
     );
-    for wiid in &carrying {
-        audit.project(
-            AuditAction::Modify,
+    for (wiid, before) in &tag_sets {
+        let mut after = before.clone();
+        after.remove(&id);
+        audit.project_modify(
             ProjectAuditEntity::WorkItem,
             wiid.get(),
+            WorkItemChanges::new().tags(before, &after).finish(),
         );
     }
-    for board_id in columns.keys() {
-        audit.project(
-            AuditAction::Modify,
+    for (board_id, (board, column)) in &columns {
+        let before = (*board).clone();
+        let mut after = before.clone();
+        after.remove_tag_column(*column).map_err(entity_refusal)?;
+        audit.project_modify(
             ProjectAuditEntity::Board,
             u32::from(board_id.get()),
+            changes::board(&before, &after),
         );
     }
     write_audit::<B, P, C>(&mut *tx, repositories, clock, name, audit).await

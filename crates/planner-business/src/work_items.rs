@@ -2,7 +2,7 @@
 //! links and tag application (layered-architecture.md, Business units; work-items.md,
 //! closing-rules.md, tags.md).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use planner_business_contracts::caller::Caller;
@@ -14,7 +14,7 @@ use planner_business_contracts::services::work_items::IWorkItemService;
 use planner_data::backend::IDataBackend;
 use planner_data::error::DataError;
 use planner_data::page::LockMode;
-use planner_data::repositories::{BlockingFilter, CommentFilter, WorkItemFilter};
+use planner_data::repositories::{BlockingFilter, CommentFilter, WorkItemFilter, WorkItemState};
 use planner_data::source::IDataSource;
 use planner_domain::entities::{
     Blocking, BlockingKey, Board, EntityError, NewWorkItem, ParentRef, Release, Sprint, WorkItem,
@@ -22,11 +22,12 @@ use planner_domain::entities::{
 };
 use planner_domain::enums::{AuditAction, ProjectAuditEntity, WorkItemKind};
 use planner_domain::ids::{ReleaseId, SprintId, TagId, WorkItemId};
-use planner_domain::time::{UtcDate, UtcDateTime};
+use planner_domain::time::{UtcDate, UtcDateTimeMs};
 use planner_domain::values::{LongText, ProjectName, Title};
 
 use crate::internal::audit_writer::AuditWriter;
 use crate::internal::calls;
+use crate::internal::changes::{self, WorkItemChanges};
 use crate::internal::clock::IClock;
 use crate::internal::input::{Fields, page_request, project_path};
 use crate::internal::permission::{EffectivePermission, Need};
@@ -267,7 +268,7 @@ struct NewItem {
     parent: Option<u32>,
     planstart: Option<UtcDate>,
     planend: Option<UtcDate>,
-    starteddt: Option<UtcDateTime>,
+    starteddt: Option<UtcDateTimeMs>,
     sprint: Option<SprintId>,
     release: Option<ReleaseId>,
 }
@@ -293,7 +294,7 @@ impl NewItem {
         );
         let planstart = fields.date("planstart", input.planstart.as_deref(), "FR-WI-011");
         let planend = fields.date("planend", input.planend.as_deref(), "FR-WI-011");
-        let starteddt = fields.date_time("starteddt", input.starteddt.as_deref(), "FR-WI-012");
+        let starteddt = fields.date_time_ms("starteddt", input.starteddt.as_deref(), "FR-WI-012");
         fields.finish()?;
         match (kind, title, desc) {
             (Some(kind), Some(title), Some(desc)) => Ok(Self {
@@ -326,7 +327,7 @@ struct Edit {
     parent: Option<Option<u32>>,
     planstart: Option<Option<UtcDate>>,
     planend: Option<Option<UtcDate>>,
-    starteddt: Option<Option<UtcDateTime>>,
+    starteddt: Option<Option<UtcDateTimeMs>>,
     sprint: Option<Option<SprintId>>,
     release: Option<Option<ReleaseId>>,
 }
@@ -349,7 +350,8 @@ impl Edit {
             .and_then(|t| fields.check("desc", LongText::new(t), "FR-WI-025"));
         let planstart = fields.patch_date("planstart", patch.planstart.as_ref(), "FR-WI-011");
         let planend = fields.patch_date("planend", patch.planend.as_ref(), "FR-WI-011");
-        let starteddt = fields.patch_date_time("starteddt", patch.starteddt.as_ref(), "FR-WI-012");
+        let starteddt =
+            fields.patch_date_time_ms("starteddt", patch.starteddt.as_ref(), "FR-WI-012");
         fields.finish()?;
         Ok(Self {
             kind,
@@ -435,6 +437,106 @@ fn parent_id(id: u32) -> Result<WorkItemId, BusinessError> {
     WorkItemId::new(id).map_err(|_| reference_not_found("The parent Work Item does not exist."))
 }
 
+/// The kind, title and state filters of a Work Item list (web-api.md Work Item list filters):
+/// each `kind` a Work Item literal, a value given twice counting once (FR-VIEW-030); `title`
+/// trimmed of `White_Space`, empty meaning absent (FR-VIEW-031, FR-PLT-006); `state` `open` or
+/// `closed` (FR-VIEW-032). Every refused value in one `VALIDATION_FAILED`, a refused `kind`
+/// naming its value.
+/// The parsed kind, title and state filters of a Work Item list.
+type ListFilters = (Vec<WorkItemKind>, Option<String>, Option<WorkItemState>);
+
+fn list_filters(input: &WorkItemListInput) -> Result<ListFilters, BusinessError> {
+    let mut fields = Fields::new();
+    let mut kinds = Vec::new();
+    for raw in &input.kinds {
+        match WorkItemKind::from_db_str(raw) {
+            Some(kind) if !kinds.contains(&kind) => kinds.push(kind),
+            Some(_) => {}
+            None => fields.refuse_value("kind", FieldCode::Malformed, "FR-VIEW-030", raw),
+        }
+    }
+    let title = input
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(str::to_owned);
+    let state = match input.state.as_deref() {
+        None => None,
+        Some("open") => Some(WorkItemState::Open),
+        Some("closed") => Some(WorkItemState::Closed),
+        Some(_) => {
+            fields.refuse("state", FieldCode::Malformed, "FR-VIEW-032");
+            None
+        }
+    };
+    fields.finish()?;
+    Ok((kinds, title, state))
+}
+
+/// The `blocked_by` and `blocks` sets of `wiid` among `links` (FR-WI-009).
+pub(crate) fn link_sets(
+    links: &[Blocking],
+    wiid: WorkItemId,
+) -> (BTreeSet<WorkItemId>, BTreeSet<WorkItemId>) {
+    let blocked_by = links
+        .iter()
+        .filter(|l| l.blocked() == wiid)
+        .map(Blocking::blocker)
+        .collect();
+    let blocks = links
+        .iter()
+        .filter(|l| l.blocker() == wiid)
+        .map(Blocking::blocked)
+        .collect();
+    (blocked_by, blocks)
+}
+
+/// The [`WorkItemDetail`] of `item` read in the transaction `tx`, after its writes: its tags
+/// with their rows (one statement) and its blocking links by a locking read (L7), so the
+/// detail is current (FR-KBN-028).
+pub(crate) async fn detail_in_tx<B, P>(
+    tx: &mut B::Tx<'_>,
+    repositories: &P,
+    name: &ProjectName,
+    item: WorkItem,
+    permission: &EffectivePermission,
+) -> Result<WorkItemDetail, OpError>
+where
+    B: IDataBackend,
+    P: IProjectRepositories<B>,
+{
+    let item_tags = calls::tags_with_rows::<B, P::WorkItemTags>(
+        repositories.work_item_tags(),
+        Some(&mut *tx),
+        name,
+        &[item.id],
+    )
+    .await?
+    .into_iter()
+    .map(|(_, tag)| tag)
+    .collect();
+    let links = calls::lock_links_of::<B, P::Blockings>(
+        repositories.blockings(),
+        tx,
+        name,
+        item.id,
+        LockMode::Shared,
+    )
+    .await?;
+    let (blocked_by, blocks) = link_sets(&links, item.id);
+    let (can_close, can_reopen, can_block) = flags(&item, permission.allows(Need::Write));
+    Ok(WorkItemDetail {
+        item,
+        tags: item_tags,
+        blocked_by: blocked_by.into_iter().collect(),
+        blocks: blocks.into_iter().collect(),
+        can_close,
+        can_reopen,
+        can_block,
+    })
+}
+
 // ---------------------------------------------------------------------------------------------
 // Operations
 // ---------------------------------------------------------------------------------------------
@@ -456,23 +558,17 @@ where
         permission: &EffectivePermission,
     ) -> Result<WorkItemDetail, BusinessError> {
         let repositories = &*self.deps.project;
-        let tag_ids = calls::tags_of_work_item::<B, P::WorkItemTags>(
+        let item_tags = calls::tags_with_rows::<B, P::WorkItemTags>(
             repositories.work_item_tags(),
+            None,
             project,
-            item.id,
+            &[item.id],
         )
         .await
-        .map_err(from_op)?;
-        let mut item_tags = Vec::with_capacity(tag_ids.len());
-        for tag in &tag_ids {
-            // A tag deleted since the read is left out.
-            if let Some(tag) = tags::get::<B, P::Tags>(repositories.tags(), None, project, tag)
-                .await
-                .map_err(from_op)?
-            {
-                item_tags.push(tag);
-            }
-        }
+        .map_err(from_op)?
+        .into_iter()
+        .map(|(_, tag)| tag)
+        .collect();
         let filter = BlockingFilter {
             involving: Some(item.id),
         };
@@ -513,9 +609,9 @@ where
         })
     }
 
-    /// The Work Items of the project, filtered by Sprint, Release and parent (FR-VIEW-002,
-    /// FR-VIEW-006, FR-WI-015). A parent id beyond the id range names no Work Item: an empty
-    /// page.
+    /// The Work Items of the project, filtered by Sprint, Release, parent, kind, title and state,
+    /// every given filter applying (FR-VIEW-002, FR-VIEW-006, FR-VIEW-028…033, FR-WI-015). A
+    /// parent id beyond the id range names no Work Item: an empty page.
     pub(crate) async fn list(
         &self,
         caller: &Caller,
@@ -523,6 +619,7 @@ where
         input: &WorkItemListInput,
     ) -> Result<ResultPage<WorkItem, WorkItemId>, BusinessError> {
         let request = page_request(&input.page, |after| WorkItemId::new(after).ok())?;
+        let (kinds, title, state) = list_filters(input)?;
         let grant = self.deps.check_read(caller, project, Need::Read).await?;
         let parent = match input.parent.map(WorkItemId::new) {
             None => None,
@@ -538,8 +635,9 @@ where
             sprint: input.sprint.map(SprintId::new),
             release: input.release.map(ReleaseId::new),
             parent,
-            kind: None,
-            open_only: false,
+            kinds,
+            title,
+            state,
         };
         let page = work_items::list::<B, P::WorkItems>(
             self.deps.project.work_items(),
@@ -607,8 +705,8 @@ where
 
     /// Closes or reopens a Work Item (closing-rules.md), locks in L3 order: S on every board and
     /// X on every column; close under X on the Work Item; reopen under S on its Sprint and
-    /// Release, then X on the Work Item; the state written, the cards synced, one `modify`
-    /// `workitem` entry.
+    /// Release, then X on the Work Item; the clock read after those deciding locks (L9); the
+    /// state written, the cards synced, one `modify` `workitem` entry with `closeddt`.
     async fn change_state(
         &self,
         caller: &Caller,
@@ -630,8 +728,7 @@ where
                         check_write::<B, R, C>(&mut tx, central, clock, caller, name, Need::Write)
                             .await?;
                     let boards = repositories.cards().lock_boards::<B>(&mut tx, name).await?;
-                    let now = clock.now();
-                    let item = match change {
+                    let (before, item, now) = match change {
                         StateChange::Close => {
                             let mut item = work_items::get_locked::<B, P::WorkItems>(
                                 repositories.work_items(),
@@ -642,17 +739,26 @@ where
                             )
                             .await?
                             .ok_or_else(work_item_not_found)?;
-                            close_locked::<B, P>(&mut tx, repositories, name, &mut item, now)
-                                .await?;
-                            item
+                            let before = item.clone();
+                            let now = close_locked::<B, P, C>(
+                                &mut tx,
+                                repositories,
+                                name,
+                                &mut item,
+                                clock,
+                            )
+                            .await?;
+                            (before, item, now)
                         }
                         StateChange::Reopen => {
                             let mut assigned =
                                 lock_assigned::<B, P>(&mut tx, repositories, name, id, None, None)
                                     .await?;
+                            let before = assigned.item.clone();
                             reopen_locked::<B, P>(&mut tx, repositories, name, &mut assigned)
                                 .await?;
-                            assigned.item
+                            // L9: the instant after the reopen's deciding locks.
+                            (before, assigned.item, clock.now())
                         }
                     };
                     write_state_change::<B, P>(
@@ -660,7 +766,7 @@ where
                         repositories,
                         caller,
                         (name, &boards),
-                        &item,
+                        (&before, &item),
                         now,
                     )
                     .await?;
@@ -760,8 +866,9 @@ where
             .await
     }
 
-    /// Removes the link by which the Issue `id` blocks `blocked_id` (FR-WI-009, FR-WI-017);
-    /// `NOT_FOUND` when there is no such link; `modify` `workitem` for both.
+    /// Removes the link by which the Issue `id` blocks `blocked_id` (FR-WI-009, FR-WI-017): the
+    /// link sets of both ends locked X (L8); `NOT_FOUND` when there is no such link; `modify`
+    /// `workitem` for both, with `blocks` and `blocked_by`.
     pub(crate) async fn remove_blocking(
         &self,
         caller: &Caller,
@@ -783,6 +890,20 @@ where
                 let result = async {
                     check_write::<B, R, C>(&mut tx, central, clock, caller, name, Need::Write)
                         .await?;
+                    // L8: the link sets of both ends, X because the link is deleted (never S
+                    // then X, L3), ascending Work Item id.
+                    let mut sets = Vec::with_capacity(2);
+                    for wiid in BTreeSet::from([key.blocker, key.blocked]) {
+                        let links = calls::lock_links_of::<B, P::Blockings>(
+                            repositories.blockings(),
+                            &mut tx,
+                            name,
+                            wiid,
+                            LockMode::Exclusive,
+                        )
+                        .await?;
+                        sets.push((wiid, links));
+                    }
                     let removed = blockings::delete::<B, P::Blockings>(
                         repositories.blockings(),
                         &mut tx,
@@ -794,11 +915,11 @@ where
                         return Err(not_found("The blocking link does not exist.").into());
                     }
                     let mut audit = AuditWriter::for_caller(caller);
-                    for wiid in [key.blocker, key.blocked] {
-                        audit.project(
-                            AuditAction::Modify,
+                    for (wiid, links) in &sets {
+                        audit.project_modify(
                             ProjectAuditEntity::WorkItem,
                             wiid.get(),
+                            link_changes(links, *wiid, key, false),
                         );
                     }
                     write_audit::<B, P, C>(&mut tx, repositories, clock, name, audit).await
@@ -855,6 +976,15 @@ where
                     )
                     .await?
                     .ok_or_else(|| not_found("The tag does not exist."))?;
+                    // L8: the Work Item's tag set, X: a removal deletes one of its rows.
+                    let before = calls::lock_tag_set::<B, P::WorkItemTags>(
+                        repositories.work_item_tags(),
+                        &mut tx,
+                        name,
+                        id,
+                        LockMode::Exclusive,
+                    )
+                    .await?;
                     let assignment = WorkItemTag::new(id, tag);
                     if apply {
                         work_item_tags::create::<B, P::WorkItemTags>(
@@ -882,11 +1012,17 @@ where
                         .cards()
                         .sync_work_item::<B>(&mut tx, name, &boards, &item)
                         .await?;
+                    let mut after = before.clone();
+                    if apply {
+                        after.insert(tag);
+                    } else {
+                        after.remove(&tag);
+                    }
                     let mut audit = AuditWriter::for_caller(caller);
-                    audit.project(
-                        AuditAction::Modify,
+                    audit.project_modify(
                         ProjectAuditEntity::WorkItem,
                         item.id.get(),
+                        WorkItemChanges::new().tags(&before, &after).finish(),
                     );
                     write_audit::<B, P, C>(&mut tx, repositories, clock, name, audit).await?;
                     Ok((item, grant.permission))
@@ -942,19 +1078,22 @@ where
     }
 }
 
-/// Closes `item`, which the caller holds X, at `now` (FR-WI-007): `CLS_ALREADY_CLOSED` first
-/// (FR-CLS-007, DM5), then the closing rules (BR-CLS-001, BR-CLS-002). Changes `item` only;
-/// the caller writes it, syncs its cards and audits.
-pub(crate) async fn close_locked<B, P>(
+/// Closes `item`, which the caller holds X (FR-WI-007): `CLS_ALREADY_CLOSED` first
+/// (FR-CLS-007, DM5), then the closing rules (BR-CLS-001, BR-CLS-002), whose locking reads may
+/// wait for another operation; only then is the clock read (L9), so `closeddt` is no earlier
+/// than the close it waited for (FR-WI-026). Returns that instant, the operation's one instant
+/// (L5). Changes `item` only; the caller writes it, syncs its cards and audits.
+pub(crate) async fn close_locked<B, P, C>(
     tx: &mut B::Tx<'_>,
     repositories: &P,
     name: &ProjectName,
     item: &mut WorkItem,
-    now: UtcDateTime,
-) -> Result<(), OpError>
+    clock: &C,
+) -> Result<UtcDateTimeMs, OpError>
 where
     B: IDataBackend,
     P: IProjectRepositories<B>,
+    C: IClock,
 {
     if item.closeddt().is_some() {
         return Err(entity_refusal(EntityError::WorkItemAlreadyClosed).into());
@@ -963,8 +1102,9 @@ where
         .closing()
         .check_close::<B>(tx, name, item)
         .await?;
+    let now = clock.now();
     item.close(now).map_err(entity_refusal)?;
-    Ok(())
+    Ok(now)
 }
 
 /// Reopens the Work Item of `assigned`, held X with its Sprint and Release held S (FR-WI-008):
@@ -997,16 +1137,16 @@ where
     Ok(())
 }
 
-/// Writes the state change of `item`, syncs its cards on `boards` (as
+/// Writes the state change of `item` (from `before`), syncs its cards on `boards` (as
 /// `CardMaintenance::lock_boards` returned them; FR-KBN-004…006, FR-KBN-021) and records one
-/// `modify` `workitem` entry stamped `now` (L5).
+/// `modify` `workitem` entry with `closeddt`, stamped `now` (L5).
 pub(crate) async fn write_state_change<B, P>(
     tx: &mut B::Tx<'_>,
     repositories: &P,
     caller: &Caller,
     (name, boards): (&ProjectName, &[Board]),
-    item: &WorkItem,
-    now: UtcDateTime,
+    (before, item): (&WorkItem, &WorkItem),
+    now: UtcDateTimeMs,
 ) -> Result<(), OpError>
 where
     B: IDataBackend,
@@ -1018,13 +1158,13 @@ where
         .sync_work_item::<B>(tx, name, boards, item)
         .await?;
     let mut audit = AuditWriter::for_caller(caller);
-    audit.project(
-        AuditAction::Modify,
+    audit.project_modify(
         ProjectAuditEntity::WorkItem,
         item.id.get(),
+        changes::work_item(before, item),
     );
     audit
-        .finish_at(now)
+        .finish_at(now)?
         .write_project::<B, P::AuditLog>(tx, repositories.audit_log(), name)
         .await
 }
@@ -1220,10 +1360,10 @@ where
         work_items::update::<B, P::WorkItems>(repositories.work_items(), &mut *tx, name, &item)
             .await?;
         let mut audit = AuditWriter::for_caller(caller);
-        audit.project(
-            AuditAction::Modify,
+        audit.project_modify(
             ProjectAuditEntity::WorkItem,
             item.id.get(),
+            changes::work_item(&before, &item),
         );
         write_audit::<B, P, C>(&mut *tx, repositories, clock, name, audit).await?;
     }
@@ -1242,6 +1382,11 @@ where
 ///    board cards (no card maintenance needed);
 /// 5. `delete` for the Work Item and each comment; `modify` for each child and each Work Item
 ///    at the other end of a removed link, one entry per Work Item (FR-AUD-014).
+#[expect(
+    clippy::too_many_lines,
+    reason = "the five steps of data-integrity-and-concurrency.md, Work Item deletion, with the \
+              L8 reads of the counterparts' link sets"
+)]
 async fn delete_in_tx<B, C, R, P>(
     tx: &mut B::Tx<'_>,
     (central, clock, repositories): (&R, &C, &P),
@@ -1313,16 +1458,55 @@ where
         )
         .await?;
     }
+    // L8: the link sets of each counterpart (the links to `id` already held X above), read
+    // before the deletion removes those links, ascending id.
+    let counterparts: BTreeSet<WorkItemId> = links
+        .iter()
+        .map(|l| {
+            if l.blocker() == id {
+                l.blocked()
+            } else {
+                l.blocker()
+            }
+        })
+        .filter(|w| *w != id)
+        .collect();
+    let mut counterpart_links = BTreeMap::new();
+    for other in &counterparts {
+        let links = calls::lock_links_of::<B, P::Blockings>(
+            repositories.blockings(),
+            &mut *tx,
+            name,
+            *other,
+            LockMode::Shared,
+        )
+        .await?;
+        counterpart_links.insert(*other, links);
+    }
     work_items::delete::<B, P::WorkItems>(repositories.work_items(), &mut *tx, name, &id).await?;
-    let mut modified: BTreeSet<WorkItemId> = children.iter().map(|c| c.id).collect();
-    modified.extend(links.iter().map(|l| {
-        if l.blocker() == id {
-            l.blocked()
-        } else {
-            l.blocker()
-        }
-    }));
-    modified.remove(&id);
+    // One `modify` entry per affected Work Item (FR-AUD-014): a child's `parent` → `null`, a
+    // counterpart's `blocks` or `blocked_by` without `id`.
+    let mut modified: BTreeMap<WorkItemId, Vec<planner_domain::entities::AuditChange>> =
+        BTreeMap::new();
+    for child in children.iter().filter(|c| c.id != id) {
+        modified
+            .entry(child.id)
+            .or_default()
+            .extend(changes::parent(Some(id), None));
+    }
+    for (other, links) in &counterpart_links {
+        let (blocked_by, blocks) = link_sets(links, *other);
+        let mut blocked_by_after = blocked_by.clone();
+        blocked_by_after.remove(&id);
+        let mut blocks_after = blocks.clone();
+        blocks_after.remove(&id);
+        modified.entry(*other).or_default().extend(
+            WorkItemChanges::new()
+                .blocked_by(&blocked_by, &blocked_by_after)
+                .blocks(&blocks, &blocks_after)
+                .finish(),
+        );
+    }
     let mut audit = AuditWriter::for_caller(caller);
     audit.project(AuditAction::Delete, ProjectAuditEntity::WorkItem, id.get());
     for comment in &item_comments {
@@ -1332,14 +1516,50 @@ where
             comment.id.get(),
         );
     }
-    for other in &modified {
-        audit.project(
-            AuditAction::Modify,
-            ProjectAuditEntity::WorkItem,
-            other.get(),
-        );
+    for (other, item_changes) in modified {
+        let mut ordered = item_changes;
+        ordered.sort_by_key(|c| field_position(c.field()));
+        audit.project_modify(ProjectAuditEntity::WorkItem, other.get(), ordered);
     }
     write_audit::<B, P, C>(&mut *tx, repositories, clock, name, audit).await
+}
+
+/// The position of a Work Item field in the order of web-api.md Audit entries.
+fn field_position(field: &str) -> usize {
+    planner_domain::entities::WORK_ITEM_FIELDS
+        .iter()
+        .position(|f| f.name == field)
+        .unwrap_or(usize::MAX)
+}
+
+/// The `blocked_by` and `blocks` changes of `wiid`, whose links before the operation are
+/// `links`, when the link `key` is added (`added`) or removed.
+fn link_changes(
+    links: &[Blocking],
+    wiid: WorkItemId,
+    key: BlockingKey,
+    added: bool,
+) -> Vec<planner_domain::entities::AuditChange> {
+    let (blocked_by, blocks) = link_sets(links, wiid);
+    let (mut blocked_by_after, mut blocks_after) = (blocked_by.clone(), blocks.clone());
+    if key.blocker == wiid {
+        if added {
+            blocks_after.insert(key.blocked);
+        } else {
+            blocks_after.remove(&key.blocked);
+        }
+    }
+    if key.blocked == wiid {
+        if added {
+            blocked_by_after.insert(key.blocker);
+        } else {
+            blocked_by_after.remove(&key.blocker);
+        }
+    }
+    WorkItemChanges::new()
+        .blocked_by(&blocked_by, &blocked_by_after)
+        .blocks(&blocks, &blocks_after)
+        .finish()
 }
 
 /// The transaction of [`WorkItemService::add_blocking`].
@@ -1386,6 +1606,20 @@ where
         )
         .into());
     }
+    // L8: the link sets of both ends, S, ascending id, at the `blockings` place of L3 (before
+    // `project_settings`); the insert below adds to them.
+    let mut sets = Vec::with_capacity(ids.len());
+    for wiid in &ids {
+        let links = calls::lock_links_of::<B, P::Blockings>(
+            repositories.blockings(),
+            &mut *tx,
+            name,
+            *wiid,
+            LockMode::Shared,
+        )
+        .await?;
+        sets.push((*wiid, links));
+    }
     // FR-WI-023: X on `project_settings` (id 1) serialises the link insertions of the project,
     // so two concurrent inserts (A→B, B→A) cannot both pass the reachability check, which is a
     // locking read: a plain one would read the snapshot opened by the permission check, before
@@ -1416,12 +1650,13 @@ where
         .into());
     }
     blockings::create::<B, P::Blockings>(repositories.blockings(), &mut *tx, name, &link).await?;
+    let key = link.key();
     let mut audit = AuditWriter::for_caller(caller);
-    for wiid in [issue, blocked] {
-        audit.project(
-            AuditAction::Modify,
+    for (wiid, links) in &sets {
+        audit.project_modify(
             ProjectAuditEntity::WorkItem,
             wiid.get(),
+            link_changes(links, *wiid, key, true),
         );
     }
     write_audit::<B, P, C>(&mut *tx, repositories, clock, name, audit).await

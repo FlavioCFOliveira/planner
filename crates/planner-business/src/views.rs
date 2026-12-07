@@ -24,7 +24,7 @@ use planner_data::source::IDataSource;
 use planner_domain::entities::{Release, Sprint, WorkItem};
 use planner_domain::enums::WorkItemKind;
 use planner_domain::ids::{ReleaseId, SprintId, WorkItemId};
-use planner_domain::time::{UtcDate, UtcDateTime};
+use planner_domain::time::{UtcDate, UtcDateTimeMs};
 use planner_domain::values::Title;
 use time::Date;
 
@@ -249,7 +249,7 @@ impl RowDates {
 }
 
 /// The UTC date of a date-time (business-outputs.md: a date-time contributes its UTC date).
-const fn date_of(value: UtcDateTime) -> Date {
+const fn date_of(value: UtcDateTimeMs) -> Date {
     value.get().date()
 }
 

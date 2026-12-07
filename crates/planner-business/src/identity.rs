@@ -20,7 +20,9 @@ use planner_data::page::LockMode;
 use planner_data::photo_store::IPhotoStore;
 use planner_data::repositories::{ProjectRoleFilter, UserFilter};
 use planner_data::source::IDataSource;
-use planner_domain::entities::{EntityError, NewUser, ProjectRole, Session, User};
+use planner_domain::entities::{
+    AuditChange, AuditValue, EntityError, NewUser, ProjectRole, Session, User,
+};
 use planner_domain::enums::{AuditAction, PlatformAuditEntity, Role};
 use planner_domain::ids::{ProjectId, UserId};
 use planner_domain::time::UtcDateTime;
@@ -32,6 +34,7 @@ use planner_domain::values::{
 use crate::internal::actor;
 use crate::internal::audit_writer::AuditWriter;
 use crate::internal::calls;
+use crate::internal::changes;
 use crate::internal::clock::IClock;
 use crate::internal::consumed_prelogins::ConsumedPrelogins;
 use crate::internal::identity_provider::{IIdentityProvider, IdpError, IdpIdentity};
@@ -255,13 +258,13 @@ where
                     if user != before {
                         users::update::<B, R::Users>(central.users(), &mut tx, &user).await?;
                         let mut audit = AuditWriter::for_caller(caller);
-                        audit.central(
-                            AuditAction::Modify,
+                        audit.central_modify(
                             PlatformAuditEntity::User,
                             user.id.get(),
+                            changes::user(&before, &user),
                         );
                         audit
-                            .finish(clock)
+                            .finish(clock)?
                             .write_central::<B, R::AuditLog>(&mut tx, central.audit_log())
                             .await?;
                     }
@@ -354,16 +357,17 @@ where
                         .await?
                     };
                     if user.photo != key {
+                        let before = user.clone();
                         user.photo = key;
                         users::update::<B, R::Users>(central.users(), &mut tx, &user).await?;
                         let mut audit = AuditWriter::for_caller(caller);
-                        audit.central(
-                            AuditAction::Modify,
+                        audit.central_modify(
                             PlatformAuditEntity::User,
                             user.id.get(),
+                            changes::user(&before, &user),
                         );
                         audit
-                            .finish(clock)
+                            .finish(clock)?
                             .write_central::<B, R::AuditLog>(&mut tx, central.audit_log())
                             .await?;
                     }
@@ -393,7 +397,8 @@ where
         TxRunner::<B, D>::new(&*self.source)
             .run(|mut tx| async move {
                 let result = async {
-                    let now = clock.now();
+                    let instant = clock.now();
+                    let now = instant.to_whole_seconds();
                     let found = calls::user_by_idp_subject::<B, R::Users>(
                         central.users(),
                         &mut tx,
@@ -414,7 +419,15 @@ where
                         let mut audit = AuditWriter::new(id, DeviceId::Gui);
                         audit.central(AuditAction::Create, PlatformAuditEntity::User, id.get());
                         if is_admin {
-                            audit.central(AuditAction::Modify, PlatformAuditEntity::User, id.get());
+                            audit.central_modify(
+                                PlatformAuditEntity::User,
+                                id.get(),
+                                vec![AuditChange::values(
+                                    "admin",
+                                    AuditValue::Bool(false),
+                                    AuditValue::Bool(true),
+                                )],
+                            );
                         }
                         (id, audit)
                     };
@@ -426,7 +439,7 @@ where
                     )
                     .await?;
                     audit
-                        .finish_at(now)
+                        .finish_at(instant)?
                         .write_central::<B, R::AuditLog>(&mut tx, central.audit_log())
                         .await?;
                     Ok(())
@@ -477,12 +490,13 @@ where
     }
     let mut audit = AuditWriter::new(user.id, DeviceId::Gui);
     if admins.as_ref().is_some_and(Vec::is_empty) && !user.is_admin() {
+        let before = user.clone();
         user.set_admin(true);
         users::update::<B, R::Users>(central.users(), tx, &user).await?;
-        audit.central(
-            AuditAction::Modify,
+        audit.central_modify(
             PlatformAuditEntity::User,
             user.id.get(),
+            changes::user(&before, &user),
         );
     }
     Ok((user.id, audit))
@@ -712,6 +726,7 @@ where
         )
         .into());
     }
+    let before = user.clone();
     user.deactivate().map_err(entity_refusal)?;
     users::update::<B, R::Users>(central.users(), tx, &user).await?;
     calls::delete_roles_of_user::<B, R::ProjectRoles>(central.project_roles(), tx, target).await?;
@@ -720,10 +735,10 @@ where
     // Session deletion is not audited (data-integrity-and-concurrency.md).
     calls::delete_sessions_of_user::<B, R::Sessions>(central.sessions(), tx, target).await?;
     let mut audit = AuditWriter::for_caller(caller);
-    audit.central(
-        AuditAction::Modify,
+    audit.central_modify(
         PlatformAuditEntity::User,
         user.id.get(),
+        changes::user(&before, &user),
     );
     for role in &roles {
         audit.central(
@@ -737,7 +752,7 @@ where
         audit.token(AuditAction::Modify, token.get(), deviceid);
     }
     audit
-        .finish(clock)
+        .finish(clock)?
         .write_central::<B, R::AuditLog>(tx, central.audit_log())
         .await?;
     Ok(admin_user_view(&user))
@@ -759,7 +774,8 @@ where
             state: base64url(&random_32()),
             nonce: base64url(&random_32()),
             verifier: base64url(&random_32()),
-            expires: unix_seconds(self.clock.now()) + PRELOGIN_LIFETIME.whole_seconds(),
+            expires: unix_seconds(self.clock.now().to_whole_seconds())
+                + PRELOGIN_LIFETIME.whole_seconds(),
             return_to: return_to.and_then(return_path).map(str::to_owned),
         };
         let authorization_url = self
@@ -784,7 +800,7 @@ where
             .as_deref()
             .and_then(Prelogin::decode)
             .ok_or_else(login_invalid)?;
-        let now = unix_seconds(self.clock.now());
+        let now = unix_seconds(self.clock.now().to_whole_seconds());
         if now >= prelogin.expires {
             return Err(login_invalid());
         }
@@ -996,16 +1012,17 @@ where
                     )
                     .await?;
                     // FR-IDN-015, FR-IDN-029; no role or token is restored (FR-IDN-016).
+                    let before = user.clone();
                     user.reactivate().map_err(entity_refusal)?;
                     users::update::<B, R::Users>(central.users(), &mut tx, &user).await?;
                     let mut audit = AuditWriter::for_caller(caller);
-                    audit.central(
-                        AuditAction::Modify,
+                    audit.central_modify(
                         PlatformAuditEntity::User,
                         user.id.get(),
+                        changes::user(&before, &user),
                     );
                     audit
-                        .finish(clock)
+                        .finish(clock)?
                         .write_central::<B, R::AuditLog>(&mut tx, central.audit_log())
                         .await?;
                     Ok(admin_user_view(&user))
