@@ -153,7 +153,7 @@ The topology is the production one: one server instance (A1) behind a reverse pr
 
 ### `perf/p95.sh`
 
-The server-side measurement of the [performance test](#performance-test): it computes, from the server's request log, the latency percentiles that the k6 threshold observes at the client. (P, rmp #127, #206; the tool does not exist yet, [../benchmarks/performance.md](../benchmarks/performance.md), Tool notes)
+The server-side measurement of the [performance test](#performance-test): it computes, from the server's request log, the latency percentiles that the k6 threshold observes at the client. (P, rmp #127, #206; exists since `b8aa925`, used in the [second](../benchmarks/performance.md#second-indicative-run-on-the-raspberry-pi-5-reduced-scale-2026-12-07) and [third](../benchmarks/performance.md#third-indicative-run-on-the-raspberry-pi-5-reduced-scale-uniform-load-2026-12-07) runs)
 
 | Aspect | Rule |
 |--------|------|
