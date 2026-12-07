@@ -11,7 +11,7 @@ Two tools, both in the repository:
 | Tool | Path | Role |
 |------|------|------|
 | Seeder | [`crates/planner-testkit/src/bin/seed.rs`](../../crates/planner-testkit/src/bin/seed.rs) | Loads the data (T11) and writes a manifest for k6 |
-| Load script | [`perf/load.js`](../../perf/load.js) | k6 2.4.0 load with the pass threshold `http_req_duration{kind:simple}: ['p(95)<200']` (T6) |
+| Load script | [`perf/load.js`](../../perf/load.js) | k6 2.4.0 load with the pass thresholds `http_req_duration{kind:simple}: ['p(95)<200']` (T6), `dropped_iterations: ['count==0']` and `http_req_failed: ['rate==0']` (NFR-PERF-002) |
 
 ### 1. Server and database
 
@@ -70,9 +70,10 @@ BASE_URL=https://planner.example DURATION=15m k6 run perf/load.js
 
 Environment of `perf/load.js`: `BASE_URL` (default `http://127.0.0.1:8080`), `SEED` (manifest
 path relative to `perf/`, default `../target/perf/seed.json`), `RATE` (requests per second,
-default 200), `DURATION` (default `15m`), `VUS` (virtual users, default 100, one token each). Keep
-`VUS` at most `--owner-groups`, so that no two virtual users act on the same project. k6 exits
-non-zero when the threshold fails. Without a local k6, the official image runs the same script:
+default 200), `DURATION` (default `15m`), `VUS` (virtual users, default 100, one token each),
+`OFFSET_SEED` (seed of the per-user cycle offsets, default 127; NFR-PERF-006). Keep `VUS` at most
+`--owner-groups`, so that no two virtual users act on the same project. k6 exits non-zero when a
+threshold fails. Without a local k6, the official image runs the same script:
 
 ```sh
 docker run --rm --user "$(id -u):$(id -g)" --network host -v "$PWD":/work:ro -w /work/perf \
@@ -414,3 +415,213 @@ NFR-PERF-003. That is still the official run's to show.
   temporary table on disk: 3 per board read (27,900 in the run). Not changed here (the board read
   is a list operation).
 * `perf/p95.sh` and the seeder worked as documented against `c4c02cb`.
+
+## Third indicative run on the Raspberry Pi 5 (reduced scale, uniform load), 2026-12-07
+
+**Indication only, like the first two runs; not the full-volume, production-like run of #127.**
+The rerun after the load script was changed to meet NFR-PERF-006 (uniform load, no lockstep) and
+the sustain and error criteria of NFR-PERF-002 (0 % dropped, 0 % errors), as decided by the user
+on 2026-12-07. Same machine, scale and scenario as the second run otherwise. The official
+full-volume run on a production-like machine is still pending.
+
+### Change to the load script
+
+`perf/load.js`, in the commit that adds this section:
+
+* **Per-user offsets (NFR-PERF-006).** Each virtual user starts its 19-step cycle at its own
+  offset. The offsets are a random permutation, drawn by a seeded PRNG (mulberry32,
+  `OFFSET_SEED`, default 127), of a balanced assignment: every step is the starting point of
+  `VUS / 19` users, rounded (with the defaults, 6 users for each of steps 0–4 and 5 for each of
+  steps 5–18). The same seed gives the same offsets. `setup()` brings each user to the state
+  its offset needs: it replays the steps before the offset in cycle 0 (create the Work Item,
+  Sprint or Release the next step acts on), one `http.batch` per step, tagged `kind: setup`,
+  before the measured scenario starts; any refusal aborts the run. It logs the seed, the offset
+  of every user and the instant the scenario starts. Operation mix, rate (200/s), virtual users
+  (100) and duration (15 min) are unchanged; the cycle itself is unchanged.
+* **0 % dropped (NFR-PERF-002).** Threshold `dropped_iterations: ['count==0']`: k6 counts an
+  iteration as dropped when the arrival rate calls for it and no virtual user is free.
+* **0 % errors (NFR-PERF-002).** Threshold `http_req_failed: ['rate==0']`, with a response
+  callback per operation: 2xx and the 4xx listed for that operation in `EXPECTED_4XX` are not
+  failures; a missing response (connection error, timeout), a 5xx or any other status is.
+  `EXPECTED_4XX` is empty: no step of the cycle provokes a refusal on purpose, so any 4xx fails
+  the run.
+* Checked before the run against a local stub server: the run passes when every request
+  succeeds; it fails on `dropped_iterations` when the stub answers in 0.7 s (1,323 dropped in
+  20 s); it fails on `http_req_failed` when an unlisted 409 is returned, and does not when the
+  409 is listed; a refusal in `setup()` aborts the run.
+
+### Set-up
+
+As in the second run (same hardware, MariaDB image and configuration, server configuration,
+Caddy site, k6 2.4.0 image), except:
+
+| Item | Value |
+|------|-------|
+| Code | Server and `seed` freshly built `--release` (`lto = "fat"`, `codegen-units = 1`) from `3897f1c`; HEAD moved to `f484749` (functional-spec text only) during the run, so the server code is the same. Load script: `perf/load.js` of this section's commit |
+| MariaDB | New throwaway `mariadb:11.8` (11.8.9) container, port published on `127.0.0.1` (through `docker-proxy`), `deploy/mariadb/planner.cnf`, accounts from `deploy/sql/accounts.sql` with host `'%'` |
+| Reverse proxy | Throwaway Caddy 2.10.2 (`caddy:2.10.2`, host network) with `deploy/caddy/Caddyfile` for site `localhost:18443`, internal CA; global options `admin off` and `auto_https disable_redirects`, because another Caddy on the Pi holds ports 80, 443 and 2019 |
+| Load | `perf/load.js` with its defaults (`RATE=200`, `VUS=100`, `DURATION=15m`, `OFFSET_SEED=127`) through Caddy over HTTPS |
+| Percentiles | `perf/p95.sh --from 2026-12-07T20:48:01.484Z --to 2026-12-07T21:03:01.838Z` over the server log: from the scenario start logged by `setup()` to the end of k6, so the 865 setup requests are outside the window |
+| Other load on the Pi | Idle before the run (load average 3.1, just after seeding). Resident, not part of the test: as in the second run |
+
+Scale and seeding: the first two runs' command
+(`--projects 100 --users 101 --owner-groups 100 --work-items 400 --comments 4000 --audit 20000`);
+seeding took 2 min 22 s and its verification passed. CPU per process was sampled every second
+for the whole run (only `/proc/stat` and the five named processes, so the sampler's own cost is
+negligible).
+
+### Result
+
+k6 exit code 0: **all three thresholds passed.** `perf/p95.sh` exit status 0.
+
+| Threshold | Result |
+|-----------|--------|
+| `http_req_duration{kind:simple}` p(95) < 200 | ✓ 56.07 ms (k6, client side) |
+| `dropped_iterations` count == 0 | ✓ 0 |
+| `http_req_failed` rate == 0 | ✓ 0.00 % (0 of 180,866, setup included) |
+
+Comparison with the earlier runs:
+
+| | First run (`0cf6a32`) | Second run (`c4c02cb`) | Third run (`3897f1c`, uniform) |
+|---|---|---|---|
+| Iterations (k6) | 119,772 (132.8/s) | 177,353 (197.0/s) | **180,001 in the 15-min scenario (200.00/s)**, all checks passed |
+| Dropped iterations | 60,229 (33.5 %) | 2,650 (1.5 %) | **0 (0 %)** |
+| Failed requests (k6) | 0 | 0 | **0** (no connection error, no timeout) |
+| Server statuses | 200, 201, 204 only | 200, 201, 204 only | **200: 132,635; 201: 37,893; 204: 9,473**; no 4xx, no 5xx |
+| Server ERROR lines | 0 | 0 | 0 |
+| Simple p95 (server) | 330 ms | 486 ms | **52 ms** |
+| Simple p95 (k6) | 334.11 ms | 500.13 ms | **56.07 ms** |
+| Top operation's share of each second (mean) | — | 45 % | **10.5 %** (max 14.7 %; uniform mix: 1/19 per step, 2/19 for Work Item read) |
+
+Errors by status (server log and k6): 0 of each kind. No 5xx, no 4xx (none expected), no 429,
+no 503 (`POOL_EXHAUSTED`, `RETRY_EXHAUSTED`), and no failed request without a response. The only
+WARN line of the server log is the start-up `migration_backup_assumed` of the fresh database.
+
+Throughput: k6 started 180,001 iterations in the 900 s scenario (200.00/s). The server logged
+180,001 responses between the scenario start and the end of k6 (900.35 s, 199.92/s); 179,991 of
+them within the first 900 s, the other 10 being the requests in flight at the end. Per second,
+the server answered between 169 and 232 requests (mean 199.99).
+
+Server request log, ms (nearest rank):
+
+| Kind | Run | Count | p50 | p90 | p95 | p99 | max |
+|------|-----|------:|----:|----:|----:|----:|----:|
+| simple | first | 94,558 | 159 | 303 | 330 | 379 | 578 |
+| simple | second | 140,013 | 21 | 400 | 486 | 600 | 1,060 |
+| simple | third | 142,107 | 19 | 41 | **52** | 87 | 373 |
+| list | first | 25,214 | 238 | 10,498 | 10,716 | — | — |
+| list | second | 37,272 | 18 | 116 | 164 | 248 | 783 |
+| list | third | 37,894 | 12 | 29 | 37 | 61 | 271 |
+| all | first | 119,772 | — | — | 8,578 | — | — |
+| all | second | 177,285 | 20 | 340 | 465 | 582 | 1,060 |
+| all | third | 180,001 | 17 | 39 | 49 | 82 | 373 |
+
+Per operation, third run (ms):
+
+| Kind | Operation | Count | p50 | p90 | p95 | p99 | max | Second run p95 |
+|------|-----------|------:|----:|----:|----:|----:|----:|---------------:|
+| simple | Card move | 9,476 | 35 | 61 | 73 | 132 | 373 | 336 |
+| simple | Work Item close | 9,473 | 31 | 58 | 69 | 121 | 364 | 647 |
+| simple | Work Item reopen | 9,475 | 29 | 54 | 66 | 122 | 343 | 575 |
+| simple | Tag application | 9,478 | 27 | 50 | 60 | 112 | 290 | 97 |
+| simple | Work Item delete | 9,473 | 24 | 44 | 53 | 96 | 244 | 212 |
+| simple | Work Item create | 9,470 | 21 | 39 | 47 | 87 | 352 | 177 |
+| simple | Work Item update | 9,477 | 20 | 36 | 44 | 78 | 277 | 32 |
+| simple | Sprint close | 9,472 | 16 | 30 | 37 | 65 | 162 | 33 |
+| simple | Release release | 9,471 | 15 | 29 | 35 | 70 | 195 | 44 |
+| simple | Sprint activate | 9,472 | 14 | 27 | 33 | 56 | 162 | 24 |
+| simple | Comment create | 9,479 | 14 | 26 | 33 | 64 | 242 | 26 |
+| simple | Release create | 9,470 | 13 | 24 | 30 | 57 | 281 | 24 |
+| simple | Sprint create | 9,474 | 13 | 24 | 30 | 54 | 310 | 36 |
+| simple | Work Item read, new and seeded | 18,947 | 11 | 22 | 27 | 46 | 160 | 508 |
+| list | Board | 9,473 | 23 | 42 | 51 | 88 | 271 | 203 |
+| list | Comments of a Work Item | 9,474 | 12 | 23 | 28 | 52 | 179 | 201 |
+| list | Audit log, newest first | 9,470 | 9 | 18 | 22 | 38 | 128 | 13 |
+| list | Work Item page | 9,477 | 8 | 16 | 20 | 35 | 131 | 38 |
+
+The second run's slow mode (close, reopen, card move and the reads after them in the bursts) is
+gone. Some operations the second run caught between bursts (update, Sprint and Release steps,
+audit) are a little slower now. They are no longer timed in the calm seconds; they share every
+second with an even part of the writes.
+
+### Uniformity of the load (NFR-PERF-006)
+
+From the server request log, per second over the 900 s window:
+
+| Measure | Third run | Second run (lockstep) |
+|---------|-----------|-----------------------|
+| Writes per second (non-GET) | mean 136.8, sd 6.3, p1 123, p99 151, min 108, max 167 | ≈ 300 card moves, closes and reopens within ≈ 1.5 s every ≈ 9.5 s, then calm |
+| Card moves + closes + reopens per second | mean 31.6, sd 4.1, max 43 | bursts as above |
+| Writes per minute | 8,202 – 8,221 (all 15 minutes) | — |
+| Top operation's share of the second | mean 10.5 %, max 14.7 % | mean 45 % |
+
+The per-second write count varies less than a Poisson stream of the same mean would (sd 6.3
+against 11.7): the load is flatter than random arrivals, with no burst. A small regular ripple
+remains, because the offsets are fixed and each user's cycle lasts 9.5 s (two cycles in 19 s).
+Folded on 19 s, the mean writes per second range from 129.5 to 143.8 (± 5 % around 136.8), and
+the card moves, closes and reopens from 23.8 to 34.7 per second (around 31.6). The second run's
+lockstep sent about 200 of those per second in each burst and almost none between them.
+
+### CPU and counters
+
+CPU per process, mean over the run (cores of 4):
+
+| Run | Machine busy | MariaDB | planner-server | k6 | docker-proxy | Caddy | Other |
+|-----|-------------:|--------:|---------------:|---:|-------------:|------:|------:|
+| Third run, 15 min, uniform | 3.37 (p50 3.36, p95 3.53, max 3.92) | 0.63 | 0.39 | 0.74 | 0.35 | 0.16 | 1.09 |
+| Second run's 3-min lockstep sample: bursts | 3.91 | 0.95 | 0.48 | 0.86 | 0.39 | 0.16 | 1.07 |
+| Second run's 3-min lockstep sample: whole | 3.37 | 0.68 | 0.39 | 0.73 | 0.33 | 0.16 | 1.08 |
+
+The same work costs the same mean CPU as before (3.37 cores), but now spread evenly: the busiest
+second used 3.92 cores and 95 % of the seconds used at most 3.53, where the lockstep bursts held
+3.91 cores for whole seconds. The Pi still runs close to its limit, and the load generator and
+its topology (k6, docker-proxy, Caddy: 1.25 cores) use more CPU than planner (MariaDB and server:
+1.02 cores). 1-minute load average between 3.8 and 11.6, mean 9.2 (second run: mean 13.3).
+
+MariaDB global status, delta over the run (setup included):
+
+| Counter | Second run | Third run | Reading |
+|---------|-----------:|----------:|---------|
+| `Com_stmt_execute` | 2,090,994 | 2,132,713 | ≈ 11.8 statements per request, as before |
+| `Com_stmt_prepare` | 1,006,675 | 1,014,914 | still **48 % of executions need a prepare** (DA6; second run, Diagnosis 3) |
+| `Max_used_connections` | 34 | 34 | the 32 pool connections all opened |
+| `Created_tmp_disk_tables` | 27,900 | 28,434 | 3 per board read, as before |
+| `Innodb_deadlocks`, `Innodb_row_lock_waits` | 0, 0 | 0, 0 | no lock waits, so no L4 retry cause |
+| `Opened_table_definitions` | 0 | 0 | |
+| `Table_open_cache_misses` / hits | 227 / 3.6 M | 226 / 3.7 M | `Table_open_cache_overflows` 0 |
+| Buffer pool reads / read requests | 23,936 / 11.8 M | 25,622 / 12.1 M | 99.8 % hits |
+
+### Tuning
+
+None. No server code or configuration changed since the second run; the only change is the load
+script, to the distribution the spec now requires.
+
+### Conclusion
+
+**Targets met on this run, at reduced scale on the Pi (indication only).**
+
+* **NFR-PERF-002**: met. 180,001 requests in the 900 s scenario (200.00/s by k6; the server
+  answered all 180,001, 199.92/s from the scenario start to the end of k6); 0 dropped (0 %); 0
+  errors (0 %): no failed request, no 5xx, no 4xx (none expected).
+* **NFR-PERF-003**: met for this volume. Simple p95 52 ms at the server (k6: 56.07 ms), target
+  < 200 ms; slowest simple operation card move, p95 73 ms. Not at NFR-PERF-005's volume (400 Work
+  Items per project instead of 10,000) nor NFR-PERF-001's 500 projects (100 here).
+* **NFR-PERF-006**: met. Each virtual user starts at a seeded random offset of its cycle; the
+  per-second mix is flat (top operation 10.5 % of a second on average, writes per second sd 6.3
+  around 136.8, no burst).
+
+The second run's tail came from the lockstep of the scenario, not from planner: with the same
+server build and data volume, the uniform load brings the simple p95 from 486 to 52 ms. The Pi
+remains a shared, nearly saturated machine (3.37 of 4 cores busy on average, with more of it used
+by the load generator and proxies than by planner), so these numbers are no substitute for the
+official run on a production-like machine. The statement-cache misses (DA6, 48 % of executions
+prepared) and the board's on-disk temporary tables are unchanged; neither prevented the targets
+here.
+
+### Other findings
+
+* `perf/p95.sh`, the seeder and the new `setup()` replay worked as documented; 865 setup requests,
+  all 2xx.
+* k6's own end-of-test rates (`http_reqs` 199.98/s, `iterations` 199.02/s) divide by the whole
+  run, setup and graceful stop included (15 min 4.4 s); the scenario's rate is the 200.00
+  iterations/s of its progress line.
