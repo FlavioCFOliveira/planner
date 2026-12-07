@@ -32,7 +32,7 @@ Decider key: [README.md](README.md#conventions). Source ids `[Sn]` refer to the 
 | DM5 | A method that changes a state refuses to repeat it: `close` of a closed Work Item (FR-CLS-007), `reopen` of an open one (FR-CLS-008), `deactivate` of a deactivated user (FR-IDN-028), `reactivate` of an active one (FR-IDN-029), `revoke` of a revoked token (FR-AUTH-028). The other transitions already refuse their repetition: `Sprint::activate`/`close` (FR-SPR-007), `Release::release` (FR-REL-019), `Project::activate`/`start_deletion` (DM2). | The user decided that a repetition is an error; the requirements cited record it. | U (2026-11-30) |
 | DM6 | Two creation rules with no functional requirement: a comment's `kind` is fixed at creation; a Release is always created unreleased. | No requirement allows a `kind` change or a release date at creation. | U (2026-11-30) |
 | DM8 | The date-times of FR-PLT-009 have their own type, `UtcDateTimeMs`, UTC truncated to the millisecond; every other date-time stays `UtcDateTime`, whole seconds. The clock gives one `UtcDateTimeMs` instant per operation; a whole-second field takes that instant truncated to the second. | The scope of FR-PLT-009 is then held by the types: a millisecond value cannot reach a whole-second column, nor the reverse, and L5's single instant serves both. `time` 0.3.55 truncates to the millisecond and to the second [S155]. | P (rmp #206) |
-| DM9 | An `AuditEntry` holds its `changes` as `Vec<AuditChange>`, empty for `create` and `delete`. A long-text field is `ChangeDetail::NameOnly`, a variant that holds no value. | FR-AUD-017…021 are held by the type: no previous or new value of a long-text field can be represented. | P (rmp #206) |
+| DM9 | An `AuditEntry` holds its `changes` as `Option<Vec<AuditChange>>`: `None` for `create` and `delete` and for a `modify` entry written before the migration (U, 2026-12-07); a new `modify` entry always has a non-empty list (TOQ-052). A long-text field is `ChangeDetail::NameOnly`, a variant that holds no value. | FR-AUD-017…021 are held by the type: no previous or new value of a long-text field can be represented. | P (rmp #206) |
 | DM7 | `WorkItem.parent` and `NewWorkItem` carry `Option<ParentRef>`, where `ParentRef { id: WorkItemId, kind: WorkItemKind }`, not the id alone. The business layer supplies `kind` from the parent it already reads under an S lock ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#rule-enforcement), FR-CLS-002, FR-CLS-005). `NewWorkItem::new` and `set_parent` check `may_have_parent_of` (BR-WI-014, BR-WI-016). | `work_items` stores `parent_kind` (composite FK, `ck_work_items_hierarchy`, `ck_work_items_parent_pair`), so the data layer writes and validates it (LA19) from the entity, without an extra query. | U (2026-11-30) |
 
 ## Primitive and identifier types
@@ -333,7 +333,7 @@ pub struct AuditEntry<E> {            // E = ProjectAuditEntity | PlatformAuditE
     action: AuditAction,
     entity: E,
     entityid: u32,                     // id of the entity named by `entity` (INT in projects, MEDIUMINT centrally)
-    changes: Vec<AuditChange>,         // `changes`; empty for create and delete (DM9)
+    changes: Option<Vec<AuditChange>>, // `changes`; None for create and delete, and for modify entries written before the migration (TOQ-051, U, 2026-12-07) (DM9)
 }
 pub struct AuditChange { field: &'static str, detail: ChangeDetail }   // field: the API name (web-api.md)
 pub enum ChangeDetail {
@@ -350,7 +350,7 @@ pub enum AuditValue { Absent, Bool(bool), Id(u32), Ids(Vec<u32>), Text(String), 
 
 | Operation | Effect; **T** refusal | Source |
 |-----------|-----------------------|--------|
-| `NewAuditEntry::new(createddt, user, deviceid, action, entity, entityid, changes)` | Refuses `changes` that are not empty for `create` or `delete`. One `createddt` per operation is **S** ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#locking-protocol) L5). | FR-AUD-002, FR-AUD-005, FR-AUD-007, FR-AUD-014, FR-AUD-017 |
+| `NewAuditEntry::new(createddt, user, deviceid, action, entity, entityid, changes)` | Refuses `Some` for `create` or `delete`, and `None` or an empty list for `modify`. One `createddt` per operation is **S** ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#locking-protocol) L5). | FR-AUD-002, FR-AUD-005, FR-AUD-007, FR-AUD-014, FR-AUD-017 |
 
 Every field is private and no method changes it, so an entry is immutable in memory (FR-AUD-006). The repositories expose no update or delete, and server privileges enforce the same rule (**D**, [database-schema.md](database-schema.md#privileges)). FR-AUD-019 holds by construction: `NameOnly` and `CardOrder` hold no value (DM9). (FR-AUD-004, which forbade any changed data, is deprecated since 2026-12-07.)
 
@@ -361,7 +361,7 @@ How a business unit builds the `changes` of a `modify` entry, inside the operati
 1. **Before.** The unit reads the object with the locking read the operation already takes (L1, L2): the entity row under X, or, for an association set (a Work Item's tags or blocking links), a locking read of that set's index range (L8). It keeps an immutable copy.
 2. **Apply.** It calls the entity methods (DM2) or writes the association rows, as today.
 3. **Diff.** A per-entity function of the business layer, `changes_of(before, after) -> Vec<AuditChange>`, compares the two copies field by field, in the order of [web-api.md](web-api.md#audit-entries), and emits `Values` for a changed field, `NameOnly` for a changed long-text field (FR-AUD-019), nothing for an unchanged one (FR-AUD-017). Association sets are compared as sets. The card move adds `BoardColumn` from its source, given or inferred, and its target (FR-AUD-021); a reorder adds `CardOrder` per column.
-4. **Record.** The unit passes the changes to the audit writer with the entry ([layered-architecture.md](layered-architecture.md#internal-components)); the writer stamps every entry with the operation's one instant (L5, L9).
+4. **Record.** When the diff is empty, the unit writes no `modify` entry for that object (U, 2026-12-07, TOQ-052). Otherwise it passes the changes to the audit writer with the entry ([layered-architecture.md](layered-architecture.md#internal-components)); the writer stamps every entry with the operation's one instant (L5, L9).
 
 Consequence entries (FR-AUD-014) follow the same steps on the affected object. The functions are hand-written, like the audit entries themselves (CG7); a unit test per entity checks that every field of the entity, and no other, is compared.
 

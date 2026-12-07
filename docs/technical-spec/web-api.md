@@ -19,7 +19,7 @@ REST over HTTPS (NFR-ARCH-003), JSON, under `/api/v1`. It serves the CLI and oth
 | W2 | Errors are RFC 9457 problem details [S38] with two extension members: `code` (stable, machine-readable) and `requirement` (the ID the refusal enforces). | Agents branch on `code`, not on prose (NFR-USE-001). Extension members are allowed, and clients ignore those they do not know [S38 §3.2]. | U |
 | W3 | Keyset pagination by id: `?after=<id>&limit=N`. Exception: the project listing pages by project name ([Project listing](#project-listing)). | Stable under concurrent inserts; served by primary keys ([index coverage](#index-coverage)). | U (exception: U, 2026-12-03) |
 | W4 | Date-times RFC 3339 UTC with `Z`; dates `YYYY-MM-DD`; colours `#RRGGBB` upper case on output. The date-times of FR-PLT-009 carry milliseconds (W15). | FR-PLT-005, NFR-DATA-001, FR-TAG-013, FR-TAG-015; [S39]. | U (milliseconds: P, rmp #206) |
-| W5 | `/api/v1` contains exactly the operations FR-CLI-005 gives the CLI, plus the reads and options the functional specification requires of the WEB API and the CLI only (FR-VIEW-028, FR-KBN-027, FR-KBN-028). WEBSITE-only operations (FR-CLI-006, FR-AUTH-045, FR-IDN-007) are WEBSITE routes, not API resources. | FR-AUTH-024 holds by construction: no token can reach an excluded operation. | B (API-only reads and options: P, rmp #206) |
+| W5 | `/api/v1` contains exactly the operations FR-CLI-005 gives the CLI, plus the reads, options and operations the functional specification or the user requires of the WEB API and the CLI only (FR-VIEW-028, FR-KBN-027, FR-KBN-028; bulk assignment, W11). WEBSITE-only operations (FR-CLI-006, FR-AUTH-045, FR-IDN-007) are WEBSITE routes, not API resources. | FR-AUTH-024 holds by construction: no token can reach an excluded operation. | B (API-only reads and options: P, rmp #206; bulk assignment API and CLI only: U, 2026-12-07) |
 | W6 | Projects are addressed by name in paths. | Names are unique and immutable (FR-PRJ-006, FR-PRJ-007) and are what agents know. | B |
 | W7 | The WEBSITE routes mirror the `/api/v1` resource paths without the prefix, plus the WEBSITE-only routes, as listed in [WEBSITE routes](#website-routes): pages for lists and details, create and edit forms as htmx fragments at `…/new` and `…/{id}/edit`, home `/` = the current project's Overview, else the project list page ([WEBSITE routes](#website-routes)). The administrator user search (FR-ACC-021) is WEBSITE-only. | One path per resource for both interfaces; W5 keeps the WEBSITE-only operations out of `/api/v1`. | U (2026-12-01; home: FR-PRJ-017, B, coordinator, 2026-12-03) |
 | W8 | `/api/v1` success statuses: a `POST` that creates a resource returns 201 with the JSON body and a `Location` header holding the new resource's `/api/v1` path (for example `/api/v1/projects/{p}/workitems/{id}`); any other operation that returns data returns 200, the card move included (W12); an operation that returns nothing (every `DELETE`, the blocking-link `PUT` and `DELETE`, the column order) returns 204 with no body. | One rule per class of operation. On a 204 the CLI still prints one JSON value ([cli.md](cli.md#output)). | U (2026-12-02; card move 200: P, rmp #206, FR-KBN-028) |
@@ -317,7 +317,7 @@ W10. `GET /api/v1/projects/{p}/workitems`. The WEBSITE route keeps its parameter
 - Every given filter applies (FR-VIEW-033); pagination ([Pagination](#pagination)) runs over the filtered rows, by id.
 - A scalar parameter given twice (`title`, `state`, `sprint`, `release`, `parent`, `after`, `limit`, `order`) is 400 `INVALID_REQUEST`, as any parameter that does not parse.
 - Query parsing: `axum` `Query` does not take repeated keys; `axum_extra::extract::Query` (feature `query`, deserializer `serde_html_form`) collects them into a `Vec` [S154]. `planner-web` enables the `query` feature of its existing `axum-extra` 0.12.6 dependency; `serde_html_form` is `MIT` [S154], which O8 allows.
-- Collation: `utf8mb4_uca1400_nopad_as_ci` is accent-sensitive (`_as`) and case-insensitive (`_ci`) [S6]. A UCA `_ci` comparison may also equate other tertiary differences, such as full-width and normal-width letters, as D5's `_ai_ci` collation does [S22]; that and the matching of the FR-VIEW-031 examples are **unverified** (TOQ-053).
+- Collation: `utf8mb4_uca1400_nopad_as_ci` is accent-sensitive (`_as`) and case-insensitive (`_ci`) [S6]. A UCA `_ci` comparison may also equate other tertiary differences, such as full-width and normal-width letters, as D5's `_ai_ci` collation does [S22]; such equalities are accepted, as for Sprint, Release and board names (U, 2026-12-07, TOQ-053). That the collation matches the FR-VIEW-031 examples is **unverified** (TOQ-054).
 - Cost: a leading `%` prevents index use, so the title filter scans the rows the other filters select; at most 10,000 Work Items per project (NFR-PERF-005); lists have no latency target (NFR-PERF-004). No index added.
 
 ### Bulk assignment
@@ -351,7 +351,7 @@ Reasons, in order of precedence:
 | 3, unassign | `SPR_NOT_ASSIGNED` / `REL_NOT_ASSIGNED` | FR-SPR-026 / FR-REL-023 | not assigned to `{id}` |
 | 4, unassign | `SPR_ASSIGNMENT_FROZEN` / `REL_ASSIGNMENT_FROZEN` | FR-SPR-020 / FR-REL-015 | `{id}` is closed / released |
 
-An item already in the target of an assign is accepted unchanged whatever the target's state (FR-SPR-025, FR-REL-022). The WEBSITE route map has no bulk route: whether the WEBSITE offers bulk assignment is not stated by FR-SPR-025 or FR-REL-022 and was put to the user on 2026-12-07.
+An item already in the target of an assign is accepted unchanged whatever the target's state (FR-SPR-025, FR-REL-022). Bulk assignment is offered by the WEB API and the CLI only; the WEBSITE route map has no bulk route (U, 2026-12-07).
 
 ### Audit entries
 
@@ -359,7 +359,7 @@ W14. Items of `GET /api/v1/projects/{p}/audit` and of the WEBSITE audit pages' b
 
 | `changes` | Content |
 |-----------|---------|
-| `action` `create` or `delete` | `null` (FR-AUD-017) |
+| `action` `create` or `delete`, or a `modify` entry written before the migration | `null` (FR-AUD-017; TOQ-051, U, 2026-12-07) |
 | `action` `modify` | Array of change objects, one per changed field, in the field order of the table below (FR-AUD-017) |
 
 | Change object | Members |
@@ -384,7 +384,7 @@ Fields per entity, in their order; *name only* marks the long-text fields of FR-
 | central | `role` | `role` |
 | central | `token` | `revoked` (`false` → `true`) |
 
-System-set fields that an operation changes are listed like the others (`closeddt` on close and reopen, `editeddt` on a comment edit). A consequence entry (FR-AUD-014) lists what changed on its object: for example a child of a deleted Work Item, `parent` → `null`; a Work Item that lost a deleted tag, `tags`. Capture: [domain-model.md](domain-model.md#change-capture). Storage: the same array as JSON text ([database-schema.md](database-schema.md#decisions) D31). Open: the `changes` of a `modify` entry written before the migration (TOQ-051), and an operation that changes no field (TOQ-052).
+System-set fields that an operation changes are listed like the others (`closeddt` on close and reopen, `editeddt` on a comment edit). A consequence entry (FR-AUD-014) lists what changed on its object: for example a child of a deleted Work Item, `parent` → `null`; a Work Item that lost a deleted tag, `tags`. Capture: [domain-model.md](domain-model.md#change-capture). Storage: the same array as JSON text ([database-schema.md](database-schema.md#decisions) D31). A `modify` entry written before the migration ([database-schema.md](database-schema.md#central-migration-3-ms_dates_audit_changes)) has `changes` `null`, its column being NULL (U, 2026-12-07, TOQ-051). An operation whose capture finds no changed field on an object writes no `modify` entry for it (U, 2026-12-07, TOQ-052).
 
 ## CLI login endpoints
 
@@ -550,6 +550,8 @@ Tag colour: the tag create and edit forms edit `color` (FR-TAG-002, FR-TAG-013) 
 | Edit (`PATCH …/tags/{id}`) | `color` cleared, as `null` clears it in a `PATCH` ([Representation](#representation)) | `color` = the well's value |
 
 The well carries no `alpha` and no `colorspace` attribute, so it submits `#` and six lower-case hexadecimal digits [S111], which FR-TAG-013 accepts and FR-TAG-015 compares case-insensitively. Choosing a colour while "No colour" is checked saves no colour.
+
+Start date-time on the Work Item edit form (FR-WI-026, FR-PLT-008; U, 2026-12-07, TOQ-050): the form carries, besides the `starteddt` control (seconds, [architecture.md](architecture.md#date-times-and-audit-changes)), a hidden field `starteddt_stored` holding the stored value in the W15 form (`YYYY-MM-DDTHH:MM:SS.sssZ`), empty when the Work Item has none. The presentation layer (P6) maps the pair before calling the business layer, with no script: when `starteddt_stored` is non-empty and the submitted `starteddt` equals it truncated to the second, it sends `starteddt_stored` as the value, so the milliseconds stay and the change capture finds no change (FR-AUD-017); otherwise it sends the submitted value. `starteddt_stored` is not a member of the business input and is ignored on create forms. A `starteddt_stored` that does not parse in the W15 form is refused with 400 `INVALID_REQUEST`, without calling the business layer.
 
 Creating a blocking link: the form carries the URL template of `PUT /projects/{p}/workitems/{id}/blocks/{blocked_id}` in a `data-*` attribute; `planner.js` substitutes the typed Work Item id (as `{id}` when the Work Item shown is the blocked one, as `{blocked_id}` otherwise) and sends the `PUT` with the `X-CSRF-Token` header. The API path is kept. (U, 2026-12-01)
 
