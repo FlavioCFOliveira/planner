@@ -1,7 +1,7 @@
 ---
 title: Glossary
 status: draft
-last-reviewed: 2026-12-04
+last-reviewed: 2026-12-07
 related: [README.md]
 ---
 
@@ -29,6 +29,10 @@ The many-to-many relationship by which an open Issue prevents another Work Item,
 
 See Kanban board.
 
+### Bulk assignment
+
+A single, all-or-nothing operation that assigns several Work Items to one Sprint or one Release, or unassigns them from it. See [sprints.md](sprints.md#bulk-assignment) and [releases.md](releases.md#bulk-assignment).
+
 ### Card
 
 The representation of a Work Item on a Kanban board.
@@ -36,6 +40,10 @@ The representation of a Work Item on a Kanban board.
 ### Central database
 
 The database named `planner` that orchestrates the platform: projects, users, per-project permissions and the platform audit log. See [multi-project.md](multi-project.md).
+
+### Change details
+
+The `changes` of an audit log entry with `action` `modify`: the fields the operation changed, each with its previous and new value, or by name only for a long-text field. See [audit-log.md](audit-log.md#change-details).
 
 ### Child
 
@@ -120,6 +128,10 @@ A project view that arranges Work Items in columns, behaving like GitLab issue b
 ### Login code
 
 The value the WEBSITE displays, with a means to copy it, after the user authorises a login whose authorisation is not handed back automatically. It combines the code with the identification of the login it answers; it completes at most one login and is valid for 10 minutes. The user pastes it on the standard input of `planner auth login`, or gives it to a separate invocation of the CLI. See [cli-authentication.md](cli-authentication.md#login).
+
+### Long-text field
+
+A field whose value an audit log entry does not record, only its name, when it changes; the list is in FR-AUD-019. See [audit-log.md](audit-log.md#change-details).
 
 ### Open
 
