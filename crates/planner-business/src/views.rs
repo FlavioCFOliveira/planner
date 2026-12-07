@@ -23,9 +23,8 @@ use planner_data::repositories::{TagFilter, WorkItemFilter, WorkItemOutline};
 use planner_data::source::IDataSource;
 use planner_domain::entities::{Release, Sprint, WorkItem};
 use planner_domain::enums::WorkItemKind;
-use planner_domain::ids::{ReleaseId, SprintId, WorkItemId};
+use planner_domain::ids::{ReleaseId, SprintId};
 use planner_domain::time::{UtcDate, UtcDateTimeMs};
-use planner_domain::values::Title;
 use time::Date;
 
 use crate::internal::calls;
@@ -89,9 +88,9 @@ where
             .await
             .map_err(from_op)?;
         Ok(gantt_view(
-            &items,
-            &sprints,
-            &releases,
+            items,
+            sprints,
+            releases,
             self.deps.clock.today(),
         ))
     }
@@ -189,11 +188,11 @@ impl Bar {
     }
 }
 
-/// A Gantt row in dates, before the axis is known (business-outputs.md, Gantt view model).
-#[derive(Debug)]
+/// The marks of one Gantt row in dates, before the axis is known (business-outputs.md, Gantt
+/// view model). Plain dates only: it is computed twice per Work Item (extent, then output)
+/// rather than kept in an intermediate collection.
+#[derive(Debug, Clone, Copy)]
 struct RowDates {
-    wiid: WorkItemId,
-    title: Title,
     plan: Option<Bar>,
     plan_marker: Option<Date>,
     /// The history bar and whether the Work Item is open.
@@ -202,7 +201,7 @@ struct RowDates {
 }
 
 impl RowDates {
-    /// The row of `item`, `today` being the current UTC date (FR-VIEW-004, FR-VIEW-005,
+    /// The marks of `item`, `today` being the current UTC date (FR-VIEW-004, FR-VIEW-005,
     /// FR-VIEW-011…014).
     fn of(item: &WorkItem, today: Date) -> Self {
         let (plan, plan_marker) = match (item.planstart, item.planend) {
@@ -218,8 +217,6 @@ impl RowDates {
             (None, None) => (None, None),
         };
         Self {
-            wiid: item.id,
-            title: item.title.clone(),
             plan,
             plan_marker,
             history,
@@ -236,7 +233,7 @@ impl RowDates {
     }
 
     /// Every date the row draws.
-    fn dates(&self) -> impl Iterator<Item = Date> {
+    fn dates(self) -> impl Iterator<Item = Date> {
         let bar = |b: Bar| [b.start, b.end];
         self.plan
             .map(bar)
@@ -266,18 +263,27 @@ impl Extent {
     }
 }
 
+/// The months since the start of year 0 up to the month of `date`, a count that grows by one
+/// from each month to the next.
+fn month_number(date: Date) -> i32 {
+    date.year() * 12 + i32::from(u8::from(date.month()))
+}
+
 /// The axis over `first ..= last`: its start, its length in days and the first day of every
-/// month within it (FR-VIEW-016).
+/// month within it (FR-VIEW-016). The labels are allocated once, at their exact count.
 fn axis(first: Date, last: Date) -> GanttAxis {
     let start = first.to_julian_day();
     let end = last.to_julian_day();
+    // The first month that starts on or after `first`, through the month of `last`.
+    let first_month = month_number(first) + i32::from(first.day() != 1);
+    let count = usize::try_from(month_number(last) - first_month + 1).unwrap_or(0);
     // The first day of the month that starts on or after `first`.
     let mut month = if first.day() == 1 {
         start
     } else {
         start - i32::from(first.day() - 1) + i32::from(first.month().length(first.year()))
     };
-    let mut month_labels = Vec::new();
+    let mut month_labels = Vec::with_capacity(count);
     while month <= end {
         let Ok(date) = Date::from_julian_day(month) else {
             break;
@@ -288,6 +294,7 @@ fn axis(first: Date, last: Date) -> GanttAxis {
         });
         month += i32::from(date.month().length(date.year()));
     }
+    debug_assert_eq!(month_labels.len(), count, "one label per month start");
     GanttAxis {
         start: UtcDate::new(first),
         days: end.abs_diff(start) + 1,
@@ -295,41 +302,53 @@ fn axis(first: Date, last: Date) -> GanttAxis {
     }
 }
 
+/// The dates a Release draws: `plandt`, then `releaseddt` (FR-VIEW-008, FR-VIEW-009).
+fn release_dates(release: &Release) -> impl Iterator<Item = Date> {
+    release
+        .plandt()
+        .into_iter()
+        .chain(release.releaseddt())
+        .map(UtcDate::get)
+}
+
 /// The Gantt view model of the Work Items selected by the filters, every Sprint and every
 /// Release, `today` being the current UTC date from the business clock (business-outputs.md,
 /// Gantt view model; FR-VIEW-003…018). Every position is a whole number of days from the axis
-/// start, computed with integer arithmetic on Julian day numbers.
-fn gantt_view(
-    items: &[WorkItem],
-    sprints: &[Sprint],
-    releases: &[Release],
+/// start, computed with integer arithmetic on Julian day numbers; no floating point.
+///
+/// The inputs are taken by value so that each label (`title`, `name`) moves into the output
+/// instead of being copied. A first pass over the inputs finds the axis and counts the drawn
+/// rows and Releases without allocating; each output collection (rows, Sprint bands, Release
+/// markers, month labels) is then allocated once, at its exact length: at most four
+/// allocations whatever the number of Work Items.
+#[must_use]
+pub fn gantt_view(
+    items: Vec<WorkItem>,
+    sprints: Vec<Sprint>,
+    releases: Vec<Release>,
     today: UtcDate,
 ) -> GanttView {
     let today = today.get();
-    let mut rows: Vec<RowDates> = items
-        .iter()
-        .map(|item| RowDates::of(item, today))
-        .filter(RowDates::is_drawn)
-        .collect();
-    rows.sort_by_key(|r| r.wiid);
-    let releases: Vec<&Release> = releases
-        .iter()
-        .filter(|r| r.plandt().is_some() || r.releaseddt().is_some())
-        .collect();
-
     let mut extent = Extent::default();
-    for date in rows.iter().flat_map(RowDates::dates) {
-        extent.include(date);
+    let mut drawn_rows = 0_usize;
+    for item in &items {
+        let dates = RowDates::of(item, today);
+        if dates.is_drawn() {
+            drawn_rows += 1;
+            dates.dates().for_each(|date| extent.include(date));
+        }
     }
-    for sprint in sprints {
+    for sprint in &sprints {
         extent.include(sprint.startdt().get());
         extent.include(sprint.enddt().get());
     }
-    for date in releases
-        .iter()
-        .flat_map(|r| r.plandt().into_iter().chain(r.releaseddt()))
-    {
-        extent.include(date.get());
+    let mut drawn_releases = 0_usize;
+    for release in &releases {
+        let mut dates = release_dates(release).peekable();
+        if dates.peek().is_some() {
+            drawn_releases += 1;
+            dates.for_each(|date| extent.include(date));
+        }
     }
     // Nothing drawn: no row, no Sprint and no Release (FR-VIEW-018).
     let Extent(Some((first, last))) = extent else {
@@ -351,39 +370,53 @@ fn gantt_view(
             inverted: bar.start > bar.end,
         }
     };
-    GanttView {
-        axis: Some(axis(first, last)),
-        rows: rows
-            .into_iter()
-            .map(|row| GanttRow {
-                wiid: row.wiid,
-                title: row.title,
-                plan: row.plan.map(span),
-                plan_marker: row.plan_marker.map(offset),
-                history: row.history.map(|(bar, open)| GanttHistory {
+
+    let mut rows = Vec::with_capacity(drawn_rows);
+    for item in items {
+        let dates = RowDates::of(&item, today);
+        if dates.is_drawn() {
+            rows.push(GanttRow {
+                wiid: item.id,
+                plan: dates.plan.map(span),
+                plan_marker: dates.plan_marker.map(offset),
+                history: dates.history.map(|(bar, open)| GanttHistory {
                     span: span(bar),
                     open,
                 }),
-                close_marker: row.close_marker.map(offset),
-            })
-            .collect(),
-        sprints: sprints
-            .iter()
-            .map(|s| GanttSprint {
-                id: s.id,
-                name: s.name().clone(),
-                span: span(Bar::new(s.startdt().get(), s.enddt().get())),
-            })
-            .collect(),
-        releases: releases
-            .into_iter()
-            .map(|r| GanttRelease {
-                id: r.id,
-                name: r.name().clone(),
-                planned: r.plandt().map(|d| offset(d.get())),
-                released: r.releaseddt().map(|d| offset(d.get())),
-            })
-            .collect(),
+                close_marker: dates.close_marker.map(offset),
+                title: item.title,
+            });
+        }
+    }
+    // By ascending id (business-outputs.md); in place, the ids being unique.
+    rows.sort_unstable_by_key(|row| row.wiid);
+
+    let mut bands = Vec::with_capacity(sprints.len());
+    for sprint in sprints {
+        bands.push(GanttSprint {
+            id: sprint.id,
+            span: span(Bar::new(sprint.startdt().get(), sprint.enddt().get())),
+            name: sprint.into_name(),
+        });
+    }
+
+    let mut markers = Vec::with_capacity(drawn_releases);
+    for release in releases {
+        if release.plandt().is_some() || release.releaseddt().is_some() {
+            markers.push(GanttRelease {
+                id: release.id,
+                planned: release.plandt().map(|d| offset(d.get())),
+                released: release.releaseddt().map(|d| offset(d.get())),
+                name: release.into_name(),
+            });
+        }
+    }
+
+    GanttView {
+        axis: Some(axis(first, last)),
+        rows,
+        sprints: bands,
+        releases: markers,
     }
 }
 

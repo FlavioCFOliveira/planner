@@ -946,6 +946,13 @@ impl Sprint {
         &self.name
     }
 
+    /// The name (FR-SPR-024), taken out of the consumed entity: a label moved into an output
+    /// instead of copied (the Gantt view model, business-outputs.md).
+    #[must_use]
+    pub fn into_name(self) -> Name200 {
+        self.name
+    }
+
     /// The goal.
     #[must_use]
     pub const fn goal(&self) -> Option<&LongText> {
@@ -1112,6 +1119,13 @@ impl Release {
     #[must_use]
     pub const fn name(&self) -> &Name200 {
         &self.name
+    }
+
+    /// The name (FR-REL-021), taken out of the consumed entity: a label moved into an output
+    /// instead of copied (the Gantt view model, business-outputs.md).
+    #[must_use]
+    pub fn into_name(self) -> Name200 {
+        self.name
     }
 
     /// The description; column `description`.
