@@ -24,7 +24,8 @@
 //!    refusal elsewhere ([`website_general_limit`]);
 //! 5. P5, the 30 s request timer ([`request_timer`]), answered by the interface;
 //! 6. `/api/v1` only: the token authentication ([`token_auth`], P3, P6), then the token bucket
-//!    ([`token_limit`]);
+//!    ([`token_limit`]); `POST /api/v1/oauth/token` alone has no bearer credential and runs its
+//!    own P3 and buckets ([`crate::api::oauth`]);
 //!
 //! and on the WEBSITE, `/static`, `/health` and `/ready` the SE7 `Content-Security-Policy`
 //! header on every response, including axum's own rejections
@@ -43,6 +44,7 @@ use planner_business_contracts::services::registry::IServices;
 
 use crate::api;
 use crate::api::auth::{TokenAuthState, token_auth};
+use crate::api::oauth::{self, OAuthState};
 use crate::assets;
 use crate::error::{ApiError, PresentationCode, request_id_in};
 use crate::http::p1_client_address::{ClientInfo, TrustedProxies, client_info};
@@ -94,6 +96,17 @@ pub fn router<S: IServices>(services: Arc<S>, config: WebConfig) -> Router {
         .layer(from_fn_with_state(Arc::clone(&limits), general_limit))
         .with_state(Arc::clone(&services));
 
+    let oauth = oauth::routes::<S>()
+        .layer(from_fn_with_state(
+            api_answer as RefusalAnswer,
+            request_timer,
+        ))
+        .layer(from_fn_with_state(Arc::clone(&limits), general_limit))
+        .with_state(OAuthState {
+            services: Arc::clone(&services),
+            limits: Arc::clone(&limits),
+        });
+
     let website = website::routes::<S>()
         .layer(from_fn_with_state(
             website_answer as RefusalAnswer,
@@ -123,6 +136,7 @@ pub fn router<S: IServices>(services: Arc<S>, config: WebConfig) -> Router {
 
     Router::new()
         .merge(api)
+        .merge(oauth)
         .merge(website)
         .merge(infrastructure)
         .layer(DefaultBodyLimit::max(DEFAULT_BODY_LIMIT))
@@ -177,7 +191,7 @@ pub async fn content_security_policy(request: Request, next: Next) -> Response {
 mod tests {
     /// The source of every `/api/v1` route module, which registers its routes with
     /// `.route("<path>", <method>(…)…)`.
-    const API_MODULES: [&str; 9] = [
+    const API_MODULES: [&str; 10] = [
         include_str!("api/projects.rs"),
         include_str!("api/users.rs"),
         include_str!("api/work_items.rs"),
@@ -187,6 +201,7 @@ mod tests {
         include_str!("api/releases.rs"),
         include_str!("api/boards.rs"),
         include_str!("api/views.rs"),
+        include_str!("api/me.rs"),
     ];
 
     /// The `(method, path)` pairs registered in `source`, the path relative to `/api/v1`.
@@ -231,11 +246,13 @@ mod tests {
     #[test]
     fn api_v1_holds_no_w5_exclusion() {
         let routes: Vec<(String, String)> = API_MODULES.iter().flat_map(|s| routes(s)).collect();
-        // The resource map of web-api.md: 31 paths, 54 path–method pairs.
-        assert_eq!(routes.len(), 54, "{routes:#?}");
+        // The resource map of web-api.md: 37 paths, 60 path–method pairs (the four bulk
+        // assignment paths of W11 included), besides `POST /oauth/token`, registered by
+        // `api/oauth.rs` outside the token authentication.
+        assert_eq!(routes.len(), 60, "{routes:#?}");
         for (method, path) in &routes {
             let excluded =
-                // FR-AUTH-017: tokens; FR-IDN-007: profile edit; FR-ACC-007…021: administration,
+                // FR-AUTH-045: tokens; FR-IDN-007: profile edit; FR-ACC-007…021: administration,
                 // the administrator search and the central audit log.
                 ["/tokens", "/profile", "/admin", "/auth", "/audit", "/user-search"]
                     .iter()

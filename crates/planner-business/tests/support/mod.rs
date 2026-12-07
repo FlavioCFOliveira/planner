@@ -42,26 +42,26 @@ use planner_data::photo_store::{IPhotoStore, PhotoFile, PhotoFileName};
 use planner_data::provisioner::IProjectProvisioner;
 use planner_data::repositories::{CentralAuditLogFilter, ProjectAuditLogFilter};
 use planner_domain::entities::{
-    AuditEntry, NewProject, NewProjectRole, NewToken, NewUser, Project, Session, TokenGrant, User,
+    AuditEntry, NewProject, NewProjectRole, NewToken, NewUser, Project, Session, User,
 };
 use planner_domain::enums::{
-    AuditAction, PlatformAuditEntity, ProjectAuditEntity, ProjectState, Role, TokenLevel,
+    AuditAction, PlatformAuditEntity, ProjectAuditEntity, ProjectState, Role, TokenKind,
 };
 use planner_domain::ids::{ProjectId, TokenId, UserId};
-use planner_domain::time::UtcDateTime;
+use planner_domain::time::{UtcDateTime, UtcDateTimeMs};
 use planner_domain::values::{
-    CliDeviceId, ExpiryDays, IdpSubject, Name200, PhotoKey, ProjectName, SessionIdHash,
-    TokenSecretHash,
+    CliDeviceId, CredentialHash, IdpSubject, Name200, PhotoKey, ProjectName, SessionIdHash,
 };
 use planner_testkit::ControlledClock;
 use planner_testkit::fakes::{
-    FakeBackend, FakeBlockingRepository, FakeBoardCardRepository, FakeBoardColumnRepository,
-    FakeBoardRepository, FakeCentralAuditLogRepository, FakeCommentRepository, FakeData,
-    FakeDataSource, FakeInstanceGuard, FakePhotoStore, FakeProjectAuditLogRepository,
-    FakeProjectProvisioner, FakeProjectRepository, FakeProjectRoleRepository,
-    FakeProjectSettingsRepository, FakeReleaseRepository, FakeSchemaMigrator,
-    FakeSessionRepository, FakeSprintRepository, FakeTagRepository, FakeTokenGrantRepository,
-    FakeTokenRepository, FakeUserRepository, FakeWorkItemRepository, FakeWorkItemTagRepository,
+    FakeAuthCodeRepository, FakeBackend, FakeBlockingRepository, FakeBoardCardRepository,
+    FakeBoardColumnRepository, FakeBoardRepository, FakeCentralAuditLogRepository,
+    FakeCommentRepository, FakeData, FakeDataSource, FakeInstanceGuard, FakePhotoStore,
+    FakeProjectAuditLogRepository, FakeProjectProvisioner, FakeProjectRepository,
+    FakeProjectRoleRepository, FakeProjectSettingsRepository, FakeRefreshCredentialRepository,
+    FakeReleaseRepository, FakeSchemaMigrator, FakeSessionRepository, FakeSprintRepository,
+    FakeTagRepository, FakeTokenRepository, FakeUserRepository, FakeWorkItemRepository,
+    FakeWorkItemTagRepository,
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -74,8 +74,8 @@ use planner_testkit::fakes::{
 pub struct TestClock(pub ControlledClock);
 
 impl IClock for TestClock {
-    fn now(&self) -> UtcDateTime {
-        self.0.now()
+    fn now(&self) -> UtcDateTimeMs {
+        self.0.now_ms()
     }
 }
 
@@ -83,6 +83,12 @@ impl IClock for TestClock {
 pub fn at(text: &str) -> UtcDateTime {
     planner_business::internal::input::parse_date_time(text)
         .unwrap_or_else(|| panic!("bad date-time {text}"))
+}
+
+/// `YYYY-MM-DDTHH:MM:SS` as a millisecond instant (no fraction): the form of the audit
+/// `createddt` and the Work Item state dates (DM8).
+pub fn at_ms(text: &str) -> UtcDateTimeMs {
+    UtcDateTimeMs::from_millis(at(text).get()).expect("a whole-second instant")
 }
 
 /// The instant every test starts at.
@@ -239,7 +245,8 @@ pub type Central = CentralRepositories<
     FakeProjectRepository,
     FakeProjectRoleRepository,
     FakeTokenRepository,
-    FakeTokenGrantRepository,
+    FakeRefreshCredentialRepository,
+    FakeAuthCodeRepository,
     FakeSessionRepository,
     FakeCentralAuditLogRepository,
 >;
@@ -296,6 +303,9 @@ pub type Maintenance = MaintenanceService<
 /// The idle and absolute session timeouts of the tests (security.md SE2 defaults: 8 h, 7 d).
 pub const IDLE: Duration = Duration::from_hours(8);
 pub const ABSOLUTE: Duration = Duration::from_hours(7 * 24);
+/// The origin of `PLANNER_PUBLIC_URL` of the tests; the pasted-code redirect URI is
+/// `<origin>/oauth/code` (security.md SE9).
+pub const PUBLIC_ORIGIN: &str = "https://planner.test";
 /// The `sub` of the first administrator (FR-ACC-012).
 pub const FIRST_ADMIN_SUB: &str = "first-admin-sub";
 
@@ -309,7 +319,8 @@ pub struct World {
     pub projects: FakeProjectRepository,
     pub roles: FakeProjectRoleRepository,
     pub tokens: FakeTokenRepository,
-    pub grants: FakeTokenGrantRepository,
+    pub refresh: FakeRefreshCredentialRepository,
+    pub codes: FakeAuthCodeRepository,
     pub sessions: FakeSessionRepository,
     pub central_audit: FakeCentralAuditLogRepository,
     pub settings: FakeProjectSettingsRepository,
@@ -367,7 +378,8 @@ impl World {
             projects: FakeProjectRepository::new(&data),
             roles: FakeProjectRoleRepository::new(&data),
             tokens: FakeTokenRepository::new(&data),
-            grants: FakeTokenGrantRepository::new(&data),
+            refresh: FakeRefreshCredentialRepository::new(&data),
+            codes: FakeAuthCodeRepository::new(&data),
             sessions: FakeSessionRepository::new(&data),
             central_audit: FakeCentralAuditLogRepository::new(&data),
             settings: FakeProjectSettingsRepository::new(&data),
@@ -402,7 +414,8 @@ impl World {
             self.projects.clone(),
             self.roles.clone(),
             self.tokens.clone(),
-            self.grants.clone(),
+            self.refresh.clone(),
+            self.codes.clone(),
             self.sessions.clone(),
             self.central_audit.clone(),
         ))
@@ -463,7 +476,14 @@ impl World {
     }
 
     pub fn authentication(&self) -> Authentication {
-        AuthenticationService::new(self.src(), self.clock(), self.central(), IDLE, ABSOLUTE)
+        AuthenticationService::new(
+            self.src(),
+            self.clock(),
+            self.central(),
+            IDLE,
+            ABSOLUTE,
+            PUBLIC_ORIGIN,
+        )
     }
 
     pub fn work_items_unit(&self) -> WorkItems {
@@ -645,35 +665,20 @@ impl World {
             .expect("create role");
     }
 
-    /// A token of `user` on device `dev` with `grants`, expiring after `days`.
-    pub async fn token(
-        &self,
-        user: UserId,
-        dev: &str,
-        days: u16,
-        grants: Vec<TokenGrant>,
-    ) -> TokenId {
-        let new = NewToken::issue(
+    /// A token of kind `login` of `user` on device `dev`, created now: its access credential
+    /// valid 8 h and the token 30 days (FR-AUTH-002, FR-AUTH-026). It carries no grant.
+    pub async fn token(&self, user: UserId, dev: &str) -> TokenId {
+        let new = NewToken::login(
             user,
-            TokenSecretHash::new(secret_hash(user, days)),
             device(dev),
+            CredentialHash::new(secret_hash(user)),
             self.clock.now(),
-            ExpiryDays::new(days).expect("valid expiry"),
-            grants,
         )
-        .expect("issue token");
-        let id = self
-            .tokens
+        .expect("token");
+        self.tokens
             .create(None, &CentralScope, &new)
             .await
-            .expect("create token");
-        for grant in new.grants(id) {
-            self.grants
-                .create(None, &CentralScope, &grant)
-                .await
-                .expect("create grant");
-        }
-        id
+            .expect("create token")
     }
 
     pub async fn session_row(&self, user: UserId, hash: [u8; 32]) -> SessionIdHash {
@@ -756,14 +761,14 @@ pub fn device(dev: &str) -> CliDeviceId {
     CliDeviceId::new(&format!("{short:0<24}")).expect("valid device")
 }
 
-/// A distinct token secret hash per seeded token.
-fn secret_hash(user: UserId, days: u16) -> [u8; 32] {
+/// A distinct access credential hash per seeded token.
+fn secret_hash(user: UserId) -> [u8; 32] {
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut hash = [0_u8; 32];
     hash[..4].copy_from_slice(&user.get().to_be_bytes());
-    hash[4..6].copy_from_slice(&days.to_be_bytes());
-    hash[6..10].copy_from_slice(&n.to_be_bytes());
+    hash[4..8].copy_from_slice(&n.to_be_bytes());
+    hash[31] = 0xA5;
     hash
 }
 
@@ -781,13 +786,9 @@ pub fn session(user: UserId) -> Caller {
     )
 }
 
-/// A token caller of `user` with token `token`, `grants`, on device `dev`.
-pub fn token_caller(user: UserId, token: TokenId, grants: Vec<TokenGrant>, dev: &str) -> Caller {
-    Caller::token(user, token, grants, device(dev))
-}
-
-pub fn grant(project: ProjectId, level: TokenLevel) -> TokenGrant {
-    TokenGrant { project, level }
+/// A token caller of `user` with the `login` token `token` on device `dev`.
+pub fn token_caller(user: UserId, token: TokenId, dev: &str) -> Caller {
+    Caller::token(user, token, TokenKind::Login, device(dev))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -995,11 +996,11 @@ impl Proj {
         session(self.outsider)
     }
 
-    /// A token caller of `user` with `level` on this project (token row stored).
-    pub async fn token_c(&self, user: UserId, level: TokenLevel) -> Caller {
-        let grants = vec![grant(self.id, level)];
-        let id = self.w.token(user, "dev-1", 30, grants.clone()).await;
-        token_caller(user, id, grants, "dev-1")
+    /// A token caller of `user` (token row stored): it has the user's role in this project
+    /// (FR-AUTH-008).
+    pub async fn token_c(&self, user: UserId) -> Caller {
+        let id = self.w.token(user, "dev-1").await;
+        token_caller(user, id, "dev-1")
     }
 
     pub async fn log(&self) -> Vec<AuditEntry<ProjectAuditEntity>> {

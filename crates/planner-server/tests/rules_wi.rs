@@ -40,7 +40,7 @@ use rules_support::{
     Env, PROJECT, assert_code, assert_field, assert_problem, json, keys, new_wi, today, within,
 };
 use serde_json::json;
-use support::{GrantLevel, Method};
+use support::Method;
 
 const KINDS: [&str; 8] = [
     "epic",
@@ -284,7 +284,10 @@ async fn uc_cls_001_fr_wi_007_008_fr_cls_007_008_close_and_reopen() {
     let closed = env.close(feature).await.expect("close the feature");
     let after = UtcDateTime::now();
     let closeddt = closed.item.closeddt().expect("closeddt set (FR-WI-007)");
-    assert!(within(closeddt, before, after), "{closeddt:?}");
+    assert!(
+        within(closeddt.to_whole_seconds(), before, after),
+        "{closeddt:?}"
+    );
     let entries = env.audit_after(since).await;
     assert_eq!(keys(&entries), [("modify", "workitem", feature)]);
     assert_eq!(entries[0].deviceid, "GUI");
@@ -844,7 +847,7 @@ async fn fr_wi_011_012_014_br_wi_018_dates_and_independent_assignments() {
 #[tokio::test(flavor = "multi_thread")]
 async fn fr_wi_013_patch_null_versus_omitted_over_http() {
     let env = Env::start().await;
-    let token = env.token(env.member.id, GrantLevel::ReadWrite).await;
+    let token = env.token(env.member.id).await;
     let client = env.server.client();
     let base = format!("/api/v1/projects/{PROJECT}/workitems");
 
@@ -882,7 +885,8 @@ async fn fr_wi_013_patch_null_versus_omitted_over_http() {
     assert_eq!(body["title"], "renamed");
     assert_eq!(body["planstart"], "2026-02-01");
     assert_eq!(body["planend"], "2026-02-03");
-    assert_eq!(body["starteddt"], "2026-02-01T08:00:00Z");
+    // W15: the FR-PLT-009 date-times carry three fractional digits.
+    assert_eq!(body["starteddt"], "2026-02-01T08:00:00.000Z");
 
     // `null` clears.
     let (status, body) = json(

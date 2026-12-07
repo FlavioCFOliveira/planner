@@ -10,20 +10,21 @@
 //! locking methods take `&mut B::Tx<'_>` and return rows in ascending primary key (R5).
 
 use planner_domain::entities::{
-    AuditEntry, Blocking, BlockingKey, Board, BoardCard, BoardCardKey, BoardColumn, Comment,
-    NewAuditEntry, NewBoard, NewBoardColumn, NewComment, NewProject, NewProjectRole, NewRelease,
-    NewSprint, NewTag, NewToken, NewTokenGrant, NewUser, NewWorkItem, Project, ProjectRole,
-    ProjectSettings, Release, Session, Sprint, Tag, Token, TokenGrant, TokenGrantKey, User,
-    WorkItem, WorkItemTag, WorkItemTagKey,
+    AuditEntry, AuthCode, Blocking, BlockingKey, Board, BoardCard, BoardCardKey, BoardColumn,
+    Comment, NewAuditEntry, NewAuthCode, NewBoard, NewBoardColumn, NewComment, NewProject,
+    NewProjectRole, NewRefreshCredential, NewRelease, NewSprint, NewTag, NewToken, NewUser,
+    NewWorkItem, Project, ProjectRole, ProjectSettings, RefreshCredential, Release, Session,
+    Sprint, Tag, Token, User, WorkItem, WorkItemTag, WorkItemTagKey,
 };
 use planner_domain::enums::{PlatformAuditEntity, ProjectAuditEntity, ProjectState, WorkItemKind};
 use planner_domain::ids::{
-    AuditEntryId, BoardColumnId, BoardId, CommentId, ProjectId, ProjectRoleId, ReleaseId, SprintId,
-    TagId, TokenId, UserId, WorkItemId,
+    AuditEntryId, BoardColumnId, BoardId, CommentId, ProjectId, ProjectRoleId, RefreshCredentialId,
+    ReleaseId, SprintId, TagId, TokenId, UserId, WorkItemId,
 };
 use planner_domain::time::UtcDateTime;
 use planner_domain::values::{
-    IdpSubject, PhotoKey, ProjectName, SessionIdHash, TagName, TagValue, Title, TokenSecretHash,
+    CliDeviceId, CredentialHash, IdpSubject, PhotoKey, ProjectName, SessionIdHash, TagName,
+    TagValue, Title,
 };
 
 use crate::backend::IDataBackend;
@@ -32,7 +33,7 @@ use crate::capabilities::{
     IUpdateRepository,
 };
 use crate::error::DataError;
-use crate::page::{LockMode, Page};
+use crate::page::{LockMode, Page, PageRequest};
 
 // =============================================================================================
 // Central database `planner`
@@ -193,69 +194,125 @@ pub struct TokenFilter {
     pub user: Option<UserId>,
 }
 
-/// Repository of `planner`.`tokens` (R C U). The entity is read with its grants; `create` and
-/// `update` write only the `tokens` row ([`ITokenGrantRepository`] writes the grants).
+/// Repository of `planner`.`tokens` (R C U). A token carries no grant (D29); `create` and
+/// `update` write only the `tokens` row ([`IRefreshCredentialRepository`] writes the refresh
+/// credentials of a `login` token).
 pub trait ITokenRepository<B: IDataBackend>:
     IRepository<Scope = CentralScope, Id = TokenId, Entity = Token, Filter = TokenFilter>
     + IReadRepository<B>
     + ICreateRepository<B, New = NewToken>
     + IUpdateRepository<B>
 {
-    /// The token with this `secret_hash` (`uq_tokens_secret_hash`).
-    fn find_by_secret_hash(
+    /// The token whose current access credential, or setup token, has this SHA-256
+    /// (`uq_tokens_access_hash`; security.md, Request authentication).
+    fn find_by_access_hash(
         &self,
         tx: Option<&mut B::Tx<'_>>,
-        secret_hash: &TokenSecretHash,
+        access_hash: &CredentialHash,
     ) -> impl Future<Output = Result<Option<Token>, DataError>> + Send;
 
-    /// Sets `revoked = 1` on the tokens of `user` not yet revoked and returns their ids in
-    /// ascending order (FR-IDN-012, FR-AUD-014). It locks those tokens (`SELECT … FOR UPDATE`)
-    /// before the `UPDATE`, so it takes the business layer's transaction, not optional, like the
-    /// locking reads (LA4, R5).
+    /// A keyset page of the active tokens of `user` at `now`: not revoked, `expiresdt` after
+    /// `now` (the token list, FR-AUTH-044). Refuses `limit` = 0 (LA19).
+    fn list_active_of_user(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        user: UserId,
+        now: UtcDateTime,
+        page: &PageRequest<TokenId>,
+    ) -> impl Future<Output = Result<Page<Token, TokenId>, DataError>> + Send;
+
+    /// The active tokens of kind `login` of `user` bound to `deviceid` at `now`, locked X, in
+    /// ascending id (FR-AUTH-048; security.md, Code exchange, step 3). The locking read goes
+    /// through `ix_tokens_user`, so it locks every token row of the user it visits.
+    fn lock_active_logins_on_device(
+        &self,
+        tx: &mut B::Tx<'_>,
+        user: UserId,
+        deviceid: &CliDeviceId,
+        now: UtcDateTime,
+    ) -> impl Future<Output = Result<Vec<Token>, DataError>> + Send;
+
+    /// Sets `revoked = 1` on the tokens of `user` not yet revoked and returns their ids and
+    /// devices, in ascending id (FR-IDN-012, FR-AUD-014, FR-AUD-016: each revocation is audited
+    /// with the token's `DEVICE-ID`). It locks those tokens (`SELECT … FOR UPDATE`) before the
+    /// `UPDATE`, so it takes the business layer's transaction, not optional, like the locking
+    /// reads (LA4, R5).
     fn revoke_all_of_user(
         &self,
         tx: &mut B::Tx<'_>,
         user: UserId,
-    ) -> impl Future<Output = Result<Vec<TokenId>, DataError>> + Send;
+    ) -> impl Future<Output = Result<Vec<(TokenId, CliDeviceId)>, DataError>> + Send;
 }
 
-// --- token_grants ----------------------------------------------------------------------------
+// --- refresh_credentials ---------------------------------------------------------------------
 
-/// Conditions of a `token_grants` list. The token is required, because the entity
-/// ([`TokenGrant`]) does not carry it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TokenGrantFilter {
-    /// Grants of this token.
-    pub token: TokenId,
+/// Conditions of a `refresh_credentials` list.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RefreshCredentialFilter {
+    /// Only the credentials of this token.
+    pub token: Option<TokenId>,
 }
 
-/// Repository of `planner`.`token_grants` (R C). Grants are fixed at issue (FR-AUTH-007); the
-/// business layer creates each one from `NewToken::grants` in the token's transaction.
-pub trait ITokenGrantRepository<B: IDataBackend>:
+/// Repository of `planner`.`refresh_credentials` (R C U D; D29, security.md Refresh). Every
+/// refresh credential of a `login` token, current (`replaced = 0`) and replaced, so that the
+/// reuse of a replaced one is recognised (FR-AUTH-053).
+pub trait IRefreshCredentialRepository<B: IDataBackend>:
     IRepository<
         Scope = CentralScope,
-        Id = TokenGrantKey,
-        Entity = TokenGrant,
-        Filter = TokenGrantFilter,
+        Id = RefreshCredentialId,
+        Entity = RefreshCredential,
+        Filter = RefreshCredentialFilter,
     > + IReadRepository<B>
-    + ICreateRepository<B, New = NewTokenGrant>
+    + ICreateRepository<B, New = NewRefreshCredential>
+    + IUpdateRepository<B>
+    + IDeleteRepository<B>
 {
-    /// The grants of `token`, in ascending project id.
-    fn list_by_token(
+    /// The credential with this SHA-256 (`uq_refresh_credentials_hash`), plain read.
+    fn find_by_secret_hash(
         &self,
         tx: Option<&mut B::Tx<'_>>,
-        token: TokenId,
-    ) -> impl Future<Output = Result<Vec<TokenGrant>, DataError>> + Send;
+        secret_hash: &CredentialHash,
+    ) -> impl Future<Output = Result<Option<RefreshCredential>, DataError>> + Send;
 
-    /// The tokens holding a grant on `project`, in ascending token id (FR-AUD-014), by a
-    /// locking read: the grants on `project` locked with `mode`, current whatever the
-    /// transaction's snapshot (data-integrity-and-concurrency.md L7).
-    fn lock_tokens_on_project(
+    /// Deletes the replaced credentials issued at or before `issued_until` (30 days old or
+    /// more) and returns the number of rows deleted (FR-AUTH-070; the hourly purge,
+    /// architecture.md Periodic tasks).
+    fn delete_replaced_until(
         &self,
-        tx: &mut B::Tx<'_>,
-        project: ProjectId,
-        mode: LockMode,
-    ) -> impl Future<Output = Result<Vec<TokenId>, DataError>> + Send;
+        tx: Option<&mut B::Tx<'_>>,
+        issued_until: UtcDateTime,
+    ) -> impl Future<Output = Result<u64, DataError>> + Send;
+}
+
+// --- auth_codes ------------------------------------------------------------------------------
+
+/// Conditions of an `auth_codes` list.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AuthCodeFilter {
+    /// Only the codes of this user.
+    pub user: Option<UserId>,
+}
+
+/// Repository of `planner`.`auth_codes` (R C U D; D29, security.md Consent, Code exchange).
+/// A login code is keyed by its SHA-256, supplied by the business layer (DM3).
+pub trait IAuthCodeRepository<B: IDataBackend>:
+    IRepository<
+        Scope = CentralScope,
+        Id = CredentialHash,
+        Entity = AuthCode,
+        Filter = AuthCodeFilter,
+    > + IReadRepository<B>
+    + ICreateRepository<B, New = NewAuthCode>
+    + IUpdateRepository<B>
+    + IDeleteRepository<B>
+{
+    /// Deletes the codes whose `expiresdt` is at or before `now` and returns the number of rows
+    /// deleted (FR-AUTH-052; the hourly purge, architecture.md Periodic tasks).
+    fn delete_expired(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        now: UtcDateTime,
+    ) -> impl Future<Output = Result<u64, DataError>> + Send;
 }
 
 // --- sessions --------------------------------------------------------------------------------
@@ -410,8 +467,9 @@ pub trait IReleaseRepository<B: IDataBackend>:
 
 // --- work_items ------------------------------------------------------------------------------
 
-/// Conditions of a `work_items` list (web-api.md Resource map, FR-VIEW-006). `parent` selects
-/// every child, open and closed, for `list_locked` in Work Item deletion.
+/// Conditions of a `work_items` list (web-api.md Resource map, Work Item list filters;
+/// FR-VIEW-006, FR-VIEW-028…033), combined by AND. `parent` alone selects every child, open
+/// and closed, for `list_locked` in Work Item deletion.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WorkItemFilter {
     /// Only Work Items assigned to this Sprint.
@@ -420,10 +478,22 @@ pub struct WorkItemFilter {
     pub release: Option<ReleaseId>,
     /// Only children of this Work Item.
     pub parent: Option<WorkItemId>,
-    /// Only Work Items of this kind.
-    pub kind: Option<WorkItemKind>,
-    /// Only open Work Items (`closeddt` NULL) when true; false selects open and closed ones.
-    pub open_only: bool,
+    /// Only Work Items of one of these kinds; empty drops the condition (FR-VIEW-030).
+    pub kinds: Vec<WorkItemKind>,
+    /// Only Work Items whose title contains this text, ignoring letter case but not diacritics
+    /// (FR-VIEW-031). The business layer trims it and never passes an empty text.
+    pub title: Option<String>,
+    /// Only open or only closed Work Items (FR-VIEW-032).
+    pub state: Option<WorkItemState>,
+}
+
+/// The state filter of a Work Item list (FR-VIEW-032).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum WorkItemState {
+    /// `closeddt` NULL.
+    Open,
+    /// `closeddt` set.
+    Closed,
 }
 
 /// One row of the Work Item outline, the only read of the Work Item tree
@@ -537,6 +607,18 @@ pub trait IBlockingRepository<B: IDataBackend>:
         mode: LockMode,
     ) -> impl Future<Output = Result<Vec<WorkItemId>, DataError>> + Send;
 
+    /// Every link where `wiid` is the blocker or the blocked one, by a locking read of the two
+    /// index ranges (`blockings` primary key prefix `blocker_id` and `ix_blockings_blocked`)
+    /// with `mode`, in ascending key: the exact `blocks` and `blocked_by` sets of `wiid` until
+    /// the commit (data-integrity-and-concurrency.md L8).
+    fn lock_links_of(
+        &self,
+        tx: &mut B::Tx<'_>,
+        project: &ProjectName,
+        wiid: WorkItemId,
+        mode: LockMode,
+    ) -> impl Future<Output = Result<Vec<Blocking>, DataError>> + Send;
+
     /// Whether `to` is reachable from `from` by following links from blocker to blocked
     /// (`WITH RECURSIVE`; FR-WI-023), by a locking read: every link followed is locked with
     /// `mode`, so the answer is current whatever the transaction's snapshot
@@ -613,6 +695,28 @@ pub trait IWorkItemTagRepository<B: IDataBackend>:
         project: &ProjectName,
         wiid: WorkItemId,
     ) -> impl Future<Output = Result<Vec<TagId>, DataError>> + Send;
+
+    /// The tag assignments of every Work Item of `wiids`, by a locking read of each one's
+    /// primary-key range (prefix `work_item_id`) with `mode`, in ascending (`work_item_id`,
+    /// `tag_id`): the exact tag sets of those Work Items until the commit
+    /// (data-integrity-and-concurrency.md L8). One statement.
+    fn lock_tags_of_work_items(
+        &self,
+        tx: &mut B::Tx<'_>,
+        project: &ProjectName,
+        wiids: &[WorkItemId],
+        mode: LockMode,
+    ) -> impl Future<Output = Result<Vec<WorkItemTag>, DataError>> + Send;
+
+    /// Every tag of every Work Item of `wiids`, each with its [`Tag`] row, in ascending
+    /// (`work_item_id`, `tag_id`): `work_item_tags` joined with `tags` in one statement (the
+    /// card page read, business-outputs.md Board read). Plain read.
+    fn list_tags_of_work_items(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        project: &ProjectName,
+        wiids: &[WorkItemId],
+    ) -> impl Future<Output = Result<Vec<(WorkItemId, Tag)>, DataError>> + Send;
 }
 
 // --- comments --------------------------------------------------------------------------------
@@ -777,10 +881,11 @@ pub trait IBoardCardRepository<B: IDataBackend>:
     ) -> impl Future<Output = Result<(), DataError>> + Send;
 
     /// At most `limit` cards of `column` matching `filter`, after the card of `after`, in
-    /// `(position, work_item_id)` order (`ix_board_cards_order`; web-api.md Board column pages).
-    /// `next` is the Work Item of the last card of a full page. Returns
-    /// [`DataError::NotFound`] when the card of `after` is not in the column. Refuses `limit` =
-    /// 0 (LA19).
+    /// `(position, work_item_id)` order (`ix_board_cards_order`; web-api.md Board column pages),
+    /// each with its Work Item: `board_cards` joined with `work_items` in one statement, the
+    /// cursor card included (business-outputs.md Board read, card page read). `next` is the
+    /// Work Item of the last card of a full page. Returns [`DataError::NotFound`] when the card
+    /// of `after` is not in the column. Refuses `limit` = 0 (LA19).
     fn page_after(
         &self,
         tx: Option<&mut B::Tx<'_>>,
@@ -789,7 +894,19 @@ pub trait IBoardCardRepository<B: IDataBackend>:
         filter: &BoardCardFilter,
         after: Option<WorkItemId>,
         limit: u16,
-    ) -> impl Future<Output = Result<Page<BoardCard, WorkItemId>, DataError>> + Send;
+    ) -> impl Future<Output = Result<Page<(BoardCard, WorkItem), WorkItemId>, DataError>> + Send;
+
+    /// The columns among `columns` that hold a card of `wiid`, by a locking read of the
+    /// Work Item's `board_cards` rows (`ix_board_cards_work_item`) with `mode`, in ascending
+    /// column id (the inferred source column of a move, FR-KBN-029, FR-KBN-030).
+    fn lock_columns_of_work_item(
+        &self,
+        tx: &mut B::Tx<'_>,
+        project: &ProjectName,
+        wiid: WorkItemId,
+        columns: &[BoardColumnId],
+        mode: LockMode,
+    ) -> impl Future<Output = Result<Vec<BoardColumnId>, DataError>> + Send;
 }
 
 // --- audit_log (project) ---------------------------------------------------------------------

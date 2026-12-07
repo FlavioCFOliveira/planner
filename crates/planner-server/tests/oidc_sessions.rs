@@ -134,8 +134,9 @@ fn location(response: &Response) -> String {
         .to_owned()
 }
 
-/// Asserts that `response` is a WEBSITE refusal with `status` and problem `code` (the error
-/// page shows the code, `<span class="code">`), and returns its `Set-Cookie` headers.
+/// Asserts that `response` is a WEBSITE refusal with `status` and problem `code`, and returns
+/// its `Set-Cookie` headers. The error page carries both on its alert as `data-status` and
+/// `data-code` and never shows the code (architecture.md Error display, A18).
 async fn assert_refusal(response: Response, status: StatusCode, code: &str) -> Vec<String> {
     let cookies: Vec<String> = response
         .headers()
@@ -146,10 +147,11 @@ async fn assert_refusal(response: Response, status: StatusCode, code: &str) -> V
     let actual = response.status();
     let body = response.text().await.expect("refusal body");
     assert_eq!(actual, status, "{body}");
-    assert!(
-        body.contains(&format!("<span class=\"code\">{code}</span>")),
-        "expected {code}: {body}"
+    let alert = format!(
+        "role=\"alert\" data-status=\"{}\" data-code=\"{code}\"",
+        status.as_u16()
     );
+    assert!(body.contains(&alert), "expected {alert}: {body}");
     cookies
 }
 

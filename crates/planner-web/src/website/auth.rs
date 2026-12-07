@@ -3,8 +3,8 @@
 //!
 //! | Route | Method | Response |
 //! |-------|--------|----------|
-//! | `/auth/login` | GET | 303 to the provider's authorization URL, setting the sealed pre-login cookie |
-//! | `/auth/callback` | GET | 303 to `/`, expiring the pre-login cookie and setting the session cookie |
+//! | `/auth/login` (`return`) | GET | 303 to the provider's authorization URL, setting the sealed pre-login cookie |
+//! | `/auth/callback` | GET | 303 to the kept `return` path or `/`, expiring the pre-login cookie and setting the session cookie |
 //! | `/auth/logout` | POST | 303 to `/`, expiring the session cookie |
 //!
 //! The presentation layer only seals and unseals the pre-login cookie and sets the cookie
@@ -63,9 +63,17 @@ impl<S: IServices> FromRequestParts<WebState<S>> for LoginBucket {
 async fn login<S: IServices>(
     _bucket: LoginBucket,
     State(state): State<WebState<S>>,
+    WebQuery(query): WebQuery,
     parts: Parts,
 ) -> Response {
-    match state.services.identity().login_start().await {
+    // The raw `return` value; the Identity unit keeps only a consent page path (FR-AUTH-031).
+    let return_to = query.get("return").map(str::to_owned);
+    match state
+        .services
+        .identity()
+        .login_start(return_to.as_deref())
+        .await
+    {
         Ok(LoginRedirect {
             authorization_url,
             prelogin,
@@ -104,12 +112,19 @@ async fn callback<S: IServices>(
         Ok(LoginSession {
             session_id,
             max_age,
-        }) => (
-            expire,
-            p8_cookies::session_cookie(session_id, max_age),
-            render::see_other(HeaderValue::from_static("/")),
-        )
-            .into_response(),
+            return_to,
+        }) => {
+            // The business layer kept only a relative consent page path (FR-AUTH-031).
+            let location = return_to
+                .and_then(|path| HeaderValue::try_from(path).ok())
+                .unwrap_or_else(|| HeaderValue::from_static("/"));
+            (
+                expire,
+                p8_cookies::session_cookie(session_id, max_age),
+                render::see_other(location),
+            )
+                .into_response()
+        }
         Err(error) => (expire, refused(error, &parts)).into_response(),
     }
 }

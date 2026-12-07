@@ -7,14 +7,17 @@ use std::sync::Arc;
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    BoardCardView, BoardColumnView, BoardPatch, BoardView, CardMoveInput, CardPageInput,
-    ColumnOrderInput, FilterInput, NewBoardInput, PageInput, ResultPage,
+    BoardCardView, BoardColumnSummary, BoardColumnView, BoardPatch, BoardSummary, BoardView,
+    CardMoveInput, CardPageInput, ColumnOrderInput, FilterInput, NewBoardInput, PageInput,
+    ResultPage, WorkItemDetail,
 };
-use planner_business_contracts::error::{BusinessError, Code, ErrorKind, FieldCode};
+use planner_business_contracts::error::{
+    BusinessError, Code, ErrorExtension, ErrorKind, FieldCode,
+};
 use planner_business_contracts::services::boards::IBoardService;
 use planner_data::backend::IDataBackend;
 use planner_data::error::DataError;
-use planner_data::page::{LockMode, Page, PageRequest};
+use planner_data::page::{LockMode, PageRequest};
 use planner_data::repositories::{BoardCardFilter, BoardFilter};
 use planner_data::source::IDataSource;
 use planner_domain::entities::{
@@ -26,6 +29,7 @@ use planner_domain::values::{Name200, ProjectName};
 
 use crate::internal::audit_writer::AuditWriter;
 use crate::internal::calls;
+use crate::internal::changes::{self, WorkItemChanges};
 use crate::internal::clock::IClock;
 use crate::internal::input::{DEFAULT_LIMIT, Fields, page_request, project_path};
 use crate::internal::permission::{EffectivePermission, Need};
@@ -35,8 +39,10 @@ use crate::internal::plumbing::project::{
 use crate::internal::refusal::{entity_refusal, from_op, internal, not_found};
 use crate::internal::repositories::{ICentralRepositories, IProjectRepositories};
 use crate::internal::tx_runner::OpError;
-use crate::internal::unit::{ProjectDeps, check_write, result_page, write_audit};
-use crate::work_items::{close_locked, lock_assigned, reopen_locked, work_item_not_found};
+use crate::internal::unit::{ProjectDeps, check_read_in, check_write, write_audit};
+use crate::work_items::{
+    close_locked, detail_in_tx, lock_assigned, reopen_locked, work_item_not_found,
+};
 
 /// The `Boards` unit (LA2 naming: `IBoardService` / `BoardService`), over the data source `D`,
 /// the clock `C`, the central repositories `R` and the project repositories `P`
@@ -210,104 +216,214 @@ where
         Ok((name, board, grant.permission))
     }
 
-    /// The tag `id`, from `cache` or read; `None` when it no longer exists.
-    async fn tag(
+    /// The [`BoardSummary`] of each of `boards`: the tag of each tag column read by id with
+    /// plain reads after the read permission check, each tag once (FR-KBN-027).
+    async fn summaries(
         &self,
-        project: &ProjectName,
-        id: TagId,
-        cache: &mut BTreeMap<TagId, Option<Tag>>,
-    ) -> Result<Option<Tag>, BusinessError> {
-        if let Some(tag) = cache.get(&id) {
-            return Ok(tag.clone());
-        }
-        let tag = tags::get::<B, P::Tags>(self.deps.project.tags(), None, project, &id)
-            .await
-            .map_err(from_op)?;
-        cache.insert(id, tag.clone());
-        Ok(tag)
-    }
-
-    /// The card views of a card page: each Work Item with every tag it carries (FR-KBN-005,
-    /// FR-KBN-019). A Work Item deleted since the page was read is left out.
-    async fn card_page(
-        &self,
-        project: &ProjectName,
-        page: Page<BoardCard, WorkItemId>,
-        cache: &mut BTreeMap<TagId, Option<Tag>>,
-    ) -> Result<ResultPage<BoardCardView, WorkItemId>, BusinessError> {
-        let repositories = &*self.deps.project;
-        let mut items = Vec::with_capacity(page.items.len());
-        for card in &page.items {
-            let Some(item) = work_items::get::<B, P::WorkItems>(
-                repositories.work_items(),
-                None,
-                project,
-                &card.wiid(),
-            )
-            .await
-            .map_err(from_op)?
-            else {
-                continue;
-            };
-            let tag_ids = calls::tags_of_work_item::<B, P::WorkItemTags>(
-                repositories.work_item_tags(),
-                project,
-                item.id,
-            )
-            .await
-            .map_err(from_op)?;
-            let mut item_tags = Vec::with_capacity(tag_ids.len());
-            for tag in tag_ids {
-                if let Some(tag) = self.tag(project, tag, cache).await? {
-                    item_tags.push(tag);
-                }
+        name: &ProjectName,
+        boards: Vec<Board>,
+    ) -> Result<Vec<BoardSummary>, BusinessError> {
+        let mut cache: BTreeMap<TagId, Option<Tag>> = BTreeMap::new();
+        let wanted: BTreeSet<TagId> = boards
+            .iter()
+            .flat_map(|b| b.columns().iter().filter_map(|c| c.kind.tag_id()))
+            .collect();
+        for tag in wanted {
+            if let std::collections::btree_map::Entry::Vacant(slot) = cache.entry(tag) {
+                let row = tags::get::<B, P::Tags>(self.deps.project.tags(), None, name, &tag)
+                    .await
+                    .map_err(from_op)?;
+                slot.insert(row);
             }
-            items.push(BoardCardView {
+        }
+        Ok(boards
+            .into_iter()
+            .map(|board| summary(board, &cache))
+            .collect())
+    }
+}
+
+/// The [`BoardSummary`] of `board`, its tag columns' tags taken from `tags` (FR-KBN-027).
+fn summary(board: Board, tags: &BTreeMap<TagId, Option<Tag>>) -> BoardSummary {
+    let columns = board
+        .columns()
+        .iter()
+        .map(|c| column_summary(c.id, c.kind, tags))
+        .collect();
+    BoardSummary {
+        id: board.id,
+        name: board.name,
+        columns,
+    }
+}
+
+/// The [`BoardColumnSummary`] of the column `id` of `kind` (FR-KBN-027, FR-KBN-030).
+fn column_summary(
+    id: BoardColumnId,
+    kind: BoardColumnKind,
+    tags: &BTreeMap<TagId, Option<Tag>>,
+) -> BoardColumnSummary {
+    BoardColumnSummary {
+        id,
+        kind,
+        tag: kind.tag_id().and_then(|t| tags.get(&t).cloned().flatten()),
+    }
+}
+
+/// One card page of `column` after `after`, at most `limit` cards, under `filter`, read in
+/// `tx` with two statements whatever its length (business-outputs.md Board read, card page
+/// read): the cards with their Work Items, then the tags of all the page's Work Items, grouped
+/// here in the page's order. `BOARD_CURSOR_STALE` when the card of `after` is no longer in the
+/// column (FR-KBN-015).
+async fn card_page<B, P>(
+    tx: &mut B::Tx<'_>,
+    repositories: &P,
+    name: &ProjectName,
+    (column, filter): (BoardColumnId, &BoardCardFilter),
+    request: &PageRequest<WorkItemId>,
+) -> Result<ResultPage<BoardCardView, WorkItemId>, OpError>
+where
+    B: IDataBackend,
+    P: IProjectRepositories<B>,
+{
+    let page = calls::page_after::<B, P::BoardCards>(
+        repositories.board_cards(),
+        Some(&mut *tx),
+        name,
+        (column, filter),
+        request.after,
+        request.limit,
+    )
+    .await;
+    let page = match page {
+        Ok(page) => page,
+        Err(DataError::NotFound) => {
+            return Err(BusinessError::new(
+                ErrorKind::Conflict,
+                Code::BoardCursorStale,
+                "The card of the cursor is no longer in the column; restart from the first page.",
+            )
+            .with_requirement("FR-KBN-015")
+            .into());
+        }
+        Err(error) => return Err(OpError::data(error, board_cards::TABLE)),
+    };
+    let wiids: Vec<WorkItemId> = page.items.iter().map(|(card, _)| card.wiid()).collect();
+    let mut by_item: BTreeMap<WorkItemId, Vec<Tag>> = BTreeMap::new();
+    for (wiid, tag) in calls::tags_with_rows::<B, P::WorkItemTags>(
+        repositories.work_item_tags(),
+        Some(&mut *tx),
+        name,
+        &wiids,
+    )
+    .await?
+    {
+        by_item.entry(wiid).or_default().push(tag);
+    }
+    Ok(ResultPage {
+        items: page
+            .items
+            .into_iter()
+            .map(|(_, item)| BoardCardView {
+                tags: by_item.remove(&item.id).unwrap_or_default(),
                 item,
-                tags: item_tags,
-            });
-        }
-        Ok(ResultPage {
-            items,
-            next: page.next,
-        })
-    }
+            })
+            .collect(),
+        next: page.next,
+    })
+}
 
-    /// One card page of `column` after `after`, at most `limit` cards, under `filter`
-    /// (web-api.md, Board column pages): `BOARD_CURSOR_STALE` when the card of `after` is no
-    /// longer in the column (FR-KBN-015).
-    async fn cards(
-        &self,
-        project: &ProjectName,
-        column: BoardColumnId,
-        filter: &BoardCardFilter,
-        request: &PageRequest<WorkItemId>,
-        cache: &mut BTreeMap<TagId, Option<Tag>>,
-    ) -> Result<ResultPage<BoardCardView, WorkItemId>, BusinessError> {
-        let page = calls::page_after::<B, P::BoardCards>(
-            self.deps.project.board_cards(),
-            project,
-            column,
-            filter,
-            request.after,
-            request.limit,
-        )
-        .await;
-        let page = match page {
-            Ok(page) => page,
-            Err(DataError::NotFound) => {
-                return Err(BusinessError::new(
-                    ErrorKind::Conflict,
-                    Code::BoardCursorStale,
-                    "The card of the cursor is no longer in the column; restart from the first \
-                     page.",
-                )
-                .with_requirement("FR-KBN-015"));
+/// The board read of `id` in `tx`, every statement on its one connection: the permission check,
+/// the board with its columns, each tag column's tag, and each column's first card page (two
+/// statements each). The statement count depends on the number of columns, never on the number
+/// of cards (business-outputs.md Board read; NFR-PERF-003).
+async fn board_in_tx<B, C, R, P>(
+    tx: &mut B::Tx<'_>,
+    (central, clock, repositories): (&R, &C, &P),
+    caller: &Caller,
+    name: &ProjectName,
+    id: BoardId,
+    filter: &FilterInput,
+) -> Result<BoardView, OpError>
+where
+    B: IDataBackend,
+    C: IClock,
+    R: ICentralRepositories<B>,
+    P: IProjectRepositories<B>,
+{
+    let grant =
+        check_read_in::<B, R, C>(&mut *tx, central, clock, caller, name, Need::Read).await?;
+    let board = boards::get::<B, P::Boards>(repositories.boards(), Some(&mut *tx), name, &id)
+        .await?
+        .ok_or_else(board_not_found)?;
+    let request = PageRequest {
+        after: None,
+        limit: DEFAULT_LIMIT,
+        order: planner_data::page::Order::Asc,
+    };
+    let mut columns = Vec::with_capacity(board.columns().len());
+    for column in board.columns() {
+        let tag = match column.kind.tag_id() {
+            Some(tag) => {
+                tags::get::<B, P::Tags>(repositories.tags(), Some(&mut *tx), name, &tag).await?
             }
-            Err(error) => return Err(from_op(OpError::data(error, board_cards::TABLE))),
+            None => None,
         };
-        self.card_page(project, page, cache).await
+        let cards = card_page::<B, P>(
+            &mut *tx,
+            repositories,
+            name,
+            (
+                column.id,
+                &card_filter(column.id, filter.sprint, filter.release),
+            ),
+            &request,
+        )
+        .await?;
+        columns.push(BoardColumnView {
+            id: column.id,
+            kind: column.kind,
+            tag,
+            cards,
+        });
     }
+    Ok(BoardView {
+        id: board.id,
+        name: board.name,
+        columns,
+        can_move: grant.permission.allows(Need::Write),
+    })
+}
+
+/// A following card page of `column` of board `id` in `tx`, every statement on its one
+/// connection (business-outputs.md Board read).
+async fn column_cards_in_tx<B, C, R, P>(
+    tx: &mut B::Tx<'_>,
+    (central, clock, repositories): (&R, &C, &P),
+    caller: &Caller,
+    name: &ProjectName,
+    (id, column): (BoardId, BoardColumnId),
+    (input, request): (&CardPageInput, &PageRequest<WorkItemId>),
+) -> Result<ResultPage<BoardCardView, WorkItemId>, OpError>
+where
+    B: IDataBackend,
+    C: IClock,
+    R: ICentralRepositories<B>,
+    P: IProjectRepositories<B>,
+{
+    check_read_in::<B, R, C>(&mut *tx, central, clock, caller, name, Need::Read).await?;
+    let board = boards::get::<B, P::Boards>(repositories.boards(), Some(&mut *tx), name, &id)
+        .await?
+        .ok_or_else(board_not_found)?;
+    column_kind(&board, column)?;
+    card_page::<B, P>(
+        &mut *tx,
+        repositories,
+        name,
+        (column, &card_filter(column, input.sprint, input.release)),
+        request,
+    )
+    .await
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -453,13 +569,11 @@ where
             .await?;
         }
     }
-    if board != before {
-        audit.project(
-            AuditAction::Modify,
-            ProjectAuditEntity::Board,
-            u32::from(board.id.get()),
-        );
-    }
+    audit.project_modify(
+        ProjectAuditEntity::Board,
+        u32::from(board.id.get()),
+        changes::board(&before, &board),
+    );
     Ok(board)
 }
 
@@ -541,28 +655,37 @@ where
 
 /// The transaction of a card move (UC-KBN-001; data-integrity-and-concurrency.md, Other
 /// composite operations), locks in L3 order: S on every board and X on every column; S on the
-/// Work Item's Sprint and Release and X on the Work Item; the card must be in `from` (a
-/// locking read, L7); S on the target column's tag; the tag changes of FR-KBN-008…012 (only those,
-/// FR-KBN-019); a close or reopen through the closing rules (FR-KBN-013, FR-KBN-014); the cards
-/// synced, the Work Item entering `to` at its bottom (FR-KBN-021); with a position, the card
-/// then placed in `to` and that column renumbered `1…n` (FR-KBN-026); one `modify` `workitem`.
-/// A move to the column the card is in changes nothing.
+/// Work Item's Sprint and Release and X on the Work Item; the source column, when `from` is
+/// absent, inferred by an X locking read of the Work Item's cards on the board (FR-KBN-029,
+/// FR-KBN-030), otherwise the card must be in `from` (a locking read, L7); a close or reopen
+/// through the closing rules (FR-KBN-013, FR-KBN-014); S on the target column's tag; the Work
+/// Item's tag set locked X (L8); the clock read (L9); the tag changes of FR-KBN-008…012 (only
+/// those, FR-KBN-019); the cards synced, the Work Item entering `to` at its bottom
+/// (FR-KBN-021); with a position, the card then placed in `to` and that column renumbered
+/// `1…n` (FR-KBN-026); one `modify` `workitem` entry with `tags`, `closeddt` when it changed and
+/// `board_column` (FR-AUD-021). A move to the column the card is in changes nothing. Returns
+/// the moved card's Work Item read last, in the transaction (FR-KBN-028).
+#[expect(
+    clippy::too_many_lines,
+    reason = "the move's steps in their L3 lock order, in one transaction (data-integrity-and-\
+              concurrency.md, Card move)"
+)]
 async fn move_in_tx<B, C, R, P>(
     tx: &mut B::Tx<'_>,
     (central, clock, repositories): (&R, &C, &P),
     caller: &Caller,
     name: &ProjectName,
     board_id: BoardId,
-    (wiid, from, to): (WorkItemId, BoardColumnId, BoardColumnId),
+    (wiid, from, to): (WorkItemId, Option<BoardColumnId>, BoardColumnId),
     position: Option<CardPosition>,
-) -> Result<(), OpError>
+) -> Result<WorkItemDetail, OpError>
 where
     B: IDataBackend,
     C: IClock,
     R: ICentralRepositories<B>,
     P: IProjectRepositories<B>,
 {
-    check_write::<B, R, C>(&mut *tx, central, clock, caller, name, Need::Write).await?;
+    let grant = check_write::<B, R, C>(&mut *tx, central, clock, caller, name, Need::Write).await?;
     let all_boards = repositories
         .cards()
         .lock_boards::<B>(&mut *tx, name)
@@ -571,36 +694,71 @@ where
         .iter()
         .find(|b| b.id == board_id)
         .ok_or_else(board_not_found)?;
-    let from_kind = column_kind(board, from)?;
+    if let Some(from) = from {
+        column_kind(board, from)?;
+    }
     let to_kind = column_kind(board, to)?;
     let mut assigned =
         lock_assigned::<B, P>(&mut *tx, repositories, name, wiid, None, None).await?;
-    // X: the sync deletes this card when the Work Item leaves `from` (no S then X, L3).
-    let in_from = board_cards::get_locked::<B, P::BoardCards>(
-        repositories.board_cards(),
-        &mut *tx,
-        name,
-        &BoardCardKey { column: from, wiid },
-        LockMode::Exclusive,
-    )
-    .await?
-    .is_some();
-    if !in_from {
-        return Err(not_found("The card is not in the source column.").into());
-    }
+    let from = match from {
+        Some(from) => {
+            // X: the sync deletes this card when the Work Item leaves `from` (no S then X, L3).
+            let in_from = board_cards::get_locked::<B, P::BoardCards>(
+                repositories.board_cards(),
+                &mut *tx,
+                name,
+                &BoardCardKey { column: from, wiid },
+                LockMode::Exclusive,
+            )
+            .await?
+            .is_some();
+            if !in_from {
+                return Err(not_found("The card is not in the source column.").into());
+            }
+            from
+        }
+        None => infer_source::<B, P>(&mut *tx, repositories, name, board, wiid).await?,
+    };
+    let from_kind = column_kind(board, from)?;
     if from == to {
-        return Ok(());
+        // No-op (web-api.md No-op requests): nothing changes, no audit entry.
+        return detail_in_tx::<B, P>(tx, repositories, name, assigned.item, &grant.permission)
+            .await;
     }
-    let now = clock.now();
+    let before = assigned.item.clone();
     // FR-KBN-013, FR-KBN-014: the state change and its closing rules decide first.
+    let mut closed_at = None;
     if to_kind == BoardColumnKind::Closed {
-        close_locked::<B, P>(&mut *tx, repositories, name, &mut assigned.item, now).await?;
+        closed_at = Some(
+            close_locked::<B, P, C>(&mut *tx, repositories, name, &mut assigned.item, clock)
+                .await?,
+        );
     }
     if from_kind == BoardColumnKind::Closed {
         reopen_locked::<B, P>(&mut *tx, repositories, name, &mut assigned).await?;
     }
+    if let BoardColumnKind::Tag(tag) = to_kind {
+        // S on the target column's tag (L3: `tags` before `work_item_tags`).
+        tags::get_locked::<B, P::Tags>(repositories.tags(), &mut *tx, name, &tag, LockMode::Shared)
+            .await?
+            .ok_or_else(|| internal("a board column names a tag that does not exist"))?;
+    }
+    // L8: the Work Item's tag set, X: the source column's tag row may be deleted.
+    let tags_before = calls::lock_tag_set::<B, P::WorkItemTags>(
+        repositories.work_item_tags(),
+        &mut *tx,
+        name,
+        wiid,
+        LockMode::Exclusive,
+    )
+    .await?;
+    // L9: the one instant after the deciding locks; a close read it after its checks.
+    let now = closed_at.unwrap_or_else(|| clock.now());
+    let mut tags_after = tags_before.clone();
     // FR-KBN-008, FR-KBN-010, FR-KBN-011: the source column's tag is removed.
-    if let BoardColumnKind::Tag(tag) = from_kind {
+    if let BoardColumnKind::Tag(tag) = from_kind
+        && tags_after.remove(&tag)
+    {
         work_item_tags::delete::<B, P::WorkItemTags>(
             repositories.work_item_tags(),
             &mut *tx,
@@ -611,30 +769,16 @@ where
     }
     // FR-KBN-008, FR-KBN-009, FR-KBN-012: the target column's tag is added, unless the Work
     // Item already carries it.
-    if let BoardColumnKind::Tag(tag) = to_kind {
-        // S on the target column's tag, then a current read of the assignment (L3, L7).
-        tags::get_locked::<B, P::Tags>(repositories.tags(), &mut *tx, name, &tag, LockMode::Shared)
-            .await?
-            .ok_or_else(|| internal("a board column names a tag that does not exist"))?;
-        let assignment = WorkItemTag::new(wiid, tag);
-        let carried = work_item_tags::get_locked::<B, P::WorkItemTags>(
+    if let BoardColumnKind::Tag(tag) = to_kind
+        && tags_after.insert(tag)
+    {
+        work_item_tags::create::<B, P::WorkItemTags>(
             repositories.work_item_tags(),
             &mut *tx,
             name,
-            &assignment.key(),
-            LockMode::Shared,
+            &WorkItemTag::new(wiid, tag),
         )
-        .await?
-        .is_some();
-        if !carried {
-            work_item_tags::create::<B, P::WorkItemTags>(
-                repositories.work_item_tags(),
-                &mut *tx,
-                name,
-                &assignment,
-            )
-            .await?;
-        }
+        .await?;
     }
     let item = assigned.item;
     if matches!(to_kind, BoardColumnKind::Closed) || matches!(from_kind, BoardColumnKind::Closed) {
@@ -649,15 +793,83 @@ where
         place_in_column::<B, P>(&mut *tx, repositories, name, (to, wiid), position).await?;
     }
     let mut audit = AuditWriter::for_caller(caller);
-    audit.project(
-        AuditAction::Modify,
+    audit.project_modify(
         ProjectAuditEntity::WorkItem,
         item.id.get(),
+        WorkItemChanges::new()
+            .fields(&before, &item)
+            .tags(&tags_before, &tags_after)
+            .board_column(board_id, from, to)
+            .finish(),
     );
     audit
-        .finish_at(now)
+        .finish_at(now)?
         .write_project::<B, P::AuditLog>(&mut *tx, repositories.audit_log(), name)
-        .await
+        .await?;
+    detail_in_tx::<B, P>(tx, repositories, name, item, &grant.permission).await
+}
+
+/// The source column of a move that omits it (FR-KBN-029, FR-KBN-030; data-integrity-and-
+/// concurrency.md, Card move without `from`): an X locking read of the Work Item's cards in the
+/// columns of `board`, under the move's X on every column, so the set cannot change before the
+/// commit. One column: the source. Two or more: `KBN_SOURCE_AMBIGUOUS` with those columns in
+/// board order. None: `KBN_CARD_NOT_ON_BOARD`.
+async fn infer_source<B, P>(
+    tx: &mut B::Tx<'_>,
+    repositories: &P,
+    name: &ProjectName,
+    board: &Board,
+    wiid: WorkItemId,
+) -> Result<BoardColumnId, OpError>
+where
+    B: IDataBackend,
+    P: IProjectRepositories<B>,
+{
+    let columns: Vec<BoardColumnId> = board.columns().iter().map(|c| c.id).collect();
+    let holding = calls::lock_columns_of_work_item::<B, P::BoardCards>(
+        repositories.board_cards(),
+        &mut *tx,
+        name,
+        wiid,
+        &columns,
+        LockMode::Exclusive,
+    )
+    .await?;
+    match holding.as_slice() {
+        [one] => Ok(*one),
+        [] => Err(BusinessError::new(
+            ErrorKind::Conflict,
+            Code::KbnCardNotOnBoard,
+            "The card is in no column of the board.",
+        )
+        .with_requirement("FR-KBN-030")
+        .into()),
+        _ => {
+            let mut tag_rows = BTreeMap::new();
+            for column in board.columns().iter().filter(|c| holding.contains(&c.id)) {
+                if let Some(tag) = column.kind.tag_id() {
+                    let row =
+                        tags::get::<B, P::Tags>(repositories.tags(), Some(&mut *tx), name, &tag)
+                            .await?;
+                    tag_rows.insert(tag, row);
+                }
+            }
+            let summaries = board
+                .columns()
+                .iter()
+                .filter(|c| holding.contains(&c.id))
+                .map(|c| column_summary(c.id, c.kind, &tag_rows))
+                .collect();
+            Err(BusinessError::new(
+                ErrorKind::Conflict,
+                Code::KbnSourceAmbiguous,
+                "The card is in more than one column of the board; name the source column.",
+            )
+            .with_requirement("FR-KBN-030")
+            .with_extension(ErrorExtension::Columns(summaries))
+            .into())
+        }
+    }
 }
 
 /// The placement of a positioned move (FR-KBN-026; data-integrity-and-concurrency.md, Board
@@ -778,10 +990,10 @@ where
     calls::renumber::<B, P::BoardCards>(repositories.board_cards(), &mut *tx, name, column, &order)
         .await?;
     let mut audit = AuditWriter::for_caller(caller);
-    audit.project(
-        AuditAction::Modify,
+    audit.project_modify(
         ProjectAuditEntity::Board,
         u32::from(board_id.get()),
+        changes::card_order(column),
     );
     write_audit::<B, P, C>(&mut *tx, repositories, clock, name, audit).await
 }
@@ -794,6 +1006,20 @@ where
     R: ICentralRepositories<B>,
     P: IProjectRepositories<B>,
 {
+    /// The [`BoardSummary`] of a board just written, its tags read after the commit with plain
+    /// reads (FR-KBN-027).
+    async fn summary_after_write(
+        &self,
+        project: &str,
+        board: Board,
+    ) -> Result<BoardSummary, BusinessError> {
+        let name = project_path(project)?;
+        self.summaries(&name, vec![board])
+            .await?
+            .pop()
+            .ok_or_else(|| internal("a board summary is missing"))
+    }
+
     /// Runs a board configuration change in its transaction.
     async fn configure(
         &self,
@@ -835,19 +1061,23 @@ where
         caller: &Caller,
         project: &str,
         page: &PageInput<u16>,
-    ) -> Result<ResultPage<Board, BoardId>, BusinessError> {
+    ) -> Result<ResultPage<BoardSummary, BoardId>, BusinessError> {
         let request = page_request(page, |after| Some(BoardId::new(after)))?;
         let grant = self.deps.check_read(caller, project, Need::Read).await?;
+        let name = grant.project.name();
         let page = boards::list::<B, P::Boards>(
             self.deps.project.boards(),
             None,
-            grant.project.name(),
+            name,
             &BoardFilter {},
             &request,
         )
         .await
         .map_err(from_op)?;
-        Ok(result_page(page, |board| board))
+        Ok(ResultPage {
+            items: self.summaries(name, page.items).await?,
+            next: page.next,
+        })
     }
 
     async fn create_board(
@@ -855,7 +1085,7 @@ where
         caller: &Caller,
         project: &str,
         input: &NewBoardInput,
-    ) -> Result<Board, BusinessError> {
+    ) -> Result<BoardSummary, BusinessError> {
         let mut fields = Fields::new();
         let board_name = fields.text(
             "name",
@@ -869,9 +1099,11 @@ where
             board_name.ok_or_else(|| internal("board input accepted without a name"))?;
         let tags = tag_columns(&input.tags)?;
         let new = NewBoard::new(board_name, tags).map_err(entity_refusal)?;
-        self.configure(caller, project, Configure::Create(new))
+        let board = self
+            .configure(caller, project, Configure::Create(new))
             .await?
-            .ok_or_else(|| internal("a board creation returned no board"))
+            .ok_or_else(|| internal("a board creation returned no board"))?;
+        self.summary_after_write(project, board).await
     }
 
     async fn get_board(
@@ -881,41 +1113,27 @@ where
         id: u16,
         filter: &FilterInput,
     ) -> Result<BoardView, BusinessError> {
-        let (name, board, permission) = self.read(caller, project, id, Need::Read).await?;
-        let request = PageRequest {
-            after: None,
-            limit: DEFAULT_LIMIT,
-            order: planner_data::page::Order::Asc,
-        };
-        let mut cache = BTreeMap::new();
-        let mut columns = Vec::with_capacity(board.columns().len());
-        for column in board.columns() {
-            let tag = match column.kind.tag_id() {
-                Some(tag) => self.tag(&name, tag, &mut cache).await?,
-                None => None,
-            };
-            let cards = self
-                .cards(
-                    &name,
-                    column.id,
-                    &card_filter(column.id, filter.sprint, filter.release),
-                    &request,
-                    &mut cache,
+        let name = project_path(project)?;
+        let (central, clock, repositories) =
+            (&*self.deps.central, &*self.deps.clock, &*self.deps.project);
+        let name = &name;
+        // One transaction: every statement of the read on one connection taken once
+        // (business-outputs.md Board read); plain reads only.
+        self.deps
+            .runner()
+            .run(|mut tx| async move {
+                let result = board_in_tx::<B, C, R, P>(
+                    &mut tx,
+                    (central, clock, repositories),
+                    caller,
+                    name,
+                    BoardId::new(id),
+                    filter,
                 )
-                .await?;
-            columns.push(BoardColumnView {
-                id: column.id,
-                kind: column.kind,
-                tag,
-                cards,
-            });
-        }
-        Ok(BoardView {
-            id: board.id,
-            name: board.name,
-            columns,
-            can_move: permission.allows(Need::Write),
-        })
+                .await;
+                (tx, result)
+            })
+            .await
     }
 
     async fn board_configuration(
@@ -923,10 +1141,12 @@ where
         caller: &Caller,
         project: &str,
         id: u16,
-    ) -> Result<Board, BusinessError> {
-        self.read(caller, project, id, Need::OwnerWrite)
-            .await
-            .map(|(_, board, _)| board)
+    ) -> Result<BoardSummary, BusinessError> {
+        let (name, board, _) = self.read(caller, project, id, Need::OwnerWrite).await?;
+        self.summaries(&name, vec![board])
+            .await?
+            .pop()
+            .ok_or_else(|| internal("a board summary is missing"))
     }
 
     async fn column_cards(
@@ -945,17 +1165,26 @@ where
             },
             |after| WorkItemId::new(after).ok(),
         )?;
-        let (name, board, _) = self.read(caller, project, id, Need::Read).await?;
-        let column = BoardColumnId::new(column_id);
-        column_kind(&board, column)?;
-        self.cards(
-            &name,
-            column,
-            &card_filter(column, input.sprint, input.release),
-            &request,
-            &mut BTreeMap::new(),
-        )
-        .await
+        let name = project_path(project)?;
+        let (central, clock, repositories) =
+            (&*self.deps.central, &*self.deps.clock, &*self.deps.project);
+        let (name, request) = (&name, &request);
+        let target = (BoardId::new(id), BoardColumnId::new(column_id));
+        self.deps
+            .runner()
+            .run(|mut tx| async move {
+                let result = column_cards_in_tx::<B, C, R, P>(
+                    &mut tx,
+                    (central, clock, repositories),
+                    caller,
+                    name,
+                    target,
+                    (input, request),
+                )
+                .await;
+                (tx, result)
+            })
+            .await
     }
 
     async fn update_board(
@@ -964,7 +1193,7 @@ where
         project: &str,
         id: u16,
         patch: &BoardPatch,
-    ) -> Result<Board, BusinessError> {
+    ) -> Result<BoardSummary, BusinessError> {
         let mut fields = Fields::new();
         let new_name = patch
             .name
@@ -972,13 +1201,15 @@ where
             .and_then(|n| fields.check("name", Name200::new(n), "FR-KBN-022"));
         fields.finish()?;
         let new_tags = patch.tags.as_deref().map(tag_columns).transpose()?;
-        self.configure(
-            caller,
-            project,
-            Configure::Update(BoardId::new(id), new_name, new_tags),
-        )
-        .await?
-        .ok_or_else(|| internal("a board update returned no board"))
+        let board = self
+            .configure(
+                caller,
+                project,
+                Configure::Update(BoardId::new(id), new_name, new_tags),
+            )
+            .await?
+            .ok_or_else(|| internal("a board update returned no board"))?;
+        self.summary_after_write(project, board).await
     }
 
     async fn delete_board(
@@ -998,25 +1229,25 @@ where
         project: &str,
         id: u16,
         input: &CardMoveInput,
-    ) -> Result<(), BusinessError> {
+    ) -> Result<WorkItemDetail, BusinessError> {
         let name = project_path(project)?;
         let mut fields = Fields::new();
-        for (field, missing) in [
-            ("wiid", input.wiid.is_none()),
-            ("from", input.from.is_none()),
-            ("to", input.to.is_none()),
-        ] {
+        for (field, missing) in [("wiid", input.wiid.is_none()), ("to", input.to.is_none())] {
             if missing {
                 fields.refuse(field, FieldCode::Required, "UC-KBN-001");
             }
         }
         let position = card_position(input.anchor, input.place.as_deref(), &mut fields);
         fields.finish()?;
-        let (Some(wiid), Some(from), Some(to)) = (input.wiid, input.from, input.to) else {
+        let (Some(wiid), Some(to)) = (input.wiid, input.to) else {
             return Err(internal("card move accepted without a value"));
         };
         let wiid = WorkItemId::new(wiid).map_err(|_| work_item_not_found())?;
-        let card = (wiid, BoardColumnId::new(from), BoardColumnId::new(to));
+        let card = (
+            wiid,
+            input.from.map(BoardColumnId::new),
+            BoardColumnId::new(to),
+        );
         let board = BoardId::new(id);
         let (central, clock, repositories) =
             (&*self.deps.central, &*self.deps.clock, &*self.deps.project);

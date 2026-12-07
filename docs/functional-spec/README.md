@@ -1,7 +1,7 @@
 ---
 title: planner functional specification
 status: draft
-last-reviewed: 2026-12-03
+last-reviewed: 2026-12-07
 related: []
 ---
 
@@ -11,7 +11,7 @@ related: []
 
 This folder is the single source of truth for what planner does: its requirements, business rules, actors, use cases and vocabulary. It states *what* the system does, not *how* it is built. Technical design, architecture decisions and code are out of scope.
 
-The specification was bootstrapped on 2026-11-23 from the functional description then held in the repository's `README.md` and `CLAUDE.md`. Every requirement here traces either to that description or to a decision the user made in answer to the open questions raised during and after the bootstrap (decisions of 2026-11-23 and later, the latest dated 2026-12-03). Remaining gaps are recorded in [open-questions.md](open-questions.md), not resolved.
+The specification was bootstrapped on 2026-11-23 from the functional description then held in the repository's `README.md` and `CLAUDE.md`. Every requirement here traces either to that description or to a decision the user made in answer to the open questions raised during and after the bootstrap (decisions of 2026-11-23 and later, the latest dated 2026-12-07). Remaining gaps are recorded in [open-questions.md](open-questions.md), not resolved.
 
 ## Index
 
@@ -25,13 +25,13 @@ The specification was bootstrapped on 2026-11-23 from the functional description
 | [closing-rules.md](closing-rules.md) | When a Work Item may be closed, and what closing and reopening do. |
 | [tags.md](tags.md) | Simple and scoped tags, their fields and uniqueness rules. |
 | [comments.md](comments.md) | The per-project work log: comment fields and comment types. |
-| [sprints.md](sprints.md) | Sprints: fields, states, Work Item assignment, closing rule. |
-| [releases.md](releases.md) | Releases: fields, Work Item assignment, release rule. |
-| [project-views.md](project-views.md) | Work Item list and Gantt chart views, Sprint and Release filters, and the project Overview page with the Work Item tree. |
-| [kanban-boards.md](kanban-boards.md) | Boards, columns and card-move semantics. |
-| [audit-log.md](audit-log.md) | Project and platform audit logs. |
+| [sprints.md](sprints.md) | Sprints: fields, states, Work Item assignment and bulk assignment, closing rule. |
+| [releases.md](releases.md) | Releases: fields, Work Item assignment and bulk assignment, release rule. |
+| [project-views.md](project-views.md) | Work Item list and Gantt chart views, Sprint and Release filters, the parent, kind, title and state filters of the WEB API and the CLI, and the project Overview page with the Work Item tree. |
+| [kanban-boards.md](kanban-boards.md) | Boards, columns, the board list and card-move semantics. |
+| [audit-log.md](audit-log.md) | Project and platform audit logs, and the change details of their `modify` entries. |
 | [cli.md](cli.md) | The AI-agent-oriented command-line interface. |
-| [cli-authentication.md](cli-authentication.md) | CLI tokens and the `DEVICE-ID`. |
+| [cli-authentication.md](cli-authentication.md) | CLI login through the WEBSITE, user-wide login tokens with access and refresh credentials, setup tokens for automation, status, logout and revocation, and the `DEVICE-ID`. |
 | [multi-project.md](multi-project.md) | Multiple projects and the central platform database; the project list, and on the WEBSITE the current project, the project switcher and the WEBSITE home. |
 | [open-questions.md](open-questions.md) | Unresolved gaps and decisions pending. |
 
@@ -46,6 +46,8 @@ Functional requirements use the EARS patterns: "The system SHALL ..."; "WHEN <ev
 ### Identifiers
 
 Each requirement, rule, use case and open question has a stable identifier. Identifiers are never renumbered or reused; a withdrawn item keeps its identifier and is marked deprecated.
+
+A deprecated item stays in its file, in a subsection named "Deprecated requirements" at the end of the section that held it, one line per item, in this form: `- <ID> (DEPRECATED <YYYY-MM-DD>): Superseded by <IDs>. It <one sentence stating what the item required>.` Where nothing supersedes the item, `Superseded by <IDs>.` is replaced by `No longer applicable: <reason>.` References elsewhere in the specification point to the superseding items, never to a deprecated one.
 
 | Prefix | Meaning | Format |
 |--------|---------|--------|
@@ -72,7 +74,7 @@ Module codes:
 | `KBN` | Kanban boards | [kanban-boards.md](kanban-boards.md) |
 | `AUD` | Audit log | [audit-log.md](audit-log.md) |
 | `CLI` | Command-line interface | [cli.md](cli.md) |
-| `AUTH` | CLI authentication and `DEVICE-ID` | [cli-authentication.md](cli-authentication.md) |
+| `AUTH` | CLI login, tokens and `DEVICE-ID` | [cli-authentication.md](cli-authentication.md) |
 | `PRJ` | Projects and tenancy | [multi-project.md](multi-project.md) |
 
 NFR categories: `ARCH` (architecture and technology constraints, in [overview.md](overview.md)), `DATA` (data persistence constraints, in [overview.md](overview.md)), `PERF` (capacity and performance, in [overview.md](overview.md)), `SEC` (security, in [cli-authentication.md](cli-authentication.md)), `USE` (usability, in [cli.md](cli.md)).

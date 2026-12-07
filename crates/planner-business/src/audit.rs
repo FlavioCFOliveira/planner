@@ -122,7 +122,7 @@ where
         page: &PageInput<u32>,
     ) -> Result<ResultPage<AuditEntryView<PlatformAuditEntity>, AuditEntryId>, BusinessError> {
         // Administrator session only; a token caller is refused (FR-AUD-011, FR-AUD-012,
-        // FR-AUTH-019, FR-AUTH-024).
+        // FR-AUTH-024, FR-AUTH-047).
         actor::admin_session::<B, R::Users>(self.deps.central.users(), caller).await?;
         // The central log's ids are `MEDIUMINT UNSIGNED`: a cursor beyond that range names no
         // entry, refused like any other cursor out of range (W3).

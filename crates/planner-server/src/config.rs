@@ -400,6 +400,9 @@ impl<S: Source> Loader<'_, S> {
             login_per_min: self
                 .non_zero("PLANNER_RATE_LOGIN_PER_MIN", defaults.login_per_min.get())?,
             login_burst: self.non_zero("PLANNER_RATE_LOGIN_BURST", defaults.login_burst.get())?,
+            oauth_per_min: self
+                .non_zero("PLANNER_RATE_OAUTH_PER_MIN", defaults.oauth_per_min.get())?,
+            oauth_burst: self.non_zero("PLANNER_RATE_OAUTH_BURST", defaults.oauth_burst.get())?,
             authfail_per_min: self.non_zero(
                 "PLANNER_RATE_AUTHFAIL_PER_MIN",
                 defaults.authfail_per_min.get(),
@@ -906,6 +909,8 @@ mod tests {
             ("PLANNER_RATE_LOGIN_BURST", "6"),
             ("PLANNER_RATE_AUTHFAIL_PER_MIN", "7"),
             ("PLANNER_RATE_AUTHFAIL_BURST", "8"),
+            ("PLANNER_RATE_OAUTH_PER_MIN", "9"),
+            ("PLANNER_RATE_OAUTH_BURST", "10"),
             ("PLANNER_LOG", "planner=debug"),
         ] {
             map.vars.insert(name.to_owned(), value.to_owned());
@@ -936,8 +941,10 @@ mod tests {
                 rates.login_burst.get(),
                 rates.authfail_per_min.get(),
                 rates.authfail_burst.get(),
+                rates.oauth_per_min.get(),
+                rates.oauth_burst.get(),
             ],
-            [1, 2, 3, 4, 5, 6, 7, 8]
+            [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
         );
         assert_eq!(config.log, "planner=debug");
     }

@@ -20,7 +20,9 @@ use planner_data::page::LockMode;
 use planner_data::photo_store::IPhotoStore;
 use planner_data::repositories::{ProjectRoleFilter, UserFilter};
 use planner_data::source::IDataSource;
-use planner_domain::entities::{EntityError, NewUser, ProjectRole, Session, User};
+use planner_domain::entities::{
+    AuditChange, AuditValue, EntityError, NewUser, ProjectRole, Session, User,
+};
 use planner_domain::enums::{AuditAction, PlatformAuditEntity, Role};
 use planner_domain::ids::{ProjectId, UserId};
 use planner_domain::time::UtcDateTime;
@@ -32,6 +34,7 @@ use planner_domain::values::{
 use crate::internal::actor;
 use crate::internal::audit_writer::AuditWriter;
 use crate::internal::calls;
+use crate::internal::changes;
 use crate::internal::clock::IClock;
 use crate::internal::consumed_prelogins::ConsumedPrelogins;
 use crate::internal::identity_provider::{IIdentityProvider, IdpError, IdpIdentity};
@@ -129,8 +132,8 @@ fn idp_refusal(error: &IdpError) -> BusinessError {
 }
 
 /// The content of the pre-login cookie (security.md, Pre-login cookie): `state`, `nonce`, the
-/// PKCE verifier and the expiry, produced and checked here; the presentation layer only seals
-/// it (P8).
+/// PKCE verifier, the expiry and the optional `return` path, produced and checked here; the
+/// presentation layer only seals it (P8).
 #[derive(Debug, PartialEq, Eq)]
 struct Prelogin {
     state: String,
@@ -138,20 +141,28 @@ struct Prelogin {
     verifier: String,
     /// The expiry, in seconds since the Unix epoch (UTC).
     expires: i64,
+    /// The `return` path after sign-in (FR-AUTH-031), already accepted by [`return_path`].
+    return_to: Option<String>,
 }
 
 impl Prelogin {
-    /// The serialised form: the four values joined by `.` (base64url never contains `.`).
+    /// The serialised form: the four values joined by `.` (base64url never contains `.`), then
+    /// `.` and the `return` path when there is one; the path may contain `.`, so it is last.
     fn encode(&self) -> String {
-        format!(
+        let mut text = format!(
             "{}.{}.{}.{}",
             self.state, self.nonce, self.verifier, self.expires
-        )
+        );
+        if let Some(path) = &self.return_to {
+            text.push('.');
+            text.push_str(path);
+        }
+        text
     }
 
     /// The content of `text`, `None` when it is not of the serialised form.
     fn decode(text: &str) -> Option<Self> {
-        let mut parts = text.split('.');
+        let mut parts = text.splitn(5, '.');
         let (state, nonce, verifier, expires) =
             (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
         let random = |p: &str| {
@@ -159,16 +170,35 @@ impl Prelogin {
                 && p.bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
         };
-        if parts.next().is_some() || !random(state) || !random(nonce) || !random(verifier) {
+        if !random(state) || !random(nonce) || !random(verifier) {
             return None;
         }
+        let return_to = match parts.next() {
+            None => None,
+            Some(path) => Some(return_path(path)?.to_owned()),
+        };
         Some(Self {
             state: state.to_owned(),
             nonce: nonce.to_owned(),
             verifier: verifier.to_owned(),
             expires: expires.parse().ok()?,
+            return_to,
         })
     }
+}
+
+/// The longest `return` path kept (security.md, OIDC login, step 2).
+const RETURN_MAX_CHARS: usize = 2048;
+
+/// `path` when it is a `return` value the login keeps: a relative reference starting with
+/// `/oauth/authorize?`, at most 2,048 characters, every character visible ASCII; `None`
+/// otherwise, and the value is then ignored, so there is no open redirect (FR-AUTH-031;
+/// security.md, OIDC login, step 2).
+fn return_path(path: &str) -> Option<&str> {
+    (path.starts_with("/oauth/authorize?")
+        && path.len() <= RETURN_MAX_CHARS
+        && path.bytes().all(|b| b.is_ascii_graphic()))
+    .then_some(path)
 }
 
 /// Seconds since the Unix epoch of `at`.
@@ -228,13 +258,13 @@ where
                     if user != before {
                         users::update::<B, R::Users>(central.users(), &mut tx, &user).await?;
                         let mut audit = AuditWriter::for_caller(caller);
-                        audit.central(
-                            AuditAction::Modify,
+                        audit.central_modify(
                             PlatformAuditEntity::User,
                             user.id.get(),
+                            changes::user(&before, &user),
                         );
                         audit
-                            .finish(clock)
+                            .finish(clock)?
                             .write_central::<B, R::AuditLog>(&mut tx, central.audit_log())
                             .await?;
                     }
@@ -327,16 +357,17 @@ where
                         .await?
                     };
                     if user.photo != key {
+                        let before = user.clone();
                         user.photo = key;
                         users::update::<B, R::Users>(central.users(), &mut tx, &user).await?;
                         let mut audit = AuditWriter::for_caller(caller);
-                        audit.central(
-                            AuditAction::Modify,
+                        audit.central_modify(
                             PlatformAuditEntity::User,
                             user.id.get(),
+                            changes::user(&before, &user),
                         );
                         audit
-                            .finish(clock)
+                            .finish(clock)?
                             .write_central::<B, R::AuditLog>(&mut tx, central.audit_log())
                             .await?;
                     }
@@ -366,7 +397,8 @@ where
         TxRunner::<B, D>::new(&*self.source)
             .run(|mut tx| async move {
                 let result = async {
-                    let now = clock.now();
+                    let instant = clock.now();
+                    let now = instant.to_whole_seconds();
                     let found = calls::user_by_idp_subject::<B, R::Users>(
                         central.users(),
                         &mut tx,
@@ -387,7 +419,15 @@ where
                         let mut audit = AuditWriter::new(id, DeviceId::Gui);
                         audit.central(AuditAction::Create, PlatformAuditEntity::User, id.get());
                         if is_admin {
-                            audit.central(AuditAction::Modify, PlatformAuditEntity::User, id.get());
+                            audit.central_modify(
+                                PlatformAuditEntity::User,
+                                id.get(),
+                                vec![AuditChange::values(
+                                    "admin",
+                                    AuditValue::Bool(false),
+                                    AuditValue::Bool(true),
+                                )],
+                            );
                         }
                         (id, audit)
                     };
@@ -399,7 +439,7 @@ where
                     )
                     .await?;
                     audit
-                        .finish_at(now)
+                        .finish_at(instant)?
                         .write_central::<B, R::AuditLog>(&mut tx, central.audit_log())
                         .await?;
                     Ok(())
@@ -450,12 +490,13 @@ where
     }
     let mut audit = AuditWriter::new(user.id, DeviceId::Gui);
     if admins.as_ref().is_some_and(Vec::is_empty) && !user.is_admin() {
+        let before = user.clone();
         user.set_admin(true);
         users::update::<B, R::Users>(central.users(), tx, &user).await?;
-        audit.central(
-            AuditAction::Modify,
+        audit.central_modify(
             PlatformAuditEntity::User,
             user.id.get(),
+            changes::user(&before, &user),
         );
     }
     Ok((user.id, audit))
@@ -685,6 +726,7 @@ where
         )
         .into());
     }
+    let before = user.clone();
     user.deactivate().map_err(entity_refusal)?;
     users::update::<B, R::Users>(central.users(), tx, &user).await?;
     calls::delete_roles_of_user::<B, R::ProjectRoles>(central.project_roles(), tx, target).await?;
@@ -693,10 +735,10 @@ where
     // Session deletion is not audited (data-integrity-and-concurrency.md).
     calls::delete_sessions_of_user::<B, R::Sessions>(central.sessions(), tx, target).await?;
     let mut audit = AuditWriter::for_caller(caller);
-    audit.central(
-        AuditAction::Modify,
+    audit.central_modify(
         PlatformAuditEntity::User,
         user.id.get(),
+        changes::user(&before, &user),
     );
     for role in &roles {
         audit.central(
@@ -705,11 +747,12 @@ where
             role.id.get(),
         );
     }
-    for token in &revoked {
-        audit.central(AuditAction::Modify, PlatformAuditEntity::Token, token.get());
+    // Each revocation is recorded with the token's own `DEVICE-ID` (FR-AUD-016).
+    for (token, deviceid) in &revoked {
+        audit.token(AuditAction::Modify, token.get(), deviceid);
     }
     audit
-        .finish(clock)
+        .finish(clock)?
         .write_central::<B, R::AuditLog>(tx, central.audit_log())
         .await?;
     Ok(admin_user_view(&user))
@@ -724,13 +767,16 @@ where
     I: IIdentityProvider,
     P: IPhotoStore,
 {
-    async fn login_start(&self) -> Result<LoginRedirect, BusinessError> {
-        // security.md, OIDC login, step 2: 32 CSPRNG bytes each, base64url.
+    async fn login_start(&self, return_to: Option<&str>) -> Result<LoginRedirect, BusinessError> {
+        // security.md, OIDC login, step 2: 32 CSPRNG bytes each, base64url; a `return` value
+        // that is not a consent page path is ignored.
         let prelogin = Prelogin {
             state: base64url(&random_32()),
             nonce: base64url(&random_32()),
             verifier: base64url(&random_32()),
-            expires: unix_seconds(self.clock.now()) + PRELOGIN_LIFETIME.whole_seconds(),
+            expires: unix_seconds(self.clock.now().to_whole_seconds())
+                + PRELOGIN_LIFETIME.whole_seconds(),
+            return_to: return_to.and_then(return_path).map(str::to_owned),
         };
         let authorization_url = self
             .idp
@@ -754,7 +800,7 @@ where
             .as_deref()
             .and_then(Prelogin::decode)
             .ok_or_else(login_invalid)?;
-        let now = unix_seconds(self.clock.now());
+        let now = unix_seconds(self.clock.now().to_whole_seconds());
         if now >= prelogin.expires {
             return Err(login_invalid());
         }
@@ -805,6 +851,7 @@ where
         Ok(LoginSession {
             session_id,
             max_age: u32::try_from(self.absolute_timeout.as_secs()).unwrap_or(u32::MAX),
+            return_to: prelogin.return_to,
         })
     }
 
@@ -965,16 +1012,17 @@ where
                     )
                     .await?;
                     // FR-IDN-015, FR-IDN-029; no role or token is restored (FR-IDN-016).
+                    let before = user.clone();
                     user.reactivate().map_err(entity_refusal)?;
                     users::update::<B, R::Users>(central.users(), &mut tx, &user).await?;
                     let mut audit = AuditWriter::for_caller(caller);
-                    audit.central(
-                        AuditAction::Modify,
+                    audit.central_modify(
                         PlatformAuditEntity::User,
                         user.id.get(),
+                        changes::user(&before, &user),
                     );
                     audit
-                        .finish(clock)
+                        .finish(clock)?
                         .write_central::<B, R::AuditLog>(&mut tx, central.audit_log())
                         .await?;
                     Ok(admin_user_view(&user))

@@ -1,0 +1,242 @@
+//! The board read is set-based (testing.md › Integration tests, Board pages; business-outputs.md
+//! › Board read, card page read; rmp #127, fix #207): a board of 3 columns × 50 cards, each card
+//! with tags, is read with a statement count independent of the number of cards, on one pool
+//! connection, and its output equals the per-card reads it replaced.
+//!
+//! The probe is MariaDB's general query log (`log_output = TABLE`): every statement of the
+//! runtime account between the two switches, with its connection `thread_id` and its command
+//! type (`Execute` for a prepared statement).
+
+#![allow(
+    clippy::too_many_lines,
+    reason = "the scenario builds a board end to end, then reads it twice"
+)]
+
+#[path = "../src/config.rs"]
+#[allow(dead_code)]
+mod config;
+#[path = "../src/container.rs"]
+#[allow(dead_code)]
+mod container;
+#[path = "../src/listener.rs"]
+#[allow(dead_code)]
+mod listener;
+mod rules_support;
+mod support;
+
+use std::collections::BTreeSet;
+
+use planner_business_contracts::dto::{BoardView, FilterInput, NewBoardInput, NewTagInput};
+use planner_business_contracts::services::boards::IBoardService;
+use planner_business_contracts::services::registry::IServices;
+use planner_business_contracts::services::tags::ITagService;
+use planner_business_contracts::services::work_items::IWorkItemService;
+use rules_support::{Env, PROJECT};
+
+/// The statements the runtime account ran while `read` ran: (`thread_id`, `command_type`), in
+/// log order.
+async fn logged<F, Fut, T>(env: &Env, read: F) -> (T, Vec<(String, String)>)
+where
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = T>,
+{
+    let mut root = env.server.root().await;
+    root.execute("SET GLOBAL general_log = OFF").await;
+    root.execute("SET GLOBAL log_output = 'TABLE'").await;
+    root.execute("TRUNCATE TABLE mysql.general_log").await;
+    root.execute("SET GLOBAL general_log = ON").await;
+    let value = read().await;
+    root.execute("SET GLOBAL general_log = OFF").await;
+    let user = format!("{}[", env.server.db().runtime.user);
+    let rows = root
+        .rows(
+            "SELECT CAST(thread_id AS CHAR), CAST(command_type AS CHAR), \
+             CAST(user_host AS CHAR) FROM mysql.general_log ORDER BY event_time",
+        )
+        .await;
+    root.execute("TRUNCATE TABLE mysql.general_log").await;
+    root.close().await;
+    let statements = rows
+        .into_iter()
+        .filter(|row| {
+            row[2]
+                .as_deref()
+                .is_some_and(|host| host.starts_with(&user))
+        })
+        .map(|row| {
+            (
+                row[0].clone().unwrap_or_default(),
+                row[1].clone().unwrap_or_default(),
+            )
+        })
+        .collect();
+    (value, statements)
+}
+
+/// The board read of `board` by the member, with the statements it ran.
+async fn read(env: &Env, board: u16) -> (BoardView, Vec<(String, String)>) {
+    logged(env, || async {
+        env.services()
+            .boards()
+            .get_board(&env.member.caller, PROJECT, board, &FilterInput::default())
+            .await
+            .expect("board read")
+    })
+    .await
+}
+
+/// Prepared statements (`Execute`) of a log.
+fn executes(statements: &[(String, String)]) -> usize {
+    statements
+        .iter()
+        .filter(|(_, kind)| kind == "Execute")
+        .count()
+}
+
+/// The connections a log used.
+fn connections(statements: &[(String, String)]) -> BTreeSet<String> {
+    statements
+        .iter()
+        .map(|(thread, _)| thread.clone())
+        .collect()
+}
+
+async fn tag(env: &Env, name: &str) -> u16 {
+    env.services()
+        .tags()
+        .create_tag(
+            &env.member.caller,
+            PROJECT,
+            &NewTagInput {
+                name: Some(name.to_owned()),
+                ..NewTagInput::default()
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("create tag {name}: {e}"))
+        .id
+        .get()
+}
+
+/// Adds one card to each of the three columns: an open Work Item with `label` only, one with
+/// `doing` and `label`, and a closed one with `label`.
+async fn add_cards(env: &Env, (doing, label): (u16, u16)) {
+    let work_items = env.services().work_items();
+    for state in 0..3 {
+        let id = env.wi("task", None).await;
+        work_items
+            .apply_tag(&env.member.caller, PROJECT, id, label)
+            .await
+            .expect("label");
+        match state {
+            1 => {
+                work_items
+                    .apply_tag(&env.member.caller, PROJECT, id, doing)
+                    .await
+                    .expect("doing");
+            }
+            2 => {
+                env.close(id).await.expect("close");
+            }
+            _ => {}
+        }
+    }
+}
+
+#[tokio::test]
+async fn nfr_perf_003_the_board_read_costs_the_same_statements_for_1_or_50_cards_per_column() {
+    let env = Env::start().await;
+    let doing = tag(&env, "doing").await;
+    let label = tag(&env, "label").await;
+    let board = env
+        .services()
+        .boards()
+        .create_board(
+            &env.owner.caller,
+            PROJECT,
+            &NewBoardInput {
+                name: Some("Main".to_owned()),
+                tags: vec![doing],
+            },
+        )
+        .await
+        .expect("board")
+        .id
+        .get();
+    add_cards(&env, (doing, label)).await;
+    let (small_view, small) = read(&env, board).await;
+    assert!(
+        small_view.columns.iter().all(|c| c.cards.items.len() == 1),
+        "one card per column"
+    );
+
+    for _ in 1..50 {
+        add_cards(&env, (doing, label)).await;
+    }
+    let (view, large) = read(&env, board).await;
+    assert_eq!(
+        view.columns
+            .iter()
+            .map(|c| c.cards.items.len())
+            .collect::<Vec<_>>(),
+        [50, 50, 50],
+        "3 columns × 50 cards (the first page of each)"
+    );
+    println!(
+        "board read statements: {} prepared statements for 3 × 1 cards, {} for 3 × 50 cards \
+         ({} log rows, {} connection(s))",
+        executes(&small),
+        executes(&large),
+        large.len(),
+        connections(&large).len()
+    );
+    assert_eq!(
+        executes(&large),
+        executes(&small),
+        "the statement count does not grow with the card count: {large:?}"
+    );
+    // Two statements per card page and a few for the board itself.
+    assert!(executes(&large) <= 12, "{large:?}");
+    assert_eq!(
+        connections(&large).len(),
+        1,
+        "one pool connection: {large:?}"
+    );
+
+    // The output equals the per-card reads it replaced: each card is its Work Item with every
+    // tag it carries (FR-KBN-005, FR-KBN-019).
+    for column in &view.columns {
+        for card in &column.cards.items {
+            let detail = env.get(card.item.id.get()).await;
+            assert_eq!(card.item, detail.item);
+            let ids = |tags: &[planner_domain::entities::Tag]| {
+                tags.iter().map(|t| t.id).collect::<Vec<_>>()
+            };
+            assert_eq!(ids(&card.tags), ids(&detail.tags));
+        }
+    }
+
+    // A following card page is set-based too, on one connection.
+    let open = view.columns[0].id.get();
+    let (page, statements) = logged(&env, || async {
+        env.services()
+            .boards()
+            .column_cards(
+                &env.member.caller,
+                PROJECT,
+                board,
+                open,
+                &planner_business_contracts::dto::CardPageInput {
+                    after: Some(view.columns[0].cards.items[24].item.id.get()),
+                    limit: Some(25),
+                    ..Default::default()
+                },
+            )
+            .await
+            .expect("card page")
+    })
+    .await;
+    assert_eq!(page.items.len(), 25);
+    assert_eq!(connections(&statements).len(), 1, "{statements:?}");
+    env.stop().await;
+}

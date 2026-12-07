@@ -74,7 +74,7 @@
 </div>
 <div class="col-md-4">
 <label class="form-label" for="wi-starteddt">Started (UTC)</label>
-<input type="datetime-local" step="1" class="form-control" id="wi-starteddt" name="starteddt" value="{% if let Some(wi) = item %}{{ wi.starteddt|utc_datetime_input }}{% endif %}">
+<input type="datetime-local" step="1" class="form-control" id="wi-starteddt" name="starteddt" value="{% if let Some(wi) = item %}{{ wi.starteddt|utc_datetime_input }}{% endif %}">{% if let Some(wi) = item %}<input type="hidden" name="starteddt_stored" value="{{ wi.starteddt|utc_datetime_stored }}">{% endif +%}
 </div>
 </div>
 </div>

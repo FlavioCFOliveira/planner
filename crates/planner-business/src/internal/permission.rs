@@ -2,21 +2,21 @@
 //! re-check in every write (data-integrity-and-concurrency.md, Permission check in writes).
 //!
 //! [`effective_permission`] is the pure evaluation of the security.md table over the caller
-//! kind, the administrator status, the project role and the token grant (FR-ACC-002…006,
-//! FR-AUTH-008, FR-AUTH-018, FR-AUTH-022, BR-ACC-003). [`Need`] states what an operation
-//! requires; [`EffectivePermission::require`] refuses with `NOT_FOUND` when the caller cannot
-//! read the project (web-api.md Status mapping: project names do not leak) and `FORBIDDEN` when
-//! it can read but lacks the level or role.
+//! kind, the administrator status and the project role (FR-ACC-002…006, FR-AUTH-008,
+//! FR-AUTH-046, BR-ACC-003): a token carries no grant and gives exactly its user's role.
+//! [`Need`] states what an operation requires; [`EffectivePermission::require`] refuses with
+//! `NOT_FOUND` when the caller cannot read the project (web-api.md Status mapping: project
+//! names do not leak) and `FORBIDDEN` when it can read but lacks the level or role.
 //!
 //! [`PermissionCheck::check_write`] reads the rows the rule depends on with locking reads, in
 //! L3 order, inside the write's own transaction (L1, L2): S on the `projects` row
 //! (`state = 'active'`), S on the acting user's `users` row (`is_deactivated = 0`, `is_admin`
 //! read here), S on the `project_roles` row (`project_id`, `user_id`) with the gap lock of a
-//! missing row, and, for a token caller, S on the `tokens` row (not revoked, not expired, device
-//! matches). An operation that itself needs X on one of these rows passes it in [`LockModes`]
-//! (L3: never S first and X later). [`PermissionCheck::check_read`] applies the same rules
-//! with plain reads (L1 applies to writes only). `token_grants` rows are not read: the grants
-//! are fixed at issue (FR-AUTH-007) and come with the token.
+//! missing row, and, for a token caller, S on the `tokens` row (not revoked, access credential
+//! and token not expired, device matches). An operation that itself needs X on one of these
+//! rows passes it in [`LockModes`] (L3: never S first and X later).
+//! [`PermissionCheck::check_read`] applies the same rules with plain reads (L1 applies to
+//! writes only).
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::error::{BusinessError, Code, ErrorKind};
@@ -28,7 +28,7 @@ use planner_data::repositories::{
     IProjectRepository, IProjectRoleRepository, ITokenRepository, IUserRepository,
 };
 use planner_domain::entities::{Project, ProjectRole, Token, User};
-use planner_domain::enums::{ProjectState, Role, TokenLevel};
+use planner_domain::enums::{ProjectState, Role};
 use planner_domain::ids::UserId;
 use planner_domain::values::{DeviceId, ProjectName};
 
@@ -43,14 +43,11 @@ use crate::internal::clock::IClock;
 pub enum CallerKind {
     /// A WEBSITE session.
     Session,
-    /// A token, with its grant on the project, if any (FR-AUTH-006).
-    Token {
-        /// The grant of the token on the project; `None` when the token covers it not.
-        grant: Option<TokenLevel>,
-    },
+    /// A token of either kind: it carries no grant (FR-AUTH-008).
+    Token,
 }
 
-/// The access level of an effective permission (FR-AUTH-018).
+/// The access level of an effective permission (security.md Authorisation: **R**, **W**).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Level {
     /// Only operations that change no state.
@@ -59,28 +56,19 @@ pub enum Level {
     ReadWrite,
 }
 
-impl From<TokenLevel> for Level {
-    fn from(level: TokenLevel) -> Self {
-        match level {
-            TokenLevel::Read => Self::Read,
-            TokenLevel::ReadWrite => Self::ReadWrite,
-        }
-    }
-}
-
 /// What an operation requires (web-api.md Resource map: **R**, **W** and the roles;
 /// actors-and-roles.md Permission summary).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Need {
-    /// `read`: consult the project (FR-AUTH-018).
+    /// **R**: consult the project.
     Read,
-    /// `read+write` and a role that may change the project: `member`, `owner` or administrator
+    /// **W** and a role that may change the project: `member`, `owner` or administrator
     /// (Work Items, comments, tags, Sprints, Releases, card moves and orders).
     Write,
-    /// `read` and the `owner` role or administrator status: the project user search
+    /// **R** and the `owner` role or administrator status: the project user search
     /// (FR-ACC-019, FR-ACC-020, BR-ACC-003; security.md Authorisation).
     OwnerRead,
-    /// `read+write` and the `owner` role or administrator status: the project settings,
+    /// **W** and the `owner` role or administrator status: the project settings,
     /// membership, board configuration and the project description (FR-ACC-008, FR-KBN-016,
     /// FR-KBN-023, FR-PRJ-010).
     OwnerWrite,
@@ -94,21 +82,19 @@ pub struct EffectivePermission {
     role: Option<Role>,
 }
 
-/// Evaluates the security.md Authorisation table (FR-ACC-002…006, FR-AUTH-008, FR-AUTH-018,
-/// FR-AUTH-022, BR-ACC-001, BR-ACC-003).
+/// Evaluates the security.md Authorisation table (FR-ACC-002…006, FR-AUTH-008, FR-AUTH-046,
+/// BR-ACC-001, BR-ACC-003).
 ///
 /// | Caller | Administrator | Role | Effective |
 /// |--------|---------------|------|-----------|
 /// | session | yes | any or none | every operation |
 /// | session | no | `owner` / `member` / `viewer` | the role's rights |
 /// | session | no | none | none |
-/// | token with grant *g* | yes | any or none | *g* (FR-AUTH-022) |
-/// | token with grant *g* | no | `owner` / `member` | *g*, limited by the role's rights |
-/// | token with grant *g* | no | `viewer` | `read` |
-/// | token without grant, or no role (non-admin) | — | — | none |
+/// | token, either kind | yes or no | `owner` / `member` / `viewer` | the role's rights |
+/// | token, either kind | yes or no | none | none (FR-AUTH-046) |
 ///
-/// Administrators hold every right of every role (BR-ACC-003), the owner's included; through
-/// a token, bounded by the grant.
+/// Administrators hold every right of every role (BR-ACC-003), the owner's included, on the
+/// WEBSITE only: through a token an administrator has exactly the role held.
 #[must_use]
 pub const fn effective_permission(
     caller: CallerKind,
@@ -117,17 +103,10 @@ pub const fn effective_permission(
 ) -> EffectivePermission {
     let (level, owner) = match (caller, is_admin, role) {
         (CallerKind::Session, true, _) => (Some(Level::ReadWrite), true),
-        (CallerKind::Session, false, Some(role)) => (Some(role_level(role)), role_owner(role)),
-        (CallerKind::Token { grant: None }, _, _)
-        | (CallerKind::Session | CallerKind::Token { .. }, false, None) => (None, false),
-        (CallerKind::Token { grant: Some(grant) }, true, _) => (Some(token_level(grant)), true),
-        (CallerKind::Token { grant: Some(grant) }, false, Some(role)) => {
-            let level = match role {
-                Role::Owner | Role::Member => token_level(grant),
-                Role::Viewer => Level::Read,
-            };
-            (Some(level), role_owner(role))
+        (CallerKind::Session | CallerKind::Token, _, Some(role)) => {
+            (Some(role_level(role)), role_owner(role))
         }
+        (CallerKind::Session | CallerKind::Token, _, None) => (None, false),
     };
     EffectivePermission { level, owner, role }
 }
@@ -143,14 +122,6 @@ const fn role_level(role: Role) -> Level {
 /// Whether the role holds the owner's rights (the project settings, FR-ACC-008).
 const fn role_owner(role: Role) -> bool {
     matches!(role, Role::Owner)
-}
-
-/// [`Level`] of a token grant, usable in a `const fn`.
-const fn token_level(grant: TokenLevel) -> Level {
-    match grant {
-        TokenLevel::Read => Level::Read,
-        TokenLevel::ReadWrite => Level::ReadWrite,
-    }
 }
 
 impl EffectivePermission {
@@ -193,7 +164,7 @@ impl EffectivePermission {
 
     /// Whether the caller may edit or delete a comment: its author while holding the `member`
     /// or `owner` role, a user with the `owner` role, or an administrator (FR-CMT-006,
-    /// FR-CMT-007, FR-CMT-010); always with `read+write` (FR-AUTH-018).
+    /// FR-CMT-007, FR-CMT-010); always with **W**.
     #[must_use]
     pub const fn allows_comment_change(&self, is_author: bool) -> bool {
         let write = matches!(self.level, Some(Level::ReadWrite));
@@ -347,8 +318,8 @@ impl<'a, P, U, R, T, C> PermissionCheck<'a, P, U, R, T, C> {
     /// The locked check of a write to `project` by `caller`, in the write's transaction `tx`
     /// (data-integrity-and-concurrency.md, Permission check in writes): locks the rows in L3
     /// order with `modes`, then refuses an absent or not active project or a project the
-    /// caller cannot read (`NOT_FOUND`), an unknown, revoked or expired token or a device
-    /// mismatch (`TOKEN_INVALID`, `TOKEN_REVOKED`, `TOKEN_EXPIRED`, `DEVICE_MISMATCH`), a
+    /// caller cannot read (`NOT_FOUND`), an unknown or revoked token, an expired access
+    /// credential or token, or a device mismatch (`TOKEN_INVALID`, `TOKEN_REVOKED`, `TOKEN_EXPIRED`, `DEVICE_MISMATCH`), a
     /// deactivated acting user and an unmet `need` (`FORBIDDEN`).
     #[expect(
         clippy::manual_async_fn,
@@ -543,6 +514,54 @@ impl<'a, P, U, R, T, C> PermissionCheck<'a, P, U, R, T, C> {
         }
     }
 
+    /// [`PermissionCheck::check_read`] with its plain reads in `tx`, so that a read that runs
+    /// every statement on one connection checks permission on it too (business-outputs.md
+    /// Board read, card page read).
+    #[expect(
+        clippy::manual_async_fn,
+        reason = "the future is declared Send so callers need no auto-trait leakage through \
+                  `&mut B::Tx<'_>`, which rustc cannot prove (rust-lang/rust#100013)"
+    )]
+    pub fn check_read_in<'b, B>(
+        &'b self,
+        tx: &'b mut B::Tx<'_>,
+        caller: &'b Caller,
+        project: &'b ProjectName,
+        need: Need,
+    ) -> impl Future<Output = Result<PermissionGrant, CheckError>> + Send + 'b
+    where
+        B: IDataBackend,
+        P: IProjectRepository<B>,
+        U: IUserRepository<B>,
+        R: IProjectRoleRepository<B>,
+        T: ITokenRepository<B>,
+        P: Sync,
+        U: Sync,
+        R: Sync,
+        T: Sync,
+        C: IClock,
+    {
+        async move {
+            let found = self.projects.find_by_name(Some(&mut *tx), project).await?;
+            let project = active_project(found, project)?;
+            let user = self
+                .users
+                .get(Some(&mut *tx), &CentralScope, &caller.user())
+                .await?;
+            let role = self
+                .roles
+                .find_by_project_user(Some(&mut *tx), project.id, caller.user())
+                .await?;
+            let token = match caller.token_id() {
+                Some(id) => {
+                    TokenRow::Read(self.tokens.get(Some(&mut *tx), &CentralScope, &id).await?)
+                }
+                None => TokenRow::Session,
+            };
+            self.decide(caller, project, user, role, token, need)
+        }
+    }
+
     /// Decides on the rows read: the token first (a deactivation revokes the user's tokens in
     /// its own transaction, FR-IDN-012), then the user, then the effective permission.
     fn decide(
@@ -560,13 +579,8 @@ impl<'a, P, U, R, T, C> PermissionCheck<'a, P, U, R, T, C> {
         let kind = match token {
             TokenRow::Session => CallerKind::Session,
             TokenRow::Read(token) => {
-                let token = valid_token(token, caller, self.clock)?;
-                let grant = token
-                    .grants()
-                    .iter()
-                    .find(|g| g.project == project.id)
-                    .map(|g| g.level);
-                CallerKind::Token { grant }
+                valid_token(token, caller, self.clock)?;
+                CallerKind::Token
             }
         };
         let Some(user) = user else {
@@ -614,18 +628,22 @@ fn active_project(project: Option<Project>, name: &ProjectName) -> Result<Projec
     }
 }
 
-/// The token of a token caller, refused unless it exists, is not revoked, has not expired and
-/// is bound to the request's device (FR-AUTH-010, FR-AUTH-011, FR-AUTH-026; security.md CLI
-/// tokens).
+/// The token of a token caller, refused unless it exists, is not revoked, neither its access
+/// credential nor itself has expired, and it is bound to the request's device (FR-AUTH-002,
+/// FR-AUTH-010, FR-AUTH-011, FR-AUTH-041; security.md, Request authentication).
 fn valid_token(
     token: Option<Token>,
     caller: &Caller,
     clock: &impl IClock,
 ) -> Result<Token, CheckError> {
+    let instant = clock.now();
+    let now = instant.to_whole_seconds();
     let (code, detail) = match token {
         None => (Code::TokenInvalid, "The token is unknown."),
         Some(t) if t.revoked() => (Code::TokenRevoked, "The token is revoked."),
-        Some(t) if t.expiresdt() <= clock.now() => (Code::TokenExpired, "The token is expired."),
+        Some(t) if t.access_expiresdt() <= now || t.expiresdt() <= now => {
+            (Code::TokenExpired, "The token is expired.")
+        }
         Some(t) if DeviceId::Device(t.deviceid().clone()) != caller.device() => (
             Code::DeviceMismatch,
             "The DEVICE-ID differs from the token's device.",

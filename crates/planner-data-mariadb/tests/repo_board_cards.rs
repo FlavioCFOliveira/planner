@@ -22,7 +22,7 @@ use planner_data_mariadb::repositories::project::{
     BoardCardRepository, BoardColumnRepository, BoardRepository,
 };
 use planner_data_mariadb::validation::{RULE_LIMIT, RULE_RANGE};
-use planner_domain::entities::{BoardCard, BoardCardKey, NewBoard};
+use planner_domain::entities::{BoardCard, BoardCardKey, NewBoard, WorkItem};
 use planner_domain::enums::WorkItemKind;
 use planner_domain::ids::{BoardColumnId, WorkItemId};
 use planner_domain::values::{Name200, ProjectName};
@@ -69,8 +69,20 @@ fn key(column: BoardColumnId, wiid: WorkItemId) -> BoardCardKey {
     BoardCardKey { column, wiid }
 }
 
-fn wiids(cards: &[BoardCard]) -> Vec<WorkItemId> {
+/// The Work Items of plain cards (`list`, `list_locked`).
+fn card_wiids(cards: &[BoardCard]) -> Vec<WorkItemId> {
     cards.iter().map(BoardCard::wiid).collect()
+}
+
+/// The Work Items of a card page; each card's joined Work Item is its own (card page read).
+fn wiids(cards: &[(BoardCard, WorkItem)]) -> Vec<WorkItemId> {
+    cards
+        .iter()
+        .map(|(card, item)| {
+            assert_eq!(card.wiid(), item.id, "the joined Work Item is the card's");
+            card.wiid()
+        })
+        .collect()
 }
 
 #[tokio::test]
@@ -212,7 +224,7 @@ async fn append_max_position_renumber_and_page_after() {
         renumbered
             .items
             .iter()
-            .map(BoardCard::position)
+            .map(|(card, _)| card.position())
             .collect::<Vec<_>>(),
         [1, 2, 3, 4, 5]
     );
@@ -316,14 +328,14 @@ async fn read_create_update_delete_constraints_and_rules() {
         .await
         .expect("page");
     assert_eq!(
-        (wiids(&first.items), first.next),
+        (card_wiids(&first.items), first.next),
         (vec![w1], Some(key(open, w1)))
     );
     let rest = repo
         .list(None, &p, &all, &list_page(first.next, 5, Order::Asc))
         .await
         .expect("page");
-    assert_eq!((wiids(&rest.items), rest.next), (vec![w2], None));
+    assert_eq!((card_wiids(&rest.items), rest.next), (vec![w2], None));
     let of_w2 = repo
         .list(
             None,
@@ -336,10 +348,10 @@ async fn read_create_update_delete_constraints_and_rules() {
         )
         .await
         .expect("page");
-    assert_eq!(wiids(&of_w2.items), [w2]);
+    assert_eq!(card_wiids(&of_w2.items), [w2]);
     let mut tx = env.begin().await;
     assert_eq!(
-        wiids(
+        card_wiids(
             &repo
                 .list_locked(
                     &mut tx,

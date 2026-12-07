@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "DELETE FROM `planner`.`auth_codes` WHERE `code_hash` = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "ec33424607416330d39b72599587a5b0ef0b2724663e5e143de647661acdf00b"
+}

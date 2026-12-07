@@ -36,11 +36,11 @@ use sha2::{Digest, Sha256};
 
 /// The central schema version this binary expects (D23): the number of the last migration of
 /// [`CENTRAL_CATALOGUE`].
-pub const CENTRAL_SCHEMA_VERSION: u16 = 1;
+pub const CENTRAL_SCHEMA_VERSION: u16 = 3;
 
 /// The project schema version this binary expects (D23): the number of the last migration of
 /// [`PROJECT_CATALOGUE`].
-pub const PROJECT_SCHEMA_VERSION: u16 = 1;
+pub const PROJECT_SCHEMA_VERSION: u16 = 2;
 
 /// Placeholder of the project name in project-catalogue templates.
 pub const PROJECT_PLACEHOLDER: &str = "{project}";
@@ -142,6 +142,17 @@ pub enum Step {
         /// Fully qualified table (DA2), e.g. `` `planner`.`users` ``.
         object: &'static str,
     },
+    /// One `REVOKE` from the runtime account: `REVOKE <privileges> ON <object> FROM
+    /// '{runtime_user}'@'{runtime_host}'`. A table-level grant stays in `mysql.tables_priv`
+    /// after its table is dropped, so a migration that drops a table revokes its grant
+    /// explicitly. Idempotent: the executor ignores [`REVOKE_MISSING_GRANT_ERROR`] (the grant
+    /// is already gone) and no other error (database-schema.md, Step kinds; U, 2026-12-04).
+    Revoke {
+        /// Privilege list, e.g. `SELECT, INSERT`.
+        privileges: &'static str,
+        /// Fully qualified table (DA2).
+        object: &'static str,
+    },
     /// Data statements, run with the `schema_version` update in one transaction. None of them
     /// may commit implicitly (\[S13\]).
     Dml {
@@ -157,6 +168,7 @@ impl Step {
         match self {
             Self::Ddl { .. } => StepKind::Ddl,
             Self::Grant { .. } => StepKind::Grant,
+            Self::Revoke { .. } => StepKind::Revoke,
             Self::Dml { .. } => StepKind::Dml,
         }
     }
@@ -170,6 +182,9 @@ impl Step {
                 "GRANT {privileges} ON {object} TO \
                  '{RUNTIME_USER_PLACEHOLDER}'@'{RUNTIME_HOST_PLACEHOLDER}'"
             ))],
+            Self::Revoke { privileges, object } => {
+                vec![Cow::Owned(revoke_template(privileges, object))]
+            }
             Self::Dml { statements } => statements.iter().copied().map(Cow::Borrowed).collect(),
         }
     }
@@ -186,6 +201,7 @@ impl Step {
         let tag: &[u8] = match self {
             Self::Ddl { .. } => b"DDL",
             Self::Grant { .. } => b"GRANT",
+            Self::Revoke { .. } => b"REVOKE",
             Self::Dml { .. } => b"DML",
         };
         hash_element(hasher, tag);
@@ -325,12 +341,26 @@ fn check_account_part(value: &str, part: &'static str) -> Result<(), TemplateErr
 }
 
 /// The central catalogue (database `planner`).
-pub static CENTRAL_CATALOGUE: &[CatalogueMigration] = &[CatalogueMigration {
-    number: 1,
-    name: "initial",
-    app_version: "0.1.0",
-    steps: CENTRAL_MIGRATION_1,
-}];
+pub static CENTRAL_CATALOGUE: &[CatalogueMigration] = &[
+    CatalogueMigration {
+        number: 1,
+        name: "initial",
+        app_version: "0.1.0",
+        steps: CENTRAL_MIGRATION_1,
+    },
+    CatalogueMigration {
+        number: 2,
+        name: "cli_login",
+        app_version: "0.1.0",
+        steps: CENTRAL_MIGRATION_2,
+    },
+    CatalogueMigration {
+        number: 3,
+        name: "ms_dates_audit_changes",
+        app_version: "0.1.0",
+        steps: CENTRAL_MIGRATION_3,
+    },
+];
 
 /// Migration 1 of the central catalogue: the initial schema (database-schema.md Central database
 /// `planner`).
@@ -434,13 +464,137 @@ const CENTRAL_MIGRATION_1: &[Step] = &[
     grant(SELECT, "`planner`.`schema_version`"),
 ];
 
+/// Migration 2 of the central catalogue, `cli_login` (database-schema.md Central migration 2,
+/// D29): from tokens with per-project grants to the CLI login model, with `tokens.kind`, the
+/// access credential and its expiry, `refresheddt`, and the tables `refresh_credentials` and
+/// `auth_codes`. Every token issued with grants is revoked (step 1), without audit entry.
+const CENTRAL_MIGRATION_2: &[Step] = &[
+    Step::Dml {
+        statements: &["UPDATE `planner`.`tokens` SET revoked = 1 WHERE revoked = 0"],
+    },
+    // The grant of migration 1 on `token_grants` would outlive the table in
+    // `mysql.tables_priv` (TOQ-048, verified on MariaDB 11.8): revoked before the DROP.
+    revoke(SELECT_INSERT_UPDATE_DELETE, "`planner`.`token_grants`"),
+    ddl(r"DROP TABLE IF EXISTS `planner`.`token_grants`"),
+    ddl(
+        r"ALTER TABLE `planner`.`tokens` RENAME COLUMN IF EXISTS secret_hash TO access_hash, DROP INDEX IF EXISTS uq_tokens_secret_hash, ADD UNIQUE KEY IF NOT EXISTS uq_tokens_access_hash (access_hash)",
+    ),
+    ddl(
+        r"ALTER TABLE `planner`.`tokens` ADD COLUMN IF NOT EXISTS kind ENUM('login','setup-token') NULL AFTER user_id, ADD COLUMN IF NOT EXISTS access_expiresdt DATETIME NULL AFTER access_hash, ADD COLUMN IF NOT EXISTS refresheddt DATETIME NULL AFTER issueddt",
+    ),
+    Step::Dml {
+        statements: &[
+            "UPDATE `planner`.`tokens` SET kind = 'login', refresheddt = issueddt, \
+             access_expiresdt = issueddt WHERE kind IS NULL",
+        ],
+    },
+    ddl(
+        r"ALTER TABLE `planner`.`tokens` MODIFY kind ENUM('login','setup-token') NOT NULL, MODIFY access_expiresdt DATETIME NOT NULL, MODIFY refresheddt DATETIME NOT NULL",
+    ),
+    Step::Ddl {
+        statement: r"ALTER TABLE `planner`.`tokens` ADD CONSTRAINT ck_tokens_refreshed CHECK (refresheddt >= issueddt)",
+        guard: Some(DdlGuard::ConstraintAbsent {
+            table: "tokens",
+            constraint: "ck_tokens_refreshed",
+        }),
+    },
+    ddl(
+        r"CREATE TABLE IF NOT EXISTS `planner`.`refresh_credentials` (
+  id          INT UNSIGNED       NOT NULL AUTO_INCREMENT,
+  token_id    MEDIUMINT UNSIGNED NOT NULL,
+  secret_hash BINARY(32)         NOT NULL,
+  issueddt    DATETIME           NOT NULL,
+  replaced    TINYINT UNSIGNED   NOT NULL DEFAULT 0,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_refresh_credentials_hash (secret_hash),
+  KEY ix_refresh_credentials_token (token_id),
+  CONSTRAINT fk_refresh_credentials_token FOREIGN KEY (token_id) REFERENCES `planner`.`tokens` (id) ON DELETE RESTRICT,
+  CONSTRAINT ck_refresh_credentials_replaced CHECK (replaced IN (0,1))
+) ENGINE=InnoDB",
+    ),
+    grant(
+        SELECT_INSERT_UPDATE_DELETE,
+        "`planner`.`refresh_credentials`",
+    ),
+    ddl(r"CREATE TABLE IF NOT EXISTS `planner`.`auth_codes` (
+  code_hash      BINARY(32)         NOT NULL,
+  user_id        MEDIUMINT UNSIGNED NOT NULL,
+  kind           ENUM('login','setup-token') NOT NULL,
+  deviceid       CHAR(24) CHARACTER SET ascii COLLATE ascii_nopad_bin NOT NULL,
+  code_challenge CHAR(43) CHARACTER SET ascii COLLATE ascii_nopad_bin NOT NULL,
+  redirect_port  SMALLINT UNSIGNED  NULL,
+  createddt      DATETIME           NOT NULL,
+  expiresdt      DATETIME           NOT NULL,
+  used           TINYINT UNSIGNED   NOT NULL DEFAULT 0,
+  token_id       MEDIUMINT UNSIGNED NULL,
+  PRIMARY KEY (code_hash),
+  KEY ix_auth_codes_user (user_id),
+  KEY ix_auth_codes_token (token_id),
+  KEY ix_auth_codes_expires (expiresdt),
+  CONSTRAINT fk_auth_codes_user FOREIGN KEY (user_id) REFERENCES `planner`.`users` (id) ON DELETE RESTRICT,
+  CONSTRAINT fk_auth_codes_token FOREIGN KEY (token_id) REFERENCES `planner`.`tokens` (id) ON DELETE RESTRICT,
+  CONSTRAINT ck_auth_codes_deviceid  CHECK (deviceid REGEXP '(?-i)(?s)^[A-Za-z0-9]{24}(?!.)'),
+  CONSTRAINT ck_auth_codes_challenge CHECK (code_challenge REGEXP '(?-i)(?s)^[A-Za-z0-9_-]{43}(?!.)'),
+  CONSTRAINT ck_auth_codes_port      CHECK (redirect_port IS NULL OR redirect_port > 0),
+  CONSTRAINT ck_auth_codes_expiry    CHECK (expiresdt > createddt),
+  CONSTRAINT ck_auth_codes_used      CHECK (used IN (0,1)),
+  CONSTRAINT ck_auth_codes_token     CHECK ((used = 0 AND token_id IS NULL) OR (used = 1 AND token_id IS NOT NULL))
+) ENGINE=InnoDB"),
+    grant(SELECT_INSERT_UPDATE_DELETE, "`planner`.`auth_codes`"),
+];
+
+/// Migration 3 of the central catalogue, `ms_dates_audit_changes` (database-schema.md Central
+/// migration 3, D30, D31): `audit_log.createddt` gains milliseconds and the entry its
+/// `changes`. Every step is one atomic `ALTER TABLE`; no GRANT step, the runtime account's
+/// table-level `SELECT, INSERT` on `audit_log` covers the new column (TOQ-054, proved by the
+/// migration test).
+const CENTRAL_MIGRATION_3: &[Step] = &[
+    ddl(
+        r"ALTER TABLE `planner`.`audit_log` MODIFY createddt DATETIME(3) NOT NULL, ADD COLUMN IF NOT EXISTS changes MEDIUMTEXT NULL AFTER entityid",
+    ),
+    Step::Ddl {
+        statement: r"ALTER TABLE `planner`.`audit_log` ADD CONSTRAINT ck_audit_log_changes CHECK (changes IS NULL OR JSON_VALID(changes))",
+        guard: Some(DdlGuard::ConstraintAbsent {
+            table: "audit_log",
+            constraint: "ck_audit_log_changes",
+        }),
+    },
+];
+
 /// The project catalogue (every database `planner_<project>`).
-pub static PROJECT_CATALOGUE: &[CatalogueMigration] = &[CatalogueMigration {
-    number: 1,
-    name: "initial",
-    app_version: "0.1.0",
-    steps: PROJECT_MIGRATION_1,
-}];
+pub static PROJECT_CATALOGUE: &[CatalogueMigration] = &[
+    CatalogueMigration {
+        number: 1,
+        name: "initial",
+        app_version: "0.1.0",
+        steps: PROJECT_MIGRATION_1,
+    },
+    CatalogueMigration {
+        number: 2,
+        name: "ms_dates_audit_changes",
+        app_version: "0.1.0",
+        steps: PROJECT_MIGRATION_2,
+    },
+];
+
+/// Migration 2 of the project catalogue, `ms_dates_audit_changes` (database-schema.md Project
+/// migration 2, D30, D31): the Work Item state dates and the audit `createddt` gain
+/// milliseconds, and the entry its `changes`. Provisioning replays it after migration 1.
+const PROJECT_MIGRATION_2: &[Step] = &[
+    ddl(
+        r"ALTER TABLE `planner_{project}`.`work_items` MODIFY starteddt DATETIME(3) NULL, MODIFY closeddt DATETIME(3) NULL",
+    ),
+    ddl(
+        r"ALTER TABLE `planner_{project}`.`audit_log` MODIFY createddt DATETIME(3) NOT NULL, ADD COLUMN IF NOT EXISTS changes MEDIUMTEXT NULL AFTER entityid",
+    ),
+    Step::Ddl {
+        statement: r"ALTER TABLE `planner_{project}`.`audit_log` ADD CONSTRAINT ck_audit_log_changes CHECK (changes IS NULL OR JSON_VALID(changes))",
+        guard: Some(DdlGuard::ConstraintAbsent {
+            table: "audit_log",
+            constraint: "ck_audit_log_changes",
+        }),
+    },
+];
 
 /// Migration 1 of the project catalogue: the initial schema and the `project_settings` row
 /// (database-schema.md Project database `planner_<project>`), tables in creation order.
@@ -709,11 +863,8 @@ pub fn revoke_statements(
         .rev()
         .flat_map(|migration| migration.steps.iter().rev())
         .filter_map(|step| match step {
-            Step::Grant { privileges, object } => Some(format!(
-                "REVOKE {privileges} ON {object} FROM \
-                 '{RUNTIME_USER_PLACEHOLDER}'@'{RUNTIME_HOST_PLACEHOLDER}'"
-            )),
-            Step::Ddl { .. } | Step::Dml { .. } => None,
+            Step::Grant { privileges, object } => Some(revoke_template(privileges, object)),
+            Step::Ddl { .. } | Step::Revoke { .. } | Step::Dml { .. } => None,
         })
         .map(|template| context.substitute(&template))
         .collect()
@@ -737,6 +888,20 @@ const SELECT: &str = "SELECT";
 /// A runtime GRANT step.
 const fn grant(privileges: &'static str, object: &'static str) -> Step {
     Step::Grant { privileges, object }
+}
+
+/// A runtime REVOKE step.
+const fn revoke(privileges: &'static str, object: &'static str) -> Step {
+    Step::Revoke { privileges, object }
+}
+
+/// `REVOKE <privileges> ON <object> FROM '{runtime_user}'@'{runtime_host}'`, placeholders
+/// not substituted.
+fn revoke_template(privileges: &str, object: &str) -> String {
+    format!(
+        "REVOKE {privileges} ON {object} FROM \
+         '{RUNTIME_USER_PLACEHOLDER}'@'{RUNTIME_HOST_PLACEHOLDER}'"
+    )
 }
 
 #[cfg(test)]
@@ -961,6 +1126,34 @@ mod tests {
     }
 
     #[test]
+    fn every_revoke_step_renders_to_one_revoke_statement() {
+        let context = RenderContext::new(&SchemaTarget::Central, "rt", "%").expect("valid");
+        let mut seen = 0;
+        for (_, catalogue, _) in catalogues() {
+            for migration in catalogue {
+                for step in migration.steps {
+                    if let Step::Revoke { .. } = step {
+                        let statements = step.render(&context).expect("renders");
+                        assert_eq!(statements.len(), 1);
+                        assert!(statements[0].starts_with("REVOKE "), "{}", statements[0]);
+                        assert!(
+                            statements[0].ends_with(" FROM 'rt'@'%'"),
+                            "{}",
+                            statements[0]
+                        );
+                        assert_eq!(step.kind(), StepKind::Revoke);
+                        seen += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(
+            seen, 1,
+            "central migration 2 revokes the grant on token_grants"
+        );
+    }
+
+    #[test]
     fn the_lint_rejects_its_counter_examples() {
         for bad in [
             "CREATE TABLE a (id INT); CREATE TABLE b (id INT)",
@@ -1018,6 +1211,15 @@ mod tests {
             };
             let first = RenderContext::new(&target, "planner_runtime", "%").expect("valid");
             let second = RenderContext::new(&target, "other_runtime", "10.0.0.5").expect("valid");
+            // Every catalogue grants the runtime account; a migration that only alters
+            // existing tables (central 3, project 2) needs no GRANT step (database-schema.md,
+            // Both migrations, Step kinds).
+            assert!(
+                catalogue
+                    .iter()
+                    .any(|m| m.steps.iter().any(|s| matches!(s, Step::Grant { .. }))),
+                "{name}: no GRANT step"
+            );
             for migration in catalogue {
                 let before = migration.checksum();
                 let grants: Vec<&Step> = migration
@@ -1025,11 +1227,6 @@ mod tests {
                     .iter()
                     .filter(|step| matches!(step, Step::Grant { .. }))
                     .collect();
-                assert!(
-                    !grants.is_empty(),
-                    "{name} {}: no GRANT step",
-                    migration.number
-                );
                 for step in grants {
                     assert_ne!(
                         step.render(&first).expect("renders"),

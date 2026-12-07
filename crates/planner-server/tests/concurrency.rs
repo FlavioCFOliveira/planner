@@ -33,6 +33,7 @@ use std::num::NonZeroU32;
 use std::time::{Duration, Instant};
 
 use planner_business_contracts::caller::Caller;
+use planner_business_contracts::dto::BoardSummary;
 use planner_business_contracts::dto::{
     CardMoveInput, MemberPatch, NewBoardInput, NewMemberInput, NewSprintInput, NewTagInput,
     NewWorkItemInput, PageInput, WorkItemListInput,
@@ -49,12 +50,12 @@ use planner_data::capabilities::{CentralScope, ICreateRepository, IReadRepositor
 use planner_data::page::LockMode;
 use planner_data_mariadb::repositories::central::{ProjectRepository, UserRepository};
 use planner_data_mariadb::repositories::project::TagRepository;
-use planner_domain::entities::{Board, NewTag, WorkItem};
+use planner_domain::entities::{NewTag, WorkItem};
 use planner_domain::enums::{BoardColumnKind, Role, SprintState};
 use planner_domain::ids::{ProjectId, TagId, UserId};
 use planner_domain::values::{ProjectName, TagName};
 use race_support::{Counts, Direct, Tally, assert_no_failure, count_transactions, outcome, race};
-use support::{GrantLevel, Method, StatusCode, TestServer, TokenFixture};
+use support::{Method, StatusCode, TestServer, TokenFixture};
 
 /// The project of every test.
 const P: &str = "conc";
@@ -62,7 +63,7 @@ const P: &str = "conc";
 /// Repetitions of each race (task #122).
 const N: u32 = 50;
 
-/// A server with the project [`P`], its owner, a read+write token of the owner, and an
+/// A server with the project [`P`], its owner, a token of the owner, and an
 /// administrator session.
 struct World {
     server: TestServer,
@@ -85,7 +86,7 @@ impl World {
         let owner = server.user("owner-1").await;
         let admin_session = server.session(admin).await;
         server.create_project(&admin_session, P, &[owner]).await;
-        let owner_token = server.token(owner, &[(P, GrantLevel::ReadWrite)]).await;
+        let owner_token = server.token(owner).await;
         let owner_caller = server.token_caller(&owner_token).await;
         let admin_caller = server.session_caller(&admin_session).await;
         Self {
@@ -155,7 +156,7 @@ impl World {
             .get()
     }
 
-    async fn board(&self, name: &str, tags: &[u16]) -> Board {
+    async fn board(&self, name: &str, tags: &[u16]) -> BoardSummary {
         let input = NewBoardInput {
             name: Some(name.to_owned()),
             tags: tags.to_vec(),
@@ -203,9 +204,9 @@ impl World {
 }
 
 /// The column of `board` of `kind`.
-fn column(board: &Board, kind: BoardColumnKind) -> u16 {
+fn column(board: &BoardSummary, kind: BoardColumnKind) -> u16 {
     board
-        .columns()
+        .columns
         .iter()
         .find(|c| c.kind == kind)
         .map(|c| c.id.get())
@@ -727,7 +728,7 @@ async fn tag_apply_and_remove_race() {
 }
 
 /// Permission check in writes (FR-AUTH-008, NFR-SEC-001): a member's role removed while the
-/// member writes with a read+write token: the write succeeds (it came first) or is refused
+/// member writes with a token: the write succeeds (it came first) or is refused
 /// with `NOT_FOUND` (the removal came first: without a role the caller cannot read the
 /// project, web-api.md Status mapping); the removal always succeeds.
 #[tokio::test(flavor = "multi_thread")]
@@ -735,10 +736,7 @@ async fn role_removal_vs_write_race() {
     let world = World::start().await;
     let member = world.server.user("member-1").await;
     world.add_member(member, "member").await;
-    let token = world
-        .server
-        .token(member, &[(P, GrantLevel::ReadWrite)])
-        .await;
+    let token = world.server.token(member).await;
     let member_caller = world.server.token_caller(&token).await;
     let access = world.server.services().access();
     let counts = Counts::start();
@@ -780,10 +778,7 @@ async fn deactivation_vs_write_with_token_race() {
     for i in 0..N {
         let user = world.server.user(&format!("writer-{i}")).await;
         world.add_member(user, "member").await;
-        let token = world
-            .server
-            .token(user, &[(P, GrantLevel::ReadWrite)])
-            .await;
+        let token = world.server.token(user).await;
         let caller = world.server.token_caller(&token).await;
         let (a, b) = race(
             i,

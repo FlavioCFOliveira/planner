@@ -11,9 +11,8 @@ use std::fmt;
 
 use askama::Template;
 use planner_business_contracts::dto::{
-    BoardCardView, BoardView, FilterOptions, ProjectContext, ResultPage, TagOptions,
+    BoardCardView, BoardSummary, BoardView, FilterOptions, ProjectContext, ResultPage, TagOptions,
 };
-use planner_domain::entities::Board;
 use planner_domain::ids::{BoardId, WorkItemId};
 use planner_domain::values::ProjectName;
 
@@ -92,7 +91,7 @@ pub struct BoardsPage<'a> {
     /// The project and the caller's rights on it.
     pub project: &'a ProjectContext,
     /// The first page of the project's boards.
-    pub page: &'a ResultPage<Board, BoardId>,
+    pub page: &'a ResultPage<BoardSummary, BoardId>,
 }
 
 /// `fragments/board_items.html`: the items of a following page of boards, with the pager item
@@ -103,7 +102,7 @@ pub struct BoardItems<'a> {
     /// The project and the caller's rights on it.
     pub project: &'a ProjectContext,
     /// A page of boards.
-    pub page: &'a ResultPage<Board, BoardId>,
+    pub page: &'a ResultPage<BoardSummary, BoardId>,
 }
 
 /// `board.html`: the board of `/projects/{p}/boards/{id}`: the Sprint and Release filters
@@ -184,7 +183,7 @@ pub struct BoardConfig<'a> {
     /// The project and the caller's rights on it.
     pub project: &'a ProjectContext,
     /// The board with its columns.
-    pub board: &'a Board,
+    pub board: &'a BoardSummary,
     /// Every tag of the project, unpaged: they name the tag columns and are the choices of a
     /// new one (business-outputs.md `TagOptions`; FR-KBN-003, FR-KBN-023).
     pub tags: &'a TagOptions,

@@ -212,7 +212,7 @@ async fn update<S: IServices>(
 async fn configuration<S: IServices>(
     web: &Web<S>,
     p: &str,
-    board: &planner_domain::entities::Board,
+    board: &planner_business_contracts::dto::BoardSummary,
 ) -> WebResult {
     let tags = web
         .run(web.services.views().tag_options(&web.caller, p))

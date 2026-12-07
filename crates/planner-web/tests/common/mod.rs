@@ -17,28 +17,28 @@ pub mod every_template;
 pub mod volume;
 
 use planner_business_contracts::dto::{
-    AdminUserView, AuditEntryView, BoardCardView, BoardColumnView, BoardView, CallerContext,
-    CommentView, FilterOptions, GanttAxis, GanttHistory, GanttLabel, GanttRelease, GanttRow,
-    GanttSpan, GanttSprint, GanttView, ProfileView, ProjectContext, ProjectMember, ProjectSwitcher,
+    AdminUserView, AuditEntryView, AuthorizeRequest, BoardCardView, BoardColumnSummary,
+    BoardColumnView, BoardSummary, BoardView, CallerContext, CommentView, ConsentView,
+    FilterOptions, GanttAxis, GanttHistory, GanttLabel, GanttRelease, GanttRow, GanttSpan,
+    GanttSprint, GanttView, ProfileView, ProjectContext, ProjectMember, ProjectSwitcher,
     ReadableProject, ReleaseOption, ReleaseView, ResultPage, SprintOption, SprintView, TagOptions,
-    TaskProgress, TokenGrantView, TokenIssueChoices, TokenView, UserCard, UserRef,
-    UserSearchResult, WorkItemDetail, WorkItemTree, WorkItemTreeNode,
+    TaskProgress, TokenView, UserCard, UserRef, UserSearchResult, WorkItemDetail, WorkItemTree,
+    WorkItemTreeNode,
 };
 use planner_domain::entities::{
     AuditEntry, Board, Comment, ParentRef, ProjectSettings, Release, Sprint, Tag, WorkItem,
 };
 use planner_domain::enums::{
     AuditAction, BoardColumnKind, CommentKind, PlatformAuditEntity, ProjectAuditEntity, Role,
-    SprintState, TokenLevel, WorkItemKind,
+    SprintState, TokenKind, WorkItemKind,
 };
 use planner_domain::ids::{
     AuditEntryId, BoardColumnId, BoardId, CommentId, ProjectRoleId, ReleaseId, SprintId, TagId,
     TokenId, UserId, WorkItemId,
 };
-use planner_domain::time::{UtcDate, UtcDateTime};
+use planner_domain::time::{UtcDate, UtcDateTime, UtcDateTimeMs};
 use planner_domain::values::{
-    CliDeviceId, Color, DeviceId, ExpiryDays, LongText, Name200, ProjectName, TagName, TagValue,
-    Title, TokenSecret,
+    CliDeviceId, Color, DeviceId, LongText, Name200, ProjectName, TagName, TagValue, Title,
 };
 use planner_web::templates::audit::AuditOrder;
 use planner_web::templates::boards::BoardFilters;
@@ -103,6 +103,18 @@ pub fn datetime(year: i32, month: u8, day: u8, hour: u8, minute: u8, second: u8)
     let time = Time::from_hms(hour, minute, second).expect("fixture time");
     UtcDateTime::from_whole_seconds(PrimitiveDateTime::new(date(year, month, day).get(), time))
         .expect("whole seconds")
+}
+
+/// A fixture millisecond date-time (FR-PLT-009): the WEBSITE shows it truncated to the second.
+#[must_use]
+pub fn datetime_ms(
+    (year, month, day): (i32, u8, u8),
+    (hour, minute, second): (u8, u8, u8),
+    millisecond: u16,
+) -> UtcDateTimeMs {
+    let time = Time::from_hms_milli(hour, minute, second, millisecond).expect("fixture time");
+    UtcDateTimeMs::from_millis(PrimitiveDateTime::new(date(year, month, day).get(), time))
+        .expect("milliseconds")
 }
 
 #[must_use]
@@ -176,8 +188,8 @@ pub struct Wi<'a> {
     pub parent: Option<(u32, WorkItemKind)>,
     pub planstart: Option<UtcDate>,
     pub planend: Option<UtcDate>,
-    pub starteddt: Option<UtcDateTime>,
-    pub closeddt: Option<UtcDateTime>,
+    pub starteddt: Option<UtcDateTimeMs>,
+    pub closeddt: Option<UtcDateTimeMs>,
     pub sprint: Option<u16>,
     pub release: Option<u16>,
 }
@@ -316,6 +328,27 @@ pub fn board(id: u16, name: &str, tags: &[Tag], first_column: u16) -> Board {
     Board::restore(BoardId::new(id), name200(name), open, columns, closed).expect("fixture board")
 }
 
+/// The [`BoardSummary`] of `board`, each tag column carrying its tag from `tags` (FR-KBN-027).
+#[must_use]
+pub fn board_summary(board: &Board, tags: &[Tag]) -> BoardSummary {
+    BoardSummary {
+        id: board.id,
+        name: board.name.clone(),
+        columns: board
+            .columns()
+            .iter()
+            .map(|column| BoardColumnSummary {
+                id: column.id,
+                kind: column.kind,
+                tag: column
+                    .kind
+                    .tag_id()
+                    .and_then(|id| tags.iter().find(|t| t.id == id).cloned()),
+            })
+            .collect(),
+    }
+}
+
 /// The board read of `board`, every column holding `cards`.
 #[must_use]
 pub fn board_view(
@@ -356,12 +389,13 @@ pub fn audit_entry<E: Copy>(
 ) -> AuditEntry<E> {
     AuditEntry::restore(
         AuditEntryId::new(id),
-        datetime(2026, 11, 30, 14, 5, 9),
+        datetime_ms((2026, 11, 30), (14, 5, 9), 456),
         uid(user),
         deviceid,
         action,
         entity,
         entityid,
+        None,
     )
 }
 
@@ -384,10 +418,32 @@ pub fn profile(
     }
 }
 
+/// The consent view of a login from `device` by `user` asking for `kind`, in the pasted-code
+/// mode.
 #[must_use]
-pub fn secret() -> TokenSecret {
-    TokenSecret::new("plnr_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcde").expect("fixture secret")
+pub fn consent(user: UserRef, kind: TokenKind) -> ConsentView {
+    ConsentView {
+        deviceid: device(),
+        user,
+        kind,
+        request: AuthorizeRequest {
+            response_type: "code".to_owned(),
+            client_id: "planner".to_owned(),
+            redirect_uri: "https://planner.example/oauth/code".to_owned(),
+            code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM".to_owned(),
+            code_challenge_method: "S256".to_owned(),
+            state: "s".repeat(43),
+            device_id: device().as_str().to_owned(),
+            token_kind: kind.as_db_str().to_owned(),
+        },
+    }
 }
+
+/// A hand-back target: the loopback listener with the code and the state.
+pub const HAND_BACK: &str = "http://127.0.0.1:53682/callback?code=plnr_ac_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcde&state=sssssssssssssssssssssssssssssssssssssssssss";
+
+/// A login code value as the code page shows it.
+pub const LOGIN_CODE: &str = "plnr_ac_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcde#sssssssssssssssssssssssssssssssssssssssssss";
 
 #[must_use]
 pub fn span(from: u32, to: u32, inverted: bool) -> GanttSpan {
@@ -567,8 +623,8 @@ pub struct World {
     pub tag_options: TagOptions,
     pub tag: Tag,
     pub edited_tag: Option<Tag>,
-    pub boards: ResultPage<Board, BoardId>,
-    pub board: Board,
+    pub boards: ResultPage<BoardSummary, BoardId>,
+    pub board: BoardSummary,
     pub board_view: BoardView,
     pub board_filters: BoardFilters,
     pub card: BoardCardView,
@@ -584,8 +640,7 @@ pub struct World {
     pub audit_order: AuditOrder,
     pub tokens: ResultPage<TokenView, TokenId>,
     pub token: TokenView,
-    pub choices: TokenIssueChoices,
-    pub secret: TokenSecret,
+    pub consent: ConsentView,
     pub admin_users: ResultPage<AdminUserView, UserId>,
     pub admin_user: AdminUserView,
     pub profile: ProfileView,
@@ -733,7 +788,7 @@ fn empty() -> World {
         edited_tag: None,
         boards: empty_page(),
         board_view: board_view(&board0, &[], &cards, false),
-        board: board0,
+        board: board_summary(&board0, &[]),
         board_filters: BoardFilters::default(),
         card: BoardCardView {
             item: Wi::minimal(1, "A").build(),
@@ -752,19 +807,14 @@ fn empty() -> World {
         tokens: empty_page(),
         token: TokenView {
             id: TokenId::new(1).expect("token id"),
+            kind: TokenKind::Login,
             deviceid: device(),
             issueddt: datetime(2026, 11, 1, 0, 0, 0),
             expiresdt: datetime(2026, 12, 1, 0, 0, 0),
-            revoked: true,
-            expired: false,
-            grants: Vec::new(),
+            last_use: None,
             can_revoke: false,
         },
-        choices: TokenIssueChoices {
-            projects: Vec::new(),
-            default_expiry: ExpiryDays::DEFAULT,
-        },
-        secret: secret(),
+        consent: consent(user(2, None), TokenKind::SetupToken),
         admin_users: empty_page(),
         admin_user: AdminUserView {
             user: user(2, None),
@@ -814,7 +864,7 @@ fn typical() -> World {
             parent: Some((2, WorkItemKind::Epic)),
             planstart: Some(date(2026, 12, 1)),
             planend: Some(date(2026, 12, 12)),
-            starteddt: Some(datetime(2026, 12, 1, 9, 0, 0)),
+            starteddt: Some(datetime_ms((2026, 12, 1), (9, 0, 0), 750)),
             closeddt: None,
             sprint: None,
             release: Some(1),
@@ -842,8 +892,8 @@ fn typical() -> World {
             parent: None,
             planstart: None,
             planend: None,
-            starteddt: Some(datetime(2026, 11, 29, 8, 30, 0)),
-            closeddt: Some(datetime(2026, 11, 30, 14, 5, 9)),
+            starteddt: Some(datetime_ms((2026, 11, 29), (8, 30, 0), 0)),
+            closeddt: Some(datetime_ms((2026, 11, 30), (14, 5, 9), 999)),
             sprint: Some(2),
             release: None,
         }
@@ -1034,11 +1084,14 @@ fn typical() -> World {
         tag: tags[1].clone(),
         edited_tag: Some(tags[0].clone()),
         boards: ResultPage {
-            items: vec![board0.clone(), board(2, "Support", &tags[2..], 10)],
+            items: vec![
+                board_summary(&board0, &tags),
+                board_summary(&board(2, "Support", &tags[2..], 10), &tags),
+            ],
             next: None,
         },
         board_view: board_view(&board0, &tags, &card_page, true),
-        board: board0,
+        board: board_summary(&board0, &tags),
         tag_options: TagOptions { tags: tags.clone() },
         tags: ResultPage {
             items: tags,
@@ -1110,43 +1163,25 @@ fn typical() -> World {
         tokens: ResultPage {
             items: vec![TokenView {
                 id: TokenId::new(5).expect("token id"),
+                kind: TokenKind::Login,
                 deviceid: device(),
                 issueddt: datetime(2026, 11, 30, 14, 5, 9),
                 expiresdt: datetime(2026, 12, 30, 14, 5, 9),
-                revoked: false,
-                expired: false,
-                grants: vec![TokenGrantView {
-                    project: project_name("demo"),
-                    level: TokenLevel::ReadWrite,
-                }],
+                last_use: Some(datetime(2026, 11, 30, 14, 5, 9)),
                 can_revoke: true,
             }],
             next: Some(TokenId::new(5).expect("token id")),
         },
         token: TokenView {
             id: TokenId::new(5).expect("token id"),
+            kind: TokenKind::Login,
             deviceid: device(),
             issueddt: datetime(2026, 11, 30, 14, 5, 9),
             expiresdt: datetime(2026, 12, 30, 14, 5, 9),
-            revoked: false,
-            expired: false,
-            grants: vec![
-                TokenGrantView {
-                    project: project_name("demo"),
-                    level: TokenLevel::ReadWrite,
-                },
-                TokenGrantView {
-                    project: project_name("ops"),
-                    level: TokenLevel::Read,
-                },
-            ],
+            last_use: Some(datetime(2026, 12, 1, 9, 15, 0)),
             can_revoke: true,
         },
-        choices: TokenIssueChoices {
-            projects: vec![project_name("demo"), project_name("ops")],
-            default_expiry: ExpiryDays::DEFAULT,
-        },
-        secret: secret(),
+        consent: consent(user(1, Some("Admin")), TokenKind::Login),
         admin_users: ResultPage {
             items: vec![
                 AdminUserView {
@@ -1270,8 +1305,8 @@ fn maximal() -> World {
                 // Inverted dates (FR-WI-014): the start is later than the end.
                 planstart: Some(date(2026, 12, 20)),
                 planend: Some(date(2026, 12, 1)),
-                starteddt: Some(datetime(2026, 12, 31, 23, 59, 59)),
-                closeddt: closed.then(|| datetime(2026, 12, 1, 0, 0, 0)),
+                starteddt: Some(datetime_ms((2026, 12, 31), (23, 59, 59), 999)),
+                closeddt: closed.then(|| datetime_ms((2026, 12, 1), (0, 0, 0), 0)),
                 sprint: (i != 10).then_some(u16::MAX),
                 release: (i != 10).then_some(u16::MAX),
             }
@@ -1355,9 +1390,6 @@ fn maximal() -> World {
         ),
     ];
     let name = long_project_name();
-    let projects: Vec<ProjectName> = (0..20)
-        .map(|i| project_name(&format!("project_{i:02}")))
-        .collect();
     let nameless_admin = AdminUserView {
         user: user(9, None),
         is_admin: true,
@@ -1478,11 +1510,11 @@ fn maximal() -> World {
         tag: tags[0].clone(),
         edited_tag: Some(tags[0].clone()),
         boards: ResultPage {
-            items: vec![board0.clone()],
+            items: vec![board_summary(&board0, &tags)],
             next: Some(BoardId::new(u16::MAX - 1)),
         },
         board_view: board_view(&board0, &tags, &cards, true),
-        board: board0,
+        board: board_summary(&board0, &tags),
         board_filters: BoardFilters {
             sprint: Some(2),
             release: Some(1),
@@ -1575,28 +1607,20 @@ fn maximal() -> World {
             items: vec![
                 TokenView {
                     id: TokenId::new(16_777_215).expect("token id"),
+                    kind: TokenKind::Login,
                     deviceid: device(),
                     issueddt: datetime(2024, 2, 29, 0, 0, 0),
                     expiresdt: datetime(2025, 2, 28, 23, 59, 59),
-                    revoked: false,
-                    expired: true,
-                    grants: projects
-                        .iter()
-                        .map(|p| TokenGrantView {
-                            project: p.clone(),
-                            level: TokenLevel::Read,
-                        })
-                        .collect(),
+                    last_use: Some(datetime(2025, 1, 29, 23, 59, 59)),
                     can_revoke: true,
                 },
                 TokenView {
                     id: TokenId::new(2).expect("token id"),
+                    kind: TokenKind::SetupToken,
                     deviceid: device(),
                     issueddt: datetime(2026, 11, 30, 14, 5, 9),
                     expiresdt: datetime(2027, 11, 30, 14, 5, 9),
-                    revoked: true,
-                    expired: false,
-                    grants: Vec::new(),
+                    last_use: None,
                     can_revoke: false,
                 },
             ],
@@ -1604,25 +1628,14 @@ fn maximal() -> World {
         },
         token: TokenView {
             id: TokenId::new(16_777_215).expect("token id"),
+            kind: TokenKind::Login,
             deviceid: device(),
             issueddt: datetime(2024, 2, 29, 0, 0, 0),
             expiresdt: datetime(2025, 2, 28, 23, 59, 59),
-            revoked: false,
-            expired: true,
-            grants: projects
-                .iter()
-                .map(|p| TokenGrantView {
-                    project: p.clone(),
-                    level: TokenLevel::ReadWrite,
-                })
-                .collect(),
+            last_use: None,
             can_revoke: true,
         },
-        choices: TokenIssueChoices {
-            projects,
-            default_expiry: ExpiryDays::new(365).expect("expiry"),
-        },
-        secret: secret(),
+        consent: consent(user(9, Some(XSS)), TokenKind::SetupToken),
         admin_users: ResultPage {
             items: vec![
                 nameless_admin.clone(),

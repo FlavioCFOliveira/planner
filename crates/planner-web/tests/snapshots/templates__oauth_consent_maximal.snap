@@ -1,0 +1,51 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<!DOCTYPE html>
+<html lang="en" data-bs-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Authorise the planner CLI - planner</title><link rel="stylesheet" href="/static/tabler-1.8.0.min.HASH.css"><link rel="stylesheet" href="/static/planner.HASH.css"></head>
+<body class="border-top-wide border-primary">
+<a href="#content" class="visually-hidden-focusable skip-link">Skip to main content</a>
+<main class="page page-center" id="content">
+<div class="container container-tight py-4">
+<div class="text-center mb-4">
+<span class="navbar-brand navbar-brand-autodark">planner</span>
+</div>
+<div class="card card-md">
+<div class="card-body">
+<h1 class="h2 text-center mb-4">Create a setup token</h1>
+<p>Signed in as <strong>&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</strong>.</p>
+<dl class="row mb-3">
+<dt class="col-5">DEVICE-ID</dt>
+<dd class="col-7"><code>Ab3dEf6hIj9kLm2nOp5qRs8t</code></dd>
+<dt class="col-5">Token kind</dt>
+<dd class="col-7">setup-token</dd>
+</dl>
+<p class="text-secondary">The command-line client on this device will have your access in every project where you hold a role.</p>
+<form method="post" action="/oauth/authorize" novalidate>
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<input type="hidden" name="response_type" value="code">
+<input type="hidden" name="client_id" value="planner">
+<input type="hidden" name="redirect_uri" value="https://planner.example/oauth/code">
+<input type="hidden" name="code_challenge" value="E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM">
+<input type="hidden" name="code_challenge_method" value="S256">
+<input type="hidden" name="state" value="sssssssssssssssssssssssssssssssssssssssssss">
+<input type="hidden" name="device_id" value="Ab3dEf6hIj9kLm2nOp5qRs8t">
+<input type="hidden" name="token_kind" value="setup-token">
+<div class="form-footer">
+<div class="btn-list">
+<button type="submit" name="decision" value="approve" class="btn btn-primary">Authorise</button>
+<button type="submit" name="decision" value="deny" class="btn">Refuse</button>
+</div>
+</div>
+</form>
+</div>
+</div>
+</div>
+</main>
+</body>
+</html>

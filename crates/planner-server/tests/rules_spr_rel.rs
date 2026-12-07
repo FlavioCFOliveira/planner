@@ -39,7 +39,7 @@ use rules_support::{
     Env, PROJECT, assert_code, assert_field, assert_problem, days_from_today, json, keys, today,
 };
 use serde_json::json;
-use support::{GrantLevel, Method};
+use support::Method;
 
 fn sprint_input(name: &str, startdt: &str, enddt: &str) -> NewSprintInput {
     NewSprintInput {
@@ -843,7 +843,7 @@ async fn fr_rel_007_015_016_020_assignments_frozen_and_deletion() {
 #[tokio::test(flavor = "multi_thread")]
 async fn fr_rel_018_fr_spr_008_017_refusals_over_http() {
     let env = Env::start().await;
-    let token = env.token(env.member.id, GrantLevel::ReadWrite).await;
+    let token = env.token(env.member.id).await;
     let client = env.server.client();
     let base = format!("/api/v1/projects/{PROJECT}");
 

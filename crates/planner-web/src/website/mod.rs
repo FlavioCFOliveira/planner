@@ -19,6 +19,8 @@
 //! | `/auth/login` | GET | [`auth`] |
 //! | `/auth/callback` | GET | [`auth`] |
 //! | `/auth/logout` | POST | [`auth`] |
+//! | `/oauth/authorize` | GET, POST | [`oauth`] |
+//! | `/oauth/result` | GET | [`oauth`] |
 //! | `/` | GET | [`projects`] |
 //! | `/projects` | GET | [`projects`] |
 //! | `/projects/{p}` | GET, PATCH | [`projects`] |
@@ -66,8 +68,7 @@
 //! | `/profile` | GET, PATCH | [`identity`] |
 //! | `/profile/edit` | GET | [`identity`] |
 //! | `/profile/photo` | PUT, DELETE | [`identity`] |
-//! | `/tokens` | GET, POST | [`identity`] |
-//! | `/tokens/new` | GET | [`identity`] |
+//! | `/tokens` | GET | [`identity`] |
 //! | `/tokens/{id}/revoke` | POST | [`identity`] |
 //! | `/admin/projects` | GET, POST | [`admin`] |
 //! | `/admin/projects/new` | GET | [`admin`] |
@@ -90,6 +91,7 @@ pub mod auth;
 pub mod boards;
 pub mod extract;
 pub mod identity;
+pub mod oauth;
 pub mod planning;
 pub mod projects;
 pub mod render;
@@ -103,6 +105,7 @@ pub use extract::{Site, WebState};
 pub fn routes<S: IServices>() -> Router<WebState<S>> {
     Router::new()
         .merge(auth::routes::<S>())
+        .merge(oauth::routes::<S>())
         .merge(projects::routes::<S>())
         .merge(work_items::routes::<S>())
         .merge(planning::routes::<S>())

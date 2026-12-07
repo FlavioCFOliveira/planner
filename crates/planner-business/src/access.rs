@@ -23,6 +23,7 @@ use planner_domain::values::ProjectName;
 use crate::internal::actor;
 use crate::internal::audit_writer::AuditWriter;
 use crate::internal::calls;
+use crate::internal::changes;
 use crate::internal::clock::IClock;
 use crate::internal::input::{Fields, invalid_field, page_request, project_path, user_path};
 use crate::internal::outputs::{admin_user_view, user_ref};
@@ -172,6 +173,7 @@ where
                     match change {
                         Change::Set(new) if new == role.role => {}
                         Change::Set(new) => {
+                            let old = role.role;
                             role.role = new;
                             project_roles::update::<B, R::ProjectRoles>(
                                 central.project_roles(),
@@ -179,10 +181,10 @@ where
                                 &role,
                             )
                             .await?;
-                            audit.central(
-                                AuditAction::Modify,
+                            audit.central_modify(
                                 PlatformAuditEntity::Role,
                                 role.id.get(),
+                                changes::role(old, new),
                             );
                         }
                         Change::Remove => {
@@ -200,7 +202,7 @@ where
                         }
                     }
                     audit
-                        .finish(clock)
+                        .finish(clock)?
                         .write_central::<B, R::AuditLog>(&mut tx, central.audit_log())
                         .await?;
                     match change {
@@ -247,16 +249,17 @@ where
                         removal_locks::<B, R>(&mut tx, central, caller, target).await?
                     };
                     if user.is_admin() != is_admin {
+                        let before = user.clone();
                         user.set_admin(is_admin);
                         users::update::<B, R::Users>(central.users(), &mut tx, &user).await?;
                         let mut audit = AuditWriter::for_caller(caller);
-                        audit.central(
-                            AuditAction::Modify,
+                        audit.central_modify(
                             PlatformAuditEntity::User,
                             user.id.get(),
+                            changes::user(&before, &user),
                         );
                         audit
-                            .finish(clock)
+                            .finish(clock)?
                             .write_central::<B, R::AuditLog>(&mut tx, central.audit_log())
                             .await?;
                     }
@@ -490,7 +493,7 @@ where
                     let mut audit = AuditWriter::for_caller(caller);
                     audit.central(AuditAction::Create, PlatformAuditEntity::Role, id.get());
                     audit
-                        .finish(clock)
+                        .finish(clock)?
                         .write_central::<B, R::AuditLog>(&mut tx, central.audit_log())
                         .await?;
                     Ok(ProjectMember {

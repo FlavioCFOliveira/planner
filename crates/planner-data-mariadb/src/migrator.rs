@@ -35,6 +35,7 @@ use crate::catalogue::{
 use crate::config::MariaDbConfig;
 use crate::error_map::map_error;
 use crate::pool::{MigrationConnection, open_migration};
+use crate::provisioner::is_missing_grant;
 use crate::validation::{self, TableRules, Value};
 
 /// Name of the version table (D15).
@@ -302,6 +303,11 @@ impl ISchemaMigrator<MariaDb> for SchemaMigrator {
                 // A GRANT commits implicitly and is idempotent ([S13], D19): it runs before the
                 // counter transaction, like an atomic DDL statement.
                 execute_all(conn, &statements, &at_step).await?;
+                advance_step(conn, &database, &at_step, at).await
+            }
+            Step::Revoke { .. } => {
+                // Like a GRANT, it commits implicitly and runs before the counter update.
+                execute_revokes(conn, &statements, &at_step).await?;
                 advance_step(conn, &database, &at_step, at).await
             }
             Step::Dml { .. } => {
@@ -604,6 +610,27 @@ impl StepAt<'_> {
             None => self.error(statement.to_owned(), None, error.to_string()),
         }
     }
+}
+
+/// Runs the REVOKE `statements` of a REVOKE step in order on `conn`. MariaDB error 1147 (the
+/// grant is already gone, as on a re-run after a crash) counts as success; any other error
+/// fails the step (database-schema.md, Step kinds).
+async fn execute_revokes(
+    conn: &mut MySqlConnection,
+    statements: &[String],
+    at_step: &StepAt<'_>,
+) -> Result<(), MigrationStepError> {
+    for statement in statements {
+        match sqlx::raw_sql(AssertSqlSafe(statement.as_str()))
+            .execute(&mut *conn)
+            .await
+        {
+            Ok(_) => {}
+            Err(error) if is_missing_grant(&error) => {}
+            Err(error) => return Err(at_step.driver_error(statement, &error)),
+        }
+    }
+    Ok(())
 }
 
 /// Runs `statements` in order on `conn` (text protocol: each catalogue statement runs once).

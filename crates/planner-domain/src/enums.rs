@@ -124,10 +124,11 @@ db_enum! {
 }
 
 db_enum! {
-    /// Access level a token grants on a project (FR-AUTH-006); column `token_grants.level`.
-    TokenLevel {
-        Read => "read",
-        ReadWrite => "read+write",
+    /// Kind of a CLI token, set at its creation and never changed (FR-AUTH-062); columns
+    /// `tokens.kind` and `auth_codes.kind`.
+    TokenKind {
+        Login => "login",
+        SetupToken => "setup-token",
     }
 }
 

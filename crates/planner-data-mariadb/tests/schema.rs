@@ -68,15 +68,26 @@ const TESTED: &[&str] = &[
     "uq_project_roles",
     "fk_project_roles_project",
     "fk_project_roles_user",
-    "uq_tokens_secret_hash",
+    "uq_tokens_access_hash",
     "fk_tokens_user",
     "ck_tokens_deviceid",
     "ck_tokens_expiry",
     "ck_tokens_revoked",
-    "fk_token_grants_token",
-    "fk_token_grants_project",
+    "ck_tokens_refreshed",
+    "uq_refresh_credentials_hash",
+    "fk_refresh_credentials_token",
+    "ck_refresh_credentials_replaced",
+    "fk_auth_codes_user",
+    "fk_auth_codes_token",
+    "ck_auth_codes_deviceid",
+    "ck_auth_codes_challenge",
+    "ck_auth_codes_port",
+    "ck_auth_codes_expiry",
+    "ck_auth_codes_used",
+    "ck_auth_codes_token",
     "fk_sessions_user",
     "ck_sessions_seen",
+    "ck_audit_log_changes",
     "ck_audit_log_deviceid",
     // project
     "ck_project_settings_single",
@@ -316,17 +327,73 @@ async fn central_project(conn: &mut MySqlConnection, name: &str) -> u64 {
     .await
 }
 
-/// A new token of `user_id` whose secret hash is SHA-256 of `seed`; returns its id.
+/// The `INSERT` of a `login` token of `user_id` whose access hash is SHA-256 of `seed`, with
+/// `deviceid` (SQL text), `issueddt`, `refresheddt` and `expiresdt`.
+fn token_sql(
+    user_id: u64,
+    seed: &str,
+    device: &str,
+    issued: &str,
+    refreshed: &str,
+    expires: &str,
+) -> String {
+    format!(
+        "INSERT INTO tokens (user_id, kind, access_hash, access_expiresdt, deviceid, issueddt, \
+         refresheddt, expiresdt) VALUES ({user_id}, 'login', UNHEX(SHA2('{seed}', 256)), \
+         '{refreshed}', {device}, '{issued}', '{refreshed}', '{expires}')"
+    )
+}
+
+/// A new valid token of `user_id` whose access hash is SHA-256 of `seed`; returns its id.
 async fn token(conn: &mut MySqlConnection, user_id: u64, seed: &str) -> u64 {
     insert(
         conn,
-        &format!(
-            "INSERT INTO tokens (user_id, secret_hash, deviceid, issueddt, expiresdt) \
-             VALUES ({user_id}, UNHEX(SHA2('{seed}', 256)), '{DEVICE}', \
-             '2026-01-01 00:00:00', '2026-02-01 00:00:00')"
+        &token_sql(
+            user_id,
+            seed,
+            &format!("'{DEVICE}'"),
+            "2026-01-01 00:00:00",
+            "2026-01-01 00:00:00",
+            "2026-02-01 00:00:00",
         ),
     )
     .await
+}
+
+/// The `INSERT` of a login code of `user_id` whose hash is SHA-256 of `seed`; `rest` gives,
+/// as SQL text, `deviceid`, `code_challenge`, `redirect_port`, `expiresdt`, `used` and
+/// `token_id`.
+fn code_sql(user_id: u64, seed: &str, rest: [&str; 6]) -> String {
+    let [device, challenge, port, expires, used, token] = rest;
+    format!(
+        "INSERT INTO auth_codes (code_hash, user_id, kind, deviceid, code_challenge, \
+         redirect_port, createddt, expiresdt, used, token_id) VALUES (UNHEX(SHA2('{seed}', 256)), \
+         {user_id}, 'login', {device}, {challenge}, {port}, '2026-01-01 00:00:00', {expires}, \
+         {used}, {token})"
+    )
+}
+
+/// A valid `code_challenge`, as SQL text.
+const CHALLENGE: &str = "'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM'";
+
+/// The `rest` of [`code_sql`] for a valid unused code.
+fn valid_code() -> [String; 6] {
+    [
+        format!("'{DEVICE}'"),
+        CHALLENGE.to_owned(),
+        "NULL".to_owned(),
+        "'2026-01-01 00:10:00'".to_owned(),
+        "0".to_owned(),
+        "NULL".to_owned(),
+    ]
+}
+
+/// [`code_sql`] with `valid_code` where `change` replaces element `index`.
+fn code_with(user_id: u64, seed: &str, index: usize, change: &str) -> String {
+    let mut rest = valid_code();
+    change.clone_into(&mut rest[index]);
+    let refs: [&str; 6] = std::array::from_fn(|i| rest[i].as_str());
+    code_sql(user_id, seed, refs)
 }
 
 /// Inserts a Work Item with explicit `id` and `kind`.
@@ -409,62 +476,151 @@ fn doc_tables(block: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-/// `(table, normalised statement)` of every DDL step of `catalogue`'s migrations, in order.
+/// The table a normalised `ALTER TABLE` or `DROP TABLE IF EXISTS` statement changes.
+fn changed_table(statement: &str) -> Option<&str> {
+    let rest = statement
+        .strip_prefix("ALTER TABLE ")
+        .or_else(|| statement.strip_prefix("DROP TABLE IF EXISTS "))?;
+    rest.split_whitespace().next()
+}
+
+/// `(table, normalised statement)` of every `CREATE TABLE` step of `catalogue`'s migrations
+/// whose table no later step alters or drops, in order; `ALTER TABLE` and `DROP TABLE` are the
+/// only other DDL steps.
 fn catalogue_tables(
     catalogue: &[planner_data_mariadb::catalogue::CatalogueMigration],
 ) -> Vec<(String, String)> {
-    catalogue
+    let statements: Vec<String> = catalogue
         .iter()
         .flat_map(|migration| migration.steps.iter())
         .filter_map(|step| match step {
             Step::Ddl { statement, .. } => Some(normalise(statement)),
-            Step::Grant { .. } | Step::Dml { .. } => None,
+            Step::Grant { .. } | Step::Revoke { .. } | Step::Dml { .. } => None,
         })
-        .map(|statement| {
-            let table = table_name(&statement)
-                .unwrap_or_else(|| panic!("not a CREATE TABLE: {statement}"))
-                .to_owned();
-            (table, statement)
+        .collect();
+    statements
+        .iter()
+        .enumerate()
+        .filter_map(|(i, statement)| {
+            let Some(table) = table_name(statement) else {
+                assert!(
+                    changed_table(statement).is_some(),
+                    "neither CREATE, ALTER nor DROP TABLE: {statement}"
+                );
+                return None;
+            };
+            let changed_later = statements[i + 1..]
+                .iter()
+                .any(|later| changed_table(later) == Some(table));
+            (!changed_later).then(|| (table.to_owned(), statement.clone()))
         })
         .collect()
 }
 
-/// Asserts that the catalogue's tables are the spec's, in the same order and with the same DDL,
-/// apart from the bookkeeping tables `bookkeeping`, which the migrator creates (D26).
+/// Asserts that every `CREATE TABLE` of the catalogue whose table no later migration changes has
+/// the spec's DDL, apart from the bookkeeping tables `bookkeeping`, which the migrator creates
+/// (D26). With `ordered`, the tables are also the spec's, in its order.
 fn assert_catalogue_matches(
     heading: &str,
     catalogue: &[planner_data_mariadb::catalogue::CatalogueMigration],
     bookkeeping: &[&str],
+    ordered: bool,
 ) {
     let doc: Vec<_> = doc_tables(sql_block(heading))
         .into_iter()
         .filter(|(table, _)| !bookkeeping.contains(&table.as_str()))
         .collect();
     let code = catalogue_tables(catalogue);
-    let names = |tables: &[(String, String)]| -> Vec<String> {
-        tables.iter().map(|(table, _)| table.clone()).collect()
-    };
-    assert_eq!(names(&code), names(&doc), "{heading}: tables and order");
-    for ((table, code), (_, doc)) in code.iter().zip(&doc) {
+    if ordered {
+        let names = |tables: &[(String, String)]| -> Vec<String> {
+            tables.iter().map(|(table, _)| table.clone()).collect()
+        };
+        assert_eq!(names(&code), names(&doc), "{heading}: tables and order");
+    }
+    for (table, code) in &code {
+        let Some((_, doc)) = doc.iter().find(|(name, _)| name == table) else {
+            panic!("{heading}: {table} is not in the spec");
+        };
         assert_eq!(code, doc, "{heading}: DDL of {table}");
     }
 }
 
+/// The `CREATE TABLE` steps of the central catalogue whose table migration 2 leaves alone, and
+/// those of migration 2, are the spec's text (database-schema.md, Central migration 2: the DDL
+/// of the central block is the schema after migration 2). The tables migration 2 alters are
+/// checked against the migrated database by `central_schema_after_migration_2_equals_the_spec`.
 #[tokio::test]
 async fn central_catalogue_ddl_equals_the_spec() {
     assert_catalogue_matches(
         "## Central database `planner`",
         CENTRAL_CATALOGUE,
         &["schema_version", "schema_migrations"],
+        false,
     );
+}
+
+/// D29: the central database the catalogue builds (migration 1, then migration 2) has the
+/// tables of the spec's central block, each with the `SHOW CREATE TABLE` the spec's DDL gives
+/// in a scratch database (the `AUTO_INCREMENT` counter aside).
+#[tokio::test]
+async fn central_schema_after_migration_2_equals_the_spec() {
+    let mut conn = project("centralsrc").await;
+    exec(
+        &mut conn,
+        "CREATE DATABASE planner_centralref CHARACTER SET utf8mb4 COLLATE utf8mb4_nopad_bin",
+    )
+    .await;
+    exec(&mut conn, "USE planner_centralref").await;
+    let block = sql_block("## Central database `planner`");
+    let mut spec_tables = Vec::new();
+    for statement in block.split(';') {
+        if let Some(table) = table_name(&normalise(statement)) {
+            spec_tables.push(table.to_owned());
+            exec(&mut conn, statement).await;
+        }
+    }
+    let live: BTreeSet<String> = pairs(
+        &mut conn,
+        "SELECT TABLE_NAME, '' FROM information_schema.TABLES WHERE TABLE_SCHEMA = 'planner'",
+    )
+    .await
+    .into_iter()
+    .map(|(table, _)| table)
+    .collect();
+    let spec: BTreeSet<String> = spec_tables.iter().cloned().collect();
+    assert_eq!(live, spec, "the central tables");
+    let without_counter = |ddl: String| -> String {
+        ddl.split(' ')
+            .filter(|word| !word.starts_with("AUTO_INCREMENT="))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    for table in &spec_tables {
+        let show = |database: &str| format!("SHOW CREATE TABLE {database}.{table}");
+        let expected: Vec<(String, String)> = pairs(&mut conn, &show("planner_centralref"))
+            .await
+            .into_iter()
+            .map(|(name, ddl)| (name, without_counter(ddl)))
+            .collect();
+        let actual: Vec<(String, String)> = pairs(&mut conn, &show("planner"))
+            .await
+            .into_iter()
+            .map(|(name, ddl)| (name, without_counter(ddl)))
+            .collect();
+        assert_eq!(actual, expected, "planner.{table}");
+    }
+    exec(&mut conn, "DROP DATABASE planner_centralref").await;
 }
 
 #[tokio::test]
 async fn project_catalogue_ddl_equals_the_spec() {
+    // The tables project migration 2 alters (`work_items`, `audit_log`) are checked against a
+    // provisioned database by `project_schema_after_migration_2_equals_the_spec`.
     assert_catalogue_matches(
         "## Project database `planner_<project>`",
         PROJECT_CATALOGUE,
         &["schema_version"],
+        false,
     );
     let doc = sql_block("## Project database `planner_<project>`")
         .split(';')
@@ -475,6 +631,71 @@ async fn project_catalogue_ddl_equals_the_spec() {
     let code =
         normalise(&create_database_statement(&project)).replace("planner_p", "planner_<project>");
     assert_eq!(code, doc, "CREATE DATABASE of a project (D3)");
+}
+
+/// D30, D31: a project database built by provisioning (migration 1, then migration 2) has the
+/// tables of the spec's project block, each with the `SHOW CREATE TABLE` the spec's DDL gives in
+/// a scratch database (the `AUTO_INCREMENT` counter aside): the spec's DDL is the schema after
+/// migration 2 (database-schema.md, Project migration 2).
+#[tokio::test]
+async fn project_schema_after_migration_2_equals_the_spec() {
+    let mut conn = project("projsrc").await;
+    exec(
+        &mut conn,
+        "CREATE DATABASE planner_projref CHARACTER SET utf8mb4 COLLATE utf8mb4_nopad_bin",
+    )
+    .await;
+    exec(&mut conn, "USE planner_projref").await;
+    let block = sql_block("## Project database `planner_<project>`");
+    let mut spec_tables = Vec::new();
+    for statement in block.split(';') {
+        if let Some(table) = table_name(&normalise(statement)) {
+            spec_tables.push(table.to_owned());
+            exec(&mut conn, statement).await;
+        }
+    }
+    let live: BTreeSet<String> = pairs(
+        &mut conn,
+        "SELECT TABLE_NAME, '' FROM information_schema.TABLES WHERE TABLE_SCHEMA = 'planner_projsrc' \
+         AND TABLE_NAME <> 'schema_migrations'",
+    )
+    .await
+    .into_iter()
+    .map(|(table, _)| table)
+    .collect();
+    let spec: BTreeSet<String> = spec_tables.iter().cloned().collect();
+    assert_eq!(live, spec, "the project tables");
+    let without_counter = |ddl: String| -> String {
+        ddl.split(' ')
+            .filter(|word| !word.starts_with("AUTO_INCREMENT="))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    for table in &spec_tables {
+        let show = |database: &str| format!("SHOW CREATE TABLE {database}.{table}");
+        let expected: Vec<(String, String)> = pairs(&mut conn, &show("planner_projref"))
+            .await
+            .into_iter()
+            .map(|(name, ddl)| {
+                (
+                    name,
+                    without_counter(ddl).replace("planner_projref", "<self>"),
+                )
+            })
+            .collect();
+        let actual: Vec<(String, String)> = pairs(&mut conn, &show("planner_projsrc"))
+            .await
+            .into_iter()
+            .map(|(name, ddl)| {
+                (
+                    name,
+                    without_counter(ddl).replace("planner_projsrc", "<self>"),
+                )
+            })
+            .collect();
+        assert_eq!(actual, expected, "planner_projsrc.{table}");
+    }
+    exec(&mut conn, "DROP DATABASE planner_projref").await;
 }
 
 /// The bookkeeping tables the migrator creates (D26) are those of the spec: the spec's DDL run in
@@ -575,16 +796,16 @@ async fn databases_and_tables_use_the_d3_defaults() {
          FROM information_schema.TABLES WHERE TABLE_SCHEMA IN ('planner', 'planner_collation')",
     )
     .await;
-    assert_eq!(tables.len(), 9 + 14, "9 central and 14 project tables");
+    assert_eq!(tables.len(), 10 + 14, "10 central and 14 project tables");
     for (table, engine) in tables {
         assert_eq!(engine, "InnoDB utf8mb4_nopad_bin", "{table}");
     }
 }
 
-/// BR-AUTH-003, BR-AUD-002: `deviceid` is stored only in `tokens` and in the two `audit_log`
-/// tables.
+/// BR-AUTH-003, BR-AUD-002: `deviceid` is stored only in `tokens`, in `auth_codes` (the
+/// device a login code is bound to, D29) and in the two `audit_log` tables.
 #[tokio::test]
-async fn deviceid_is_only_in_tokens_and_audit_log() {
+async fn deviceid_is_only_in_tokens_codes_and_audit_log() {
     let mut conn = project("device").await;
     let columns: Vec<String> = pairs(
         &mut conn,
@@ -600,6 +821,7 @@ async fn deviceid_is_only_in_tokens_and_audit_log() {
         columns,
         [
             "planner.audit_log",
+            "planner.auth_codes",
             "planner.tokens",
             "planner_device.audit_log"
         ]
@@ -897,18 +1119,21 @@ async fn fk_project_roles_user() {
 }
 
 #[tokio::test]
-async fn uq_tokens_secret_hash() {
+async fn uq_tokens_access_hash() {
     let mut conn = central().await;
     let user = user(&mut conn, "uq-tokens").await;
     token(&mut conn, user, "uq-tokens").await;
     duplicate(
         &mut conn,
-        &format!(
-            "INSERT INTO tokens (user_id, secret_hash, deviceid, issueddt, expiresdt) \
-             VALUES ({user}, UNHEX(SHA2('uq-tokens', 256)), '{DEVICE}', \
-             '2026-01-01 00:00:00', '2026-02-01 00:00:00')"
+        &token_sql(
+            user,
+            "uq-tokens",
+            &format!("'{DEVICE}'"),
+            "2026-01-01 00:00:00",
+            "2026-01-01 00:00:00",
+            "2026-02-01 00:00:00",
         ),
-        "uq_tokens_secret_hash",
+        "uq_tokens_access_hash",
     )
     .await;
 }
@@ -918,10 +1143,13 @@ async fn fk_tokens_user() {
     let mut conn = central().await;
     no_parent(
         &mut conn,
-        &format!(
-            "INSERT INTO tokens (user_id, secret_hash, deviceid, issueddt, expiresdt) \
-             VALUES (16777215, UNHEX(SHA2('fk-tokens-a', 256)), '{DEVICE}', \
-             '2026-01-01 00:00:00', '2026-02-01 00:00:00')"
+        &token_sql(
+            16_777_215,
+            "fk-tokens-a",
+            &format!("'{DEVICE}'"),
+            "2026-01-01 00:00:00",
+            "2026-01-01 00:00:00",
+            "2026-02-01 00:00:00",
         ),
         "fk_tokens_user",
     )
@@ -941,20 +1169,21 @@ async fn ck_tokens_deviceid() {
     let mut conn = central().await;
     let user = user(&mut conn, "ck-tokens-device").await;
     token(&mut conn, user, "ck-tokens-device").await;
-    let insert = |seed: &str, device: &str| {
-        format!(
-            "INSERT INTO tokens (user_id, secret_hash, deviceid, issueddt, expiresdt) \
-             VALUES ({user}, UNHEX(SHA2('{seed}', 256)), {device}, \
-             '2026-01-01 00:00:00', '2026-02-01 00:00:00')"
-        )
-    };
     for (seed, device) in [
         ("d1", "'AbCdEfGhIjKlMnOpQrStUv1'".to_owned()),
         ("d2", "'AbCdEfGhIjKlMnOpQrStUv-2'".to_owned()),
         ("d3", "'GUI'".to_owned()),
         ("d4", with_newline("AbCdEfGhIjKlMnOpQrStUv1")),
     ] {
-        check(&mut conn, &insert(seed, &device), "ck_tokens_deviceid").await;
+        let sql = token_sql(
+            user,
+            seed,
+            &device,
+            "2026-01-01 00:00:00",
+            "2026-01-01 00:00:00",
+            "2026-02-01 00:00:00",
+        );
+        check(&mut conn, &sql, "ck_tokens_deviceid").await;
     }
 }
 
@@ -963,16 +1192,15 @@ async fn ck_tokens_expiry() {
     let mut conn = central().await;
     let user = user(&mut conn, "ck-tokens-expiry").await;
     for (seed, expires) in [("e1", "2026-01-01 00:00:00"), ("e2", "2025-12-31 23:59:59")] {
-        check(
-            &mut conn,
-            &format!(
-                "INSERT INTO tokens (user_id, secret_hash, deviceid, issueddt, expiresdt) \
-                 VALUES ({user}, UNHEX(SHA2('{seed}', 256)), '{DEVICE}', \
-                 '2026-01-01 00:00:00', '{expires}')"
-            ),
-            "ck_tokens_expiry",
-        )
-        .await;
+        let sql = token_sql(
+            user,
+            seed,
+            &format!("'{DEVICE}'"),
+            "2026-01-01 00:00:00",
+            "2026-01-01 00:00:00",
+            expires,
+        );
+        check(&mut conn, &sql, "ck_tokens_expiry").await;
     }
 }
 
@@ -995,30 +1223,224 @@ async fn ck_tokens_revoked() {
 }
 
 #[tokio::test]
-async fn fk_token_grants_token() {
+async fn ck_tokens_refreshed() {
     let mut conn = central().await;
-    let project = central_project(&mut conn, "fk_grants_token").await;
+    let user = user(&mut conn, "ck-tokens-refreshed").await;
+    let sql = token_sql(
+        user,
+        "r1",
+        &format!("'{DEVICE}'"),
+        "2026-01-01 00:00:00",
+        "2025-12-31 23:59:59",
+        "2026-02-01 00:00:00",
+    );
+    check(&mut conn, &sql, "ck_tokens_refreshed").await;
+}
+
+#[tokio::test]
+async fn uq_refresh_credentials_hash() {
+    let mut conn = central().await;
+    let user = user(&mut conn, "uq-refresh").await;
+    let token = token(&mut conn, user, "uq-refresh").await;
+    let sql = format!(
+        "INSERT INTO refresh_credentials (token_id, secret_hash, issueddt) \
+         VALUES ({token}, UNHEX(SHA2('uq-refresh', 256)), '2026-01-01 00:00:00')"
+    );
+    exec(&mut conn, &sql).await;
+    duplicate(&mut conn, &sql, "uq_refresh_credentials_hash").await;
+}
+
+#[tokio::test]
+async fn fk_refresh_credentials_token() {
+    let mut conn = central().await;
     no_parent(
         &mut conn,
+        "INSERT INTO refresh_credentials (token_id, secret_hash, issueddt) \
+         VALUES (16777215, UNHEX(SHA2('fk-refresh-a', 256)), '2026-01-01 00:00:00')",
+        "fk_refresh_credentials_token",
+    )
+    .await;
+    let user = user(&mut conn, "fk-refresh").await;
+    let token = token(&mut conn, user, "fk-refresh").await;
+    exec(
+        &mut conn,
         &format!(
-            "INSERT INTO token_grants (token_id, project_id, level) VALUES (16777215, {project}, 'read')"
+            "INSERT INTO refresh_credentials (token_id, secret_hash, issueddt) \
+             VALUES ({token}, UNHEX(SHA2('fk-refresh-b', 256)), '2026-01-01 00:00:00')"
         ),
-        "fk_token_grants_token",
+    )
+    .await;
+    referenced(
+        &mut conn,
+        &format!("DELETE FROM tokens WHERE id = {token}"),
+        "fk_refresh_credentials_token",
     )
     .await;
 }
 
 #[tokio::test]
-async fn fk_token_grants_project() {
+async fn ck_refresh_credentials_replaced() {
     let mut conn = central().await;
-    let user = user(&mut conn, "fk-grants-project").await;
-    let token = token(&mut conn, user, "fk-grants-project").await;
-    no_parent(
+    let user = user(&mut conn, "ck-refresh").await;
+    let token = token(&mut conn, user, "ck-refresh").await;
+    check(
         &mut conn,
         &format!(
-            "INSERT INTO token_grants (token_id, project_id, level) VALUES ({token}, 65535, 'read')"
+            "INSERT INTO refresh_credentials (token_id, secret_hash, issueddt, replaced) \
+             VALUES ({token}, UNHEX(SHA2('ck-refresh', 256)), '2026-01-01 00:00:00', 2)"
         ),
-        "fk_token_grants_project",
+        "ck_refresh_credentials_replaced",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn fk_auth_codes_user() {
+    let mut conn = central().await;
+    no_parent(
+        &mut conn,
+        &code_with(16_777_215, "fk-codes-a", 0, &format!("'{DEVICE}'")),
+        "fk_auth_codes_user",
+    )
+    .await;
+    let user = user(&mut conn, "fk-codes").await;
+    exec(
+        &mut conn,
+        &code_with(user, "fk-codes-b", 0, &format!("'{DEVICE}'")),
+    )
+    .await;
+    referenced(
+        &mut conn,
+        &format!("DELETE FROM users WHERE id = {user}"),
+        "fk_auth_codes_user",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn fk_auth_codes_token() {
+    let mut conn = central().await;
+    let user = user(&mut conn, "fk-codes-token").await;
+    let mut rest = valid_code();
+    "1".clone_into(&mut rest[4]);
+    "16777215".clone_into(&mut rest[5]);
+    let refs: [&str; 6] = std::array::from_fn(|i| rest[i].as_str());
+    no_parent(
+        &mut conn,
+        &code_sql(user, "fk-codes-token-a", refs),
+        "fk_auth_codes_token",
+    )
+    .await;
+    let token = token(&mut conn, user, "fk-codes-token").await;
+    rest[5] = token.to_string();
+    let refs: [&str; 6] = std::array::from_fn(|i| rest[i].as_str());
+    exec(&mut conn, &code_sql(user, "fk-codes-token-b", refs)).await;
+    referenced(
+        &mut conn,
+        &format!("DELETE FROM tokens WHERE id = {token}"),
+        "fk_auth_codes_token",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn ck_auth_codes_deviceid() {
+    let mut conn = central().await;
+    let user = user(&mut conn, "ck-codes-device").await;
+    for (seed, device) in [
+        ("d1", "'GUI'".to_owned()),
+        ("d2", "'AbCdEfGhIjKlMnOpQrStUv-2'".to_owned()),
+        ("d3", with_newline("AbCdEfGhIjKlMnOpQrStUv1")),
+    ] {
+        check(
+            &mut conn,
+            &code_with(user, seed, 0, &device),
+            "ck_auth_codes_deviceid",
+        )
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn ck_auth_codes_challenge() {
+    let mut conn = central().await;
+    let user = user(&mut conn, "ck-codes-challenge").await;
+    for (seed, challenge) in [
+        (
+            "c1",
+            "'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-c+'".to_owned(),
+        ),
+        (
+            "c2",
+            "'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-c'".to_owned(),
+        ),
+        (
+            "c3",
+            with_newline("E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-c"),
+        ),
+    ] {
+        check(
+            &mut conn,
+            &code_with(user, seed, 1, &challenge),
+            "ck_auth_codes_challenge",
+        )
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn ck_auth_codes_port() {
+    let mut conn = central().await;
+    let user = user(&mut conn, "ck-codes-port").await;
+    exec(&mut conn, &code_with(user, "p1", 2, "65535")).await;
+    check(
+        &mut conn,
+        &code_with(user, "p2", 2, "0"),
+        "ck_auth_codes_port",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn ck_auth_codes_expiry() {
+    let mut conn = central().await;
+    let user = user(&mut conn, "ck-codes-expiry").await;
+    check(
+        &mut conn,
+        &code_with(user, "x1", 3, "'2026-01-01 00:00:00'"),
+        "ck_auth_codes_expiry",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn ck_auth_codes_used() {
+    let mut conn = central().await;
+    let user = user(&mut conn, "ck-codes-used").await;
+    check(
+        &mut conn,
+        &code_with(user, "u1", 4, "2"),
+        "ck_auth_codes_used",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn ck_auth_codes_token() {
+    let mut conn = central().await;
+    let user = user(&mut conn, "ck-codes-token").await;
+    // Used without a token; unused with a token.
+    check(
+        &mut conn,
+        &code_with(user, "t1", 4, "1"),
+        "ck_auth_codes_token",
+    )
+    .await;
+    let token = token(&mut conn, user, "ck-codes-token").await;
+    check(
+        &mut conn,
+        &code_with(user, "t2", 5, &token.to_string()),
+        "ck_auth_codes_token",
     )
     .await;
 }
@@ -1118,6 +1540,33 @@ async fn assert_audit_deviceid(conn: &mut MySqlConnection, entity: &str) {
 #[tokio::test]
 async fn ck_audit_log_deviceid_central() {
     assert_audit_deviceid(&mut central().await, "user").await;
+}
+
+/// `ck_audit_log_changes` (D31) on the `audit_log` of `conn`'s database: NULL and a JSON array
+/// pass, text that is not JSON is refused.
+async fn assert_audit_changes(conn: &mut MySqlConnection, entity: &str) {
+    let insert = |changes: &str| {
+        format!(
+            "INSERT INTO audit_log (createddt, user_id, deviceid, action, entity, entityid, \
+             changes) VALUES ('2026-01-01 00:00:00.250', 1, 'GUI', 'modify', '{entity}', 1, \
+             {changes})"
+        )
+    };
+    exec(conn, &insert("NULL")).await;
+    exec(conn, &insert(r#"'[{"field":"desc"}]'"#)).await;
+    for changes in ["''", "'['", "'{\"field\"'", "'not json'"] {
+        check(conn, &insert(changes), "ck_audit_log_changes").await;
+    }
+}
+
+#[tokio::test]
+async fn ck_audit_log_changes_central() {
+    assert_audit_changes(&mut central().await, "user").await;
+}
+
+#[tokio::test]
+async fn ck_audit_log_changes_project() {
+    assert_audit_changes(&mut project("ck_audit_changes").await, "workitem").await;
 }
 
 // ---------------------------------------------------------------------------------------------

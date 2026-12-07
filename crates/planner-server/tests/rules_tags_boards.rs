@@ -46,7 +46,7 @@ use rules_support::{
     Env, PROJECT, assert_code, assert_field, assert_problem, json, keys, named, within,
 };
 use serde_json::json;
-use support::{GrantLevel, Method};
+use support::Method;
 
 // ---- helpers -------------------------------------------------------------------------------
 
@@ -192,6 +192,7 @@ async fn move_card(
             },
         )
         .await
+        .map(|_| ())
 }
 
 async fn reorder(env: &Env, board: u16, column: u16, wiids: &[u32]) -> Result<(), BusinessError> {
@@ -336,7 +337,7 @@ async fn fr_tag_001_to_004_007_008_012_to_015_tag_values_and_uniqueness() {
     );
 
     // Output over the WEB API: colour in upper case, scoped value separate from the name.
-    let token = env.token(env.member.id, GrantLevel::Read).await;
+    let token = env.token(env.member.id).await;
     let client = env.server.client();
     let (status, body) = json(
         client
@@ -954,7 +955,7 @@ async fn uc_kbn_001_fr_kbn_007_to_012_019_br_kbn_001_003_moves() {
     let detail = env.get(fresh).await;
     assert_eq!(detail.tags.len(), 0, "FR-KBN-011");
     assert!(within(
-        detail.item.closeddt().expect("closed"),
+        detail.item.closeddt().expect("closed").to_whole_seconds(),
         before,
         after
     ));
@@ -1314,7 +1315,7 @@ async fn fr_kbn_015_016_025_board_refusals_over_http() {
     let doing_col = column(&env, b, tag_column(doing)).await;
     let a = env.wi("task", None).await;
     let x = env.wi("task", None).await;
-    let token = env.token(env.member.id, GrantLevel::ReadWrite).await;
+    let token = env.token(env.member.id).await;
     let client = env.server.client();
     let base = format!("/api/v1/projects/{PROJECT}/boards/{b}");
 
@@ -1324,7 +1325,8 @@ async fn fr_kbn_015_016_025_board_refusals_over_http() {
         .send()
         .await
         .expect("move");
-    assert_eq!(response.status().as_u16(), 204);
+    // W12, FR-KBN-028: 200 with the moved Work Item.
+    assert_eq!(response.status().as_u16(), 200);
     let (status, body) = json(
         client
             .api(Method::POST, &format!("{base}/moves"), &token)
@@ -1418,6 +1420,7 @@ async fn move_at(
             },
         )
         .await
+        .map(|_| ())
 }
 
 /// `ids` numbered `1…n` in order.

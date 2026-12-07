@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use planner_business_contracts::caller::Caller;
-use planner_business_contracts::dto::{NewTagInput, PageInput, TokenIssueInput};
+use planner_business_contracts::dto::{IssuedToken, NewTagInput, PageInput, RefreshInput};
 use planner_business_contracts::error::{BusinessError, Code, ErrorKind};
 use planner_business_contracts::services::authentication::IAuthenticationService;
 use planner_business_contracts::services::maintenance::IMaintenanceService;
@@ -11,8 +11,10 @@ use planner_business_contracts::services::registry::IServices;
 use planner_business_contracts::services::tags::ITagService;
 use planner_business_contracts::services::views::IViewService;
 use planner_business_contracts::services::work_items::IWorkItemService;
+use planner_domain::enums::TokenKind;
 use planner_domain::ids::UserId;
-use planner_domain::values::{SessionIdHash, TokenSecret};
+use planner_domain::time::UtcDateTime;
+use planner_domain::values::{CliDeviceId, SessionIdHash};
 
 use super::*;
 
@@ -116,29 +118,29 @@ async fn optional_text_inputs_are_recorded_owned() {
 }
 
 #[tokio::test]
-async fn a_default_for_a_success_type_that_is_not_clone() {
+async fn a_default_built_for_each_call() {
     let auth = FakeAuthenticationService::new();
-    let secret = format!("plnr_{}", "a".repeat(43));
-    auth.issue_token
-        .set_default_with(move || Ok(TokenSecret::new(&secret).expect("a well-formed secret")));
+    auth.refresh.set_default_with(|| {
+        Ok(IssuedToken {
+            access_token: format!("plnr_at_{}", "a".repeat(43)),
+            refresh_token: Some(format!("plnr_rt_{}", "b".repeat(43))),
+            kind: TokenKind::Login,
+            access_expiresdt: UtcDateTime::now(),
+            expiresdt: UtcDateTime::now(),
+            expires_in: 28_800,
+            deviceid: CliDeviceId::new("AbCdEfGhIjKlMnOpQrStUv01").expect("a device id"),
+        })
+    });
 
-    let first = auth
-        .issue_token(&caller(1), &TokenIssueInput::default())
-        .await;
-    let second = auth
-        .issue_token(&caller(1), &TokenIssueInput::default())
-        .await;
+    let first = auth.refresh(&RefreshInput::default()).await;
+    let second = auth.refresh(&RefreshInput::default()).await;
 
     assert!(first.is_ok() && second.is_ok());
-    assert_eq!(auth.issue_token.call_count(), 2);
+    assert_eq!(auth.refresh.call_count(), 2);
 
-    auth.issue_token.clear_default();
-    auth.issue_token.push_err(not_found());
-    assert!(
-        auth.issue_token(&caller(1), &TokenIssueInput::default())
-            .await
-            .is_err()
-    );
+    auth.refresh.clear_default();
+    auth.refresh.push_err(not_found());
+    assert!(auth.refresh(&RefreshInput::default()).await.is_err());
 }
 
 #[tokio::test]

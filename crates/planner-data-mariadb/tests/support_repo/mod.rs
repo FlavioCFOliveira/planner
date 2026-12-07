@@ -22,7 +22,7 @@ use planner_data_mariadb::config::{DbAccount, MariaDbConfig};
 use planner_data_mariadb::migrator::SchemaMigrator;
 use planner_data_mariadb::pool::{RuntimePool, open_pool};
 use planner_data_mariadb::provisioner::ProjectProvisioner;
-use planner_domain::time::{UtcDate, UtcDateTime};
+use planner_domain::time::{UtcDate, UtcDateTime, UtcDateTimeMs};
 use planner_domain::values::ProjectName;
 use planner_testkit::{Account, DbSet, TestMariaDb};
 use time::{Date, Month, PrimitiveDateTime, Time};
@@ -180,6 +180,21 @@ pub fn dt(year: i32, month: u8, day: u8, hour: u8, minute: u8, second: u8) -> Ut
         Time::from_hms(hour, minute, second).expect("valid time"),
     ))
     .expect("whole seconds")
+}
+
+/// A UTC date-time with milliseconds (`DATETIME(3)`, D30).
+pub fn dt_ms(
+    year: i32,
+    month: u8,
+    day: u8,
+    (hour, minute, second): (u8, u8, u8),
+    millisecond: u16,
+) -> UtcDateTimeMs {
+    UtcDateTimeMs::from_millis(PrimitiveDateTime::new(
+        raw_date(year, month, day),
+        Time::from_hms_milli(hour, minute, second, millisecond).expect("valid time"),
+    ))
+    .expect("milliseconds")
 }
 
 fn raw_date(year: i32, month: u8, day: u8) -> Date {

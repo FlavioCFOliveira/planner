@@ -13,7 +13,7 @@ use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use planner_api_types::dto::{
     Board, BoardCreateRequest, BoardListResponse, BoardPatchRequest, BoardView, CardMoveRequest,
-    CardPage, CardPageQuery, ColumnOrderRequest, FilterQuery,
+    CardPage, CardPageQuery, ColumnOrderRequest, FilterQuery, WorkItemDetail,
 };
 use planner_api_types::pagination::PageQuery;
 use planner_business_contracts::dto::{
@@ -162,13 +162,14 @@ async fn column_cards<S: IServices>(
     Ok(Json(convert::page(cards, |card| convert::card(&card))))
 }
 
-/// `POST /projects/{p}/boards/{id}/moves` (`wiid`, `from`, `to` column ids; optional
-/// `anchor`, `place`) (UC-KBN-001, FR-KBN-026).
+/// `POST /projects/{p}/boards/{id}/moves` (`wiid`, `to` column ids; optional `from`,
+/// `anchor`, `place`) (UC-KBN-001, FR-KBN-026, FR-KBN-029): 200 with the moved card's Work
+/// Item as `GET …/workitems/{id}` returns it (FR-KBN-028, W12).
 async fn move_card<S: IServices>(
     api: Api<S>,
     ApiPath((project, id)): ApiPath<(String, u16)>,
     ApiJson(body): ApiJson<CardMoveRequest>,
-) -> ApiResult<impl IntoResponse> {
+) -> ApiResult<Json<WorkItemDetail>> {
     let input = CardMoveInput {
         wiid: body.wiid,
         from: body.from,
@@ -176,12 +177,13 @@ async fn move_card<S: IServices>(
         anchor: body.anchor,
         place: body.place,
     };
-    api.services
+    let detail = api
+        .services
         .boards()
         .move_card(&api.caller, &project, id, &input)
         .await
         .map_err(api.refused())?;
-    Ok(NO_CONTENT)
+    Ok(Json(convert::work_item_detail(&detail)))
 }
 
 /// `PUT /projects/{p}/boards/{id}/columns/{column_id}/order` (`{"wiids": [...]}`, any subset

@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "DELETE FROM `planner`.`refresh_credentials` WHERE `replaced` = 1 AND `issueddt` <= ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "e2ea1e6db7c9537fb2170c9c16debb5b2f60c3c5bc085fd9b3081b603ba4bac2"
+}

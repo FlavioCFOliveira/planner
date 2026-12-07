@@ -185,7 +185,13 @@ async fn runtime_can_append_audit_log_and_read_schema_version() {
             &format!("SELECT CAST(version AS SIGNED) FROM `{database}`.`schema_version`"),
         )
         .await;
-        assert_eq!(version, 1, "{database}.schema_version");
+        // Each catalogue at its expected version (D23).
+        let expected = if database == "planner" {
+            i64::from(planner_data_mariadb::catalogue::CENTRAL_SCHEMA_VERSION)
+        } else {
+            i64::from(planner_data_mariadb::catalogue::PROJECT_SCHEMA_VERSION)
+        };
+        assert_eq!(version, expected, "{database}.schema_version");
         // SELECT only: the version row cannot be written.
         for sql in [
             format!("UPDATE `{database}`.`schema_version` SET step = 1"),

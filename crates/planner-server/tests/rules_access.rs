@@ -30,8 +30,7 @@ mod support;
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
     MemberPatch, NewCommentInput, NewMemberInput, NewProjectInput, PageInput, PhotoInput,
-    ProfilePatch, ProjectSettingsPatch, TokenGrantInput, TokenIssueInput, UserSearchResult,
-    WorkItemPatch,
+    ProfilePatch, ProjectSettingsPatch, UserSearchResult, WorkItemPatch,
 };
 use planner_business_contracts::error::{BusinessError, Code, FieldCode};
 use planner_business_contracts::services::access::IAccessService;
@@ -39,16 +38,14 @@ use planner_business_contracts::services::audit::IAuditService;
 use planner_business_contracts::services::authentication::IAuthenticationService;
 use planner_business_contracts::services::comments::ICommentService;
 use planner_business_contracts::services::identity::IIdentityService;
+use planner_business_contracts::services::maintenance::IMaintenanceService;
 use planner_business_contracts::services::projects::IProjectService;
 use planner_business_contracts::services::registry::IServices;
 use planner_business_contracts::services::work_items::IWorkItemService;
-use planner_domain::time::UtcDateTime;
 use planner_testkit::fixtures::database_exists;
-use rules_support::{
-    Env, PROJECT, assert_code, assert_field, assert_problem, json, keys, named, within,
-};
+use rules_support::{Env, PROJECT, assert_code, assert_field, assert_problem, json, keys, named};
 use serde_json::{Value, json};
-use support::{GrantLevel, Method, NewToken, NewUser, TokenFixture};
+use support::{Method, NewToken, NewUser, TokenFixture};
 
 // ---- helpers -------------------------------------------------------------------------------
 
@@ -124,20 +121,6 @@ async fn create_project(env: &Env, name: &str, owners: &[u32]) -> Result<(), Bus
         .map(|_| ())
 }
 
-fn issue(deviceid: Option<&str>, expiry: Option<&str>, grants: &[(&str, &str)]) -> TokenIssueInput {
-    TokenIssueInput {
-        deviceid: deviceid.map(str::to_owned),
-        expiry: expiry.map(str::to_owned),
-        grants: grants
-            .iter()
-            .map(|(project, level)| TokenGrantInput {
-                project: (*project).to_owned(),
-                level: (*level).to_owned(),
-            })
-            .collect(),
-    }
-}
-
 /// A 2×2 RGB PNG (valid chunks and CRCs), a photo the server accepts (FR-IDN-006).
 const TWO_PIXEL_PNG: [u8; 74] = [
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
@@ -149,23 +132,6 @@ const TWO_PIXEL_PNG: [u8; 74] = [
 
 const DEVICE: &str = "AbCdEfGhIjKlMnOpQrStUvWx";
 const OTHER_DEVICE: &str = "ZyXwVuTsRqPoNmLkJiHgFeDc";
-
-/// A token issued through the Authentication unit, as the user of `caller`.
-async fn issue_token(
-    env: &Env,
-    caller: &Caller,
-    input: &TokenIssueInput,
-) -> Result<TokenFixture, BusinessError> {
-    env.services()
-        .authentication()
-        .issue_token(caller, input)
-        .await
-        .map(|secret| TokenFixture {
-            id: 0,
-            secret: secret.expose().to_owned(),
-            device_id: input.deviceid.clone().unwrap_or_default(),
-        })
-}
 
 async fn status_of(
     env: &Env,
@@ -418,14 +384,8 @@ async fn fr_idn_010_to_019_028_029_br_auth_004_deactivation() {
     add(&env, &env.owner.caller, "q", target.id, "viewer")
         .await
         .expect("role in q");
-    let first = env
-        .server
-        .token(target.id, &[(PROJECT, GrantLevel::ReadWrite)])
-        .await;
-    let second = env
-        .server
-        .token(target.id, &[("q", GrantLevel::Read)])
-        .await;
+    let first = env.server.token(target.id).await;
+    let second = env.server.token(target.id).await;
     let (status, body) = status_of(
         &env,
         Method::POST,
@@ -539,9 +499,9 @@ async fn fr_idn_010_to_019_028_029_br_auth_004_deactivation() {
     env.stop().await;
 }
 
-/// FR-IDN-014, security.md › Authorisation: a deactivated user cannot issue a token, and a token
-/// of a deactivated user (a row left behind) is refused for every operation with 403
-/// `FORBIDDEN`.
+/// FR-IDN-014, FR-AUTH-036, security.md › Authorisation: a deactivated user cannot authorise a
+/// CLI login, and a token of a deactivated user (a row left behind) is refused for every
+/// operation with 403 `FORBIDDEN`.
 #[tokio::test(flavor = "multi_thread")]
 async fn fr_idn_014_deactivated_user_issues_nothing_and_acts_on_nothing() {
     let env = Env::start().await;
@@ -560,29 +520,26 @@ async fn fr_idn_014_deactivated_user_issues_nothing_and_acts_on_nothing() {
         .client()
         .web_form(
             Method::POST,
-            "/tokens",
+            "/oauth/authorize",
             &session,
             &[
-                ("deviceid", DEVICE),
-                ("expiry", ""),
-                ("project", PROJECT),
-                ("level", "read"),
+                ("response_type", "code"),
+                ("client_id", "planner"),
+                ("redirect_uri", &pasted()),
+                ("code_challenge", CHALLENGE),
+                ("code_challenge_method", "S256"),
+                ("state", &"q".repeat(43)),
+                ("device_id", DEVICE),
+                ("token_kind", "login"),
+                ("decision", "approve"),
             ],
         )
         .send()
         .await
-        .expect("POST /tokens");
+        .expect("POST /oauth/authorize");
     let status = refused.status().as_u16();
-    assert!(
-        status == 401 || status == 403,
-        "token issue refused: {status}"
-    );
-    let mut fixtures = env.server.fixtures().await;
-    let project_id = fixtures.project_id(PROJECT).await;
-    let leftover = fixtures
-        .insert_token(&NewToken::new(target.id).grant(project_id, GrantLevel::ReadWrite))
-        .await;
-    fixtures.close().await;
+    assert!(status == 401 || status == 403, "consent refused: {status}");
+    let leftover = env.server.insert_token(&NewToken::new(target.id)).await;
     let (status, body) = status_of(&env, Method::GET, "/api/v1/projects", &leftover, None).await;
     assert_problem(
         support::StatusCode::from_u16(status).expect("status"),
@@ -674,7 +631,7 @@ async fn fr_prj_001_to_008_010_br_prj_001_project_creation_and_settings() {
     );
 
     // FR-PRJ-007: no rename operation; the API refuses a `name` member.
-    let token = env.token(env.owner.id, GrantLevel::ReadWrite).await;
+    let token = env.token(env.owner.id).await;
     let (status, body) = status_of(
         &env,
         Method::PATCH,
@@ -748,11 +705,11 @@ async fn fr_prj_001_to_008_010_br_prj_001_project_creation_and_settings() {
     env.stop().await;
 }
 
-/// FR-PRJ-009, FR-AUTH-020, FR-AUD-013, FR-AUD-014: deleting a project with two roles and one
-/// token permission drops its database, removes the roles and the permission, and writes four
-/// central entries (the project, each role, the token); the project is then unknown (404).
+/// FR-PRJ-009, FR-AUD-013, FR-AUD-014: deleting a project with two roles drops its database,
+/// removes the roles and writes three central entries (the project, each role); a token of a
+/// member stays active, and the project is then unknown to it (404).
 #[tokio::test(flavor = "multi_thread")]
-async fn fr_prj_009_fr_auth_020_fr_aud_013_project_deletion() {
+async fn fr_prj_009_fr_aud_013_project_deletion() {
     let env = Env::start().await;
     env.server
         .create_project(&env.admin.session, "q", &[env.owner.id])
@@ -760,13 +717,10 @@ async fn fr_prj_009_fr_auth_020_fr_aud_013_project_deletion() {
     add(&env, &env.owner.caller, "q", env.member.id, "member")
         .await
         .expect("member");
-    let token = env
-        .server
-        .token(env.member.id, &[("q", GrantLevel::ReadWrite)])
-        .await;
+    let token = env.server.token(env.member.id).await;
     let mut fixtures = env.server.fixtures().await;
     let project_id = fixtures.project_id("q").await;
-    assert_eq!(fixtures.roles_and_grants(project_id).await, (2, 1));
+    assert_eq!(fixtures.role_count(project_id).await, 2);
     fixtures.close().await;
 
     let since = env.platform_audit().await.len();
@@ -776,10 +730,7 @@ async fn fr_prj_009_fr_auth_020_fr_aud_013_project_deletion() {
         .await
         .expect("delete");
     let central = env.platform_audit().await.split_off(since);
-    let mut expected = vec![
-        ("delete", "project", u32::from(project_id)),
-        ("modify", "token", token.id),
-    ];
+    let mut expected = vec![("delete", "project", u32::from(project_id))];
     let roles: Vec<_> = central.iter().filter(|e| e.entity == "role").collect();
     assert_eq!(roles.len(), 2, "{central:?}");
     assert!(roles.iter().all(|r| r.action == "delete"), "{central:?}");
@@ -796,7 +747,15 @@ async fn fr_prj_009_fr_auth_020_fr_aud_013_project_deletion() {
         "database dropped"
     );
     let mut fixtures = env.server.fixtures().await;
-    assert_eq!(fixtures.roles_and_grants(project_id).await, (0, 0));
+    assert_eq!(fixtures.role_count(project_id).await, 0);
+    assert!(
+        !fixtures
+            .token_row(token.id)
+            .await
+            .expect("token row")
+            .revoked,
+        "tokens are unaffected"
+    );
     fixtures.close().await;
     assert_code(
         env.services()
@@ -817,180 +776,505 @@ async fn fr_prj_009_fr_auth_020_fr_aud_013_project_deletion() {
 
 // ---- tokens --------------------------------------------------------------------------------
 
-/// FR-AUTH-001, FR-AUTH-002, FR-AUTH-025: a token issued on the WEBSITE with the default expiry
-/// has `issueddt` now and `expiresdt` 30 days later, and works with its device (FR-AUTH-010).
-/// FR-AUTH-003: 365 days is accepted, 366, 0 and 1.5 are refused. FR-AUTH-009, FR-AUTH-023: a
-/// missing device, `GUI` and a short id are refused. FR-AUTH-006, DM6: no grant, a repeated
-/// project and an unknown level are refused. FR-AUTH-017, FR-AUTH-024: a token caller cannot
-/// issue a token. FR-AUD-007: issue and revocation are `create` and `modify` `token` entries.
+/// The PKCE pair of RFC 7636 Appendix B.
+const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+const CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
+
+/// The pasted-code redirect URI of the test server (security.md SE9).
+fn pasted() -> String {
+    format!("{}/oauth/code", support::PUBLIC_URL)
+}
+
+/// The parameters of an authorization request of `kind` from `device` to `redirect_uri`.
+fn authorize_params(
+    device: &str,
+    kind: &str,
+    state: &str,
+    redirect_uri: &str,
+) -> Vec<(String, String)> {
+    [
+        ("response_type", "code"),
+        ("client_id", "planner"),
+        ("redirect_uri", redirect_uri),
+        ("code_challenge", CHALLENGE),
+        ("code_challenge_method", "S256"),
+        ("state", state),
+        ("device_id", device),
+        ("token_kind", kind),
+    ]
+    .iter()
+    .map(|(n, v)| ((*n).to_owned(), (*v).to_owned()))
+    .collect()
+}
+
+/// Approves a pasted-code login over HTTP as `session`: the consent page, then the `POST`;
+/// returns the login code of the code page.
+async fn approve_over_http(
+    env: &Env,
+    session: &support::SessionFixture,
+    device: &str,
+    kind: &str,
+) -> String {
+    approve_over_http_to(env, session, device, kind, &pasted()).await
+}
+
+/// [`approve_over_http`] with the pasted-code `redirect_uri` written as `redirect_uri`.
+async fn approve_over_http_to(
+    env: &Env,
+    session: &support::SessionFixture,
+    device: &str,
+    kind: &str,
+    redirect_uri: &str,
+) -> String {
+    let state = "q".repeat(43);
+    let params = authorize_params(device, kind, &state, redirect_uri);
+    let pairs: Vec<(&str, &str)> = params
+        .iter()
+        .map(|(n, v)| (n.as_str(), v.as_str()))
+        .collect();
+    let query = support::form_urlencoded(&pairs);
+    let client = env.server.client();
+    let consent = client
+        .web(Method::GET, &format!("/oauth/authorize?{query}"), session)
+        .send()
+        .await
+        .expect("GET /oauth/authorize");
+    assert_eq!(consent.status().as_u16(), 200);
+    let page = consent.text().await.expect("consent page");
+    assert!(page.contains(device), "FR-AUTH-032: the DEVICE-ID is shown");
+    let mut form = pairs.clone();
+    form.push(("decision", "approve"));
+    let code_page = client
+        .web_form(Method::POST, "/oauth/authorize", session, &form)
+        .send()
+        .await
+        .expect("POST /oauth/authorize");
+    assert_eq!(code_page.status().as_u16(), 200);
+    let text = code_page.text().await.expect("code page");
+    let start = text.find("plnr_ac_").expect("the login code");
+    let value = &text[start..start + 51 + 1 + 43];
+    let (code, returned_state) = value.split_once('#').expect("code#state");
+    assert_eq!(returned_state, state, "FR-AUTH-056");
+    code.to_owned()
+}
+
+/// `POST /api/v1/oauth/token` with `fields` and `X-Device-Id: device`.
+async fn token_endpoint(env: &Env, device: &str, fields: &[(&str, &str)]) -> (u16, Value) {
+    let response = env
+        .server
+        .client()
+        .request(Method::POST, "/api/v1/oauth/token")
+        .header("x-device-id", device)
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(support::form_urlencoded(fields))
+        .send()
+        .await
+        .expect("POST /api/v1/oauth/token");
+    let status = response.status().as_u16();
+    (status, response.json().await.expect("a JSON body"))
+}
+
+/// The code exchange of `code` for a token of `kind` on `device`.
+async fn exchange(env: &Env, device: &str, code: &str, kind: &str) -> (u16, Value) {
+    token_endpoint(
+        env,
+        device,
+        &[
+            ("grant_type", "authorization_code"),
+            ("client_id", "planner"),
+            ("code", code),
+            ("code_verifier", VERIFIER),
+            ("redirect_uri", &pasted()),
+            ("token_kind", kind),
+        ],
+    )
+    .await
+}
+
+/// The bearer fixture of a token endpoint answer.
+fn fixture_of(body: &Value, device: &str) -> TokenFixture {
+    TokenFixture {
+        id: 0,
+        kind: if body["token_kind"] == "setup-token" {
+            planner_testkit::fixtures::TokenKind::SetupToken
+        } else {
+            planner_testkit::fixtures::TokenKind::Login
+        },
+        secret: body["access_token"]
+            .as_str()
+            .expect("access_token")
+            .to_owned(),
+        refresh: body["refresh_token"].as_str().map(str::to_owned),
+        device_id: device.to_owned(),
+    }
+}
+
+/// FR-AUTH-030…033, FR-AUTH-052, FR-AUTH-054…056, FR-AUTH-062, FR-AUTH-064, FR-AUTH-071,
+/// FR-AUD-016, over HTTP: consent page, code page, code exchange, `/api/v1/me`, a second use
+/// of the code (refused, the token revoked, audited with the token's DEVICE-ID), and a setup
+/// token valid 365 days without refresh.
 #[tokio::test(flavor = "multi_thread")]
-async fn fr_auth_001_to_003_006_009_017_023_025_token_issue() {
+async fn fr_auth_030_to_033_052_056_062_064_071_cli_login_over_http() {
     let env = Env::start().await;
-    let owner = &env.owner.caller;
+    let session = &env.owner.session;
     let since = env.platform_audit().await.len();
-    let before = UtcDateTime::now();
-    let token = issue_token(
-        &env,
-        owner,
-        &issue(Some(DEVICE), None, &[(PROJECT, "read")]),
-    )
-    .await
-    .expect("issue");
-    let after = UtcDateTime::now();
-    let page = env
-        .services()
-        .authentication()
-        .list_tokens(owner, &PageInput::default())
-        .await
-        .expect("list tokens");
-    assert_eq!(page.items.len(), 1);
-    let view = &page.items[0];
-    assert!(within(view.issueddt, before, after), "FR-AUTH-025");
-    let mut thirty_days_later = view.issueddt.get();
-    for _ in 0..30 {
-        let next = thirty_days_later
-            .date()
-            .next_day()
-            .expect("a representable date");
-        thirty_days_later = thirty_days_later.replace_date(next);
-    }
-    assert_eq!(
-        view.expiresdt.get(),
-        thirty_days_later,
-        "FR-AUTH-002: default 30 days"
-    );
-    assert_eq!(view.deviceid.as_str(), DEVICE);
-    let (status, body) = status_of(
-        &env,
-        Method::GET,
-        &format!("/api/v1/projects/{PROJECT}"),
-        &token,
-        None,
-    )
-    .await;
+    let code = approve_over_http(&env, session, DEVICE, "login").await;
+    let (status, body) = exchange(&env, DEVICE, &code, "login").await;
     assert_eq!(status, 200, "{body}");
-    let central = env.platform_audit().await.split_off(since);
-    assert_eq!(keys(&central), [("create", "token", view.id.get())]);
-
-    issue_token(
-        &env,
-        owner,
-        &issue(Some(DEVICE), Some("365"), &[(PROJECT, "read+write")]),
-    )
-    .await
-    .expect("365 days");
-    for (expiry, code) in [
-        ("366", FieldCode::OutOfRange),
-        ("0", FieldCode::OutOfRange),
-        ("1.5", FieldCode::Malformed),
-    ] {
-        let error = assert_field(
-            issue_token(
-                &env,
-                owner,
-                &issue(Some(DEVICE), Some(expiry), &[(PROJECT, "read")]),
-            )
-            .await,
-            "expiry",
-            code,
-        );
-        assert_eq!(error.errors()[0].requirement, "FR-AUTH-003");
-    }
-    assert_field(
-        issue_token(&env, owner, &issue(None, None, &[(PROJECT, "read")])).await,
-        "deviceid",
-        FieldCode::Required,
-    );
-    for device in ["GUI", "short"] {
-        assert_field(
-            issue_token(
-                &env,
-                owner,
-                &issue(Some(device), None, &[(PROJECT, "read")]),
-            )
-            .await,
-            "deviceid",
-            FieldCode::Malformed,
-        );
-    }
-    assert_field(
-        issue_token(&env, owner, &issue(Some(DEVICE), None, &[])).await,
-        "project",
-        FieldCode::Required,
-    );
-    assert_field(
-        issue_token(
-            &env,
-            owner,
-            &issue(
-                Some(DEVICE),
-                None,
-                &[(PROJECT, "read"), (PROJECT, "read+write")],
-            ),
-        )
-        .await,
-        "project",
-        FieldCode::Repeated,
-    );
-    assert_field(
-        issue_token(
-            &env,
-            owner,
-            &issue(Some(DEVICE), None, &[(PROJECT, "write")]),
-        )
-        .await,
-        "level",
-        FieldCode::Malformed,
-    );
-    let token_caller = env.server.token_caller(&token).await;
-    assert_code(
-        issue_token(
-            &env,
-            &token_caller,
-            &issue(Some(OTHER_DEVICE), None, &[(PROJECT, "read")]),
-        )
-        .await,
-        Code::Forbidden,
-    );
-
-    // Revocation audited as `modify` `token`.
-    let since = env.platform_audit().await.len();
-    env.services()
-        .authentication()
-        .revoke_token(owner, view.id.get())
+    assert_eq!(body["token_type"], "Bearer");
+    assert_eq!(body["expires_in"], 28_800);
+    assert_eq!(body["token_kind"], "login");
+    assert_eq!(body["device_id"], DEVICE);
+    let token = fixture_of(&body, DEVICE);
+    let me = env
+        .server
+        .client()
+        .api(Method::GET, "/api/v1/me", &token)
+        .send()
         .await
-        .expect("revoke");
+        .expect("GET /api/v1/me");
+    assert_eq!(me.status().as_u16(), 200);
+    let me: Value = me.json().await.expect("me");
+    assert_eq!(me["user"]["id"], env.owner.id);
+    assert_eq!(me["token"]["kind"], "login");
+    assert_eq!(me["token"]["deviceid"], DEVICE);
+    let token_id = u32::try_from(me["token"]["id"].as_u64().expect("id")).expect("u32");
+
+    // A second use: refused, and the token of the first use revoked (FR-AUTH-071).
+    let (status, body) = exchange(&env, DEVICE, &code, "login").await;
     assert_eq!(
-        keys(&env.platform_audit().await.split_off(since)),
-        [("modify", "token", view.id.get())]
+        (status, body["error"].as_str()),
+        (400, Some("invalid_grant"))
+    );
+    assert_eq!(body["code"], "AUTH_CODE_INVALID");
+    let (status, body) = status_of(&env, Method::GET, "/api/v1/me", &token, None).await;
+    assert_problem(
+        support::StatusCode::from_u16(status).expect("status"),
+        &body,
+        401,
+        "TOKEN_REVOKED",
+    );
+    let central = env.platform_audit().await.split_off(since);
+    assert_eq!(
+        keys(&central),
+        [("create", "token", token_id), ("modify", "token", token_id)]
+    );
+    assert!(
+        central
+            .iter()
+            .all(|e| e.deviceid == DEVICE && e.user == env.owner.id)
     );
 
+    // A setup token (FR-AUTH-058, FR-AUTH-059): no refresh credential, 365 days.
+    let code = approve_over_http(&env, session, OTHER_DEVICE, "setup-token").await;
+    let (status, body) = exchange(&env, OTHER_DEVICE, &code, "setup-token").await;
+    assert_eq!(status, 200, "{body}");
+    assert!(
+        body["access_token"]
+            .as_str()
+            .is_some_and(|t| t.starts_with("plnr_st_"))
+    );
+    assert!(body.get("refresh_token").is_none());
+    assert_eq!(body["access_expiresdt"], body["expiresdt"]);
+    let setup = fixture_of(&body, OTHER_DEVICE);
+    assert_eq!(
+        status_of(
+            &env,
+            Method::GET,
+            &format!("/api/v1/projects/{PROJECT}"),
+            &setup,
+            None
+        )
+        .await
+        .0,
+        200
+    );
     env.stop().await;
 }
 
-/// FR-AUTH-004, FR-AUTH-005, FR-AUTH-011, FR-AUTH-026, FR-AUTH-028, NFR-SEC-001: several tokens
-/// are active at once and each is revoked alone; a revoked token is refused (401
-/// `TOKEN_REVOKED`), revoking it again is `AUTH_ALREADY_REVOKED`; another device is refused (401
-/// `DEVICE_MISMATCH`); a token past `expiresdt` (backdated row, T10) is refused (401
-/// `TOKEN_EXPIRED`).
+/// Over HTTP and MariaDB (rmp #204): a code exchange with a `code_verifier` that does not
+/// match the challenge is refused with `AUTH_PKCE_MISMATCH` (SE9, step 4), creates nothing and
+/// leaves the code usable; a code displayed 10 minutes ago (row backdated, T10) is refused with
+/// `AUTH_CODE_EXPIRED` (FR-AUTH-052); neither refusal writes an audit entry. The pasted-code
+/// `redirect_uri` is compared after normalisation (security.md, Authorization request): upper
+/// case scheme and host and the default port `:443` are accepted at consent and at exchange, a
+/// path prefix or a trailing `/` is not. FR-AUTH-070: a replaced refresh credential 30 days old
+/// is purged by the hourly task; presented again it is unknown (`REFRESH_INVALID`) and the
+/// token stays active. FR-AUD-016: the `create` and `modify` (FR-AUTH-048) entries carry the
+/// token's DEVICE-ID.
 #[tokio::test(flavor = "multi_thread")]
-async fn fr_auth_004_005_011_026_028_revocation_device_and_expiry() {
+async fn fr_auth_052_070_pkce_expiry_normalised_redirect_and_purge_over_http() {
+    let env = Env::start().await;
+    let session = &env.member.session;
+    let since = env.platform_audit().await.len();
+    let exchange_fields = |code: &str, verifier: &str, redirect: &str| {
+        let fields = [
+            ("grant_type", "authorization_code"),
+            ("client_id", "planner"),
+            ("code", code),
+            ("code_verifier", verifier),
+            ("redirect_uri", redirect),
+            ("token_kind", "login"),
+        ];
+        fields.map(|(n, v)| (n.to_owned(), v.to_owned()))
+    };
+    let post = |fields: [(String, String); 6]| {
+        let env = &env;
+        async move {
+            let pairs: Vec<(&str, &str)> = fields
+                .iter()
+                .map(|(n, v)| (n.as_str(), v.as_str()))
+                .collect();
+            token_endpoint(env, DEVICE, &pairs).await
+        }
+    };
+
+    // PKCE mismatch: refused, nothing written, the code still usable.
+    let code = approve_over_http(&env, session, DEVICE, "login").await;
+    let wrong = "w".repeat(43);
+    let (status, body) = post(exchange_fields(&code, &wrong, &pasted())).await;
+    assert_eq!(
+        (status, body["error"].as_str()),
+        (400, Some("invalid_grant"))
+    );
+    assert_eq!(body["code"], "AUTH_PKCE_MISMATCH");
+    assert_eq!(
+        env.platform_audit().await.len(),
+        since,
+        "a refusal writes nothing"
+    );
+    let (status, body) = post(exchange_fields(&code, VERIFIER, &pasted())).await;
+    assert_eq!(status, 200, "{body}");
+    let first = fixture_of(&body, DEVICE);
+    let mut root = env.server.root().await;
+
+    // FR-AUTH-070: the replaced credential, issued 30 days ago, is purged.
+    let r1 = first.refresh.clone().expect("refresh credential");
+    let refresh = |credential: String| {
+        let env = &env;
+        async move {
+            token_endpoint(
+                env,
+                DEVICE,
+                &[
+                    ("grant_type", "refresh_token"),
+                    ("client_id", "planner"),
+                    ("refresh_token", &credential),
+                ],
+            )
+            .await
+        }
+    };
+    let (status, body) = refresh(r1.clone()).await;
+    assert_eq!(status, 200, "{body}");
+    let second = fixture_of(&body, DEVICE);
+    let moved = root
+        .execute(&format!(
+            "UPDATE planner.refresh_credentials \
+             SET issueddt = UTC_TIMESTAMP() - INTERVAL 30 DAY \
+             WHERE secret_hash = UNHEX(SHA2('{r1}', 256)) AND replaced = 1"
+        ))
+        .await;
+    assert_eq!(moved, 1);
+    env.server
+        .services()
+        .maintenance()
+        .purge_login_credentials()
+        .await
+        .expect("purge");
+    let (status, body) = refresh(r1).await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (400, Some("REFRESH_INVALID"))
+    );
+    let path = format!("/api/v1/projects/{PROJECT}");
+    assert_eq!(
+        status_of(&env, Method::GET, &path, &second, None).await.0,
+        200,
+        "FR-AUTH-070: not revoked"
+    );
+
+    // Expired: displayed 10 minutes ago.
+    let late = approve_over_http(&env, session, DEVICE, "login").await;
+    let moved = root
+        .execute(&format!(
+            "UPDATE planner.auth_codes SET createddt = createddt - INTERVAL 10 MINUTE, \
+             expiresdt = expiresdt - INTERVAL 10 MINUTE \
+             WHERE code_hash = UNHEX(SHA2('{late}', 256))"
+        ))
+        .await;
+    assert_eq!(moved, 1);
+    let before = env.platform_audit().await.len();
+    let (status, body) = post(exchange_fields(&late, VERIFIER, &pasted())).await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (400, Some("AUTH_CODE_EXPIRED"))
+    );
+    assert_eq!(env.platform_audit().await.len(), before);
+    root.close().await;
+
+    // Normalised pasted-code redirect URI: scheme and host case, default port.
+    let upper = format!(
+        "{}:443/oauth/code",
+        support::PUBLIC_URL.to_ascii_uppercase()
+    );
+    let code = approve_over_http_to(&env, session, DEVICE, "login", &upper).await;
+    let (status, body) = post(exchange_fields(&code, VERIFIER, &pasted())).await;
+    assert_eq!(status, 200, "{body}");
+    let code = approve_over_http(&env, session, DEVICE, "login").await;
+    let (status, body) = post(exchange_fields(&code, VERIFIER, &upper)).await;
+    assert_eq!(status, 200, "{body}");
+    for other in [
+        format!("{}/prefix/oauth/code", support::PUBLIC_URL),
+        format!("{}/oauth/code/", support::PUBLIC_URL),
+    ] {
+        let params = authorize_params(DEVICE, "login", &"q".repeat(43), &other);
+        let pairs: Vec<(&str, &str)> = params
+            .iter()
+            .map(|(n, v)| (n.as_str(), v.as_str()))
+            .collect();
+        let response = env
+            .server
+            .client()
+            .web(
+                Method::GET,
+                &format!("/oauth/authorize?{}", support::form_urlencoded(&pairs)),
+                session,
+            )
+            .send()
+            .await
+            .expect("GET /oauth/authorize");
+        assert_eq!(response.status().as_u16(), 400, "{other}");
+        let page = response.text().await.expect("error page");
+        assert!(
+            page.contains("data-code=\"AUTH_REQUEST_INVALID\""),
+            "{other}: {page}"
+        );
+    }
+
+    // FR-AUD-016: one `create` `token` per created token and one `modify` `token` per token
+    // that the next login on the device revoked (FR-AUTH-048), each with the token's DEVICE-ID.
+    let central = env.platform_audit().await.split_off(since);
+    let actions: Vec<&str> = central.iter().map(|e| e.action).collect();
+    assert_eq!(
+        actions,
+        ["create", "modify", "create", "modify", "create"],
+        "{central:?}"
+    );
+    assert!(
+        central
+            .iter()
+            .all(|e| e.entity == "token" && e.deviceid == DEVICE && e.user == env.member.id),
+        "{central:?}"
+    );
+    env.stop().await;
+}
+
+/// FR-AUTH-038…040, FR-AUTH-042, FR-AUTH-043, FR-AUTH-053, FR-AUD-016, over HTTP: a refresh
+/// rotates both credentials and the old access credential stops working; the replaced refresh
+/// credential presented again revokes the token; a fresh login is revoked by logout
+/// (`DELETE /api/v1/me/token`), after which neither credential works.
+#[tokio::test(flavor = "multi_thread")]
+async fn fr_auth_038_to_043_053_refresh_reuse_and_logout_over_http() {
+    let env = Env::start().await;
+    let session = &env.member.session;
+    let code = approve_over_http(&env, session, DEVICE, "login").await;
+    let (_, body) = exchange(&env, DEVICE, &code, "login").await;
+    let first = fixture_of(&body, DEVICE);
+    let r1 = first.refresh.clone().expect("refresh credential");
+    let refresh = |credential: String, device: &'static str| {
+        let env = &env;
+        async move {
+            token_endpoint(
+                env,
+                device,
+                &[
+                    ("grant_type", "refresh_token"),
+                    ("client_id", "planner"),
+                    ("refresh_token", &credential),
+                ],
+            )
+            .await
+        }
+    };
+    let (status, body) = refresh(r1.clone(), OTHER_DEVICE).await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (400, Some("DEVICE_MISMATCH"))
+    );
+    let (status, body) = refresh(r1.clone(), DEVICE).await;
+    assert_eq!(status, 200, "{body}");
+    let second = fixture_of(&body, DEVICE);
+    assert_ne!(second.refresh, first.refresh);
+    let path = format!("/api/v1/projects/{PROJECT}");
+    let (status, body) = status_of(&env, Method::GET, &path, &first, None).await;
+    assert_problem(
+        support::StatusCode::from_u16(status).expect("status"),
+        &body,
+        401,
+        "TOKEN_INVALID",
+    );
+    assert_eq!(
+        status_of(&env, Method::GET, &path, &second, None).await.0,
+        200
+    );
+    let (status, body) = refresh(r1, DEVICE).await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (400, Some("REFRESH_REUSED"))
+    );
+    let (status, _) = status_of(&env, Method::GET, &path, &second, None).await;
+    assert_eq!(status, 401, "FR-AUTH-053: the whole token is revoked");
+
+    let code = approve_over_http(&env, session, DEVICE, "login").await;
+    let (_, body) = exchange(&env, DEVICE, &code, "login").await;
+    let third = fixture_of(&body, DEVICE);
+    let since = env.platform_audit().await.len();
+    let logout = env
+        .server
+        .client()
+        .api(Method::DELETE, "/api/v1/me/token", &third)
+        .send()
+        .await
+        .expect("DELETE /api/v1/me/token");
+    assert_eq!(logout.status().as_u16(), 204);
+    let central = env.platform_audit().await.split_off(since);
+    assert_eq!(central.len(), 1);
+    assert_eq!(
+        (
+            central[0].action,
+            central[0].entity,
+            central[0].deviceid.as_str()
+        ),
+        ("modify", "token", DEVICE)
+    );
+    let (status, _) = status_of(&env, Method::GET, &path, &third, None).await;
+    assert_eq!(status, 401);
+    let (status, body) = refresh(third.refresh.expect("refresh"), DEVICE).await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (400, Some("TOKEN_REVOKED"))
+    );
+    env.stop().await;
+}
+
+/// FR-AUTH-004, FR-AUTH-005, FR-AUTH-011, FR-AUTH-028, FR-AUTH-041, FR-AUTH-044, NFR-SEC-001:
+/// several tokens are active at once and each is revoked alone on the WEBSITE; a revoked token
+/// is refused (401 `TOKEN_REVOKED`), revoking it again is `AUTH_ALREADY_REVOKED`; another device
+/// is refused (401 `DEVICE_MISMATCH`); an access credential past its 8 hours and a token past
+/// `expiresdt` (backdated rows, T10) are refused (401 `TOKEN_EXPIRED`) and leave the list.
+#[tokio::test(flavor = "multi_thread")]
+async fn fr_auth_004_005_011_028_041_044_revocation_device_and_expiry() {
     let env = Env::start().await;
     let owner = &env.owner.caller;
-    let first = issue_token(
-        &env,
-        owner,
-        &issue(Some(DEVICE), None, &[(PROJECT, "read")]),
-    )
-    .await
-    .expect("first");
-    let second = issue_token(
-        &env,
-        owner,
-        &issue(Some(OTHER_DEVICE), None, &[(PROJECT, "read")]),
-    )
-    .await
-    .expect("second");
+    let first = env
+        .server
+        .insert_token(&NewToken::new(env.owner.id).on_device(DEVICE))
+        .await;
+    let second = env
+        .server
+        .insert_token(&NewToken::setup(env.owner.id).on_device(OTHER_DEVICE))
+        .await;
     let path = format!("/api/v1/projects/{PROJECT}");
     for token in [&first, &second] {
         assert_eq!(
@@ -1004,20 +1288,26 @@ async fn fr_auth_004_005_011_026_028_revocation_device_and_expiry() {
         .list_tokens(owner, &PageInput::default())
         .await
         .expect("list");
-    let first_id = page
-        .items
-        .iter()
-        .find(|t| t.deviceid.as_str() == DEVICE)
-        .expect("first token")
-        .id
-        .get();
+    assert_eq!(page.items.len(), 2);
+    assert!(
+        page.items
+            .iter()
+            .any(|t| t.id.get() == second.id && t.last_use.is_none())
+    );
+    let since = env.platform_audit().await.len();
     let revoked = env
         .services()
         .authentication()
-        .revoke_token(owner, first_id)
+        .revoke_token(owner, first.id)
         .await
         .expect("revoke");
-    assert!(revoked.revoked);
+    assert!(!revoked.can_revoke);
+    let central = env.platform_audit().await.split_off(since);
+    assert_eq!(keys(&central), [("modify", "token", first.id)]);
+    assert_eq!(
+        central[0].deviceid, DEVICE,
+        "FR-AUD-016: the token's DEVICE-ID"
+    );
     let (status, body) = status_of(&env, Method::GET, &path, &first, None).await;
     assert_problem(
         support::StatusCode::from_u16(status).expect("status"),
@@ -1033,16 +1323,15 @@ async fn fr_auth_004_005_011_026_028_revocation_device_and_expiry() {
     let error = assert_code(
         env.services()
             .authentication()
-            .revoke_token(owner, first_id)
+            .revoke_token(owner, first.id)
             .await,
         Code::AuthAlreadyRevoked,
     );
     assert_eq!(error.requirement(), Some("FR-AUTH-028"));
 
     let mismatched = TokenFixture {
-        id: 0,
-        secret: second.secret.clone(),
         device_id: DEVICE.to_owned(),
+        ..second.clone()
     };
     let (status, body) = status_of(&env, Method::GET, &path, &mismatched, None).await;
     assert_problem(
@@ -1052,40 +1341,63 @@ async fn fr_auth_004_005_011_026_028_revocation_device_and_expiry() {
         "DEVICE_MISMATCH",
     );
 
+    // An access credential issued 8 h ago: expired, the token still active and listed.
+    let stale = env.server.insert_token(&NewToken::new(env.owner.id)).await;
     let mut fixtures = env.server.fixtures().await;
-    let project_id = fixtures.project_id(PROJECT).await;
-    let mut expired = NewToken::new(env.owner.id).grant(project_id, GrantLevel::Read);
-    expired.issued_offset_secs = -31 * 86_400;
-    expired.expires_offset_secs = -1;
-    let expired = fixtures.insert_token(&expired).await;
+    fixtures
+        .backdate_token(stale.id, -8 * 3_600, 0, 22 * 86_400)
+        .await;
+    // A token past its `expiresdt`.
+    let expired = fixtures.insert_token(&NewToken::new(env.owner.id)).await;
+    fixtures
+        .backdate_token(expired.id, -31 * 86_400, -30 * 86_400, -1)
+        .await;
     fixtures.close().await;
-    let (status, body) = status_of(&env, Method::GET, &path, &expired, None).await;
-    assert_problem(
-        support::StatusCode::from_u16(status).expect("status"),
-        &body,
-        401,
-        "TOKEN_EXPIRED",
+    for token in [&stale, &expired] {
+        let (status, body) = status_of(&env, Method::GET, &path, token, None).await;
+        assert_problem(
+            support::StatusCode::from_u16(status).expect("status"),
+            &body,
+            401,
+            "TOKEN_EXPIRED",
+        );
+    }
+    let listed: Vec<u32> = env
+        .services()
+        .authentication()
+        .list_tokens(owner, &PageInput::default())
+        .await
+        .expect("list")
+        .items
+        .iter()
+        .map(|t| t.id.get())
+        .collect();
+    assert_eq!(
+        listed,
+        [second.id, stale.id],
+        "FR-AUTH-044: active tokens only"
     );
 
     env.stop().await;
 }
 
-/// FR-AUTH-007, FR-AUTH-018: a `read` token cannot write. FR-AUTH-008: a `read+write` token of a
-/// user demoted to `viewer` cannot modify a Work Item; a user with no role has nothing (404).
-/// cli-authentication.md: a `member`'s `read+write` token cannot configure a board (FR-KBN-016).
-/// FR-AUTH-022: an administrator with no role and a `read+write` token modifies a Work Item; with
-/// a `read` grant only reads. FR-AUTH-024: a third-party client creates a Work Item within its
-/// grant and cannot create a project. BR-AUTH-001, BR-AUTH-002, BR-ACC-002, FR-AUD-005,
-/// FR-AUTH-015: the entry names the token's user and device; a WEBSITE change is `GUI`.
+/// FR-AUTH-008: a token has its user's role at each request: a viewer's token cannot write; a
+/// member's token writes until the user is demoted to `viewer`, then only reads; a user with no
+/// role has nothing (404). A `member`'s token cannot configure a board (FR-KBN-016).
+/// FR-AUTH-046: an administrator's token gives nothing where the administrator holds no role
+/// (404), and the role's rights where one is held. FR-AUTH-024: a third-party client creates a
+/// Work Item within its user's role and cannot create a project. BR-AUTH-001, BR-AUTH-002,
+/// BR-ACC-002, FR-AUD-005, FR-AUTH-015: the entry names the token's user and device; a WEBSITE
+/// change is `GUI`.
 #[tokio::test(flavor = "multi_thread")]
-async fn fr_auth_007_008_018_022_024_br_auth_001_002_token_permissions() {
+async fn fr_auth_008_024_046_br_auth_001_002_token_permissions() {
     let env = Env::start().await;
     let wi = env.wi("task", None).await;
     let path = format!("/api/v1/projects/{PROJECT}/workitems/{wi}");
     let title = || Some(json!({"title": "changed"}));
 
-    let read = env.token(env.member.id, GrantLevel::Read).await;
-    let (status, body) = status_of(&env, Method::PATCH, &path, &read, title()).await;
+    let viewer = env.token(env.viewer.id).await;
+    let (status, body) = status_of(&env, Method::PATCH, &path, &viewer, title()).await;
     assert_problem(
         support::StatusCode::from_u16(status).expect("status"),
         &body,
@@ -1095,7 +1407,7 @@ async fn fr_auth_007_008_018_022_024_br_auth_001_002_token_permissions() {
 
     let demoted = env.actor(named("member-2", "Mia Member")).await;
     env.add_member(demoted.id, "member").await;
-    let rw = env.token(demoted.id, GrantLevel::ReadWrite).await;
+    let rw = env.token(demoted.id).await;
     assert_eq!(
         status_of(&env, Method::PATCH, &path, &rw, title()).await.0,
         200
@@ -1117,7 +1429,7 @@ async fn fr_auth_007_008_018_022_024_br_auth_001_002_token_permissions() {
     );
 
     let outsider = env.actor(named("out-1", "Oscar Outsider")).await;
-    let no_role = env.token(outsider.id, GrantLevel::ReadWrite).await;
+    let no_role = env.token(outsider.id).await;
     let (status, body) = status_of(&env, Method::GET, &path, &no_role, None).await;
     assert_problem(
         support::StatusCode::from_u16(status).expect("status"),
@@ -1126,7 +1438,7 @@ async fn fr_auth_007_008_018_022_024_br_auth_001_002_token_permissions() {
         "NOT_FOUND",
     );
 
-    let member_rw = env.token(env.member.id, GrantLevel::ReadWrite).await;
+    let member_rw = env.token(env.member.id).await;
     let (status, body) = status_of(
         &env,
         Method::POST,
@@ -1142,30 +1454,43 @@ async fn fr_auth_007_008_018_022_024_br_auth_001_002_token_permissions() {
         "FORBIDDEN",
     );
 
-    let admin_rw = env.token(env.admin.id, GrantLevel::ReadWrite).await;
+    // FR-AUTH-046: no role, no access, administrator or not.
+    let admin = env.token(env.admin.id).await;
+    let (status, body) = status_of(&env, Method::GET, &path, &admin, None).await;
+    assert_problem(
+        support::StatusCode::from_u16(status).expect("status"),
+        &body,
+        404,
+        "NOT_FOUND",
+    );
+    let listed = env
+        .server
+        .client()
+        .api(Method::GET, "/api/v1/projects", &admin)
+        .send()
+        .await
+        .expect("GET /api/v1/projects");
+    let listed: Value = listed.json().await.expect("project list");
+    assert_eq!(
+        listed["items"],
+        json!([]),
+        "FR-PRJ-011: no project without a role"
+    );
+    env.add_member(env.admin.id, "member").await;
     let since = env.audit().await.len();
-    // A PATCH that changes nothing writes no entry, so the administrator sets a new title.
     let admin_title = Some(json!({"title": "changed by the administrator"}));
     assert_eq!(
-        status_of(&env, Method::PATCH, &path, &admin_rw, admin_title)
+        status_of(&env, Method::PATCH, &path, &admin, admin_title)
             .await
             .0,
         200,
-        "FR-AUTH-022"
+        "the administrator's role"
     );
     let entries = env.audit_after(since).await;
     assert_eq!(entries.len(), 1);
     assert_eq!(
         (entries[0].user, entries[0].deviceid.as_str()),
-        (env.admin.id, admin_rw.device_id.as_str())
-    );
-    let admin_read = env.token(env.admin.id, GrantLevel::Read).await;
-    let (status, body) = status_of(&env, Method::PATCH, &path, &admin_read, title()).await;
-    assert_problem(
-        support::StatusCode::from_u16(status).expect("status"),
-        &body,
-        403,
-        "FORBIDDEN",
+        (env.admin.id, admin.device_id.as_str())
     );
 
     // FR-AUTH-024: a third-party client with its own device.
@@ -1248,7 +1573,7 @@ async fn fr_auth_027_fr_idn_021_025_to_027_031_user_reads_and_no_idp_subject() {
         .server
         .insert_user(&user("subject-nobody-4m8z", None, None, None))
         .await;
-    let token = env.token(env.member.id, GrantLevel::ReadWrite).await;
+    let token = env.token(env.member.id).await;
     for (id, display) in [
         (ana, json!("ana")),
         (silva, json!("Ana Silva")),
@@ -1335,7 +1660,7 @@ async fn fr_auth_027_fr_idn_021_025_to_027_031_user_reads_and_no_idp_subject() {
         )
         .await
         .expect("comment");
-    let owner_token = env.token(spy.id, GrantLevel::ReadWrite).await;
+    let owner_token = env.token(spy.id).await;
     let subjects = [
         "subject-ana-7f3k",
         "subject-silva-9q2w",
@@ -1587,7 +1912,7 @@ async fn fr_acc_019_020_project_user_search() {
         );
     }
 
-    let token = env.token(env.owner.id, GrantLevel::Read).await;
+    let token = env.token(env.owner.id).await;
     let search = |q: &str| {
         format!(
             "/api/v1/projects/{PROJECT}/user-search?q={}",
@@ -1637,7 +1962,7 @@ async fn fr_acc_019_020_project_user_search() {
     assert_eq!(ids(&page), twenty);
     assert!(!page.more);
 
-    let member = env.token(env.member.id, GrantLevel::Read).await;
+    let member = env.token(env.member.id).await;
     let (status, body) = status_of(&env, Method::GET, &search("ana"), &member, None).await;
     assert_problem(
         support::StatusCode::from_u16(status).expect("status"),
@@ -1691,7 +2016,7 @@ async fn fr_acc_021_administrator_user_search() {
         access.search_users(&env.owner.caller, "ribe").await,
         Code::Forbidden,
     );
-    let token = env.token(env.admin.id, GrantLevel::ReadWrite).await;
+    let token = env.token(env.admin.id).await;
     let token_caller = env.server.token_caller(&token).await;
     assert_code(
         access.search_users(&token_caller, "ribe").await,
@@ -1704,7 +2029,8 @@ async fn fr_acc_021_administrator_user_search() {
 
 /// FR-AUD-001, FR-AUD-002, FR-AUD-010, FR-AUD-012: a `viewer` reads the project log through the
 /// services and the WEB API, each entry with `user` as `id` and `display`, `deviceid`, `action`,
-/// `entity` and `entityid` (FR-AUD-004: no changed data). FR-AUD-011: a non-administrator, and a
+/// `entity`, `entityid` and `changes`, `null` for a create (FR-AUD-017; FR-AUD-004, which
+/// forbade any changed data, is deprecated). FR-AUD-011: a non-administrator, and a
 /// token, cannot read the central log; the WEB API has no central log (FR-AUD-012). FR-AUD-006,
 /// BR-AUD-001: the runtime account can neither update nor delete either log.
 #[tokio::test(flavor = "multi_thread")]
@@ -1723,7 +2049,7 @@ async fn fr_aud_001_002_004_006_010_to_012_br_aud_001_audit_reads_and_append_onl
             .any(|v| v.entry.entityid() == wi && v.user.id.get() == env.member.id)
     );
 
-    let token = env.token(env.viewer.id, GrantLevel::Read).await;
+    let token = env.token(env.viewer.id).await;
     let (status, body) = status_of(
         &env,
         Method::GET,
@@ -1757,6 +2083,7 @@ async fn fr_aud_001_002_004_006_010_to_012_br_aud_001_audit_reads_and_append_onl
         members,
         [
             "action",
+            "changes",
             "createddt",
             "deviceid",
             "entity",
@@ -1764,7 +2091,12 @@ async fn fr_aud_001_002_004_006_010_to_012_br_aud_001_audit_reads_and_append_onl
             "id",
             "user"
         ],
-        "FR-AUD-004"
+        "FR-AUD-017"
+    );
+    assert_eq!(
+        entry["changes"],
+        json!(null),
+        "a create entry carries no changes"
     );
 
     assert_code(
@@ -1774,7 +2106,7 @@ async fn fr_aud_001_002_004_006_010_to_012_br_aud_001_audit_reads_and_append_onl
             .await,
         Code::Forbidden,
     );
-    let admin_token = env.token(env.admin.id, GrantLevel::Read).await;
+    let admin_token = env.token(env.admin.id).await;
     let token_caller = env.server.token_caller(&admin_token).await;
     assert_code(
         env.services()

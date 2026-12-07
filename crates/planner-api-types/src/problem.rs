@@ -27,6 +27,25 @@ pub struct Problem {
     /// The refused fields of a `VALIDATION_FAILED` refusal (web-api.md Field-error codes).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub errors: Vec<ProblemFieldError>,
+    /// The failing Work Items of `SPR_BULK_REFUSED` and `REL_BULK_REFUSED`, in the order of
+    /// their first occurrence (web-api.md Bulk assignment).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failures: Vec<ProblemBulkFailure>,
+    /// The columns holding the card of `KBN_SOURCE_AMBIGUOUS`, in board order (web-api.md Card
+    /// move).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub columns: Vec<crate::dto::BoardColumn>,
+}
+
+/// One failing Work Item of a refused bulk assignment: `{"wiid", "code", "requirement"}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProblemBulkFailure {
+    /// The `wiid` as given.
+    pub wiid: u32,
+    /// The first failing reason.
+    pub code: String,
+    /// The requirement of the reason.
+    pub requirement: String,
 }
 
 /// One refused field: `{"field", "code", "requirement"}` (web-api.md Errors, Field-error
@@ -39,6 +58,10 @@ pub struct ProblemFieldError {
     pub code: String,
     /// The requirement of the field's rule; always set.
     pub requirement: String,
+    /// The refused input as given, where the requirement says the refusal names it
+    /// (FR-VIEW-030).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
 }
 
 #[cfg(test)]
@@ -55,6 +78,8 @@ mod tests {
             requirement: None,
             request_id: "r1".to_owned(),
             errors: Vec::new(),
+            failures: Vec::new(),
+            columns: Vec::new(),
         };
         assert_eq!(
             serde_json::to_string(&problem).unwrap(),
@@ -75,7 +100,10 @@ mod tests {
                 field: "limit".to_owned(),
                 code: "OUT_OF_RANGE".to_owned(),
                 requirement: "W3".to_owned(),
+                value: None,
             }],
+            failures: Vec::new(),
+            columns: Vec::new(),
         };
         let json = serde_json::to_string(&problem).unwrap();
         assert!(json.ends_with(

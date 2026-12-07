@@ -164,7 +164,7 @@ pub fn from_check(error: CheckError) -> BusinessError {
     }
 }
 
-/// Refuses a token `Caller` on a WEBSITE-only operation (FR-AUTH-017, FR-AUTH-024, FR-IDN-007;
+/// Refuses a token `Caller` on a WEBSITE-only operation (FR-AUTH-024, FR-AUTH-045, FR-IDN-007;
 /// layered-architecture.md, Presentation layer) with `FORBIDDEN`.
 pub fn require_session(caller: &Caller) -> Result<(), BusinessError> {
     if caller.is_session() {

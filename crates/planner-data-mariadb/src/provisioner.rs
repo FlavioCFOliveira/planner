@@ -183,6 +183,7 @@ async fn create_on(
                     }
                 }
                 Step::Grant { .. } => execute_all(conn, &statements).await?,
+                Step::Revoke { .. } => revoke_on(conn, &statements).await?,
                 Step::Dml { .. } => {
                     let mut tx = conn.begin().await.map_err(map_error)?;
                     execute_all(&mut tx, &statements).await?;
@@ -261,7 +262,7 @@ async fn execute_all(conn: &mut MySqlConnection, statements: &[String]) -> Resul
 }
 
 /// Whether `error` is [`REVOKE_MISSING_GRANT_ERROR`].
-fn is_missing_grant(error: &sqlx::Error) -> bool {
+pub(crate) fn is_missing_grant(error: &sqlx::Error) -> bool {
     match error {
         sqlx::Error::Database(db) => db
             .try_downcast_ref::<MySqlDatabaseError>()

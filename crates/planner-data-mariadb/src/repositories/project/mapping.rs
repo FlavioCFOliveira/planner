@@ -9,7 +9,7 @@ use std::error::Error;
 
 use planner_data::error::DataError;
 use planner_data::page::{LockMode, Page, PageRequest};
-use planner_domain::time::{UtcDate, UtcDateTime};
+use planner_domain::time::{UtcDate, UtcDateTime, UtcDateTimeMs};
 use sqlx::types::time::{Date, PrimitiveDateTime};
 
 /// Runs `$query` with `$method` in the transaction `$tx` when it is `Some`, otherwise on a
@@ -62,6 +62,15 @@ pub(super) const fn date(value: Date) -> UtcDate {
 pub(super) fn datetime(table: &str, value: PrimitiveDateTime) -> Result<UtcDateTime, DataError> {
     UtcDateTime::from_whole_seconds(value)
         .ok_or_else(|| inconsistent(table, "DATETIME with a fractional second"))
+}
+
+/// A stored `DATETIME(3)` as a domain date-time with milliseconds (database-schema.md D30).
+pub(super) fn datetime_ms(
+    table: &str,
+    value: PrimitiveDateTime,
+) -> Result<UtcDateTimeMs, DataError> {
+    UtcDateTimeMs::from_millis(value)
+        .ok_or_else(|| inconsistent(table, "DATETIME(3) with a digit below the millisecond"))
 }
 
 /// The SQL suffix of a locking read in `mode` (L1).

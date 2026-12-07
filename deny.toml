@@ -28,6 +28,11 @@ allow = [
 ]
 confidence-threshold = 0.93
 
+[[licenses.exceptions]]
+# option-ext 0.2.0 via directories → dirs-sys (cli.md C9; user decision 2026-12-04)
+crate = "option-ext"
+allow = ["MPL-2.0"]
+
 [licenses.private]
 # Workspace crates are `publish = false`; their own licence is the repository's LICENSE.
 ignore = true

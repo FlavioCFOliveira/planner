@@ -6,13 +6,14 @@ use std::collections::BTreeMap;
 use planner_data::error::{DataError, ForeignKeyKind};
 use planner_data::migrator::{SchemaState, SchemaTarget};
 use planner_domain::entities::{
-    AuditEntry, Blocking, BoardCard, BoardColumn, Comment, Project, ProjectRole, ProjectSettings,
-    Release, Session, Sprint, Tag, Token, TokenGrant, User, WorkItem, WorkItemTag,
+    AuditEntry, AuthCode, Blocking, BoardCard, BoardColumn, Comment, Project, ProjectRole,
+    ProjectSettings, RefreshCredential, Release, Session, Sprint, Tag, Token, User, WorkItem,
+    WorkItemTag,
 };
 use planner_domain::enums::{PlatformAuditEntity, ProjectAuditEntity, WorkItemKind};
 use planner_domain::ids::{
-    AuditEntryId, BoardColumnId, BoardId, CommentId, ProjectId, ProjectRoleId, ReleaseId, SprintId,
-    TagId, TokenId, UserId, WorkItemId,
+    AuditEntryId, BoardColumnId, BoardId, CommentId, ProjectId, ProjectRoleId, RefreshCredentialId,
+    ReleaseId, SprintId, TagId, TokenId, UserId, WorkItemId,
 };
 use planner_domain::values::ProjectName;
 
@@ -69,9 +70,10 @@ pub(crate) struct CentralDb {
     pub(crate) users: Table<UserId, User>,
     pub(crate) projects: Table<ProjectId, Project>,
     pub(crate) project_roles: Table<ProjectRoleId, ProjectRole>,
-    /// Tokens without their grants (read from `token_grants`).
     pub(crate) tokens: Table<TokenId, Token>,
-    pub(crate) token_grants: Table<(TokenId, ProjectId), TokenGrant>,
+    pub(crate) refresh_credentials: Table<RefreshCredentialId, RefreshCredential>,
+    /// Login codes by the bytes of their `code_hash`.
+    pub(crate) auth_codes: Table<[u8; 32], AuthCode>,
     pub(crate) sessions: Table<[u8; 32], Session>,
     pub(crate) audit_log: Table<AuditEntryId, AuditEntry<PlatformAuditEntity>>,
 }

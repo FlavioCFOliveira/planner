@@ -13,18 +13,42 @@ use planner_data::page::{LockMode, Order, PageRequest};
 use planner_data::repositories::{CentralAuditLogFilter, ICentralAuditLogRepository};
 use planner_data_mariadb::repositories::central::CentralAuditLogRepository;
 use planner_data_mariadb::validation::{RULE_DATE_RANGE, RULE_LIMIT, RULE_RANGE};
-use planner_domain::entities::{AuditEntry, NewAuditEntry};
+use planner_domain::entities::{AuditChange, AuditEntry, AuditValue, NewAuditEntry};
 use planner_domain::enums::{AuditAction, PlatformAuditEntity};
 use planner_domain::ids::{AuditEntryId, UserId};
-use planner_domain::time::UtcDateTime;
+use planner_domain::time::UtcDateTimeMs;
 use planner_domain::values::DeviceId;
-use support_repo::{Env, assert_invalid, assert_other, dt};
+use support_repo::{Env, assert_invalid, assert_other, dt_ms};
 
 const S: CentralScope = CentralScope;
 const MEDIUMINT_MAX: u32 = 16_777_215;
 
+/// The `changes` of a test `modify` entry on `entity`.
+fn changes(entity: PlatformAuditEntity) -> Vec<AuditChange> {
+    match entity {
+        PlatformAuditEntity::Role => vec![AuditChange::values(
+            "role",
+            AuditValue::Literal("member"),
+            AuditValue::Literal("owner"),
+        )],
+        PlatformAuditEntity::Token => vec![AuditChange::values(
+            "revoked",
+            AuditValue::Bool(false),
+            AuditValue::Bool(true),
+        )],
+        _ => vec![
+            AuditChange::values(
+                "email",
+                AuditValue::Absent,
+                AuditValue::Text("a\"b@example.org".to_owned()),
+            ),
+            AuditChange::name_only("photo"),
+        ],
+    }
+}
+
 fn entry(
-    at: UtcDateTime,
+    at: UtcDateTimeMs,
     device: &str,
     action: AuditAction,
     entity: PlatformAuditEntity,
@@ -37,7 +61,9 @@ fn entry(
         action,
         entity,
         entityid,
+        (action == AuditAction::Modify).then(|| changes(entity)),
     )
+    .expect("changes fit the action")
 }
 
 fn id(n: u32) -> AuditEntryId {
@@ -60,7 +86,7 @@ fn page(after: Option<AuditEntryId>, limit: u16, order: Order) -> PageRequest<Au
 async fn create_create_many_read_and_pages() {
     let env = Env::central().await;
     let repo = CentralAuditLogRepository::new(env.pool.clone());
-    let at = dt(2026, 11, 30, 9, 30, 0);
+    let at = dt_ms(2026, 11, 30, (9, 30, 0), 7);
     let cli = "ABCDEFGHIJKLMNOPQRSTUVWX";
 
     let first = repo
@@ -119,6 +145,7 @@ async fn create_create_many_read_and_pages() {
         assert_eq!(stored.entity(), expected.entity());
         assert_eq!(stored.entityid(), expected.entityid());
         assert_eq!(stored.createddt(), at);
+        assert_eq!(stored.changes(), expected.changes());
     }
     assert!(repo.exists(None, &S, &id(4)).await.expect("exists"));
     assert!(!repo.exists(None, &S, &id(5)).await.expect("exists"));
@@ -176,7 +203,7 @@ async fn column_rules_are_checked_before_any_statement() {
     let env = Env::central().await;
     let repo = CentralAuditLogRepository::new(env.pool.clone());
     let closed = CentralAuditLogRepository::new(env.closed_pool().await);
-    let at = dt(2026, 11, 30, 9, 30, 0);
+    let at = dt_ms(2026, 11, 30, (9, 30, 0), 0);
     let filter = CentralAuditLogFilter {};
 
     // Boundaries: DATETIME range.
@@ -184,7 +211,7 @@ async fn column_rules_are_checked_before_any_statement() {
         None,
         &S,
         &entry(
-            dt(1000, 1, 1, 0, 0, 0),
+            dt_ms(1000, 1, 1, (0, 0, 0), 0),
             "GUI",
             AuditAction::Create,
             PlatformAuditEntity::User,
@@ -197,7 +224,7 @@ async fn column_rules_are_checked_before_any_statement() {
         None,
         &S,
         &entry(
-            dt(9999, 12, 31, 23, 59, 59),
+            dt_ms(9999, 12, 31, (23, 59, 59), 0),
             "GUI",
             AuditAction::Create,
             PlatformAuditEntity::User,
@@ -234,7 +261,7 @@ async fn column_rules_are_checked_before_any_statement() {
             RULE_RANGE,
         );
         let early = entry(
-            dt(999, 1, 1, 0, 0, 0),
+            dt_ms(999, 1, 1, (0, 0, 0), 0),
             "GUI",
             AuditAction::Create,
             PlatformAuditEntity::User,
@@ -312,7 +339,7 @@ async fn column_rules_are_checked_before_any_statement() {
 async fn mediumint_values_above_255_round_trip() {
     let env = Env::central().await;
     let repo = CentralAuditLogRepository::new(env.pool.clone());
-    let at = dt(2026, 11, 30, 9, 30, 0);
+    let at = dt_ms(2026, 11, 30, (9, 30, 0), 0);
     for (user, entityid) in [(1, 256), (256, 1), (MEDIUMINT_MAX, MEDIUMINT_MAX)] {
         let new = NewAuditEntry::new(
             at,
@@ -321,7 +348,9 @@ async fn mediumint_values_above_255_round_trip() {
             AuditAction::Create,
             PlatformAuditEntity::User,
             entityid,
-        );
+            None,
+        )
+        .expect("create entry");
         let id = repo.create(None, &S, &new).await.expect("create");
         let stored = repo.get(None, &S, &id).await.expect("get").expect("exists");
         assert_eq!((stored.user(), stored.entityid()), (new.user(), entityid));
@@ -336,7 +365,7 @@ async fn exhausted_id_space_names_the_table() {
     let repo = CentralAuditLogRepository::new(env.pool.clone());
     // At the top of the `INT UNSIGNED` range, MariaDB 11.8 refuses the next insert with 167.
     support_repo::set_auto_increment(&env, "planner", "audit_log", u32::MAX).await;
-    let at = dt(2026, 11, 30, 9, 30, 0);
+    let at = dt_ms(2026, 11, 30, (9, 30, 0), 0);
     let new = entry(
         at,
         "GUI",

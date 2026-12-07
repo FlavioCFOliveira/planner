@@ -4,7 +4,15 @@
 <td class="text-secondary text-nowrap">{{ view.entry.createddt()|utc_datetime }}</td>
 <td>{% call m::user(view.user) %}{% endcall %}</td>
 <td class="text-secondary">{{ view.entry.deviceid().as_str() }}</td>
-<td>{{ crate::templates::audit::describe(view.entry) }}</td>
+<td>{{ crate::templates::audit::describe(view.entry) }}
+{%- let lines = crate::templates::audit::change_lines(view.entry) %}
+{%- if !lines.is_empty() %}
+<ul class="list-unstyled mb-0 small text-secondary audit-changes">
+{%- for line in lines %}
+<li>{{ line.label }}{% if let Some((before, after)) = line.values %} {% if let Some(c) = before.color() %}{% call m::swatch(c) %}{% endcall +%} {% endif %}{{ before.text() }} → {% if let Some(c) = after.color() %}{% call m::swatch(c) %}{% endcall +%} {% endif %}{{ after.text() }}{% endif %}{{ line.tail }}</li>
+{%- endfor %}
+</ul>
+{%- endif %}</td>
 </tr>
 {%- endfor %}
 {%- if let Some(key) = page.next %}

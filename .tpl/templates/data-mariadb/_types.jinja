@@ -83,7 +83,7 @@
 {%- elif t == "text" -%}Text
 {%- elif t == "mediumtext" -%}MediumText
 {%- elif t == "date" -%}Date
-{%- elif t == "datetime" -%}DateTime
+{%- elif t == "datetime" -%}DateTime({{ c.precision }})
 {%- elif t == "enum" -%}Enum(&[{% for v in c.values %}{{ v | json }}{% if not loop.last %}, {% endif %}{% endfor %}])
 {%- else -%}{{ fail("data-mariadb/_types: no validation type for " ~ c.table_name ~ "." ~ c.name ~ " (" ~ c.column_type ~ ")") }}
 {%- endif -%}

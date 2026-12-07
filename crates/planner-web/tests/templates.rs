@@ -28,12 +28,13 @@ use planner_web::templates::identity::{
 };
 use planner_web::templates::layout::{ErrorFragment, ErrorPage, FieldError, Layout, Login};
 use planner_web::templates::messages;
+use planner_web::templates::oauth::RefusedPage;
 use planner_web::templates::planning::{
     ReleaseFragment, ReleasesPage, SprintFragment, SprintsPage,
 };
 use planner_web::templates::projects::{MemberRow, Members, ProjectDesc, ProjectPage, UserSearch};
 use planner_web::templates::tags::{TagForm, TagRows, TagsPage};
-use planner_web::templates::tokens::{TokenRow, TokenSecretFragment};
+use planner_web::templates::tokens::TokenRow;
 use planner_web::templates::work_items::{
     WorkItemBlocks, WorkItemDetailPage, WorkItemForm, WorkItemList, WorkItemRow, WorkItemSummary,
     WorkItemTags,
@@ -108,10 +109,9 @@ crate::every_template!(snapshots);
 /// The templates without input fields have one fixture.
 #[test]
 fn fieldless_templates() {
-    check("login", &Login);
+    check("login", &Login::default());
     check("admin_project_form", &AdminProjectForm { csrf_token: CSRF });
-    let w = world(Variant::Typical);
-    check("token_secret", &TokenSecretFragment { secret: &w.secret });
+    check("oauth_refused", &RefusedPage);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2675,28 +2675,4 @@ fn profiles_and_tokens_resolve_their_fields() {
             &[],
         );
     }
-    let w = world(Variant::Typical);
-    assert!(
-        w.choices.projects.len() > 1,
-        "the fixture repeats project and level"
-    );
-    let dom = render(
-        "token_form",
-        &t::tokens::TokenForm {
-            choices: &w.choices,
-            csrf_token: CSRF,
-        },
-    );
-    family(
-        "token_form",
-        &dom,
-        ("hx-post", "/tokens"),
-        &[
-            ("deviceid", Some("#token-deviceid")),
-            ("expiry", Some("#token-expiry")),
-            ("project", None),
-            ("level", None),
-        ],
-        &[("#token-deviceid", &["required", "pattern=[A-Za-z0-9]{24}"])],
-    );
 }

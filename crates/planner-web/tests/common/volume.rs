@@ -23,8 +23,9 @@ use planner_web::templates::layout::{PageCaller, SwitcherView};
 use planner_web::templates::work_items::WorkItemFilters;
 
 use super::{
-    CSRF, Wi, audit_entry, axis, board, board_view, comment, date, datetime, device, gantt_release,
-    gantt_row, gantt_sprint, history, name200, project_name, span, tag, tree_node, user, wid,
+    CSRF, Wi, audit_entry, axis, board, board_view, comment, date, datetime, datetime_ms, device,
+    gantt_release, gantt_row, gantt_sprint, history, name200, project_name, span, tag, tree_node,
+    user, wid,
 };
 
 /// Days of the Gantt axis: two years.
@@ -76,8 +77,8 @@ fn work_item(id: u32) -> WorkItem {
         parent: Some((1, WorkItemKind::UserStory)),
         planstart: Some(date(2026, 1, 5)),
         planend: Some(date(2026, 1, 16)),
-        starteddt: Some(datetime(2026, 1, 5, 9, 0, 0)),
-        closeddt: closed.then(|| datetime(2026, 1, 15, 17, 30, 0)),
+        starteddt: Some(datetime_ms((2026, 1, 5), (9, 0, 0), 0)),
+        closeddt: closed.then(|| datetime_ms((2026, 1, 15), (17, 30, 0), 0)),
         sprint: Some(u16::try_from(id % 50 + 1).expect("sprint")),
         release: Some(u16::try_from(id % 20 + 1).expect("release")),
     }

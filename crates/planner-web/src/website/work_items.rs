@@ -37,9 +37,10 @@ use planner_business_contracts::services::projects::IProjectService;
 use planner_business_contracts::services::registry::IServices;
 use planner_business_contracts::services::views::IViewService;
 use planner_business_contracts::services::work_items::IWorkItemService;
+use planner_domain::time::UtcDateTimeMs;
 
 use super::extract::{
-    FormNumbers, Web, WebError, WebPath, WebQuery, WebResult, WebState, Write, paged,
+    Fields, FormNumbers, Web, WebError, WebPath, WebQuery, WebResult, WebState, Write, paged,
 };
 use super::render::{empty, fragment, page};
 use crate::templates::comments::{CommentEdit, CommentForm, CommentFragment, CommentItems};
@@ -101,6 +102,10 @@ async fn list<S: IServices>(
         sprint: filters.sprint,
         release: filters.release,
         parent: filters.parent,
+        // The WEBSITE offers none of the kind, title and state filters (FR-VIEW-028).
+        kinds: Vec::new(),
+        title: None,
+        state: None,
         page: web.page(&query)?,
     };
     let items = web
@@ -249,7 +254,7 @@ async fn update<S: IServices>(
         parent: numbers.number_patch("parent", "FR-WI-015", form.get("parent")),
         planstart: form.patch_text("planstart"),
         planend: form.patch_text("planend"),
-        starteddt: form.patch_text("starteddt"),
+        starteddt: started(&web, &form)?,
         sprint: numbers.number_patch("sprint", "FR-SPR-010", form.get("sprint")),
         release: numbers.number_patch("release", "FR-REL-006", form.get("release")),
     };
@@ -262,6 +267,46 @@ async fn update<S: IServices>(
         )
         .await?;
     summary(&web, &p, &detail).await
+}
+
+/// The `starteddt` member of a Work Item edit (web-api.md WEBSITE routes, Start date-time;
+/// TOQ-050): when the hidden `starteddt_stored` holds the stored value and the submitted
+/// `starteddt`, which the control edits to the second, equals it truncated to the second, the
+/// stored value is sent, so its milliseconds stay and nothing changes (FR-AUD-017); otherwise
+/// the submitted value. A `starteddt_stored` not in the W15 form is 400 `INVALID_REQUEST`,
+/// before any business call (P6).
+#[allow(
+    clippy::option_option,
+    reason = "PATCH: omitted is unchanged, empty clears (web-api.md Representation)"
+)]
+fn started<S: IServices>(web: &Web<S>, form: &Fields) -> Result<Option<Option<String>>, WebError> {
+    let submitted = form.patch_text("starteddt");
+    let stored = match form.get("starteddt_stored") {
+        None | Some("") => return Ok(submitted),
+        Some(text) => text,
+    };
+    let at = UtcDateTimeMs::parse(stored)
+        .ok()
+        .filter(|at| at.format() == stored)
+        .ok_or_else(|| {
+            web.invalid(
+                "The parameter `starteddt_stored` is not a date-time YYYY-MM-DDTHH:MM:SS.sssZ."
+                    .to_owned(),
+            )
+        })?;
+    let unchanged = submitted
+        .as_ref()
+        .and_then(Option::as_deref)
+        .is_some_and(|text| {
+            UtcDateTimeMs::parse_local(text.trim()).is_ok_and(|given| {
+                given.millisecond() == 0 && given.to_whole_seconds() == at.to_whole_seconds()
+            })
+        });
+    Ok(if unchanged {
+        Some(Some(stored.to_owned()))
+    } else {
+        submitted
+    })
 }
 
 /// The summary fragment of `detail`.

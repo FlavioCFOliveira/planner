@@ -15,7 +15,7 @@ use planner_data::repositories::{
     ICommentRepository, IProjectAuditLogRepository, IProjectSettingsRepository, IReleaseRepository,
     ISprintRepository, ITagRepository, IWorkItemRepository, IWorkItemTagRepository,
     ProjectAuditLogFilter, ProjectSettingsFilter, ReleaseFilter, SprintFilter, TagFilter,
-    WorkItemFilter, WorkItemOutline, WorkItemTagFilter,
+    WorkItemFilter, WorkItemOutline, WorkItemState, WorkItemTagFilter,
 };
 use planner_domain::entities::{
     AuditEntry, Blocking, BlockingKey, Board, BoardCard, BoardCardKey, BoardColumn, Comment,
@@ -450,8 +450,22 @@ fn work_item_matches(item: &WorkItem, filter: &WorkItemFilter) -> bool {
         && filter
             .parent
             .is_none_or(|p| item.parent().is_some_and(|parent| parent.id == p))
-        && filter.kind.is_none_or(|k| item.kind() == k)
-        && (!filter.open_only || item.closeddt().is_none())
+        && (filter.kinds.is_empty() || filter.kinds.contains(&item.kind()))
+        && filter
+            .title
+            .as_deref()
+            .is_none_or(|t| title_contains(item.title.as_str(), t))
+        && filter.state.is_none_or(|state| match state {
+            WorkItemState::Open => item.closeddt().is_none(),
+            WorkItemState::Closed => item.closeddt().is_some(),
+        })
+}
+
+/// Whether `title` contains `text`, ignoring letter case only (FR-VIEW-031). The MariaDB
+/// collation `utf8mb4_uca1400_nopad_as_ci` also equates other tertiary differences (TOQ-053);
+/// the fake compares lower-cased text, which covers the case-only examples.
+fn title_contains(title: &str, text: &str) -> bool {
+    title.to_lowercase().contains(&text.to_lowercase())
 }
 
 impl View for FakeWorkItemRepository {
@@ -773,6 +787,27 @@ impl IDeleteRepository<FakeBackend> for FakeBlockingRepository {
 }
 
 impl IBlockingRepository<FakeBackend> for FakeBlockingRepository {
+    async fn lock_links_of(
+        &self,
+        tx: &mut Tx<'_>,
+        project: &ProjectName,
+        wiid: WorkItemId,
+        _: LockMode,
+    ) -> Result<Vec<Blocking>, DataError> {
+        // The fakes do not model locks: a locking read is a plain read (module documentation).
+        self.faults.check()?;
+        self.data.read(Some(tx), |state| {
+            Ok(state
+                .project(project)?
+                .blockings
+                .rows
+                .iter()
+                .filter(|&(&(blocker, blocked), _)| blocker == wiid || blocked == wiid)
+                .map(|(_, link)| *link)
+                .collect())
+        })
+    }
+
     async fn lock_open_blockers(
         &self,
         tx: &mut Tx<'_>,
@@ -1092,6 +1127,45 @@ impl IWorkItemTagRepository<FakeBackend> for FakeWorkItemTagRepository {
                 .keys()
                 .filter(|&&(w, _)| w == wiid)
                 .map(|&(_, tag)| tag)
+                .collect())
+        })
+    }
+
+    async fn lock_tags_of_work_items(
+        &self,
+        tx: &mut Tx<'_>,
+        project: &ProjectName,
+        wiids: &[WorkItemId],
+        _: LockMode,
+    ) -> Result<Vec<WorkItemTag>, DataError> {
+        self.faults.check()?;
+        self.data.read(Some(tx), |state| {
+            Ok(state
+                .project(project)?
+                .work_item_tags
+                .rows
+                .keys()
+                .filter(|&&(w, _)| wiids.contains(&w))
+                .map(|&(w, tag)| WorkItemTag::new(w, tag))
+                .collect())
+        })
+    }
+
+    async fn list_tags_of_work_items(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        wiids: &[WorkItemId],
+    ) -> Result<Vec<(WorkItemId, Tag)>, DataError> {
+        self.faults.check()?;
+        self.data.read(tx, |state| {
+            let db = state.project(project)?;
+            Ok(db
+                .work_item_tags
+                .rows
+                .keys()
+                .filter(|&&(w, _)| wiids.contains(&w))
+                .filter_map(|&(w, tag)| db.tags.rows.get(&tag).map(|t| (w, t.clone())))
                 .collect())
         })
     }
@@ -1747,7 +1821,7 @@ impl IBoardCardRepository<FakeBackend> for FakeBoardCardRepository {
         filter: &BoardCardFilter,
         after: Option<WorkItemId>,
         limit: u16,
-    ) -> Result<Page<BoardCard, WorkItemId>, DataError> {
+    ) -> Result<Page<(BoardCard, WorkItem), WorkItemId>, DataError> {
         self.faults.check()?;
         check_limit(Self::TABLE, limit)?;
         self.data.read(tx, |state| {
@@ -1778,7 +1852,34 @@ impl IBoardCardRepository<FakeBackend> for FakeBoardCardRepository {
             } else {
                 None
             };
-            Ok(Page { items: cards, next })
+            let items = cards
+                .into_iter()
+                .filter_map(|c| db.work_items.rows.get(&c.wiid()).map(|w| (c, w.clone())))
+                .collect();
+            Ok(Page { items, next })
+        })
+    }
+
+    async fn lock_columns_of_work_item(
+        &self,
+        tx: &mut Tx<'_>,
+        project: &ProjectName,
+        wiid: WorkItemId,
+        columns: &[BoardColumnId],
+        _: LockMode,
+    ) -> Result<Vec<BoardColumnId>, DataError> {
+        self.faults.check()?;
+        self.data.read(Some(tx), |state| {
+            let mut found: Vec<BoardColumnId> = state
+                .project(project)?
+                .board_cards
+                .rows
+                .keys()
+                .filter(|&&(column, w)| w == wiid && columns.contains(&column))
+                .map(|&(column, _)| column)
+                .collect();
+            found.sort_unstable();
+            Ok(found)
         })
     }
 }

@@ -34,7 +34,7 @@ use planner_data::photo_store::{IPhotoStore, PhotoFileName};
 use planner_data::provisioner::IProjectProvisioner;
 use planner_data::repositories::ProjectFilter;
 use planner_data::source::IDataSource;
-use planner_domain::entities::Project;
+use planner_domain::entities::{Project, REPLACED_REFRESH_RETENTION};
 use planner_domain::enums::ProjectState;
 use planner_domain::time::UtcDateTime;
 use planner_domain::values::PhotoKey;
@@ -242,6 +242,7 @@ const fn step_kind_name(kind: StepKind) -> &'static str {
     match kind {
         StepKind::Ddl => "ddl",
         StepKind::Grant => "grant",
+        StepKind::Revoke => "revoke",
         StepKind::Dml => "dml",
     }
 }
@@ -252,7 +253,7 @@ const fn step_transaction(kind: StepKind) -> &'static str {
     match kind {
         StepKind::Dml => "rolled_back",
         StepKind::Ddl => "statement_reversed",
-        StepKind::Grant => "not_transactional",
+        StepKind::Grant | StepKind::Revoke => "not_transactional",
     }
 }
 
@@ -591,7 +592,7 @@ where
             // Initial setup or a bootstrap in progress: bootstrap idempotently, then migrate
             // from version 0 (D26).
             self.migrator
-                .bootstrap(self.clock.now())
+                .bootstrap(self.clock.now().to_whole_seconds())
                 .await
                 .map_err(|e| migration_data_failure(&database, "bootstrap", &e))?;
             state = self.inspect(target, &database).await?;
@@ -669,7 +670,11 @@ where
             .map_or(1, |r| r.attempts.saturating_add(1));
         let started = Instant::now();
         self.migrator
-            .start_migration(target, migration.number, self.clock.now())
+            .start_migration(
+                target,
+                migration.number,
+                self.clock.now().to_whole_seconds(),
+            )
             .await
             .map_err(|e| migration_data_failure(database, "start_migration", &e))?;
         tracing::info!(
@@ -685,7 +690,12 @@ where
             let step_started = Instant::now();
             if let Err(error) = self
                 .migrator
-                .run_step(target, migration.number, step, self.clock.now())
+                .run_step(
+                    target,
+                    migration.number,
+                    step,
+                    self.clock.now().to_whole_seconds(),
+                )
                 .await
             {
                 return Err(self
@@ -710,7 +720,11 @@ where
             );
         }
         self.migrator
-            .complete_migration(target, migration.number, self.clock.now())
+            .complete_migration(
+                target,
+                migration.number,
+                self.clock.now().to_whole_seconds(),
+            )
             .await
             .map_err(|e| migration_data_failure(database, "complete_migration", &e))?;
         tracing::info!(
@@ -945,7 +959,8 @@ where
     /// idle timeout or whose `createddt` is older than the absolute timeout (security.md SE2).
     /// Idempotent.
     async fn purge(&self) -> Result<(), BusinessError> {
-        let now = self.clock.now();
+        let instant = self.clock.now();
+        let now = instant.to_whole_seconds();
         let idle_before = before(now, self.settings.session_idle_timeout);
         let created_before = before(now, self.settings.session_absolute_timeout);
         let deleted = calls::delete_expired_sessions::<B, R::Sessions>(
@@ -956,6 +971,34 @@ where
         .await
         .map_err(from_op)?;
         tracing::info!(deleted, "session purge completed");
+        Ok(())
+    }
+
+    /// The login code and refresh credential purge: one `DELETE` of the login codes whose
+    /// `expiresdt` has passed and one of the replaced refresh credentials issued 30 days ago
+    /// or more (architecture.md, Periodic tasks; FR-AUTH-052, FR-AUTH-070). Idempotent.
+    async fn purge_login(&self) -> Result<(), BusinessError> {
+        let instant = self.clock.now();
+        let now = instant.to_whole_seconds();
+        let codes = calls::delete_expired_codes::<B, R::AuthCodes>(self.central.auth_codes(), now)
+            .await
+            .map_err(from_op)?;
+        let issued_before = now
+            .get()
+            .checked_sub(REPLACED_REFRESH_RETENTION)
+            .and_then(UtcDateTime::from_whole_seconds)
+            .unwrap_or(now);
+        let credentials = calls::delete_replaced_refresh::<B, R::RefreshCredentials>(
+            self.central.refresh_credentials(),
+            issued_before,
+        )
+        .await
+        .map_err(from_op)?;
+        tracing::info!(
+            codes,
+            credentials,
+            "login code and refresh credential purge completed"
+        );
         Ok(())
     }
 
@@ -971,7 +1014,10 @@ where
             .map_err(from_op)?
             .into_iter()
             .collect();
-        let cutoff = before(self.clock.now(), self.settings.photo_delete_delay);
+        let cutoff = before(
+            self.clock.now().to_whole_seconds(),
+            self.settings.photo_delete_delay,
+        );
         let files = self
             .photos
             .list()
@@ -1019,6 +1065,7 @@ where
         self.startup_steps().await?;
         // Step 7: the periodic parts, once.
         self.purge().await?;
+        self.purge_login().await?;
         self.sweep().await?;
         // Release pairs with the Acquire load of `readiness`.
         self.started.store(true, Ordering::Release);
@@ -1043,6 +1090,10 @@ where
 
     async fn purge_sessions(&self) -> Result<(), BusinessError> {
         self.purge().await
+    }
+
+    async fn purge_login_credentials(&self) -> Result<(), BusinessError> {
+        self.purge_login().await
     }
 
     async fn sweep_photos(&self) -> Result<(), BusinessError> {

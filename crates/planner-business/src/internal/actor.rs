@@ -1,7 +1,7 @@
 //! The checks on the acting user of an operation that is not project-scoped: the
 //! administrator-only operations of the WEBSITE (FR-ACC-007, FR-ACC-010, FR-ACC-013,
-//! FR-ACC-021, FR-AUTH-019) and the caller's own profile and tokens (FR-IDN-007,
-//! FR-AUTH-017).
+//! FR-ACC-021, FR-AUTH-047) and the caller's own profile and tokens (FR-IDN-007,
+//! FR-AUTH-044).
 //!
 //! The acting user's `users` row decides the operation, so a write reads it with a locking
 //! read in its transaction (L1, L2; data-integrity-and-concurrency.md, Permission check in
@@ -47,7 +47,7 @@ where
 
 /// The acting user of a session `caller` who is an administrator, read with a plain read;
 /// `FORBIDDEN` for a token caller or a user who is not an administrator (FR-ACC-007,
-/// FR-AUTH-019).
+/// FR-AUTH-047).
 #[expect(
     clippy::manual_async_fn,
     reason = "the future is declared Send so callers need no auto-trait leakage through \

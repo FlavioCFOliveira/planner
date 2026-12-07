@@ -22,7 +22,7 @@ use planner_business_contracts::dto::PageInput;
 use planner_business_contracts::services::projects::IProjectService;
 use planner_business_contracts::services::registry::IServices;
 use planner_web::http::p8_cookies::SESSION_COOKIE;
-use support::{GrantLevel, Method, NewSession, StatusCode, TestServer, set_cookie};
+use support::{Method, NewSession, StatusCode, TestServer, set_cookie};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn harness_boots_and_serves_one_token_request() {
@@ -43,7 +43,7 @@ async fn harness_boots_and_serves_one_token_request() {
         .create_project(&admin_session, "smoke", &[owner])
         .await;
     assert_eq!(project.name.as_str(), "smoke");
-    let token = server.token(owner, &[("smoke", GrantLevel::Read)]).await;
+    let token = server.token(owner).await;
 
     let response = client
         .api(Method::GET, "/api/v1/projects", &token)

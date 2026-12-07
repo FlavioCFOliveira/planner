@@ -42,6 +42,7 @@ mod support;
 mod race_support;
 
 use planner_business_contracts::caller::Caller;
+use planner_business_contracts::dto::BoardSummary;
 use planner_business_contracts::dto::{
     BoardPatch, ColumnOrderInput, NewBoardInput, NewTagInput, NewWorkItemInput,
 };
@@ -50,13 +51,12 @@ use planner_business_contracts::services::boards::IBoardService;
 use planner_business_contracts::services::registry::IServices;
 use planner_business_contracts::services::tags::ITagService;
 use planner_business_contracts::services::work_items::IWorkItemService;
-use planner_domain::entities::Board;
 use planner_domain::enums::BoardColumnKind;
 use planner_domain::values::ProjectName;
 use race_support::{
     Counts, Direct, RaceCounts, Tally, assert_no_failure, count_transactions, outcome, race,
 };
-use support::{GrantLevel, TestServer};
+use support::TestServer;
 
 /// The project of every test.
 const P: &str = "locks";
@@ -64,7 +64,7 @@ const P: &str = "locks";
 /// Repetitions of each pair.
 const N: u32 = 50;
 
-/// A server with the project [`P`] and a read+write token caller of its owner.
+/// A server with the project [`P`] and a token caller of its owner.
 struct World {
     server: TestServer,
     owner: Caller,
@@ -79,7 +79,7 @@ impl World {
         let owner = server.user("owner-1").await;
         let admin_session = server.session(admin).await;
         server.create_project(&admin_session, P, &[owner]).await;
-        let token = server.token(owner, &[(P, GrantLevel::ReadWrite)]).await;
+        let token = server.token(owner).await;
         let owner = server.token_caller(&token).await;
         let direct = Direct::open(&server).await;
         Self {
@@ -126,7 +126,7 @@ impl World {
             .get()
     }
 
-    async fn board(&self, name: &str, tags: &[u16]) -> Board {
+    async fn board(&self, name: &str, tags: &[u16]) -> BoardSummary {
         let input = NewBoardInput {
             name: Some(name.to_owned()),
             tags: tags.to_vec(),
@@ -271,7 +271,7 @@ async fn two_reorders_of_one_board() {
     let world = World::start().await;
     let board = world.board("order", &[]).await;
     let open = board
-        .columns()
+        .columns
         .iter()
         .find(|c| c.kind == BoardColumnKind::Open)
         .map(|c| c.id.get())

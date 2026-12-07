@@ -1,6 +1,8 @@
-# Developer gate commands of planner (see CONTRIBUTING.md). CI runs the same commands.
+# Developer gate commands of planner (see CONTRIBUTING.md). Every gate runs locally on this
+# machine; the project uses no hosted CI. Linux only for now.
 
-.PHONY: fmt clippy deny test sqlx-schema sqlx-prepare sqlx-check tpl-context tpl-context-check gates
+.PHONY: fmt clippy deny tools server-bin test cli-e2e cli-no-server sqlx-schema sqlx-prepare \
+	sqlx-check tpl-context tpl-context-check gates
 
 fmt:
 	cargo fmt --all --check
@@ -11,11 +13,40 @@ clippy:
 deny:
 	cargo deny check
 
-test:
-	cargo test --workspace
+# Pinned tool versions (architecture.md CG1 for tpl; sqlx-cli and cargo-deny as CONTRIBUTING.md
+# installs them). Fails when a tool is missing or at another version.
+TPL_VERSION := 0.1.3
+CARGO_DENY_VERSION := 0.22.0
+SQLX_CLI_VERSION := 0.9.1
 
-# MariaDB client run as root for deploy/sql/accounts.sql; CI overrides it with its service
-# container.
+tools:
+	@tpl version | grep -qx 'tpl $(TPL_VERSION)' || { echo "tools: tpl $(TPL_VERSION) required" >&2; exit 1; }
+	@cargo deny --version | grep -qx 'cargo-deny $(CARGO_DENY_VERSION)' || { echo "tools: cargo-deny $(CARGO_DENY_VERSION) required" >&2; exit 1; }
+	@cargo sqlx --version | grep -q ' $(SQLX_CLI_VERSION)$$' || { echo "tools: sqlx-cli $(SQLX_CLI_VERSION) required" >&2; exit 1; }
+	@echo "tools: tpl $(TPL_VERSION), cargo-deny $(CARGO_DENY_VERSION), sqlx-cli $(SQLX_CLI_VERSION)"
+
+# End-to-end CLI tests (testing.md T3, T8: Linux only) start the already-built server binary
+# named by PLANNER_E2E_SERVER_BIN; a test fails when the variable is absent. Docker required
+# (testcontainers MariaDB).
+E2E_SERVER_BIN := $(CURDIR)/target/debug/planner-server
+E2E_ENV := PLANNER_E2E_SERVER_BIN=$(E2E_SERVER_BIN)
+
+server-bin:
+	cargo build -p planner-server
+
+# The whole workspace, the CLI end-to-end tests included (so it needs the server binary).
+test: server-bin
+	$(E2E_ENV) cargo test --workspace
+
+# The CLI tests alone, end-to-end included.
+cli-e2e: server-bin
+	$(E2E_ENV) cargo test -p planner-cli
+
+# The CLI tests that need no server: every end-to-end test sits in a module named `e2e`.
+cli-no-server:
+	cargo test -p planner-cli -- --skip e2e::
+
+# MariaDB client run as root for deploy/sql/accounts.sql; override it to use another server.
 MARIADB_ROOT_CLIENT ?= docker compose -f dev/compose.yaml exec -T mariadb mariadb -uroot -pdev-root
 
 # Load the central schema into the database of DATABASE_URL for the offline query checks (DA3):
@@ -64,18 +95,22 @@ tpl-context: sqlx-schema
 	mv $(TPL_CONTEXT_DIR)/project.json.tmp $(TPL_CONTEXT_DIR)/project.json
 	$(NO_CENTRAL_SQL) cargo run -p planner-data-mariadb --example setup_reference_project -- drop $(TPL_REFERENCE_PROJECT)
 
-# Dump check (CG4): rebuilds the dumps into a temporary directory and compares each with its
-# committed copy as JSON values, after removing data.database.server (the server release).
-# DUMP_EQUAL exits 0 when the two dumps it is given are equal that way.
+# Dump check (CG4): rebuilds the dumps into $(TPL_CHECK_DIR) (tpl-context as a prerequisite,
+# with TPL_CONTEXT_DIR pointed there) and compares each with its committed copy as JSON values,
+# after removing data.database.server (the server release). DUMP_EQUAL exits 0 when the two dumps
+# it is given are equal that way. No recursive make, so `make -n` runs nothing.
 DUMP_EQUAL := python3 -c 'import json, sys; docs = [json.load(open(p, encoding="utf-8")) for p in sys.argv[1:3]]; [d["data"]["database"].pop("server", None) for d in docs]; sys.exit(docs[0] != docs[1])'
+TPL_CHECK_DIR := $(CURDIR)/target/tpl-context-check
 
-tpl-context-check:
-	@dir=$$(mktemp -d) && trap 'rm -rf "$$dir"' EXIT && \
-	$(MAKE) --no-print-directory tpl-context TPL_CONTEXT_DIR="$$dir" && \
-	for name in central project; do \
-	  $(DUMP_EQUAL) ".tpl/context/$$name.json" "$$dir/$$name.json" || \
-	    { echo "tpl-context-check: .tpl/context/$$name.json differs from the catalogue; run make tpl-context" >&2; exit 1; }; \
-	done && \
+tpl-context-check: TPL_CONTEXT_DIR := $(TPL_CHECK_DIR)
+tpl-context-check: tpl-context
+	@for name in central project; do \
+	  $(DUMP_EQUAL) ".tpl/context/$$name.json" "$(TPL_CHECK_DIR)/$$name.json" || \
+	    { rm -rf "$(TPL_CHECK_DIR)"; echo "tpl-context-check: .tpl/context/$$name.json differs from the catalogue; run make tpl-context" >&2; exit 1; }; \
+	done; \
+	rm -rf "$(TPL_CHECK_DIR)"; \
 	echo "tpl-context-check: the committed dumps match the catalogues"
 
-gates: fmt clippy deny test sqlx-check
+# Every gate, in order. `test` includes the CLI end-to-end suite (cli-e2e); sqlx-check and
+# tpl-context-check need the dev MariaDB, dev/planner.env loaded and DATABASE_URL set.
+gates: tools fmt clippy deny test sqlx-check tpl-context-check

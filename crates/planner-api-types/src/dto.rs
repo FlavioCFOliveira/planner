@@ -14,7 +14,8 @@
 //! * Dates, date-times, colours, kinds, roles and levels are strings. Input is parsed by the
 //!   business layer (`VALIDATION_FAILED` `MALFORMED` for an offset other than `Z` or a fraction);
 //!   output is written `YYYY-MM-DDTHH:MM:SSZ` and `YYYY-MM-DD`, colours `#RRGGBB` upper case
-//!   (W4).
+//!   (W4); the date-times of FR-PLT-009 (`starteddt`, `closeddt`, audit `createddt`) are
+//!   written `YYYY-MM-DDTHH:MM:SS.sssZ`, always three fractional digits (W15).
 //! * An absent optional value is `null`, never `""` (FR-PLT-006).
 //! * A user appears as [`User`]: `id` and `display`, `display` `null` without a name
 //!   (FR-IDN-021, FR-IDN-031). No type carries the `IdP` subject (FR-IDN-027).
@@ -170,9 +171,9 @@ pub struct WorkItem {
     pub planstart: Option<String>,
     /// Planned end date, `YYYY-MM-DD`.
     pub planend: Option<String>,
-    /// Start date-time, `YYYY-MM-DDTHH:MM:SSZ`.
+    /// Start date-time, `YYYY-MM-DDTHH:MM:SS.sssZ` (W15).
     pub starteddt: Option<String>,
-    /// Close date-time, `YYYY-MM-DDTHH:MM:SSZ`; `null` while open.
+    /// Close date-time, `YYYY-MM-DDTHH:MM:SS.sssZ` (W15); `null` while open.
     pub closeddt: Option<String>,
     /// The Sprint id.
     pub sprint: Option<u16>,
@@ -198,8 +199,10 @@ pub struct WorkItemDetail {
     pub blocks: Vec<u32>,
 }
 
-/// `GET /projects/{p}/workitems` (`sprint`, `release`, `parent`, `after`, `limit`, `order`)
-/// (FR-VIEW-002, FR-VIEW-006, FR-WI-015).
+/// `GET /projects/{p}/workitems` (`sprint`, `release`, `parent`, `kind` repeatable, `title`,
+/// `state`, `after`, `limit`, `order`) (FR-VIEW-002, FR-VIEW-006, FR-VIEW-028…033, FR-WI-015;
+/// web-api.md W10, Work Item list filters). Parsed with a deserializer that collects a
+/// repeated key into a `Vec` (`kind`) and refuses a repeated scalar.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorkItemListQuery {
@@ -212,6 +215,15 @@ pub struct WorkItemListQuery {
     /// The parent Work Item id: its children.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<u32>,
+    /// The kinds to keep, repeatable: `?kind=userstory&kind=defect` (FR-VIEW-030).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kind: Vec<String>,
+    /// The text the title contains, ignoring letter case (FR-VIEW-031).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// `open` or `closed` (FR-VIEW-032).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
     /// See [`crate::pagination::PageQuery::after`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after: Option<u32>,
@@ -600,15 +612,16 @@ pub struct ReleaseReleaseRequest {
 // Boards
 // ---------------------------------------------------------------------------------------------
 
-/// A column of a board's configuration (FR-KBN-002, FR-KBN-003).
+/// A column of a board's configuration (FR-KBN-002, FR-KBN-003, FR-KBN-027; W13), also the
+/// items of `columns` in a `KBN_SOURCE_AMBIGUOUS` problem (FR-KBN-030).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BoardColumn {
     /// Id, unique within the project; a move and reorder target.
     pub id: u16,
     /// `open`, `tag` or `closed`.
     pub kind: String,
-    /// The tag id of a tag column; `null` for `open` and `closed`.
-    pub tag: Option<u16>,
+    /// The whole tag of a tag column, as the tag resource; `null` for `open` and `closed`.
+    pub tag: Option<Tag>,
 }
 
 /// A board with its columns in board order: item of `GET /projects/{p}/boards`, and the response
@@ -724,15 +737,16 @@ pub struct BoardPatchRequest {
     pub tags: Option<Vec<u16>>,
 }
 
-/// `POST /projects/{p}/boards/{id}/moves` (`wiid`, `from`, `to` column ids; optional
-/// `anchor`, `place`) (UC-KBN-001, FR-KBN-026).
+/// `POST /projects/{p}/boards/{id}/moves` (`wiid`, `to` column ids; optional `from`, `anchor`,
+/// `place`) (UC-KBN-001, FR-KBN-026, FR-KBN-029). Response: 200 [`WorkItemDetail`]
+/// (FR-KBN-028, W12).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CardMoveRequest {
     /// The Work Item of the card.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wiid: Option<u32>,
-    /// The source column id.
+    /// The source column id; absent, the column of the board holding the card (FR-KBN-029).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<u16>,
     /// The target column id.
@@ -745,6 +759,27 @@ pub struct CardMoveRequest {
     /// `before` or `after` the `anchor`; given with `anchor` or not at all (FR-KBN-026).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<String>,
+}
+
+/// `POST /projects/{p}/sprints/{id}/assign`, `…/unassign`, `/projects/{p}/releases/{id}/assign`,
+/// `…/unassign` (W11; FR-SPR-025…029, FR-REL-022…026). Response:
+/// [`BulkAssignmentResponse`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BulkAssignmentRequest {
+    /// The Work Items, in request order; absent or empty is refused with `REQUIRED`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wiids: Option<Vec<u32>>,
+}
+
+/// The 200 body of an applied bulk assignment: the changed and the unchanged Work Items, each
+/// in request order (web-api.md Bulk assignment).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BulkAssignmentResponse {
+    /// The Work Items whose `sprint` (`release`) changed.
+    pub changed: Vec<u32>,
+    /// The Work Items already in the target of an assign, left unchanged.
+    pub unchanged: Vec<u32>,
 }
 
 /// `PUT /projects/{p}/boards/{id}/columns/{column_id}/order` (ordered `wiid` list)
@@ -864,12 +899,12 @@ pub struct GanttRelease {
 // ---------------------------------------------------------------------------------------------
 
 /// Item of `GET /projects/{p}/audit`: the structured fields only, no readable description
-/// (audit-log.md; FR-AUD-010; LA30).
+/// (audit-log.md; FR-AUD-010; LA30; W14).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuditEntry {
     /// Id.
     pub id: u32,
-    /// Date-time of the operation, `YYYY-MM-DDTHH:MM:SSZ`.
+    /// Date-time of the operation, `YYYY-MM-DDTHH:MM:SS.sssZ` (W15, FR-AUD-020).
     pub createddt: String,
     /// The user who performed it (FR-IDN-026).
     pub user: User,
@@ -881,10 +916,159 @@ pub struct AuditEntry {
     pub entity: String,
     /// The id of the object affected.
     pub entityid: u32,
+    /// The changed fields of a `modify` entry, in the entity's field order; `null` for
+    /// `create` and `delete`, and for a `modify` entry written before the migration
+    /// (FR-AUD-017…021; W14).
+    pub changes: Option<Vec<AuditChange>>,
+}
+
+/// One change object of an audit entry's `changes` (web-api.md Audit entries). The variants
+/// are told apart by their members.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum AuditChange {
+    /// The board column of a moved card: `{"field": "board_column", "board", "before",
+    /// "after"}` (FR-AUD-021).
+    BoardColumn {
+        /// `board_column`.
+        field: String,
+        /// The board of the move.
+        board: u16,
+        /// The source column.
+        before: u16,
+        /// The target column.
+        after: u16,
+    },
+    /// The card order of a column: `{"field": "card_order", "column"}` (FR-AUD-019).
+    CardOrder {
+        /// `card_order`.
+        field: String,
+        /// The reordered column.
+        column: u16,
+    },
+    /// A long-text field, by name only: `{"field"}` (FR-AUD-019).
+    NameOnly {
+        /// The field name.
+        field: String,
+    },
+    /// A field with its previous and new value, both always present, `null` for an absent
+    /// value (FR-AUD-018).
+    Values {
+        /// The field name.
+        field: String,
+        /// The previous value.
+        before: Option<AuditValue>,
+        /// The new value.
+        after: Option<AuditValue>,
+    },
+}
+
+/// A non-null value of a changed field, in the field's own API form (web-api.md Audit
+/// entries): a boolean, an id, a set or list of ids, or a text (names, dates, date-times,
+/// colours, literals).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum AuditValue {
+    /// `admin`, `revoked`.
+    Bool(bool),
+    /// A reference by id.
+    Id(u32),
+    /// A set (ascending) or an ordered list of ids.
+    Ids(Vec<u32>),
+    /// Any text form.
+    Text(String),
 }
 
 /// `GET /projects/{p}/audit`.
 pub type AuditListResponse = Page<AuditEntry>;
+
+// ---------------------------------------------------------------------------------------------
+// CLI login: token endpoint and own user (web-api.md W9, CLI login endpoints)
+// ---------------------------------------------------------------------------------------------
+
+/// The success body of `POST /api/v1/oauth/token`, both grants (RFC 6749 §5.1; web-api.md,
+/// Token endpoint). `token_kind`, `access_expiresdt`, `expiresdt` and `device_id` are
+/// extension members.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OAuthTokenResponse {
+    /// The access credential `plnr_at_…`, or the setup token `plnr_st_…`.
+    pub access_token: String,
+    /// Always `Bearer`.
+    pub token_type: String,
+    /// Seconds until `access_expiresdt`: `28800` for `login`.
+    pub expires_in: u64,
+    /// The refresh credential `plnr_rt_…`; absent for a setup token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refresh_token: Option<String>,
+    /// `login` or `setup-token`.
+    pub token_kind: String,
+    /// Expiry of the access credential, `YYYY-MM-DDTHH:MM:SSZ`.
+    pub access_expiresdt: String,
+    /// Expiry of the refresh credential (`login`) or of the setup token.
+    pub expiresdt: String,
+    /// The token's `DEVICE-ID`.
+    pub device_id: String,
+}
+
+/// The error body of `POST /api/v1/oauth/token`: RFC 6749 §5.2 with the W2 members `code`,
+/// `requirement` and `request_id` (web-api.md W9).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OAuthErrorResponse {
+    /// `invalid_request`, `unsupported_grant_type`, `invalid_client` or `invalid_grant`.
+    pub error: String,
+    /// One human sentence.
+    pub error_description: String,
+    /// The stable planner code, for example `AUTH_CODE_INVALID`.
+    pub code: String,
+    /// The requirement the refusal enforces, when one applies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requirement: Option<String>,
+    /// The request id (P7).
+    pub request_id: String,
+}
+
+/// The token's own user in `GET /api/v1/me` (FR-AUTH-064).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MeUser {
+    /// The user `id`.
+    pub id: u32,
+    /// The profile `name`; `null` when absent.
+    pub name: Option<String>,
+    /// The name to display (FR-IDN-021); `null` without a name.
+    pub display: Option<String>,
+    /// The profile `displayname`; `null` when absent.
+    pub displayname: Option<String>,
+    /// The profile `email`; `null` when absent.
+    pub email: Option<String>,
+}
+
+/// The token of the request in `GET /api/v1/me` (FR-AUTH-064).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MeToken {
+    /// The token id.
+    pub id: u32,
+    /// `login` or `setup-token`.
+    pub kind: String,
+    /// The token's `DEVICE-ID`.
+    pub deviceid: String,
+    /// Creation, `YYYY-MM-DDTHH:MM:SSZ`.
+    pub issueddt: String,
+    /// Last use (creation or latest refresh).
+    pub refresheddt: String,
+    /// Expiry of the token.
+    pub expiresdt: String,
+    /// Expiry of the access credential.
+    pub access_expiresdt: String,
+}
+
+/// `GET /api/v1/me` (web-api.md, Own user and token).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MeResponse {
+    /// The token's user.
+    pub user: MeUser,
+    /// The token.
+    pub token: MeToken,
+}
 
 #[cfg(test)]
 mod tests {
@@ -952,5 +1136,55 @@ mod tests {
         assert!(serde_json::from_str::<crate::pagination::PageQuery>(r#"{"limit":"x"}"#).is_err());
         let query: crate::pagination::PageQuery = serde_json::from_str(r#"{"limit":500}"#).unwrap();
         assert_eq!(query.limit, Some(500), "the bound is business validation");
+    }
+}
+
+#[cfg(test)]
+mod audit_change_tests {
+    use super::{AuditChange, AuditValue};
+
+    #[test]
+    fn each_change_object_form_round_trips_to_its_variant() {
+        let json = r#"[
+            {"field": "board_column", "board": 2, "before": 5, "after": 6},
+            {"field": "card_order", "column": 4},
+            {"field": "desc"},
+            {"field": "parent", "before": null, "after": 7},
+            {"field": "tags", "before": [1, 3], "after": []},
+            {"field": "admin", "before": false, "after": true},
+            {"field": "closeddt", "before": null, "after": "2026-12-07T10:15:30.120Z"}
+        ]"#;
+        let changes: Vec<AuditChange> = serde_json::from_str(json).unwrap();
+        assert!(matches!(
+            changes[0],
+            AuditChange::BoardColumn { board: 2, .. }
+        ));
+        assert!(matches!(
+            changes[1],
+            AuditChange::CardOrder { column: 4, .. }
+        ));
+        assert!(matches!(&changes[2], AuditChange::NameOnly { field } if field == "desc"));
+        assert_eq!(
+            changes[3],
+            AuditChange::Values {
+                field: "parent".to_owned(),
+                before: None,
+                after: Some(AuditValue::Id(7)),
+            }
+        );
+        assert!(matches!(
+            &changes[4],
+            AuditChange::Values { after: Some(AuditValue::Ids(ids)), .. } if ids.is_empty()
+        ));
+        assert!(matches!(
+            changes[5],
+            AuditChange::Values {
+                before: Some(AuditValue::Bool(false)),
+                ..
+            }
+        ));
+        let back: serde_json::Value = serde_json::to_value(&changes).unwrap();
+        let original: serde_json::Value = serde_json::from_str(json).unwrap();
+        assert_eq!(back, original);
     }
 }

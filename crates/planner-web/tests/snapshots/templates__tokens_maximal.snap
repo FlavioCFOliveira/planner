@@ -78,27 +78,22 @@ expression: "html::normalise(&out)"
 <div class="page-pretitle">Account</div>
 <h1 class="page-title">CLI tokens</h1>
 </div>
-<div class="col-auto ms-auto d-print-none">
-<div class="btn-list">
-<button type="button" class="btn btn-primary" hx-get="/tokens/new" hx-target="#token-form-slot" hx-swap="innerHTML"><span class="icon ti ti-plus" aria-hidden="true"></span>New token</button>
-</div>
-</div>
 </div>
 </div>
 </div><div class="page-body">
 <div class="container-xl">
-<div id="errors" tabindex="-1"></div><div id="token-form-slot"></div>
+<div id="errors" tabindex="-1"></div><p class="text-secondary">Tokens are created by logging in from the CLI: <code>planner auth login</code>, or <code>planner auth setup-token</code> for automation.</p>
 <div class="card">
 <div class="table-responsive">
 <table class="table table-vcenter card-table">
-<thead><tr><th>Id</th><th>DEVICE-ID</th><th>Issued (UTC)</th><th>Expires (UTC)</th><th>State</th><th>Projects</th><th class="w-1"><span class="visually-hidden">Actions</span></th></tr></thead>
+<thead><tr><th>Id</th><th>Kind</th><th>DEVICE-ID</th><th>Issued (UTC)</th><th>Last use (UTC)</th><th>Expires (UTC)</th><th class="w-1"><span class="visually-hidden">Actions</span></th></tr></thead>
 <tbody id="token-rows"><tr>
 <td class="text-secondary">#16777215</td>
+<td><span class="badge bg-secondary-lt">login</span></td>
 <td><code>Ab3dEf6hIj9kLm2nOp5qRs8t</code></td>
 <td class="text-secondary">2024-02-29 00:00:00 UTC</td>
+<td class="text-secondary">2025-01-29 23:59:59 UTC</td>
 <td class="text-secondary">2025-02-28 23:59:59 UTC</td>
-<td><span class="badge bg-secondary-lt">expired</span></td>
-<td><ul class="list-unstyled mb-0 grants"><li>project_00 <span class="text-secondary">read</span></li><li>project_01 <span class="text-secondary">read</span></li><li>project_02 <span class="text-secondary">read</span></li><li>project_03 <span class="text-secondary">read</span></li><li>project_04 <span class="text-secondary">read</span></li><li>project_05 <span class="text-secondary">read</span></li><li>project_06 <span class="text-secondary">read</span></li><li>project_07 <span class="text-secondary">read</span></li><li>project_08 <span class="text-secondary">read</span></li><li>project_09 <span class="text-secondary">read</span></li><li>project_10 <span class="text-secondary">read</span></li><li>project_11 <span class="text-secondary">read</span></li><li>project_12 <span class="text-secondary">read</span></li><li>project_13 <span class="text-secondary">read</span></li><li>project_14 <span class="text-secondary">read</span></li><li>project_15 <span class="text-secondary">read</span></li><li>project_16 <span class="text-secondary">read</span></li><li>project_17 <span class="text-secondary">read</span></li><li>project_18 <span class="text-secondary">read</span></li><li>project_19 <span class="text-secondary">read</span></li></ul></td>
 <td><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-token-16777215">Revoke</button>
 <div class="modal modal-blur fade" id="delete-token-16777215" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-token-16777215-title" aria-hidden="true">
 <div class="modal-dialog modal-sm modal-dialog-centered">
@@ -124,11 +119,11 @@ expression: "html::normalise(&out)"
 </div></td>
 </tr><tr>
 <td class="text-secondary">#2</td>
+<td><span class="badge bg-secondary-lt">setup-token</span> <span class="badge bg-red-lt">revoked</span></td>
 <td><code>Ab3dEf6hIj9kLm2nOp5qRs8t</code></td>
 <td class="text-secondary">2026-11-30 14:05:09 UTC</td>
+<td class="text-secondary"><span class="visually-hidden">none</span>&mdash;</td>
 <td class="text-secondary">2027-11-30 14:05:09 UTC</td>
-<td><span class="badge bg-red-lt">revoked</span></td>
-<td><ul class="list-unstyled mb-0 grants"></ul></td>
 <td></td>
 </tr><tr class="pager"><td colspan="7"><button type="button" class="btn btn-sm" hx-get="/tokens" hx-vals='{"after": "2"}' hx-target="closest tr" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator text-secondary ms-2"><span class="spinner-border spinner-border-sm" role="status"></span> Loading…</span></td></tr></tbody>
 </table>

@@ -11,13 +11,44 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[lib]
+name = "planner_cli"
+path = "src/lib.rs"
+
 [[bin]]
 name = "planner"
 path = "src/main.rs"
 
 [dependencies]
 planner-api-types.workspace = true
+base64.workspace = true
 clap.workspace = true
+directories.workspace = true
+rand.workspace = true
+reqwest = { workspace = true, features = ["blocking"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+toml.workspace = true
+
+# Owner-only protected DACL of the configuration (cli.md C10, Protection).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
+] }
 
 [dev-dependencies]
 assert_cmd.workspace = true
+
+# End-to-end tests against the real server (testing.md T3); Linux only (T8): the MariaDB test
+# container of planner-testkit needs Linux containers.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+planner-testkit.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "net", "io-util"] }
+rcgen.workspace = true
+tokio-rustls.workspace = true

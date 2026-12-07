@@ -186,4 +186,14 @@
   u = u.replace(f.dataset.blockRole === "blocked" ? "{id}" : "{blocked_id}", encodeURIComponent(v));
   htmx.ajax("PUT", u, { source: f, headers: hdr() });
  });
+ // Copy button of the login code page (FR-AUTH-056): data-copy names the id of the element
+ // whose text is copied; the button reports the outcome in its own text
+ d.addEventListener("click", function (e) {
+  var b = e.target.closest ? e.target.closest("[data-copy]") : null, t;
+  if (!b) return;
+  t = d.getElementById(b.dataset.copy);
+  if (!t || !navigator.clipboard) return;
+  navigator.clipboard.writeText(t.textContent).then(function () { b.textContent = "Copied"; },
+   function () { b.textContent = "Copy failed: select the value and copy it"; });
+ });
 })();

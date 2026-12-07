@@ -62,7 +62,7 @@ pub trait IAccessService: Send + Sync {
     ) -> impl Future<Output = Result<UserSearchResult, BusinessError>> + Send;
 
     /// The same search outside any project; administrator session only (FR-ACC-021,
-    /// FR-AUTH-019). `GET /admin/user-search`.
+    /// FR-AUTH-047). `GET /admin/user-search`.
     fn search_users(
         &self,
         caller: &Caller,

@@ -1,0 +1,626 @@
+//! Every command of the command map against the real server (testing.md T3, End-to-end CLI
+//! tests; cli.md, Command map; FR-CLI-001, FR-CLI-003, BR-CLI-001).
+//!
+//! Linux only (T8): the whole file sits in the module `e2e`, skipped on macOS and Windows by
+//! the CI filter `--skip e2e::` and compiled on Linux only.
+
+mod support;
+
+#[cfg(target_os = "linux")]
+mod e2e {
+    use std::collections::BTreeSet;
+
+    use serde_json::{Value, json};
+
+    use crate::support::server::{PROJECT, TestServer};
+    use crate::support::{FUTURE, Sandbox};
+
+    /// The UTC date `offset_days` from today, `YYYY-MM-DD` (civil-from-days, H. Hinnant).
+    fn date(offset_days: i64) -> String {
+        let secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("after the epoch")
+            .as_secs();
+        let days = i64::try_from(secs / 86_400).expect("days fit") + offset_days;
+        let z = days + 719_468;
+        let era = z.div_euclid(146_097);
+        let doe = z.rem_euclid(146_097);
+        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let d = doy - (153 * mp + 2) / 5 + 1;
+        let m = if mp < 10 { mp + 3 } else { mp - 9 };
+        let y = yoe + era * 400 + i64::from(m <= 2);
+        format!("{y:04}-{m:02}-{d:02}")
+    }
+
+    /// Runs one project-scoped command (`--project` appended) that must succeed.
+    struct Agent<'a> {
+        sandbox: &'a Sandbox,
+        /// Every `noun verb` run successfully, to prove the whole map was covered.
+        covered: BTreeSet<String>,
+    }
+
+    impl Agent<'_> {
+        #[track_caller]
+        fn ok(&mut self, args: &[&str]) -> Value {
+            let value = self.sandbox.run(args).success();
+            self.covered.insert(args[..2.min(args.len())].join(" "));
+            value
+        }
+
+        #[track_caller]
+        fn ok_p(&mut self, args: &[&str]) -> Value {
+            let mut full: Vec<&str> = args.to_vec();
+            full.extend(["--project", PROJECT]);
+            self.ok(&full)
+        }
+    }
+
+    fn id(value: &Value) -> String {
+        value["id"]
+            .as_u64()
+            .unwrap_or_else(|| panic!("no id in {value}"))
+            .to_string()
+    }
+
+    fn page_ids(page: &Value) -> Vec<u64> {
+        page["items"]
+            .as_array()
+            .unwrap_or_else(|| panic!("not a page: {page}"))
+            .iter()
+            .map(|item| item["id"].as_u64().expect("id"))
+            .collect()
+    }
+
+    /// Every noun and verb once, exit 0 and the expected JSON shape, logged in by a real
+    /// `planner auth login` (loopback, FR-AUTH-030, FR-AUTH-033, FR-AUTH-054); then the audit
+    /// entries written by these calls carry the token's user id and the CLI's DEVICE-ID
+    /// (FR-CLI-003, BR-CLI-001, BR-AUTH-002); a setup token is created (FR-AUTH-058…060) and the
+    /// CLI logs out (FR-AUTH-042).
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one walk through the whole command map"
+    )]
+    fn every_command_once() {
+        let mut server = TestServer::start();
+        let owner = server.owner_id;
+        let bob = server.insert_user("bob", false);
+        let photo = server.set_photo(owner);
+
+        let sandbox = server.sandbox();
+        let mut agent = Agent {
+            sandbox: &sandbox,
+            covered: BTreeSet::new(),
+        };
+        // Local commands.
+        let device = agent.ok(&["device-id", "show"])["device_id"]
+            .as_str()
+            .expect("device_id")
+            .to_owned();
+        let set = agent.ok(&["config", "set-server", &server.url()]);
+        assert_eq!(set["server_url"], format!("{}/", server.url()));
+        let status = agent.ok(&["auth", "status"]);
+        assert_eq!(status["logged_in"], false, "{status}");
+        let session = server.session(owner);
+        let (login, _) = server.login(&sandbox, &session);
+        assert_eq!(login["device_id"], device.as_str());
+        agent.covered.insert("auth login".to_owned());
+        let status = agent.ok(&["auth", "status"]);
+        assert_eq!(status["logged_in"], true, "{status}");
+        assert_eq!(status["user"]["id"], owner, "{status}");
+        let schema = agent.ok(&["schema"]);
+        assert!(schema["commands"].is_array());
+
+        // project
+        let page = agent.ok(&["project", "list"]);
+        assert_eq!(page["items"], json!([{ "name": PROJECT, "role": "owner" }]));
+        assert!(page["next"].is_null());
+        let project = agent.ok_p(&["project", "show"]);
+        assert_eq!(project["name"], PROJECT);
+        let project = agent.ok_p(&["project", "update", "--desc", "Driven by the CLI"]);
+        assert_eq!(project["desc"], "Driven by the CLI");
+
+        // member
+        let found = agent.ok_p(&["member", "search", "--q", "bob"]);
+        assert!(
+            found["items"]
+                .as_array()
+                .expect("items")
+                .iter()
+                .any(|u| u["id"] == bob),
+            "{found}"
+        );
+        assert!(found["more"].is_boolean());
+        let bob_s = bob.to_string();
+        let member = agent.ok_p(&["member", "add", "--user", &bob_s, "--role", "member"]);
+        assert_eq!(member["user"]["id"], bob);
+        assert_eq!(member["role"], "member");
+        let member = agent.ok_p(&["member", "set-role", "--user", &bob_s, "--role", "viewer"]);
+        assert_eq!(member["role"], "viewer");
+        let members = agent.ok_p(&["member", "list"]);
+        assert_eq!(
+            members["items"].as_array().expect("items").len(),
+            2,
+            "{members}"
+        );
+        assert_eq!(
+            agent.ok_p(&["member", "remove", "--user", &bob_s]),
+            json!({})
+        );
+
+        // tag
+        let tag = agent.ok_p(&[
+            "tag", "create", "--name", "area", "--value", "cli", "--color", "#112233", "--desc",
+            "Area",
+        ]);
+        let tag_id = id(&tag);
+        assert_eq!(tag["value"], "cli");
+        let column_tag = agent.ok_p(&["tag", "create", "--name", "doing"]);
+        let column_tag_id = id(&column_tag);
+        assert_eq!(page_ids(&agent.ok_p(&["tag", "list"])).len(), 2);
+        assert_eq!(agent.ok_p(&["tag", "show", &tag_id])["name"], "area");
+        let tag = agent.ok_p(&[
+            "tag",
+            "update",
+            &tag_id,
+            "--clear-color",
+            "--desc",
+            "Area 2",
+        ]);
+        assert!(tag["color"].is_null());
+        assert_eq!(tag["desc"], "Area 2");
+
+        // sprint
+        let (today, in_two_weeks) = (date(0), date(14));
+        let sprint = agent.ok_p(&[
+            "sprint",
+            "create",
+            "--name",
+            "S1",
+            "--startdt",
+            &today,
+            "--enddt",
+            &in_two_weeks,
+        ]);
+        let sprint_id = id(&sprint);
+        assert_eq!(sprint["state"], "planned");
+        assert_eq!(page_ids(&agent.ok_p(&["sprint", "list"])).len(), 1);
+        assert_eq!(agent.ok_p(&["sprint", "show", &sprint_id])["name"], "S1");
+        let sprint = agent.ok_p(&["sprint", "update", &sprint_id, "--goal", "Ship the CLI"]);
+        assert_eq!(sprint["goal"], "Ship the CLI");
+
+        // release
+        let release = agent.ok_p(&["release", "create", "--name", "R1", "--plandt", &date(30)]);
+        let release_id = id(&release);
+        assert!(release["releaseddt"].is_null());
+        assert_eq!(page_ids(&agent.ok_p(&["release", "list"])).len(), 1);
+        assert_eq!(agent.ok_p(&["release", "show", &release_id])["name"], "R1");
+        let release = agent.ok_p(&["release", "update", &release_id, "--desc", "First"]);
+        assert_eq!(release["desc"], "First");
+
+        // wi
+        let epic = agent.ok_p(&[
+            "wi", "create", "--kind", "epic", "--title", "Epic", "--desc", "e",
+        ]);
+        let epic_id = id(&epic);
+        let feature = agent.ok_p(&[
+            "wi", "create", "--kind", "feature", "--title", "Feature", "--desc", "f", "--parent",
+            &epic_id,
+        ]);
+        let feature_id = id(&feature);
+        let desc_file = sandbox.scratch().join("story.md");
+        std::fs::write(&desc_file, "As an agent, I want a CLI.").expect("write");
+        let story = agent.ok_p(&[
+            "wi",
+            "create",
+            "--kind",
+            "userstory",
+            "--title",
+            "Story",
+            "--desc-file",
+            desc_file.to_str().expect("UTF-8 path"),
+            "--parent",
+            &feature_id,
+            "--sprint",
+            &sprint_id,
+            "--release",
+            &release_id,
+            "--planstart",
+            &today,
+            "--planend",
+            &in_two_weeks,
+        ]);
+        let story_id = id(&story);
+        assert_eq!(story["desc"], "As an agent, I want a CLI.");
+        assert_eq!(story["parent"], feature["id"]);
+        // Bulk assignment (FR-SPR-025…027, FR-REL-022…024, web-api.md W11): out and back in, so
+        // the Story keeps its Sprint and Release for the life cycle below.
+        let story_n = story["id"].clone();
+        assert_eq!(
+            agent.ok_p(&["sprint", "unassign", &sprint_id, "--wi", &story_id]),
+            json!({ "changed": [story_n], "unchanged": [] })
+        );
+        assert_eq!(
+            agent.ok_p(&["sprint", "assign", &sprint_id, "--wi", &story_id]),
+            json!({ "changed": [story_n], "unchanged": [] })
+        );
+        assert_eq!(
+            agent.ok_p(&["release", "unassign", &release_id, "--wi", &story_id]),
+            json!({ "changed": [story_n], "unchanged": [] })
+        );
+        assert_eq!(
+            agent.ok_p(&["release", "assign", &release_id, "--wi", &story_id]),
+            json!({ "changed": [story_n], "unchanged": [] })
+        );
+        let issue = agent.ok_p(&[
+            "wi", "create", "--kind", "issue", "--title", "Issue", "--desc", "i",
+        ]);
+        let issue_id = id(&issue);
+        assert_eq!(page_ids(&agent.ok_p(&["wi", "list"])).len(), 4);
+        assert_eq!(
+            page_ids(
+                &sandbox
+                    .run(&["wi", "list", "--project", PROJECT, "--parent", &feature_id])
+                    .success()
+            ),
+            [story["id"].as_u64().expect("id")]
+        );
+        assert_eq!(
+            page_ids(
+                &sandbox
+                    .run(&["wi", "list", "--project", PROJECT, "--sprint", &sprint_id])
+                    .success()
+            )
+            .len(),
+            1
+        );
+        let detail = agent.ok_p(&["wi", "show", &story_id]);
+        assert!(detail["tags"].is_array() && detail["blocked_by"].is_array());
+        let detail = agent.ok_p(&[
+            "wi",
+            "update",
+            &story_id,
+            "--title",
+            "Story 2",
+            "--clear-planend",
+        ]);
+        assert_eq!(detail["title"], "Story 2");
+        assert!(detail["planend"].is_null());
+        let detail = agent.ok_p(&["wi", "tag", &story_id, "--tag", &tag_id]);
+        assert_eq!(detail["tags"][0]["name"], "area");
+        let detail = agent.ok_p(&["wi", "untag", &story_id, "--tag", &tag_id]);
+        assert_eq!(detail["tags"], json!([]));
+        assert_eq!(
+            agent.ok_p(&["wi", "block", &issue_id, "--blocked", &story_id]),
+            json!({})
+        );
+        assert_eq!(
+            sandbox
+                .run(&["wi", "show", "--project", PROJECT, &story_id])
+                .success()["blocked_by"],
+            json!([issue["id"]])
+        );
+        // A closing-rule violation through the CLI: exit 6 with the CLS_* code (BR-CLS).
+        sandbox
+            .run(&["wi", "close", "--project", PROJECT, &story_id])
+            .refused(6, "CLS_BLOCKED_BY_OPEN_ISSUE");
+        assert_eq!(
+            agent.ok_p(&["wi", "unblock", &issue_id, "--blocked", &story_id]),
+            json!({})
+        );
+
+        // comment
+        let comment = agent.ok_p(&[
+            "comment", "add", "--wi", &story_id, "--kind", "DECISION", "--text", "Use clap",
+        ]);
+        let comment_id = id(&comment);
+        assert_eq!(comment["author"]["id"], owner);
+        assert_eq!(
+            page_ids(&agent.ok_p(&["comment", "list", "--wi", &story_id])).len(),
+            1
+        );
+        assert_eq!(
+            agent.ok_p(&["comment", "show", &comment_id])["text"],
+            "Use clap"
+        );
+        let comment = agent.ok_p(&["comment", "edit", &comment_id, "--text", "Use clap 4"]);
+        assert_eq!(comment["text"], "Use clap 4");
+        assert_eq!(agent.ok_p(&["comment", "delete", &comment_id]), json!({}));
+
+        // board
+        let board = agent.ok_p(&[
+            "board",
+            "create",
+            "--name",
+            "Flow",
+            "--column-tag",
+            &column_tag_id,
+        ]);
+        let board_id = id(&board);
+        let columns = board["columns"].as_array().expect("columns").clone();
+        let kinds: Vec<&str> = columns
+            .iter()
+            .map(|c| c["kind"].as_str().expect("kind"))
+            .collect();
+        assert_eq!(kinds, ["open", "tag", "closed"], "{board}");
+        let (open_col, tag_col) = (id(&columns[0]), id(&columns[1]));
+        assert_eq!(page_ids(&agent.ok_p(&["board", "list"])).len(), 1);
+        let view = agent.ok_p(&["board", "show", &board_id]);
+        assert_eq!(view["columns"].as_array().expect("columns").len(), 3);
+        let cards = agent.ok_p(&["board", "cards", &board_id, "--column", &open_col]);
+        let open_cards = page_ids(&cards);
+        assert_eq!(open_cards.len(), 4, "{cards}");
+        // FR-KBN-028, web-api.md W12: the move prints the moved Work Item as `wi show` reads it
+        // after the move: the column's tag applied, still open.
+        let moved_wi = agent.ok_p(&[
+            "board", "move", &board_id, "--wi", &story_id, "--from", &open_col, "--to", &tag_col,
+        ]);
+        assert_eq!(moved_wi["id"], story["id"], "{moved_wi}");
+        assert_eq!(moved_wi["tags"][0]["id"], column_tag["id"], "{moved_wi}");
+        assert_eq!(
+            moved_wi["tags"].as_array().map(Vec::len),
+            Some(1),
+            "{moved_wi}"
+        );
+        assert!(moved_wi["closeddt"].is_null(), "{moved_wi}");
+        assert_eq!(
+            moved_wi,
+            sandbox
+                .run(&["wi", "show", "--project", PROJECT, &story_id])
+                .success()
+        );
+        let moved = sandbox
+            .run(&[
+                "board",
+                "cards",
+                "--project",
+                PROJECT,
+                &board_id,
+                "--column",
+                &tag_col,
+            ])
+            .success();
+        assert_eq!(page_ids(&moved), [story["id"].as_u64().expect("id")]);
+        assert_eq!(
+            agent.ok_p(&[
+                "board", "reorder", &board_id, "--column", &open_col, "--wi", &issue_id, "--wi",
+                &epic_id
+            ]),
+            json!({})
+        );
+        let board = agent.ok_p(&["board", "update", &board_id, "--name", "Flow 2"]);
+        assert_eq!(board["name"], "Flow 2");
+
+        // gantt
+        let gantt = agent.ok_p(&["gantt", "show"]);
+        assert!(
+            gantt["rows"].is_array() && gantt["sprints"].is_array(),
+            "{gantt}"
+        );
+        sandbox
+            .run(&[
+                "gantt",
+                "show",
+                "--project",
+                PROJECT,
+                "--sprint",
+                &sprint_id,
+            ])
+            .success();
+
+        // Life cycle: activate, close and reopen a Work Item, close the Sprint, release.
+        assert_eq!(
+            agent.ok_p(&["sprint", "activate", &sprint_id])["state"],
+            "active"
+        );
+        let closed = agent.ok_p(&["wi", "close", &story_id]);
+        assert!(closed["closeddt"].is_string(), "{closed}");
+        let reopened = agent.ok_p(&["wi", "reopen", &story_id]);
+        assert!(reopened["closeddt"].is_null(), "{reopened}");
+        sandbox
+            .run(&["wi", "close", "--project", PROJECT, &story_id])
+            .success();
+        assert_eq!(
+            agent.ok_p(&["sprint", "close", &sprint_id])["state"],
+            "closed"
+        );
+        let released = agent.ok_p(&["release", "release", &release_id, "--releaseddt", &today]);
+        assert_eq!(released["releaseddt"], today);
+
+        // Deletions.
+        let spare = agent.ok_p(&[
+            "sprint",
+            "create",
+            "--name",
+            "S2",
+            "--startdt",
+            &date(20),
+            "--enddt",
+            &date(30),
+        ]);
+        assert_eq!(agent.ok_p(&["sprint", "delete", &id(&spare)]), json!({}));
+        let spare = agent.ok_p(&["release", "create", "--name", "R2"]);
+        assert_eq!(agent.ok_p(&["release", "delete", &id(&spare)]), json!({}));
+        assert_eq!(agent.ok_p(&["wi", "delete", &issue_id]), json!({}));
+        assert_eq!(agent.ok_p(&["board", "delete", &board_id]), json!({}));
+        assert_eq!(agent.ok_p(&["tag", "delete", &tag_id]), json!({}));
+
+        // user
+        let owner_s = owner.to_string();
+        let user = agent.ok(&["user", "show", &owner_s]);
+        assert_eq!(user, json!({ "id": owner, "display": "owner" }));
+        let out_file = sandbox.scratch().join("owner.webp");
+        let saved = agent.ok(&[
+            "user",
+            "photo",
+            &owner_s,
+            "--out",
+            out_file.to_str().expect("UTF-8 path"),
+        ]);
+        assert_eq!(saved["path"], out_file.to_str().expect("UTF-8 path"));
+        assert_eq!(std::fs::read(&out_file).expect("photo written"), photo);
+
+        // audit: FR-CLI-003, BR-CLI-001.
+        let audit = agent.ok_p(&["audit", "list", "--limit", "200"]);
+        let entries = audit["items"].as_array().expect("items");
+        assert!(entries.len() >= 20, "{audit}");
+        for entry in entries {
+            assert_eq!(entry["user"]["id"], owner, "{entry}");
+            assert_eq!(entry["deviceid"], device.as_str(), "{entry}");
+        }
+        let entities: BTreeSet<&str> = entries
+            .iter()
+            .map(|e| e["entity"].as_str().expect("entity"))
+            .collect();
+        assert!(entities.len() >= 5, "{entities:?}");
+
+        // auth setup-token: a token for automation on a DEVICE-ID of its own, shown once.
+        let (outcome, _, _) =
+            server.browser_login(&sandbox, &session, &["auth", "setup-token"], "approve");
+        let setup = outcome.success();
+        agent.covered.insert("auth setup-token".to_owned());
+        assert_eq!(setup["kind"], "setup-token", "{setup}");
+        assert!(
+            setup["token"]
+                .as_str()
+                .is_some_and(|t| t.starts_with("plnr_st_"))
+        );
+        assert_ne!(setup["device_id"], device.as_str());
+        // auth logout revokes the stored login token.
+        assert_eq!(agent.ok(&["auth", "logout"]), json!({ "revoked": true }));
+
+        // The whole command map was run.
+        let expected: BTreeSet<String> = schema["commands"]
+            .as_array()
+            .expect("commands")
+            .iter()
+            .map(|c| {
+                c["path"]
+                    .as_array()
+                    .expect("path")
+                    .iter()
+                    .map(|s| s.as_str().expect("segment"))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .collect();
+        let missing: Vec<&String> = expected.difference(&agent.covered).collect();
+        assert!(missing.is_empty(), "commands not run: {missing:?}");
+        drop(server);
+    }
+
+    /// A sandbox holding a fixture `login` token of `user` bound to its DEVICE-ID.
+    fn logged_in(server: &mut TestServer, user: u32) -> Sandbox {
+        let sandbox = server.sandbox();
+        let token = server.insert_login_token(user, &sandbox.device_id());
+        let refresh = token.refresh.as_deref().expect("refresh credential");
+        sandbox.store_login(&server.url(), &token.secret, FUTURE, refresh, FUTURE);
+        sandbox
+    }
+
+    /// One representative refusal per business code family: `CLS_*` → 6, `FORBIDDEN` → 4,
+    /// unknown id → 5, validation → 2 (testing.md T3).
+    #[test]
+    fn one_refusal_per_family() {
+        let mut server = TestServer::start();
+        let owner = server.owner_id;
+        let viewer = server.insert_user("viewer", false);
+
+        let sandbox = logged_in(&mut server, owner);
+        let p = PROJECT;
+
+        // CLS_*: closing an Epic with an open child.
+        let epic = sandbox
+            .run(&[
+                "wi",
+                "create",
+                "--project",
+                p,
+                "--kind",
+                "epic",
+                "--title",
+                "E",
+                "--desc",
+                "e",
+            ])
+            .success();
+        let epic_id = id(&epic);
+        sandbox
+            .run(&[
+                "wi",
+                "create",
+                "--project",
+                p,
+                "--kind",
+                "feature",
+                "--title",
+                "F",
+                "--desc",
+                "f",
+                "--parent",
+                &epic_id,
+            ])
+            .success();
+        let problem = sandbox
+            .run(&["wi", "close", "--project", p, &epic_id])
+            .refused(6, "CLS_OPEN_CHILDREN");
+        assert_eq!(problem["status"], 409);
+        // Other 409 families: a duplicate name.
+        sandbox
+            .run(&["tag", "create", "--project", p, "--name", "dup"])
+            .success();
+        sandbox
+            .run(&["tag", "create", "--project", p, "--name", "dup"])
+            .refused(6, "TAG_DUPLICATE");
+
+        // FORBIDDEN: a viewer's token cannot write: the token has its user's role (FR-AUTH-008).
+        let viewer_s = viewer.to_string();
+        sandbox
+            .run(&[
+                "member",
+                "add",
+                "--project",
+                p,
+                "--user",
+                &viewer_s,
+                "--role",
+                "viewer",
+            ])
+            .success();
+        let viewer_box = logged_in(&mut server, viewer);
+        viewer_box.run(&["wi", "list", "--project", p]).success();
+        let problem = viewer_box
+            .run(&["tag", "create", "--project", p, "--name", "nope"])
+            .refused(4, "FORBIDDEN");
+        assert_eq!(problem["status"], 403);
+
+        // Unknown id.
+        for args in [
+            &["wi", "show", "--project", p, "4242"][..],
+            &["tag", "show", "--project", p, "4242"],
+            &["sprint", "show", "--project", p, "4242"],
+            &["comment", "show", "--project", p, "4242"],
+        ] {
+            let problem = sandbox.run(args).refused(5, "NOT_FOUND");
+            assert_eq!(problem["status"], 404);
+        }
+
+        // Validation.
+        let problem = sandbox
+            .run(&[
+                "tag",
+                "create",
+                "--project",
+                p,
+                "--name",
+                "c",
+                "--color",
+                "red",
+            ])
+            .refused(2, "VALIDATION_FAILED");
+        assert_eq!(problem["errors"][0]["field"], "color", "{problem}");
+        drop(server);
+    }
+}

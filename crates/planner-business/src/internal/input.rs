@@ -11,7 +11,7 @@ use planner_business_contracts::dto::PageInput;
 use planner_business_contracts::error::{BusinessError, FieldCode, FieldError};
 use planner_data::page::{Order, PageRequest};
 use planner_domain::ids::UserId;
-use planner_domain::time::{UtcDate, UtcDateTime};
+use planner_domain::time::{MsParseError, UtcDate, UtcDateTime, UtcDateTimeMs};
 use planner_domain::values::{ProjectName, ValueError, ValueRule, optional_text};
 use time::{Date, Month, PrimitiveDateTime, Time};
 
@@ -55,6 +55,18 @@ impl Fields {
         requirement: &'static str,
     ) {
         self.errors.push(FieldError::new(field, code, requirement));
+    }
+
+    /// Records a refusal on `field` naming the refused `value` (web-api.md Errors; FR-VIEW-030).
+    pub fn refuse_value(
+        &mut self,
+        field: impl Into<Cow<'static, str>>,
+        code: FieldCode,
+        requirement: &'static str,
+        value: &str,
+    ) {
+        self.errors
+            .push(FieldError::new(field, code, requirement).with_value(value));
     }
 
     /// Records the refusal of a value object constructor on `field`. `requirement` is the
@@ -205,6 +217,59 @@ impl Fields {
             self.refuse(field, FieldCode::Malformed, requirement);
         }
         at
+    }
+
+    /// A millisecond date-time member, `starteddt` (web-api.md Representation, Date-time
+    /// FR-PLT-009): `YYYY-MM-DDTHH:MM:SS`, optionally `.` and 1 to 3 digits, optionally `Z`;
+    /// absent or empty after trimming is `None`. Four or more fractional digits or another
+    /// offset are `MALFORMED` citing FR-WI-026, so no value is truncated; any other form is
+    /// `MALFORMED` citing `requirement`.
+    pub fn date_time_ms(
+        &mut self,
+        field: &'static str,
+        value: Option<&str>,
+        requirement: &'static str,
+    ) -> Option<UtcDateTimeMs> {
+        let text = trimmed(value)?;
+        let parsed = match text.strip_suffix('Z') {
+            Some(body) => UtcDateTimeMs::parse_local(body),
+            None => UtcDateTimeMs::parse(text).or_else(|e| match e {
+                MsParseError::Precision => Err(e),
+                MsParseError::Malformed => UtcDateTimeMs::parse_local(text),
+            }),
+        };
+        match parsed {
+            Ok(at) => Some(at),
+            Err(MsParseError::Precision) => {
+                self.refuse(field, FieldCode::Malformed, "FR-WI-026");
+                None
+            }
+            Err(MsParseError::Malformed) => {
+                self.refuse(field, FieldCode::Malformed, requirement);
+                None
+            }
+        }
+    }
+
+    /// The change of an optional millisecond date-time member of a `PATCH` ([`Fields::patch`]
+    /// semantics, [`Fields::date_time_ms`] forms).
+    #[allow(
+        clippy::option_option,
+        reason = "PATCH: omitted is unchanged, null clears (web-api.md Representation)"
+    )]
+    pub fn patch_date_time_ms(
+        &mut self,
+        field: &'static str,
+        value: Option<&Option<String>>,
+        requirement: &'static str,
+    ) -> Option<Option<UtcDateTimeMs>> {
+        match value? {
+            None => Some(None),
+            Some(text) => match trimmed(Some(text)) {
+                None => Some(None),
+                Some(text) => self.date_time_ms(field, Some(text), requirement).map(Some),
+            },
+        }
     }
 
     /// The change of an optional date member of a `PATCH` ([`Fields::patch`] semantics).

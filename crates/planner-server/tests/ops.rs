@@ -69,6 +69,7 @@ use planner_data::migrator::{
 use planner_data::photo_store::{IPhotoStore, PhotoFile, PhotoFileName};
 use planner_data_fs::photo_store::PhotoStore;
 use planner_data_mariadb::backend::{DataSource, MariaDb};
+use planner_data_mariadb::catalogue::{CENTRAL_SCHEMA_VERSION, PROJECT_SCHEMA_VERSION};
 use planner_data_mariadb::config::{DbAccount, MariaDbConfig, SslMode};
 use planner_data_mariadb::guard::InstanceGuard;
 use planner_data_mariadb::migrator::SchemaMigrator;
@@ -81,8 +82,8 @@ use planner_testkit::fixtures::RootSql;
 use planner_testkit::{DbSet, TestMariaDb};
 use serde_json::{Value, json};
 use support::{
-    FIRST_ADMIN_SUB, Fixtures, GrantLevel, Method, NewSession, NewToken, NewUser, OIDC_ISSUER,
-    PUBLIC_URL, SessionFixture, StatusCode, TestClient, TestServer, form_urlencoded, test_config,
+    FIRST_ADMIN_SUB, Fixtures, Method, NewSession, NewToken, NewUser, OIDC_ISSUER, PUBLIC_URL,
+    SessionFixture, StatusCode, TestClient, TestServer, form_urlencoded, test_config,
 };
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
@@ -311,7 +312,8 @@ type Central = CentralRepositories<
     central::ProjectRepository,
     central::ProjectRoleRepository,
     central::TokenRepository,
-    central::TokenGrantRepository,
+    central::RefreshCredentialRepository,
+    central::AuthCodeRepository,
     central::SessionRepository,
     central::CentralAuditLogRepository,
 >;
@@ -323,7 +325,8 @@ fn central_repositories(pool: &RuntimePool) -> Central {
         central::ProjectRepository::new(pool.clone()),
         central::ProjectRoleRepository::new(pool.clone()),
         central::TokenRepository::new(pool.clone()),
-        central::TokenGrantRepository::new(pool.clone()),
+        central::RefreshCredentialRepository::new(pool.clone()),
+        central::AuthCodeRepository::new(pool.clone()),
         central::SessionRepository::new(pool.clone()),
         central::CentralAuditLogRepository::new(pool.clone()),
     )
@@ -700,16 +703,19 @@ async fn d22_newer_schema_refused_with_migration_refused() {
     instance.stop().await;
     wait_instance_lock_free(&db).await;
 
-    for (database, newer, restore) in [
+    // Each catalogue expects its last migration's number (D23).
+    for (database, newer, restore, expected) in [
         (
             "planner",
             "UPDATE planner.schema_version SET version = version + 1",
             "UPDATE planner.schema_version SET version = version - 1",
+            CENTRAL_SCHEMA_VERSION,
         ),
         (
             "planner_alpha",
             "UPDATE planner_alpha.schema_version SET version = version + 1",
             "UPDATE planner_alpha.schema_version SET version = version - 1",
+            PROJECT_SCHEMA_VERSION,
         ),
     ] {
         root_execute(&db, &[newer]).await;
@@ -722,8 +728,8 @@ async fn d22_newer_schema_refused_with_migration_refused() {
         assert_eq!(refused[0]["target"], "planner::migration");
         assert_eq!(fields["database"], database);
         assert_eq!(fields["reason"], "database_newer");
-        assert_eq!(fields["found_version"], 2, "{fields}");
-        assert_eq!(fields["expected_version"], 1, "{fields}");
+        assert_eq!(fields["found_version"], expected + 1, "{fields}");
+        assert_eq!(fields["expected_version"], expected, "{fields}");
         assert!(
             fields["remediation"]
                 .as_str()
@@ -775,7 +781,7 @@ async fn d25_backup_assumed_before_first_migration_and_absent_when_nothing_pendi
     assert_eq!(plan["database"], "planner");
     assert_eq!(plan["version"], 0);
     assert_eq!(plan["step"], 0);
-    assert_eq!(plan["expected_version"], 1);
+    assert_eq!(plan["expected_version"], CENTRAL_SCHEMA_VERSION);
     let pending = plan["pending"].as_str().expect("pending").to_owned();
     assert!(pending.starts_with("1 "), "{plan}");
     let backup = &log[backup];
@@ -799,9 +805,13 @@ async fn d25_backup_assumed_before_first_migration_and_absent_when_nothing_pendi
         .map(|line| line["fields"]["database"].as_str().unwrap_or_default())
         .collect();
     assert_eq!(databases, ["planner", "planner_alpha"], "{lines:#?}");
-    for plan in &plans {
+    // Each database is at its catalogue's expected version (D23).
+    for (plan, version) in plans
+        .iter()
+        .zip([CENTRAL_SCHEMA_VERSION, PROJECT_SCHEMA_VERSION])
+    {
         assert_eq!(plan["fields"]["pending"], "", "{plan}");
-        assert_eq!(plan["fields"]["version"], 1, "{plan}");
+        assert_eq!(plan["fields"]["version"], version, "{plan}");
     }
     assert_eq!(
         events(&lines, "migration_backup_assumed"),
@@ -852,7 +862,7 @@ async fn d22_migration_failed_logged_with_every_field_and_non_zero_exit() {
     assert_eq!(f["database"], "planner");
     assert_eq!(f["app_version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(f["from_version"], 0);
-    assert_eq!(f["target_version"], 1);
+    assert_eq!(f["target_version"], CENTRAL_SCHEMA_VERSION);
     assert_eq!(f["migration"], 1);
     assert!(
         f["migration_name"].as_str().is_some_and(|s| !s.is_empty()),
@@ -929,9 +939,20 @@ async fn d22_migration_failed_logged_with_every_field_and_non_zero_exit() {
     let instance = Instance::start_with(&db, photos.path(), |_| {}, Some(&resumed)).await;
     instance.stop().await;
     let lines = resumed.lines();
+    // Migration 1 resumes (attempt 2), then every later migration runs (attempt 1).
     let started = events(&lines, "migration_started");
-    assert_eq!(started.len(), 1, "{lines:#?}");
+    assert_eq!(
+        started.len(),
+        usize::from(CENTRAL_SCHEMA_VERSION),
+        "{lines:#?}"
+    );
     assert_eq!(started[0]["fields"]["attempt"], 2);
+    assert!(
+        started[1..]
+            .iter()
+            .all(|line| line["fields"]["attempt"] == 1),
+        "{lines:#?}"
+    );
     let mut root = RootSql::connect(&db).await;
     let history = root
         .rows(
@@ -946,7 +967,13 @@ async fn d22_migration_failed_logged_with_every_field_and_non_zero_exit() {
     let version = root
         .rows("SELECT CAST(version AS CHAR), CAST(step AS CHAR) FROM planner.schema_version")
         .await;
-    assert_eq!(version, [vec![Some("1".to_owned()), Some("0".to_owned())]]);
+    assert_eq!(
+        version,
+        [vec![
+            Some(CENTRAL_SCHEMA_VERSION.to_string()),
+            Some("0".to_owned())
+        ]]
+    );
     root.close().await;
 }
 
@@ -1127,10 +1154,7 @@ async fn d24_no_schema_query_after_startup() {
     create_project(&instance, &db, "alpha", owner).await;
     let session = insert_session(&db, &NewSession::new(owner)).await;
     let mut fixtures = Fixtures::connect(&db).await;
-    let alpha = fixtures.project_id("alpha").await;
-    let token = fixtures
-        .insert_token(&NewToken::new(owner).grant(alpha, GrantLevel::Read))
-        .await;
+    let token = fixtures.insert_token(&NewToken::new(owner)).await;
     fixtures.close().await;
 
     let mut root = RootSql::connect(&db).await;
@@ -1167,6 +1191,21 @@ async fn d24_no_schema_query_after_startup() {
         .send()
         .await
         .expect("GET /");
+    // The home of a user with a current project is a 303 to its Overview (web-api.md WEBSITE
+    // routes, `/`; FR-PRJ-016, FR-PRJ-017).
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(
+        response
+            .headers()
+            .get(reqwest::header::LOCATION)
+            .and_then(|v| v.to_str().ok()),
+        Some("/projects/alpha")
+    );
+    let response = client
+        .web(Method::GET, "/projects/alpha", &session)
+        .send()
+        .await
+        .expect("GET /projects/alpha");
     assert_eq!(response.status(), StatusCode::OK);
     let maintenance = instance.services().maintenance();
     maintenance.purge_sessions().await.expect("session purge");
@@ -1232,8 +1271,8 @@ fn database_sql(project: &str) -> String {
 /// * `provisioning`, crashed after creation step 1 (row only, no database, no grant);
 /// * `provisioning`, crashed inside step 2 (database created, no table, no grant);
 /// * `provisioning`, crashed after step 2 (database, tables and grants complete);
-/// * `deleting`, crashed after deletion step 1 (database and grants intact, a token grant and
-///   the roles still there);
+/// * `deleting`, crashed after deletion step 1 (database and grants intact, the roles still
+///   there);
 /// * `deleting`, crashed inside step 2 (part of the grants revoked, database present);
 /// * `deleting`, crashed after step 2 (grants revoked, database dropped, row left).
 ///
@@ -1261,14 +1300,7 @@ async fn recovery_of_projects_left_in_provisioning_and_deleting_at_each_step() {
         ids.push(create_project(&instance, &db, name, owner).await);
     }
     let mut fixtures = Fixtures::connect(&db).await;
-    let del1 = ids[3];
-    fixtures
-        .insert_token(
-            &NewToken::new(owner)
-                .grant(del1, GrantLevel::Read)
-                .grant(control, GrantLevel::Read),
-        )
-        .await;
+    fixtures.insert_token(&NewToken::new(owner)).await;
     fixtures.close().await;
     instance.stop().await;
     wait_instance_lock_free(&db).await;
@@ -1341,7 +1373,7 @@ async fn recovery_of_projects_left_in_provisioning_and_deleting_at_each_step() {
             0,
             "{name}: revoked"
         );
-        assert_eq!(fixtures.roles_and_grants(*id).await, (0, 0), "{name}");
+        assert_eq!(fixtures.role_count(*id).await, 0, "{name}");
         for event in [
             "recovering a project left by an interrupted sequence",
             "project recovered",
@@ -1368,7 +1400,7 @@ async fn recovery_of_projects_left_in_provisioning_and_deleting_at_each_step() {
         root_count(&db, &grants_sql("control")).await,
         control_grants
     );
-    assert_eq!(fixtures.roles_and_grants(control).await, (1, 1));
+    assert_eq!(fixtures.role_count(control).await, 1);
     fixtures.close().await;
     assert_eq!(
         root_count(&db, "SELECT COUNT(*) FROM planner.audit_log").await,
@@ -1899,7 +1931,7 @@ async fn fr_acc_019_020_user_search_end_to_end() {
     }
 
     let client = server.client();
-    let owner_token = server.token(owner, &[("srch", GrantLevel::Read)]).await;
+    let owner_token = server.token(owner).await;
     let search = async |term: &str, token: &support::TokenFixture| {
         let path = format!(
             "/api/v1/projects/srch/user-search?{}",
@@ -1983,7 +2015,7 @@ async fn fr_acc_019_020_user_search_end_to_end() {
 
     // `member` and `viewer` refused.
     for user in [member, viewer] {
-        let token = server.token(user, &[("srch", GrantLevel::Read)]).await;
+        let token = server.token(user).await;
         let (status, body) = search("orderx", &token).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
         assert_eq!(body["code"], "FORBIDDEN", "{body}");

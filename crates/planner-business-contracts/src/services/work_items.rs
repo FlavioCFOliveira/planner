@@ -13,7 +13,7 @@ use crate::error::BusinessError;
 
 /// The work items unit (layered-architecture.md, Business units).
 ///
-/// Reads need `read`; writes need `read+write` (FR-ACC-004, FR-AUTH-018).
+/// Reads need `read`; writes need `read+write` (FR-ACC-004, FR-AUTH-008).
 pub trait IWorkItemService: Send + Sync {
     /// The Work Items of the project, filtered by Sprint, Release and parent (FR-VIEW-002,
     /// FR-VIEW-006, FR-WI-015). `GET /projects/{p}/workitems`.

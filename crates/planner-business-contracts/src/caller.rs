@@ -1,4 +1,4 @@
-//! `Caller`: who acts, a session user or a token with its user, grants and device
+//! `Caller`: who acts, a session user or a token with its id, kind, user and device
 //! (layered-architecture.md Contracts; security.md, Authorisation).
 //!
 //! A `Caller` is built only by the business layer: the Authentication unit when it
@@ -13,7 +13,7 @@
 //! repeats the check under locks (data-integrity-and-concurrency.md, Permission check in
 //! writes).
 
-use planner_domain::entities::TokenGrant;
+use planner_domain::enums::TokenKind;
 use planner_domain::ids::{TokenId, UserId};
 use planner_domain::values::{CliDeviceId, DeviceId, SessionIdHash};
 
@@ -33,14 +33,15 @@ enum Identity {
         /// The stored key of the session, for logout (security.md, Website sessions).
         session: SessionIdHash,
     },
-    /// A token presented to `/api/v1` (security.md, CLI tokens).
+    /// A token presented to `/api/v1` (security.md, Request authentication). It carries no
+    /// grant: its permissions are the user's roles at each request (FR-AUTH-008).
     Token {
-        /// The user the token was issued to (FR-AUTH-001, BR-AUTH-002).
+        /// The user who created the token by logging in (BR-AUTH-002).
         user: UserId,
         /// The token.
         token: TokenId,
-        /// The per-project grants of the token (FR-AUTH-006, FR-AUTH-007).
-        grants: Vec<TokenGrant>,
+        /// The kind of the token (FR-AUTH-062).
+        kind: TokenKind,
         /// The `DEVICE-ID` the token is bound to (FR-AUTH-009, FR-AUTH-010).
         device: CliDeviceId,
     },
@@ -56,20 +57,15 @@ impl Caller {
         }
     }
 
-    /// A token caller: the token's `user`, the token, its `grants` and its `device`. Built only
+    /// A token caller: the token's `user`, the token, its `kind` and its `device`. Built only
     /// by the Authentication unit (layered-architecture.md Contracts).
     #[must_use]
-    pub const fn token(
-        user: UserId,
-        token: TokenId,
-        grants: Vec<TokenGrant>,
-        device: CliDeviceId,
-    ) -> Self {
+    pub const fn token(user: UserId, token: TokenId, kind: TokenKind, device: CliDeviceId) -> Self {
         Self {
             identity: Identity::Token {
                 user,
                 token,
-                grants,
+                kind,
                 device,
             },
         }
@@ -117,12 +113,12 @@ impl Caller {
         }
     }
 
-    /// The grants of a token caller (FR-AUTH-006, FR-AUTH-007); empty for a session caller.
+    /// The kind of the token of a token caller (FR-AUTH-062); `None` for a session caller.
     #[must_use]
-    pub fn grants(&self) -> &[TokenGrant] {
+    pub const fn token_kind(&self) -> Option<TokenKind> {
         match &self.identity {
-            Identity::Token { grants, .. } => grants,
-            Identity::Session { .. } => &[],
+            Identity::Token { kind, .. } => Some(*kind),
+            Identity::Session { .. } => None,
         }
     }
 }

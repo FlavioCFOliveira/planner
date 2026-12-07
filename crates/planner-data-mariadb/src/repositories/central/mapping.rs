@@ -6,7 +6,7 @@ use std::fmt;
 
 use planner_data::error::DataError;
 use planner_data::page::{Page, PageRequest};
-use planner_domain::time::UtcDateTime;
+use planner_domain::time::{UtcDateTime, UtcDateTimeMs};
 use sqlx::types::time::PrimitiveDateTime;
 
 /// A stored value that its domain type refuses.
@@ -83,6 +83,16 @@ pub(super) fn datetime(
     value: PrimitiveDateTime,
 ) -> Result<UtcDateTime, DataError> {
     known(table, column, UtcDateTime::from_whole_seconds(value))
+}
+
+/// A stored `DATETIME(3)` of `table.column` as a UTC date-time with milliseconds (D30). The
+/// column holds no digit below the millisecond.
+pub(super) fn datetime_ms(
+    table: &'static str,
+    column: &'static str,
+    value: PrimitiveDateTime,
+) -> Result<UtcDateTimeMs, DataError> {
+    known(table, column, UtcDateTimeMs::from_millis(value))
 }
 
 /// A stored boolean `TINYINT` of `table.column` (D12: `0` or `1`).

@@ -4,6 +4,7 @@
 //! out under the cfg `planner_no_central_sql`, set only for the schema tooling that builds the
 //! schema those queries are checked against (build.rs).
 
+pub(crate) mod audit_changes;
 pub(crate) mod base;
 #[cfg(not(planner_no_central_sql))]
 pub mod central;

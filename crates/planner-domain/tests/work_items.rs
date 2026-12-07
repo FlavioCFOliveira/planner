@@ -9,7 +9,7 @@ use planner_domain::enums::{CommentKind, WorkItemKind};
 use planner_domain::ids::{
     BoardColumnId, CommentId, ReleaseId, SprintId, TagId, UserId, WorkItemId,
 };
-use planner_domain::time::{UtcDate, UtcDateTime};
+use planner_domain::time::{UtcDate, UtcDateTime, UtcDateTimeMs};
 use planner_domain::values::{Color, LongText, TagName, TagValue, Title};
 use time::{Date, Month, PrimitiveDateTime, Time};
 
@@ -42,11 +42,17 @@ fn date(day: u8) -> UtcDate {
     UtcDate::new(Date::from_calendar_date(2026, Month::November, day).unwrap())
 }
 
-fn dt(hour: u8) -> UtcDateTime {
+/// A whole-second instant at `hour`:00:00 (comments keep whole seconds, FR-PLT-009).
+fn dts(hour: u8) -> UtcDateTime {
+    dt(hour).to_whole_seconds()
+}
+
+/// A millisecond instant at `hour`:00:00.250 (FR-WI-026).
+fn dt(hour: u8) -> UtcDateTimeMs {
     let date = Date::from_calendar_date(2026, Month::November, 30).unwrap();
-    UtcDateTime::from_whole_seconds(PrimitiveDateTime::new(
+    UtcDateTimeMs::from_millis(PrimitiveDateTime::new(
         date,
-        Time::from_hms(hour, 0, 0).unwrap(),
+        Time::from_hms_milli(hour, 0, 0, 250).unwrap(),
     ))
     .unwrap()
 }
@@ -401,13 +407,13 @@ fn fr_cmt_004_fr_cmt_011_new_comment_keeps_author_and_has_no_editeddt() {
         CommentKind::FollowUp,
         LongText::new("next").unwrap(),
         author,
-        dt(9),
+        dts(9),
     );
     assert_eq!(comment.wiid(), wi(3));
     assert_eq!(comment.kind(), CommentKind::FollowUp);
     assert_eq!(comment.text().as_str(), "next");
     assert_eq!(comment.author(), author);
-    assert_eq!(comment.createddt(), dt(9));
+    assert_eq!(comment.createddt(), dts(9));
     assert_eq!(comment.editeddt(), None);
 }
 
@@ -420,26 +426,26 @@ fn fr_cmt_008_edit_replaces_text_and_sets_editeddt_each_time() {
         CommentKind::Note,
         LongText::new("first").unwrap(),
         author,
-        dt(8),
+        dts(8),
         None,
     );
     assert_eq!(comment.id, CommentId::new(u32::MAX));
     assert_eq!(comment.editeddt(), None);
-    comment.edit(LongText::new("second").unwrap(), dt(9));
+    comment.edit(LongText::new("second").unwrap(), dts(9));
     assert_eq!(
         (comment.text().as_str(), comment.editeddt()),
-        ("second", Some(dt(9)))
+        ("second", Some(dts(9)))
     );
-    comment.edit(LongText::new("third").unwrap(), dt(10));
+    comment.edit(LongText::new("third").unwrap(), dts(10));
     assert_eq!(
         (comment.text().as_str(), comment.editeddt()),
-        ("third", Some(dt(10)))
+        ("third", Some(dts(10)))
     );
     // DM6, FR-CMT-011, FR-CMT-002: kind, author, Work Item and creation stay fixed.
     assert_eq!(comment.kind(), CommentKind::Note);
     assert_eq!(comment.author(), author);
     assert_eq!(comment.wiid(), wi(3));
-    assert_eq!(comment.createddt(), dt(8));
+    assert_eq!(comment.createddt(), dts(8));
 }
 
 // ------------------------------------------------------------------------------------------

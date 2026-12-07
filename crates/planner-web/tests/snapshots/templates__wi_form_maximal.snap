@@ -43,7 +43,7 @@ Second line of a long description.</textarea>
 </div>
 <div class="col-md-4">
 <label class="form-label" for="wi-starteddt">Started (UTC)</label>
-<input type="datetime-local" step="1" class="form-control" id="wi-starteddt" name="starteddt" value="2026-12-31T23:59:59">
+<input type="datetime-local" step="1" class="form-control" id="wi-starteddt" name="starteddt" value="2026-12-31T23:59:59"><input type="hidden" name="starteddt_stored" value="2026-12-31T23:59:59.999Z">
 </div>
 </div>
 </div>

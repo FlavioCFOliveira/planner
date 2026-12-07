@@ -1,8 +1,8 @@
 ---
 title: Business output types
 status: draft
-last-reviewed: 2026-12-03
-related: [layered-architecture.md, domain-model.md, database-schema.md, architecture.md, web-api.md, security.md, open-questions.md, ../functional-spec/project-views.md, ../functional-spec/actors-and-roles.md, ../functional-spec/users-and-identity.md, ../functional-spec/cli-authentication.md]
+last-reviewed: 2026-12-07
+related: [layered-architecture.md, domain-model.md, database-schema.md, architecture.md, web-api.md, security.md, open-questions.md, ../functional-spec/project-views.md, ../functional-spec/actors-and-roles.md, ../functional-spec/users-and-identity.md, ../functional-spec/cli-authentication.md, ../functional-spec/kanban-boards.md, ../functional-spec/audit-log.md]
 ---
 
 # Business output types
@@ -12,7 +12,7 @@ related: [layered-architecture.md, domain-model.md, database-schema.md, architec
 The output types of `planner-business-contracts` that the WEBSITE renders ([layered-architecture.md](layered-architecture.md#decisions) LA28, LA29). Decisions: the user, 2026-12-01 (**U**).
 
 - Plain data: no trait, no logic, no serialisation, no template code. Fields hold the domain types of [domain-model.md](domain-model.md) or primitives; the crate depends on `planner-domain` only ([layered-architecture.md](layered-architecture.md#dependency-rules)).
-- Where an operation returns a domain entity alone (`Tag`, `Board`, `ProjectSettings`), no output type wraps it.
+- Where an operation returns a domain entity alone (`Tag`, `ProjectSettings`), no output type wraps it. A board's configuration is returned as `BoardSummary`, which adds the tags ([below](#board-read)).
 - Every field cites the requirement or decision it serves. A need that no requirement grounds is an open question ([open-questions.md](open-questions.md)), not a field.
 - No output carries the IdP subject (FR-IDN-027): a user appears as `UserRef`.
 - A value whose computation needs the clock or a rule (name to display, token expiry, Gantt positions and axis, rights and state flags) is computed by the business layer.
@@ -28,7 +28,7 @@ pub struct UserSearchResult { pub items: Vec<UserRef>, pub more: bool }
 
 | Type | Field | Content | Source |
 |------|-------|---------|--------|
-| `ResultPage` | `items`, `next` | One keyset page; `next` is the last key of a full page, `None` on a shorter page. Distinct from `planner_data::Page`, which the presentation layer cannot name. Every list output is a `ResultPage`, except the board read, the Gantt view model, the Work Item tree, the user searches, the token issue choices, the filter options, the tag options and the project switcher. | [web-api.md](web-api.md#pagination) W3; [layered-architecture.md](layered-architecture.md#dependency-rules) |
+| `ResultPage` | `items`, `next` | One keyset page; `next` is the last key of a full page, `None` on a shorter page. Distinct from `planner_data::Page`, which the presentation layer cannot name. Every list output is a `ResultPage`, except the board read, the Gantt view model, the Work Item tree, the user searches, the filter options, the tag options and the project switcher. | [web-api.md](web-api.md#pagination) W3; [layered-architecture.md](layered-architecture.md#dependency-rules) |
 | `UserRef` | `id` | The user `id`. | FR-IDN-025, FR-IDN-026 |
 | | `display` | `displayname`, else `name`; `None` when the profile has neither, which means the user has no name: the WEBSITE renders `User #<id>` (LA32), the WEB API and the CLI return the absent value. | FR-IDN-021, FR-IDN-023, FR-IDN-030, FR-IDN-031; [web-api.md](web-api.md#representation) Users |
 | `UserSearchResult` | `items`, `more` | The first 20 matches in order (a user without a name ordered as `User #<id>`); `more` when a 21st exists. Serves the project search and the administrator search. | FR-ACC-019, FR-ACC-020, FR-ACC-021; [web-api.md](web-api.md#user-search) |
@@ -48,7 +48,7 @@ pub struct ProjectMember   { pub user: UserRef, pub role: Role }
 |------|-------|---------|--------|
 | `CallerContext` | `user` | The session user, for the layout header. | FR-IDN-021 |
 | | `is_admin` | Shows the administrator navigation and pages. | FR-ACC-007 |
-| | (layout header) | Links to `/profile` and `/tokens` for the signed-in user, and to the administration pages when `is_admin` is set ([web-api.md](web-api.md#website-routes)). | FR-IDN-007, FR-AUTH-017, FR-ACC-007; U (2026-12-01) |
+| | (layout header) | Links to `/profile` and `/tokens` for the signed-in user, and to the administration pages when `is_admin` is set ([web-api.md](web-api.md#website-routes)). | FR-IDN-007, FR-AUTH-044, FR-ACC-007; U (2026-12-01) |
 | | `csrf_token` | The session's synchronizer token, base64url, for the forms and the `hx-headers:inherited` attribute. Returned by the Authentication unit with the session `Caller`. | [security.md](security.md#csrf) step 2 |
 | `ProjectContext` | `name`, `role` | The project of the page, by name, and the caller's role; `None` for an administrator without a role. | FR-ACC-002, FR-ACC-006; [web-api.md](web-api.md#decisions) W6 |
 | | `can_write`, `can_manage_settings` | Flags ([below](#rights-and-state-flags)). | LA29 |
@@ -70,7 +70,7 @@ pub struct CommentView    { pub comment: Comment, pub author: UserRef,
 
 | Output | Content | Source |
 |--------|---------|--------|
-| Work Item list | `ResultPage<WorkItem, WorkItemId>`; `WorkItem::parent` is a `ParentRef` (id and kind). Children are the list filtered by `parent`. | FR-VIEW-002, FR-VIEW-006, FR-WI-015; DM7; [web-api.md](web-api.md#resource-map) |
+| Work Item list | `ResultPage<WorkItem, WorkItemId>`; `WorkItem::parent` is a `ParentRef` (id and kind). Children are the list filtered by `parent`. Input `WorkItemListInput { sprint, release, parent, kinds: Vec<String>, title: Option<String>, state: Option<String>, page }`: the business layer parses `kinds` into `WorkItemKind` and `state`, trims `title`, and refuses as [web-api.md](web-api.md#work-item-list-filters) states; the repository filter gains `kinds`, `title` and `state` (`WorkItemFilter`, [layered-architecture.md](layered-architecture.md#repository-catalogue)). The WEBSITE passes none of the three (FR-VIEW-028). (Filters: P, rmp #206) | FR-VIEW-002, FR-VIEW-006, FR-VIEW-028…033, FR-WI-015; DM7; [web-api.md](web-api.md#resource-map) |
 | `WorkItemDetail::item` | The Work Item. | FR-WI-002 |
 | `tags` | Every tag applied to it. | FR-TAG-005 |
 | `blocked_by`, `blocks` | The Issues that block it; the Work Items it blocks (only when it is an Issue). | FR-WI-009, FR-WI-017 |
@@ -91,6 +91,13 @@ pub struct ReleaseView { pub release: Release, pub can_edit: bool, pub can_relea
 Lists: `ResultPage<SprintView, SprintId>` (FR-SPR-002), `ResultPage<ReleaseView, ReleaseId>` (FR-REL-002). Flags: [below](#rights-and-state-flags).
 
 ```rust
+pub struct BulkAssignmentResult { pub changed: Vec<WorkItemId>, pub unchanged: Vec<WorkItemId> }
+pub struct BulkFailure          { pub wiid: u32, pub code: Code, pub requirement: &'static str }
+```
+
+`ISprintService::assign`, `unassign` and `IReleaseService::assign`, `unassign` (input: the target id and `wiids: Vec<u32>`) return `BulkAssignmentResult`, both lists in request order (FR-SPR-025…028, FR-REL-022…025). A refusal is a `BusinessError` with code `SPR_BULK_REFUSED` or `REL_BULK_REFUSED` carrying `failures: Vec<BulkFailure>` in the order of [web-api.md](web-api.md#bulk-assignment); `wiid` is the raw input, since a `NOT_FOUND` or `REPEATED` item may not be a valid `WorkItemId`. The presentation maps `failures` to the problem member of the same name. (P, rmp #206)
+
+```rust
 pub struct FilterOptions { pub sprints: Vec<SprintOption>, pub releases: Vec<ReleaseOption> }
 pub struct TagOptions    { pub tags: Vec<Tag> }
 pub struct SprintOption  { pub id: SprintId, pub name: Name200 }
@@ -99,7 +106,7 @@ pub struct ReleaseOption { pub id: ReleaseId, pub name: Name200 }
 
 `FilterOptions` holds every Sprint and every Release of the project, unpaged, for the Sprint and Release filters of the Work Item list, the boards and the Gantt chart, and for the Sprint and Release selects of the Work Item create and edit forms (FR-VIEW-006, FR-KBN-018, FR-WI-018, FR-WI-019; the `sprint` and `release` parameters of [web-api.md](web-api.md#resource-map)). (U, 2026-12-01)
 
-`TagOptions` holds every tag of the project, unpaged, for the "Apply a tag" control of the Work Item detail and the tag columns of the board create and configuration forms (FR-TAG-005, FR-KBN-003, FR-KBN-023). The tag and board list pages are paged (`ResultPage<Tag, TagId>`, `ResultPage<Board, BoardId>`, "Load more"). (U, 2026-12-01)
+`TagOptions` holds every tag of the project, unpaged, for the "Apply a tag" control of the Work Item detail and the tag columns of the board create and configuration forms (FR-TAG-005, FR-KBN-003, FR-KBN-023). The tag and board list pages are paged (`ResultPage<Tag, TagId>`, `ResultPage<BoardSummary, BoardId>`, "Load more"). (U, 2026-12-01)
 
 ## Board read
 
@@ -118,7 +125,16 @@ pub struct BoardCardView   { pub item: WorkItem, pub tags: Vec<Tag> }
 | `BoardColumnView::tag` | The tag that defines a tag column; `None` for `open` and `closed`. | FR-KBN-003 |
 | `cards` | The column's first page in card order, under the Sprint and Release filters; `next` is the `wiid` cursor. A following page is a `ResultPage<BoardCardView, WorkItemId>` alone. | FR-KBN-004…006, FR-KBN-015, FR-KBN-018; [web-api.md](web-api.md#board-column-pages) |
 | `BoardCardView::tags` | Every tag of the Work Item, including those of other columns. | FR-KBN-005, FR-KBN-019 |
+| (card page read) | Set-based, never per card: each card page (the first page of every column of the board read, and each following page) is read with one statement returning the page's cards in card order with the Work Item columns of each (`board_cards` joined with `work_items`, under the Sprint and Release filters), and one statement returning the tags of all the page's Work Items (`work_item_tags` joined with `tags`, `work_item_id IN (…)`); the business layer groups the tags by Work Item in the page's order. A page therefore costs two statements whatever its length. Every statement of one board read, or of one card page request, runs on one pool connection acquired once for the request, not one acquisition per statement. Plain reads after the read permission check, as today; the output is unchanged. Origin: the N+1 found by the indicative performance run (`be7fedd`, [../benchmarks/performance.md](../benchmarks/performance.md), Observed bottlenecks 1; rmp #127, fix #207). (P, rmp #206) | NFR-PERF-003, NFR-PERF-004; DA5 |
 | Move and reorder targets | The board `id` and the column `id`s; the template builds the move and order URLs of the [WEBSITE route map](web-api.md#website-routes) from them. | UC-KBN-001, FR-KBN-015; W7 |
+| (move result) | `IBoardService::move_card` returns the moved card's `WorkItemDetail` ([above](#work-items-and-comments)), read in the move's transaction after its writes; `/api/v1` returns it (W12), the WEBSITE answers 204 and discards it. Input `from: Option<u16>`. `KBN_SOURCE_AMBIGUOUS` carries the columns holding the card as `Vec<BoardColumnSummary>` in board order, mapped to the problem member `columns`. (P, rmp #206) | FR-KBN-028…030 |
+
+```rust
+pub struct BoardSummary       { pub id: BoardId, pub name: Name200, pub columns: Vec<BoardColumnSummary> }
+pub struct BoardColumnSummary { pub id: BoardColumnId, pub kind: BoardColumnKind, pub tag: Option<Tag> }
+```
+
+`BoardSummary` replaces the domain `Board` as the output of the board list (`ResultPage<BoardSummary, BoardId>`), of board creation and of board configuration: columns in board order, each tag column with its `Tag`, `open` and `closed` with `None` (FR-KBN-027, W13). The business layer reads the tags of a page's tag columns by id, with plain reads after the read permission check. The WEBSITE board list page renders the names, as before. (P, rmp #206)
 | `can_move` | Flag ([below](#rights-and-state-flags)). | LA29 |
 
 ## Gantt view model
@@ -196,28 +212,28 @@ Rejected: a `WITH RECURSIVE` query counting each Task once per ancestor, plus a 
 pub struct AuditEntryView<E> { pub entry: AuditEntry<E>, pub user: UserRef }
 ```
 
-Lists: `ResultPage<AuditEntryView<ProjectAuditEntity>, AuditEntryId>` (FR-AUD-010) and `ResultPage<AuditEntryView<PlatformAuditEntity>, AuditEntryId>` (FR-AUD-011). Structured fields only; the readable description is presentation (LA30). `user` designates the actor (FR-IDN-026).
+Lists: `ResultPage<AuditEntryView<ProjectAuditEntity>, AuditEntryId>` (FR-AUD-010) and `ResultPage<AuditEntryView<PlatformAuditEntity>, AuditEntryId>` (FR-AUD-011). Structured fields only; the readable description is presentation (LA30). `user` designates the actor (FR-IDN-026). `entry` carries `createddt` with milliseconds and `changes` (`Vec<AuditChange>`, [domain-model.md](domain-model.md#auditentry)); the WEB API returns them as [web-api.md](web-api.md#audit-entries) states, the WEBSITE renders them ([architecture.md](architecture.md#date-times-and-audit-changes)). (`changes`: P, rmp #206; FR-AUD-017…021)
 
 ## Tokens
 
 ```rust
-pub struct TokenView         { pub id: TokenId, pub deviceid: CliDeviceId,
-                               pub issueddt: UtcDateTime, pub expiresdt: UtcDateTime,
-                               pub revoked: bool, pub expired: bool,
-                               pub grants: Vec<TokenGrantView>, pub can_revoke: bool }
-pub struct TokenGrantView    { pub project: ProjectName, pub level: TokenLevel }
-pub struct TokenIssueChoices { pub projects: Vec<ProjectName>, pub default_expiry: ExpiryDays }
+pub struct TokenView   { pub id: TokenId, pub kind: TokenKind, pub deviceid: CliDeviceId,
+                         pub issueddt: UtcDateTime, pub last_use: Option<UtcDateTime>,
+                         pub expiresdt: UtcDateTime, pub can_revoke: bool }
+pub struct ConsentView { pub deviceid: CliDeviceId, pub user: UserRef, pub kind: TokenKind,
+                         pub request: AuthorizeRequest }   // the validated parameters, echoed as hidden fields
+pub enum ConsentOutcome { HandBack { location: String },            // redirect_uri with code and state, or error
+                          CodePage { value: String },               // "<code>#<state>"
+                          Refused }
 ```
 
 | Field | Content | Source |
 |-------|---------|--------|
-| Token list | `ResultPage<TokenView, TokenId>` of the caller's tokens. No secret or hash. | FR-AUTH-005, FR-AUTH-017 |
-| `expired` | `expiresdt` ≤ the current UTC date-time, from the business clock. | FR-AUTH-026 |
-| `grants` | One per covered project, with its name and level. | FR-AUTH-006, FR-AUTH-007 |
+| Token list | `ResultPage<TokenView, TokenId>` of the caller's active tokens only: not revoked, `expiresdt` after the current UTC date-time from the business clock. No credential or hash. | FR-AUTH-005, FR-AUTH-041, FR-AUTH-044 |
+| `last_use` | `refresheddt` for a `login` token; `None` for a setup token, which shows no last use (U, 2026-12-04). | FR-AUTH-044, FR-AUTH-049 |
 | `can_revoke` | Flag ([below](#rights-and-state-flags)). | LA29 |
-| `TokenIssueChoices::projects` | The projects the caller can read ([security.md](security.md#authorisation)): for an administrator every project, otherwise those where the caller holds a role. A grant elsewhere would give no permission, and offering it would reveal the project's name ([web-api.md](web-api.md#status-mapping), 404). | FR-AUTH-006, FR-AUTH-008, FR-AUTH-022 |
-| `default_expiry` | 30 days. | FR-AUTH-002 |
-| Issue form | One `project`/`level` pair per listed project; an empty `level` leaves the project uncovered ([web-api.md](web-api.md#website-routes)). | FR-AUTH-006; U (2026-12-01) |
+| `ConsentView` | The consent page: `DEVICE-ID`, the user's name to display, the requested kind ([security.md](security.md#consent)). | FR-AUTH-032 |
+| `ConsentOutcome` | The answer to the consent `POST`: the hand-back page's target, the code page's value, or the refusal page. The value is shown once and never stored in clear. | FR-AUTH-033, FR-AUTH-035, FR-AUTH-056 |
 
 ## Administration
 
@@ -263,7 +279,7 @@ LA29. A flag is true when the caller, a session user, holds the right ([security
 | `SprintView` | `can_close` | `can_write`, and the Sprint is `active` | FR-SPR-007 |
 | `ReleaseView` | `can_edit`, `can_release`, `can_delete` | `can_write`, and the Release is unreleased | FR-REL-013, FR-REL-019, FR-REL-020 |
 | `BoardView` | `can_move` | `can_write` | FR-KBN-015, UC-KBN-001 |
-| `TokenView` | `can_revoke` | the token is not revoked | FR-AUTH-004, FR-AUTH-028 |
+| `TokenView` | `can_revoke` | true in the list, which holds active tokens only; false in the row answered by a revocation ([web-api.md](web-api.md#website-routes), `/tokens/{id}/revoke`; U, 2026-12-04) | FR-AUTH-004, FR-AUTH-028, FR-AUTH-044 |
 | `AdminUserView` | `can_deactivate` / `can_reactivate` | the user is active / deactivated | FR-IDN-010, FR-IDN-015, FR-IDN-028, FR-IDN-029 |
 | `AdminUserView` | `can_grant_admin` / `can_remove_admin` | the user is not / is an administrator | FR-ACC-013 |
 

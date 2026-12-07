@@ -14,9 +14,10 @@ use planner_domain::values::DeviceId;
 use sqlx::types::time::PrimitiveDateTime;
 
 use super::Tx;
-use super::mapping::{self, datetime, known, stored};
+use super::mapping::{self, datetime_ms, known, stored};
 use crate::backend::MariaDb;
 use crate::pool::RuntimePool;
+use crate::repositories::audit_changes;
 use crate::repositories::base::central::audit_log::{self as base, Key, NewRef, Row};
 use crate::validation::{self, Value, central::AUDIT_LOG};
 
@@ -41,22 +42,32 @@ fn key(id: AuditEntryId) -> Result<Key, DataError> {
     Ok(Key { id: id.get() })
 }
 
-/// The entry stored in `row` (LA8, DM4).
+/// The entry stored in `row` (LA8, DM4); `changes` NULL is `None` (TOQ-051).
 fn entity(row: &Row) -> Result<AuditEntry<PlatformAuditEntity>, DataError> {
     let t = AUDIT_LOG.table;
+    let entity = known(t, "entity", PlatformAuditEntity::from_db_str(&row.entity))?;
+    let changes = row
+        .changes
+        .as_deref()
+        .map(|text| audit_changes::from_json(t, entity, text))
+        .transpose()?;
     Ok(AuditEntry::restore(
         AuditEntryId::new(row.id),
-        datetime(t, "createddt", row.createddt)?,
+        datetime_ms(t, "createddt", row.createddt)?,
         stored(t, "user_id", UserId::new(row.user_id))?,
         stored(t, "deviceid", DeviceId::new(&row.deviceid))?,
         known(t, "action", AuditAction::from_db_str(&row.action))?,
-        known(t, "entity", PlatformAuditEntity::from_db_str(&row.entity))?,
+        entity,
         row.entityid,
+        changes,
     ))
 }
 
-/// The row of `new`, to insert.
-fn new_ref(new: &NewAuditEntry<PlatformAuditEntity>) -> NewRef<'_> {
+/// The row of `new`, to insert, its `changes` given as their JSON text.
+fn new_ref<'a>(
+    new: &'a NewAuditEntry<PlatformAuditEntity>,
+    changes: Option<&'a str>,
+) -> NewRef<'a> {
     NewRef {
         createddt: new.createddt().get(),
         user_id: new.user().get(),
@@ -64,7 +75,13 @@ fn new_ref(new: &NewAuditEntry<PlatformAuditEntity>) -> NewRef<'_> {
         action: new.action().as_db_str(),
         entity: new.entity().as_db_str(),
         entityid: new.entityid(),
+        changes,
     }
+}
+
+/// The JSON text of the `changes` of `new`.
+fn changes_json(new: &NewAuditEntry<PlatformAuditEntity>) -> Option<String> {
+    new.changes().map(audit_changes::to_json)
 }
 
 /// Appends `value` to `json` as a JSON string.
@@ -84,19 +101,20 @@ fn push_json_string(json: &mut String, value: &str) {
     json.push('"');
 }
 
-/// Appends `value` to `json` as the JSON string `"YYYY-MM-DD HH:MM:SS"`, the literal form of a
-/// `DATETIME` (the values hold whole seconds, D6, and years 1000–9999, checked before).
+/// Appends `value` to `json` as the JSON string `"YYYY-MM-DD HH:MM:SS.mmm"`, the literal form of
+/// a `DATETIME(3)` (the values hold milliseconds, D30, and years 1000–9999, checked before).
 fn push_json_datetime(json: &mut String, value: PrimitiveDateTime) {
     // Writing to a `String` cannot fail.
     let _ = write!(
         json,
-        "\"{:04}-{:02}-{:02} {:02}:{:02}:{:02}\"",
+        "\"{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{:03}\"",
         value.year(),
         u8::from(value.month()),
         value.day(),
         value.hour(),
         value.minute(),
-        value.second()
+        value.second(),
+        value.millisecond()
     );
 }
 
@@ -117,7 +135,14 @@ fn rows_json(rows: &[NewRef<'_>]) -> String {
         push_json_string(&mut json, row.action);
         json.push_str(",\"entity\":");
         push_json_string(&mut json, row.entity);
-        let _ = write!(json, ",\"entityid\":{}}}", row.entityid);
+        let _ = write!(json, ",\"entityid\":{}", row.entityid);
+        // An absent `changes` is left out, which `JSON_TABLE` reads as NULL (NULL ON EMPTY);
+        // present, the array travels as a JSON string and is stored as written.
+        if let Some(changes) = row.changes {
+            json.push_str(",\"changes\":");
+            push_json_string(&mut json, changes);
+        }
+        json.push('}');
     }
     json.push(']');
     json
@@ -208,7 +233,8 @@ impl ICreateRepository<MariaDb> for CentralAuditLogRepository {
         _scope: &CentralScope,
         new: &NewAuditEntry<PlatformAuditEntity>,
     ) -> Result<AuditEntryId, DataError> {
-        base::create(tx, &self.pool, &new_ref(new))
+        let changes = changes_json(new);
+        base::create(tx, &self.pool, &new_ref(new, changes.as_deref()))
             .await
             .map(AuditEntryId::new)
     }
@@ -223,7 +249,12 @@ impl ICentralAuditLogRepository<MariaDb> for CentralAuditLogRepository {
         if entries.is_empty() {
             return Ok(());
         }
-        let rows: Vec<NewRef<'_>> = entries.iter().map(new_ref).collect();
+        let changes: Vec<Option<String>> = entries.iter().map(changes_json).collect();
+        let rows: Vec<NewRef<'_>> = entries
+            .iter()
+            .zip(&changes)
+            .map(|(new, changes)| new_ref(new, changes.as_deref()))
+            .collect();
         // Every row is validated before the statement (R7), so a refusal inserts nothing.
         rows.iter().try_for_each(NewRef::validate)?;
         // One multi-row `INSERT` (L5): `query!` needs a fixed SQL text (DA3), so the rows travel
@@ -233,17 +264,18 @@ impl ICentralAuditLogRepository<MariaDb> for CentralAuditLogRepository {
         let json = rows_json(&rows);
         let query = sqlx::query!(
             "INSERT INTO `planner`.`audit_log` \
-             (`createddt`, `user_id`, `deviceid`, `action`, `entity`, `entityid`) \
+             (`createddt`, `user_id`, `deviceid`, `action`, `entity`, `entityid`, `changes`) \
              SELECT j.`createddt`, j.`user_id`, j.`deviceid`, j.`action`, j.`entity`, \
-                    j.`entityid` \
+                    j.`entityid`, j.`changes` \
              FROM JSON_TABLE(?, '$[*]' COLUMNS ( \
                `n` FOR ORDINALITY, \
-               `createddt` DATETIME PATH '$.createddt' ERROR ON EMPTY ERROR ON ERROR, \
+               `createddt` DATETIME(3) PATH '$.createddt' ERROR ON EMPTY ERROR ON ERROR, \
                `user_id` MEDIUMINT UNSIGNED PATH '$.user_id' ERROR ON EMPTY ERROR ON ERROR, \
                `deviceid` VARCHAR(255) PATH '$.deviceid' ERROR ON EMPTY ERROR ON ERROR, \
                `action` VARCHAR(255) PATH '$.action' ERROR ON EMPTY ERROR ON ERROR, \
                `entity` VARCHAR(255) PATH '$.entity' ERROR ON EMPTY ERROR ON ERROR, \
-               `entityid` MEDIUMINT UNSIGNED PATH '$.entityid' ERROR ON EMPTY ERROR ON ERROR \
+               `entityid` MEDIUMINT UNSIGNED PATH '$.entityid' ERROR ON EMPTY ERROR ON ERROR, \
+               `changes` MEDIUMTEXT PATH '$.changes' NULL ON EMPTY ERROR ON ERROR \
              )) AS j \
              ORDER BY j.`n`",
             json
@@ -270,11 +302,11 @@ mod tests {
         let mut json = String::new();
         // Day 63 of 2026 is 4 March.
         let date = Date::from_ordinal_date(2026, 63);
-        let time = Time::from_hms(5, 6, 7);
+        let time = Time::from_hms_milli(5, 6, 7, 89);
         assert!(date.is_ok() && time.is_ok());
         if let (Ok(date), Ok(time)) = (date, time) {
             push_json_datetime(&mut json, PrimitiveDateTime::new(date, time));
         }
-        assert_eq!(json, "\"2026-03-04 05:06:07\"");
+        assert_eq!(json, "\"2026-03-04 05:06:07.089\"");
     }
 }

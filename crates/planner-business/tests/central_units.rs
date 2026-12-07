@@ -12,14 +12,15 @@ use planner_business::internal::identity_provider::IdpError;
 use planner_business::internal::secrets::{base64url, sha256};
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
+    AuthorizeInput, AuthorizeOutcome, CodeExchangeInput, ConsentOutcome, IssuedToken,
     LoginCallbackInput, MemberPatch, NewMemberInput, NewProjectInput, PageInput, PhotoInput,
-    ProfilePatch, ProjectSettingsPatch, ProjectSwitcher, ReadableProject, TokenGrantInput,
-    TokenIssueInput,
+    ProfilePatch, ProjectSettingsPatch, ProjectSwitcher, ReadableProject, RefreshInput,
 };
 use planner_business_contracts::error::{Code, ErrorKind, FieldCode};
 use planner_business_contracts::services::access::IAccessService as _;
 use planner_business_contracts::services::authentication::IAuthenticationService as _;
 use planner_business_contracts::services::identity::IIdentityService as _;
+use planner_business_contracts::services::maintenance::IMaintenanceService as _;
 use planner_business_contracts::services::projects::IProjectService as _;
 use planner_data::capabilities::{CentralScope, IReadRepository, IUpdateRepository};
 use planner_data::error::DataError;
@@ -30,7 +31,7 @@ use planner_data::repositories::{
     SessionFilter, TokenFilter,
 };
 use planner_domain::enums::{
-    AuditAction, PlatformAuditEntity, ProjectAuditEntity, Role, TokenLevel,
+    AuditAction, PlatformAuditEntity, ProjectAuditEntity, Role, TokenKind,
 };
 use planner_domain::ids::{ProjectId, UserId};
 use planner_domain::values::{DeviceId, IdpSubject, PhotoKey, ProjectName};
@@ -185,8 +186,9 @@ async fn fr_prj_005_create_project_activates_it_with_owner_roles_and_central_ent
             .all(|e| e.action() == AuditAction::Create && e.entity() == PlatformAuditEntity::Role)
     );
     assert!(
-        log.iter()
-            .all(|e| e.createddt() == at("2026-06-15T09:30:00") && e.deviceid() == &DeviceId::Gui)
+        log.iter().all(
+            |e| e.createddt() == at_ms("2026-06-15T09:30:00") && e.deviceid() == &DeviceId::Gui
+        )
     );
 }
 
@@ -278,7 +280,7 @@ async fn fr_acc_007_fr_auth_017_create_project_admin_session_only() {
         unit.create_project(&p.owner_c(), &input).await,
         Code::Forbidden,
     );
-    let token = p.token_c(p.admin, TokenLevel::ReadWrite).await;
+    let token = p.token_c(p.admin).await;
     assert_code(unit.create_project(&token, &input).await, Code::Forbidden);
     assert_code(unit.new_project_form(&token).await, Code::Forbidden);
     assert!(unit.new_project_form(&p.admin_c()).await.is_ok());
@@ -312,9 +314,7 @@ async fn provisioning_failure_leaves_the_project_in_provisioning_for_recovery() 
 #[tokio::test]
 async fn fr_prj_009_delete_project_entries_cascade_and_database_drop_fr_aud_013() {
     let p = Proj::new().await;
-    let tok =
-        p.w.token(p.member, "dev1", 30, vec![grant(p.id, TokenLevel::Read)])
-            .await;
+    let tok = p.w.token(p.member, "dev1").await;
     let roles = roles_of_project(&p.w, p.id).await.len();
     p.w.projects_unit()
         .delete_project(&p.admin_c(), p.name)
@@ -338,17 +338,18 @@ async fn fr_prj_009_delete_project_entries_cascade_and_database_drop_fr_aud_013(
         .filter(|e| e.action() == AuditAction::Delete && e.entity() == PlatformAuditEntity::Role)
         .count();
     assert_eq!(role_entries, roles);
-    let token_entries: Vec<_> = log
-        .iter()
-        .filter(|e| e.entity() == PlatformAuditEntity::Token)
-        .collect();
-    assert_eq!(token_entries.len(), 1);
-    assert_entry(
-        token_entries[0],
-        AuditAction::Modify,
-        PlatformAuditEntity::Token,
-        tok.get(),
-        p.admin,
+    // Tokens carry no grant: the deletion leaves them active and records nothing about them.
+    assert!(
+        log.iter().all(|e| e.entity() != PlatformAuditEntity::Token),
+        "no token entry"
+    );
+    assert!(
+        !p.w.tokens
+            .get(None, &CentralScope, &tok)
+            .await
+            .expect("get")
+            .expect("token")
+            .revoked()
     );
     // The project database is gone: a project read is now NOT_FOUND.
     assert_code(
@@ -442,7 +443,8 @@ async fn fr_prj_010_settings_change_needs_the_owner_rights_and_read_write() {
         unit.update_settings(&p.outsider_c(), p.name, &patch).await,
         Code::NotFound,
     );
-    let read = p.token_c(p.owner, TokenLevel::Read).await;
+    // A token has its user's role (FR-AUTH-008): a member's token cannot change settings.
+    let read = p.token_c(p.member).await;
     assert_code(
         unit.update_settings(&read, p.name, &patch).await,
         Code::Forbidden,
@@ -494,12 +496,17 @@ async fn fr_prj_001_project_list_is_filtered_by_effective_permission() {
         ),
         vec!["alpha", "gamma"]
     );
-    // A token sees only its granted projects (FR-AUTH-008).
-    let token = p.token_c(p.member, TokenLevel::Read).await;
+    // A token sees the projects where its user holds a role (FR-AUTH-008); an administrator's
+    // token none where the administrator holds no role (FR-AUTH-046).
+    let token = p.token_c(p.member).await;
     assert_eq!(
         names(unit.list_projects(&token, &page).await.expect("list")),
-        vec!["alpha"]
+        vec!["alpha", "gamma"]
     );
+    let admin_token = p.token_c(p.admin).await;
+    assert_empty(&names(
+        unit.list_projects(&admin_token, &page).await.expect("list"),
+    ));
 }
 
 fn project_names<K>(
@@ -627,7 +634,7 @@ async fn fr_prj_016_the_current_project_falls_back_to_the_first() {
 async fn fr_prj_023_the_project_switcher_refuses_a_token() {
     let p = Proj::new().await;
     let unit = p.w.projects_unit();
-    let token = p.token_c(p.member, TokenLevel::Read).await;
+    let token = p.token_c(p.member).await;
     assert_code(unit.project_switcher(&token, None).await, Code::Forbidden);
 }
 
@@ -685,25 +692,20 @@ async fn fr_prj_011_list_projects_pages_by_name() {
 }
 
 #[tokio::test]
-async fn fr_auth_008_a_token_lists_its_granted_projects_by_name() {
+async fn fr_auth_008_a_token_lists_the_projects_of_its_users_roles_by_name() {
     let p = Proj::new().await;
     let ids = four_projects(&p).await;
     let unit = p.w.projects_unit();
-    // A role in `web`, `api` and `alpha`; grants on `web` and `api` only (FR-PRJ-011
-    // acceptance criterion: `api`, then `web`, and not the third project).
+    // A role in `web`, `api` and `alpha` (FR-PRJ-011: by name, and no other project).
     p.w.role(ids[3], p.member, Role::Member).await;
     p.w.role(ids[2], p.member, Role::Member).await;
-    let grants = vec![
-        grant(ids[3], TokenLevel::Read),
-        grant(ids[2], TokenLevel::Read),
-    ];
-    let id = p.w.token(p.member, "dev-1", 30, grants.clone()).await;
-    let token = token_caller(p.member, id, grants, "dev-1");
+    let id = p.w.token(p.member, "dev-1").await;
+    let token = token_caller(p.member, id, "dev-1");
     let page = unit
         .list_projects(&token, &PageInput::default())
         .await
         .expect("list");
-    assert_eq!(project_names(&page), ["api", "web"]);
+    assert_eq!(project_names(&page), ["alpha", "api", "web"]);
 }
 
 // =============================================================================================
@@ -926,7 +928,7 @@ async fn fr_acc_013_grant_admin_with_entry_and_no_op_for_an_admin() {
         access.grant_admin(&p.owner_c(), p.viewer.get()).await,
         Code::Forbidden,
     );
-    let token = p.token_c(p.admin, TokenLevel::ReadWrite).await;
+    let token = p.token_c(p.admin).await;
     assert_code(
         access.grant_admin(&token, p.viewer.get()).await,
         Code::Forbidden,
@@ -1054,7 +1056,11 @@ async fn fr_acc_019_user_search_rights_escaping_and_deactivated_users() {
 // =============================================================================================
 
 async fn start(w: &World) -> String {
-    w.identity().login_start().await.expect("start").prelogin
+    w.identity()
+        .login_start(None)
+        .await
+        .expect("start")
+        .prelogin
 }
 
 fn callback(prelogin: &str, state: Option<&str>, code: Option<&str>) -> LoginCallbackInput {
@@ -1088,6 +1094,47 @@ async fn user_by_sub(w: &World, sub: &str) -> Option<planner_domain::entities::U
         .find_by_idp_subject(None, &IdpSubject::new(sub).expect("sub"))
         .await
         .expect("find")
+}
+
+#[tokio::test]
+async fn fr_auth_031_the_return_path_survives_the_sign_in_when_it_is_a_consent_page() {
+    let w = World::new();
+    w.idp.identity("s-r", Some("Ann"), None);
+    for (given, kept) in [
+        (Some("/oauth/authorize?client_id=planner&state=x.y"), true),
+        (Some("https://evil.example/oauth/authorize?x"), false),
+        (Some("/projects"), false),
+        (Some("//evil.example/oauth/authorize?"), false),
+        (None, false),
+    ] {
+        let prelogin = w
+            .identity()
+            .login_start(given)
+            .await
+            .expect("start")
+            .prelogin;
+        let state = state_of(&prelogin);
+        // A fresh provider identity per login: the fake provider answers once per code.
+        w.idp.identity("s-r", Some("Ann"), None);
+        let session = w
+            .identity()
+            .login_callback(&callback(&prelogin, Some(&state), Some("code")))
+            .await
+            .expect("login");
+        let expected = if kept { given.map(str::to_owned) } else { None };
+        assert_eq!(session.return_to, expected, "{given:?}");
+    }
+    let long = format!("/oauth/authorize?{}", "a".repeat(2_048));
+    let prelogin = w
+        .identity()
+        .login_start(Some(&long))
+        .await
+        .expect("start")
+        .prelogin;
+    assert!(
+        !prelogin.contains("/oauth/"),
+        "a path over 2,048 characters is ignored"
+    );
 }
 
 #[tokio::test]
@@ -1167,7 +1214,7 @@ async fn security_oidc_login_reused_prelogin_refused() {
     w.idp.identity("s-1", Some("Ann"), None);
     // One unit instance, as the container builds it: the record lives in the unit.
     let identity = w.identity();
-    let prelogin = identity.login_start().await.expect("start").prelogin;
+    let prelogin = identity.login_start(None).await.expect("start").prelogin;
     let state = state_of(&prelogin);
     let mut cancelled = callback(&prelogin, Some(&state), Some("code"));
     cancelled.error = Some("access_denied".into());
@@ -1202,7 +1249,7 @@ async fn security_oidc_login_reused_prelogin_refused() {
             .await,
         Code::AuthLoginInvalid,
     );
-    let other = identity.login_start().await.expect("start").prelogin;
+    let other = identity.login_start(None).await.expect("start").prelogin;
     identity
         .login_callback(&callback(&other, Some(&state_of(&other)), Some("code")))
         .await
@@ -1257,7 +1304,7 @@ async fn fr_idn_004_023_first_login_creates_the_profile_truncated_to_64_code_poi
         user.id,
     );
     assert_eq!(log[0].deviceid(), &DeviceId::Gui);
-    assert_eq!(log[0].createddt(), at("2026-06-15T08:00:00"));
+    assert_eq!(log[0].createddt(), at_ms("2026-06-15T08:00:00"));
 }
 
 #[tokio::test]
@@ -1341,17 +1388,8 @@ async fn fr_acc_012_first_administrator_at_a_later_login() {
 #[tokio::test]
 async fn fr_idn_012_deactivation_removes_roles_revokes_tokens_deletes_sessions_with_entries() {
     let p = Proj::new().await;
-    let t1 =
-        p.w.token(p.member, "dev1", 30, vec![grant(p.id, TokenLevel::Read)])
-            .await;
-    let t2 =
-        p.w.token(
-            p.member,
-            "dev2",
-            31,
-            vec![grant(p.id, TokenLevel::ReadWrite)],
-        )
-        .await;
+    let t1 = p.w.token(p.member, "dev1").await;
+    let t2 = p.w.token(p.member, "dev2").await;
     p.w.session_row(p.member, [3; 32]).await;
     let v =
         p.w.identity()
@@ -1387,6 +1425,14 @@ async fn fr_idn_012_deactivation_removes_roles_revokes_tokens_deletes_sessions_w
         .collect();
     tokens.sort_unstable();
     assert_eq!(tokens, vec![t1.get(), t2.get()]);
+    // Each revocation is recorded with the token's own DEVICE-ID (FR-AUD-016).
+    let mut devices: Vec<String> = log
+        .iter()
+        .filter(|e| e.entity() == PlatformAuditEntity::Token)
+        .map(|e| e.deviceid().as_str().to_owned())
+        .collect();
+    devices.sort_unstable();
+    assert_eq!(devices, [device("dev1").as_str(), device("dev2").as_str()]);
     assert!(log.iter().all(|e| e.createddt() == log[0].createddt()));
 }
 
@@ -1502,7 +1548,7 @@ async fn fr_idn_007_022_own_profile_edit_with_entry_and_validation() {
         FieldCode::Malformed,
     );
     // WEBSITE-only (FR-IDN-007).
-    let token = p.token_c(p.member, TokenLevel::ReadWrite).await;
+    let token = p.token_c(p.member).await;
     assert_code(
         identity.update_own_profile(&token, &patch).await,
         Code::Forbidden,
@@ -1612,281 +1658,647 @@ async fn fr_idn_006_photo_refusals_before_any_store_call() {
 }
 
 // =============================================================================================
-// Authentication: tokens (cli-authentication.md; FR-AUTH-002…028, security.md CLI tokens)
+// Authentication: CLI login and tokens (cli-authentication.md; security.md CLI login,
+// Credentials, Request authentication, Refresh, Revocation)
 // =============================================================================================
 
-fn issue_input(device: &str, expiry: Option<&str>, grants: &[(&str, &str)]) -> TokenIssueInput {
-    TokenIssueInput {
-        deviceid: Some(device.to_owned()),
-        expiry: expiry.map(str::to_owned),
-        grants: grants
-            .iter()
-            .map(|(project, level)| TokenGrantInput {
-                project: (*project).to_owned(),
-                level: (*level).to_owned(),
-            })
-            .collect(),
+/// The PKCE pair of RFC 7636 Appendix B.
+const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+const CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
+const DEV: &str = "ABCDEFGHIJKLMNOPQRSTUVWX";
+const DEV2: &str = "abcdefghijklmnopqrstuvwx";
+const LOOPBACK: &str = "http://127.0.0.1:53682/callback";
+
+fn state() -> String {
+    "s".repeat(43)
+}
+
+fn pasted() -> String {
+    format!("{PUBLIC_ORIGIN}/oauth/code")
+}
+
+/// The parameters of an authorization request.
+fn request(redirect_uri: &str, device: &str, kind: &str) -> Vec<(String, String)> {
+    [
+        ("response_type", "code"),
+        ("client_id", "planner"),
+        ("redirect_uri", redirect_uri),
+        ("code_challenge", CHALLENGE),
+        ("code_challenge_method", "S256"),
+        ("state", &state()),
+        ("device_id", device),
+        ("token_kind", kind),
+    ]
+    .iter()
+    .map(|(n, v)| ((*n).to_owned(), (*v).to_owned()))
+    .collect()
+}
+
+/// `request` with `decision`.
+fn decided(mut params: Vec<(String, String)>, decision: &str) -> AuthorizeInput {
+    params.push(("decision".to_owned(), decision.to_owned()));
+    AuthorizeInput { params }
+}
+
+/// Approves a pasted-code login of `caller` and returns the login code.
+async fn approve(w: &World, caller: &Caller, device: &str, kind: &str) -> String {
+    let outcome = w
+        .authentication()
+        .consent(
+            caller,
+            &decided(request(&pasted(), device, kind), "approve"),
+        )
+        .await
+        .expect("consent");
+    let ConsentOutcome::CodePage { value } = outcome else {
+        panic!("a code page: {outcome:?}");
+    };
+    let (code, rest) = value.split_once('#').expect("code#state");
+    assert_eq!(rest, state());
+    code.to_owned()
+}
+
+fn exchange_input(code: &str, device: &str, kind: &str) -> CodeExchangeInput {
+    CodeExchangeInput {
+        client_id: Some("planner".to_owned()),
+        code: Some(code.to_owned()),
+        code_verifier: Some(VERIFIER.to_owned()),
+        redirect_uri: Some(pasted()),
+        token_kind: Some(kind.to_owned()),
+        replaced_refresh_token: None,
+        device_id: Some(device.to_owned()),
     }
 }
 
-const DEV: &str = "ABCDEFGHIJKLMNOPQRSTUVWX";
-
-async fn issue(p: &Proj, expiry: Option<&str>) -> String {
-    p.w.authentication()
-        .issue_token(
-            &p.member_c(),
-            &issue_input(DEV, expiry, &[("alpha", "read+write")]),
-        )
+/// A complete pasted-code login of `caller` on `device`: the credentials issued.
+async fn cli_login(w: &World, caller: &Caller, device: &str, kind: &str) -> IssuedToken {
+    let code = approve(w, caller, device, kind).await;
+    w.authentication()
+        .exchange_code(&exchange_input(&code, device, kind))
         .await
-        .expect("issue")
-        .expose()
-        .to_owned()
+        .expect("exchange")
+}
+
+fn refresh_input(refresh: &str, device: &str) -> RefreshInput {
+    RefreshInput {
+        client_id: Some("planner".to_owned()),
+        refresh_token: Some(refresh.to_owned()),
+        device_id: Some(device.to_owned()),
+    }
+}
+
+/// The central entries about tokens, as (action, token id, user, device).
+async fn token_entries(w: &World) -> Vec<(AuditAction, u32, UserId, String)> {
+    w.central_log()
+        .await
+        .iter()
+        .filter(|e| e.entity() == PlatformAuditEntity::Token)
+        .map(|e| {
+            (
+                e.action(),
+                e.entityid(),
+                e.user(),
+                e.deviceid().as_str().to_owned(),
+            )
+        })
+        .collect()
 }
 
 #[tokio::test]
-async fn fr_auth_002_issue_with_default_30_days_and_entry() {
+async fn fr_auth_032_authorize_shows_the_consent_and_validates_the_request() {
+    let p = Proj::new().await;
+    let auth = p.w.authentication();
+    let outcome = auth
+        .authorize(
+            &p.member_c(),
+            &AuthorizeInput {
+                params: request(LOOPBACK, DEV, "login"),
+            },
+        )
+        .await
+        .expect("authorize");
+    let AuthorizeOutcome::Consent(view) = outcome else {
+        panic!("consent: {outcome:?}");
+    };
+    assert_eq!(view.deviceid.as_str(), DEV);
+    assert_eq!(view.user.id, p.member);
+    assert_eq!(view.kind, TokenKind::Login);
+    assert_eq!(view.request.redirect_uri, LOOPBACK);
+    // `client_id` or `redirect_uri` invalid: the error page, never a redirect.
+    for (name, value) in [
+        ("client_id", "other"),
+        ("redirect_uri", "http://localhost:53682/callback"),
+        ("redirect_uri", "http://127.0.0.1:0/callback"),
+    ] {
+        let mut params = request(LOOPBACK, DEV, "login");
+        for pair in &mut params {
+            if pair.0 == name {
+                pair.1 = value.to_owned();
+            }
+        }
+        assert_code(
+            auth.authorize(&p.member_c(), &AuthorizeInput { params })
+                .await,
+            Code::AuthRequestInvalid,
+        );
+    }
+    // Another invalid parameter: a redirect with `invalid_request` in the loopback mode, the
+    // error page in the pasted-code mode (FR-AUTH-023: `GUI` is no device).
+    let outcome = auth
+        .authorize(
+            &p.member_c(),
+            &AuthorizeInput {
+                params: request(LOOPBACK, "GUI", "login"),
+            },
+        )
+        .await
+        .expect("redirect");
+    assert_eq!(
+        outcome,
+        AuthorizeOutcome::Redirect {
+            location: format!("{LOOPBACK}?error=invalid_request&state={}", state())
+        }
+    );
+    assert_code(
+        auth.authorize(
+            &p.member_c(),
+            &AuthorizeInput {
+                params: request(&pasted(), DEV, "plain"),
+            },
+        )
+        .await,
+        Code::AuthRequestInvalid,
+    );
+    // A token caller cannot consent (WEBSITE only).
+    let token = p.token_c(p.member).await;
+    assert_code(
+        auth.authorize(
+            &token,
+            &AuthorizeInput {
+                params: request(LOOPBACK, DEV, "login"),
+            },
+        )
+        .await,
+        Code::Forbidden,
+    );
+}
+
+#[tokio::test]
+async fn fr_auth_033_035_consent_hands_back_or_shows_the_code_and_deny_writes_nothing() {
+    let p = Proj::new().await;
+    let auth = p.w.authentication();
+    let outcome = auth
+        .consent(
+            &p.member_c(),
+            &decided(request(LOOPBACK, DEV, "login"), "approve"),
+        )
+        .await
+        .expect("approve");
+    let ConsentOutcome::HandBack { location } = outcome else {
+        panic!("hand-back: {outcome:?}");
+    };
+    assert!(location.starts_with(&format!("{LOOPBACK}?code=plnr_ac_")));
+    assert!(location.ends_with(&format!("&state={}", state())));
+    assert_eq!(
+        auth.consent(
+            &p.member_c(),
+            &decided(request(LOOPBACK, DEV, "login"), "deny")
+        )
+        .await
+        .expect("deny"),
+        ConsentOutcome::HandBack {
+            location: format!("{LOOPBACK}?error=access_denied&state={}", state())
+        }
+    );
+    assert_eq!(
+        auth.consent(
+            &p.member_c(),
+            &decided(request(&pasted(), DEV, "login"), "deny")
+        )
+        .await
+        .expect("deny"),
+        ConsentOutcome::Refused
+    );
+    // No token was created by the consent, and no audit entry (FR-AUTH-033, FR-AUD-016).
+    assert_empty(&tokens_of(&p.w, p.member).await);
+    assert_empty(&token_entries(&p.w).await);
+}
+
+#[tokio::test]
+async fn fr_auth_002_026_033_exchange_creates_a_login_token_with_its_entry() {
     let p = Proj::new().await;
     p.w.clock.set(at("2026-06-15T10:00:00"));
-    let secret = issue(&p, None).await;
-    assert!(secret.starts_with("plnr_") && secret.len() == 48);
+    let issued = cli_login(&p.w, &p.member_c(), DEV, "login").await;
+    assert!(issued.access_token.starts_with("plnr_at_") && issued.access_token.len() == 51);
+    assert!(
+        issued
+            .refresh_token
+            .as_deref()
+            .is_some_and(|r| r.starts_with("plnr_rt_"))
+    );
+    assert_eq!(issued.kind, TokenKind::Login);
+    assert_eq!(issued.expires_in, 28_800);
+    assert_eq!(issued.access_expiresdt, at("2026-06-15T18:00:00"));
+    assert_eq!(issued.expiresdt, at("2026-07-15T10:00:00"));
     let tokens = tokens_of(&p.w, p.member).await;
     assert_eq!(tokens.len(), 1);
     let t = &tokens[0];
-    assert_eq!(t.issueddt(), at("2026-06-15T10:00:00"));
-    assert_eq!(t.expiresdt(), at("2026-07-15T10:00:00"));
-    assert_eq!(t.grants(), &[grant(p.id, TokenLevel::ReadWrite)]);
     assert_eq!(
-        t.secret_hash().as_bytes(),
-        &sha256(secret.as_bytes()),
+        t.access_hash().as_bytes(),
+        &sha256(issued.access_token.as_bytes()),
         "only the hash is stored"
     );
-    let log = p.w.central_log().await;
-    assert_entry(
-        &log[0],
-        AuditAction::Create,
-        PlatformAuditEntity::Token,
-        t.id.get(),
-        p.member,
+    assert_eq!(
+        token_entries(&p.w).await,
+        [(AuditAction::Create, t.id.get(), p.member, DEV.to_owned())]
     );
-    assert_eq!(log[0].createddt(), t.issueddt());
-}
-
-#[tokio::test]
-async fn fr_auth_003_expiry_range_1_to_365_days() {
-    let p = Proj::new().await;
-    let auth = p.w.authentication();
-    let e = assert_field(
-        auth.issue_token(
-            &p.member_c(),
-            &issue_input(DEV, Some("366"), &[("alpha", "read")]),
-        )
-        .await,
-        "expiry",
-        FieldCode::OutOfRange,
-    );
-    assert_eq!(e.errors()[0].requirement, "FR-AUTH-003");
-    assert_field(
-        auth.issue_token(
-            &p.member_c(),
-            &issue_input(DEV, Some("0"), &[("alpha", "read")]),
-        )
-        .await,
-        "expiry",
-        FieldCode::OutOfRange,
-    );
-    assert_field(
-        auth.issue_token(
-            &p.member_c(),
-            &issue_input(DEV, Some("ten"), &[("alpha", "read")]),
-        )
-        .await,
-        "expiry",
-        FieldCode::Malformed,
-    );
-    auth.issue_token(
-        &p.member_c(),
-        &issue_input(DEV, Some("365"), &[("alpha", "read")]),
-    )
-    .await
-    .expect("365 accepted");
-}
-
-#[tokio::test]
-async fn dm6_fr_auth_006_grants_required_and_not_repeated() {
-    let p = Proj::new().await;
-    let auth = p.w.authentication();
-    let e = assert_field(
-        auth.issue_token(&p.member_c(), &issue_input(DEV, None, &[]))
-            .await,
-        "project",
-        FieldCode::Required,
-    );
-    assert_eq!(e.errors()[0].requirement, "DM6");
-    // A pair with an empty level is ignored, so it does not count as a grant.
-    assert_field(
-        auth.issue_token(&p.member_c(), &issue_input(DEV, None, &[("alpha", " ")]))
-            .await,
-        "project",
-        FieldCode::Required,
-    );
-    let e = assert_field(
-        auth.issue_token(
-            &p.member_c(),
-            &issue_input(DEV, None, &[("alpha", "read"), ("alpha", "read+write")]),
-        )
-        .await,
-        "project",
-        FieldCode::Repeated,
-    );
-    assert_eq!(e.errors()[0].requirement, "FR-AUTH-006");
-    assert_field(
-        auth.issue_token(
-            &p.member_c(),
-            &issue_input("short", None, &[("alpha", "read")]),
-        )
-        .await,
-        "deviceid",
-        FieldCode::Malformed,
-    );
-    // A project the caller cannot read is refused as absent.
-    assert_code(
-        auth.issue_token(
-            &p.outsider_c(),
-            &issue_input(DEV, None, &[("alpha", "read")]),
-        )
-        .await,
-        Code::NotFound,
-    );
-    assert_empty(&tokens_of(&p.w, p.member).await);
-}
-
-#[tokio::test]
-async fn fr_auth_010_authenticate_token_ok_and_missing() {
-    let p = Proj::new().await;
-    let secret = issue(&p, None).await;
+    // The access credential authenticates for 8 h (FR-AUTH-002).
     let auth = p.w.authentication();
     let caller = auth
-        .authenticate_token(Some(&secret), Some(DEV))
+        .authenticate_token(Some(&issued.access_token), Some(DEV))
         .await
-        .expect("valid token");
-    assert_eq!(caller.user(), p.member);
-    assert_eq!(caller.grants(), &[grant(p.id, TokenLevel::ReadWrite)]);
-    let e = assert_code(
-        auth.authenticate_token(None, Some(DEV)).await,
-        Code::TokenMissing,
+        .expect("valid");
+    assert_eq!(
+        (caller.user(), caller.token_id(), caller.token_kind()),
+        (p.member, Some(t.id), Some(TokenKind::Login))
     );
-    assert_eq!(e.kind(), ErrorKind::Unauthenticated);
-}
-
-#[tokio::test]
-async fn security_cli_tokens_malformed_secret_token_invalid_without_repository_call() {
-    let p = Proj::new().await;
-    p.w.tokens
-        .fail_next(DataError::Other("must not be called".into()));
-    let auth = p.w.authentication();
-    assert_code(
-        auth.authenticate_token(Some("plnr_short"), Some(DEV)).await,
-        Code::TokenInvalid,
-    );
-    // The queued fault is still there: the repository was not called.
-    assert_code(
-        auth.authenticate_token(Some(&format!("plnr_{}", "a".repeat(43))), Some(DEV))
-            .await,
-        Code::Internal,
-    );
-    // Unknown well-formed secret.
-    assert_code(
-        auth.authenticate_token(Some(&format!("plnr_{}", "a".repeat(43))), Some(DEV))
-            .await,
-        Code::TokenInvalid,
-    );
-}
-
-#[tokio::test]
-async fn fr_auth_026_token_expired_at_expiresdt_equal_now() {
-    let p = Proj::new().await;
-    let secret = issue(&p, Some("1")).await;
-    let auth = p.w.authentication();
-    p.w.clock
-        .advance(Duration::from_hours(24) - Duration::from_secs(1));
-    auth.authenticate_token(Some(&secret), Some(DEV))
+    p.w.clock.set(at("2026-06-15T17:59:59"));
+    auth.authenticate_token(Some(&issued.access_token), Some(DEV))
         .await
         .expect("one second left");
-    p.w.clock.advance(Duration::from_secs(1));
+    p.w.clock.set(at("2026-06-15T18:00:00"));
     assert_code(
-        auth.authenticate_token(Some(&secret), Some(DEV)).await,
+        auth.authenticate_token(Some(&issued.access_token), Some(DEV))
+            .await,
+        Code::TokenExpired,
+    );
+    // A refresh credential is not a bearer credential.
+    assert_code(
+        auth.authenticate_token(issued.refresh_token.as_deref(), Some(DEV))
+            .await,
+        Code::TokenInvalid,
+    );
+}
+
+#[tokio::test]
+async fn fr_auth_052_071_exchange_refusals_and_a_reused_code_revokes_its_token() {
+    let p = Proj::new().await;
+    let auth = p.w.authentication();
+    let code = approve(&p.w, &p.member_c(), DEV, "login").await;
+    // Refusals of step 4 revoke nothing and keep the code.
+    let mut wrong = exchange_input(&code, DEV2, "login");
+    assert_code(auth.exchange_code(&wrong).await, Code::AuthCodeInvalid);
+    wrong = exchange_input(&code, DEV, "setup-token");
+    assert_code(auth.exchange_code(&wrong).await, Code::AuthCodeInvalid);
+    wrong = exchange_input(&code, DEV, "login");
+    wrong.redirect_uri = Some(LOOPBACK.to_owned());
+    assert_code(auth.exchange_code(&wrong).await, Code::AuthCodeInvalid);
+    wrong = exchange_input(&code, DEV, "login");
+    wrong.code_verifier = Some("x".repeat(43));
+    assert_code(auth.exchange_code(&wrong).await, Code::AuthPkceMismatch);
+    wrong = exchange_input(&code, DEV, "login");
+    wrong.client_id = Some("other".to_owned());
+    assert_code(auth.exchange_code(&wrong).await, Code::AuthClientInvalid);
+    wrong = exchange_input("plnr_short", DEV, "login");
+    assert_code(auth.exchange_code(&wrong).await, Code::ValidationFailed);
+    assert_code(
+        auth.exchange_code(&exchange_input(
+            &format!("plnr_ac_{}", "a".repeat(43)),
+            DEV,
+            "login",
+        ))
+        .await,
+        Code::AuthCodeInvalid,
+    );
+    assert_empty(&tokens_of(&p.w, p.member).await);
+    // The first use succeeds; the second is refused and revokes the token of the first.
+    let issued = auth
+        .exchange_code(&exchange_input(&code, DEV, "login"))
+        .await
+        .expect("first use");
+    assert_code(
+        auth.exchange_code(&exchange_input(&code, DEV, "login"))
+            .await,
+        Code::AuthCodeInvalid,
+    );
+    let token = tokens_of(&p.w, p.member).await[0].clone();
+    assert!(token.revoked());
+    assert_code(
+        auth.authenticate_token(Some(&issued.access_token), Some(DEV))
+            .await,
+        Code::TokenRevoked,
+    );
+    let entries = token_entries(&p.w).await;
+    assert_eq!(
+        entries,
+        [
+            (
+                AuditAction::Create,
+                token.id.get(),
+                p.member,
+                DEV.to_owned()
+            ),
+            (
+                AuditAction::Modify,
+                token.id.get(),
+                p.member,
+                DEV.to_owned()
+            ),
+        ]
+    );
+    // A code displayed 10 minutes ago or more is expired.
+    let late = approve(&p.w, &p.member_c(), DEV, "login").await;
+    p.w.clock.advance(Duration::from_mins(10));
+    assert_code(
+        auth.exchange_code(&exchange_input(&late, DEV, "login"))
+            .await,
+        Code::AuthCodeExpired,
+    );
+}
+
+#[tokio::test]
+async fn fr_auth_036_a_deactivated_user_obtains_no_token() {
+    let p = Proj::new().await;
+    let code = approve(&p.w, &p.viewer_c(), DEV, "login").await;
+    p.w.deactivate(p.viewer).await;
+    assert_code(
+        p.w.authentication()
+            .exchange_code(&exchange_input(&code, DEV, "login"))
+            .await,
+        Code::IdnDeactivated,
+    );
+    assert_empty(&tokens_of(&p.w, p.viewer).await);
+}
+
+#[tokio::test]
+async fn fr_auth_048_a_login_revokes_the_replaced_token_and_the_users_logins_on_the_device() {
+    let p = Proj::new().await;
+    let auth = p.w.authentication();
+    // `owner` held the CLI on device DEV; `member` has another login and a setup token there,
+    // and a login on DEV2.
+    let replaced = cli_login(&p.w, &p.owner_c(), DEV, "login").await;
+    let other = cli_login(&p.w, &p.member_c(), DEV, "login").await;
+    let setup = cli_login(&p.w, &p.member_c(), DEV, "setup-token").await;
+    let elsewhere = cli_login(&p.w, &p.member_c(), DEV2, "login").await;
+    let code = approve(&p.w, &p.member_c(), DEV, "login").await;
+    let mut input = exchange_input(&code, DEV, "login");
+    input.replaced_refresh_token = replaced.refresh_token.clone();
+    let new = auth.exchange_code(&input).await.expect("login");
+    let state = |issued: &IssuedToken, device: &str| {
+        let auth = p.w.authentication();
+        let token = issued.access_token.clone();
+        let device = device.to_owned();
+        async move {
+            auth.authenticate_token(Some(&token), Some(&device))
+                .await
+                .map(|_| ())
+        }
+    };
+    assert_code(state(&replaced, DEV).await, Code::TokenRevoked);
+    assert_code(state(&other, DEV).await, Code::TokenRevoked);
+    assert!(state(&setup, DEV).await.is_ok(), "a setup token stays");
+    assert!(state(&elsewhere, DEV2).await.is_ok(), "other devices stay");
+    assert!(state(&new, DEV).await.is_ok());
+    // One `modify` `token` per revocation, attributed to the user who logs in, with the token's
+    // DEVICE-ID (FR-AUD-016).
+    let revocations: Vec<_> = token_entries(&p.w)
+        .await
+        .into_iter()
+        .filter(|e| e.0 == AuditAction::Modify)
+        .collect();
+    assert_eq!(revocations.len(), 2);
+    assert!(revocations.iter().all(|e| e.2 == p.member && e.3 == DEV));
+}
+
+#[tokio::test]
+async fn fr_auth_039_040_053_070_refresh_rotation_reuse_and_expiry() {
+    let p = Proj::new().await;
+    let auth = p.w.authentication();
+    p.w.clock.set(at("2026-06-15T10:00:00"));
+    let first = cli_login(&p.w, &p.member_c(), DEV, "login").await;
+    let r1 = first.refresh_token.clone().expect("refresh");
+    // Wrong device, then a successful rotation.
+    assert_code(
+        auth.refresh(&refresh_input(&r1, DEV2)).await,
+        Code::DeviceMismatch,
+    );
+    p.w.clock.set(at("2026-06-20T09:15:00"));
+    let second = auth
+        .refresh(&refresh_input(&r1, DEV))
+        .await
+        .expect("refresh");
+    let r2 = second.refresh_token.clone().expect("refresh");
+    assert_ne!(r1, r2);
+    assert_eq!(second.access_expiresdt, at("2026-06-20T17:15:00"));
+    assert_eq!(second.expiresdt, at("2026-07-20T09:15:00"));
+    let token = tokens_of(&p.w, p.member).await[0].clone();
+    assert_eq!(token.refresheddt(), at("2026-06-20T09:15:00"));
+    // The previous access credential stops working; the new one works.
+    assert_code(
+        auth.authenticate_token(Some(&first.access_token), Some(DEV))
+            .await,
+        Code::TokenInvalid,
+    );
+    auth.authenticate_token(Some(&second.access_token), Some(DEV))
+        .await
+        .expect("new access credential");
+    // Refreshes are not audited (FR-AUD-016): only the creation so far.
+    assert_eq!(token_entries(&p.w).await.len(), 1);
+    // Reuse of the replaced credential revokes the whole token (FR-AUTH-053).
+    assert_code(
+        auth.refresh(&refresh_input(&r1, DEV)).await,
+        Code::RefreshReused,
+    );
+    assert_code(
+        auth.authenticate_token(Some(&second.access_token), Some(DEV))
+            .await,
+        Code::TokenRevoked,
+    );
+    assert_code(
+        auth.refresh(&refresh_input(&r2, DEV)).await,
+        Code::TokenRevoked,
+    );
+    assert_eq!(
+        token_entries(&p.w).await.last().map(|e| (e.0, e.2)),
+        Some((AuditAction::Modify, p.member))
+    );
+    // Unknown credential: refused, nothing revoked (FR-AUTH-070).
+    assert_code(
+        auth.refresh(&refresh_input(&format!("plnr_rt_{}", "b".repeat(43)), DEV))
+            .await,
+        Code::RefreshInvalid,
+    );
+    // Expiry: 30 days without use (FR-AUTH-026).
+    let other = cli_login(&p.w, &p.owner_c(), DEV2, "login").await;
+    p.w.clock.advance(Duration::from_hours(30 * 24));
+    assert_code(
+        auth.refresh(&refresh_input(
+            other.refresh_token.as_deref().expect("refresh"),
+            DEV2,
+        ))
+        .await,
+        Code::RefreshExpired,
+    );
+}
+
+#[tokio::test]
+async fn fr_auth_059_a_setup_token_lives_365_days_without_refresh() {
+    let p = Proj::new().await;
+    p.w.clock.set(at("2026-01-01T00:00:00"));
+    let setup = cli_login(&p.w, &p.member_c(), DEV, "setup-token").await;
+    assert!(setup.access_token.starts_with("plnr_st_"));
+    assert_eq!(setup.refresh_token, None);
+    assert_eq!(setup.expiresdt, at("2027-01-01T00:00:00"));
+    assert_eq!(setup.access_expiresdt, setup.expiresdt);
+    let auth = p.w.authentication();
+    p.w.clock.set(at("2026-12-31T23:59:59"));
+    auth.authenticate_token(Some(&setup.access_token), Some(DEV))
+        .await
+        .expect("still valid");
+    p.w.clock.set(at("2027-01-01T00:00:00"));
+    assert_code(
+        auth.authenticate_token(Some(&setup.access_token), Some(DEV))
+            .await,
         Code::TokenExpired,
     );
 }
 
 #[tokio::test]
-async fn fr_auth_011_013_revoked_token_and_device_mismatch() {
+async fn fr_auth_004_028_044_token_list_and_website_revocation() {
     let p = Proj::new().await;
-    let secret = issue(&p, None).await;
     let auth = p.w.authentication();
-    assert_code(
-        auth.authenticate_token(Some(&secret), Some("ZZZZZZZZZZZZZZZZZZZZZZZZ"))
-            .await,
-        Code::DeviceMismatch,
-    );
-    assert_code(
-        auth.authenticate_token(Some(&secret), None).await,
-        Code::DeviceMismatch,
-    );
-    let id = tokens_of(&p.w, p.member).await[0].id;
-    auth.revoke_token(&p.member_c(), id.get())
+    let login_token = cli_login(&p.w, &p.member_c(), DEV, "login").await;
+    cli_login(&p.w, &p.member_c(), DEV2, "setup-token").await;
+    let page = auth
+        .list_tokens(&p.member_c(), &PageInput::default())
         .await
-        .expect("revoke");
+        .expect("list");
+    assert_eq!(page.items.len(), 2);
+    assert!(page.items.iter().all(|v| v.can_revoke));
+    let (login_view, setup_view) = (&page.items[0], &page.items[1]);
+    assert_eq!(login_view.kind, TokenKind::Login);
+    assert!(login_view.last_use.is_some());
+    assert_eq!(setup_view.kind, TokenKind::SetupToken);
+    assert_eq!(setup_view.last_use, None, "a setup token shows no last use");
+    // Another user's token is indistinguishable from an absent one.
     assert_code(
-        auth.authenticate_token(Some(&secret), Some(DEV)).await,
-        Code::TokenRevoked,
-    );
-}
-
-#[tokio::test]
-async fn fr_auth_028_revoke_twice_and_foreign_token() {
-    let p = Proj::new().await;
-    issue(&p, None).await;
-    let id = tokens_of(&p.w, p.member).await[0].id;
-    let auth = p.w.authentication();
-    assert_code(
-        auth.revoke_token(&p.owner_c(), id.get()).await,
+        auth.revoke_token(&p.owner_c(), setup_view.id.get()).await,
         Code::NotFound,
     );
     let view = auth
-        .revoke_token(&p.member_c(), id.get())
+        .revoke_token(&p.member_c(), setup_view.id.get())
         .await
         .expect("revoke");
-    assert!(view.revoked && !view.can_revoke);
-    let log = p.w.central_log().await;
-    assert_entry(
-        log.last().expect("entry"),
-        AuditAction::Modify,
-        PlatformAuditEntity::Token,
-        id.get(),
-        p.member,
+    assert!(!view.can_revoke);
+    assert_eq!(
+        token_entries(&p.w).await.last().cloned(),
+        Some((
+            AuditAction::Modify,
+            setup_view.id.get(),
+            p.member,
+            DEV2.to_owned()
+        ))
     );
     assert_rule(
-        auth.revoke_token(&p.member_c(), id.get()).await,
+        auth.revoke_token(&p.member_c(), setup_view.id.get()).await,
         Code::AuthAlreadyRevoked,
         "FR-AUTH-028",
+    );
+    // The list holds the active tokens only.
+    let page = auth
+        .list_tokens(&p.member_c(), &PageInput::default())
+        .await
+        .expect("list");
+    assert_eq!(page.items.len(), 1);
+    auth.authenticate_token(Some(&login_token.access_token), Some(DEV))
+        .await
+        .expect("the other token still works");
+}
+
+#[tokio::test]
+async fn fr_auth_042_064_me_and_logout() {
+    let p = Proj::new().await;
+    let auth = p.w.authentication();
+    let issued = cli_login(&p.w, &p.member_c(), DEV, "login").await;
+    let caller = auth
+        .authenticate_token(Some(&issued.access_token), Some(DEV))
+        .await
+        .expect("valid");
+    let me = auth.me(&caller).await.expect("me");
+    assert_eq!(me.user.id, p.member);
+    assert_eq!(me.user.name.as_deref(), Some("member"));
+    assert_eq!(me.user.email, None);
+    assert_eq!(me.token.kind, TokenKind::Login);
+    assert_eq!(me.token.deviceid.as_str(), DEV);
+    assert_eq!(me.token.access_expiresdt, issued.access_expiresdt);
+    assert_code(auth.me(&p.member_c()).await, Code::Forbidden);
+    auth.revoke_own_token(&caller).await.expect("logout");
+    assert_code(
+        auth.authenticate_token(Some(&issued.access_token), Some(DEV))
+            .await,
+        Code::TokenRevoked,
+    );
+    assert_code(
+        auth.refresh(&refresh_input(
+            issued.refresh_token.as_deref().expect("refresh"),
+            DEV,
+        ))
+        .await,
+        Code::TokenRevoked,
+    );
+    assert_eq!(
+        token_entries(&p.w)
+            .await
+            .last()
+            .map(|e| (e.0, e.2, e.3.clone())),
+        Some((AuditAction::Modify, p.member, DEV.to_owned()))
+    );
+    assert_code(auth.revoke_own_token(&caller).await, Code::TokenRevoked);
+    assert_code(auth.revoke_own_token(&p.member_c()).await, Code::Forbidden);
+}
+
+#[tokio::test]
+async fn security_credentials_malformed_or_wrong_type_refused_without_repository_call() {
+    let p = Proj::new().await;
+    p.w.tokens
+        .fail_next(DataError::Other("must not be called".into()));
+    let auth = p.w.authentication();
+    for bearer in [
+        "plnr_short".to_owned(),
+        format!("plnr_{}", "a".repeat(43)),
+        format!("plnr_rt_{}", "a".repeat(43)),
+        format!("plnr_ac_{}", "a".repeat(43)),
+    ] {
+        assert_code(
+            auth.authenticate_token(Some(&bearer), Some(DEV)).await,
+            Code::TokenInvalid,
+        );
+    }
+    // The queued fault is still there: the repository was not called.
+    assert_code(
+        auth.authenticate_token(Some(&format!("plnr_at_{}", "a".repeat(43))), Some(DEV))
+            .await,
+        Code::Internal,
+    );
+    assert_code(
+        auth.authenticate_token(Some(&format!("plnr_at_{}", "a".repeat(43))), Some(DEV))
+            .await,
+        Code::TokenInvalid,
+    );
+    assert_code(
+        auth.authenticate_token(None, Some(DEV)).await,
+        Code::TokenMissing,
     );
 }
 
 #[tokio::test]
-async fn fr_auth_017_024_token_caller_refused_on_website_only_operations() {
+async fn fr_auth_024_045_token_caller_refused_on_website_only_operations() {
     let p = Proj::new().await;
-    let token: Caller = p.token_c(p.admin, TokenLevel::ReadWrite).await;
+    let token: Caller = p.token_c(p.admin).await;
     let auth = p.w.authentication();
     assert_code(auth.logout(&token).await, Code::Forbidden);
     assert_code(
         auth.list_tokens(&token, &PageInput::default()).await,
-        Code::Forbidden,
-    );
-    assert_code(auth.token_issue_choices(&token).await, Code::Forbidden);
-    assert_code(
-        auth.issue_token(&token, &issue_input(DEV, None, &[("alpha", "read")]))
-            .await,
         Code::Forbidden,
     );
     assert_code(auth.revoke_token(&token, 1).await, Code::Forbidden);
@@ -1916,30 +2328,55 @@ async fn fr_auth_017_024_token_caller_refused_on_website_only_operations() {
 }
 
 #[tokio::test]
-async fn fr_auth_005_token_list_and_issue_choices() {
+async fn fr_auth_052_070_purge_of_expired_codes_and_old_replaced_credentials() {
     let p = Proj::new().await;
-    issue(&p, Some("1")).await;
-    let auth = p.w.authentication();
-    p.w.clock.advance(Duration::from_hours(24));
-    let page = auth
-        .list_tokens(&p.member_c(), &PageInput::default())
+    p.w.clock.set(at("2026-06-01T00:00:00"));
+    let issued = cli_login(&p.w, &p.member_c(), DEV, "login").await;
+    approve(&p.w, &p.member_c(), DEV, "login").await;
+    p.w.authentication()
+        .refresh(&refresh_input(
+            issued.refresh_token.as_deref().expect("refresh"),
+            DEV,
+        ))
         .await
-        .expect("list");
-    assert_eq!(page.items.len(), 1);
-    let v = &page.items[0];
-    assert!(v.expired && !v.revoked && v.can_revoke);
-    assert_eq!(v.grants[0].project.as_str(), "alpha");
-    let choices = auth
-        .token_issue_choices(&p.outsider_c())
+        .expect("refresh");
+    p.w.clock.set(at("2026-07-01T00:00:00"));
+    p.w.maintenance(Duration::from_secs(1))
+        .purge_login_credentials()
         .await
-        .expect("choices");
-    assert_empty(&choices.projects);
-    assert_eq!(choices.default_expiry.get(), 30);
-    let choices = auth
-        .token_issue_choices(&p.viewer_c())
+        .expect("purge");
+    assert_eq!(codes_count(&p.w).await, 0, "both codes expired");
+    // The replaced credential, issued 30 days ago, is gone: its reuse is now unknown and
+    // revokes nothing (FR-AUTH-070).
+    assert_code(
+        p.w.authentication()
+            .refresh(&refresh_input(
+                issued.refresh_token.as_deref().expect("refresh"),
+                DEV,
+            ))
+            .await,
+        Code::RefreshInvalid,
+    );
+    assert!(!tokens_of(&p.w, p.member).await[0].revoked());
+}
+
+async fn codes_count(w: &World) -> usize {
+    use planner_data::repositories::AuthCodeFilter;
+    w.codes
+        .list(
+            None,
+            &CentralScope,
+            &AuthCodeFilter::default(),
+            &PageRequest {
+                after: None,
+                limit: 200,
+                order: Order::Asc,
+            },
+        )
         .await
-        .expect("choices");
-    assert_eq!(choices.projects.len(), 1);
+        .expect("codes")
+        .items
+        .len()
 }
 
 // =============================================================================================

@@ -13,21 +13,22 @@ use planner_data::page::{LockMode, Order, PageRequest};
 use planner_data::photo_store::{IPhotoStore, PhotoFileName};
 use planner_data::provisioner::IProjectProvisioner;
 use planner_data::repositories::{
-    BoardCardFilter, IBlockingRepository, IBoardCardRepository, IProjectRoleRepository,
-    ITokenRepository, IUserRepository, IWorkItemRepository, IWorkItemTagRepository, ProjectFilter,
-    TokenGrantFilter, UserFilter, WorkItemFilter,
+    BoardCardFilter, IAuthCodeRepository, IBlockingRepository, IBoardCardRepository,
+    IProjectRoleRepository, IRefreshCredentialRepository, ITokenRepository, IUserRepository,
+    IWorkItemRepository, IWorkItemTagRepository, ProjectFilter, UserFilter, WorkItemFilter,
+    WorkItemState,
 };
 use planner_data::source::IDataSource;
 use planner_domain::entities::{
-    Blocking, BoardCard, NewBoard, NewComment, NewProject, NewProjectRole, NewToken, NewUser,
-    NewWorkItem, ParentRef, TokenGrant, WorkItemTag,
+    Blocking, NewAuthCode, NewBoard, NewComment, NewProject, NewProjectRole, NewRefreshCredential,
+    NewToken, NewUser, NewWorkItem, ParentRef, WorkItemTag,
 };
-use planner_domain::enums::{CommentKind, ProjectState, Role, TokenLevel, WorkItemKind};
+use planner_domain::enums::{CommentKind, ProjectState, Role, TokenKind, WorkItemKind};
 use planner_domain::ids::{ProjectId, UserId, WorkItemId};
-use planner_domain::time::UtcDateTime;
+use planner_domain::time::{UtcDateTime, UtcDateTimeMs};
 use planner_domain::values::{
-    CliDeviceId, ExpiryDays, IdpSubject, LongText, Name200, PhotoKey, ProjectName, TagName, Title,
-    TokenSecretHash,
+    CliDeviceId, CredentialHash, IdpSubject, LongText, Name200, PhotoKey, PkceChallenge,
+    ProjectName, RedirectTarget, TagName, Title,
 };
 
 use super::*;
@@ -365,62 +366,55 @@ async fn injected_errors_are_returned_once_each() {
 }
 
 #[tokio::test]
-async fn tokens_are_read_with_their_grants_and_revoked_once() {
+#[allow(
+    clippy::too_many_lines,
+    reason = "one scenario over the three token tables"
+)]
+async fn tokens_credentials_and_codes_are_found_listed_revoked_and_purged() {
     let data = FakeData::new();
     let source = FakeDataSource::new(&data);
     let user = FakeUserRepository::new(&data)
         .create(None, &CentralScope, &new_user("a", false))
         .await
         .expect("user");
-    let project = FakeProjectRepository::new(&data)
-        .create(None, &CentralScope, &NewProject::new(project_name()))
-        .await
-        .expect("project");
     let tokens = FakeTokenRepository::new(&data);
-    let grants = FakeTokenGrantRepository::new(&data);
-    let grant = TokenGrant {
-        project,
-        level: TokenLevel::Read,
-    };
-    let new = NewToken::issue(
-        user,
-        TokenSecretHash::new([1; 32]),
-        CliDeviceId::new("abcdefghijklmnopqrstuvwx").expect("device"),
-        UtcDateTime::now(),
-        ExpiryDays::default(),
-        vec![grant],
-    )
-    .expect("token");
+    let device = CliDeviceId::new("abcdefghijklmnopqrstuvwx").expect("device");
+    let now = UtcDateTime::now();
+    let new =
+        NewToken::login(user, device.clone(), CredentialHash::new([1; 32]), now).expect("token");
     let id = tokens
         .create(None, &CentralScope, &new)
         .await
         .expect("create");
-    for g in new.grants(id) {
-        grants.create(None, &CentralScope, &g).await.expect("grant");
-    }
+    let setup = NewToken::setup(user, device.clone(), CredentialHash::new([2; 32]), now)
+        .expect("setup token");
+    let setup_id = tokens
+        .create(None, &CentralScope, &setup)
+        .await
+        .expect("create");
     let token = tokens
-        .find_by_secret_hash(None, &TokenSecretHash::new([1; 32]))
+        .find_by_access_hash(None, &CredentialHash::new([1; 32]))
         .await
         .expect("find")
         .expect("present");
-    assert_eq!(token.grants(), [grant]);
-    let listed = grants
-        .list(
-            None,
-            &CentralScope,
-            &TokenGrantFilter { token: id },
-            &page(None, 10, Order::Asc),
-        )
+    assert_eq!((token.id, token.kind()), (id, TokenKind::Login));
+    let active = tokens
+        .list_active_of_user(None, user, now, &page(None, 10, Order::Asc))
         .await
         .expect("list");
-    assert_eq!(listed.items, [grant]);
+    assert_eq!(active.items.len(), 2);
     let mut tx = source.begin().await.expect("begin");
+    let logins = tokens
+        .lock_active_logins_on_device(&mut tx, user, &device, now)
+        .await
+        .expect("lock");
+    assert_eq!(logins.iter().map(|t| t.id).collect::<Vec<_>>(), [id]);
     assert_eq!(
         tokens
             .revoke_all_of_user(&mut tx, user)
             .await
             .expect("revoke"),
-        [id]
+        [(id, device.clone()), (setup_id, device.clone())]
     );
     assert_eq!(
         tokens
@@ -430,6 +424,58 @@ async fn tokens_are_read_with_their_grants_and_revoked_once() {
         []
     );
     source.commit(tx).await.expect("commit");
+
+    let credentials = FakeRefreshCredentialRepository::new(&data);
+    let credential = credentials
+        .create(
+            None,
+            &CentralScope,
+            &NewRefreshCredential::new(id, CredentialHash::new([3; 32]), now),
+        )
+        .await
+        .expect("credential");
+    let mut found = credentials
+        .find_by_secret_hash(None, &CredentialHash::new([3; 32]))
+        .await
+        .expect("find")
+        .expect("present");
+    assert_eq!(found.id, credential);
+    found.replace().expect("replace");
+    credentials
+        .update(None, &CentralScope, &found)
+        .await
+        .expect("update");
+    let later = UtcDateTime::from_whole_seconds(
+        now.get()
+            + planner_domain::entities::REPLACED_REFRESH_RETENTION
+            + planner_domain::entities::LOGIN_CODE_LIFETIME,
+    )
+    .expect("whole seconds");
+    assert_eq!(
+        credentials
+            .delete_replaced_until(None, later)
+            .await
+            .expect("purge"),
+        1
+    );
+
+    let codes = FakeAuthCodeRepository::new(&data);
+    let code = NewAuthCode::new(
+        CredentialHash::new([4; 32]),
+        user,
+        TokenKind::Login,
+        device,
+        PkceChallenge::new("E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM").expect("challenge"),
+        RedirectTarget::PastedCode,
+        now,
+    )
+    .expect("code");
+    codes
+        .create(None, &CentralScope, &code)
+        .await
+        .expect("create");
+    assert_eq!(codes.delete_expired(None, now).await.expect("purge"), 0);
+    assert_eq!(codes.delete_expired(None, later).await.expect("purge"), 1);
 }
 
 #[tokio::test]
@@ -564,10 +610,10 @@ async fn work_item_parent_rules_of_the_schema() {
         .await
         .expect("get")
         .expect("child");
-    stored.close(UtcDateTime::now()).expect("close");
+    stored.close(UtcDateTimeMs::now()).expect("close");
     assert!(items.update(None, &project, &stored).await.expect("update"));
     let open = WorkItemFilter {
-        open_only: true,
+        state: Some(WorkItemState::Open),
         ..WorkItemFilter::default()
     };
     let listed = items
@@ -745,7 +791,11 @@ async fn boards_are_read_with_columns_and_cards_paged() {
         .await
         .expect("page");
     assert_eq!(
-        first.items.iter().map(BoardCard::wiid).collect::<Vec<_>>(),
+        first
+            .items
+            .iter()
+            .map(|(c, _)| c.wiid())
+            .collect::<Vec<_>>(),
         [wiids[2], wiids[0]]
     );
     assert_eq!(first.next, Some(wiids[0]));
@@ -754,7 +804,7 @@ async fn boards_are_read_with_columns_and_cards_paged() {
         .await
         .expect("page");
     assert_eq!(
-        rest.items.iter().map(BoardCard::wiid).collect::<Vec<_>>(),
+        rest.items.iter().map(|(c, _)| c.wiid()).collect::<Vec<_>>(),
         [wiids[1]]
     );
     assert_eq!(rest.next, None);

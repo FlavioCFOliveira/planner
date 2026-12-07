@@ -21,7 +21,7 @@ use planner_business_contracts::services::registry::IServices;
 use planner_business_contracts::services::work_items::IWorkItemService;
 
 use super::convert;
-use super::extract::{Api, ApiJson, ApiPath, ApiQuery, ApiResult, Created, NO_CONTENT};
+use super::extract::{Api, ApiJson, ApiMultiQuery, ApiPath, ApiResult, Created, NO_CONTENT};
 
 /// The routes of this module, relative to `/api/v1`.
 pub fn routes<S: IServices>() -> Router<Arc<S>> {
@@ -54,17 +54,20 @@ pub fn routes<S: IServices>() -> Router<Arc<S>> {
         )
 }
 
-/// `GET /projects/{p}/workitems` (`sprint`, `release`, `parent`, `after`, `limit`, `order`)
-/// (FR-VIEW-002, FR-VIEW-006).
+/// `GET /projects/{p}/workitems` (`sprint`, `release`, `parent`, `kind` repeatable, `title`,
+/// `state`, `after`, `limit`, `order`) (FR-VIEW-002, FR-VIEW-006, FR-VIEW-028…033; W10).
 async fn list_work_items<S: IServices>(
     api: Api<S>,
     ApiPath(project): ApiPath<String>,
-    ApiQuery(query): ApiQuery<WorkItemListQuery>,
+    ApiMultiQuery(query): ApiMultiQuery<WorkItemListQuery>,
 ) -> ApiResult<Json<WorkItemListResponse>> {
     let input = WorkItemListInput {
         sprint: query.sprint,
         release: query.release,
         parent: query.parent,
+        kinds: query.kind,
+        title: query.title,
+        state: query.state,
         page: PageInput {
             after: query.after,
             limit: query.limit,

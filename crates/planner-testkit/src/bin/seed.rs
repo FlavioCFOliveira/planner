@@ -5,7 +5,7 @@
 //! environment (`PLANNER_DB_*`, `PLANNER_LISTEN_ADDR`, `PLANNER_PUBLIC_URL`):
 //!
 //! 1. inserts the users (one administrator among them), a session of that administrator and
-//!    one token per user;
+//!    one setup token per user, which needs no refresh during the run (T11);
 //! 2. creates the projects through the running server, `POST /admin/projects` with that
 //!    session (cookie, `X-CSRF-Token`, `Origin`), so the server provisions their databases;
 //! 3. inserts the volume rows (Work Items, comments, project audit entries and the Sprints,
@@ -17,8 +17,8 @@
 //! a manifest (JSON, holding the token secrets) that `perf/load.js` reads.
 //!
 //! Project roles: non-administrator user `n` (0-based) owns every project `j` with
-//! `j % owner-groups == n % owner-groups`, and its token holds `read+write` on exactly those
-//! projects. With at most `owner-groups` k6 virtual users, each using the token of user `n` =
+//! `j % owner-groups == n % owner-groups`; its token carries no grant and has the user's role in
+//! exactly those projects (FR-AUTH-008). With at most `owner-groups` k6 virtual users, each using the token of user `n` =
 //! its own index, no two virtual users act on the same project, so the Sprint activation of one
 //! never meets the active Sprint of another (FR-SPR-008).
 
@@ -30,7 +30,7 @@ use std::time::Instant;
 
 use clap::Parser;
 use planner_testkit::fixtures::{
-    Fixtures, GrantLevel, NewSession, NewToken, NewUser, SessionFixture, TokenFixture,
+    Fixtures, NewSession, NewToken, NewUser, SessionFixture, TokenFixture,
 };
 use sqlx::mysql::{MySqlConnectOptions, MySqlSslMode};
 use sqlx::{AssertSqlSafe, ConnectOptions as _, Connection as _, MySqlConnection};
@@ -141,7 +141,7 @@ struct Args {
     /// lowercase letter first, then lowercase letters and digits.
     #[arg(long, default_value = "perf")]
     prefix: String,
-    /// Validity of the seeded tokens, in days from now.
+    /// Validity of the seeded setup tokens, in days from now.
     #[arg(long, default_value_t = 30)]
     token_days: u32,
     /// Where the manifest for `perf/load.js` is written (it holds the token secrets).
@@ -233,27 +233,26 @@ async fn run(args: Args) -> Result<()> {
     }
     println!("projects: {} created through {server_url}", projects.len());
 
-    // Step 1 (end): tokens, whose grants name the projects.
+    // Step 1 (end): one setup token per user (T11). A token carries no grant: the projects a
+    // virtual user writes are those its user owns (FR-AUTH-008).
     let expires = i64::from(args.token_days) * 86_400;
-    let mut admin_token = NewToken::new(admin);
-    admin_token.expires_offset_secs = expires;
-    for (id, _, _) in &projects {
-        admin_token = admin_token.grant(*id, GrantLevel::ReadWrite);
-    }
-    let admin_token = fx.insert_token(&admin_token).await;
+    let setup = |user: u32| {
+        let mut token = NewToken::setup(user);
+        token.access_expires_offset_secs = expires;
+        token.expires_offset_secs = expires;
+        token
+    };
+    let admin_token = fx.insert_token(&setup(admin)).await;
     let mut tokens: Vec<(u32, TokenFixture, Vec<usize>)> = Vec::with_capacity(users.len());
     for (n, user) in users.iter().enumerate() {
         let group = u32::try_from(n)? % args.owner_groups;
-        let mut token = NewToken::new(*user);
-        token.expires_offset_secs = expires;
         let mut owned = Vec::new();
-        for (index, (id, _, _)) in projects.iter().enumerate() {
+        for index in 0..projects.len() {
             if u32::try_from(index)? % args.owner_groups == group {
-                token = token.grant(*id, GrantLevel::ReadWrite);
                 owned.push(index);
             }
         }
-        tokens.push((*user, fx.insert_token(&token).await, owned));
+        tokens.push((*user, fx.insert_token(&setup(*user)).await, owned));
     }
     fx.close().await;
     println!("tokens: {}", tokens.len() + 1);

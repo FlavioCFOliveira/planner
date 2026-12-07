@@ -1,9 +1,10 @@
 //! Scheduler of the periodic tasks (architecture.md, Periodic tasks; security.md SE5).
 //!
-//! Every hour: the Maintenance unit's session purge and photo sweep, then `retain_recent` on
-//! the P2 buckets. The first run is startup step 7, done by `IMaintenanceService::startup`, so
-//! the first tick of this scheduler is one period after it starts. A failed part is logged and
-//! the next run retries it: every part is idempotent.
+//! Every hour: the Maintenance unit's session purge, login code and refresh credential purge
+//! and photo sweep, then `retain_recent` on the P2 buckets. The first run is startup step 7,
+//! done by `IMaintenanceService::startup`, so the first tick of this scheduler is one period
+//! after it starts. A failed part is logged and the next run retries it: every part is
+//! idempotent.
 
 use std::convert::Infallible;
 use std::time::Duration;
@@ -31,6 +32,14 @@ async fn run_once<M: IMaintenanceService>(maintenance: &M, limits: &RateLimits) 
     if let Err(error) = maintenance.purge_sessions().await {
         tracing::error!(
             part = "session_purge",
+            code = error.code().as_str(),
+            detail = error.detail(),
+            "periodic task part failed"
+        );
+    }
+    if let Err(error) = maintenance.purge_login_credentials().await {
+        tracing::error!(
+            part = "login_credential_purge",
             code = error.code().as_str(),
             detail = error.detail(),
             "periodic task part failed"

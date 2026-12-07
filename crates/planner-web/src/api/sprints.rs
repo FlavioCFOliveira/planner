@@ -6,9 +6,12 @@ use std::sync::Arc;
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use planner_api_types::dto::{Sprint, SprintCreateRequest, SprintListResponse, SprintPatchRequest};
+use planner_api_types::dto::{
+    BulkAssignmentRequest, BulkAssignmentResponse, Sprint, SprintCreateRequest, SprintListResponse,
+    SprintPatchRequest,
+};
 use planner_api_types::pagination::PageQuery;
-use planner_business_contracts::dto::{NewSprintInput, SprintPatch};
+use planner_business_contracts::dto::{BulkAssignmentInput, NewSprintInput, SprintPatch};
 use planner_business_contracts::services::registry::IServices;
 use planner_business_contracts::services::sprints::ISprintService;
 
@@ -18,6 +21,8 @@ use super::extract::{Api, ApiJson, ApiPath, ApiQuery, ApiResult, Created, NO_CON
 /// The routes of this module, relative to `/api/v1`.
 pub fn routes<S: IServices>() -> Router<Arc<S>> {
     Router::new()
+        .route("/projects/{p}/sprints/{id}/assign", post(assign::<S>))
+        .route("/projects/{p}/sprints/{id}/unassign", post(unassign::<S>))
         .route(
             "/projects/{p}/sprints",
             get(list_sprints::<S>).post(create_sprint::<S>),
@@ -150,4 +155,38 @@ async fn close_sprint<S: IServices>(
         .await
         .map_err(api.refused())?;
     Ok(Json(convert::sprint(&sprint)))
+}
+
+/// `POST /projects/{p}/sprints/{id}/assign` (`{"wiids": [...]}`): the bulk assignment, 200
+/// `{"changed", "unchanged"}` (FR-SPR-025…029; W11).
+async fn assign<S: IServices>(
+    api: Api<S>,
+    ApiPath((project, id)): ApiPath<(String, u16)>,
+    ApiJson(body): ApiJson<BulkAssignmentRequest>,
+) -> ApiResult<Json<BulkAssignmentResponse>> {
+    let input = BulkAssignmentInput { wiids: body.wiids };
+    let result = api
+        .services
+        .sprints()
+        .assign(&api.caller, &project, id, &input)
+        .await
+        .map_err(api.refused())?;
+    Ok(Json(convert::bulk_result(&result)))
+}
+
+/// `POST /projects/{p}/sprints/{id}/unassign` (`{"wiids": [...]}`): the bulk unassignment,
+/// 200 `{"changed", "unchanged"}` (FR-SPR-025…029; W11).
+async fn unassign<S: IServices>(
+    api: Api<S>,
+    ApiPath((project, id)): ApiPath<(String, u16)>,
+    ApiJson(body): ApiJson<BulkAssignmentRequest>,
+) -> ApiResult<Json<BulkAssignmentResponse>> {
+    let input = BulkAssignmentInput { wiids: body.wiids };
+    let result = api
+        .services
+        .sprints()
+        .unassign(&api.caller, &project, id, &input)
+        .await
+        .map_err(api.refused())?;
+    Ok(Json(convert::bulk_result(&result)))
 }

@@ -31,6 +31,7 @@ use planner_domain::values::{LongText, ProjectName, optional_text};
 use crate::internal::actor;
 use crate::internal::audit_writer::AuditWriter;
 use crate::internal::calls;
+use crate::internal::changes;
 use crate::internal::clock::IClock;
 use crate::internal::input::{Fields, MAX_LIMIT, name_page_request, project_path};
 use crate::internal::permission::{
@@ -248,7 +249,7 @@ where
                         audit.central(AuditAction::Create, PlatformAuditEntity::Role, role.get());
                     }
                     audit
-                        .finish(clock)
+                        .finish(clock)?
                         .write_central::<B, R::AuditLog>(&mut tx, central.audit_log())
                         .await?;
                     Ok(project)
@@ -260,9 +261,8 @@ where
     }
 
     /// Step 1 of the deletion (data-integrity-and-concurrency.md, Project deletion): X on the
-    /// `projects` row, state `deleting`, and the central entries `delete` `project`, `delete`
-    /// `role` per role and `modify` `token` per token with a grant on the project (FR-AUD-013,
-    /// FR-AUD-014). Returns the project id.
+    /// `projects` row, state `deleting`, and the central entries `delete` `project` and `delete`
+    /// `role` per role (FR-AUD-013, FR-AUD-014); tokens are unaffected. Returns the project id.
     async fn start_deletion(
         &self,
         caller: &Caller,
@@ -313,17 +313,6 @@ where
                         LockMode::Shared,
                     )
                     .await?;
-                    // Grants are fixed at issue and removed only by this deletion, which holds
-                    // X on the `projects` row (data-integrity-and-concurrency.md). Read with a
-                    // locking read: the snapshot opened by the name lookup predates the wait
-                    // for that lock, during which a token issue may commit a grant (L7).
-                    let tokens = calls::lock_tokens_on_project::<B, R::TokenGrants>(
-                        central.token_grants(),
-                        &mut tx,
-                        project.id,
-                        LockMode::Shared,
-                    )
-                    .await?;
                     let mut audit = AuditWriter::for_caller(caller);
                     audit.central(
                         AuditAction::Delete,
@@ -337,11 +326,8 @@ where
                             role.id.get(),
                         );
                     }
-                    for token in &tokens {
-                        audit.central(AuditAction::Modify, PlatformAuditEntity::Token, token.get());
-                    }
                     audit
-                        .finish(clock)
+                        .finish(clock)?
                         .write_central::<B, R::AuditLog>(&mut tx, central.audit_log())
                         .await?;
                     Ok(project.id)
@@ -352,8 +338,8 @@ where
             .await
     }
 
-    /// Step 3 of the deletion: deletes the `projects` row; the foreign keys cascade its roles
-    /// and token grants (FR-AUTH-020).
+    /// Step 3 of the deletion: deletes the `projects` row; the foreign key cascades its roles.
+    /// Tokens are unaffected: they carry no grant (FR-AUTH-008).
     async fn finish_deletion(&self, id: ProjectId) -> Result<(), BusinessError> {
         let central = &*self.central;
         TxRunner::<B, D>::new(&*self.source)
@@ -416,8 +402,8 @@ where
 
 /// Every active project `caller` can read, with the caller's role, in ascending id
 /// (security.md, Authorisation): for an administrator every project, otherwise those where
-/// the caller holds a role; for a token, further limited to its grants (FR-PRJ-001,
-/// FR-ACC-006, FR-ACC-007, FR-AUTH-008, FR-AUTH-022). `user` is the caller's `users` row.
+/// the caller holds a role; for a token, those where its user holds a role, administrators
+/// included (FR-PRJ-001, FR-PRJ-011, FR-ACC-006, FR-ACC-007, FR-AUTH-008, FR-AUTH-046). `user` is the caller's `users` row.
 pub(crate) async fn readable_projects<B, R>(
     central: &R,
     caller: &Caller,
@@ -439,13 +425,7 @@ where
             let kind = if caller.is_session() {
                 CallerKind::Session
             } else {
-                CallerKind::Token {
-                    grant: caller
-                        .grants()
-                        .iter()
-                        .find(|g| g.project == project.id)
-                        .map(|g| g.level),
-                }
+                CallerKind::Token
             };
             effective_permission(kind, user.is_admin(), role)
                 .can_read()
@@ -679,17 +659,18 @@ where
                         );
                     };
                     if let Some(desc) = desc {
+                        let before = current.clone();
                         current.desc.clone_from(desc);
                         project_settings::update::<B, S>(settings, &mut tx, name, &current).await?;
                         // FR-AUD-015: project log only, `entityid` the central project id.
                         let mut audit = AuditWriter::for_caller(caller);
-                        audit.project(
-                            AuditAction::Modify,
+                        audit.project_modify(
                             ProjectAuditEntity::Project,
                             u32::from(grant.project.id.get()),
+                            changes::project_settings(&before, &current),
                         );
                         audit
-                            .finish(clock)
+                            .finish(clock)?
                             .write_project::<B, A>(&mut tx, audit_log, name)
                             .await?;
                     }
@@ -718,7 +699,7 @@ where
         // back.
         let id = self.reserve(caller, &name, &owners).await?;
         self.provisioner
-            .create(&name, self.clock.now())
+            .create(&name, self.clock.now().to_whole_seconds())
             .await
             .map_err(|e| {
                 tracing::error!(project = name.as_str(), error = %e, "project provisioning failed");

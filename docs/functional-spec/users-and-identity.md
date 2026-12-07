@@ -1,7 +1,7 @@
 ---
 title: Users and identity
 status: draft
-last-reviewed: 2026-12-02
+last-reviewed: 2026-12-04
 related: [actors-and-roles.md, cli-authentication.md, multi-project.md]
 ---
 
@@ -48,7 +48,7 @@ planner delegates registration and login to an external Identity Provider and ke
 - FR-IDN-020: IF a request would deactivate the last active (not deactivated) platform administrator, THEN the system SHALL refuse it.
 - FR-IDN-012: WHEN a user is deactivated, the system SHALL revoke all of the user's tokens and remove all of the user's project roles. A later request with one of those tokens SHALL be rejected because the token is revoked, not because the user is deactivated: checks on the token come before checks on its user (FR-AUTH-029 in [cli-authentication.md](cli-authentication.md#device-binding)).
 - FR-IDN-013: WHEN a user is deactivated, the comments and audit log entries attributed to the user SHALL remain attributed to the user.
-- FR-IDN-014: WHILE a user is deactivated, the system SHALL NOT allow the user to log in to the WEBSITE or to issue tokens.
+- FR-IDN-014: WHILE a user is deactivated, the system SHALL NOT allow the user to log in to the WEBSITE or to obtain tokens by logging in from the CLI (FR-AUTH-036).
 - FR-IDN-015: The system SHALL allow a platform administrator to reactivate a deactivated user.
 - FR-IDN-029: IF a request would reactivate a user who is active (not deactivated), THEN the system SHALL refuse it.
 - FR-IDN-016: WHEN a user is reactivated, the system SHALL NOT restore the user's previous project roles or tokens.

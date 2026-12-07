@@ -20,6 +20,7 @@ use planner_domain::ids::{CommentId, UserId};
 use planner_domain::values::{LongText, ProjectName};
 
 use crate::internal::audit_writer::AuditWriter;
+use crate::internal::changes;
 use crate::internal::clock::IClock;
 use crate::internal::input::{Fields, page_request, project_path};
 use crate::internal::outputs::user_ref;
@@ -194,7 +195,7 @@ where
 {
     // The rights depend on the authorship, known after the comment is read: the check runs
     // with `read`, then the comment rights decide (`allows_comment_change` includes
-    // `read+write`, FR-AUTH-018).
+    // the write level of the role, FR-AUTH-008).
     let grant = check_write::<B, R, C>(&mut *tx, central, clock, caller, name, Need::Read).await?;
     let mut comment = comments::get_locked::<B, P::Comments>(
         repositories.comments(),
@@ -208,18 +209,20 @@ where
     grant
         .permission
         .require_comment_change(comment.author() == caller.user())?;
-    let now = clock.now();
+    let instant = clock.now();
+    let now = instant.to_whole_seconds();
     let mut audit = AuditWriter::for_caller(caller);
     let kept = match change {
         Change::Edit(None) => Some(comment),
         Change::Edit(Some(text)) => {
+            let before = comment.clone();
             comment.edit(text.clone(), now);
             comments::update::<B, P::Comments>(repositories.comments(), &mut *tx, name, &comment)
                 .await?;
-            audit.project(
-                AuditAction::Modify,
+            audit.project_modify(
                 ProjectAuditEntity::Comment,
                 comment.id.get(),
+                changes::comment(&before, &comment),
             );
             Some(comment)
         }
@@ -231,7 +234,7 @@ where
         }
     };
     audit
-        .finish_at(now)
+        .finish_at(instant)?
         .write_project::<B, P::AuditLog>(&mut *tx, repositories.audit_log(), name)
         .await?;
     Ok(kept.map(|c| (c, grant.permission)))
@@ -338,7 +341,8 @@ where
                     .await?
                     .ok_or_else(work_item_not_found)?;
                     // FR-CMT-004, FR-CMT-011: the author is the acting user, `createddt` now.
-                    let now = clock.now();
+                    let instant = clock.now();
+                    let now = instant.to_whole_seconds();
                     let new = NewComment::new(wiid, kind, text.clone(), caller.user(), now);
                     let id = comments::create::<B, P::Comments>(
                         repositories.comments(),
@@ -350,7 +354,7 @@ where
                     let mut audit = AuditWriter::for_caller(caller);
                     audit.project(AuditAction::Create, ProjectAuditEntity::Comment, id.get());
                     audit
-                        .finish_at(now)
+                        .finish_at(instant)?
                         .write_project::<B, P::AuditLog>(&mut tx, repositories.audit_log(), name)
                         .await?;
                     let comment = Comment::restore(

@@ -2,18 +2,17 @@
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    CallerContext, PageInput, ResultPage, TokenIssueChoices, TokenIssueInput, TokenView,
+    AuthorizeInput, AuthorizeOutcome, CallerContext, CodeExchangeInput, ConsentOutcome,
+    IssuedToken, MeView, PageInput, RefreshInput, ResultPage, TokenView,
 };
 use planner_business_contracts::error::BusinessError;
 use planner_business_contracts::services::authentication::IAuthenticationService;
 use planner_domain::ids::TokenId;
-use planner_domain::values::TokenSecret;
 
 use super::fake_service;
 
 fake_service! {
-    /// The fake [`IAuthenticationService`] (module [`crate::services`]). `TokenSecret` is not
-    /// `Clone`: a default for `issue_token` is set with [`super::FakeMethod::set_default_with`].
+    /// The fake [`IAuthenticationService`] (module [`crate::services`]).
     FakeAuthenticationService: IAuthenticationService {
         fn authenticate_session(
             session_cookie: Option<&str> => Option<String>,
@@ -31,11 +30,18 @@ fake_service! {
             caller: &Caller => Caller,
             page: &PageInput<u32> => PageInput<u32>,
         ) -> ResultPage<TokenView, TokenId>;
-        fn token_issue_choices(caller: &Caller => Caller) -> TokenIssueChoices;
-        fn issue_token(
-            caller: &Caller => Caller,
-            input: &TokenIssueInput => TokenIssueInput,
-        ) -> TokenSecret;
         fn revoke_token(caller: &Caller => Caller, token_id: u32 => u32) -> TokenView;
+        fn authorize(
+            caller: &Caller => Caller,
+            input: &AuthorizeInput => AuthorizeInput,
+        ) -> AuthorizeOutcome;
+        fn consent(
+            caller: &Caller => Caller,
+            input: &AuthorizeInput => AuthorizeInput,
+        ) -> ConsentOutcome;
+        fn exchange_code(input: &CodeExchangeInput => CodeExchangeInput) -> IssuedToken;
+        fn refresh(input: &RefreshInput => RefreshInput) -> IssuedToken;
+        fn me(caller: &Caller => Caller) -> MeView;
+        fn revoke_own_token(caller: &Caller => Caller) -> ();
     }
 }

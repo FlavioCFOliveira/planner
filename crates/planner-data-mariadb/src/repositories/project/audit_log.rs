@@ -14,12 +14,13 @@ use sqlx::AssertSqlSafe;
 use super::mapping::{self, Tx, run};
 use crate::backend::MariaDb;
 use crate::pool::RuntimePool;
+use crate::repositories::audit_changes;
 use crate::repositories::base::project::audit_log as base;
 use crate::repositories::base::project_database;
 
 const TABLE: &str = "audit_log";
 
-/// Rows per `INSERT` of `create_many`: 6 parameters per row stay far below the 65,535
+/// Rows per `INSERT` of `create_many`: 7 parameters per row stay far below the 65,535
 /// placeholders of one prepared statement. An operation's entries fit one statement.
 const CHUNK: usize = 1_000;
 
@@ -37,17 +38,25 @@ impl ProjectAuditLogRepository {
     }
 }
 
+/// The entry stored in `row` (LA8, DM4); `changes` NULL is `None` (TOQ-051).
 fn entity(row: &base::Row) -> Result<AuditEntry<ProjectAuditEntity>, DataError> {
+    let entity = ProjectAuditEntity::from_db_str(&row.entity)
+        .ok_or_else(|| mapping::unknown_literal(TABLE, "entity", &row.entity))?;
+    let changes = row
+        .changes
+        .as_deref()
+        .map(|text| audit_changes::from_json(TABLE, entity, text))
+        .transpose()?;
     Ok(AuditEntry::restore(
         AuditEntryId::new(row.id),
-        mapping::datetime(TABLE, row.createddt)?,
+        mapping::datetime_ms(TABLE, row.createddt)?,
         UserId::new(row.user_id).map_err(mapping::corrupt)?,
         DeviceId::new(&row.deviceid).map_err(mapping::corrupt)?,
         AuditAction::from_db_str(&row.action)
             .ok_or_else(|| mapping::unknown_literal(TABLE, "action", &row.action))?,
-        ProjectAuditEntity::from_db_str(&row.entity)
-            .ok_or_else(|| mapping::unknown_literal(TABLE, "entity", &row.entity))?,
+        entity,
         row.entityid,
+        changes,
     ))
 }
 
@@ -55,7 +64,11 @@ const fn key(id: AuditEntryId) -> base::Key {
     base::Key { id: id.get() }
 }
 
-fn new_row(new: &NewAuditEntry<ProjectAuditEntity>) -> base::NewRef<'_> {
+/// The row of `new`, to insert, its `changes` given as their JSON text.
+fn new_row<'a>(
+    new: &'a NewAuditEntry<ProjectAuditEntity>,
+    changes: Option<&'a str>,
+) -> base::NewRef<'a> {
     base::NewRef {
         createddt: new.createddt().get(),
         user_id: new.user().get(),
@@ -63,7 +76,13 @@ fn new_row(new: &NewAuditEntry<ProjectAuditEntity>) -> base::NewRef<'_> {
         action: new.action().as_db_str(),
         entity: new.entity().as_db_str(),
         entityid: new.entityid(),
+        changes,
     }
+}
+
+/// The JSON text of the `changes` of `new` (D31).
+fn changes_json(new: &NewAuditEntry<ProjectAuditEntity>) -> Option<String> {
+    new.changes().map(audit_changes::to_json)
 }
 
 impl IRepository for ProjectAuditLogRepository {
@@ -144,7 +163,8 @@ impl ICreateRepository<MariaDb> for ProjectAuditLogRepository {
         scope: &ProjectName,
         new: &NewAuditEntry<ProjectAuditEntity>,
     ) -> Result<AuditEntryId, DataError> {
-        let id = base::create(tx, &self.pool, scope, &new_row(new)).await?;
+        let changes = changes_json(new);
+        let id = base::create(tx, &self.pool, scope, &new_row(new, changes.as_deref())).await?;
         Ok(AuditEntryId::new(id))
     }
 }
@@ -156,17 +176,22 @@ impl IProjectAuditLogRepository<MariaDb> for ProjectAuditLogRepository {
         project: &ProjectName,
         entries: &[NewAuditEntry<ProjectAuditEntity>],
     ) -> Result<(), DataError> {
-        let rows: Vec<base::NewRef<'_>> = entries.iter().map(new_row).collect();
+        let changes: Vec<Option<String>> = entries.iter().map(changes_json).collect();
+        let rows: Vec<base::NewRef<'_>> = entries
+            .iter()
+            .zip(&changes)
+            .map(|(new, changes)| new_row(new, changes.as_deref()))
+            .collect();
         // Every row is validated before the first statement (R7), so a refusal inserts nothing.
         rows.iter().try_for_each(base::NewRef::validate)?;
         let db = project_database(project);
         // One multi-row `INSERT` (L5); project SQL is built at runtime (DA3), so the `VALUES`
         // list has one group per entry, inserted (and numbered) in slice order.
         for chunk in rows.chunks(CHUNK) {
-            let values = vec!["(?, ?, ?, ?, ?, ?)"; chunk.len()].join(", ");
+            let values = vec!["(?, ?, ?, ?, ?, ?, ?)"; chunk.len()].join(", ");
             let mut query = sqlx::query(AssertSqlSafe(format!(
                 "INSERT INTO {db}.`audit_log` \
-                 (`createddt`, `user_id`, `deviceid`, `action`, `entity`, `entityid`) \
+                 (`createddt`, `user_id`, `deviceid`, `action`, `entity`, `entityid`, `changes`) \
                  VALUES {values}"
             )));
             for row in chunk {
@@ -176,7 +201,8 @@ impl IProjectAuditLogRepository<MariaDb> for ProjectAuditLogRepository {
                     .bind(row.deviceid)
                     .bind(row.action)
                     .bind(row.entity)
-                    .bind(row.entityid);
+                    .bind(row.entityid)
+                    .bind(row.changes);
             }
             run!(query, execute, tx.as_deref_mut(), self.pool, insert "audit_log")?;
         }

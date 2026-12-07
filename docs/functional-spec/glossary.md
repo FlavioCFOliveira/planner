@@ -1,13 +1,17 @@
 ---
 title: Glossary
 status: draft
-last-reviewed: 2026-12-03
+last-reviewed: 2026-12-07
 related: [README.md]
 ---
 
 # Glossary
 
 Terms are listed alphabetically. Each term is used with this meaning throughout the specification.
+
+### Access credential
+
+The part of a token that the CLI presents with every request to the WEB API: valid for 8 hours in a login token, and for 365 days in a setup token, which has no other credential. See [cli-authentication.md](cli-authentication.md#tokens-and-credentials).
 
 ### AI agent
 
@@ -25,6 +29,10 @@ The many-to-many relationship by which an open Issue prevents another Work Item,
 
 See Kanban board.
 
+### Bulk assignment
+
+A single, all-or-nothing operation that assigns several Work Items to one Sprint or one Release, or unassigns them from it, offered through the WEB API and the CLI only. See [sprints.md](sprints.md#bulk-assignment) and [releases.md](releases.md#bulk-assignment).
+
 ### Card
 
 The representation of a Work Item on a Kanban board.
@@ -32,6 +40,10 @@ The representation of a Work Item on a Kanban board.
 ### Central database
 
 The database named `planner` that orchestrates the platform: projects, users, per-project permissions and the platform audit log. See [multi-project.md](multi-project.md).
+
+### Change details
+
+The `changes` of an audit log entry with `action` `modify`: the fields the operation changed, each with its previous and new value, or by name only for a long-text field. See [audit-log.md](audit-log.md#change-details).
 
 ### Child
 
@@ -52,6 +64,10 @@ An entry in a project's work log, belonging to exactly one Work Item and having 
 ### Comment type
 
 The classification of a comment, for example `DECISION` or `PROGRESS`. See [comments.md](comments.md#comment-types).
+
+### Consent page
+
+The WEBSITE page on which a signed-in user authorises, or refuses, a login from the CLI or another WEB API client; it shows the `DEVICE-ID` of the requesting device. See [cli-authentication.md](cli-authentication.md#login).
 
 ### Current project
 
@@ -109,6 +125,14 @@ A project page that shows one entity of the project designated by its identifier
 
 A project view that arranges Work Items in columns, behaving like GitLab issue boards. See [kanban-boards.md](kanban-boards.md).
 
+### Login code
+
+The value the WEBSITE displays, with a means to copy it, after the user authorises a login whose authorisation is not handed back automatically. It combines the code with the identification of the login it answers; it completes at most one login and is valid for 10 minutes. The user pastes it on the standard input of `planner auth login`, or gives it to a separate invocation of the CLI. See [cli-authentication.md](cli-authentication.md#login).
+
+### Long-text field
+
+A field whose value an audit log entry does not record, only its name, when it changes; the list is in FR-AUD-019. See [audit-log.md](audit-log.md#change-details).
+
 ### Open
 
 The state of a Work Item whose `closeddt` is empty.
@@ -149,6 +173,10 @@ The database of one project, named `planner_<project>`.
 
 The WEBSITE control, present on every page shown to a logged-in user, that shows the current project and lets the user move to another project of their project list. See [multi-project.md](multi-project.md#project-list-current-project-and-switcher).
 
+### Refresh credential
+
+The part of a token that the CLI presents, on its own, to obtain a new access credential. Each refresh replaces it; it expires after 30 days without use. See [cli-authentication.md](cli-authentication.md#tokens-and-credentials).
+
 ### Refactoring
 
 A Work Item type: internal work to improve code quality, performance or architecture without changing user-visible behaviour (technical debt).
@@ -173,6 +201,10 @@ A fixed set of permissions a user holds in a project: `owner`, `member` or `view
 
 A tag with a name and a sub-value, written `name::value`.
 
+### Setup token
+
+A token of kind `setup-token`, created by `planner auth setup-token` through the same browser login as a login token, for continuous integration and other automation. It is a single access credential valid for 365 days, with no refresh credential, bound to a `DEVICE-ID` generated for it alone, shown once with that `DEVICE-ID`, and supplied to the CLI with it through environment variables. See [cli-authentication.md](cli-authentication.md#setup-tokens).
+
 ### Simple tag
 
 A tag with a name only.
@@ -195,7 +227,7 @@ A Work Item type: the technical breakdown of a User Story, Defect, Refactoring o
 
 ### Token
 
-A credential issued on the WEBSITE that lets the CLI act on behalf of a user, bound to one `DEVICE-ID`. See [cli-authentication.md](cli-authentication.md).
+The authorisation that a user's login from the CLI, or from another WEB API client, creates for one device, bound to its `DEVICE-ID`. It is of one of two kinds: a login token, created by `planner auth login` and made of an access credential and a refresh credential, or a setup token. Either kind gives exactly the user's access in every project where the user holds a role, at the time of each request. Tokens are created only through the CLI's browser login, and are listed and revoked on the WEBSITE. See [cli-authentication.md](cli-authentication.md).
 
 ### UTC
 

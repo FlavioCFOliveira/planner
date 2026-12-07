@@ -30,11 +30,12 @@ macro_rules! run {
 }
 
 mod audit_log;
+mod auth_codes;
 mod mapping;
 mod project_roles;
 mod projects;
+mod refresh_credentials;
 mod sessions;
-mod token_grants;
 mod tokens;
 mod users;
 
@@ -48,9 +49,10 @@ fn reborrow<'a, 'c>(tx: &'a mut Option<&mut Tx<'c>>) -> Option<&'a mut Tx<'c>> {
 }
 
 pub use audit_log::CentralAuditLogRepository;
+pub use auth_codes::AuthCodeRepository;
 pub use project_roles::ProjectRoleRepository;
 pub use projects::ProjectRepository;
+pub use refresh_credentials::RefreshCredentialRepository;
 pub use sessions::SessionRepository;
-pub use token_grants::TokenGrantRepository;
 pub use tokens::TokenRepository;
 pub use users::UserRepository;

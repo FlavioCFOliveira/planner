@@ -5,7 +5,10 @@
 use planner_domain::ids::SprintId;
 
 use crate::caller::Caller;
-use crate::dto::{NewSprintInput, PageInput, ResultPage, SprintPatch, SprintView};
+use crate::dto::{
+    BulkAssignmentInput, BulkAssignmentResult, NewSprintInput, PageInput, ResultPage, SprintPatch,
+    SprintView,
+};
 use crate::error::BusinessError;
 
 /// The sprints unit (layered-architecture.md, Business units).
@@ -75,4 +78,25 @@ pub trait ISprintService: Send + Sync {
         project: &str,
         id: u16,
     ) -> impl Future<Output = Result<SprintView, BusinessError>> + Send;
+
+    /// Assigns several Work Items to the Sprint in one all-or-nothing operation; one already in
+    /// it is accepted unchanged (FR-SPR-025, FR-SPR-027…029; web-api.md Bulk assignment). A
+    /// refusal is `SPR_BULK_REFUSED` with `failures`. `POST /projects/{p}/sprints/{id}/assign`.
+    fn assign(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u16,
+        input: &BulkAssignmentInput,
+    ) -> impl Future<Output = Result<BulkAssignmentResult, BusinessError>> + Send;
+
+    /// Unassigns several Work Items from the Sprint in one all-or-nothing operation; each must
+    /// be assigned to it (FR-SPR-026…029). `POST /projects/{p}/sprints/{id}/unassign`.
+    fn unassign(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u16,
+        input: &BulkAssignmentInput,
+    ) -> impl Future<Output = Result<BulkAssignmentResult, BusinessError>> + Send;
 }

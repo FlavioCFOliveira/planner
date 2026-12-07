@@ -448,40 +448,6 @@ fn is_whatwg_email(text: &str) -> bool {
         && domain.as_bytes().split(|b| *b == b'.').all(is_label)
 }
 
-/// Token expiry in whole days: 1–365, default 30 (FR-AUTH-002, FR-AUTH-003).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct ExpiryDays(u16);
-
-impl ExpiryDays {
-    /// The default expiry, 30 days (FR-AUTH-002).
-    pub const DEFAULT: Self = Self(30);
-
-    /// Checks 1–365 days (FR-AUTH-003).
-    pub const fn new(days: u16) -> Result<Self, ValueError> {
-        if days >= 1 && days <= 365 {
-            Ok(Self(days))
-        } else {
-            Err(ValueError::new(
-                "ExpiryDays",
-                ValueRule::OutOfRange,
-                "FR-AUTH-002, FR-AUTH-003",
-            ))
-        }
-    }
-
-    /// The number of days (1–365).
-    #[must_use]
-    pub const fn get(self) -> u16 {
-        self.0
-    }
-}
-
-impl Default for ExpiryDays {
-    fn default() -> Self {
-        Self::DEFAULT
-    }
-}
-
 text_value!(
     /// OIDC `sub` of the single configured issuer: 1–255 characters, each in 0x20–0x7E
     /// (printable ASCII and space), with no space as first or last character (FR-IDN-001,
@@ -550,8 +516,9 @@ bytes_value!(
     16
 );
 bytes_value!(
-    /// SHA-256 of a token secret (FR-AUTH-001, NFR-SEC-001); `tokens.secret_hash`.
-    TokenSecretHash,
+    /// SHA-256 of a CLI credential (NFR-SEC-001, security.md SE4): `tokens.access_hash`,
+    /// `refresh_credentials.secret_hash`, `auth_codes.code_hash`.
+    CredentialHash,
     32
 );
 bytes_value!(
@@ -561,48 +528,361 @@ bytes_value!(
     32
 );
 
-/// A CLI token secret: `^plnr_[A-Za-z0-9_-]{43}$` (security.md SE4, CLI tokens). Exists only in
-/// memory, at issue and per request; never stored. `Debug` is redacted.
-pub struct TokenSecret(String);
+/// The type of a CLI credential, named by its prefix (security.md SE4, Credentials).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CredentialKind {
+    /// The access credential of a `login` token: `plnr_at_`.
+    Access,
+    /// A refresh credential: `plnr_rt_`.
+    Refresh,
+    /// A setup token: `plnr_st_`.
+    Setup,
+    /// A login code: `plnr_ac_`.
+    LoginCode,
+}
 
-impl TokenSecret {
-    /// Trims `input` and checks `^plnr_[A-Za-z0-9_-]{43}$`.
+impl CredentialKind {
+    /// Every kind, in declaration order.
+    pub const ALL: [Self; 4] = [Self::Access, Self::Refresh, Self::Setup, Self::LoginCode];
+
+    /// The prefix of a credential of this kind (security.md SE4).
+    #[must_use]
+    pub const fn prefix(self) -> &'static str {
+        match self {
+            Self::Access => "plnr_at_",
+            Self::Refresh => "plnr_rt_",
+            Self::Setup => "plnr_st_",
+            Self::LoginCode => "plnr_ac_",
+        }
+    }
+}
+
+/// A CLI credential: `^plnr_(at|rt|st|ac)_[A-Za-z0-9_-]{43}$`, the prefix naming its kind
+/// (security.md SE4, Credentials). Exists only in memory, at issue and per request; only its
+/// SHA-256 is stored ([`CredentialHash`]). `Debug` is redacted.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Credential {
+    kind: CredentialKind,
+    text: String,
+}
+
+impl Credential {
+    /// The number of base64url characters after the prefix: 32 bytes without padding.
+    pub const BODY_LEN: usize = 43;
+
+    /// Trims `input` (FR-PLT-006) and checks the form of one of the four kinds.
     pub fn new(input: &str) -> Result<Self, ValueError> {
-        const REQUIREMENT: &str = "SE4";
         let text = input.trim();
         if text.is_empty() {
             return Err(ValueError::new(
-                "TokenSecret",
+                "Credential",
                 ValueRule::Missing,
                 "FR-PLT-006",
             ));
         }
-        let valid = text.strip_prefix("plnr_").is_some_and(|body| {
-            body.len() == 43
-                && body
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-        });
-        if valid {
-            Ok(Self(text.to_owned()))
+        CredentialKind::ALL
+            .into_iter()
+            .find_map(|kind| {
+                text.strip_prefix(kind.prefix())
+                    .filter(|body| is_base64url_body(body))
+                    .map(|_| Self {
+                        kind,
+                        text: text.to_owned(),
+                    })
+            })
+            .ok_or(ValueError::new("Credential", ValueRule::Malformed, "SE4"))
+    }
+
+    /// As [`Credential::new`], refusing a credential of another kind than `kind` as
+    /// malformed: the server refuses a credential of the wrong type without a database read
+    /// (security.md, Credentials).
+    pub fn of_kind(input: &str, kind: CredentialKind) -> Result<Self, ValueError> {
+        let credential = Self::new(input)?;
+        if credential.kind == kind {
+            Ok(credential)
+        } else {
+            Err(ValueError::new("Credential", ValueRule::Malformed, "SE4"))
+        }
+    }
+
+    /// The kind named by the prefix.
+    #[must_use]
+    pub const fn kind(&self) -> CredentialKind {
+        self.kind
+    }
+
+    /// The credential itself, for hashing or for showing it once at issue.
+    #[must_use]
+    pub fn expose(&self) -> &str {
+        &self.text
+    }
+}
+
+impl fmt::Debug for Credential {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Credential({:?}, <redacted>)", self.kind)
+    }
+}
+
+/// Whether `body` is 43 characters of the base64url alphabet (RFC 4648 §5, no padding).
+fn is_base64url_body(body: &str) -> bool {
+    body.len() == Credential::BODY_LEN
+        && body
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+/// A PKCE `S256` code challenge: `^[A-Za-z0-9_-]{43}$`, BASE64URL(SHA256(verifier)) of a
+/// 43-character verifier (security.md SE9, Authorization request; RFC 7636 §4.2). Not trimmed:
+/// a protocol value compared exactly.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PkceChallenge(String);
+
+impl PkceChallenge {
+    /// Checks `^[A-Za-z0-9_-]{43}$`.
+    pub fn new(input: &str) -> Result<Self, ValueError> {
+        if input.is_empty() {
+            Err(ValueError::new(
+                "PkceChallenge",
+                ValueRule::Missing,
+                "FR-PLT-006",
+            ))
+        } else if is_base64url_body(input) {
+            Ok(Self(input.to_owned()))
         } else {
             Err(ValueError::new(
-                "TokenSecret",
+                "PkceChallenge",
                 ValueRule::Malformed,
-                REQUIREMENT,
+                "SE9",
             ))
         }
     }
 
-    /// The secret itself, for hashing or showing it once at issue.
+    /// The challenge.
     #[must_use]
-    pub fn expose(&self) -> &str {
+    pub fn as_str(&self) -> &str {
         &self.0
     }
 }
 
-impl fmt::Debug for TokenSecret {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("TokenSecret(<redacted>)")
+/// The redirect URI of a CLI login (security.md SE9, Authorization request): the loopback
+/// listener `http://127.0.0.1:<port>/callback`, or the pasted-code mode, whose URI is
+/// `PLANNER_PUBLIC_URL` + `/oauth/code`. Stored as `auth_codes.redirect_port`, NULL for the
+/// pasted-code mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RedirectTarget {
+    /// `http://127.0.0.1:<port>/callback`.
+    Loopback(std::num::NonZeroU16),
+    /// `PLANNER_PUBLIC_URL` + `/oauth/code`.
+    PastedCode,
+}
+
+impl RedirectTarget {
+    /// The loopback port; `None` for the pasted-code mode.
+    #[must_use]
+    pub const fn port(self) -> Option<u16> {
+        match self {
+            Self::Loopback(port) => Some(port.get()),
+            Self::PastedCode => None,
+        }
+    }
+
+    /// The target stored as `redirect_port`: `None` is the pasted-code mode; `Some(0)` is no
+    /// valid port and gives `None`.
+    #[must_use]
+    pub fn from_port(port: Option<u16>) -> Option<Self> {
+        match port {
+            None => Some(Self::PastedCode),
+            Some(port) => std::num::NonZeroU16::new(port).map(Self::Loopback),
+        }
+    }
+}
+
+/// The origin of an absolute `http` or `https` URL in the serialisation of RFC 6454 §6.2, and
+/// the rest of the URL (path, query and fragment, unchanged): scheme and host lower-cased, the
+/// default port of the scheme (`:443` for `https`, `:80` for `http`) removed (RFC 3986
+/// §6.2.2.1, §6.2.3). `None` when `url` is not such a URL: another scheme, no host, user
+/// information, or a port that is not decimal digits.
+///
+/// The one normalisation of `PLANNER_PUBLIC_URL`, its origin (security.md, CSRF) and the
+/// pasted-code `redirect_uri` of the CLI login (security.md, Authorization request; U,
+/// 2026-12-04).
+#[must_use]
+pub fn split_http_origin(url: &str) -> Option<(String, &str)> {
+    let (scheme, rest) = url.split_once("://")?;
+    let scheme = scheme.to_ascii_lowercase();
+    let default_port = match scheme.as_str() {
+        "https" => "443",
+        "http" => "80",
+        _ => return None,
+    };
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (authority, tail) = rest.split_at(end);
+    if authority.is_empty() || authority.contains('@') {
+        return None;
+    }
+    let authority = authority.to_ascii_lowercase();
+    let (host, port) = match authority.rsplit_once(':') {
+        // A port, not the inside of an IPv6 literal.
+        Some((host, port)) if !port.contains(']') => (host, Some(port)),
+        _ => (authority.as_str(), None),
+    };
+    if host.is_empty() {
+        return None;
+    }
+    let origin = match port {
+        None | Some("") => format!("{scheme}://{host}"),
+        Some(port) if port == default_port => format!("{scheme}://{host}"),
+        Some(port) if port.bytes().all(|b| b.is_ascii_digit()) => {
+            format!("{scheme}://{host}:{port}")
+        }
+        Some(_) => return None,
+    };
+    Some((origin, tail))
+}
+
+/// `url` normalised by [`split_http_origin`]: its origin followed by its path, query and
+/// fragment unchanged (the path is kept as it is, case and trailing slash included).
+#[must_use]
+pub fn normalise_http_url(url: &str) -> Option<String> {
+    split_http_origin(url).map(|(origin, rest)| format!("{origin}{rest}"))
+}
+
+/// The redirect URI of the pasted-code mode for `public_url` (`PLANNER_PUBLIC_URL`):
+/// the normalised URL without the trailing `/` of its path, then `/oauth/code` (security.md,
+/// Authorization request). `None` when `public_url` is not an absolute `http(s)` URL.
+#[must_use]
+pub fn pasted_redirect_uri(public_url: &str) -> Option<String> {
+    let normalised = normalise_http_url(public_url)?;
+    Some(format!("{}/oauth/code", normalised.trim_end_matches('/')))
+}
+
+/// Whether the `redirect_uri` of a request names the pasted-code mode of `pasted` (the value
+/// of [`pasted_redirect_uri`]): equal once both are normalised by [`normalise_http_url`].
+#[must_use]
+pub fn is_pasted_redirect(redirect_uri: &str, pasted: &str) -> bool {
+    normalise_http_url(redirect_uri).is_some_and(|uri| uri == pasted)
+}
+
+#[cfg(test)]
+mod url_tests {
+    use super::*;
+
+    #[test]
+    fn scheme_and_host_are_lower_cased_and_the_default_port_removed() {
+        for (input, expected) in [
+            (
+                "https://Planner.Example.ORG/oauth/code",
+                "https://planner.example.org/oauth/code",
+            ),
+            (
+                "HTTPS://planner.example.org:443/oauth/code",
+                "https://planner.example.org/oauth/code",
+            ),
+            (
+                "http://127.0.0.1:80/oauth/code",
+                "http://127.0.0.1/oauth/code",
+            ),
+            (
+                "http://127.0.0.1:8080/oauth/code",
+                "http://127.0.0.1:8080/oauth/code",
+            ),
+            (
+                "https://planner.example.org:8443",
+                "https://planner.example.org:8443",
+            ),
+            ("https://[::1]:443/x", "https://[::1]/x"),
+            ("https://[::1]/x", "https://[::1]/x"),
+            // The path is kept: case and trailing slash.
+            (
+                "https://h.example/Prefix/oauth/code/",
+                "https://h.example/Prefix/oauth/code/",
+            ),
+        ] {
+            assert_eq!(
+                normalise_http_url(input).as_deref(),
+                Some(expected),
+                "{input}"
+            );
+        }
+        for bad in [
+            "ftp://h.example/",
+            "h.example/oauth/code",
+            "https:///oauth/code",
+            "https://user@h.example/",
+            "https://h.example:44a/",
+            "https://:443/",
+        ] {
+            assert_eq!(normalise_http_url(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_pasted_redirect_drops_one_trailing_slash_of_the_public_url() {
+        for (public, expected) in [
+            (
+                "https://planner.example.org",
+                "https://planner.example.org/oauth/code",
+            ),
+            (
+                "https://planner.example.org/",
+                "https://planner.example.org/oauth/code",
+            ),
+            (
+                "https://PLANNER.example.org:443",
+                "https://planner.example.org/oauth/code",
+            ),
+            (
+                "https://h.example/planner",
+                "https://h.example/planner/oauth/code",
+            ),
+            (
+                "https://h.example/planner/",
+                "https://h.example/planner/oauth/code",
+            ),
+            (
+                "http://127.0.0.1:41234",
+                "http://127.0.0.1:41234/oauth/code",
+            ),
+        ] {
+            assert_eq!(
+                pasted_redirect_uri(public).as_deref(),
+                Some(expected),
+                "{public}"
+            );
+        }
+        assert_eq!(pasted_redirect_uri("not a url"), None);
+    }
+
+    #[test]
+    fn a_redirect_uri_matches_after_normalisation_only() {
+        let pasted = pasted_redirect_uri("https://planner.example.org").expect("valid");
+        for same in [
+            "https://planner.example.org/oauth/code",
+            "HTTPS://Planner.Example.Org:443/oauth/code",
+        ] {
+            assert!(is_pasted_redirect(same, &pasted), "{same}");
+        }
+        for other in [
+            "https://planner.example.org/oauth/code/",
+            "https://planner.example.org/OAuth/code",
+            "https://planner.example.org/prefix/oauth/code",
+            "http://planner.example.org/oauth/code",
+            "https://planner.example.org:8443/oauth/code",
+            "https://planner.example.org/oauth/code?x=1",
+            "https://user@planner.example.org/oauth/code",
+            "planner.example.org/oauth/code",
+        ] {
+            assert!(!is_pasted_redirect(other, &pasted), "{other}");
+        }
+        let prefixed = pasted_redirect_uri("https://h.example/planner/").expect("valid");
+        assert!(is_pasted_redirect(
+            "https://H.example:443/planner/oauth/code",
+            &prefixed
+        ));
+        assert!(!is_pasted_redirect(
+            "https://h.example/oauth/code",
+            &prefixed
+        ));
     }
 }

@@ -13,7 +13,9 @@ use planner_data::capabilities::{
 };
 use planner_data::error::ForeignKeyKind;
 use planner_data::page::{LockMode, Order, PageRequest};
-use planner_data::repositories::{IWorkItemRepository, WorkItemFilter, WorkItemOutline};
+use planner_data::repositories::{
+    IWorkItemRepository, WorkItemFilter, WorkItemOutline, WorkItemState,
+};
 use planner_data_mariadb::repositories::project::WorkItemRepository;
 use planner_data_mariadb::validation::{RULE_DATE_RANGE, RULE_LIMIT};
 use planner_domain::entities::{NewWorkItem, ParentRef, WorkItem};
@@ -22,7 +24,7 @@ use planner_domain::ids::{ReleaseId, SprintId, WorkItemId};
 use planner_domain::values::{LongText, Title};
 use support_repo::{
     Env, MEDIUMINT_MAX, assert_fk, assert_invalid, assert_other, create_release, create_sprint,
-    database, date, dt, new_work_item, set_auto_increment,
+    database, date, dt_ms, new_work_item, set_auto_increment,
 };
 
 #[allow(
@@ -110,7 +112,7 @@ async fn read_create_update_delete_filters_and_list_all() {
         parent(story, WorkItemKind::UserStory),
         Some(date(2026, 12, 1)),
         Some(date(2026, 12, 9)),
-        Some(dt(2026, 12, 1, 8, 30, 0)),
+        Some(dt_ms(2026, 12, 1, (8, 30, 0), 0)),
         Some(sprint),
         None,
     )
@@ -197,7 +199,9 @@ async fn read_create_update_delete_filters_and_list_all() {
     changed.title = Title::new("renamed").expect("valid");
     changed.set_sprint(None).expect("sprint");
     changed.set_release(Some(release)).expect("release");
-    changed.close(dt(2026, 12, 10, 17, 0, 0)).expect("close");
+    changed
+        .close(dt_ms(2026, 12, 10, (17, 0, 0), 0))
+        .expect("close");
     assert!(repo.update(None, &p, &changed).await.expect("update"));
     assert!(
         repo.update(None, &p, &changed)
@@ -254,7 +258,7 @@ async fn read_create_update_delete_filters_and_list_all() {
     assert_eq!(
         filtered(WorkItemFilter {
             release: Some(release),
-            open_only: true,
+            state: Some(WorkItemState::Open),
             ..WorkItemFilter::default()
         })
         .await,
@@ -270,7 +274,7 @@ async fn read_create_update_delete_filters_and_list_all() {
     );
     assert_eq!(
         filtered(WorkItemFilter {
-            kind: Some(WorkItemKind::Issue),
+            kinds: vec![WorkItemKind::Issue],
             ..WorkItemFilter::default()
         })
         .await,
@@ -278,7 +282,7 @@ async fn read_create_update_delete_filters_and_list_all() {
     );
     assert_eq!(
         filtered(WorkItemFilter {
-            open_only: true,
+            state: Some(WorkItemState::Open),
             ..WorkItemFilter::default()
         })
         .await,
@@ -335,7 +339,7 @@ async fn read_create_update_delete_filters_and_list_all() {
                 &p,
                 &WorkItemFilter {
                     sprint: Some(sprint),
-                    open_only: true,
+                    state: Some(WorkItemState::Open),
                     ..WorkItemFilter::default()
                 }
             )
@@ -409,7 +413,9 @@ async fn locking_methods_and_transactions() {
         .await
         .expect("get")
         .expect("exists");
-    closed_child.close(dt(2026, 12, 1, 0, 0, 0)).expect("close");
+    closed_child
+        .close(dt_ms(2026, 12, 1, (0, 0, 0), 0))
+        .expect("close");
     assert!(repo.update(None, &p, &closed_child).await.expect("update"));
 
     let mut tx = env.begin().await;
@@ -525,8 +531,10 @@ async fn column_and_row_rules_are_checked_before_any_statement() {
         .expect("exists");
     bounds.planstart = Some(date(1000, 1, 1));
     bounds.planend = Some(date(9999, 12, 31));
-    bounds.starteddt = Some(dt(1000, 1, 1, 0, 0, 0));
-    bounds.close(dt(9999, 12, 31, 23, 59, 59)).expect("close");
+    bounds.starteddt = Some(dt_ms(1000, 1, 1, (0, 0, 0), 0));
+    bounds
+        .close(dt_ms(9999, 12, 31, (23, 59, 59), 0))
+        .expect("close");
     assert!(repo.update(None, &p, &bounds).await.expect("bounds"));
     assert_eq!(
         repo.get(None, &p, &task).await.expect("get").as_ref(),
@@ -554,7 +562,7 @@ async fn column_and_row_rules_are_checked_before_any_statement() {
         .await
         .expect("get")
         .expect("exists");
-    early_start.starteddt = Some(dt(999, 1, 1, 0, 0, 0));
+    early_start.starteddt = Some(dt_ms(999, 1, 1, (0, 0, 0), 0));
     for r in [&repo, &closed] {
         assert_invalid(
             r.update(None, &p, &epic_in_sprint).await,
@@ -665,7 +673,8 @@ async fn list_outline_reads_every_non_issue_row_with_open_titles_only() {
         let p = p.clone();
         async move {
             let mut item = repo.get(None, &p, &id).await.expect("get").expect("exists");
-            item.close(dt(2026, 12, 3, 10, 0, 0)).expect("close");
+            item.close(dt_ms(2026, 12, 3, (10, 0, 0), 0))
+                .expect("close");
             assert!(repo.update(None, &p, &item).await.expect("update"));
         }
     };

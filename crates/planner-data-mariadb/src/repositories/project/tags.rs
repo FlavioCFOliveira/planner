@@ -39,7 +39,8 @@ impl TagRepository {
     }
 }
 
-fn entity(row: &base::Row) -> Result<Tag, DataError> {
+/// The tag stored in `row` (LA8, DM4).
+pub(super) fn entity(row: &base::Row) -> Result<Tag, DataError> {
     let value = if row.value == NO_VALUE {
         None
     } else {

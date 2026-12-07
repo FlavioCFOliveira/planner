@@ -65,38 +65,9 @@ impl PublicOrigin {
 }
 
 /// Splits an absolute `http(s)` URL into its serialised origin and the rest (path, query and
-/// fragment), or `None` when it is not one.
+/// fragment), or `None` when it is not one: the one normalisation of planner-domain.
 fn split_origin(url: &str) -> Option<(String, &str)> {
-    let (scheme, rest) = url.split_once("://")?;
-    let scheme = scheme.to_ascii_lowercase();
-    let default_port = match scheme.as_str() {
-        "https" => "443",
-        "http" => "80",
-        _ => return None,
-    };
-    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let (authority, tail) = rest.split_at(end);
-    if authority.is_empty() || authority.contains('@') {
-        return None;
-    }
-    let authority = authority.to_ascii_lowercase();
-    let (host, port) = match authority.rsplit_once(':') {
-        // A port, not the inside of an IPv6 literal.
-        Some((host, port)) if !port.contains(']') => (host, Some(port)),
-        _ => (authority.as_str(), None),
-    };
-    if host.is_empty() {
-        return None;
-    }
-    let origin = match port {
-        None | Some("") => format!("{scheme}://{host}"),
-        Some(port) if port == default_port => format!("{scheme}://{host}"),
-        Some(port) if port.bytes().all(|b| b.is_ascii_digit()) => {
-            format!("{scheme}://{host}:{port}")
-        }
-        Some(_) => return None,
-    };
-    Some((origin, tail))
+    planner_domain::values::split_http_origin(url)
 }
 
 /// True for the methods that change state and pass the CSRF checks (security.md, CSRF).

@@ -89,7 +89,7 @@ pub trait IProjectService: Send + Sync {
     ) -> impl Future<Output = Result<ProjectSettings, BusinessError>> + Send;
 
     /// Refused unless the caller is an administrator with a session (FR-PRJ-008, FR-ACC-010,
-    /// FR-AUTH-019). Serves the project create form, `GET /admin/projects/new`.
+    /// FR-AUTH-047). Serves the project create form, `GET /admin/projects/new`.
     fn new_project_form(
         &self,
         caller: &Caller,
@@ -104,8 +104,8 @@ pub trait IProjectService: Send + Sync {
         input: &NewProjectInput,
     ) -> impl Future<Output = Result<ReadableProject, BusinessError>> + Send;
 
-    /// Deletes a project: its database, roles and token permissions; administrator session
-    /// only (FR-PRJ-008, FR-PRJ-009, FR-AUTH-020, FR-AUD-013, FR-AUD-014).
+    /// Deletes a project: its database and roles; administrator session only (FR-PRJ-008,
+    /// FR-PRJ-009, FR-AUD-013, FR-AUD-014).
     /// `DELETE /admin/projects/{p}`.
     fn delete_project(
         &self,
