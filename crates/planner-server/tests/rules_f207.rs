@@ -524,6 +524,22 @@ async fn fr_spr_025_029_bulk_assignment_is_all_or_nothing_with_every_failure() {
         [(u6, Code::SprAssignmentFrozen)],
         "its current Sprint is closed"
     );
+    // Precedence (web-api.md W11): a Feature named for the closed Sprint reports its kind, not
+    // the freeze. A Feature cannot itself sit in a Sprint (`ck_work_items_sprint_kind`), so the
+    // closed Sprint is the target.
+    let error = assert_code(
+        sprints
+            .assign(&env.member.caller, PROJECT, s2, &bulk(&[feature, late]))
+            .await,
+        Code::SprBulkRefused,
+    );
+    assert_eq!(
+        failures(&error),
+        [
+            (feature, Code::SprKindNotAllowed),
+            (late, Code::SprAssignmentFrozen)
+        ]
+    );
     env.stop().await;
 }
 

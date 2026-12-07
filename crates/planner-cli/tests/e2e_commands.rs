@@ -235,6 +235,25 @@ mod e2e {
         let story_id = id(&story);
         assert_eq!(story["desc"], "As an agent, I want a CLI.");
         assert_eq!(story["parent"], feature["id"]);
+        // Bulk assignment (FR-SPR-025…027, FR-REL-022…024, web-api.md W11): out and back in, so
+        // the Story keeps its Sprint and Release for the life cycle below.
+        let story_n = story["id"].clone();
+        assert_eq!(
+            agent.ok_p(&["sprint", "unassign", &sprint_id, "--wi", &story_id]),
+            json!({ "changed": [story_n], "unchanged": [] })
+        );
+        assert_eq!(
+            agent.ok_p(&["sprint", "assign", &sprint_id, "--wi", &story_id]),
+            json!({ "changed": [story_n], "unchanged": [] })
+        );
+        assert_eq!(
+            agent.ok_p(&["release", "unassign", &release_id, "--wi", &story_id]),
+            json!({ "changed": [story_n], "unchanged": [] })
+        );
+        assert_eq!(
+            agent.ok_p(&["release", "assign", &release_id, "--wi", &story_id]),
+            json!({ "changed": [story_n], "unchanged": [] })
+        );
         let issue = agent.ok_p(&[
             "wi", "create", "--kind", "issue", "--title", "Issue", "--desc", "i",
         ]);
@@ -333,12 +352,24 @@ mod e2e {
         let cards = agent.ok_p(&["board", "cards", &board_id, "--column", &open_col]);
         let open_cards = page_ids(&cards);
         assert_eq!(open_cards.len(), 4, "{cards}");
+        // FR-KBN-028, web-api.md W12: the move prints the moved Work Item as `wi show` reads it
+        // after the move: the column's tag applied, still open.
+        let moved_wi = agent.ok_p(&[
+            "board", "move", &board_id, "--wi", &story_id, "--from", &open_col, "--to", &tag_col,
+        ]);
+        assert_eq!(moved_wi["id"], story["id"], "{moved_wi}");
+        assert_eq!(moved_wi["tags"][0]["id"], column_tag["id"], "{moved_wi}");
         assert_eq!(
-            agent.ok_p(&[
-                "board", "move", &board_id, "--wi", &story_id, "--from", &open_col, "--to",
-                &tag_col
-            ]),
-            json!({})
+            moved_wi["tags"].as_array().map(Vec::len),
+            Some(1),
+            "{moved_wi}"
+        );
+        assert!(moved_wi["closeddt"].is_null(), "{moved_wi}");
+        assert_eq!(
+            moved_wi,
+            sandbox
+                .run(&["wi", "show", "--project", PROJECT, &story_id])
+                .success()
         );
         let moved = sandbox
             .run(&[
