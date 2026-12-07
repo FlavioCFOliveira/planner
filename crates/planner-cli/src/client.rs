@@ -116,6 +116,19 @@ impl ApiRequest {
     }
 }
 
+#[cfg(test)]
+impl ApiRequest {
+    /// The HTTP method, for the request-building tests of the noun modules.
+    pub fn method(&self) -> &Method {
+        &self.method
+    }
+
+    /// The JSON body, for the request-building tests of the noun modules.
+    pub fn body(&self) -> Option<&serde_json::Value> {
+        self.body.as_ref()
+    }
+}
+
 /// A response received from the server: its status and its body bytes, unchanged.
 #[derive(Debug)]
 pub struct ApiResponse {
@@ -354,18 +367,25 @@ impl ApiClient {
 
     /// `<server URL>/api/v1/<segments…>?<query>`, every segment percent-encoded.
     fn url(&self, request: &ApiRequest) -> Url {
-        let mut url = self.base.clone();
-        if let Ok(mut path) = url.path_segments_mut() {
-            path.pop_if_empty()
-                .extend(API_PREFIX)
-                .extend(request.segments.iter());
-        }
-        if !request.query.is_empty() {
-            url.query_pairs_mut()
-                .extend_pairs(request.query.iter().map(|(k, v)| (*k, v.as_str())));
-        }
-        url
+        request_url(&self.base, request)
     }
+}
+
+/// `<base>/api/v1/<segments…>?<query>`: every segment percent-encoded, the query pairs in the
+/// order they were added, a repeated name once per value (`kind=task&kind=defect`, web-api.md
+/// W10).
+pub fn request_url(base: &Url, request: &ApiRequest) -> Url {
+    let mut url = base.clone();
+    if let Ok(mut path) = url.path_segments_mut() {
+        path.pop_if_empty()
+            .extend(API_PREFIX)
+            .extend(request.segments.iter());
+    }
+    if !request.query.is_empty() {
+        url.query_pairs_mut()
+            .extend_pairs(request.query.iter().map(|(k, v)| (*k, v.as_str())));
+    }
+    url
 }
 
 /// Parses `raw` and applies the transport policy: `https`, or `http` with host `127.0.0.1`,

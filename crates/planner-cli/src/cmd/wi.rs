@@ -1,5 +1,5 @@
 //! `wi`: Work Item commands (FR-WI-*, FR-CLS-*, FR-TAG-005, FR-TAG-006, FR-VIEW-002,
-//! FR-VIEW-006, FR-CLI-001).
+//! FR-VIEW-006, FR-VIEW-028…033, FR-CLI-001).
 
 use std::path::PathBuf;
 
@@ -16,7 +16,8 @@ use crate::schema::Meta;
 /// `planner wi <verb>`.
 #[derive(Debug, Subcommand)]
 pub enum WiCommand {
-    /// List Work Items by id, optionally by Sprint, Release or parent (a page).
+    /// List Work Items by id (a page), optionally filtered by Sprint, Release, parent, kind,
+    /// title text and open or closed state; the given filters combine with AND (FR-VIEW-033).
     List(ListArgs),
     /// Show a Work Item with its tags and blocking links.
     Show(IdArgs),
@@ -75,7 +76,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    fn as_str(self) -> &'static str {
+    const fn as_str(self) -> &'static str {
         match self {
             Self::Epic => "epic",
             Self::Feature => "feature",
@@ -89,7 +90,26 @@ impl Kind {
     }
 }
 
-/// `wi list`.
+/// The state filter of `wi list` (FR-VIEW-032).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum State {
+    /// Open Work Items: closeddt is null.
+    Open,
+    /// Closed Work Items: closeddt is set.
+    Closed,
+}
+
+impl State {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::Closed => "closed",
+        }
+    }
+}
+
+/// `wi list`. `--kind` and `--state` are value enums, so a value outside them is refused
+/// locally with `USAGE` before any request (cli.md C15).
 #[derive(Debug, Args)]
 pub struct ListArgs {
     #[command(flatten)]
@@ -103,6 +123,16 @@ pub struct ListArgs {
     /// Only the children of this Work Item id.
     #[arg(long, value_name = "ID")]
     parent: Option<u32>,
+    /// Only Work Items of this type; repeat for several types (a Work Item of any of them).
+    #[arg(long = "kind", value_enum, value_name = "KIND")]
+    kinds: Vec<Kind>,
+    /// Only Work Items whose title contains this text, ignoring letter case but not accents;
+    /// the server trims it, and an empty text applies no filter.
+    #[arg(long, value_name = "TEXT")]
+    title: Option<String>,
+    /// Only open (closeddt null) or only closed (closeddt set) Work Items.
+    #[arg(long, value_enum)]
+    state: Option<State>,
     #[command(flatten)]
     page: PageArgs,
 }
@@ -151,8 +181,9 @@ pub struct CreateArgs {
     /// Planned end date, YYYY-MM-DD (UTC).
     #[arg(long, value_name = "DATE")]
     planend: Option<String>,
-    /// Start date-time, YYYY-MM-DDTHH:MM:SSZ (UTC).
-    #[arg(long, value_name = "DATETIME")]
+    /// Start date-time, UTC: YYYY-MM-DDTHH:MM:SSZ, or with 1 to 3 fractional second digits
+    /// (YYYY-MM-DDTHH:MM:SS.sssZ; .25 is 250 ms); more digits are refused.
+    #[arg(long, value_name = "DATETIME_MS")]
     starteddt: Option<String>,
     /// Sprint id to assign it to.
     #[arg(long, value_name = "ID")]
@@ -210,8 +241,9 @@ pub struct UpdateArgs {
     /// Clear the planned end date (sends null).
     #[arg(long, conflicts_with = "planend")]
     clear_planend: bool,
-    /// New start date-time, YYYY-MM-DDTHH:MM:SSZ (UTC).
-    #[arg(long, value_name = "DATETIME")]
+    /// New start date-time, UTC: YYYY-MM-DDTHH:MM:SSZ, or with 1 to 3 fractional second digits
+    /// (YYYY-MM-DDTHH:MM:SS.sssZ; .25 is 250 ms); more digits are refused.
+    #[arg(long, value_name = "DATETIME_MS")]
     starteddt: Option<String>,
     /// Clear the start date-time (sends null).
     #[arg(long, conflicts_with = "starteddt")]
@@ -354,13 +386,27 @@ pub const META: &[Meta] = &[
 
 /// Runs a `wi` command.
 pub fn run(command: WiCommand, ctx: &Context) -> Result<Exit, CliError> {
-    let request = match command {
-        WiCommand::List(a) => a.page.apply(
-            ApiRequest::get(&["projects", &a.project.project, "workitems"])
-                .query_opt("sprint", a.sprint)
-                .query_opt("release", a.release)
-                .query_opt("parent", a.parent),
-        ),
+    ctx.call(&request(command)?)
+}
+
+/// The request of a `wi` command.
+fn request(command: WiCommand) -> Result<ApiRequest, CliError> {
+    Ok(match command {
+        WiCommand::List(a) => {
+            // `kind` once per value, in the order given (web-api.md W10).
+            let request = a.kinds.iter().fold(
+                ApiRequest::get(&["projects", &a.project.project, "workitems"])
+                    .query_opt("sprint", a.sprint)
+                    .query_opt("release", a.release)
+                    .query_opt("parent", a.parent),
+                |request, kind| request.query("kind", kind.as_str()),
+            );
+            a.page.apply(
+                request
+                    .query_opt("title", a.title)
+                    .query_opt("state", a.state.map(State::as_str)),
+            )
+        }
         WiCommand::Show(a) => ApiRequest::get(&item(&a.project, a.id)),
         WiCommand::Create(a) => {
             let body = WorkItemCreateRequest {
@@ -400,8 +446,7 @@ pub fn run(command: WiCommand, ctx: &Context) -> Result<Exit, CliError> {
         WiCommand::Unblock(a) => {
             ApiRequest::delete(&link(&a.project, a.issue_id, "blocks", a.blocked))
         }
-    };
-    ctx.call(&request)
+    })
 }
 
 /// `projects/{p}/workitems/{id}`.
@@ -426,4 +471,102 @@ fn link(project: &ProjectArg, id: u32, relation: &str, other: u32) -> Vec<String
     let mut path = action(project, id, relation);
     path.push(other.to_string());
     path
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::error::ErrorKind;
+    use reqwest::Method;
+    use serde_json::json;
+
+    use super::*;
+    use crate::cmd::Command;
+    use crate::cmd::testing::{parse, target};
+
+    fn wi_request(args: &[&str]) -> ApiRequest {
+        match parse(args) {
+            Ok(Command::Wi(verb)) => request(verb).expect("request"),
+            other => panic!("not a wi command: {other:?}"),
+        }
+    }
+
+    /// FR-VIEW-028…033, web-api.md W10: `kind` once per value in the order given, then
+    /// `title` as given and `state`, before the page parameters.
+    #[test]
+    fn list_sends_the_filters_with_repeated_kind() {
+        let request = wi_request(&[
+            "wi",
+            "list",
+            "--project",
+            "p1",
+            "--sprint",
+            "3",
+            "--kind",
+            "userstory",
+            "--kind",
+            "defect",
+            "--kind",
+            "userstory",
+            "--title",
+            " Password reset&x ",
+            "--state",
+            "open",
+        ]);
+        assert_eq!(request.method(), Method::GET);
+        assert_eq!(
+            target(&request),
+            "/api/v1/projects/p1/workitems?sprint=3&kind=userstory&kind=defect&kind=userstory\
+             &title=+Password+reset%26x+&state=open&limit=50&order=asc"
+        );
+        let request = wi_request(&["wi", "list", "--project", "p1", "--state", "closed"]);
+        assert_eq!(
+            target(&request),
+            "/api/v1/projects/p1/workitems?state=closed&limit=50&order=asc"
+        );
+        let request = wi_request(&["wi", "list", "--project", "p1"]);
+        assert_eq!(
+            target(&request),
+            "/api/v1/projects/p1/workitems?limit=50&order=asc"
+        );
+    }
+
+    /// cli.md C15: an unknown `--kind` or `--state` is a parse error (`USAGE`, exit 2), so no
+    /// request is built; the error names the value.
+    #[test]
+    fn list_refuses_unknown_kind_and_state_locally() {
+        for (flag, value) in [
+            ("--kind", "story"),
+            ("--kind", "Task"),
+            ("--state", "done"),
+            ("--state", "OPEN"),
+        ] {
+            let err = parse(&["wi", "list", "--project", "p1", flag, value])
+                .expect_err("refused before any request");
+            assert_eq!(err.kind(), ErrorKind::InvalidValue, "{flag} {value}");
+            assert!(
+                err.to_string().contains(&format!("'{value}'")),
+                "{flag} {value}: {err}"
+            );
+        }
+    }
+
+    /// web-api.md W15: a `starteddt` is passed as given, fractional digits included.
+    #[test]
+    fn starteddt_is_passed_as_given() {
+        let request = wi_request(&[
+            "wi",
+            "update",
+            "--project",
+            "p1",
+            "7",
+            "--starteddt",
+            "2026-12-07T10:11:12.25Z",
+        ]);
+        assert_eq!(request.method(), Method::PATCH);
+        assert_eq!(target(&request), "/api/v1/projects/p1/workitems/7");
+        assert_eq!(
+            request.body(),
+            Some(&json!({"starteddt": "2026-12-07T10:11:12.25Z"}))
+        );
+    }
 }

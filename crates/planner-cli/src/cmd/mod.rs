@@ -448,3 +448,29 @@ pub fn refresh_locked(
         TokenReply::Other(response) => Ok(Refresh::Other(response)),
     }
 }
+
+/// Helpers of the request-building tests of the noun modules.
+#[cfg(test)]
+pub mod testing {
+    use clap::Parser;
+    use reqwest::Url;
+
+    use super::Command;
+    use crate::client::{ApiRequest, request_url};
+
+    /// Parses `planner <args…>` as the binary does.
+    pub fn parse(args: &[&str]) -> Result<Command, clap::Error> {
+        crate::Cli::try_parse_from(std::iter::once("planner").chain(args.iter().copied()))
+            .map(|cli| cli.command)
+    }
+
+    /// The request target `path?query` of `request` under `https://planner.test`.
+    pub fn target(request: &ApiRequest) -> String {
+        let base = Url::parse("https://planner.test").expect("base URL");
+        let url = request_url(&base, request);
+        match url.query() {
+            Some(query) => format!("{}?{query}", url.path()),
+            None => url.path().to_owned(),
+        }
+    }
+}

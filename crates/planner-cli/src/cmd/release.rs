@@ -1,4 +1,5 @@
-//! `release`: list, show, create, update, delete, release (FR-REL-*).
+//! `release`: list, show, create, update, delete, release, assign, unassign (FR-REL-*; bulk
+//! assignment: FR-REL-022…026, web-api.md W11).
 
 use clap::{Args, Subcommand};
 use planner_api_types::dto::{ReleaseCreateRequest, ReleasePatchRequest, ReleaseReleaseRequest};
@@ -25,6 +26,21 @@ pub enum ReleaseCommand {
     Delete(IdArgs),
     /// Release a Release: set its release date; all its Work Items must be closed.
     Release(ReleaseArgs),
+    /// Assign Work Items to this Release in one all-or-nothing operation (FR-REL-022,
+    /// FR-REL-024): each --wi leaves its current Release for this one under the rules of a
+    /// single assignment (no Issue; neither this Release nor its current one released); one
+    /// already in this Release is accepted unchanged. Prints {changed, unchanged}, the ids in
+    /// request order. If any item fails, nothing changes and the 409 `REL_BULK_REFUSED` problem
+    /// lists every failing item in failures: [{wiid, code, requirement}], code `REPEATED`,
+    /// `NOT_FOUND`, `REL_KIND_NOT_ALLOWED` or `REL_ASSIGNMENT_FROZEN`.
+    Assign(BulkArgs),
+    /// Remove Work Items from this Release in one all-or-nothing operation (FR-REL-023,
+    /// FR-REL-024): each --wi must be in this Release, which must not be released; its release
+    /// becomes null. Prints {changed, unchanged}, the ids in request order (unchanged is empty:
+    /// an item not in the Release fails). If any item fails, nothing changes and the 409
+    /// `REL_BULK_REFUSED` problem lists every failing item in failures: [{wiid, code,
+    /// requirement}], code `REPEATED`, `NOT_FOUND`, `REL_NOT_ASSIGNED` or `REL_ASSIGNMENT_FROZEN`.
+    Unassign(BulkArgs),
 }
 
 /// `release list`.
@@ -43,6 +59,19 @@ pub struct IdArgs {
     project: ProjectArg,
     /// Release id.
     id: u16,
+}
+
+/// `release assign` and `release unassign`.
+#[derive(Debug, Args)]
+pub struct BulkArgs {
+    #[command(flatten)]
+    project: ProjectArg,
+    /// Release id.
+    id: u16,
+    /// Work Item id; repeat for each Work Item (at least one). Sent in the order given; an id
+    /// given twice fails as `REPEATED`.
+    #[arg(long = "wi", value_name = "ID", required = true)]
+    wis: Vec<u32>,
 }
 
 /// `release create`.
@@ -129,11 +158,26 @@ pub const META: &[Meta] = &[
         output: "Release",
         codes: &["REL_OPEN_ITEMS", "REL_DATE_IN_FUTURE", "REL_FROZEN"],
     },
+    Meta {
+        verb: "assign",
+        output: "BulkAssignment",
+        codes: &["REL_BULK_REFUSED"],
+    },
+    Meta {
+        verb: "unassign",
+        output: "BulkAssignment",
+        codes: &["REL_BULK_REFUSED"],
+    },
 ];
 
 /// Runs a `release` command.
 pub fn run(command: ReleaseCommand, ctx: &Context) -> Result<Exit, CliError> {
-    let request = match command {
+    ctx.call(&request(command)?)
+}
+
+/// The request of a `release` command.
+fn request(command: ReleaseCommand) -> Result<ApiRequest, CliError> {
+    Ok(match command {
         ReleaseCommand::List(a) => a.page.apply(ApiRequest::get(&[
             "projects",
             &a.project.project,
@@ -165,8 +209,13 @@ pub fn run(command: ReleaseCommand, ctx: &Context) -> Result<Exit, CliError> {
             };
             ApiRequest::post(&release(&a.project, a.id, Some("release"))).json(args::body(&body)?)
         }
-    };
-    ctx.call(&request)
+        ReleaseCommand::Assign(a) => {
+            args::bulk_request(&a.project, "releases", a.id, "assign", &a.wis)?
+        }
+        ReleaseCommand::Unassign(a) => {
+            args::bulk_request(&a.project, "releases", a.id, "unassign", &a.wis)?
+        }
+    })
 }
 
 /// `projects/{p}/releases/{id}[/{action}]`.
@@ -179,4 +228,62 @@ fn release(project: &ProjectArg, id: u16, action: Option<&str>) -> Vec<String> {
     ];
     path.extend(action.map(str::to_owned));
     path
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::error::ErrorKind;
+    use reqwest::Method;
+    use serde_json::json;
+
+    use super::*;
+    use crate::cmd::Command;
+    use crate::cmd::testing::{parse, target};
+
+    fn release_request(args: &[&str]) -> ApiRequest {
+        match parse(args) {
+            Ok(Command::Release(verb)) => request(verb).expect("request"),
+            other => panic!("not a release command: {other:?}"),
+        }
+    }
+
+    /// web-api.md W11: one POST per direction, body {"wiids": [...]} in the order given,
+    /// repeats included (the server reports them, FR-REL-024).
+    #[test]
+    fn bulk_commands_send_the_ids_in_order() {
+        for verb in ["assign", "unassign"] {
+            let request = release_request(&[
+                "release",
+                verb,
+                "--project",
+                "p1",
+                "4",
+                "--wi",
+                "12",
+                "--wi",
+                "3",
+                "--wi",
+                "12",
+            ]);
+            assert_eq!(request.method(), Method::POST, "{verb}");
+            assert_eq!(
+                target(&request),
+                format!("/api/v1/projects/p1/releases/4/{verb}")
+            );
+            assert_eq!(
+                request.body(),
+                Some(&json!({"wiids": [12, 3, 12]})),
+                "{verb}"
+            );
+        }
+    }
+
+    /// At least one --wi: none is a parse error (USAGE, exit 2), so no request is built.
+    #[test]
+    fn bulk_commands_require_a_work_item() {
+        for verb in ["assign", "unassign"] {
+            let err = parse(&["release", verb, "--project", "p1", "4"]).expect_err("refused");
+            assert_eq!(err.kind(), ErrorKind::MissingRequiredArgument, "{verb}");
+        }
+    }
 }

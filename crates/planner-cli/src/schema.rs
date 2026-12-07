@@ -206,7 +206,7 @@ const REFRESH_CODES: &[&str] = &[
 const FIELD_CODES: &[(&str, &str)] = &[
     (
         "REQUIRED",
-        "A required value is missing, or text is empty after trimming; also --anchor or --place given without the other",
+        "A required value is missing, or text is empty after trimming; also --anchor or --place given without the other, or a bulk assignment naming no Work Item (field wiids)",
     ),
     (
         "TOO_LONG",
@@ -218,7 +218,7 @@ const FIELD_CODES: &[(&str, &str)] = &[
     ),
     (
         "MALFORMED",
-        "Not of the form the type requires: character set, pattern, colour, e-mail, date or date-time format",
+        "Not of the form the type requires: character set, pattern, colour, e-mail, date or date-time format (a starteddt with more than 3 fractional second digits included), or a wi list kind or state the server does not know (the entry's value member names a refused kind)",
     ),
     (
         "OUT_OF_RANGE",
@@ -228,7 +228,10 @@ const FIELD_CODES: &[(&str, &str)] = &[
         "END_BEFORE_START",
         "An end date earlier than its start date",
     ),
-    ("REPEATED", "An entry given twice in a list"),
+    (
+        "REPEATED",
+        "An entry given twice in a list; also a failures[].code of SPR_BULK_REFUSED and REL_BULK_REFUSED: the wiid is given more than once",
+    ),
     (
         "NOT_A_PERMUTATION",
         "A column order that is not a permutation of the board's tag columns",
@@ -284,7 +287,7 @@ const API_CODES: &[ApiCode] = &[
         "VALIDATION_FAILED",
         400,
         None,
-        "A field rule refused a value (including --limit above 200); errors[] gives each field with a field_codes code and its requirement",
+        "A field rule refused a value (including --limit above 200); errors[] gives each field with a field_codes code and its requirement, and the refused value as value where the requirement names it",
     ),
     api("TOKEN_MISSING", 401, None, "The request carried no token"),
     api(
@@ -529,6 +532,18 @@ const API_CODES: &[ApiCode] = &[
         "A closed Sprint cannot be deleted",
     ),
     api(
+        "SPR_BULK_REFUSED",
+        409,
+        Some("FR-SPR-027"),
+        "A sprint assign or unassign was refused as a whole, so no Work Item changed; failures lists every failing Work Item once, in request order, as {wiid, code, requirement}, code one of this entry's failure_codes",
+    ),
+    api(
+        "SPR_NOT_ASSIGNED",
+        409,
+        Some("FR-SPR-026"),
+        "Only as a failures[].code of SPR_BULK_REFUSED (sprint unassign): the Work Item is not assigned to this Sprint",
+    ),
+    api(
         "REL_OPEN_ITEMS",
         409,
         Some("FR-REL-005"),
@@ -577,6 +592,18 @@ const API_CODES: &[ApiCode] = &[
         "A released Release cannot be deleted",
     ),
     api(
+        "REL_BULK_REFUSED",
+        409,
+        Some("FR-REL-024"),
+        "A release assign or unassign was refused as a whole, so no Work Item changed; failures lists every failing Work Item once, in request order, as {wiid, code, requirement}, code one of this entry's failure_codes",
+    ),
+    api(
+        "REL_NOT_ASSIGNED",
+        409,
+        Some("FR-REL-023"),
+        "Only as a failures[].code of REL_BULK_REFUSED (release unassign): the Work Item is not assigned to this Release",
+    ),
+    api(
         "TAG_ALREADY_APPLIED",
         409,
         Some("FR-TAG-006"),
@@ -613,6 +640,18 @@ const API_CODES: &[ApiCode] = &[
         "A board column the card would enter has no room for another card; reorder that column (board reorder), then retry",
     ),
     api(
+        "KBN_SOURCE_AMBIGUOUS",
+        409,
+        Some("FR-KBN-030"),
+        "board move without --from: the card is in two or more columns of the board, listed in board order in the problem's columns member as {id, kind, tag}; nothing changed; retry with one of them as --from",
+    ),
+    api(
+        "KBN_CARD_NOT_ON_BOARD",
+        409,
+        Some("FR-KBN-030"),
+        "board move without --from: the card is in no column of the board; nothing changed",
+    ),
+    api(
         "BOARD_CURSOR_STALE",
         409,
         Some("FR-KBN-015"),
@@ -643,6 +682,39 @@ const API_CODES: &[ApiCode] = &[
         "The user is deactivated and cannot be given a role",
     ),
 ];
+
+/// The `failures[].code` values a problem carrying `failures` can list (web-api.md, Bulk
+/// assignment): each is described in `api_codes` or, for `REPEATED`, in `field_codes`.
+const FAILURE_CODES: &[(&str, &[&str])] = &[
+    (
+        "SPR_BULK_REFUSED",
+        &[
+            "REPEATED",
+            "NOT_FOUND",
+            "SPR_KIND_NOT_ALLOWED",
+            "SPR_ASSIGNMENT_FROZEN",
+            "SPR_NOT_ASSIGNED",
+        ],
+    ),
+    (
+        "REL_BULK_REFUSED",
+        &[
+            "REPEATED",
+            "NOT_FOUND",
+            "REL_KIND_NOT_ALLOWED",
+            "REL_ASSIGNMENT_FROZEN",
+            "REL_NOT_ASSIGNED",
+        ],
+    ),
+];
+
+/// The `failures[].code` values of the problem `code`, if it carries `failures`.
+fn failure_codes(code: &str) -> Option<&'static [&'static str]> {
+    FAILURE_CODES
+        .iter()
+        .find(|(c, _)| *c == code)
+        .map(|(_, codes)| *codes)
+}
 
 /// The `Meta` of the command at `path`, with the scope of its noun.
 fn meta(path: &[&str]) -> Option<(Scope, &'static Meta)> {
@@ -801,6 +873,7 @@ fn format_of(value_name: &str) -> Option<&'static str> {
     match value_name {
         "DATE" => Some("YYYY-MM-DD"),
         "DATETIME" => Some("YYYY-MM-DDTHH:MM:SSZ"),
+        "DATETIME_MS" => Some("YYYY-MM-DDTHH:MM:SS[.sss]Z"),
         "COLOR" => Some("#RRGGBB"),
         _ => None,
     }
@@ -896,13 +969,13 @@ fn conventions() -> Value {
     json!({
         "invocation": "planner <noun> <verb> [arguments]; planner schema; planner --version",
         "stdout": "on success, exactly one JSON value: the API response body unchanged ({} for an empty body)",
-        "stderr": "on failure, exactly one JSON problem object {title, status, detail, code, ...}; a server problem is passed unchanged except that the detail of an authentication failure names the command to run, a local one has a code of local_codes and status = the exit code; one exception: auth login and auth setup-token first write one line {event: login_url, url, browser_opened}, then a failure adds its problem as a second line",
+        "stderr": "on failure, exactly one JSON problem object {title, status, detail, code, ...}, with its extension members (errors, failures, columns) when the server gives them; a server problem is passed unchanged except that the detail of an authentication failure names the command to run, a local one has a code of local_codes and status = the exit code; one exception: auth login and auth setup-token first write one line {event: login_url, url, browser_opened}, then a failure adds its problem as a second line",
         "codes": "a command can return its own codes plus the common_codes of its scope (api: the server codes, the refresh codes when it uses the stored login token, and the local codes; local: the local codes); api_codes, token_codes and local_codes give each code's meaning, status and exit code",
         "groups": "a command's groups constrain its arguments: exactly_one means exactly one argument of the group must be given, at_most_one that at most one may be; each argument of an exactly_one group also carries required_one_of, the arguments of its group",
         "pagination": "a Page<T> is {items: [T], next}; pass next as --after for the following page; next is null on the last page",
         "patch": "on update commands an omitted option leaves the field unchanged; --clear-<field> sets it to null",
         "text_files": "--<field>-file <PATH> reads the text from a file; - reads stdin",
-        "dates": "dates YYYY-MM-DD and date-times YYYY-MM-DDTHH:MM:SSZ, UTC",
+        "dates": "dates YYYY-MM-DD and date-times YYYY-MM-DDTHH:MM:SSZ, UTC; the Work Item starteddt and closeddt and the audit createddt are printed with milliseconds, YYYY-MM-DDTHH:MM:SS.sssZ (always 3 digits), and a DATETIME_MS argument takes 0 to 3 fractional digits",
         "users": "users are designated by their numeric user id",
         "credentials": "log in once with planner auth login; the CLI refreshes its token by itself and never logs in on its own; PLANNER_TOKEN with PLANNER_DEVICE_ID supplies a setup token (planner auth setup-token), which takes precedence over the stored token; PLANNER_SERVER_URL overrides the configured server URL",
     })
@@ -923,17 +996,22 @@ fn exit_codes() -> Value {
 }
 
 /// The problem codes the server can return, with their status, exit code and meaning.
+/// A code that carries `failures` also lists the codes of its `failures` entries.
 fn api_codes() -> Vec<Value> {
     API_CODES
         .iter()
         .map(|c| {
-            json!({
+            let mut entry = json!({
                 "code": c.code,
                 "status": c.status,
                 "exit": Exit::from_http(c.status).code(),
                 "requirement": c.requirement,
                 "meaning": c.meaning,
-            })
+            });
+            if let (Some(codes), Value::Object(members)) = (failure_codes(c.code), &mut entry) {
+                members.insert("failure_codes".into(), json!(codes));
+            }
+            entry
         })
         .collect()
 }
@@ -1055,8 +1133,8 @@ fn shapes() -> Value {
             "parent": "integer|null",
             "planstart": "date|null",
             "planend": "date|null",
-            "starteddt": "datetime|null",
-            "closeddt": "datetime|null (null while open)",
+            "starteddt": "datetime_ms|null (YYYY-MM-DDTHH:MM:SS.sssZ)",
+            "closeddt": "datetime_ms|null (YYYY-MM-DDTHH:MM:SS.sssZ; null while open)",
             "sprint": "integer|null",
             "release": "integer|null",
         },
@@ -1100,7 +1178,7 @@ fn shapes() -> Value {
         "BoardColumn": {
             "id": "integer",
             "kind": "open|tag|closed",
-            "tag": "integer|null (tag id; its name and value: board show or tag show)",
+            "tag": "Tag|null (null for open and closed)",
         },
         "Board": { "id": "integer", "name": "string", "columns": "[BoardColumn]" },
         "Card": { "(WorkItem)": "every member of WorkItem", "tags": "[Tag]" },
@@ -1118,25 +1196,47 @@ fn shapes() -> Value {
             "releases": "[{id, name, planned: integer|null, released: integer|null}]",
             "(Span)": "{from: integer, to: integer, inverted: boolean}; integers are day offsets from axis.start",
         },
-        "AuditEntry": {
-            "id": "integer",
-            "createddt": "datetime",
-            "user": "User",
-            "deviceid": "string (GUI for the WEBSITE)",
-            "action": "create|modify|delete",
-            "entity": "string",
-            "entityid": "integer",
-        },
         "PhotoPath": { "path": "string" },
         "DeviceId": { "device_id": "string" },
         "ServerUrl": { "server_url": "string" },
         "Schema": { "(this document)": "object" },
         "Page<ProjectItem>": { "items": "[ProjectItem]", "next": "string|null (a project name)" },
     });
-    if let (Value::Object(all), Value::Object(auth)) = (&mut shapes, auth_shapes()) {
-        all.extend(auth);
+    if let Value::Object(all) = &mut shapes {
+        for more in [change_shapes(), auth_shapes()] {
+            if let Value::Object(more) = more {
+                all.extend(more);
+            }
+        }
     }
     shapes
+}
+
+/// The output shapes of the audit log and of a bulk assignment.
+fn change_shapes() -> Value {
+    json!({
+        "AuditEntry": {
+            "id": "integer",
+            "createddt": "datetime_ms (YYYY-MM-DDTHH:MM:SS.sssZ)",
+            "user": "User",
+            "deviceid": "string (GUI for the WEBSITE)",
+            "action": "create|modify|delete",
+            "entity": "string",
+            "entityid": "integer",
+            "changes": "[AuditChange]|null (modify: one per changed field, in a fixed field order per entity; null for create and delete, and for a modify entry recorded before changes were kept)",
+        },
+        "AuditChange": {
+            "field": "string (the changed field; board_column: a card's column, card_order: a column's card order)",
+            "before": "value|null (the field's API form: ids as numbers, dates, date-times, colours, id sets ascending; absent for a long text and for card_order; board_column: the source column id)",
+            "after": "value|null (as before; board_column: the target column id)",
+            "board": "integer (board_column only: the board id)",
+            "column": "integer (card_order only: the reordered column id)",
+        },
+        "BulkAssignment": {
+            "changed": "[integer] (ids of the Work Items whose sprint or release changed, in request order)",
+            "unchanged": "[integer] (ids already in the target of an assign, in request order)",
+        },
+    })
 }
 
 /// The output shapes of the `auth` commands.
@@ -1239,7 +1339,8 @@ mod tests {
         }
     }
 
-    /// Every code a command can return, by declaration or as a common `api` code.
+    /// Every code a command can return, by declaration or as a common `api` code, and the
+    /// `failures[].code` values of those codes.
     fn referenced_api_codes() -> Vec<&'static str> {
         let mut codes: Vec<&str> = NOUNS
             .iter()
@@ -1247,6 +1348,13 @@ mod tests {
             .flat_map(|m| m.codes.iter().copied())
             .chain(COMMON_API_CODES.iter().copied())
             .collect();
+        let failures: Vec<&str> = codes
+            .iter()
+            .filter_map(|code| failure_codes(code))
+            .flatten()
+            .copied()
+            .collect();
+        codes.extend(failures);
         codes.sort_unstable();
         codes.dedup();
         codes
@@ -1260,6 +1368,9 @@ mod tests {
                 assert!((400..600).contains(&entry.status), "{code}: status");
             } else if let Some(entry) = TOKEN_CODES.iter().find(|c| c.code == code) {
                 assert!(!entry.meaning.trim().is_empty(), "{code}: empty meaning");
+            } else if let Some((_, meaning)) = FIELD_CODES.iter().find(|(c, _)| *c == code) {
+                // A `failures[].code` that is also a field code (`REPEATED`).
+                assert!(!meaning.trim().is_empty(), "{code}: empty meaning");
             } else {
                 let local = ErrorCode::ALL.iter().find(|c| c.as_str() == code);
                 assert!(local.is_some(), "{code} has no api, token or local entry");
@@ -1401,6 +1512,161 @@ mod tests {
         // wi create (--desc, --desc-file), comment add and edit (--text, --text-file),
         // project update (--desc, --clear-desc).
         assert!(checked >= 8, "{checked}");
+    }
+
+    /// Every `failures[].code` is described in `api_codes` or `field_codes`, and every code
+    /// carrying `failures` is declared by a command and lists them in the document.
+    #[test]
+    fn every_failure_code_has_a_meaning() {
+        let doc = document();
+        let declared: Vec<&str> = NOUNS
+            .iter()
+            .flat_map(|(_, _, metas)| metas.iter())
+            .flat_map(|m| m.codes.iter().copied())
+            .collect();
+        for (code, failures) in FAILURE_CODES {
+            assert!(declared.contains(code), "{code} is declared by no command");
+            let entry = doc["api_codes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|e| e["code"] == *code)
+                .unwrap_or_else(|| panic!("{code} not in api_codes"));
+            assert_eq!(entry["failure_codes"], json!(failures), "{code}");
+            for failure in *failures {
+                assert!(
+                    API_CODES.iter().any(|c| c.code == *failure)
+                        || FIELD_CODES.iter().any(|(c, _)| c == failure),
+                    "{failure} of {code} has no meaning"
+                );
+            }
+        }
+        let with_failures = doc["api_codes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e.get("failure_codes").is_some())
+            .count();
+        assert_eq!(with_failures, FAILURE_CODES.len());
+    }
+
+    fn command_doc<'a>(doc: &'a Value, path: &[&str]) -> &'a Value {
+        doc["commands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["path"] == json!(path))
+            .unwrap_or_else(|| panic!("no command {path:?}"))
+    }
+
+    fn argument_doc<'a>(command: &'a Value, name: &str) -> &'a Value {
+        command["arguments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["name"] == name)
+            .unwrap_or_else(|| panic!("no argument {name} in {}", command["path"]))
+    }
+
+    /// rmp #208 AC: the schema lists the new commands and flags with their outputs and codes.
+    #[test]
+    fn f1_f8_commands_and_flags_are_listed() {
+        let doc = document();
+
+        let list = command_doc(&doc, &["wi", "list"]);
+        let kind = argument_doc(list, "--kind");
+        assert_eq!(
+            (&kind["type"], &kind["repeatable"], &kind["required"]),
+            (&json!("enum"), &json!(true), &json!(false))
+        );
+        let kinds: Vec<&str> = kind["values"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v["value"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                "epic",
+                "feature",
+                "userstory",
+                "task",
+                "defect",
+                "refactoring",
+                "spike",
+                "issue"
+            ]
+        );
+        assert!(
+            kind["values"][2]["description"]
+                .as_str()
+                .unwrap()
+                .contains("BR-WI-003"),
+            "{kind}"
+        );
+        assert_eq!(argument_doc(list, "--title")["type"], "string");
+        let state = argument_doc(list, "--state");
+        assert_eq!(state["type"], "enum");
+        assert_eq!(state["values"][0]["value"], "open");
+        assert_eq!(state["values"][1]["value"], "closed");
+
+        for (noun, code) in [
+            ("sprint", "SPR_BULK_REFUSED"),
+            ("release", "REL_BULK_REFUSED"),
+        ] {
+            for verb in ["assign", "unassign"] {
+                let command = command_doc(&doc, &[noun, verb]);
+                assert_eq!(command["output"], "BulkAssignment", "{noun} {verb}");
+                assert_eq!(command["codes"], json!([code]), "{noun} {verb}");
+                let wi = argument_doc(command, "--wi");
+                assert_eq!(
+                    (&wi["required"], &wi["repeatable"], &wi["type"]),
+                    (&json!(true), &json!(true), &json!("integer")),
+                    "{noun} {verb}"
+                );
+                let purpose = command["purpose"].as_str().unwrap();
+                assert!(purpose.contains("all-or-nothing"), "{purpose}");
+                assert!(purpose.contains("every failing item"), "{purpose}");
+                assert_eq!(argument_doc(command, "id")["positional"], true);
+            }
+        }
+
+        let moved = command_doc(&doc, &["board", "move"]);
+        assert_eq!(moved["output"], "WorkItemDetail");
+        assert_eq!(argument_doc(moved, "--from")["required"], false);
+        assert_eq!(argument_doc(moved, "--to")["required"], true);
+        for code in ["KBN_SOURCE_AMBIGUOUS", "KBN_CARD_NOT_ON_BOARD"] {
+            assert!(
+                moved["codes"].as_array().unwrap().contains(&json!(code)),
+                "{code}"
+            );
+        }
+        assert!(!moved["purpose"].as_str().unwrap().contains("Prints {}"));
+        let list = command_doc(&doc, &["board", "list"]);
+        assert!(
+            !list["purpose"]
+                .as_str()
+                .unwrap()
+                .contains("only its tag id")
+        );
+        assert_eq!(
+            doc["shapes"]["BoardColumn"]["tag"],
+            "Tag|null (null for open and closed)"
+        );
+
+        assert!(doc["shapes"]["AuditEntry"]["changes"].is_string());
+        assert!(doc["shapes"]["AuditChange"].is_object());
+        assert!(doc["shapes"]["BulkAssignment"]["changed"].is_string());
+
+        for path in [["wi", "create"], ["wi", "update"]] {
+            let starteddt = argument_doc(command_doc(&doc, &path), "--starteddt");
+            assert_eq!(starteddt["value_name"], "DATETIME_MS", "{path:?}");
+            assert_eq!(
+                starteddt["format"], "YYYY-MM-DDTHH:MM:SS[.sss]Z",
+                "{path:?}"
+            );
+        }
     }
 
     #[test]

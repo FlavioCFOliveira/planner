@@ -1,4 +1,5 @@
-//! `sprint`: list, show, create, update, delete, activate, close (FR-SPR-*).
+//! `sprint`: list, show, create, update, delete, activate, close, assign, unassign (FR-SPR-*;
+//! bulk assignment: FR-SPR-025…029, web-api.md W11).
 
 use clap::{Args, Subcommand};
 use planner_api_types::dto::{SprintCreateRequest, SprintPatchRequest};
@@ -28,6 +29,21 @@ pub enum SprintCommand {
     Activate(IdArgs),
     /// Close an active Sprint whose Work Items are all closed.
     Close(IdArgs),
+    /// Assign Work Items to this Sprint in one all-or-nothing operation (FR-SPR-025,
+    /// FR-SPR-027): each --wi leaves its current Sprint for this one under the rules of a single
+    /// assignment (no Epic or Feature; neither this Sprint nor its current one closed); one
+    /// already in this Sprint is accepted unchanged. Prints {changed, unchanged}, the ids in
+    /// request order. If any item fails, nothing changes and the 409 `SPR_BULK_REFUSED` problem
+    /// lists every failing item in failures: [{wiid, code, requirement}], code `REPEATED`,
+    /// `NOT_FOUND`, `SPR_KIND_NOT_ALLOWED` or `SPR_ASSIGNMENT_FROZEN`.
+    Assign(BulkArgs),
+    /// Remove Work Items from this Sprint in one all-or-nothing operation (FR-SPR-026,
+    /// FR-SPR-027): each --wi must be in this Sprint, which must not be closed; its sprint
+    /// becomes null. Prints {changed, unchanged}, the ids in request order (unchanged is empty:
+    /// an item not in the Sprint fails). If any item fails, nothing changes and the 409
+    /// `SPR_BULK_REFUSED` problem lists every failing item in failures: [{wiid, code,
+    /// requirement}], code `REPEATED`, `NOT_FOUND`, `SPR_NOT_ASSIGNED` or `SPR_ASSIGNMENT_FROZEN`.
+    Unassign(BulkArgs),
 }
 
 /// `sprint list`.
@@ -46,6 +62,19 @@ pub struct IdArgs {
     project: ProjectArg,
     /// Sprint id.
     id: u16,
+}
+
+/// `sprint assign` and `sprint unassign`.
+#[derive(Debug, Args)]
+pub struct BulkArgs {
+    #[command(flatten)]
+    project: ProjectArg,
+    /// Sprint id.
+    id: u16,
+    /// Work Item id; repeat for each Work Item (at least one). Sent in the order given; an id
+    /// given twice fails as `REPEATED`.
+    #[arg(long = "wi", value_name = "ID", required = true)]
+    wis: Vec<u32>,
 }
 
 /// `sprint create`.
@@ -128,11 +157,26 @@ pub const META: &[Meta] = &[
         output: "Sprint",
         codes: &["SPR_INVALID_TRANSITION", "SPR_OPEN_ITEMS"],
     },
+    Meta {
+        verb: "assign",
+        output: "BulkAssignment",
+        codes: &["SPR_BULK_REFUSED"],
+    },
+    Meta {
+        verb: "unassign",
+        output: "BulkAssignment",
+        codes: &["SPR_BULK_REFUSED"],
+    },
 ];
 
 /// Runs a `sprint` command.
 pub fn run(command: SprintCommand, ctx: &Context) -> Result<Exit, CliError> {
-    let request = match command {
+    ctx.call(&request(command)?)
+}
+
+/// The request of a `sprint` command.
+fn request(command: SprintCommand) -> Result<ApiRequest, CliError> {
+    Ok(match command {
         SprintCommand::List(a) => a.page.apply(ApiRequest::get(&[
             "projects",
             &a.project.project,
@@ -160,8 +204,13 @@ pub fn run(command: SprintCommand, ctx: &Context) -> Result<Exit, CliError> {
         SprintCommand::Delete(a) => ApiRequest::delete(&sprint(&a.project, a.id, None)),
         SprintCommand::Activate(a) => ApiRequest::post(&sprint(&a.project, a.id, Some("activate"))),
         SprintCommand::Close(a) => ApiRequest::post(&sprint(&a.project, a.id, Some("close"))),
-    };
-    ctx.call(&request)
+        SprintCommand::Assign(a) => {
+            args::bulk_request(&a.project, "sprints", a.id, "assign", &a.wis)?
+        }
+        SprintCommand::Unassign(a) => {
+            args::bulk_request(&a.project, "sprints", a.id, "unassign", &a.wis)?
+        }
+    })
 }
 
 /// `projects/{p}/sprints/{id}[/{action}]`.
@@ -174,4 +223,62 @@ fn sprint(project: &ProjectArg, id: u16, action: Option<&str>) -> Vec<String> {
     ];
     path.extend(action.map(str::to_owned));
     path
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::error::ErrorKind;
+    use reqwest::Method;
+    use serde_json::json;
+
+    use super::*;
+    use crate::cmd::Command;
+    use crate::cmd::testing::{parse, target};
+
+    fn sprint_request(args: &[&str]) -> ApiRequest {
+        match parse(args) {
+            Ok(Command::Sprint(verb)) => request(verb).expect("request"),
+            other => panic!("not a sprint command: {other:?}"),
+        }
+    }
+
+    /// web-api.md W11: one POST per direction, body {"wiids": [...]} in the order given,
+    /// repeats included (the server reports them, FR-SPR-027).
+    #[test]
+    fn bulk_commands_send_the_ids_in_order() {
+        for verb in ["assign", "unassign"] {
+            let request = sprint_request(&[
+                "sprint",
+                verb,
+                "--project",
+                "p1",
+                "4",
+                "--wi",
+                "12",
+                "--wi",
+                "3",
+                "--wi",
+                "12",
+            ]);
+            assert_eq!(request.method(), Method::POST, "{verb}");
+            assert_eq!(
+                target(&request),
+                format!("/api/v1/projects/p1/sprints/4/{verb}")
+            );
+            assert_eq!(
+                request.body(),
+                Some(&json!({"wiids": [12, 3, 12]})),
+                "{verb}"
+            );
+        }
+    }
+
+    /// At least one --wi: none is a parse error (USAGE, exit 2), so no request is built.
+    #[test]
+    fn bulk_commands_require_a_work_item() {
+        for verb in ["assign", "unassign"] {
+            let err = parse(&["sprint", verb, "--project", "p1", "4"]).expect_err("refused");
+            assert_eq!(err.kind(), ErrorKind::MissingRequiredArgument, "{verb}");
+        }
+    }
 }

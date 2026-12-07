@@ -1,5 +1,5 @@
 //! `board`: list, show, cards, create, update, delete, move, reorder (FR-CLI-001, FR-KBN-*,
-//! UC-KBN-001; web-api.md Board column pages).
+//! UC-KBN-001; web-api.md Board column pages, Card move W12, board columns W13).
 
 use clap::{Args, Subcommand, ValueEnum};
 use planner_api_types::dto::{
@@ -16,11 +16,12 @@ use crate::schema::Meta;
 /// `planner board <verb>`.
 #[derive(Debug, Subcommand)]
 pub enum BoardCommand {
-    /// List the project's Kanban boards with their columns (a page); a tag column gives only
-    /// its tag id (columns[].tag): its tag's name and value are in board show or tag show.
+    /// List the project's Kanban boards (a page), each with its columns in board order: {id,
+    /// kind, tag}, kind open, tag or closed, and tag the column's whole Tag (id, name, value,
+    /// color, desc) for a tag column, null for open and closed (FR-KBN-027).
     List(ListArgs),
-    /// Show a board: its columns, each with its whole Tag (columns[].tag: id, name, value;
-    /// null for open and closed) and its first page of cards.
+    /// Show a board: its columns in board order, each with its whole Tag (columns[].tag: id,
+    /// name, value, color, desc; null for open and closed) and its first page of cards.
     Show(ShowArgs),
     /// List the next page of cards of one board column, in card order.
     Cards(CardsArgs),
@@ -38,7 +39,12 @@ pub enum BoardCommand {
     /// column tags, so a reopened card that keeps another column's tag shows there, not in
     /// open (BR-KBN-003). With --anchor and --place the card goes before or after that card
     /// of the target column, else to its bottom, or keeps its place if already there
-    /// (FR-KBN-021, FR-KBN-026). Prints {}: check the result with wi show or board show.
+    /// (FR-KBN-021, FR-KBN-026). Without --from the source is the column that holds the card
+    /// (FR-KBN-029); a card in two or more columns is refused with `KBN_SOURCE_AMBIGUOUS`, whose
+    /// problem lists those columns in columns: [{id, kind, tag}] (pass one as --from), and a
+    /// card in no column with `KBN_CARD_NOT_ON_BOARD` (FR-KBN-030); with --from, a card not in
+    /// that column is `NOT_FOUND`. A move to the column the card is already in changes nothing.
+    /// Prints the moved Work Item as wi show does, read after the move (FR-KBN-028).
     Move(MoveArgs),
     /// Reorder cards within a column: the named cards take, in order, the places they hold.
     Reorder(ReorderArgs),
@@ -152,9 +158,9 @@ pub struct MoveArgs {
     /// Work Item id of the card.
     #[arg(long, value_name = "ID")]
     wi: u32,
-    /// Source column id.
+    /// Source column id; omitted: the column that holds the card (FR-KBN-029).
     #[arg(long, value_name = "ID")]
-    from: u16,
+    from: Option<u16>,
     /// Target column id.
     #[arg(long, value_name = "ID")]
     to: u16,
@@ -182,8 +188,11 @@ pub struct ReorderArgs {
     wis: Vec<u32>,
 }
 
-/// The codes of a card move into or out of `closed` (FR-KBN-013, FR-KBN-014).
+/// The codes of a card move: without a source column (FR-KBN-030), into or out of `closed`
+/// (FR-KBN-013, FR-KBN-014), and into a full column (FR-KBN-021).
 const MOVE_CODES: &[&str] = &[
+    "KBN_SOURCE_AMBIGUOUS",
+    "KBN_CARD_NOT_ON_BOARD",
     "CLS_OPEN_CHILDREN",
     "CLS_BLOCKED_BY_OPEN_ISSUE",
     "CLS_PARENT_CLOSED",
@@ -237,7 +246,7 @@ pub const META: &[Meta] = &[
     },
     Meta {
         verb: "move",
-        output: "{}",
+        output: "WorkItemDetail",
         codes: MOVE_CODES,
     },
     Meta {
@@ -249,7 +258,12 @@ pub const META: &[Meta] = &[
 
 /// Runs a `board` command.
 pub fn run(command: BoardCommand, ctx: &Context) -> Result<Exit, CliError> {
-    let request = match command {
+    ctx.call(&request(command)?)
+}
+
+/// The request of a `board` command.
+fn request(command: BoardCommand) -> Result<ApiRequest, CliError> {
+    Ok(match command {
         BoardCommand::List(a) => {
             a.page
                 .apply(ApiRequest::get(&["projects", &a.project.project, "boards"]))
@@ -288,7 +302,7 @@ pub fn run(command: BoardCommand, ctx: &Context) -> Result<Exit, CliError> {
         BoardCommand::Move(a) => {
             let body = CardMoveRequest {
                 wiid: Some(a.wi),
-                from: Some(a.from),
+                from: a.from,
                 to: Some(a.to),
                 anchor: a.anchor,
                 place: a.place.map(|p| p.as_str().to_owned()),
@@ -301,8 +315,7 @@ pub fn run(command: BoardCommand, ctx: &Context) -> Result<Exit, CliError> {
             ApiRequest::put(&board(&a.project, a.id, &["columns", &column, "order"]))
                 .json(args::body(&body)?)
         }
-    };
-    ctx.call(&request)
+    })
 }
 
 /// `projects/{p}/boards/{id}[/{rest…}]`.
@@ -315,4 +328,62 @@ fn board(project: &ProjectArg, id: u16, rest: &[&str]) -> Vec<String> {
     ];
     path.extend(rest.iter().map(|&s| s.to_owned()));
     path
+}
+
+#[cfg(test)]
+mod tests {
+    use reqwest::Method;
+    use serde_json::json;
+
+    use super::*;
+    use crate::cmd::Command;
+    use crate::cmd::testing::{parse, target};
+
+    fn board_request(args: &[&str]) -> ApiRequest {
+        match parse(args) {
+            Ok(Command::Board(verb)) => request(verb).expect("request"),
+            other => panic!("not a board command: {other:?}"),
+        }
+    }
+
+    /// web-api.md W12: `from` is sent only when given (FR-KBN-029).
+    #[test]
+    fn move_sends_from_only_when_given() {
+        let request = board_request(&[
+            "board",
+            "move",
+            "--project",
+            "p1",
+            "2",
+            "--wi",
+            "9",
+            "--to",
+            "5",
+        ]);
+        assert_eq!(request.method(), Method::POST);
+        assert_eq!(target(&request), "/api/v1/projects/p1/boards/2/moves");
+        assert_eq!(request.body(), Some(&json!({"wiid": 9, "to": 5})));
+
+        let request = board_request(&[
+            "board",
+            "move",
+            "--project",
+            "p1",
+            "2",
+            "--wi",
+            "9",
+            "--from",
+            "4",
+            "--to",
+            "5",
+            "--anchor",
+            "8",
+            "--place",
+            "before",
+        ]);
+        assert_eq!(
+            request.body(),
+            Some(&json!({"wiid": 9, "from": 4, "to": 5, "anchor": 8, "place": "before"}))
+        );
+    }
 }

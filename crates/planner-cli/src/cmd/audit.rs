@@ -1,4 +1,4 @@
-//! `audit`: list the project audit log (FR-AUD-010, FR-AUD-012).
+//! `audit`: list the project audit log (FR-AUD-010, FR-AUD-012, FR-AUD-017…021).
 
 use clap::{Args, Subcommand};
 
@@ -12,7 +12,12 @@ use crate::schema::Meta;
 /// `planner audit <verb>`.
 #[derive(Debug, Subcommand)]
 pub enum AuditCommand {
-    /// List the project's audit log entries by id (a page).
+    /// List the project's audit log entries by id (a page). Each entry carries changes: for a
+    /// modify entry, one {field, before, after} per changed field (long texts: {field} only;
+    /// a card's board column: {field: `board_column`, board, before, after} with column ids; a
+    /// column's card order: {field: `card_order`, column}); null for create and delete, and for
+    /// a modify entry recorded before changes were kept. createddt has milliseconds
+    /// (FR-AUD-017…021).
     List(ListArgs),
 }
 

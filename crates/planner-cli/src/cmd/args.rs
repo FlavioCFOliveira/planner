@@ -88,6 +88,31 @@ impl FilterArgs {
     }
 }
 
+/// The body of a bulk assignment or unassignment, `{"wiids": [...]}` (web-api.md, Bulk
+/// assignment, W11): the ids in the order given, repeats included, so that the server reports a
+/// repeated id as a failure (FR-SPR-027, FR-REL-024).
+#[derive(Debug, Serialize)]
+struct BulkAssignment<'a> {
+    wiids: &'a [u32],
+}
+
+/// `POST projects/{p}/{collection}/{id}/{verb}` with the body `{"wiids": [...]}`: a bulk
+/// assignment (`verb` `assign`) or unassignment (`unassign`) of Work Items to a Sprint or a
+/// Release (`collection` `sprints` or `releases`).
+pub fn bulk_request(
+    project: &ProjectArg,
+    collection: &str,
+    id: u16,
+    verb: &str,
+    wiids: &[u32],
+) -> Result<ApiRequest, CliError> {
+    let id = id.to_string();
+    Ok(
+        ApiRequest::post(&["projects", &project.project, collection, &id, verb])
+            .json(body(&BulkAssignment { wiids })?),
+    )
+}
+
 /// The value of a `PATCH` member from a `--<field>` / `--clear-<field>` pair: omitted
 /// (`None`, unchanged), `null` (`Some(None)`, cleared) or a value (web-api.md Representation,
 /// Update).
