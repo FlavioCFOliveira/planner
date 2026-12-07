@@ -31,7 +31,7 @@ See Kanban board.
 
 ### Bulk assignment
 
-A single, all-or-nothing operation that assigns several Work Items to one Sprint or one Release, or unassigns them from it. See [sprints.md](sprints.md#bulk-assignment) and [releases.md](releases.md#bulk-assignment).
+A single, all-or-nothing operation that assigns several Work Items to one Sprint or one Release, or unassigns them from it, offered through the WEB API and the CLI only. See [sprints.md](sprints.md#bulk-assignment) and [releases.md](releases.md#bulk-assignment).
 
 ### Card
 
