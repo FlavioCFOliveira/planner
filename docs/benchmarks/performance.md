@@ -227,3 +227,190 @@ and tuning decisions belong to the full run.
   were computed with an ad-hoc script over the `planner::request` lines (nearest-rank
   percentiles, routes classified as in `perf/load.js`).
 * The L4 retry count is not observable at `PLANNER_LOG=info` (see Counters).
+
+## Second indicative run on the Raspberry Pi 5 (reduced scale), 2026-12-07
+
+**Indication only, like the first run; not the full-volume, production-like run of #127.** The
+rerun after the board-read fix (`27be2f8`: one board read went from about 310 statements to 16,
+on one pool connection), on the same machine, at the same scale and with the same scenario as the
+first run. The official full-volume run on a production-like machine is still pending.
+
+### Set-up
+
+As in the first run (same hardware, MariaDB image and configuration, server configuration,
+Caddy site and k6 options), except:
+
+| Item | Value |
+|------|-------|
+| Code | `c4c02cb` (branch `feature/6-planner-cli-ai-agent-oriented-client-of-the-web-ap`); `planner-server` and `seed` freshly built `--release` (`lto = "fat"`, `codegen-units = 1`) |
+| MariaDB | New throwaway `mariadb:11.8` (11.8.9) container, port published on `127.0.0.1` (still through `docker-proxy`), `deploy/mariadb/planner.cnf`, accounts from `deploy/sql/accounts.sql` with host `'%'` |
+| Percentiles | `perf/p95.sh --from … --to …` over the server log (`b8aa925`), the window being the k6 run |
+| Other load on the Pi | Idle before the run (load average 1.4, then 3.3 at the start). Resident, not part of the test: n8n, Portainer, Graphus, the dev Keycloak and MariaDB, and a Keycloak and a MariaDB container started by another session shortly before (about 5 % of a core together while idle) |
+
+Scale and seeding: the first run's command
+(`--projects 100 --users 101 --owner-groups 100 --work-items 400 --comments 4000 --audit 20000`);
+seeding took 2 min 20 s and its verification passed. k6: `perf/load.js` with its defaults
+(`RATE=200`, `VUS=100`, `DURATION=15m`) through Caddy over HTTPS.
+
+### Result
+
+k6 exit code 99: **the threshold `http_req_duration{kind:simple}: ['p(95)<200']` failed again**
+(k6 p95 500.13 ms; server p95 486 ms). `perf/p95.sh` exit status 1.
+
+| | First run (`0cf6a32`) | Second run (`c4c02cb`) |
+|---|---|---|
+| Requests (k6) | 119,772 (132.8/s), 0 failed | **177,353 (197.0/s)**, 0 failed, all checks passed |
+| Dropped iterations | 60,229 (66.8/s) | **2,650 (2.9/s)**: 200 req/s still not fully sustained |
+| Statuses (server) | 200, 201, 204 only | 200, 201, 204 only; no 429, no 503, no ERROR line |
+
+Server request log, ms (nearest rank):
+
+| Kind | Run | Count | p50 | p90 | p95 | p99 | max |
+|------|-----|------:|----:|----:|----:|----:|----:|
+| simple | first | 94,558 | 159 | 303 | **330** | 379 | 578 |
+| simple | second | 140,013 | 21 | 400 | **486** | 600 | 1,060 |
+| list | first | 25,214 | 238 | 10,498 | 10,716 | — | — |
+| list | second | 37,272 | 18 | 116 | 164 | 248 | 783 |
+| all | first | 119,772 | — | — | 8,578 | — | — |
+| all | second | 177,285 | 20 | 340 | 465 | 582 | 1,060 |
+
+Per operation, second run (ms):
+
+| Kind | Operation | Count | p50 | p90 | p95 | p99 | max | First run p95 |
+|------|-----------|------:|----:|----:|----:|----:|----:|--------------:|
+| simple | Work Item close | 9,300 | 451 | 576 | 647 | 790 | 1,060 | 392 |
+| simple | Work Item reopen | 9,300 | 428 | 536 | 575 | 685 | 973 | 381 |
+| simple | Work Item read, new and seeded | 18,700 | 29 | 412 | 508 | 655 | 1,030 | 327 |
+| simple | Card move | 9,313 | 114 | 280 | 336 | 433 | 756 | 246 |
+| simple | Work Item delete | 9,300 | 104 | 183 | 212 | 361 | 610 | 205 |
+| simple | Work Item create | 9,400 | 31 | 137 | 177 | 422 | 565 | 195 |
+| simple | Tag application | 9,400 | 38 | 78 | 97 | 143 | 538 | 310 |
+| simple | Release release | 9,300 | 13 | 34 | 44 | 77 | 239 | 153 |
+| simple | Sprint create | 9,300 | 8 | 25 | 36 | 67 | 166 | 137 |
+| simple | Sprint close | 9,300 | 9 | 23 | 33 | 68 | 422 | 156 |
+| simple | Work Item update | 9,400 | 13 | 25 | 32 | 96 | 230 | 234 |
+| simple | Comment create | 9,400 | 10 | 21 | 26 | 47 | 150 | 145 |
+| simple | Release create | 9,300 | 7 | 19 | 24 | 47 | 292 | 140 |
+| simple | Sprint activate | 9,300 | 8 | 18 | 24 | 37 | 237 | 146 |
+| list | Board | 9,300 | 69 | 173 | 203 | 268 | 539 | 10,881 |
+| list | Comments of a Work Item | 9,300 | 28 | 139 | 201 | 283 | 449 | 310 |
+| list | Work Item page | 9,372 | 16 | 31 | 38 | 63 | 783 | 238 |
+| list | Audit log, newest first | 9,300 | 4 | 10 | 13 | 24 | 138 | 268 |
+
+The board read is fixed (p95 10.9 s → 203 ms) and the run carried 48 % more requests. The simple
+p50 fell from 159 to 21 ms, but the simple p95 rose from 330 to 486 ms: the distribution is now
+bimodal, and the slow mode is five operations.
+
+### Counters
+
+MariaDB global status, delta over the run:
+
+| Counter | First run | Second run | Reading |
+|---------|----------:|-----------:|---------|
+| `Com_stmt_execute` | 3,353,498 | 2,090,994 | ≈ 11.8 statements per request (was ≈ 28) |
+| `Com_stmt_prepare` | 1,911,458 | 1,006,675 | still **48 % of executions need a prepare** (DA6) |
+| `Max_used_connections` | 34 | 34 | the 32 pool connections all opened |
+| `Created_tmp_disk_tables` | — | 27,900 | exactly 3 per board read (see Other findings) |
+| `Innodb_deadlocks`, `Innodb_row_lock_waits` | 0, 0 | 0, 0 | no lock waits, so no L4 retry cause |
+| `Opened_table_definitions` | 0 | 0 | `table_definition_cache` holds every definition |
+| `Table_open_cache_misses` / hits | 117 / 5.5 M | 227 / 3.6 M | negligible; `Table_open_cache_overflows` 0 |
+| Buffer pool reads / read requests | 14,830 / 8.7 M | 23,936 / 11.8 M | 99.8 % hits |
+
+Load average: sampled every 30 s, between 3.3 and 19.2, mean 13.3.
+
+### Diagnosis
+
+**1. The scenario runs the 100 virtual users in lockstep.** `perf/load.js` gives every virtual
+user the same 19-step cycle, and k6's `constant-arrival-rate` executor hands iterations to the
+virtual users in turn, so all 100 run the same step within about half a second of each other. The
+request log of the run shows it. Every ≈ 9.5 s, about 300 card moves, closes and reopens (each a
+21–24-statement write transaction) and the seeded reads after them arrive within ≈ 1.5 s, and the
+latency of everything in that window climbs to 250–520 ms at the median. The rest of the cycle
+runs at a median of 5–30 ms. In each second, the single most frequent operation is on average
+45 % of that second's requests (a well-mixed load would give about 5–10 %).
+
+**2. In those bursts the CPU of the Pi is saturated, and planner gets little more than a third of
+it.** A 3-minute run of the same scenario (CPU sampled every second per process; the run stayed
+in lockstep and gave the same simple p95, 483 ms):
+
+| Seconds | Machine busy | MariaDB | planner-server | k6 | docker-proxy | Caddy | Other |
+|---------|-------------:|--------:|---------------:|---:|-------------:|------:|------:|
+| Burst (≥ 95 % busy, 56 s) | 3.91 cores | 0.95 | 0.48 | 0.86 | 0.39 | 0.16 | 1.07 |
+| Calm (< 75 % busy, 49 s) | 2.69 cores | 0.40 | 0.27 | 0.57 | 0.24 | 0.15 | 1.06 |
+| Whole run (177 s) | 3.37 cores | 0.68 | 0.39 | 0.73 | 0.33 | 0.16 | 1.08 |
+
+"Other" is the kernel (four loopback hops per request: k6 → Caddy → server → docker-proxy →
+MariaDB), dockerd and containerd, the other resident containers and the samplers. In the bursts,
+the load generator and its topology (k6, docker-proxy, Caddy) use as much CPU (1.41 cores) as
+planner (MariaDB and server, 1.43 cores). MariaDB had at most about 26 of its 32 pool sessions
+executing at any 200 ms sample: the requests waited for CPU in transit, not inside MariaDB, and
+not on locks (no lock waits).
+
+**3. Per write request, the cost is statement count and prepares.** Measured sequentially on the
+idle system (100 projects, one close and one reopen each, CPU per request):
+
+| Statement cache | Prepares / executions | MariaDB | planner-server | docker-proxy | Total | Latency p50 (close) |
+|-----------------|----------------------:|--------:|---------------:|-------------:|------:|--------------------:|
+| Thrashing: 100 projects in turn | 65 % | 4.25 ms | 2.15 ms | 1.85 ms | 8.25 ms | 10.3 ms |
+| Warm: 4 projects repeated | 4 % | 2.90 ms | 1.55 ms | 1.20 ms | 5.65 ms | 8.2 ms |
+
+Statement-cache misses cost about 31 % of the CPU of a write. They are structural: under DA2 every
+project statement names its database, so the same statement has one text per project. The load
+uses about 60 distinct project statement texts per project (36 in the 7 operations sampled with
+the general log), so each pool connection would need about 6,000 cache entries at this reduced
+scale and about 30,000 at the spec's 500 projects (NFR-PERF-001). Across 32 connections that is
+hundreds of thousands to a million server-side prepared statements, against
+`max_prepared_stmt_count` = 16,382. No DA6 capacity holds the working set, so raising the cache
+was not done: at this scale it would only be a workaround sized to the Pi.
+
+**4. The result is bistable and not reproducible as pass/fail on this machine.** Five 3-minute
+runs of the same scenario on the same data (simple p95 from the server log):
+
+| Run | Server | Lockstep share (first → last 30 s window) | Simple p95 | Last 30 s p95 |
+|-----|--------|-------------------------------------------|-----------:|--------------:|
+| s1 | warm (the 15-minute run's process), pool 32 | 0.45 → 0.46 | 483 | 469 |
+| s2 | restarted, pool 32 | 0.31 → 0.13 | 204 | 125 |
+| s3 | restarted, `PLANNER_DB_POOL_MAX=16` | 0.36 → 0.32 | 306 | 305 |
+| s4 | restarted, pool 32 | 0.34 → 0.12 | 208 | 98 |
+| s5 | s4's process, warm, pool 32 | 0.30 → 0.19 | 189 | 97 |
+
+When the virtual users drift apart, the bursts dissolve and the simple p95 falls below 200 ms
+(about 100 ms once mixed). When they stay in lockstep (the 15-minute run held it for its whole
+duration, p95 450–522 ms in every minute), it stays near 480 ms. What keeps or breaks the lockstep
+was not determined: server warmth was ruled out (s5).
+
+### Tuning
+
+None was applied: no measurement justified a change.
+
+* **Statement cache (DA6)**: not raised, for the reason in Diagnosis 3.
+* **Pool test-before-acquire** (sqlx pings each connection on every acquire): turning it off in an
+  experiment build changed the CPU per close, reopen and read by about 5–8 %, within the
+  run-to-run spread of the same measurement. Not applied.
+* **Pool size (DA5)**: 16 instead of 32 gave 306 ms (s3) against 189–208 ms for 32 (s2, s4, s5).
+  The difference is confounded with the lockstep state, so it is no evidence for a change. 32 kept.
+* **Table caches**: `Opened_table_definitions` 0 and `Table_open_cache_overflows` 0, with 227
+  misses for 3.6 M hits. `table_definition_cache` and `table_open_cache` (8,000 each) are
+  sufficient at this volume. Unchanged.
+
+### Conclusion
+
+**Targets not met on this run.** NFR-PERF-003: simple p95 486 ms (target < 200 ms).
+NFR-PERF-002: 197.0 req/s achieved, with 2,650 dropped iterations (1.5 %) in the bursts. The
+board N+1 is gone (board p95 10.9 s → 203 ms, list p95 10.7 s → 164 ms). The remaining tail comes
+from the scenario's lockstep bursts. They saturate the 4 cores, and planner shares those cores
+with a load generator and proxies that use as much CPU as planner itself. No code defect like the
+board N+1 was found on the slow operations: close, reopen and card move are the 21–24 statements
+of their specified locking, with no lock waits, and Work Item read is 8 statements. The largest
+reducible cost in planner, the statement-cache misses, is a consequence of DA2. These numbers
+cannot say whether a production-like machine, with the load generator elsewhere, meets
+NFR-PERF-003. That is still the official run's to show.
+
+### Other findings
+
+* **Board read: on-disk temporary tables.** The tags query of each card page
+  (`… work_item_tags JOIN tags … ORDER BY wt.work_item_id, t.id`) is planned from `tags` with
+  "Using temporary; Using filesort", and the `mediumtext` description column puts that
+  temporary table on disk: 3 per board read (27,900 in the run). Not changed here (the board read
+  is a list operation).
+* `perf/p95.sh` and the seeder worked as documented against `c4c02cb`.
