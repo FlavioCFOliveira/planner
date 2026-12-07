@@ -18,7 +18,7 @@
 
 use std::fmt;
 
-use planner_domain::time::{UtcDate, UtcDateTime};
+use planner_domain::time::{UtcDate, UtcDateTime, UtcDateTimeMs};
 
 /// A filter input that may hold a [`UtcDate`]: the date itself, an `Option` of it, or a
 /// reference to either.
@@ -67,6 +67,21 @@ impl DateTimeInput for Option<UtcDateTime> {
 impl<T: DateTimeInput + ?Sized> DateTimeInput for &T {
     fn utc_datetime(&self) -> Option<UtcDateTime> {
         (**self).utc_datetime()
+    }
+}
+
+/// A millisecond date-time (FR-PLT-009) is displayed to the second, truncated, never rounded,
+/// so the WEBSITE never shows a second later than the one recorded (FR-PLT-008; architecture.md
+/// Date-times and audit changes).
+impl DateTimeInput for UtcDateTimeMs {
+    fn utc_datetime(&self) -> Option<UtcDateTime> {
+        Some(self.to_whole_seconds())
+    }
+}
+
+impl DateTimeInput for Option<UtcDateTimeMs> {
+    fn utc_datetime(&self) -> Option<UtcDateTime> {
+        self.map(UtcDateTimeMs::to_whole_seconds)
     }
 }
 
@@ -163,6 +178,31 @@ pub fn utc_datetime_input<T: DateTimeInput>(
     _env: &dyn askama::Values,
 ) -> askama::Result<DateTimeInputText> {
     Ok(DateTimeInputText(value.utc_datetime()))
+}
+
+/// The stored value of a millisecond date-time in the W15 form `YYYY-MM-DDTHH:MM:SS.sssZ`;
+/// nothing when absent: the hidden field `starteddt_stored` of the Work Item edit form
+/// (web-api.md WEBSITE routes, Start date-time; TOQ-050).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StoredMsText(Option<UtcDateTimeMs>);
+
+impl fmt::Display for StoredMsText {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            Some(at) => f.write_str(&at.format()),
+            None => Ok(()),
+        }
+    }
+}
+
+/// `{{ value|utc_datetime_stored }}`: an `Option<UtcDateTimeMs>` in the W15 form, nothing for
+/// `None` (TOQ-050).
+#[askama::filter_fn]
+pub fn utc_datetime_stored(
+    value: &Option<UtcDateTimeMs>,
+    _env: &dyn askama::Values,
+) -> askama::Result<StoredMsText> {
+    Ok(StoredMsText(*value))
 }
 
 #[cfg(test)]

@@ -12,9 +12,11 @@ use std::fmt;
 
 use askama::Template;
 use planner_business_contracts::dto::{AuditEntryView, ProjectContext, ResultPage};
-use planner_domain::entities::AuditEntry;
+use planner_domain::entities::{AuditEntry, AuditValue, ChangeDetail};
 use planner_domain::enums::{AuditAction, PlatformAuditEntity, ProjectAuditEntity};
 use planner_domain::ids::AuditEntryId;
+use planner_domain::time::UtcDateTime;
+use planner_domain::values::Color;
 
 use super::filters;
 use super::layout::PageCaller;
@@ -76,6 +78,125 @@ impl<E: AuditEntityLabel> fmt::Display for AuditDescription<'_, E> {
 #[must_use]
 pub const fn describe<E>(entry: &AuditEntry<E>) -> AuditDescription<'_, E> {
     AuditDescription(entry)
+}
+
+/// A value of a changed field as the WEBSITE displays it elsewhere (architecture.md Date-times
+/// and audit changes): a text, or a colour shown as a swatch and its `#RRGGBB`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChangeValue {
+    /// Display text.
+    Text(String),
+    /// A colour.
+    Color(Color),
+}
+
+impl ChangeValue {
+    /// The colour of the swatch, for a colour.
+    #[must_use]
+    pub const fn color(&self) -> Option<Color> {
+        match self {
+            Self::Color(c) => Some(*c),
+            Self::Text(_) => None,
+        }
+    }
+
+    /// The text: the value, or a colour's `#RRGGBB`.
+    #[must_use]
+    pub fn text(&self) -> String {
+        match self {
+            Self::Text(t) => t.clone(),
+            Self::Color(c) => c.to_string(),
+        }
+    }
+}
+
+/// One rendered change of an entry: `label before → after tail` (LA30; architecture.md
+/// Date-times and audit changes). No rule is evaluated here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangeLine {
+    /// The field name, or `card order of column #<id>`, or `column` for a board column.
+    pub label: String,
+    /// The previous and the new value; `None` for a long-text field and a card order.
+    pub values: Option<(ChangeValue, ChangeValue)>,
+    /// ` changed` after a long-text field, ` on board #<id>` after a board column.
+    pub tail: String,
+}
+
+/// The text of a value of a changed field (architecture.md Date-times and audit changes).
+fn change_value(value: &AuditValue) -> ChangeValue {
+    let text = match value {
+        AuditValue::Absent => "none".to_owned(),
+        AuditValue::Bool(b) => b.to_string(),
+        AuditValue::Id(id) => format!("#{id}"),
+        AuditValue::Ids(ids) if ids.is_empty() => "none".to_owned(),
+        AuditValue::Ids(ids) => ids
+            .iter()
+            .map(|id| format!("#{id}"))
+            .collect::<Vec<_>>()
+            .join(", "),
+        AuditValue::Text(text) => text.clone(),
+        AuditValue::Literal(literal) => (*literal).to_owned(),
+        AuditValue::Date(date) => date.format(),
+        AuditValue::DateTime(at) => display_datetime(*at),
+        // Milliseconds truncated to the second, never rounded (FR-PLT-008).
+        AuditValue::DateTimeMs(at) => display_datetime(at.to_whole_seconds()),
+        AuditValue::Color(color) => return ChangeValue::Color(*color),
+    };
+    ChangeValue::Text(text)
+}
+
+/// `YYYY-MM-DD HH:MM:SS UTC` (FR-PLT-008).
+fn display_datetime(at: UtcDateTime) -> String {
+    let at = at.get();
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}:{:02} UTC",
+        at.year(),
+        u8::from(at.month()),
+        at.day(),
+        at.hour(),
+        at.minute(),
+        at.second()
+    )
+}
+
+/// The rendered changes of `entry`, one line per change, in the entry's order; empty for a
+/// `create` or `delete` entry and for a `modify` entry written before the migration.
+#[must_use]
+pub fn change_lines<E: Copy>(entry: &AuditEntry<E>) -> Vec<ChangeLine> {
+    entry
+        .changes()
+        .unwrap_or_default()
+        .iter()
+        .map(|change| match change.detail() {
+            ChangeDetail::Values { before, after } => ChangeLine {
+                label: change.field().to_owned(),
+                values: Some((change_value(before), change_value(after))),
+                tail: String::new(),
+            },
+            ChangeDetail::NameOnly => ChangeLine {
+                label: change.field().to_owned(),
+                values: None,
+                tail: " changed".to_owned(),
+            },
+            ChangeDetail::CardOrder { column } => ChangeLine {
+                label: format!("card order of column #{}", column.get()),
+                values: None,
+                tail: String::new(),
+            },
+            ChangeDetail::BoardColumn {
+                board,
+                before,
+                after,
+            } => ChangeLine {
+                label: "column".to_owned(),
+                values: Some((
+                    ChangeValue::Text(format!("#{}", before.get())),
+                    ChangeValue::Text(format!("#{}", after.get())),
+                )),
+                tail: format!(" on board #{}", board.get()),
+            },
+        })
+        .collect()
 }
 
 /// The order of an audit page: `asc` (the default, oldest first) or `desc` (newest first)
@@ -190,11 +311,13 @@ mod tests {
     use planner_domain::entities::AuditEntry;
     use planner_domain::enums::{AuditAction, PlatformAuditEntity, ProjectAuditEntity};
     use planner_domain::ids::{AuditEntryId, UserId};
-    use planner_domain::time::UtcDateTime;
     use planner_domain::values::DeviceId;
     use time::{Date, Month, PrimitiveDateTime, Time};
 
-    use super::{AuditOrder, describe};
+    use super::{AuditOrder, change_lines, describe};
+    use planner_domain::entities::{AuditChange, AuditValue};
+    use planner_domain::ids::{BoardColumnId, BoardId};
+    use planner_domain::time::UtcDateTimeMs;
 
     const ACTIONS: [(AuditAction, &str); 3] = [
         (AuditAction::Create, "created"),
@@ -203,9 +326,18 @@ mod tests {
     ];
 
     fn entry<E: Copy>(action: AuditAction, entity: E, entityid: u32) -> AuditEntry<E> {
+        with_changes(action, entity, entityid, None)
+    }
+
+    fn with_changes<E: Copy>(
+        action: AuditAction,
+        entity: E,
+        entityid: u32,
+        changes: Option<Vec<AuditChange>>,
+    ) -> AuditEntry<E> {
         let date = Date::from_calendar_date(2026, Month::November, 30).expect("date");
-        let at = UtcDateTime::from_whole_seconds(PrimitiveDateTime::new(date, Time::MIDNIGHT))
-            .expect("whole seconds");
+        let at = UtcDateTimeMs::from_millis(PrimitiveDateTime::new(date, Time::MIDNIGHT))
+            .expect("milliseconds");
         AuditEntry::restore(
             AuditEntryId::new(1),
             at,
@@ -214,7 +346,77 @@ mod tests {
             action,
             entity,
             entityid,
+            changes,
         )
+    }
+
+    #[test]
+    fn fr_aud_017_each_change_kind_is_rendered_as_the_website_displays_values() {
+        let at = |ms| {
+            let date = Date::from_calendar_date(2026, Month::December, 7).expect("date");
+            UtcDateTimeMs::from_millis(PrimitiveDateTime::new(
+                date,
+                Time::from_hms_milli(10, 15, 30, ms).expect("time"),
+            ))
+            .expect("milliseconds")
+        };
+        let entry = with_changes(
+            AuditAction::Modify,
+            ProjectAuditEntity::WorkItem,
+            3,
+            Some(vec![
+                AuditChange::values(
+                    "title",
+                    AuditValue::Text("A".into()),
+                    AuditValue::Text("B".into()),
+                ),
+                AuditChange::name_only("desc"),
+                AuditChange::values(
+                    "closeddt",
+                    AuditValue::Absent,
+                    AuditValue::DateTimeMs(at(999)),
+                ),
+                AuditChange::values("tags", AuditValue::Ids(vec![1, 4]), AuditValue::Ids(vec![])),
+                AuditChange::board_column(
+                    BoardId::new(2),
+                    BoardColumnId::new(5),
+                    BoardColumnId::new(6),
+                ),
+                AuditChange::card_order(BoardColumnId::new(9)),
+            ]),
+        );
+        let lines: Vec<String> = change_lines(&entry)
+            .into_iter()
+            .map(|line| match line.values {
+                Some((before, after)) => {
+                    format!(
+                        "{} {} → {}{}",
+                        line.label,
+                        before.text(),
+                        after.text(),
+                        line.tail
+                    )
+                }
+                None => format!("{}{}", line.label, line.tail),
+            })
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                "title A → B",
+                "desc changed",
+                // Truncated to the second, never rounded (FR-PLT-008).
+                "closeddt none → 2026-12-07 10:15:30 UTC",
+                "tags #1, #4 → none",
+                "column #5 → #6 on board #2",
+                "card order of column #9",
+            ]
+        );
+        assert_eq!(change_lines(&entry_without_changes()), []);
+    }
+
+    fn entry_without_changes() -> AuditEntry<ProjectAuditEntity> {
+        entry(AuditAction::Modify, ProjectAuditEntity::Tag, 1)
     }
 
     #[test]

@@ -162,6 +162,27 @@ where
     }
 }
 
+/// The query string parsed with `T` by `axum_extra::extract::Query` (`serde_html_form`), which
+/// collects a repeated key into a `Vec` member and refuses a repeated scalar (P6; web-api.md
+/// Work Item list filters): any refusal is 400 `INVALID_REQUEST`.
+pub struct ApiMultiQuery<T>(pub T);
+
+impl<T, St> FromRequestParts<St> for ApiMultiQuery<T>
+where
+    axum_extra::extract::Query<T>:
+        FromRequestParts<St, Rejection = axum_extra::extract::QueryRejection>,
+    St: Send + Sync,
+{
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut Parts, state: &St) -> Result<Self, Response> {
+        axum_extra::extract::Query::<T>::from_request_parts(parts, state)
+            .await
+            .map(|axum_extra::extract::Query(value)| Self(value))
+            .map_err(|rejection| invalid_request(rejection.body_text(), &parts.extensions))
+    }
+}
+
 /// The JSON body, parsed with `T`, which denies unknown members (P6).
 pub struct ApiJson<T>(pub T);
 

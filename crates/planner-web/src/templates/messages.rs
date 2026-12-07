@@ -1177,6 +1177,16 @@ mod tests {
         "REFRESH_INVALID",
         "REFRESH_REUSED",
         "REFRESH_EXPIRED",
+        // Bulk assignment is WEB API and CLI only (FR-SPR-029, FR-REL-026); the WEBSITE move
+        // always names its source column, so the inferred-source refusals are API only
+        // (web-api.md WEBSITE routes, `…/moves`). The `failures` codes are never a problem code.
+        "SPR_BULK_REFUSED",
+        "REL_BULK_REFUSED",
+        "SPR_NOT_ASSIGNED",
+        "REL_NOT_ASSIGNED",
+        "REPEATED",
+        "KBN_SOURCE_AMBIGUOUS",
+        "KBN_CARD_NOT_ON_BOARD",
     ];
 
     #[test]
@@ -1684,10 +1694,11 @@ mod tests {
                 "{code} {requirement:?}"
             );
         }
-        // Every business-rule code of web-api.md has its own row.
+        // Every business-rule code of web-api.md that the WEBSITE can meet has its own row.
         for code in Code::ALL
             .iter()
             .skip_while(|c| **c != Code::ClsOpenChildren)
+            .filter(|c| !API_ONLY.contains(&c.as_str()))
         {
             assert!(
                 MESSAGES.iter().any(|(c, _, _, _)| *c == code.as_str()),

@@ -17,8 +17,8 @@ use std::borrow::Cow;
 use axum::Json;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use planner_api_types::problem::{Problem, ProblemFieldError};
-use planner_business_contracts::error::{BusinessError, Code, ErrorKind};
+use planner_api_types::problem::{Problem, ProblemBulkFailure, ProblemFieldError};
+use planner_business_contracts::error::{BusinessError, Code, ErrorExtension, ErrorKind};
 
 use crate::http::p2_rate_limit::RateLimited;
 use crate::http::p7_request_id::RequestId;
@@ -123,7 +123,14 @@ pub const fn status_of_code(code: Code) -> Option<StatusCode> {
         | Code::IdnAlreadyDeactivated
         | Code::IdnNotDeactivated
         | Code::AuthAlreadyRevoked
-        | Code::BoardCursorStale => StatusCode::CONFLICT,
+        | Code::BoardCursorStale
+        | Code::KbnSourceAmbiguous
+        | Code::KbnCardNotOnBoard
+        | Code::SprBulkRefused
+        | Code::RelBulkRefused
+        | Code::SprNotAssigned
+        | Code::RelNotAssigned
+        | Code::Repeated => StatusCode::CONFLICT,
     })
 }
 
@@ -335,8 +342,27 @@ impl ApiError {
                         field: field.field.clone().into_owned(),
                         code: field.code.as_str().to_owned(),
                         requirement: field.requirement.to_owned(),
+                        value: field.value.clone(),
                     })
                     .collect(),
+                failures: match error.extension() {
+                    Some(ErrorExtension::Failures(failures)) => failures
+                        .iter()
+                        .map(|f| ProblemBulkFailure {
+                            wiid: f.wiid,
+                            code: f.code.as_str().to_owned(),
+                            requirement: f.requirement.to_owned(),
+                        })
+                        .collect(),
+                    _ => Vec::new(),
+                },
+                columns: match error.extension() {
+                    Some(ErrorExtension::Columns(columns)) => columns
+                        .iter()
+                        .map(crate::api::convert::board_column)
+                        .collect(),
+                    _ => Vec::new(),
+                },
             },
             Source::Presentation(refusal) => Problem {
                 title,
@@ -346,6 +372,8 @@ impl ApiError {
                 requirement: None,
                 request_id,
                 errors: Vec::new(),
+                failures: Vec::new(),
+                columns: Vec::new(),
             },
         }
     }

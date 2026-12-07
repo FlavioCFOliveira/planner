@@ -7,16 +7,17 @@
 use planner_api_types::dto::{self as api, User};
 use planner_api_types::pagination::Page;
 use planner_business_contracts::dto::{
-    AuditEntryView, BoardCardView, BoardColumnView, BoardView, CommentView, GanttSpan, GanttView,
-    ReleaseView, ResultPage, SprintView, UserRef, WorkItemDetail,
+    AuditEntryView, BoardCardView, BoardColumnSummary, BoardColumnView, BoardSummary, BoardView,
+    BulkAssignmentResult, CommentView, GanttSpan, GanttView, ReleaseView, ResultPage, SprintView,
+    UserRef, WorkItemDetail,
 };
-use planner_domain::entities::{Board, BoardColumn, Tag, WorkItem};
-use planner_domain::enums::{BoardColumnKind, ProjectAuditEntity};
+use planner_domain::entities::{AuditChange, AuditValue, ChangeDetail, Tag, WorkItem};
+use planner_domain::enums::ProjectAuditEntity;
 use planner_domain::ids::{
     AuditEntryId, BoardId, CommentId, ProjectId, ProjectRoleId, ReleaseId, SprintId, TagId,
     WorkItemId,
 };
-use planner_domain::time::{UtcDate, UtcDateTime};
+use planner_domain::time::{UtcDate, UtcDateTime, UtcDateTimeMs};
 
 /// An id that is the key of a keyset list: its value as the `next` cursor (web-api.md W3).
 pub trait PageCursor: Copy {
@@ -93,6 +94,13 @@ pub fn datetime(datetime: UtcDateTime) -> String {
     )
 }
 
+/// A date-time of FR-PLT-009 as `YYYY-MM-DDTHH:MM:SS.sssZ`, always three fractional digits
+/// (W15).
+#[must_use]
+pub fn datetime_ms(datetime: UtcDateTimeMs) -> String {
+    datetime.format()
+}
+
 /// A Work Item's own members (work-items.md, Inputs / Outputs).
 #[must_use]
 pub fn work_item(item: &WorkItem) -> api::WorkItem {
@@ -104,8 +112,8 @@ pub fn work_item(item: &WorkItem) -> api::WorkItem {
         parent: item.parent().map(|parent| parent.id.get()),
         planstart: item.planstart.map(date),
         planend: item.planend.map(date),
-        starteddt: item.starteddt.map(datetime),
-        closeddt: item.closeddt().map(datetime),
+        starteddt: item.starteddt.map(datetime_ms),
+        closeddt: item.closeddt().map(datetime_ms),
         sprint: item.sprint().map(SprintId::get),
         release: item.release().map(ReleaseId::get),
     }
@@ -178,30 +186,32 @@ pub fn release(view: &ReleaseView) -> api::Release {
     }
 }
 
-/// The tag id of a tag column; `None` for `open` and `closed`.
-fn column_tag(kind: BoardColumnKind) -> Option<u16> {
-    match kind {
-        BoardColumnKind::Tag(tag) => Some(tag.get()),
-        BoardColumnKind::Open | BoardColumnKind::Closed => None,
-    }
-}
-
-/// A column of a board's configuration (FR-KBN-002, FR-KBN-003).
-fn board_column(column: &BoardColumn) -> api::BoardColumn {
+/// A column of a board's configuration, with the whole tag of a tag column (FR-KBN-027, W13).
+#[must_use]
+pub fn board_column(column: &BoardColumnSummary) -> api::BoardColumn {
     api::BoardColumn {
         id: column.id.get(),
         kind: column.kind.as_db_str().to_owned(),
-        tag: column_tag(column.kind),
+        tag: column.tag.as_ref().map(tag),
     }
 }
 
-/// A board with its columns in board order (FR-KBN-001, FR-KBN-016, FR-KBN-023).
+/// A board with its columns in board order (FR-KBN-001, FR-KBN-016, FR-KBN-023, FR-KBN-027).
 #[must_use]
-pub fn board(board: &Board) -> api::Board {
+pub fn board(board: &BoardSummary) -> api::Board {
     api::Board {
         id: board.id.get(),
         name: board.name.as_str().to_owned(),
-        columns: board.columns().iter().map(board_column).collect(),
+        columns: board.columns.iter().map(board_column).collect(),
+    }
+}
+
+/// The outcome of an applied bulk assignment (web-api.md Bulk assignment).
+#[must_use]
+pub fn bulk_result(result: &BulkAssignmentResult) -> api::BulkAssignmentResponse {
+    api::BulkAssignmentResponse {
+        changed: result.changed.iter().map(|w| w.get()).collect(),
+        unchanged: result.unchanged.iter().map(|w| w.get()).collect(),
     }
 }
 
@@ -304,13 +314,60 @@ pub fn audit_entry(view: AuditEntryView<ProjectAuditEntity>) -> api::AuditEntry 
     let entry = &view.entry;
     api::AuditEntry {
         id: entry.id.get(),
-        createddt: datetime(entry.createddt()),
+        createddt: datetime_ms(entry.createddt()),
         user: user(view.user),
         deviceid: entry.deviceid().as_str().to_owned(),
         action: entry.action().as_db_str().to_owned(),
         entity: entry.entity().as_db_str().to_owned(),
         entityid: entry.entityid(),
+        changes: entry
+            .changes()
+            .map(|changes| changes.iter().map(audit_change).collect()),
     }
+}
+
+/// One change object of an audit entry (web-api.md Audit entries, W14).
+#[must_use]
+pub fn audit_change(change: &AuditChange) -> api::AuditChange {
+    let field = change.field().to_owned();
+    match change.detail() {
+        ChangeDetail::Values { before, after } => api::AuditChange::Values {
+            field,
+            before: audit_value(before),
+            after: audit_value(after),
+        },
+        ChangeDetail::NameOnly => api::AuditChange::NameOnly { field },
+        ChangeDetail::CardOrder { column } => api::AuditChange::CardOrder {
+            field,
+            column: column.get(),
+        },
+        ChangeDetail::BoardColumn {
+            board,
+            before,
+            after,
+        } => api::AuditChange::BoardColumn {
+            field,
+            board: board.get(),
+            before: before.get(),
+            after: after.get(),
+        },
+    }
+}
+
+/// A value of a changed field in its own API form; `None` (`null`) for an absent value.
+fn audit_value(value: &AuditValue) -> Option<api::AuditValue> {
+    Some(match value {
+        AuditValue::Absent => return None,
+        AuditValue::Bool(b) => api::AuditValue::Bool(*b),
+        AuditValue::Id(id) => api::AuditValue::Id(*id),
+        AuditValue::Ids(ids) => api::AuditValue::Ids(ids.clone()),
+        AuditValue::Text(text) => api::AuditValue::Text(text.clone()),
+        AuditValue::Literal(literal) => api::AuditValue::Text((*literal).to_owned()),
+        AuditValue::Date(d) => api::AuditValue::Text(date(*d)),
+        AuditValue::DateTime(at) => api::AuditValue::Text(datetime(*at)),
+        AuditValue::DateTimeMs(at) => api::AuditValue::Text(datetime_ms(*at)),
+        AuditValue::Color(c) => api::AuditValue::Text(c.to_string()),
+    })
 }
 
 #[cfg(test)]

@@ -246,9 +246,10 @@ mod tests {
     #[test]
     fn api_v1_holds_no_w5_exclusion() {
         let routes: Vec<(String, String)> = API_MODULES.iter().flat_map(|s| routes(s)).collect();
-        // The resource map of web-api.md: 33 paths, 56 path–method pairs, besides
-        // `POST /oauth/token`, registered by `api/oauth.rs` outside the token authentication.
-        assert_eq!(routes.len(), 56, "{routes:#?}");
+        // The resource map of web-api.md: 37 paths, 60 path–method pairs (the four bulk
+        // assignment paths of W11 included), besides `POST /oauth/token`, registered by
+        // `api/oauth.rs` outside the token authentication.
+        assert_eq!(routes.len(), 60, "{routes:#?}");
         for (method, path) in &routes {
             let excluded =
                 // FR-AUTH-045: tokens; FR-IDN-007: profile edit; FR-ACC-007…021: administration,
