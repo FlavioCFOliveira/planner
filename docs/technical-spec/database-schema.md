@@ -1,8 +1,8 @@
 ---
 title: Database schema
 status: draft
-last-reviewed: 2026-12-04
-related: [domain-model.md, data-integrity-and-concurrency.md, architecture.md, security.md, open-questions.md, ../functional-spec/multi-project.md, ../functional-spec/overview.md]
+last-reviewed: 2026-12-07
+related: [domain-model.md, data-integrity-and-concurrency.md, architecture.md, security.md, open-questions.md, web-api.md, ../functional-spec/multi-project.md, ../functional-spec/overview.md, ../functional-spec/audit-log.md]
 ---
 
 # Database schema
@@ -22,7 +22,7 @@ Decider key: [README.md](README.md#conventions). **[S22]** = local test on Maria
 | D3 | Engine InnoDB. Each database's default is `CHARACTER SET utf8mb4 COLLATE utf8mb4_nopad_bin`. | FKs are supported only by InnoDB [S5]. An explicit default stops the 11.8 server default, `utf8mb4_uca1400_ai_ci` [S1], which ignores case and accents, from applying silently. `nopad_bin` compares exactly, including trailing spaces [S6, S10]. | B |
 | D4 | Machine identifiers (project name, tag name and value, `deviceid`, IdP subject) use `CHARACTER SET ascii COLLATE ascii_nopad_bin`. | Their alphabets are ASCII (FR-PRJ-005, FR-TAG-012, FR-AUTH-023, [S21]). NO PAD keeps `'x'` and `'x '` distinct [S6], which matters for IdP subjects (identity confusion). | B (NO PAD instead of `ascii_bin`: see [deviations](#deviations-from-the-brief)) |
 | D5 | Sprint, Release and Board `name` use `utf8mb4_uca1400_nopad_ai_ci`. | Uniqueness ignores letter case and diacritics (FR-SPR-016, FR-REL-012, FR-KBN-022) (U). UCA-14.0.0 collations exist since 10.10.1 [S6]. `'Versão' = 'versao'` [S22]. The equality goes beyond case and diacritics: `'ß' = 'ss'` and full-width `'Ａ' = 'a'` also hold [S22]. This is acceptable under the decision. | U / B |
-| D6 | Date-only fields are `DATE`. Date-times are `DATETIME` (whole seconds, 5 bytes) holding UTC, produced by the application at second precision. No requirement needs sub-second precision: ordering uses the ids. `DATETIME(6)` would cost 8 bytes per value for nothing. Every connection sets `time_zone = '+00:00'`. | NFR-DATA-001 (INVIOLABLE), FR-PLT-005. `DATETIME` covers years 1000–9999 with 0–6 fractional digits [S9]. It is not shifted by `time_zone`, while `TIMESTAMP` is: a value inserted at `+00:00` and read at `+05:00` returns 12:00 from `DATETIME(6)` and 17:00 from `TIMESTAMP(6)` [S9, S22]. A fraction supplied to `DATETIME` is truncated (`10:11:12.987` → `10:11:12`) [S22]. `TIMESTAMP` is rejected: it converts between the session time zone and UTC on every store and read. Its range is limited to 1970-01-01 00:00:01 – 2106-02-07 06:28:15 UTC in 11.8, and only on 64-bit platforms [S1, S9]. | B |
+| D6 | Date-only fields are `DATE`. Date-times are `DATETIME` holding UTC, produced by the application at second precision, except the date-times of FR-PLT-009, which are `DATETIME(3)` (D30). Every connection sets `time_zone = '+00:00'`. | NFR-DATA-001 (INVIOLABLE), FR-PLT-005. `DATETIME` covers years 1000–9999 with 0–6 fractional digits, 0 by default [S9]. It is not shifted by `time_zone`, while `TIMESTAMP` is: a value inserted at `+00:00` and read at `+05:00` returns 12:00 from `DATETIME(6)` and 17:00 from `TIMESTAMP(6)` [S9, S22]. A fraction supplied to `DATETIME` is truncated (`10:11:12.987` → `10:11:12`) [S22]. `TIMESTAMP` is rejected: it converts between the session time zone and UTC on every store and read. Its range is limited to 1970-01-01 00:00:01 – 2106-02-07 06:28:15 UTC in 11.8, and only on 64-bit platforms [S1, S9]. | B (FR-PLT-009 exception: P, rmp #206) |
 | D7 | Text with no functional limit uses `MEDIUMTEXT`. Technical maximum: **16,777,215 bytes** of UTF-8. | MEDIUMTEXT has a 3-byte length prefix that counts bytes, so multibyte text holds fewer characters [S10]. This fills the gaps left by FR-WI-025, FR-CMT-012, FR-SPR-024, FR-REL-021 and FR-PRJ-010. Tag `desc` has no functional limit either (FR-TAG-002). | B |
 | D8 | Bounded Unicode text (≤200 code points) uses `VARCHAR(200)`. The application trims (FR-PLT-006) and counts code points. | `VARCHAR(M)` counts characters [S10]. A multibyte character counts as one [S10, CHAR_LENGTH]. In strict mode a longer value is an error, not a truncation [S10]. | B |
 | D9 | Plural table names. The identifiers `desc` and `release` are avoided. Column `description` maps to the API field `desc`. FK columns end in `_id`. | `DESC` and `RELEASE` are reserved [S8]. `TEXT` and `ACTION` are permitted unquoted [S8]. `name`, `value`, `kind`, `state`, `level`, `position` and `role` are not reserved [S8]. | B |
@@ -45,6 +45,8 @@ Decider key: [README.md](README.md#conventions). **[S22]** = local test on Maria
 | D19 | The migration account issues the runtime account's table-level grants (account named as in [Privileges](#privileges)) as migration steps, in `planner` (including the initial schema) and in every project database. | Table privileges other than `CREATE` can be granted only on existing tables [S13]; the account that creates a table is the one able to grant on it at that moment. One account owns every schema change. | U |
 | D26 | Initial setup of an empty central database runs the catalogue migrations. The migrator first bootstraps the database: `CREATE TABLE IF NOT EXISTS` for `schema_version` and `schema_migrations`, then the row `id = 1, version = 0, step = 0` in `schema_version` if absent. It then runs migrations 1 … expected step by step, like any migration, recording one `kind = 'migration'` row with its checksum per migration. `kind = 'baseline'` rows are written only by project provisioning ([Project creation](#project-creation)). A database whose only tables are `schema_version` and/or `schema_migrations`, with no `schema_version` row, is a bootstrap in progress: the migrator completes the bootstrap, idempotently, and continues with migration 1. Any other state without a `schema_version` row is unknown and refused (D22). | One code path builds and evolves the central schema, and every central history row is checksum-compared. A crash during the bootstrap is resumed like a crash in any step. | U (2026-11-30) |
 | D29 | Tokens are stored without grants: one `tokens` row per token of either kind, holding the hash of its current access credential (or setup token) and its lifetimes; `refresh_credentials` holds every refresh credential of a `login` token, current and replaced; `auth_codes` holds the login codes. `token_grants` is dropped by central migration 2. | FR-AUTH-008 (no grants), FR-AUTH-037, FR-AUTH-039, FR-AUTH-052, FR-AUTH-053, FR-AUTH-062; [security.md](security.md#credentials). A replaced refresh credential must stay recognisable to detect its reuse (FR-AUTH-053), so refresh credentials are rows, not a column of `tokens`. [Migration 2](#central-migration-2-cli_login). | U (no grants, kinds: 2026-12-04); P (tables) |
+| D30 | `work_items.starteddt`, `work_items.closeddt` and `audit_log.createddt` (central and project) are `DATETIME(3)`, holding UTC with milliseconds; every other date-time stays `DATETIME`. | FR-PLT-009, FR-WI-026, FR-AUD-020 name exactly these fields. `DATETIME` takes 0–6 fractional digits [S9]; precision 3 adds 2 bytes per value [S73]; precision 6 would store digits no requirement uses. sqlx 0.9.1 sends and reads the microseconds of a `PrimitiveDateTime` in the binary protocol [S156], so a millisecond value round-trips. | P (rmp #206) |
+| D31 | An audit entry's `changes` ([web-api.md](web-api.md#audit-entries)) is a column of `audit_log`, `changes MEDIUMTEXT NULL`, holding the JSON array, with `CONSTRAINT ck_audit_log_changes CHECK (changes IS NULL OR JSON_VALID(changes))`. NULL for `create` and `delete` entries. Rejected: a child table of one row per change; the `JSON` type. | The changes are written with their entry and read only with it: no requirement selects or filters by field, so one row avoids a join or a second query on every audit page. The column inherits `audit_log`'s privileges (SELECT, INSERT only, FR-AUD-006) with no new grant; a child table would need its own grants and append-only protection, and would add one table per database: 501 tables at NFR-PERF-001, raising the [table caches](#required-server-settings). FR-AUD-007 keeps one structure in both logs. `JSON` is an alias for `LONGTEXT COLLATE utf8mb4_bin` whose automatic `JSON_VALID` CHECK has no documented name [S153]; an explicitly named CHECK on `MEDIUMTEXT` fits the constraint catalogue and CG9 ([architecture.md](architecture.md#code-generation)), and `MEDIUMTEXT` is already mapped by CG6. 16,777,215 bytes (D7) exceed the largest array the fields of FR-AUD-018 can produce (sets of at most 10,000 Work Item ids or 65,535 tag ids, twice). `JSON_VALID` in a CHECK is the documented pattern [S153]. | P (rmp #206) |
 | D27 | A migration's checksum is the SHA-256 of the template text of its steps, before configured values are substituted. A configured value appears in the template as a placeholder, e.g. `'{runtime_user}'@'{runtime_host}'` for the runtime account in GRANT and REVOKE steps. | The checksum is identical on every installation, and changing a configured value, such as the runtime account name or host, is not a `checksum_mismatch`. | U (2026-11-30) |
 
 ### Required server settings
@@ -199,17 +201,19 @@ CREATE TABLE sessions (
 
 CREATE TABLE audit_log (
   id  MEDIUMINT UNSIGNED NOT NULL AUTO_INCREMENT,
-  createddt DATETIME    NOT NULL,
+  createddt DATETIME(3) NOT NULL,                       -- D30
   user_id MEDIUMINT UNSIGNED NOT NULL,
   deviceid  VARCHAR(24) CHARACTER SET ascii COLLATE ascii_nopad_bin NOT NULL,
   action    ENUM('create','modify','delete') NOT NULL,
   entity    ENUM('project','user','role','token') NOT NULL,
   entityid MEDIUMINT UNSIGNED NOT NULL,
+  changes   MEDIUMTEXT NULL,                            -- D31
   PRIMARY KEY (id),
   KEY ix_audit_log_entity (entity, entityid),
   KEY ix_audit_log_createddt (createddt),
   CONSTRAINT ck_audit_log_deviceid
-    CHECK (deviceid = 'GUI' OR deviceid REGEXP '(?-i)(?s)^[A-Za-z0-9]{24}(?!.)')
+    CHECK (deviceid = 'GUI' OR deviceid REGEXP '(?-i)(?s)^[A-Za-z0-9]{24}(?!.)'),
+  CONSTRAINT ck_audit_log_changes CHECK (changes IS NULL OR JSON_VALID(changes))
 ) ENGINE=InnoDB;
 ```
 
@@ -231,7 +235,7 @@ Column notes (central):
 | `refresh_credentials` | One row per refresh credential of a `login` token. `secret_hash`: SHA-256 of `plnr_rt_…`. The current one is the token's row with `replaced = 0`; its expiry is `issueddt` + 30 days = `tokens.expiresdt`. A refresh sets `replaced = 1` and inserts the next row ([security.md](security.md#refresh)). The hourly task deletes replaced rows 30 days after their `issueddt` (FR-AUTH-070). |
 | `auth_codes` | One row per login code ([security.md](security.md#consent)). `code_hash`: SHA-256 of `plnr_ac_…`. `redirect_port` is the loopback port of `http://127.0.0.1:<port>/callback`; NULL means `PLANNER_PUBLIC_URL` + `/oauth/code`; the exchange rebuilds the URI from it and compares strings. `expiresdt` = `createddt` + 10 min (FR-AUTH-052). `used` makes the code single-use; `token_id`, set by the first use in the same transaction, names the token a second use revokes ([security.md](security.md#code-exchange); FR-AUTH-071). The hourly task deletes rows whose `expiresdt` has passed ([architecture.md](architecture.md#periodic-tasks)). |
 | `sessions` | One row per WEBSITE session (D18). `id_hash` is the SHA-256 of the cookie value, a 256-bit random secret, so an unsalted indexed digest suffices, as for `tokens.access_hash`. `csrf_token` is the per-session synchronizer token; it is stored in clear because it is embedded in served pages and is useless without the session cookie. `createddt` and `lastseendt` are UTC (NFR-DATA-001) and drive the absolute and idle timeouts. Sessions are not audited: FR-AUD-007 does not list them. `ix_sessions_lastseen` and `ix_sessions_created` serve the hourly purge, which runs one `DELETE` per timeout so that each uses its index ([security.md](security.md#website-sessions)). Rules: [security.md](security.md#website-sessions). |
-| `audit_log` | Same structure as the project table (FR-AUD-007), so `user_id` has no FK. Consequence entries (FR-AUD-014) use this mapping, a technical choice (B): removed role → `delete` `role`; revoked token → `modify` `token`. Token entries are exactly those of FR-AUD-016: creation → `create` `token`, each revocation → `modify` `token`, with `deviceid` = the token's `DEVICE-ID` and `user_id` = the acting user ([security.md](security.md#revocation)); refreshes write nothing. Administrator status changes and (de)activation are `modify` `user`. Role changes are `create`/`modify`/`delete` `role` with `entityid` = `project_roles.id`. Profile creation at first login (FR-IDN-017) is `create` `user`, attributed to that user. |
+| `audit_log` | Same structure as the project table (FR-AUD-007), so `user_id` has no FK. Consequence entries (FR-AUD-014) use this mapping, a technical choice (B): removed role → `delete` `role`; revoked token → `modify` `token`. Token entries are exactly those of FR-AUD-016: creation → `create` `token`, each revocation → `modify` `token`, with `deviceid` = the token's `DEVICE-ID` and `user_id` = the acting user ([security.md](security.md#revocation)); refreshes write nothing. Administrator status changes and (de)activation are `modify` `user`. Role changes are `create`/`modify`/`delete` `role` with `entityid` = `project_roles.id`. Profile creation at first login (FR-IDN-017) is `create` `user`, attributed to that user. `createddt` and `changes`: as the project table. |
 
 ## Project database `planner_<project>`
 
@@ -294,8 +298,8 @@ CREATE TABLE work_items (
   parent_kind ENUM('epic','feature','userstory','task','defect','refactoring','spike','issue') NULL,
   planstart   DATE NULL,
   planend     DATE NULL,
-  starteddt   DATETIME    NULL,
-  closeddt    DATETIME    NULL,
+  starteddt   DATETIME(3) NULL,                      -- D30
+  closeddt    DATETIME(3) NULL,                      -- D30
   sprint_id   SMALLINT UNSIGNED NULL,
   release_id  SMALLINT UNSIGNED NULL,
   PRIMARY KEY (id),
@@ -413,17 +417,19 @@ CREATE TABLE board_cards (
 
 CREATE TABLE audit_log (
   id        INT UNSIGNED NOT NULL AUTO_INCREMENT,
-  createddt DATETIME    NOT NULL,
+  createddt DATETIME(3) NOT NULL,                       -- D30
   user_id MEDIUMINT UNSIGNED NOT NULL,
   deviceid  VARCHAR(24) CHARACTER SET ascii COLLATE ascii_nopad_bin NOT NULL,
   action    ENUM('create','modify','delete') NOT NULL,
   entity    ENUM('workitem','comment','tag','board','sprint','release','project') NOT NULL,
   entityid  INT UNSIGNED NOT NULL,
+  changes   MEDIUMTEXT NULL,                            -- D31
   PRIMARY KEY (id),
   KEY ix_audit_log_entity (entity, entityid),
   KEY ix_audit_log_createddt (createddt),
   CONSTRAINT ck_audit_log_deviceid
-    CHECK (deviceid = 'GUI' OR deviceid REGEXP '(?-i)(?s)^[A-Za-z0-9]{24}(?!.)')
+    CHECK (deviceid = 'GUI' OR deviceid REGEXP '(?-i)(?s)^[A-Za-z0-9]{24}(?!.)'),
+  CONSTRAINT ck_audit_log_changes CHECK (changes IS NULL OR JSON_VALID(changes))
 ) ENGINE=InnoDB;
 ```
 
@@ -443,7 +449,7 @@ Column notes (project):
 | `board_cards` | Persisted manual card order (FR-KBN-015). `position` is not unique: InnoDB checks uniqueness per row, which would make swaps fail. Ties are ordered by `work_item_id`. Maintenance: [data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#board-card-maintenance). |
 | `board_cards.position` growth | An entering card takes `MAX(position) + 1`. Positions are never compacted, except that a manual reorder renumbers its column `1…n` in the column's order, every card not named keeping its place in that order (FR-KBN-025; U, 2026-12-02), and a move that names a position renumbers its target column `1…n` (FR-KBN-026, [data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#board-card-maintenance)). A column's maximum therefore grows by at most 1 per card entry since its last renumbering. `INT UNSIGNED` (max 4,294,967,295) allows over 429,000 entries per Work Item into one column at the NFR-PERF-005 volume of 10,000 Work Items, without any reorder. If the bound were reached, the business layer refuses the operation with `KBN_POSITION_EXHAUSTED` before writing ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#board-card-maintenance)); behind it, the data layer's range check and strict mode (error 1264) [S11, S22, S26] keep any out-of-range value from being written, so no position is corrupted. A manual reorder of the column, or a move into it that names a position, restores the headroom. |
 | `project_settings` | One row (`id = 1`) holding the project `desc` (FR-PRJ-004, FR-PRJ-010; decision U). Its edits are audited as `modify` `project`, with `entityid` = central `projects.id` (FR-AUD-015). |
-| `audit_log` | Append-only (FR-AUD-006, BR-AUD-001): see [Privileges](#privileges). `'GUI'` cannot match the 24-character pattern, so the two `deviceid` forms are disjoint (FR-AUTH-016, FR-AUTH-023). Card reorder is `modify` `board`. Tag (un)assignment and blocking-link changes are `modify` `workitem` for each Work Item affected (FR-AUD-014). |
+| `audit_log` | Append-only (FR-AUD-006, BR-AUD-001): see [Privileges](#privileges). `'GUI'` cannot match the 24-character pattern, so the two `deviceid` forms are disjoint (FR-AUTH-016, FR-AUTH-023). Card reorder is `modify` `board`. Tag (un)assignment and blocking-link changes are `modify` `workitem` for each Work Item affected (FR-AUD-014). `createddt` holds milliseconds (D30). `changes` (D31): the JSON array of [web-api.md](web-api.md#audit-entries), written by the data layer from the domain `AuditChange` values ([domain-model.md](domain-model.md#auditentry)) in the same `INSERT` as its entry; NULL for `create` and `delete`. The data layer refuses a value that is not valid JSON (LA19, the hand-written check of CG9) before the CHECK can. |
 
 ENUM columns used in a composite FK (`kind`/`parent_kind`, `kind`/`blocker_kind`) are declared identically. FK columns must be of the same or similar type, with the same character set and collation [S5]. ENUM columns qualify: the FKs load and are enforced (a non-issue blocker is rejected with error 1452) [S22].
 
@@ -549,7 +555,7 @@ Provisioning creates the database and the `schema_version` and `schema_migration
 
 ### Central migration 2 `cli_login`
 
-D29. Brings the central schema from the token model with per-project grants to the one above; `CENTRAL_SCHEMA_VERSION` becomes 2 (D23). The DDL of [Central database](#central-database-planner) is the schema after this migration. A fresh installation runs migration 1, then this one (D26). (P)
+D29. Brings the central schema from the token model with per-project grants to the one above; `CENTRAL_SCHEMA_VERSION` becomes 2 (D23). The DDL of [Central database](#central-database-planner) is the schema after this migration and [migration 3](#central-migration-3-ms_dates_audit_changes). A fresh installation runs migration 1, then this one (D26). (P)
 
 | Step | Kind | Statement |
 |------|------|-----------|
@@ -569,6 +575,43 @@ D29. Brings the central schema from the token model with per-project grants to t
 Steps 1 and 6 are DML steps, step 2 a REVOKE step and steps 10 and 12 GRANT steps of D20; steps 3–5, 7–9 and 11 are single atomic `ALTER TABLE`, `CREATE TABLE` or `DROP TABLE` statements [S62]. `DROP TABLE` leaves the runtime account's table-level grant on `token_grants` in `mysql.tables_priv` [S147], so step 2 revokes it while the table still exists (U, 2026-12-04). That steps 4 and 5 load as written on MariaDB 11.8 is proved by the migration tests ([testing.md](testing.md#integration-tests)), not by a source.
 
 The committed schema dump `.tpl/context/central.json` describes the schema the catalogue builds, so it MUST be regenerated with `make tpl-context` when migration 2 is added to the catalogue, and committed with it; `make tpl-context-check` fails until then ([architecture.md](architecture.md#code-generation) CG3, CG4), and the code generated from the dump (CG6, CG7) follows the new tables.
+
+### Central migration 3 `ms_dates_audit_changes`
+
+D30, D31. `CENTRAL_SCHEMA_VERSION` becomes 3 (D23). (P, rmp #206)
+
+| Step | Kind | Statement |
+|------|------|-----------|
+| 1 | DDL | `ALTER TABLE audit_log MODIFY createddt DATETIME(3) NOT NULL, ADD COLUMN IF NOT EXISTS changes MEDIUMTEXT NULL AFTER entityid` [S24] |
+| 2 | DDL, guard `constraint_absent` (`audit_log`, `ck_audit_log_changes`) | `ALTER TABLE audit_log ADD CONSTRAINT ck_audit_log_changes CHECK (changes IS NULL OR JSON_VALID(changes))` |
+
+### Project migration 2 `ms_dates_audit_changes`
+
+D30, D31. `PROJECT_SCHEMA_VERSION` becomes 2 (D23). Run on every project database at startup; provisioning replays it after migration 1 ([Project creation](#project-creation)), so the DDL of [Project database](#project-database-planner_project) is the schema after this migration. (P, rmp #206)
+
+| Step | Kind | Statement |
+|------|------|-----------|
+| 1 | DDL | `ALTER TABLE work_items MODIFY starteddt DATETIME(3) NULL, MODIFY closeddt DATETIME(3) NULL` |
+| 2 | DDL | `ALTER TABLE audit_log MODIFY createddt DATETIME(3) NOT NULL, ADD COLUMN IF NOT EXISTS changes MEDIUMTEXT NULL AFTER entityid` [S24] |
+| 3 | DDL, guard `constraint_absent` (`audit_log`, `ck_audit_log_changes`) | `ALTER TABLE audit_log ADD CONSTRAINT ck_audit_log_changes CHECK (changes IS NULL OR JSON_VALID(changes))` |
+
+Both migrations (P, rmp #206):
+
+| Aspect | Rule |
+|--------|------|
+| Step kinds | Every step is one atomic `ALTER TABLE` [S62]: no DML, GRANT or REVOKE step. No GRANT step: the runtime account holds table-level `SELECT, INSERT` on `audit_log`, not column privileges, which are the separate, narrower form that lists columns [S13]. That a table-level grant covers a column added later is **not confirmed in the official documentation** (TOQ-054); the migration test proves the runtime account reads and writes `changes`. |
+| Idempotency | A re-run of a `MODIFY` step sets the type the column already has, so the schema it leaves is the same; `ADD COLUMN IF NOT EXISTS` is a no-op on a re-run [S24]; the CHECK step is skipped by its guard. A crash between a statement and its `schema_version` update therefore resumes safely (D20). |
+| Existing data | Whole-second values gain `.000`; existing entries get `changes` NULL. No value is lost. |
+| Cost | Changing a column's type is not among the changes InnoDB makes with `ALGORITHM=INPLACE` [S152], so steps 1 and 2 rebuild their table. At NFR-PERF-005 a project rebuilds 10,000 `work_items` rows and 500,000 `audit_log` rows, once, at the startup that applies the migration (D16), for each of up to 500 projects (NFR-PERF-001). The duration is not measured (TOQ-054); the operator's backup precedes it (D25). |
+| Indexes | No index is added or dropped. The keys that contain the widened columns grow by 2 bytes per entry [S73]: `ix_work_items_parent (parent_id, parent_kind, closeddt)`, `ix_work_items_sprint (sprint_id, closeddt)`, `ix_work_items_release (release_id, closeddt)` and, in both logs, `ix_audit_log_createddt (createddt)`. Their uses are unchanged ([web-api.md](web-api.md#index-coverage)). |
+| Proof | That the steps load as written on MariaDB 11.8, over tables with foreign keys and CHECKs, is proved by the migration tests ([testing.md](testing.md#integration-tests)), not by a source. |
+
+Regeneration, in the commit that adds the migrations (CG3, CG4; DA3):
+
+- `make tpl-context` regenerates `.tpl/context/central.json` and `project.json`: the widened columns carry `precision` 3, the datetime-precision field [S151]; `changes` is a nullable `mediumtext`; `ck_audit_log_changes` appears among the `CHECK` constraints. `make tpl-context-check` fails until the dumps are committed.
+- CG6 templates: the datetime validation type carries the column's `precision`, and the data layer refuses (LA19) a value with a fraction finer than it: any fraction for `DATETIME`, below the millisecond for `DATETIME(3)`, so the server never truncates one (D6). `ck_audit_log_changes` is not a clause shape CG9 translates, so the generated code calls the hand-written check of that name, which parses the value as JSON.
+- `.sqlx`: the central `query!` statements on `audit_log` change (new column, column metadata), so `make sqlx-prepare` regenerates `.sqlx/` against the migrated schema; `make sqlx-check` fails until then.
+- The hand-written row-to-domain mapping reads the three widened columns into `UtcDateTimeMs` ([domain-model.md](domain-model.md#primitive-and-identifier-types)).
 
 ## Deviations from the brief
 
@@ -591,7 +634,7 @@ Consulted 2026-11-23. Documentation pages describe current releases. Version-spe
 | S3 | MariaDB KB, "CONSTRAINT": <https://mariadb.com/kb/en/constraint/> |
 | S4 | MariaDB server source, tags `mariadb-11.8.2` and `mariadb-11.8.10`: `sql/sql_alter.cc` `Alter_info::check_vcol_field`, `sql/table.h` `enum_fk_option`, `sql/field.cc` `check_expression` (<https://github.com/MariaDB/server>). Jira MDEV-30606, MDEV-30674, MDEV-31769 (<https://jira.mariadb.org>). |
 | S5 | MariaDB, "Foreign Keys": <https://mariadb.com/docs/server/ha-and-performance/optimization-and-tuning/optimization-and-indexes/foreign-keys> |
-| S6 | MariaDB, "Supported Character Sets and Collations": <https://mariadb.com/docs/server/reference/data-types/string-data-types/character-sets/supported-character-sets-and-collations> |
+| S6 | MariaDB, "Supported Character Sets and Collations": <https://mariadb.com/docs/server/reference/data-types/string-data-types/character-sets/supported-character-sets-and-collations>. Consulted again 2026-12-07: "A '`ci`' at the end of a collation name indicates the collation is case-insensitive"; new collations are marked `_ai` or `_as` for accent insensitivity or sensitivity (since 10.10); `uca1400_as_ci` is listed, and `utf8mb4_0900_as_ci` as an alias of `utf8mb4_uca1400_nopad_as_ci`. |
 | S7 | MariaDB, "AUTO_INCREMENT": <https://mariadb.com/docs/server/reference/data-types/auto_increment>. "AUTO_INCREMENT Handling in InnoDB": <https://mariadb.com/docs/server/server-usage/storage-engines/innodb/auto_increment-handling-in-innodb>. The 10.2.4 origin (MDEV-6076) is confirmed only by the Jira fix version and secondary sources. It is irrelevant given D1. |
 | S8 | MariaDB, "Reserved Words": <https://mariadb.com/docs/server/reference/sql-structure/sql-language-structure/reserved-words> |
 | S9 | MariaDB, "TIMESTAMP" and "DATETIME": <https://mariadb.com/docs/server/reference/data-types/date-and-time-data-types/timestamp>, <https://mariadb.com/docs/server/reference/data-types/date-and-time-data-types/datetime> |
@@ -657,7 +700,7 @@ Consulted 2026-11-23. Documentation pages describe current releases. Version-spe
 | S70 | Clippy documentation, "Lint Configuration", `msrv` ("The minimum rust version that the project supports. Defaults to the `rust-version` field in `Cargo.toml`"), consulted 2026-11-30: <https://doc.rust-lang.org/clippy/lint_configuration.html#msrv> |
 | S71 | Rust release channel manifest for 1.100.0 published (`channel-rust-1.100.0.toml.sha256`), consulted 2026-11-30: <https://static.rust-lang.org/dist/channel-rust-1.100.0.toml.sha256>; Docker Hub, official image `rust`, tag `1.100.0-slim-trixie` (last updated 2026-11-28): <https://hub.docker.com/_/rust/tags?name=1.100.0-slim-trixie> |
 | S72 | MariaDB, "PCRE - Perl Compatible Regular Expressions" (MariaDB uses PCRE2; by default `^` and `$` mean `\A`, `\Z` and `\z`; `\Z` also matches before a newline at the end of the subject, `\z` only at the end; `(?s)` dotall mode, dot matches newline characters; negative look-ahead `(?!…)`; backslashes in patterns doubled unless `NO_BACKSLASH_ESCAPES`), consulted 2026-11-30: <https://mariadb.com/docs/server/reference/sql-functions/string-functions/regular-expressions-functions/pcre> |
-| S73 | MariaDB, "Data Type Storage Requirements" (`TEXT` len + 2 bytes, `MEDIUMTEXT` len + 3 bytes, len = the actual length in bytes of the value), "TEXT" and "MEDIUMTEXT" (maximum 65,535 and 16,777,215, "less if the value contains multi-byte characters"; the length prefix counts bytes), "VARCHAR" (M is the maximum length in characters), consulted 2026-11-30: <https://mariadb.com/docs/server/reference/data-types/data-type-storage-requirements>, <https://mariadb.com/docs/server/reference/data-types/string-data-types/text>, <https://mariadb.com/docs/server/reference/data-types/string-data-types/mediumtext>, <https://mariadb.com/docs/server/reference/data-types/string-data-types/varchar> |
+| S73 | MariaDB, "Data Type Storage Requirements" (`TEXT` len + 2 bytes, `MEDIUMTEXT` len + 3 bytes, len = the actual length in bytes of the value), "TEXT" and "MEDIUMTEXT" (maximum 65,535 and 16,777,215, "less if the value contains multi-byte characters"; the length prefix counts bytes), "VARCHAR" (M is the maximum length in characters), consulted 2026-11-30: <https://mariadb.com/docs/server/reference/data-types/data-type-storage-requirements>, <https://mariadb.com/docs/server/reference/data-types/string-data-types/text>, <https://mariadb.com/docs/server/reference/data-types/string-data-types/mediumtext>, <https://mariadb.com/docs/server/reference/data-types/string-data-types/varchar> Consulted again 2026-12-07, "Data Type Storage Requirements": `DATETIME` 8 bytes; microseconds add 0 bytes at precision 0, 1 at 1–2, 2 at 3–4, 3 at 5–6. |
 | S74 | Local test on MariaDB 11.8.9 (dev container), 2026-11-30, reported by the coordinator: `CONCAT('abc',CHAR(10)) REGEXP '^[a-z]+$'` = 1; `'abc' REGEXP '(?-i)(?s)^[a-z]+(?!.)'` = 1; the same pattern on `'abc'` followed by a newline = 0, on `'ABC'` = 0, and on a value with a newline in the middle = 0. |
 | S75 | MariaDB, "CREATE TABLE", PRIMARY KEY (a name given for the index is ignored; the name of the index is always `PRIMARY`), consulted 2026-11-30: <https://mariadb.com/docs/server/reference/sql-statements/data-definition/create/create-table> |
 | S76 | tpl v0.1.3, consulted 2026-11-30: GitHub release `v0.1.3`, published 2026-11-06, the latest release on that date; assets `tpl-v0.1.3-x86_64-unknown-linux-musl.tar.gz`, `tpl-v0.1.3-aarch64-unknown-linux-musl.tar.gz`, `tpl-v0.1.3-x86_64-apple-darwin.tar.gz`, `tpl-v0.1.3-aarch64-apple-darwin.tar.gz`, `tpl-skill-v0.1.3.tar.gz` and `SHA256SUMS`, which covers every archive; archives not signed (<https://github.com/FlavioCFOliveira/tpl/releases/tag/v0.1.3>). README: the four targets, manual install verified with `sha256sum -c`, MiniJinja templates under `.tpl/templates/`, MIT licence (<https://github.com/FlavioCFOliveira/tpl>). No Windows asset. |
@@ -735,3 +778,9 @@ Consulted 2026-11-23. Documentation pages describe current releases. Version-spe
 | S148 | MariaDB, "Error 1147", consulted 2026-12-04: SQLSTATE `42000`, name `ER_NONEXISTING_TABLE_GRANT`, message "There is no such grant defined for user '%s' on host '%s' on table '%s'": <https://mariadb.com/docs/server/reference/error-codes/mariadb-error-codes-1100-to-1199/e1147>. |
 | S149 | RFC 3986, Uniform Resource Identifier (URI): Generic Syntax, consulted 2026-12-04: §6.2.2.1 "the scheme and host are case-insensitive and therefore should be normalized to lowercase"; §6.2.3 an explicit port equal to the scheme's default "should be removed by scheme-based normalization", and an empty path with an authority is normalised to `/`: <https://www.rfc-editor.org/rfc/rfc3986> |
 | S150 | Published sources in the Cargo registry, read 2026-12-06: reqwest 0.13.5 `Cargo.toml`, feature `rustls` = `__rustls-aws-lc-rs`, `dep:rustls-platform-verifier`, `__rustls`; `src/async_impl/client.rs` uses `rustls_platform_verifier::Verifier::new` when no root certificate is added (<https://docs.rs/crate/reqwest/0.13.5/source/>). rustls-platform-verifier 0.7.1 `src/verification/others.rs`: on Unix other than Android, Apple and wasm32, the root store is filled by `rustls_native_certs::load_native_certs()` (<https://docs.rs/crate/rustls-platform-verifier/0.7.1/source/>). rustls-native-certs 0.8.5 `src/lib.rs`, `load_native_certs`: `SSL_CERT_FILE` "File containing an arbitrary number of certificates in PEM format", `SSL_CERT_DIR` "Colon separated list of directories containing certificate files"; "If **either** (or **both**) are set, certificates are only loaded from the locations specified via environment variables and not the platform-native certificate store" (<https://docs.rs/rustls-native-certs/0.8.5/rustls_native_certs/fn.load_native_certs.html>). Versions as resolved in `Cargo.lock`. |
+| S151 | tpl specification at tag `v0.1.3`, `specification/context-document.md` FR-CTX-040, consulted 2026-12-07: column `precision` is "the numeric-precision field, or the datetime-precision field where that is the one the catalogue populates"; set for `datetime`, `time` and `timestamp`, `0` where there is no fractional part; a column declared `JSON` is reported as `longtext`: <https://github.com/FlavioCFOliveira/tpl/blob/v0.1.3/specification/context-document.md> |
+| S152 | MariaDB, "InnoDB Online DDL Operations with the INPLACE Alter Algorithm", consulted 2026-12-07: InnoDB does not support modifying a column's data type with `ALGORITHM=INPLACE`, except increasing a `VARCHAR` length without changing its length-prefix size and appending `ENUM`/`SET` values; the error says "Cannot change column type. Try ALGORITHM=COPY"; adding a column with INPLACE rebuilds the table; temporal precision is not addressed: <https://mariadb.com/docs/server/server-usage/storage-engines/innodb/innodb-online-ddl/innodb-online-ddl-operations-with-the-inplace-alter-algorithm> |
+| S153 | MariaDB, "JSON Data Type", consulted 2026-12-07 (no version label): "`JSON` is an alias for `LONGTEXT COLLATE utf8mb4_bin`"; a `JSON_VALID` CHECK "is automatically included for types using the `JSON` alias", its name not documented; example `CHECK (JSON_VALID(j))`, which can be added to a text column: <https://mariadb.com/docs/server/reference/data-types/string-data-types/json> |
+| S154 | axum 0.8.9, `extract::Query`, consulted 2026-12-07: "For handling multiple values for the same query parameter, in a `?foo=1&foo=2&foo=3` fashion, use" `axum_extra::extract::Query` (<https://docs.rs/axum/0.8.9/axum/extract/struct.Query.html>); axum-extra 0.12.6, `extract::Query`: "Available on crate feature `query` only", built on `serde_html_form`; a `Vec` field with `#[serde(default)]` parses 0 occurrences as an empty `Vec`; "`Option<Vec<T>>` will handle 0, 2, or more arguments, but not one argument" (<https://docs.rs/axum-extra/0.12.6/axum_extra/extract/struct.Query.html>). crates.io API, consulted 2026-12-07: axum-extra 0.12.6 feature `query` = `dep:form_urlencoded`, `dep:serde_core`, `dep:serde_html_form`, `dep:serde_path_to_error`, with `serde_html_form` ^0.2.0; `serde_html_form` 0.2.6 to 0.2.8 licensed `MIT` (<https://crates.io/api/v1/crates/axum-extra/0.12.6>, <https://crates.io/api/v1/crates/serde_html_form/versions>). |
+| S155 | time 0.3.55, `Time`, consulted 2026-12-07: `pub const fn truncate_to_millisecond(self) -> Self` "Truncate the time to the millisecond, setting the microsecond and nanosecond components to zero"; `truncate_to_second`; `millisecond()` returns 0–999: <https://docs.rs/time/0.3.55/time/struct.Time.html> |
+| S156 | sqlx-mysql 0.9.1 source, `src/types/time.rs`, read 2026-12-07 from the Cargo registry: `Encode for PrimitiveDateTime` sends 11 bytes with the microseconds (`nanosecond() / 1000`) when the nanosecond is not 0, 7 bytes otherwise; `Decode` reads the microseconds in the binary format and parses `[second].[subsecond]` in the text format (<https://docs.rs/crate/sqlx-mysql/0.9.1/source/src/types/time.rs>). |

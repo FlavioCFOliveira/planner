@@ -1,7 +1,7 @@
 ---
 title: Architecture
 status: draft
-last-reviewed: 2026-12-04
+last-reviewed: 2026-12-07
 related: [README.md, layered-architecture.md, database-schema.md, data-integrity-and-concurrency.md, security.md, web-api.md, cli.md, operations.md, ../functional-spec/overview.md]
 ---
 
@@ -36,7 +36,7 @@ flowchart LR
 | A20 | Hashing, encoding and randomness crates, pinned exactly like the other workspace dependencies [S146]: `sha2` 0.11.3 (SHA-256 of sessions, credentials, PKCE challenges and migration checksums), `base64` 0.22.1 (base64url of secrets and PKCE values, standard base64 of `PLANNER_COOKIE_KEY`), `rand` 0.9.5 (`OsRng` for every generated secret and `DEVICE-ID`). Each is `MIT OR Apache-2.0`, which O8 allows. `Cargo.toml` declares `=0.11.3`, `=0.22.1`, `=0.9.5`. | They are the versions `Cargo.lock` resolves for the workspace crates today [S146]; other versions present in `Cargo.lock` come through dependencies only. | U (2026-12-04) |
 | A9 | The server is organised in three layers, data, business and presentation, with an absolute ban on crossing responsibilities. | [layered-architecture.md](layered-architecture.md) (LA1…LA33). | U (2026-11-24) |
 | A7 | The CLI is a separate Rust binary using clap 4.6.9 [S28, S32]. | [cli.md](cli.md). | B |
-| A8 | Libraries [S28]: `time` 0.3.55 for dates and date-times; `openidconnect` 4.1.0 for OIDC; `reqwest` 0.13.5 with `rustls` for the CLI's HTTP and the server's IdP calls; `image` 0.25.10 for photos; `governor` 0.10.4 for rate limiting. | sqlx maps `time::Date` to `DATE` and `time::PrimitiveDateTime` to `DATETIME` [S29], matching D6. Choices per library: [security.md](security.md), [cli.md](cli.md), [below](#user-photo-storage). | U |
+| A8 | Libraries [S28]: `time` 0.3.55 for dates and date-times; `openidconnect` 4.1.0 for OIDC; `reqwest` 0.13.5 with `rustls` for the CLI's HTTP and the server's IdP calls; `image` 0.25.10 for photos; `governor` 0.10.4 for rate limiting. | sqlx maps `time::Date` to `DATE` and `time::PrimitiveDateTime` to `DATETIME` [S29], matching D6, and carries microseconds in the binary protocol [S156], as `DATETIME(3)` needs (D30). Choices per library: [security.md](security.md), [cli.md](cli.md), [below](#user-photo-storage). | U |
 | A10 | Loss of the instance guard is detected inside the future returned by `IInstanceGuard::lost`, which the Maintenance unit awaits: it runs `DO 1` [S68] on the guard connection every 5 s and completes when that connection fails. The data layer spawns no task. An error on that connection means the lock is lost: the future completes with the error, and the Maintenance unit stops the server (it stops accepting requests and exits). | The `GET_LOCK` lock is released when its connection terminates [S25], so a failed connection means a second instance could start. | U (2026-11-30) |
 | A11 | Language and toolchain: Rust, edition 2024. Minimum supported Rust version (MSRV) of every workspace crate: 1.100, declared once as `rust-version = "1.100"` in `[workspace.package]` of the root `Cargo.toml` and inherited by each crate with `rust-version.workspace = true` [S69]. The development (local gates, no hosted CI, U 2026-12-04) and OCI build toolchain is pinned to 1.100.0: `rust-toolchain.toml` `channel = "1.100.0"` and the `Dockerfile` builder image `rust:1.100.0-slim-trixie` [S71]. | Cargo refuses to build a package on an older toolchain unless `--ignore-rust-version` is given [S69]. Clippy's `msrv` defaults to `rust-version`, so lints do not suggest APIs newer than 1.100 [S70]. Pinning the toolchain to the MSRV makes every build compile with the declared minimum. | U (2026-11-30) |
 | A12 | Part of the data-layer and business-layer code is generated at build time with `tpl` from committed schema dumps. | [Code generation](#code-generation) (CG1…CG9). | U (2026-11-30) |
@@ -73,6 +73,16 @@ A15, A16, A17. (U, 2026-12-03, unless marked.)
 | Assets | Vendored under `crates/planner-web/assets/vendor/` with their licence files and `SHA256SUMS` entries, as the existing vendored libraries (A5, A13). The layout loads `tabler.min.css` before `planner.css`, and `tabler.min.js` with the other scripts. |
 | Icons | CSS masks over individual SVG files: [Template icons](#template-icons). |
 | Browser floor | Tabler's: Chrome and Edge 123, Firefox 128, Safari 17.5 [S104]. |
+
+### Date-times and audit changes
+
+FR-PLT-007, FR-PLT-008, FR-PLT-009, FR-AUD-017…021; LA30, LA31. The WEBSITE displays every date-time to the second, `YYYY-MM-DD HH:MM:SS UTC`, the millisecond fields included: FR-PLT-008 is unchanged and only the WEB API and the CLI return milliseconds (FR-PLT-009; OQ-114.7). (P, rmp #206)
+
+| Aspect | Rule |
+|--------|------|
+| Display filter | `utc_datetime` (`crates/planner-web/src/templates/filters.rs`) accepts `UtcDateTime` and `UtcDateTimeMs` (DM8); a millisecond value is truncated to the second (`UtcDateTimeMs::to_whole_seconds`), never rounded, so the WEBSITE never shows a second later than the one recorded. The snapshot check of a `UTC` marker (T9) applies unchanged. |
+| Input filter | `utc_datetime_input`, the `value` of `<input type="datetime-local" step="1">` ([web-api.md](web-api.md#website-routes), Request bodies), truncates the same way: the control edits seconds. A form that re-submits a `starteddt` holding milliseconds would replace them with `.000`: open, TOQ-050. |
+| Audit changes | The audit pages render each entry's `changes` after its description (LA30), one item per change, built by the presentation layer from the structured `AuditChange` values: the field name, then `before → after`, each value as the WEBSITE displays it elsewhere (dates and date-times as above, a colour as a swatch and its `#RRGGBB`, a reference as `#<id>`, a set as its ids, an absent value as `none`); a long-text field as its name followed by `changed`; `card_order` as `card order of column #<id>`; `board_column` as `column #<before> → #<after> on board #<board>`. No rule is evaluated there. |
 
 ### Tag pills
 

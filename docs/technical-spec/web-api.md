@@ -1,8 +1,8 @@
 ---
 title: WEB API
 status: draft
-last-reviewed: 2026-12-04
-related: [architecture.md, security.md, cli.md, data-integrity-and-concurrency.md, database-schema.md, ../functional-spec/cli.md, ../functional-spec/cli-authentication.md, ../functional-spec/actors-and-roles.md]
+last-reviewed: 2026-12-07
+related: [architecture.md, security.md, cli.md, data-integrity-and-concurrency.md, database-schema.md, domain-model.md, ../functional-spec/cli.md, ../functional-spec/cli-authentication.md, ../functional-spec/actors-and-roles.md, ../functional-spec/audit-log.md, ../functional-spec/project-views.md, ../functional-spec/kanban-boards.md]
 ---
 
 # WEB API
@@ -18,12 +18,18 @@ REST over HTTPS (NFR-ARCH-003), JSON, under `/api/v1`. It serves the CLI and oth
 | W1 | Base path `/api/v1`. | A breaking change gets a new prefix; clients pinned to `v1` keep working. | U |
 | W2 | Errors are RFC 9457 problem details [S38] with two extension members: `code` (stable, machine-readable) and `requirement` (the ID the refusal enforces). | Agents branch on `code`, not on prose (NFR-USE-001). Extension members are allowed, and clients ignore those they do not know [S38 §3.2]. | U |
 | W3 | Keyset pagination by id: `?after=<id>&limit=N`. Exception: the project listing pages by project name ([Project listing](#project-listing)). | Stable under concurrent inserts; served by primary keys ([index coverage](#index-coverage)). | U (exception: U, 2026-12-03) |
-| W4 | Date-times RFC 3339 UTC with `Z`; dates `YYYY-MM-DD`; colours `#RRGGBB` upper case on output. | FR-PLT-005, NFR-DATA-001, FR-TAG-013, FR-TAG-015; [S39]. | U |
-| W5 | `/api/v1` contains exactly the operations FR-CLI-005 gives the CLI. WEBSITE-only operations (FR-CLI-006, FR-AUTH-045, FR-IDN-007) are WEBSITE routes, not API resources. | FR-AUTH-024 holds by construction: no token can reach an excluded operation. | B |
+| W4 | Date-times RFC 3339 UTC with `Z`; dates `YYYY-MM-DD`; colours `#RRGGBB` upper case on output. The date-times of FR-PLT-009 carry milliseconds (W15). | FR-PLT-005, NFR-DATA-001, FR-TAG-013, FR-TAG-015; [S39]. | U (milliseconds: P, rmp #206) |
+| W5 | `/api/v1` contains exactly the operations FR-CLI-005 gives the CLI, plus the reads and options the functional specification requires of the WEB API and the CLI only (FR-VIEW-028, FR-KBN-027, FR-KBN-028). WEBSITE-only operations (FR-CLI-006, FR-AUTH-045, FR-IDN-007) are WEBSITE routes, not API resources. | FR-AUTH-024 holds by construction: no token can reach an excluded operation. | B (API-only reads and options: P, rmp #206) |
 | W6 | Projects are addressed by name in paths. | Names are unique and immutable (FR-PRJ-006, FR-PRJ-007) and are what agents know. | B |
 | W7 | The WEBSITE routes mirror the `/api/v1` resource paths without the prefix, plus the WEBSITE-only routes, as listed in [WEBSITE routes](#website-routes): pages for lists and details, create and edit forms as htmx fragments at `…/new` and `…/{id}/edit`, home `/` = the current project's Overview, else the project list page ([WEBSITE routes](#website-routes)). The administrator user search (FR-ACC-021) is WEBSITE-only. | One path per resource for both interfaces; W5 keeps the WEBSITE-only operations out of `/api/v1`. | U (2026-12-01; home: FR-PRJ-017, B, coordinator, 2026-12-03) |
-| W8 | `/api/v1` success statuses: a `POST` that creates a resource returns 201 with the JSON body and a `Location` header holding the new resource's `/api/v1` path (for example `/api/v1/projects/{p}/workitems/{id}`); any other operation that returns data returns 200; an operation that returns nothing (every `DELETE`, the blocking-link `PUT` and `DELETE`, the card move, the column order) returns 204 with no body. | One rule per class of operation. On a 204 the CLI still prints one JSON value ([cli.md](cli.md#output)). | U (2026-12-02) |
+| W8 | `/api/v1` success statuses: a `POST` that creates a resource returns 201 with the JSON body and a `Location` header holding the new resource's `/api/v1` path (for example `/api/v1/projects/{p}/workitems/{id}`); any other operation that returns data returns 200, the card move included (W12); an operation that returns nothing (every `DELETE`, the blocking-link `PUT` and `DELETE`, the column order) returns 204 with no body. | One rule per class of operation. On a 204 the CLI still prints one JSON value ([cli.md](cli.md#output)). | U (2026-12-02; card move 200: P, rmp #206, FR-KBN-028) |
 | W9 | `POST /api/v1/oauth/token` follows the OAuth 2.0 wire format: form-encoded request, RFC 6749 JSON success and error bodies [S135 §4.1.3, §5.1, §5.2, §6], with the W2 members `code`, `requirement`, `request_id` added to its errors. It is the one exception to W2 ([CLI login endpoints](#cli-login-endpoints)). | Other WEB API clients log in under the CLI's rules (FR-AUTH-024) and can then use standard OAuth 2.0 client libraries; agents still branch on `code`. | P (members as implemented: U, 2026-12-04) |
+| W10 | The Work Item list takes the filters `kind` (repeatable), `title` and `state`, combined by AND with `sprint`, `release` and `parent` ([Work Item list filters](#work-item-list-filters)). | FR-VIEW-028…033. Repeated keys are the query form agents and HTTP libraries produce for a list. | P (rmp #206) |
+| W11 | Bulk assignment is one `POST` per target and direction: `…/sprints/{id}/assign`, `…/sprints/{id}/unassign`, `…/releases/{id}/assign`, `…/releases/{id}/unassign`, body `{"wiids": […]}`; all-or-nothing; a refusal lists every failing Work Item ([Bulk assignment](#bulk-assignment)). | FR-SPR-025…029, FR-REL-022…026. An action path like `/activate` and `/release`; a separate resource keeps the single assignment of the Work Item `PATCH` unchanged (FR-SPR-029, FR-REL-026). | P (rmp #206) |
+| W12 | The card move returns 200 with the moved card's Work Item as `GET …/workitems/{id}` returns it; `from` is optional ([Card move](#card-move)). | FR-KBN-028, FR-KBN-029, FR-KBN-030. | P (rmp #206) |
+| W13 | A board's `columns`, in the board list and in the `POST` and `PATCH` responses, carry the whole tag of each tag column, in the form of the tag resource. | FR-KBN-027. One board representation for every operation that returns a board's configuration. | P (rmp #206) |
+| W14 | An audit entry carries `changes`: for a `modify` entry, an array of change objects in a fixed field order per entity ([Audit entries](#audit-entries)). | FR-AUD-017…021. | P (rmp #206) |
+| W15 | The date-times of FR-PLT-009 (`starteddt`, `closeddt`, audit `createddt`) are returned as `YYYY-MM-DDTHH:MM:SS.sssZ`, always three fractional digits; every other date-time keeps whole seconds ([Representation](#representation)). | FR-PLT-009, FR-WI-026, FR-AUD-020; RFC 3339 `time-secfrac` [S39 §5.6]. A fixed width makes the text order equal the time order. | P (rmp #206) |
 
 ## Authentication
 
@@ -36,7 +42,8 @@ Every request carries `X-Device-Id` and, except `POST /api/v1/oauth/token`, `Aut
 | Body | `application/json`, UTF-8. Errors `application/problem+json` [S38 §3]. | U |
 | Field names | The functional names (`kind`, `title`, `desc`, `parent`, `planstart`, `closeddt`, `sprint`, `release`, `wiid`, `author`, …). Column differences are internal ([domain-model.md](domain-model.md)). | B |
 | Ids | JSON numbers. | B |
-| Date-time | `YYYY-MM-DDTHH:MM:SSZ`, whole seconds [S39 §5.6]. Input with another offset or with a fraction is refused (400), so no value is silently converted or truncated. | Format: U. Refusal: B |
+| Date-time | Every date-time but those of the next row: `YYYY-MM-DDTHH:MM:SSZ`, whole seconds [S39 §5.6]. Input with another offset or with a fraction is refused (400), so no value is silently converted or truncated. | Format: U. Refusal: B |
+| Date-time, FR-PLT-009 | `starteddt`, `closeddt` and audit `createddt` (W15). Output: `YYYY-MM-DDTHH:MM:SS.sssZ`, exactly three fractional digits, `.000` included. Input (`starteddt` only; the others are system fields): the whole-second form, or the same with `.` and 1 to 3 digits before `Z`; `.25` is 250 ms. Four or more fractional digits, or another offset, are refused with 400 `VALIDATION_FAILED`, code `MALFORMED`, requirement FR-WI-026, so no value is truncated. | P (rmp #206) |
 | Date | `YYYY-MM-DD` (`full-date`) [S39 §5.6]. | U |
 | Colour | Input `#RRGGBB` in either case; output upper case. | U |
 | Absent optional value | `null`, never `""` (FR-PLT-006). | B |
@@ -83,10 +90,28 @@ Cards are ordered by `(position, work_item_id)` (FR-KBN-015), not by id. (U)
   | `place` | `before` or `after`, exact, lower case | Given without `anchor`: field `anchor`, `REQUIRED`. Any other value: field `place`, `MALFORMED`. |
 
   An `anchor` that names no card of the target column when the move is applied, a Work Item that does not exist included, or that names the moved card, is not refused: the card goes to the bottom of the target column (FR-KBN-026). Placement and renumbering: [data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#board-card-maintenance). `planner.js` derives the position from the drop ([WEBSITE routes](#website-routes), Board drag and drop). (`anchor`, `place` and their validation: no user decision; implemented in `6542be8`, rmp #195)
+- `from` and the response of the move: [Card move](#card-move).
+
+### Card move
+
+W12. `POST /api/v1/projects/{p}/boards/{id}/moves`, body `{"wiid", "to", "from"?, "anchor"?, "place"?}`. (P, rmp #206)
+
+| Case | Outcome |
+|------|---------|
+| `wiid` or `to` missing | 400 `VALIDATION_FAILED`, one `errors` entry per missing member, code `REQUIRED`, requirement UC-KBN-001 |
+| `wiid` names no Work Item of the project | 404 `NOT_FOUND` |
+| `from` given, card not in it | 404 `NOT_FOUND` (U, 2026-12-02) |
+| `from` absent, card in exactly one column of the board | that column is the source (FR-KBN-029) |
+| `from` absent, card in two or more columns (FR-KBN-005) | 409 `KBN_SOURCE_AMBIGUOUS`, requirement FR-KBN-030, with the extension member `columns`: the columns holding the card, in board order, each in the column form of [W13](#decisions) (`id`, `kind`, `tag`). Nothing changes. |
+| `from` absent, card in no column of the board | 409 `KBN_CARD_NOT_ON_BOARD`, requirement FR-KBN-030. Nothing changes. Unreachable while BR-KBN-004 holds; kept as the safeguard FR-KBN-030 requires. |
+| Source equal to `to`, given or inferred | No-op: nothing changes, no audit entry ([No-op requests](#resource-map)) |
+| Move applied, or no-op | 200, the Work Item as `GET …/workitems/{id}` returns it (`WorkItemDetail`: the Work Item's members, `tags`, `blocked_by`, `blocks`), read in the move's transaction after its writes (FR-KBN-028) |
+
+The source is inferred under the move's locks ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#other-composite-operations), Card move). The WEBSITE move keeps 204 ([WEBSITE routes](#website-routes)): FR-KBN-028 binds the WEB API and the CLI only.
 
 ## Errors
 
-Problem members: `type` omitted (it then means `about:blank` [S38 §3.1]), `title` (HTTP reason phrase), `status`, `detail` (one human sentence), `code`, `requirement` (when a requirement applies), `request_id`, and for validation `errors`: `[{"field", "code", "requirement"}]`. A problem the presentation layer raises itself, not from a `BusinessError` (for example `INVALID_REQUEST`, `HTTPS_REQUIRED`, `TOKEN_MISSING`, `RATE_LIMITED`, `PAYLOAD_TOO_LARGE`, `REQUEST_TIMEOUT`, `PROCESSING_TIMEOUT`, `CSRF_REJECTED`), carries no `requirement` member (U, 2026-12-02). The CLI maps statuses to exit codes ([cli.md](cli.md#exit-codes)). Mapping and codes: B, within the user's decision W2.
+Problem members: `type` omitted (it then means `about:blank` [S38 §3.1]), `title` (HTTP reason phrase), `status`, `detail` (one human sentence), `code`, `requirement` (when a requirement applies), `request_id`, and for validation `errors`: `[{"field", "code", "requirement"}]`; an entry also carries `value`, the refused input as given, where the requirement says the refusal names the value (FR-VIEW-030; P, rmp #206). Two problems carry a further extension member: `failures` (bulk assignment, [below](#bulk-assignment)) and `columns` (`KBN_SOURCE_AMBIGUOUS`, [Card move](#card-move)). A problem the presentation layer raises itself, not from a `BusinessError` (for example `INVALID_REQUEST`, `HTTPS_REQUIRED`, `TOKEN_MISSING`, `RATE_LIMITED`, `PAYLOAD_TOO_LARGE`, `REQUEST_TIMEOUT`, `PROCESSING_TIMEOUT`, `CSRF_REJECTED`), carries no `requirement` member (U, 2026-12-02). The CLI maps statuses to exit codes ([cli.md](cli.md#exit-codes)). Mapping and codes: B, within the user's decision W2.
 
 ### Field-error codes
 
@@ -94,10 +119,10 @@ The `code` of each `errors` entry of a `VALIDATION_FAILED` response is one of th
 
 | `code` | Meaning | Comes from |
 |--------|---------|------------|
-| `REQUIRED` | A required value is missing, or text is empty after trimming | `ValueRule::Missing`; `anchor` or `place` of a card move given without the other (FR-KBN-026) |
+| `REQUIRED` | A required value is missing, or text is empty after trimming | `ValueRule::Missing`; `anchor` or `place` of a card move given without the other (FR-KBN-026); an empty or absent `wiids` of a bulk assignment (FR-SPR-027, FR-REL-024) |
 | `TOO_LONG` | Longer than the type's maximum (code points, or bytes for `LongText`); a photo file over 2 MiB | `ValueRule::TooLong`; the photo upload ([architecture.md](architecture.md#user-photo-storage); U, 2026-12-01), no domain kind |
 | `TOO_SHORT` | A search term shorter than 2 code points after trimming | the user searches (FR-ACC-020, FR-ACC-021); no domain kind |
-| `MALFORMED` | Not of the form the type requires (character set, pattern, colour, e-mail, date or date-time format) | `ValueRule::Malformed`; an input the business layer cannot parse in its documented format ([Representation](#representation), [WEBSITE routes](#website-routes)); a WEBSITE form number the presentation layer cannot parse ([WEBSITE form numbers](#website-form-numbers)); a card move `place` other than `before` or `after` (FR-KBN-026) |
+| `MALFORMED` | Not of the form the type requires (character set, pattern, colour, e-mail, date or date-time format) | `ValueRule::Malformed`; an input the business layer cannot parse in its documented format ([Representation](#representation), [WEBSITE routes](#website-routes)); a WEBSITE form number the presentation layer cannot parse ([WEBSITE form numbers](#website-form-numbers)); a card move `place` other than `before` or `after` (FR-KBN-026); a Work Item list `kind` that is not a Work Item type, with `value` (FR-VIEW-030), or a `state` other than `open` or `closed` (FR-VIEW-032); a `starteddt` with more than three fractional digits (FR-WI-026) |
 | `OUT_OF_RANGE` | A number or position outside the allowed range | `ValueRule::OutOfRange`; `EntityError::BoardColumnIndexOutOfRange` (FR-KBN-023) |
 | `END_BEFORE_START` | An end date earlier than its start date | `EntityError::SprintEndBeforeStart` (FR-SPR-017) |
 | `REPEATED` | An entry given twice in a list | a card named twice in a reorder (FR-KBN-025) |
@@ -212,6 +237,12 @@ A `BusinessError` takes the status this table gives its `code`, otherwise the st
 | FR-IDN-029 | `IDN_NOT_DEACTIVATED` | service (type check) |
 | FR-AUTH-028 | `AUTH_ALREADY_REVOKED` | service (type check) |
 | FR-KBN-015 (board column page cursor) | `BOARD_CURSOR_STALE` | service |
+| FR-KBN-030 (omitted source column in two or more columns) | `KBN_SOURCE_AMBIGUOUS` | service, under the move's column locks (P, rmp #206) |
+| FR-KBN-030 (omitted source column, card in no column) | `KBN_CARD_NOT_ON_BOARD` | service (P, rmp #206) |
+| FR-SPR-027 (bulk assignment or unassignment refused) | `SPR_BULK_REFUSED`, with `failures` | service (P, rmp #206) |
+| FR-REL-024 (bulk assignment or unassignment refused) | `REL_BULK_REFUSED`, with `failures` | service (P, rmp #206) |
+| FR-SPR-026 (bulk unassignment of a Work Item not in the Sprint) | `SPR_NOT_ASSIGNED`, a `failures` code only | service (P, rmp #206) |
+| FR-REL-023 (bulk unassignment of a Work Item not in the Release) | `REL_NOT_ASSIGNED`, a `failures` code only | service (P, rmp #206) |
 
 A rule enforced by a PK, UNIQUE or FK constraint reports the same code whether the service refuses it or the database raises 1062, 1451 or 1452 [S26]. A rule backed by a CHECK or a column range is always refused by the service; the database refusal is a defect (`INTERNAL`, [above](#status-mapping)). Field rules that are not refusals of a state transition (for example FR-SPR-017, FR-WI-025) are `VALIDATION_FAILED` entries carrying their requirement.
 
@@ -227,7 +258,7 @@ Prefix `/api/v1`; `{p}` = project name. Level: **R** = read, which every role gi
 | `/projects/{p}/members` | GET | R | — | FR-ACC-001 |
 | `/projects/{p}/members` | POST (`user`, `role`) | W | `owner` | FR-ACC-009, FR-ACC-018 |
 | `/projects/{p}/members/{user_id}` | PATCH (`role`), DELETE | W | `owner` | FR-ACC-009, FR-ACC-014 |
-| `/projects/{p}/workitems` | GET (`sprint`, `release`, `parent`, `after`, `limit`, `order`) | R | — | FR-VIEW-002, FR-VIEW-006 |
+| `/projects/{p}/workitems` | GET (`sprint`, `release`, `parent`, `kind` repeatable, `title`, `state`, `after`, `limit`, `order`; [filters](#work-item-list-filters)) | R | — | FR-VIEW-002, FR-VIEW-006, FR-VIEW-028…033 |
 | `/projects/{p}/workitems` | POST | W | — | FR-WI-002…005 |
 | `/projects/{p}/workitems/{id}` | GET | R | — | |
 | `/projects/{p}/workitems/{id}` | PATCH, DELETE | W | — | FR-WI-022, FR-WI-020 |
@@ -243,18 +274,20 @@ Prefix `/api/v1`; `{p}` = project name. Level: **R** = read, which every role gi
 | `/projects/{p}/sprints` | GET, POST | R / W | — | FR-SPR-002…006 |
 | `/projects/{p}/sprints/{id}` | GET / PATCH, DELETE | R / W | — | FR-SPR-021…023 |
 | `/projects/{p}/sprints/{id}/activate`, `/close` | POST | W | — | FR-SPR-007…009 |
+| `/projects/{p}/sprints/{id}/assign`, `/unassign` | POST (`{"wiids": [<wiid>, …]}`; [Bulk assignment](#bulk-assignment)) | W | — | FR-SPR-025…029 |
 | `/projects/{p}/releases` | GET, POST | R / W | — | FR-REL-002 |
 | `/projects/{p}/releases/{id}` | GET / PATCH, DELETE | R / W | — | FR-REL-016, FR-REL-019, FR-REL-020 |
 | `/projects/{p}/releases/{id}/release` | POST (`releaseddt`) | W | — | FR-REL-004, FR-REL-005, FR-REL-013 |
-| `/projects/{p}/boards` | GET | R | — | FR-KBN-001 |
+| `/projects/{p}/releases/{id}/assign`, `/unassign` | POST (`{"wiids": [<wiid>, …]}`; [Bulk assignment](#bulk-assignment)) | W | — | FR-REL-022…026 |
+| `/projects/{p}/boards` | GET: each board with its columns in board order, a tag column carrying its whole tag (W13) | R | — | FR-KBN-001, FR-KBN-027 |
 | `/projects/{p}/boards` | POST (`name`, `tags`; Board configuration below) | W | `owner` | FR-KBN-016 |
 | `/projects/{p}/boards/{id}` | GET (`sprint`, `release`): columns, each with its first page of cards | R | — | FR-KBN-004…006, FR-KBN-018 |
 | `/projects/{p}/boards/{id}/columns/{column_id}/cards` | GET (`sprint`, `release`, `after`, `limit`) | R | — | FR-KBN-015, [board column pages](#board-column-pages) |
 | `/projects/{p}/boards/{id}` | PATCH (`name`, `tags`; Board configuration below), DELETE | W | `owner` | FR-KBN-003, FR-KBN-016, FR-KBN-022, FR-KBN-023 |
-| `/projects/{p}/boards/{id}/moves` | POST (`wiid`, `from`, `to` column ids; optional `anchor`, `place`, [board column pages](#board-column-pages)) | W | — | UC-KBN-001, FR-KBN-026 |
+| `/projects/{p}/boards/{id}/moves` | POST (`wiid`, `to` column id; optional `from` column id, `anchor`, `place`; [Card move](#card-move)): 200 `WorkItemDetail` | W | — | UC-KBN-001, FR-KBN-026, FR-KBN-028…030 |
 | `/projects/{p}/boards/{id}/columns/{column_id}/order` | PUT (`{"wiids": [<wiid>, …]}`, [board column pages](#board-column-pages)) | W | — | FR-KBN-015 |
 | `/projects/{p}/gantt` | GET (`sprint`, `release`) | R | — | FR-VIEW-003…010 |
-| `/projects/{p}/audit` | GET (`after`, `limit`, `order`) | R | — | FR-AUD-010, FR-AUD-012 |
+| `/projects/{p}/audit` | GET (`after`, `limit`, `order`): entries with `changes` ([Audit entries](#audit-entries)) | R | — | FR-AUD-010, FR-AUD-012, FR-AUD-017…021 |
 | `/projects/{p}/user-search` | GET (`q`) | R | `owner` | FR-ACC-019, FR-ACC-020 ([below](#user-search)) |
 | `/users/{id}` | GET: `id` and `display` (FR-IDN-021) | any valid token | — | FR-AUTH-027 |
 | `/users/{id}/photo` | GET | any valid token | — | FR-AUTH-027 ([architecture.md](architecture.md#user-photo-storage)) |
@@ -264,11 +297,94 @@ Prefix `/api/v1`; `{p}` = project name. Level: **R** = read, which every role gi
 
 Releases: a `PATCH` of `/projects/{p}/releases/{id}` cannot set `releaseddt` on an unreleased Release; it is refused with 400 `VALIDATION_FAILED`, field `releaseddt`, code `NOT_SETTABLE`, requirement FR-REL-013. A `POST` of `/projects/{p}/releases` that carries `releaseddt` is refused the same way, requirement DM6: a Release is always created unreleased ([domain-model.md](domain-model.md#decisions)). A Release is released only by `POST …/release`, which sets the `releaseddt` the user enters (FR-REL-013, FR-REL-019). A `PATCH` that clears the `releaseddt` of a released Release is refused with `REL_UNRELEASE` (FR-REL-014). (U, 2026-12-02)
 
-Board configuration: `tags` is the array of the tag ids of the board's intermediate columns, in column order (FR-KBN-003, FR-KBN-023); `open` and `closed` are never listed. `POST`: absent is the empty array, a board with no tag column. `PATCH`: absent leaves the columns unchanged; given, it replaces them all: a listed tag keeps its column, an unlisted column is removed, a new tag adds a column, and the columns take the listed order. `[]` is accepted and removes every tag column (Intermediate columns are optional, kanban-boards.md Inputs / Outputs). A tag twice or more than 50 tags is refused (FR-KBN-020, FR-KBN-024). The WEBSITE sends the repeated field `tag` ([Request bodies](#website-routes)). (No user decision; implemented in `planner-api-types` `BoardCreateRequest`, `BoardPatchRequest` and `planner-business` `boards.rs`.)
+Board configuration: `tags` is the array of the tag ids of the board's intermediate columns, in column order (FR-KBN-003, FR-KBN-023); `open` and `closed` are never listed. `POST`: absent is the empty array, a board with no tag column. `PATCH`: absent leaves the columns unchanged; given, it replaces them all: a listed tag keeps its column, an unlisted column is removed, a new tag adds a column, and the columns take the listed order. `[]` is accepted and removes every tag column (Intermediate columns are optional, kanban-boards.md Inputs / Outputs). A tag twice or more than 50 tags is refused (FR-KBN-020, FR-KBN-024). The WEBSITE sends the repeated field `tag` ([Request bodies](#website-routes)). (No user decision; implemented in `planner-api-types` `BoardCreateRequest`, `BoardPatchRequest` and `planner-business` `boards.rs`.) Output (W13): each element of `columns` is `{"id", "kind", "tag"}`, `kind` `open`, `tag` or `closed`, and `tag` the tag object of `/projects/{p}/tags/{id}` (`id`, `name`, `value`, `color`, `desc`) for a tag column, `null` for `open` and `closed` (FR-KBN-027; P, rmp #206).
 
-Card move: a `wiid` that is not in the `from` column is refused with 404 `NOT_FOUND`. (U, 2026-12-02)
+Card move: [Card move](#card-move).
 
-No-op requests succeed, change nothing and write no audit entry: a card move with `from` equal to `to`, with or without a position, after its field validation (a move is to another column, FR-KBN-007; the position of a card within one column changes only by a reorder, FR-KBN-015); a column order that names no card, which is not a reordering: no renumbering either (FR-KBN-015, FR-KBN-025); a comment `PATCH` without `text`; a Release `PATCH` that clears `releaseddt` on an unreleased Release. (U, 2026-12-02; a same-column move with a position: no user decision, implemented in `6542be8`, rmp #195)
+No-op requests succeed, change nothing and write no audit entry: a card move whose source, given or inferred, equals `to`, with or without a position, after its field validation (a move is to another column, FR-KBN-007; the position of a card within one column changes only by a reorder, FR-KBN-015); a column order that names no card, which is not a reordering: no renumbering either (FR-KBN-015, FR-KBN-025); a comment `PATCH` without `text`; a Release `PATCH` that clears `releaseddt` on an unreleased Release. (U, 2026-12-02; a same-column move with a position: no user decision, implemented in `6542be8`, rmp #195)
+
+### Work Item list filters
+
+W10. `GET /api/v1/projects/{p}/workitems`. The WEBSITE route keeps its parameters (FR-VIEW-028). (P, rmp #206)
+
+| Parameter | Rule | Refusal |
+|-----------|------|---------|
+| `kind` | Repeatable (`?kind=userstory&kind=defect`); keeps the Work Items whose `kind` is one of the values. A value given twice counts once. | A value that is not a Work Item literal (FR-WI-001; [domain-model.md](domain-model.md#enumerations)): 400 `VALIDATION_FAILED`, one `errors` entry per such value, `{"field": "kind", "code": "MALFORMED", "requirement": "FR-VIEW-030", "value": <the value>}` |
+| `title` | Trimmed of `White_Space` characters (FR-PLT-006); empty after trimming: the filter is not applied. Otherwise keeps the Work Items whose `title` contains it, ignoring letter case, not diacritics: `title COLLATE utf8mb4_uca1400_nopad_as_ci LIKE ? ESCAPE '!'`, the parameter built as in [User search](#user-search) (`!`, `%`, `_` escaped with `!`). | none |
+| `state` | `open`: `closeddt IS NULL`; `closed`: `closeddt IS NOT NULL`. | Any other value: 400 `VALIDATION_FAILED`, field `state`, `MALFORMED`, requirement FR-VIEW-032 |
+| `sprint`, `release`, `parent` | Unchanged. | — |
+
+- Every given filter applies (FR-VIEW-033); pagination ([Pagination](#pagination)) runs over the filtered rows, by id.
+- A scalar parameter given twice (`title`, `state`, `sprint`, `release`, `parent`, `after`, `limit`, `order`) is 400 `INVALID_REQUEST`, as any parameter that does not parse.
+- Query parsing: `axum` `Query` does not take repeated keys; `axum_extra::extract::Query` (feature `query`, deserializer `serde_html_form`) collects them into a `Vec` [S154]. `planner-web` enables the `query` feature of its existing `axum-extra` 0.12.6 dependency; `serde_html_form` is `MIT` [S154], which O8 allows.
+- Collation: `utf8mb4_uca1400_nopad_as_ci` is accent-sensitive (`_as`) and case-insensitive (`_ci`) [S6]. A UCA `_ci` comparison may also equate other tertiary differences, such as full-width and normal-width letters, as D5's `_ai_ci` collation does [S22]; that and the matching of the FR-VIEW-031 examples are **unverified** (TOQ-053).
+- Cost: a leading `%` prevents index use, so the title filter scans the rows the other filters select; at most 10,000 Work Items per project (NFR-PERF-005); lists have no latency target (NFR-PERF-004). No index added.
+
+### Bulk assignment
+
+W11. FR-SPR-025…029, FR-REL-022…026. (P, rmp #206)
+
+| Path | Effect on each named Work Item |
+|------|--------------------------------|
+| `POST …/sprints/{id}/assign` | `sprint` set to `{id}`; one already in it is unchanged |
+| `POST …/sprints/{id}/unassign` | `sprint` cleared; it must be in `{id}` |
+| `POST …/releases/{id}/assign` | `release` set to `{id}`; one already in it is unchanged |
+| `POST …/releases/{id}/unassign` | `release` cleared; it must be in `{id}` |
+
+| Aspect | Rule |
+|--------|------|
+| Body | `{"wiids": [<wiid>, …]}`, JSON numbers. Absent or `[]`: 400 `VALIDATION_FAILED`, field `wiids`, `REQUIRED`, requirement FR-SPR-027 or FR-REL-024. A non-integer element: 400 `INVALID_REQUEST`. The P5 body limit (1 MiB) bounds the list; no other cap. |
+| Target | A Sprint or Release `{id}` that does not exist: 404 `NOT_FOUND`. |
+| Level | W, as the single assignment (FR-SPR-029, FR-REL-026). |
+| Item checks | Every named item is checked, in the transaction and under the locks of [data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#other-composite-operations) (Bulk assignment); each failing item gets the first failing reason in the order below. |
+| Refusal | Any failing item: 409, `code` `SPR_BULK_REFUSED` or `REL_BULK_REFUSED`, `requirement` FR-SPR-027 or FR-REL-024, extension member `failures`: `[{"wiid", "code", "requirement"}, …]`, one entry per failing `wiid`, in the order of its first occurrence in `wiids`. No Work Item changes and no audit entry is written. |
+| Success | 200 `{"changed": [<wiid>, …], "unchanged": [<wiid>, …]}`, each in request order; one `modify` `workitem` entry per changed item, `changes` = `sprint` or `release` (FR-SPR-028, FR-REL-025). |
+
+Reasons, in order of precedence:
+
+| Order | `code` (Sprint / Release) | `requirement` | When |
+|-------|---------------------------|---------------|------|
+| 1 | `REPEATED` | FR-SPR-027 / FR-REL-024 | the `wiid` occurs more than once |
+| 2 | `NOT_FOUND` | FR-SPR-027 / FR-REL-024 | no such Work Item in the project |
+| 3, assign | `SPR_KIND_NOT_ALLOWED` / `REL_KIND_NOT_ALLOWED` | FR-SPR-011 / FR-REL-007 | not already in the target, and of a kind that cannot join it |
+| 4, assign | `SPR_ASSIGNMENT_FROZEN` / `REL_ASSIGNMENT_FROZEN` | FR-SPR-020 / FR-REL-015 | not already in the target, and the target is closed / released, or its current Sprint / Release is |
+| 3, unassign | `SPR_NOT_ASSIGNED` / `REL_NOT_ASSIGNED` | FR-SPR-026 / FR-REL-023 | not assigned to `{id}` |
+| 4, unassign | `SPR_ASSIGNMENT_FROZEN` / `REL_ASSIGNMENT_FROZEN` | FR-SPR-020 / FR-REL-015 | `{id}` is closed / released |
+
+An item already in the target of an assign is accepted unchanged whatever the target's state (FR-SPR-025, FR-REL-022). The WEBSITE route map has no bulk route: whether the WEBSITE offers bulk assignment is not stated by FR-SPR-025 or FR-REL-022 and was put to the user on 2026-12-07.
+
+### Audit entries
+
+W14. Items of `GET /api/v1/projects/{p}/audit` and of the WEBSITE audit pages' business output ([business-outputs.md](business-outputs.md#audit-entries)): `{"id", "createddt", "user", "deviceid", "action", "entity", "entityid", "changes"}`. `createddt` per W15. (P, rmp #206)
+
+| `changes` | Content |
+|-----------|---------|
+| `action` `create` or `delete` | `null` (FR-AUD-017) |
+| `action` `modify` | Array of change objects, one per changed field, in the field order of the table below (FR-AUD-017) |
+
+| Change object | Members |
+|---------------|---------|
+| Field with values (FR-AUD-018) | `{"field", "before", "after"}`. Both members always present; `null` for an absent value; values in the field's own API form: ids as numbers, dates `YYYY-MM-DD`, date-times per W4 and W15, colours `#RRGGBB`, sets as arrays of ids in ascending order, ordered lists in their order. |
+| Long-text field (FR-AUD-019) | `{"field"}` only: no `before`, no `after`. |
+| Card order of a column (FR-AUD-019, FR-KBN-015) | `{"field": "card_order", "column": <column id>}`, one per reordered column. |
+| Board column of a moved card (FR-AUD-021) | `{"field": "board_column", "board": <board id>, "before": <source column id>, "after": <target column id>}`. |
+
+Fields per entity, in their order; *name only* marks the long-text fields of FR-AUD-019. `kind` is absent: it never changes (FR-WI-010, DM6).
+
+| Log | `entity` | Fields |
+|-----|----------|--------|
+| project | `workitem` | `title`, `desc` (name only), `parent`, `planstart`, `planend`, `starteddt`, `closeddt`, `sprint`, `release`, `tags` (tag ids), `blocked_by`, `blocks` (Work Item ids), `board_column` |
+| project | `comment` | `text` (name only), `editeddt` |
+| project | `tag` | `name`, `value`, `color`, `desc` (name only) |
+| project | `board` | `name`, `columns` (the ordered tag ids of the tag columns; `open` and `closed` are implicit), `card_order` |
+| project | `sprint` | `name`, `goal` (name only), `startdt`, `enddt`, `state` (`planned`, `active`, `closed`) |
+| project | `release` | `name`, `desc` (name only), `plandt`, `releaseddt` |
+| project | `project` | `desc` (name only) |
+| central | `user` | `name`, `email`, `displayname`, `photo` (name only), `admin` (`true`, `false`), `state` (`active`, `deactivated`) |
+| central | `role` | `role` |
+| central | `token` | `revoked` (`false` → `true`) |
+
+System-set fields that an operation changes are listed like the others (`closeddt` on close and reopen, `editeddt` on a comment edit). A consequence entry (FR-AUD-014) lists what changed on its object: for example a child of a deleted Work Item, `parent` → `null`; a Work Item that lost a deleted tag, `tags`. Capture: [domain-model.md](domain-model.md#change-capture). Storage: the same array as JSON text ([database-schema.md](database-schema.md#decisions) D31). Open: the `changes` of a `modify` entry written before the migration (TOQ-051), and an operation that changes no field (TOQ-052).
 
 ## CLI login endpoints
 
@@ -392,15 +508,15 @@ Level and role: **R**, **W** and the roles as in the [resource map](#resource-ma
 | `/projects/{p}/releases/{id}` | GET / PATCH, DELETE | page / fragment | R / W | FR-REL-016, FR-REL-019, FR-REL-020 |
 | `/projects/{p}/releases/{id}/edit` | GET | fragment: edit form | W | FR-REL-019 |
 | `/projects/{p}/releases/{id}/release` | POST (`releaseddt`) | fragment: Release | W | FR-REL-004, FR-REL-005, FR-REL-013 |
-| `/projects/{p}/boards` | GET / POST | page: `ResultPage<Board, BoardId>` with "Load more" / fragment | R / W `owner` | FR-KBN-001, FR-KBN-016 |
+| `/projects/{p}/boards` | GET / POST | page: `ResultPage<BoardSummary, BoardId>` with "Load more" / fragment | R / W `owner` | FR-KBN-001, FR-KBN-016 |
 | `/projects/{p}/boards/new` | GET | fragment: create form (name, ordered tags) | W `owner` | FR-KBN-016, FR-KBN-022 |
 | `/projects/{p}/boards/{id}` | GET (`sprint`, `release`) / PATCH, DELETE | page: `BoardView` / fragment | R / W `owner` | FR-KBN-002…006, FR-KBN-018, FR-KBN-023 |
 | `/projects/{p}/boards/{id}/edit` | GET | fragment: board configuration form | W `owner` | FR-KBN-003, FR-KBN-016, FR-KBN-023 |
 | `/projects/{p}/boards/{id}/columns/{column_id}/cards` | GET (`sprint`, `release`, `after`, `limit`) | fragment: next card page | R | FR-KBN-015, [Board column pages](#board-column-pages) |
-| `/projects/{p}/boards/{id}/moves` | POST (`wiid`, `from`, `to`; optional `anchor`, `place`) | 204 | W | UC-KBN-001, FR-KBN-026 |
+| `/projects/{p}/boards/{id}/moves` | POST (`wiid`, `from`, `to`; optional `anchor`, `place`) | 204: FR-KBN-028 binds the WEB API and the CLI only; `planner.js` always sends `from` | W | UC-KBN-001, FR-KBN-026 |
 | `/projects/{p}/boards/{id}/columns/{column_id}/order` | PUT (repeated `wiid`, in the new order) | 204 | W | FR-KBN-015 |
 | `/projects/{p}/gantt` | GET (`sprint`, `release`) | page: `GanttView` | R | FR-VIEW-003…018 |
-| `/projects/{p}/audit` | GET (`after`, `limit`, `order`) | page: `ResultPage<AuditEntryView<ProjectAuditEntity>, AuditEntryId>` with "Load more" and the order switch (`order=asc` / `order=desc`) | R | FR-AUD-010, FR-AUD-012 |
+| `/projects/{p}/audit` | GET (`after`, `limit`, `order`) | page: `ResultPage<AuditEntryView<ProjectAuditEntity>, AuditEntryId>` with "Load more" and the order switch (`order=asc` / `order=desc`); each entry with its changes ([architecture.md](architecture.md#date-times-and-audit-changes)) | R | FR-AUD-010, FR-AUD-012, FR-AUD-017 |
 | `/users/{id}` | GET | fragment: `UserCard` | S | FR-IDN-021, FR-IDN-030 (the read of FR-AUTH-027) |
 | `/users/{id}/photo` | GET | `image/webp`, or 404 without a photo | S | FR-IDN-006 ([architecture.md](architecture.md#user-photo-storage)). `/api/v1/users/{id}/photo` ignores cookies ([Authentication](#authentication)). |
 | `/profile` | GET / PATCH (`name`, `email`, `displayname`) | page: own `ProfileView` / fragment | S | FR-IDN-006…008, FR-IDN-022 |
@@ -418,7 +534,7 @@ Level and role: **R**, **W** and the roles as in the [resource map](#resource-ma
 | `/admin/users/{id}/photo` | PUT (`multipart/form-data`), DELETE | fragment: photo | A | FR-IDN-006, FR-IDN-007 |
 | `/admin/users/{id}/deactivate`, `/reactivate` | POST | fragment: user row | A | FR-IDN-010, FR-IDN-015 |
 | `/admin/users/{id}/admin` | PUT, DELETE | fragment: user row | A | FR-ACC-013, FR-ACC-016 |
-| `/admin/audit` | GET (`after`, `limit`, `order`) | page: central audit log, `ResultPage<AuditEntryView<PlatformAuditEntity>, AuditEntryId>` with "Load more" and the order switch (`order=asc` / `order=desc`) | A | FR-AUD-011, FR-AUD-012 |
+| `/admin/audit` | GET (`after`, `limit`, `order`) | page: central audit log, `ResultPage<AuditEntryView<PlatformAuditEntity>, AuditEntryId>` with "Load more" and the order switch (`order=asc` / `order=desc`); each entry with its changes | A | FR-AUD-011, FR-AUD-012, FR-AUD-017 |
 | `/static/{name}` | GET | asset | — | [architecture.md](architecture.md#decisions) A5 |
 | `/auth/login` (`return`), `/auth/callback`, `/auth/logout` | as in [security.md](security.md#oidc-login), [security.md](security.md#website-sessions) | redirect | as stated there | FR-IDN-001, FR-IDN-002, FR-AUTH-031 |
 | `/oauth/authorize`, `/oauth/result` | [CLI login endpoints](#website-routes-of-the-login) | page | S / — | FR-AUTH-031…035, FR-AUTH-056, FR-AUTH-057 |
@@ -504,6 +620,9 @@ Checked against the DDL of [database-schema.md](database-schema.md) and the NFR-
 | Work Item list, unfiltered, keyset | Primary key range | Covered |
 | Work Item list by Sprint / Release (FR-VIEW-006) | `ix_work_items_sprint (sprint_id, closeddt)`, `ix_work_items_release (release_id, closeddt)`, then sort by `id` | Adequate: one Sprint or Release holds a small subset of the 10,000 rows. Lists have no latency target (NFR-PERF-004). No index added. |
 | Children of a Work Item | `ix_work_items_parent` | Covered |
+| Work Item list by `kind`, `title`, `state` (FR-VIEW-030…032), alone or with the filters above | Primary key range, or the Sprint / Release / parent index; then a row filter. `state` uses the `closeddt` suffix of those indexes. | Adequate: at most 10,000 rows; lists have no latency target (NFR-PERF-004). No index added (P, rmp #206). |
+| Columns holding a card on one board (inferred source, FR-KBN-029) | `ix_board_cards_work_item (work_item_id)`, filtered by the board's column ids | Covered: one row per board column holding the Work Item |
+| Named Work Items of a bulk assignment | Primary key, one locking read per id | Covered |
 | Comments of a Work Item, by id | `ix_comments_work_item (work_item_id)` + `id` | Covered |
 | Tags of a Work Item; Work Items of a tag | PK of `work_item_tags`; `ix_work_item_tags_tag` | Covered |
 | Board column cards in order | `ix_board_cards_order (column_id, position)` + `work_item_id` (tie order) | Covered. Sprint/Release filter: PK lookups into `work_items`. |
@@ -518,4 +637,4 @@ Checked against the DDL of [database-schema.md](database-schema.md) and the NFR-
 | Expired sessions (hourly purge) | `ix_sessions_lastseen`, `ix_sessions_created`, one `DELETE` each | Covered (new) |
 | User search | Scan of `users` | Adequate ([above](#user-search)) |
 
-No index was added to the project schema.
+No index was added to the project schema. The `DATETIME(3)` migration widens the keys that contain `closeddt` or `createddt` ([database-schema.md](database-schema.md#project-migration-2-ms_dates_audit_changes)).

@@ -1,8 +1,8 @@
 ---
 title: CLI
 status: draft
-last-reviewed: 2026-12-04
-related: [web-api.md, security.md, architecture.md, database-schema.md, ../functional-spec/cli.md, ../functional-spec/cli-authentication.md]
+last-reviewed: 2026-12-07
+related: [web-api.md, security.md, architecture.md, database-schema.md, ../functional-spec/cli.md, ../functional-spec/cli-authentication.md, ../functional-spec/project-views.md, ../functional-spec/sprints.md, ../functional-spec/releases.md, ../functional-spec/kanban-boards.md]
 ---
 
 # CLI
@@ -28,6 +28,7 @@ The `planner` binary is a client of [`/api/v1`](web-api.md) whose primary user i
 | C11 | `planner auth login` runs the OAuth 2.0 code flow with PKCE of [security.md](security.md#cli-login) itself: a loopback listener on `std::net::TcpListener`, a stdin reader and a browser opener, with no new crate. PKCE uses `sha2` 0.11.3 and `base64` 0.22.1, and random values `rand` 0.9.5 `OsRng` ([architecture.md](architecture.md#decisions) A20). | One invocation completes on whichever of hand-back and pasted code comes first (FR-AUTH-054); [below](#login). | U (flow: 2026-12-04); P (implementation; built-in RFC 3339 date parser, no new crate: U, 2026-12-04, [below](#credential-storage-and-refresh)) |
 | C12 | Credential writes and refreshes are serialised across processes by an exclusive lock on `config.lock`, `std::fs::File::lock` [S138]. | Reuse detection revokes a token whose refresh credential is presented twice (FR-AUTH-053), so two CLI processes must never refresh with the same credential; [below](#credential-storage-and-refresh). | P |
 | C13 | macOS (future scope, not implemented): credentials in the Keychain as one generic password through `security-framework` =3.7.0 [S143], target-specific dependency. | Like Claude Code (U, 2026-12-04). 3.7.0 is already in `Cargo.lock` through `reqwest`'s TLS stack, under `MIT OR Apache-2.0`, which O8 allows [S143]. | U (2026-12-04; future scope: U, 2026-12-04) |
+| C15 | `wi list --kind` (repeatable) and `--state` are clap value enums with the server's literals; a value outside them is refused locally, `USAGE`, exit 2, before any request, and the `detail` kept from clap's error ([Output](#output)) names the value. `--title` is passed as given; the server trims it. | FR-VIEW-030 and FR-VIEW-032 refuse such values and FR-VIEW-030 names the value; refusing before the request saves a round trip, and `planner schema` lists the allowed values, as for `wi create --kind` and `board move --place`. | P (rmp #206) |
 | C14 | The authentication hint of a failure (`planner auth login` or `planner auth setup-token`) is written by the CLI into the problem's `detail`; the server returns only the code. | The CLI knows which credential it sent; the commands are CLI vocabulary that other WEB API clients do not have (FR-AUTH-024, FR-AUTH-063, FR-AUTH-068, FR-AUTH-069). | U (2026-12-04) |
 
 ## Command map
@@ -38,12 +39,12 @@ Each project-scoped command takes `--project <name>`. The set equals FR-CLI-005 
 |------|-------|--------------|
 | `project` | `list`, `show`, `update` (`--desc`) | `/projects`, `/projects/{p}` |
 | `member` | `list`, `search` (`--q`; prints `{"items", "more"}`), `add`, `set-role`, `remove` | `/projects/{p}/members`, `/projects/{p}/user-search` (FR-ACC-019, FR-ACC-020) |
-| `wi` | `list` (`--sprint`, `--release`, `--parent`), `show`, `create`, `update` (no `--kind`: the kind never changes, FR-WI-010), `delete`, `close`, `reopen`, `tag`, `untag`, `block`, `unblock` | `/projects/{p}/workitems…` |
+| `wi` | `list` (`--sprint`, `--release`, `--parent`, `--kind <KIND>` repeatable, `--title <TEXT>`, `--state open\|closed`; C15, FR-VIEW-028…033), `show`, `create`, `update` (no `--kind`: the kind never changes, FR-WI-010), `delete`, `close`, `reopen`, `tag`, `untag`, `block`, `unblock` | `/projects/{p}/workitems…` |
 | `comment` | `list` (`--wi`), `show`, `add`, `edit <id>` (`--text` or `--text-file`, one required; no `--kind`: a comment's type is fixed at creation, user decision 2026-12-04), `delete` | `…/comments` |
 | `tag` | `list`, `show`, `create`, `update`, `delete` | `/projects/{p}/tags` |
-| `sprint` | `list`, `show`, `create`, `update`, `delete`, `activate`, `close` | `/projects/{p}/sprints` |
-| `release` | `list`, `show`, `create`, `update` (no `--releaseddt`: only `release` sets it, FR-REL-013, FR-REL-014, FR-REL-019), `delete`, `release` | `/projects/{p}/releases` |
-| `board` | `list`, `show` (`--sprint`, `--release`), `cards` (`--column`, `--sprint`, `--release`, `--after`, `--limit`), `create`, `update`, `delete`, `move <id> --wi --from --to [--anchor <wiid> --place before\|after]` (positioned move, FR-KBN-026; `--anchor` and `--place` both or neither; neither: bottom of the column, FR-KBN-021), `reorder` | `/projects/{p}/boards…` ([board column pages](web-api.md#board-column-pages)) |
+| `sprint` | `list`, `show`, `create`, `update`, `delete`, `activate`, `close`, `assign <id> --wi <ID>…`, `unassign <id> --wi <ID>…` (`--wi` repeatable, at least one; sent as `wiids` in the given order, repeats included, so the server reports them, FR-SPR-027) | `/projects/{p}/sprints`, `…/sprints/{id}/assign`, `…/unassign` ([bulk assignment](web-api.md#bulk-assignment)) |
+| `release` | `list`, `show`, `create`, `update` (no `--releaseddt`: only `release` sets it, FR-REL-013, FR-REL-014, FR-REL-019), `delete`, `release`, `assign <id> --wi <ID>…`, `unassign <id> --wi <ID>…` (as for `sprint`, FR-REL-024) | `/projects/{p}/releases`, `…/releases/{id}/assign`, `…/unassign` |
+| `board` | `list`, `show` (`--sprint`, `--release`), `cards` (`--column`, `--sprint`, `--release`, `--after`, `--limit`), `create`, `update`, `delete`, `move <id> --wi --to [--from] [--anchor <wiid> --place before\|after]` (`--from` optional: without it the server uses the card's column, FR-KBN-029, and refuses an ambiguous one, FR-KBN-030; positioned move, FR-KBN-026; `--anchor` and `--place` both or neither; neither: bottom of the column, FR-KBN-021; prints the moved Work Item, FR-KBN-028), `reorder` | `/projects/{p}/boards…` ([board column pages](web-api.md#board-column-pages)) |
 | `gantt` | `show` (`--sprint`, `--release`) | `/projects/{p}/gantt` |
 | `audit` | `list` | `/projects/{p}/audit` |
 | `user` | `show` (`id` and `display`; never the IdP subject, FR-IDN-027), `photo` (`--out <path>`: writes the WebP file and prints `{"path": …}`) | `/users/{id}`, `/users/{id}/photo` (FR-AUTH-027) (B) |
@@ -62,6 +63,7 @@ List commands accept `--after`, `--limit` and `--order` and return the API's `{"
 
 - `--help` on any command: text, one line of purpose, then arguments with types and defaults. No examples longer than one line.
 - `planner schema` prints one JSON document: for each command, its path (`["wi","create"]`), purpose, arguments (name, type, required, default, allowed values, repeatable), the output shape, and the problem `code` values it can return ([web-api.md](web-api.md#business-rule-codes)). It needs no server and no credentials. It is generated from the clap definition [S32] plus a static table of codes, so it cannot drift from the parser. (Generation method: B.)
+- Per-verb codes and shapes added by rmp #206 (P): `wi list` declares no new code: a server refusal of its filters is `VALIDATION_FAILED`, already a common code, and the field codes `MALFORMED` are in `field_codes`; `sprint assign` and `sprint unassign` declare `SPR_BULK_REFUSED`, `release assign` and `release unassign` `REL_BULK_REFUSED`, each with output shape `BulkAssignment` (`{"changed", "unchanged"}`) and the `failures` codes of [web-api.md](web-api.md#bulk-assignment) in `api_codes`; `board move` declares `KBN_SOURCE_AMBIGUOUS` and `KBN_CARD_NOT_ON_BOARD` besides its closing-rule codes, output shape `WorkItemDetail` instead of `{}`; `audit list` keeps `Page<AuditEntry>`, whose shape gains `changes`; `board list` keeps `Page<Board>`, whose `BoardColumn` shape carries the whole `Tag` (W13). The value name `DATETIME_MS` of `wi create` and `wi update --starteddt` has the format `YYYY-MM-DDTHH:MM:SS[.sss]Z` in `planner schema` (`format_of`); `DATETIME` keeps `YYYY-MM-DDTHH:MM:SSZ`.
 - Code catalogues of `planner schema` (U, 2026-12-04): `api_codes` (server problem codes); `token_codes`, separate, one entry per token-endpoint refusal of [web-api.md](web-api.md#token-endpoint) with `code`, `error`, `status` 400, `exit` (3 for `invalid_grant` and `invalid_client`, 2 for `invalid_request`), `requirement` and `meaning`; `local_codes`. `common_codes.refresh` lists the refusals any command using the stored `login` token can meet on a refresh: `REFRESH_INVALID`, `REFRESH_REUSED`, `REFRESH_EXPIRED`, `TOKEN_REVOKED`, `DEVICE_MISMATCH`. `common_codes.local` excludes the login-only local codes (`LOGIN_*`); `auth login` declares all seven, `auth setup-token` all but `LOGIN_SUPERSEDED` and `LOGIN_NOT_PENDING`; both also declare the code-exchange refusals (`INVALID_REQUEST`, `AUTH_CLIENT_INVALID`, `AUTH_CODE_INVALID`, `AUTH_CODE_EXPIRED`, `AUTH_PKCE_MISMATCH`, `IDN_DEACTIVATED`).
 - `planner --version` prints `{"version": "<semver>"}` on stdout and exits 0: every output of the CLI is JSON (C4). `--help` alone stays text. (U, 2026-12-04, rmp #133)
 
@@ -111,7 +113,7 @@ C14. On every 401 whose body is a JSON object, whatever its `code`, on a refused
 
 A non-2xx response whose body is not a problem object (for example an HTML page from a proxy) is replaced on stderr by a synthesized problem: `status` the HTTP status, `title` its reason phrase, `code` `NETWORK`; the exit code follows the HTTP status ([Exit codes](#exit-codes)). Rejected: a new `UPSTREAM_ERROR` code. (U, 2026-12-04, rmp #132)
 
-Date-times are printed as the API returns them, in UTC with `Z` (FR-PLT-007).
+Date-times are printed as the API returns them, in UTC with `Z` (FR-PLT-007): `starteddt`, `closeddt` and audit `createddt` with three fractional digits, every other date-time in whole seconds (W15, FR-PLT-009). Output is passed through unchanged, the new members included: the `changes` of audit entries, the `columns` of a board list, the `WorkItemDetail` of `board move`, the `{"changed", "unchanged"}` of a bulk assignment, and, on stderr, the `failures` and `columns` members of a refusal ([Output](#output)). (P, rmp #206)
 
 ## Exit codes
 

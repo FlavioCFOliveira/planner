@@ -1,8 +1,8 @@
 ---
 title: Domain model
 status: draft
-last-reviewed: 2026-12-04
-related: [layered-architecture.md, database-schema.md, data-integrity-and-concurrency.md, security.md, ../functional-spec/work-items.md, ../functional-spec/glossary.md]
+last-reviewed: 2026-12-07
+related: [layered-architecture.md, database-schema.md, data-integrity-and-concurrency.md, security.md, web-api.md, ../functional-spec/work-items.md, ../functional-spec/audit-log.md, ../functional-spec/glossary.md]
 ---
 
 # Domain model
@@ -31,6 +31,8 @@ Decider key: [README.md](README.md#conventions). Source ids `[Sn]` refer to the 
 | DM4 | `restore(..)` is the data layer's only way to rebuild a stored entity (LA8). It validates nothing beyond the types: a stored row already satisfies the **D** constraints. Sole exception: `Board::restore` builds the column order and refuses a repeated tag ([Board](#board-aggregate-with-columns)). | FR-KBN-002 is held by the shape of `Board`, which every constructor builds; FR-KBN-020 is checked in the same pass. | U (2026-11-30) |
 | DM5 | A method that changes a state refuses to repeat it: `close` of a closed Work Item (FR-CLS-007), `reopen` of an open one (FR-CLS-008), `deactivate` of a deactivated user (FR-IDN-028), `reactivate` of an active one (FR-IDN-029), `revoke` of a revoked token (FR-AUTH-028). The other transitions already refuse their repetition: `Sprint::activate`/`close` (FR-SPR-007), `Release::release` (FR-REL-019), `Project::activate`/`start_deletion` (DM2). | The user decided that a repetition is an error; the requirements cited record it. | U (2026-11-30) |
 | DM6 | Two creation rules with no functional requirement: a comment's `kind` is fixed at creation; a Release is always created unreleased. | No requirement allows a `kind` change or a release date at creation. | U (2026-11-30) |
+| DM8 | The date-times of FR-PLT-009 have their own type, `UtcDateTimeMs`, UTC truncated to the millisecond; every other date-time stays `UtcDateTime`, whole seconds. The clock gives one `UtcDateTimeMs` instant per operation; a whole-second field takes that instant truncated to the second. | The scope of FR-PLT-009 is then held by the types: a millisecond value cannot reach a whole-second column, nor the reverse, and L5's single instant serves both. `time` 0.3.55 truncates to the millisecond and to the second [S155]. | P (rmp #206) |
+| DM9 | An `AuditEntry` holds its `changes` as `Vec<AuditChange>`, empty for `create` and `delete`. A long-text field is `ChangeDetail::NameOnly`, a variant that holds no value. | FR-AUD-017…021 are held by the type: no previous or new value of a long-text field can be represented. | P (rmp #206) |
 | DM7 | `WorkItem.parent` and `NewWorkItem` carry `Option<ParentRef>`, where `ParentRef { id: WorkItemId, kind: WorkItemKind }`, not the id alone. The business layer supplies `kind` from the parent it already reads under an S lock ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#rule-enforcement), FR-CLS-002, FR-CLS-005). `NewWorkItem::new` and `set_parent` check `may_have_parent_of` (BR-WI-014, BR-WI-016). | `work_items` stores `parent_kind` (composite FK, `ck_work_items_hierarchy`, `ck_work_items_parent_pair`), so the data layer writes and validates it (LA19) from the entity, without an extra query. | U (2026-11-30) |
 
 ## Primitive and identifier types
@@ -38,6 +40,7 @@ Decider key: [README.md](README.md#conventions). Source ids `[Sn]` refer to the 
 ```rust
 pub struct UtcDate(time::Date);               // calendar date, UTC (FR-PLT-005); DATE
 pub struct UtcDateTime(time::PrimitiveDateTime); // UTC by construction, whole seconds; DATETIME, NFR-DATA-001
+pub struct UtcDateTimeMs(time::PrimitiveDateTime); // UTC, truncated to the millisecond; DATETIME(3), FR-PLT-009 (DM8)
 
 // Ids: AUTO_INCREMENT, never reused, gaps allowed; width per entity (database-schema.md D2).
 // u16 = SMALLINT UNSIGNED; u32 = MEDIUMINT UNSIGNED (checked ≤ 16,777,215) or INT UNSIGNED.
@@ -49,7 +52,7 @@ pub struct CommentId(u32);     pub struct RefreshCredentialId(u32);             
 pub struct AuditEntryId(u32);  // INT in project databases, MEDIUMINT in the central database
 ```
 
-sqlx maps `time::Date` to `DATE` and `time::PrimitiveDateTime` to `DATETIME` [S29]. `PrimitiveDateTime` carries no offset; `UtcDateTime` is constructed only from a UTC instant truncated to whole seconds, so every value it holds is UTC (NFR-DATA-001).
+sqlx maps `time::Date` to `DATE` and `time::PrimitiveDateTime` to `DATETIME` [S29], microseconds included in the binary protocol [S156]. `PrimitiveDateTime` carries no offset; `UtcDateTime` is constructed only from a UTC instant truncated to whole seconds, and `UtcDateTimeMs` only from one truncated to the millisecond (`Time::truncate_to_millisecond` [S155]), or from a stored or parsed value whose sub-millisecond part is zero, so every value either holds is UTC (NFR-DATA-001). `UtcDateTimeMs::to_whole_seconds()` truncates; there is no conversion the other way.
 
 Ids are distinct types, so ids of different entities cannot be confused at compile time. Project-scoped ids are unique only within their project (BR-PRJ-001). They are meaningful only together with the `ProjectId` of the request.
 
@@ -124,8 +127,8 @@ pub struct WorkItem {
     parent: Option<ParentRef>,         // `parent_id`, `parent_kind` (DM7)
     pub planstart: Option<UtcDate>,
     pub planend: Option<UtcDate>,
-    pub starteddt: Option<UtcDateTime>,
-    closeddt: Option<UtcDateTime>,     // changed only by close/reopen (FR-WI-007, FR-WI-008, FR-WI-013)
+    pub starteddt: Option<UtcDateTimeMs>, // FR-WI-026 (DM8)
+    closeddt: Option<UtcDateTimeMs>,   // changed only by close/reopen (FR-WI-007, FR-WI-008, FR-WI-013, FR-WI-026)
     sprint: Option<SprintId>,          // `sprint_id`
     release: Option<ReleaseId>,        // `release_id`
 }
@@ -140,7 +143,7 @@ Tags (`work_item_tags`), blocking links (`blockings`), comments and board cards 
 | `set_parent(Option<ParentRef>)` | Sets, changes or clears `parent`. Refuses a pair outside `may_have_parent_of`. | FR-WI-022, FR-WI-016, DM7 |
 | `set_sprint(Option<SprintId>)` | Assigns, moves or removes. Refuses a Sprint for an Epic or Feature. | FR-SPR-010, FR-SPR-011, FR-SPR-012 |
 | `set_release(Option<ReleaseId>)` | Assigns, moves or removes. Refuses a Release for an Issue. | FR-REL-006, FR-REL-007 |
-| `close(at)` | `closeddt` = `at`, the UTC date-time of the close operation. Refuses a closed Work Item, leaving `closeddt` unchanged. | FR-WI-007, FR-CLS-007 |
+| `close(at: UtcDateTimeMs)` | `closeddt` = `at`, the UTC instant of the close operation, with its milliseconds. Refuses a closed Work Item, leaving `closeddt` unchanged. | FR-WI-007, FR-WI-026, FR-CLS-007 |
 | `reopen()` | Clears `closeddt`. Refuses an open Work Item. | FR-WI-008, FR-CLS-008 |
 
 | Invariant | Source | Where |
@@ -324,20 +327,43 @@ The row is created by project provisioning ([data-integrity-and-concurrency.md](
 ```rust
 pub struct AuditEntry<E> {            // E = ProjectAuditEntity | PlatformAuditEntity
     pub id: AuditEntryId,
-    createddt: UtcDateTime,
+    createddt: UtcDateTimeMs,          // FR-AUD-020 (DM8)
     user: UserId,                      // `user_id`
     deviceid: DeviceId,
     action: AuditAction,
     entity: E,
     entityid: u32,                     // id of the entity named by `entity` (INT in projects, MEDIUMINT centrally)
+    changes: Vec<AuditChange>,         // `changes`; empty for create and delete (DM9)
 }
+pub struct AuditChange { field: &'static str, detail: ChangeDetail }   // field: the API name (web-api.md)
+pub enum ChangeDetail {
+    Values { before: AuditValue, after: AuditValue },                  // FR-AUD-018
+    NameOnly,                                                          // long-text field, FR-AUD-019
+    CardOrder { column: BoardColumnId },                               // FR-AUD-019, FR-KBN-015
+    BoardColumn { board: BoardId, before: BoardColumnId, after: BoardColumnId }, // FR-AUD-021
+}
+pub enum AuditValue { Absent, Bool(bool), Id(u32), Ids(Vec<u32>), Text(String), Literal(&'static str),
+                      Date(UtcDate), DateTime(UtcDateTime), DateTimeMs(UtcDateTimeMs), Color(Color) }
 ```
+
+`Ids` is a set in ascending order (tags, blocking links) or an ordered list (a board's columns), per the field ([web-api.md](web-api.md#audit-entries)). `Literal` holds an enum literal (`state`, `role`).
 
 | Operation | Effect; **T** refusal | Source |
 |-----------|-----------------------|--------|
-| `NewAuditEntry::new(createddt, user, deviceid, action, entity, entityid)` | No rule beyond the types. One `createddt` per operation is **S** ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#locking-protocol) L5). | FR-AUD-002, FR-AUD-005, FR-AUD-007, FR-AUD-014 |
+| `NewAuditEntry::new(createddt, user, deviceid, action, entity, entityid, changes)` | Refuses `changes` that are not empty for `create` or `delete`. One `createddt` per operation is **S** ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#locking-protocol) L5). | FR-AUD-002, FR-AUD-005, FR-AUD-007, FR-AUD-014, FR-AUD-017 |
 
-Every field is private and no method changes it, so an entry is immutable in memory (FR-AUD-006). The repositories expose no update or delete, and server privileges enforce the same rule (**D**, [database-schema.md](database-schema.md#privileges)). FR-AUD-004 holds by construction: no field holds changed data.
+Every field is private and no method changes it, so an entry is immutable in memory (FR-AUD-006). The repositories expose no update or delete, and server privileges enforce the same rule (**D**, [database-schema.md](database-schema.md#privileges)). FR-AUD-019 holds by construction: `NameOnly` and `CardOrder` hold no value (DM9). (FR-AUD-004, which forbade any changed data, is deprecated since 2026-12-07.)
+
+#### Change capture
+
+How a business unit builds the `changes` of a `modify` entry, inside the operation's transaction. (P, rmp #206)
+
+1. **Before.** The unit reads the object with the locking read the operation already takes (L1, L2): the entity row under X, or, for an association set (a Work Item's tags or blocking links), a locking read of that set's index range (L8). It keeps an immutable copy.
+2. **Apply.** It calls the entity methods (DM2) or writes the association rows, as today.
+3. **Diff.** A per-entity function of the business layer, `changes_of(before, after) -> Vec<AuditChange>`, compares the two copies field by field, in the order of [web-api.md](web-api.md#audit-entries), and emits `Values` for a changed field, `NameOnly` for a changed long-text field (FR-AUD-019), nothing for an unchanged one (FR-AUD-017). Association sets are compared as sets. The card move adds `BoardColumn` from its source, given or inferred, and its target (FR-AUD-021); a reorder adds `CardOrder` per column.
+4. **Record.** The unit passes the changes to the audit writer with the entry ([layered-architecture.md](layered-architecture.md#internal-components)); the writer stamps every entry with the operation's one instant (L5, L9).
+
+Consequence entries (FR-AUD-014) follow the same steps on the affected object. The functions are hand-written, like the audit entries themselves (CG7); a unit test per entity checks that every field of the entity, and no other, is compared.
 
 ### Link tables
 

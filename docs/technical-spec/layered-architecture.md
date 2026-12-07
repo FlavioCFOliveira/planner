@@ -1,7 +1,7 @@
 ---
 title: Layered architecture
 status: draft
-last-reviewed: 2026-12-04
+last-reviewed: 2026-12-07
 related: [README.md, business-outputs.md, architecture.md, domain-model.md, database-schema.md, data-integrity-and-concurrency.md, security.md, web-api.md, cli.md, testing.md]
 ---
 
@@ -276,14 +276,14 @@ Capabilities: **R** read, **C** create, **U** update, **D** delete. The specific
 | `project_settings` | `IProjectSettingsRepository` | project | R U | (the X lock on id 1 is `get_locked`) |
 | `sprints` | `ISprintRepository` | project | R C U D | get the active Sprint |
 | `releases` | `IReleaseRepository` | project | R C U D | — |
-| `work_items` | `IWorkItemRepository` | project | R C U D | `WorkItemFilter { parent }` (all children, for `list_locked` in [Work Item deletion](data-integrity-and-concurrency.md#work-item-deletion)); lock open children; lock open WIs of a Sprint / Release; clear the parent of all children of a WI; `list_outline` ([below](#work-item-outline)) |
-| `blockings` | `IBlockingRepository` | project | R C D | `BlockingFilter { involving }` (links where the WI is blocker or blocked, for `list_locked` in Work Item deletion); lock open blocking Issues of a WI; reachability from one WI to another (`WITH RECURSIVE`, FR-WI-023) |
+| `work_items` | `IWorkItemRepository` | project | R C U D | `WorkItemFilter { sprint, release, parent, kinds, title, state }` (the list filters of [web-api.md](web-api.md#work-item-list-filters); `parent` alone gives all children, for `list_locked` in [Work Item deletion](data-integrity-and-concurrency.md#work-item-deletion)); lock open children; lock open WIs of a Sprint / Release; clear the parent of all children of a WI; `list_outline` ([below](#work-item-outline)) |
+| `blockings` | `IBlockingRepository` | project | R C D | `BlockingFilter { involving }` (links where the WI is blocker or blocked, for `list_locked` in Work Item deletion, and for the `before` sets of L8); lock open blocking Issues of a WI; reachability from one WI to another (`WITH RECURSIVE`, FR-WI-023) |
 | `tags` | `ITagRepository` | project | R C U D | find by (`name`, `value`) |
-| `work_item_tags` | `IWorkItemTagRepository` | project | R C D | list WIs carrying a tag; list tags of a WI |
+| `work_item_tags` | `IWorkItemTagRepository` | project | R C D | list WIs carrying a tag; list tags of a WI, also as a locking read of its key range (L8) |
 | `comments` | `ICommentRepository` | project | R C U D | `CommentFilter { work_item }` (for `list_locked` in Work Item deletion); no specific method |
 | `boards` | `IBoardRepository` | project | R C U D | none: the X lock on the board before a column change ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#rule-enforcement), FR-KBN-024) is `get_locked` with `LockMode::Exclusive` |
 | `board_columns` | `IBoardColumnRepository` | project | R C U D | list columns defined by a tag |
-| `board_cards` | `IBoardCardRepository` | project | R C U D | `MAX(position)` of a column; append; renumber a column `1…n` in a given order of `wiid`s (`renumber`, used by the reorder and by a positioned move, FR-KBN-015, FR-KBN-026; no new operation); page by `(position, work_item_id)` after a card (`ix_board_cards_order`) |
+| `board_cards` | `IBoardCardRepository` | project | R C U D | `MAX(position)` of a column; append; renumber a column `1…n` in a given order of `wiid`s (`renumber`, used by the reorder and by a positioned move, FR-KBN-015, FR-KBN-026; no new operation); page by `(position, work_item_id)` after a card (`ix_board_cards_order`); lock the cards of a WI in given columns (`ix_board_cards_work_item`; inferred source, FR-KBN-029) |
 | `audit_log` (project) | `IProjectAuditLogRepository` | project | R C | create many with one `createddt` (L5): the business layer's audit writer supplies the single `createddt` (**S**, [domain-model.md](domain-model.md#auditentry)); the data layer writes the values it is given |
 
 `audit_log` has no update or delete on any trait, matching the privileges of FR-AUD-006.
@@ -404,9 +404,9 @@ pub trait IServices: Send + Sync + 'static {
 | WorkItems | `IWorkItemService` | [work-items.md](../functional-spec/work-items.md), [closing-rules.md](../functional-spec/closing-rules.md): CRUD, hierarchy, close and reopen, blocking links, tag application | work_items, blockings, work_item_tags, sprints, releases, project_settings, board_columns, board_cards, comments, project audit log |
 | Comments | `ICommentService` | [comments.md](../functional-spec/comments.md) | comments, work_items, project audit log |
 | Tags | `ITagService` | [tags.md](../functional-spec/tags.md) | tags, work_item_tags, board_columns, board_cards, project audit log |
-| Sprints | `ISprintService` | [sprints.md](../functional-spec/sprints.md) | sprints, work_items, project audit log |
-| Releases | `IReleaseService` | [releases.md](../functional-spec/releases.md) | releases, work_items, project audit log |
-| Boards | `IBoardService` | [kanban-boards.md](../functional-spec/kanban-boards.md): boards, columns, card pages, card move with its optional position (input `anchor: Option<u32>`, `place: Option<String>`, validated by the unit, [web-api.md](web-api.md#board-column-pages); placed in the move's transaction, [data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#board-card-maintenance), FR-KBN-026), manual card order (a subset of a column's cards exchanges its own places in the column's order, FR-KBN-025, [web-api.md](web-api.md#board-column-pages)) | boards, board_columns, board_cards, work_items, work_item_tags, tags, project audit log |
+| Sprints | `ISprintService` | [sprints.md](../functional-spec/sprints.md), bulk assignment included ([business-outputs.md](business-outputs.md#sprints-and-releases)) | sprints, work_items, project audit log |
+| Releases | `IReleaseService` | [releases.md](../functional-spec/releases.md), bulk assignment included | releases, work_items, project audit log |
+| Boards | `IBoardService` | [kanban-boards.md](../functional-spec/kanban-boards.md): boards, columns, card pages, card move with its optional source column (inferred when absent, FR-KBN-029) and its result, the moved `WorkItemDetail` (FR-KBN-028), and with its optional position (input `anchor: Option<u32>`, `place: Option<String>`, validated by the unit, [web-api.md](web-api.md#board-column-pages); placed in the move's transaction, [data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#board-card-maintenance), FR-KBN-026), manual card order (a subset of a column's cards exchanges its own places in the column's order, FR-KBN-025, [web-api.md](web-api.md#board-column-pages)) | boards, board_columns, board_cards, work_items, work_item_tags, tags, project audit log |
 | Views | `IViewService` | [project-views.md](../functional-spec/project-views.md): Gantt and other views (view models only), the Work Item tree of the Overview page ([business-outputs.md](business-outputs.md#work-item-tree)); `FilterOptions` and `TagOptions` ([business-outputs.md](business-outputs.md#sprints-and-releases); U, 2026-12-01) | sprints, releases, work_items, tags |
 | Audit | `IAuditService` | [audit-log.md](../functional-spec/audit-log.md): reading the logs | both audit logs |
 | Maintenance | `IMaintenanceService` | startup sequence, recovery, periodic tasks ([architecture.md](architecture.md#startup-sequence)) | projects, sessions, users; `IInstanceGuard`, `ISchemaMigrator`, `IProjectProvisioner`, `IPhotoStore` |
@@ -422,11 +422,12 @@ Shared rules are components inside `planner-business`, used by the units and not
 | Permission check | [Permission check in writes](data-integrity-and-concurrency.md#permission-check-in-writes) and the effective-permission table of [security.md](security.md#authorisation). |
 | Closing rules | BR-CLS-001/002, FR-CLS-002…006, used by WorkItems and Boards (card move). |
 | Card maintenance | [Board card maintenance](data-integrity-and-concurrency.md#board-card-maintenance), used by every unit that moves a WI into or out of a column. |
-| Audit writer | Builds the entries of an operation with one `createddt` (L5). |
+| Audit writer | Builds the entries of an operation with one `createddt` (L5), each `modify` entry with the `changes` the unit captured ([domain-model.md](domain-model.md#change-capture)). |
+| Change capture | The per-entity `changes_of(before, after)` functions ([domain-model.md](domain-model.md#change-capture)), used by every unit that writes a `modify` entry. (P, rmp #206) |
 | Transaction runner | Begins, commits or rolls back through `IDataSource`; on `DataError::Retryable` rolls back and re-runs the whole operation per L4; on exhaustion returns `RETRY_EXHAUSTED`; maps `InvalidInput`, `CheckViolation` and `Other` to `INTERNAL` with an ERROR log (LA22). |
 | Identity provider | `IIdentityProvider` / `IdentityProvider`: discovery or explicit endpoints, authorization URL with PKCE, code exchange, ID Token validation, UserInfo ([security.md](security.md#oidc-login)). An interface so that business tests use a fake. |
 | Photo processing | Format detection, decoding limits, centre crop, resize and WebP encoding with `image` ([architecture.md](architecture.md#user-photo-storage)); the bytes produced are stored through `IPhotoStore`. |
-| Clock | The current UTC instant as `UtcDateTime`, injected so tests control it. Its test binding, like the fake `IIdentityProvider`, is test code of `planner-business` (LA24). |
+| Clock | The current UTC instant as `UtcDateTimeMs`, truncated to the millisecond (DM8), injected so tests control it; read once per operation, after its deciding locks (L9). Its test binding, like the fake `IIdentityProvider`, is test code of `planner-business` (LA24). |
 
 ### Transactions
 

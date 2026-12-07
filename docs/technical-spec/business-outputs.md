@@ -1,8 +1,8 @@
 ---
 title: Business output types
 status: draft
-last-reviewed: 2026-12-04
-related: [layered-architecture.md, domain-model.md, database-schema.md, architecture.md, web-api.md, security.md, open-questions.md, ../functional-spec/project-views.md, ../functional-spec/actors-and-roles.md, ../functional-spec/users-and-identity.md, ../functional-spec/cli-authentication.md]
+last-reviewed: 2026-12-07
+related: [layered-architecture.md, domain-model.md, database-schema.md, architecture.md, web-api.md, security.md, open-questions.md, ../functional-spec/project-views.md, ../functional-spec/actors-and-roles.md, ../functional-spec/users-and-identity.md, ../functional-spec/cli-authentication.md, ../functional-spec/kanban-boards.md, ../functional-spec/audit-log.md]
 ---
 
 # Business output types
@@ -12,7 +12,7 @@ related: [layered-architecture.md, domain-model.md, database-schema.md, architec
 The output types of `planner-business-contracts` that the WEBSITE renders ([layered-architecture.md](layered-architecture.md#decisions) LA28, LA29). Decisions: the user, 2026-12-01 (**U**).
 
 - Plain data: no trait, no logic, no serialisation, no template code. Fields hold the domain types of [domain-model.md](domain-model.md) or primitives; the crate depends on `planner-domain` only ([layered-architecture.md](layered-architecture.md#dependency-rules)).
-- Where an operation returns a domain entity alone (`Tag`, `Board`, `ProjectSettings`), no output type wraps it.
+- Where an operation returns a domain entity alone (`Tag`, `ProjectSettings`), no output type wraps it. A board's configuration is returned as `BoardSummary`, which adds the tags ([below](#board-read)).
 - Every field cites the requirement or decision it serves. A need that no requirement grounds is an open question ([open-questions.md](open-questions.md)), not a field.
 - No output carries the IdP subject (FR-IDN-027): a user appears as `UserRef`.
 - A value whose computation needs the clock or a rule (name to display, token expiry, Gantt positions and axis, rights and state flags) is computed by the business layer.
@@ -70,7 +70,7 @@ pub struct CommentView    { pub comment: Comment, pub author: UserRef,
 
 | Output | Content | Source |
 |--------|---------|--------|
-| Work Item list | `ResultPage<WorkItem, WorkItemId>`; `WorkItem::parent` is a `ParentRef` (id and kind). Children are the list filtered by `parent`. | FR-VIEW-002, FR-VIEW-006, FR-WI-015; DM7; [web-api.md](web-api.md#resource-map) |
+| Work Item list | `ResultPage<WorkItem, WorkItemId>`; `WorkItem::parent` is a `ParentRef` (id and kind). Children are the list filtered by `parent`. Input `WorkItemListInput { sprint, release, parent, kinds: Vec<String>, title: Option<String>, state: Option<String>, page }`: the business layer parses `kinds` into `WorkItemKind` and `state`, trims `title`, and refuses as [web-api.md](web-api.md#work-item-list-filters) states; the repository filter gains `kinds`, `title` and `state` (`WorkItemFilter`, [layered-architecture.md](layered-architecture.md#repository-catalogue)). The WEBSITE passes none of the three (FR-VIEW-028). (Filters: P, rmp #206) | FR-VIEW-002, FR-VIEW-006, FR-VIEW-028…033, FR-WI-015; DM7; [web-api.md](web-api.md#resource-map) |
 | `WorkItemDetail::item` | The Work Item. | FR-WI-002 |
 | `tags` | Every tag applied to it. | FR-TAG-005 |
 | `blocked_by`, `blocks` | The Issues that block it; the Work Items it blocks (only when it is an Issue). | FR-WI-009, FR-WI-017 |
@@ -91,6 +91,13 @@ pub struct ReleaseView { pub release: Release, pub can_edit: bool, pub can_relea
 Lists: `ResultPage<SprintView, SprintId>` (FR-SPR-002), `ResultPage<ReleaseView, ReleaseId>` (FR-REL-002). Flags: [below](#rights-and-state-flags).
 
 ```rust
+pub struct BulkAssignmentResult { pub changed: Vec<WorkItemId>, pub unchanged: Vec<WorkItemId> }
+pub struct BulkFailure          { pub wiid: u32, pub code: Code, pub requirement: &'static str }
+```
+
+`ISprintService::assign`, `unassign` and `IReleaseService::assign`, `unassign` (input: the target id and `wiids: Vec<u32>`) return `BulkAssignmentResult`, both lists in request order (FR-SPR-025…028, FR-REL-022…025). A refusal is a `BusinessError` with code `SPR_BULK_REFUSED` or `REL_BULK_REFUSED` carrying `failures: Vec<BulkFailure>` in the order of [web-api.md](web-api.md#bulk-assignment); `wiid` is the raw input, since a `NOT_FOUND` or `REPEATED` item may not be a valid `WorkItemId`. The presentation maps `failures` to the problem member of the same name. (P, rmp #206)
+
+```rust
 pub struct FilterOptions { pub sprints: Vec<SprintOption>, pub releases: Vec<ReleaseOption> }
 pub struct TagOptions    { pub tags: Vec<Tag> }
 pub struct SprintOption  { pub id: SprintId, pub name: Name200 }
@@ -99,7 +106,7 @@ pub struct ReleaseOption { pub id: ReleaseId, pub name: Name200 }
 
 `FilterOptions` holds every Sprint and every Release of the project, unpaged, for the Sprint and Release filters of the Work Item list, the boards and the Gantt chart, and for the Sprint and Release selects of the Work Item create and edit forms (FR-VIEW-006, FR-KBN-018, FR-WI-018, FR-WI-019; the `sprint` and `release` parameters of [web-api.md](web-api.md#resource-map)). (U, 2026-12-01)
 
-`TagOptions` holds every tag of the project, unpaged, for the "Apply a tag" control of the Work Item detail and the tag columns of the board create and configuration forms (FR-TAG-005, FR-KBN-003, FR-KBN-023). The tag and board list pages are paged (`ResultPage<Tag, TagId>`, `ResultPage<Board, BoardId>`, "Load more"). (U, 2026-12-01)
+`TagOptions` holds every tag of the project, unpaged, for the "Apply a tag" control of the Work Item detail and the tag columns of the board create and configuration forms (FR-TAG-005, FR-KBN-003, FR-KBN-023). The tag and board list pages are paged (`ResultPage<Tag, TagId>`, `ResultPage<BoardSummary, BoardId>`, "Load more"). (U, 2026-12-01)
 
 ## Board read
 
@@ -119,6 +126,14 @@ pub struct BoardCardView   { pub item: WorkItem, pub tags: Vec<Tag> }
 | `cards` | The column's first page in card order, under the Sprint and Release filters; `next` is the `wiid` cursor. A following page is a `ResultPage<BoardCardView, WorkItemId>` alone. | FR-KBN-004…006, FR-KBN-015, FR-KBN-018; [web-api.md](web-api.md#board-column-pages) |
 | `BoardCardView::tags` | Every tag of the Work Item, including those of other columns. | FR-KBN-005, FR-KBN-019 |
 | Move and reorder targets | The board `id` and the column `id`s; the template builds the move and order URLs of the [WEBSITE route map](web-api.md#website-routes) from them. | UC-KBN-001, FR-KBN-015; W7 |
+| (move result) | `IBoardService::move_card` returns the moved card's `WorkItemDetail` ([above](#work-items-and-comments)), read in the move's transaction after its writes; `/api/v1` returns it (W12), the WEBSITE answers 204 and discards it. Input `from: Option<u16>`. `KBN_SOURCE_AMBIGUOUS` carries the columns holding the card as `Vec<BoardColumnSummary>` in board order, mapped to the problem member `columns`. (P, rmp #206) | FR-KBN-028…030 |
+
+```rust
+pub struct BoardSummary       { pub id: BoardId, pub name: Name200, pub columns: Vec<BoardColumnSummary> }
+pub struct BoardColumnSummary { pub id: BoardColumnId, pub kind: BoardColumnKind, pub tag: Option<Tag> }
+```
+
+`BoardSummary` replaces the domain `Board` as the output of the board list (`ResultPage<BoardSummary, BoardId>`), of board creation and of board configuration: columns in board order, each tag column with its `Tag`, `open` and `closed` with `None` (FR-KBN-027, W13). The business layer reads the tags of a page's tag columns by id, with plain reads after the read permission check. The WEBSITE board list page renders the names, as before. (P, rmp #206)
 | `can_move` | Flag ([below](#rights-and-state-flags)). | LA29 |
 
 ## Gantt view model
@@ -196,7 +211,7 @@ Rejected: a `WITH RECURSIVE` query counting each Task once per ancestor, plus a 
 pub struct AuditEntryView<E> { pub entry: AuditEntry<E>, pub user: UserRef }
 ```
 
-Lists: `ResultPage<AuditEntryView<ProjectAuditEntity>, AuditEntryId>` (FR-AUD-010) and `ResultPage<AuditEntryView<PlatformAuditEntity>, AuditEntryId>` (FR-AUD-011). Structured fields only; the readable description is presentation (LA30). `user` designates the actor (FR-IDN-026).
+Lists: `ResultPage<AuditEntryView<ProjectAuditEntity>, AuditEntryId>` (FR-AUD-010) and `ResultPage<AuditEntryView<PlatformAuditEntity>, AuditEntryId>` (FR-AUD-011). Structured fields only; the readable description is presentation (LA30). `user` designates the actor (FR-IDN-026). `entry` carries `createddt` with milliseconds and `changes` (`Vec<AuditChange>`, [domain-model.md](domain-model.md#auditentry)); the WEB API returns them as [web-api.md](web-api.md#audit-entries) states, the WEBSITE renders them ([architecture.md](architecture.md#date-times-and-audit-changes)). (`changes`: P, rmp #206; FR-AUD-017…021)
 
 ## Tokens
 
