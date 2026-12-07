@@ -261,21 +261,28 @@ impl IWorkItemTagRepository<MariaDb> for WorkItemTagRepository {
             check("work_item_id", u64::from(wiid.get()))?;
         }
         let db = project_database(project);
-        // The primary key of `work_item_tags`, then `tags` by primary key: one statement for a
+        // `work_item_tags` and `tags` joined on the primary key of `tags`: one statement for a
         // whole card page (business-outputs.md Board read). The column names of the two tables
         // do not collide, so one row decodes as a `tags` row and a `work_item_id`.
+        //
+        // No `ORDER BY` (rmp #211): with a few tags, the optimizer drives the join from `tags`
+        // or from the covering `ix_work_item_tags_tag` with a join buffer, whatever the join
+        // order written, so a sort by `(work_item_id, tag_id)` went through a temporary table,
+        // put on disk by the `MEDIUMTEXT` description: one on-disk temporary table per card
+        // page. The rows are put in that order here instead, in place: at most a page of Work
+        // Items times their tags.
         let marks = vec!["?"; wiids.len()].join(", ");
         let mut query = sqlx::query(AssertSqlSafe(format!(
             "SELECT wt.`work_item_id`, t.`id`, t.`name`, t.`value`, t.`color`, t.`description` \
              FROM {db}.`work_item_tags` AS wt JOIN {db}.`tags` AS t ON t.`id` = wt.`tag_id` \
-             WHERE wt.`work_item_id` IN ({marks}) \
-             ORDER BY wt.`work_item_id` ASC, t.`id` ASC"
+             WHERE wt.`work_item_id` IN ({marks})"
         )));
         for wiid in wiids {
             query = query.bind(wiid.get());
         }
         let rows = run!(query, fetch_all, tx, self.pool)?;
-        rows.iter()
+        let mut found = rows
+            .iter()
             .map(|row| {
                 let wiid: u32 =
                     sqlx::Row::try_get(row, "work_item_id").map_err(crate::error_map::map_error)?;
@@ -284,6 +291,9 @@ impl IWorkItemTagRepository<MariaDb> for WorkItemTagRepository {
                         .map_err(crate::error_map::map_error)?;
                 Ok((work_item_id(wiid)?, tags::entity(&tag)?))
             })
-            .collect()
+            .collect::<Result<Vec<_>, DataError>>()?;
+        // `(work_item_id, tag_id)` is the primary key of `work_item_tags`: no two rows tie.
+        found.sort_unstable_by_key(|(wiid, tag)| (*wiid, tag.id));
+        Ok(found)
     }
 }
