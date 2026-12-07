@@ -2,12 +2,11 @@
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    BoardCardView, BoardPatch, BoardView, CardMoveInput, CardPageInput, ColumnOrderInput,
-    FilterInput, NewBoardInput, PageInput, ResultPage,
+    BoardCardView, BoardPatch, BoardSummary, BoardView, CardMoveInput, CardPageInput,
+    ColumnOrderInput, FilterInput, NewBoardInput, PageInput, ResultPage, WorkItemDetail,
 };
 use planner_business_contracts::error::BusinessError;
 use planner_business_contracts::services::boards::IBoardService;
-use planner_domain::entities::Board;
 use planner_domain::ids::{BoardId, WorkItemId};
 
 use super::fake_service;
@@ -19,12 +18,12 @@ fake_service! {
             caller: &Caller => Caller,
             project: &str => String,
             page: &PageInput<u16> => PageInput<u16>,
-        ) -> ResultPage<Board, BoardId>;
+        ) -> ResultPage<BoardSummary, BoardId>;
         fn create_board(
             caller: &Caller => Caller,
             project: &str => String,
             input: &NewBoardInput => NewBoardInput,
-        ) -> Board;
+        ) -> BoardSummary;
         fn get_board(
             caller: &Caller => Caller,
             project: &str => String,
@@ -35,7 +34,7 @@ fake_service! {
             caller: &Caller => Caller,
             project: &str => String,
             id: u16 => u16,
-        ) -> Board;
+        ) -> BoardSummary;
         fn column_cards(
             caller: &Caller => Caller,
             project: &str => String,
@@ -48,14 +47,14 @@ fake_service! {
             project: &str => String,
             id: u16 => u16,
             patch: &BoardPatch => BoardPatch,
-        ) -> Board;
+        ) -> BoardSummary;
         fn delete_board(caller: &Caller => Caller, project: &str => String, id: u16 => u16) -> ();
         fn move_card(
             caller: &Caller => Caller,
             project: &str => String,
             id: u16 => u16,
             input: &CardMoveInput => CardMoveInput,
-        ) -> ();
+        ) -> WorkItemDetail;
         fn reorder_column(
             caller: &Caller => Caller,
             project: &str => String,

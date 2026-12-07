@@ -198,6 +198,36 @@ impl IBlockingRepository<MariaDb> for BlockingRepository {
         ids.into_iter().map(work_item_id).collect()
     }
 
+    async fn lock_links_of(
+        &self,
+        tx: &mut Tx<'_>,
+        project: &ProjectName,
+        wiid: WorkItemId,
+        mode: LockMode,
+    ) -> Result<Vec<Blocking>, DataError> {
+        check("blocker_id", wiid)?;
+        let db = project_database(project);
+        let lock = mapping::lock_clause(mode);
+        // Two index ranges, each locked by its own member (L8): the primary key prefix
+        // `blocker_id` (the `blocks` set) and `ix_blockings_blocked` (the `blocked_by` set). An
+        // `OR` over both columns could make the server scan, and lock, the whole table. A link
+        // is in one range only, except none: `ck_blockings_not_self` forbids a self link.
+        let mut rows = sqlx::query_as::<_, base::Row>(AssertSqlSafe(format!(
+            "(SELECT b.`blocker_id`, b.`blocker_kind`, b.`blocked_id` FROM {db}.`blockings` AS b \
+              WHERE b.`blocker_id` = ? {lock}) \
+             UNION ALL \
+             (SELECT b.`blocker_id`, b.`blocker_kind`, b.`blocked_id` FROM {db}.`blockings` AS b \
+              WHERE b.`blocked_id` = ? {lock})"
+        )))
+        .bind(wiid.get())
+        .bind(wiid.get())
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(crate::error_map::map_error)?;
+        rows.sort_by_key(|row| (row.blocker_id, row.blocked_id));
+        rows.iter().map(entity).collect()
+    }
+
     async fn lock_is_reachable(
         &self,
         tx: &mut Tx<'_>,

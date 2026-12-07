@@ -1375,6 +1375,7 @@ pub(crate) fn insert_audit<E: Copy>(
             new.action(),
             new.entity(),
             new.entityid(),
+            new.changes().map(<[_]>::to_vec),
         ),
     );
     Ok(id)

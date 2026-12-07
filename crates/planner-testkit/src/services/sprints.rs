@@ -2,7 +2,8 @@
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    NewSprintInput, PageInput, ResultPage, SprintPatch, SprintView,
+    BulkAssignmentInput, BulkAssignmentResult, NewSprintInput, PageInput, ResultPage, SprintPatch,
+    SprintView,
 };
 use planner_business_contracts::error::BusinessError;
 use planner_business_contracts::services::sprints::ISprintService;
@@ -45,5 +46,17 @@ fake_service! {
             project: &str => String,
             id: u16 => u16,
         ) -> SprintView;
+            fn assign(
+            caller: &Caller => Caller,
+            project: &str => String,
+            id: u16 => u16,
+            input: &BulkAssignmentInput => BulkAssignmentInput,
+        ) -> BulkAssignmentResult;
+        fn unassign(
+            caller: &Caller => Caller,
+            project: &str => String,
+            id: u16 => u16,
+            input: &BulkAssignmentInput => BulkAssignmentInput,
+        ) -> BulkAssignmentResult;
     }
 }

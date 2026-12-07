@@ -1,6 +1,6 @@
 {
   "db_name": "MySQL",
-  "query": "SELECT t.`id` AS `id: u32`, t.`createddt`, t.`user_id` AS `user_id: u32`, t.`deviceid`, t.`action`, t.`entity`, t.`entityid` AS `entityid: u32` FROM `planner`.`audit_log` AS t ORDER BY t.`id` ASC LIMIT ?",
+  "query": "SELECT t.`id` AS `id: u32`, t.`createddt`, t.`user_id` AS `user_id: u32`, t.`deviceid`, t.`action`, t.`entity`, t.`entityid` AS `entityid: u32`, t.`changes` FROM `planner`.`audit_log` AS t ORDER BY t.`id` ASC LOCK IN SHARE MODE",
   "describe": {
     "columns": [
       {
@@ -26,7 +26,7 @@
           "type": "Datetime",
           "flags": "NOT_NULL | MULTIPLE_KEY | BINARY | NO_DEFAULT_VALUE",
           "collation": 63,
-          "max_size": 19
+          "max_size": 23
         },
         "origin": {
           "Table": {
@@ -114,10 +114,26 @@
             "name": "entityid"
           }
         }
+      },
+      {
+        "ordinal": 7,
+        "name": "changes",
+        "type_info": {
+          "type": "Blob",
+          "flags": "BLOB | BINARY",
+          "collation": 224,
+          "max_size": 67108860
+        },
+        "origin": {
+          "Table": {
+            "table": "planner.audit_log",
+            "name": "changes"
+          }
+        }
       }
     ],
     "parameters": {
-      "Right": 1
+      "Right": 0
     },
     "nullable": [
       false,
@@ -126,8 +142,9 @@
       false,
       false,
       false,
-      false
+      false,
+      true
     ]
   },
-  "hash": "3dd8bc2a5293ceea0c0d3a362536c009a9ca6b595f7c446879cae4f5ed01e788"
+  "hash": "6a6336ad30fcbc35278569c9fdbc0d36e6d457067b4704e1e6424e0742c6a927"
 }

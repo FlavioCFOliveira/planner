@@ -14,6 +14,7 @@ use super::Tx;
 use super::mapping::{self, bytes, flag, stored};
 use crate::backend::MariaDb;
 use crate::error_map::map_error;
+use crate::like_pattern;
 use crate::pool::RuntimePool;
 use crate::repositories::base::central::users::{self as base, Key, NewRef, Row, RowRef};
 use crate::validation::{self, Value, central::USERS};
@@ -75,21 +76,6 @@ fn row_ref(user: &User) -> RowRef<'_> {
         is_admin: u8::from(user.is_admin()),
         is_deactivated: u8::from(user.is_deactivated()),
     }
-}
-
-/// The `LIKE` pattern of the user search (web-api.md User search): `%` + `term` + `%`, with
-/// `!`, `%` and `_` of the term each prefixed by the escape character `!`.
-fn like_pattern(term: &str) -> String {
-    let mut pattern = String::with_capacity(term.len() + 2);
-    pattern.push('%');
-    for c in term.chars() {
-        if matches!(c, '!' | '%' | '_') {
-            pattern.push('!');
-        }
-        pattern.push(c);
-    }
-    pattern.push('%');
-    pattern
 }
 
 impl IRepository for UserRepository {
@@ -292,7 +278,7 @@ impl IUserRepository<MariaDb> for UserRepository {
 
 #[cfg(test)]
 mod tests {
-    use super::like_pattern;
+    use crate::like_pattern;
 
     #[test]
     fn like_pattern_escapes_the_like_metacharacters_with_bang() {

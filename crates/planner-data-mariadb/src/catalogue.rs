@@ -36,11 +36,11 @@ use sha2::{Digest, Sha256};
 
 /// The central schema version this binary expects (D23): the number of the last migration of
 /// [`CENTRAL_CATALOGUE`].
-pub const CENTRAL_SCHEMA_VERSION: u16 = 2;
+pub const CENTRAL_SCHEMA_VERSION: u16 = 3;
 
 /// The project schema version this binary expects (D23): the number of the last migration of
 /// [`PROJECT_CATALOGUE`].
-pub const PROJECT_SCHEMA_VERSION: u16 = 1;
+pub const PROJECT_SCHEMA_VERSION: u16 = 2;
 
 /// Placeholder of the project name in project-catalogue templates.
 pub const PROJECT_PLACEHOLDER: &str = "{project}";
@@ -354,6 +354,12 @@ pub static CENTRAL_CATALOGUE: &[CatalogueMigration] = &[
         app_version: "0.1.0",
         steps: CENTRAL_MIGRATION_2,
     },
+    CatalogueMigration {
+        number: 3,
+        name: "ms_dates_audit_changes",
+        app_version: "0.1.0",
+        steps: CENTRAL_MIGRATION_3,
+    },
 ];
 
 /// Migration 1 of the central catalogue: the initial schema (database-schema.md Central database
@@ -537,13 +543,58 @@ const CENTRAL_MIGRATION_2: &[Step] = &[
     grant(SELECT_INSERT_UPDATE_DELETE, "`planner`.`auth_codes`"),
 ];
 
+/// Migration 3 of the central catalogue, `ms_dates_audit_changes` (database-schema.md Central
+/// migration 3, D30, D31): `audit_log.createddt` gains milliseconds and the entry its
+/// `changes`. Every step is one atomic `ALTER TABLE`; no GRANT step, the runtime account's
+/// table-level `SELECT, INSERT` on `audit_log` covers the new column (TOQ-054, proved by the
+/// migration test).
+const CENTRAL_MIGRATION_3: &[Step] = &[
+    ddl(
+        r"ALTER TABLE `planner`.`audit_log` MODIFY createddt DATETIME(3) NOT NULL, ADD COLUMN IF NOT EXISTS changes MEDIUMTEXT NULL AFTER entityid",
+    ),
+    Step::Ddl {
+        statement: r"ALTER TABLE `planner`.`audit_log` ADD CONSTRAINT ck_audit_log_changes CHECK (changes IS NULL OR JSON_VALID(changes))",
+        guard: Some(DdlGuard::ConstraintAbsent {
+            table: "audit_log",
+            constraint: "ck_audit_log_changes",
+        }),
+    },
+];
+
 /// The project catalogue (every database `planner_<project>`).
-pub static PROJECT_CATALOGUE: &[CatalogueMigration] = &[CatalogueMigration {
-    number: 1,
-    name: "initial",
-    app_version: "0.1.0",
-    steps: PROJECT_MIGRATION_1,
-}];
+pub static PROJECT_CATALOGUE: &[CatalogueMigration] = &[
+    CatalogueMigration {
+        number: 1,
+        name: "initial",
+        app_version: "0.1.0",
+        steps: PROJECT_MIGRATION_1,
+    },
+    CatalogueMigration {
+        number: 2,
+        name: "ms_dates_audit_changes",
+        app_version: "0.1.0",
+        steps: PROJECT_MIGRATION_2,
+    },
+];
+
+/// Migration 2 of the project catalogue, `ms_dates_audit_changes` (database-schema.md Project
+/// migration 2, D30, D31): the Work Item state dates and the audit `createddt` gain
+/// milliseconds, and the entry its `changes`. Provisioning replays it after migration 1.
+const PROJECT_MIGRATION_2: &[Step] = &[
+    ddl(
+        r"ALTER TABLE `planner_{project}`.`work_items` MODIFY starteddt DATETIME(3) NULL, MODIFY closeddt DATETIME(3) NULL",
+    ),
+    ddl(
+        r"ALTER TABLE `planner_{project}`.`audit_log` MODIFY createddt DATETIME(3) NOT NULL, ADD COLUMN IF NOT EXISTS changes MEDIUMTEXT NULL AFTER entityid",
+    ),
+    Step::Ddl {
+        statement: r"ALTER TABLE `planner_{project}`.`audit_log` ADD CONSTRAINT ck_audit_log_changes CHECK (changes IS NULL OR JSON_VALID(changes))",
+        guard: Some(DdlGuard::ConstraintAbsent {
+            table: "audit_log",
+            constraint: "ck_audit_log_changes",
+        }),
+    },
+];
 
 /// Migration 1 of the project catalogue: the initial schema and the `project_settings` row
 /// (database-schema.md Project database `planner_<project>`), tables in creation order.
@@ -1160,6 +1211,15 @@ mod tests {
             };
             let first = RenderContext::new(&target, "planner_runtime", "%").expect("valid");
             let second = RenderContext::new(&target, "other_runtime", "10.0.0.5").expect("valid");
+            // Every catalogue grants the runtime account; a migration that only alters
+            // existing tables (central 3, project 2) needs no GRANT step (database-schema.md,
+            // Both migrations, Step kinds).
+            assert!(
+                catalogue
+                    .iter()
+                    .any(|m| m.steps.iter().any(|s| matches!(s, Step::Grant { .. }))),
+                "{name}: no GRANT step"
+            );
             for migration in catalogue {
                 let before = migration.checksum();
                 let grants: Vec<&Step> = migration
@@ -1167,11 +1227,6 @@ mod tests {
                     .iter()
                     .filter(|step| matches!(step, Step::Grant { .. }))
                     .collect();
-                assert!(
-                    !grants.is_empty(),
-                    "{name} {}: no GRANT step",
-                    migration.number
-                );
                 for step in grants {
                     assert_ne!(
                         step.render(&first).expect("renders"),

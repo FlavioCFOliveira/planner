@@ -18,14 +18,14 @@ use std::fmt;
 use time::Duration;
 
 use crate::enums::{
-    AuditAction, BoardColumnKind, CommentKind, ProjectState, Role, SprintState, TokenKind,
-    WorkItemKind,
+    AuditAction, BoardColumnKind, CommentKind, PlatformAuditEntity, ProjectAuditEntity,
+    ProjectState, Role, SprintState, TokenKind, WorkItemKind,
 };
 use crate::ids::{
     AuditEntryId, BoardColumnId, BoardId, CommentId, ProjectId, ProjectRoleId, RefreshCredentialId,
     ReleaseId, SprintId, TagId, TokenId, UserId, WorkItemId,
 };
-use crate::time::{UtcDate, UtcDateTime};
+use crate::time::{UtcDate, UtcDateTime, UtcDateTimeMs};
 use crate::values::{
     CliDeviceId, Color, CredentialHash, DeviceId, Email, IdpSubject, LongText, Name64, Name200,
     PhotoKey, PkceChallenge, ProjectName, RedirectTarget, SessionIdHash, TagName, TagValue, Title,
@@ -129,6 +129,10 @@ pub enum EntityError {
     AuthCodeTokenNotRecordable,
     /// A session touched at a date-time earlier than its creation (SE2).
     SessionTouchBeforeCreation,
+    /// An audit entry whose `changes` do not fit its action: `Some` for `create` or `delete`,
+    /// `None` or empty for `modify` (DM9). A defect of the caller, not a functional rule:
+    /// [`EntityError::requirement`] is `DM9` and the business layer maps it to `INTERNAL`.
+    AuditChangesMismatch,
 }
 
 impl EntityError {
@@ -174,6 +178,7 @@ impl EntityError {
                 "FR-AUTH-052"
             }
             Self::SessionTouchBeforeCreation => "SE2",
+            Self::AuditChangesMismatch => "DM9",
         })
     }
 }
@@ -278,6 +283,9 @@ impl fmt::Display for EntityError {
             Self::SessionTouchBeforeCreation => {
                 f.write_str("session touched before its creation")?;
             }
+            Self::AuditChangesMismatch => {
+                f.write_str("audit entry changes do not fit its action")?;
+            }
         }
         match self.requirement() {
             Some(requirement) => write!(f, " ({requirement})"),
@@ -371,7 +379,7 @@ pub struct NewWorkItem {
     parent: Option<ParentRef>,
     planstart: Option<UtcDate>,
     planend: Option<UtcDate>,
-    starteddt: Option<UtcDateTime>,
+    starteddt: Option<UtcDateTimeMs>,
     sprint: Option<SprintId>,
     release: Option<ReleaseId>,
 }
@@ -394,7 +402,7 @@ impl NewWorkItem {
         parent: Option<ParentRef>,
         planstart: Option<UtcDate>,
         planend: Option<UtcDate>,
-        starteddt: Option<UtcDateTime>,
+        starteddt: Option<UtcDateTimeMs>,
         sprint: Option<SprintId>,
         release: Option<ReleaseId>,
     ) -> Result<Self, EntityError> {
@@ -450,15 +458,15 @@ impl NewWorkItem {
         self.planend
     }
 
-    /// The start date-time.
+    /// The start date-time, with its milliseconds (FR-WI-026).
     #[must_use]
-    pub const fn starteddt(&self) -> Option<UtcDateTime> {
+    pub const fn starteddt(&self) -> Option<UtcDateTimeMs> {
         self.starteddt
     }
 
     /// The close date-time: always `None`, a new Work Item is open (FR-WI-006).
     #[must_use]
-    pub const fn closeddt(&self) -> Option<UtcDateTime> {
+    pub const fn closeddt(&self) -> Option<UtcDateTimeMs> {
         None
     }
 
@@ -491,9 +499,9 @@ pub struct WorkItem {
     pub planstart: Option<UtcDate>,
     /// Planned end date.
     pub planend: Option<UtcDate>,
-    /// Start date-time.
-    pub starteddt: Option<UtcDateTime>,
-    closeddt: Option<UtcDateTime>,
+    /// Start date-time, with its milliseconds (FR-WI-026, DM8).
+    pub starteddt: Option<UtcDateTimeMs>,
+    closeddt: Option<UtcDateTimeMs>,
     sprint: Option<SprintId>,
     release: Option<ReleaseId>,
 }
@@ -514,8 +522,8 @@ impl WorkItem {
         parent: Option<ParentRef>,
         planstart: Option<UtcDate>,
         planend: Option<UtcDate>,
-        starteddt: Option<UtcDateTime>,
-        closeddt: Option<UtcDateTime>,
+        starteddt: Option<UtcDateTimeMs>,
+        closeddt: Option<UtcDateTimeMs>,
         sprint: Option<SprintId>,
         release: Option<ReleaseId>,
     ) -> Self {
@@ -547,9 +555,10 @@ impl WorkItem {
         self.parent
     }
 
-    /// The close date-time, set only by the system (FR-WI-006, FR-WI-013); `None` while open.
+    /// The close date-time, set only by the system (FR-WI-006, FR-WI-013), with its
+    /// milliseconds (FR-WI-026); `None` while open.
     #[must_use]
-    pub const fn closeddt(&self) -> Option<UtcDateTime> {
+    pub const fn closeddt(&self) -> Option<UtcDateTimeMs> {
         self.closeddt
     }
 
@@ -599,10 +608,11 @@ impl WorkItem {
         Ok(())
     }
 
-    /// Closes the Work Item at `at`, the UTC date-time of the close operation (FR-WI-007).
-    /// Refuses a closed Work Item, leaving `closeddt` unchanged (FR-CLS-007). The closing rules
-    /// (BR-CLS-001, BR-CLS-002, FR-CLS-002…006) are checked by the business layer.
-    pub const fn close(&mut self, at: UtcDateTime) -> Result<(), EntityError> {
+    /// Closes the Work Item at `at`, the UTC instant of the close operation with its
+    /// milliseconds (FR-WI-007, FR-WI-026). Refuses a closed Work Item, leaving `closeddt`
+    /// unchanged (FR-CLS-007). The closing rules (BR-CLS-001, BR-CLS-002, FR-CLS-002…006) are
+    /// checked by the business layer.
+    pub const fn close(&mut self, at: UtcDateTimeMs) -> Result<(), EntityError> {
         if self.closeddt.is_some() {
             return Err(EntityError::WorkItemAlreadyClosed);
         }
@@ -1511,43 +1521,327 @@ pub struct ProjectSettings {
     pub desc: Option<LongText>,
 }
 
+/// One field changed by an operation, as a `modify` audit entry records it (FR-AUD-017…021;
+/// domain-model.md `AuditEntry`, DM9). `field` is the API name of web-api.md Audit entries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuditChange {
+    field: &'static str,
+    detail: ChangeDetail,
+}
+
+impl AuditChange {
+    /// A field with its previous and new value (FR-AUD-018).
+    #[must_use]
+    pub const fn values(field: &'static str, before: AuditValue, after: AuditValue) -> Self {
+        Self {
+            field,
+            detail: ChangeDetail::Values { before, after },
+        }
+    }
+
+    /// A long-text field, by name only (FR-AUD-019).
+    #[must_use]
+    pub const fn name_only(field: &'static str) -> Self {
+        Self {
+            field,
+            detail: ChangeDetail::NameOnly,
+        }
+    }
+
+    /// The card order of a board column, naming the column (FR-AUD-019, FR-KBN-015).
+    #[must_use]
+    pub const fn card_order(column: BoardColumnId) -> Self {
+        Self {
+            field: FIELD_CARD_ORDER,
+            detail: ChangeDetail::CardOrder { column },
+        }
+    }
+
+    /// The board column of a moved card: the board, the source and the target column
+    /// (FR-AUD-021).
+    #[must_use]
+    pub const fn board_column(board: BoardId, before: BoardColumnId, after: BoardColumnId) -> Self {
+        Self {
+            field: FIELD_BOARD_COLUMN,
+            detail: ChangeDetail::BoardColumn {
+                board,
+                before,
+                after,
+            },
+        }
+    }
+
+    /// The field's API name.
+    #[must_use]
+    pub const fn field(&self) -> &'static str {
+        self.field
+    }
+
+    /// What the entry records of the change.
+    #[must_use]
+    pub const fn detail(&self) -> &ChangeDetail {
+        &self.detail
+    }
+}
+
+/// The API name of the card order of a column (web-api.md Audit entries).
+pub const FIELD_CARD_ORDER: &str = "card_order";
+/// The API name of the board column of a moved card (web-api.md Audit entries).
+pub const FIELD_BOARD_COLUMN: &str = "board_column";
+
+/// What a `modify` entry records of one changed field (DM9).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChangeDetail {
+    /// The previous and the new value (FR-AUD-018).
+    Values {
+        /// The previous value.
+        before: AuditValue,
+        /// The new value.
+        after: AuditValue,
+    },
+    /// A long-text field: the name only, no value can be represented (FR-AUD-019).
+    NameOnly,
+    /// The card order of a column (FR-AUD-019, FR-KBN-015).
+    CardOrder {
+        /// The reordered column.
+        column: BoardColumnId,
+    },
+    /// The board column of a moved card (FR-AUD-021).
+    BoardColumn {
+        /// The board of the move.
+        board: BoardId,
+        /// The source column.
+        before: BoardColumnId,
+        /// The target column.
+        after: BoardColumnId,
+    },
+}
+
+/// A previous or new value of a changed field, in the field's own form (FR-AUD-018).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AuditValue {
+    /// An absent value.
+    Absent,
+    /// A boolean (`admin`, `revoked`).
+    Bool(bool),
+    /// A reference by `id`, as stored.
+    Id(u32),
+    /// A set of ids in ascending order (tags, blocking links) or an ordered list (a board's
+    /// columns), per the field.
+    Ids(Vec<u32>),
+    /// A text (names, `email`, a tag's `value`).
+    Text(String),
+    /// An enumeration literal (`state`, `role`).
+    Literal(&'static str),
+    /// A calendar date.
+    Date(UtcDate),
+    /// A whole-second date-time.
+    DateTime(UtcDateTime),
+    /// A millisecond date-time (FR-PLT-009).
+    DateTimeMs(UtcDateTimeMs),
+    /// A colour.
+    Color(Color),
+}
+
+/// The kind of a field of an audited entity: how its change is recorded (web-api.md Audit
+/// entries, field table).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuditFieldKind {
+    /// [`AuditValue::Bool`].
+    Bool,
+    /// [`AuditValue::Id`].
+    Id,
+    /// [`AuditValue::Ids`].
+    Ids,
+    /// [`AuditValue::Text`].
+    Text,
+    /// [`AuditValue::Literal`], one of these literals.
+    Literal(&'static [&'static str]),
+    /// [`AuditValue::Date`].
+    Date,
+    /// [`AuditValue::DateTime`].
+    DateTime,
+    /// [`AuditValue::DateTimeMs`].
+    DateTimeMs,
+    /// [`AuditValue::Color`].
+    Color,
+    /// [`ChangeDetail::NameOnly`] (FR-AUD-019).
+    NameOnly,
+    /// [`ChangeDetail::CardOrder`].
+    CardOrder,
+    /// [`ChangeDetail::BoardColumn`].
+    BoardColumn,
+}
+
+/// One field of an audited entity, in the entity's field order (web-api.md Audit entries).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AuditField {
+    /// The API name.
+    pub name: &'static str,
+    /// How a change of it is recorded.
+    pub kind: AuditFieldKind,
+}
+
+const fn field(name: &'static str, kind: AuditFieldKind) -> AuditField {
+    AuditField { name, kind }
+}
+
+/// The literals of a Sprint's `state` (FR-SPR-005).
+const SPRINT_STATES: &[&str] = &["planned", "active", "closed"];
+/// The literals of a project role (FR-ACC-002).
+const ROLES: &[&str] = &["owner", "member", "viewer"];
+/// The literals of a user's `state` (FR-IDN-010, FR-IDN-015).
+pub const USER_STATES: &[&str] = &["active", "deactivated"];
+
+/// The fields of a Work Item entry, in order (web-api.md Audit entries).
+pub const WORK_ITEM_FIELDS: &[AuditField] = &[
+    field("title", AuditFieldKind::Text),
+    field("desc", AuditFieldKind::NameOnly),
+    field("parent", AuditFieldKind::Id),
+    field("planstart", AuditFieldKind::Date),
+    field("planend", AuditFieldKind::Date),
+    field("starteddt", AuditFieldKind::DateTimeMs),
+    field("closeddt", AuditFieldKind::DateTimeMs),
+    field("sprint", AuditFieldKind::Id),
+    field("release", AuditFieldKind::Id),
+    field("tags", AuditFieldKind::Ids),
+    field("blocked_by", AuditFieldKind::Ids),
+    field("blocks", AuditFieldKind::Ids),
+    field(FIELD_BOARD_COLUMN, AuditFieldKind::BoardColumn),
+];
+const COMMENT_FIELDS: &[AuditField] = &[
+    field("text", AuditFieldKind::NameOnly),
+    field("editeddt", AuditFieldKind::DateTime),
+];
+const TAG_FIELDS: &[AuditField] = &[
+    field("name", AuditFieldKind::Text),
+    field("value", AuditFieldKind::Text),
+    field("color", AuditFieldKind::Color),
+    field("desc", AuditFieldKind::NameOnly),
+];
+const BOARD_FIELDS: &[AuditField] = &[
+    field("name", AuditFieldKind::Text),
+    field("columns", AuditFieldKind::Ids),
+    field(FIELD_CARD_ORDER, AuditFieldKind::CardOrder),
+];
+const SPRINT_FIELDS: &[AuditField] = &[
+    field("name", AuditFieldKind::Text),
+    field("goal", AuditFieldKind::NameOnly),
+    field("startdt", AuditFieldKind::Date),
+    field("enddt", AuditFieldKind::Date),
+    field("state", AuditFieldKind::Literal(SPRINT_STATES)),
+];
+const RELEASE_FIELDS: &[AuditField] = &[
+    field("name", AuditFieldKind::Text),
+    field("desc", AuditFieldKind::NameOnly),
+    field("plandt", AuditFieldKind::Date),
+    field("releaseddt", AuditFieldKind::Date),
+];
+const PROJECT_FIELDS: &[AuditField] = &[field("desc", AuditFieldKind::NameOnly)];
+const USER_FIELDS: &[AuditField] = &[
+    field("name", AuditFieldKind::Text),
+    field("email", AuditFieldKind::Text),
+    field("displayname", AuditFieldKind::Text),
+    field("photo", AuditFieldKind::NameOnly),
+    field("admin", AuditFieldKind::Bool),
+    field("state", AuditFieldKind::Literal(USER_STATES)),
+];
+const ROLE_FIELDS: &[AuditField] = &[field("role", AuditFieldKind::Literal(ROLES))];
+const TOKEN_FIELDS: &[AuditField] = &[field("revoked", AuditFieldKind::Bool)];
+
+/// An entity named by an audit entry, with the fields a `modify` entry may list (web-api.md
+/// Audit entries).
+pub trait AuditEntity: Copy {
+    /// The fields of a `modify` entry on this entity, in their order.
+    fn audit_fields(self) -> &'static [AuditField];
+
+    /// The field named `name`, if the entity has it.
+    fn audit_field(self, name: &str) -> Option<&'static AuditField> {
+        self.audit_fields().iter().find(|f| f.name == name)
+    }
+}
+
+impl AuditEntity for ProjectAuditEntity {
+    fn audit_fields(self) -> &'static [AuditField] {
+        match self {
+            Self::WorkItem => WORK_ITEM_FIELDS,
+            Self::Comment => COMMENT_FIELDS,
+            Self::Tag => TAG_FIELDS,
+            Self::Board => BOARD_FIELDS,
+            Self::Sprint => SPRINT_FIELDS,
+            Self::Release => RELEASE_FIELDS,
+            Self::Project => PROJECT_FIELDS,
+        }
+    }
+}
+
+impl AuditEntity for PlatformAuditEntity {
+    fn audit_fields(self) -> &'static [AuditField] {
+        match self {
+            // Central `project` entries are `create` and `delete` only (FR-AUD-007).
+            Self::Project => &[],
+            Self::User => USER_FIELDS,
+            Self::Role => ROLE_FIELDS,
+            Self::Token => TOKEN_FIELDS,
+        }
+    }
+}
+
+/// Checks `changes` against `action` (DM9): `None` for `create` and `delete`, a non-empty list
+/// for `modify`.
+fn check_changes(action: AuditAction, changes: Option<&[AuditChange]>) -> Result<(), EntityError> {
+    match (action, changes) {
+        (AuditAction::Create | AuditAction::Delete, None) => Ok(()),
+        (AuditAction::Modify, Some(list)) if !list.is_empty() => Ok(()),
+        _ => Err(EntityError::AuditChangesMismatch),
+    }
+}
+
 /// An audit entry not yet stored: the [`AuditEntry`] without its id (DM3), built by
 /// [`NewAuditEntry::new`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewAuditEntry<E> {
-    createddt: UtcDateTime,
+    createddt: UtcDateTimeMs,
     user: UserId,
     deviceid: DeviceId,
     action: AuditAction,
     entity: E,
     entityid: u32,
+    changes: Option<Vec<AuditChange>>,
 }
 
 impl<E: Copy> NewAuditEntry<E> {
-    /// An audit entry (FR-AUD-002, FR-AUD-005, FR-AUD-007, FR-AUD-014). No rule beyond the
-    /// types; one `createddt` per operation is the business layer's (L5).
-    #[must_use]
-    pub const fn new(
-        createddt: UtcDateTime,
+    /// An audit entry (FR-AUD-002, FR-AUD-005, FR-AUD-007, FR-AUD-014, FR-AUD-017). One
+    /// `createddt` per operation is the business layer's (L5).
+    ///
+    /// # Errors
+    ///
+    /// [`EntityError::AuditChangesMismatch`] for `Some` changes on a `create` or `delete`, and
+    /// for `None` or an empty list on a `modify` (DM9).
+    pub fn new(
+        createddt: UtcDateTimeMs,
         user: UserId,
         deviceid: DeviceId,
         action: AuditAction,
         entity: E,
         entityid: u32,
-    ) -> Self {
-        Self {
+        changes: Option<Vec<AuditChange>>,
+    ) -> Result<Self, EntityError> {
+        check_changes(action, changes.as_deref())?;
+        Ok(Self {
             createddt,
             user,
             deviceid,
             action,
             entity,
             entityid,
-        }
+            changes,
+        })
     }
 
-    /// Date-time of the action (UTC).
+    /// Date-time of the action (UTC, milliseconds; FR-AUD-020).
     #[must_use]
-    pub const fn createddt(&self) -> UtcDateTime {
+    pub const fn createddt(&self) -> UtcDateTimeMs {
         self.createddt
     }
 
@@ -1580,35 +1874,48 @@ impl<E: Copy> NewAuditEntry<E> {
     pub const fn entityid(&self) -> u32 {
         self.entityid
     }
+
+    /// The changed fields of a `modify` entry; `None` for `create` and `delete`.
+    #[must_use]
+    pub fn changes(&self) -> Option<&[AuditChange]> {
+        self.changes.as_deref()
+    }
 }
 
 /// An audit entry of the project log (`E = ProjectAuditEntity`) or of the platform log
 /// (`E = PlatformAuditEntity`). Every field but the id is private and no method changes it, so
-/// an entry is immutable in memory (FR-AUD-006); no field holds changed data (FR-AUD-004).
+/// an entry is immutable in memory (FR-AUD-006). A long-text field holds no value
+/// ([`ChangeDetail::NameOnly`], FR-AUD-019).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuditEntry<E> {
     /// Id.
     pub id: AuditEntryId,
-    createddt: UtcDateTime,
+    createddt: UtcDateTimeMs,
     user: UserId,
     deviceid: DeviceId,
     action: AuditAction,
     entity: E,
     entityid: u32,
+    changes: Option<Vec<AuditChange>>,
 }
 
 impl<E: Copy> AuditEntry<E> {
     /// Rebuilds a stored audit entry from typed values (LA8, DM4). Validates nothing beyond the
-    /// types.
+    /// types: a `modify` entry written before the migration has `None` changes (TOQ-051).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one argument per column of the stored row (LA8)"
+    )]
     #[must_use]
     pub const fn restore(
         id: AuditEntryId,
-        createddt: UtcDateTime,
+        createddt: UtcDateTimeMs,
         user: UserId,
         deviceid: DeviceId,
         action: AuditAction,
         entity: E,
         entityid: u32,
+        changes: Option<Vec<AuditChange>>,
     ) -> Self {
         Self {
             id,
@@ -1618,12 +1925,13 @@ impl<E: Copy> AuditEntry<E> {
             action,
             entity,
             entityid,
+            changes,
         }
     }
 
-    /// Date-time of the action (UTC).
+    /// Date-time of the action (UTC, milliseconds; FR-AUD-020).
     #[must_use]
-    pub const fn createddt(&self) -> UtcDateTime {
+    pub const fn createddt(&self) -> UtcDateTimeMs {
         self.createddt
     }
 
@@ -1655,6 +1963,13 @@ impl<E: Copy> AuditEntry<E> {
     #[must_use]
     pub const fn entityid(&self) -> u32 {
         self.entityid
+    }
+
+    /// The changed fields: `None` for `create` and `delete`, and for a `modify` entry written
+    /// before the migration (TOQ-051).
+    #[must_use]
+    pub fn changes(&self) -> Option<&[AuditChange]> {
+        self.changes.as_deref()
     }
 }
 

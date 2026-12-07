@@ -16,15 +16,16 @@ use planner_data::repositories::{
     BoardCardFilter, IAuthCodeRepository, IBlockingRepository, IBoardCardRepository,
     IProjectRoleRepository, IRefreshCredentialRepository, ITokenRepository, IUserRepository,
     IWorkItemRepository, IWorkItemTagRepository, ProjectFilter, UserFilter, WorkItemFilter,
+    WorkItemState,
 };
 use planner_data::source::IDataSource;
 use planner_domain::entities::{
-    Blocking, BoardCard, NewAuthCode, NewBoard, NewComment, NewProject, NewProjectRole,
-    NewRefreshCredential, NewToken, NewUser, NewWorkItem, ParentRef, WorkItemTag,
+    Blocking, NewAuthCode, NewBoard, NewComment, NewProject, NewProjectRole, NewRefreshCredential,
+    NewToken, NewUser, NewWorkItem, ParentRef, WorkItemTag,
 };
 use planner_domain::enums::{CommentKind, ProjectState, Role, TokenKind, WorkItemKind};
 use planner_domain::ids::{ProjectId, UserId, WorkItemId};
-use planner_domain::time::UtcDateTime;
+use planner_domain::time::{UtcDateTime, UtcDateTimeMs};
 use planner_domain::values::{
     CliDeviceId, CredentialHash, IdpSubject, LongText, Name200, PhotoKey, PkceChallenge,
     ProjectName, RedirectTarget, TagName, Title,
@@ -609,10 +610,10 @@ async fn work_item_parent_rules_of_the_schema() {
         .await
         .expect("get")
         .expect("child");
-    stored.close(UtcDateTime::now()).expect("close");
+    stored.close(UtcDateTimeMs::now()).expect("close");
     assert!(items.update(None, &project, &stored).await.expect("update"));
     let open = WorkItemFilter {
-        open_only: true,
+        state: Some(WorkItemState::Open),
         ..WorkItemFilter::default()
     };
     let listed = items
@@ -790,7 +791,11 @@ async fn boards_are_read_with_columns_and_cards_paged() {
         .await
         .expect("page");
     assert_eq!(
-        first.items.iter().map(BoardCard::wiid).collect::<Vec<_>>(),
+        first
+            .items
+            .iter()
+            .map(|(c, _)| c.wiid())
+            .collect::<Vec<_>>(),
         [wiids[2], wiids[0]]
     );
     assert_eq!(first.next, Some(wiids[0]));
@@ -799,7 +804,7 @@ async fn boards_are_read_with_columns_and_cards_paged() {
         .await
         .expect("page");
     assert_eq!(
-        rest.items.iter().map(BoardCard::wiid).collect::<Vec<_>>(),
+        rest.items.iter().map(|(c, _)| c.wiid()).collect::<Vec<_>>(),
         [wiids[1]]
     );
     assert_eq!(rest.next, None);

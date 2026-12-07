@@ -45,9 +45,9 @@
               "name": "createddt",
               "table_name": "audit_log",
               "position": 2,
-              "column_type": "datetime",
+              "column_type": "datetime(3)",
               "data_type": "datetime",
-              "precision": 0,
+              "precision": 3,
               "scale": null,
               "length": null,
               "unsigned": false,
@@ -175,6 +175,29 @@
               "invisible": false,
               "generated": null,
               "on_update": null
+            },
+            {
+              "name": "changes",
+              "table_name": "audit_log",
+              "position": 8,
+              "column_type": "mediumtext",
+              "data_type": "mediumtext",
+              "precision": null,
+              "scale": null,
+              "length": 16777215,
+              "unsigned": false,
+              "charset": "utf8mb4",
+              "collation": "utf8mb4_nopad_bin",
+              "values": null,
+              "nullable": true,
+              "default": {
+                "kind": "null"
+              },
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
             }
           ],
           "indexes": [
@@ -244,6 +267,11 @@
           "referenced_by": [],
           "triggers": [],
           "check_constraints": [
+            {
+              "name": "ck_audit_log_changes",
+              "level": "Table",
+              "clause": "`changes` is null or json_valid(`changes`)"
+            },
             {
               "name": "ck_audit_log_deviceid",
               "level": "Table",

@@ -7,11 +7,13 @@ use planner_data::capabilities::{
 };
 use planner_data::error::DataError;
 use planner_data::page::{LockMode, Page, PageRequest};
-use planner_data::repositories::{IWorkItemRepository, WorkItemFilter, WorkItemOutline};
+use planner_data::repositories::{
+    IWorkItemRepository, WorkItemFilter, WorkItemOutline, WorkItemState,
+};
 use planner_domain::entities::{NewWorkItem, ParentRef, WorkItem};
 use planner_domain::enums::WorkItemKind;
 use planner_domain::ids::{ReleaseId, SprintId, WorkItemId};
-use planner_domain::time::{UtcDate, UtcDateTime};
+use planner_domain::time::{UtcDate, UtcDateTimeMs};
 use planner_domain::values::{LongText, ProjectName, Title};
 use sqlx::AssertSqlSafe;
 
@@ -53,7 +55,8 @@ fn kind(column: &str, literal: &str) -> Result<WorkItemKind, DataError> {
         .ok_or_else(|| mapping::unknown_literal(TABLE, column, literal))
 }
 
-fn entity(row: &base::Row) -> Result<WorkItem, DataError> {
+/// The Work Item stored in `row` (LA8, DM4).
+pub(super) fn entity(row: &base::Row) -> Result<WorkItem, DataError> {
     let parent = match (row.parent_id, row.parent_kind.as_deref()) {
         (Some(id), Some(parent_kind)) => Some(ParentRef {
             id: work_item_id(id)?,
@@ -76,10 +79,10 @@ fn entity(row: &base::Row) -> Result<WorkItem, DataError> {
         row.planstart.map(mapping::date),
         row.planend.map(mapping::date),
         row.starteddt
-            .map(|v| mapping::datetime(TABLE, v))
+            .map(|v| mapping::datetime_ms(TABLE, v))
             .transpose()?,
         row.closeddt
-            .map(|v| mapping::datetime(TABLE, v))
+            .map(|v| mapping::datetime_ms(TABLE, v))
             .transpose()?,
         row.sprint_id.map(SprintId::new),
         row.release_id.map(ReleaseId::new),
@@ -109,13 +112,40 @@ const fn key(id: WorkItemId) -> base::Key {
     base::Key { id: id.get() }
 }
 
-fn filter(filter: &WorkItemFilter) -> base::Filter<'static> {
-    base::Filter {
-        sprint: filter.sprint.map(SprintId::get),
-        release: filter.release.map(ReleaseId::get),
-        parent: filter.parent.map(WorkItemId::get),
-        kind: filter.kind.map(WorkItemKind::as_db_str),
-        open_only: filter.open_only,
+/// The column forms of a [`WorkItemFilter`]: the kind literals comma-separated (for
+/// `FIND_IN_SET`; no literal holds a comma) and the title's `LIKE` pattern (web-api.md Work Item
+/// list filters).
+struct FilterParams {
+    kinds: Option<String>,
+    title: Option<String>,
+}
+
+impl FilterParams {
+    fn of(filter: &WorkItemFilter) -> Self {
+        let kinds = (!filter.kinds.is_empty()).then(|| {
+            filter
+                .kinds
+                .iter()
+                .map(|k| k.as_db_str())
+                .collect::<Vec<_>>()
+                .join(",")
+        });
+        Self {
+            kinds,
+            title: filter.title.as_deref().map(crate::like_pattern),
+        }
+    }
+
+    fn base<'a>(&'a self, filter: &WorkItemFilter) -> base::Filter<'a> {
+        base::Filter {
+            sprint: filter.sprint.map(SprintId::get),
+            release: filter.release.map(ReleaseId::get),
+            parent: filter.parent.map(WorkItemId::get),
+            kinds: self.kinds.as_deref(),
+            title: self.title.as_deref(),
+            open_only: filter.state == Some(WorkItemState::Open),
+            closed_only: filter.state == Some(WorkItemState::Closed),
+        }
     }
 }
 
@@ -130,8 +160,8 @@ fn row(item: &WorkItem) -> base::RowRef<'_> {
         parent_kind: parent.map(|p| p.kind.as_db_str()),
         planstart: item.planstart.map(UtcDate::get),
         planend: item.planend.map(UtcDate::get),
-        starteddt: item.starteddt.map(UtcDateTime::get),
-        closeddt: item.closeddt().map(UtcDateTime::get),
+        starteddt: item.starteddt.map(UtcDateTimeMs::get),
+        closeddt: item.closeddt().map(UtcDateTimeMs::get),
         sprint_id: item.sprint().map(SprintId::get),
         release_id: item.release().map(ReleaseId::get),
     }
@@ -147,8 +177,8 @@ fn new_row(new: &NewWorkItem) -> base::NewRef<'_> {
         parent_kind: parent.map(|p| p.kind.as_db_str()),
         planstart: new.planstart().map(UtcDate::get),
         planend: new.planend().map(UtcDate::get),
-        starteddt: new.starteddt().map(UtcDateTime::get),
-        closeddt: new.closeddt().map(UtcDateTime::get),
+        starteddt: new.starteddt().map(UtcDateTimeMs::get),
+        closeddt: new.closeddt().map(UtcDateTimeMs::get),
         sprint_id: new.sprint().map(SprintId::get),
         release_id: new.release().map(ReleaseId::get),
     }
@@ -222,7 +252,8 @@ impl IReadRepository<MariaDb> for WorkItemRepository {
         page: &PageRequest<WorkItemId>,
     ) -> Result<Page<WorkItem, WorkItemId>, DataError> {
         let page = mapping::page_request(page, |id| key(*id));
-        let rows = base::list(tx, &self.pool, scope, &self::filter(filter), &page).await?;
+        let params = FilterParams::of(filter);
+        let rows = base::list(tx, &self.pool, scope, &params.base(filter), &page).await?;
         mapping::page(rows, |row| entity(&row), |k| work_item_id(k.id))
     }
 
@@ -246,7 +277,8 @@ impl IReadRepository<MariaDb> for WorkItemRepository {
         filter: &WorkItemFilter,
         mode: LockMode,
     ) -> Result<Vec<WorkItem>, DataError> {
-        base::list_locked(tx, scope, &self::filter(filter), mode)
+        let params = FilterParams::of(filter);
+        base::list_locked(tx, scope, &params.base(filter), mode)
             .await?
             .into_iter()
             .map(|row| entity(&row))
@@ -347,7 +379,8 @@ impl IWorkItemRepository<MariaDb> for WorkItemRepository {
     ) -> Result<Vec<WorkItem>, DataError> {
         // The generated keyset `list` carries the filter SQL; pages of the largest `limit` are
         // read until a short one. A project holds about 10,000 Work Items (NFR), one page.
-        let filter = self::filter(filter);
+        let params = FilterParams::of(filter);
+        let filter = params.base(filter);
         let mut items = Vec::new();
         let mut page = PageRequest {
             after: None,

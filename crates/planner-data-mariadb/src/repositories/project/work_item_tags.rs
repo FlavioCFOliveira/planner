@@ -6,15 +6,17 @@ use planner_data::capabilities::{
 use planner_data::error::DataError;
 use planner_data::page::{LockMode, Page, PageRequest};
 use planner_data::repositories::{IWorkItemTagRepository, WorkItemTagFilter};
-use planner_domain::entities::{WorkItemTag, WorkItemTagKey};
+use planner_domain::entities::{Tag, WorkItemTag, WorkItemTagKey};
 use planner_domain::ids::{TagId, WorkItemId};
 use planner_domain::values::ProjectName;
 use sqlx::AssertSqlSafe;
 
 use super::mapping::{self, Tx, run};
+use super::tags;
 use super::work_items::work_item_id;
 use crate::backend::MariaDb;
 use crate::pool::RuntimePool;
+use crate::repositories::base::project::tags as tag_base;
 use crate::repositories::base::project::work_item_tags as base;
 use crate::repositories::base::project_database;
 use crate::validation::{self, Value};
@@ -211,5 +213,77 @@ impl IWorkItemTagRepository<MariaDb> for WorkItemTagRepository {
             self.pool
         )?;
         Ok(ids.into_iter().map(TagId::new).collect())
+    }
+
+    async fn lock_tags_of_work_items(
+        &self,
+        tx: &mut Tx<'_>,
+        project: &ProjectName,
+        wiids: &[WorkItemId],
+        mode: LockMode,
+    ) -> Result<Vec<WorkItemTag>, DataError> {
+        if wiids.is_empty() {
+            return Ok(Vec::new());
+        }
+        for wiid in wiids {
+            check("work_item_id", u64::from(wiid.get()))?;
+        }
+        let db = project_database(project);
+        let lock = mapping::lock_clause(mode);
+        // The primary key (work_item_id, tag_id): one range per Work Item, records and gaps
+        // locked until the commit (L8).
+        let marks = vec!["?"; wiids.len()].join(", ");
+        let mut query = sqlx::query_as::<_, base::Row>(AssertSqlSafe(format!(
+            "SELECT t.`work_item_id`, t.`tag_id` FROM {db}.`work_item_tags` AS t \
+             WHERE t.`work_item_id` IN ({marks}) \
+             ORDER BY t.`work_item_id` ASC, t.`tag_id` ASC {lock}"
+        )));
+        for wiid in wiids {
+            query = query.bind(wiid.get());
+        }
+        let rows = query
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(crate::error_map::map_error)?;
+        rows.iter().map(entity).collect()
+    }
+
+    async fn list_tags_of_work_items(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        wiids: &[WorkItemId],
+    ) -> Result<Vec<(WorkItemId, Tag)>, DataError> {
+        if wiids.is_empty() {
+            return Ok(Vec::new());
+        }
+        for wiid in wiids {
+            check("work_item_id", u64::from(wiid.get()))?;
+        }
+        let db = project_database(project);
+        // The primary key of `work_item_tags`, then `tags` by primary key: one statement for a
+        // whole card page (business-outputs.md Board read). The column names of the two tables
+        // do not collide, so one row decodes as a `tags` row and a `work_item_id`.
+        let marks = vec!["?"; wiids.len()].join(", ");
+        let mut query = sqlx::query(AssertSqlSafe(format!(
+            "SELECT wt.`work_item_id`, t.`id`, t.`name`, t.`value`, t.`color`, t.`description` \
+             FROM {db}.`work_item_tags` AS wt JOIN {db}.`tags` AS t ON t.`id` = wt.`tag_id` \
+             WHERE wt.`work_item_id` IN ({marks}) \
+             ORDER BY wt.`work_item_id` ASC, t.`id` ASC"
+        )));
+        for wiid in wiids {
+            query = query.bind(wiid.get());
+        }
+        let rows = run!(query, fetch_all, tx, self.pool)?;
+        rows.iter()
+            .map(|row| {
+                let wiid: u32 =
+                    sqlx::Row::try_get(row, "work_item_id").map_err(crate::error_map::map_error)?;
+                let tag =
+                    <tag_base::Row as sqlx::FromRow<'_, sqlx::mysql::MySqlRow>>::from_row(row)
+                        .map_err(crate::error_map::map_error)?;
+                Ok((work_item_id(wiid)?, tags::entity(&tag)?))
+            })
+            .collect()
     }
 }

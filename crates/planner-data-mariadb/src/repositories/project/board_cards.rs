@@ -12,16 +12,18 @@ use planner_data::capabilities::{
 use planner_data::error::DataError;
 use planner_data::page::{LockMode, Page, PageRequest};
 use planner_data::repositories::{BoardCardFilter, IBoardCardRepository};
-use planner_domain::entities::{BoardCard, BoardCardKey};
+use planner_domain::entities::{BoardCard, BoardCardKey, WorkItem};
 use planner_domain::ids::{BoardColumnId, ReleaseId, SprintId, WorkItemId};
 use planner_domain::values::ProjectName;
 use sqlx::AssertSqlSafe;
+use sqlx::mysql::MySqlRow;
 
 use super::mapping::{self, Tx, run};
-use super::work_items::work_item_id;
+use super::work_items::{self, work_item_id};
 use crate::backend::MariaDb;
 use crate::pool::RuntimePool;
 use crate::repositories::base::project::board_cards as base;
+use crate::repositories::base::project::work_items as wi_base;
 use crate::repositories::base::project_database;
 use crate::validation::{self, RULE_RANGE, Value};
 
@@ -307,74 +309,137 @@ impl IBoardCardRepository<MariaDb> for BoardCardRepository {
 
     async fn page_after(
         &self,
-        mut tx: Option<&mut Tx<'_>>,
+        tx: Option<&mut Tx<'_>>,
         project: &ProjectName,
         column: BoardColumnId,
         filter: &BoardCardFilter,
         after: Option<WorkItemId>,
         limit: u16,
-    ) -> Result<Page<BoardCard, WorkItemId>, DataError> {
+    ) -> Result<Page<(BoardCard, WorkItem), WorkItemId>, DataError> {
         validation::check_limit(&validation::project::BOARD_CARDS, limit)?;
         let db = project_database(project);
-        // The cursor card gives its (position, work_item_id); a card no longer in the column is
-        // `NotFound`, which the business layer maps to BOARD_CURSOR_STALE.
-        let cursor = match after {
-            None => None,
+        let f = self::filter(filter);
+        // One statement per page (business-outputs.md Board read, card page read): the cards
+        // in card order joined with their Work Items (one primary-key lookup each), under the
+        // conditions of `BoardCardFilter` as in the generated `list` (`_model.jinja`). The
+        // column names of `board_cards` and `work_items` do not collide, so one row decodes as
+        // both rows.
+        let select = "t.`column_id`, t.`work_item_id`, t.`position`, w.`id`, w.`kind`, \
+                      w.`title`, w.`description`, w.`parent_id`, w.`parent_kind`, w.`planstart`, \
+                      w.`planend`, w.`starteddt`, w.`closeddt`, w.`sprint_id`, w.`release_id`";
+        let conditions = "(? IS NULL OR t.`column_id` = ?) \
+             AND (? IS NULL OR t.`work_item_id` = ?) \
+             AND (? IS NULL OR w.`sprint_id` = ?) \
+             AND (? IS NULL OR w.`release_id` = ?)";
+        let rows = match after {
+            None => {
+                let query = sqlx::query(AssertSqlSafe(format!(
+                    "SELECT {select} FROM {db}.`board_cards` AS t \
+                     JOIN {db}.`work_items` AS w ON w.`id` = t.`work_item_id` \
+                     WHERE t.`column_id` = ? AND {conditions} \
+                     ORDER BY t.`position` ASC, t.`work_item_id` ASC LIMIT ?"
+                )))
+                .bind(column.get());
+                let query = bind_filter(query, &f).bind(limit);
+                run!(query, fetch_all, tx, self.pool)?
+            }
             Some(wiid) => {
-                let card = base::get(
-                    tx.as_deref_mut(),
-                    &self.pool,
-                    project,
-                    key(BoardCardKey { column, wiid }),
-                )
-                .await?
-                .ok_or(DataError::NotFound)?;
-                Some((card.position, card.work_item_id))
+                // The cursor card is the derived table `c`: a stale cursor (the card no longer
+                // in the column) gives no row at all, and an existing cursor with no following
+                // card gives one row of NULL card columns, so the page needs no second
+                // statement.
+                let query = sqlx::query(AssertSqlSafe(format!(
+                    "SELECT {select} FROM (SELECT b.`position` AS cp, b.`work_item_id` AS cw \
+                       FROM {db}.`board_cards` AS b WHERE b.`column_id` = ? AND b.`work_item_id` = ?) AS c \
+                     LEFT JOIN ({db}.`board_cards` AS t \
+                       JOIN {db}.`work_items` AS w ON w.`id` = t.`work_item_id`) \
+                     ON t.`column_id` = ? AND {conditions} \
+                       AND (t.`position` > c.cp OR (t.`position` = c.cp AND t.`work_item_id` > c.cw)) \
+                     ORDER BY t.`position` ASC, t.`work_item_id` ASC LIMIT ?"
+                )))
+                .bind(column.get())
+                .bind(wiid.get())
+                .bind(column.get());
+                let query = bind_filter(query, &f).bind(limit);
+                let rows = run!(query, fetch_all, tx, self.pool)?;
+                if rows.is_empty() {
+                    return Err(DataError::NotFound);
+                }
+                rows
             }
         };
-        let after_cond = if cursor.is_some() {
-            " AND (t.`position` > ? OR (t.`position` = ? AND t.`work_item_id` > ?))"
-        } else {
-            ""
-        };
-        // The conditions of `BoardCardFilter`, as in the generated `list` (`_model.jinja`),
-        // ANDed with the column of the page.
-        let mut query = sqlx::query_as::<_, base::Row>(AssertSqlSafe(format!(
-            "SELECT t.`column_id`, t.`work_item_id`, t.`position` FROM {db}.`board_cards` AS t \
-             WHERE t.`column_id` = ? \
-             AND (? IS NULL OR t.`column_id` = ?) \
-             AND (? IS NULL OR t.`work_item_id` = ?) \
-             AND (? IS NULL OR EXISTS (SELECT 1 FROM {db}.`work_items` AS w \
-                  WHERE w.`id` = t.`work_item_id` AND w.`sprint_id` = ?)) \
-             AND (? IS NULL OR EXISTS (SELECT 1 FROM {db}.`work_items` AS w \
-                  WHERE w.`id` = t.`work_item_id` AND w.`release_id` = ?)){after_cond} \
-             ORDER BY t.`position` ASC, t.`work_item_id` ASC LIMIT ?"
-        )))
-        .bind(column.get());
-        let f = self::filter(filter);
-        query = query
-            .bind(f.column)
-            .bind(f.column)
-            .bind(f.wiid)
-            .bind(f.wiid)
-            .bind(f.sprint)
-            .bind(f.sprint)
-            .bind(f.release)
-            .bind(f.release);
-        if let Some((position, wiid)) = cursor {
-            query = query.bind(position).bind(position).bind(wiid);
+        let mut items = Vec::with_capacity(rows.len());
+        for row in &rows {
+            let present: Option<u16> =
+                sqlx::Row::try_get(row, "column_id").map_err(crate::error_map::map_error)?;
+            if present.is_none() {
+                // The NULL row of a cursor without following cards.
+                continue;
+            }
+            let card = <base::Row as sqlx::FromRow<'_, MySqlRow>>::from_row(row)
+                .map_err(crate::error_map::map_error)?;
+            let item = <wi_base::Row as sqlx::FromRow<'_, MySqlRow>>::from_row(row)
+                .map_err(crate::error_map::map_error)?;
+            items.push((entity(&card)?, work_items::entity(&item)?));
         }
-        let rows = run!(query.bind(limit), fetch_all, tx, self.pool)?;
-        let next = if rows.len() == usize::from(limit) {
-            rows.last()
-                .map(|row| work_item_id(row.work_item_id))
-                .transpose()?
+        let next = if items.len() == usize::from(limit) {
+            items.last().map(|(card, _)| card.wiid())
         } else {
             None
         };
-        Ok(Page {
-            items: rows.iter().map(entity).collect::<Result<_, _>>()?,
-            next,
-        })
+        Ok(Page { items, next })
     }
+
+    async fn lock_columns_of_work_item(
+        &self,
+        tx: &mut Tx<'_>,
+        project: &ProjectName,
+        wiid: WorkItemId,
+        columns: &[BoardColumnId],
+        mode: LockMode,
+    ) -> Result<Vec<BoardColumnId>, DataError> {
+        validation::check(
+            &validation::project::BOARD_CARDS,
+            "work_item_id",
+            Value::Unsigned(u64::from(wiid.get())),
+        )?;
+        if columns.is_empty() {
+            return Ok(Vec::new());
+        }
+        let db = project_database(project);
+        let lock = mapping::lock_clause(mode);
+        // `ix_board_cards_work_item` (work_item_id): one row per column holding the card, the
+        // board's columns kept (FR-KBN-029).
+        let marks = vec!["?"; columns.len()].join(", ");
+        let mut query = sqlx::query_scalar::<_, u16>(AssertSqlSafe(format!(
+            "SELECT t.`column_id` FROM {db}.`board_cards` AS t \
+             WHERE t.`work_item_id` = ? AND t.`column_id` IN ({marks}) \
+             ORDER BY t.`column_id` ASC {lock}"
+        )))
+        .bind(wiid.get());
+        for column in columns {
+            query = query.bind(column.get());
+        }
+        let found = query
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(crate::error_map::map_error)?;
+        Ok(found.into_iter().map(BoardColumnId::new).collect())
+    }
+}
+
+/// Binds the eight parameters of the `BoardCardFilter` conditions of `page_after`, in order.
+fn bind_filter<'q>(
+    query: sqlx::query::Query<'q, sqlx::MySql, sqlx::mysql::MySqlArguments>,
+    f: &base::Filter,
+) -> sqlx::query::Query<'q, sqlx::MySql, sqlx::mysql::MySqlArguments> {
+    query
+        .bind(f.column)
+        .bind(f.column)
+        .bind(f.wiid)
+        .bind(f.wiid)
+        .bind(f.sprint)
+        .bind(f.sprint)
+        .bind(f.release)
+        .bind(f.release)
 }

@@ -467,8 +467,9 @@ pub trait IReleaseRepository<B: IDataBackend>:
 
 // --- work_items ------------------------------------------------------------------------------
 
-/// Conditions of a `work_items` list (web-api.md Resource map, FR-VIEW-006). `parent` selects
-/// every child, open and closed, for `list_locked` in Work Item deletion.
+/// Conditions of a `work_items` list (web-api.md Resource map, Work Item list filters;
+/// FR-VIEW-006, FR-VIEW-028…033), combined by AND. `parent` alone selects every child, open
+/// and closed, for `list_locked` in Work Item deletion.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WorkItemFilter {
     /// Only Work Items assigned to this Sprint.
@@ -477,10 +478,22 @@ pub struct WorkItemFilter {
     pub release: Option<ReleaseId>,
     /// Only children of this Work Item.
     pub parent: Option<WorkItemId>,
-    /// Only Work Items of this kind.
-    pub kind: Option<WorkItemKind>,
-    /// Only open Work Items (`closeddt` NULL) when true; false selects open and closed ones.
-    pub open_only: bool,
+    /// Only Work Items of one of these kinds; empty drops the condition (FR-VIEW-030).
+    pub kinds: Vec<WorkItemKind>,
+    /// Only Work Items whose title contains this text, ignoring letter case but not diacritics
+    /// (FR-VIEW-031). The business layer trims it and never passes an empty text.
+    pub title: Option<String>,
+    /// Only open or only closed Work Items (FR-VIEW-032).
+    pub state: Option<WorkItemState>,
+}
+
+/// The state filter of a Work Item list (FR-VIEW-032).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum WorkItemState {
+    /// `closeddt` NULL.
+    Open,
+    /// `closeddt` set.
+    Closed,
 }
 
 /// One row of the Work Item outline, the only read of the Work Item tree
@@ -594,6 +607,18 @@ pub trait IBlockingRepository<B: IDataBackend>:
         mode: LockMode,
     ) -> impl Future<Output = Result<Vec<WorkItemId>, DataError>> + Send;
 
+    /// Every link where `wiid` is the blocker or the blocked one, by a locking read of the two
+    /// index ranges (`blockings` primary key prefix `blocker_id` and `ix_blockings_blocked`)
+    /// with `mode`, in ascending key: the exact `blocks` and `blocked_by` sets of `wiid` until
+    /// the commit (data-integrity-and-concurrency.md L8).
+    fn lock_links_of(
+        &self,
+        tx: &mut B::Tx<'_>,
+        project: &ProjectName,
+        wiid: WorkItemId,
+        mode: LockMode,
+    ) -> impl Future<Output = Result<Vec<Blocking>, DataError>> + Send;
+
     /// Whether `to` is reachable from `from` by following links from blocker to blocked
     /// (`WITH RECURSIVE`; FR-WI-023), by a locking read: every link followed is locked with
     /// `mode`, so the answer is current whatever the transaction's snapshot
@@ -670,6 +695,28 @@ pub trait IWorkItemTagRepository<B: IDataBackend>:
         project: &ProjectName,
         wiid: WorkItemId,
     ) -> impl Future<Output = Result<Vec<TagId>, DataError>> + Send;
+
+    /// The tag assignments of every Work Item of `wiids`, by a locking read of each one's
+    /// primary-key range (prefix `work_item_id`) with `mode`, in ascending (`work_item_id`,
+    /// `tag_id`): the exact tag sets of those Work Items until the commit
+    /// (data-integrity-and-concurrency.md L8). One statement.
+    fn lock_tags_of_work_items(
+        &self,
+        tx: &mut B::Tx<'_>,
+        project: &ProjectName,
+        wiids: &[WorkItemId],
+        mode: LockMode,
+    ) -> impl Future<Output = Result<Vec<WorkItemTag>, DataError>> + Send;
+
+    /// Every tag of every Work Item of `wiids`, each with its [`Tag`] row, in ascending
+    /// (`work_item_id`, `tag_id`): `work_item_tags` joined with `tags` in one statement (the
+    /// card page read, business-outputs.md Board read). Plain read.
+    fn list_tags_of_work_items(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        project: &ProjectName,
+        wiids: &[WorkItemId],
+    ) -> impl Future<Output = Result<Vec<(WorkItemId, Tag)>, DataError>> + Send;
 }
 
 // --- comments --------------------------------------------------------------------------------
@@ -834,10 +881,11 @@ pub trait IBoardCardRepository<B: IDataBackend>:
     ) -> impl Future<Output = Result<(), DataError>> + Send;
 
     /// At most `limit` cards of `column` matching `filter`, after the card of `after`, in
-    /// `(position, work_item_id)` order (`ix_board_cards_order`; web-api.md Board column pages).
-    /// `next` is the Work Item of the last card of a full page. Returns
-    /// [`DataError::NotFound`] when the card of `after` is not in the column. Refuses `limit` =
-    /// 0 (LA19).
+    /// `(position, work_item_id)` order (`ix_board_cards_order`; web-api.md Board column pages),
+    /// each with its Work Item: `board_cards` joined with `work_items` in one statement, the
+    /// cursor card included (business-outputs.md Board read, card page read). `next` is the
+    /// Work Item of the last card of a full page. Returns [`DataError::NotFound`] when the card
+    /// of `after` is not in the column. Refuses `limit` = 0 (LA19).
     fn page_after(
         &self,
         tx: Option<&mut B::Tx<'_>>,
@@ -846,7 +894,19 @@ pub trait IBoardCardRepository<B: IDataBackend>:
         filter: &BoardCardFilter,
         after: Option<WorkItemId>,
         limit: u16,
-    ) -> impl Future<Output = Result<Page<BoardCard, WorkItemId>, DataError>> + Send;
+    ) -> impl Future<Output = Result<Page<(BoardCard, WorkItem), WorkItemId>, DataError>> + Send;
+
+    /// The columns among `columns` that hold a card of `wiid`, by a locking read of the
+    /// Work Item's `board_cards` rows (`ix_board_cards_work_item`) with `mode`, in ascending
+    /// column id (the inferred source column of a move, FR-KBN-029, FR-KBN-030).
+    fn lock_columns_of_work_item(
+        &self,
+        tx: &mut B::Tx<'_>,
+        project: &ProjectName,
+        wiid: WorkItemId,
+        columns: &[BoardColumnId],
+        mode: LockMode,
+    ) -> impl Future<Output = Result<Vec<BoardColumnId>, DataError>> + Send;
 }
 
 // --- audit_log (project) ---------------------------------------------------------------------

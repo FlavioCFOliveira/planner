@@ -16,6 +16,7 @@ planner-domain.workspace = true
 planner-data.workspace = true
 sqlx.workspace = true
 sha2.workspace = true
+serde_json.workspace = true
 tokio = { workspace = true, features = ["sync", "time"] }
 
 [dev-dependencies]

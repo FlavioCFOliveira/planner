@@ -31,6 +31,9 @@ pub const RULE_MAX_LENGTH: &str = "maximum length";
 pub const RULE_RANGE: &str = "numeric range";
 /// Rule: the date or date-time is outside the `DATE` / `DATETIME` range (years 1000–9999).
 pub const RULE_DATE_RANGE: &str = "date range";
+/// Rule: the date-time has a fraction finer than the column's fractional-second precision, which
+/// the server would truncate (database-schema.md D6, D30).
+pub const RULE_FRACTION: &str = "fractional-second precision";
 /// Rule: the text is not a member of the column's `ENUM`.
 pub const RULE_ENUM: &str = "ENUM member";
 /// Rule: a generated column is never written.
@@ -75,8 +78,9 @@ pub enum ColumnType {
     Binary(u32),
     /// `DATE`: 1000-01-01 – 9999-12-31.
     Date,
-    /// `DATETIME` (whole seconds, D6): 1000-01-01 00:00:00 – 9999-12-31 23:59:59.
-    DateTime,
+    /// `DATETIME(p)` with `p` fractional-second digits: 0 is whole seconds (D6), 3 milliseconds
+    /// (D30); 1000-01-01 00:00:00 – 9999-12-31 23:59:59.
+    DateTime(u8),
     /// `ENUM(...)` with these members, in declaration order.
     Enum(&'static [&'static str]),
 }
@@ -96,7 +100,7 @@ impl ColumnType {
             Self::MediumText => "mediumtext",
             Self::Binary(_) => "binary",
             Self::Date => "date",
-            Self::DateTime => "datetime",
+            Self::DateTime(_) => "datetime",
             Self::Enum(_) => "enum",
         }
     }
@@ -114,7 +118,7 @@ impl ColumnType {
             | Self::MediumIntUnsigned
             | Self::IntUnsigned
             | Self::Date
-            | Self::DateTime
+            | Self::DateTime(_)
             | Self::Enum(_) => None,
         }
     }
@@ -133,7 +137,7 @@ impl ColumnType {
             | Self::MediumText
             | Self::Binary(_)
             | Self::Date
-            | Self::DateTime
+            | Self::DateTime(_)
             | Self::Enum(_) => None,
         }
     }
@@ -282,9 +286,12 @@ pub fn check_column(
                 return Err(refuse(RULE_DATE_RANGE));
             }
         }
-        (ColumnType::DateTime, Value::DateTime(datetime)) => {
+        (ColumnType::DateTime(precision), Value::DateTime(datetime)) => {
             if !in_date_range(datetime.year()) {
                 return Err(refuse(RULE_DATE_RANGE));
+            }
+            if !fits_precision(datetime.nanosecond(), precision) {
+                return Err(refuse(RULE_FRACTION));
             }
         }
         _ => return Err(refuse(RULE_TYPE)),
@@ -368,6 +375,15 @@ fn check_length(ty: ColumnType, chars: usize, bytes: usize) -> Result<(), &'stat
 /// Whether `year` is within the `DATE` / `DATETIME` range.
 fn in_date_range(year: i32) -> bool {
     (1000..=9999).contains(&year)
+}
+
+/// Whether a fraction of `nanosecond` nanoseconds has no digit beyond `precision` fractional
+/// digits, so the server stores it without truncation (D6).
+fn fits_precision(nanosecond: u32, precision: u8) -> bool {
+    match precision {
+        0..=8 => nanosecond.is_multiple_of(10u32.pow(9 - u32::from(precision))),
+        _ => true,
+    }
 }
 
 /// Whether a non-NULL `value` passes `kind`.
@@ -493,6 +509,15 @@ pub(crate) mod central_checks {
         )
     }
 
+    /// `ck_audit_log_changes`: `changes IS NULL OR JSON_VALID(changes)` (D31).
+    pub(crate) fn ck_audit_log_changes(row: &audit_log::CheckRow<'_>) -> Result<(), &'static str> {
+        holds(
+            row.changes
+                .is_none_or(crate::repositories::audit_changes::is_valid_json),
+            "changes",
+        )
+    }
+
     /// `ck_projects_name`: `name REGEXP '^[a-z][a-z0-9_]{0,49}$'`.
     pub(crate) fn ck_projects_name(row: &projects::CheckRow<'_>) -> Result<(), &'static str> {
         let mut bytes = row.name.bytes();
@@ -562,6 +587,15 @@ pub(crate) mod project_checks {
         holds(
             row.deviceid == "GUI" || is_cli_device_id(row.deviceid),
             "deviceid",
+        )
+    }
+
+    /// `ck_audit_log_changes`: `changes IS NULL OR JSON_VALID(changes)` (D31).
+    pub(crate) fn ck_audit_log_changes(row: &audit_log::CheckRow<'_>) -> Result<(), &'static str> {
+        holds(
+            row.changes
+                .is_none_or(crate::repositories::audit_changes::is_valid_json),
+            "changes",
         )
     }
 
@@ -717,6 +751,76 @@ mod tests {
             sprint_id: None,
             release_id: None,
         }
+    }
+
+    /// 2026-12-07 09:00:00 with `nanos` nanoseconds.
+    fn at_nanos(nanos: u32) -> PrimitiveDateTime {
+        let date = Date::from_ordinal_date(2026, 341).expect("date");
+        PrimitiveDateTime::new(
+            date,
+            sqlx::types::time::Time::from_hms_nano(9, 0, 0, nanos).expect("time"),
+        )
+    }
+
+    #[test]
+    fn d30_datetime_columns_carry_their_precision_and_refuse_a_finer_fraction() {
+        let ty = |t: &'static TableRules, c| t.column(c).map(|r| r.ty);
+        assert_eq!(
+            ty(&project::WORK_ITEMS, "starteddt"),
+            Some(ColumnType::DateTime(3))
+        );
+        assert_eq!(
+            ty(&project::WORK_ITEMS, "closeddt"),
+            Some(ColumnType::DateTime(3))
+        );
+        assert_eq!(
+            ty(&project::AUDIT_LOG, "createddt"),
+            Some(ColumnType::DateTime(3))
+        );
+        assert_eq!(
+            ty(&central::AUDIT_LOG, "createddt"),
+            Some(ColumnType::DateTime(3))
+        );
+        assert_eq!(
+            ty(&project::COMMENTS, "createddt"),
+            Some(ColumnType::DateTime(0))
+        );
+        let checked = |t, c, nanos| outcome(check(t, c, Value::DateTime(at_nanos(nanos))));
+        assert_eq!(
+            checked(&project::WORK_ITEMS, "starteddt", 250_000_000),
+            "ok"
+        );
+        assert_eq!(
+            checked(&project::WORK_ITEMS, "starteddt", 250_000_100),
+            refused("work_items", "starteddt", RULE_FRACTION),
+            "below the millisecond for DATETIME(3)"
+        );
+        assert_eq!(checked(&project::COMMENTS, "createddt", 0), "ok");
+        assert_eq!(
+            checked(&project::COMMENTS, "createddt", 1_000_000),
+            refused("comments", "createddt", RULE_FRACTION),
+            "any fraction for DATETIME"
+        );
+    }
+
+    #[test]
+    fn d31_changes_that_are_not_json_are_refused_before_the_check() {
+        use crate::repositories::base::project::audit_log;
+        let row = |changes| audit_log::NewRef {
+            createddt: at_nanos(0),
+            user_id: 1,
+            deviceid: "GUI",
+            action: "modify",
+            entity: "workitem",
+            entityid: 1,
+            changes,
+        };
+        assert_eq!(outcome(row(None).validate()), "ok");
+        assert_eq!(outcome(row(Some(r#"[{"field":"desc"}]"#)).validate()), "ok");
+        assert_eq!(
+            outcome(row(Some("[{")).validate()),
+            refused("audit_log", "changes", "ck_audit_log_changes")
+        );
     }
 
     #[test]
