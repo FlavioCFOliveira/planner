@@ -9,24 +9,26 @@ related: [README.md]
 
 ## Overview
 
-Each item is a gap or ambiguity that is not resolved; nothing here is a decision. When the user decides an item, the decision is written into the affected file and the item is removed from this list. Identifiers are never reused: OQ-001 to OQ-091 were all resolved on 2026-11-23 and removed; OQ-092 was resolved on 2026-12-01 and removed; OQ-093, OQ-094 and OQ-095 were resolved on 2026-12-03 and removed; OQ-096 to OQ-113 were resolved on 2026-12-04 and removed (see [Resolved on 2026-12-04](#resolved-on-2026-12-04)).
+Each item is a gap or ambiguity that is not resolved; nothing here is a decision. When the user decides an item, the decision is written into the affected file and the item is removed from this list. Identifiers are never reused: OQ-001 to OQ-091 were all resolved on 2026-11-23 and removed; OQ-092 was resolved on 2026-12-01 and removed; OQ-093, OQ-094 and OQ-095 were resolved on 2026-12-03 and removed; OQ-096 to OQ-113 were resolved on 2026-12-04 and removed (see [Resolved on 2026-12-04](#resolved-on-2026-12-04)); OQ-114 was resolved on 2026-12-07 and removed (see [Resolved on 2026-12-07](#resolved-on-2026-12-07)).
 
 ## Open items
 
-### OQ-114: Confirm the provisional points of the agent-run API improvements (F1 to F8)
+None.
 
-Context: the user decided F1 and F3 to F8 on 2026-12-07 (rmp #205, [cli-agent-run.md](../benchmarks/cli-agent-run.md)). Writing them into the specification needed the points below, which the decisions do not settle. Each is written into the files named with the recommended option, and stays provisional until the user confirms it or chooses the alternative.
+## Resolved on 2026-12-07
 
-1. Title filter and diacritics (FR-VIEW-031). a) (Recommended) Compare without regard to letter case only, as decided; accents and other diacritics count, so `versao` does not match `Versão`. b) Also ignore diacritics, as the name-uniqueness rules do (FR-SPR-016).
-2. Title filter of only whitespace (FR-VIEW-031). a) (Recommended) Treat it as absent, so the filter is not applied (consistent with FR-PLT-006). b) Refuse the request.
-3. Bulk assignment of a Work Item already in the target Sprint or Release (FR-SPR-025, FR-REL-022). a) (Recommended) Accept it and leave it unchanged, with no audit entry. b) Treat it as a failing item, so the whole operation is refused.
-4. Bulk unassignment of a Work Item not assigned to the named Sprint or Release (FR-SPR-026, FR-REL-023). a) (Recommended) Treat it as a failing item, so the whole operation is refused. b) Accept it and leave it unchanged.
-5. Refusal of a bulk operation (FR-SPR-027, FR-REL-024). a) (Recommended) Name every failing Work Item and its reason. b) Name the first failing Work Item only.
-6. Scope of millisecond precision (FR-PLT-009, FR-WI-026). a) (Recommended) Work Item `starteddt` and `closeddt` and audit `createddt` only: Sprints have no state date-time and none is added; a Release's `releaseddt` stays a calendar date. b) Also add date-times of Sprint activation and close, with millisecond precision. c) Also make `releaseddt` a date-time with millisecond precision.
-7. WEBSITE display of millisecond values (FR-PLT-009). a) (Recommended) Keep the WEBSITE format of FR-PLT-008, to the second; only the WEB API and the CLI return milliseconds. b) Show milliseconds on the WEBSITE too.
-8. Long-text fields of the audit change details (FR-AUD-019). a) (Recommended) Besides the description, comment text and goal named in the decision, also a tag's `desc`, a user's `photo` and the card order of a board column (for which the entry names the column). b) Only the fields named in the decision (descriptions, comment `text`, Sprint `goal`); a user's `photo` and the card order of a column record previous and new values.
-9. Audit entry of a card move (FR-AUD-021). a) (Recommended) Record the board column (board, source column, target column) besides the changed tags and `closeddt`. b) Record the changed tags and `closeddt` only, the column being derivable from the tags.
-10. Parent filter (FR-VIEW-029). a) (Recommended) Keep it in the functional specification as written: it was offered by the WEB API and the CLI and named in the technical specification, but no functional requirement stated it until now. b) Remove FR-VIEW-029 and leave the parent filter to the technical specification.
+OQ-114 was decided by the user on 2026-12-07: every recommended option was adopted, and is written into the files named. The alternatives listed were considered and rejected.
+
+- OQ-114.1: the title filter ignores letter case only; diacritics count (FR-VIEW-031). Rejected: also ignoring diacritics.
+- OQ-114.2: a title filter of only whitespace is treated as absent (FR-VIEW-031). Rejected: refusing the request.
+- OQ-114.3: in a bulk assignment, a Work Item already in the target Sprint or Release is accepted and left unchanged (FR-SPR-025, FR-REL-022). Rejected: treating it as failing.
+- OQ-114.4: in a bulk unassignment, a Work Item not assigned to the named Sprint or Release fails the operation (FR-SPR-026, FR-REL-023). Rejected: accepting it unchanged.
+- OQ-114.5: the refusal of a bulk operation names every failing Work Item and its reason (FR-SPR-027, FR-REL-024). Rejected: naming the first only.
+- OQ-114.6: millisecond precision covers Work Item `starteddt` and `closeddt` and audit `createddt` only; no Sprint state date-time is added and `releaseddt` stays a calendar date (FR-PLT-009, FR-WI-026). Rejected: adding Sprint activation and close date-times; making `releaseddt` a date-time.
+- OQ-114.7: the WEBSITE keeps the format of FR-PLT-008; only the WEB API and the CLI return milliseconds (FR-PLT-009). Rejected: showing milliseconds on the WEBSITE.
+- OQ-114.8: the long-text fields also include a tag's `desc`, a user's `photo` and the card order of a board column (FR-AUD-019). Rejected: only the fields named in the decision.
+- OQ-114.9: the audit entry of a card move records the board column besides the changed tags and `closeddt` (FR-AUD-021). Rejected: tags and `closeddt` only.
+- OQ-114.10: the parent filter stays in the functional specification (FR-VIEW-029). Rejected: leaving it to the technical specification.
 
 ## Resolved on 2026-12-04
 
