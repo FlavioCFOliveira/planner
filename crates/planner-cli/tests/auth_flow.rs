@@ -1,6 +1,7 @@
 //! `planner auth …` against a scripted fake server (no planner server, no database): the wire
 //! format of the token endpoint, `/me` and `/me/token`, the stored credentials, refresh and
-//! the authentication hints (cli.md, Login, Credential storage and refresh; rmp #203).
+//! the authentication hints (cli.md, Login, Credential storage and refresh; rmp #203), and the
+//! wire format of the commands added for the agent runs' findings F1–F8 (rmp #208).
 //!
 //! Linux only (FR-CLI-007): `XDG_CONFIG_HOME` isolates the configuration and a fake `xdg-open`
 //! script records the browser URL.
@@ -818,4 +819,146 @@ fn closed_stdout_pipe_exits_quietly() {
         );
         assert_eq!(out.status.code(), Some(0), "{args:?}");
     }
+}
+
+/// rmp #208: the requests of the F1–F8 commands on the wire, and their outputs passed through
+/// unchanged: the moved Work Item on stdout, a bulk refusal with its `failures` and an ambiguous
+/// move with its `columns` on stderr (cli.md, Output; web-api.md W10–W13).
+#[test]
+fn f1_f8_commands_on_the_wire() {
+    let fake = Fake::start();
+    let sandbox = Sandbox::new(fake.url());
+    let env = [
+        ("PLANNER_TOKEN", SETUP),
+        ("PLANNER_DEVICE_ID", SETUP_DEVICE),
+    ];
+
+    let page = json!({"items": [], "next": null});
+    fake.push(200, &page);
+    let out = sandbox.run(
+        &[
+            "wi",
+            "list",
+            "--project",
+            "p1",
+            "--kind",
+            "task",
+            "--kind",
+            "defect",
+            "--title",
+            "login form",
+            "--state",
+            "closed",
+        ],
+        &env,
+    );
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(json_line(&out.stdout), page);
+    let seen = fake.take();
+    assert_eq!(seen[0].method, "GET");
+    assert_eq!(
+        seen[0].target,
+        "/api/v1/projects/p1/workitems?kind=task&kind=defect&title=login+form&state=closed\
+         &limit=50&order=asc"
+    );
+
+    let done = json!({"changed": [5], "unchanged": [4]});
+    fake.push(200, &done);
+    let out = sandbox.run(
+        &[
+            "sprint",
+            "assign",
+            "--project",
+            "p1",
+            "2",
+            "--wi",
+            "4",
+            "--wi",
+            "5",
+        ],
+        &env,
+    );
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(json_line(&out.stdout), done);
+    let seen = fake.take();
+    assert_eq!(
+        (seen[0].method.as_str(), seen[0].target.as_str()),
+        ("POST", "/api/v1/projects/p1/sprints/2/assign")
+    );
+    assert_eq!(seen[0].headers["content-type"], "application/json");
+    assert_eq!(
+        serde_json::from_str::<Value>(&seen[0].body).unwrap(),
+        json!({"wiids": [4, 5]})
+    );
+
+    let refused = json!({
+        "title": "Conflict", "status": 409, "detail": "x", "code": "REL_BULK_REFUSED",
+        "requirement": "FR-REL-024",
+        "failures": [{"wiid": 9, "code": "REL_NOT_ASSIGNED", "requirement": "FR-REL-023"}],
+    });
+    fake.push(409, &refused);
+    let out = sandbox.run(
+        &["release", "unassign", "--project", "p1", "3", "--wi", "9"],
+        &env,
+    );
+    assert_eq!(out.status.code(), Some(6));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "");
+    assert_eq!(json_line(&out.stderr), refused);
+    let seen = fake.take();
+    assert_eq!(seen[0].target, "/api/v1/projects/p1/releases/3/unassign");
+    assert_eq!(
+        serde_json::from_str::<Value>(&seen[0].body).unwrap(),
+        json!({"wiids": [9]})
+    );
+
+    let moved = json!({"id": 9, "kind": "task", "closeddt": "2026-12-07T10:11:12.345Z",
+                       "tags": [], "blocked_by": [], "blocks": []});
+    fake.push(200, &moved);
+    let out = sandbox.run(
+        &[
+            "board",
+            "move",
+            "--project",
+            "p1",
+            "1",
+            "--wi",
+            "9",
+            "--to",
+            "3",
+        ],
+        &env,
+    );
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(json_line(&out.stdout), moved);
+    let seen = fake.take();
+    assert_eq!(seen[0].target, "/api/v1/projects/p1/boards/1/moves");
+    assert_eq!(
+        serde_json::from_str::<Value>(&seen[0].body).unwrap(),
+        json!({"wiid": 9, "to": 3})
+    );
+
+    let ambiguous = json!({
+        "title": "Conflict", "status": 409, "detail": "x", "code": "KBN_SOURCE_AMBIGUOUS",
+        "requirement": "FR-KBN-030",
+        "columns": [{"id": 2, "kind": "tag", "tag": {"id": 7, "name": "doing", "value": null,
+                     "color": null, "desc": null}}],
+    });
+    fake.push(409, &ambiguous);
+    let out = sandbox.run(
+        &[
+            "board",
+            "move",
+            "--project",
+            "p1",
+            "1",
+            "--wi",
+            "9",
+            "--to",
+            "3",
+        ],
+        &env,
+    );
+    assert_eq!(out.status.code(), Some(6));
+    assert_eq!(json_line(&out.stderr), ambiguous);
+    assert_eq!(fake.take().len(), 1);
 }
