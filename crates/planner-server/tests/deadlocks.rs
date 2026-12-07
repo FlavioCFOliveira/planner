@@ -42,6 +42,7 @@ mod support;
 mod race_support;
 
 use planner_business_contracts::caller::Caller;
+use planner_business_contracts::dto::BoardSummary;
 use planner_business_contracts::dto::{
     BoardPatch, ColumnOrderInput, NewBoardInput, NewTagInput, NewWorkItemInput,
 };
@@ -50,7 +51,6 @@ use planner_business_contracts::services::boards::IBoardService;
 use planner_business_contracts::services::registry::IServices;
 use planner_business_contracts::services::tags::ITagService;
 use planner_business_contracts::services::work_items::IWorkItemService;
-use planner_domain::entities::Board;
 use planner_domain::enums::BoardColumnKind;
 use planner_domain::values::ProjectName;
 use race_support::{
@@ -126,7 +126,7 @@ impl World {
             .get()
     }
 
-    async fn board(&self, name: &str, tags: &[u16]) -> Board {
+    async fn board(&self, name: &str, tags: &[u16]) -> BoardSummary {
         let input = NewBoardInput {
             name: Some(name.to_owned()),
             tags: tags.to_vec(),
@@ -271,7 +271,7 @@ async fn two_reorders_of_one_board() {
     let world = World::start().await;
     let board = world.board("order", &[]).await;
     let open = board
-        .columns()
+        .columns
         .iter()
         .find(|c| c.kind == BoardColumnKind::Open)
         .map(|c| c.id.get())

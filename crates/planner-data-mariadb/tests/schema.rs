@@ -87,6 +87,7 @@ const TESTED: &[&str] = &[
     "ck_auth_codes_token",
     "fk_sessions_user",
     "ck_sessions_seen",
+    "ck_audit_log_changes",
     "ck_audit_log_deviceid",
     // project
     "ck_project_settings_single",
@@ -613,11 +614,13 @@ async fn central_schema_after_migration_2_equals_the_spec() {
 
 #[tokio::test]
 async fn project_catalogue_ddl_equals_the_spec() {
+    // The tables project migration 2 alters (`work_items`, `audit_log`) are checked against a
+    // provisioned database by `project_schema_after_migration_2_equals_the_spec`.
     assert_catalogue_matches(
         "## Project database `planner_<project>`",
         PROJECT_CATALOGUE,
         &["schema_version"],
-        true,
+        false,
     );
     let doc = sql_block("## Project database `planner_<project>`")
         .split(';')
@@ -628,6 +631,71 @@ async fn project_catalogue_ddl_equals_the_spec() {
     let code =
         normalise(&create_database_statement(&project)).replace("planner_p", "planner_<project>");
     assert_eq!(code, doc, "CREATE DATABASE of a project (D3)");
+}
+
+/// D30, D31: a project database built by provisioning (migration 1, then migration 2) has the
+/// tables of the spec's project block, each with the `SHOW CREATE TABLE` the spec's DDL gives in
+/// a scratch database (the `AUTO_INCREMENT` counter aside): the spec's DDL is the schema after
+/// migration 2 (database-schema.md, Project migration 2).
+#[tokio::test]
+async fn project_schema_after_migration_2_equals_the_spec() {
+    let mut conn = project("projsrc").await;
+    exec(
+        &mut conn,
+        "CREATE DATABASE planner_projref CHARACTER SET utf8mb4 COLLATE utf8mb4_nopad_bin",
+    )
+    .await;
+    exec(&mut conn, "USE planner_projref").await;
+    let block = sql_block("## Project database `planner_<project>`");
+    let mut spec_tables = Vec::new();
+    for statement in block.split(';') {
+        if let Some(table) = table_name(&normalise(statement)) {
+            spec_tables.push(table.to_owned());
+            exec(&mut conn, statement).await;
+        }
+    }
+    let live: BTreeSet<String> = pairs(
+        &mut conn,
+        "SELECT TABLE_NAME, '' FROM information_schema.TABLES WHERE TABLE_SCHEMA = 'planner_projsrc' \
+         AND TABLE_NAME <> 'schema_migrations'",
+    )
+    .await
+    .into_iter()
+    .map(|(table, _)| table)
+    .collect();
+    let spec: BTreeSet<String> = spec_tables.iter().cloned().collect();
+    assert_eq!(live, spec, "the project tables");
+    let without_counter = |ddl: String| -> String {
+        ddl.split(' ')
+            .filter(|word| !word.starts_with("AUTO_INCREMENT="))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    for table in &spec_tables {
+        let show = |database: &str| format!("SHOW CREATE TABLE {database}.{table}");
+        let expected: Vec<(String, String)> = pairs(&mut conn, &show("planner_projref"))
+            .await
+            .into_iter()
+            .map(|(name, ddl)| {
+                (
+                    name,
+                    without_counter(ddl).replace("planner_projref", "<self>"),
+                )
+            })
+            .collect();
+        let actual: Vec<(String, String)> = pairs(&mut conn, &show("planner_projsrc"))
+            .await
+            .into_iter()
+            .map(|(name, ddl)| {
+                (
+                    name,
+                    without_counter(ddl).replace("planner_projsrc", "<self>"),
+                )
+            })
+            .collect();
+        assert_eq!(actual, expected, "planner_projsrc.{table}");
+    }
+    exec(&mut conn, "DROP DATABASE planner_projref").await;
 }
 
 /// The bookkeeping tables the migrator creates (D26) are those of the spec: the spec's DDL run in
@@ -1472,6 +1540,33 @@ async fn assert_audit_deviceid(conn: &mut MySqlConnection, entity: &str) {
 #[tokio::test]
 async fn ck_audit_log_deviceid_central() {
     assert_audit_deviceid(&mut central().await, "user").await;
+}
+
+/// `ck_audit_log_changes` (D31) on the `audit_log` of `conn`'s database: NULL and a JSON array
+/// pass, text that is not JSON is refused.
+async fn assert_audit_changes(conn: &mut MySqlConnection, entity: &str) {
+    let insert = |changes: &str| {
+        format!(
+            "INSERT INTO audit_log (createddt, user_id, deviceid, action, entity, entityid, \
+             changes) VALUES ('2026-01-01 00:00:00.250', 1, 'GUI', 'modify', '{entity}', 1, \
+             {changes})"
+        )
+    };
+    exec(conn, &insert("NULL")).await;
+    exec(conn, &insert(r#"'[{"field":"desc"}]'"#)).await;
+    for changes in ["''", "'['", "'{\"field\"'", "'not json'"] {
+        check(conn, &insert(changes), "ck_audit_log_changes").await;
+    }
+}
+
+#[tokio::test]
+async fn ck_audit_log_changes_central() {
+    assert_audit_changes(&mut central().await, "user").await;
+}
+
+#[tokio::test]
+async fn ck_audit_log_changes_project() {
+    assert_audit_changes(&mut project("ck_audit_changes").await, "workitem").await;
 }
 
 // ---------------------------------------------------------------------------------------------

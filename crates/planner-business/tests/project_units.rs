@@ -49,7 +49,11 @@ use support::*;
 // =============================================================================================
 
 impl Proj {
-    async fn board(&self, name: &str, tags: Vec<u16>) -> planner_domain::entities::Board {
+    async fn board(
+        &self,
+        name: &str,
+        tags: Vec<u16>,
+    ) -> planner_business_contracts::dto::BoardSummary {
         self.w
             .boards_unit()
             .create_board(
@@ -137,13 +141,18 @@ impl Proj {
     }
 }
 
-fn columns(board: &planner_domain::entities::Board) -> Vec<(BoardColumnId, BoardColumnKind)> {
-    board.columns().iter().map(|c| (c.id, c.kind)).collect()
+fn columns(
+    board: &planner_business_contracts::dto::BoardSummary,
+) -> Vec<(BoardColumnId, BoardColumnKind)> {
+    board.columns.iter().map(|c| (c.id, c.kind)).collect()
 }
 
-fn col(board: &planner_domain::entities::Board, kind: BoardColumnKind) -> BoardColumnId {
+fn col(
+    board: &planner_business_contracts::dto::BoardSummary,
+    kind: BoardColumnKind,
+) -> BoardColumnId {
     board
-        .columns()
+        .columns
         .iter()
         .find(|c| c.kind == kind)
         .expect("column")
@@ -566,6 +575,7 @@ async fn fr_tag_006_tag_apply_remove_and_list_filters() {
                 release: None,
                 parent: None,
                 page: PageInput::default(),
+                ..WorkItemListInput::default()
             },
         )
         .await
@@ -674,7 +684,7 @@ async fn fr_cmt_comment_lifecycle_rights_flags_and_entries() {
         .iter()
         .find(|e| e.entity() == ProjectAuditEntity::Comment && e.action() == AuditAction::Modify)
         .expect("modify");
-    assert_eq!(modify.createddt(), at("2026-06-15T12:00:00"));
+    assert_eq!(modify.createddt(), at_ms("2026-06-15T12:00:00"));
 }
 
 #[tokio::test]
@@ -850,7 +860,7 @@ async fn fr_aud_014_tag_edit_and_delete_entries_with_card_maintenance() {
             .board_configuration(&p.owner_c(), p.name, board.id.get())
             .await
             .expect("conf");
-    assert_eq!(conf.columns().len(), 2);
+    assert_eq!(conf.columns.len(), 2);
     assert_eq!(p.column(board.id.get(), open).await, vec![task]);
 }
 

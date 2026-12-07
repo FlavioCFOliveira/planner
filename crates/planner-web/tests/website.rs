@@ -3304,3 +3304,95 @@ async fn fr_auth_057_the_result_page_names_the_device() {
     }
     assert_no_operation(&app.services, "result page");
 }
+
+// ---------------------------------------------------------------------------------------------
+// TOQ-050: the stored start date-time of the Work Item edit form (FR-WI-026, FR-AUD-017)
+// ---------------------------------------------------------------------------------------------
+
+/// The `starteddt` member the business layer receives for a Work Item edit form `body`.
+async fn starteddt_sent(body: &str) -> (StatusCode, Option<Option<String>>) {
+    let app = App::scripted();
+    let response = app
+        .send(
+            Req::new(Method::PATCH, "/projects/demo/workitems/10")
+                .web_write()
+                .form(body),
+        )
+        .await;
+    let calls = app.services.work_items().update_work_item.calls();
+    (
+        response.status,
+        calls.first().and_then(|c| c.3.starteddt.clone()),
+    )
+}
+
+#[tokio::test]
+async fn toq_050_an_unchanged_start_keeps_its_milliseconds() {
+    // The control edits seconds: submitted equal to the stored value truncated to the second,
+    // the stored value is sent, so nothing changes.
+    let (status, sent) = starteddt_sent(
+        "title=T&starteddt=2026-12-07T09%3A00%3A00&starteddt_stored=2026-12-07T09%3A00%3A00.250Z",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(sent, Some(Some("2026-12-07T09:00:00.250Z".to_owned())));
+}
+
+#[tokio::test]
+async fn toq_050_a_changed_second_sends_the_submitted_value() {
+    let (status, sent) = starteddt_sent(
+        "title=T&starteddt=2026-12-07T09%3A00%3A01&starteddt_stored=2026-12-07T09%3A00%3A00.250Z",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(sent, Some(Some("2026-12-07T09:00:01".to_owned())));
+    // A cleared control clears the start date-time.
+    let (_, sent) =
+        starteddt_sent("title=T&starteddt=&starteddt_stored=2026-12-07T09%3A00%3A00.250Z").await;
+    assert_eq!(sent, Some(Some(String::new())));
+    // An empty stored value (no start date-time stored) leaves the submitted value as is.
+    let (_, sent) =
+        starteddt_sent("title=T&starteddt=2026-12-07T09%3A00%3A00&starteddt_stored=").await;
+    assert_eq!(sent, Some(Some("2026-12-07T09:00:00".to_owned())));
+}
+
+#[tokio::test]
+async fn toq_050_a_stored_value_outside_the_w15_form_is_refused_before_the_business_layer() {
+    for stored in [
+        "2026-12-07T09%3A00%3A00Z",
+        "2026-12-07T09%3A00%3A00.25Z",
+        "junk",
+    ] {
+        let app = App::scripted();
+        let response = app
+            .send(
+                Req::new(Method::PATCH, "/projects/demo/workitems/10")
+                    .web_write()
+                    .form(format!(
+                        "title=T&starteddt=2026-12-07T09%3A00%3A00&starteddt_stored={stored}"
+                    )),
+            )
+            .await;
+        assert_eq!(response.status, StatusCode::BAD_REQUEST, "{stored}");
+        assert_no_operation(&app.services, stored);
+    }
+}
+
+#[tokio::test]
+async fn fr_kbn_028_the_website_move_keeps_204() {
+    let app = App::scripted();
+    let response = app
+        .send(
+            Req::new(Method::POST, "/projects/demo/boards/1/moves")
+                .web_write()
+                .form("wiid=10&from=1&to=2"),
+        )
+        .await;
+    assert_eq!(
+        response.status,
+        StatusCode::NO_CONTENT,
+        "{}",
+        response.text()
+    );
+    assert!(response.body.is_empty());
+}

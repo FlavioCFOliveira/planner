@@ -284,7 +284,10 @@ async fn uc_cls_001_fr_wi_007_008_fr_cls_007_008_close_and_reopen() {
     let closed = env.close(feature).await.expect("close the feature");
     let after = UtcDateTime::now();
     let closeddt = closed.item.closeddt().expect("closeddt set (FR-WI-007)");
-    assert!(within(closeddt, before, after), "{closeddt:?}");
+    assert!(
+        within(closeddt.to_whole_seconds(), before, after),
+        "{closeddt:?}"
+    );
     let entries = env.audit_after(since).await;
     assert_eq!(keys(&entries), [("modify", "workitem", feature)]);
     assert_eq!(entries[0].deviceid, "GUI");
@@ -882,7 +885,8 @@ async fn fr_wi_013_patch_null_versus_omitted_over_http() {
     assert_eq!(body["title"], "renamed");
     assert_eq!(body["planstart"], "2026-02-01");
     assert_eq!(body["planend"], "2026-02-03");
-    assert_eq!(body["starteddt"], "2026-02-01T08:00:00Z");
+    // W15: the FR-PLT-009 date-times carry three fractional digits.
+    assert_eq!(body["starteddt"], "2026-02-01T08:00:00.000Z");
 
     // `null` clears.
     let (status, body) = json(

@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 
 use support_repo::{
     Env, MEDIUMINT_MAX, assert_fk, assert_invalid, assert_other, assert_retryable, assert_unique,
-    create_work_item, database, dt, set_auto_increment,
+    create_work_item, database, dt_ms, set_auto_increment,
 };
 
 fn link(from: WorkItemId, to: WorkItemId) -> Blocking {
@@ -232,7 +232,9 @@ async fn locking_reads_and_transactions() {
         .await
         .expect("get")
         .expect("exists");
-    closed_issue.close(dt(2026, 12, 1, 0, 0, 0)).expect("close");
+    closed_issue
+        .close(dt_ms(2026, 12, 1, (0, 0, 0), 0))
+        .expect("close");
     assert!(items.update(None, &p, &closed_issue).await.expect("update"));
 
     let mut tx = env.begin().await;

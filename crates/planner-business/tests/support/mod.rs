@@ -48,7 +48,7 @@ use planner_domain::enums::{
     AuditAction, PlatformAuditEntity, ProjectAuditEntity, ProjectState, Role, TokenKind,
 };
 use planner_domain::ids::{ProjectId, TokenId, UserId};
-use planner_domain::time::UtcDateTime;
+use planner_domain::time::{UtcDateTime, UtcDateTimeMs};
 use planner_domain::values::{
     CliDeviceId, CredentialHash, IdpSubject, Name200, PhotoKey, ProjectName, SessionIdHash,
 };
@@ -74,8 +74,8 @@ use planner_testkit::fakes::{
 pub struct TestClock(pub ControlledClock);
 
 impl IClock for TestClock {
-    fn now(&self) -> UtcDateTime {
-        self.0.now()
+    fn now(&self) -> UtcDateTimeMs {
+        self.0.now_ms()
     }
 }
 
@@ -83,6 +83,12 @@ impl IClock for TestClock {
 pub fn at(text: &str) -> UtcDateTime {
     planner_business::internal::input::parse_date_time(text)
         .unwrap_or_else(|| panic!("bad date-time {text}"))
+}
+
+/// `YYYY-MM-DDTHH:MM:SS` as a millisecond instant (no fraction): the form of the audit
+/// `createddt` and the Work Item state dates (DM8).
+pub fn at_ms(text: &str) -> UtcDateTimeMs {
+    UtcDateTimeMs::from_millis(at(text).get()).expect("a whole-second instant")
 }
 
 /// The instant every test starts at.

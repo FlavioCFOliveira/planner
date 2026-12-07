@@ -12,17 +12,30 @@ use planner_data::page::{LockMode, Order, PageRequest};
 use planner_data::repositories::{IProjectAuditLogRepository, ProjectAuditLogFilter};
 use planner_data_mariadb::repositories::project::ProjectAuditLogRepository;
 use planner_data_mariadb::validation::{RULE_DATE_RANGE, RULE_LIMIT};
-use planner_domain::entities::{AuditEntry, NewAuditEntry};
+use planner_domain::entities::{AuditChange, AuditEntry, NewAuditEntry};
 use planner_domain::enums::{AuditAction, ProjectAuditEntity};
-use planner_domain::ids::{AuditEntryId, UserId};
-use planner_domain::time::UtcDateTime;
+use planner_domain::ids::{AuditEntryId, BoardColumnId, UserId};
+use planner_domain::time::UtcDateTimeMs;
 use planner_domain::values::DeviceId;
 use support_repo::{
-    Env, MEDIUMINT_MAX, assert_invalid, assert_other, database, dt, set_auto_increment,
+    Env, MEDIUMINT_MAX, assert_invalid, assert_other, database, dt_ms, set_auto_increment,
 };
 
+/// The `changes` every test entry records: one name-only field of each entity used here.
+fn changes(entity: ProjectAuditEntity) -> Vec<AuditChange> {
+    match entity {
+        ProjectAuditEntity::Comment => vec![AuditChange::name_only("text")],
+        ProjectAuditEntity::Board => vec![AuditChange::card_order(BoardColumnId::new(3))],
+        ProjectAuditEntity::Sprint => vec![AuditChange::name_only("goal")],
+        ProjectAuditEntity::WorkItem
+        | ProjectAuditEntity::Tag
+        | ProjectAuditEntity::Release
+        | ProjectAuditEntity::Project => vec![AuditChange::name_only("desc")],
+    }
+}
+
 fn entry(
-    at: UtcDateTime,
+    at: UtcDateTimeMs,
     device: &str,
     entity: ProjectAuditEntity,
     entityid: u32,
@@ -34,7 +47,9 @@ fn entry(
         AuditAction::Modify,
         entity,
         entityid,
+        Some(changes(entity)),
     )
+    .expect("modify entry with changes")
 }
 
 fn id(n: u32) -> AuditEntryId {
@@ -57,7 +72,8 @@ fn page(after: Option<AuditEntryId>, limit: u16, order: Order) -> PageRequest<Au
 async fn create_create_many_read_and_pages() {
     let (env, p) = Env::project().await;
     let repo = ProjectAuditLogRepository::new(env.pool.clone());
-    let at = dt(2026, 11, 30, 9, 30, 0);
+    // Milliseconds are stored and read back (FR-AUD-020, D30).
+    let at = dt_ms(2026, 11, 30, (9, 30, 0), 120);
     let cli = "ABCDEFGHIJKLMNOPQRSTUVWX";
     let filter = ProjectAuditLogFilter {};
 
@@ -72,6 +88,10 @@ async fn create_create_many_read_and_pages() {
         .expect("get")
         .expect("exists");
     assert_eq!(got.createddt(), at);
+    assert_eq!(
+        got.changes(),
+        Some(changes(ProjectAuditEntity::WorkItem).as_slice())
+    );
     assert_eq!(got.user(), UserId::new(MEDIUMINT_MAX).expect("in range"));
     assert_eq!(got.deviceid().as_str(), "GUI");
     assert_eq!(got.action(), AuditAction::Modify);
@@ -103,13 +123,15 @@ async fn create_create_many_read_and_pages() {
                 stored.deviceid(),
                 stored.entity(),
                 stored.entityid(),
-                stored.createddt()
+                stored.createddt(),
+                stored.changes()
             ),
             (
                 expected.deviceid(),
                 expected.entity(),
                 expected.entityid(),
-                at
+                at,
+                expected.changes()
             )
         );
     }
@@ -168,7 +190,7 @@ async fn column_rules_and_full_range_ids() {
         None,
         &p,
         &entry(
-            dt(1000, 1, 1, 0, 0, 0),
+            dt_ms(1000, 1, 1, (0, 0, 0), 0),
             "GUI",
             ProjectAuditEntity::Sprint,
             0,
@@ -180,7 +202,7 @@ async fn column_rules_and_full_range_ids() {
         None,
         &p,
         &entry(
-            dt(9999, 12, 31, 23, 59, 59),
+            dt_ms(9999, 12, 31, (23, 59, 59), 0),
             "GUI",
             ProjectAuditEntity::Release,
             0,
@@ -189,7 +211,7 @@ async fn column_rules_and_full_range_ids() {
     .await
     .expect("upper bound");
     let early = entry(
-        dt(999, 12, 31, 23, 59, 59),
+        dt_ms(999, 12, 31, (23, 59, 59), 0),
         "GUI",
         ProjectAuditEntity::Sprint,
         0,
@@ -203,7 +225,7 @@ async fn column_rules_and_full_range_ids() {
         );
         let batch = [
             entry(
-                dt(2026, 1, 1, 0, 0, 0),
+                dt_ms(2026, 1, 1, (0, 0, 0), 0),
                 "GUI",
                 ProjectAuditEntity::Sprint,
                 0,
@@ -240,7 +262,12 @@ async fn column_rules_and_full_range_ids() {
         .create(
             None,
             &p,
-            &entry(dt(2026, 1, 1, 0, 0, 0), "GUI", ProjectAuditEntity::Tag, 1),
+            &entry(
+                dt_ms(2026, 1, 1, (0, 0, 0), 0),
+                "GUI",
+                ProjectAuditEntity::Tag,
+                1,
+            ),
         )
         .await
         .expect("create");

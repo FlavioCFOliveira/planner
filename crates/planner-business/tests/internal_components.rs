@@ -1144,17 +1144,23 @@ fn l5_entries_of_one_operation_share_one_createddt_and_the_session_device_is_gui
     let mut writer = AuditWriter::for_caller(&session(user));
     assert!(writer.is_empty());
     writer.project(AuditAction::Create, ProjectAuditEntity::WorkItem, 1);
-    writer.project(AuditAction::Modify, ProjectAuditEntity::WorkItem, 2);
+    writer.project_modify(
+        ProjectAuditEntity::WorkItem,
+        2,
+        vec![planner_domain::entities::AuditChange::name_only("desc")],
+    );
+    // A `modify` entry whose capture found no change is not written (TOQ-052).
+    writer.project_modify(ProjectAuditEntity::WorkItem, 3, Vec::new());
     writer.central(AuditAction::Create, PlatformAuditEntity::Role, 3);
-    let entries = writer.finish(&clock);
+    let entries = writer.finish(&clock).expect("stamped");
     assert_eq!(entries.project().len(), 2);
     assert_eq!(entries.central().len(), 1);
     for e in entries.project() {
-        assert_eq!(e.createddt(), at(T0));
+        assert_eq!(e.createddt(), at_ms(T0));
         assert_eq!(e.user(), user);
         assert_eq!(e.deviceid(), &DeviceId::Gui);
     }
-    assert_eq!(entries.central()[0].createddt(), at(T0));
+    assert_eq!(entries.central()[0].createddt(), at_ms(T0));
     assert_eq!(entries.central()[0].deviceid(), &DeviceId::Gui);
 }
 
@@ -1168,10 +1174,12 @@ fn br_auth_001_token_entries_carry_the_token_device() {
     );
     let mut writer = AuditWriter::for_caller(&caller);
     writer.project(AuditAction::Delete, ProjectAuditEntity::Tag, 9);
-    let entries = writer.finish_at(at("2026-06-15T11:00:00"));
+    let entries = writer
+        .finish_at(at_ms("2026-06-15T11:00:00"))
+        .expect("stamped");
     let e = &entries.project()[0];
     assert_eq!(e.deviceid(), &DeviceId::Device(device("laptop-1")));
-    assert_eq!(e.createddt(), at("2026-06-15T11:00:00"));
+    assert_eq!(e.createddt(), at_ms("2026-06-15T11:00:00"));
 }
 
 #[tokio::test]
@@ -1186,7 +1194,7 @@ async fn l5_a_project_operation_writes_its_entries_with_the_clock_instant() {
     assert_eq!(log.len(), 4);
     assert!(
         log.iter()
-            .all(|e| e.createddt() == at("2026-06-15T12:34:56"))
+            .all(|e| e.createddt() == at_ms("2026-06-15T12:34:56"))
     );
     assert!(log.iter().all(|e| e.deviceid() == &DeviceId::Gui));
 }

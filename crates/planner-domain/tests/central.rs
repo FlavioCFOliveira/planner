@@ -2,9 +2,9 @@
 //! `Session` and `AuditEntry` (testing.md T1; domain-model.md Entities — central database).
 
 use planner_domain::entities::{
-    AuditEntry, AuthCode, EntityError, IDP_PROFILE_MAX_CHARS, NewAuditEntry, NewAuthCode,
-    NewProject, NewProjectRole, NewRefreshCredential, NewToken, NewUser, Project, ProjectRole,
-    RefreshCredential, Session, Token, User,
+    AuditChange, AuditEntry, AuditValue, AuthCode, EntityError, IDP_PROFILE_MAX_CHARS,
+    NewAuditEntry, NewAuthCode, NewProject, NewProjectRole, NewRefreshCredential, NewToken,
+    NewUser, Project, ProjectRole, RefreshCredential, Session, Token, User,
 };
 use planner_domain::enums::{
     AuditAction, PlatformAuditEntity, ProjectAuditEntity, ProjectState, Role, TokenKind,
@@ -12,7 +12,7 @@ use planner_domain::enums::{
 use planner_domain::ids::{
     AuditEntryId, ProjectId, ProjectRoleId, RefreshCredentialId, TokenId, UserId,
 };
-use planner_domain::time::UtcDateTime;
+use planner_domain::time::{UtcDateTime, UtcDateTimeMs};
 use planner_domain::values::{
     CliDeviceId, CredentialHash, DeviceId, Email, IdpSubject, Name64, Name200, PhotoKey,
     PkceChallenge, ProjectName, RedirectTarget, SessionIdHash,
@@ -541,21 +541,107 @@ fn la8_session_restore_keeps_every_field() {
 // AuditEntry (FR-AUD-002, FR-AUD-005, FR-AUD-006, FR-AUD-007)
 // ------------------------------------------------------------------------------------------
 
+fn noon_ms() -> UtcDateTimeMs {
+    UtcDateTimeMs::from_millis(noon().get()).unwrap()
+}
+
+fn title_change() -> Vec<AuditChange> {
+    vec![AuditChange::values(
+        "title",
+        AuditValue::Text("Old".to_owned()),
+        AuditValue::Text("New".to_owned()),
+    )]
+}
+
 #[test]
 fn fr_aud_002_fr_aud_005_new_project_audit_entry_keeps_its_fields() {
     let entry = NewAuditEntry::new(
-        noon(),
+        noon_ms(),
         user_id(1),
         DeviceId::Gui,
         AuditAction::Modify,
         ProjectAuditEntity::WorkItem,
         u32::MAX,
-    );
-    assert_eq!((entry.createddt(), entry.user()), (noon(), user_id(1)));
+        Some(title_change()),
+    )
+    .unwrap();
+    assert_eq!((entry.createddt(), entry.user()), (noon_ms(), user_id(1)));
     assert_eq!(entry.deviceid(), &DeviceId::Gui);
     assert_eq!(
         (entry.action(), entry.entity(), entry.entityid()),
         (AuditAction::Modify, ProjectAuditEntity::WorkItem, u32::MAX)
+    );
+    assert_eq!(entry.changes(), Some(title_change().as_slice()));
+}
+
+#[test]
+fn dm9_changes_must_fit_the_action() {
+    let new = |action, changes| {
+        NewAuditEntry::new(
+            noon_ms(),
+            user_id(1),
+            DeviceId::Gui,
+            action,
+            ProjectAuditEntity::Tag,
+            3,
+            changes,
+        )
+    };
+    assert!(new(AuditAction::Create, None).is_ok());
+    assert!(new(AuditAction::Delete, None).is_ok());
+    for (action, changes) in [
+        (AuditAction::Create, Some(title_change())),
+        (AuditAction::Delete, Some(title_change())),
+        (AuditAction::Modify, None),
+        (AuditAction::Modify, Some(Vec::new())),
+    ] {
+        assert_eq!(
+            new(action, changes).unwrap_err(),
+            EntityError::AuditChangesMismatch
+        );
+    }
+}
+
+#[test]
+fn fr_aud_019_long_text_fields_are_name_only_in_the_field_tables() {
+    use planner_domain::entities::{AuditEntity, AuditFieldKind};
+    let name_only = |fields: &[planner_domain::entities::AuditField]| {
+        fields
+            .iter()
+            .filter(|f| f.kind == AuditFieldKind::NameOnly)
+            .map(|f| f.name)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        name_only(ProjectAuditEntity::WorkItem.audit_fields()),
+        ["desc"]
+    );
+    assert_eq!(
+        name_only(ProjectAuditEntity::Comment.audit_fields()),
+        ["text"]
+    );
+    assert_eq!(name_only(ProjectAuditEntity::Tag.audit_fields()), ["desc"]);
+    assert_eq!(
+        name_only(ProjectAuditEntity::Sprint.audit_fields()),
+        ["goal"]
+    );
+    assert_eq!(
+        name_only(ProjectAuditEntity::Release.audit_fields()),
+        ["desc"]
+    );
+    assert_eq!(
+        name_only(ProjectAuditEntity::Project.audit_fields()),
+        ["desc"]
+    );
+    assert_eq!(
+        name_only(PlatformAuditEntity::User.audit_fields()),
+        ["photo"]
+    );
+    assert_eq!(
+        ProjectAuditEntity::Board
+            .audit_field("card_order")
+            .map(|f| f.kind),
+        Some(AuditFieldKind::CardOrder)
     );
 }
 
@@ -564,20 +650,22 @@ fn fr_aud_007_platform_audit_entry_restore_keeps_its_fields() {
     let device = DeviceId::Device(device());
     let entry = AuditEntry::restore(
         AuditEntryId::new(5),
-        noon(),
+        noon_ms(),
         user_id(2),
         device.clone(),
         AuditAction::Delete,
         PlatformAuditEntity::Token,
         8,
+        None,
     );
     assert_eq!(entry.id, AuditEntryId::new(5));
     assert_eq!(
         (entry.createddt(), entry.user(), entry.deviceid()),
-        (noon(), user_id(2), &device)
+        (noon_ms(), user_id(2), &device)
     );
     assert_eq!(
         (entry.action(), entry.entity(), entry.entityid()),
         (AuditAction::Delete, PlatformAuditEntity::Token, 8)
     );
+    assert_eq!(entry.changes(), None);
 }

@@ -69,6 +69,7 @@ use planner_data::migrator::{
 use planner_data::photo_store::{IPhotoStore, PhotoFile, PhotoFileName};
 use planner_data_fs::photo_store::PhotoStore;
 use planner_data_mariadb::backend::{DataSource, MariaDb};
+use planner_data_mariadb::catalogue::{CENTRAL_SCHEMA_VERSION, PROJECT_SCHEMA_VERSION};
 use planner_data_mariadb::config::{DbAccount, MariaDbConfig, SslMode};
 use planner_data_mariadb::guard::InstanceGuard;
 use planner_data_mariadb::migrator::SchemaMigrator;
@@ -702,19 +703,19 @@ async fn d22_newer_schema_refused_with_migration_refused() {
     instance.stop().await;
     wait_instance_lock_free(&db).await;
 
-    // The central catalogue expects version 2 (migration 2 `cli_login`), a project database 1.
+    // Each catalogue expects its last migration's number (D23).
     for (database, newer, restore, expected) in [
         (
             "planner",
             "UPDATE planner.schema_version SET version = version + 1",
             "UPDATE planner.schema_version SET version = version - 1",
-            2,
+            CENTRAL_SCHEMA_VERSION,
         ),
         (
             "planner_alpha",
             "UPDATE planner_alpha.schema_version SET version = version + 1",
             "UPDATE planner_alpha.schema_version SET version = version - 1",
-            1,
+            PROJECT_SCHEMA_VERSION,
         ),
     ] {
         root_execute(&db, &[newer]).await;
@@ -780,7 +781,7 @@ async fn d25_backup_assumed_before_first_migration_and_absent_when_nothing_pendi
     assert_eq!(plan["database"], "planner");
     assert_eq!(plan["version"], 0);
     assert_eq!(plan["step"], 0);
-    assert_eq!(plan["expected_version"], 2);
+    assert_eq!(plan["expected_version"], CENTRAL_SCHEMA_VERSION);
     let pending = plan["pending"].as_str().expect("pending").to_owned();
     assert!(pending.starts_with("1 "), "{plan}");
     let backup = &log[backup];
@@ -804,8 +805,11 @@ async fn d25_backup_assumed_before_first_migration_and_absent_when_nothing_pendi
         .map(|line| line["fields"]["database"].as_str().unwrap_or_default())
         .collect();
     assert_eq!(databases, ["planner", "planner_alpha"], "{lines:#?}");
-    // The central database is at version 2 (migration 2 `cli_login`), a project database 1.
-    for (plan, version) in plans.iter().zip([2, 1]) {
+    // Each database is at its catalogue's expected version (D23).
+    for (plan, version) in plans
+        .iter()
+        .zip([CENTRAL_SCHEMA_VERSION, PROJECT_SCHEMA_VERSION])
+    {
         assert_eq!(plan["fields"]["pending"], "", "{plan}");
         assert_eq!(plan["fields"]["version"], version, "{plan}");
     }
@@ -858,7 +862,7 @@ async fn d22_migration_failed_logged_with_every_field_and_non_zero_exit() {
     assert_eq!(f["database"], "planner");
     assert_eq!(f["app_version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(f["from_version"], 0);
-    assert_eq!(f["target_version"], 2);
+    assert_eq!(f["target_version"], CENTRAL_SCHEMA_VERSION);
     assert_eq!(f["migration"], 1);
     assert!(
         f["migration_name"].as_str().is_some_and(|s| !s.is_empty()),
@@ -935,11 +939,20 @@ async fn d22_migration_failed_logged_with_every_field_and_non_zero_exit() {
     let instance = Instance::start_with(&db, photos.path(), |_| {}, Some(&resumed)).await;
     instance.stop().await;
     let lines = resumed.lines();
-    // Migration 1 resumes (attempt 2), then migration 2 runs (attempt 1).
+    // Migration 1 resumes (attempt 2), then every later migration runs (attempt 1).
     let started = events(&lines, "migration_started");
-    assert_eq!(started.len(), 2, "{lines:#?}");
+    assert_eq!(
+        started.len(),
+        usize::from(CENTRAL_SCHEMA_VERSION),
+        "{lines:#?}"
+    );
     assert_eq!(started[0]["fields"]["attempt"], 2);
-    assert_eq!(started[1]["fields"]["attempt"], 1);
+    assert!(
+        started[1..]
+            .iter()
+            .all(|line| line["fields"]["attempt"] == 1),
+        "{lines:#?}"
+    );
     let mut root = RootSql::connect(&db).await;
     let history = root
         .rows(
@@ -954,7 +967,13 @@ async fn d22_migration_failed_logged_with_every_field_and_non_zero_exit() {
     let version = root
         .rows("SELECT CAST(version AS CHAR), CAST(step AS CHAR) FROM planner.schema_version")
         .await;
-    assert_eq!(version, [vec![Some("2".to_owned()), Some("0".to_owned())]]);
+    assert_eq!(
+        version,
+        [vec![
+            Some(CENTRAL_SCHEMA_VERSION.to_string()),
+            Some("0".to_owned())
+        ]]
+    );
     root.close().await;
 }
 

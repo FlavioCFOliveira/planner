@@ -369,56 +369,65 @@ async fn project_run_resumed_after_each_step_ends_at_the_uninterrupted_schema() 
     let central_migrator = migrator(&config);
     setup_central(&central_migrator).await;
     central_migrator.close().await.expect("close");
-    let mut migration = connect(&set, &set.migration).await;
+    let mut migration_account = connect(&set, &set.migration).await;
     let mut root = root(&set).await;
 
-    project_at_version_zero(&mut migration, "reference").await;
+    project_at_version_zero(&mut migration_account, "reference").await;
     let reference_target = SchemaTarget::Project(project("reference"));
     let reference_migrator = migrator(&config);
     migrate_from(&reference_migrator, &reference_target, 0).await;
     reference_migrator.close().await.expect("close");
     let reference = schema_dump(&mut root, "planner_reference", &set.runtime.user).await;
 
-    let steps = u16::try_from(PROJECT_CATALOGUE[0].steps.len()).expect("fits");
-    let dml = project_dml_step();
-    for k in 0..=steps {
-        let variants: &[bool] = if k < steps && k != dml {
-            &[false, true]
-        } else {
-            &[false]
-        };
-        for &statement_ran in variants {
-            let name = format!("r{k}_{}", u8::from(statement_ran));
-            let target = SchemaTarget::Project(project(&name));
-            project_at_version_zero(&mut migration, &name).await;
-            let first = migrator(&config);
-            run_steps(&first, &target, 1, 0, k).await;
-            first.close().await.expect("close");
-            if statement_ran {
-                run_statement_only(&set, &target, &PROJECT_CATALOGUE[0].steps[usize::from(k)])
-                    .await;
+    for migration in PROJECT_CATALOGUE {
+        let number = migration.number;
+        let steps = u16::try_from(migration.steps.len()).expect("fits");
+        for k in 0..=steps {
+            // As the central test: a crash between a DDL, GRANT or REVOKE statement and its
+            // counter update can leave the statement run; a DML step commits with its counter.
+            let crash_leaves_statement =
+                k < steps && !matches!(migration.steps[usize::from(k)], Step::Dml { .. });
+            let variants: &[bool] = if crash_leaves_statement {
+                &[false, true]
+            } else {
+                &[false]
+            };
+            for &statement_ran in variants {
+                let name = format!("r{number}_{k}_{}", u8::from(statement_ran));
+                let target = SchemaTarget::Project(project(&name));
+                project_at_version_zero(&mut migration_account, &name).await;
+                let first = migrator(&config);
+                for earlier in 1..number {
+                    finish_migration(&first, &target, earlier, 0).await;
+                }
+                run_steps(&first, &target, number, 0, k).await;
+                first.close().await.expect("close");
+                if statement_ran {
+                    run_statement_only(&set, &target, &migration.steps[usize::from(k)]).await;
+                }
+
+                let second = migrator(&config);
+                let schema = versioned(&second, &target).await;
+                assert_eq!((schema.version, schema.step), (number - 1, k));
+                finish_migration(&second, &target, number, k).await;
+                let schema = versioned(&second, &target).await;
+                assert_eq!((schema.version, schema.step), (number, 0));
+                migrate_from(&second, &target, number).await;
+                second.close().await.expect("close");
+
+                let database = format!("planner_{name}");
+                assert_eq!(
+                    schema_dump(&mut root, &database, &set.runtime.user).await,
+                    reference,
+                    "migration {number} resumed at step {k} (statement ran: {statement_ran})"
+                );
+                let settings = scalar(
+                    &mut root,
+                    &format!("SELECT COUNT(*) FROM `{database}`.`project_settings` WHERE id = 1"),
+                )
+                .await;
+                assert_eq!(settings, 1, "{database}");
             }
-
-            let second = migrator(&config);
-            let schema = versioned(&second, &target).await;
-            assert_eq!((schema.version, schema.step), (0, k));
-            finish_migration(&second, &target, 1, k).await;
-            let schema = versioned(&second, &target).await;
-            assert_eq!((schema.version, schema.step), (1, 0));
-            second.close().await.expect("close");
-
-            let database = format!("planner_{name}");
-            assert_eq!(
-                schema_dump(&mut root, &database, &set.runtime.user).await,
-                reference,
-                "resumed at step {k} (statement ran: {statement_ran})"
-            );
-            let settings = scalar(
-                &mut root,
-                &format!("SELECT COUNT(*) FROM `{database}`.`project_settings` WHERE id = 1"),
-            )
-            .await;
-            assert_eq!(settings, 1, "{database}");
         }
     }
 }

@@ -17,12 +17,13 @@ pub mod every_template;
 pub mod volume;
 
 use planner_business_contracts::dto::{
-    AdminUserView, AuditEntryView, AuthorizeRequest, BoardCardView, BoardColumnView, BoardView,
-    CallerContext, CommentView, ConsentView, FilterOptions, GanttAxis, GanttHistory, GanttLabel,
-    GanttRelease, GanttRow, GanttSpan, GanttSprint, GanttView, ProfileView, ProjectContext,
-    ProjectMember, ProjectSwitcher, ReadableProject, ReleaseOption, ReleaseView, ResultPage,
-    SprintOption, SprintView, TagOptions, TaskProgress, TokenView, UserCard, UserRef,
-    UserSearchResult, WorkItemDetail, WorkItemTree, WorkItemTreeNode,
+    AdminUserView, AuditEntryView, AuthorizeRequest, BoardCardView, BoardColumnSummary,
+    BoardColumnView, BoardSummary, BoardView, CallerContext, CommentView, ConsentView,
+    FilterOptions, GanttAxis, GanttHistory, GanttLabel, GanttRelease, GanttRow, GanttSpan,
+    GanttSprint, GanttView, ProfileView, ProjectContext, ProjectMember, ProjectSwitcher,
+    ReadableProject, ReleaseOption, ReleaseView, ResultPage, SprintOption, SprintView, TagOptions,
+    TaskProgress, TokenView, UserCard, UserRef, UserSearchResult, WorkItemDetail, WorkItemTree,
+    WorkItemTreeNode,
 };
 use planner_domain::entities::{
     AuditEntry, Board, Comment, ParentRef, ProjectSettings, Release, Sprint, Tag, WorkItem,
@@ -35,7 +36,7 @@ use planner_domain::ids::{
     AuditEntryId, BoardColumnId, BoardId, CommentId, ProjectRoleId, ReleaseId, SprintId, TagId,
     TokenId, UserId, WorkItemId,
 };
-use planner_domain::time::{UtcDate, UtcDateTime};
+use planner_domain::time::{UtcDate, UtcDateTime, UtcDateTimeMs};
 use planner_domain::values::{
     CliDeviceId, Color, DeviceId, LongText, Name200, ProjectName, TagName, TagValue, Title,
 };
@@ -102,6 +103,18 @@ pub fn datetime(year: i32, month: u8, day: u8, hour: u8, minute: u8, second: u8)
     let time = Time::from_hms(hour, minute, second).expect("fixture time");
     UtcDateTime::from_whole_seconds(PrimitiveDateTime::new(date(year, month, day).get(), time))
         .expect("whole seconds")
+}
+
+/// A fixture millisecond date-time (FR-PLT-009): the WEBSITE shows it truncated to the second.
+#[must_use]
+pub fn datetime_ms(
+    (year, month, day): (i32, u8, u8),
+    (hour, minute, second): (u8, u8, u8),
+    millisecond: u16,
+) -> UtcDateTimeMs {
+    let time = Time::from_hms_milli(hour, minute, second, millisecond).expect("fixture time");
+    UtcDateTimeMs::from_millis(PrimitiveDateTime::new(date(year, month, day).get(), time))
+        .expect("milliseconds")
 }
 
 #[must_use]
@@ -175,8 +188,8 @@ pub struct Wi<'a> {
     pub parent: Option<(u32, WorkItemKind)>,
     pub planstart: Option<UtcDate>,
     pub planend: Option<UtcDate>,
-    pub starteddt: Option<UtcDateTime>,
-    pub closeddt: Option<UtcDateTime>,
+    pub starteddt: Option<UtcDateTimeMs>,
+    pub closeddt: Option<UtcDateTimeMs>,
     pub sprint: Option<u16>,
     pub release: Option<u16>,
 }
@@ -315,6 +328,27 @@ pub fn board(id: u16, name: &str, tags: &[Tag], first_column: u16) -> Board {
     Board::restore(BoardId::new(id), name200(name), open, columns, closed).expect("fixture board")
 }
 
+/// The [`BoardSummary`] of `board`, each tag column carrying its tag from `tags` (FR-KBN-027).
+#[must_use]
+pub fn board_summary(board: &Board, tags: &[Tag]) -> BoardSummary {
+    BoardSummary {
+        id: board.id,
+        name: board.name.clone(),
+        columns: board
+            .columns()
+            .iter()
+            .map(|column| BoardColumnSummary {
+                id: column.id,
+                kind: column.kind,
+                tag: column
+                    .kind
+                    .tag_id()
+                    .and_then(|id| tags.iter().find(|t| t.id == id).cloned()),
+            })
+            .collect(),
+    }
+}
+
 /// The board read of `board`, every column holding `cards`.
 #[must_use]
 pub fn board_view(
@@ -355,12 +389,13 @@ pub fn audit_entry<E: Copy>(
 ) -> AuditEntry<E> {
     AuditEntry::restore(
         AuditEntryId::new(id),
-        datetime(2026, 11, 30, 14, 5, 9),
+        datetime_ms((2026, 11, 30), (14, 5, 9), 456),
         uid(user),
         deviceid,
         action,
         entity,
         entityid,
+        None,
     )
 }
 
@@ -588,8 +623,8 @@ pub struct World {
     pub tag_options: TagOptions,
     pub tag: Tag,
     pub edited_tag: Option<Tag>,
-    pub boards: ResultPage<Board, BoardId>,
-    pub board: Board,
+    pub boards: ResultPage<BoardSummary, BoardId>,
+    pub board: BoardSummary,
     pub board_view: BoardView,
     pub board_filters: BoardFilters,
     pub card: BoardCardView,
@@ -753,7 +788,7 @@ fn empty() -> World {
         edited_tag: None,
         boards: empty_page(),
         board_view: board_view(&board0, &[], &cards, false),
-        board: board0,
+        board: board_summary(&board0, &[]),
         board_filters: BoardFilters::default(),
         card: BoardCardView {
             item: Wi::minimal(1, "A").build(),
@@ -829,7 +864,7 @@ fn typical() -> World {
             parent: Some((2, WorkItemKind::Epic)),
             planstart: Some(date(2026, 12, 1)),
             planend: Some(date(2026, 12, 12)),
-            starteddt: Some(datetime(2026, 12, 1, 9, 0, 0)),
+            starteddt: Some(datetime_ms((2026, 12, 1), (9, 0, 0), 750)),
             closeddt: None,
             sprint: None,
             release: Some(1),
@@ -857,8 +892,8 @@ fn typical() -> World {
             parent: None,
             planstart: None,
             planend: None,
-            starteddt: Some(datetime(2026, 11, 29, 8, 30, 0)),
-            closeddt: Some(datetime(2026, 11, 30, 14, 5, 9)),
+            starteddt: Some(datetime_ms((2026, 11, 29), (8, 30, 0), 0)),
+            closeddt: Some(datetime_ms((2026, 11, 30), (14, 5, 9), 999)),
             sprint: Some(2),
             release: None,
         }
@@ -1049,11 +1084,14 @@ fn typical() -> World {
         tag: tags[1].clone(),
         edited_tag: Some(tags[0].clone()),
         boards: ResultPage {
-            items: vec![board0.clone(), board(2, "Support", &tags[2..], 10)],
+            items: vec![
+                board_summary(&board0, &tags),
+                board_summary(&board(2, "Support", &tags[2..], 10), &tags),
+            ],
             next: None,
         },
         board_view: board_view(&board0, &tags, &card_page, true),
-        board: board0,
+        board: board_summary(&board0, &tags),
         tag_options: TagOptions { tags: tags.clone() },
         tags: ResultPage {
             items: tags,
@@ -1267,8 +1305,8 @@ fn maximal() -> World {
                 // Inverted dates (FR-WI-014): the start is later than the end.
                 planstart: Some(date(2026, 12, 20)),
                 planend: Some(date(2026, 12, 1)),
-                starteddt: Some(datetime(2026, 12, 31, 23, 59, 59)),
-                closeddt: closed.then(|| datetime(2026, 12, 1, 0, 0, 0)),
+                starteddt: Some(datetime_ms((2026, 12, 31), (23, 59, 59), 999)),
+                closeddt: closed.then(|| datetime_ms((2026, 12, 1), (0, 0, 0), 0)),
                 sprint: (i != 10).then_some(u16::MAX),
                 release: (i != 10).then_some(u16::MAX),
             }
@@ -1472,11 +1510,11 @@ fn maximal() -> World {
         tag: tags[0].clone(),
         edited_tag: Some(tags[0].clone()),
         boards: ResultPage {
-            items: vec![board0.clone()],
+            items: vec![board_summary(&board0, &tags)],
             next: Some(BoardId::new(u16::MAX - 1)),
         },
         board_view: board_view(&board0, &tags, &cards, true),
-        board: board0,
+        board: board_summary(&board0, &tags),
         board_filters: BoardFilters {
             sprint: Some(2),
             release: Some(1),

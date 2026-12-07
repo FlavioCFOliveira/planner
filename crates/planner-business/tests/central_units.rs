@@ -186,8 +186,9 @@ async fn fr_prj_005_create_project_activates_it_with_owner_roles_and_central_ent
             .all(|e| e.action() == AuditAction::Create && e.entity() == PlatformAuditEntity::Role)
     );
     assert!(
-        log.iter()
-            .all(|e| e.createddt() == at("2026-06-15T09:30:00") && e.deviceid() == &DeviceId::Gui)
+        log.iter().all(
+            |e| e.createddt() == at_ms("2026-06-15T09:30:00") && e.deviceid() == &DeviceId::Gui
+        )
     );
 }
 
@@ -1303,7 +1304,7 @@ async fn fr_idn_004_023_first_login_creates_the_profile_truncated_to_64_code_poi
         user.id,
     );
     assert_eq!(log[0].deviceid(), &DeviceId::Gui);
-    assert_eq!(log[0].createddt(), at("2026-06-15T08:00:00"));
+    assert_eq!(log[0].createddt(), at_ms("2026-06-15T08:00:00"));
 }
 
 #[tokio::test]

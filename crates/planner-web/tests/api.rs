@@ -651,12 +651,7 @@ async fn a_card_move_passes_its_position_on() {
                     .json(body),
             )
             .await;
-        assert_eq!(
-            response.status,
-            StatusCode::NO_CONTENT,
-            "{}",
-            response.text()
-        );
+        assert_eq!(response.status, StatusCode::OK, "{}", response.text());
         let calls = app.services.boards().move_card.calls();
         let input = &calls[0].3;
         assert_eq!(
@@ -830,8 +825,6 @@ async fn operations_without_output_are_204_without_body() {
             Method::DELETE,
             "/api/v1/projects/demo/workitems/12/blocks/10",
         ),
-        Req::new(Method::POST, "/api/v1/projects/demo/boards/1/moves")
-            .json(r#"{"wiid": 10, "from": 1, "to": 2}"#),
         Req::new(
             Method::PUT,
             "/api/v1/projects/demo/boards/1/columns/1/order",
@@ -1335,5 +1328,238 @@ async fn fr_auth_042_064_me_and_logout_routes() {
     assert_eq!(
         app.services.authentication().revoke_own_token.calls(),
         vec![(token_caller(7),)]
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
+// rmp #206 / #207: Work Item list filters, bulk assignment, card move result, problem members
+// ---------------------------------------------------------------------------------------------
+
+#[tokio::test]
+async fn w12_a_card_move_returns_the_moved_work_item_and_from_is_optional() {
+    // FR-KBN-028, FR-KBN-029: 200 with the Work Item as `GET …/workitems/{id}` returns it; an
+    // absent `from` reaches the service as absent.
+    let app = App::scripted();
+    let response = app
+        .send(
+            Req::new(Method::POST, "/api/v1/projects/demo/boards/1/moves")
+                .bearer()
+                .json(r#"{"wiid": 10, "to": 2}"#),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+    let body = response.json();
+    for member in [
+        "id",
+        "kind",
+        "title",
+        "closeddt",
+        "tags",
+        "blocked_by",
+        "blocks",
+    ] {
+        assert!(body.get(member).is_some(), "{member}: {body}");
+    }
+    let detail = app
+        .send(Req::get("/api/v1/projects/demo/workitems/10").bearer())
+        .await;
+    assert_eq!(detail.json(), body, "the move body equals the single read");
+    let calls = app.services.boards().move_card.calls();
+    assert_eq!(
+        (calls[0].3.wiid, calls[0].3.from, calls[0].3.to),
+        (Some(10), None, Some(2))
+    );
+}
+
+#[tokio::test]
+async fn w10_a_repeated_kind_is_collected_and_a_repeated_scalar_is_refused() {
+    let app = App::scripted();
+    let response = app
+        .send(
+            Req::get(
+                "/api/v1/projects/demo/workitems?kind=userstory&kind=defect&title=%20reset%20&state=open&sprint=3",
+            )
+            .bearer(),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+    let calls = app.services.work_items().list_work_items.calls();
+    let input = &calls[0].2;
+    assert_eq!(input.kinds, ["userstory", "defect"]);
+    assert_eq!(
+        input.title.as_deref(),
+        Some(" reset "),
+        "trimmed by the business layer"
+    );
+    assert_eq!(
+        (input.state.as_deref(), input.sprint),
+        (Some("open"), Some(3))
+    );
+    for query in [
+        "title=a&title=b",
+        "state=open&state=closed",
+        "sprint=1&sprint=2",
+        "limit=1&limit=2",
+    ] {
+        let app = App::scripted();
+        let response = app
+            .send(Req::get(&format!("/api/v1/projects/demo/workitems?{query}")).bearer())
+            .await;
+        assert_eq!(response.status, StatusCode::BAD_REQUEST, "{query}");
+        assert_eq!(response.problem()["code"], "INVALID_REQUEST", "{query}");
+        assert_no_operation(&app.services, query);
+    }
+}
+
+#[tokio::test]
+async fn fr_view_030_a_refused_kind_names_its_value() {
+    let app = App::scripted();
+    app.services
+        .work_items()
+        .list_work_items
+        .push_err(BusinessError::validation(
+            "One or more fields are invalid.",
+            vec![FieldError::new("kind", FieldCode::Malformed, "FR-VIEW-030").with_value("story")],
+        ));
+    let response = app
+        .send(Req::get("/api/v1/projects/demo/workitems?kind=story").bearer())
+        .await;
+    assert_eq!(response.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        response.problem()["errors"],
+        serde_json::json!([{"field": "kind", "code": "MALFORMED", "requirement": "FR-VIEW-030", "value": "story"}])
+    );
+}
+
+#[tokio::test]
+async fn w11_bulk_assignment_routes_pass_the_wiids_and_return_changed_and_unchanged() {
+    use planner_business_contracts::dto::BulkAssignmentResult;
+    use planner_domain::ids::WorkItemId;
+    for (path, release) in [
+        ("sprints/2/assign", false),
+        ("sprints/2/unassign", false),
+        ("releases/2/assign", true),
+        ("releases/2/unassign", true),
+    ] {
+        let app = App::scripted();
+        let result = BulkAssignmentResult {
+            changed: vec![WorkItemId::new(4).unwrap()],
+            unchanged: vec![WorkItemId::new(6).unwrap()],
+        };
+        let (sprints, releases) = (app.services.sprints(), app.services.releases());
+        let method = match (release, path.ends_with("/assign")) {
+            (false, true) => &sprints.assign,
+            (false, false) => &sprints.unassign,
+            (true, true) => &releases.assign,
+            (true, false) => &releases.unassign,
+        };
+        method.push(Ok(result));
+        let response = app
+            .send(
+                Req::new(Method::POST, &format!("/api/v1/projects/demo/{path}"))
+                    .bearer()
+                    .json(r#"{"wiids": [4, 6]}"#),
+            )
+            .await;
+        assert_eq!(
+            response.status,
+            StatusCode::OK,
+            "{path}: {}",
+            response.text()
+        );
+        assert_eq!(
+            response.json(),
+            serde_json::json!({"changed": [4], "unchanged": [6]})
+        );
+        let calls = method.calls();
+        assert_eq!(
+            (calls[0].2, calls[0].3.wiids.clone()),
+            (2, Some(vec![4, 6])),
+            "{path}"
+        );
+    }
+    // A non-integer element is not a parsable body (W11).
+    let app = App::scripted();
+    let response = app
+        .send(
+            Req::new(Method::POST, "/api/v1/projects/demo/sprints/2/assign")
+                .bearer()
+                .json(r#"{"wiids": [4, "x"]}"#),
+        )
+        .await;
+    assert_eq!(response.problem()["code"], "INVALID_REQUEST");
+}
+
+#[tokio::test]
+async fn the_failures_and_columns_extension_members_are_written() {
+    use planner_business_contracts::dto::BoardColumnSummary;
+    use planner_business_contracts::error::{BulkFailure, ErrorExtension};
+    use planner_domain::enums::BoardColumnKind;
+    use planner_domain::ids::BoardColumnId;
+    let app = App::scripted();
+    app.services.sprints().assign.push_err(
+        BusinessError::new(ErrorKind::Conflict, Code::SprBulkRefused, "Refused.")
+            .with_requirement("FR-SPR-027")
+            .with_extension(ErrorExtension::Failures(vec![
+                BulkFailure {
+                    wiid: 7,
+                    code: Code::SprKindNotAllowed,
+                    requirement: "FR-SPR-011",
+                },
+                BulkFailure {
+                    wiid: 9,
+                    code: Code::Repeated,
+                    requirement: "FR-SPR-027",
+                },
+            ])),
+    );
+    let response = app
+        .send(
+            Req::new(Method::POST, "/api/v1/projects/demo/sprints/2/assign")
+                .bearer()
+                .json(r#"{"wiids": [7, 9, 9]}"#),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::CONFLICT);
+    let problem = response.problem();
+    assert_eq!(problem["code"], "SPR_BULK_REFUSED");
+    assert_eq!(
+        problem["failures"],
+        serde_json::json!([
+            {"wiid": 7, "code": "SPR_KIND_NOT_ALLOWED", "requirement": "FR-SPR-011"},
+            {"wiid": 9, "code": "REPEATED", "requirement": "FR-SPR-027"}
+        ])
+    );
+    let app = App::scripted();
+    app.services.boards().move_card.push_err(
+        BusinessError::new(ErrorKind::Conflict, Code::KbnSourceAmbiguous, "Ambiguous.")
+            .with_requirement("FR-KBN-030")
+            .with_extension(ErrorExtension::Columns(vec![
+                BoardColumnSummary {
+                    id: BoardColumnId::new(5),
+                    kind: BoardColumnKind::Open,
+                    tag: None,
+                },
+                BoardColumnSummary {
+                    id: BoardColumnId::new(6),
+                    kind: BoardColumnKind::Closed,
+                    tag: None,
+                },
+            ])),
+    );
+    let response = app
+        .send(
+            Req::new(Method::POST, "/api/v1/projects/demo/boards/1/moves")
+                .bearer()
+                .json(r#"{"wiid": 10, "to": 2}"#),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::CONFLICT);
+    assert_eq!(
+        response.problem()["columns"],
+        serde_json::json!([
+            {"id": 5, "kind": "open", "tag": null},
+            {"id": 6, "kind": "closed", "tag": null}
+        ])
     );
 }

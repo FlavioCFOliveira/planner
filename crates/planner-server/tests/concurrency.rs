@@ -33,6 +33,7 @@ use std::num::NonZeroU32;
 use std::time::{Duration, Instant};
 
 use planner_business_contracts::caller::Caller;
+use planner_business_contracts::dto::BoardSummary;
 use planner_business_contracts::dto::{
     CardMoveInput, MemberPatch, NewBoardInput, NewMemberInput, NewSprintInput, NewTagInput,
     NewWorkItemInput, PageInput, WorkItemListInput,
@@ -49,7 +50,7 @@ use planner_data::capabilities::{CentralScope, ICreateRepository, IReadRepositor
 use planner_data::page::LockMode;
 use planner_data_mariadb::repositories::central::{ProjectRepository, UserRepository};
 use planner_data_mariadb::repositories::project::TagRepository;
-use planner_domain::entities::{Board, NewTag, WorkItem};
+use planner_domain::entities::{NewTag, WorkItem};
 use planner_domain::enums::{BoardColumnKind, Role, SprintState};
 use planner_domain::ids::{ProjectId, TagId, UserId};
 use planner_domain::values::{ProjectName, TagName};
@@ -155,7 +156,7 @@ impl World {
             .get()
     }
 
-    async fn board(&self, name: &str, tags: &[u16]) -> Board {
+    async fn board(&self, name: &str, tags: &[u16]) -> BoardSummary {
         let input = NewBoardInput {
             name: Some(name.to_owned()),
             tags: tags.to_vec(),
@@ -203,9 +204,9 @@ impl World {
 }
 
 /// The column of `board` of `kind`.
-fn column(board: &Board, kind: BoardColumnKind) -> u16 {
+fn column(board: &BoardSummary, kind: BoardColumnKind) -> u16 {
     board
-        .columns()
+        .columns
         .iter()
         .find(|c| c.kind == kind)
         .map(|c| c.id.get())

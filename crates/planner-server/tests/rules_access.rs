@@ -2029,7 +2029,8 @@ async fn fr_acc_021_administrator_user_search() {
 
 /// FR-AUD-001, FR-AUD-002, FR-AUD-010, FR-AUD-012: a `viewer` reads the project log through the
 /// services and the WEB API, each entry with `user` as `id` and `display`, `deviceid`, `action`,
-/// `entity` and `entityid` (FR-AUD-004: no changed data). FR-AUD-011: a non-administrator, and a
+/// `entity`, `entityid` and `changes`, `null` for a create (FR-AUD-017; FR-AUD-004, which
+/// forbade any changed data, is deprecated). FR-AUD-011: a non-administrator, and a
 /// token, cannot read the central log; the WEB API has no central log (FR-AUD-012). FR-AUD-006,
 /// BR-AUD-001: the runtime account can neither update nor delete either log.
 #[tokio::test(flavor = "multi_thread")]
@@ -2082,6 +2083,7 @@ async fn fr_aud_001_002_004_006_010_to_012_br_aud_001_audit_reads_and_append_onl
         members,
         [
             "action",
+            "changes",
             "createddt",
             "deviceid",
             "entity",
@@ -2089,7 +2091,12 @@ async fn fr_aud_001_002_004_006_010_to_012_br_aud_001_audit_reads_and_append_onl
             "id",
             "user"
         ],
-        "FR-AUD-004"
+        "FR-AUD-017"
+    );
+    assert_eq!(
+        entry["changes"],
+        json!(null),
+        "a create entry carries no changes"
     );
 
     assert_code(
