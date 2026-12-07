@@ -514,6 +514,54 @@ impl<'a, P, U, R, T, C> PermissionCheck<'a, P, U, R, T, C> {
         }
     }
 
+    /// [`PermissionCheck::check_read`] with its plain reads in `tx`, so that a read that runs
+    /// every statement on one connection checks permission on it too (business-outputs.md
+    /// Board read, card page read).
+    #[expect(
+        clippy::manual_async_fn,
+        reason = "the future is declared Send so callers need no auto-trait leakage through \
+                  `&mut B::Tx<'_>`, which rustc cannot prove (rust-lang/rust#100013)"
+    )]
+    pub fn check_read_in<'b, B>(
+        &'b self,
+        tx: &'b mut B::Tx<'_>,
+        caller: &'b Caller,
+        project: &'b ProjectName,
+        need: Need,
+    ) -> impl Future<Output = Result<PermissionGrant, CheckError>> + Send + 'b
+    where
+        B: IDataBackend,
+        P: IProjectRepository<B>,
+        U: IUserRepository<B>,
+        R: IProjectRoleRepository<B>,
+        T: ITokenRepository<B>,
+        P: Sync,
+        U: Sync,
+        R: Sync,
+        T: Sync,
+        C: IClock,
+    {
+        async move {
+            let found = self.projects.find_by_name(Some(&mut *tx), project).await?;
+            let project = active_project(found, project)?;
+            let user = self
+                .users
+                .get(Some(&mut *tx), &CentralScope, &caller.user())
+                .await?;
+            let role = self
+                .roles
+                .find_by_project_user(Some(&mut *tx), project.id, caller.user())
+                .await?;
+            let token = match caller.token_id() {
+                Some(id) => {
+                    TokenRow::Read(self.tokens.get(Some(&mut *tx), &CentralScope, &id).await?)
+                }
+                None => TokenRow::Session,
+            };
+            self.decide(caller, project, user, role, token, need)
+        }
+    }
+
     /// Decides on the rows read: the token first (a deactivation revokes the user's tokens in
     /// its own transaction, FR-IDN-012), then the user, then the effective permission.
     fn decide(
@@ -588,7 +636,8 @@ fn valid_token(
     caller: &Caller,
     clock: &impl IClock,
 ) -> Result<Token, CheckError> {
-    let now = clock.now();
+    let instant = clock.now();
+    let now = instant.to_whole_seconds();
     let (code, detail) = match token {
         None => (Code::TokenInvalid, "The token is unknown."),
         Some(t) if t.revoked() => (Code::TokenRevoked, "The token is revoked."),

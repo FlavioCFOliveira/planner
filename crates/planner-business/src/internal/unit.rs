@@ -113,6 +113,34 @@ where
     }
 }
 
+/// The plain permission check of a read of `project` needing `need`, run in `tx` so that every
+/// statement of the read uses one connection (business-outputs.md Board read).
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send so callers need no auto-trait leakage through \
+              `&mut B::Tx<'_>`, which rustc cannot prove (rust-lang/rust#100013)"
+)]
+pub fn check_read_in<'a, B, R, C>(
+    tx: &'a mut B::Tx<'_>,
+    central: &'a R,
+    clock: &'a C,
+    caller: &'a Caller,
+    project: &'a ProjectName,
+    need: Need,
+) -> impl Future<Output = Result<PermissionGrant, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: ICentralRepositories<B>,
+    C: IClock,
+{
+    async move {
+        Ok(central
+            .permission(clock)
+            .check_read_in::<B>(tx, caller, project, need)
+            .await?)
+    }
+}
+
 /// Stamps the entries of `audit` with one `createddt` from `clock` and writes them into the
 /// log of `project` (L5).
 #[expect(
@@ -134,7 +162,7 @@ where
 {
     async move {
         audit
-            .finish(clock)
+            .finish(clock)?
             .write_project::<B, P::AuditLog>(tx, repositories.audit_log(), project)
             .await
     }
