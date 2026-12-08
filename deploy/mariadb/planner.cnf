@@ -8,3 +8,4 @@ innodb_snapshot_isolation = ON
 max_connections = 151
 table_definition_cache = 8000
 table_open_cache = 8000
+innodb_buffer_pool_size = 4G

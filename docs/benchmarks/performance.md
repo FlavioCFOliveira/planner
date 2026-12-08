@@ -1,8 +1,13 @@
 # Performance test
 
 The performance test of [testing.md](../technical-spec/testing.md#performance-test) (T4, T6, T11;
-NFR-PERF-001…005). The full-volume run and its results belong to task #127, on a
-production-like machine; this file says how to run it.
+NFR-PERF-001…005). The full-volume run and its results belong to task #127. By the user's
+decision of 2026-12-08 the full-volume run is done on the development Raspberry Pi 5, not on a
+production-like machine; its result is the
+[official full-volume run of 2026-12-08](#official-full-volume-run-on-the-raspberry-pi-5-2026-12-08).
+This file says how to run the test and records every run. The earlier sections are kept as a
+historical record: where they call the production-like run "still pending", they predate that
+decision.
 
 ## Running the test
 
@@ -625,3 +630,574 @@ here.
 * k6's own end-of-test rates (`http_reqs` 199.98/s, `iterations` 199.02/s) divide by the whole
   run, setup and graceful stop included (15 min 4.4 s); the scenario's rate is the 200.00
   iterations/s of its progress line.
+
+## Full-volume run on the Raspberry Pi 5, 2026-12-08
+
+By the user's decision of 2026-12-08 the full T11 volume (NFR-PERF-001, NFR-PERF-005) was run on
+the development Raspberry Pi, and this run is recorded as the result of #127 (instead of a
+production-like machine). One official run with the repository as it stands, then three
+diagnostic runs to find the cause of its failure, on the same data and server process.
+
+**Verdict: the acceptance criteria are not met by the official run.** k6 exit code 99
+(`dropped_iterations` and `http_req_duration{kind:simple}` failed). The causes are not in the
+server code: the load script cannot generate 200 req/s at the full volume on this machine
+(Diagnosis 1), and MariaDB's buffer pool, at its 128 MiB default, holds 0.3 % of the 48 GB
+dataset (Diagnosis 2). With both changed outside the repository (diagnostic run D3), every
+threshold passed: k6 exit 0, server simple p95 70 ms.
+
+### Feasibility
+
+Measured before the full seed, with 4 projects at the full per-project volume (`--projects 4
+--users 5 --owner-groups 4`, `--jobs 4`), in the throwaway MariaDB below:
+
+| Item | Measured | Extrapolated to 500 projects |
+|------|----------|------------------------------|
+| Data directory per project | 95.1 MB (`audit_log.ibd` 63 MB, `comments.ibd` 20 MB, `work_items.ibd` 10 MB, 11 small tables) | 47.6 GB, plus 170 MB for an empty instance |
+| Extra space during the load | none seen: the data directory at the end equalled the peak; no binary log (`log_bin` 0), redo log fixed at 96 MiB, 3 undo tablespaces of 10 MiB | — |
+| Seeding time | 17.2 s per project with 4 filled concurrently | ≈ 36 min of fills, plus project provisioning |
+| Free disk on `/` | 81 GB | ≈ 33 GB left, above the 10 GB margin |
+
+The full volume fitted; the full seed confirmed the extrapolation.
+
+### Set-up
+
+As in the third indicative run (same hardware, MariaDB image, `deploy/mariadb/planner.cnf`,
+accounts from `deploy/sql/accounts.sql` with host `'%'`, Caddy site `localhost:18443` with
+`admin off`, `auto_https disable_redirects` and `local_certs`, k6 2.4.0 image on the host
+network through Caddy over HTTPS), except:
+
+| Item | Value |
+|------|-------|
+| Code | `46919da` (branch `feature/7-full-volume-performance-and-server-efficiency`); `planner-server` and `seed` `--release` (`lto = "fat"`, `codegen-units = 1`), built from `3c4c2b3`/`d3b239d` (later commits change documentation only) |
+| MariaDB | New throwaway `mariadb:11.8` (11.8.9), named volume, port on `127.0.0.1` through `docker-proxy`; `innodb_buffer_pool_size` 128 MiB (default; `planner.cnf` does not set it) except in D3 |
+| Server | One instance on `127.0.0.1:18127`, `dev/planner.env.example` values: `PLANNER_DB_POOL_MAX=32`, `PLANNER_RATE_IP_RPS=2000`, `PLANNER_RATE_IP_BURST=4000`, per-token limits 20/40, `PLANNER_LOG=info`, dummy explicit OIDC endpoints. The same process served the seed and all four runs |
+| Load | `perf/load.js` defaults: `RATE=200`, `VUS=100`, `DURATION=15m`, `OFFSET_SEED=127` |
+| Percentiles | `perf/p95.sh --from <scenario start logged by setup()> --to <end of k6>` |
+| Sampling | CPU per process and `/proc/stat` per sample (≈ 1.5 s); in D2 and D3 also `/proc/diskstats` of the NVMe and InnoDB pending I/O and `Threads_running` each second |
+| Other load on the Pi | As in the earlier runs (n8n, Portainer, Graphus, the dev Keycloak and MariaDB, another session's Keycloak and MariaDB). 1-minute load average before the official run 3.53 |
+
+### Volume and seeding
+
+`seed` with its defaults: 500 users (one administrator, 500 setup tokens), 500 projects, and per
+project 10,000 Work Items, 100,000 comments and 500,000 audit entries (in total 5,000,000 Work
+Items, 50,000,000 comments, 250,000,000 audit entries; 20 Sprints, 10 Releases, 10 tags per
+project), `--owner-groups 100`. Seeding took **51 min 15 s** (`done in 3074.9s`): 7 min 26 s to
+provision the 500 projects through the server (500 × 200), then the fills at 18–23 s per project
+with 4 concurrent. The seeder's verification passed (central counts and projects 0, 250, 499).
+Data directory after seeding: **47.8 GB**; free disk on `/` 38.7 GB.
+
+### Official run (repository as it stands)
+
+k6 exit code 99. `perf/p95.sh` exit status 0.
+
+| Criterion | Result |
+|-----------|--------|
+| k6 `http_req_duration{kind:simple}` p(95) < 200 | ✗ **773.05 ms** |
+| k6 `dropped_iterations` count == 0 | ✗ **84,304** (92.1/s) |
+| k6 `http_req_failed` rate == 0 | ✓ 0 of 96,563 |
+| Throughput | **105.5 req/s** (95,698 iterations in the scenario): 200 req/s not sustained (NFR-PERF-002) |
+| Server simple p95 (`perf/p95.sh`) | 97 ms (p50 32, p99 158; 75,553 requests), but at half the required load, so NFR-PERF-003 is not verified |
+| Server list p95 | 103 ms |
+| Statuses | 200: 70,509; 201: 20,151; 204: 5,038; no 4xx, no 5xx, no ERROR line |
+
+k6 measured 773 ms where the server measured 97 ms, and an iteration took 699 ms on average for a
+request of 275 ms: k6 itself was the bottleneck.
+
+### Diagnosis
+
+**1. The load script spends 8 ms of CPU per manifest access.** `perf/load.js` keeps the manifest
+in a `SharedArray` and reads `manifest[0]` in `request()` and in the step builders. k6 serialises
+`SharedArray` elements and decodes the element again on every access. At the full volume the
+manifest is 86 KB (500 tokens, 500 projects), against about 17 KB at the reduced scale. Measured
+with k6 2.4.0 on the idle Pi, one VU, the real manifest: **8.22 ms per `manifest[0]` access**,
+0.0003 ms for a field of a cached object. Under the official run, k6 used **2.24 of the 3.84 busy
+cores** (MariaDB 0.57, server 0.29, docker-proxy 0.27, Caddy 0.12), against 0.74 cores at 200
+req/s in the third indicative run. Diagnostic copy of the script (not committed): the same file
+with `const M = manifest[0];` once per VU after the `SharedArray` declarations and every
+`manifest[0]` replaced by `M`. The requests sent are the same.
+
+**2. With the script fixed, ~1 s stalls of MariaDB disk reads drop iterations.** Runs D1 and D2
+used the diagnostic script. k6 used 0.23 cores and 200 req/s were sent, but 178 (D1) and 215
+(D2) iterations were dropped. The drops happen in a few seconds per run in which every request
+takes about 1 s (server per-second p95 813–1,242 ms at the three worst seconds of D2). In those
+seconds:
+
+* CPU use falls (machine 1.7–2.2 busy cores against 2.6–2.9 around them): the server waits;
+* the NVMe's mean time per I/O rises to 6–16 ms (2.29 ms on average over D2, p99 7.4 ms);
+* InnoDB has up to 30 pending page reads, and `Threads_running` reaches 33: all 32 pool
+  connections are inside MariaDB waiting for reads (mean 10.4 over D2), and the requests
+  behind them hold all 100 k6 VUs.
+
+The volume of reads is the cause. The 128 MiB buffer pool holds 0.3 % of the 47.8 GB of data;
+D2 read **1.95 M pages from disk** (31.9 GB in 15 min, 2,160 reads/s, plus 1,590 writes/s) for
+18.3 M page requests: 89.3 % hits, about 11 disk reads per request. At the reduced scale the
+same pool had 99.8 % hits.
+
+**3. Buffer pool raised to 4 GiB (D3, `SET GLOBAL innodb_buffer_pool_size`, no restart).** All
+thresholds passed. Disk reads fell from 1.95 M to 167 k (99.1 % hits), the NVMe from 2,160 to 179
+reads/s and from 1,590 to 358 writes/s, `Threads_running` to a mean of 3.5 (max 21). The Pi's
+available memory stayed at 4.1 GB or more during D3.
+
+### Diagnostic runs
+
+Same data and server process as the official run. Before D2 and D3, the Sprints that the previous
+run left active (it stops mid-cycle) were closed through the API (8 before D2, 7 before D3). D1
+did not do this: its 60 409 responses are all `sprints/{id}/activate` in the 3 projects with such
+a Sprint (`perf_0038`, `perf_0069`, `perf_0095`, 20 each). They come from reusing the data, not
+from the server.
+
+| | Official | D1 | D2 | D3 |
+|---|---|---|---|---|
+| Load script | repository | cached manifest | cached manifest | cached manifest |
+| Buffer pool | 128 MiB | 128 MiB | 128 MiB | **4 GiB** |
+| k6 exit | 99 | 99 | 99 | **0** |
+| Requests in the scenario (k6) | 95,698 (105.5/s) | 179,823 (200.0/s) | 179,786 (200.0/s) | **180,001 (200.0/s)** |
+| Dropped iterations | 84,304 | 178 | 215 | **0** |
+| Failed requests | 0 | 60 (409, see above) | 0 | **0** |
+| k6 simple p95 | 773.05 ms | 156.93 ms | 192.09 ms | **73.11 ms** |
+| Server simple p95 / p99 / max | 97 / 158 / 1,318 | 153 / 259 / 1,245 | 188 / 300 / 1,310 | **70 / 116 / 395** |
+| Server list p95 | 103 | 181 | 210 | 55 |
+| CPU busy (cores of 4) | 3.84 | 2.62 | 2.87 | 2.41 |
+| MariaDB / server / k6 / docker-proxy / Caddy | 0.57 / 0.29 / 2.24 / 0.27 / 0.12 | 0.93 / 0.46 / 0.23 / 0.40 / 0.20 | 1.01 / 0.48 / 0.24 / 0.42 / 0.21 | 0.76 / 0.42 / 0.22 / 0.37 / 0.19 |
+
+Server p95 per operation (ms, `perf/p95.sh`):
+
+| Kind | Operation | Official | D2 | D3 |
+|------|-----------|---------:|---:|---:|
+| simple | Card move | 136 | 257 | 107 |
+| simple | Work Item close | 122 | 254 | 107 |
+| simple | Work Item reopen | 91 | 220 | 99 |
+| simple | Tag application | 102 | 200 | 88 |
+| simple | Work Item delete | 103 | 230 | 77 |
+| simple | Work Item create | 135 | 239 | 72 |
+| simple | Work Item update | 77 | 176 | 62 |
+| simple | Sprint close | 55 | 129 | 50 |
+| simple | Release release | 61 | 104 | 48 |
+| simple | Sprint activate | 46 | 93 | 45 |
+| simple | Comment create | 70 | 127 | 44 |
+| simple | Work Item read, new and seeded | 43 | 81 | 41 |
+| simple | Release create | 54 | 96 | 40 |
+| simple | Sprint create | 56 | 104 | 39 |
+| list | Board | 146 | 304 | 81 |
+| list | Comments of a Work Item | 62 | 120 | 54 |
+| list | Work Item page | 54 | 112 | 34 |
+| list | Audit log, newest first | 37 | 56 | 32 |
+
+### Counters
+
+MariaDB global status, delta over each run (setup included):
+
+| Counter | Official | D2 | D3 | Reading |
+|---------|---------:|---:|---:|---------|
+| `Com_stmt_execute` | 1,144,797 | 2,130,181 | 2,132,763 | ≈ 11.8 per request, as at the reduced scale |
+| `Com_stmt_prepare` | 544,763 | 1,015,798 | 1,016,663 | **47.6 % of executions prepared** (DA6; DA2 kept by the user's decision) |
+| `Prepared_stmt_count` (after) | 3,200 | 3,201 | 3,201 | 32 connections × 100: every cache full |
+| `Max_used_connections` | 34 | 34 | 35 | the 32 pool connections all opened (+ monitoring sessions) |
+| `Opened_table_definitions` | 0 | 0 | 0 | 7,030 definitions open, below `table_definition_cache` = 8,000 |
+| `Table_open_cache_misses` / hits | 1,036 / 1.96 M | 0 / 3.65 M | 0 / 3.66 M | the official run's misses are first opens: `Open_tables` reached 8,000 = `table_open_cache`, with 62 overflows; none after |
+| `Innodb_deadlocks`, `Innodb_row_lock_waits` | 0, 0 | 0, 0 | 0, 0 | no L4 retry cause; no 503 `RETRY_EXHAUSTED` |
+| Buffer pool disk reads / requests | 975 k / 9.9 M | 1.95 M / 18.3 M | 167 k / 18.2 M | 90.2 %, 89.3 %, **99.1 %** hits |
+| `Innodb_data_read` / `_written` | 16.0 / 10.9 GB | 31.9 / 23.2 GB | 2.7 / 1.6 GB | |
+| `Created_tmp_disk_tables` | 0 | 0 | 0 | the board's on-disk temporary tables are gone (`3c4c2b3`) |
+
+Pool saturation: no `POOL_EXHAUSTED` (503), so no request waited past the 2 s acquire timeout.
+In D2 all 32 connections were inside MariaDB only during the read stalls (`Threads_running` 33 in
+9 of 711 seconds, mean 10.4); in D3 at most 21 (mean 3.5). L4 retries are still not observable
+at `PLANNER_LOG=info`; the indirect evidence (no deadlock, no lock wait) says none happened.
+
+### Tuning
+
+No server code or committed configuration was changed: no measurement pointed at server code.
+
+* **`PLANNER_DB_POOL_MAX` (DA5)**: 32 kept. In D3, at most 21 connections were busy, about 3.5 on
+  average. The pool filled only while MariaDB waited for disk (D1, D2), and more connections would
+  only have queued more reads on the same device.
+* **Statement cache (DA6)**: unchanged; 47.6 % of executions prepared at 500 projects, the same
+  ratio as at 100. D3 met every target with it. The DA2 alternatives are measured in
+  [statement-cache-alternatives.md](statement-cache-alternatives.md).
+* **Table caches**: `table_definition_cache` 8,000 holds the 7,030 definitions. `table_open_cache`
+  8,000 is reached: 62 overflows in the official run, none afterwards. The table caches are
+  sufficient at 500 projects with 970 tables of margin.
+* **Buffer pool**: the change that made the run pass (D3), applied only to the throwaway instance
+  for the diagnosis. It is a deployment setting outside `planner.cnf` and the spec. Whether to
+  require it is left to the user (see Conclusion).
+
+### Conclusion
+
+**Official run: NFR-PERF-002 and NFR-PERF-003 not met.** 105.5 req/s with 84,304 dropped
+iterations, k6 simple p95 773 ms. The server answered its share with a simple p95 of 97 ms, but
+not under the required load.
+
+The two causes found, with the evidence above, are outside the server code:
+
+1. `perf/load.js` decodes the 86 KB manifest on every `manifest[0]` access (8.2 ms each), so k6
+   takes 2.24 cores of the Pi at the full volume. A per-VU cached copy removes it (k6 0.23 cores,
+   200 req/s sent) and sends the same requests.
+2. MariaDB's 128 MiB default buffer pool against 47.8 GB of data: about 11 disk reads per request,
+   with ~1 s stalls when the NVMe slows. A 4 GiB pool gives 99.1 % hits.
+
+With both changed (D3): NFR-PERF-002 met (180,001 requests, 200.0/s, 0 dropped, 0 errors),
+NFR-PERF-003 met (server simple p95 70 ms, slowest simple operations card move and close at 107
+ms), NFR-PERF-006 met (same offsets). D3 is a diagnostic run, not the result of the repository as
+it stands. A rerun of the official procedure needs both changes in the repository first.
+
+## Official full-volume run on the Raspberry Pi 5, 2026-12-08
+
+The official run of #127 after the user's decisions of 2026-12-08: `perf/load.js` reads the
+manifest once per virtual user (`3a4f662`) and `deploy/mariadb/planner.cnf` sets
+`innodb_buffer_pool_size = 4G` (`cce6b4f`, required by
+[database-schema.md](../technical-spec/database-schema.md#required-server-settings)). Fresh
+full-volume seed, then one 15-minute run with the committed files, the procedure above and the
+set-up of the [previous full-volume run](#full-volume-run-on-the-raspberry-pi-5-2026-12-08).
+
+**Verdict: the acceptance criteria are not met.** k6 exit code 99: `dropped_iterations` failed
+with **167** dropped iterations (0.09 % of the 180,001 due). The two other thresholds passed (k6
+simple p95 155.5 ms, 0 errors), and the server simple p95 is **151 ms** (`perf/p95.sh` exit 0).
+The drops come from one ~1.3 s stall at 14:35:04 in which the NVMe completed almost no I/O (see
+Diagnosis). Its root cause below the block device was not determined, so no fix was applied.
+
+### Set-up
+
+As in the previous full-volume run (same hardware, `mariadb:11.8` 11.8.9 throwaway container and
+named volume, accounts from `deploy/sql/accounts.sql` with host `'%'`, server environment, Caddy
+2.10.2 site `localhost:18443`, k6 2.4.0 image on the host network through Caddy over HTTPS with
+`K6_INSECURE_SKIP_TLS_VERIFY=true`), except:
+
+| Item | Value |
+|------|-------|
+| Code | `cce6b4f` (branch `feature/7-full-volume-performance-and-server-efficiency`). `planner-server` and `seed` `--release` (`lto = "fat"`, `codegen-units = 1`): the same server and seeder code as in the previous run (`d3b239d`; later commits change documentation, the load script and `planner.cnf` only) |
+| MariaDB | `deploy/mariadb/planner.cnf` as committed: `innodb_buffer_pool_size` 4 GiB (`@@innodb_buffer_pool_size` = 4,294,967,296 checked at start), `table_definition_cache` and `table_open_cache` 8,000; `log_bin` 0 |
+| Server | New process, started on the empty instance; it served the seed and the run. `PLANNER_DB_POOL_MAX=32`, `PLANNER_RATE_IP_RPS=2000`, `PLANNER_RATE_IP_BURST=4000`, per-token limits 20/40, `PLANNER_LOG=info` |
+| Load | `perf/load.js` of `3a4f662` with its defaults: `RATE=200`, `VUS=100`, `DURATION=15m`, `OFFSET_SEED=127` (per-step offsets `[6,6,6,6,6,5,…,5]`, as before) |
+| Run window | k6 14:24:07.184Z – 14:39:12.086Z; scenario start logged by `setup()` 14:24:11.679Z |
+| Percentiles | `perf/p95.sh --from 2026-12-08T14:24:11.679Z --to 2026-12-08T14:39:12.086Z` over the server log |
+| Sampling | Each ≈ 1.5 s: CPU per process and `/proc/stat`. Each second: `/proc/diskstats` of the NVMe (BIWIN CE430T5D100-512G); InnoDB pending I/O, buffer-pool reads, dirty pages, checkpoint age and `Threads_running`. Each 5 s: `MemAvailable` and `mariadbd` RSS |
+| Other load on the Pi | As in the earlier runs (n8n, Portainer, Graphus, the dev Keycloak and MariaDB, another session's Keycloak and MariaDB), plus a rust-analyzer of 2.6 GB RSS. 1-minute load average 3.20 at the start (just after seeding). Memory available 3,245 MiB at the start, at least 2,712 MiB during the run (D3: at least 4.1 GB); the 512 MiB swap file, on the same NVMe, was full |
+
+### Volume and seeding
+
+`seed` with its defaults, on the empty instance: 500 users (one administrator), 500 projects and
+per project 10,000 Work Items, 100,000 comments and 500,000 audit entries, `--owner-groups 100`.
+**52 min 9 s** (`done in 3129.4s`, fills 18–23 s per project with 4 concurrent). The seeder's
+verification passed (central: 500 users, 500 active projects; `perf_0000`, `perf_0250`,
+`perf_0499`: 10,000 / 100,000 / 500,000). Data directory after seeding **47.8 GB**
+(47,844,051,499 bytes); manifest 86,491 bytes; free disk on `/` 36 GB. The run started 17 s
+after the seed ended, with 3,134 dirty pages in the buffer pool.
+
+### Result
+
+| Criterion | Result |
+|-----------|--------|
+| k6 exit code 0 | ✗ **99** |
+| k6 `http_req_duration{kind:simple}` p(95) < 200 | ✓ 155.5 ms (p90 104.5, median 20.1, max 1.5 s) |
+| k6 `dropped_iterations` count == 0 | ✗ **167** (179,834 of 180,001 iterations sent, 199.06/s) |
+| k6 `http_req_failed` rate == 0 | ✓ 0 of 180,699 (865 of them in `setup()`) |
+| Server simple p95 < 200 ms (`perf/p95.sh`) | ✓ **151 ms** (p50 18, p90 100, p99 288, max 1,504; 141,974 requests) |
+| Server list p95 | 123 ms (p99 293; 37,860 requests) |
+| Statuses | 200: 132,507; 201: 37,860; 204: 9,467; no 4xx, no 5xx; no WARN or ERROR line in the window |
+| k6 VUs in use | at most 99 of 100 |
+
+Server p95 per operation (ms, `perf/p95.sh`; the previous run's D3 for comparison):
+
+| Kind | Operation | p95 | p99 | D3 p95 |
+|------|-----------|----:|----:|-------:|
+| simple | Work Item close | 244 | 411 | 107 |
+| simple | Card move | 234 | 364 | 107 |
+| simple | Work Item reopen | 217 | 364 | 99 |
+| simple | Tag application | 200 | 335 | 88 |
+| simple | Work Item delete | 178 | 271 | 77 |
+| simple | Work Item create | 161 | 282 | 72 |
+| simple | Work Item update | 140 | 267 | 62 |
+| simple | Sprint close | 121 | 201 | 50 |
+| simple | Release release | 109 | 188 | 48 |
+| simple | Sprint activate | 107 | 178 | 45 |
+| simple | Comment create | 107 | 196 | 44 |
+| simple | Release create | 94 | 158 | 40 |
+| simple | Sprint create | 93 | 164 | 39 |
+| simple | Work Item read, new and seeded | 83 | 252 | 41 |
+| list | Board | 175 | 301 | 81 |
+| list | Comments of a Work Item | 111 | 261 | 54 |
+| list | Audit log, newest first | 97 | 359 | 32 |
+| list | Work Item page | 78 | 236 | 34 |
+
+Server latency and InnoDB per minute (all requests; disk reads = `Innodb_buffer_pool_reads`):
+
+| Minute (UTC) | Requests | p50 | p95 | p99 | > 1 s | Disk reads/s | `Threads_running` mean / max |
+|--------------|---------:|----:|----:|----:|------:|-------------:|-----------------------------:|
+| 14:24 (from :11) | 9,655 | 60 | 364 | 563 | 0 | 1,736 | 7.7 / 25 |
+| 14:25 | 11,999 | 42 | 237 | 346 | 0 | 311 | 7.4 / 33 |
+| 14:26 | 11,976 | 38 | 234 | 342 | 0 | 250 | 5.4 / 16 |
+| 14:27 | 12,025 | 28 | 182 | 280 | 0 | 237 | 6.1 / 27 |
+| 14:28 | 11,998 | 21 | 155 | 260 | 0 | 188 | 4.6 / 20 |
+| 14:29 | 11,974 | 17 | 98 | 151 | 0 | 176 | 4.2 / 21 |
+| 14:30 | 12,028 | 15 | 93 | 160 | 0 | 161 | 5.1 / 20 |
+| 14:31 | 11,991 | 14 | 88 | 138 | 0 | 145 | 4.2 / 15 |
+| 14:32 | 12,008 | 12 | 81 | 133 | 0 | 138 | 3.6 / 14 |
+| 14:33 | 11,993 | 14 | 93 | 152 | 0 | 137 | 4.2 / 20 |
+| 14:34 | 12,008 | 14 | 82 | 134 | 0 | 123 | 4.5 / 17 |
+| 14:35 | 11,838 | 14 | 97 | 318 | **88** | 116 | 4.5 / **33** |
+| 14:36 | 11,997 | 14 | 76 | 120 | 0 | 118 | 4.1 / 12 |
+| 14:37 | 12,002 | 14 | 81 | 127 | 0 | 109 | 4.1 / 15 |
+| 14:38 | 11,996 | 12 | 65 | 101 | 0 | 103 | 3.1 / 9 |
+| 14:39 (to :12) | 2,346 | 12 | 68 | 109 | 0 | 85 | 2.9 / 7 |
+
+### Diagnosis
+
+**1. One ~1.3 s stall at 14:35:04 drops the iterations.** The server completed 48 requests in
+14:35:04 (about 200 in every other second), then 88 requests of 17 different operations, reads
+and writes alike, finished between 14:35:05.359 and 14:35:05.861 after more than 1 s (max 1,504
+ms). At 14:35:04 `Threads_running` was 33: all 32 pool connections were inside MariaDB. With every
+request blocked for about 1.3 s, the 100 VUs are all busy after about 0.5 s and the arrival rate
+then has no free VU for about 0.8 s × 200/s ≈ 160 iterations, the size of the 167 dropped. No
+other second came close (the next worst, 14:24:21, completed 123 requests with a max of 942 ms,
+in the warm-up described in point 3).
+
+**2. In that second the NVMe nearly stopped completing I/O.** `/proc/diskstats` of the NVMe, one
+sample per second:
+
+| Second ending (UTC) | Reads | Writes | Flushes | Busy ms | Weighted ms | ms per I/O |
+|---------------------|------:|-------:|--------:|--------:|------------:|-----------:|
+| 14:35:03.5 (typical) | 143 | 728 | 247 | 532 | 2,189 | 2.0 |
+| 14:35:04.5 | 94 | 94 | 36 | 516 | 7,230 | 32 |
+| 14:35:05.6 | 10 | 836 | 209 | 984 | 42,304 | 40 |
+| 14:35:06.6 (typical) | 69 | 752 | 252 | 520 | 2,042 | 1.9 |
+
+Over the whole run the device averaged 667 writes and 231 flushes per second at 2.2 ms per I/O
+(p99 of the per-second means 5.5 ms); 14:35:05.6 is the maximum at 40 ms. The I/O that MariaDB
+issued in 14:35:04 was not unusual: no burst of reads (InnoDB pending reads 0–1, 95 buffer-pool
+disk reads), checkpoint age 14.8 MB of a 96 MiB redo log, `Innodb_log_waits` 0,
+`Innodb_buffer_pool_wait_free` 0. The device completed few I/Os for about a second and then
+finished the queue late. CPU fell in that sample (machine 1.78 busy cores, MariaDB 0.31, against
+about 2.5 and 0.8 around it): the processes were waiting, not computing. The same pattern without
+a request stall happened once more, at 14:37:56 (22,423 weighted ms, 18 ms per I/O). The NVMe was
+at 41.9 °C after the run and the Pi reported no throttling (`get_throttled=0x0`).
+
+What made the device stall was not determined. `/proc/diskstats` counts the whole device, so
+the other workloads on the Pi (resident containers, the swap file on the same NVMe, which was full
+with 2.7–3.2 GB of memory available) cannot be told apart from MariaDB's own I/O, and the
+device's internal behaviour (firmware, garbage collection) is not observable from the host. The
+D3 diagnostic run had no stall of this size (server max 395 ms); the first two diagnostic runs
+had ~1 s stalls, then attributed to the read volume of the 128 MiB pool. This run's pool hit rate
+is the same as D3's (99.08 %), so a device-level stall at ordinary I/O volume happens even with
+the 4 GiB pool.
+
+**3. Cold buffer pool for the first five minutes.** The run started on a just-seeded instance:
+the buffer pool held the pages the seeder wrote last, not the pages the load reads. Disk reads
+fell from 1,736/s in the first minute to 237/s in the fourth and 103/s in the last, and server
+p95 per minute from 364 ms to below 100 ms from 14:29 on. This raised the whole-run p95 (151 ms
+against D3's 70 ms, which ran on a pool warmed by three earlier runs) but stayed under the
+threshold.
+
+### CPU and counters
+
+Mean CPU over the run (cores of 4, 544 samples): machine 2.61; MariaDB 0.84, server 0.46, k6
+0.23, `docker-proxy` 0.39, Caddy 0.20. The load-script fix holds at the full volume: k6 used 0.23
+cores (2.24 in the previous official run) and sent 200 req/s.
+
+MariaDB global status, delta over the run (setup included):
+
+| Counter | Value | Reading |
+|---------|------:|---------|
+| `Com_stmt_execute` | 2,136,670 | 11.8 per request |
+| `Com_stmt_prepare` | 1,016,095 | **prepare ratio 47.6 %** of executions (DA6; DA2 unchanged) |
+| `Prepared_stmt_count` (after) | 3,201 | 32 connections × 100: every statement cache full |
+| `Max_used_connections` | 34 | the 32 pool connections plus monitoring sessions |
+| `Opened_table_definitions` | **0** | 7,030 definitions open, below `table_definition_cache` = 8,000 |
+| `Table_open_cache_misses` / hits | **1,039** / 3.66 M | first opens of the fresh server: `Open_tables` 7,026 → 8,000 = `table_open_cache`, 65 overflows (as in the previous official run: 1,036, 62) |
+| `Innodb_deadlocks`, `Innodb_row_lock_waits` | 0, 0 | no L4 retry cause; no 503 `RETRY_EXHAUSTED` |
+| Buffer pool disk reads / read requests | 168,639 / 18.40 M | **99.08 % hits** |
+| `Innodb_data_read` / `_written` | 2.8 / 7.4 GB | |
+| `Innodb_log_waits`, `Innodb_buffer_pool_wait_free` | 0, 0 | no redo-log or free-page waits |
+| `Created_tmp_disk_tables` | 0 | |
+
+Pool saturation: no `POOL_EXHAUSTED` (503); all 32 connections were busy only at 14:35:04 (the
+device stall) and once in 14:25 (`Threads_running` 33); per-minute means 2.9–7.7. L4 retries
+are not observable at `PLANNER_LOG=info`; no deadlock and no lock wait means no retry cause.
+
+### Conclusion
+
+**#127 acceptance criteria: not met by this official run.** NFR-PERF-003 is met (k6 simple p95
+155.5 ms, server simple p95 151 ms) and the error criterion of NFR-PERF-002 is met (0 errors), but
+the 0 % dropped criterion of NFR-PERF-002 is not (167 dropped, 0.09 %). Both changes decided on
+2026-12-08 work as measured in D3: k6 sends 200 req/s on 0.23 cores, and the buffer pool gives
+99.08 % hits.
+
+The drops come from one ~1.3 s stall in which the NVMe nearly stopped completing I/O, at an
+ordinary I/O volume from MariaDB. No server code is implicated, and the cause below the block
+device is not established. No change was made after the run.
+
+## Official full-volume rerun on a quieted Raspberry Pi 5, 2026-12-08
+
+By the user's decision of 2026-12-08 the
+[official run](#official-full-volume-run-on-the-raspberry-pi-5-2026-12-08) was repeated after
+quieting the Pi, to remove the other workloads and the full swap file as possible causes of its
+device stall. Fresh full-volume seed, then one 15-minute run with the same committed files,
+procedure and topology.
+
+**Verdict: the acceptance criteria are not met.** k6 exit code 99: `dropped_iterations` failed
+with **241** dropped iterations (0.13 % of the 180,001 due). The other thresholds passed (k6
+simple p95 91.9 ms, 0 errors), and the server simple p95 is **88 ms** (`perf/p95.sh` exit 0). The
+drops come from two stalls of about 1.2 s and 1.5 s (15:46:19 and 15:48:34) with the same NVMe
+signature as the previous run, on a Pi with no other container running and no swap activity.
+The cause below the block device was not determined, so no fix was applied.
+
+### Conditions
+
+| Item | Value |
+|------|-------|
+| Quieted Pi | Stopped with `docker stop` for the run (and started again after it): `n8n`, `graphus`, `portainer`, `docker-model-runner`, `mariadb`, `planner-ts-caddy`, `planner-dev-mariadb-1`, `planner-dev-keycloak-1`, and two testcontainers leftovers of earlier `planner-testkit` sessions (`mariadb:11.8`, `keycloak:26.8.2`; owner processes no longer alive). No container other than this run's MariaDB, Caddy and k6 ran during seed and run |
+| Remaining processes | A rust-analyzer (2.6 GB RSS, idle) and the coordinating Claude session. 1-minute load average 2.97 at the start (just after seeding) |
+| Memory and swap | Memory available 12.4 GB after quieting (8.0 GB before); the 512 MiB swap file on the NVMe was cycled (`swapoff -a`, then `swapon /var/swap`) and stayed empty: `swpd` 0 in every `vmstat` sample of the run, `si`/`so` 0, `pswpin`/`pswpout` unchanged over the run. Memory available 7.2–7.7 GB during the run. The page cache was not dropped (InnoDB reads its data files with `O_DIRECT`, and 12 GB were available) |
+| Code | `5e61419` (branch `feature/7-full-volume-performance-and-server-efficiency`); `perf/load.js` of `3a4f662`, `deploy/mariadb/planner.cnf` of `cce6b4f`. `planner-server` and `seed` `--release`, the same server and seeder code as before (`cargo build --release` reported them up to date) |
+| MariaDB | New throwaway `mariadb:11.8` (11.8.9), named volume, port on `127.0.0.1` through `docker-proxy`; `@@innodb_buffer_pool_size` 4,294,967,296, `table_definition_cache`/`table_open_cache` 8,000, `log_bin` 0, redo log 96 MiB |
+| Server, proxy, load | As in the previous official run: new server process on the empty instance (served seed and run), `PLANNER_DB_POOL_MAX=32`, `PLANNER_RATE_IP_RPS=2000`/`4000`, `PLANNER_LOG=info`; Caddy 2.10.2 site `localhost:18443`; k6 2.4.0 image, host network, through Caddy over HTTPS, `load.js` defaults (`RATE=200`, `VUS=100`, `DURATION=15m`, `OFFSET_SEED=127`) |
+| Run window | k6 15:44:29.908Z – 15:59:34.669Z; scenario start logged by `setup()` 15:44:34.279Z |
+| Percentiles | `perf/p95.sh --from 2026-12-08T15:44:34.279Z --to 2026-12-08T15:59:34.669Z` over the server log |
+| Sampling | As before (CPU per process ≈ 1.5 s; `/proc/diskstats` of the NVMe, InnoDB pending I/O, buffer-pool reads, dirty pages, checkpoint age and `Threads_running` each second; `MemAvailable` each 5 s), plus `vmstat 1` and `/proc/vmstat` before and after |
+
+### Volume and seeding
+
+`seed` with its defaults on the empty instance (500 users, 500 projects, per project 10,000 Work
+Items, 100,000 comments, 500,000 audit entries, `--owner-groups 100`): **51 min 38 s**
+(`done in 3097.6s`). The seeder's verification passed (central: 500 users, 500 active projects;
+`perf_0000`, `perf_0250`, `perf_0499`: 10,000 / 100,000 / 500,000). Data directory **47.8 GB**
+(47,845,112,363 bytes); manifest 86,491 bytes; free disk on `/` 38 GB. The run started 9 s after
+the seed ended, with 1,356 dirty pages in the buffer pool.
+
+### Result
+
+| Criterion | Result |
+|-----------|--------|
+| k6 exit code 0 | ✗ **99** |
+| k6 `http_req_duration{kind:simple}` p(95) < 200 | ✓ 91.92 ms (p90 64.7, median 14.8, max 1.62 s) |
+| k6 `dropped_iterations` count == 0 | ✗ **241** (179,760 of 180,001 iterations sent, 198.95/s) |
+| k6 `http_req_failed` rate == 0 | ✓ 0 of 180,625 (865 of them in `setup()`) |
+| Server simple p95 < 200 ms (`perf/p95.sh`) | ✓ **88 ms** (p50 13, p90 61, p99 171, max 1,621; 141,922 requests) |
+| Server list p95 | 67 ms (p99 137; 37,838 requests) |
+| Statuses | 200: 132,467; 201: 37,838; 204: 9,455; no 4xx, no 5xx; no ERROR line; 32 WARN lines, all sqlx slow statements (> 1 s) in 15:48:35 |
+| k6 VUs in use | 100 of 100 at the peak |
+
+Server p95 per operation (ms, `perf/p95.sh`; the previous official run for comparison):
+
+| Kind | Operation | p95 | p99 | Previous p95 |
+|------|-----------|----:|----:|-------------:|
+| simple | Card move | 140 | 233 | 234 |
+| simple | Work Item close | 132 | 227 | 244 |
+| simple | Work Item reopen | 122 | 214 | 217 |
+| simple | Tag application | 113 | 187 | 200 |
+| simple | Work Item create | 99 | 192 | 161 |
+| simple | Work Item delete | 98 | 176 | 178 |
+| simple | Work Item update | 83 | 152 | 140 |
+| simple | Sprint close | 73 | 134 | 121 |
+| simple | Release release | 67 | 116 | 109 |
+| simple | Comment create | 67 | 133 | 107 |
+| simple | Sprint activate | 63 | 113 | 107 |
+| simple | Release create | 60 | 111 | 94 |
+| simple | Sprint create | 58 | 113 | 93 |
+| simple | Work Item read, new and seeded | 46 | 79 | 83 |
+| list | Board | 102 | 189 | 175 |
+| list | Comments of a Work Item | 68 | 117 | 111 |
+| list | Work Item page | 45 | 93 | 78 |
+| list | Audit log, newest first | 42 | 74 | 97 |
+
+Server latency and InnoDB per minute (all requests; disk reads = `Innodb_buffer_pool_reads`):
+
+| Minute (UTC) | Requests | p50 | p95 | p99 | > 1 s | Disk reads/s | `Threads_running` mean / max |
+|--------------|---------:|----:|----:|----:|------:|-------------:|-----------------------------:|
+| 15:44 (from :34) | 5,138 | 32 | 147 | 231 | 0 | 1,379 | 7.8 / 21 |
+| 15:45 | 12,003 | 25 | 124 | 197 | 0 | 430 | 5.6 / 20 |
+| 15:46 | 11,921 | 21 | 154 | 543 | **29** | 174 | 4.8 / 18 |
+| 15:47 | 11,984 | 19 | 118 | 188 | 0 | 176 | 4.8 / 19 |
+| 15:48 | 11,854 | 18 | 150 | 377 | **100** | 160 | 6.8 / **33** |
+| 15:49 | 12,002 | 13 | 76 | 124 | 0 | 141 | 4.0 / 14 |
+| 15:50 | 12,000 | 12 | 67 | 127 | 0 | 136 | 4.5 / 21 |
+| 15:51 | 11,999 | 11 | 58 | 97 | 0 | 128 | 3.7 / 16 |
+| 15:52 | 12,000 | 11 | 57 | 93 | 0 | 120 | 3.5 / 11 |
+| 15:53 | 11,999 | 10 | 47 | 79 | 0 | 111 | 2.9 / 9 |
+| 15:54 | 11,999 | 11 | 59 | 116 | 0 | 105 | 3.6 / 33 |
+| 15:55 | 12,003 | 11 | 59 | 99 | 0 | 103 | 4.0 / 15 |
+| 15:56 | 11,999 | 11 | 53 | 83 | 0 | 99 | 3.4 / 24 |
+| 15:57 | 12,000 | 10 | 52 | 84 | 0 | 97 | 2.8 / 7 |
+| 15:58 | 11,999 | 11 | 61 | 113 | 0 | 91 | 3.8 / 25 |
+| 15:59 (to :34) | 6,860 | 11 | 62 | 100 | 0 | 89 | 3.6 / 12 |
+
+### Diagnosis
+
+**1. Two stalls drop the iterations.** At 15:46:19 the server completed 73 requests (about 200
+in other seconds), then 29 requests finished after more than 1 s (max 1,403 ms) by 15:46:20.6.
+At 15:48:34 it completed **no request at all**; `Threads_running` was 33 (all 32 pool
+connections inside MariaDB), and 100 requests of every operation finished between 15:48:35.039
+and 15:48:35.478 after more than 1 s (max 1,621 ms). In that second sqlx logged 32 statements
+over 1 s (1.02–1.26 s), all writes (`INSERT` into `audit_log`, `comments`, `work_items`,
+`sprints`, `work_item_tags`, `board_cards`; `UPDATE`; `DELETE`) across 32 different project
+databases: every connection was blocked at once, not one table or project. As in the previous
+run, a ~1.3 s block of every request leaves the 100 VUs busy and the arrival rate without a free
+VU, which drops iterations; two stalls give the 241 dropped (167 for one stall before). Outside
+the two stalls and the second after each, no request took more than 414 ms.
+
+**2. In those seconds the NVMe nearly stopped completing I/O.** `/proc/diskstats` of the NVMe:
+
+| Second ending (UTC) | Reads | Writes | Flushes | Busy ms | Weighted ms | ms per I/O |
+|---------------------|------:|-------:|--------:|--------:|------------:|-----------:|
+| 15:46:18.4 (typical) | 165 | 742 | 236 | 460 | 4,253 | 3.7 |
+| 15:46:19.4 | 90 | 243 | 64 | 700 | 17,546 | **44** |
+| 15:46:20.5 | 125 | 972 | 269 | 704 | 8,464 | 6.2 |
+| 15:48:33.5 (typical) | 162 | 647 | 238 | 436 | 2,987 | 2.9 |
+| 15:48:34.4 | 52 | 235 | 72 | 584 | 17,524 | **49** |
+| 15:48:35.5 | 95 | 687 | 220 | 864 | 19,287 | 19 |
+
+Over the run the device averaged 186 reads, 684 writes and 243 flushes per second at 2.4 ms per
+I/O (p99 of the per-second means 7.1 ms); the two stall seconds are the maxima. MariaDB's I/O
+demand was not unusual: InnoDB pending reads, writes and fsyncs 0 in the samples around both
+stalls, buffer-pool disk reads 19–301 per second, checkpoint age 13–18 MB of the 96 MiB redo
+log, `Innodb_log_waits` 0, `Innodb_buffer_pool_wait_free` 0. `vmstat` shows the I/O wait (`b`
+up to 3, `wa` up to 24 %) and then the release: in 15:48:35, 288,022 interrupts and 1,185,418 context
+switches per second with 83 % system time (about 30,000 interrupts and 65,000 switches in an
+ordinary second), as the blocked work resumed; MariaDB used 2.62 cores in that sample. No NVMe,
+PCIe or I/O error in the kernel log; `get_throttled=0x0`; NVMe 45.9 °C after the run.
+
+**3. The quieted Pi removes the suspected external causes, and the stall remains.** No other
+container ran, and the swap file was never touched (`swpd` 0, `si`/`so` 0 throughout), so neither
+the other workloads nor swap I/O on the same NVMe caused these stalls. What made the device stop
+completing I/O for about a second is not observable from the host (`/proc/diskstats` counts the
+whole device; firmware behaviour, garbage collection and the PCIe link are not visible to it).
+Observed and recorded only, not tested: the NVMe (BIWIN CE430T5D100-512G) runs on PCIe at
+8.0 GT/s ×1 (Gen 3), and the kernel allows autonomous power-state transitions up to 100,000 µs
+of latency (`nvme_core.default_ps_max_latency_us`).
+
+**4. Cold buffer pool for the first minutes**, as before: disk reads fell from 1,379/s in the
+first minute to 89/s in the last, and server p95 per minute from 147 ms to below 80 ms from
+15:49 on.
+
+### CPU and counters
+
+Mean CPU over the run (cores of 4, 641 samples): machine 2.28; MariaDB 0.75, server 0.41, k6
+0.21, `docker-proxy` 0.35, Caddy 0.18 (previous official run: 2.61, with the other workloads
+running).
+
+MariaDB global status, delta over the run (setup included):
+
+| Counter | Value | Reading |
+|---------|------:|---------|
+| `Com_stmt_execute` | 2,135,970 | 11.8 per request |
+| `Com_stmt_prepare` | 1,015,960 | prepare ratio 47.6 % of executions (DA6; DA2 unchanged) |
+| `Prepared_stmt_count` (after) | 3,201 | 32 connections × 100 |
+| `Max_used_connections` (after) | 34 | the 32 pool connections plus monitoring sessions |
+| `Opened_table_definitions` | 0 | 7,030 definitions open, below `table_definition_cache` = 8,000 |
+| `Table_open_cache_misses` / hits | 1,037 / 3.66 M | `Open_tables` 974 → 8,000 = `table_open_cache`, 63 overflows (as before) |
+| `Innodb_deadlocks`, `Innodb_row_lock_waits` | 0, 0 | no L4 retry cause; no 503 |
+| Buffer pool disk reads / read requests | 169,490 / 18.40 M | 99.08 % hits |
+| `Innodb_data_read` / `_written` | 2.8 / 7.5 GB | |
+| `Innodb_log_waits`, `Innodb_buffer_pool_wait_free` | 0, 0 | |
+| `Created_tmp_disk_tables` | 0 | |
+
+### Conclusion
+
+**#127 acceptance criteria: not met by this rerun.** NFR-PERF-003 is met with more margin than
+before (k6 simple p95 91.9 ms, server simple p95 88 ms) and the error criterion of NFR-PERF-002
+is met (0 errors), but the 0 % dropped criterion of NFR-PERF-002 is not (241 dropped, 0.13 %).
+Quieting the Pi lowered latency at every percentile but did not remove the device stalls: two
+occurred with no other container and no swap activity. No server code is implicated (every
+connection blocked at once in MariaDB writes across 32 databases while the NVMe completed almost
+no I/O), and the cause below the block device is not established. No change was made after the
+run.

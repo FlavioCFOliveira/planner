@@ -1,7 +1,7 @@
 ---
 title: Database schema
 status: draft
-last-reviewed: 2026-12-07
+last-reviewed: 2026-12-08
 related: [domain-model.md, data-integrity-and-concurrency.md, architecture.md, security.md, open-questions.md, web-api.md, ../functional-spec/multi-project.md, ../functional-spec/overview.md, ../functional-spec/audit-log.md]
 ---
 
@@ -60,6 +60,7 @@ Decider key: [README.md](README.md#conventions). **[S22]** = local test on Maria
 | `innodb_lock_wait_timeout` (session) | `5` seconds, set by the server on every connection. Global default 50; Global and Session scope, dynamic [S14]. | A request waits at most 5 s for a row lock; error 1205 is then retried under L4 ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#locking-protocol)). 50 s would hold a request far beyond NFR-PERF-003. (U) |
 | `max_connections` | ≥ runtime pool maximum + 3. Default 151 [S11]. | The pool ([architecture.md](architecture.md#database-access)), the instance guard connection, and one migration and one provisioning connection. The default covers the default pool of 32. |
 | `table_definition_cache`, `table_open_cache` | Each ≥ the number of tables on the instance (14 per project + 10 central, counting `schema_version` and `schema_migrations` in each database). Defaults 400 and 2,000 [S11]. (B) | NFR-PERF-001 requires ≥ 500 projects, that is ≥ 7,010 tables. Below that, table metadata is evicted and reloaded under normal traffic, against NFR-PERF-003. The performance test confirms the values ([testing.md](testing.md#performance-test)). |
+| `innodb_buffer_pool_size` | `4G` (4 GiB). Default 128 MiB; Global, dynamic [S14]. (U, 2026-12-08) | At the NFR-PERF-001/NFR-PERF-005 volume (500 projects, 47.8 GB of data) on the development Raspberry Pi 5, the default pool gave 89.3 % buffer-pool hits and ~1 s stalls on disk reads that dropped iterations; with 4 GiB, 99.1 % hits and every threshold of the [performance test](testing.md#performance-test) passed (diagnostic run D3, [full-volume run](../benchmarks/performance.md#full-volume-run-on-the-raspberry-pi-5-2026-12-08)). 4 GiB is the value verified at full volume. |
 
 ## Central database `planner`
 
@@ -642,7 +643,7 @@ Consulted 2026-11-23. Documentation pages describe current releases. Version-spe
 | S11 | MariaDB, "Server System Variables" (`max_allowed_packet`, `sql_mode`, `time_zone`): <https://mariadb.com/docs/server/server-management/variables-and-modes/server-system-variables> |
 | S12 | MariaDB, "Identifier Names": <https://mariadb.com/docs/server/reference/sql-structure/sql-language-structure/identifier-names> |
 | S13 | MariaDB, "GRANT" (table privileges, consulted 2026-11-30: `ALTER` changes the structure of an existing table with `ALTER TABLE`; `INDEX` creates an index with `CREATE INDEX`; without `INDEX`, indexes can be created in `CREATE TABLE` with `CREATE` and with `ALTER TABLE` with `ALTER`), "DROP DATABASE", "CREATE DATABASE", "SQL statements that cause an implicit commit": under <https://mariadb.com/docs/server/reference/sql-statements/> |
-| S14 | MariaDB, "InnoDB System Variables" (`innodb_snapshot_isolation`, `innodb_autoinc_lock_mode`, `innodb_lock_wait_timeout`: Global and Session, dynamic, default 50, a timeout rolls back the statement, not the transaction): <https://mariadb.com/docs/server/server-usage/storage-engines/innodb/innodb-system-variables> |
+| S14 | MariaDB, "InnoDB System Variables" (`innodb_snapshot_isolation`, `innodb_autoinc_lock_mode`, `innodb_lock_wait_timeout`: Global and Session, dynamic, default 50, a timeout rolls back the statement, not the transaction; consulted 2026-12-08: `innodb_buffer_pool_size`: Global, dynamic, default `134217728` (128 MiB)): <https://mariadb.com/docs/server/server-usage/storage-engines/innodb/innodb-system-variables> |
 | S15 | MariaDB, "SELECT" (locking clauses): <https://mariadb.com/docs/server/reference/sql-statements/data-manipulation/selecting-data/select> |
 | S16 | MariaDB, "Generated Columns": <https://mariadb.com/docs/server/reference/sql-statements/data-definition/create/generated-columns> |
 | S17 | MariaDB, "REGEXP": <https://mariadb.com/docs/server/reference/sql-functions/string-functions/regular-expressions-functions/regexp> |
