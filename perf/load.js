@@ -54,11 +54,15 @@ const OFFSET_SEED = Number(__ENV.OFFSET_SEED || 127);
 // One parse per VU would copy the manifest into every VU: SharedArray keeps one copy.
 const manifest = new SharedArray('manifest', () => [JSON.parse(open(SEED))]);
 const tokens = new SharedArray('tokens', () => JSON.parse(open(SEED)).tokens);
+// k6 decodes a SharedArray element again on every access: at the full volume, one
+// `manifest[0]` costs about 8 ms of CPU (docs/benchmarks/performance.md, full-volume run of
+// 2026-12-08). Read it once per VU; the requests sent are unchanged.
+const M = manifest[0];
 
 if (VUS > tokens.length) {
   throw new Error(`VUS=${VUS} exceeds the ${tokens.length} seeded tokens`);
 }
-if (manifest[0].columns.doing === null || manifest[0].label_tag === null) {
+if (M.columns.doing === null || M.label_tag === null) {
   throw new Error('the seed needs at least 2 tags (a tag column and a label)');
 }
 if (!Number.isInteger(OFFSET_SEED) || OFFSET_SEED < 0 || OFFSET_SEED > 0xffffffff) {
@@ -125,18 +129,18 @@ const STEPS = [
     kind: 'PROGRESS', text: 'Load-test comment.',
   }]],
   ['simple', 'tag_apply', (s) => ['PUT',
-    `/workitems/${s.wi}/tags/${manifest[0].label_tag}`, null]],
+    `/workitems/${s.wi}/tags/${M.label_tag}`, null]],
   ['list', 'workitem_list', () => ['GET',
-    `/workitems?limit=50&after=${randomId(manifest[0].work_items) - 1}`, null]],
-  ['simple', 'card_move', (s) => ['POST', `/boards/${manifest[0].board}/moves`, {
-    wiid: s.wi, from: manifest[0].columns.open, to: manifest[0].columns.doing,
+    `/workitems?limit=50&after=${randomId(M.work_items) - 1}`, null]],
+  ['simple', 'card_move', (s) => ['POST', `/boards/${M.board}/moves`, {
+    wiid: s.wi, from: M.columns.open, to: M.columns.doing,
   }]],
   ['simple', 'workitem_close', (s) => ['POST', `/workitems/${s.wi}/close`, null]],
   ['simple', 'workitem_reopen', (s) => ['POST', `/workitems/${s.wi}/reopen`, null]],
   ['simple', 'workitem_read_seeded', () => ['GET',
-    `/workitems/${randomId(manifest[0].work_items)}`, null]],
+    `/workitems/${randomId(M.work_items)}`, null]],
   ['list', 'comment_list', () => ['GET',
-    `/workitems/${randomId(manifest[0].work_items)}/comments?limit=50`, null]],
+    `/workitems/${randomId(M.work_items)}/comments?limit=50`, null]],
   ['simple', 'sprint_create', (s) => ['POST', '/sprints', {
     name: `k6 ${s.vu}-${s.cycle}-${Date.now()}`, startdt: today(), enddt: inDays(13),
   }], (s, body) => { s.sprint = body.id; }],
@@ -149,7 +153,7 @@ const STEPS = [
   ['simple', 'release_release', (s) => ['POST', `/releases/${s.release}/release`, {
     releaseddt: today(),
   }]],
-  ['list', 'board_read', () => ['GET', `/boards/${manifest[0].board}`, null]],
+  ['list', 'board_read', () => ['GET', `/boards/${M.board}`, null]],
   ['simple', 'workitem_delete', (s) => ['DELETE', `/workitems/${s.wi}`, null]],
 ];
 
@@ -195,7 +199,7 @@ const OFFSETS = (() => {
 
 function request(s, index, kind) {
   const token = tokens[(s.vu - 1) % tokens.length];
-  const project = manifest[0].projects[token.projects[s.cycle % token.projects.length]];
+  const project = M.projects[token.projects[s.cycle % token.projects.length]];
   const [, op, build] = STEPS[index];
   const [method, path, body] = build(s);
   return {
