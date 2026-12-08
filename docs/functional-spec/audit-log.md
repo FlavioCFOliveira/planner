@@ -1,7 +1,7 @@
 ---
 title: Audit log
 status: draft
-last-reviewed: 2026-12-07
+last-reviewed: 2026-12-08
 related: [cli-authentication.md, multi-project.md, actors-and-roles.md, work-items.md, sprints.md, releases.md, kanban-boards.md, overview.md]
 ---
 
@@ -19,7 +19,7 @@ The audit log records which state changes users make, through the WEBSITE or the
 - FR-AUD-005: Each entry SHALL record the `DEVICE-ID` of the request: the CLI's `DEVICE-ID`, or `GUI` for the WEBSITE. The only exception is the entries for tokens, which record the token's `DEVICE-ID` (FR-AUD-016).
 - FR-AUD-006: The system SHALL NOT allow audit log entries to be edited or deleted.
 - FR-AUD-007: The central `planner` database SHALL have an audit log with the same structure (including `createddt` in UTC), recording every operation that creates, modifies or deletes platform-level data: projects (their creation and deletion, and any other platform-level project data, but not the project description `desc`, which is project data recorded in that project's audit log under FR-AUD-015), users (including deactivation and reactivation), platform administrator status, project roles and tokens. For tokens, only the operations of FR-AUD-016 SHALL be recorded.
-- FR-AUD-008: The system SHALL derive readable descriptions of entries from their fields (for example `created work item #123`, `modified WI #44`, `created comment #555`).
+- FR-AUD-008: The system SHALL derive readable descriptions of entries from their fields (for example `created work item #123`, `modified work item #44`, `created comment #555`). The entity label of a Work Item in these descriptions is `work item`, decided by the user on 2026-12-08.
 - FR-AUD-009: The creation, modification and deletion of Sprints and Releases SHALL be recorded, with `entity` `sprint` and `release` respectively.
 - FR-AUD-010: A project's audit log SHALL be readable by every user who holds a role in that project (`owner`, `member` or `viewer`) and by platform administrators.
 - FR-AUD-011: The central audit log SHALL be readable only by platform administrators.
