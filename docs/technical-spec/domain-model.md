@@ -131,6 +131,7 @@ pub struct WorkItem {
     closeddt: Option<UtcDateTimeMs>,   // changed only by close/reopen (FR-WI-007, FR-WI-008, FR-WI-013, FR-WI-026)
     sprint: Option<SprintId>,          // `sprint_id`
     release: Option<ReleaseId>,        // `release_id`
+    assignee: Option<UserId>,          // `assignee_id` (D32); a logical reference to `users` (D10)
 }
 pub struct ParentRef { pub id: WorkItemId, pub kind: WorkItemKind }
 ```
@@ -139,10 +140,11 @@ Tags (`work_item_tags`), blocking links (`blockings`), comments and board cards 
 
 | Operation | Effect; **T** refusal | Source |
 |-----------|-----------------------|--------|
-| `NewWorkItem::new(kind, title, desc, parent, planstart, planend, starteddt, sprint, release)` | Open: no `closeddt`. `parent` is a `ParentRef` (DM7). Refuses a parent pair outside `may_have_parent_of`, a Sprint for an Epic or Feature, and a Release for an Issue. | FR-WI-003, FR-WI-005, FR-WI-006, FR-WI-013, FR-WI-016, FR-SPR-011, FR-REL-007 |
+| `NewWorkItem::new(kind, title, desc, parent, planstart, planend, starteddt, sprint, release, assignee)` | Open: no `closeddt`. `parent` is a `ParentRef` (DM7). Refuses a parent pair outside `may_have_parent_of`, a Sprint for an Epic or Feature, and a Release for an Issue. | FR-WI-003, FR-WI-005, FR-WI-006, FR-WI-013, FR-WI-016, FR-SPR-011, FR-REL-007 |
 | `set_parent(Option<ParentRef>)` | Sets, changes or clears `parent`. Refuses a pair outside `may_have_parent_of`. | FR-WI-022, FR-WI-016, DM7 |
 | `set_sprint(Option<SprintId>)` | Assigns, moves or removes. Refuses a Sprint for an Epic or Feature. | FR-SPR-010, FR-SPR-011, FR-SPR-012 |
 | `set_release(Option<ReleaseId>)` | Assigns, moves or removes. Refuses a Release for an Issue. | FR-REL-006, FR-REL-007 |
+| `set_assignee(Option<UserId>)` | Assigns, replaces or clears the assignee. No **T** refusal: eligibility is **S**. | FR-WI-027, FR-WI-028, FR-WI-034 |
 | `close(at: UtcDateTimeMs)` | `closeddt` = `at`, the UTC instant of the close operation, with its milliseconds. Refuses a closed Work Item, leaving `closeddt` unchanged. | FR-WI-007, FR-WI-026, FR-CLS-007 |
 | `reopen()` | Clears `closeddt`. Refuses an open Work Item. | FR-WI-008, FR-CLS-008 |
 
@@ -159,6 +161,8 @@ Tags (`work_item_tags`), blocking links (`blockings`), comments and board cards 
 | Closing rules, reopen rules, parent and blocker state | BR-CLS-001, BR-CLS-002, FR-CLS-002…006 | S |
 | Assignment frozen for a closed Sprint or released Release | FR-SPR-020, FR-REL-015 | S |
 | Deletion refused when frozen | FR-WI-024 | S |
+| A newly given assignee exists (FR-WI-031) and holds `owner` or `member` in the project at the request (FR-WI-030); never re-checked afterwards (FR-WI-033) | FR-WI-030, FR-WI-031, FR-WI-033, FR-WI-038 | S ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#rule-enforcement)) |
+| The assignee is independent of closed state and of a closed Sprint or released Release | FR-WI-035 | none, by design: `set_assignee` checks neither |
 | Blocking: only Issues block, no self-link, no cycle, open Issue → closed WI refused | FR-WI-009, FR-WI-023, FR-CLS-004 | T (blocker kind, not-self: [`Blocking::new`](#link-tables)), S (cycle, state), D (blocker kind, not-self; safety net, [layered-architecture.md](layered-architecture.md#decisions) LA22) |
 
 ### Comment

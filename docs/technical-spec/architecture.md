@@ -169,8 +169,8 @@ More than one candidate in step 2 (repeated fields), or none, leaves the entry i
 | Project description | `fragments/project_desc_form.html` | `desc` | — | — |
 | Members | `members.html` (add form), `fragments/member_row.html` | `role` | `user` on the member search input; the add card's body carries `data-error-scope` | — |
 | User searches | `members.html`, `fragments/admin_project_form.html` (no form) | `q` (step 3) | — | — |
-| Work Items | `fragments/wi_form.html` | `kind`, `title`, `desc`, `parent`, `sprint`, `release`, `planstart`, `planend`, `starteddt` | — | — |
-| Work Item actions | `fragments/wi_summary.html`, `wi_tags.html`, `wi_blocks.html` | `wiid` (blocking-link forms; client check: [Blocking-link check](#blocking-link-check)) | — | — |
+| Work Items | `fragments/wi_form.html` | `kind`, `title`, `desc`, `parent`, `sprint`, `release`, `planstart`, `planend`, `starteddt`, `assignee` (create mode) | — | — |
+| Work Item actions | `fragments/wi_summary.html`, `wi_tags.html`, `wi_blocks.html`, `wi_assign_form.html` | `wiid` (blocking-link forms; client check: [Blocking-link check](#blocking-link-check)); `assignee` (assignee form; P, rmp #217) | — | — |
 | Comments | `fragments/comment_form.html`, `comment_edit.html` | `kind`, `text` | — | — |
 | Tags | `fragments/tag_form.html` | `name`, `value`, `color` (colour well), `desc` | — | — |
 | Sprints | `fragments/sprint_form.html` | `name`, `goal`, `startdt`, `enddt` | — | — |
@@ -201,6 +201,7 @@ A business-rule refusal that, on a given route, names exactly one control of the
 | `REL_KIND_NOT_ALLOWED` | `PATCH /projects/{p}/workitems/{id}` | `release` | Work Item `release`; on `POST`, as `WI_PARENT_NOT_ALLOWED` |
 | `SPR_ASSIGNMENT_FROZEN` | `POST /projects/{p}/workitems`, `PATCH /projects/{p}/workitems/{id}` | `sprint` | Work Item `sprint` |
 | `REL_ASSIGNMENT_FROZEN` | same | `release` | Work Item `release` |
+| `WI_ASSIGNEE_INELIGIBLE` | `POST /projects/{p}/workitems`, `PATCH /projects/{p}/workitems/{id}` (assignee form) | `assignee` | the `assignee` select (P, rmp #217) |
 | `WI_SELF_BLOCK`, `WI_BLOCKING_CYCLE`, `CLS_LINK_TO_CLOSED_ITEM`, `WI_BLOCKER_NOT_ISSUE` | `PUT /projects/{p}/workitems/{id}/blocks/{blocked_id}` | `wiid` | the blocking-link form's `wiid`, its only control. `WI_BLOCKER_NOT_ISSUE` concerns the typed id on the "Blocking Issue id" form; the "Blocked Work Item id" form is rendered only when the shown Work Item can block (`can_block`). |
 | `REL_DATE_IN_FUTURE` | `POST /projects/{p}/releases/{id}/release` | `releaseddt` | release action `releaseddt` |
 | `KBN_TOO_MANY_COLUMNS` | `POST /projects/{p}/boards`, `PATCH /projects/{p}/boards/{id}` | `tags` | anchor `tags`, the tag-add select |
@@ -240,7 +241,7 @@ The catalogue `crate::templates::messages` of `planner-web` maps an entry to its
 | `MALFORMED` | `color` | Choose a colour. |
 | `MALFORMED` | `planstart`, `planend`, `startdt`, `enddt`, `plandt`, `releaseddt` | Enter a date as YYYY-MM-DD. |
 | `MALFORMED` | `starteddt` | Enter a UTC date and time as YYYY-MM-DDTHH:MM:SS. |
-| `MALFORMED` | `kind`, `role`, `order`, `place`, `sprint`, `release`, `user`, `owners`, `tags` | Choose a value from the list. |
+| `MALFORMED` | `kind`, `role`, `order`, `place`, `sprint`, `release`, `user`, `owners`, `tags`, `assignee` | Choose a value from the list. |
 | `MALFORMED` | `parent`, `wiid`, `anchor` | Enter a Work Item id (a whole number above 0). |
 | `MALFORMED` | `from`, `to` | Enter a column id (a whole number above 0). |
 | `OUT_OF_RANGE` | — | The value is outside the allowed range. |
@@ -327,6 +328,7 @@ One row per code of [web-api.md](web-api.md#business-rule-codes). The `CLS_*` co
 | `WI_LINK_EXISTS` | This blocking link already exists. |
 | `WI_BLOCKING_CYCLE` | This blocking link would create a cycle of blocking links. |
 | `WI_DELETE_FROZEN` | This Work Item belongs to a closed Sprint or a released Release, so it cannot be deleted. |
+| `WI_ASSIGNEE_INELIGIBLE` | Only an owner or member of this project can be assigned. Choose another user, or No assignee. (P, rmp #217) |
 | `SPR_INVALID_TRANSITION` | A Sprint can only go from planned to active, and from active to closed. |
 | `SPR_ALREADY_ACTIVE` | Another Sprint of this project is already active. Close it first. |
 | `SPR_OPEN_ITEMS` | This Sprint has open Work Items. Close them or move them to another Sprint first. |

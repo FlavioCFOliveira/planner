@@ -26,7 +26,7 @@ Decider key: [README.md](README.md#conventions). **[S22]** = local test on Maria
 | D7 | Text with no functional limit uses `MEDIUMTEXT`. Technical maximum: **16,777,215 bytes** of UTF-8. | MEDIUMTEXT has a 3-byte length prefix that counts bytes, so multibyte text holds fewer characters [S10]. This fills the gaps left by FR-WI-025, FR-CMT-012, FR-SPR-024, FR-REL-021 and FR-PRJ-010. Tag `desc` has no functional limit either (FR-TAG-002). | B |
 | D8 | Bounded Unicode text (≤200 code points) uses `VARCHAR(200)`. The application trims (FR-PLT-006) and counts code points. | `VARCHAR(M)` counts characters [S10]. A multibyte character counts as one [S10, CHAR_LENGTH]. In strict mode a longer value is an error, not a truncation [S10]. | B |
 | D9 | Plural table names. The identifiers `desc` and `release` are avoided. Column `description` maps to the API field `desc`. FK columns end in `_id`. | `DESC` and `RELEASE` are reserved [S8]. `TEXT` and `ACTION` are permitted unquoted [S8]. `name`, `value`, `kind`, `state`, `level`, `position` and `role` are not reserved [S8]. | B |
-| D10 | References from a project database to central `users.id` (`comments.author_id`, `audit_log.user_id`) are logical. They have no FK. | Users are never deleted (FR-IDN-011), so references stay valid. Each project database stays self-contained for `DROP DATABASE` (FR-PRJ-009) and for backup. | B |
+| D10 | References from a project database to central `users.id` (`comments.author_id`, `audit_log.user_id`, `work_items.assignee_id`) are logical. They have no FK. | Users are never deleted (FR-IDN-011), so references stay valid. Each project database stays self-contained for `DROP DATABASE` (FR-PRJ-009) and for backup. | B |
 | D11 | Project database name = `planner_` + project name, at most 58 characters. | The identifier limit is 64 characters [S12]. FR-PRJ-005 caps the name at 50. | B |
 | D12 | Boolean columns are `TINYINT UNSIGNED` (1 byte) with `CHECK (col IN (0,1))`. Every numeric column is `UNSIGNED`: no column holds negative values. | `BOOL` is a synonym for signed `TINYINT(1)` and does not restrict the range by itself [S20]; `UNSIGNED` states that no negative value is meaningful and doubles the positive range at the same size. | B |
 | D13 | Every `REGEXP` in a CHECK starts with `(?-i)`. | `REGEXP` is case-insensitive except on binary strings. `(?-i)` forces a case-sensitive match [S17]. | B |
@@ -47,6 +47,7 @@ Decider key: [README.md](README.md#conventions). **[S22]** = local test on Maria
 | D29 | Tokens are stored without grants: one `tokens` row per token of either kind, holding the hash of its current access credential (or setup token) and its lifetimes; `refresh_credentials` holds every refresh credential of a `login` token, current and replaced; `auth_codes` holds the login codes. `token_grants` is dropped by central migration 2. | FR-AUTH-008 (no grants), FR-AUTH-037, FR-AUTH-039, FR-AUTH-052, FR-AUTH-053, FR-AUTH-062; [security.md](security.md#credentials). A replaced refresh credential must stay recognisable to detect its reuse (FR-AUTH-053), so refresh credentials are rows, not a column of `tokens`. [Migration 2](#central-migration-2-cli_login). | U (no grants, kinds: 2026-12-04); P (tables) |
 | D30 | `work_items.starteddt`, `work_items.closeddt` and `audit_log.createddt` (central and project) are `DATETIME(3)`, holding UTC with milliseconds; every other date-time stays `DATETIME`. | FR-PLT-009, FR-WI-026, FR-AUD-020 name exactly these fields. `DATETIME` takes 0–6 fractional digits [S9]; precision 3 adds 2 bytes per value [S73]; precision 6 would store digits no requirement uses. sqlx 0.9.1 sends and reads the microseconds of a `PrimitiveDateTime` in the binary protocol [S156], so a millisecond value round-trips. | P (rmp #206) |
 | D31 | An audit entry's `changes` ([web-api.md](web-api.md#audit-entries)) is a column of `audit_log`, `changes MEDIUMTEXT NULL`, holding the JSON array, with `CONSTRAINT ck_audit_log_changes CHECK (changes IS NULL OR JSON_VALID(changes))`. NULL for `create` and `delete` entries. Rejected: a child table of one row per change; the `JSON` type. | The changes are written with their entry and read only with it: no requirement selects or filters by field, so one row avoids a join or a second query on every audit page. The column inherits `audit_log`'s privileges (SELECT, INSERT only, FR-AUD-006) with no new grant; a child table would need its own grants and append-only protection, and would add one table per database: 501 tables at NFR-PERF-001, raising the [table caches](#required-server-settings). FR-AUD-007 keeps one structure in both logs. `JSON` is an alias for `LONGTEXT COLLATE utf8mb4_bin` whose automatic `JSON_VALID` CHECK has no documented name [S153]; an explicitly named CHECK on `MEDIUMTEXT` fits the constraint catalogue and CG9 ([architecture.md](architecture.md#code-generation)), and `MEDIUMTEXT` is already mapped by CG6. 16,777,215 bytes (D7) exceed the largest array the fields of FR-AUD-018 can produce (sets of at most 10,000 Work Item ids or 65,535 tag ids, twice). `JSON_VALID` in a CHECK is the documented pattern [S153]. | P (rmp #206) |
+| D32 | A Work Item's `assignee` (FR-WI-027) is the column `work_items.assignee_id MEDIUMINT UNSIGNED NULL`, NULL = no assignee, a logical reference to `planner`.`users`.`id` (D10), with `ix_work_items_assignee (assignee_id)`. No CHECK. Eligibility (FR-WI-030) is checked by the business layer at each assignment ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#rule-enforcement)), never re-checked: role loss and deactivation leave the value (FR-WI-033, FR-ACC-026, FR-IDN-033). Rejected: a separate assignment table (at most one assignee, FR-WI-027); a cross-database FK (D10). | `MEDIUMINT UNSIGNED` is the type of `users.id` (D2). The index serves the assignee filter, named user and no assignee (FR-VIEW-034, FR-KBN-032), and the distinct assignees of the WEBSITE filter ([web-api.md](web-api.md#index-coverage)). | P, rmp #217 |
 | D27 | A migration's checksum is the SHA-256 of the template text of its steps, before configured values are substituted. A configured value appears in the template as a placeholder, e.g. `'{runtime_user}'@'{runtime_host}'` for the runtime account in GRANT and REVOKE steps. | The checksum is identical on every installation, and changing a configured value, such as the runtime account name or host, is not a `checksum_mismatch`. | U (2026-11-30) |
 
 ### Required server settings
@@ -303,11 +304,13 @@ CREATE TABLE work_items (
   closeddt    DATETIME(3) NULL,                      -- D30
   sprint_id   SMALLINT UNSIGNED NULL,
   release_id  SMALLINT UNSIGNED NULL,
+  assignee_id MEDIUMINT UNSIGNED NULL,               -- D32
   PRIMARY KEY (id),
   UNIQUE KEY uq_work_items_id_kind (id, kind),
   KEY ix_work_items_parent  (parent_id, parent_kind, closeddt),
   KEY ix_work_items_sprint  (sprint_id, closeddt),
   KEY ix_work_items_release (release_id, closeddt),
+  KEY ix_work_items_assignee (assignee_id),
   CONSTRAINT fk_work_items_parent FOREIGN KEY (parent_id, parent_kind)
     REFERENCES work_items (id, kind) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT fk_work_items_sprint  FOREIGN KEY (sprint_id)  REFERENCES sprints (id)
@@ -588,7 +591,7 @@ D30, D31. `CENTRAL_SCHEMA_VERSION` becomes 3 (D23). (P, rmp #206)
 
 ### Project migration 2 `ms_dates_audit_changes`
 
-D30, D31. `PROJECT_SCHEMA_VERSION` becomes 2 (D23). Run on every project database at startup; provisioning replays it after migration 1 ([Project creation](#project-creation)), so the DDL of [Project database](#project-database-planner_project) is the schema after this migration. (P, rmp #206)
+D30, D31. `PROJECT_SCHEMA_VERSION` becomes 2 (D23). Run on every project database at startup; provisioning replays it after migration 1 ([Project creation](#project-creation)); the DDL of [Project database](#project-database-planner_project) is the schema after this migration and [migration 3](#project-migration-3-work_item_assignee). (P, rmp #206)
 
 | Step | Kind | Statement |
 |------|------|-----------|
@@ -613,6 +616,30 @@ Regeneration, in the commit that adds the migrations (CG3, CG4; DA3):
 - CG6 templates: the datetime validation type carries the column's `precision`, and the data layer refuses (LA19) a value with a fraction finer than it: any fraction for `DATETIME`, below the millisecond for `DATETIME(3)`, so the server never truncates one (D6). `ck_audit_log_changes` is not a clause shape CG9 translates, so the generated code calls the hand-written check of that name, which parses the value as JSON.
 - `.sqlx`: the central `query!` statements on `audit_log` change (new column, column metadata), so `make sqlx-prepare` regenerates `.sqlx/` against the migrated schema; `make sqlx-check` fails until then.
 - The hand-written row-to-domain mapping reads the three widened columns into `UtcDateTimeMs` ([domain-model.md](domain-model.md#primitive-and-identifier-types)).
+
+### Project migration 3 `work_item_assignee`
+
+D32. `PROJECT_SCHEMA_VERSION` becomes 3 (D23); provisioning replays it after migration 2 ([Project creation](#project-creation)). FR-WI-027, FR-VIEW-034, FR-KBN-032. (P, rmp #217)
+
+| Step | Kind | Statement |
+|------|------|-----------|
+| 1 | DDL | `ALTER TABLE work_items ADD COLUMN IF NOT EXISTS assignee_id MEDIUMINT UNSIGNED NULL AFTER release_id, ADD INDEX IF NOT EXISTS ix_work_items_assignee (assignee_id)` [S24] |
+
+| Aspect | Rule |
+|--------|------|
+| Step kind | One atomic `ALTER TABLE` [S62]. No GRANT step: the runtime account's table-level grant on `work_items` is relied on to cover the new column, as for `changes` (TOQ-054); the migration test proves it. |
+| Idempotency | Both clauses carry `IF NOT EXISTS` [S24]: a re-run after a crash before the `schema_version` update is a no-op (D20). |
+| Existing data | Every existing Work Item gets `assignee_id` NULL: no assignee. |
+| `app_version` | The version of the release that ships it ([Catalogue](#catalogue)). Release `v0.1.0` shipped `PROJECT_SCHEMA_VERSION` 2, so it is not `0.1.0`; the next release version is not decided. |
+| Cost | One secondary index built over at most 10,000 rows per project (NFR-PERF-005), for each of up to 500 projects (NFR-PERF-001), at the startup that applies it (D16). Not measured. |
+| Proof | That the step loads on MariaDB 11.8 is proved by the migration tests ([testing.md](testing.md#integration-tests)), not by a source. |
+
+Regeneration, in the commit that adds the migration (CG3, CG4, CG8):
+
+- `make tpl-context` regenerates `.tpl/context/project.json` (new column and index); `make tpl-context-check` fails until it is committed.
+- `.tpl/templates/_model.jinja`: `work_items` `mutable` gains `assignee_id`; its `filter` gains `{"field": "assignee", "column": "assignee_id"}` and the flag `no_assignee`, condition ``t.`assignee_id` IS NULL``; `board_cards` `filter` gains `assignee`, condition ``EXISTS (SELECT 1 FROM {db}.`work_items` AS w WHERE w.`id` = t.`work_item_id` AND w.`assignee_id` = ?)`` typed as `work_items.assignee_id`, and the flag `no_assignee`, the same `EXISTS` with ``w.`assignee_id` IS NULL``. No constraint code: the column has no constraint.
+- Hand-written SQL that names the `work_items` columns gains `assignee_id`: `IBoardCardRepository::page_after` (select list and the two conditions above), the row-to-domain mapping.
+- `.sqlx`: unchanged; no central statement changes.
 
 ## Deviations from the brief
 
@@ -653,7 +680,7 @@ Consulted 2026-11-23. Documentation pages describe current releases. Version-spe
 | S21 | OpenID Connect Core 1.0 incorporating errata set 2 (2023-12-15), consulted 2026-11-30: §2 (`iss`; `sub`: at most 255 ASCII characters, case-sensitive, no other character rule), §5.1 and §5.7 (`sub`: no character rule), §3.1.2.1 (`nonce` OPTIONAL in the code flow), §3.1.3.7 (ID Token validation), §5.4 (scope claims returned from the UserInfo Endpoint when an Access Token is issued), §5.7, §9 (default client authentication `client_secret_basic`): <https://openid.net/specs/openid-connect-core-1_0.html> |
 | S22 | Local test on MariaDB 11.8.9, 2026-11-23, reported by the coordinator. Results: the error 1901 CHECK/FK restriction; ENUM composite FKs enforced; `IF()` generated column and `uq_sprints_one_active`; `DATETIME` vs `TIMESTAMP` under `time_zone`; `\_` in `GRANT`; table-level grants persist after `DROP DATABASE`; `utf8mb4_uca1400_nopad_ai_ci` equalities; auto-increment persists across restart (max id 4 deleted, restart, next id 5). Both DDL scripts in this file load without error. Also confirmed: the hierarchy CHECK rejects task→epic, `s1` is rejected against `S1`, and a second simple `frontend` tag is rejected. |
 | S23 | MariaDB, "REVOKE" (requires `GRANT OPTION` and the privileges revoked): <https://mariadb.com/docs/server/reference/sql-statements/account-management-sql-statements/revoke> |
-| S24 | MariaDB, "ALTER TABLE" (`IF [NOT] EXISTS` clauses; consulted again 2026-12-04: `ADD [COLUMN] [IF NOT EXISTS]`, `MODIFY [COLUMN] [IF EXISTS]`, `RENAME COLUMN [IF EXISTS] old TO new`, `DROP {INDEX|KEY} [IF EXISTS]`, `ADD [CONSTRAINT [symbol]] UNIQUE [INDEX|KEY] [IF NOT EXISTS]`; `RENAME {INDEX|KEY}` has no `IF EXISTS`) and "CREATE INDEX": <https://mariadb.com/docs/server/reference/sql-statements/data-definition/alter/alter-table> |
+| S24 | MariaDB, "ALTER TABLE" (`IF [NOT] EXISTS` clauses; consulted again 2026-12-04: `ADD [COLUMN] [IF NOT EXISTS]`, `MODIFY [COLUMN] [IF EXISTS]`, `RENAME COLUMN [IF EXISTS] old TO new`, `DROP {INDEX|KEY} [IF EXISTS]`, `ADD [CONSTRAINT [symbol]] UNIQUE [INDEX|KEY] [IF NOT EXISTS]`; `RENAME {INDEX|KEY}` has no `IF EXISTS`; consulted again 2026-12-09, no version label: `ADD {INDEX|KEY} [IF NOT EXISTS] [index_name] [index_type] (index_col_name,...)`, and several specifications separated by commas in one statement) and "CREATE INDEX": <https://mariadb.com/docs/server/reference/sql-statements/data-definition/alter/alter-table> |
 | S25 | MariaDB, "GET_LOCK" (return values, server-wide names, release when the connection terminates): <https://mariadb.com/docs/server/reference/sql-functions/secondary-functions/miscellaneous-functions/get_lock> |
 | S26 | MariaDB, "MariaDB Error Code Reference" (1020, 1062, 1205, 1213, 1264, 1451, 1452, 4025): <https://mariadb.com/docs/server/reference/error-codes/mariadb-error-code-reference> |
 | S27 | MariaDB, mariadb-backup: "Overview" (hot online InnoDB backups; base privileges `RELOAD, PROCESS, LOCK TABLES, BINLOG MONITOR`), "Full Backup and Restore", "How mariadb-backup Works" (point-in-time consistency after prepare; global read lock unless `--no-lock`): under <https://mariadb.com/docs/server/server-usage/backup-and-restore/mariadb-backup/> |
