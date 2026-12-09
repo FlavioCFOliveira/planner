@@ -1596,3 +1596,343 @@ fn fr_idn_006_animated_input_uses_frame_1() {
         "frame 1 (red) expected, got {px:?}"
     );
 }
+
+// =============================================================================================
+// Identity Provider: ID Token algorithms (FR-IDN-024)
+// =============================================================================================
+//
+// `IdentityProvider` runs against a loopback HTTP stub of a provider: discovery document (or
+// none, for explicit endpoints), JWKS with one P-256 key, and a token endpoint that answers
+// every code with the ID Token the test forged. The resoc IdP of the server tests cannot mint
+// HS256 or `none` ID tokens, nor advertise algorithms at will.
+
+mod idp_algs {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::{Ipv4Addr, TcpListener, TcpStream};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use base64::Engine as _;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use openidconnect::PrivateSigningKey as _;
+    use openidconnect::core::{CoreHmacKey, CoreJwsSigningAlgorithm};
+    use planner_business::internal::identity_provider::{
+        ExplicitEndpoints, IIdentityProvider, IdentityProvider, IdentityProviderConfig, IdpError,
+        IdpIdentity,
+    };
+    use rcgen::SigningKey as _;
+    use serde_json::{Value, json};
+
+    const CLIENT_ID: &str = "planner-test";
+    const CLIENT_SECRET: &str = "a-client-secret-of-the-test-client-0123456789";
+    const NONCE: &str = "nonce-of-the-login";
+    const SUBJECT: &str = "subject-1";
+    const KID: &str = "p256-1";
+
+    /// A provider stub on a loopback port, not yet serving.
+    struct StubIdp {
+        listener: TcpListener,
+        issuer: String,
+    }
+
+    impl StubIdp {
+        fn bind() -> Self {
+            let listener =
+                TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("bind a loopback port");
+            let port = listener.local_addr().expect("local address").port();
+            Self {
+                listener,
+                issuer: format!("http://127.0.0.1:{port}"),
+            }
+        }
+
+        /// Serves, until the test process ends, the discovery document advertising
+        /// `advertised` (none when `None`: explicit endpoints), the JWKS `jwks`, and a token
+        /// endpoint answering with `id_token`.
+        fn serve(self, advertised: Option<&[&str]>, jwks: &Value, id_token: &str) {
+            let issuer = &self.issuer;
+            let discovery = advertised.map(|algs| {
+                json!({
+                    "issuer": issuer,
+                    "authorization_endpoint": format!("{issuer}/authorize"),
+                    "token_endpoint": format!("{issuer}/token"),
+                    "jwks_uri": format!("{issuer}/jwks"),
+                    "response_types_supported": ["code"],
+                    "subject_types_supported": ["public"],
+                    "id_token_signing_alg_values_supported": algs,
+                })
+                .to_string()
+            });
+            let jwks = jwks.to_string();
+            let token = json!({
+                "access_token": "access-token",
+                "token_type": "Bearer",
+                "expires_in": 300,
+                "id_token": id_token,
+            })
+            .to_string();
+            std::thread::spawn(move || {
+                for stream in self.listener.incoming().flatten() {
+                    answer(stream, discovery.as_deref(), &jwks, &token);
+                }
+            });
+        }
+    }
+
+    /// Answers one HTTP/1.1 request on `stream` and closes it.
+    fn answer(stream: TcpStream, discovery: Option<&str>, jwks: &str, token: &str) {
+        let mut reader = BufReader::new(stream);
+        let mut request_line = String::new();
+        if reader.read_line(&mut request_line).is_err() {
+            return;
+        }
+        let mut length = 0_usize;
+        loop {
+            let mut line = String::new();
+            if reader.read_line(&mut line).is_err() || line.trim_end().is_empty() {
+                break;
+            }
+            if let Some((name, value)) = line.split_once(':')
+                && name.eq_ignore_ascii_case("content-length")
+            {
+                length = value.trim().parse().unwrap_or(0);
+            }
+        }
+        let mut body = vec![0; length];
+        if reader.read_exact(&mut body).is_err() {
+            return;
+        }
+        let path = request_line.split_whitespace().nth(1).unwrap_or("");
+        let found = match path {
+            "/.well-known/openid-configuration" => discovery,
+            "/jwks" => Some(jwks),
+            "/token" => Some(token),
+            _ => None,
+        };
+        let response = match found {
+            Some(json) => format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
+                 Connection: close\r\n\r\n{json}",
+                json.len()
+            ),
+            None => "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                .to_owned(),
+        };
+        let _ = reader.get_mut().write_all(response.as_bytes());
+    }
+
+    /// A P-256 signing key and the JWKS holding its public key under [`KID`].
+    fn es256_key() -> (rcgen::KeyPair, Value) {
+        let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)
+            .expect("generate a P-256 key");
+        // The uncompressed point: 0x04 || x || y, 32 bytes each.
+        let point = key.public_key_raw();
+        assert_eq!((point.len(), point[0]), (65, 0x04));
+        let jwks = json!({ "keys": [{
+            "kty": "EC",
+            "crv": "P-256",
+            "use": "sig",
+            "alg": "ES256",
+            "kid": KID,
+            "x": URL_SAFE_NO_PAD.encode(&point[1..33]),
+            "y": URL_SAFE_NO_PAD.encode(&point[33..]),
+        }]});
+        (key, jwks)
+    }
+
+    /// The ES256 JWS signature (RFC 7518 §3.4: `r || s`, 32 bytes each) of the ASN.1 DER
+    /// `ECDSA-Sig-Value` that `rcgen` produces.
+    fn der_to_jws_p256(der: &[u8]) -> Vec<u8> {
+        fn integer(bytes: &[u8]) -> (&[u8], &[u8]) {
+            assert_eq!(bytes[0], 0x02, "an ASN.1 INTEGER");
+            let len = usize::from(bytes[1]);
+            (&bytes[2..2 + len], &bytes[2 + len..])
+        }
+        fn fixed(value: &[u8]) -> Vec<u8> {
+            let value = &value[value.iter().take_while(|b| **b == 0).count()..];
+            let mut out = vec![0; 32 - value.len()];
+            out.extend_from_slice(value);
+            out
+        }
+        assert_eq!(der[0], 0x30, "an ASN.1 SEQUENCE");
+        let (r, rest) = integer(&der[2..]);
+        let (s, _) = integer(rest);
+        let mut out = fixed(r);
+        out.extend(fixed(s));
+        out
+    }
+
+    /// The ID Token claims for `issuer`, valid for five minutes.
+    fn claims(issuer: &str) -> Value {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("after the epoch")
+            .as_secs();
+        json!({
+            "iss": issuer,
+            "sub": SUBJECT,
+            "aud": CLIENT_ID,
+            "iat": now,
+            "exp": now + 300,
+            "nonce": NONCE,
+        })
+    }
+
+    /// How the forged ID Token is signed.
+    enum Signing<'a> {
+        /// ES256 with `key`, whose public key is in the JWKS.
+        Es256(&'a rcgen::KeyPair),
+        /// HS256 with the client secret: what a provider would do for a client registered
+        /// with a symmetric algorithm, and what an attacker who learnt the secret could do.
+        Hs256,
+        /// `none`: no signature.
+        None,
+    }
+
+    /// The compact JWS of [`claims`] for `issuer`, signed as `signing` says.
+    fn id_token(issuer: &str, signing: &Signing<'_>) -> String {
+        let header = match signing {
+            Signing::Es256(_) => json!({ "alg": "ES256", "kid": KID }),
+            Signing::Hs256 => json!({ "alg": "HS256" }),
+            Signing::None => json!({ "alg": "none" }),
+        };
+        let input = format!(
+            "{}.{}",
+            URL_SAFE_NO_PAD.encode(header.to_string()),
+            URL_SAFE_NO_PAD.encode(claims(issuer).to_string())
+        );
+        let signature = match signing {
+            Signing::Es256(key) => {
+                der_to_jws_p256(&key.sign(input.as_bytes()).expect("ES256 signature"))
+            }
+            Signing::Hs256 => CoreHmacKey::new(CLIENT_SECRET.as_bytes())
+                .sign(&CoreJwsSigningAlgorithm::HmacSha256, input.as_bytes())
+                .expect("HS256 signature"),
+            Signing::None => Vec::new(),
+        };
+        format!("{input}.{}", URL_SAFE_NO_PAD.encode(signature))
+    }
+
+    /// Completes a login against a stub that advertises `advertised` in its discovery document
+    /// (`None`: explicit endpoints, no discovery) and answers with an ID Token signed as
+    /// `signing`.
+    async fn complete(
+        advertised: Option<&[&str]>,
+        signing: &Signing<'_>,
+        jwks: &Value,
+    ) -> Result<IdpIdentity, IdpError> {
+        let stub = StubIdp::bind();
+        let issuer = stub.issuer.clone();
+        let token = id_token(&issuer, signing);
+        stub.serve(advertised, jwks, &token);
+        let endpoints = advertised.is_none().then(|| ExplicitEndpoints {
+            authorization: format!("{issuer}/authorize"),
+            token: format!("{issuer}/token"),
+            jwks: format!("{issuer}/jwks"),
+            userinfo: None,
+        });
+        let provider = IdentityProvider::new(IdentityProviderConfig {
+            issuer,
+            client_id: CLIENT_ID.to_owned(),
+            client_secret: CLIENT_SECRET.to_owned(),
+            redirect_url: "https://planner.test/auth/callback".to_owned(),
+            endpoints,
+        })
+        .expect("a valid configuration");
+        provider
+            .complete(
+                "code",
+                "pkce-verifier-0123456789-0123456789-0123456789",
+                NONCE,
+            )
+            .await
+    }
+
+    fn assert_accepted(result: Result<IdpIdentity, IdpError>) {
+        let identity = result.expect("the ID Token is accepted");
+        assert_eq!(identity.subject, SUBJECT);
+    }
+
+    /// Asserts a refusal of the ID Token whose reason contains `reason`, so that a refusal for
+    /// an unrelated cause (issuer, audience, the stub) does not pass for the one under test.
+    fn assert_refused(result: Result<IdpIdentity, IdpError>, reason: &str) {
+        match result {
+            Err(IdpError::Unavailable(what)) => assert!(
+                what.starts_with("ID Token: ") && what.contains(reason),
+                "expected an ID Token refusal containing {reason:?}, got {what:?}"
+            ),
+            other => panic!("expected an ID Token refusal containing {reason:?}, got {other:?}"),
+        }
+    }
+
+    /// FR-IDN-024, explicit endpoints: an ID Token signed with ES256 by a key of the configured
+    /// JWKS is accepted (without metadata the library alone would accept RS256 only).
+    #[tokio::test]
+    async fn fr_idn_024_explicit_endpoints_accept_es256() {
+        let (key, jwks) = es256_key();
+        assert_accepted(complete(None, &Signing::Es256(&key), &jwks).await);
+    }
+
+    /// FR-IDN-024, explicit endpoints: an ID Token signed with HS256 (with the client secret)
+    /// is refused as a disallowed algorithm.
+    #[tokio::test]
+    async fn fr_idn_024_explicit_endpoints_refuse_hs256() {
+        let (_, jwks) = es256_key();
+        assert_refused(
+            complete(None, &Signing::Hs256, &jwks).await,
+            "Disallowed signature algorithm: algorithm `HS256`",
+        );
+    }
+
+    /// FR-IDN-024, explicit endpoints: an ID Token with the algorithm `none` is refused.
+    #[tokio::test]
+    async fn fr_idn_024_explicit_endpoints_refuse_none() {
+        let (_, jwks) = es256_key();
+        assert_refused(
+            complete(None, &Signing::None, &jwks).await,
+            "No signature found",
+        );
+    }
+
+    /// FR-IDN-024, discovery advertising ES256 and HS256: an ID Token signed with ES256 by a
+    /// key of the provider's JWKS is accepted.
+    #[tokio::test]
+    async fn fr_idn_024_discovery_advertising_es256_and_hs256_accepts_es256() {
+        let (key, jwks) = es256_key();
+        assert_accepted(complete(Some(&["ES256", "HS256"]), &Signing::Es256(&key), &jwks).await);
+    }
+
+    /// FR-IDN-024, discovery advertising ES256 and HS256: an ID Token signed with HS256 is
+    /// refused although advertised (the library alone would verify it with the client secret
+    /// and accept it).
+    #[tokio::test]
+    async fn fr_idn_024_discovery_advertising_es256_and_hs256_refuses_hs256() {
+        let (_, jwks) = es256_key();
+        assert_refused(
+            complete(Some(&["ES256", "HS256"]), &Signing::Hs256, &jwks).await,
+            "Disallowed signature algorithm: algorithm `HS256`",
+        );
+    }
+
+    /// FR-IDN-024, discovery advertising `none`: an ID Token with the algorithm `none` is
+    /// refused although advertised.
+    #[tokio::test]
+    async fn fr_idn_024_discovery_advertising_none_refuses_none() {
+        let (_, jwks) = es256_key();
+        assert_refused(
+            complete(Some(&["ES256", "none"]), &Signing::None, &jwks).await,
+            "No signature found",
+        );
+    }
+
+    /// FR-IDN-024, discovery advertising only RS256: an ID Token signed with ES256, an
+    /// asymmetric algorithm the provider does not advertise, is refused even though its key is
+    /// in the provider's JWKS.
+    #[tokio::test]
+    async fn fr_idn_024_discovery_advertising_only_rs256_refuses_es256() {
+        let (key, jwks) = es256_key();
+        assert_refused(
+            complete(Some(&["RS256"]), &Signing::Es256(&key), &jwks).await,
+            "Disallowed signature algorithm: algorithm `ES256`",
+        );
+    }
+}

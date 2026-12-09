@@ -3,8 +3,8 @@
 //!
 //! Two containers: MariaDB 12.3 with the database `idp`, loaded on its first start with the
 //! `IdP`'s schema and the development seed of `dev/idp/` (the planner client and the accounts of
-//! [`ACCOUNTS`], shared with `dev/compose.yaml`) plus the test-only client of
-//! [`EXPLICIT_CLIENT_ID`]; and the `IdP`'s FRONTEND (`registry.flavio.dev/resoc-idp-frontend`),
+//! [`ACCOUNTS`], shared with `dev/compose.yaml`) plus the test-only clients of
+//! [`EXPLICIT_CLIENT_ID`] and [`EXPLICIT_RS256_CLIENT_ID`]; and the `IdP`'s FRONTEND (`registry.flavio.dev/resoc-idp-frontend`),
 //! the OIDC provider, with signing keys generated for the run.
 //!
 //! FRONTEND runs with `IDP_TLS=off`, which the `IdP` accepts only on a loopback listener, so it
@@ -48,23 +48,33 @@ pub const CLIENT_ID: &str = "f9d1c3c1-2755-4fa5-b372-6e6eb6407c00";
 pub const CLIENT_SECRET: &str = "u0PU-4Q53g0Fr16bjTrGN8Q3lpmFmMgfkLjSCa89gyo";
 
 /// A test-only client for the explicit-endpoints mode (no discovery): the same scopes, PKCE
-/// and redirect URIs as [`CLIENT_ID`], with RS256 ID tokens (`id_token_signed_response_alg`).
-/// Without metadata, the server verifies ID tokens with RS256 only, the algorithm OIDC
-/// Discovery 1.0 and Dynamic Client Registration 1.0 take as the default.
+/// and redirect URIs as [`CLIENT_ID`], with ES256 ID tokens (`id_token_signed_response_alg`),
+/// the `IdP`'s default. Without metadata, the server accepts every asymmetric algorithm of
+/// FR-IDN-024, verified with the configured JWKS.
 pub const EXPLICIT_CLIENT_ID: &str = "61b88a42-c8bf-466e-b706-482cc80de00c";
 
 /// The secret of [`EXPLICIT_CLIENT_ID`].
 pub const EXPLICIT_CLIENT_SECRET: &str = "AboEWaYMcAtyHtjeLQ-4eVesXLjQsyhvqcZEZoQRDMs";
 
-/// The rows of [`EXPLICIT_CLIENT_ID`], applied after [`SEED_SQL`]; the stored value is the
-/// SHA-256 of the secret's 32 bytes, as the `IdP` stores every client secret.
+/// A second test-only client for the explicit-endpoints mode, identical to
+/// [`EXPLICIT_CLIENT_ID`] but with RS256 ID tokens: an ID token algorithm other than the
+/// `IdP`'s default under FR-IDN-024. Its secret is [`EXPLICIT_CLIENT_SECRET`].
+pub const EXPLICIT_RS256_CLIENT_ID: &str = "45e0aa4b-0e36-4aef-bee3-39d3a3909d66";
+
+/// The rows of [`EXPLICIT_CLIENT_ID`] and [`EXPLICIT_RS256_CLIENT_ID`], applied after
+/// [`SEED_SQL`]; the stored value is the SHA-256 of the secret's 32 bytes, as the `IdP` stores
+/// every client secret.
 pub const EXPLICIT_CLIENT_SQL: &str = "\
 INSERT INTO client (id, name, secret_hash, allowed_scopes, require_pkce, id_token_signed_response_alg)
 VALUES ('61b88a42-c8bf-466e-b706-482cc80de00c', 'planner (tests, explicit endpoints)',
         UNHEX('A14A0249257DBECB2E73D2CD3FCC0A22692CD82D5587B0C657BE5E741171458E'),
+        'openid,profile,email', TRUE, 'ES256'),
+       ('45e0aa4b-0e36-4aef-bee3-39d3a3909d66', 'planner (tests, explicit endpoints, RS256)',
+        UNHEX('A14A0249257DBECB2E73D2CD3FCC0A22692CD82D5587B0C657BE5E741171458E'),
         'openid,profile,email', TRUE, 'RS256');
 INSERT INTO client_redirect_uri (client_id, uri, any_port) VALUES
-    ('61b88a42-c8bf-466e-b706-482cc80de00c', 'https://localhost:8443/auth/callback', FALSE);
+    ('61b88a42-c8bf-466e-b706-482cc80de00c', 'https://localhost:8443/auth/callback', FALSE),
+    ('45e0aa4b-0e36-4aef-bee3-39d3a3909d66', 'https://localhost:8443/auth/callback', FALSE);
 ";
 
 /// The public origin whose `/auth/callback` both clients accept as redirect URI
@@ -404,8 +414,8 @@ fn process_exists(_pid: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        ACCOUNTS, CLIENT_ID, EXPLICIT_CLIENT_ID, EXPLICIT_CLIENT_SQL, PUBLIC_URL, SEED_SQL,
-        is_stale,
+        ACCOUNTS, CLIENT_ID, EXPLICIT_CLIENT_ID, EXPLICIT_CLIENT_SQL, EXPLICIT_RS256_CLIENT_ID,
+        PUBLIC_URL, SEED_SQL, is_stale,
     };
 
     #[test]
@@ -422,8 +432,15 @@ mod tests {
         assert!(SEED_SQL.contains(&format!("'{PUBLIC_URL}/auth/callback'")));
         assert!(SEED_SQL.contains("'openid,profile,email', TRUE, 'ES256'"));
         assert!(EXPLICIT_CLIENT_SQL.contains(&format!("VALUES ('{EXPLICIT_CLIENT_ID}'")));
-        assert!(EXPLICIT_CLIENT_SQL.contains(&format!("'{PUBLIC_URL}/auth/callback'")));
-        assert!(EXPLICIT_CLIENT_SQL.contains("'openid,profile,email', TRUE, 'RS256'"));
+        assert!(EXPLICIT_CLIENT_SQL.contains(&format!("('{EXPLICIT_RS256_CLIENT_ID}'")));
+        assert!(EXPLICIT_CLIENT_SQL.contains(&format!(
+            "('{EXPLICIT_CLIENT_ID}', '{PUBLIC_URL}/auth/callback'"
+        )));
+        assert!(EXPLICIT_CLIENT_SQL.contains(&format!(
+            "('{EXPLICIT_RS256_CLIENT_ID}', '{PUBLIC_URL}/auth/callback'"
+        )));
+        assert!(EXPLICIT_CLIENT_SQL.contains("'openid,profile,email', TRUE, 'ES256'),"));
+        assert!(EXPLICIT_CLIENT_SQL.contains("'openid,profile,email', TRUE, 'RS256');"));
         for account in ACCOUNTS {
             let name = account.name.expect("every seeded account has a name");
             let row = format!("('{}', '{}', TRUE,", account.subject, account.email);

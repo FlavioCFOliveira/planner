@@ -6,7 +6,7 @@
 //! The real server runs in process (`support`) with its OIDC configuration pointed at the `IdP`
 //! test containers of `planner-testkit` (the development seed `dev/idp/seed.sql`), with
 //! discovery (the seed's client, ES256 ID tokens) or with explicit endpoints (the test client
-//! `EXPLICIT_CLIENT_ID`, RS256 ID tokens), and `PLANNER_PUBLIC_URL` = `https://localhost:8443`,
+//! `EXPLICIT_CLIENT_ID`, ES256 ID tokens, or `EXPLICIT_RS256_CLIENT_ID`, RS256), and `PLANNER_PUBLIC_URL` = `https://localhost:8443`,
 //! the origin of the clients' redirect URI. A browser is played by HTTP clients that follow no
 //! redirect: `GET /auth/login` on the server (303 to the authorization endpoint, pre-login
 //! cookie set), `GET` of the authorization URL at the `IdP` (303 to its sign-in page, the request
@@ -79,6 +79,9 @@ enum Metadata {
     ExplicitWithUserInfo,
     /// Explicit authorization, token and JWKS endpoints, no `UserInfo`.
     ExplicitWithoutUserInfo,
+    /// Explicit authorization, token, JWKS and `UserInfo` endpoints, with the client whose ID
+    /// tokens are RS256 instead of ES256.
+    ExplicitRs256WithUserInfo,
 }
 
 /// Starts a server that logs in through `provider` with `metadata`; `PLANNER_FIRST_ADMIN_SUB`
@@ -88,9 +91,9 @@ enum Metadata {
 ///
 /// With discovery the client is the seed's, whose ID tokens are ES256, an algorithm the
 /// discovery document lists. With explicit endpoints there is no metadata to list algorithms,
-/// and the server verifies ID tokens with RS256 only, the default of OIDC Discovery 1.0 and
-/// Dynamic Client Registration 1.0: the client is then the test client whose ID tokens are
-/// RS256 ([`idp::EXPLICIT_CLIENT_ID`]).
+/// and the server accepts every asymmetric algorithm of FR-IDN-024: the client is the test
+/// client whose ID tokens are ES256, the `IdP`'s default ([`idp::EXPLICIT_CLIENT_ID`]), or the
+/// one whose ID tokens are RS256 ([`idp::EXPLICIT_RS256_CLIENT_ID`]).
 async fn oidc_server(
     provider: &TestIdp,
     metadata: Metadata,
@@ -99,15 +102,21 @@ async fn oidc_server(
     let issuer = provider.issuer();
     let (endpoints, client_id, client_secret) = match metadata {
         Metadata::Discovery => (None, idp::CLIENT_ID, idp::CLIENT_SECRET),
-        Metadata::ExplicitWithUserInfo | Metadata::ExplicitWithoutUserInfo => (
+        Metadata::ExplicitWithUserInfo
+        | Metadata::ExplicitWithoutUserInfo
+        | Metadata::ExplicitRs256WithUserInfo => (
             Some(OidcEndpoints {
                 authorization: provider.authorization_endpoint(),
                 token: provider.token_endpoint(),
                 jwks: provider.jwks_uri(),
-                userinfo: (metadata == Metadata::ExplicitWithUserInfo)
+                userinfo: (metadata != Metadata::ExplicitWithoutUserInfo)
                     .then(|| provider.userinfo_endpoint()),
             }),
-            idp::EXPLICIT_CLIENT_ID,
+            if metadata == Metadata::ExplicitRs256WithUserInfo {
+                idp::EXPLICIT_RS256_CLIENT_ID
+            } else {
+                idp::EXPLICIT_CLIENT_ID
+            },
             idp::EXPLICIT_CLIENT_SECRET,
         ),
     };
@@ -825,7 +834,8 @@ async fn fr_idn_005_profile_not_read_again_after_creation() {
 }
 
 /// FR-IDN-024, SE1 step 1: with explicit endpoints (authorization, token, JWKS, `UserInfo`)
-/// and no discovery, the login completes and the profile takes the `UserInfo` claims.
+/// and no discovery, the login with an ID Token signed with ES256 by a key of the configured
+/// JWKS completes and the profile takes the `UserInfo` claims.
 #[tokio::test(flavor = "multi_thread")]
 async fn fr_idn_024_explicit_endpoints_with_userinfo() {
     let provider = TestIdp::shared().await;
@@ -842,6 +852,25 @@ async fn fr_idn_024_explicit_endpoints_with_userinfo() {
     );
     let query = authorize(&started, BRUNO).await;
     let session = logged_in(&callback(&server, Some(&started.prelogin), &query).await);
+    let row = user_row(&server, BRUNO.subject).await.expect("the profile");
+    assert_eq!(row.name.as_deref(), BRUNO.name);
+    assert_eq!(row.email.as_deref(), Some(BRUNO.email));
+    assert_eq!(
+        page(&server, &session.session, "/").await.status(),
+        StatusCode::OK
+    );
+
+    server.stop().await;
+}
+
+/// FR-IDN-024: with explicit endpoints, an ID Token signed with RS256 by a key of the
+/// configured JWKS is accepted as well: the asymmetric set is not limited to the `IdP`'s default.
+#[tokio::test(flavor = "multi_thread")]
+async fn fr_idn_024_explicit_endpoints_accept_an_rs256_id_token() {
+    let provider = TestIdp::shared().await;
+    let server = oidc_server(provider, Metadata::ExplicitRs256WithUserInfo, |_| {}).await;
+
+    let session = login(&server, BRUNO).await;
     let row = user_row(&server, BRUNO.subject).await.expect("the profile");
     assert_eq!(row.name.as_deref(), BRUNO.name);
     assert_eq!(row.email.as_deref(), Some(BRUNO.email));

@@ -3135,6 +3135,7 @@ dependencies = [
  "planner-domain",
  "planner-testkit",
  "rand 0.9.5",
+ "rcgen",
  "reqwest",
  "serde_json",
  "sha2 0.11.3",
