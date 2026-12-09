@@ -16,6 +16,7 @@ use planner_api_types::dto::{
 use planner_api_types::pagination::{NamePageQuery, Page, PageQuery};
 use planner_business_contracts::dto::{
     MemberPatch, NewMemberInput, PageInput, ProjectMember, ProjectSettingsPatch, ReadableProject,
+    UserEmailPurpose,
 };
 use planner_business_contracts::services::access::IAccessService;
 use planner_business_contracts::services::projects::IProjectService;
@@ -61,6 +62,7 @@ fn project_response(name: String, settings: ProjectSettings) -> ProjectResponse 
 fn member(member: ProjectMember) -> Member {
     Member {
         user: convert::user(member.user),
+        email: member.email,
         role: member.role.as_db_str().to_owned(),
     }
 }
@@ -147,7 +149,7 @@ async fn member_user_id<S: IServices>(
         MemberUser::Email(email) => api
             .services
             .access()
-            .resolve_member_email(&api.caller, project, &email)
+            .resolve_user_email(&api.caller, project, &email, UserEmailPurpose::Membership)
             .await
             .map_err(api.refused()),
     }

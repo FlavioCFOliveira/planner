@@ -162,6 +162,7 @@ async fn board<S: IServices>(
     let filter = FilterInput {
         sprint: filters.sprint,
         release: filters.release,
+        assignee: None,
     };
     let board = web
         .run(
@@ -266,6 +267,7 @@ async fn column_cards<S: IServices>(
     let input = CardPageInput {
         sprint: filters.sprint,
         release: filters.release,
+        assignee: None,
         after: web.number("after", query.get("after"))?,
         limit: web.number("limit", query.get("limit"))?,
     };

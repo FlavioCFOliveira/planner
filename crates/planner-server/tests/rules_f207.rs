@@ -195,7 +195,7 @@ async fn list(env: &Env, input: WorkItemListInput) -> Result<Vec<u32>, BusinessE
         .work_items()
         .list_work_items(&env.viewer.caller, PROJECT, &input)
         .await
-        .map(|page| page.items.iter().map(|w| w.id.get()).collect())
+        .map(|page| page.items.iter().map(|w| w.item.id.get()).collect())
 }
 
 /// Waits until a transaction of the server waits for a row lock (a lock-waiting entry in

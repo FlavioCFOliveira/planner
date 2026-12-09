@@ -739,6 +739,7 @@ async fn fr_prj_001_to_008_010_br_prj_001_project_creation_and_settings() {
         )
         .await
         .expect("create in web_app2")
+        .item
         .id
         .get();
     assert_eq!(here, there, "the same first id in each project");
@@ -1730,8 +1731,16 @@ async fn fr_auth_027_fr_idn_021_025_to_027_031_user_reads_and_no_idp_subject() {
         format!("/api/v1/projects/{PROJECT}/user-search?q=ana"),
         format!("/api/v1/users/{}", spy.id),
     ] {
-        let (status, body) = status_of(&env, Method::GET, &path, &owner_token, None).await;
+        let (status, mut body) = status_of(&env, Method::GET, &path, &owner_token, None).await;
         assert_eq!(status, 200, "{path}: {body}");
+        // FR-ACC-027: the member list carries each member's `email`, an intended output whose
+        // fixture values contain the subjects' text (`owner-1@example.test`); the scan for an
+        // `IdP` subject covers every other member of the items.
+        if path.ends_with("/members") {
+            for item in body["items"].as_array_mut().expect("items") {
+                item.as_object_mut().expect("member").remove("email");
+            }
+        }
         let text = body.to_string();
         for subject in subjects {
             assert!(!text.contains(subject), "{path} leaks {subject}: {text}");
@@ -1753,6 +1762,7 @@ async fn fr_auth_027_fr_idn_021_025_to_027_031_user_reads_and_no_idp_subject() {
         .find(|m| m["user"]["id"] == json!(spy.id))
         .expect("the spy is listed by id (FR-IDN-026)");
     assert_eq!(member["user"]["display"], "sam");
+    assert_eq!(member["email"], "sam@x.test", "FR-ACC-027");
 
     env.stop().await;
 }

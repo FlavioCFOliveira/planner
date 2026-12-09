@@ -140,7 +140,7 @@ impl Env {
             .work_items()
             .create_work_item(caller, PROJECT, input)
             .await
-            .map(|item| item.id.get())
+            .map(|view| view.item.id.get())
     }
 
     /// Reads Work Item `id` as the member.

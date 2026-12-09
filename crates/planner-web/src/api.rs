@@ -58,6 +58,7 @@ use std::sync::Arc;
 use axum::Router;
 use planner_business_contracts::services::registry::IServices;
 
+pub mod assignee;
 pub mod auth;
 pub mod boards;
 pub mod comments;

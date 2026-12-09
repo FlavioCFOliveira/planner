@@ -88,6 +88,7 @@ impl Proj {
                 &CardPageInput {
                     sprint: None,
                     release: None,
+                    assignee: None,
                     after: None,
                     limit: Some(200),
                 },
@@ -112,6 +113,8 @@ impl Proj {
                     wiid: None,
                     sprint: None,
                     release: None,
+                    assignee: None,
+                    no_assignee: false,
                 },
                 &PageRequest {
                     after: None,
@@ -669,7 +672,10 @@ async fn fr_tag_006_tag_apply_remove_and_list_filters() {
         .await
         .expect("list");
     assert_eq!(
-        page.items.iter().map(|i| i.id.get()).collect::<Vec<_>>(),
+        page.items
+            .iter()
+            .map(|i| i.item.id.get())
+            .collect::<Vec<_>>(),
         vec![in_sprint]
     );
 }
@@ -1840,6 +1846,7 @@ async fn fr_view_006_017_sprints_and_releases_drawn_whatever_the_filters() {
                 &FilterInput {
                     sprint: Some(s1),
                     release: None,
+                    assignee: None,
                 },
             )
             .await

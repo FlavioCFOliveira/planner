@@ -170,6 +170,9 @@ codes! {
     WiBlockingCycle => "WI_BLOCKING_CYCLE",
     /// FR-WI-024, with `closed_sprint` and `released_release`.
     WiDeleteFrozen => "WI_DELETE_FROZEN",
+    /// FR-WI-030 (an assignee without the `owner` or `member` role in the project, or
+    /// deactivated), with `user_id` (web-api.md Work Item assignee).
+    WiAssigneeIneligible => "WI_ASSIGNEE_INELIGIBLE",
     /// FR-SPR-007.
     SprInvalidTransition => "SPR_INVALID_TRANSITION",
     /// FR-SPR-008, with `active_sprint` when the service raises it.

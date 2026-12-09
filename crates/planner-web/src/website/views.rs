@@ -56,6 +56,7 @@ async fn gantt<S: IServices>(
     let filter = FilterInput {
         sprint: filters.sprint,
         release: filters.release,
+        assignee: None,
     };
     let view = web
         .run(web.services.views().gantt(&web.caller, &p, &filter))

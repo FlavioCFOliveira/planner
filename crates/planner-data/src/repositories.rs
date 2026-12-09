@@ -505,6 +505,11 @@ pub struct WorkItemFilter {
     pub title: Option<String>,
     /// Only open or only closed Work Items (FR-VIEW-032).
     pub state: Option<WorkItemState>,
+    /// Only Work Items assigned to this user (FR-VIEW-034; `ix_work_items_assignee`).
+    pub assignee: Option<UserId>,
+    /// Only Work Items with no assignee (FR-VIEW-034). The business layer never sets it with
+    /// `assignee`.
+    pub no_assignee: bool,
 }
 
 /// The state filter of a Work Item list (FR-VIEW-032).
@@ -589,6 +594,14 @@ pub trait IWorkItemRepository<B: IDataBackend>:
         tx: Option<&mut B::Tx<'_>>,
         project: &ProjectName,
     ) -> impl Future<Output = Result<Vec<WorkItemOutline>, DataError>> + Send;
+
+    /// The distinct users assigned to at least one Work Item of the project, in ascending id,
+    /// through `ix_work_items_assignee` (FR-VIEW-034; the WEBSITE assignee filter options).
+    fn list_assignees(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        project: &ProjectName,
+    ) -> impl Future<Output = Result<Vec<UserId>, DataError>> + Send;
 
     /// Clears `parent_id` and `parent_kind` of every child of `parent` (FR-WI-021,
     /// data-integrity-and-concurrency.md Work Item deletion step 3).
@@ -853,6 +866,11 @@ pub struct BoardCardFilter {
     pub sprint: Option<SprintId>,
     /// Only cards of Work Items assigned to this Release (web-api.md Board column pages).
     pub release: Option<ReleaseId>,
+    /// Only cards of Work Items assigned to this user (FR-KBN-032).
+    pub assignee: Option<UserId>,
+    /// Only cards of Work Items with no assignee (FR-KBN-032). The business layer never sets it
+    /// with `assignee`.
+    pub no_assignee: bool,
 }
 
 /// Repository of `planner_<project>`.`board_cards` (R C U D). `create` takes the card itself

@@ -93,6 +93,7 @@ pub const fn status_of_code(code: Code) -> Option<StatusCode> {
         | Code::WiLinkExists
         | Code::WiBlockingCycle
         | Code::WiDeleteFrozen
+        | Code::WiAssigneeIneligible
         | Code::SprInvalidTransition
         | Code::SprAlreadyActive
         | Code::SprOpenItems

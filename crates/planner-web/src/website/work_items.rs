@@ -106,6 +106,7 @@ async fn list<S: IServices>(
         kinds: Vec::new(),
         title: None,
         state: None,
+        assignee: None,
         page: web.page(&query)?,
     };
     let items = web
@@ -158,6 +159,7 @@ async fn create<S: IServices>(
         starteddt: form.text("starteddt"),
         sprint: numbers.number("sprint", "FR-SPR-010", form.get("sprint")),
         release: numbers.number("release", "FR-REL-006", form.get("release")),
+        assignee: None,
     };
     web.form_numbers(numbers)?;
     let item = web
@@ -257,6 +259,7 @@ async fn update<S: IServices>(
         starteddt: started(&web, &form)?,
         sprint: numbers.number_patch("sprint", "FR-SPR-010", form.get("sprint")),
         release: numbers.number_patch("release", "FR-REL-006", form.get("release")),
+        assignee: None,
     };
     web.form_numbers(numbers)?;
     let detail = web

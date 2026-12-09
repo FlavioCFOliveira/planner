@@ -35,6 +35,7 @@ async fn gantt<S: IServices>(
     let filter = FilterInput {
         sprint: query.sprint,
         release: query.release,
+        assignee: None,
     };
     let view = api
         .services

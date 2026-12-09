@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    NewWorkItemInput, ResultPage, WorkItemDetail, WorkItemListInput, WorkItemPatch,
+    NewWorkItemInput, ResultPage, WorkItemDetail, WorkItemListInput, WorkItemPatch, WorkItemView,
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorExtension, FieldCode};
 use planner_business_contracts::services::work_items::IWorkItemService;
@@ -21,10 +21,11 @@ use planner_domain::entities::{
     WorkItemTag,
 };
 use planner_domain::enums::{AuditAction, ProjectAuditEntity, WorkItemKind};
-use planner_domain::ids::{ReleaseId, SprintId, TagId, WorkItemId};
+use planner_domain::ids::{ReleaseId, SprintId, TagId, UserId, WorkItemId};
 use planner_domain::time::{UtcDate, UtcDateTimeMs};
 use planner_domain::values::{LongText, ProjectName, Title};
 
+use crate::internal::assignee;
 use crate::internal::audit_writer::AuditWriter;
 use crate::internal::calls;
 use crate::internal::changes::{self, WorkItemChanges};
@@ -281,6 +282,7 @@ struct NewItem {
     starteddt: Option<UtcDateTimeMs>,
     sprint: Option<SprintId>,
     release: Option<ReleaseId>,
+    assignee: Option<u32>,
 }
 
 impl NewItem {
@@ -317,6 +319,7 @@ impl NewItem {
                 starteddt,
                 sprint: input.sprint.map(SprintId::new),
                 release: input.release.map(ReleaseId::new),
+                assignee: input.assignee,
             }),
             _ => Err(internal("Work Item input accepted without a value")),
         }
@@ -340,6 +343,7 @@ struct Edit {
     starteddt: Option<Option<UtcDateTimeMs>>,
     sprint: Option<Option<SprintId>>,
     release: Option<Option<ReleaseId>>,
+    assignee: Option<Option<u32>>,
 }
 
 impl Edit {
@@ -373,6 +377,7 @@ impl Edit {
             starteddt,
             sprint: patch.sprint.map(|s| s.map(SprintId::new)),
             release: patch.release.map(|r| r.map(ReleaseId::new)),
+            assignee: patch.assignee,
         })
     }
 }
@@ -504,19 +509,21 @@ pub(crate) fn link_sets(
 }
 
 /// The [`WorkItemDetail`] of `item` read in the transaction `tx`, after its writes: its tags
-/// with their rows (one statement) and its blocking links by a locking read (L7), so the
-/// detail is current (FR-KBN-028).
-pub(crate) async fn detail_in_tx<B, P>(
+/// with their rows (one statement), its blocking links by a locking read (L7), so the detail is
+/// current (FR-KBN-028), and its assignee's name by a plain read (FR-WI-037).
+pub(crate) async fn detail_in_tx<B, R, P>(
     tx: &mut B::Tx<'_>,
-    repositories: &P,
+    (central, repositories): (&R, &P),
     name: &ProjectName,
     item: WorkItem,
     permission: &EffectivePermission,
 ) -> Result<WorkItemDetail, OpError>
 where
     B: IDataBackend,
+    R: ICentralRepositories<B>,
     P: IProjectRepositories<B>,
 {
+    let refs = assignee::user_refs::<B, R>(Some(&mut *tx), central, item.assignee()).await?;
     let item_tags = calls::tags_with_rows::<B, P::WorkItemTags>(
         repositories.work_item_tags(),
         Some(&mut *tx),
@@ -538,6 +545,7 @@ where
     let (blocked_by, blocks) = link_sets(&links, item.id);
     let (can_close, can_reopen, can_block) = flags(&item, permission.allows(Need::Write));
     Ok(WorkItemDetail {
+        assignee: assignee::lookup(&refs, item.assignee()),
         item,
         tags: item_tags,
         blocked_by: blocked_by.into_iter().collect(),
@@ -608,8 +616,12 @@ where
             .filter(|l| l.blocker() == item.id)
             .map(planner_domain::entities::Blocking::blocked)
             .collect();
+        let refs = assignee::user_refs::<B, R>(None, &*self.deps.central, item.assignee())
+            .await
+            .map_err(from_op)?;
         let (can_close, can_reopen, can_block) = flags(&item, permission.allows(Need::Write));
         Ok(WorkItemDetail {
+            assignee: assignee::lookup(&refs, item.assignee()),
             item,
             tags: item_tags,
             blocked_by,
@@ -620,18 +632,25 @@ where
         })
     }
 
-    /// The Work Items of the project, filtered by Sprint, Release, parent, kind, title and state,
-    /// every given filter applying (FR-VIEW-002, FR-VIEW-006, FR-VIEW-028…033, FR-WI-015). A
-    /// parent id beyond the id range names no Work Item: an empty page.
+    /// The Work Items of the project with their assignees, filtered by Sprint, Release, parent,
+    /// kind, title, state and assignee, every given filter applying (FR-VIEW-002, FR-VIEW-006,
+    /// FR-VIEW-028…034, FR-WI-015). A parent id beyond the id range names no Work Item: an
+    /// empty page. An assignee id of no user is `NOT_FOUND`, FR-VIEW-034, after the permission
+    /// check.
     pub(crate) async fn list(
         &self,
         caller: &Caller,
         project: &str,
         input: &WorkItemListInput,
-    ) -> Result<ResultPage<WorkItem, WorkItemId>, BusinessError> {
+    ) -> Result<ResultPage<WorkItemView, WorkItemId>, BusinessError> {
         let request = page_request(&input.page, |after| WorkItemId::new(after).ok())?;
         let (kinds, title, state) = list_filters(input)?;
         let grant = self.deps.check_read(caller, project, Need::Read).await?;
+        let central = &*self.deps.central;
+        let (assignee_filter, no_assignee) =
+            assignee::filter::<B, R>(None, central, input.assignee)
+                .await
+                .map_err(from_op)?;
         let parent = match input.parent.map(WorkItemId::new) {
             None => None,
             Some(Ok(parent)) => Some(parent),
@@ -649,6 +668,8 @@ where
             kinds,
             title,
             state,
+            assignee: assignee_filter,
+            no_assignee,
         };
         let page = work_items::list::<B, P::WorkItems>(
             self.deps.project.work_items(),
@@ -659,7 +680,17 @@ where
         )
         .await
         .map_err(from_op)?;
-        Ok(result_page(page, |item| item))
+        let refs = assignee::user_refs::<B, R>(
+            None,
+            central,
+            page.items.iter().filter_map(WorkItem::assignee),
+        )
+        .await
+        .map_err(from_op)?;
+        Ok(result_page(page, |item| WorkItemView {
+            assignee: assignee::lookup(&refs, item.assignee()),
+            item,
+        }))
     }
 
     /// One Work Item with its tags, blocking links and flags.
@@ -690,14 +721,15 @@ where
         caller: &Caller,
         project: &str,
         input: &NewWorkItemInput,
-    ) -> Result<WorkItem, BusinessError> {
+    ) -> Result<WorkItemView, BusinessError> {
         let name = project_path(project)?;
         let new = NewItem::parse(input)?;
         let parent = new.parent.map(parent_id).transpose()?;
         let (central, clock, repositories) =
             (&*self.deps.central, &*self.deps.clock, &*self.deps.project);
         let (name, new) = (&name, &new);
-        self.deps
+        let item = self
+            .deps
             .runner()
             .run(|mut tx| async move {
                 let result = create_in_tx::<B, C, R, P>(
@@ -711,7 +743,14 @@ where
                 .await;
                 (tx, result)
             })
+            .await?;
+        let refs = assignee::user_refs::<B, R>(None, central, item.assignee())
             .await
+            .map_err(from_op)?;
+        Ok(WorkItemView {
+            assignee: assignee::lookup(&refs, item.assignee()),
+            item,
+        })
     }
 
     /// Closes or reopens a Work Item (closing-rules.md), locks in L3 order: S on every board and
@@ -1204,7 +1243,15 @@ where
     R: ICentralRepositories<B>,
     P: IProjectRepositories<B>,
 {
-    check_write::<B, R, C>(&mut *tx, central, clock, caller, name, Need::Write).await?;
+    let grant = check_write::<B, R, C>(&mut *tx, central, clock, caller, name, Need::Write).await?;
+    // FR-WI-038, FR-WI-030, FR-WI-031: the assignee's eligibility, after the permission check
+    // and before any project row.
+    let assignee: Option<UserId> = match new.assignee {
+        None => None,
+        Some(user) => {
+            Some(assignee::check_eligible::<B, R>(&mut *tx, central, grant.project.id, user).await?)
+        }
+    };
     // L3: the boards and columns step (S on the boards, X on the columns), then the Sprint and
     // Release rows, then Work Item rows.
     let boards = repositories
@@ -1271,6 +1318,7 @@ where
         new.starteddt,
         new.sprint,
         new.release,
+        assignee,
     )
     .map_err(entity_refusal)?;
     let id =
@@ -1288,6 +1336,7 @@ where
         entity.closeddt(),
         entity.sprint(),
         entity.release(),
+        entity.assignee(),
     );
     repositories
         .cards()
@@ -1320,6 +1369,16 @@ where
     P: IProjectRepositories<B>,
 {
     let grant = check_write::<B, R, C>(&mut *tx, central, clock, caller, name, Need::Write).await?;
+    // FR-WI-030, FR-WI-031: a user given as assignee is checked after the permission check and
+    // before any project row, even when it is the current assignee (FR-WI-034); an
+    // unassignment examines nothing.
+    let new_assignee: Option<Option<UserId>> = match edit.assignee {
+        None => None,
+        Some(None) => Some(None),
+        Some(Some(user)) => Some(Some(
+            assignee::check_eligible::<B, R>(&mut *tx, central, grant.project.id, user).await?,
+        )),
+    };
     let assigned = lock_assigned::<B, P>(
         &mut *tx,
         repositories,
@@ -1366,6 +1425,10 @@ where
             return Err(release_frozen(None).into());
         }
         item.set_release(release).map_err(entity_refusal)?;
+    }
+    // FR-WI-035: no freeze or state check applies to the assignee.
+    if let Some(assignee) = new_assignee {
+        item.set_assignee(assignee);
     }
     if item != before {
         work_items::update::<B, P::WorkItems>(repositories.work_items(), &mut *tx, name, &item)
@@ -1701,7 +1764,7 @@ where
         caller: &Caller,
         project: &str,
         input: &WorkItemListInput,
-    ) -> Result<ResultPage<WorkItem, WorkItemId>, BusinessError> {
+    ) -> Result<ResultPage<WorkItemView, WorkItemId>, BusinessError> {
         self.list(caller, project, input).await
     }
 
@@ -1719,7 +1782,7 @@ where
         caller: &Caller,
         project: &str,
         input: &NewWorkItemInput,
-    ) -> Result<WorkItem, BusinessError> {
+    ) -> Result<WorkItemView, BusinessError> {
         self.create(caller, project, input).await
     }
 

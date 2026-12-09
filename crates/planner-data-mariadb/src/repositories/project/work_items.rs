@@ -12,7 +12,7 @@ use planner_data::repositories::{
 };
 use planner_domain::entities::{NewWorkItem, ParentRef, WorkItem};
 use planner_domain::enums::WorkItemKind;
-use planner_domain::ids::{ReleaseId, SprintId, WorkItemId};
+use planner_domain::ids::{ReleaseId, SprintId, UserId, WorkItemId};
 use planner_domain::time::{UtcDate, UtcDateTimeMs};
 use planner_domain::values::{LongText, ProjectName, Title};
 use sqlx::AssertSqlSafe;
@@ -86,7 +86,13 @@ pub(super) fn entity(row: &base::Row) -> Result<WorkItem, DataError> {
             .transpose()?,
         row.sprint_id.map(SprintId::new),
         row.release_id.map(ReleaseId::new),
+        row.assignee_id.map(user_id).transpose()?,
     ))
+}
+
+/// The user id of a stored `assignee_id` (`MEDIUMINT UNSIGNED`; D10, D32).
+fn user_id(id: u32) -> Result<UserId, DataError> {
+    UserId::new(id).map_err(mapping::corrupt)
 }
 
 /// A row of the outline query: `id`, `kind`, `parent_id`, `closed`, `title` (NULL when closed).
@@ -145,6 +151,8 @@ impl FilterParams {
             title: self.title.as_deref(),
             open_only: filter.state == Some(WorkItemState::Open),
             closed_only: filter.state == Some(WorkItemState::Closed),
+            assignee: filter.assignee.map(UserId::get),
+            no_assignee: filter.no_assignee,
         }
     }
 }
@@ -164,6 +172,7 @@ fn row(item: &WorkItem) -> base::RowRef<'_> {
         closeddt: item.closeddt().map(UtcDateTimeMs::get),
         sprint_id: item.sprint().map(SprintId::get),
         release_id: item.release().map(ReleaseId::get),
+        assignee_id: item.assignee().map(UserId::get),
     }
 }
 
@@ -181,6 +190,7 @@ fn new_row(new: &NewWorkItem) -> base::NewRef<'_> {
         closeddt: new.closeddt().map(UtcDateTimeMs::get),
         sprint_id: new.sprint().map(SprintId::get),
         release_id: new.release().map(ReleaseId::get),
+        assignee_id: new.assignee().map(UserId::get),
     }
 }
 
@@ -418,6 +428,25 @@ impl IWorkItemRepository<MariaDb> for WorkItemRepository {
             self.pool
         )?;
         rows.iter().map(outline).collect()
+    }
+
+    async fn list_assignees(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+    ) -> Result<Vec<UserId>, DataError> {
+        // `ix_work_items_assignee` (assignee_id): the distinct non-NULL values, in index order.
+        let db = project_database(project);
+        let ids: Vec<u32> = run!(
+            sqlx::query_scalar(AssertSqlSafe(format!(
+                "SELECT DISTINCT `assignee_id` FROM {db}.`work_items` \
+                 WHERE `assignee_id` IS NOT NULL ORDER BY `assignee_id`"
+            ))),
+            fetch_all,
+            tx,
+            self.pool
+        )?;
+        ids.into_iter().map(user_id).collect()
     }
 
     async fn clear_parent_of_children(

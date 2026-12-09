@@ -4,25 +4,27 @@
 //! functional-spec/closing-rules.md: CRUD, hierarchy, close and reopen,
 //! blocking links, tag application.
 
-use planner_domain::entities::WorkItem;
 use planner_domain::ids::WorkItemId;
 
 use crate::caller::Caller;
-use crate::dto::{NewWorkItemInput, ResultPage, WorkItemDetail, WorkItemListInput, WorkItemPatch};
+use crate::dto::{
+    NewWorkItemInput, ResultPage, WorkItemDetail, WorkItemListInput, WorkItemPatch, WorkItemView,
+};
 use crate::error::BusinessError;
 
 /// The work items unit (layered-architecture.md, Business units).
 ///
 /// Reads need `read`; writes need `read+write` (FR-ACC-004, FR-AUTH-008).
 pub trait IWorkItemService: Send + Sync {
-    /// The Work Items of the project, filtered by Sprint, Release and parent (FR-VIEW-002,
-    /// FR-VIEW-006, FR-WI-015). `GET /projects/{p}/workitems`.
+    /// The Work Items of the project with their assignees, filtered by Sprint, Release, parent,
+    /// kind, title, state and assignee (FR-VIEW-002, FR-VIEW-006, FR-VIEW-028…034, FR-WI-015).
+    /// `GET /projects/{p}/workitems`.
     fn list_work_items(
         &self,
         caller: &Caller,
         project: &str,
         input: &WorkItemListInput,
-    ) -> impl Future<Output = Result<ResultPage<WorkItem, WorkItemId>, BusinessError>> + Send;
+    ) -> impl Future<Output = Result<ResultPage<WorkItemView, WorkItemId>, BusinessError>> + Send;
 
     /// One Work Item with its tags, blocking links and flags (FR-WI-002, FR-WI-009, FR-WI-017,
     /// FR-TAG-005; LA29). `GET /projects/{p}/workitems/{id}`.
@@ -34,16 +36,18 @@ pub trait IWorkItemService: Send + Sync {
     ) -> impl Future<Output = Result<WorkItemDetail, BusinessError>> + Send;
 
     /// Creates a Work Item (FR-WI-002…005, FR-WI-016, FR-WI-025, FR-CLS-002, FR-CLS-003,
-    /// FR-SPR-011, FR-SPR-020, FR-REL-007, FR-REL-015, FR-KBN-021). `POST /projects/{p}/workitems`.
+    /// FR-SPR-011, FR-SPR-020, FR-REL-007, FR-REL-015, FR-KBN-021), with its optional assignee
+    /// (FR-WI-038). `POST /projects/{p}/workitems`.
     fn create_work_item(
         &self,
         caller: &Caller,
         project: &str,
         input: &NewWorkItemInput,
-    ) -> impl Future<Output = Result<WorkItem, BusinessError>> + Send;
+    ) -> impl Future<Output = Result<WorkItemView, BusinessError>> + Send;
 
-    /// Edits a Work Item (FR-WI-010, FR-WI-016, FR-WI-022, FR-CLS-005, FR-SPR-011, FR-SPR-020,
-    /// FR-REL-007, FR-REL-015). `PATCH /projects/{p}/workitems/{id}`.
+    /// Edits a Work Item, its assignee included (FR-WI-010, FR-WI-016, FR-WI-022, FR-WI-028…036,
+    /// FR-CLS-005, FR-SPR-011, FR-SPR-020, FR-REL-007, FR-REL-015).
+    /// `PATCH /projects/{p}/workitems/{id}`.
     fn update_work_item(
         &self,
         caller: &Caller,

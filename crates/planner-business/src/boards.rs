@@ -9,7 +9,7 @@ use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
     BoardCardView, BoardColumnSummary, BoardColumnView, BoardPatch, BoardSummary, BoardView,
     CardMoveInput, CardPageInput, ColumnOrderInput, FilterInput, NewBoardInput, PageInput,
-    ResultPage, WorkItemDetail,
+    ResultPage, UserRef, WorkItemDetail,
 };
 use planner_business_contracts::error::{
     BusinessError, Code, ErrorExtension, ErrorKind, FieldCode, FieldError,
@@ -24,9 +24,10 @@ use planner_domain::entities::{
     Board, BoardCard, BoardCardKey, EntityError, MAX_TAG_COLUMNS, NewBoard, Tag, WorkItemTag,
 };
 use planner_domain::enums::{AuditAction, BoardColumnKind, ProjectAuditEntity};
-use planner_domain::ids::{BoardColumnId, BoardId, ReleaseId, SprintId, TagId, WorkItemId};
+use planner_domain::ids::{BoardColumnId, BoardId, ReleaseId, SprintId, TagId, UserId, WorkItemId};
 use planner_domain::values::{Name200, ProjectName};
 
+use crate::internal::assignee;
 use crate::internal::audit_writer::AuditWriter;
 use crate::internal::calls;
 use crate::internal::changes::{self, WorkItemChanges};
@@ -163,17 +164,21 @@ fn place_card(
     placed
 }
 
-/// The card filter of the Sprint and Release filters (FR-KBN-018).
+/// The card filter of the Sprint, Release and assignee filters (FR-KBN-018, FR-KBN-032);
+/// `assignee` is the pair `(assignee, no_assignee)` of [`assignee::filter`].
 fn card_filter(
     column: BoardColumnId,
     sprint: Option<u16>,
     release: Option<u16>,
+    (assignee, no_assignee): (Option<UserId>, bool),
 ) -> BoardCardFilter {
     BoardCardFilter {
         column: Some(column),
         wiid: None,
         sprint: sprint.map(SprintId::new),
         release: release.map(ReleaseId::new),
+        assignee,
+        no_assignee,
     }
 }
 
@@ -273,17 +278,20 @@ fn column_summary(
 /// One card page of `column` after `after`, at most `limit` cards, under `filter`, read in
 /// `tx` with two statements whatever its length (business-outputs.md Board read, card page
 /// read): the cards with their Work Items, then the tags of all the page's Work Items, grouped
-/// here in the page's order. `BOARD_CURSOR_STALE` when the card of `after` is no longer in the
-/// column (FR-KBN-015).
-async fn card_page<B, P>(
+/// here in the page's order; then one primary-key read of `users` per assignee not yet in
+/// `users`, the names already read for the request (FR-KBN-033). `BOARD_CURSOR_STALE` when the
+/// card of `after` is no longer in the column (FR-KBN-015).
+async fn card_page<B, R, P>(
     tx: &mut B::Tx<'_>,
-    repositories: &P,
+    (central, repositories): (&R, &P),
+    users: &mut BTreeMap<UserId, UserRef>,
     name: &ProjectName,
     (column, filter): (BoardColumnId, &BoardCardFilter),
     request: &PageRequest<WorkItemId>,
 ) -> Result<ResultPage<BoardCardView, WorkItemId>, OpError>
 where
     B: IDataBackend,
+    R: ICentralRepositories<B>,
     P: IProjectRepositories<B>,
 {
     let page = calls::page_after::<B, P::BoardCards>(
@@ -320,12 +328,19 @@ where
     {
         by_item.entry(wiid).or_default().push(tag);
     }
+    let assigned: Vec<UserId> = page
+        .items
+        .iter()
+        .filter_map(|(_, item)| item.assignee())
+        .collect();
+    assignee::add_user_refs::<B, R>(Some(&mut *tx), central, users, assigned).await?;
     Ok(ResultPage {
         items: page
             .items
             .into_iter()
             .map(|(_, item)| BoardCardView {
                 tags: by_item.remove(&item.id).unwrap_or_default(),
+                assignee: assignee::lookup(users, item.assignee()),
                 item,
             })
             .collect(),
@@ -356,6 +371,9 @@ where
     let board = boards::get::<B, P::Boards>(repositories.boards(), Some(&mut *tx), name, &id)
         .await?
         .ok_or_else(board_not_found)?;
+    // FR-KBN-032: an assignee id of no user is refused, after the read permission check.
+    let by_assignee = assignee::filter::<B, R>(Some(&mut *tx), central, filter.assignee).await?;
+    let mut users = BTreeMap::new();
     let request = PageRequest {
         after: None,
         limit: DEFAULT_LIMIT,
@@ -369,13 +387,14 @@ where
             }
             None => None,
         };
-        let cards = card_page::<B, P>(
+        let cards = card_page::<B, R, P>(
             &mut *tx,
-            repositories,
+            (central, repositories),
+            &mut users,
             name,
             (
                 column.id,
-                &card_filter(column.id, filter.sprint, filter.release),
+                &card_filter(column.id, filter.sprint, filter.release, by_assignee),
             ),
             &request,
         )
@@ -416,11 +435,16 @@ where
         .await?
         .ok_or_else(board_not_found)?;
     column_kind(&board, column)?;
-    card_page::<B, P>(
+    let by_assignee = assignee::filter::<B, R>(Some(&mut *tx), central, input.assignee).await?;
+    card_page::<B, R, P>(
         &mut *tx,
-        repositories,
+        (central, repositories),
+        &mut BTreeMap::new(),
         name,
-        (column, &card_filter(column, input.sprint, input.release)),
+        (
+            column,
+            &card_filter(column, input.sprint, input.release, by_assignee),
+        ),
         request,
     )
     .await
@@ -730,8 +754,14 @@ where
     let from_kind = column_kind(board, from)?;
     if from == to {
         // No-op (web-api.md No-op requests): nothing changes, no audit entry.
-        return detail_in_tx::<B, P>(tx, repositories, name, assigned.item, &grant.permission)
-            .await;
+        return detail_in_tx::<B, R, P>(
+            tx,
+            (central, repositories),
+            name,
+            assigned.item,
+            &grant.permission,
+        )
+        .await;
     }
     let before = assigned.item.clone();
     // FR-KBN-013, FR-KBN-014: the state change and its closing rules decide first.
@@ -814,7 +844,7 @@ where
         .finish_at(now)?
         .write_project::<B, P::AuditLog>(&mut *tx, repositories.audit_log(), name)
         .await?;
-    detail_in_tx::<B, P>(tx, repositories, name, item, &grant.permission).await
+    detail_in_tx::<B, R, P>(tx, (central, repositories), name, item, &grant.permission).await
 }
 
 /// The source column of a move that omits it (FR-KBN-029, FR-KBN-030; data-integrity-and-
@@ -902,7 +932,7 @@ where
         repositories.board_cards(),
         &mut *tx,
         name,
-        &card_filter(column, None, None),
+        &card_filter(column, None, None, (None, false)),
         LockMode::Exclusive,
     )
     .await?;
@@ -952,7 +982,7 @@ where
         repositories.board_cards(),
         &mut *tx,
         name,
-        &card_filter(column, None, None),
+        &card_filter(column, None, None, (None, false)),
         LockMode::Exclusive,
     )
     .await?;

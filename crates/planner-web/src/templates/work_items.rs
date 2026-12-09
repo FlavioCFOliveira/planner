@@ -12,6 +12,7 @@ use std::fmt;
 use askama::Template;
 use planner_business_contracts::dto::{
     CommentView, FilterOptions, ProjectContext, ResultPage, TagOptions, WorkItemDetail,
+    WorkItemView,
 };
 use planner_domain::entities::{Tag, WorkItem};
 use planner_domain::enums::WorkItemKind;
@@ -119,8 +120,8 @@ pub struct WorkItemList<'a> {
     pub caller: &'a PageCaller,
     /// The project and the caller's rights on it.
     pub project: &'a ProjectContext,
-    /// The first page of Work Items under `filters`.
-    pub page: &'a ResultPage<WorkItem, WorkItemId>,
+    /// The first page of Work Items, with their assignees, under `filters`.
+    pub page: &'a ResultPage<WorkItemView, WorkItemId>,
     /// Every Sprint and Release of the project: the options of the filters.
     pub options: &'a FilterOptions,
     /// The active filters.
@@ -134,8 +135,8 @@ pub struct WorkItemList<'a> {
 pub struct WorkItemRows<'a> {
     /// The project and the caller's rights on it.
     pub project: &'a ProjectContext,
-    /// A page of Work Items under `filters`.
-    pub page: &'a ResultPage<WorkItem, WorkItemId>,
+    /// A page of Work Items, with their assignees, under `filters`.
+    pub page: &'a ResultPage<WorkItemView, WorkItemId>,
     /// The active filters.
     pub filters: WorkItemFilters,
 }
@@ -146,8 +147,8 @@ pub struct WorkItemRows<'a> {
 pub struct WorkItemRow<'a> {
     /// The project and the caller's rights on it.
     pub project: &'a ProjectContext,
-    /// The created Work Item.
-    pub item: &'a WorkItem,
+    /// The created Work Item with its assignee.
+    pub item: &'a WorkItemView,
 }
 
 /// `wi_detail.html`: the Work Item page of `/projects/{p}/workitems/{id}`: the summary, the
@@ -161,8 +162,9 @@ pub struct WorkItemDetailPage<'a> {
     pub project: &'a ProjectContext,
     /// The Work Item with its tags, blocking links and flags.
     pub detail: &'a WorkItemDetail,
-    /// The first page of its children: the list filtered by `parent` (FR-WI-015).
-    pub children: &'a ResultPage<WorkItem, WorkItemId>,
+    /// The first page of its children with their assignees: the list filtered by `parent`
+    /// (FR-WI-015).
+    pub children: &'a ResultPage<WorkItemView, WorkItemId>,
     /// The first page of its comments (FR-CMT-002).
     pub comments: &'a ResultPage<CommentView, CommentId>,
     /// Every tag of the project, unpaged: the choices of "Apply a tag" (business-outputs.md

@@ -107,6 +107,7 @@ impl World {
             .create_work_item(&self.owner, P, &input)
             .await
             .unwrap_or_else(|e| panic!("create {title}: {}", e.detail()))
+            .item
             .id
             .get()
     }

@@ -8,7 +8,7 @@ use planner_domain::ids::ProjectRoleId;
 use crate::caller::Caller;
 use crate::dto::{
     AdminUserView, MemberPatch, NewMemberInput, PageInput, ProjectMember, ResultPage,
-    UserSearchResult,
+    UserEmailPurpose, UserSearchResult,
 };
 use crate::error::BusinessError;
 
@@ -51,18 +51,21 @@ pub trait IAccessService: Send + Sync {
         user_id: u32,
     ) -> impl Future<Output = Result<(), BusinessError>> + Send;
 
-    /// The user id of the active user designated by `email` for a membership operation of
-    /// `project` (W17, FR-CLI-018…020; web-api.md Member designation). The caller's permission
-    /// (`owner` or administrator, level W) is checked first, by a plain read, so a refusal is
-    /// the same whatever `email` is: `NOT_FOUND` for a project the caller cannot read,
-    /// `FORBIDDEN` otherwise. Then `email`, trimmed, matches the active users with an `email`
-    /// whose lower case equals its lower case: none is `NOT_FOUND` (requirement FR-CLI-019),
-    /// several `ACC_USER_AMBIGUOUS` with `matching_users` (FR-CLI-020). Changes nothing.
-    fn resolve_member_email(
+    /// The user id of the active user designated by `email` for an operation of `project`
+    /// whose `purpose` is a membership change, an assignment or an assignee filter (W17, W20,
+    /// FR-CLI-018…020; web-api.md Member designation, Work Item assignee). The caller's
+    /// permission for `purpose` (see [`UserEmailPurpose`]) is checked first, by a plain read,
+    /// so a refusal is the same whatever `email` is: `NOT_FOUND` for a project the caller
+    /// cannot read, `FORBIDDEN` otherwise. Then `email`, trimmed, matches the active users with
+    /// an `email` whose lower case equals its lower case: none is `NOT_FOUND` (requirement
+    /// FR-CLI-019), several `ACC_USER_AMBIGUOUS` with `matching_users` (FR-CLI-020). Changes
+    /// nothing.
+    fn resolve_user_email(
         &self,
         caller: &Caller,
         project: &str,
         email: &str,
+        purpose: UserEmailPurpose,
     ) -> impl Future<Output = Result<u32, BusinessError>> + Send;
 
     /// Searches the active users by `name`, `displayname` or `email` for the project

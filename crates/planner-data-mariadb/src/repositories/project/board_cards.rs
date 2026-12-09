@@ -13,7 +13,7 @@ use planner_data::error::DataError;
 use planner_data::page::{LockMode, Page, PageRequest};
 use planner_data::repositories::{BoardCardFilter, IBoardCardRepository};
 use planner_domain::entities::{BoardCard, BoardCardKey, WorkItem};
-use planner_domain::ids::{BoardColumnId, ReleaseId, SprintId, WorkItemId};
+use planner_domain::ids::{BoardColumnId, ReleaseId, SprintId, UserId, WorkItemId};
 use planner_domain::values::ProjectName;
 use sqlx::AssertSqlSafe;
 use sqlx::mysql::MySqlRow;
@@ -73,6 +73,8 @@ fn filter(filter: &BoardCardFilter) -> base::Filter {
         wiid: filter.wiid.map(WorkItemId::get),
         sprint: filter.sprint.map(SprintId::get),
         release: filter.release.map(ReleaseId::get),
+        assignee: filter.assignee.map(UserId::get),
+        no_assignee: filter.no_assignee,
     }
 }
 
@@ -326,11 +328,14 @@ impl IBoardCardRepository<MariaDb> for BoardCardRepository {
         // both rows.
         let select = "t.`column_id`, t.`work_item_id`, t.`position`, w.`id`, w.`kind`, \
                       w.`title`, w.`description`, w.`parent_id`, w.`parent_kind`, w.`planstart`, \
-                      w.`planend`, w.`starteddt`, w.`closeddt`, w.`sprint_id`, w.`release_id`";
+                      w.`planend`, w.`starteddt`, w.`closeddt`, w.`sprint_id`, w.`release_id`, \
+                      w.`assignee_id`";
         let conditions = "(? IS NULL OR t.`column_id` = ?) \
              AND (? IS NULL OR t.`work_item_id` = ?) \
              AND (? IS NULL OR w.`sprint_id` = ?) \
-             AND (? IS NULL OR w.`release_id` = ?)";
+             AND (? IS NULL OR w.`release_id` = ?) \
+             AND (? IS NULL OR w.`assignee_id` = ?) \
+             AND (? = 0 OR w.`assignee_id` IS NULL)";
         let rows = match after {
             None => {
                 let query = sqlx::query(AssertSqlSafe(format!(
@@ -428,7 +433,7 @@ impl IBoardCardRepository<MariaDb> for BoardCardRepository {
     }
 }
 
-/// Binds the eight parameters of the `BoardCardFilter` conditions of `page_after`, in order.
+/// Binds the eleven parameters of the `BoardCardFilter` conditions of `page_after`, in order.
 fn bind_filter<'q>(
     query: sqlx::query::Query<'q, sqlx::MySql, sqlx::mysql::MySqlArguments>,
     f: &base::Filter,
@@ -442,4 +447,7 @@ fn bind_filter<'q>(
         .bind(f.sprint)
         .bind(f.release)
         .bind(f.release)
+        .bind(f.assignee)
+        .bind(f.assignee)
+        .bind(f.no_assignee)
 }

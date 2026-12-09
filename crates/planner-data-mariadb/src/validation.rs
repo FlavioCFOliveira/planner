@@ -750,6 +750,7 @@ mod tests {
             closeddt: None,
             sprint_id: None,
             release_id: None,
+            assignee_id: None,
         }
     }
 

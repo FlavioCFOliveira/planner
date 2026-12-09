@@ -3,7 +3,7 @@
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
     AdminUserView, MemberPatch, NewMemberInput, PageInput, ProjectMember, ResultPage,
-    UserSearchResult,
+    UserEmailPurpose, UserSearchResult,
 };
 use planner_business_contracts::error::BusinessError;
 use planner_business_contracts::services::access::IAccessService;
@@ -35,10 +35,11 @@ fake_service! {
             project: &str => String,
             user_id: u32 => u32,
         ) -> ();
-        fn resolve_member_email(
+        fn resolve_user_email(
             caller: &Caller => Caller,
             project: &str => String,
             email: &str => String,
+            purpose: UserEmailPurpose => UserEmailPurpose,
         ) -> u32;
         fn search_project_users(
             caller: &Caller => Caller,

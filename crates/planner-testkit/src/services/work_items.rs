@@ -2,11 +2,10 @@
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    NewWorkItemInput, ResultPage, WorkItemDetail, WorkItemListInput, WorkItemPatch,
+    NewWorkItemInput, ResultPage, WorkItemDetail, WorkItemListInput, WorkItemPatch, WorkItemView,
 };
 use planner_business_contracts::error::BusinessError;
 use planner_business_contracts::services::work_items::IWorkItemService;
-use planner_domain::entities::WorkItem;
 use planner_domain::ids::WorkItemId;
 
 use super::fake_service;
@@ -18,7 +17,7 @@ fake_service! {
             caller: &Caller => Caller,
             project: &str => String,
             input: &WorkItemListInput => WorkItemListInput,
-        ) -> ResultPage<WorkItem, WorkItemId>;
+        ) -> ResultPage<WorkItemView, WorkItemId>;
         fn get_work_item(
             caller: &Caller => Caller,
             project: &str => String,
@@ -28,7 +27,7 @@ fake_service! {
             caller: &Caller => Caller,
             project: &str => String,
             input: &NewWorkItemInput => NewWorkItemInput,
-        ) -> WorkItem;
+        ) -> WorkItemView;
         fn update_work_item(
             caller: &Caller => Caller,
             project: &str => String,

@@ -131,6 +131,7 @@ impl World {
             .work_items()
             .create_work_item(caller, P, &input)
             .await
+            .map(|view| view.item)
     }
 
     /// Creates a task as the owner; panics when refused.

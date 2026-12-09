@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    AdminUserView, MemberPatch, NewMemberInput, PageInput, ProjectMember, ResultPage, UserRef,
-    UserSearchResult,
+    AdminUserView, MemberPatch, NewMemberInput, PageInput, ProjectMember, ResultPage,
+    UserEmailPurpose, UserRef, UserSearchResult,
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorExtension, FieldCode};
 use planner_business_contracts::services::access::IAccessService;
@@ -243,6 +243,7 @@ where
                             let member = member_user::<B, R>(&mut tx, central, user).await?;
                             Ok(Some(ProjectMember {
                                 user: user_ref(&member),
+                                email: member.email().map(str::to_owned),
                                 role: role.role,
                             }))
                         }
@@ -479,6 +480,7 @@ where
                 .ok_or_else(|| internal("a project role names a user without a users row"))?;
             items.push(ProjectMember {
                 user: user_ref(&user),
+                email: user.email().map(str::to_owned),
                 role: role.role,
             });
         }
@@ -569,6 +571,7 @@ where
                         .await?;
                     Ok(ProjectMember {
                         user: user_ref(&member),
+                        email: member.email().map(str::to_owned),
                         role,
                     })
                 }
@@ -615,15 +618,21 @@ where
             .map(|_| ())
     }
 
-    async fn resolve_member_email(
+    async fn resolve_user_email(
         &self,
         caller: &Caller,
         project: &str,
         email: &str,
+        purpose: UserEmailPurpose,
     ) -> Result<u32, BusinessError> {
         // Step 1: the operation's permission, by a plain read, before any resolution, so the
-        // refusal does not depend on the e-mail address (FR-CLI-018).
-        self.check_read(caller, project, Need::OwnerWrite).await?;
+        // refusal does not depend on the e-mail address (FR-CLI-018, FR-WI-032).
+        let need = match purpose {
+            UserEmailPurpose::Membership => Need::OwnerWrite,
+            UserEmailPurpose::Assignment => Need::Write,
+            UserEmailPurpose::Filter => Need::Read,
+        };
+        self.check_read(caller, project, need).await?;
         // Step 2: the active users with an e-mail address, compared in Rust by Unicode lower
         // case, not by a collation (web-api.md Member designation, Comparison).
         let wanted = email.trim().to_lowercase();

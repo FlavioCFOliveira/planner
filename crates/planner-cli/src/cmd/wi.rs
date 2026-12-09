@@ -493,6 +493,7 @@ pub(super) fn request(command: WiCommand, tags: &[u16]) -> Result<ApiRequest, Cl
                 starteddt: a.starteddt,
                 sprint: a.sprint,
                 release: a.release,
+                assignee: None,
             };
             ApiRequest::post(&["projects", &a.project.project, "workitems"])
                 .json(args::body(&body)?)
@@ -508,6 +509,7 @@ pub(super) fn request(command: WiCommand, tags: &[u16]) -> Result<ApiRequest, Cl
                 starteddt: args::patch(a.starteddt, a.clear_starteddt),
                 sprint: args::patch(a.sprint, a.clear_sprint),
                 release: args::patch(a.release, a.clear_release),
+                assignee: None,
             };
             ApiRequest::patch(&item(&a.project, a.id)).json(args::body(&body)?)
         }

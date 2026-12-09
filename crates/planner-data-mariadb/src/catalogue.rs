@@ -40,7 +40,7 @@ pub const CENTRAL_SCHEMA_VERSION: u16 = 3;
 
 /// The project schema version this binary expects (D23): the number of the last migration of
 /// [`PROJECT_CATALOGUE`].
-pub const PROJECT_SCHEMA_VERSION: u16 = 2;
+pub const PROJECT_SCHEMA_VERSION: u16 = 3;
 
 /// Placeholder of the project name in project-catalogue templates.
 pub const PROJECT_PLACEHOLDER: &str = "{project}";
@@ -575,7 +575,22 @@ pub static PROJECT_CATALOGUE: &[CatalogueMigration] = &[
         app_version: "0.1.0",
         steps: PROJECT_MIGRATION_2,
     },
+    CatalogueMigration {
+        number: 3,
+        name: "work_item_assignee",
+        app_version: "0.1.1",
+        steps: PROJECT_MIGRATION_3,
+    },
 ];
+
+/// Migration 3 of the project catalogue, `work_item_assignee` (database-schema.md Project
+/// migration 3, D32): the Work Item's optional assignee, a logical reference to `users` (D10),
+/// and its index. Both clauses carry `IF NOT EXISTS`, so a re-run is a no-op (D20). No GRANT
+/// step: the runtime account's table-level grant on `work_items` covers the new column.
+/// Provisioning replays it after migration 2.
+const PROJECT_MIGRATION_3: &[Step] = &[ddl(
+    r"ALTER TABLE `planner_{project}`.`work_items` ADD COLUMN IF NOT EXISTS assignee_id MEDIUMINT UNSIGNED NULL AFTER release_id, ADD INDEX IF NOT EXISTS ix_work_items_assignee (assignee_id)",
+)];
 
 /// Migration 2 of the project catalogue, `ms_dates_audit_changes` (database-schema.md Project
 /// migration 2, D30, D31): the Work Item state dates and the audit `createddt` gain

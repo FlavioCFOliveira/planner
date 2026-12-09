@@ -9,7 +9,7 @@ use planner_api_types::pagination::Page;
 use planner_business_contracts::dto::{
     AuditEntryView, BoardCardView, BoardColumnSummary, BoardColumnView, BoardSummary, BoardView,
     BulkAssignmentResult, CommentView, GanttSpan, GanttView, ReleaseView, ResultPage, SprintView,
-    UserRef, WorkItemDetail,
+    UserRef, WorkItemDetail, WorkItemView,
 };
 use planner_domain::entities::{AuditChange, AuditValue, ChangeDetail, Tag, WorkItem};
 use planner_domain::enums::ProjectAuditEntity;
@@ -101,9 +101,10 @@ pub fn datetime_ms(datetime: UtcDateTimeMs) -> String {
     datetime.format()
 }
 
-/// A Work Item's own members (work-items.md, Inputs / Outputs).
+/// A Work Item's own members with its assignee (work-items.md, Inputs / Outputs; FR-WI-037,
+/// W20).
 #[must_use]
-pub fn work_item(item: &WorkItem) -> api::WorkItem {
+pub fn work_item(item: &WorkItem, assignee: Option<&UserRef>) -> api::WorkItem {
     api::WorkItem {
         id: item.id.get(),
         kind: item.kind().as_db_str().to_owned(),
@@ -116,7 +117,14 @@ pub fn work_item(item: &WorkItem) -> api::WorkItem {
         closeddt: item.closeddt().map(datetime_ms),
         sprint: item.sprint().map(SprintId::get),
         release: item.release().map(ReleaseId::get),
+        assignee: assignee.cloned().map(user),
     }
+}
+
+/// A list item or creation result: the Work Item with its assignee (FR-WI-037).
+#[must_use]
+pub fn work_item_view(view: &WorkItemView) -> api::WorkItem {
+    work_item(&view.item, view.assignee.as_ref())
 }
 
 /// A tag, its colour `#RRGGBB` upper case (FR-TAG-015).
@@ -136,7 +144,7 @@ pub fn tag(tag: &Tag) -> api::Tag {
 #[must_use]
 pub fn work_item_detail(detail: &WorkItemDetail) -> api::WorkItemDetail {
     api::WorkItemDetail {
-        item: work_item(&detail.item),
+        item: work_item(&detail.item, detail.assignee.as_ref()),
         tags: detail.tags.iter().map(tag).collect(),
         blocked_by: detail.blocked_by.iter().map(|id| id.get()).collect(),
         blocks: detail.blocks.iter().map(|id| id.get()).collect(),
@@ -215,11 +223,12 @@ pub fn bulk_result(result: &BulkAssignmentResult) -> api::BulkAssignmentResponse
     }
 }
 
-/// A card: the Work Item and every tag it carries (FR-KBN-004…006, FR-KBN-019).
+/// A card: the Work Item with its assignee and every tag it carries (FR-KBN-004…006,
+/// FR-KBN-019, FR-KBN-033).
 #[must_use]
 pub fn card(card: &BoardCardView) -> api::Card {
     api::Card {
-        item: work_item(&card.item),
+        item: work_item(&card.item, card.assignee.as_ref()),
         tags: card.tags.iter().map(tag).collect(),
     }
 }

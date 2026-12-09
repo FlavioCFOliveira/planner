@@ -13,7 +13,9 @@
 mod schema_support;
 
 use planner_data::migrator::{ISchemaMigrator, SchemaTarget};
-use planner_data_mariadb::catalogue::{CENTRAL_SCHEMA_VERSION, PROJECT_SCHEMA_VERSION};
+use planner_data_mariadb::catalogue::{
+    CENTRAL_SCHEMA_VERSION, PROJECT_CATALOGUE, PROJECT_SCHEMA_VERSION,
+};
 use planner_domain::time::UtcDateTime;
 use planner_testkit::mariadb::{DbSet, TestMariaDb};
 use schema_support::{
@@ -199,7 +201,14 @@ async fn project_migration_2_widens_the_state_dates_and_the_audit_createddt() {
         exec(&mut root, sql).await;
     }
     finish_migration(&migrator, &target, 2, 0).await;
-    assert_eq!(PROJECT_SCHEMA_VERSION, 2);
+    // Migration 2 is `ms_dates_audit_changes`; migration 3 (`work_item_assignee`, D32) follows
+    // it since rmp #217.
+    let migration_2 = PROJECT_CATALOGUE
+        .iter()
+        .find(|m| m.number == 2)
+        .expect("project migration 2");
+    assert_eq!(migration_2.name, "ms_dates_audit_changes");
+    assert_eq!(PROJECT_SCHEMA_VERSION, 3);
     for column in ["starteddt", "closeddt"] {
         assert_eq!(
             precision(&mut root, "planner_old", "work_items", column).await,
