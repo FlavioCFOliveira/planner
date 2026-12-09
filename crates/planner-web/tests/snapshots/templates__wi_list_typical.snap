@@ -111,6 +111,12 @@ expression: "html::normalise(&out)"
 <option value="">Any</option><option value="1">1.0.0</option><option value="2">0.9.0</option></select>
 </div>
 <div class="col-sm-auto">
+<label class="form-label" for="wi-filter-assignee">Assignee</label>
+<select class="form-select" id="wi-filter-assignee" name="assignee">
+<option value="">Any</option>
+<option value="none">No assignee</option></select>
+</div>
+<div class="col-sm-auto">
 <label class="form-label" for="wi-filter-parent">Parent</label>
 <input type="text" class="form-control" id="wi-filter-parent" name="parent" inputmode="numeric" value="">
 </div>
@@ -121,7 +127,7 @@ expression: "html::normalise(&out)"
 </form><div id="wi-form-slot"></div><div class="card">
 <div class="table-responsive">
 <table class="table table-vcenter card-table">
-<thead><tr><th>Id</th><th>Kind</th><th>Title</th><th>Parent</th><th>Sprint</th><th>Release</th><th>Planned start</th><th>Planned end</th><th>State</th><th>Closed</th></tr></thead>
+<thead><tr><th>Id</th><th>Kind</th><th>Title</th><th>Parent</th><th>Sprint</th><th>Release</th><th>Assignee</th><th>Planned start</th><th>Planned end</th><th>State</th><th>Closed</th></tr></thead>
 <tbody id="wi-rows"><tr>
 <td class="text-secondary">#10</td>
 <td><span class="badge">feature</span></td>
@@ -129,6 +135,7 @@ expression: "html::normalise(&out)"
 <td><a href="/projects/demo/workitems/2">#2</a> epic</td>
 <td></td>
 <td><a href="/projects/demo/releases/1">#1</a></td>
+<td><span class="text-secondary">No assignee</span></td>
 <td class="text-secondary">2026-12-01</td>
 <td class="text-secondary">2026-12-12</td>
 <td><span class="badge bg-green-lt">open</span></td>
@@ -140,6 +147,7 @@ expression: "html::normalise(&out)"
 <td><a href="/projects/demo/workitems/10">#10</a> feature</td>
 <td><a href="/projects/demo/sprints/2">#2</a></td>
 <td><a href="/projects/demo/releases/1">#1</a></td>
+<td><span class="text-secondary">No assignee</span></td>
 <td class="text-secondary">2026-12-01</td>
 <td class="text-secondary"></td>
 <td><span class="badge bg-green-lt">open</span></td>
@@ -151,11 +159,12 @@ expression: "html::normalise(&out)"
 <td></td>
 <td><a href="/projects/demo/sprints/2">#2</a></td>
 <td></td>
+<td><span class="text-secondary">No assignee</span></td>
 <td class="text-secondary"></td>
 <td class="text-secondary"></td>
 <td><span class="badge bg-secondary-lt">closed</span></td>
 <td class="text-secondary">2026-11-30 14:05:09 UTC</td>
-</tr><tr class="pager"><td colspan="10"><button type="button" class="btn btn-sm" hx-get="/projects/demo/workitems?sprint=2" hx-vals='{"after": "12"}' hx-target="closest tr" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator text-secondary ms-2"><span class="spinner-border spinner-border-sm" role="status"></span> Loading…</span></td></tr></tbody>
+</tr><tr class="pager"><td colspan="11"><button type="button" class="btn btn-sm" hx-get="/projects/demo/workitems?sprint=2" hx-vals='{"after": "12"}' hx-target="closest tr" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator text-secondary ms-2"><span class="spinner-border spinner-border-sm" role="status"></span> Loading…</span></td></tr></tbody>
 </table>
 </div>
 </div></div>

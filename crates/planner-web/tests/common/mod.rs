@@ -17,13 +17,13 @@ pub mod every_template;
 pub mod volume;
 
 use planner_business_contracts::dto::{
-    AdminUserView, AuditEntryView, AuthorizeRequest, BoardCardView, BoardColumnSummary,
-    BoardColumnView, BoardSummary, BoardView, CallerContext, CommentView, ConsentView,
-    FilterOptions, GanttAxis, GanttHistory, GanttLabel, GanttRelease, GanttRow, GanttSpan,
-    GanttSprint, GanttView, ProfileView, ProjectContext, ProjectMember, ProjectSwitcher,
+    AdminUserView, AssigneeOptions, AuditEntryView, AuthorizeRequest, BoardCardView,
+    BoardColumnSummary, BoardColumnView, BoardSummary, BoardView, CallerContext, CommentView,
+    ConsentView, FilterOptions, GanttAxis, GanttHistory, GanttLabel, GanttRelease, GanttRow,
+    GanttSpan, GanttSprint, GanttView, ProfileView, ProjectContext, ProjectMember, ProjectSwitcher,
     ReadableProject, ReleaseOption, ReleaseView, ResultPage, SprintOption, SprintView, TagOptions,
     TaskProgress, TokenView, UserCard, UserRef, UserSearchResult, WorkItemDetail, WorkItemTree,
-    WorkItemTreeNode,
+    WorkItemTreeNode, WorkItemView,
 };
 use planner_domain::entities::{
     AuditEntry, Board, Comment, ParentRef, ProjectSettings, Release, Sprint, Tag, WorkItem,
@@ -228,6 +228,7 @@ impl Wi<'_> {
             self.closeddt,
             self.sprint.map(SprintId::new),
             self.release.map(ReleaseId::new),
+            None,
         )
     }
 }
@@ -609,14 +610,18 @@ pub struct World {
     pub member: ProjectMember,
     pub search: UserSearchResult,
     pub search_multiple: bool,
-    pub work_items: ResultPage<WorkItem, WorkItemId>,
+    pub work_items: ResultPage<WorkItemView, WorkItemId>,
     pub work_item: WorkItem,
+    /// `work_item` with its assignee: the created row of `wi_row`.
+    pub work_item_view: WorkItemView,
+    /// The assignable members of the create form (`WorkItemForm::assignees`).
+    pub assignee_options: AssigneeOptions,
     /// The edited Work Item of the form: `None` (create form) for the empty variant.
     pub edited: Option<WorkItem>,
     pub options: FilterOptions,
     pub wi_filters: WorkItemFilters,
     pub detail: WorkItemDetail,
-    pub children: ResultPage<WorkItem, WorkItemId>,
+    pub children: ResultPage<WorkItemView, WorkItemId>,
     pub comments: ResultPage<CommentView, CommentId>,
     pub comment_view: CommentView,
     pub tags: ResultPage<Tag, TagId>,
@@ -706,6 +711,14 @@ fn current_first(projects: Vec<ReadableProject>) -> ProjectSwitcher {
     ProjectSwitcher { projects, current }
 }
 
+/// `item` with no assignee, as a list item.
+pub const fn view(item: WorkItem) -> WorkItemView {
+    WorkItemView {
+        item,
+        assignee: None,
+    }
+}
+
 const fn empty_page<T, K>() -> ResultPage<T, K> {
     ResultPage {
         items: Vec::new(),
@@ -750,6 +763,7 @@ fn empty() -> World {
         members: empty_page(),
         member: ProjectMember {
             user: user(2, None),
+            email: None,
             role: Role::Viewer,
         },
         search: UserSearchResult {
@@ -759,14 +773,20 @@ fn empty() -> World {
         search_multiple: false,
         work_items: empty_page(),
         work_item: work_item.clone(),
+        work_item_view: view(work_item.clone()),
+        assignee_options: AssigneeOptions {
+            members: Vec::new(),
+        },
         edited: None,
         options: FilterOptions {
             sprints: Vec::new(),
             releases: Vec::new(),
+            assignees: Vec::new(),
         },
         wi_filters: WorkItemFilters::default(),
         detail: WorkItemDetail {
             item: work_item,
+            assignee: None,
             tags: Vec::new(),
             blocked_by: Vec::new(),
             blocks: Vec::new(),
@@ -792,6 +812,7 @@ fn empty() -> World {
         board_filters: BoardFilters::default(),
         card: BoardCardView {
             item: Wi::minimal(1, "A").build(),
+            assignee: None,
             tags: Vec::new(),
         },
         column_cards: cards,
@@ -904,10 +925,12 @@ fn typical() -> World {
         items: vec![
             BoardCardView {
                 item: work_items[0].clone(),
+                assignee: None,
                 tags: vec![tags[0].clone(), tags[1].clone()],
             },
             BoardCardView {
                 item: work_items[1].clone(),
+                assignee: None,
                 tags: Vec::new(),
             },
         ],
@@ -1017,10 +1040,12 @@ fn typical() -> World {
             items: vec![
                 ProjectMember {
                     user: user(2, Some("Ana Silva")),
+                    email: None,
                     role: Role::Owner,
                 },
                 ProjectMember {
                     user: user(3, Some("Rui Costa")),
+                    email: None,
                     role: Role::Member,
                 },
             ],
@@ -1028,6 +1053,7 @@ fn typical() -> World {
         },
         member: ProjectMember {
             user: user(3, Some("Rui Costa")),
+            email: None,
             role: Role::Member,
         },
         search: UserSearchResult {
@@ -1036,6 +1062,10 @@ fn typical() -> World {
         },
         search_multiple: false,
         work_item: work_items[2].clone(),
+        work_item_view: view(work_items[2].clone()),
+        assignee_options: AssigneeOptions {
+            members: Vec::new(),
+        },
         edited: Some(work_items[1].clone()),
         options: FilterOptions {
             sprints: sprints
@@ -1052,14 +1082,17 @@ fn typical() -> World {
                     name: r.name().clone(),
                 })
                 .collect(),
+            assignees: Vec::new(),
         },
         wi_filters: WorkItemFilters {
             sprint: Some(2),
             release: None,
             parent: None,
+            assignee: None,
         },
         detail: WorkItemDetail {
             item: detail_item,
+            assignee: None,
             tags: vec![tags[0].clone()],
             blocked_by: vec![wid(12)],
             blocks: Vec::new(),
@@ -1069,7 +1102,7 @@ fn typical() -> World {
             can_block: false,
         },
         children: ResultPage {
-            items: vec![work_items[1].clone()],
+            items: vec![view(work_items[1].clone())],
             next: None,
         },
         comments: ResultPage {
@@ -1078,7 +1111,7 @@ fn typical() -> World {
         },
         comment_view: comment_views[0].clone(),
         work_items: ResultPage {
-            items: work_items,
+            items: work_items.into_iter().map(view).collect(),
             next: Some(wid(12)),
         },
         tag: tags[1].clone(),
@@ -1100,6 +1133,7 @@ fn typical() -> World {
         board_filters: BoardFilters {
             sprint: Some(2),
             release: None,
+            assignee: None,
         },
         card: card_page.items[0].clone(),
         column_cards: card_page,
@@ -1339,6 +1373,7 @@ fn maximal() -> World {
     // 52 columns stay readable in the snapshot.
     let card = BoardCardView {
         item: work_items[0].clone(),
+        assignee: None,
         tags: tags.clone(),
     };
     let cards = ResultPage {
@@ -1347,6 +1382,7 @@ fn maximal() -> World {
             .take(3)
             .map(|item| BoardCardView {
                 item: item.clone(),
+                assignee: None,
                 tags: tags[..2].to_vec(),
             })
             .collect(),
@@ -1436,10 +1472,12 @@ fn maximal() -> World {
             items: vec![
                 ProjectMember {
                     user: user(1, Some(XSS)),
+                    email: None,
                     role: Role::Owner,
                 },
                 ProjectMember {
                     user: user(9, None),
+                    email: None,
                     role: Role::Viewer,
                 },
             ],
@@ -1447,6 +1485,7 @@ fn maximal() -> World {
         },
         member: ProjectMember {
             user: user(9, None),
+            email: None,
             role: Role::Viewer,
         },
         search: UserSearchResult {
@@ -1463,6 +1502,10 @@ fn maximal() -> World {
         },
         search_multiple: true,
         work_item: work_items[1].clone(),
+        work_item_view: view(work_items[1].clone()),
+        assignee_options: AssigneeOptions {
+            members: Vec::new(),
+        },
         edited: Some(work_items[1].clone()),
         options: FilterOptions {
             sprints: sprints
@@ -1479,14 +1522,17 @@ fn maximal() -> World {
                     name: r.name().clone(),
                 })
                 .collect(),
+            assignees: Vec::new(),
         },
         wi_filters: WorkItemFilters {
             sprint: Some(2),
             release: Some(1),
             parent: Some(99),
+            assignee: None,
         },
         detail: WorkItemDetail {
             item: work_items[9].clone(),
+            assignee: None,
             tags: tags[..25].to_vec(),
             blocked_by: vec![wid(1), wid(2)],
             blocks: vec![wid(3), wid(16_777_215)],
@@ -1495,7 +1541,7 @@ fn maximal() -> World {
             can_block: true,
         },
         children: ResultPage {
-            items: work_items.clone(),
+            items: work_items.iter().cloned().map(view).collect(),
             next: Some(wid(110)),
         },
         comments: ResultPage {
@@ -1504,7 +1550,7 @@ fn maximal() -> World {
         },
         comment_view: comment_views[1].clone(),
         work_items: ResultPage {
-            items: work_items,
+            items: work_items.into_iter().map(view).collect(),
             next: Some(wid(110)),
         },
         tag: tags[0].clone(),
@@ -1518,6 +1564,7 @@ fn maximal() -> World {
         board_filters: BoardFilters {
             sprint: Some(2),
             release: Some(1),
+            assignee: None,
         },
         card,
         column_cards: cards,

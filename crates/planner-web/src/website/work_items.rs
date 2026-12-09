@@ -3,10 +3,11 @@
 //!
 //! | Route | Methods | Response |
 //! |-------|---------|----------|
-//! | `/projects/{p}/workitems` | GET (`sprint`, `release`, `parent`, `after`, `limit`, `order`), POST | page: list and filters (paged) / fragment: row |
+//! | `/projects/{p}/workitems` | GET (`sprint`, `release`, `parent`, `assignee`, `after`, `limit`, `order`), POST | page: list and filters (paged) / fragment: row |
 //! | `/projects/{p}/workitems/new` | GET | fragment: create form |
 //! | `/projects/{p}/workitems/{id}` | GET, PATCH, DELETE | page: `WorkItemDetail` with tags, links, children and comments / fragment: summary / empty |
 //! | `/projects/{p}/workitems/{id}/edit` | GET | fragment: edit form |
+//! | `/projects/{p}/workitems/{id}/assign` | GET | fragment: assignee form |
 //! | `/projects/{p}/workitems/{id}/close` | POST | fragment: summary |
 //! | `/projects/{p}/workitems/{id}/reopen` | POST | fragment: summary |
 //! | `/projects/{p}/workitems/{id}/tags/{tag_id}` | PUT, DELETE | fragment: the Work Item's tags |
@@ -45,8 +46,8 @@ use super::extract::{
 use super::render::{empty, fragment, page};
 use crate::templates::comments::{CommentEdit, CommentForm, CommentFragment, CommentItems};
 use crate::templates::work_items::{
-    WorkItemBlocks, WorkItemDetailPage, WorkItemFilters, WorkItemForm, WorkItemList, WorkItemRow,
-    WorkItemRows, WorkItemSummary, WorkItemTags,
+    WorkItemAssignForm, WorkItemBlocks, WorkItemDetailPage, WorkItemFilters, WorkItemForm,
+    WorkItemList, WorkItemRow, WorkItemRows, WorkItemSummary, WorkItemTags,
 };
 
 /// The routes of this module.
@@ -59,6 +60,7 @@ pub fn routes<S: IServices>() -> Router<WebState<S>> {
             get(detail::<S>).patch(update::<S>).delete(delete::<S>),
         )
         .route("/projects/{p}/workitems/{id}/edit", get(edit_form::<S>))
+        .route("/projects/{p}/workitems/{id}/assign", get(assign_form::<S>))
         .route("/projects/{p}/workitems/{id}/close", post(close::<S>))
         .route("/projects/{p}/workitems/{id}/reopen", post(reopen::<S>))
         .route(
@@ -97,16 +99,17 @@ async fn list<S: IServices>(
         sprint: web.number("sprint", query.get("sprint"))?,
         release: web.number("release", query.get("release"))?,
         parent: web.number("parent", query.get("parent"))?,
+        assignee: web.assignee_filter(query.get("assignee"))?,
     };
     let input = WorkItemListInput {
         sprint: filters.sprint,
         release: filters.release,
         parent: filters.parent,
+        assignee: filters.assignee,
         // The WEBSITE offers none of the kind, title and state filters (FR-VIEW-028).
         kinds: Vec::new(),
         title: None,
         state: None,
-        assignee: None,
         page: web.page(&query)?,
     };
     let items = web
@@ -159,7 +162,8 @@ async fn create<S: IServices>(
         starteddt: form.text("starteddt"),
         sprint: numbers.number("sprint", "FR-SPR-010", form.get("sprint")),
         release: numbers.number("release", "FR-REL-006", form.get("release")),
-        assignee: None,
+        // Empty is no assignee (web-api.md WEBSITE routes, Assignee controls; FR-WI-038).
+        assignee: numbers.number("assignee", "FR-WI-038", form.get("assignee")),
     };
     web.form_numbers(numbers)?;
     let item = web
@@ -187,12 +191,16 @@ async fn new_form<S: IServices>(web: Web<S>, WebPath(p): WebPath<String>) -> Web
     let options = web
         .run(web.services.views().filter_options(&web.caller, &p))
         .await?;
+    let assignees = web
+        .run(web.services.views().assignee_options(&web.caller, &p))
+        .await?;
     Ok(fragment(
         StatusCode::OK,
         &WorkItemForm {
             project: &project,
             item: None,
             options: &options,
+            assignees: Some(&assignees),
             csrf_token: web.csrf(),
         },
     ))
@@ -259,7 +267,9 @@ async fn update<S: IServices>(
         starteddt: started(&web, &form)?,
         sprint: numbers.number_patch("sprint", "FR-SPR-010", form.get("sprint")),
         release: numbers.number_patch("release", "FR-REL-006", form.get("release")),
-        assignee: None,
+        // The assignee form: empty unassigns, a number assigns; absent (the edit form) leaves
+        // the assignee unchanged (web-api.md WEBSITE routes, Assignee controls).
+        assignee: numbers.number_patch("assignee", "FR-WI-028", form.get("assignee")),
     };
     web.form_numbers(numbers)?;
     let detail = web
@@ -362,6 +372,33 @@ async fn edit_form<S: IServices>(
         &WorkItemForm {
             project: &project,
             item: Some(&detail.item),
+            options: &options,
+            assignees: None,
+            csrf_token: web.csrf(),
+        },
+    ))
+}
+
+/// `GET /projects/{p}/workitems/{id}/assign`: the assignee form, with the level of the `PATCH`
+/// (FR-WI-028, FR-WI-029).
+async fn assign_form<S: IServices>(
+    web: Web<S>,
+    WebPath((p, id)): WebPath<(String, u32)>,
+) -> WebResult {
+    let project = web
+        .run(web.services.projects().write_context(&web.caller, &p))
+        .await?;
+    let detail = web
+        .run(web.services.work_items().get_work_item(&web.caller, &p, id))
+        .await?;
+    let options = web
+        .run(web.services.views().assignee_options(&web.caller, &p))
+        .await?;
+    Ok(fragment(
+        StatusCode::OK,
+        &WorkItemAssignForm {
+            project: &project,
+            detail: &detail,
             options: &options,
             csrf_token: web.csrf(),
         },

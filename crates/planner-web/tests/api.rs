@@ -1512,7 +1512,7 @@ async fn w11_bulk_assignment_routes_pass_the_wiids_and_return_changed_and_unchan
 #[tokio::test]
 async fn fr_cli_018_membership_operations_take_an_id_or_an_email() {
     let app = App::scripted();
-    app.services.access().resolve_member_email.push_ok(7);
+    app.services.access().resolve_user_email.push_ok(7);
     let response = app
         .send(
             Req::new(Method::POST, "/api/v1/projects/demo/members")
@@ -1521,7 +1521,7 @@ async fn fr_cli_018_membership_operations_take_an_id_or_an_email() {
         )
         .await;
     assert_eq!(response.status, StatusCode::CREATED, "{}", response.text());
-    let resolved = app.services.access().resolve_member_email.calls();
+    let resolved = app.services.access().resolve_user_email.calls();
     assert_eq!(resolved.len(), 1);
     assert_eq!(
         (resolved[0].1.as_str(), resolved[0].2.as_str()),
@@ -1531,7 +1531,7 @@ async fn fr_cli_018_membership_operations_take_an_id_or_an_email() {
     assert_eq!(added[0].2.user, Some(7));
 
     let app = App::scripted();
-    app.services.access().resolve_member_email.push_ok(9);
+    app.services.access().resolve_user_email.push_ok(9);
     let response = app
         .send(
             Req::new(
@@ -1543,12 +1543,12 @@ async fn fr_cli_018_membership_operations_take_an_id_or_an_email() {
         )
         .await;
     assert_eq!(response.status, StatusCode::OK, "{}", response.text());
-    let resolved = app.services.access().resolve_member_email.calls();
+    let resolved = app.services.access().resolve_user_email.calls();
     assert_eq!(resolved[0].2, "a/b@example.com");
     assert_eq!(app.services.access().update_member.calls()[0].2, 9);
 
     let app = App::scripted();
-    app.services.access().resolve_member_email.push_ok(4);
+    app.services.access().resolve_user_email.push_ok(4);
     let response = app
         .send(
             Req::new(
@@ -1565,7 +1565,7 @@ async fn fr_cli_018_membership_operations_take_an_id_or_an_email() {
         response.text()
     );
     assert_eq!(
-        app.services.access().resolve_member_email.calls()[0].2,
+        app.services.access().resolve_user_email.calls()[0].2,
         "team+x@example.com"
     );
     assert_eq!(app.services.access().remove_member.calls()[0].2, 4);
@@ -1576,7 +1576,7 @@ async fn fr_cli_018_membership_operations_take_an_id_or_an_email() {
         .send(Req::new(Method::DELETE, "/api/v1/projects/demo/members/3").bearer())
         .await;
     assert_eq!(response.status, StatusCode::NO_CONTENT);
-    assert_eq!(app.services.access().resolve_member_email.call_count(), 0);
+    assert_eq!(app.services.access().resolve_user_email.call_count(), 0);
     assert_eq!(app.services.access().remove_member.calls()[0].2, 3);
 }
 
@@ -1586,7 +1586,7 @@ async fn fr_cli_018_membership_operations_take_an_id_or_an_email() {
 async fn fr_cli_019_020_an_unresolved_email_is_refused_and_changes_nothing() {
     use planner_business_contracts::error::ErrorExtension;
     let app = App::scripted();
-    app.services.access().resolve_member_email.push_err(
+    app.services.access().resolve_user_email.push_err(
         BusinessError::new(
             ErrorKind::NotFound,
             Code::NotFound,
@@ -1606,7 +1606,7 @@ async fn fr_cli_019_020_an_unresolved_email_is_refused_and_changes_nothing() {
     assert_eq!(app.services.access().add_member.call_count(), 0);
 
     let app = App::scripted();
-    app.services.access().resolve_member_email.push_err(
+    app.services.access().resolve_user_email.push_err(
         BusinessError::new(ErrorKind::Conflict, Code::AccUserAmbiguous, "Ambiguous.")
             .with_requirement("FR-CLI-020")
             .with_extension(ErrorExtension::MatchingUsers(vec![4, 9])),

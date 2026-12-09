@@ -33,7 +33,7 @@
 {#- One row of the Work Item list (FR-VIEW-002, FR-VIEW-006): id, kind, title linking to the
     detail, parent (`ParentRef`, DM7), Sprint, Release, `planstart`, `planend`, the closed
     state and `closeddt` (LA31). `p` is the project name. Ten columns. -#}
-{%- macro wi_row(p, wi) -%}
+{%- macro wi_row(p, wi, assignee) -%}
 <tr>
 <td class="text-secondary">#{{ wi.id.get() }}</td>
 <td><span class="badge">{{ wi.kind().as_db_str() }}</span></td>
@@ -41,6 +41,7 @@
 <td>{% if let Some(parent) = wi.parent() %}<a href="/projects/{{ p.as_str() }}/workitems/{{ parent.id.get() }}">#{{ parent.id.get() }}</a> {{+ parent.kind.as_db_str() }}{% endif %}</td>
 <td>{% if let Some(sprint) = wi.sprint() %}<a href="/projects/{{ p.as_str() }}/sprints/{{ sprint.get() }}">#{{ sprint.get() }}</a>{% endif %}</td>
 <td>{% if let Some(release) = wi.release() %}<a href="/projects/{{ p.as_str() }}/releases/{{ release.get() }}">#{{ release.get() }}</a>{% endif %}</td>
+<td>{% if let Some(a) = assignee %}{% call user(a) %}{% endcall %}{% else %}<span class="text-secondary">No assignee</span>{% endif %}</td>
 <td class="text-secondary">{{ wi.planstart|utc_date }}</td>
 <td class="text-secondary">{{ wi.planend|utc_date }}</td>
 <td>{% if wi.closeddt().is_some() %}<span class="badge bg-secondary-lt">closed</span>{% else %}<span class="badge bg-green-lt">open</span>{% endif %}</td>

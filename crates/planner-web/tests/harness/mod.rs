@@ -528,7 +528,7 @@ pub fn script_all(s: &FakeServices, w: &World) {
     a.add_member.set_default(Ok(w.member.clone()));
     a.update_member.set_default(Ok(w.member.clone()));
     a.remove_member.set_default(Ok(()));
-    a.resolve_member_email.set_default(Ok(3));
+    a.resolve_user_email.set_default(Ok(3));
     a.search_project_users.set_default(Ok(w.search.clone()));
     a.search_users.set_default(Ok(w.search.clone()));
     a.grant_admin.set_default(Ok(w.admin_user.clone()));
@@ -552,7 +552,8 @@ pub fn script_all(s: &FakeServices, w: &World) {
     let wi = s.work_items();
     wi.list_work_items.set_default(Ok(w.work_items.clone()));
     wi.get_work_item.set_default(Ok(w.detail.clone()));
-    wi.create_work_item.set_default(Ok(w.work_item.clone()));
+    wi.create_work_item
+        .set_default(Ok(w.work_item_view.clone()));
     wi.update_work_item.set_default(Ok(w.detail.clone()));
     wi.delete_work_item.set_default(Ok(()));
     wi.close_work_item.set_default(Ok(w.detail.clone()));
@@ -609,6 +610,8 @@ pub fn script_all(s: &FakeServices, w: &World) {
     v.gantt.set_default(Ok(w.gantt.clone()));
     v.filter_options.set_default(Ok(w.options.clone()));
     v.tag_options.set_default(Ok(w.tag_options.clone()));
+    v.assignee_options
+        .set_default(Ok(w.assignee_options.clone()));
     v.work_item_tree.set_default(Ok(w.tree.clone()));
 
     let au = s.audit();

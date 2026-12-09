@@ -1,5 +1,5 @@
 {%- import "macros.html" as m -%}
 {%- for wv in page.items %}
-{% call m::wi_row(project.name, wv.item) %}{% endcall %}
+{% call m::wi_row(project.name, wv.item, wv.assignee) %}{% endcall %}
 {%- endfor %}
-{% call m::pager(filters.url(project.name), page.next, 10) %}{% endcall %}
+{% call m::pager(filters.url(project.name), page.next, 11) %}{% endcall %}

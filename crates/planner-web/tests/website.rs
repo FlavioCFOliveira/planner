@@ -2696,6 +2696,7 @@ const NOT_PAGE_ROUTES: &[&str] = &[
     "/projects/{p}/user-search",
     "/projects/{p}/workitems/new",
     "/projects/{p}/workitems/{id}/edit",
+    "/projects/{p}/workitems/{id}/assign",
     "/projects/{p}/workitems/{id}/comments",
     "/projects/{p}/workitems/{id}/comments/new",
     "/projects/{p}/comments/{id}",

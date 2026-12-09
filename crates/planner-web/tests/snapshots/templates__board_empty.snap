@@ -107,6 +107,12 @@ expression: "html::normalise(&out)"
 <option value="">Any</option></select>
 </div>
 <div class="col-sm-auto">
+<label class="form-label" for="board-filter-assignee">Assignee</label>
+<select class="form-select" id="board-filter-assignee" name="assignee">
+<option value="">Any</option>
+<option value="none">No assignee</option></select>
+</div>
+<div class="col-sm-auto">
 <button type="submit" class="btn"><span class="icon ti ti-filter" aria-hidden="true"></span>Filter</button>
 </div>
 </div>

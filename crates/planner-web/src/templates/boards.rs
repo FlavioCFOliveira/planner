@@ -11,15 +11,16 @@ use std::fmt;
 
 use askama::Template;
 use planner_business_contracts::dto::{
-    BoardCardView, BoardSummary, BoardView, FilterOptions, ProjectContext, ResultPage, TagOptions,
+    AssigneeInput, BoardCardView, BoardSummary, BoardView, FilterOptions, ProjectContext,
+    ResultPage, TagOptions,
 };
 use planner_domain::ids::{BoardId, WorkItemId};
 use planner_domain::values::ProjectName;
 
 use super::layout::PageCaller;
 
-/// The active filters of a board: `sprint`, `release` (FR-KBN-018); they apply to every column
-/// page (web-api.md Board column pages).
+/// The active filters of a board: `sprint`, `release`, `assignee` (FR-KBN-018, FR-KBN-032);
+/// they apply to every column page (web-api.md Board column pages).
 ///
 /// The values are the primitives of the request's query string: the presentation layer never
 /// constructs a domain id from input (LA10).
@@ -29,6 +30,8 @@ pub struct BoardFilters {
     pub sprint: Option<u16>,
     /// The Release filter (a Release id).
     pub release: Option<u16>,
+    /// The assignee filter: a user id or no assignee (FR-KBN-032).
+    pub assignee: Option<AssigneeInput>,
 }
 
 impl BoardFilters {
@@ -50,8 +53,8 @@ impl BoardFilters {
     }
 }
 
-/// `/projects/{p}/boards/{id}/columns/{column_id}/cards?sprint=…&release=…`, written with only
-/// the set filters.
+/// `/projects/{p}/boards/{id}/columns/{column_id}/cards?sprint=…&release=…&assignee=…`, written
+/// with only the set filters.
 #[derive(Debug, Clone, Copy)]
 pub struct ColumnCardsUrl<'a> {
     project: &'a ProjectName,
@@ -76,6 +79,14 @@ impl fmt::Display for ColumnCardsUrl<'_> {
         }
         if let Some(release) = self.filters.release {
             write!(f, "{separator}release={release}")?;
+            separator = '&';
+        }
+        if let Some(assignee) = self.filters.assignee {
+            write!(
+                f,
+                "{separator}assignee={}",
+                super::assignee::Param(assignee)
+            )?;
         }
         Ok(())
     }

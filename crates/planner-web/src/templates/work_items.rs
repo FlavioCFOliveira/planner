@@ -11,12 +11,12 @@ use std::fmt;
 
 use askama::Template;
 use planner_business_contracts::dto::{
-    CommentView, FilterOptions, ProjectContext, ResultPage, TagOptions, WorkItemDetail,
-    WorkItemView,
+    AssigneeInput, AssigneeOptions, CommentView, FilterOptions, ProjectContext, ResultPage,
+    TagOptions, UserRef, WorkItemDetail, WorkItemView,
 };
 use planner_domain::entities::{Tag, WorkItem};
 use planner_domain::enums::WorkItemKind;
-use planner_domain::ids::{CommentId, ReleaseId, SprintId, TagId, WorkItemId};
+use planner_domain::ids::{CommentId, ReleaseId, SprintId, TagId, UserId, WorkItemId};
 use planner_domain::values::ProjectName;
 
 use super::filters;
@@ -59,8 +59,8 @@ pub const WORK_ITEM_KINDS: [(WorkItemKind, &str); 8] = [
     ),
 ];
 
-/// The active filters of the Work Item list: `sprint`, `release`, `parent`
-/// (FR-VIEW-002, FR-VIEW-006; web-api.md WEBSITE routes).
+/// The active filters of the Work Item list: `sprint`, `release`, `parent`, `assignee`
+/// (FR-VIEW-002, FR-VIEW-006, FR-VIEW-034; web-api.md WEBSITE routes).
 ///
 /// The values are the primitives of the request's query string, echoed into the filter form
 /// and the pager URL: the presentation layer never constructs a domain id from input (LA10).
@@ -72,6 +72,8 @@ pub struct WorkItemFilters {
     pub release: Option<u16>,
     /// The parent filter (children of one Work Item, FR-WI-015; a Work Item id).
     pub parent: Option<u32>,
+    /// The assignee filter: a user id or no assignee (FR-VIEW-034).
+    pub assignee: Option<AssigneeInput>,
 }
 
 impl WorkItemFilters {
@@ -85,7 +87,8 @@ impl WorkItemFilters {
     }
 }
 
-/// `/projects/{p}/workitems?sprint=…&release=…&parent=…`, written with only the set filters.
+/// `/projects/{p}/workitems?sprint=…&release=…&parent=…&assignee=…`, written with only the set
+/// filters.
 #[derive(Debug, Clone, Copy)]
 pub struct WorkItemListUrl<'a> {
     project: &'a ProjectName,
@@ -106,6 +109,14 @@ impl fmt::Display for WorkItemListUrl<'_> {
         }
         if let Some(parent) = self.filters.parent {
             write!(f, "{separator}parent={parent}")?;
+            separator = '&';
+        }
+        if let Some(assignee) = self.filters.assignee {
+            write!(
+                f,
+                "{separator}assignee={}",
+                super::assignee::Param(assignee)
+            )?;
         }
         Ok(())
     }
@@ -122,7 +133,8 @@ pub struct WorkItemList<'a> {
     pub project: &'a ProjectContext,
     /// The first page of Work Items, with their assignees, under `filters`.
     pub page: &'a ResultPage<WorkItemView, WorkItemId>,
-    /// Every Sprint and Release of the project: the options of the filters.
+    /// Every Sprint and Release of the project and every assignee of its Work Items: the
+    /// options of the filters (FR-VIEW-006, FR-VIEW-034).
     pub options: &'a FilterOptions,
     /// The active filters.
     pub filters: WorkItemFilters,
@@ -180,6 +192,7 @@ impl WorkItemDetailPage<'_> {
             sprint: None,
             release: None,
             parent: Some(self.detail.item.id.get()),
+            assignee: None,
         }
     }
 }
@@ -199,9 +212,9 @@ pub struct WorkItemSummary<'a> {
 }
 
 /// `fragments/wi_form.html`: the create form of `…/workitems/new` (`item` = `None`: kind,
-/// title, desc, parent, `planstart`, `planend`, `starteddt`, Sprint, Release) and the edit form
-/// of `…/workitems/{id}/edit` (the same fields without the kind, FR-WI-010; never `closeddt`,
-/// FR-WI-013).
+/// title, desc, parent, `planstart`, `planend`, `starteddt`, Sprint, Release, assignee) and the
+/// edit form of `…/workitems/{id}/edit` (the same fields without the kind, FR-WI-010, and
+/// without the assignee, which the assignee form changes; never `closeddt`, FR-WI-013).
 #[derive(Debug, Template)]
 #[template(path = "fragments/wi_form.html")]
 pub struct WorkItemForm<'a> {
@@ -212,6 +225,9 @@ pub struct WorkItemForm<'a> {
     /// Every Sprint and Release of the project: the options of the Sprint and Release
     /// fields (business-outputs.md `FilterOptions`; FR-WI-018, FR-WI-019).
     pub options: &'a FilterOptions,
+    /// The assignable members, the options of the create form's assignee select
+    /// (business-outputs.md `AssigneeOptions`; FR-WI-038); `None` for the edit form.
+    pub assignees: Option<&'a AssigneeOptions>,
     /// The session's synchronizer token.
     pub csrf_token: &'a str,
 }
@@ -227,6 +243,42 @@ impl WorkItemForm<'_> {
     #[must_use]
     pub fn is_release(&self, id: &ReleaseId) -> bool {
         self.item.and_then(WorkItem::release).as_ref() == Some(id)
+    }
+}
+
+/// `fragments/wi_assign_form.html`: the assignee form of `…/workitems/{id}/assign`, which
+/// replaces the summary card and submits `PATCH …/workitems/{id}` with `assignee` only: "No
+/// assignee" (empty, unassigns) then the assignable members; a current assignee who is not
+/// among them is one more option, selected, labelled " (not assignable)" (FR-WI-028,
+/// FR-WI-030, FR-WI-034; web-api.md WEBSITE routes, Assignee controls).
+#[derive(Debug, Template)]
+#[template(path = "fragments/wi_assign_form.html")]
+pub struct WorkItemAssignForm<'a> {
+    /// The project and the caller's rights on it.
+    pub project: &'a ProjectContext,
+    /// The Work Item with its current assignee.
+    pub detail: &'a WorkItemDetail,
+    /// The assignable members (business-outputs.md `AssigneeOptions`).
+    pub options: &'a AssigneeOptions,
+    /// The session's synchronizer token.
+    pub csrf_token: &'a str,
+}
+
+impl WorkItemAssignForm<'_> {
+    /// True when `id` is the current assignee (selected option).
+    #[must_use]
+    pub fn is_current(&self, id: &UserId) -> bool {
+        self.detail.assignee.as_ref().is_some_and(|a| a.id == *id)
+    }
+
+    /// The current assignee when they are not among the assignable members (no longer `owner`
+    /// or `member`, or deactivated; FR-WI-033).
+    #[must_use]
+    pub fn not_assignable(&self) -> Option<&UserRef> {
+        self.detail
+            .assignee
+            .as_ref()
+            .filter(|a| !self.options.members.iter().any(|m| m.id == a.id))
     }
 }
 
@@ -288,6 +340,7 @@ crate::render_size!(
     WorkItemDetailPage<'_>,
     WorkItemSummary<'_>,
     WorkItemForm<'_>,
+    WorkItemAssignForm<'_>,
     WorkItemTags<'_>,
     WorkItemBlocks<'_>,
 );

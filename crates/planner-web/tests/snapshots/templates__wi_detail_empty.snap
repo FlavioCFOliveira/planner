@@ -101,6 +101,7 @@ expression: "html::normalise(&out)"
 <div class="datagrid-item"><div class="datagrid-title">Started</div><div class="datagrid-content"></div></div>
 <div class="datagrid-item"><div class="datagrid-title">Closed</div><div class="datagrid-content"><span class="badge bg-green-lt">open</span></div></div>
 <div class="datagrid-item"><div class="datagrid-title">Sprint</div><div class="datagrid-content"><span class="text-secondary">none</span></div></div>
+<div class="datagrid-item"><div class="datagrid-title">Assignee</div><div class="datagrid-content"><span class="text-secondary">No assignee</span></div></div>
 <div class="datagrid-item"><div class="datagrid-title">Release</div><div class="datagrid-content"><span class="text-secondary">none</span></div></div>
 </div>
 <div class="datagrid mt-3">
@@ -133,7 +134,7 @@ expression: "html::normalise(&out)"
 </div>
 <div class="table-responsive">
 <table class="table table-vcenter card-table">
-<thead><tr><th>Id</th><th>Kind</th><th>Title</th><th>Parent</th><th>Sprint</th><th>Release</th><th>Planned start</th><th>Planned end</th><th>State</th><th>Closed</th></tr></thead>
+<thead><tr><th>Id</th><th>Kind</th><th>Title</th><th>Parent</th><th>Sprint</th><th>Release</th><th>Assignee</th><th>Planned start</th><th>Planned end</th><th>State</th><th>Closed</th></tr></thead>
 <tbody></tbody>
 </table>
 </div>

@@ -9,6 +9,7 @@ expression: "html::normalise(&out)"
 <td></td>
 <td></td>
 <td></td>
+<td><span class="text-secondary">No assignee</span></td>
 <td class="text-secondary"></td>
 <td class="text-secondary"></td>
 <td><span class="badge bg-green-lt">open</span></td>

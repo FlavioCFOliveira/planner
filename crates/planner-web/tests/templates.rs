@@ -267,6 +267,8 @@ fn work_item_flags_drive_the_controls() {
         [
             &[
                 "hx-get /projects/demo/workitems/10/edit",
+                // The Assign button follows `can_write` (FR-WI-029; business-outputs.md).
+                "hx-get /projects/demo/workitems/10/assign",
                 "hx-delete /projects/demo/workitems/10",
             ],
             &["hx-post /projects/demo/workitems/10/close"],
@@ -804,7 +806,9 @@ fn dates_and_date_times_follow_fr_plt_008() {
         },
     );
     let cells: Vec<String> = elements(&closed, "td").iter().map(text).collect();
-    assert_eq!(cells[9], "2026-11-30 14:05:09 UTC");
+    // Columns: id, kind, title, parent, Sprint, Release, assignee, planned start, planned end,
+    // state, closed.
+    assert_eq!(cells[10], "2026-11-30 14:05:09 UTC");
     let planned = render(
         "wi_row",
         &WorkItemRow {
@@ -813,15 +817,16 @@ fn dates_and_date_times_follow_fr_plt_008() {
         },
     );
     let cells: Vec<String> = elements(&planned, "td").iter().map(text).collect();
-    assert_eq!(cells[6], "2026-12-01");
-    assert_eq!(cells[9], "");
+    assert_eq!(cells[7], "2026-12-01");
+    assert_eq!(cells[10], "");
     // The edit form keeps the seconds of `starteddt` in its datetime-local value.
     let form = render(
         "wi_form",
         &WorkItemForm {
             project: &w.project,
-            item: Some(&w.work_items.items[0]),
+            item: Some(&w.work_items.items[0].item),
             options: &w.options,
+            assignees: None,
             csrf_token: CSRF,
         },
     );
@@ -2382,6 +2387,11 @@ fn work_items_and_their_actions_resolve_their_fields() {
                 project: &w.project,
                 item: w.edited.as_ref(),
                 options: &w.options,
+                assignees: if w.edited.is_none() {
+                    Some(&w.assignee_options)
+                } else {
+                    None
+                },
                 csrf_token: CSRF,
             },
         );
