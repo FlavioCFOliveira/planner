@@ -264,6 +264,24 @@ impl ISprintRepository<FakeBackend> for FakeSprintRepository {
         })
     }
 
+    async fn lock_active(
+        &self,
+        tx: &mut Tx<'_>,
+        project: &ProjectName,
+        _: LockMode,
+    ) -> Result<Option<SprintId>, DataError> {
+        self.faults.check()?;
+        self.data.read(Some(tx), |state| {
+            Ok(state
+                .project(project)?
+                .sprints
+                .rows
+                .values()
+                .find(|s| s.state() == SprintState::Active)
+                .map(|s| s.id))
+        })
+    }
+
     async fn list_all(
         &self,
         tx: Option<&mut Tx<'_>>,

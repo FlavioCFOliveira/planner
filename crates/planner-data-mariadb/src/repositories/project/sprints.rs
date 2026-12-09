@@ -205,6 +205,26 @@ impl ISprintRepository<MariaDb> for SprintRepository {
         row.as_ref().map(entity).transpose()
     }
 
+    async fn lock_active(
+        &self,
+        tx: &mut Tx<'_>,
+        project: &ProjectName,
+        mode: LockMode,
+    ) -> Result<Option<SprintId>, DataError> {
+        let db = project_database(project);
+        let lock = mapping::lock_clause(mode);
+        // `uq_sprints_one_active` (`active_marker`): at most one row; with none, the read locks
+        // the gap where an activation would insert its entry (FR-SPR-008).
+        let id: Option<u16> = sqlx::query_scalar(AssertSqlSafe(format!(
+            "SELECT t.`id` FROM {db}.`sprints` AS t FORCE INDEX (`uq_sprints_one_active`) \
+             WHERE t.`active_marker` = 1 {lock}"
+        )))
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(crate::error_map::map_error)?;
+        Ok(id.map(SprintId::new))
+    }
+
     async fn list_all(
         &self,
         mut tx: Option<&mut Tx<'_>>,

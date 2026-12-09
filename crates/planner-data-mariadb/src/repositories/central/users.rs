@@ -264,6 +264,22 @@ impl IUserRepository<MariaDb> for UserRepository {
             .collect()
     }
 
+    async fn list_active_emails(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+    ) -> Result<Vec<(UserId, String)>, DataError> {
+        // The SQL of web-api.md Member designation, step 2; a scan of `users`, as the user
+        // search (web-api.md Index coverage).
+        let query = sqlx::query!(
+            "SELECT id AS `id: u32`, email AS `email!` FROM `planner`.`users` \
+             WHERE is_deactivated = 0 AND email IS NOT NULL ORDER BY id ASC"
+        );
+        run!(query, tx, self.pool, fetch_all)?
+            .into_iter()
+            .map(|row| Ok((user_id(row.id)?, row.email)))
+            .collect()
+    }
+
     async fn list_photo_keys(&self, tx: Option<&mut Tx<'_>>) -> Result<Vec<PhotoKey>, DataError> {
         let query = sqlx::query_scalar!(
             "SELECT t.`photo_key` AS `photo_key!` FROM `planner`.`users` AS t \

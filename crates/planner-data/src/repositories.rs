@@ -82,6 +82,15 @@ pub trait IUserRepository<B: IDataBackend>:
         limit: u16,
     ) -> impl Future<Output = Result<Vec<(UserId, Option<String>)>, DataError>> + Send;
 
+    /// The id and `email` of every active user (`is_deactivated = 0`) whose `email` is not
+    /// NULL, in ascending id: the candidates of a membership operation that designates the user
+    /// by `email` (web-api.md Member designation, step 2; FR-CLI-018). The comparison is the
+    /// caller's (Rust `str::to_lowercase`), not a collation's.
+    fn list_active_emails(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+    ) -> impl Future<Output = Result<Vec<(UserId, String)>, DataError>> + Send;
+
     /// Every non-NULL `photo_key` (photo sweep, architecture.md Periodic tasks).
     fn list_photo_keys(
         &self,
@@ -432,6 +441,17 @@ pub trait ISprintRepository<B: IDataBackend>:
         tx: Option<&mut B::Tx<'_>>,
         project: &ProjectName,
     ) -> impl Future<Output = Result<Option<Sprint>, DataError>> + Send;
+
+    /// The id of the Sprint in state `active`, if any, by a locking read with `mode` through
+    /// `uq_sprints_one_active` (`active_marker = 1`): with no match the read locks the gap, so a
+    /// concurrent activation's index insert waits (FR-SPR-008; data-integrity-and-concurrency.md
+    /// Rule enforcement).
+    fn lock_active(
+        &self,
+        tx: &mut B::Tx<'_>,
+        project: &ProjectName,
+        mode: LockMode,
+    ) -> impl Future<Output = Result<Option<SprintId>, DataError>> + Send;
 
     /// Every Sprint, in ascending id, unpaginated: the Gantt view needs every element
     /// (web-api.md Pagination; FR-VIEW-003…010).

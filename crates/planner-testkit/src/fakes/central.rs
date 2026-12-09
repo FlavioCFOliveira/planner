@@ -212,6 +212,24 @@ impl IUserRepository<FakeBackend> for FakeUserRepository {
         })
     }
 
+    async fn list_active_emails(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+    ) -> Result<Vec<(UserId, String)>, DataError> {
+        self.faults.check()?;
+        // The rows are keyed by id, so the values come in ascending id.
+        self.data.read(tx, |state| {
+            Ok(state
+                .central
+                .users
+                .rows
+                .values()
+                .filter(|u| !u.is_deactivated())
+                .filter_map(|u| u.email().map(|email| (u.id, email.to_owned())))
+                .collect())
+        })
+    }
+
     async fn list_photo_keys(&self, tx: Option<&mut Tx<'_>>) -> Result<Vec<PhotoKey>, DataError> {
         self.faults.check()?;
         self.data.read(tx, |state| {
