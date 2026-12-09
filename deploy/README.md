@@ -66,8 +66,10 @@ client id and secret in `PLANNER_OIDC_ISSUER`, `PLANNER_OIDC_CLIENT_ID` and
 `PLANNER_OIDC_CLIENT_SECRET`; set the explicit endpoints only for a provider without discovery
 ([operations.md, Configuration](../docs/technical-spec/operations.md#configuration)).
 `PLANNER_FIRST_ADMIN_SUB` is the provider's `sub` of the first administrator.
-[../dev/keycloak/planner-realm.json](../dev/keycloak/planner-realm.json) is a working Keycloak
-example.
+Example, the resoc identity provider: register the client on the back office's client pages,
+with method secret, scopes `openid profile email` and redirect URI
+`<PLANNER_PUBLIC_URL>/auth/callback`; its `client_id` is a UUID and its secret is shown once, on
+creation. [../dev/idp/seed.sql](../dev/idp/seed.sql) holds the development client.
 
 ## 5. Start the server
 

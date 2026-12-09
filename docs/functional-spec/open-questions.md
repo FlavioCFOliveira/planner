@@ -9,7 +9,7 @@ related: [README.md]
 
 ## Overview
 
-Each item is a gap or ambiguity that is not resolved; nothing here is a decision. When the user decides an item, the decision is written into the affected file and the item is removed from this list. Identifiers are never reused: OQ-001 to OQ-091 were all resolved on 2026-11-23 and removed; OQ-092 was resolved on 2026-12-01 and removed; OQ-093, OQ-094 and OQ-095 were resolved on 2026-12-03 and removed; OQ-096 to OQ-113 were resolved on 2026-12-04 and removed (see [Resolved on 2026-12-04](#resolved-on-2026-12-04)); OQ-114 was resolved on 2026-12-07 and removed (see [Resolved on 2026-12-07](#resolved-on-2026-12-07)); OQ-115 was resolved on 2026-12-08 and removed (see [Resolved on 2026-12-08](#resolved-on-2026-12-08)); OQ-116 to OQ-119 were resolved on 2026-12-09 and removed (see [Resolved on 2026-12-09](#resolved-on-2026-12-09)).
+Each item is a gap or ambiguity that is not resolved; nothing here is a decision. When the user decides an item, the decision is written into the affected file and the item is removed from this list. Identifiers are never reused: OQ-001 to OQ-091 were all resolved on 2026-11-23 and removed; OQ-092 was resolved on 2026-12-01 and removed; OQ-093, OQ-094 and OQ-095 were resolved on 2026-12-03 and removed; OQ-096 to OQ-113 were resolved on 2026-12-04 and removed (see [Resolved on 2026-12-04](#resolved-on-2026-12-04)); OQ-114 was resolved on 2026-12-07 and removed (see [Resolved on 2026-12-07](#resolved-on-2026-12-07)); OQ-115 was resolved on 2026-12-08 and removed (see [Resolved on 2026-12-08](#resolved-on-2026-12-08)); OQ-116 to OQ-120 were resolved on 2026-12-09 and removed (see [Resolved on 2026-12-09](#resolved-on-2026-12-09)).
 
 ## Open items
 
@@ -17,7 +17,7 @@ None.
 
 ## Resolved on 2026-12-09
 
-OQ-116, OQ-117, OQ-118 and OQ-119 were decided by the user on 2026-12-09: every recommended option was adopted, and is written into the files named. The alternatives listed were considered and rejected.
+OQ-116, OQ-117, OQ-118, OQ-119 and OQ-120 were decided by the user on 2026-12-09: every recommended option was adopted, and is written into the files named. The alternatives listed were considered and rejected.
 
 - OQ-116.a: a card move that names a source column in which the card does not appear is refused, naming the card's Work Item `id` ([kanban-boards.md](kanban-boards.md), FR-KBN-031). Rejected: ignoring the named source column and using the column of FR-KBN-029.
 - OQ-116.b: when a user who may not perform a membership operation names a user `id` that designates no user, the permission refusal takes precedence over the not-found refusal ([actors-and-roles.md](actors-and-roles.md), FR-ACC-023). Rejected: the not-found refusal taking precedence.
@@ -25,6 +25,7 @@ OQ-116, OQ-117, OQ-118 and OQ-119 were decided by the user on 2026-12-09: every 
 - OQ-118: `planner auth status` with a setup token whose `DEVICE-ID` is malformed or is not the token's succeeds and reports that the CLI is not logged in, with the `kind` `setup-token`, the reason and the remedy ([cli-authentication.md](cli-authentication.md), FR-AUTH-063, FR-AUTH-064). Rejected: failing as a configuration failure.
 - OQ-119.a: adding to a project a user who already holds a role in it is refused, whatever role is requested, and the refusal names the role the user holds; a role is changed only by the role-assignment operation of FR-ACC-009 ([actors-and-roles.md](actors-and-roles.md), FR-ACC-025). Rejected: treating the add as a role change; accepting the add unchanged when the role requested equals the role held. Raised and resolved in one step.
 - OQ-119.b: when a user who may not perform a membership operation adds a user who already holds a role in the project, the permission refusal takes precedence over the already-member refusal, as in OQ-116.b ([actors-and-roles.md](actors-and-roles.md), FR-ACC-025, FR-ACC-024). Rejected: the already-member refusal taking precedence. Raised and resolved in one step.
+- OQ-120: when the Identity Provider's endpoints are obtained through OpenID Connect Discovery, an ID token is accepted only when it is signed with an algorithm that the Identity Provider advertises in `id_token_signing_alg_values_supported` and that belongs to the asymmetric set RS256, RS384, RS512, PS256, PS384, PS512, ES256, ES384 and EdDSA; a symmetric algorithm (HS256, HS384 or HS512) and the algorithm `none` are refused even when advertised ([users-and-identity.md](users-and-identity.md), FR-IDN-024, amended). Rejected: accepting every algorithm of the asymmetric set whatever the Identity Provider advertises; accepting every advertised algorithm, including a symmetric one, and refusing only `none`.
 
 ## Resolved on 2026-12-08
 

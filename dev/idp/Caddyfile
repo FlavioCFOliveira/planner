@@ -1,0 +1,39 @@
+# TLS-terminating reverse proxy of the resoc IdP in the development environment
+# (dev/compose.yaml, service idp-proxy). FRONTEND and BACKOFFICE run with IDP_TLS=proxy: plain
+# HTTP/1.1 from this proxy only (IDP_TRUSTED_PROXIES = its fixed address). Caddy forwards Host
+# and Origin unchanged and sets X-Forwarded-For, which the IdP's per-client limits count.
+#
+# Certificate: issued by the dev CA of dev/idp/init.sh for IDP_TLS_SANS. No HSTS: the sites
+# are loopback addresses shared with other development servers.
+#
+# Environment placeholders (defaults in brackets):
+#   IDP_FRONTEND_SITE    FRONTEND's site addresses, the OIDC issuer's   [https://localhost:8180]
+#   IDP_BACKOFFICE_SITE  BACKOFFICE's site addresses                    [https://localhost:8181]
+
+{
+	admin off
+	auto_https disable_redirects
+	# A client gives no SNI for an IP address: serve the one certificate, which also names the
+	# addresses of IDP_TLS_SANS.
+	default_sni localhost
+}
+
+{$IDP_FRONTEND_SITE:https://localhost:8180} {
+	tls /tls/idp.crt /tls/idp.key
+	reverse_proxy idp-frontend:8080 {
+		transport http {
+			# Below the IdP's 75 s idle timeout (IDP_HEADER_READ_TIMEOUT_SECS), so Caddy never
+			# reuses a connection the IdP is closing.
+			keepalive 55s
+		}
+	}
+}
+
+{$IDP_BACKOFFICE_SITE:https://localhost:8181} {
+	tls /tls/idp.crt /tls/idp.key
+	reverse_proxy idp-backoffice:8081 {
+		transport http {
+			keepalive 55s
+		}
+	}
+}
