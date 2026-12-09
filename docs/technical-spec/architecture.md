@@ -1,7 +1,7 @@
 ---
 title: Architecture
 status: draft
-last-reviewed: 2026-12-08
+last-reviewed: 2026-12-09
 related: [README.md, layered-architecture.md, database-schema.md, data-integrity-and-concurrency.md, security.md, web-api.md, cli.md, operations.md, ../functional-spec/overview.md]
 ---
 
@@ -204,7 +204,7 @@ A business-rule refusal that, on a given route, names exactly one control of the
 | `WI_SELF_BLOCK`, `WI_BLOCKING_CYCLE`, `CLS_LINK_TO_CLOSED_ITEM`, `WI_BLOCKER_NOT_ISSUE` | `PUT /projects/{p}/workitems/{id}/blocks/{blocked_id}` | `wiid` | the blocking-link form's `wiid`, its only control. `WI_BLOCKER_NOT_ISSUE` concerns the typed id on the "Blocking Issue id" form; the "Blocked Work Item id" form is rendered only when the shown Work Item can block (`can_block`). |
 | `REL_DATE_IN_FUTURE` | `POST /projects/{p}/releases/{id}/release` | `releaseddt` | release action `releaseddt` |
 | `KBN_TOO_MANY_COLUMNS` | `POST /projects/{p}/boards`, `PATCH /projects/{p}/boards/{id}` | `tags` | anchor `tags`, the tag-add select |
-| `ACC_NO_PROFILE`, `ACC_USER_DEACTIVATED` | `POST /projects/{p}/members` | `user` | anchor `user`, the member search input |
+| `ACC_USER_DEACTIVATED` | `POST /projects/{p}/members` | `user` | anchor `user`, the member search input. `ACC_NO_PROFILE` is not raised here; an id of no user is a general `NOT_FOUND` (FR-ACC-023, [web-api.md](web-api.md#member-designation)). |
 | `ACC_NO_PROFILE`, `ACC_USER_DEACTIVATED` | `POST /admin/projects` | `owners` | anchor `owners`, the owner search input |
 | `ACC_LAST_OWNER` (FR-ACC-014) | `PATCH /projects/{p}/members/{user_id}` | `role` | the member row's `role` select |
 
@@ -257,7 +257,7 @@ The catalogue `crate::templates::messages` of `planner-web` maps an entry to its
 
 #### Error messages
 
-The alert's heading and message come from the same catalogue, `crate::templates::messages`, keyed on the refusal's `code` (and `requirement` where a row names one), never on `detail`. Each message is written for a WEBSITE user: what happened and, where possible, what to do (SC 3.3.3 [S123]). The request id stays visible in the alert (P7). Codes only `/api/v1` returns (`TOKEN_MISSING`, `TOKEN_INVALID`, `TOKEN_EXPIRED`, `TOKEN_REVOKED`, `DEVICE_MISMATCH`, `HTTPS_REQUIRED`, and the token endpoint codes of [web-api.md](web-api.md#token-endpoint)) have no entry and take the fallbacks. (B, coordinator, 2026-12-03, within the user's goal U 2026-12-03)
+The alert's heading and message come from the same catalogue, `crate::templates::messages`, keyed on the refusal's `code` (and `requirement` where a row names one), never on `detail`. Each message is written for a WEBSITE user: what happened and, where possible, what to do (SC 3.3.3 [S123]). The request id stays visible in the alert (P7). Codes only `/api/v1` returns (`TOKEN_MISSING`, `TOKEN_INVALID`, `TOKEN_EXPIRED`, `TOKEN_REVOKED`, `DEVICE_MISMATCH`, `HTTPS_REQUIRED`, `ACC_USER_AMBIGUOUS`, which needs an `email` the WEBSITE never sends ([web-api.md](web-api.md#member-designation)), and the token endpoint codes of [web-api.md](web-api.md#token-endpoint)) have no entry and take the fallbacks. `IDN_NO_PHOTO` has no entry either: the WEBSITE photo route answers it with an empty 404 ([web-api.md](web-api.md#website-routes)). (B, coordinator, 2026-12-03, within the user's goal U 2026-12-03)
 
 **Headings.** The first matching row applies.
 
@@ -528,7 +528,7 @@ Requirement: FR-IDN-006, FR-IDN-007. Decisions U unless marked.
 | Processing | Decode with explicit `image::Limits` set on the reader: `max_image_width` and `max_image_height` 8,192, `max_alloc` 256 MiB (the defaults are no dimension limit and 512 MiB) [S49]. `Limits` is `#[non_exhaustive]` with public fields, so it is built from `Limits::default()` and then set [S49]. Input that exceeds a limit (`ImageError::Limits` [S49]) is refused with 400 `IMAGE_TOO_LARGE`. `max_alloc` is non-strict and some decoders may ignore it [S49]; the dimension limits are strict. Animated input (`has_animation` for WebP, `is_apng` for PNG) uses the first frame of the frame iterator (`into_frames`, `apng`) [S49]. Crop non-square input to its centred square; resize to 256 × 256 pixels; encode as lossless WebP (VP8L) with the `image` crate's `WebPEncoder::new_lossless`, the only WebP mode it offers; lossy would need libwebp [S49]. Pure Rust, no native library. Re-encoding from decoded pixels writes no input metadata. Served as `image/webp`. (U) |
 | Access | Served by the server to any WEBSITE session and to any valid token (FR-AUTH-027), at the route in [web-api.md](web-api.md#resource-map). Never served from the directory by the reverse proxy. |
 | Who may change it | The user, and administrators, through the WEBSITE only (FR-IDN-007). Audited as `modify` `user`. |
-| Missing file | A key whose file is absent is served as "no photo" (404), never as an error page. |
+| Missing file | A key whose file is absent is served as "no photo" (404 `IDN_NO_PHOTO`, FR-IDN-032; [web-api.md](web-api.md#status-mapping)), never as an error page. |
 
 Layers: the business layer (Identity and Maintenance units) decides and processes; every file operation below (write, rename, modification time, listing, deletion) is an `IPhotoStore` call to the data layer ([layered-architecture.md](layered-architecture.md#other-data-layer-interfaces)).
 

@@ -1,7 +1,7 @@
 ---
 title: Security
 status: draft
-last-reviewed: 2026-12-04
+last-reviewed: 2026-12-09
 related: [architecture.md, database-schema.md, data-integrity-and-concurrency.md, web-api.md, cli.md, operations.md, ../functional-spec/users-and-identity.md, ../functional-spec/cli-authentication.md, ../functional-spec/actors-and-roles.md]
 ---
 
@@ -232,9 +232,9 @@ Effective permission in a project, evaluated per request from the caller's curre
 |--------|---------------|-----------------|-----------------|
 | Session | yes | any or none | every operation |
 | Session | no | `owner` / `member` / `viewer` | the role's rights ([actors-and-roles.md](../functional-spec/actors-and-roles.md#permission-summary)) |
-| Session | no | none | none |
+| Session | no | none | none: 403 `FORBIDDEN`, FR-ACC-024 ([web-api.md](web-api.md#role-refusals)) |
 | Token, either kind | yes or no | `owner` / `member` / `viewer` | the role's rights: `owner` and `member` **W**, `viewer` **R**, plus the role requirements below |
-| Token, either kind | yes or no | none | none: the project is not found (404), also for an administrator (FR-AUTH-046) |
+| Token, either kind | yes or no | none | none: 403 `FORBIDDEN`, FR-ACC-024, `caller_role` `null`, also for an administrator (FR-AUTH-046; OQ-117 rejected reporting the project as not found; [web-api.md](web-api.md#role-refusals)) |
 
 A token carries no grant and no level of its own; a role change takes effect at the next request (BR-AUTH-005). An operation needs **R** or **W** ([web-api.md](web-api.md#resource-map)) and, where the functional specification says so, a role (for example `owner` for settings, FR-KBN-016). Operations excluded by FR-CLI-006 are not part of `/api/v1`, so no token reaches them (FR-AUTH-024, FR-AUTH-047). Operations that are not project-scoped in the usual way:
 

@@ -1,7 +1,7 @@
 ---
 title: Technical open questions
 status: draft
-last-reviewed: 2026-12-07
+last-reviewed: 2026-12-09
 related: [README.md, business-outputs.md, web-api.md, security.md, cli.md, database-schema.md, testing.md, layered-architecture.md, architecture.md, domain-model.md, ../functional-spec/open-questions.md]
 ---
 
@@ -32,3 +32,15 @@ Claims this specification uses that are not confirmed in the official documentat
 | A table-level `SELECT, INSERT` grant on `audit_log` covers the column `changes` added later | [database-schema.md](database-schema.md#central-migration-3-ms_dates_audit_changes) | Migration test as the runtime account |
 | The `MODIFY … DATETIME(3)` and `ADD COLUMN` steps load on MariaDB 11.8 over tables with foreign keys and CHECKs, and keep every value | same | Migration test |
 | The duration of the table rebuilds at NFR-PERF-005 volume for 500 projects | same, Cost | A run of the migration on the performance-test data (T11) |
+
+### TOQ-055: Unverified claims of 2026-12-08 and 2026-12-09
+
+Claims this specification uses that are not confirmed in the official documentation; each needs a source or a local test.
+
+| Claim | Where | Check |
+|-------|-------|-------|
+| An `email` containing `/`, sent as `%2F` in the `{user}` path segment, is routed to `/projects/{p}/members/{user}` and decoded to `/` by `axum` 0.8.9 `Path` ([S157] does not state it) | [web-api.md](web-api.md#member-designation) | Handler test with `a%2Fb@example.com` |
+| Whether `reqwest` 0.13.5's default system proxies also read `NO_PROXY` / `no_proxy` ([S159] does not state it); if they do, FR-CLI-016 requires it in the top-level help | [cli.md](cli.md#help-content) | `reqwest` 0.13.5 source, or a local test |
+| On MariaDB 11.8, an insert into `uq_sprints_one_active` waits for another transaction's gap lock taken by a locking read that found no row (MySQL documentation [S96] only) | [data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#rule-enforcement), FR-SPR-008 | Concurrency test: two activations at once |
+| The source chain of the `reqwest` 0.13.5 blocking client's error reaches the `io::Error` that wraps the `rustls::Error` of a refused certificate | [cli.md](cli.md#server-certificate-failures) | End-to-end test with a CA the CLI does not trust |
+| For `--user=35`, clap's `ContextKind::InvalidArg` holds `--user=35` or `--user` ([S161] does not say) | [cli.md](cli.md#usage-failures) | Unit test of the usage detail with both forms |

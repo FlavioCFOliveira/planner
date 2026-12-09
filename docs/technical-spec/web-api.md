@@ -1,8 +1,8 @@
 ---
 title: WEB API
 status: draft
-last-reviewed: 2026-12-07
-related: [architecture.md, security.md, cli.md, data-integrity-and-concurrency.md, database-schema.md, domain-model.md, ../functional-spec/cli.md, ../functional-spec/cli-authentication.md, ../functional-spec/actors-and-roles.md, ../functional-spec/audit-log.md, ../functional-spec/project-views.md, ../functional-spec/kanban-boards.md]
+last-reviewed: 2026-12-09
+related: [architecture.md, security.md, cli.md, data-integrity-and-concurrency.md, database-schema.md, domain-model.md, ../functional-spec/overview.md, ../functional-spec/closing-rules.md, ../functional-spec/work-items.md, ../functional-spec/users-and-identity.md, ../functional-spec/sprints.md, ../functional-spec/releases.md, ../functional-spec/cli.md, ../functional-spec/cli-authentication.md, ../functional-spec/actors-and-roles.md, ../functional-spec/audit-log.md, ../functional-spec/project-views.md, ../functional-spec/kanban-boards.md]
 ---
 
 # WEB API
@@ -29,6 +29,10 @@ REST over HTTPS (NFR-ARCH-003), JSON, under `/api/v1`. It serves the CLI and oth
 | W12 | The card move returns 200 with the moved card's Work Item as `GET …/workitems/{id}` returns it; `from` is optional ([Card move](#card-move)). | FR-KBN-028, FR-KBN-029, FR-KBN-030. | P (rmp #206) |
 | W13 | A board's `columns`, in the board list and in the `POST` and `PATCH` responses, carry the whole tag of each tag column, in the form of the tag resource. | FR-KBN-027. One board representation for every operation that returns a board's configuration. | P (rmp #206) |
 | W14 | An audit entry carries `changes`: for a `modify` entry, an array of change objects in a fixed field order per entity ([Audit entries](#audit-entries)). | FR-AUD-017…021. | P (rmp #206) |
+| W16 | Every refusal identifies its rule (FR-PLT-010): a constraint violation mapped to a business-rule code carries that code's own `detail` ([Constraint refusal details](#constraint-refusal-details)); a refusal whose requirement names data carries it in an extension member ([Errors](#errors)). | Agents tell refusals apart by `code` and read the named data without parsing prose (NFR-USE-001). | P, 2026-12-08 (member names: coordinator, 2026-12-08) |
+| W17 | The three membership operations accept the user as a user `id` or an `email` in the same place: the member `user` of the `POST` body (JSON number or string) and the path segment `{user}` (digits only, or anything else). The server resolves the `email` after the permission check ([Member designation](#member-designation)). | FR-CLI-018…020. One designator per operation keeps the current body member and path; the `id` form is unchanged, so existing clients keep working. A separate `email` member would need a second path form for `PATCH` and `DELETE`. | Server-side resolution: coordinator, 2026-12-08, reported as the user's decision. Shape: P, 2026-12-08 |
+| W18 | A refusal because of the caller's project role is 403 `FORBIDDEN`, requirement FR-ACC-024, with `caller_role` and `required_role`, also when the caller holds no role in an existing active project; only a project that does not exist or is not active is 404 `NOT_FOUND` ([Status mapping](#status-mapping)). | FR-ACC-024; OQ-117 rejected reporting the project as not found. Reverses the rule that a project the caller cannot read is indistinguishable from a missing one: an authenticated caller can now learn that a project name exists. | FR-ACC-024: U, 2026-12-09. Members: coordinator, 2026-12-09 |
+| W19 | A card move whose given `from` does not hold the card is 400 `VALIDATION_FAILED`, one `errors` entry `NOT_IN_COLUMN` on `from` with `work_items` ([Card move](#card-move)), as a reorder that names a card outside the column. | FR-KBN-031 names the card and the condition; one code for "a named card is not in the named column". Reverses the 404 `NOT_FOUND` of 2026-12-02. | FR-KBN-031: U, 2026-12-09. Code and member: P, 2026-12-09 (member name: coordinator) |
 | W15 | The date-times of FR-PLT-009 (`starteddt`, `closeddt`, audit `createddt`) are returned as `YYYY-MM-DDTHH:MM:SS.sssZ`, always three fractional digits; every other date-time keeps whole seconds ([Representation](#representation)). | FR-PLT-009, FR-WI-026, FR-AUD-020; RFC 3339 `time-secfrac` [S39 §5.6]. A fixed width makes the text order equal the time order. | P (rmp #206) |
 
 ## Authentication
@@ -48,7 +52,7 @@ Every request carries `X-Device-Id` and, except `POST /api/v1/oauth/token`, `Aut
 | Colour | Input `#RRGGBB` in either case; output upper case. | U |
 | Absent optional value | `null`, never `""` (FR-PLT-006). | B |
 | Update | `PATCH`: an omitted member is unchanged; `null` clears an optional member. Text is trimmed before validation (FR-PLT-006). System fields (`id`, `closeddt`, `author`, `createddt`, `editeddt`) are refused as input (FR-WI-013, FR-CMT-011). | B |
-| Users | A user is designated by the user `id` (`users.id`, FR-IDN-025, FR-IDN-026): member `user`, comment `author`, audit `user`, search results. Wherever a user appears, the body gives `id` and `display` (FR-IDN-021); `display` is `null` when the user has neither `displayname` nor `name`, with no text substituted (FR-IDN-031). The IdP subject (`idp_subject`) is never returned by any `/api/v1` resource (FR-IDN-027). | U |
+| Users | A user is designated by the user `id` (`users.id`, FR-IDN-025, FR-IDN-026): member `user`, comment `author`, audit `user`, search results. One input exception: the membership operations also take an `email` (W17, [Member designation](#member-designation)); every output designates the user by `id`. Wherever a user appears, the body gives `id` and `display` (FR-IDN-021); `display` is `null` when the user has neither `displayname` nor `name`, with no text substituted (FR-IDN-031). The IdP subject (`idp_subject`) is never returned by any `/api/v1` resource (FR-IDN-027). | U |
 
 ## Pagination
 
@@ -81,7 +85,7 @@ Cards are ordered by `(position, work_item_id)` (FR-KBN-015), not by id. (U)
 - `GET /projects/{p}/boards/{id}/columns/{column_id}/cards?after=<wiid>&limit=N` returns the following page. The server reads the card `(column_id, after)` to obtain its `(position, work_item_id)` and returns the cards after it in that order (`ix_board_cards_order`). `limit` follows [Pagination](#pagination).
 - If the card named by `after` is no longer in the column, the request is refused with 409 `BOARD_CURSOR_STALE` (B); the client restarts from the first page.
 - Sprint and Release filters apply to every page.
-- `PUT /projects/{p}/boards/{id}/columns/{column_id}/order` names any subset of the column's cards in their new relative order (`/api/v1` member `wiids`, an array of `wiid`s; absent is the empty array; WEBSITE: [Request bodies](#website-routes)): the named cards take, in that order, the places in the column's order that those same cards occupied, and every other card keeps its place in the column's order. The column's positions are then renumbered `1…n` in the column's order, so the stored position of a card not named can change ([database-schema.md](database-schema.md#project-database-planner_project), `board_cards.position` growth). A card not in the column, or a card named twice, refuses the whole request with 400 `VALIDATION_FAILED` (FR-KBN-025). The rule is the same for `/api/v1` and the WEBSITE. (U, 2026-12-01; renumbering: U, 2026-12-02)
+- `PUT /projects/{p}/boards/{id}/columns/{column_id}/order` names any subset of the column's cards in their new relative order (`/api/v1` member `wiids`, an array of `wiid`s; absent is the empty array; WEBSITE: [Request bodies](#website-routes)): the named cards take, in that order, the places in the column's order that those same cards occupied, and every other card keeps its place in the column's order. The column's positions are then renumbered `1…n` in the column's order, so the stored position of a card not named can change ([database-schema.md](database-schema.md#project-database-planner_project), `board_cards.position` growth). A card not in the column, or a card named twice, refuses the whole request with 400 `VALIDATION_FAILED` (FR-KBN-025): one `errors` entry `{"field": "wiid", "code": "NOT_IN_COLUMN", "requirement": "FR-KBN-025", "work_items": […]}` listing every named `wiid` not in the column, and one entry `{"field": "wiid", "code": "REPEATED", "requirement": "FR-KBN-025", "duplicates": […]}` listing every card of the column named more than once; each array ascending, without repeats; a `wiid` outside the column is listed in `work_items` only ([Errors](#errors); P, 2026-12-09). The rule is the same for `/api/v1` and the WEBSITE. (U, 2026-12-01; renumbering: U, 2026-12-02)
 - `POST /projects/{p}/boards/{id}/moves` MAY name a position in the target column (FR-KBN-026) with two optional members, given together or not at all, the same for `/api/v1` (JSON) and the WEBSITE (form fields):
 
   | Member | Value | Refusal (400 `VALIDATION_FAILED`, requirement FR-KBN-026, before any lock) |
@@ -100,7 +104,7 @@ W12. `POST /api/v1/projects/{p}/boards/{id}/moves`, body `{"wiid", "to", "from"?
 |------|---------|
 | `wiid` or `to` missing | 400 `VALIDATION_FAILED`, one `errors` entry per missing member, code `REQUIRED`, requirement UC-KBN-001 |
 | `wiid` names no Work Item of the project | 404 `NOT_FOUND` |
-| `from` given, card not in it | 404 `NOT_FOUND` (U, 2026-12-02) |
+| `from` given, card not in it | 400 `VALIDATION_FAILED`, one `errors` entry `{"field": "from", "code": "NOT_IN_COLUMN", "requirement": "FR-KBN-031", "work_items": [<wiid>]}`. Nothing changes (W19; P, 2026-12-09) |
 | `from` absent, card in exactly one column of the board | that column is the source (FR-KBN-029) |
 | `from` absent, card in two or more columns (FR-KBN-005) | 409 `KBN_SOURCE_AMBIGUOUS`, requirement FR-KBN-030, with the extension member `columns`: the columns holding the card, in board order, each in the column form of [W13](#decisions) (`id`, `kind`, `tag`). Nothing changes. |
 | `from` absent, card in no column of the board | 409 `KBN_CARD_NOT_ON_BOARD`, requirement FR-KBN-030. Nothing changes. Unreachable while BR-KBN-004 holds; kept as the safeguard FR-KBN-030 requires. |
@@ -111,7 +115,32 @@ The source is inferred under the move's locks ([data-integrity-and-concurrency.m
 
 ## Errors
 
-Problem members: `type` omitted (it then means `about:blank` [S38 §3.1]), `title` (HTTP reason phrase), `status`, `detail` (one human sentence), `code`, `requirement` (when a requirement applies), `request_id`, and for validation `errors`: `[{"field", "code", "requirement"}]`; an entry also carries `value`, the refused input as given, where the requirement says the refusal names the value (FR-VIEW-030; P, rmp #206). Two problems carry a further extension member: `failures` (bulk assignment, [below](#bulk-assignment)) and `columns` (`KBN_SOURCE_AMBIGUOUS`, [Card move](#card-move)). A problem the presentation layer raises itself, not from a `BusinessError` (for example `INVALID_REQUEST`, `HTTPS_REQUIRED`, `TOKEN_MISSING`, `RATE_LIMITED`, `PAYLOAD_TOO_LARGE`, `REQUEST_TIMEOUT`, `PROCESSING_TIMEOUT`, `CSRF_REJECTED`), carries no `requirement` member (U, 2026-12-02). The CLI maps statuses to exit codes ([cli.md](cli.md#exit-codes)). Mapping and codes: B, within the user's decision W2.
+Problem members: `type` omitted (it then means `about:blank` [S38 §3.1]), `title` (HTTP reason phrase), `status`, `detail` (one human sentence), `code`, `requirement` (when a requirement applies), `request_id`, and for validation `errors`: `[{"field", "code", "requirement"}]`; an entry also carries `value`, the refused input as given, where the requirement says the refusal names one input value (FR-VIEW-030; P, rmp #206). An entry whose refusal names Work Items carries them as an array of ids instead, not as `value`: `work_items` on `NOT_IN_COLUMN` (FR-KBN-025, FR-KBN-031) and `duplicates` on `REPEATED` of a reorder (FR-KBN-025) (P, 2026-12-09; names: coordinator). Further extension members, each present on its problem only, always (an empty array included), never on another (W16):
+
+| Member | Problem | Content | Requirement |
+|--------|---------|---------|-------------|
+| `failures` | `SPR_BULK_REFUSED`, `REL_BULK_REFUSED` | [Bulk assignment](#bulk-assignment) | FR-SPR-027, FR-REL-024 |
+| `columns` | `KBN_SOURCE_AMBIGUOUS` | [Card move](#card-move) | FR-KBN-030 |
+| `child_kind` | `WI_PARENT_NOT_ALLOWED` | String: the Work Item literal of the child's `kind` ([domain-model.md](domain-model.md#enumerations)) | FR-WI-016 |
+| `allowed_parent_kinds` | `WI_PARENT_NOT_ALLOWED` | Array of the Work Item literals allowed as the child's parent under BR-WI-014, in FR-WI-001 order; `[]` for a kind that never has a parent (BR-WI-016). Example: `task` → `["userstory", "defect", "refactoring", "spike"]` | FR-WI-016 |
+| `open_children` | `CLS_OPEN_CHILDREN` | Array of the ids of every open child, ascending, as read under the S locks of the check ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#rule-enforcement)) | FR-CLS-001 |
+| `blocking_issues` | `CLS_BLOCKED_BY_OPEN_ISSUE` | Array of the ids of every open Issue that blocks the Work Item, ascending, read likewise | FR-CLS-001 |
+| `matching_users` | `ACC_USER_AMBIGUOUS` | Array of the user ids of every active user whose `email` matches, ascending; nothing else about them | FR-CLI-020 |
+| `open_items` | `SPR_OPEN_ITEMS`, `REL_OPEN_ITEMS` | Array of the ids of every open Work Item assigned to the Sprint or Release, ascending, as read under the S locks of the check | FR-SPR-009, FR-REL-005 |
+| `active_sprint` | `SPR_ALREADY_ACTIVE` | Integer: the id of the Sprint that is `active` ([Business-rule codes](#business-rule-codes), FR-SPR-008) | FR-SPR-008 |
+| `parent` | `CLS_PARENT_CLOSED`, `CLS_NEW_PARENT_CLOSED` | Integer: the id of the closed parent, read under the S lock of the check ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#rule-enforcement)): of the Work Item created or reopened (`CLS_PARENT_CLOSED`), or the Work Item given as the new parent (`CLS_NEW_PARENT_CLOSED`) | FR-CLS-002, FR-CLS-005 |
+| `closed_items` | `CLS_BLOCKS_CLOSED_ITEM` | Array of the ids of every closed Work Item the Issue blocks, ascending; no open one | FR-CLS-003 |
+| `closed_sprint`, `released_release` | `CLS_REOPEN_FROZEN`, `WI_DELETE_FROZEN` | Each an integer or `null`: the id of the Work Item's Sprint when it is closed, of its Release when it is released, as read under the S locks of the check; both members always present, `null` for the one that does not apply | FR-CLS-006, FR-WI-024 |
+| `closed_sprint` | `SPR_ASSIGNMENT_FROZEN` | Integer or `null`: the id of the Work Item's current Sprint when it is closed (a removal, or a move out of it); `null` when the refusal is an assignment to a closed Sprint of a Work Item whose current Sprint is not closed or that has none (coordinator, 2026-12-09). Read under the S locks of the check. The same member, by the same rule, on a bulk `failures` entry ([Bulk assignment](#bulk-assignment)) | FR-SPR-020 |
+| `released_release` | `REL_ASSIGNMENT_FROZEN` | As `closed_sprint` of `SPR_ASSIGNMENT_FROZEN`, for the Work Item's current Release when it is released; also on a bulk `failures` entry | FR-REL-015 |
+| `assigned_items` | `SPR_HAS_ITEMS`, `REL_HAS_ITEMS` | Array of the ids of every Work Item assigned to the Sprint or Release, open and closed, ascending, as read under the S locks of the check | FR-SPR-021, FR-REL-016 |
+| `current_role` | `ACC_ALREADY_MEMBER` | String: the role the user already holds in the project, `owner`, `member` or `viewer`, as read under the S lock of the check | FR-ACC-025 |
+| `caller_role`, `required_role` | `FORBIDDEN` with requirement FR-ACC-024 | `caller_role`: the caller's role in the project, `viewer`, `member` or `owner`, or `null` when the caller holds none. `required_role`: the least role, in the order `viewer`, `member`, `owner`, that permits the operation on the object ([Role refusals](#role-refusals)). Absent from a `FORBIDDEN` without that requirement | FR-ACC-024 |
+| `user_id` | `NOT_FOUND` with requirement FR-ACC-023 | Integer: the user `id` given, which designates no user ([Member designation](#member-designation)) | FR-ACC-023 |
+
+The `CLS_*` extension members are the same when a card move raises the code (FR-KBN-013, FR-KBN-014). (Members of 2026-12-09: names, coordinator; content, P. `current_role`: name, coordinator, for the user's decision FR-ACC-025.)
+
+Code mismatch, to be fixed in the code (coordinator, 2026-12-09: the specification stands): `planner-api-types` `Problem` declares `failures` and `columns` as `Vec` with `skip_serializing_if = "Vec::is_empty"`, so an empty array is omitted and a client cannot tell absence from emptiness. Each MUST be present, `[]` included, on its problem and absent from every other, as the `Option<Vec<…>>` members are. A problem the presentation layer raises itself, not from a `BusinessError` (for example `INVALID_REQUEST`, `HTTPS_REQUIRED`, `TOKEN_MISSING`, `RATE_LIMITED`, `PAYLOAD_TOO_LARGE`, `REQUEST_TIMEOUT`, `PROCESSING_TIMEOUT`, `CSRF_REJECTED`), carries no `requirement` member (U, 2026-12-02). The CLI maps statuses to exit codes ([cli.md](cli.md#exit-codes)). Mapping and codes: B, within the user's decision W2.
 
 ### Field-error codes
 
@@ -125,9 +154,9 @@ The `code` of each `errors` entry of a `VALIDATION_FAILED` response is one of th
 | `MALFORMED` | Not of the form the type requires (character set, pattern, colour, e-mail, date or date-time format) | `ValueRule::Malformed`; an input the business layer cannot parse in its documented format ([Representation](#representation), [WEBSITE routes](#website-routes)); a WEBSITE form number the presentation layer cannot parse ([WEBSITE form numbers](#website-form-numbers)); a card move `place` other than `before` or `after` (FR-KBN-026); a Work Item list `kind` that is not a Work Item type, with `value` (FR-VIEW-030), or a `state` other than `open` or `closed` (FR-VIEW-032); a `starteddt` with more than three fractional digits (FR-WI-026) |
 | `OUT_OF_RANGE` | A number or position outside the allowed range | `ValueRule::OutOfRange`; `EntityError::BoardColumnIndexOutOfRange` (FR-KBN-023) |
 | `END_BEFORE_START` | An end date earlier than its start date | `EntityError::SprintEndBeforeStart` (FR-SPR-017) |
-| `REPEATED` | An entry given twice in a list | a card named twice in a reorder (FR-KBN-025) |
-| `NOT_A_PERMUTATION` | A column order that is not a permutation of the board's tag columns | `EntityError::BoardOrderNotPermutation` (FR-KBN-023) |
-| `NOT_IN_COLUMN` | A reorder names a card that is not in the column | FR-KBN-025; no domain kind |
+| `REPEATED` | An entry given twice in a list | a card named twice in a reorder (FR-KBN-025), with `duplicates` |
+| `NOT_A_PERMUTATION` | A column order that is not a permutation of the board's tag columns | `EntityError::BoardOrderNotPermutation` (FR-KBN-023). Unreachable through any write: the board's tag list is refused for a repeat (`KBN_DUPLICATE_COLUMN`, `planner-business` `boards.rs` `tag_columns`) before `Board::reorder_tag_columns` orders the columns, so the order is always a permutation; the code stays as the domain's safety net (LA22) and no client lists it ([cli.md](cli.md#command-codes)). (P, 2026-12-09) |
+| `NOT_IN_COLUMN` | A reorder names a card that is not in the column, or a move names a source column that does not hold the card | FR-KBN-025, FR-KBN-031, with `work_items`; no domain kind |
 | `NOT_SETTABLE` | The field cannot be set by this operation | `releaseddt` in a Release `POST` or `PATCH` ([Resource map](#resource-map), Releases); no domain kind (U, 2026-12-02) |
 
 The other `EntityError` variants are not field errors: those with a code in [Business-rule codes](#business-rule-codes) map to it (409); `BoardColumnNotOnBoard` maps to `NOT_FOUND` and `TokenExpiryOutOfRange` to `INTERNAL` ([domain-model.md](domain-model.md#construction-and-change)). `ProjectInvalidTransition` and `SessionTouchBeforeCreation` arise only from system code paths, so they are defects: `INTERNAL` (500), logged at ERROR as LA22 states ([layered-architecture.md](layered-architecture.md#decisions)) (U, 2026-12-01).
@@ -164,10 +193,12 @@ A `BusinessError` takes the status this table gives its `code`, otherwise the st
 | Invalid authorization request of the CLI login ([security.md](security.md#authorization-request)), on the WEBSITE | 400 | `AUTH_REQUEST_INVALID` (P) |
 | Token endpoint refusal ([CLI login endpoints](#cli-login-endpoints), W9) | 400 | `INVALID_REQUEST`, `AUTH_CLIENT_INVALID`, `AUTH_CODE_INVALID`, `AUTH_CODE_EXPIRED`, `AUTH_PKCE_MISMATCH`, `IDN_DEACTIVATED`, `REFRESH_INVALID`, `REFRESH_REUSED`, `REFRESH_EXPIRED`, `TOKEN_REVOKED`, `DEVICE_MISMATCH` in an RFC 6749 error body (U, 2026-12-04) |
 | Missing or invalid credential, device mismatch (FR-AUTH-011) | 401 | `TOKEN_MISSING`, `TOKEN_INVALID`, `TOKEN_EXPIRED`, `TOKEN_REVOKED`, `DEVICE_MISMATCH` |
-| Insufficient level or role; a token caller on a WEBSITE-only operation (FR-AUTH-024); any operation, read or write, platform or project, whose acting user is deactivated ([security.md](security.md#authorisation); U, 2026-12-02); a deactivated user's token gets 401 `TOKEN_REVOKED` instead, because token checks come first (FR-AUTH-029, [security.md](security.md#request-authentication)) | 403 | `FORBIDDEN` |
+| Insufficient project role, or no role in an existing active project, the caller being no session administrator: requirement FR-ACC-024, with `caller_role` and `required_role` ([Role refusals](#role-refusals)). Without requirement or those members: a token caller on a WEBSITE-only operation (FR-AUTH-024); any operation, read or write, platform or project, whose acting user is deactivated ([security.md](security.md#authorisation); U, 2026-12-02); a deactivated user's token gets 401 `TOKEN_REVOKED` instead, because token checks come first (FR-AUTH-029, [security.md](security.md#request-authentication)) | 403 | `FORBIDDEN` |
 | Login of a deactivated user (FR-IDN-014; [security.md](security.md#oidc-login)) | 403 | `IDN_DEACTIVATED` (U, 2026-12-02) |
 | Token request not received over HTTPS | 403 | `HTTPS_REQUIRED` |
-| Project not visible to the caller (no `read`), or entity absent | 404 | `NOT_FOUND`. A project the caller cannot read is indistinguishable from a missing one, so project names do not leak. |
+| Project absent or not active, or entity absent | 404 | `NOT_FOUND`. An existing active project where the caller holds no role is 403 `FORBIDDEN` (W18). |
+| Membership operation naming a user `id` of no user, after the permission check (FR-ACC-023, [Member designation](#member-designation)) | 404 | `NOT_FOUND`, requirement FR-ACC-023, `user_id`, `detail` "No user has user id <id>." |
+| Photo of an existing user who has no photo, or whose photo file is absent (FR-IDN-032; [architecture.md](architecture.md#user-photo-storage)) | 404 | `IDN_NO_PHOTO`, requirement FR-IDN-032, `detail` "The user has no photo.", raised by the business layer (LA13, LA23). A user who does not exist stays `NOT_FOUND`. |
 | Business-rule refusal ([below](#business-rule-codes)) | 409 | rule code |
 | Duplicate key 1062 [S26] | 409 | code of the unique index or, for a primary key (`PRIMARY`), of the table's primary key ([below](#business-rule-codes); [layered-architecture.md](layered-architecture.md#errors)), else `DUPLICATE` |
 | FK `RESTRICT` 1451 [S26] | 409 | `SPR_HAS_ITEMS` / `REL_HAS_ITEMS` by FK name, else `IN_USE` |
@@ -188,36 +219,36 @@ A `BusinessError` takes the status this table gives its `code`, otherwise the st
 
 | Requirement | `code` | Raised by |
 |-------------|--------|-----------|
-| BR-CLS-001 / FR-CLS-001 | `CLS_OPEN_CHILDREN` | service |
-| BR-CLS-002 / FR-CLS-001 | `CLS_BLOCKED_BY_OPEN_ISSUE` | service |
-| FR-CLS-002 | `CLS_PARENT_CLOSED` | service |
-| FR-CLS-003 | `CLS_BLOCKS_CLOSED_ITEM` | service |
+| BR-CLS-001 | `CLS_OPEN_CHILDREN`, with `open_children` | service |
+| BR-CLS-002 | `CLS_BLOCKED_BY_OPEN_ISSUE`, with `blocking_issues` | service |
+| FR-CLS-002 | `CLS_PARENT_CLOSED`, with `parent` | service |
+| FR-CLS-003 | `CLS_BLOCKS_CLOSED_ITEM`, with `closed_items` | service |
 | FR-CLS-004 | `CLS_LINK_TO_CLOSED_ITEM` | service |
-| FR-CLS-005 | `CLS_NEW_PARENT_CLOSED` | service |
-| FR-CLS-006 | `CLS_REOPEN_FROZEN` | service |
+| FR-CLS-005 | `CLS_NEW_PARENT_CLOSED`, with `parent` | service |
+| FR-CLS-006 | `CLS_REOPEN_FROZEN`, with `closed_sprint`, `released_release` | service |
 | FR-CLS-007 | `CLS_ALREADY_CLOSED` | service (type check) |
 | FR-CLS-008 | `CLS_NOT_CLOSED` | service (type check) |
 | FR-WI-010 | `WI_KIND_IMMUTABLE` | service |
-| FR-WI-016 | `WI_PARENT_NOT_ALLOWED` | service (type check); CHECK as safety net |
+| FR-WI-016 | `WI_PARENT_NOT_ALLOWED`, with `child_kind`, `allowed_parent_kinds` | service (type check); CHECK as safety net |
 | FR-WI-009 | `WI_BLOCKER_NOT_ISSUE`, `WI_SELF_BLOCK` | service (type check); CHECK as safety net |
 | FR-WI-017 (link already present) | `WI_LINK_EXISTS` | PK of `blockings` |
 | FR-WI-023 | `WI_BLOCKING_CYCLE` | service |
-| FR-WI-024 | `WI_DELETE_FROZEN` | service |
+| FR-WI-024 | `WI_DELETE_FROZEN`, with `closed_sprint`, `released_release` | service |
 | FR-SPR-007 | `SPR_INVALID_TRANSITION` | service |
-| FR-SPR-008 | `SPR_ALREADY_ACTIVE` | `uq_sprints_one_active` |
-| FR-SPR-009 | `SPR_OPEN_ITEMS` | service |
+| FR-SPR-008 | `SPR_ALREADY_ACTIVE`, with `active_sprint` | service, by a locking read through `uq_sprints_one_active` ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#rule-enforcement)); the constraint stays as safety net (P, 2026-12-09) |
+| FR-SPR-009 | `SPR_OPEN_ITEMS`, with `open_items` | service |
 | FR-SPR-011 | `SPR_KIND_NOT_ALLOWED` | service (type check); CHECK as safety net |
 | FR-SPR-016 | `SPR_NAME_TAKEN` | `uq_sprints_name` |
-| FR-SPR-020 | `SPR_ASSIGNMENT_FROZEN` | service |
-| FR-SPR-021 | `SPR_HAS_ITEMS` | FK `fk_work_items_sprint` |
+| FR-SPR-020 | `SPR_ASSIGNMENT_FROZEN`, with `closed_sprint` | service |
+| FR-SPR-021 | `SPR_HAS_ITEMS`, with `assigned_items` | service, by a locking read of the Sprint's Work Items ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#rule-enforcement)); FK `fk_work_items_sprint` stays as safety net (P, 2026-12-09) |
 | FR-SPR-022 | `SPR_FROZEN` | service |
 | FR-SPR-023 | `SPR_DELETE_CLOSED` | service |
-| FR-REL-005 | `REL_OPEN_ITEMS` | service |
+| FR-REL-005 | `REL_OPEN_ITEMS`, with `open_items` | service |
 | FR-REL-007 | `REL_KIND_NOT_ALLOWED` | service (type check); CHECK as safety net |
 | FR-REL-012 | `REL_NAME_TAKEN` | `uq_releases_name` |
 | FR-REL-014 | `REL_UNRELEASE` | service |
-| FR-REL-015 | `REL_ASSIGNMENT_FROZEN` | service |
-| FR-REL-016 | `REL_HAS_ITEMS` | FK `fk_work_items_release` |
+| FR-REL-015 | `REL_ASSIGNMENT_FROZEN`, with `released_release` | service |
+| FR-REL-016 | `REL_HAS_ITEMS`, with `assigned_items` | service, by a locking read of the Release's Work Items; FK `fk_work_items_release` stays as safety net (P, 2026-12-09) |
 | FR-REL-018 | `REL_DATE_IN_FUTURE` | service |
 | FR-REL-019 | `REL_FROZEN` | service |
 | FR-REL-020 | `REL_DELETE_RELEASED` | service |
@@ -226,12 +257,13 @@ A `BusinessError` takes the status this table gives its `code`, otherwise the st
 | FR-KBN-020 | `KBN_DUPLICATE_COLUMN` | `uq_board_columns_tag` |
 | FR-KBN-022 | `KBN_NAME_TAKEN` | `uq_boards_name` |
 | FR-KBN-024 | `KBN_TOO_MANY_COLUMNS` | service (type check) |
-| FR-KBN-013, FR-KBN-014 | the `CLS_*` code of the failed rule | service |
+| FR-KBN-013, FR-KBN-014 | the `CLS_*` code of the failed rule, with its extension member | service |
 | FR-KBN-021 (position bound) | `KBN_POSITION_EXHAUSTED` | service ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#board-card-maintenance)) |
-| FR-ACC-002 (already a member) | `ACC_ALREADY_MEMBER` | `uq_project_roles` |
+| FR-ACC-025 (already a member, FR-ACC-002) | `ACC_ALREADY_MEMBER`, with `current_role` | service, after the permission check, by an S locking read through `uq_project_roles` ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#rule-enforcement)); the constraint stays as safety net (P, 2026-12-09) |
 | FR-ACC-014, FR-IDN-018 (deactivation of a last owner; U, 2026-12-02) | `ACC_LAST_OWNER` | service |
 | FR-ACC-016, FR-IDN-020 (removal of administrator status from, or deactivation of, the last active administrator) | `ACC_LAST_ADMIN` | service (U, 2026-12-02) |
-| FR-ACC-018 | `ACC_NO_PROFILE` | service |
+| FR-ACC-018, on `POST /admin/projects` owners only (FR-ACC-015) | `ACC_NO_PROFILE` | service. A membership operation (FR-ACC-009) naming a user `id` of no user is `NOT_FOUND`, FR-ACC-023 (P, 2026-12-09) |
+| FR-CLI-020 (an `email` that matches more than one active user) | `ACC_USER_AMBIGUOUS`, with `matching_users` | service ([Member designation](#member-designation)) (P, 2026-12-08) |
 | FR-ACC-022 | `ACC_USER_DEACTIVATED` | service, under the S lock on the target user's row ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#rule-enforcement)) (U, 2026-12-02) |
 | FR-IDN-028 | `IDN_ALREADY_DEACTIVATED` | service (type check) |
 | FR-IDN-029 | `IDN_NOT_DEACTIVATED` | service (type check) |
@@ -246,6 +278,27 @@ A `BusinessError` takes the status this table gives its `code`, otherwise the st
 
 A rule enforced by a PK, UNIQUE or FK constraint reports the same code whether the service refuses it or the database raises 1062, 1451 or 1452 [S26]. A rule backed by a CHECK or a column range is always refused by the service; the database refusal is a defect (`INTERNAL`, [above](#status-mapping)). Field rules that are not refusals of a state transition (for example FR-SPR-017, FR-WI-025) are `VALIDATION_FAILED` entries carrying their requirement.
 
+### Constraint refusal details
+
+W16, FR-PLT-010. The `detail` of a refusal mapped from a constraint violation (1062, 1451, 1452 [S26]; [Status mapping](#status-mapping)) is the text of its `code` below. Every code the constraint mapping can return has a row; no business-rule code takes a shared text. `KBN_DUPLICATE_COLUMN` has the text of its service refusal, so both paths give one `detail`. The generic codes keep their texts: they serve only constraints that no requirement names. (P, 2026-12-08)
+
+| `code` | `detail` |
+|--------|----------|
+| `ACC_ALREADY_MEMBER` | The user already holds a role in this project. The service raises it with `current_role`; the 1062 path is unreachable while the locking read precedes the insert, and, if reached, carries no `current_role` and is logged at ERROR as a defect. |
+| `SPR_ALREADY_ACTIVE` | Another Sprint of this project is already active; close it before activating this one. The service raises it with `active_sprint`; the 1062 path is unreachable while the locking read precedes the update, and, if reached, carries no `active_sprint` and is logged at ERROR as a defect. |
+| `SPR_NAME_TAKEN` | Another Sprint of this project already has this name (letter case and accents are ignored). |
+| `SPR_HAS_ITEMS` | Work Items are assigned to this Sprint, so it cannot be deleted; unassign them first. The service raises it with `assigned_items`; the 1451 path is unreachable while the locking read precedes the delete, and, if reached, carries no `assigned_items` and is logged at ERROR as a defect. |
+| `REL_NAME_TAKEN` | Another Release of this project already has this name (letter case and accents are ignored). |
+| `REL_HAS_ITEMS` | Work Items are assigned to this Release, so it cannot be deleted; unassign them first. The service raises it with `assigned_items`, as `SPR_HAS_ITEMS`. |
+| `WI_LINK_EXISTS` | The Issue already blocks this Work Item. |
+| `TAG_DUPLICATE` | Another tag of this project already has this name and value. |
+| `TAG_ALREADY_APPLIED` | The Work Item already has this tag. |
+| `KBN_NAME_TAKEN` | Another board of this project already has this name (letter case and accents are ignored). |
+| `KBN_DUPLICATE_COLUMN` | The board already has a column for that tag. |
+| `DUPLICATE` | A row with the same key already exists. |
+| `IN_USE` | The row is still referenced. |
+| `REFERENCE_NOT_FOUND` | A referenced row does not exist. |
+
 ## Resource map
 
 Prefix `/api/v1`; `{p}` = project name. Level: **R** = read, which every role gives; **W** = read and write, which `member` and `owner` give ([security.md](security.md#authorisation), FR-ACC-003…005). Role: the extra role requirement, if any ([security.md](security.md#authorisation)). FR references are the functional operations served.
@@ -256,8 +309,8 @@ Prefix `/api/v1`; `{p}` = project name. Level: **R** = read, which every role gi
 | `/projects/{p}` | GET | R | — | FR-PRJ-010 |
 | `/projects/{p}` | PATCH (`desc`) | W | `owner` | FR-PRJ-010 |
 | `/projects/{p}/members` | GET | R | — | FR-ACC-001 |
-| `/projects/{p}/members` | POST (`user`, `role`) | W | `owner` | FR-ACC-009, FR-ACC-018 |
-| `/projects/{p}/members/{user_id}` | PATCH (`role`), DELETE | W | `owner` | FR-ACC-009, FR-ACC-014 |
+| `/projects/{p}/members` | POST (`user`: user `id` or `email`, W17; `role`) | W | `owner` | FR-ACC-009, FR-ACC-018, FR-CLI-018…020 |
+| `/projects/{p}/members/{user}` | PATCH (`role`), DELETE; `{user}`: user `id` or `email` (W17) | W | `owner` | FR-ACC-009, FR-ACC-014, FR-CLI-018…020 |
 | `/projects/{p}/workitems` | GET (`sprint`, `release`, `parent`, `kind` repeatable, `title`, `state`, `after`, `limit`, `order`; [filters](#work-item-list-filters)) | R | — | FR-VIEW-002, FR-VIEW-006, FR-VIEW-028…033 |
 | `/projects/{p}/workitems` | POST | W | — | FR-WI-002…005 |
 | `/projects/{p}/workitems/{id}` | GET | R | — | |
@@ -290,7 +343,7 @@ Prefix `/api/v1`; `{p}` = project name. Level: **R** = read, which every role gi
 | `/projects/{p}/audit` | GET (`after`, `limit`, `order`): entries with `changes` ([Audit entries](#audit-entries)) | R | — | FR-AUD-010, FR-AUD-012, FR-AUD-017…021 |
 | `/projects/{p}/user-search` | GET (`q`) | R | `owner` | FR-ACC-019, FR-ACC-020 ([below](#user-search)) |
 | `/users/{id}` | GET: `id` and `display` (FR-IDN-021) | any valid token | — | FR-AUTH-027 |
-| `/users/{id}/photo` | GET | any valid token | — | FR-AUTH-027 ([architecture.md](architecture.md#user-photo-storage)) |
+| `/users/{id}/photo` | GET: `image/webp`; no photo: 404 `IDN_NO_PHOTO` ([Status mapping](#status-mapping)) | any valid token | — | FR-AUTH-027, FR-IDN-032 ([architecture.md](architecture.md#user-photo-storage)) |
 | `/me` | GET: the token's own user, `email` included, and token ([below](#own-user-and-token)) | any valid token | — | FR-AUTH-064 |
 | `/me/token` | DELETE: revoke the token of the request (logout) | any valid token | — | FR-AUTH-042 |
 | `/oauth/token` | POST: code exchange and refresh ([below](#token-endpoint)), no bearer credential | — | — | FR-AUTH-033, FR-AUTH-038, FR-AUTH-039 |
@@ -302,6 +355,47 @@ Board configuration: `tags` is the array of the tag ids of the board's intermedi
 Card move: [Card move](#card-move).
 
 No-op requests succeed, change nothing and write no audit entry: a card move whose source, given or inferred, equals `to`, with or without a position, after its field validation (a move is to another column, FR-KBN-007; the position of a card within one column changes only by a reorder, FR-KBN-015); a column order that names no card, which is not a reordering: no renumbering either (FR-KBN-015, FR-KBN-025); a comment `PATCH` without `text`; a Release `PATCH` that clears `releaseddt` on an unreleased Release. (U, 2026-12-02; a same-column move with a position: no user decision, implemented in `6542be8`, rmp #195)
+
+### Member designation
+
+W17. `POST /api/v1/projects/{p}/members`, `PATCH` and `DELETE /api/v1/projects/{p}/members/{user}`. FR-CLI-018…020, FR-ACC-009. (P, 2026-12-08, within the server-side resolution of W17)
+
+| Place | User `id` | `email` | Refused |
+|-------|-----------|---------|---------|
+| `POST` member `user` | JSON number, as before | JSON string | any other JSON type: 400 `INVALID_REQUEST` |
+| Path segment `{user}` | only the digits `0`–`9`, as before | any other value, percent-decoded by `axum` `Path` [S157] | digits that do not fit an unsigned 32-bit integer: 400 `INVALID_REQUEST`, as before |
+
+Steps of an operation (an `email` adds steps 2 and 3; FR-ACC-023 applies to both forms):
+
+1. Permission, before any resolution or user lookup: for an `email`, the plain-read check of read requests ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#permission-check-in-writes)) with the operation's level and role (W, `owner`); for an `id`, the transaction's own check, whose verdict is decided before the target user's row is examined. A project absent or not active → 404 `NOT_FOUND`; otherwise a caller who is not `owner`, or holds no role → 403 `FORBIDDEN`, FR-ACC-024, `required_role` `owner`. The outcome is the same whatever the `email` or `id`, whether it designates a user, and whether that user already holds a role in the project (FR-CLI-018, FR-ACC-023, FR-ACC-025).
+2. Resolution, a plain read outside the transaction: `SELECT id, email FROM planner.users WHERE is_deactivated = 0 AND email IS NOT NULL`. The given value is trimmed (FR-PLT-006); a row matches when `email.to_lowercase()` equals the given value's `to_lowercase()` (Rust `str::to_lowercase`: Unicode lowercase mapping, no locale-specific casing [S158]).
+3. No match → 404 `NOT_FOUND`, requirement FR-CLI-019, `detail` "No active user has that e-mail address." Several → 409 `ACC_USER_AMBIGUOUS`, requirement FR-CLI-020, `matching_users`, `detail` "The e-mail address matches more than one active user; designate the user by id." Nothing changes in either case.
+4. One match → the operation runs exactly as for that user `id`, with its own permission check under locks and its own refusals (for example `ACC_ALREADY_MEMBER`, `ACC_LAST_OWNER`, `NOT_FOUND` for a non-member, `ACC_USER_DEACTIVATED` for a user deactivated after step 2, FR-ACC-022).
+5. A user `id` with no `users` row, `0` and ids above the `users` id range included → 404 `NOT_FOUND`, requirement FR-ACC-023, `user_id`, `detail` "No user has user id <id>.", for `POST`, `PATCH` and `DELETE` alike; nothing changes. `ACC_NO_PROFILE` is not used here. An existing user who is not a member (`PATCH`, `DELETE`) stays `NOT_FOUND` without requirement, "The user is not a member of the project." (P, 2026-12-09)
+6. `POST` only, after step 5 and the `ACC_USER_DEACTIVATED` check (FR-ACC-022): a user who already holds a role in the project → 409 `ACC_ALREADY_MEMBER`, requirement FR-ACC-025, `current_role`, whatever the role requested; nothing changes, the role held included ([Business-rule codes](#business-rule-codes)). (P, 2026-12-09)
+
+| Aspect | Rule |
+|--------|------|
+| Comparison | In Rust, not by a collation: `users.email` is `utf8mb4_nopad_bin` (D3) and IdP values are unvalidated Unicode (FR-IDN-023), while the UCA collations in use equate more than letter case, for example full-width and normal-width letters under `utf8mb4_uca1400_ai_ci` [S58], which FR-CLI-018 does not ignore. |
+| Locks | For an `email`, steps 1 and 2 hold no lock, so the L3 order of the transaction is unchanged ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#locking-protocol)); a concurrent change between step 2 and the transaction is caught by the transaction's checks on the `id`. |
+| Output | Body, `Location` and audit entries designate the user by `id` (FR-IDN-026). |
+| WEBSITE | The mirrored WEBSITE routes take the user `id` only: form field `user` ([WEBSITE form numbers](#website-form-numbers)) and path `{user_id}`. The `email` exception covers CLI arguments (FR-IDN-026). |
+| Cost | Step 2 scans `users` ([Index coverage](#index-coverage)), as the user search does; owners only. |
+
+### Role refusals
+
+W18, FR-ACC-024. The business layer's permission check (`EffectivePermission::require`, `require_comment_change`) raises the refusal; a session administrator is never refused (BR-ACC-003); a token administrator is treated as the role held (FR-AUTH-046). (P, 2026-12-09)
+
+| Need ([security.md](security.md#authorisation)) | `required_role` |
+|-------------------------------------------------|-----------------|
+| **R** | `viewer` |
+| **W** | `member` |
+| **R** with role `owner` (user search) or **W** with role `owner` | `owner` |
+| Comment edit or deletion (FR-CMT-006, FR-CMT-007, FR-CMT-010) | `member` when the caller is the author, `owner` otherwise |
+
+The role refusal precedes every refusal that examines the target user of a membership operation: a caller refused here gets `FORBIDDEN` whether the user designated exists (FR-ACC-023) or already holds a role (FR-ACC-025), and the refusal says nothing of either ([Member designation](#member-designation), step 1).
+
+`detail`: "Your role in this project (<role>) does not permit this operation; the least role that permits it is <required_role>." or, with no role, "You hold no role in this project; the least role that permits this operation is <required_role>." Nothing else about the project, its members or its objects is returned. Other `FORBIDDEN` refusals (a deactivated acting user, a token caller on a WEBSITE-only operation, an administrator-only operation) carry neither member nor requirement. The WEBSITE shows its `FORBIDDEN` message ([architecture.md](architecture.md#error-messages)), whatever the members.
 
 ### Work Item list filters
 
@@ -337,7 +431,7 @@ W11. FR-SPR-025…029, FR-REL-022…026. (P, rmp #206)
 | Target | A Sprint or Release `{id}` that does not exist: 404 `NOT_FOUND`. |
 | Level | W, as the single assignment (FR-SPR-029, FR-REL-026). |
 | Item checks | Every named item is checked, in the transaction and under the locks of [data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#other-composite-operations) (Bulk assignment); each failing item gets the first failing reason in the order below. |
-| Refusal | Any failing item: 409, `code` `SPR_BULK_REFUSED` or `REL_BULK_REFUSED`, `requirement` FR-SPR-027 or FR-REL-024, extension member `failures`: `[{"wiid", "code", "requirement"}, …]`, one entry per failing `wiid`, in the order of its first occurrence in `wiids`. No Work Item changes and no audit entry is written. |
+| Refusal | Any failing item: 409, `code` `SPR_BULK_REFUSED` or `REL_BULK_REFUSED`, `requirement` FR-SPR-027 or FR-REL-024, extension member `failures`: `[{"wiid", "code", "requirement"}, …]`, one entry per failing `wiid`; an entry whose `code` is `SPR_ASSIGNMENT_FROZEN` also carries `closed_sprint`, one whose `code` is `REL_ASSIGNMENT_FROZEN` `released_release`, each always present on such an entry and absent from every other: the id of the Work Item's current Sprint (Release) when it is closed (released) and the item would be moved or removed out of it, otherwise `null` (an assign to a closed or released target from an open, unreleased or no Sprint or Release) (FR-SPR-020, FR-REL-015; coordinator, 2026-12-09); in the order of its first occurrence in `wiids`. No Work Item changes and no audit entry is written. |
 | Success | 200 `{"changed": [<wiid>, …], "unchanged": [<wiid>, …]}`, each in request order; one `modify` `workitem` entry per changed item, `changes` = `sprint` or `release` (FR-SPR-028, FR-REL-025). |
 
 Reasons, in order of precedence:
@@ -349,7 +443,7 @@ Reasons, in order of precedence:
 | 3, assign | `SPR_KIND_NOT_ALLOWED` / `REL_KIND_NOT_ALLOWED` | FR-SPR-011 / FR-REL-007 | not already in the target, and of a kind that cannot join it |
 | 4, assign | `SPR_ASSIGNMENT_FROZEN` / `REL_ASSIGNMENT_FROZEN` | FR-SPR-020 / FR-REL-015 | not already in the target, and the target is closed / released, or its current Sprint / Release is |
 | 3, unassign | `SPR_NOT_ASSIGNED` / `REL_NOT_ASSIGNED` | FR-SPR-026 / FR-REL-023 | not assigned to `{id}` |
-| 4, unassign | `SPR_ASSIGNMENT_FROZEN` / `REL_ASSIGNMENT_FROZEN` | FR-SPR-020 / FR-REL-015 | `{id}` is closed / released |
+| 4, unassign | `SPR_ASSIGNMENT_FROZEN` / `REL_ASSIGNMENT_FROZEN` | FR-SPR-020 / FR-REL-015 | `{id}` is closed / released; the entry's `closed_sprint` / `released_release` is then `{id}` |
 
 An item already in the target of an assign is accepted unchanged whatever the target's state (FR-SPR-025, FR-REL-022). Bulk assignment is offered by the WEB API and the CLI only; the WEBSITE route map has no bulk route (U, 2026-12-07).
 
@@ -481,7 +575,7 @@ Level and role: **R**, **W** and the roles as in the [resource map](#resource-ma
 | `/projects/{p}` | GET / PATCH (`desc`) | page: the Overview, project with `desc` and the Work Item tree (`WorkItemTree`, [architecture.md](architecture.md#overview-work-item-tree)) / fragment | R / W `owner` | FR-PRJ-010, FR-VIEW-019…027 |
 | `/projects/{p}/edit` | GET | fragment: `desc` form | W `owner` | FR-PRJ-010 |
 | `/projects/{p}/members` | GET / POST (`user`, `role`) | page: members, add form, search / fragment: member row | R / W `owner` | FR-ACC-001, FR-ACC-009, FR-ACC-018 |
-| `/projects/{p}/members/{user_id}` | PATCH (`role`) / DELETE | fragment: member row / empty (U, 2026-12-01) | W `owner` | FR-ACC-009, FR-ACC-014 |
+| `/projects/{p}/members/{user_id}` | PATCH (`role`) / DELETE; `{user_id}` the user `id` only ([Member designation](#member-designation)) | fragment: member row / empty (U, 2026-12-01) | W `owner` | FR-ACC-009, FR-ACC-014 |
 | `/projects/{p}/user-search` | GET (`q`) | fragment: `UserSearchResult` | R `owner` | FR-ACC-019, FR-ACC-020 |
 | `/projects/{p}/workitems` | GET (`sprint`, `release`, `parent`, `after`, `limit`, `order`) / POST | page: list and filters / fragment: row | R / W | FR-VIEW-002, FR-VIEW-006, FR-WI-002…005 |
 | `/projects/{p}/workitems/new` | GET | fragment: create form | W | FR-WI-002…005 |
@@ -518,7 +612,7 @@ Level and role: **R**, **W** and the roles as in the [resource map](#resource-ma
 | `/projects/{p}/gantt` | GET (`sprint`, `release`) | page: `GanttView` | R | FR-VIEW-003…018 |
 | `/projects/{p}/audit` | GET (`after`, `limit`, `order`) | page: `ResultPage<AuditEntryView<ProjectAuditEntity>, AuditEntryId>` with "Load more" and the order switch (`order=asc` / `order=desc`); each entry with its changes ([architecture.md](architecture.md#date-times-and-audit-changes)) | R | FR-AUD-010, FR-AUD-012, FR-AUD-017 |
 | `/users/{id}` | GET | fragment: `UserCard` | S | FR-IDN-021, FR-IDN-030 (the read of FR-AUTH-027) |
-| `/users/{id}/photo` | GET | `image/webp`, or 404 without a photo | S | FR-IDN-006 ([architecture.md](architecture.md#user-photo-storage)). `/api/v1/users/{id}/photo` ignores cookies ([Authentication](#authentication)). |
+| `/users/{id}/photo` | GET | `image/webp`, or, on `IDN_NO_PHOTO`, 404 with an empty body, never the error page (an `<img>` source) | S | FR-IDN-006 ([architecture.md](architecture.md#user-photo-storage)). `/api/v1/users/{id}/photo` ignores cookies ([Authentication](#authentication)). |
 | `/profile` | GET / PATCH (`name`, `email`, `displayname`) | page: own `ProfileView` / fragment | S | FR-IDN-006…008, FR-IDN-022 |
 | `/profile/edit` | GET | fragment: profile form | S | FR-IDN-007 |
 | `/profile/photo` | PUT (`multipart/form-data`), DELETE | fragment: photo | S | FR-IDN-006, FR-IDN-007 |
@@ -638,5 +732,6 @@ Checked against the DDL of [database-schema.md](database-schema.md) and the NFR-
 | Sessions of a user (deactivation) | `ix_sessions_user` | Covered (new with `sessions`) |
 | Expired sessions (hourly purge) | `ix_sessions_lastseen`, `ix_sessions_created`, one `DELETE` each | Covered (new) |
 | User search | Scan of `users` | Adequate ([above](#user-search)) |
+| Active users by `email` ([Member designation](#member-designation)) | Scan of `users`; no index on `email` | Adequate: as the user search (≥ 500 rows at NFR-PERF-001), owners only. No index added. |
 
 No index was added to the project schema. The `DATETIME(3)` migration widens the keys that contain `closeddt` or `createddt` ([database-schema.md](database-schema.md#project-migration-2-ms_dates_audit_changes)).

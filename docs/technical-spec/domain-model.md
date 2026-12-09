@@ -1,7 +1,7 @@
 ---
 title: Domain model
 status: draft
-last-reviewed: 2026-12-07
+last-reviewed: 2026-12-09
 related: [layered-architecture.md, database-schema.md, data-integrity-and-concurrency.md, security.md, web-api.md, ../functional-spec/work-items.md, ../functional-spec/audit-log.md, ../functional-spec/glossary.md]
 ---
 
@@ -246,7 +246,7 @@ pub struct Sprint {
 | At most one active Sprint | BR-SPR-001, FR-SPR-008 | D (`active_marker`) |
 | Closes only when all assigned WIs are closed | FR-SPR-009 | S |
 | Closed means fully frozen and not deletable | FR-SPR-022, FR-SPR-023 | T (edit methods refuse a closed Sprint), S (deletion) |
-| Not deletable while WIs are assigned | FR-SPR-021 | D (FK RESTRICT) |
+| Not deletable while WIs are assigned | FR-SPR-021 | S (locking read, [data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#rule-enforcement)), D (FK RESTRICT) as safety net |
 
 ### Release
 
@@ -272,7 +272,7 @@ pub struct Release {
 | Release only when all assigned WIs are closed | FR-REL-005 | S |
 | `releaseddt` ≤ current UTC date | FR-REL-018 | S (a CHECK cannot use the current date) |
 | A released Release is frozen, not deletable and not un-releasable | FR-REL-014, FR-REL-019, FR-REL-020 | T (edit methods and `release` refuse a released Release; no method clears `releaseddt`), S (deletion) |
-| Not deletable while WIs are assigned | FR-REL-016 | D (FK RESTRICT) |
+| Not deletable while WIs are assigned | FR-REL-016 | S (locking read), D (FK RESTRICT) as safety net |
 
 ### Board (aggregate with columns)
 

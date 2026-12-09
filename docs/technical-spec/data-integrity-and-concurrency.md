@@ -1,8 +1,8 @@
 ---
 title: Data integrity and concurrency
 status: draft
-last-reviewed: 2026-12-07
-related: [database-schema.md, domain-model.md, architecture.md, security.md, web-api.md, open-questions.md, ../functional-spec/closing-rules.md, ../functional-spec/kanban-boards.md, ../functional-spec/audit-log.md, ../functional-spec/sprints.md, ../functional-spec/releases.md]
+last-reviewed: 2026-12-09
+related: [database-schema.md, domain-model.md, architecture.md, security.md, web-api.md, open-questions.md, ../functional-spec/closing-rules.md, ../functional-spec/kanban-boards.md, ../functional-spec/audit-log.md, ../functional-spec/sprints.md, ../functional-spec/releases.md, ../functional-spec/actors-and-roles.md, ../functional-spec/work-items.md]
 ---
 
 # Data integrity and concurrency
@@ -46,26 +46,27 @@ Every write to a project re-checks the caller's permission in the write's own tr
 
 | Rule | Enforced by | Locks taken (L1–L3) |
 |------|-------------|---------------------|
-| BR-CLS-001 / FR-CLS-001: no close with open children | App | X on the WI. S on its children via `ix_work_items_parent` (`parent_id = ? AND closeddt IS NULL`). |
+| BR-CLS-001: no close with open children (refused under FR-CLS-001) | App | X on the WI. S on its children via `ix_work_items_parent` (`parent_id = ? AND closeddt IS NULL`); the ids read are the refusal's `open_children` ([web-api.md](web-api.md#errors)). |
 | BR-CLS-002: no close while blocked by an open Issue | App | X on the WI. S on each `blockings` row and its blocking Issue, in join order (`blockings` → `work_items`). (U, 2026-12-02) |
-| FR-CLS-002: no create or reopen under a closed parent | App | Create: S on the Sprint/Release, then S on the parent. Reopen: X on the WI, then S on the parent. (U, 2026-12-02) |
+| FR-CLS-002: no create or reopen under a closed parent | App | Create: S on the Sprint/Release, then S on the parent. Reopen: X on the WI, then S on the parent. (U, 2026-12-02) The parent's id read is the refusal's `parent` ([web-api.md](web-api.md#errors)). |
 | FR-CLS-003: no create or reopen of an Issue blocking a closed WI | App | X on the Issue; S on its `blockings` rows; S on the blocked WIs, ascending. (U, 2026-12-02) |
 | FR-CLS-004: no link from an open Issue to a closed WI | App | S on the Issue and on the blocked WI. |
-| FR-CLS-005: no parent set to a closed WI | App | X on the child. S on the new parent. |
-| FR-CLS-006 / FR-WI-024: no reopen or delete in a closed Sprint or released Release | App | S on the WI's Sprint and Release, then X on the WI. (U, 2026-12-02) |
+| FR-CLS-005: no parent set to a closed WI | App | X on the child. S on the new parent, whose id is the refusal's `parent`. |
+| FR-CLS-006 / FR-WI-024: no reopen or delete in a closed Sprint or released Release | App | S on the WI's Sprint and Release, then X on the WI. (U, 2026-12-02) The ids of the closed Sprint and the released Release read are the refusal's `closed_sprint` and `released_release`. |
 | FR-WI-023: no blocking cycle | App: `WITH RECURSIVE` over `blockings` from the blocked id, looking for the blocker | X on `project_settings` (id 1), the per-project serialisation point for link insertion. Two concurrent inserts (A→B, B→A) would otherwise both pass. |
 | BR-WI-014/015/016, FR-WI-016 | App (type check, refusal code per [web-api.md](web-api.md#business-rule-codes)); Decl. (composite FK + CHECK) as safety net ([layered-architecture.md](layered-architecture.md#decisions) LA22) | none beyond the implicit FK check |
 | FR-SPR-011, FR-REL-007 | App (type check, refusal code per [web-api.md](web-api.md#business-rule-codes)); Decl. (CHECK) as safety net (LA22) | none |
-| FR-SPR-008 / BR-SPR-001 | Decl. (`uq_sprints_one_active`) | none. A duplicate-key error maps to refusal. |
+| FR-SPR-008 / BR-SPR-001 | App, with Decl. (`uq_sprints_one_active`) as safety net | Activation: an S locking read of `sprints` through `uq_sprints_one_active` (`active_marker = 1`), then X on the Sprint to activate. A match is refused with `SPR_ALREADY_ACTIVE` and its id as `active_sprint` (FR-SPR-008). With no match the read locks the gap [S95], so a concurrent activation's insert into the index waits (MySQL documentation [S96]; not confirmed in the MariaDB documentation, TOQ-055); two such activations deadlock and L4 retries one, which then finds the other active. The read through the index before the X on the target is an exception to the by-primary-key order within `sprints` (L3), resolved by L4. The 1062 path stays as safety net ([web-api.md](web-api.md#constraint-refusal-details)). (P, 2026-12-09) |
 | FR-SPR-007: state transitions | App | X on the Sprint. |
 | FR-SPR-009 / BR-SPR-002: close only when all assigned WIs are closed | App | X on the Sprint. S on assigned open WIs (`ix_work_items_sprint`). |
-| FR-SPR-020 / FR-REL-015: frozen assignments | App | S on the Sprint and Release (source and target, ascending), then X on the WI. (U, 2026-12-02) |
+| FR-SPR-020 / FR-REL-015: frozen assignments | App | S on the Sprint and Release (source and target, ascending), then X on the WI. (U, 2026-12-02) The source's id, when it is the closed Sprint or released Release, is the refusal's `closed_sprint` or `released_release`. |
 | FR-SPR-022 / FR-REL-019: frozen fields | App | X on the Sprint/Release. |
-| FR-SPR-021 / FR-REL-016: no delete with assignments | Decl. (FK RESTRICT) | none |
+| FR-SPR-021 / FR-REL-016: no delete with assignments | App, with Decl. (FK RESTRICT) as safety net | X on the Sprint/Release, the lock its FR-SPR-023 / FR-REL-020 check already takes; then an S locking read of every WI assigned to it, open and closed: `IReadRepository::list_locked` with `WorkItemFilter { sprint }` / `{ release }` ([layered-architecture.md](layered-architecture.md#repository-catalogue)), through `ix_work_items_sprint` / `ix_work_items_release`. The ids read are the refusal's `assigned_items`. Every assignment of a WI to the Sprint/Release, a creation included, holds S on that row (FR-SPR-020 / FR-REL-015 above, FR-CLS-002), so it serialises with the X and the set read is exact. The 1451 path stays as safety net ([web-api.md](web-api.md#constraint-refusal-details)). (P, 2026-12-09) |
 | FR-SPR-023 / FR-REL-020: no delete when closed/released | App | X on the Sprint/Release. |
 | FR-REL-005 / BR-REL-001: release only when all assigned WIs are closed | App | X on the Release. S on assigned open WIs. |
 | FR-REL-014 / FR-REL-018: no un-release; `releaseddt` ≤ `UTC_DATE` | App | X on the Release. |
 | FR-TAG-006/007, FR-KBN-020, FR-KBN-002 (at most one each) | Decl. (PK/UNIQUE) | none |
+| FR-ACC-025 / FR-ACC-002: no add of a user who already holds a role | App, with Decl. (`uq_project_roles`) as safety net | The add's locks (X on the `projects` row, which serialises every membership change of the project; S on the acting and target `users` rows), then, after the permission check and the FR-ACC-023 and FR-ACC-022 checks, an S locking read of `project_roles` through `uq_project_roles` (`project_id`, `user_id`) before the insert (L3: `users` → `project_roles`). A row found is refused with `ACC_ALREADY_MEMBER` and its `role` as `current_role`; none locks the gap, which the add's own insert may fill [S95]. The 1062 path stays as safety net ([web-api.md](web-api.md#constraint-refusal-details)). (P, 2026-12-09) |
 | FR-ACC-014: last owner | App | X on the `projects` row (serialises all membership changes of the project). |
 | FR-IDN-018: no deactivation of a last owner | App | A plain read of the user's owner roles only chooses the `projects` rows to lock: X on each, ascending `id`. X on the user. Then, after those locks, an X locking read of the user's `project_roles` rows (L7; X because they are deleted, L3); the rule is checked on the owner roles of that set, with S on each such project's `project_roles` rows. An owner role on a project not locked above (the user became its owner meanwhile) makes the transaction re-run (L4), which locks it in L3 order. (Re-read and re-run: U, 2026-12-02) |
 | FR-ACC-016 / FR-IDN-020: last active administrator | App | X on every `users` row: the `is_admin = 1` read has no index and locks every row and gap [S95, S96]. (U, 2026-12-02) |
@@ -83,7 +84,7 @@ Insertions under a parent, Sprint or Release take S on that row. A close or stat
 
 Requirements: FR-WI-020, FR-WI-021, FR-WI-024, FR-AUD-014. One transaction:
 
-1. S on every board and column; S on the WI's Sprint and Release; X on the WI (L3; U, 2026-12-02). Refuse if the Sprint or Release is frozen (FR-WI-024).
+1. S on every board and column; S on the WI's Sprint and Release; X on the WI (L3; U, 2026-12-02). Refuse if the Sprint or Release is frozen (FR-WI-024), naming both as `closed_sprint` and `released_release` ([web-api.md](web-api.md#errors)).
 2. Read, with locks, for the audit, through the generic `IReadRepository::list_locked(tx, scope, filter, mode)` ([layered-architecture.md](layered-architecture.md#capability-traits) R5): every child, open and closed (`IWorkItemRepository`, `WorkItemFilter { parent }`); the comments (`ICommentRepository`, `CommentFilter { work_item }`); the blocking links in both directions (`IBlockingRepository`, `BlockingFilter { involving }`), whose other end gives each counterpart. (U, 2026-11-30)
 3. `UPDATE work_items SET parent_id = NULL, parent_kind = NULL WHERE parent_id = ?`. This step is required: the parent FK is `ON DELETE RESTRICT` ([database-schema.md](database-schema.md#project-database-planner_project)).
 4. `DELETE` the WI. FK cascades remove its comments, blocking links, tag assignments and board cards.
