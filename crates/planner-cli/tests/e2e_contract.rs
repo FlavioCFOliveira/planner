@@ -400,8 +400,8 @@ mod local {
         let d = detail(&["wi", "nosuchverb"]);
         assert!(
             d.contains(
-                "; valid subcommands of wi: list, show, create, update, delete, close, reopen, \
-                 tag, untag, block, unblock; see planner wi --help"
+                "; valid subcommands of wi: list, show, create, update, assign, unassign, \
+                 delete, close, reopen, tag, untag, block, unblock; see planner wi --help"
             ),
             "{d}"
         );

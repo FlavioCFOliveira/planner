@@ -12,8 +12,8 @@ use clap::{Args, ValueEnum};
 use serde::Serialize;
 
 use crate::client::ApiRequest;
-use crate::cmd::designators::{self, PageLimit};
-use crate::output::{CliError, ErrorCode};
+use crate::cmd::designators::{self, PageLimit, UserArg};
+use crate::output::{CliError, DetailRewrite, DetailText, ErrorCode};
 
 /// `--project <name>`: the project the command acts in (web-api.md W6).
 #[derive(Debug, Args)]
@@ -97,6 +97,64 @@ impl FilterArgs {
         request
             .query_opt("sprint", self.sprint)
             .query_opt("release", self.release)
+    }
+}
+
+/// The help of every assignee argument (cli.md, Assignee arguments, C23).
+pub const ASSIGNEE_HELP: &str = "The user: user id (digits only; planner member list --project \
+                                 <NAME> lists the members with their user ids) or the user's \
+                                 e-mail address, compared ignoring letter case among active \
+                                 users; no match is NOT_FOUND (exit 5), several are \
+                                 ACC_USER_AMBIGUOUS with matching_users (exit 6).";
+
+/// The assignee filter of `wi list`, `board show` and `board cards` (FR-VIEW-034, FR-KBN-032;
+/// cli.md, Assignee arguments, C23): `--assignee <USER>` or `--no-assignee`, never both.
+#[derive(Debug, Args)]
+pub struct AssigneeFilterArgs {
+    /// Only Work Items assigned to this user, whatever the user's current role or state
+    /// (former members included): user id (digits only; planner member list --project <NAME>
+    /// lists the members with their user ids) or the user's e-mail address, compared ignoring
+    /// letter case among active users; an unknown user id is `NOT_FOUND` with `user_id` (exit 5).
+    #[arg(
+        long,
+        value_name = "USER",
+        value_parser = designators::assignee_user,
+        conflicts_with = "no_assignee"
+    )]
+    pub assignee: Option<UserArg>,
+    /// Only Work Items with no assignee.
+    #[arg(long)]
+    pub no_assignee: bool,
+}
+
+impl AssigneeFilterArgs {
+    /// Adds `assignee` (a user id as is, an e-mail address percent-encoded) or
+    /// `no_assignee=true` to `request` when given.
+    #[must_use]
+    pub fn apply(&self, request: ApiRequest) -> ApiRequest {
+        let request = request.query_opt("assignee", self.assignee.as_ref().map(UserArg::segment));
+        if self.no_assignee {
+            request.query("no_assignee", "true")
+        } else {
+            request
+        }
+    }
+}
+
+/// The `detail` of FR-CLI-019 for an assignee argument whose value `value`, not a user id, is
+/// the `email` of no active user, in `project` (cli.md, Assignee arguments): it states both
+/// readings and names `planner member list`, which lists the project's members with their user
+/// ids (FR-CLI-019, FR-ACC-027).
+#[must_use]
+pub fn assignee_not_found_rewrite(project: &str, value: &str) -> DetailRewrite {
+    DetailRewrite {
+        status: 404,
+        requirement: "FR-CLI-019",
+        detail: DetailText::Replace(format!(
+            "'{value}' is not a user id (a user id is digits only) and no active user has it as \
+             e-mail address; designate the user by user id or e-mail address: run planner \
+             member list --project {project} to list the project's members with their user ids."
+        )),
     }
 }
 

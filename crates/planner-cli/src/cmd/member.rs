@@ -17,7 +17,11 @@ use crate::schema::{Meta, Sends};
 /// `planner member <verb>`.
 #[derive(Debug, Subcommand)]
 pub enum MemberCommand {
-    /// List the project's members and their roles (a page).
+    /// List the project's members with their e-mail addresses and roles (a page; every role).
+    ///
+    /// Each item is {user: {id, display}, email, role}, email null when the user has none
+    /// (FR-ACC-027). The user ids are what `wi assign --user` and the --assignee arguments take
+    /// (an e-mail address works too); only owner and member can be assigned (FR-WI-030).
     List(ListArgs),
     /// Search active users (members included), by name, display name or e-mail (role owner).
     ///

@@ -1,15 +1,16 @@
 //! `wi`: Work Item commands (FR-WI-*, FR-CLS-*, FR-TAG-005, FR-TAG-006, FR-VIEW-002,
-//! FR-VIEW-006, FR-VIEW-028…033, FR-CLI-001).
+//! FR-VIEW-006, FR-VIEW-028…034, FR-CLI-001). The assignee arguments take a user id or an
+//! `email`, which the server resolves (cli.md, Assignee arguments, C23; FR-CLI-018…020).
 
 use std::path::PathBuf;
 
 use clap::{Args, Subcommand, ValueEnum};
-use planner_api_types::dto::{WorkItemCreateRequest, WorkItemPatchRequest};
+use planner_api_types::dto::{MemberUser, WorkItemCreateRequest, WorkItemPatchRequest};
 
 use crate::client::ApiRequest;
 use crate::cmd::Context;
-use crate::cmd::args::{self, PageArgs, ProjectArg};
-use crate::cmd::designators::{self, TagArg};
+use crate::cmd::args::{self, AssigneeFilterArgs, PageArgs, ProjectArg};
+use crate::cmd::designators::{self, TagArg, UserArg};
 use crate::exit::Exit;
 use crate::output::{CliError, ErrorCode};
 use crate::schema::{Meta, Sends};
@@ -19,15 +20,33 @@ use crate::schema::{Meta, Sends};
 pub enum WiCommand {
     /// List Work Items by id (a page), optionally filtered.
     ///
-    /// Filters: Sprint, Release, parent, kind, title text and open or closed state; the given
-    /// filters combine with AND (FR-VIEW-033).
+    /// Filters: Sprint, Release, parent, kind, title text, open or closed state, and assignee
+    /// (--assignee <USER> or --no-assignee); the given filters combine with AND (FR-VIEW-033,
+    /// FR-VIEW-034). Each Work Item carries `assignee`: {id, display} or null.
     List(ListArgs),
     /// Show a Work Item with its tags and blocking links.
     Show(IdArgs),
-    /// Create a Work Item.
+    /// Create a Work Item, optionally assigned to a user (--assignee).
     Create(CreateArgs),
     /// Change a Work Item's fields; omitted fields are unchanged.
+    ///
+    /// The assignee is not changed here: use `wi assign` and `wi unassign`.
     Update(UpdateArgs),
+    /// Assign a Work Item to a user, replacing any current assignee; prints the Work Item.
+    ///
+    /// --user is the user id or the user's e-mail address. Only a user who holds the owner or
+    /// member role in the project can be assigned: a viewer, a non-member, a deactivated user
+    /// or an administrator without a role is `WI_ASSIGNEE_INELIGIBLE` with `user_id` (exit 6,
+    /// FR-WI-030); a user id that is no user's is `NOT_FOUND` with requirement FR-WI-031 and
+    /// `user_id` (exit 5). Assigning the current assignee again changes nothing. Allowed for
+    /// any kind, open or closed, and in a closed Sprint or a released Release (FR-WI-035).
+    /// Needs the owner or member role (FR-WI-029).
+    Assign(AssignArgs),
+    /// Remove the assignee of a Work Item; prints the Work Item.
+    ///
+    /// A Work Item without assignee is left unchanged (FR-WI-034). Needs the owner or member
+    /// role (FR-WI-029).
+    Unassign(IdArgs),
     /// Delete a Work Item, its comments, links and tag assignments.
     ///
     /// Refused with `WI_DELETE_FROZEN` while it is in a closed Sprint or a released Release
@@ -153,7 +172,26 @@ pub struct ListArgs {
     #[arg(long, value_enum)]
     state: Option<State>,
     #[command(flatten)]
+    assignee: AssigneeFilterArgs,
+    #[command(flatten)]
     page: PageArgs,
+}
+
+/// `wi assign`.
+#[derive(Debug, Args)]
+pub struct AssignArgs {
+    #[command(flatten)]
+    project: ProjectArg,
+    /// Work Item id.
+    #[arg(value_parser = designators::work_item_id)]
+    id: u32,
+    #[arg(
+        long,
+        value_name = "USER",
+        value_parser = designators::assignee_user,
+        help = args::ASSIGNEE_HELP
+    )]
+    user: UserArg,
 }
 
 /// A command on one Work Item.
@@ -218,6 +256,12 @@ pub struct CreateArgs {
     /// Release id to assign it to.
     #[arg(long, value_name = "ID", value_parser = designators::release_id)]
     release: Option<u16>,
+    /// The assignee, who must hold the owner or member role in the project (else
+    /// `WI_ASSIGNEE_INELIGIBLE`, exit 6): user id (digits only; planner member list --project
+    /// <NAME> lists the members with their user ids) or the user's e-mail address, compared
+    /// ignoring letter case among active users. Omitted: no assignee.
+    #[arg(long, value_name = "USER", value_parser = designators::assignee_user)]
+    assignee: Option<UserArg>,
 }
 
 /// The optional description of `wi update`: inline or from a file.
@@ -334,8 +378,9 @@ pub const META: &[Meta] = &[
         sends: Sends::Get,
         // A --after cursor beyond 16777215, the range of a Work Item id, is refused (field
         // after, W3; database-schema.md D2); --kind and --state are value enums checked before
-        // sending, so their MALFORMED cannot happen.
-        codes: &["VALIDATION_FAILED"],
+        // sending, so their MALFORMED cannot happen, nor can the MALFORMED of an empty
+        // --assignee, refused locally (C23).
+        codes: &["ACC_USER_AMBIGUOUS", "VALIDATION_FAILED"],
         field_codes: &["OUT_OF_RANGE"],
     },
     Meta {
@@ -359,6 +404,8 @@ pub const META: &[Meta] = &[
             "REFERENCE_NOT_FOUND",
             "ID_SPACE_EXHAUSTED",
             POSITION,
+            "WI_ASSIGNEE_INELIGIBLE",
+            "ACC_USER_AMBIGUOUS",
             "VALIDATION_FAILED",
         ],
         field_codes: &["REQUIRED", "TOO_LONG", "MALFORMED"],
@@ -379,6 +426,20 @@ pub const META: &[Meta] = &[
             "VALIDATION_FAILED",
         ],
         field_codes: &["REQUIRED", "TOO_LONG", "MALFORMED"],
+    },
+    Meta {
+        verb: "assign",
+        output: "WorkItemDetail",
+        sends: Sends::WriteBody,
+        codes: &["WI_ASSIGNEE_INELIGIBLE", "ACC_USER_AMBIGUOUS"],
+        field_codes: &[],
+    },
+    Meta {
+        verb: "unassign",
+        output: "WorkItemDetail",
+        sends: Sends::WriteBody,
+        codes: &[],
+        field_codes: &[],
     },
     Meta {
         verb: "delete",
@@ -448,8 +509,19 @@ pub const META: &[Meta] = &[
     },
 ];
 
-/// Runs a `wi` command; a tag given by its written form is resolved first (C17).
+/// Runs a `wi` command; a tag given by its written form is resolved first (C17). A 404 of
+/// FR-CLI-019 for an assignee argument given as an e-mail address gets a `detail` naming
+/// `planner member list` (cli.md, Assignee arguments).
 pub fn run(command: WiCommand, ctx: &Context) -> Result<Exit, CliError> {
+    let assignee = match &command {
+        WiCommand::List(a) => Some((&a.project, a.assignee.assignee.as_ref())),
+        WiCommand::Create(a) => Some((&a.project, a.assignee.as_ref())),
+        WiCommand::Assign(a) => Some((&a.project, Some(&a.user))),
+        _ => None,
+    };
+    if let Some((project, Some(UserArg::Email(value)))) = assignee {
+        ctx.rewrite_failure_detail(args::assignee_not_found_rewrite(&project.project, value));
+    }
     let tags = match &command {
         WiCommand::Tag(a) | WiCommand::Untag(a) => {
             match ctx.resolve_tags(&a.project.project, std::slice::from_ref(&a.tag))? {
@@ -476,9 +548,11 @@ pub(super) fn request(command: WiCommand, tags: &[u16]) -> Result<ApiRequest, Cl
                 |request, kind| request.query("kind", kind.as_str()),
             );
             a.page.apply(
-                request
-                    .query_opt("title", a.title)
-                    .query_opt("state", a.state.map(State::as_str)),
+                a.assignee.apply(
+                    request
+                        .query_opt("title", a.title)
+                        .query_opt("state", a.state.map(State::as_str)),
+                ),
             )
         }
         WiCommand::Show(a) => ApiRequest::get(&item(&a.project, a.id)),
@@ -493,7 +567,7 @@ pub(super) fn request(command: WiCommand, tags: &[u16]) -> Result<ApiRequest, Cl
                 starteddt: a.starteddt,
                 sprint: a.sprint,
                 release: a.release,
-                assignee: None,
+                assignee: a.assignee.map(member_user),
             };
             ApiRequest::post(&["projects", &a.project.project, "workitems"])
                 .json(args::body(&body)?)
@@ -513,6 +587,20 @@ pub(super) fn request(command: WiCommand, tags: &[u16]) -> Result<ApiRequest, Cl
             };
             ApiRequest::patch(&item(&a.project, a.id)).json(args::body(&body)?)
         }
+        WiCommand::Assign(a) => {
+            let body = WorkItemPatchRequest {
+                assignee: Some(Some(member_user(a.user))),
+                ..WorkItemPatchRequest::default()
+            };
+            ApiRequest::patch(&item(&a.project, a.id)).json(args::body(&body)?)
+        }
+        WiCommand::Unassign(a) => {
+            let body = WorkItemPatchRequest {
+                assignee: Some(None),
+                ..WorkItemPatchRequest::default()
+            };
+            ApiRequest::patch(&item(&a.project, a.id)).json(args::body(&body)?)
+        }
         WiCommand::Delete(a) => ApiRequest::delete(&item(&a.project, a.id)),
         WiCommand::Close(a) => ApiRequest::post(&action(&a.project, a.id, "close")),
         WiCommand::Reopen(a) => ApiRequest::post(&action(&a.project, a.id, "reopen")),
@@ -523,6 +611,15 @@ pub(super) fn request(command: WiCommand, tags: &[u16]) -> Result<ApiRequest, Cl
             ApiRequest::delete(&link(&a.project, a.issue_id, "blocks", a.blocked))
         }
     })
+}
+
+/// An assignee argument as the body member: a JSON number for a user id, a JSON string for an
+/// `email` (cli.md, Assignee arguments).
+fn member_user(user: UserArg) -> MemberUser {
+    match user {
+        UserArg::Id(id) => MemberUser::Id(id),
+        UserArg::Email(email) => MemberUser::Email(email),
+    }
 }
 
 /// The one resolved tag id of `wi tag` or `wi untag`.

@@ -193,8 +193,9 @@ pub fn tag(value: &str) -> Result<TagArg, String> {
     }
 }
 
-/// `--user` of `member add`, `set-role` and `remove` (C18, FR-CLI-018): only the digits
-/// `0`–`9` are a user id; any other value is an `email`, which the server resolves.
+/// `--user` of `member add`, `set-role` and `remove` (C18), and the assignee arguments (C23)
+/// (FR-CLI-018): only the digits `0`–`9` are a user id; any other value is an `email`, which
+/// the server resolves.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UserArg {
     /// A user id.
@@ -230,6 +231,31 @@ pub fn member_user(value: &str) -> Result<UserArg, String> {
             value,
             "a user id (or the user's e-mail address)",
             "planner member search --project <NAME> --q <TEXT>",
+        )
+        .map(UserArg::Id)
+    } else {
+        Ok(UserArg::Email(value.to_owned()))
+    }
+}
+
+/// Parses an assignee argument: `wi assign --user`, `wi create --assignee` and the
+/// `--assignee` filter of `wi list`, `board show` and `board cards` (cli.md, Assignee arguments,
+/// C23): as [`member_user`], digits beyond an unsigned 32-bit integer and an empty value being
+/// usage failures (FR-CLI-018); the messages name `planner member list`, which lists the
+/// project's members with their user ids (FR-ACC-027).
+pub fn assignee_user(value: &str) -> Result<UserArg, String> {
+    if value.is_empty() {
+        return Err(
+            "expected a user id (digits only) or the user's e-mail address, not an empty \
+             value; planner member list --project <NAME> lists the members with their user ids"
+                .to_owned(),
+        );
+    }
+    if value.bytes().all(|b| b.is_ascii_digit()) {
+        parse_id(
+            value,
+            "a user id (or the user's e-mail address)",
+            "planner member list --project <NAME>",
         )
         .map(UserArg::Id)
     } else {
