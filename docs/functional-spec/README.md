@@ -91,4 +91,4 @@ Field names of data structures (for example `planstart`, `closeddt`) are written
 
 ## Status
 
-All files are `draft`. No open question is pending; open questions, when raised, are listed in [open-questions.md](open-questions.md).
+All files are `draft`. One open question is pending (OQ-120); open questions are listed in [open-questions.md](open-questions.md).

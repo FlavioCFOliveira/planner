@@ -13,7 +13,11 @@ Each item is a gap or ambiguity that is not resolved; nothing here is a decision
 
 ## Open items
 
-None.
+### OQ-120: ID token algorithms accepted when the Identity Provider's endpoints come from OpenID Connect Discovery
+
+Context: on 2026-12-09 the user decided the ID token signing algorithms accepted when the system is configured with the Identity Provider's endpoints explicitly ([users-and-identity.md](users-and-identity.md), FR-IDN-024). The specification states nothing for the other configuration, in which the endpoints are obtained through OpenID Connect Discovery and the Identity Provider advertises the algorithms it uses in its `id_token_signing_alg_values_supported` metadata. Nothing has been written into the specification for this case.
+
+1. Algorithms accepted under Discovery (FR-IDN-024). a) (Recommended) Accept the algorithms that the Identity Provider advertises in `id_token_signing_alg_values_supported` and that belong to the asymmetric set of FR-IDN-024 (RS256, RS384, RS512, PS256, PS384, PS512, ES256, ES384, EdDSA); refuse a symmetric algorithm and `none` even when advertised, as in the explicit configuration. b) Accept every algorithm of the asymmetric set of FR-IDN-024, whatever the Identity Provider advertises. c) Accept every algorithm the Identity Provider advertises, including a symmetric algorithm, and refuse only `none`.
 
 ## Resolved on 2026-12-09
 

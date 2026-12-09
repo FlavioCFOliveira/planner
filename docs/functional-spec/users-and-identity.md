@@ -1,7 +1,7 @@
 ---
 title: Users and identity
 status: draft
-last-reviewed: 2026-12-08
+last-reviewed: 2026-12-09
 related: [actors-and-roles.md, cli-authentication.md, multi-project.md, cli.md, overview.md]
 ---
 
@@ -16,7 +16,7 @@ planner delegates registration and login to an external Identity Provider and ke
 ### Delegated authentication
 
 - FR-IDN-001: The system SHALL delegate user registration and login to an external Identity Provider using OpenID Connect (OIDC).
-- FR-IDN-024: The system SHALL work with any Identity Provider that complies with the OpenID Connect standard. No specific Identity Provider vendor SHALL be required.
+- FR-IDN-024: The system SHALL work with any Identity Provider that complies with the OpenID Connect standard. No specific Identity Provider vendor SHALL be required. WHERE the system is configured with the Identity Provider's endpoints explicitly, instead of obtaining them through OpenID Connect Discovery, the system SHALL accept an ID token signed with any of the asymmetric algorithms RS256, RS384, RS512, PS256, PS384, PS512, ES256, ES384 and EdDSA, verified with the keys of the JSON Web Key Set (JWKS) configured for the Identity Provider, and SHALL refuse an ID token signed with a symmetric algorithm (HS256, HS384 or HS512) or with the algorithm `none`. Amended by the user's decision of 2026-12-09; the algorithms accepted when the endpoints are obtained through OpenID Connect Discovery are not yet specified (see [open-questions.md](open-questions.md), OQ-120).
 - FR-IDN-002: The system SHALL NOT perform user registration or login itself.
 
 ### User profile
@@ -77,6 +77,7 @@ User profile:
 - Given a deactivated user, when they try to log in to the WEBSITE, then login is refused.
 - Given a reactivated user who previously held the `member` role in a project, when they log in, then they hold no role in that project.
 - Given a user whose `name` was copied from the IdP, when the name is edited in planner, then the IdP is not changed.
+- Given the system configured with the Identity Provider's endpoints explicitly, when a user logs in and the Identity Provider returns an ID token signed with ES256 by a key of the configured JWKS, then the ID token is accepted; when the ID token is signed with HS256 or with the algorithm `none`, then the login is refused (FR-IDN-024).
 - Given a person who has never logged in, then no profile exists for them; when they log in successfully for the first time, then their profile is created with a new user `id` distinct from their IdP user id.
 - Given an active user with user `id` 7 and `email` `ana@example.com`, when an AI agent reads the user's name to display through the CLI (FR-AUTH-027) with the argument `ana@example.com`, then the command fails and returns nothing about user `id` 7; with the argument `7`, it returns the user's name to display (FR-IDN-026).
 - Given an `owner` who searches users through the CLI (FR-ACC-019), then each user in the result is designated by the user `id`, and no IdP user id appears in the response.
