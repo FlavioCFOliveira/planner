@@ -16,18 +16,22 @@ What planner does is defined in the [functional specification](docs/functional-s
 
 ## Local environment
 
-[`dev/compose.yaml`](dev/compose.yaml) runs MariaDB 11.8 (with [`deploy/mariadb/planner.cnf`](deploy/mariadb/planner.cnf)) and Keycloak 26.8.2 (with the realm [`dev/keycloak/planner-realm.json`](dev/keycloak/planner-realm.json)).
+[`dev/compose.yaml`](dev/compose.yaml) runs MariaDB 11.8 (with [`deploy/mariadb/planner.cnf`](deploy/mariadb/planner.cnf)) and the resoc identity provider 0.2.0: its FRONTEND (the OIDC provider) and BACKOFFICE (administration) with their own MariaDB 12.3, behind a Caddy that terminates HTTPS. The IdP's files are in [`dev/idp/`](dev/idp): the schema of its release ([`schema.sql`](dev/idp/schema.sql)), the planner client and the dev accounts ([`seed.sql`](dev/idp/seed.sql)), the preparation script ([`init.sh`](dev/idp/init.sh)) and the proxy configuration ([`Caddyfile`](dev/idp/Caddyfile)). The images `registry.flavio.dev/resoc-idp-frontend` and `registry.flavio.dev/resoc-idp-backoffice` come from a private registry: `docker login registry.flavio.dev` first.
 
 ```sh
-docker compose -f dev/compose.yaml up -d --wait   # start both services and wait until healthy
-docker compose -f dev/compose.yaml ps             # status
-docker compose -f dev/compose.yaml down           # stop (add -v to drop the database volume)
+docker compose -f dev/compose.yaml up -d --wait   # start every service and wait until healthy
+docker compose -f dev/compose.yaml ps -a          # status (idp-init and idp-seed exit 0 once done)
+docker compose -f dev/compose.yaml down           # stop (add -v to drop the database volumes)
 ```
 
 | Service | Address | Credentials |
 |---------|---------|-------------|
 | MariaDB | `127.0.0.1:3307`, published on the loopback address only (set `PLANNER_DEV_DB_PORT` to publish another host port) | `root` / `dev-root`; database `planner` created by the accounts script below |
-| Keycloak | `http://localhost:8180` (admin console: `/admin`) | admin `admin` / `admin`; realm `planner` users `admin1`, `ana`, `bruno`, `long-name`, each with password `<user>-pass` |
+| IdP FRONTEND (`idp-frontend`, through `idp-proxy`) | `https://localhost:8180`, the OIDC issuer; published on the loopback address only | accounts `admin1`, `ana`, `bruno`, `long-name`, signing in with `<user>@planner.test` and password `<user>-dev-password`; `admin1` is `PLANNER_FIRST_ADMIN_SUB`. Fixed `sub` values and the planner client: [`dev/idp/seed.sql`](dev/idp/seed.sql) |
+| IdP BACKOFFICE (`idp-backoffice`, through `idp-proxy`) | `https://localhost:8181/login`; published on the loopback address only | none seeded: an administrator needs two-step sign-in, created as in the IdP's README, "Bootstrapping the first administrator" |
+| IdP MariaDB (`idp-mariadb`) | not published | `root` / `dev-root`; database `idp`, account `idp` / `idp` |
+
+`idp-init` runs at every `up` and creates only what is missing: the IdP's signing and TOTP keys (volume `idp-keys`), a dev certificate authority and the proxy's certificate in `dev/data/idp-tls/` (git-ignored). The browser does not know that authority: accept the certificate warning once, or import `dev/data/idp-tls/ca.crt` into the browser. The planner server trusts it through `SSL_CERT_FILE=dev/data/idp-tls/ca-bundle.crt` in `dev/planner.env` (the Mozilla roots followed by the dev authority); on Linux the server's HTTPS client reads its roots from that file only, so the setting needs no code and changes nothing outside development. `idp-seed` applies [`dev/idp/seed.sql`](dev/idp/seed.sql) at every `up`: it restores the client and the accounts (names, passwords, verified addresses) and keeps everything else. The IdP sends no email: messages go to the volume `idp-mail`, read with `docker compose -f dev/compose.yaml run --rm --entrypoint sh idp-init -c 'cat /mail/*'`.
 
 Server configuration: copy [`dev/planner.env.example`](dev/planner.env.example) to `dev/planner.env` (git-ignored). The variables are documented in [operations.md](docs/technical-spec/operations.md#configuration).
 
