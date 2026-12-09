@@ -1,8 +1,8 @@
 ---
 title: Work Items
 status: draft
-last-reviewed: 2026-12-07
-related: [closing-rules.md, tags.md, comments.md, sprints.md, releases.md, project-views.md, kanban-boards.md]
+last-reviewed: 2026-12-09
+related: [overview.md, closing-rules.md, tags.md, comments.md, sprints.md, releases.md, project-views.md, kanban-boards.md]
 ---
 
 # Work Items
@@ -43,7 +43,7 @@ The Work Item (WI) is the central entity of planner. Every Work Item has a type,
 ### Hierarchy
 
 - FR-WI-015: The system SHALL record a Work Item's parent in the optional field `parent`, which holds the `id` of the parent Work Item in the same project.
-- FR-WI-016: IF a request would set a `parent` that violates BR-WI-014 or BR-WI-016, THEN the system SHALL refuse it.
+- FR-WI-016: IF a request would set a `parent` that violates BR-WI-014 or BR-WI-016, THEN the system SHALL refuse it. The refusal SHALL name the `kind` of the child and every `kind` allowed as its parent under BR-WI-014, or, for a `kind` that never has a parent (BR-WI-016), state that it allows no parent (FR-PLT-010). The content of the refusal was decided by the user on 2026-12-08.
 - FR-WI-022: The system SHALL allow the `parent` of a Work Item to be changed or cleared after creation, subject to FR-WI-016 and FR-CLS-005.
 
 ### Issue blocking
@@ -60,7 +60,7 @@ The Work Item (WI) is the central entity of planner. Every Work Item has a type,
 ### Deletion
 
 - FR-WI-020: The system SHALL allow a Work Item to be deleted, except as FR-WI-024 states.
-- FR-WI-024: IF a request would delete a Work Item assigned to a closed Sprint or to a released Release, THEN the system SHALL refuse it.
+- FR-WI-024: IF a request would delete a Work Item assigned to a closed Sprint or to a released Release, THEN the system SHALL refuse it. The refusal SHALL state this rule and name the `id` of the closed Sprint, the `id` of the released Release, or both when both apply (FR-PLT-010). The content of the refusal was added on 2026-12-09 under the user-approved FR-PLT-010 principle.
 - FR-WI-021: WHEN a Work Item is deleted, the system SHALL, in the same operation:
   - clear the `parent` field of each of its children, which become parentless;
   - delete its comments;
@@ -152,6 +152,7 @@ Base data structure, shared by every Work Item:
 - Given a Work Item of kind `task`, when a user tries to change its `kind` to `defect`, then the request is refused.
 - Given an open Epic, when a user creates a Task with that Epic as parent, then the request is refused (BR-WI-014).
 - Given a Defect, when a user tries to set a Feature as its parent, then the request is refused (BR-WI-016).
+- Given an open Epic, when a user creates a Task with that Epic as parent, then the refusal names the child `kind` `task` and the allowed parent kinds `userstory`, `defect`, `refactoring` and `spike`; given a Defect, when a user sets a parent on it, then the refusal states that a `defect` allows no parent (FR-WI-016).
 - Given a parentless open Task and an open User Story, when a user sets the User Story as the Task's parent, then the change is accepted.
 - Given Issue A blocking Issue B, when a user adds a link by which B blocks A, then the request is refused.
 - Given Issue A, when a user adds a link by which A blocks A, then the request is refused.
@@ -159,5 +160,6 @@ Base data structure, shared by every Work Item:
 - Given a Work Item with `planstart` later than `planend`, when it is saved, then it is accepted.
 - Given an open Task, when an AI agent sets its `starteddt` to 2026-12-07 09:00:00.250 UTC through the CLI, then reading the Task returns that `starteddt` with its 250 milliseconds (FR-WI-026).
 - Given a closed Task assigned to a closed Sprint, when a user deletes it, then the request is refused.
+- Given a closed Task #30 assigned to the closed Sprint with `id` 2 and to the unreleased Release with `id` 5, when a user deletes #30, then the refusal states the rule of FR-WI-024 and names Sprint `id` 2 and no Release; given a closed Task #31 assigned to the closed Sprint with `id` 2 and to the released Release with `id` 4, when a user deletes #31, then the refusal names Sprint `id` 2 and Release `id` 4 (FR-WI-024).
 - Given an Epic with no Features that is not blocked by an open Issue, when a user closes it, then it is closed.
 - Given a User Story #4 whose only open Task is #6, when an AI agent closes #6 at 2026-12-07 10:15:30.120 UTC and then closes #4 at 2026-12-07 10:15:30.480 UTC, then the WEB API and the CLI return `closeddt` `2026-12-07T10:15:30.120Z` for #6 and `2026-12-07T10:15:30.480Z` for #4, so that #4's `closeddt` is later than #6's, and the audit entries of the two closes carry `createddt` values in the same order (FR-WI-026, FR-AUD-020). The textual form of the values is illustrative; the format is left to the technical specification.

@@ -1,8 +1,8 @@
 ---
 title: Users and identity
 status: draft
-last-reviewed: 2026-12-04
-related: [actors-and-roles.md, cli-authentication.md, multi-project.md]
+last-reviewed: 2026-12-08
+related: [actors-and-roles.md, cli-authentication.md, multi-project.md, cli.md, overview.md]
 ---
 
 # Users and identity
@@ -24,7 +24,7 @@ planner delegates registration and login to an external Identity Provider and ke
 - FR-IDN-003: The system SHALL keep a profile for each user, keyed by the user identifier provided by the Identity Provider.
 - FR-IDN-017: WHEN a user logs in successfully for the first time, the system SHALL create the user's profile.
 - FR-IDN-025: WHEN a user profile is created, the system SHALL assign it a user `id`: an automatic, increasing, numeric identifier, distinct from the IdP user id. A user `id` SHALL never be changed and SHALL never be reused; ids MAY have gaps.
-- FR-IDN-026: Wherever the WEBSITE, the WEB API or the CLI designates a user, the system SHALL designate the user by the user `id` (FR-IDN-025). This includes membership operations (FR-ACC-009, FR-ACC-015), the results of the user searches (FR-ACC-019, FR-ACC-021), a comment's `author` and an audit log entry's `user`.
+- FR-IDN-026: Wherever the WEBSITE, the WEB API or the CLI designates a user, the system SHALL designate the user by the user `id` (FR-IDN-025). This includes membership operations (FR-ACC-009, FR-ACC-015), the results of the user searches (FR-ACC-019, FR-ACC-021), a comment's `author` and an audit log entry's `user`. There is one exception: a CLI argument of a membership operation of FR-ACC-009 that designates a user MAY designate the user by the user's `email` instead ([cli.md](cli.md#arguments-that-designate-a-user), FR-CLI-018 to FR-CLI-020). Every other CLI argument that designates a user, including those of the reads of a user's `photo` and name to display (FR-AUTH-027), SHALL accept the user `id` only, and every output SHALL designate a user by the user `id`. Amended by the user's decision of 2026-12-08.
 - FR-IDN-027: The IdP user id SHALL remain internal to the system. It SHALL NOT be shown or returned through any project-level operation, in the results of the user searches (FR-ACC-019, FR-ACC-021), or through the token reads of FR-AUTH-027.
 - FR-IDN-004: WHEN a user profile is created, the system SHALL copy the user's `name` and `email` from the Identity Provider.
 - FR-IDN-023: The values copied from the Identity Provider under FR-IDN-004 SHALL be accepted without validation, even when they do not satisfy FR-IDN-022 or are absent, with one exception: a value longer than 64 characters SHALL be truncated to its first 64 characters, counted in Unicode code points. An absent value SHALL remain absent. FR-IDN-022 SHALL apply only to edits made in planner. Data supplied by the Identity Provider SHALL never block a login.
@@ -33,6 +33,7 @@ planner delegates registration and login to an external Identity Provider and ke
 - FR-IDN-021: Wherever the system shows a user (in the WEBSITE, in CLI output, and as a comment's author), it SHALL show the user's `displayname` when set, and the user's `name` when `displayname` is empty. WHERE both are empty, FR-IDN-030 applies on the WEBSITE.
 - FR-IDN-030: WHERE a user has neither a `displayname` nor a `name` (both may be absent under FR-IDN-023), the WEBSITE SHALL show the user as `User #<id>`, where `<id>` is the user `id` (FR-IDN-025), the only external designation of a user (FR-IDN-026).
 - FR-IDN-031: WHERE a user has neither a `displayname` nor a `name`, the WEB API and the CLI SHALL return the user `id` and SHALL return the name to display as absent; they SHALL NOT substitute any text for it. This applies wherever they return a name to display, including the user searches (FR-ACC-019, FR-ACC-021) and the reads of FR-AUTH-027.
+- FR-IDN-032: IF the `photo` of a user who has no `photo` is requested through the WEB API or the CLI (FR-AUTH-027), THEN the system SHALL answer that the photo is not found, as a refusal that states that the user has no photo, distinguishable from a refusal for a user who does not exist (FR-PLT-010). The CLI SHALL report it as a not-found failure, never as a network or server failure. Decided by the user on 2026-12-08.
 - FR-IDN-022: The profile `name`, when set, SHALL be 1 to 64 characters of any Unicode text. The profile `displayname`, when set, SHALL be 1 to 200 characters of any Unicode text. The `email` SHALL be 1 to 64 characters and SHALL be a valid e-mail address as defined by the WHATWG HTML Standard ("valid e-mail address").
 - FR-IDN-007: The system SHALL allow a profile's fields to be edited by the user themself and by platform administrators, only through the WEBSITE.
 - FR-IDN-008: WHEN a profile field is edited, the system SHALL change only the planner profile and SHALL NOT propagate the change to the Identity Provider.
@@ -77,6 +78,7 @@ User profile:
 - Given a reactivated user who previously held the `member` role in a project, when they log in, then they hold no role in that project.
 - Given a user whose `name` was copied from the IdP, when the name is edited in planner, then the IdP is not changed.
 - Given a person who has never logged in, then no profile exists for them; when they log in successfully for the first time, then their profile is created with a new user `id` distinct from their IdP user id.
+- Given an active user with user `id` 7 and `email` `ana@example.com`, when an AI agent reads the user's name to display through the CLI (FR-AUTH-027) with the argument `ana@example.com`, then the command fails and returns nothing about user `id` 7; with the argument `7`, it returns the user's name to display (FR-IDN-026).
 - Given an `owner` who searches users through the CLI (FR-ACC-019), then each user in the result is designated by the user `id`, and no IdP user id appears in the response.
 - Given a user who is the only `owner` of a project, when an administrator deactivates the user, then the request is refused.
 - Given a deactivated administrator, then the user still holds administrator status and cannot log in.
@@ -89,6 +91,7 @@ User profile:
 - Given a person whose IdP `name` is 70 characters long and whose IdP `email` is absent, when they log in for the first time, then the login succeeds, the profile `name` holds the first 64 characters of the IdP `name`, and the profile `email` is absent.
 - Given a deactivated user, when an administrator tries to deactivate the user again, then the request is refused (FR-IDN-028).
 - Given an active user, when an administrator tries to reactivate the user, then the request is refused (FR-IDN-029).
+- Given a user with no `photo`, when an AI agent requests the user's photo through the CLI, then the command fails as a not-found failure whose refusal states that the user has no photo, and not as a network or server failure (FR-IDN-032).
 
 ## Glossary References
 

@@ -1,7 +1,7 @@
 ---
 title: planner functional specification
 status: draft
-last-reviewed: 2026-12-07
+last-reviewed: 2026-12-09
 related: []
 ---
 
@@ -11,7 +11,7 @@ related: []
 
 This folder is the single source of truth for what planner does: its requirements, business rules, actors, use cases and vocabulary. It states *what* the system does, not *how* it is built. Technical design, architecture decisions and code are out of scope.
 
-The specification was bootstrapped on 2026-11-23 from the functional description then held in the repository's `README.md` and `CLAUDE.md`. Every requirement here traces either to that description or to a decision the user made in answer to the open questions raised during and after the bootstrap (decisions of 2026-11-23 and later, the latest dated 2026-12-07). Remaining gaps are recorded in [open-questions.md](open-questions.md), not resolved.
+The specification was bootstrapped on 2026-11-23 from the functional description then held in the repository's `README.md` and `CLAUDE.md`. Every requirement here traces either to that description or to a decision the user made in answer to the open questions raised during and after the bootstrap (decisions of 2026-11-23 and later, the latest dated 2026-12-09). Remaining gaps are recorded in [open-questions.md](open-questions.md), not resolved.
 
 ## Index
 
@@ -30,7 +30,7 @@ The specification was bootstrapped on 2026-11-23 from the functional description
 | [project-views.md](project-views.md) | Work Item list and Gantt chart views, Sprint and Release filters, the parent, kind, title and state filters of the WEB API and the CLI, and the project Overview page with the Work Item tree. |
 | [kanban-boards.md](kanban-boards.md) | Boards, columns, the board list and card-move semantics. |
 | [audit-log.md](audit-log.md) | Project and platform audit logs, and the change details of their `modify` entries. |
-| [cli.md](cli.md) | The AI-agent-oriented command-line interface. |
+| [cli.md](cli.md) | The AI-agent-oriented command-line interface: its machine-readable command description, failure output, tag and user arguments, and help content. |
 | [cli-authentication.md](cli-authentication.md) | CLI login through the WEBSITE, user-wide login tokens with access and refresh credentials, setup tokens for automation, status, logout and revocation, and the `DEVICE-ID`. |
 | [multi-project.md](multi-project.md) | Multiple projects and the central platform database; the project list, and on the WEBSITE the current project, the project switcher and the WEBSITE home. |
 | [open-questions.md](open-questions.md) | Unresolved gaps and decisions pending. |
@@ -91,4 +91,4 @@ Field names of data structures (for example `planstart`, `closeddt`) are written
 
 ## Status
 
-All files are `draft`. Open questions are listed in [open-questions.md](open-questions.md).
+All files are `draft`. No open question is pending; open questions, when raised, are listed in [open-questions.md](open-questions.md).

@@ -1,8 +1,8 @@
 ---
 title: Sprints
 status: draft
-last-reviewed: 2026-12-07
-related: [work-items.md, releases.md, closing-rules.md, project-views.md, actors-and-roles.md, audit-log.md]
+last-reviewed: 2026-12-09
+related: [work-items.md, releases.md, closing-rules.md, project-views.md, actors-and-roles.md, audit-log.md, overview.md]
 ---
 
 # Sprints
@@ -30,15 +30,15 @@ A Sprint is an iteration of a project. Work Items are assigned to Sprints. Sprin
 - FR-SPR-005: The `state` of a Sprint SHALL be one of `planned`, `active` or `closed`.
 - FR-SPR-006: WHEN a Sprint is created, the system SHALL set its `state` to `planned`.
 - FR-SPR-007: The `state` of a Sprint SHALL change only by explicit user action, and only from `planned` to `active` or from `active` to `closed`. The system SHALL refuse every other change of `state`, including `planned` to `closed` and any change out of `closed`.
-- FR-SPR-008: IF a request would make a Sprint `active` while another Sprint of the same project is `active`, THEN the system SHALL refuse it.
-- FR-SPR-009: IF a request would change a Sprint to `closed` while any Work Item assigned to it is open, THEN the system SHALL refuse it.
+- FR-SPR-008: IF a request would make a Sprint `active` while another Sprint of the same project is `active`, THEN the system SHALL refuse it. The refusal SHALL state this rule and name the `id` of the Sprint that is `active` (FR-PLT-010). The content of the refusal was decided by the user on 2026-12-09.
+- FR-SPR-009: IF a request would change a Sprint to `closed` while any Work Item assigned to it is open, THEN the system SHALL refuse it. The refusal SHALL state this rule and name the `id` of every open Work Item assigned to the Sprint, and of no closed one (FR-PLT-010). The content of the refusal was decided by the user on 2026-12-09.
 
 ### Assignment
 
 - FR-SPR-010: A Work Item SHALL be assigned to at most one Sprint, through its optional `sprint` field, which holds the Sprint's `id` ([work-items.md](work-items.md)).
 - FR-SPR-011: Only Work Items of kind `userstory`, `defect`, `refactoring`, `spike`, `task` or `issue` MAY be assigned to a Sprint. IF a request would assign an Epic or a Feature to a Sprint, THEN the system SHALL refuse it.
 - FR-SPR-019: The system SHALL allow both open and closed Work Items to be assigned to a `planned` or `active` Sprint.
-- FR-SPR-020: The assignments of a closed Sprint SHALL be frozen. IF a request would assign a Work Item to a closed Sprint, or remove or move a Work Item out of a closed Sprint, THEN the system SHALL refuse it.
+- FR-SPR-020: The assignments of a closed Sprint SHALL be frozen. IF a request would assign a Work Item to a closed Sprint, or remove or move a Work Item out of a closed Sprint, THEN the system SHALL refuse it. A refusal because a Work Item would be removed or moved out of a closed Sprint SHALL state this rule and name the `id` of the closed Sprint to which the Work Item is assigned (FR-PLT-010). The content of the refusal was added on 2026-12-09 under the user-approved FR-PLT-010 principle.
 - FR-SPR-022: A closed Sprint SHALL be fully frozen. IF a request would edit any field of a closed Sprint, THEN the system SHALL refuse it.
 - FR-SPR-012: Moving a Work Item from one Sprint to another SHALL consist of changing its `sprint` field. The audit entry of the change records the previous and the new `sprint` (FR-AUD-017, FR-AUD-018). Amended on 2026-12-07: it previously stated that the audit log did not record which Sprints were involved.
 
@@ -54,7 +54,7 @@ Decided by the user on 2026-12-07, from friction F3 of the AI-agent runs recorde
 
 ### Deletion
 
-- FR-SPR-021: IF a request would delete a Sprint to which any Work Item is assigned, THEN the system SHALL refuse it.
+- FR-SPR-021: IF a request would delete a Sprint to which any Work Item is assigned, THEN the system SHALL refuse it. The refusal SHALL state this rule and name the `id` of every Work Item assigned to the Sprint (FR-PLT-010). The content of the refusal was added on 2026-12-09 under the user-approved FR-PLT-010 principle.
 - FR-SPR-023: IF a request would delete a closed Sprint, THEN the system SHALL refuse it, whether or not any Work Item is assigned to it.
 
 ### Permissions and audit
@@ -79,7 +79,7 @@ Decided by the user on 2026-12-07, from friction F3 of the AI-agent runs recorde
   1. The system checks that every Work Item assigned to the Sprint is closed.
   2. The system sets the Sprint's `state` to `closed`.
 - Alternate flows:
-  - 1a. At least one assigned Work Item is open: the system refuses the request and the Sprint stays `active`.
+  - 1a. At least one assigned Work Item is open: the system refuses the request, naming the open assigned Work Items (FR-SPR-009), and the Sprint stays `active`.
 - Postconditions: the Sprint is `closed`, or unchanged if refused.
 
 Acceptance criteria:
@@ -87,14 +87,18 @@ Acceptance criteria:
 - Given an active Sprint with one open assigned Task, when a user closes the Sprint, then the request is refused.
 - Given an active Sprint whose assigned Work Items are all closed, when a user closes the Sprint, then its `state` becomes `closed`.
 - Given an active Sprint, when a user activates a second Sprint of the same project, then the request is refused.
+- Given an active Sprint `S2` with open Tasks #4 and #5 and closed Task #6 assigned to it, when a user closes `S2`, then the refusal states the rule of FR-SPR-009 and names #4 and #5, and not #6, and `S2` stays `active` (FR-SPR-009).
+- Given an active Sprint with `id` 3 and a planned Sprint with `id` 4 in the same project, when a user activates Sprint 4, then the refusal states the rule of FR-SPR-008 and names Sprint `id` 3, and Sprint 4 stays `planned` (FR-SPR-008).
 - Given a planned Sprint, when a user changes its state to `closed`, then the request is refused.
 - Given a closed Sprint, when a user changes its state to `active`, then the request is refused.
 - Given a Feature, when a user assigns it to a Sprint, then the request is refused.
 - Given a closed Task, when a user assigns it to an active Sprint, then the assignment is accepted.
 - Given a closed Sprint, when a user assigns a Work Item to it or removes one from it, then the request is refused.
+- Given Task #12 assigned to the closed Sprint with `id` 3 and the active Sprint with `id` 4, when a user removes #12 from its Sprint or moves it to Sprint `id` 4, then the refusal states the rule of FR-SPR-020 and names Sprint `id` 3 (FR-SPR-020).
 - Given a closed Sprint, when a user edits its `goal`, then the request is refused.
 - Given a closed Sprint with no assigned Work Items, when a user deletes it, then the request is refused.
 - Given a Sprint with one assigned Work Item, when a user deletes the Sprint, then the request is refused.
+- Given a planned Sprint to which open Task #4 and closed Task #5 are assigned, when a user deletes the Sprint, then the refusal states the rule of FR-SPR-021 and names #4 and #5 (FR-SPR-021).
 - Given a Sprint named `S1`, when a user creates another Sprint named `S1` in the same project, then the request is refused.
 - Given a Sprint named `S1`, when a user creates another Sprint named `s1` in the same project, or renames another Sprint to `s1`, then the request is refused.
 - Given a Sprint named `Versão`, when a user creates another Sprint named `Versao` in the same project, or renames another Sprint to `Versao`, then the request is refused.
@@ -119,7 +123,7 @@ Acceptance criteria:
 
 ## Dependencies
 
-[work-items.md](work-items.md), [closing-rules.md](closing-rules.md), [project-views.md](project-views.md) (filters and Gantt), [audit-log.md](audit-log.md).
+[work-items.md](work-items.md), [closing-rules.md](closing-rules.md), [project-views.md](project-views.md) (filters and Gantt), [audit-log.md](audit-log.md). Refusals that identify their rule and carry the data named: [overview.md](overview.md) (FR-PLT-010).
 
 ## Glossary References
 
