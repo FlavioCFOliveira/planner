@@ -107,6 +107,10 @@ Build with `docker build -t planner-server .` from the repository root. The imag
 container (O7). Mount a volume at `/var/lib/planner/photos` (`PLANNER_PHOTO_DIR`) and pass the
 configuration with `--env-file` or mounted secret files (`*_FILE`).
 
+Released images are published by the Jenkins job `planner` ([../Jenkinsfile](../Jenkinsfile)),
+which builds a release tag `vX.Y.Z` on `main` (its version must equal the `Cargo.toml` workspace
+version) and pushes `registry.flavio.dev/planner:X.Y.Z` and `registry.flavio.dev/planner:latest`.
+
 ### Checks
 
 The server migrates, recovers and runs the periodic tasks before it listens, then logs a JSON

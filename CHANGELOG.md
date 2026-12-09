@@ -1,0 +1,182 @@
+# Changelog
+
+All notable changes to planner are documented in this file.
+
+The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and this
+project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). The version
+is the `[workspace.package]` version of [`Cargo.toml`](Cargo.toml), shared by every crate and
+reported by `planner --version` and `planner-server --version`.
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-09
+
+First release of planner: a server (WEB API and WEBSITE) and an AI-agent-oriented CLI for agile
+software management, from planning to release. Every entry below is new in this release; the
+baseline is the first commit of the repository. Requirement identifiers (`FR-`, `NFR-`, `BR-`)
+refer to the [functional specification](docs/functional-spec/README.md). Release notes:
+[docs/releases/v0.1.0.md](docs/releases/v0.1.0.md).
+
+### Added
+
+#### Domain and business rules
+
+- Work Items of eight kinds (Epic, Feature, User Story, Task, Defect, Refactoring, Spike, Issue)
+  in a parent hierarchy with the allowed parent kinds of BR-WI-014, closing rules for parents
+  with open children, Issue blocking links, plan dates and millisecond start and close
+  date-times.
+- Sprints (`planned`, `active`, `closed`; at most one active Sprint per project) and Releases
+  (a plan date and a release date), with Work Item assignment, assignments frozen once a Sprint
+  is closed or a Release released, and bulk assignment and unassignment through the WEB API and
+  the CLI.
+- Tags, simple and scoped (`scope::value`, GitLab-style), applied to Work Items and used as
+  Kanban board columns.
+- Typed comments forming a work log per Work Item, with fifteen comment types (`HYPOTHESIS`,
+  `TEST`, `FINDING`, `DECISION`, `PROGRESS`, `UPDATE`, `NOTE`, `QUESTION`, `FOLLOW-UP`,
+  `BLOCKER`, `HANDOFF`, `ASSUMPTION`, `RISK`, `REVIEW`, `DEBT`); a comment's type is fixed at
+  creation.
+- Kanban boards whose columns are defined by tags, with positioned card moves, column reordering,
+  an inferred source column when none is named, and the moved Work Item returned.
+- Views: the Work Item list (filters by Sprint, Release, parent, kind, title and state), Kanban
+  boards, the Gantt chart, and, on the WEBSITE, the project Overview with its open Work Item tree
+  and Task progress.
+- Append-only audit log of every state-changing operation, per project and platform-wide, with a
+  summary of the changed fields.
+- Multiple projects, with the fixed project roles `owner`, `member` and `viewer` and platform
+  administrators; adding, changing and removing members; user search.
+- Refusals that identify the rule they enforce and name the entities that caused them
+  (FR-PLT-010): open children, blocking Issues, closed items, the active Sprint, assigned items,
+  the caller's role and the least role required, and others.
+
+#### Server and WEB API
+
+- REST WEB API under `/api/v1` with JSON bodies, keyset pagination (`{"items", "next"}`), and
+  errors as RFC 9457 problem details carrying a stable `code`, the `requirement` enforced and a
+  `request_id`.
+- Membership operations that designate a user by user id or by email (W17).
+- `GET /health` (process running) and `GET /ready` (startup complete and database reachable).
+- Structured JSON logs on stdout with a request id, one request-log line per request, and no
+  credential, cookie or token ever logged.
+- In-memory rate limiting per client address, per token, for logins, for failed token
+  authentications and for the OAuth token endpoint, answered with `429` and `Retry-After`.
+- Client address and scheme taken from `X-Forwarded-For` and `X-Forwarded-Proto` only when sent
+  by a configured trusted proxy.
+- A startup sequence that takes a single-instance guard, applies pending schema migrations,
+  recovers projects left half-provisioned or half-deleted and runs the periodic tasks before it
+  listens.
+
+#### WEBSITE
+
+- Server-rendered GUI (askama templates, htmx 4.0.2, SortableJS 1.15.7) styled with Tabler 1.8.0
+  in dark mode, with static assets embedded in the binary and precompressed.
+- Pages for projects and their settings, membership, the Overview tree, Work Items, comments,
+  tags, Sprints, Releases, Kanban boards with drag-and-drop card moves, the Gantt chart (SVG),
+  the project audit log, user profiles and photos, the CLI tokens of the user, and administrator
+  pages for projects and users.
+- A project switcher in the header, with the last project remembered per browser.
+- Field errors shown beside their controls, friendly error headings and messages per refusal
+  code, and dismissible alerts.
+- Content Security Policy on every WEBSITE and static response.
+
+#### Authentication and security
+
+- WEBSITE login through any standards-compliant OpenID Connect provider (authorization code flow
+  with PKCE S256, discovery or explicit endpoints), with server-side sessions (idle timeout 8 h,
+  absolute timeout 7 days), a single-use pre-login cookie with key rotation, and CSRF defence
+  (`SameSite=Lax`, synchronizer token, `Origin` check).
+- CLI login where planner is the OAuth 2.0 authorization server: authorization code grant with
+  PKCE S256, a loopback redirect or a pasted `code#state`, a consent page on the WEBSITE,
+  8-hour access credentials, refresh credentials rotated at every refresh with reuse detection,
+  and 365-day setup tokens for unattended use.
+- CLI credentials stored on the server only as SHA-256 digests, bound to a `DEVICE-ID`, with
+  type prefixes (`plnr_at_`, `plnr_rt_`, `plnr_st_`, `plnr_ac_`) that make leaked values
+  recognisable.
+- User deactivation, which revokes all of the user's tokens and removes the user's project
+  roles, and reactivation; the first administrator designated by the provider's `sub`.
+- User photos uploaded through the WEBSITE (PNG, JPEG or WebP, at most 2 MiB), decoded with
+  size limits, cropped and resized to 256 × 256 pixels, stored as lossless WebP without input
+  metadata, and swept from the photo directory after a delay once unreferenced.
+
+#### CLI (`planner`)
+
+- A Linux command-line client of the WEB API designed to be operated by AI agents: JSON-only
+  output on stdout and stderr, a failure object with a stable `code` and its `exit` code, and
+  distinct exit codes for usage, authentication, permission, not found, business rule, network
+  and local failures.
+- Commands for projects, members, Work Items, comments, tags, Sprints, Releases, boards, the
+  Gantt chart, the audit log, users, authentication (`auth login`, `auth setup-token`,
+  `auth logout`, `auth status`), the device id and the configuration.
+- `planner schema`, a machine-readable description of every command generated from the command
+  definitions, scoped by group and subcommand, listing each command's exact failure codes.
+- Tag arguments by id or written form, and membership arguments by user id or email.
+- Help that states exit codes, environment variables and the recipe for a private certificate
+  authority; usage failures that name the most specific help and list valid values.
+- A configuration file with environment overrides and owner-only file permissions, an `https`
+  server URL policy (plain `http` only on loopback), redaction of credentials in every output,
+  and a server certificate the CLI cannot verify reported as a local network failure.
+
+#### Data and migrations
+
+- MariaDB persistence in a central database `planner` and one `planner_<project>` database per
+  project, accessed through three database accounts (runtime, provisioning, migration).
+- Versioned, checksummed schema migrations applied automatically at startup: central migrations
+  1 to 3 and project migrations 1 and 2.
+- Validation rules mirrored from the database `CHECK`, `UNIQUE` and foreign-key constraints, and
+  locking reads with a consistent lock order and bounded retries on deadlock or lock timeout.
+- Data-layer and business-layer bases generated at build time by tpl 0.1.3 from committed schema
+  dumps, and compile-time checked SQL with committed SQLx offline metadata.
+
+#### Deployment and operations
+
+- OCI image (Debian stable-slim, non-root user `10001`, port `8080`, photo volume
+  `/var/lib/planner/photos`) built from the repository's [`Dockerfile`](Dockerfile).
+- Example systemd unit, Caddy reverse-proxy configuration, the required MariaDB server settings
+  ([`deploy/mariadb/planner.cnf`](deploy/mariadb/planner.cnf)) and the database and accounts
+  script ([`deploy/sql/accounts.sql`](deploy/sql/accounts.sql)).
+- Operator runbook in [`deploy/README.md`](deploy/README.md).
+- Configuration from environment variables, every secret also readable from a `*_FILE` file; the
+  server refuses to start, with one JSON log line naming the variable, on an invalid value.
+- [`Jenkinsfile`](Jenkinsfile) for the Jenkins job `planner`, which builds the image from a
+  release tag `vX.Y.Z` on `main` whose version equals the workspace version, and pushes
+  `registry.flavio.dev/planner:X.Y.Z` and `:latest`.
+- Local development environment (MariaDB 11.8 and Keycloak 26.8.2 with a test realm) in
+  [`dev/`](dev/).
+
+#### Performance
+
+- Server-side latency measurement from the request log (`perf/p95.sh`), a full-volume data
+  seeder and a k6 load script (`perf/load.js`).
+- Set-based board card reads, Gantt geometry built with one exact allocation per output, and
+  WEBSITE pages rendered with one heap allocation each. Measured figures and their conditions are in
+  [docs/benchmarks/](docs/benchmarks/performance.md) and summarised in the release notes.
+
+#### Documentation and tooling
+
+- Functional specification ([docs/functional-spec/](docs/functional-spec/README.md)) and
+  technical specification ([docs/technical-spec/](docs/technical-spec/README.md)).
+- [CONTRIBUTING.md](CONTRIBUTING.md) with the toolchain, the local environment and the gate
+  commands, run locally through the [`Makefile`](Makefile) (`make gates`).
+- Test suites: domain and data-layer unit and integration tests on MariaDB 11.8 containers,
+  business-unit tests over in-memory fakes, WEB API contract and WEBSITE route tests, template
+  snapshot tests, server rule, concurrency, OIDC and session tests, and end-to-end CLI tests
+  against a real server, over HTTPS included.
+- `cargo-deny` checks of advisories, licences and the crate-ban rules of the layered
+  architecture.
+
+### Security
+
+- Advisory RUSTSEC-2023-0071 (`rsa` 0.9, reached through `openidconnect` 4.1.0) is accepted in
+  [`deny.toml`](deny.toml): planner only verifies ID Token signatures with public keys and
+  performs no RSA private-key operation. It is to be reviewed when an `openidconnect` release
+  accepts a patched `rsa`.
+
+### Known issues
+
+- The CLI is supported on Linux only; macOS and Windows are future scope (FR-CLI-007). No
+  prebuilt CLI binary is published: build it from source.
+- The official full-volume performance run (500 projects, 15 minutes at 200 requests per second,
+  on a Raspberry Pi 5) met the latency and zero-error criteria but dropped 241 of 180,001
+  iterations (0.13 %) during two NVMe stalls of the test machine; the user accepted the result
+  as a limit of that machine. No production-like machine has been measured.
+- The WEBSITE shows dates to the second; only the WEB API and the CLI return milliseconds
+  (FR-PLT-009).
