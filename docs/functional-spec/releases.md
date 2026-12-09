@@ -31,13 +31,13 @@ A Release is a version of the software that a project delivers. Work Items are a
 - FR-REL-014: IF a request would clear the `releaseddt` of a released Release, THEN the system SHALL refuse it.
 - FR-REL-017: `plandt` and `releaseddt` SHALL be calendar dates without a time of day.
 - FR-REL-018: IF a request would set `releaseddt` to a date later than the current UTC date, THEN the system SHALL refuse it.
-- FR-REL-019: A released Release SHALL be fully frozen. IF a request would edit any field of a released Release, including changing `releaseddt` to another date, THEN the system SHALL refuse it.
+- FR-REL-019: A released Release SHALL be fully frozen. IF a request would edit any field of a released Release, including changing `releaseddt` to another date, THEN the system SHALL refuse it. The fields of its Work Items are not fields of the Release; in particular, their `assignee` may change (FR-WI-035).
 
 ### Assignment
 
 - FR-REL-006: A Work Item SHALL be assigned to at most one Release, through its optional `release` field, which holds the Release's `id` ([work-items.md](work-items.md)).
 - FR-REL-007: Work Items of every kind except `issue` MAY be assigned to a Release. IF a request would assign an Issue to a Release, THEN the system SHALL refuse it.
-- FR-REL-015: The assignments of a released Release SHALL be frozen. IF a request would assign a Work Item to a released Release, or remove or move a Work Item out of a released Release, THEN the system SHALL refuse it. A refusal because a Work Item would be removed or moved out of a released Release SHALL state this rule and name the `id` of the released Release to which the Work Item is assigned (FR-PLT-010). The content of the refusal was added on 2026-12-09 under the user-approved FR-PLT-010 principle.
+- FR-REL-015: The assignments of a released Release SHALL be frozen. IF a request would assign a Work Item to a released Release, or remove or move a Work Item out of a released Release, THEN the system SHALL refuse it. A refusal because a Work Item would be removed or moved out of a released Release SHALL state this rule and name the `id` of the released Release to which the Work Item is assigned (FR-PLT-010). The content of the refusal was added on 2026-12-09 under the user-approved FR-PLT-010 principle. This freezing concerns a Work Item's `release` field only; it SHALL NOT prevent a change of the `assignee` of a Work Item assigned to a released Release (FR-WI-035), as decided by the user on 2026-12-09.
 
 ### Bulk assignment
 

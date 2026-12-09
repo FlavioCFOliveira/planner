@@ -13,7 +13,56 @@ Each item is a gap or ambiguity that is not resolved; nothing here is a decision
 
 ## Open items
 
-None.
+The items below were raised on 2026-12-09 while recording the user's decisions on the Work Item assignee ([work-items.md](work-items.md#assignee)). Those decisions do not settle them, and the specification is silent on them; nothing has been assumed. Items a, b, c and f affect the behaviour of the assignment; items d and e affect the CLI only.
+
+### OQ-121.a: Assignee filter naming a user `id` that designates no user
+
+- Source: [project-views.md](project-views.md) FR-VIEW-034; [kanban-boards.md](kanban-boards.md) FR-KBN-032.
+- Gap: FR-VIEW-034 lets the filter name any user, including one who no longer holds a role or is deactivated. It does not say what happens when the user `id` given is the user `id` of no user profile.
+- Options:
+  1. (Recommended) Refuse the request as not found, stating that no user has that user `id` and naming it (FR-PLT-010). Trade-off: consistent with FR-VIEW-030, which refuses an unknown kind, and with FR-ACC-023 and FR-WI-031; an AI agent notices a mistyped user `id` at once.
+  2. Accept the request and return an empty list or empty columns. Trade-off: simpler; a mistyped user `id` is indistinguishable from a user with no Work Items.
+
+### OQ-121.b: Assigning the current assignee who is still assignable
+
+- Source: [work-items.md](work-items.md) FR-WI-028, FR-WI-034, FR-WI-036.
+- Gap: FR-WI-034 refuses re-assigning the current assignee when that user is no longer assignable. It does not say what happens when the current assignee is still assignable and is assigned again.
+- Options:
+  1. (Recommended) Accept the request, change nothing and append no audit entry. Trade-off: idempotent, as a bulk Sprint or Release assignment treats a Work Item already in the target (FR-SPR-025, FR-REL-022); an AI agent can retry safely.
+  2. Refuse it, stating that the user is already the assignee. Trade-off: the caller learns that nothing changed; a retry fails.
+
+### OQ-121.c: Unassigning a Work Item that has no assignee
+
+- Source: [work-items.md](work-items.md) FR-WI-028, FR-WI-034.
+- Gap: the specification does not say whether unassigning a Work Item that has no assignee is accepted or refused.
+- Options:
+  1. (Recommended) Accept the request, change nothing and append no audit entry. Trade-off: idempotent and consistent with option 1 of OQ-121.b.
+  2. Refuse it, stating that the Work Item has no assignee. Trade-off: consistent with the refusal to reopen an open Work Item (FR-CLS-008); a retry fails.
+
+### OQ-121.d: CLI argument of the assignee filter
+
+- Source: [cli.md](cli.md) FR-CLI-018; [users-and-identity.md](users-and-identity.md) FR-IDN-026; [project-views.md](project-views.md) FR-VIEW-034.
+- Gap: the user's decision extends the `email` form of FR-CLI-018 to the argument of an assignment. It does not say whether the argument of the assignee filter also accepts an `email`. Under FR-CLI-018 and FR-IDN-026 as they stand, it accepts the user `id` only.
+- Options:
+  1. (Recommended) Accept the user `id` or the `email`, with exactly the FR-CLI-018 to FR-CLI-020 semantics. Trade-off: one rule for every argument that designates an assignee; under FR-CLI-018 an `email` matches active users only, so a deactivated assignee can be filtered by user `id` only.
+  2. User `id` only, as the rule stands. Trade-off: no change; an AI agent that knows only the `email` must first find the user `id`.
+
+### OQ-121.e: Command named by the not-found failure of an `email` in an assignment
+
+- Source: [cli.md](cli.md) FR-CLI-019; [actors-and-roles.md](actors-and-roles.md) FR-ACC-019.
+- Gap: with FR-CLI-018 extended to assignments, an `email` that matches no active user fails naming `planner member search` (FR-CLI-019). That search is open to the `owner` role only (FR-ACC-019), while a `member` may assign. Every role may consult the project's membership (FR-ACC-005, FR-ACC-008), but the specification names no command that lists it.
+- Options:
+  1. (Recommended) For an assignment, name a command that lists the project's members with their user `id` and role, available to every role, and specify that command. Trade-off: the failure names a remedy every caller can use; one more requirement to write.
+  2. Keep `planner member search` for every case. Trade-off: no change; a `member` is pointed at a command that refuses them.
+  3. Open `planner member search` to the `member` role. Trade-off: one command for both needs; it widens a search that the user restricted to owners and that also returns users outside the project.
+
+### OQ-121.f: Setting the assignee when a Work Item is created
+
+- Source: [work-items.md](work-items.md) FR-WI-027, FR-WI-028.
+- Gap: the decisions cover assigning and unassigning an existing Work Item. They do not say whether a Work Item may be created with an `assignee`.
+- Options:
+  1. (Recommended) Allow it, subject to FR-WI-029 to FR-WI-032 as for an assignment; the `create` entry of the audit log carries no `changes` (FR-AUD-017). Trade-off: one request instead of two; the creation can then be refused for an assignee who is not assignable.
+  2. Do not allow it: the `assignee` is set only by an assignment after creation. Trade-off: creation stays unaffected by assignee rules; two requests, and two audit entries, for a common case.
 
 ## Resolved on 2026-12-09
 

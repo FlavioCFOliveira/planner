@@ -2,7 +2,7 @@
 title: Work Items
 status: draft
 last-reviewed: 2026-12-09
-related: [overview.md, closing-rules.md, tags.md, comments.md, sprints.md, releases.md, project-views.md, kanban-boards.md]
+related: [overview.md, closing-rules.md, tags.md, comments.md, sprints.md, releases.md, project-views.md, kanban-boards.md, actors-and-roles.md, users-and-identity.md, audit-log.md, cli.md]
 ---
 
 # Work Items
@@ -57,6 +57,22 @@ The Work Item (WI) is the central entity of planner. Every Work Item has a type,
 - FR-WI-018: A Work Item SHALL have an optional field `sprint`, which holds the `id` of the Sprint it is assigned to. Assignment rules, including bulk assignment, are in [sprints.md](sprints.md).
 - FR-WI-019: A Work Item SHALL have an optional field `release`, which holds the `id` of the Release it is assigned to. Assignment rules, including bulk assignment, are in [releases.md](releases.md).
 
+### Assignee
+
+Decided by the user on 2026-12-09 (sprint "Assign users to Work Items"): every Work Item can have one responsible user, assigned and unassigned at any time.
+
+- FR-WI-027: A Work Item SHALL have an optional field `assignee`, which holds the user `id` (FR-IDN-025) of the user responsible for the Work Item. A Work Item SHALL have at most one assignee.
+- FR-WI-028: The system SHALL allow a user to assign a Work Item to a user, which sets its `assignee` to that user's user `id` and replaces any previous assignee, and to unassign a Work Item, which clears its `assignee`. Assigning and unassigning SHALL be offered through the WEBSITE, the WEB API and the CLI. In the CLI, the argument that designates the user to assign SHALL accept the user `id` or the user's `email`, as FR-CLI-018 to FR-CLI-020 state.
+- FR-WI-029: Assigning and unassigning a Work Item SHALL require the same permission as modifying a Work Item: users with the `owner` or `member` role in the project, and platform administrators (FR-ACC-004, BR-ACC-003). IF a user with the `viewer` role, or a user who holds no role in the project, requests an assignment or an unassignment, THEN the system SHALL refuse it for lack of permission (FR-ACC-024) and SHALL change nothing.
+- FR-WI-030: Only a user who holds the `owner` or `member` role in the project at the moment of the request SHALL be assignable. IF a request would assign a Work Item to a user who holds the `viewer` role in the project, who holds no role in it, or who is deactivated, THEN the system SHALL refuse it and SHALL change nothing, and the refusal SHALL state that only a user who holds the `owner` or `member` role in the project can be assigned and name the user `id` of the user given (FR-PLT-010). A deactivated user holds no role (FR-IDN-012); a platform administrator who holds no role in the project is not assignable in it.
+- FR-WI-031: IF a request would assign a Work Item to a user `id` that is the user `id` of no user profile (FR-IDN-025), THEN the system SHALL refuse it as not found and SHALL change nothing, and the refusal SHALL state that no user has that user `id` and name the user `id` given (FR-PLT-010), as FR-ACC-023 states for a membership operation. The CLI SHALL report it as a not-found failure (FR-CLI-013).
+- FR-WI-032: FR-WI-030 and FR-WI-031 SHALL apply only when the requesting user may assign the Work Item (FR-WI-029); otherwise the request SHALL be refused for lack of permission (FR-ACC-024), whether or not the user designated is assignable or exists, as FR-ACC-023 and FR-CLI-018 state for membership operations.
+- FR-WI-033: WHEN the assignee of a Work Item is removed from the project, has their role changed to `viewer`, or is deactivated, the system SHALL keep the Work Item's `assignee` unchanged, and SHALL show the Work Item as assigned to that user until a user changes or clears its `assignee`.
+- FR-WI-034: Assigning a Work Item to the user who is already its assignee SHALL be subject to FR-WI-030 like any other assignment: IF that user no longer holds the `owner` or `member` role in the project, or is deactivated, THEN the request SHALL be refused under FR-WI-030. Unassigning SHALL be allowed whatever the role or the state of the current assignee.
+- FR-WI-035: The system SHALL allow a Work Item of every kind to be assigned and unassigned at any moment: whether it is open or closed, and whether or not it is assigned to a closed Sprint or to a released Release. The freezing of the assignments and fields of a closed Sprint (FR-SPR-020, FR-SPR-022) and of a released Release (FR-REL-015, FR-REL-019) SHALL NOT apply to a Work Item's `assignee`.
+- FR-WI-036: WHEN the `assignee` of a Work Item changes, the system SHALL append a `modify` entry with `entity` `workitem` to the project's audit log whose `changes` list `assignee` with its previous and its new value, each a user `id` or absent (FR-AUD-017, FR-AUD-018).
+- FR-WI-037: The system SHALL show the assignee of a Work Item, or that it has none, on the Work Item's item page (FR-PRJ-013) and in the response that reads a single Work Item through the WEB API or the CLI, in the Work Item list (FR-VIEW-002) and on the Work Item's cards on Kanban boards (FR-KBN-033). The assignee SHALL be designated by the user `id` (FR-IDN-026) and shown by the name to display (FR-IDN-021, FR-IDN-030, FR-IDN-031), including when the assignee no longer holds a role in the project or is deactivated (FR-WI-033).
+
 ### Deletion
 
 - FR-WI-020: The system SHALL allow a Work Item to be deleted, except as FR-WI-024 states.
@@ -66,6 +82,8 @@ The Work Item (WI) is the central entity of planner. Every Work Item has a type,
   - delete its comments;
   - remove every blocking link in which it takes part, whether as the blocking Issue or as the blocked Work Item;
   - remove its tag assignments.
+
+  The deleted Work Item's `assignee` is deleted with it; the assigned user is not changed. Decided by the user on 2026-12-09.
 
 ## Business Rules
 
@@ -135,6 +153,7 @@ Base data structure, shared by every Work Item:
 | `closeddt` | Date-time of the close operation, UTC, persisted in UTC ([NFR-DATA-001](overview.md#non-functional-requirements)), with millisecond precision (FR-WI-026); set by the system. Empty while open; cleared on reopen. | Set by the system on close |
 | `sprint` | `id` of the Sprint the Work Item is assigned to ([sprints.md](sprints.md)). | No |
 | `release` | `id` of the Release the Work Item is assigned to ([releases.md](releases.md)). | No |
+| `assignee` | User `id` (FR-IDN-025) of the user responsible for the Work Item; at most one (FR-WI-027 to FR-WI-037). | No |
 
 ## Dependencies
 
@@ -142,10 +161,11 @@ Base data structure, shared by every Work Item:
 - Classification: [tags.md](tags.md). Work log: [comments.md](comments.md).
 - Iterations and delivery: [sprints.md](sprints.md), [releases.md](releases.md).
 - Presentation: [project-views.md](project-views.md), [kanban-boards.md](kanban-boards.md).
+- Assignee: roles and permissions in [actors-and-roles.md](actors-and-roles.md), user `id` and deactivation in [users-and-identity.md](users-and-identity.md), audit entries in [audit-log.md](audit-log.md), the CLI user argument in [cli.md](cli.md#arguments-that-designate-a-user), the assignee filter in [project-views.md](project-views.md) (FR-VIEW-034).
 
 ## Glossary References
 
-[Work Item](glossary.md#work-item-wi), [Child](glossary.md#child), [Blocking](glossary.md#blocking), [Sprint](glossary.md#sprint), [Release](glossary.md#release).
+[Work Item](glossary.md#work-item-wi), [Child](glossary.md#child), [Blocking](glossary.md#blocking), [Sprint](glossary.md#sprint), [Release](glossary.md#release), [Assignee](glossary.md#assignee), [Deactivated user](glossary.md#deactivated-user), [Role](glossary.md#role).
 
 ## Acceptance Criteria
 
@@ -163,3 +183,16 @@ Base data structure, shared by every Work Item:
 - Given a closed Task #30 assigned to the closed Sprint with `id` 2 and to the unreleased Release with `id` 5, when a user deletes #30, then the refusal states the rule of FR-WI-024 and names Sprint `id` 2 and no Release; given a closed Task #31 assigned to the closed Sprint with `id` 2 and to the released Release with `id` 4, when a user deletes #31, then the refusal names Sprint `id` 2 and Release `id` 4 (FR-WI-024).
 - Given an Epic with no Features that is not blocked by an open Issue, when a user closes it, then it is closed.
 - Given a User Story #4 whose only open Task is #6, when an AI agent closes #6 at 2026-12-07 10:15:30.120 UTC and then closes #4 at 2026-12-07 10:15:30.480 UTC, then the WEB API and the CLI return `closeddt` `2026-12-07T10:15:30.120Z` for #6 and `2026-12-07T10:15:30.480Z` for #4, so that #4's `closeddt` is later than #6's, and the audit entries of the two closes carry `createddt` values in the same order (FR-WI-026, FR-AUD-020). The textual form of the values is illustrative; the format is left to the technical specification.
+- Given an open Task #20 with no assignee and a user with user `id` 7 who holds the `member` role in the project, when a `member` assigns #20 to user `id` 7 through the WEBSITE, then the `assignee` of #20 is 7 (FR-WI-027, FR-WI-028).
+- Given Task #20 assigned to user `id` 7 and a user with user `id` 8 who holds the `owner` role in the project, when a `member` assigns #20 to user `id` 8 through the WEB API, then the `assignee` of #20 is 8 and user `id` 7 is no longer its assignee (FR-WI-028).
+- Given Task #20 assigned to user `id` 7, when a `member` unassigns #20 through the CLI, then #20 has no assignee (FR-WI-028).
+- Given Task #20 with no assignee and a user with user `id` 7 who holds the `member` role, when a user with the `viewer` role assigns #20 to user `id` 7, then the request is refused for lack of permission, the refusal names the role `viewer` and the least role `member` (FR-ACC-024), and #20 has no assignee; when that `viewer` unassigns a Work Item that has an assignee, then the request is refused in the same way and the assignee is unchanged (FR-WI-029).
+- Given Task #20 with no assignee, a user with user `id` 9 who holds the `viewer` role in the project, a user with user `id` 10 who holds no role in it, and a deactivated user with user `id` 11, when a `member` assigns #20 to user `id` 9, to user `id` 10 or to user `id` 11, then each request is refused, the refusal states that only a user who holds the `owner` or `member` role in the project can be assigned and names the user `id` given, and #20 has no assignee (FR-WI-030).
+- Given Task #20 and no user profile with user `id` 35, when a `member` assigns #20 to user `id` 35, then the request is refused as not found, the refusal states that no user has user `id` 35, and #20 is unchanged; when a `viewer` makes the same request, then it is refused for lack of permission (FR-WI-031, FR-WI-032).
+- Given a closed Task #21 assigned to the closed Sprint with `id` 2 and to the released Release with `id` 4, and a user with user `id` 7 who holds the `member` role, when a `member` assigns #21 to user `id` 7 and later unassigns it, then both requests are accepted, #21 stays closed and keeps its `sprint` and `release` (FR-WI-035).
+- Given an open Epic #1 and an open Issue #2, when a `member` assigns each to a user who holds the `member` role, then both requests are accepted (FR-WI-035).
+- Given Task #20 assigned to user `id` 7, who holds the `member` role, when an `owner` changes user `id` 7's role to `viewer`, or removes user `id` 7 from the project, or a platform administrator deactivates user `id` 7, then the `assignee` of #20 stays 7 and #20 is shown as assigned to that user (FR-WI-033, FR-WI-037).
+- Given Task #20 assigned to user `id` 7, who has since been changed to the `viewer` role or deactivated, when a `member` assigns #20 to user `id` 7 again, then the request is refused under FR-WI-030 and the `assignee` of #20 stays 7; when the `member` unassigns #20, then #20 has no assignee (FR-WI-034).
+- Given Task #20 assigned to user `id` 7, when a `member` assigns #20 to user `id` 8, who holds the `member` role, then a `modify` entry with `entity` `workitem` and `entityid` 20 is appended whose `changes` list `assignee` only, with previous value 7 and new value 8; when the `member` then unassigns #20, the next `modify` entry lists `assignee` with previous value 8 and an absent new value (FR-WI-036).
+- Given Task #20 assigned to user `id` 7, whose `displayname` is `ana`, when a user opens the item page of #20, lists the Work Items, or views a board on which #20 has a card, then each shows `ana` as the assignee of #20; when an AI agent reads #20 through the CLI, then the response designates the assignee by user `id` 7 (FR-WI-037).
+- Given Task #20 assigned to user `id` 7, when a `member` deletes #20, then #20 and its `assignee` are deleted and user `id` 7 is not changed (FR-WI-021).

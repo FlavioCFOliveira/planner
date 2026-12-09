@@ -2,7 +2,7 @@
 title: Kanban boards
 status: draft
 last-reviewed: 2026-12-09
-related: [tags.md, closing-rules.md, work-items.md, project-views.md, actors-and-roles.md, cli.md, overview.md]
+related: [tags.md, closing-rules.md, work-items.md, project-views.md, actors-and-roles.md, cli.md, overview.md, audit-log.md]
 ---
 
 # Kanban boards
@@ -30,7 +30,9 @@ Kanban boards arrange a project's Work Items in columns. They behave in every re
 - FR-KBN-004: The `open` column SHALL show the open Work Items (empty `closeddt`) that have none of the board's column tags.
 - FR-KBN-005: Each tag column SHALL show every open Work Item that has that column's tag. An open Work Item that has the tags of several columns of the same board SHALL appear in each of those columns.
 - FR-KBN-006: The `closed` column SHALL show the closed Work Items.
-- FR-KBN-018: A board SHALL be filterable by Sprint and by Release ([project-views.md](project-views.md)).
+- FR-KBN-018: A board SHALL be filterable by Sprint and by Release ([project-views.md](project-views.md)), and by assignee (FR-VIEW-034).
+- FR-KBN-032: WHERE the assignee filter of FR-VIEW-034 names a user, each column of a board SHALL show only the cards whose Work Item has that user as its `assignee`; WHERE it names no assignee, each column SHALL show only the cards whose Work Item has no `assignee`. This SHALL apply to every column, `open` and `closed` included, on the WEBSITE, the WEB API and the CLI. WHERE the assignee filter is given together with the Sprint filter, the Release filter or both, each column SHALL show only the cards whose Work Item satisfies every filter given. Decided by the user on 2026-12-09.
+- FR-KBN-033: Each card SHALL show the assignee of its Work Item, or that it has none (FR-WI-037).
 
 ### Board list
 
@@ -127,6 +129,9 @@ Acceptance criteria:
 - Given a board `open`, `doing`, `review`, `closed` and an open Work Item #3 with none of the board's column tags, when an AI agent moves its card to `doing` without naming a source column, then the system uses `open` as source and #3 gains `doing`; given a closed Work Item #4, when its card is moved to `open` without a source column, then the system uses `closed` as source and #4 is reopened (FR-KBN-029, BR-KBN-004).
 - Given a board `open`, `doing`, `review`, `closed` and an open Work Item #5 tagged `doing` and `review`, when an AI agent moves its card to `closed` without naming a source column, then the move is refused, the refusal states that the source column is ambiguous and names `doing` and `review`, and #5 keeps both tags and stays open (FR-KBN-030).
 - Given a board `open`, `doing`, `closed` and an open Work Item #3 tagged `doing`, when an AI agent moves its card to `closed` through the CLI, then the response holds Work Item #3 as reading it returns it after the move: without `doing` and with its `closeddt` set (FR-KBN-028).
+- Given a board `open`, `doing`, `closed`, open Work Item #20 tagged `doing` and assigned to user `id` 7, open Work Item #21 tagged `doing` with no assignee, and closed Work Item #22 assigned to user `id` 7, when a user filters the board by the assignee user `id` 7, then `doing` shows #20 only and `closed` shows #22; when the filter names no assignee, then `doing` shows #21 only and `closed` shows no card (FR-KBN-032).
+- Given Sprint `S1` holding open Work Items #20 and #21, both tagged `doing`, of which only #20 is assigned to user `id` 7, and open Work Item #25 tagged `doing`, assigned to user `id` 7 and in no Sprint, when an AI agent views the board through the CLI with the Sprint filter `S1` and the assignee filter user `id` 7, then `doing` shows #20 only (FR-KBN-032).
+- Given open Work Item #20 assigned to user `id` 7, whose `displayname` is `ana`, when a user views a board on the WEBSITE, then the card of #20 shows `ana` (FR-KBN-033).
 - Given a board `Delivery` whose only tag column is defined by the scoped tag `status::doing` with `color` `#1E90FF`, when an AI agent lists the project's boards through the CLI, then `Delivery` is listed with the columns `open`, the tag column and `closed`, in that order, and the tag column carries the tag's `name` `status`, `value` `doing` and `color` `#1E90FF` (FR-KBN-027).
 
 ## Inputs / Outputs
@@ -153,4 +158,4 @@ Card move:
 
 ## Glossary References
 
-[Kanban board](glossary.md#kanban-board), [Card](glossary.md#card), [Tag](glossary.md#tag), [Reopen](glossary.md#reopen).
+[Kanban board](glossary.md#kanban-board), [Card](glossary.md#card), [Tag](glossary.md#tag), [Reopen](glossary.md#reopen), [Assignee](glossary.md#assignee).

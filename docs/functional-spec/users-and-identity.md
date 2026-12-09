@@ -2,7 +2,7 @@
 title: Users and identity
 status: draft
 last-reviewed: 2026-12-09
-related: [actors-and-roles.md, cli-authentication.md, multi-project.md, cli.md, overview.md]
+related: [actors-and-roles.md, cli-authentication.md, multi-project.md, cli.md, overview.md, work-items.md]
 ---
 
 # Users and identity
@@ -24,7 +24,7 @@ planner delegates registration and login to an external Identity Provider and ke
 - FR-IDN-003: The system SHALL keep a profile for each user, keyed by the user identifier provided by the Identity Provider.
 - FR-IDN-017: WHEN a user logs in successfully for the first time, the system SHALL create the user's profile.
 - FR-IDN-025: WHEN a user profile is created, the system SHALL assign it a user `id`: an automatic, increasing, numeric identifier, distinct from the IdP user id. A user `id` SHALL never be changed and SHALL never be reused; ids MAY have gaps.
-- FR-IDN-026: Wherever the WEBSITE, the WEB API or the CLI designates a user, the system SHALL designate the user by the user `id` (FR-IDN-025). This includes membership operations (FR-ACC-009, FR-ACC-015), the results of the user searches (FR-ACC-019, FR-ACC-021), a comment's `author` and an audit log entry's `user`. There is one exception: a CLI argument of a membership operation of FR-ACC-009 that designates a user MAY designate the user by the user's `email` instead ([cli.md](cli.md#arguments-that-designate-a-user), FR-CLI-018 to FR-CLI-020). Every other CLI argument that designates a user, including those of the reads of a user's `photo` and name to display (FR-AUTH-027), SHALL accept the user `id` only, and every output SHALL designate a user by the user `id`. Amended by the user's decision of 2026-12-08.
+- FR-IDN-026: Wherever the WEBSITE, the WEB API or the CLI designates a user, the system SHALL designate the user by the user `id` (FR-IDN-025). This includes membership operations (FR-ACC-009, FR-ACC-015), the results of the user searches (FR-ACC-019, FR-ACC-021), a comment's `author`, a Work Item's `assignee` (FR-WI-027) and an audit log entry's `user`. There is one exception: a CLI argument of a membership operation of FR-ACC-009, or of the assignment of a Work Item (FR-WI-028), that designates a user MAY designate the user by the user's `email` instead ([cli.md](cli.md#arguments-that-designate-a-user), FR-CLI-018 to FR-CLI-020). Every other CLI argument that designates a user, including those of the reads of a user's `photo` and name to display (FR-AUTH-027), SHALL accept the user `id` only, and every output SHALL designate a user by the user `id`. Amended by the user's decisions of 2026-12-08 and of 2026-12-09 (the Work Item `assignee`).
 - FR-IDN-027: The IdP user id SHALL remain internal to the system. It SHALL NOT be shown or returned through any project-level operation, in the results of the user searches (FR-ACC-019, FR-ACC-021), or through the token reads of FR-AUTH-027.
 - FR-IDN-004: WHEN a user profile is created, the system SHALL copy the user's `name` and `email` from the Identity Provider.
 - FR-IDN-023: The values copied from the Identity Provider under FR-IDN-004 SHALL be accepted without validation, even when they do not satisfy FR-IDN-022 or are absent, with one exception: a value longer than 64 characters SHALL be truncated to its first 64 characters, counted in Unicode code points. An absent value SHALL remain absent. FR-IDN-022 SHALL apply only to edits made in planner. Data supplied by the Identity Provider SHALL never block a login.
@@ -49,6 +49,7 @@ planner delegates registration and login to an external Identity Provider and ke
 - FR-IDN-020: IF a request would deactivate the last active (not deactivated) platform administrator, THEN the system SHALL refuse it.
 - FR-IDN-012: WHEN a user is deactivated, the system SHALL revoke all of the user's tokens and remove all of the user's project roles. A later request with one of those tokens SHALL be rejected because the token is revoked, not because the user is deactivated: checks on the token come before checks on its user (FR-AUTH-029 in [cli-authentication.md](cli-authentication.md#device-binding)).
 - FR-IDN-013: WHEN a user is deactivated, the comments and audit log entries attributed to the user SHALL remain attributed to the user.
+- FR-IDN-033: WHEN a user is deactivated, every Work Item whose `assignee` is that user SHALL keep that user as its `assignee` (FR-WI-033). Decided by the user on 2026-12-09.
 - FR-IDN-014: WHILE a user is deactivated, the system SHALL NOT allow the user to log in to the WEBSITE or to obtain tokens by logging in from the CLI (FR-AUTH-036).
 - FR-IDN-015: The system SHALL allow a platform administrator to reactivate a deactivated user.
 - FR-IDN-029: IF a request would reactivate a user who is active (not deactivated), THEN the system SHALL refuse it.
@@ -85,6 +86,7 @@ User profile:
 - Given an `owner` who searches users through the CLI (FR-ACC-019), then each user in the result is designated by the user `id`, and no IdP user id appears in the response.
 - Given a user who is the only `owner` of a project, when an administrator deactivates the user, then the request is refused.
 - Given a deactivated administrator, then the user still holds administrator status and cannot log in.
+- Given Work Items #20 and #21 in two projects, both assigned to user `id` 7, when an administrator deactivates user `id` 7, then both Work Items keep user `id` 7 as their `assignee` (FR-IDN-033).
 - Given a user, when an AI agent tries to edit the user's profile through the CLI, then the request is refused.
 - Given a user with `name` `Ana Silva` and `displayname` `ana`, then comments by the user show `ana`; when `displayname` is cleared, then they show `Ana Silva`.
 - Given a user with user `id` 42 whose `name` was absent at the Identity Provider and who has no `displayname`, when the WEBSITE shows the user (for example as a comment's author), then it shows `User #42`.
@@ -98,4 +100,4 @@ User profile:
 
 ## Glossary References
 
-[Identity Provider](glossary.md#identity-provider-idp), [User profile](glossary.md#user-profile), [Deactivated user](glossary.md#deactivated-user).
+[Identity Provider](glossary.md#identity-provider-idp), [User profile](glossary.md#user-profile), [Deactivated user](glossary.md#deactivated-user), [Assignee](glossary.md#assignee).
