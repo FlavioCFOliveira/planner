@@ -13,6 +13,13 @@
 //! the metadata is cached for the process lifetime. The JWKS is re-fetched once when an ID Token
 //! names an unknown key. HTTP goes through `reqwest` with `rustls`, passed as an async HTTP
 //! client closure, with redirects disabled against SSRF (security.md source S52).
+//!
+//! ID Token algorithms (FR-IDN-024): with explicit endpoints the verifier accepts every
+//! algorithm of `ID_TOKEN_SIGNING_ALGS`, with discovery only those the metadata also lists in
+//! `id_token_signing_alg_values_supported`. The library's own defaults are replaced on both
+//! paths: without metadata it accepts RS256 only, and with metadata it accepts every advertised
+//! algorithm, an advertised HS256/384/512 verified with the client secret. `none` is refused by
+//! the library whatever the allowed set.
 
 use std::error::Error;
 use std::fmt;
@@ -21,7 +28,8 @@ use std::sync::{Arc, PoisonError, RwLock};
 
 use openidconnect::core::{
     CoreAuthenticationFlow, CoreClient, CoreClientAuthMethod, CoreIdTokenVerifier, CoreJsonWebKey,
-    CoreJsonWebKeySet, CoreJweContentEncryptionAlgorithm, CoreProviderMetadata, CoreTokenResponse,
+    CoreJsonWebKeySet, CoreJweContentEncryptionAlgorithm, CoreJwsSigningAlgorithm,
+    CoreProviderMetadata, CoreTokenResponse,
 };
 use openidconnect::{
     AccessToken, AuthType, AuthUrl, AuthorizationCode, ClaimsVerificationError, ClientId,
@@ -31,6 +39,21 @@ use openidconnect::{
     Scope, SignatureVerificationError, StandardErrorResponse, SubjectIdentifier, TokenResponse,
     TokenUrl, UserInfoRequest, UserInfoUrl, core::CoreErrorResponseType,
 };
+
+/// The asymmetric JWS algorithms an ID Token may be signed with (FR-IDN-024): RS256, RS384,
+/// RS512, PS256, PS384, PS512, ES256, ES384 and `EdDSA`, verified with the provider's JWKS. The
+/// symmetric HS256/384/512 and `none` are deliberately absent.
+const ID_TOKEN_SIGNING_ALGS: [CoreJwsSigningAlgorithm; 9] = [
+    CoreJwsSigningAlgorithm::RsaSsaPkcs1V15Sha256,
+    CoreJwsSigningAlgorithm::RsaSsaPkcs1V15Sha384,
+    CoreJwsSigningAlgorithm::RsaSsaPkcs1V15Sha512,
+    CoreJwsSigningAlgorithm::RsaSsaPssSha256,
+    CoreJwsSigningAlgorithm::RsaSsaPssSha384,
+    CoreJwsSigningAlgorithm::RsaSsaPssSha512,
+    CoreJwsSigningAlgorithm::EcdsaP256Sha256,
+    CoreJwsSigningAlgorithm::EcdsaP384Sha384,
+    CoreJwsSigningAlgorithm::EdDsa,
+];
 
 /// The identity the provider asserted for a completed login (security.md, OIDC login, steps
 /// 4–5).
@@ -176,6 +199,26 @@ enum Provider {
     Explicit(CoreJsonWebKeySet),
 }
 
+impl Provider {
+    /// The algorithms the ID Token verifier accepts (FR-IDN-024): all of
+    /// [`ID_TOKEN_SIGNING_ALGS`] with explicit endpoints; with discovery, those of them the
+    /// provider advertises in `id_token_signing_alg_values_supported`, so an advertised
+    /// symmetric algorithm or `none` is never accepted.
+    fn id_token_algs(&self) -> Vec<CoreJwsSigningAlgorithm> {
+        match self {
+            Self::Explicit(_) => ID_TOKEN_SIGNING_ALGS.to_vec(),
+            Self::Discovered(metadata) => {
+                let advertised = metadata.id_token_signing_alg_values_supported();
+                ID_TOKEN_SIGNING_ALGS
+                    .iter()
+                    .filter(|alg| advertised.contains(alg))
+                    .cloned()
+                    .collect()
+            }
+        }
+    }
+}
+
 /// `IIdentityProvider` on `openidconnect` 4.1.0 over a `reqwest` 0.13.5 client with `rustls`
 /// and redirects disabled (security.md SE1, OIDC login, step 1).
 pub struct IdentityProvider {
@@ -301,6 +344,7 @@ impl IdentityProvider {
         nonce: &str,
     ) -> Result<IdpIdentity, Attempt> {
         let auth_type = Self::auth_type(provider).map_err(Attempt::Failed)?;
+        let algs = provider.id_token_algs();
         match (provider, &self.explicit) {
             (Provider::Discovered(metadata), _) => {
                 let client = CoreClient::from_provider_metadata(
@@ -310,7 +354,8 @@ impl IdentityProvider {
                 )
                 .set_redirect_uri(self.redirect_url.clone())
                 .set_auth_type(auth_type);
-                self.exchange(&client, code, pkce_verifier, nonce).await
+                self.exchange(&client, &algs, code, pkce_verifier, nonce)
+                    .await
             }
             (Provider::Explicit(jwks), Some(explicit)) => {
                 let client =
@@ -323,9 +368,13 @@ impl IdentityProvider {
                 match &explicit.userinfo {
                     Some(userinfo) => {
                         let client = client.set_user_info_url(userinfo.clone());
-                        self.exchange(&client, code, pkce_verifier, nonce).await
+                        self.exchange(&client, &algs, code, pkce_verifier, nonce)
+                            .await
                     }
-                    None => self.exchange(&client, code, pkce_verifier, nonce).await,
+                    None => {
+                        self.exchange(&client, &algs, code, pkce_verifier, nonce)
+                            .await
+                    }
                 }
             }
             (Provider::Explicit(_), None) => Err(Attempt::Failed(IdpError::Unavailable(
@@ -334,10 +383,12 @@ impl IdentityProvider {
         }
     }
 
-    /// The code exchange, ID Token validation and `UserInfo` read with `client`.
+    /// The code exchange, ID Token validation and `UserInfo` read with `client`; the ID Token
+    /// must be signed with one of `algs` (FR-IDN-024).
     async fn exchange<Cl: OidcClient>(
         &self,
         client: &Cl,
+        algs: &[CoreJwsSigningAlgorithm],
         code: &str,
         pkce_verifier: &str,
         nonce: &str,
@@ -355,7 +406,8 @@ impl IdentityProvider {
             .id_token()
             .ok_or_else(|| unavailable("the token response has no ID Token".into()))?;
         let nonce = Nonce::new(nonce.to_owned());
-        let claims = match id_token.claims(&client.verifier(), &nonce) {
+        let verifier = client.verifier().set_allowed_algs(algs.iter().cloned());
+        let claims = match id_token.claims(&verifier, &nonce) {
             Ok(claims) => claims,
             Err(ClaimsVerificationError::InvalidNonce(_)) => {
                 return Err(Attempt::Failed(IdpError::NonceMismatch));
@@ -363,7 +415,12 @@ impl IdentityProvider {
             Err(ClaimsVerificationError::SignatureVerification(
                 SignatureVerificationError::NoMatchingKey,
             )) => return Err(Attempt::UnknownKey),
-            Err(e) => return Err(unavailable(format!("ID Token: {e}"))),
+            // The cause is part of the text: "Signature verification failed" alone does not say
+            // that the algorithm was refused (FR-IDN-024) or the signature did not verify.
+            Err(e) => {
+                let cause = e.source().map_or_default(|c| format!(": {c}"));
+                return Err(unavailable(format!("ID Token: {e}{cause}")));
+            }
         };
         let subject = claims.subject().clone();
         let mut name = claims
@@ -521,7 +578,9 @@ type InfoRequest<'a> = UserInfoRequest<'a, CoreJweContentEncryptionAlgorithm, Co
 trait OidcClient: Sync {
     /// The token request for `code`.
     fn code_request(&self, code: AuthorizationCode) -> Result<CodeRequest<'_>, ConfigurationError>;
-    /// The ID Token verifier: signature against the JWKS, `iss`, `aud`, `exp`.
+    /// The ID Token verifier: signature against the JWKS, `iss`, `aud`, `exp`. Its allowed
+    /// algorithms are the library's defaults; [`IdentityProvider::exchange`] replaces them
+    /// (FR-IDN-024).
     fn verifier(&self) -> CoreIdTokenVerifier<'_>;
     /// The `UserInfo` request, when the provider offers the endpoint.
     fn user_info_request(
