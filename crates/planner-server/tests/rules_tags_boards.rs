@@ -906,7 +906,8 @@ async fn fr_kbn_020_023_024_column_configuration() {
 /// `review`. FR-KBN-019: a move keeps every other tag, those of other columns included.
 /// BR-KBN-003: a closed Work Item still tagged `review`, moved to `open`, appears under
 /// `review`. FR-AUD-014: each move is one `modify` `workitem` entry; a move to the same column
-/// changes nothing; a card not in `from` is `NOT_FOUND`.
+/// changes nothing; a card not in `from` is `VALIDATION_FAILED`, `NOT_IN_COLUMN` on `from`
+/// naming the card, and the Work Item keeps its tags and stays open (FR-KBN-031, W19).
 #[tokio::test(flavor = "multi_thread")]
 async fn uc_kbn_001_fr_kbn_007_to_012_019_br_kbn_001_003_moves() {
     let env = Env::start().await;
@@ -998,10 +999,20 @@ async fn uc_kbn_001_fr_kbn_007_to_012_019_br_kbn_001_003_moves() {
         0,
         "no-op move: no audit entry"
     );
-    assert_code(
-        move_card(&env, member, b, wi, doing_col, review_col).await,
-        Code::NotFound,
+    // FR-KBN-031 (W19): `wi` sits in `open`; a move from `review` to `closed` names it.
+    let tags = tags_of(&env, wi).await;
+    let since = env.audit().await.len();
+    let error = assert_field(
+        move_card(&env, member, b, wi, review_col, closed_col).await,
+        "from",
+        FieldCode::NotInColumn,
     );
+    assert_eq!(error.errors().len(), 1, "{error}");
+    assert_eq!(error.errors()[0].requirement, "FR-KBN-031");
+    assert_eq!(error.errors()[0].work_items, Some(vec![wi]));
+    assert_eq!(tags_of(&env, wi).await, tags, "keeps its tags");
+    assert!(env.get(wi).await.item.closeddt().is_none(), "stays open");
+    assert_eq!(env.audit_after(since).await.len(), 0, "nothing written");
 
     env.stop().await;
 }
@@ -1034,9 +1045,16 @@ async fn fr_kbn_013_014_refused_moves_change_nothing() {
 
     env.close(task).await.expect("close task");
     env.close(story).await.expect("close story");
-    assert_code(
+    let error = assert_code(
         move_card(&env, member, b, task, closed_col, open_col).await,
         Code::ClsParentClosed,
+    );
+    // FR-KBN-014: the move's refusal names the closed parent, as the reopen's (FR-CLS-002).
+    assert_eq!(
+        error.extension(),
+        Some(&planner_business_contracts::error::ErrorExtension::Parent(
+            story
+        ))
     );
     assert!(env.get(task).await.item.closeddt().is_some());
 
@@ -1303,8 +1321,10 @@ async fn fr_kbn_021_position_exhausted() {
 }
 
 /// The board interface over HTTP (web-api.md › Resource map, Board column pages, W8): a move
-/// and a column order answer 204; a card not in `from` is 404 `NOT_FOUND`; a reorder naming a
-/// card of another column is 400 `VALIDATION_FAILED` with `NOT_IN_COLUMN`; a stale cursor is 409
+/// and a column order answer 204; a card not in `from` is 400 `VALIDATION_FAILED`, one entry
+/// `NOT_IN_COLUMN` on `from` with `work_items` (FR-KBN-031, W19); a reorder naming a card of
+/// another column is 400 `VALIDATION_FAILED` with `NOT_IN_COLUMN` and `work_items`, and a card
+/// named twice `REPEATED` with `duplicates` (FR-KBN-025); a stale cursor is 409
 /// `BOARD_CURSOR_STALE`; a `member` token configuring a board is 403 (FR-KBN-016).
 #[tokio::test(flavor = "multi_thread")]
 async fn fr_kbn_015_016_025_board_refusals_over_http() {
@@ -1336,7 +1356,12 @@ async fn fr_kbn_015_016_025_board_refusals_over_http() {
             .expect("move"),
     )
     .await;
-    assert_problem(status, &body, 404, "NOT_FOUND");
+    assert_problem(status, &body, 400, "VALIDATION_FAILED");
+    assert_eq!(
+        body["errors"],
+        json!([{"field": "from", "code": "NOT_IN_COLUMN", "requirement": "FR-KBN-031", "work_items": [a]}]),
+        "{body}"
+    );
 
     let response = client
         .api(
@@ -1363,7 +1388,33 @@ async fn fr_kbn_015_016_025_board_refusals_over_http() {
     )
     .await;
     assert_problem(status, &body, 400, "VALIDATION_FAILED");
-    assert_eq!(body["errors"][0]["code"], "NOT_IN_COLUMN", "{body}");
+    assert_eq!(
+        body["errors"],
+        json!([{"field": "wiid", "code": "NOT_IN_COLUMN", "requirement": "FR-KBN-025", "work_items": [x]}]),
+        "{body}"
+    );
+    let (status, body) = json(
+        client
+            .api(
+                Method::PUT,
+                &format!("{base}/columns/{doing_col}/order"),
+                &token,
+            )
+            .json(&json!({"wiids": [x, a, x, a]}))
+            .send()
+            .await
+            .expect("order"),
+    )
+    .await;
+    assert_problem(status, &body, 400, "VALIDATION_FAILED");
+    assert_eq!(
+        body["errors"],
+        json!([
+            {"field": "wiid", "code": "NOT_IN_COLUMN", "requirement": "FR-KBN-025", "work_items": [x]},
+            {"field": "wiid", "code": "REPEATED", "requirement": "FR-KBN-025", "duplicates": [a]}
+        ]),
+        "{body}"
+    );
 
     let (status, body) = json(
         client

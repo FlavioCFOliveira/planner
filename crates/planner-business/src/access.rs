@@ -9,7 +9,7 @@ use planner_business_contracts::dto::{
     AdminUserView, MemberPatch, NewMemberInput, PageInput, ProjectMember, ResultPage, UserRef,
     UserSearchResult,
 };
-use planner_business_contracts::error::{BusinessError, Code, FieldCode};
+use planner_business_contracts::error::{BusinessError, Code, ErrorExtension, FieldCode};
 use planner_business_contracts::services::access::IAccessService;
 use planner_data::backend::IDataBackend;
 use planner_data::page::LockMode;
@@ -96,6 +96,27 @@ where
             .map_err(from_check)
     }
 
+    /// The refusal of a membership operation on `project` naming `user`, an id outside the
+    /// `users` id range: the permission refusal when the caller may not change the membership,
+    /// otherwise `NOT_FOUND`, FR-ACC-023 (web-api.md Member designation, steps 1 and 5). No row
+    /// can match, so the check's plain reads decide as its locked reads would.
+    async fn no_user_after_check(
+        &self,
+        caller: &Caller,
+        project: &ProjectName,
+        user: u32,
+    ) -> BusinessError {
+        match self
+            .central
+            .permission(&*self.clock)
+            .check_read::<B>(caller, project, Need::OwnerWrite)
+            .await
+        {
+            Ok(_) => no_user(user),
+            Err(error) => from_check(error),
+        }
+    }
+
     /// The user search of FR-ACC-019…021 (web-api.md User search): `q` trimmed (FR-PLT-006),
     /// at least 2 code points, else `VALIDATION_FAILED` `TOO_SHORT` citing `requirement`; the
     /// first 20 active matches and `more` when a 21st exists. The data layer escapes the term
@@ -163,7 +184,18 @@ where
                     )
                     .await?
                     else {
-                        return Err(not_found("The user is not a member of the project.").into());
+                        // FR-ACC-023: an id of no user is told apart from a user who is not a
+                        // member. Users are never deleted (FR-IDN-011): a plain read suffices.
+                        let exists =
+                            users::get::<B, R::Users>(central.users(), Some(&mut tx), &user)
+                                .await?
+                                .is_some();
+                        return Err(if exists {
+                            not_found("The user is not a member of the project.")
+                        } else {
+                            no_user(user.get())
+                        }
+                        .into());
                     };
                     let demotes = role.role == Role::Owner && change != Change::Set(Role::Owner);
                     if demotes {
@@ -306,6 +338,14 @@ where
     Ok(())
 }
 
+/// `NOT_FOUND`, requirement FR-ACC-023: the user id `user` given designates no user
+/// (web-api.md Member designation, step 5; `user_id`).
+fn no_user(user: u32) -> BusinessError {
+    not_found(&format!("No user has user id {user}."))
+        .with_requirement("FR-ACC-023")
+        .with_extension(ErrorExtension::UserId(user))
+}
+
 /// The member's `users` row. Users are never deleted (FR-IDN-011), so a plain read in the
 /// transaction suffices and keeps the L3 order of the `users` rows.
 async fn member_user<B, R>(tx: &mut B::Tx<'_>, central: &R, user: UserId) -> Result<User, OpError>
@@ -358,6 +398,20 @@ where
         .into());
     }
     Ok(user)
+}
+
+/// `ACC_ALREADY_MEMBER` (FR-ACC-025): the user already holds `role` in the project, named as
+/// `current_role` (web-api.md Errors), whatever the role requested.
+fn already_member(role: Role) -> BusinessError {
+    conflict(
+        Code::AccAlreadyMember,
+        "FR-ACC-025",
+        &format!(
+            "The user already holds a role in this project ({}).",
+            role.as_db_str()
+        ),
+    )
+    .with_extension(ErrorExtension::CurrentRole(role))
 }
 
 /// `ACC_USER_DEACTIVATED`: a role for a deactivated user (FR-ACC-022).
@@ -450,9 +504,11 @@ where
         let (Some(user), Some(role)) = (input.user, role) else {
             return Err(internal("membership input accepted without a value"));
         };
-        // An id beyond the `users` id range names no profile (FR-ACC-018).
-        let no_profile = || conflict(Code::AccNoProfile, "FR-ACC-018", "The user has no profile.");
-        let user = UserId::new(user).map_err(|_| no_profile())?;
+        // An id beyond the `users` id range designates no user: refused after the permission
+        // check (FR-ACC-023).
+        let Ok(user) = UserId::new(user) else {
+            return Err(self.no_user_after_check(caller, &name, user).await);
+        };
         let central = &*self.central;
         let clock = &*self.clock;
         let name = &name;
@@ -478,12 +534,27 @@ where
                         )
                         .await?;
                     let Some(member) = member else {
-                        return Err(no_profile().into());
+                        return Err(no_user(user.get()).into());
                     };
                     if member.is_deactivated() {
                         return Err(user_deactivated().into());
                     }
-                    // `uq_project_roles` refuses an existing member: ACC_ALREADY_MEMBER.
+                    // FR-ACC-025: after the permission, FR-ACC-023 and FR-ACC-022 checks, an S
+                    // locking read through `uq_project_roles` (L3: `users` → `project_roles`).
+                    // A row found is refused naming its role; none locks the gap, which this
+                    // insert fills, so a concurrent add of the same user waits and then finds
+                    // it. `uq_project_roles` stays as safety net.
+                    if let Some(held) = calls::lock_role::<B, R::ProjectRoles>(
+                        central.project_roles(),
+                        &mut tx,
+                        grant.project.id,
+                        user,
+                        LockMode::Shared,
+                    )
+                    .await?
+                    {
+                        return Err(already_member(held.role).into());
+                    }
                     let id = project_roles::create::<B, R::ProjectRoles>(
                         central.project_roles(),
                         &mut tx,
@@ -521,8 +592,9 @@ where
         let Some(role) = role else {
             return Err(internal("membership input accepted without a value"));
         };
-        let user = UserId::new(user_id)
-            .map_err(|_| not_found("The user is not a member of the project."))?;
+        let Ok(user) = UserId::new(user_id) else {
+            return Err(self.no_user_after_check(caller, &name, user_id).await);
+        };
         self.change_member(caller, &name, user, Change::Set(role))
             .await?
             .ok_or_else(|| internal("a role change returned no member"))
@@ -535,11 +607,49 @@ where
         user_id: u32,
     ) -> Result<(), BusinessError> {
         let name = project_path(project)?;
-        let user = UserId::new(user_id)
-            .map_err(|_| not_found("The user is not a member of the project."))?;
+        let Ok(user) = UserId::new(user_id) else {
+            return Err(self.no_user_after_check(caller, &name, user_id).await);
+        };
         self.change_member(caller, &name, user, Change::Remove)
             .await
             .map(|_| ())
+    }
+
+    async fn resolve_member_email(
+        &self,
+        caller: &Caller,
+        project: &str,
+        email: &str,
+    ) -> Result<u32, BusinessError> {
+        // Step 1: the operation's permission, by a plain read, before any resolution, so the
+        // refusal does not depend on the e-mail address (FR-CLI-018).
+        self.check_read(caller, project, Need::OwnerWrite).await?;
+        // Step 2: the active users with an e-mail address, compared in Rust by Unicode lower
+        // case, not by a collation (web-api.md Member designation, Comparison).
+        let wanted = email.trim().to_lowercase();
+        let rows = calls::active_emails::<B, R::Users>(self.central.users())
+            .await
+            .map_err(from_op)?;
+        let mut matching: Vec<u32> = rows
+            .iter()
+            .filter(|(_, stored)| stored.to_lowercase() == wanted)
+            .map(|(id, _)| id.get())
+            .collect();
+        matching.sort_unstable();
+        // Step 3: none, one or several.
+        match matching.as_slice() {
+            [] => {
+                Err(not_found("No active user has that e-mail address.")
+                    .with_requirement("FR-CLI-019"))
+            }
+            [id] => Ok(*id),
+            _ => Err(conflict(
+                Code::AccUserAmbiguous,
+                "FR-CLI-020",
+                "The e-mail address matches more than one active user; designate the user by id.",
+            )
+            .with_extension(ErrorExtension::MatchingUsers(matching))),
+        }
     }
 
     async fn search_project_users(

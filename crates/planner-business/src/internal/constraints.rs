@@ -203,6 +203,49 @@ mod tests {
         missing
     }
 
+    /// Every code the mapping of `db` returns, as `db.table.constraint (code)` when the code has
+    /// no `detail` of its own (W16, web-api.md Constraint refusal details).
+    fn without_detail(db: &str, table_of: fn(&str) -> Option<Table>) -> Vec<String> {
+        let mut missing = Vec::new();
+        for table in dump_tables(db) {
+            let name = table["name"].as_str().expect("a table has a name");
+            let Some(mapped) = table_of(name) else {
+                continue;
+            };
+            let unique = names(&table, "indexes", |i| i["unique"] == Value::Bool(true))
+                .into_iter()
+                .map(|c| (c, mapped.unique(c)));
+            let foreign = names(&table, "foreign_keys", |_| true)
+                .into_iter()
+                .flat_map(|c| {
+                    [
+                        (c, mapped.foreign_key(c, true)),
+                        (c, mapped.foreign_key(c, false)),
+                    ]
+                });
+            for (c, code) in unique.chain(foreign) {
+                if let Some(code) = code.map(|m| m.code)
+                    && crate::internal::tx_runner::constraint_detail(code).is_none()
+                {
+                    missing.push(format!("{db}.{name}.{c} ({code})"));
+                }
+            }
+        }
+        missing
+    }
+
+    /// W16, FR-PLT-010: no constraint refusal falls back to a shared text.
+    #[test]
+    fn every_code_of_the_mapping_has_its_own_detail() {
+        let mut missing = without_detail("central", |n| {
+            central::Table::from_name(n).map(Table::Central)
+        });
+        missing.extend(without_detail("project", |n| {
+            project::Table::from_name(n).map(Table::Project)
+        }));
+        assert!(missing.is_empty(), "codes without a detail: {missing:#?}");
+    }
+
     #[test]
     fn every_constraint_of_the_dumps_has_a_mapping() {
         let mut missing = unmapped("central", |n| {

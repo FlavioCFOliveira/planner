@@ -9,15 +9,18 @@ use planner_api_types::dto::{WorkItemCreateRequest, WorkItemPatchRequest};
 use crate::client::ApiRequest;
 use crate::cmd::Context;
 use crate::cmd::args::{self, PageArgs, ProjectArg};
+use crate::cmd::designators::{self, TagArg};
 use crate::exit::Exit;
-use crate::output::CliError;
-use crate::schema::Meta;
+use crate::output::{CliError, ErrorCode};
+use crate::schema::{Meta, Sends};
 
 /// `planner wi <verb>`.
 #[derive(Debug, Subcommand)]
 pub enum WiCommand {
-    /// List Work Items by id (a page), optionally filtered by Sprint, Release, parent, kind,
-    /// title text and open or closed state; the given filters combine with AND (FR-VIEW-033).
+    /// List Work Items by id (a page), optionally filtered.
+    ///
+    /// Filters: Sprint, Release, parent, kind, title text and open or closed state; the given
+    /// filters combine with AND (FR-VIEW-033).
     List(ListArgs),
     /// Show a Work Item with its tags and blocking links.
     Show(IdArgs),
@@ -26,14 +29,29 @@ pub enum WiCommand {
     /// Change a Work Item's fields; omitted fields are unchanged.
     Update(UpdateArgs),
     /// Delete a Work Item, its comments, links and tag assignments.
+    ///
+    /// Refused with `WI_DELETE_FROZEN` while it is in a closed Sprint or a released Release
+    /// (`closed_sprint` and `released_release` give their ids, null when not applicable,
+    /// FR-WI-024).
     Delete(IdArgs),
     /// Close a Work Item (sets closeddt), subject to the closing rules.
+    ///
+    /// Refused with `CLS_OPEN_CHILDREN` while it has open children (`open_children` lists their
+    /// ids) and with `CLS_BLOCKED_BY_OPEN_ISSUE` while an open Issue blocks it (`blocking_issues`
+    /// lists the Issue ids) (BR-CLS-001, BR-CLS-002).
     Close(IdArgs),
     /// Reopen a closed Work Item (clears closeddt), subject to the closing rules.
+    ///
+    /// Refused with `CLS_NOT_CLOSED` when it is open (FR-CLS-008), `CLS_PARENT_CLOSED` while its
+    /// parent is closed (`parent` gives the parent's id, FR-CLS-002), `CLS_BLOCKS_CLOSED_ITEM`
+    /// for an Issue that blocks closed Work Items (`closed_items` lists their ids, FR-CLS-003),
+    /// and `CLS_REOPEN_FROZEN` while it is in a closed Sprint or a released Release
+    /// (`closed_sprint` and `released_release` give their ids, null when not applicable,
+    /// FR-CLS-006).
     Reopen(IdArgs),
-    /// Apply a tag to a Work Item.
+    /// Apply a tag to a Work Item: `--tag` is the tag id or its name / `name::value`.
     Tag(TagArgs),
-    /// Remove a tag from a Work Item.
+    /// Remove a tag from a Work Item: `--tag` is the tag id or its name / `name::value`.
     Untag(TagArgs),
     /// Make an Issue block a Work Item.
     Block(BlockArgs),
@@ -115,15 +133,16 @@ pub struct ListArgs {
     #[command(flatten)]
     project: ProjectArg,
     /// Only Work Items of this Sprint id.
-    #[arg(long, value_name = "ID")]
+    #[arg(long, value_name = "ID", value_parser = designators::sprint_id)]
     sprint: Option<u16>,
     /// Only Work Items of this Release id.
-    #[arg(long, value_name = "ID")]
+    #[arg(long, value_name = "ID", value_parser = designators::release_id)]
     release: Option<u16>,
     /// Only the children of this Work Item id.
-    #[arg(long, value_name = "ID")]
+    #[arg(long, value_name = "ID", value_parser = designators::work_item_id)]
     parent: Option<u32>,
-    /// Only Work Items of this type; repeat for several types (a Work Item of any of them).
+    /// Only Work Items of this type, written in lower case as listed; repeat for several types
+    /// (a Work Item of any of them).
     #[arg(long = "kind", value_enum, value_name = "KIND")]
     kinds: Vec<Kind>,
     /// Only Work Items whose title contains this text, ignoring letter case but not accents;
@@ -143,6 +162,7 @@ pub struct IdArgs {
     #[command(flatten)]
     project: ProjectArg,
     /// Work Item id.
+    #[arg(value_parser = designators::work_item_id)]
     id: u32,
 }
 
@@ -163,7 +183,8 @@ pub struct DescRequired {
 pub struct CreateArgs {
     #[command(flatten)]
     project: ProjectArg,
-    /// Work Item type; cannot be changed later.
+    /// Work Item type, written in lower case as listed (e.g. userstory); cannot be changed
+    /// later.
     #[arg(long, value_enum)]
     kind: Kind,
     /// Title, 1 to 200 characters.
@@ -171,25 +192,31 @@ pub struct CreateArgs {
     title: String,
     #[command(flatten)]
     desc: DescRequired,
-    /// Parent Work Item id (epic > feature > userstory > task; defect, refactoring, spike >
-    /// task).
-    #[arg(long, value_name = "ID")]
+    /// Parent Work Item id. Allowed parent kinds by child kind: feature under epic; userstory
+    /// under feature; task under userstory, defect, refactoring or spike. epic, issue, defect,
+    /// refactoring and spike never take a parent (BR-WI-014, BR-WI-016); a refused pair is
+    /// `WI_PARENT_NOT_ALLOWED`, whose `allowed_parent_kinds` lists the allowed kinds.
+    #[arg(long, value_name = "ID", value_parser = designators::work_item_id)]
     parent: Option<u32>,
-    /// Planned start date, YYYY-MM-DD (UTC).
+    /// Planned start date, YYYY-MM-DD (UTC). Not checked against --planend: a start after the
+    /// end is accepted (FR-WI-014).
     #[arg(long, value_name = "DATE")]
     planstart: Option<String>,
-    /// Planned end date, YYYY-MM-DD (UTC).
+    /// Planned end date, YYYY-MM-DD (UTC). Not checked against --planstart: an end before the
+    /// start is accepted (FR-WI-014).
     #[arg(long, value_name = "DATE")]
     planend: Option<String>,
-    /// Start date-time, UTC: YYYY-MM-DDTHH:MM:SSZ, or with 1 to 3 fractional second digits
-    /// (YYYY-MM-DDTHH:MM:SS.sssZ; .25 is 250 ms); more digits are refused.
-    #[arg(long, value_name = "DATETIME_MS")]
+    /// Start date-time, UTC, with the trailing Z: YYYY-MM-DDTHH:MM:SSZ, or with 1 to 3
+    /// fractional second digits (YYYY-MM-DDTHH:MM:SS.sssZ; .25 is 250 ms). A value without the Z is
+    /// refused before sending (`USAGE`); more than 3 digits are refused by the server
+    /// (`VALIDATION_FAILED`, `MALFORMED`, FR-WI-026).
+    #[arg(long, value_name = "DATETIME_MS", value_parser = designators::datetime_ms)]
     starteddt: Option<String>,
     /// Sprint id to assign it to.
-    #[arg(long, value_name = "ID")]
+    #[arg(long, value_name = "ID", value_parser = designators::sprint_id)]
     sprint: Option<u16>,
     /// Release id to assign it to.
-    #[arg(long, value_name = "ID")]
+    #[arg(long, value_name = "ID", value_parser = designators::release_id)]
     release: Option<u16>,
 }
 
@@ -217,45 +244,52 @@ pub struct UpdateArgs {
     #[command(flatten)]
     project: ProjectArg,
     /// Work Item id.
+    #[arg(value_parser = designators::work_item_id)]
     id: u32,
     /// New title, 1 to 200 characters.
     #[arg(long, value_name = "TEXT")]
     title: Option<String>,
     #[command(flatten)]
     desc: DescOptional,
-    /// New parent Work Item id.
-    #[arg(long, value_name = "ID")]
+    /// New parent Work Item id; the allowed parent kinds are those of `wi create --parent`
+    /// (epic, issue, defect, refactoring and spike never take a parent). A closed parent for
+    /// an open Work Item is `CLS_NEW_PARENT_CLOSED`, whose `parent` gives its id (FR-CLS-005).
+    #[arg(long, value_name = "ID", value_parser = designators::work_item_id)]
     parent: Option<u32>,
     /// Clear the parent (sends null).
     #[arg(long, conflicts_with = "parent")]
     clear_parent: bool,
-    /// New planned start date, YYYY-MM-DD (UTC).
+    /// New planned start date, YYYY-MM-DD (UTC). Not checked against the planned end: a start
+    /// after the end is accepted (FR-WI-014).
     #[arg(long, value_name = "DATE")]
     planstart: Option<String>,
     /// Clear the planned start date (sends null).
     #[arg(long, conflicts_with = "planstart")]
     clear_planstart: bool,
-    /// New planned end date, YYYY-MM-DD (UTC).
+    /// New planned end date, YYYY-MM-DD (UTC). Not checked against the planned start: an end
+    /// before the start is accepted (FR-WI-014).
     #[arg(long, value_name = "DATE")]
     planend: Option<String>,
     /// Clear the planned end date (sends null).
     #[arg(long, conflicts_with = "planend")]
     clear_planend: bool,
-    /// New start date-time, UTC: YYYY-MM-DDTHH:MM:SSZ, or with 1 to 3 fractional second digits
-    /// (YYYY-MM-DDTHH:MM:SS.sssZ; .25 is 250 ms); more digits are refused.
-    #[arg(long, value_name = "DATETIME_MS")]
+    /// New start date-time, UTC, with the trailing Z: YYYY-MM-DDTHH:MM:SSZ, or with 1 to 3
+    /// fractional second digits (YYYY-MM-DDTHH:MM:SS.sssZ; .25 is 250 ms). A value without the Z is
+    /// refused before sending (`USAGE`); more than 3 digits are refused by the server
+    /// (`VALIDATION_FAILED`, `MALFORMED`, FR-WI-026).
+    #[arg(long, value_name = "DATETIME_MS", value_parser = designators::datetime_ms)]
     starteddt: Option<String>,
     /// Clear the start date-time (sends null).
     #[arg(long, conflicts_with = "starteddt")]
     clear_starteddt: bool,
     /// New Sprint id.
-    #[arg(long, value_name = "ID")]
+    #[arg(long, value_name = "ID", value_parser = designators::sprint_id)]
     sprint: Option<u16>,
     /// Remove it from its Sprint (sends null).
     #[arg(long, conflicts_with = "sprint")]
     clear_sprint: bool,
     /// New Release id.
-    #[arg(long, value_name = "ID")]
+    #[arg(long, value_name = "ID", value_parser = designators::release_id)]
     release: Option<u16>,
     /// Remove it from its Release (sends null).
     #[arg(long, conflicts_with = "release")]
@@ -268,10 +302,12 @@ pub struct TagArgs {
     #[command(flatten)]
     project: ProjectArg,
     /// Work Item id.
+    #[arg(value_parser = designators::work_item_id)]
     id: u32,
-    /// Tag id.
-    #[arg(long, value_name = "ID")]
-    tag: u16,
+    /// The tag: its id (digits only) or its written form, `name` for a simple tag or
+    /// `name::value` for a scoped tag, matched exactly (e.g. `bug`, `prioridade::1-critica`).
+    #[arg(long, value_name = "TAG", value_parser = designators::tag)]
+    tag: TagArg,
 }
 
 /// `wi block` and `wi unblock`.
@@ -280,9 +316,10 @@ pub struct BlockArgs {
     #[command(flatten)]
     project: ProjectArg,
     /// Id of the blocking Work Item, which must be an Issue.
+    #[arg(value_parser = designators::work_item_id)]
     issue_id: u32,
     /// Id of the blocked Work Item.
-    #[arg(long, value_name = "ID")]
+    #[arg(long, value_name = "ID", value_parser = designators::work_item_id)]
     blocked: u32,
 }
 
@@ -294,16 +331,24 @@ pub const META: &[Meta] = &[
     Meta {
         verb: "list",
         output: "Page<WorkItem>",
-        codes: &[],
+        sends: Sends::Get,
+        // A --after cursor beyond 16777215, the range of a Work Item id, is refused (field
+        // after, W3; database-schema.md D2); --kind and --state are value enums checked before
+        // sending, so their MALFORMED cannot happen.
+        codes: &["VALIDATION_FAILED"],
+        field_codes: &["OUT_OF_RANGE"],
     },
     Meta {
         verb: "show",
         output: "WorkItemDetail",
+        sends: Sends::Get,
         codes: &[],
+        field_codes: &[],
     },
     Meta {
         verb: "create",
         output: "WorkItem",
+        sends: Sends::WriteBody,
         codes: &[
             "WI_PARENT_NOT_ALLOWED",
             "CLS_PARENT_CLOSED",
@@ -314,11 +359,14 @@ pub const META: &[Meta] = &[
             "REFERENCE_NOT_FOUND",
             "ID_SPACE_EXHAUSTED",
             POSITION,
+            "VALIDATION_FAILED",
         ],
+        field_codes: &["REQUIRED", "TOO_LONG", "MALFORMED"],
     },
     Meta {
         verb: "update",
         output: "WorkItemDetail",
+        sends: Sends::WriteBody,
         codes: &[
             "WI_PARENT_NOT_ALLOWED",
             "CLS_NEW_PARENT_CLOSED",
@@ -328,26 +376,33 @@ pub const META: &[Meta] = &[
             "REL_ASSIGNMENT_FROZEN",
             "REFERENCE_NOT_FOUND",
             POSITION,
+            "VALIDATION_FAILED",
         ],
+        field_codes: &["REQUIRED", "TOO_LONG", "MALFORMED"],
     },
     Meta {
         verb: "delete",
         output: "{}",
+        sends: Sends::Write,
         codes: &["WI_DELETE_FROZEN"],
+        field_codes: &[],
     },
     Meta {
         verb: "close",
         output: "WorkItemDetail",
+        sends: Sends::Write,
         codes: &[
             "CLS_OPEN_CHILDREN",
             "CLS_BLOCKED_BY_OPEN_ISSUE",
             "CLS_ALREADY_CLOSED",
             POSITION,
         ],
+        field_codes: &[],
     },
     Meta {
         verb: "reopen",
         output: "WorkItemDetail",
+        sends: Sends::Write,
         codes: &[
             "CLS_NOT_CLOSED",
             "CLS_PARENT_CLOSED",
@@ -355,20 +410,26 @@ pub const META: &[Meta] = &[
             "CLS_REOPEN_FROZEN",
             POSITION,
         ],
+        field_codes: &[],
     },
     Meta {
         verb: "tag",
         output: "WorkItemDetail",
+        sends: Sends::Write,
         codes: &["TAG_ALREADY_APPLIED", POSITION],
+        field_codes: &[],
     },
     Meta {
         verb: "untag",
         output: "WorkItemDetail",
+        sends: Sends::Write,
         codes: &[POSITION],
+        field_codes: &[],
     },
     Meta {
         verb: "block",
         output: "{}",
+        sends: Sends::Write,
         codes: &[
             "WI_BLOCKER_NOT_ISSUE",
             "WI_SELF_BLOCK",
@@ -376,21 +437,34 @@ pub const META: &[Meta] = &[
             "WI_BLOCKING_CYCLE",
             "CLS_LINK_TO_CLOSED_ITEM",
         ],
+        field_codes: &[],
     },
     Meta {
         verb: "unblock",
         output: "{}",
+        sends: Sends::Write,
         codes: &[],
+        field_codes: &[],
     },
 ];
 
-/// Runs a `wi` command.
+/// Runs a `wi` command; a tag given by its written form is resolved first (C17).
 pub fn run(command: WiCommand, ctx: &Context) -> Result<Exit, CliError> {
-    ctx.call(&request(command)?)
+    let tags = match &command {
+        WiCommand::Tag(a) | WiCommand::Untag(a) => {
+            match ctx.resolve_tags(&a.project.project, std::slice::from_ref(&a.tag))? {
+                Ok(ids) => ids,
+                Err(exit) => return Ok(exit),
+            }
+        }
+        _ => Vec::new(),
+    };
+    ctx.call(&request(command, &tags)?)
 }
 
-/// The request of a `wi` command.
-fn request(command: WiCommand) -> Result<ApiRequest, CliError> {
+/// The request of a `wi` command; `tags` holds the resolved id of the `--tag` of `wi tag` and
+/// `wi untag`.
+pub(super) fn request(command: WiCommand, tags: &[u16]) -> Result<ApiRequest, CliError> {
     Ok(match command {
         WiCommand::List(a) => {
             // `kind` once per value, in the order given (web-api.md W10).
@@ -440,13 +514,20 @@ fn request(command: WiCommand) -> Result<ApiRequest, CliError> {
         WiCommand::Delete(a) => ApiRequest::delete(&item(&a.project, a.id)),
         WiCommand::Close(a) => ApiRequest::post(&action(&a.project, a.id, "close")),
         WiCommand::Reopen(a) => ApiRequest::post(&action(&a.project, a.id, "reopen")),
-        WiCommand::Tag(a) => ApiRequest::put(&link(&a.project, a.id, "tags", a.tag.into())),
-        WiCommand::Untag(a) => ApiRequest::delete(&link(&a.project, a.id, "tags", a.tag.into())),
+        WiCommand::Tag(a) => ApiRequest::put(&link(&a.project, a.id, "tags", tag_id(tags)?)),
+        WiCommand::Untag(a) => ApiRequest::delete(&link(&a.project, a.id, "tags", tag_id(tags)?)),
         WiCommand::Block(a) => ApiRequest::put(&link(&a.project, a.issue_id, "blocks", a.blocked)),
         WiCommand::Unblock(a) => {
             ApiRequest::delete(&link(&a.project, a.issue_id, "blocks", a.blocked))
         }
     })
+}
+
+/// The one resolved tag id of `wi tag` or `wi untag`.
+fn tag_id(tags: &[u16]) -> Result<u32, CliError> {
+    tags.first()
+        .map(|id| u32::from(*id))
+        .ok_or_else(|| CliError::new(ErrorCode::IoError, "the tag argument was not resolved"))
 }
 
 /// `projects/{p}/workitems/{id}`.
@@ -485,7 +566,7 @@ mod tests {
 
     fn wi_request(args: &[&str]) -> ApiRequest {
         match parse(args) {
-            Ok(Command::Wi(verb)) => request(verb).expect("request"),
+            Ok(Command::Wi(verb)) => request(verb, &[12]).expect("request"),
             other => panic!("not a wi command: {other:?}"),
         }
     }
@@ -548,6 +629,49 @@ mod tests {
                 "{flag} {value}: {err}"
             );
         }
+    }
+
+    /// FR-CLI-014 (C17): `--tag` takes an id or a written form; the request carries the
+    /// resolved id.
+    #[test]
+    fn fr_cli_014_wi_tag_sends_the_resolved_tag_id() {
+        let Ok(Command::Wi(WiCommand::Tag(args))) = parse(&[
+            "wi",
+            "tag",
+            "--project",
+            "p1",
+            "5",
+            "--tag",
+            "prioridade::1-critica",
+        ]) else {
+            panic!("not wi tag");
+        };
+        assert_eq!(args.tag, TagArg::Written("prioridade::1-critica".into()));
+        let request = request(WiCommand::Tag(args), &[12]).expect("request");
+        assert_eq!(request.method(), Method::PUT);
+        assert_eq!(target(&request), "/api/v1/projects/p1/workitems/5/tags/12");
+    }
+
+    /// The `DATETIME_MS` format of `planner schema`: a value without the trailing Z is refused
+    /// before any request, as `--help` says.
+    #[test]
+    fn starteddt_without_z_is_refused_locally() {
+        let err = parse(&[
+            "wi",
+            "create",
+            "--project",
+            "p1",
+            "--kind",
+            "task",
+            "--title",
+            "t",
+            "--desc",
+            "d",
+            "--starteddt",
+            "2026-12-07T10:11:12",
+        ])
+        .expect_err("no Z");
+        assert_eq!(err.kind(), ErrorKind::ValueValidation);
     }
 
     /// web-api.md W15: a `starteddt` is passed as given, fractional digits included.

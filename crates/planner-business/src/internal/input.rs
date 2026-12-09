@@ -57,6 +57,12 @@ impl Fields {
         self.errors.push(FieldError::new(field, code, requirement));
     }
 
+    /// Records `error`, an entry built with its own data (web-api.md Errors: `work_items`,
+    /// `duplicates`).
+    pub fn push(&mut self, error: FieldError) {
+        self.errors.push(error);
+    }
+
     /// Records a refusal on `field` naming the refused `value` (web-api.md Errors; FR-VIEW-030).
     pub fn refuse_value(
         &mut self,

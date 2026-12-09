@@ -228,6 +228,50 @@ fn br_wi_014_may_have_parent_of_matches_the_table_for_all_64_pairs() {
     assert_eq!(checked, 64);
 }
 
+/// FR-WI-016 (refusal content, 2026-12-08): the allowed parent kinds of each child, in
+/// FR-WI-001 order, from the table of BR-WI-014; empty for the kinds of BR-WI-016.
+#[test]
+fn fr_wi_016_allowed_parent_kinds_follow_br_wi_014_in_fr_wi_001_order() {
+    assert_eq!(
+        WorkItemKind::ALL.to_vec(),
+        KINDS.iter().map(|(kind, _)| *kind).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        WorkItemKind::Task.allowed_parent_kinds(),
+        [
+            WorkItemKind::UserStory,
+            WorkItemKind::Defect,
+            WorkItemKind::Refactoring,
+            WorkItemKind::Spike
+        ]
+    );
+    assert_eq!(
+        WorkItemKind::Feature.allowed_parent_kinds(),
+        [WorkItemKind::Epic]
+    );
+    assert_eq!(
+        WorkItemKind::UserStory.allowed_parent_kinds(),
+        [WorkItemKind::Feature]
+    );
+    for child in [
+        WorkItemKind::Epic,
+        WorkItemKind::Issue,
+        WorkItemKind::Defect,
+        WorkItemKind::Refactoring,
+        WorkItemKind::Spike,
+    ] {
+        assert!(child.allowed_parent_kinds().is_empty(), "{child:?}");
+    }
+    for (child, _) in KINDS {
+        let expected: Vec<WorkItemKind> = KINDS
+            .iter()
+            .map(|(parent, _)| *parent)
+            .filter(|parent| BR_WI_014.contains(&(*parent, child)))
+            .collect();
+        assert_eq!(child.allowed_parent_kinds(), expected, "{child:?}");
+    }
+}
+
 #[test]
 fn br_wi_016_epic_issue_defect_refactoring_spike_never_have_a_parent() {
     for child in [

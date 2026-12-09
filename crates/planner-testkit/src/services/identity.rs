@@ -17,7 +17,7 @@ fake_service! {
         fn login_start(return_to: Option<&str> => Option<String>) -> LoginRedirect;
         fn login_callback(input: &LoginCallbackInput => LoginCallbackInput) -> LoginSession;
         fn user_card(caller: &Caller => Caller, user_id: u32 => u32) -> UserCard;
-        fn user_photo(caller: &Caller => Caller, user_id: u32 => u32) -> Option<Vec<u8>>;
+        fn user_photo(caller: &Caller => Caller, user_id: u32 => u32) -> Vec<u8>;
         fn own_profile(caller: &Caller => Caller) -> ProfileView;
         fn update_own_profile(
             caller: &Caller => Caller,

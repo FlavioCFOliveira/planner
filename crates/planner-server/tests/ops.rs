@@ -1610,8 +1610,8 @@ async fn photo_replacement_crash_between_steps_leaves_only_unreferenced_files() 
             .identity()
             .user_photo(&caller, user)
             .await
-            .expect("read the photo");
-        assert!(served.is_some(), "{crash:?}: the old photo is served");
+            .expect("read the photo: the old photo is served");
+        assert!(!served.is_empty(), "{crash:?}: the old photo is served");
         let files = files_in(dir);
         assert!(files.contains(&old), "{crash:?}: {files:?}");
         let extra = files.len() - 1;

@@ -6,9 +6,10 @@ use planner_api_types::dto::ProjectPatchRequest;
 use crate::client::ApiRequest;
 use crate::cmd::Context;
 use crate::cmd::args::{self, Order, ProjectArg};
+use crate::cmd::designators::{self, PageLimit};
 use crate::exit::Exit;
 use crate::output::CliError;
-use crate::schema::Meta;
+use crate::schema::{Meta, Sends};
 
 /// `planner project <verb>`.
 #[derive(Debug, Subcommand)]
@@ -24,12 +25,19 @@ pub enum ProjectCommand {
 /// `project list`: paged by project name, not by id (web-api.md Project listing).
 #[derive(Debug, Args)]
 pub struct ListArgs {
-    /// Start after this project name, exclusive: the `next` of the previous page.
+    /// Start after this project name, exclusive: the `next` of the previous page; an empty
+    /// page or `next: null` ends the listing.
     #[arg(long, value_name = "NAME")]
     after: Option<String>,
-    /// Page size; the server refuses more than 200.
-    #[arg(long, value_name = "N", default_value_t = 50)]
-    limit: u32,
+    #[arg(
+        long,
+        value_name = "N",
+        default_value_t = PageLimit::DEFAULT,
+        value_parser = designators::page_limit,
+        allow_negative_numbers = true,
+        help = args::LIMIT_HELP
+    )]
+    limit: PageLimit,
     /// Order by project name.
     #[arg(long, value_enum, default_value_t = Order::Asc)]
     order: Order,
@@ -62,23 +70,36 @@ pub const META: &[Meta] = &[
     Meta {
         verb: "list",
         output: "Page<ProjectItem>",
-        codes: &[],
+        sends: Sends::Get,
+        // The cursor --after is a project name the CLI does not check: one that is not a
+        // valid project name is refused (field after, W3).
+        codes: &["VALIDATION_FAILED"],
+        field_codes: &["MALFORMED"],
     },
     Meta {
         verb: "show",
         output: "Project",
+        sends: Sends::Get,
         codes: &[],
+        field_codes: &[],
     },
     Meta {
         verb: "update",
         output: "Project",
-        codes: &[],
+        sends: Sends::WriteBody,
+        codes: &["VALIDATION_FAILED"],
+        field_codes: &["TOO_LONG"],
     },
 ];
 
 /// Runs a `project` command.
 pub fn run(command: ProjectCommand, ctx: &Context) -> Result<Exit, CliError> {
-    let request = match command {
+    ctx.call(&request(command)?)
+}
+
+/// The request of a `project` command.
+pub(super) fn request(command: ProjectCommand) -> Result<ApiRequest, CliError> {
+    Ok(match command {
         ProjectCommand::List(a) => ApiRequest::get(&["projects"])
             .query_opt("after", a.after)
             .query("limit", a.limit)
@@ -90,6 +111,5 @@ pub fn run(command: ProjectCommand, ctx: &Context) -> Result<Exit, CliError> {
             };
             ApiRequest::patch(&["projects", &a.project.project]).json(args::body(&patch)?)
         }
-    };
-    ctx.call(&request)
+    })
 }

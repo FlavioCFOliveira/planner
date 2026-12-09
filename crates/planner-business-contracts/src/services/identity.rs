@@ -47,15 +47,15 @@ pub trait IIdentityService: Send + Sync {
         user_id: u32,
     ) -> impl Future<Output = Result<UserCard, BusinessError>> + Send;
 
-    /// A user's photo, WebP bytes; `None` when the user has no photo or its file is absent,
-    /// which is served as "no photo" (404), never as an error page; any session or any valid
-    /// token (FR-IDN-006, FR-AUTH-027; architecture.md, User photo storage).
-    /// `GET /users/{id}/photo`.
+    /// A user's photo, WebP bytes; any session or any valid token (FR-IDN-006, FR-AUTH-027;
+    /// architecture.md, User photo storage). A user who exists but has no photo, or whose
+    /// photo file is absent, is refused with `IDN_NO_PHOTO` (FR-IDN-032), distinct from the
+    /// `NOT_FOUND` of a user who does not exist. `GET /users/{id}/photo`.
     fn user_photo(
         &self,
         caller: &Caller,
         user_id: u32,
-    ) -> impl Future<Output = Result<Option<Vec<u8>>, BusinessError>> + Send;
+    ) -> impl Future<Output = Result<Vec<u8>, BusinessError>> + Send;
 
     /// The caller's own profile; session only (FR-IDN-006, FR-IDN-007). `GET /profile`,
     /// `GET /profile/edit`.

@@ -528,6 +528,7 @@ pub fn script_all(s: &FakeServices, w: &World) {
     a.add_member.set_default(Ok(w.member.clone()));
     a.update_member.set_default(Ok(w.member.clone()));
     a.remove_member.set_default(Ok(()));
+    a.resolve_member_email.set_default(Ok(3));
     a.search_project_users.set_default(Ok(w.search.clone()));
     a.search_users.set_default(Ok(w.search.clone()));
     a.grant_admin.set_default(Ok(w.admin_user.clone()));
@@ -535,7 +536,7 @@ pub fn script_all(s: &FakeServices, w: &World) {
 
     let i = s.identity();
     i.user_card.set_default(Ok(w.user_card.clone()));
-    i.user_photo.set_default(Ok(Some(b"RIFF....WEBP".to_vec())));
+    i.user_photo.set_default(Ok(b"RIFF....WEBP".to_vec()));
     i.own_profile.set_default(Ok(w.profile.clone()));
     i.update_own_profile.set_default(Ok(w.profile.clone()));
     i.set_own_photo.set_default(Ok(w.profile.clone()));

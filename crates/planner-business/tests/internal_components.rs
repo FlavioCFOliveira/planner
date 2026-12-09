@@ -457,6 +457,106 @@ fn la22_constraint_mapping_by_table_of_the_repository() {
     );
 }
 
+/// W16, FR-PLT-010 (web-api.md Constraint refusal details): each business-rule code of the
+/// constraint mapping carries its own `detail`; the generic codes keep theirs.
+#[test]
+fn w16_constraint_refusals_carry_the_detail_of_their_code() {
+    use constraints::central::Table as C;
+    use constraints::project::Table as P;
+    use planner_business::internal::tx_runner::constraint_detail;
+    let table = [
+        (
+            Code::AccAlreadyMember,
+            "The user already holds a role in this project.",
+        ),
+        (
+            Code::SprAlreadyActive,
+            "Another Sprint of this project is already active; close it before activating this one.",
+        ),
+        (
+            Code::SprNameTaken,
+            "Another Sprint of this project already has this name (letter case and accents are ignored).",
+        ),
+        (
+            Code::SprHasItems,
+            "Work Items are assigned to this Sprint, so it cannot be deleted; unassign them first.",
+        ),
+        (
+            Code::RelNameTaken,
+            "Another Release of this project already has this name (letter case and accents are ignored).",
+        ),
+        (
+            Code::RelHasItems,
+            "Work Items are assigned to this Release, so it cannot be deleted; unassign them first.",
+        ),
+        (
+            Code::WiLinkExists,
+            "The Issue already blocks this Work Item.",
+        ),
+        (
+            Code::TagDuplicate,
+            "Another tag of this project already has this name and value.",
+        ),
+        (
+            Code::TagAlreadyApplied,
+            "The Work Item already has this tag.",
+        ),
+        (
+            Code::KbnNameTaken,
+            "Another board of this project already has this name (letter case and accents are ignored).",
+        ),
+        (
+            Code::KbnDuplicateColumn,
+            "The board already has a column for that tag.",
+        ),
+        (Code::Duplicate, "A row with the same key already exists."),
+        (Code::InUse, "The row is still referenced."),
+        (Code::ReferenceNotFound, "A referenced row does not exist."),
+    ];
+    for (code, detail) in table {
+        assert_eq!(constraint_detail(code), Some(detail), "{code}");
+    }
+    assert_eq!(constraint_detail(Code::ClsOpenChildren), None);
+    // Through the mapping: the code's own text, never the shared fallback.
+    let cases = [
+        (
+            DataError::UniqueViolation {
+                constraint: "PRIMARY",
+            },
+            Table::Project(P::Blockings),
+            Code::WiLinkExists,
+        ),
+        (
+            DataError::UniqueViolation {
+                constraint: "uq_sprints_one_active",
+            },
+            Table::Project(P::Sprints),
+            Code::SprAlreadyActive,
+        ),
+        (
+            DataError::ForeignKeyViolation {
+                constraint: "fk_work_items_sprint",
+                kind: ForeignKeyKind::Referenced,
+            },
+            Table::Project(P::Sprints),
+            Code::SprHasItems,
+        ),
+        (
+            DataError::UniqueViolation {
+                constraint: "uq_project_roles",
+            },
+            Table::Central(C::ProjectRoles),
+            Code::AccAlreadyMember,
+        ),
+    ];
+    for (error, table, code) in cases {
+        let e = map_data_error(error, Some(table));
+        assert_eq!(e.code(), code);
+        assert_eq!(Some(e.detail()), constraint_detail(code), "{code}");
+        assert_ne!(e.detail(), "The change conflicts with an existing row.");
+    }
+}
+
 // =============================================================================================
 // Effective permission (security.md Authorisation; FR-ACC-002…006, FR-AUTH-008/046, BR-ACC-003)
 // =============================================================================================
@@ -495,9 +595,10 @@ fn security_authorisation_session_non_admin_has_the_role_rights_fr_acc_002_to_00
     assert!(viewer.allows(Need::Read));
     assert!(!viewer.allows(Need::Write) && !viewer.allows(Need::OwnerRead));
 
+    // FR-ACC-024 (W18): no role is a role refusal naming no role, not NOT_FOUND.
     let none = effective_permission(CallerKind::Session, false, None);
     assert!(!none.can_read());
-    assert_code(none.require(Need::Read), Code::NotFound);
+    assert_role_refusal(none.require(Need::Read), None, Role::Viewer);
 }
 
 #[test]
@@ -510,10 +611,10 @@ fn security_authorisation_token_gives_exactly_the_role_fr_auth_008() {
             p.allows(Need::Write) && !p.allows(Need::OwnerWrite),
             "{admin}"
         );
-        assert_code(p.require(Need::OwnerRead), Code::Forbidden);
+        assert_role_refusal(p.require(Need::OwnerRead), Some(Role::Member), Role::Owner);
         let p = effective_permission(CallerKind::Token, admin, Some(Role::Viewer));
         assert_eq!(p.level(), Some(Level::Read), "{admin}");
-        assert_code(p.require(Need::Write), Code::Forbidden);
+        assert_role_refusal(p.require(Need::Write), Some(Role::Viewer), Role::Member);
     }
 }
 
@@ -522,18 +623,44 @@ fn security_authorisation_token_without_role_has_no_access_administrators_includ
     for admin in [true, false] {
         let p = effective_permission(CallerKind::Token, admin, None);
         assert!(!p.can_read(), "{admin}");
-        assert_code(p.require(Need::Read), Code::NotFound);
+        // FR-ACC-024 (OQ-117): 403 naming no role, also for an administrator.
+        assert_role_refusal(p.require(Need::Read), None, Role::Viewer);
+        assert_role_refusal(p.require(Need::Write), None, Role::Member);
     }
     // On the WEBSITE an administrator without a role holds every right (BR-ACC-003).
     assert!(effective_permission(CallerKind::Session, true, None).allows(Need::OwnerWrite));
 }
 
+/// W18, web-api.md Role refusals: `require` refuses an unmet need with FORBIDDEN, FR-ACC-024,
+/// naming the caller's role or none and the least role of the need: **R** `viewer`, **W**
+/// `member`, the owner's needs `owner`; a role that satisfies the need is never refused.
 #[test]
-fn security_authorisation_require_is_not_found_when_unreadable_and_forbidden_otherwise() {
+fn security_authorisation_require_is_a_role_refusal_naming_the_least_role_fr_acc_024() {
+    let needs = [
+        (Need::Read, Role::Viewer),
+        (Need::Write, Role::Member),
+        (Need::OwnerRead, Role::Owner),
+        (Need::OwnerWrite, Role::Owner),
+    ];
+    for kind in [CallerKind::Session, CallerKind::Token] {
+        for role in ROLES {
+            let p = effective_permission(kind, false, role);
+            for (need, least) in needs {
+                assert_eq!(need.required_role(), least);
+                if p.allows(need) {
+                    assert!(p.require(need).is_ok(), "{kind:?} {role:?} {need:?}");
+                } else {
+                    assert_role_refusal(p.require(need), role, least);
+                }
+            }
+        }
+    }
     let viewer = effective_permission(CallerKind::Session, false, Some(Role::Viewer));
-    assert_code(viewer.require(Need::OwnerWrite), Code::Forbidden);
-    let none = effective_permission(CallerKind::Session, false, None);
-    assert_code(none.require(Need::OwnerWrite), Code::NotFound);
+    assert_role_refusal(
+        viewer.require(Need::OwnerWrite),
+        Some(Role::Viewer),
+        Role::Owner,
+    );
 }
 
 #[test]
@@ -546,7 +673,20 @@ fn fr_cmt_006_007_010_comment_change_rights() {
     // FR-CMT-010: an author demoted to viewer loses the author rights.
     let viewer = effective_permission(CallerKind::Session, false, Some(Role::Viewer));
     assert!(!viewer.allows_comment_change(true));
-    assert_code(viewer.require_comment_change(true), Code::Forbidden);
+    // FR-ACC-024: `member` for the author, `owner` otherwise.
+    assert_role_refusal(
+        viewer.require_comment_change(true),
+        Some(Role::Viewer),
+        Role::Member,
+    );
+    assert_role_refusal(
+        member.require_comment_change(false),
+        Some(Role::Member),
+        Role::Owner,
+    );
+    let none = effective_permission(CallerKind::Session, false, None);
+    assert_role_refusal(none.require_comment_change(true), None, Role::Member);
+    assert_role_refusal(none.require_comment_change(false), None, Role::Owner);
     let admin = effective_permission(CallerKind::Session, true, None);
     assert!(admin.allows_comment_change(false));
     // FR-AUTH-008: a token has its user's role: a viewer's token cannot change even its own
@@ -588,7 +728,11 @@ async fn permission_check_reads_role_admin_status_and_token_rows() {
     );
     assert_eq!(check(&p, &p.viewer_c(), Need::Write).await, Code::Forbidden);
     assert_eq!(check(&p, &p.admin_c(), Need::OwnerWrite).await, GRANTED);
-    assert_eq!(check(&p, &p.outsider_c(), Need::Read).await, Code::NotFound);
+    // W18: an existing active project where the caller holds no role is FORBIDDEN.
+    assert_eq!(
+        check(&p, &p.outsider_c(), Need::Read).await,
+        Code::Forbidden
+    );
     let token = p.token_c(p.viewer).await;
     assert_eq!(check(&p, &token, Need::Read).await, GRANTED);
     assert_eq!(check(&p, &token, Need::Write).await, Code::Forbidden);
@@ -596,7 +740,7 @@ async fn permission_check_reads_role_admin_status_and_token_rows() {
     assert_eq!(check(&p, &token, Need::Write).await, GRANTED);
     // FR-AUTH-046: an administrator's token without a role in the project.
     let token = p.token_c(p.admin).await;
-    assert_eq!(check(&p, &token, Need::Read).await, Code::NotFound);
+    assert_eq!(check(&p, &token, Need::Read).await, Code::Forbidden);
 }
 
 #[tokio::test]

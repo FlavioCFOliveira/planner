@@ -587,9 +587,13 @@ async fn unparsable_requests_are_invalid_request_without_an_operation_call() {
         Req::new(Method::POST, "/api/v1/projects/demo/members")
             .bearer()
             .json(r#"{"user": 3, "role": "#),
+        // W17: the user is a JSON number (id) or string (email); any other type is P6's.
         Req::new(Method::POST, "/api/v1/projects/demo/members")
             .bearer()
-            .json(r#"{"user": "three"}"#),
+            .json(r#"{"user": true}"#),
+        Req::new(Method::POST, "/api/v1/projects/demo/members")
+            .bearer()
+            .json(r#"{"user": 4294967296}"#),
         Req::new(Method::POST, "/api/v1/projects/demo/members")
             .bearer()
             .body(Body::from(r#"{"user": 3}"#)),
@@ -600,7 +604,11 @@ async fn unparsable_requests_are_invalid_request_without_an_operation_call() {
         Req::get("/api/v1/projects/demo/members?after=-1").bearer(),
         Req::get("/api/v1/projects/demo/sprints?after=65536").bearer(),
         Req::get("/api/v1/projects/demo/workitems/abc").bearer(),
-        Req::new(Method::DELETE, "/api/v1/projects/demo/members/x").bearer(),
+        // W17: digits only are an id, which must fit an unsigned 32-bit integer.
+        Req::new(Method::DELETE, "/api/v1/projects/demo/members/4294967296").bearer(),
+        Req::new(Method::PATCH, "/api/v1/projects/demo/members/99999999999")
+            .bearer()
+            .json(r#"{"role": "member"}"#),
         Req::get("/api/v1/projects/demo/tags/70000").bearer(),
         // FR-KBN-026: a non-integer `anchor` is INVALID_REQUEST, as for `wiid`.
         Req::new(Method::POST, "/api/v1/projects/demo/boards/1/moves")
@@ -1140,7 +1148,13 @@ async fn a_response_not_ready_at_30_seconds_is_503_without_retry_after() {
 async fn a_field_bound_code_is_unchanged_in_the_api() {
     let app = App::scripted();
     app.services.access().add_member.push_err(
-        error(ErrorKind::Conflict, Code::AccAlreadyMember).with_requirement("FR-ACC-002"),
+        error(ErrorKind::Conflict, Code::AccAlreadyMember)
+            .with_requirement("FR-ACC-025")
+            .with_extension(
+                planner_business_contracts::error::ErrorExtension::CurrentRole(
+                    planner_domain::enums::Role::Viewer,
+                ),
+            ),
     );
     let response = app
         .send(
@@ -1152,7 +1166,8 @@ async fn a_field_bound_code_is_unchanged_in_the_api() {
     assert_eq!(response.status, StatusCode::CONFLICT);
     let problem = response.problem();
     assert_eq!(problem["code"], "ACC_ALREADY_MEMBER");
-    assert_eq!(problem["requirement"], "FR-ACC-002");
+    assert_eq!(problem["requirement"], "FR-ACC-025");
+    assert_eq!(problem["current_role"], "viewer", "FR-ACC-025");
     assert_eq!(problem["detail"], "The operation was refused.");
     assert!(
         problem
@@ -1490,6 +1505,153 @@ async fn w11_bulk_assignment_routes_pass_the_wiids_and_return_changed_and_unchan
     assert_eq!(response.problem()["code"], "INVALID_REQUEST");
 }
 
+/// W17, FR-CLI-018: an `email` designates the user in the `POST` body and in the `{user}`
+/// segment; the business layer resolves it (permission first), then the operation runs on the
+/// id. Digits are an id and are not resolved. An encoded `/` (`%2F`) reaches the handler
+/// decoded (TOQ-055 check: `a%2Fb@example.com`).
+#[tokio::test]
+async fn fr_cli_018_membership_operations_take_an_id_or_an_email() {
+    let app = App::scripted();
+    app.services.access().resolve_member_email.push_ok(7);
+    let response = app
+        .send(
+            Req::new(Method::POST, "/api/v1/projects/demo/members")
+                .bearer()
+                .json(r#"{"user": "Ana@Example.com", "role": "member"}"#),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::CREATED, "{}", response.text());
+    let resolved = app.services.access().resolve_member_email.calls();
+    assert_eq!(resolved.len(), 1);
+    assert_eq!(
+        (resolved[0].1.as_str(), resolved[0].2.as_str()),
+        ("demo", "Ana@Example.com")
+    );
+    let added = app.services.access().add_member.calls();
+    assert_eq!(added[0].2.user, Some(7));
+
+    let app = App::scripted();
+    app.services.access().resolve_member_email.push_ok(9);
+    let response = app
+        .send(
+            Req::new(
+                Method::PATCH,
+                "/api/v1/projects/demo/members/a%2Fb@example.com",
+            )
+            .bearer()
+            .json(r#"{"role": "viewer"}"#),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+    let resolved = app.services.access().resolve_member_email.calls();
+    assert_eq!(resolved[0].2, "a/b@example.com");
+    assert_eq!(app.services.access().update_member.calls()[0].2, 9);
+
+    let app = App::scripted();
+    app.services.access().resolve_member_email.push_ok(4);
+    let response = app
+        .send(
+            Req::new(
+                Method::DELETE,
+                "/api/v1/projects/demo/members/team%2Bx%40example.com",
+            )
+            .bearer(),
+        )
+        .await;
+    assert_eq!(
+        response.status,
+        StatusCode::NO_CONTENT,
+        "{}",
+        response.text()
+    );
+    assert_eq!(
+        app.services.access().resolve_member_email.calls()[0].2,
+        "team+x@example.com"
+    );
+    assert_eq!(app.services.access().remove_member.calls()[0].2, 4);
+
+    // Digits: the id as before, no resolution.
+    let app = App::scripted();
+    let response = app
+        .send(Req::new(Method::DELETE, "/api/v1/projects/demo/members/3").bearer())
+        .await;
+    assert_eq!(response.status, StatusCode::NO_CONTENT);
+    assert_eq!(app.services.access().resolve_member_email.call_count(), 0);
+    assert_eq!(app.services.access().remove_member.calls()[0].2, 3);
+}
+
+/// FR-CLI-019, FR-CLI-020: a refusal of the resolution is the problem, and the operation is
+/// not called (nothing changes).
+#[tokio::test]
+async fn fr_cli_019_020_an_unresolved_email_is_refused_and_changes_nothing() {
+    use planner_business_contracts::error::ErrorExtension;
+    let app = App::scripted();
+    app.services.access().resolve_member_email.push_err(
+        BusinessError::new(
+            ErrorKind::NotFound,
+            Code::NotFound,
+            "No active user has that e-mail address.",
+        )
+        .with_requirement("FR-CLI-019"),
+    );
+    let response = app
+        .send(
+            Req::new(Method::POST, "/api/v1/projects/demo/members")
+                .bearer()
+                .json(r#"{"user": "rui@example.com", "role": "member"}"#),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::NOT_FOUND);
+    assert_eq!(response.problem()["requirement"], "FR-CLI-019");
+    assert_eq!(app.services.access().add_member.call_count(), 0);
+
+    let app = App::scripted();
+    app.services.access().resolve_member_email.push_err(
+        BusinessError::new(ErrorKind::Conflict, Code::AccUserAmbiguous, "Ambiguous.")
+            .with_requirement("FR-CLI-020")
+            .with_extension(ErrorExtension::MatchingUsers(vec![4, 9])),
+    );
+    let response = app
+        .send(
+            Req::new(
+                Method::DELETE,
+                "/api/v1/projects/demo/members/team@example.com",
+            )
+            .bearer(),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::CONFLICT);
+    let problem = response.problem();
+    assert_eq!(problem["code"], "ACC_USER_AMBIGUOUS");
+    assert_eq!(problem["matching_users"], serde_json::json!([4, 9]));
+    assert_eq!(app.services.access().remove_member.call_count(), 0);
+}
+
+/// FR-IDN-032: `/api/v1/users/{id}/photo` answers a user without a photo with the 404
+/// `IDN_NO_PHOTO` problem, distinct from `NOT_FOUND`.
+#[tokio::test]
+async fn fr_idn_032_no_photo_is_an_idn_no_photo_problem() {
+    let app = App::scripted();
+    app.services.identity().user_photo.push_err(
+        BusinessError::new(
+            ErrorKind::NotFound,
+            Code::IdnNoPhoto,
+            "The user has no photo.",
+        )
+        .with_requirement("FR-IDN-032"),
+    );
+    let response = app.send(Req::get("/api/v1/users/3/photo").bearer()).await;
+    assert_eq!(response.status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        response.header("content-type"),
+        Some("application/problem+json")
+    );
+    let problem = response.problem();
+    assert_eq!(problem["code"], "IDN_NO_PHOTO");
+    assert_eq!(problem["requirement"], "FR-IDN-032");
+    assert_eq!(problem["detail"], "The user has no photo.");
+}
+
 #[tokio::test]
 async fn the_failures_and_columns_extension_members_are_written() {
     use planner_business_contracts::dto::BoardColumnSummary;
@@ -1505,11 +1667,13 @@ async fn the_failures_and_columns_extension_members_are_written() {
                     wiid: 7,
                     code: Code::SprKindNotAllowed,
                     requirement: "FR-SPR-011",
+                    frozen_source: None,
                 },
                 BulkFailure {
                     wiid: 9,
                     code: Code::Repeated,
                     requirement: "FR-SPR-027",
+                    frozen_source: None,
                 },
             ])),
     );
@@ -1562,4 +1726,82 @@ async fn the_failures_and_columns_extension_members_are_written() {
             {"id": 6, "kind": "closed", "tag": null}
         ])
     );
+}
+
+/// W18, W19, FR-ACC-023, FR-ACC-024 (web-api.md Errors, Role refusals, Card move, Member
+/// designation): the HTTP problems of the refusals of 2026-12-09, members as the CLI reads them.
+#[tokio::test]
+async fn refusals_of_2026_12_09_reach_the_wire_with_their_members() {
+    use planner_business_contracts::error::ErrorExtension;
+    use planner_domain::enums::Role;
+    // FR-ACC-024: a caller without a role, 403 with `caller_role` null.
+    let app = App::scripted();
+    app.services.work_items().create_work_item.push_err(
+        BusinessError::new(ErrorKind::Forbidden, Code::Forbidden, "No role.")
+            .with_requirement("FR-ACC-024")
+            .with_extension(ErrorExtension::RoleRefusal {
+                caller_role: None,
+                required_role: Role::Member,
+            }),
+    );
+    let response = app
+        .send(
+            Req::new(Method::POST, "/api/v1/projects/demo/workitems")
+                .bearer()
+                .json(r#"{"kind": "task", "title": "T"}"#),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::FORBIDDEN);
+    let problem = response.problem();
+    assert_eq!(problem["requirement"], "FR-ACC-024");
+    assert!(problem.as_object().unwrap().contains_key("caller_role"));
+    assert!(problem["caller_role"].is_null());
+    assert_eq!(problem["required_role"], "member");
+    // FR-KBN-031, W19: 400 with one `NOT_IN_COLUMN` entry on `from` naming the card.
+    let app = App::scripted();
+    app.services
+        .boards()
+        .move_card
+        .push_err(BusinessError::validation(
+            "The card is not in the source column.",
+            vec![
+                FieldError::new("from", FieldCode::NotInColumn, "FR-KBN-031").with_work_items([3]),
+            ],
+        ));
+    let response = app
+        .send(
+            Req::new(Method::POST, "/api/v1/projects/demo/boards/1/moves")
+                .bearer()
+                .json(r#"{"wiid": 3, "from": 4, "to": 2}"#),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        response.problem()["errors"],
+        serde_json::json!([
+            {"field": "from", "code": "NOT_IN_COLUMN", "requirement": "FR-KBN-031", "work_items": [3]}
+        ])
+    );
+    // FR-ACC-023: 404 with `user_id`.
+    let app = App::scripted();
+    app.services.access().add_member.push_err(
+        BusinessError::new(
+            ErrorKind::NotFound,
+            Code::NotFound,
+            "No user has user id 35.",
+        )
+        .with_requirement("FR-ACC-023")
+        .with_extension(ErrorExtension::UserId(35)),
+    );
+    let response = app
+        .send(
+            Req::new(Method::POST, "/api/v1/projects/demo/members")
+                .bearer()
+                .json(r#"{"user": 35, "role": "member"}"#),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::NOT_FOUND);
+    let problem = response.problem();
+    assert_eq!(problem["requirement"], "FR-ACC-023");
+    assert_eq!(problem["user_id"], 35);
 }

@@ -29,7 +29,7 @@ use planner_business_contracts::dto::{
     NewReleaseInput, NewSprintInput, ReleaseInput, ReleasePatch, ReleaseView, SprintPatch,
     SprintView, WorkItemPatch,
 };
-use planner_business_contracts::error::{BusinessError, Code, FieldCode};
+use planner_business_contracts::error::{BusinessError, Code, ErrorExtension, FieldCode};
 use planner_business_contracts::services::registry::IServices;
 use planner_business_contracts::services::releases::IReleaseService;
 use planner_business_contracts::services::sprints::ISprintService;
@@ -336,7 +336,14 @@ async fn fr_spr_007_008_009_uc_spr_001_state_transitions() {
     let active = activate(&env, s1).await.expect("activate");
     assert_eq!(active.sprint.state(), SprintState::Active);
     assert_code(activate(&env, s1).await, Code::SprInvalidTransition);
-    assert_code(activate(&env, s2).await, Code::SprAlreadyActive);
+    // FR-SPR-008: the refusal names the active Sprint (the service's locking read).
+    let error = assert_code(activate(&env, s2).await, Code::SprAlreadyActive);
+    assert_eq!(error.requirement(), Some("FR-SPR-008"));
+    assert_eq!(
+        error.extension(),
+        Some(&ErrorExtension::ActiveSprint(u32::from(s1)))
+    );
+    assert_eq!(state(&env, s2).await, SprintState::Planned);
 
     let task = env.wi("task", None).await;
     let done = env.wi("task", None).await;
@@ -345,6 +352,11 @@ async fn fr_spr_007_008_009_uc_spr_001_state_transitions() {
     env.close(done).await.expect("close one");
     let error = assert_code(close_sprint(&env, s1).await, Code::SprOpenItems);
     assert_eq!(error.requirement(), Some("FR-SPR-009"));
+    // The open Work Item named, the closed one not.
+    assert_eq!(
+        error.extension(),
+        Some(&ErrorExtension::OpenItems(vec![task]))
+    );
     assert_eq!(state(&env, s1).await, SprintState::Active, "UC-SPR-001 1a");
 
     env.close(task).await.expect("close the other");
@@ -425,20 +437,25 @@ async fn fr_spr_011_012_019_020_022_assignments_and_frozen_sprints() {
         Code::SprAssignmentFrozen,
     );
     assert_eq!(error.requirement(), Some("FR-SPR-020"));
+    // An assignment to the closed Sprint leaves none: `closed_sprint` null.
+    assert_eq!(error.extension(), Some(&ErrorExtension::ClosedSprint(None)));
     let mut input = rules_support::new_wi("task", None);
     input.sprint = Some(s1);
     assert_code(
         env.create(&env.member.caller, &input).await,
         Code::SprAssignmentFrozen,
     );
-    assert_code(
-        env.patch(closed_task, &sprint_of(None)).await,
-        Code::SprAssignmentFrozen,
-    );
-    assert_code(
-        env.patch(closed_task, &sprint_of(Some(s2))).await,
-        Code::SprAssignmentFrozen,
-    );
+    // A removal and a move out of the closed Sprint name it.
+    for target in [None, Some(s2)] {
+        let error = assert_code(
+            env.patch(closed_task, &sprint_of(target)).await,
+            Code::SprAssignmentFrozen,
+        );
+        assert_eq!(
+            error.extension(),
+            Some(&ErrorExtension::ClosedSprint(Some(u32::from(s1))))
+        );
+    }
 
     let goal = SprintPatch {
         goal: Some(Some("new goal".to_owned())),
@@ -468,9 +485,21 @@ async fn fr_spr_021_023_sprint_deletion() {
     env.patch(task, &sprint_of(Some(busy)))
         .await
         .expect("assign");
-    assert_code(
+    let done = env.wi("task", None).await;
+    env.patch(done, &sprint_of(Some(busy)))
+        .await
+        .expect("assign");
+    env.close(done).await.expect("close");
+    // FR-SPR-021: every assigned Work Item named, open and closed, ascending (the service's
+    // locking read, not the foreign key).
+    let error = assert_code(
         sprints.delete_sprint(caller, PROJECT, busy).await,
         Code::SprHasItems,
+    );
+    assert_eq!(error.requirement(), Some("FR-SPR-021"));
+    assert_eq!(
+        error.extension(),
+        Some(&ErrorExtension::AssignedItems(vec![task, done]))
     );
 
     let empty = sprint(&env, "S2").await;
@@ -696,6 +725,10 @@ async fn uc_rel_001_fr_rel_004_005_013_014_017_018_019_release_flow() {
         .expect("assign");
     let error = assert_code(release_on(&env, rel, &today()).await, Code::RelOpenItems);
     assert_eq!(error.requirement(), Some("FR-REL-005"));
+    assert_eq!(
+        error.extension(),
+        Some(&ErrorExtension::OpenItems(vec![story]))
+    );
     assert_eq!(releaseddt(&env, rel).await, None, "UC-REL-001 1a");
 
     env.close(story).await.expect("close");
@@ -794,9 +827,14 @@ async fn fr_rel_007_015_016_020_assignments_frozen_and_deletion() {
     env.patch(task, &release_of(Some(r1)))
         .await
         .expect("assign");
-    assert_code(
+    let error = assert_code(
         releases.delete_release(caller, PROJECT, r1).await,
         Code::RelHasItems,
+    );
+    assert_eq!(error.requirement(), Some("FR-REL-016"));
+    assert_eq!(
+        error.extension(),
+        Some(&ErrorExtension::AssignedItems(vec![task]))
     );
     env.close(task).await.expect("close");
     release_on(&env, r1, &today()).await.expect("release");
@@ -807,17 +845,23 @@ async fn fr_rel_007_015_016_020_assignments_frozen_and_deletion() {
         Code::RelAssignmentFrozen,
     );
     assert_eq!(error.requirement(), Some("FR-REL-015"));
+    assert_eq!(
+        error.extension(),
+        Some(&ErrorExtension::ReleasedRelease(None))
+    );
     let mut input = rules_support::new_wi("task", None);
     input.release = Some(r1);
     assert_code(env.create(caller, &input).await, Code::RelAssignmentFrozen);
-    assert_code(
-        env.patch(task, &release_of(None)).await,
-        Code::RelAssignmentFrozen,
-    );
-    assert_code(
-        env.patch(task, &release_of(Some(r2))).await,
-        Code::RelAssignmentFrozen,
-    );
+    for target in [None, Some(r2)] {
+        let error = assert_code(
+            env.patch(task, &release_of(target)).await,
+            Code::RelAssignmentFrozen,
+        );
+        assert_eq!(
+            error.extension(),
+            Some(&ErrorExtension::ReleasedRelease(Some(u32::from(r1))))
+        );
+    }
 
     let empty = release(&env, "3.0").await;
     release_on(&env, empty, &today())
@@ -949,5 +993,113 @@ async fn fr_rel_018_fr_spr_008_017_refusals_over_http() {
     assert_eq!(status.as_u16(), 200, "{body}");
     assert_eq!(body["releaseddt"], today(), "{body}");
 
+    env.stop().await;
+}
+
+/// FR-PLT-010 over HTTP (web-api.md Errors, members of 2026-12-09): `SPR_HAS_ITEMS` carries
+/// `assigned_items`; `SPR_ASSIGNMENT_FROZEN` carries `closed_sprint`, `null` for an assignment
+/// to the closed Sprint; a bulk `failures` entry of that code carries `closed_sprint`, other
+/// entries none; `WI_DELETE_FROZEN` carries both `closed_sprint` and `released_release`.
+#[tokio::test(flavor = "multi_thread")]
+async fn fr_plt_010_refusal_members_over_http() {
+    let env = Env::start().await;
+    let token = env.token(env.member.id).await;
+    let client = env.server.client();
+    let base = format!("/api/v1/projects/{PROJECT}");
+    let s1 = sprint(&env, "S1").await;
+    let task = env.wi("task", None).await;
+    env.patch(task, &sprint_of(Some(s1))).await.expect("assign");
+    let (status, body) = json(
+        client
+            .api(Method::DELETE, &format!("{base}/sprints/{s1}"), &token)
+            .send()
+            .await
+            .expect("DELETE sprint"),
+    )
+    .await;
+    assert_problem(status, &body, 409, "SPR_HAS_ITEMS");
+    assert_eq!(body["requirement"], "FR-SPR-021", "{body}");
+    assert_eq!(body["assigned_items"], json!([task]), "{body}");
+    assert!(body.get("closed_sprint").is_none(), "{body}");
+
+    env.close(task).await.expect("close");
+    activate(&env, s1).await.expect("activate");
+    close_sprint(&env, s1).await.expect("close the sprint");
+    let outsider = env.wi("task", None).await;
+    let (status, body) = json(
+        client
+            .api(
+                Method::PATCH,
+                &format!("{base}/workitems/{outsider}"),
+                &token,
+            )
+            .json(&json!({"sprint": s1}))
+            .send()
+            .await
+            .expect("PATCH"),
+    )
+    .await;
+    assert_problem(status, &body, 409, "SPR_ASSIGNMENT_FROZEN");
+    assert!(body["closed_sprint"].is_null(), "{body}");
+    assert!(
+        body.as_object()
+            .expect("object")
+            .contains_key("closed_sprint"),
+        "{body}"
+    );
+    let (status, body) = json(
+        client
+            .api(Method::PATCH, &format!("{base}/workitems/{task}"), &token)
+            .json(&json!({"sprint": null}))
+            .send()
+            .await
+            .expect("PATCH"),
+    )
+    .await;
+    assert_problem(status, &body, 409, "SPR_ASSIGNMENT_FROZEN");
+    assert_eq!(body["closed_sprint"], s1, "{body}");
+
+    let (status, body) = json(
+        client
+            .api(
+                Method::POST,
+                &format!("{base}/sprints/{s1}/unassign"),
+                &token,
+            )
+            .json(&json!({"wiids": [task, 999_999]}))
+            .send()
+            .await
+            .expect("unassign"),
+    )
+    .await;
+    assert_problem(status, &body, 409, "SPR_BULK_REFUSED");
+    assert_eq!(
+        body["failures"],
+        json!([
+            {"wiid": task, "code": "SPR_ASSIGNMENT_FROZEN", "requirement": "FR-SPR-020", "closed_sprint": s1},
+            {"wiid": 999_999, "code": "NOT_FOUND", "requirement": "FR-SPR-027"}
+        ]),
+        "{body}"
+    );
+    assert!(body.get("columns").is_none(), "{body}");
+
+    let (status, body) = json(
+        client
+            .api(Method::DELETE, &format!("{base}/workitems/{task}"), &token)
+            .send()
+            .await
+            .expect("DELETE work item"),
+    )
+    .await;
+    assert_problem(status, &body, 409, "WI_DELETE_FROZEN");
+    assert_eq!(body["requirement"], "FR-WI-024", "{body}");
+    assert_eq!(body["closed_sprint"], s1, "{body}");
+    assert!(body["released_release"].is_null(), "{body}");
+    assert!(
+        body.as_object()
+            .expect("object")
+            .contains_key("released_release"),
+        "{body}"
+    );
     env.stop().await;
 }

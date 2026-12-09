@@ -86,6 +86,29 @@ where
     }
 }
 
+/// `ISprintRepository::lock_active` (FR-SPR-008).
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn lock_active_sprint<'a, B, R>(
+    repository: &'a R,
+    tx: &'a mut B::Tx<'_>,
+    project: &'a ProjectName,
+    mode: LockMode,
+) -> impl Future<Output = Result<Option<SprintId>, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: ISprintRepository<B> + Sync,
+{
+    async move {
+        repository
+            .lock_active(tx, project, mode)
+            .await
+            .on(sprints::TABLE)
+    }
+}
+
 /// `IWorkItemRepository::lock_open_of_sprint` (FR-SPR-009).
 #[expect(
     clippy::manual_async_fn,
@@ -568,6 +591,22 @@ where
     R: IUserRepository<B> + Sync,
 {
     async move { repository.create(Some(tx), &CentralScope, new).await }
+}
+
+/// `IUserRepository::list_active_emails`, plain read (web-api.md Member designation, step 2;
+/// FR-CLI-018).
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn active_emails<B, R>(
+    repository: &R,
+) -> impl Future<Output = Result<Vec<(UserId, String)>, OpError>> + Send + '_
+where
+    B: IDataBackend,
+    R: IUserRepository<B> + Sync,
+{
+    async move { repository.list_active_emails(None).await.on(users::TABLE) }
 }
 
 /// `IUserRepository::search_by_display_name`, plain read (FR-ACC-007, FR-ACC-018).

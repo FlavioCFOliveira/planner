@@ -134,11 +134,46 @@ mod e2e {
         );
         assert!(found["more"].is_boolean());
         let bob_s = bob.to_string();
-        let member = agent.ok_p(&["member", "add", "--user", &bob_s, "--role", "member"]);
+        // FR-CLI-018: an e-mail address designates the active user, letter case ignored; the
+        // server resolves it after the permission check (W17).
+        server.root_execute(&format!(
+            "UPDATE planner.users SET email = 'Bob+cli@Example.com' WHERE id = {bob}"
+        ));
+        let member = agent.ok_p(&[
+            "member",
+            "add",
+            "--user",
+            "bob+CLI@example.COM",
+            "--role",
+            "member",
+        ]);
         assert_eq!(member["user"]["id"], bob);
         assert_eq!(member["role"], "member");
         let member = agent.ok_p(&["member", "set-role", "--user", &bob_s, "--role", "viewer"]);
         assert_eq!(member["role"], "viewer");
+        // FR-ACC-025: adding a member again is ACC_ALREADY_MEMBER with current_role; the detail
+        // ends with the set-role command for the values given.
+        let problem = sandbox
+            .run(&[
+                "member",
+                "add",
+                "--project",
+                PROJECT,
+                "--user",
+                &bob_s,
+                "--role",
+                "owner",
+            ])
+            .api_refused(6, 409, "ACC_ALREADY_MEMBER");
+        assert_eq!(problem["current_role"], "viewer", "{problem}");
+        assert_eq!(
+            problem["detail"],
+            format!(
+                "The user already holds a role in this project (viewer); to change it, run \
+                 planner member set-role --project {PROJECT} --user {bob_s} --role <ROLE>"
+            ),
+            "{problem}"
+        );
         let members = agent.ok_p(&["member", "list"]);
         assert_eq!(
             members["items"].as_array().expect("items").len(),
@@ -146,8 +181,28 @@ mod e2e {
             "{members}"
         );
         assert_eq!(
-            agent.ok_p(&["member", "remove", "--user", &bob_s]),
+            agent.ok_p(&["member", "remove", "--user", "bob+cli@example.com"]),
             json!({})
+        );
+        // FR-CLI-019: no active user has the address: NOT_FOUND naming `planner member search`.
+        let problem = sandbox
+            .run(&[
+                "member",
+                "add",
+                "--project",
+                PROJECT,
+                "--user",
+                "nobody@example.com",
+                "--role",
+                "member",
+            ])
+            .api_refused(5, 404, "NOT_FOUND");
+        assert_eq!(problem["requirement"], "FR-CLI-019", "{problem}");
+        assert!(
+            problem["detail"]
+                .as_str()
+                .is_some_and(|d| d.contains("planner member search")),
+            "{problem}"
         );
 
         // tag
@@ -161,6 +216,8 @@ mod e2e {
         let column_tag_id = id(&column_tag);
         assert_eq!(page_ids(&agent.ok_p(&["tag", "list"])).len(), 2);
         assert_eq!(agent.ok_p(&["tag", "show", &tag_id])["name"], "area");
+        // FR-CLI-014: the written form designates the same tag.
+        assert_eq!(agent.ok_p(&["tag", "show", "area::cli"])["id"], tag["id"]);
         let tag = agent.ok_p(&[
             "tag",
             "update",
@@ -461,6 +518,19 @@ mod e2e {
         ]);
         assert_eq!(saved["path"], out_file.to_str().expect("UTF-8 path"));
         assert_eq!(std::fs::read(&out_file).expect("photo written"), photo);
+        // FR-IDN-032: a user without a photo is IDN_NO_PHOTO, a not-found failure (exit 5).
+        let none_file = sandbox.scratch().join("bob.webp");
+        let problem = sandbox
+            .run(&[
+                "user",
+                "photo",
+                &bob_s,
+                "--out",
+                none_file.to_str().expect("UTF-8 path"),
+            ])
+            .api_refused(5, 404, "IDN_NO_PHOTO");
+        assert_eq!(problem["requirement"], "FR-IDN-032", "{problem}");
+        assert!(!none_file.exists());
 
         // audit: FR-CLI-003, BR-CLI-001.
         let audit = agent.ok_p(&["audit", "list", "--limit", "200"]);

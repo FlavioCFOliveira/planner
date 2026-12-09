@@ -18,7 +18,9 @@ use axum::Json;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use planner_api_types::problem::{Problem, ProblemBulkFailure, ProblemFieldError};
-use planner_business_contracts::error::{BusinessError, Code, ErrorExtension, ErrorKind};
+use planner_business_contracts::error::{
+    BulkFailure, BusinessError, Code, ErrorExtension, ErrorKind,
+};
 
 use crate::http::p2_rate_limit::RateLimited;
 use crate::http::p7_request_id::RequestId;
@@ -66,7 +68,7 @@ pub const fn status_of_code(code: Code) -> Option<StatusCode> {
         | Code::TokenRevoked
         | Code::DeviceMismatch => StatusCode::UNAUTHORIZED,
         Code::Forbidden | Code::IdnDeactivated => StatusCode::FORBIDDEN,
-        Code::NotFound => StatusCode::NOT_FOUND,
+        Code::NotFound | Code::IdnNoPhoto => StatusCode::NOT_FOUND,
         Code::ReferenceNotFound => StatusCode::UNPROCESSABLE_ENTITY,
         Code::AuthIdpUnavailable | Code::RetryExhausted | Code::PoolExhausted => {
             StatusCode::SERVICE_UNAVAILABLE
@@ -120,6 +122,7 @@ pub const fn status_of_code(code: Code) -> Option<StatusCode> {
         | Code::AccLastAdmin
         | Code::AccNoProfile
         | Code::AccUserDeactivated
+        | Code::AccUserAmbiguous
         | Code::IdnAlreadyDeactivated
         | Code::IdnNotDeactivated
         | Code::AuthAlreadyRevoked
@@ -328,14 +331,16 @@ impl ApiError {
         let title = status.canonical_reason().unwrap_or_default().to_owned();
         let request_id = self.request_id.as_str().to_owned();
         match &self.source {
-            Source::Business(error) => Problem {
-                title,
-                status: status.as_u16(),
-                detail: error.detail().to_owned(),
-                code: error.code().as_str().to_owned(),
-                requirement: error.requirement().map(str::to_owned),
-                request_id,
-                errors: error
+            Source::Business(error) => {
+                let mut problem = empty_problem(
+                    title,
+                    status,
+                    error.detail().to_owned(),
+                    error.code().as_str(),
+                    request_id,
+                );
+                problem.requirement = error.requirement().map(str::to_owned);
+                problem.errors = error
                     .errors()
                     .iter()
                     .map(|field| ProblemFieldError {
@@ -343,38 +348,22 @@ impl ApiError {
                         code: field.code.as_str().to_owned(),
                         requirement: field.requirement.to_owned(),
                         value: field.value.clone(),
+                        work_items: field.work_items.clone(),
+                        duplicates: field.duplicates.clone(),
                     })
-                    .collect(),
-                failures: match error.extension() {
-                    Some(ErrorExtension::Failures(failures)) => failures
-                        .iter()
-                        .map(|f| ProblemBulkFailure {
-                            wiid: f.wiid,
-                            code: f.code.as_str().to_owned(),
-                            requirement: f.requirement.to_owned(),
-                        })
-                        .collect(),
-                    _ => Vec::new(),
-                },
-                columns: match error.extension() {
-                    Some(ErrorExtension::Columns(columns)) => columns
-                        .iter()
-                        .map(crate::api::convert::board_column)
-                        .collect(),
-                    _ => Vec::new(),
-                },
-            },
-            Source::Presentation(refusal) => Problem {
+                    .collect();
+                if let Some(extension) = error.extension() {
+                    extension_members(&mut problem, extension);
+                }
+                problem
+            }
+            Source::Presentation(refusal) => empty_problem(
                 title,
-                status: status.as_u16(),
-                detail: refusal.detail.clone().into_owned(),
-                code: refusal.code.as_str().to_owned(),
-                requirement: None,
+                status,
+                refusal.detail.clone().into_owned(),
+                refusal.code.as_str(),
                 request_id,
-                errors: Vec::new(),
-                failures: Vec::new(),
-                columns: Vec::new(),
-            },
+            ),
         }
     }
 
@@ -407,6 +396,116 @@ pub fn request_id_in(extensions: &axum::http::Extensions) -> RequestId {
         tracing::error!("problem details without the P7 request id");
         RequestId::generate()
     })
+}
+
+/// A problem with the W2 members only: no requirement, field errors or extension members.
+fn empty_problem(
+    title: String,
+    status: StatusCode,
+    detail: String,
+    code: &str,
+    request_id: String,
+) -> Problem {
+    Problem {
+        title,
+        status: status.as_u16(),
+        detail,
+        code: code.to_owned(),
+        requirement: None,
+        request_id,
+        errors: Vec::new(),
+        failures: None,
+        columns: None,
+        child_kind: None,
+        allowed_parent_kinds: None,
+        open_children: None,
+        blocking_issues: None,
+        matching_users: None,
+        open_items: None,
+        active_sprint: None,
+        parent: None,
+        closed_items: None,
+        closed_sprint: None,
+        released_release: None,
+        assigned_items: None,
+        current_role: None,
+        caller_role: None,
+        required_role: None,
+        user_id: None,
+    }
+}
+
+/// One `failures` entry: `closed_sprint` on a `SPR_ASSIGNMENT_FROZEN` entry and
+/// `released_release` on a `REL_ASSIGNMENT_FROZEN` one, each always present there (`null`
+/// for an assignment to a frozen target) and absent from every other entry (web-api.md Bulk
+/// assignment; FR-SPR-020, FR-REL-015).
+fn bulk_failure(failure: &BulkFailure) -> ProblemBulkFailure {
+    ProblemBulkFailure {
+        wiid: failure.wiid,
+        code: failure.code.as_str().to_owned(),
+        requirement: failure.requirement.to_owned(),
+        closed_sprint: (failure.code == Code::SprAssignmentFrozen).then_some(failure.frozen_source),
+        released_release: (failure.code == Code::RelAssignmentFrozen)
+            .then_some(failure.frozen_source),
+    }
+}
+
+/// Sets on `problem` the extension members of `extension`, each on its own problem only
+/// (web-api.md Errors, W16).
+fn extension_members(problem: &mut Problem, extension: &ErrorExtension) {
+    match extension {
+        ErrorExtension::Failures(failures) => {
+            problem.failures = Some(failures.iter().map(bulk_failure).collect());
+        }
+        ErrorExtension::Columns(columns) => {
+            problem.columns = Some(
+                columns
+                    .iter()
+                    .map(crate::api::convert::board_column)
+                    .collect(),
+            );
+        }
+        ErrorExtension::ParentNotAllowed {
+            child_kind,
+            allowed_parent_kinds,
+        } => {
+            problem.child_kind = Some(child_kind.as_db_str().to_owned());
+            problem.allowed_parent_kinds = Some(
+                allowed_parent_kinds
+                    .iter()
+                    .map(|kind| kind.as_db_str().to_owned())
+                    .collect(),
+            );
+        }
+        ErrorExtension::OpenChildren(ids) => problem.open_children = Some(ids.clone()),
+        ErrorExtension::BlockingIssues(ids) => problem.blocking_issues = Some(ids.clone()),
+        ErrorExtension::MatchingUsers(ids) => problem.matching_users = Some(ids.clone()),
+        ErrorExtension::OpenItems(ids) => problem.open_items = Some(ids.clone()),
+        ErrorExtension::ActiveSprint(id) => problem.active_sprint = Some(*id),
+        ErrorExtension::Parent(id) => problem.parent = Some(*id),
+        ErrorExtension::ClosedItems(ids) => problem.closed_items = Some(ids.clone()),
+        ErrorExtension::Frozen {
+            closed_sprint,
+            released_release,
+        } => {
+            problem.closed_sprint = Some(*closed_sprint);
+            problem.released_release = Some(*released_release);
+        }
+        ErrorExtension::ClosedSprint(id) => problem.closed_sprint = Some(*id),
+        ErrorExtension::ReleasedRelease(id) => problem.released_release = Some(*id),
+        ErrorExtension::AssignedItems(ids) => problem.assigned_items = Some(ids.clone()),
+        ErrorExtension::CurrentRole(role) => {
+            problem.current_role = Some(role.as_db_str().to_owned());
+        }
+        ErrorExtension::RoleRefusal {
+            caller_role,
+            required_role,
+        } => {
+            problem.caller_role = Some(caller_role.map(|role| role.as_db_str().to_owned()));
+            problem.required_role = Some(required_role.as_db_str().to_owned());
+        }
+        ErrorExtension::UserId(id) => problem.user_id = Some(*id),
+    }
 }
 
 #[cfg(test)]
@@ -508,6 +607,250 @@ mod tests {
             assert_eq!(code.as_str(), literal);
             assert_eq!(code.status().as_u16(), status);
         }
+    }
+
+    /// web-api.md Errors (W16) and Status mapping: the extension members of FR-WI-016,
+    /// FR-CLS-001 and FR-CLI-020 on their problems only; `IDN_NO_PHOTO` 404 (FR-IDN-032) and
+    /// `ACC_USER_AMBIGUOUS` 409.
+    #[test]
+    fn w16_extension_members_and_new_code_statuses() {
+        use planner_domain::enums::WorkItemKind;
+        let parent = BusinessError::new(ErrorKind::Conflict, Code::WiParentNotAllowed, "x")
+            .with_extension(ErrorExtension::ParentNotAllowed {
+                child_kind: WorkItemKind::Task,
+                allowed_parent_kinds: WorkItemKind::Task.allowed_parent_kinds(),
+            });
+        let json = serde_json::to_value(ApiError::business(parent, id()).problem()).unwrap();
+        assert_eq!(json["child_kind"], "task");
+        assert_eq!(
+            json["allowed_parent_kinds"],
+            serde_json::json!(["userstory", "defect", "refactoring", "spike"])
+        );
+        let none = BusinessError::new(ErrorKind::Conflict, Code::WiParentNotAllowed, "x")
+            .with_extension(ErrorExtension::ParentNotAllowed {
+                child_kind: WorkItemKind::Defect,
+                allowed_parent_kinds: Vec::new(),
+            });
+        let json = serde_json::to_value(ApiError::business(none, id()).problem()).unwrap();
+        assert_eq!(json["allowed_parent_kinds"], serde_json::json!([]));
+        for (extension, member) in [
+            (ErrorExtension::OpenChildren(vec![4, 5]), "open_children"),
+            (
+                ErrorExtension::BlockingIssues(vec![7, 8]),
+                "blocking_issues",
+            ),
+            (ErrorExtension::MatchingUsers(vec![4, 9]), "matching_users"),
+        ] {
+            let expected = match &extension {
+                ErrorExtension::OpenChildren(ids)
+                | ErrorExtension::BlockingIssues(ids)
+                | ErrorExtension::MatchingUsers(ids) => serde_json::json!(ids),
+                _ => unreachable!(),
+            };
+            let error = BusinessError::new(ErrorKind::Conflict, Code::ClsOpenChildren, "x")
+                .with_extension(extension);
+            let json = serde_json::to_value(ApiError::business(error, id()).problem()).unwrap();
+            assert_eq!(json[member], expected, "{member}");
+            let others = [
+                "open_children",
+                "blocking_issues",
+                "matching_users",
+                "child_kind",
+                "allowed_parent_kinds",
+            ];
+            for other in others.iter().filter(|o| **o != member) {
+                assert!(json.get(*other).is_none(), "{other} on {member}");
+            }
+        }
+        let photo = BusinessError::new(ErrorKind::NotFound, Code::IdnNoPhoto, "x");
+        assert_eq!(status_of(&photo), StatusCode::NOT_FOUND);
+        let ambiguous = BusinessError::new(ErrorKind::Conflict, Code::AccUserAmbiguous, "x");
+        assert_eq!(status_of(&ambiguous), StatusCode::CONFLICT);
+    }
+
+    /// Every extension member of web-api.md Errors outside `errors`.
+    const EXTENSION_MEMBERS: [&str; 18] = [
+        "open_items",
+        "active_sprint",
+        "parent",
+        "closed_items",
+        "closed_sprint",
+        "released_release",
+        "caller_role",
+        "required_role",
+        "user_id",
+        "open_children",
+        "blocking_issues",
+        "matching_users",
+        "child_kind",
+        "allowed_parent_kinds",
+        "assigned_items",
+        "current_role",
+        "failures",
+        "columns",
+    ];
+
+    /// Asserts the problem of a refusal carrying `extension` has exactly the members of
+    /// `expected`, with their values, and none of the other extension members.
+    fn assert_members_only(extension: ErrorExtension, expected: &serde_json::Value) {
+        let error = BusinessError::new(ErrorKind::Conflict, Code::ClsReopenFrozen, "x")
+            .with_extension(extension);
+        let json = serde_json::to_value(ApiError::business(error, id()).problem()).unwrap();
+        let expected = expected.as_object().unwrap();
+        for member in EXTENSION_MEMBERS {
+            match expected.get(member) {
+                Some(value) => assert_eq!(&json[member], value, "{member}"),
+                None => assert!(json.get(member).is_none(), "{member} in {json}"),
+            }
+        }
+    }
+
+    /// web-api.md Errors, members of 2026-12-09 for FR-WI-024, FR-SPR-020, FR-SPR-021,
+    /// FR-REL-015, FR-REL-016 and FR-ACC-025, each on its problem only; `failures` and `columns`
+    /// present as `[]` when empty; a bulk entry carries `closed_sprint` on
+    /// `SPR_ASSIGNMENT_FROZEN` and `released_release` on `REL_ASSIGNMENT_FROZEN` only.
+    #[test]
+    fn members_of_2026_12_09_second_batch_on_their_problems_only() {
+        use planner_domain::enums::Role;
+        let cases = [
+            (
+                ErrorExtension::Frozen {
+                    closed_sprint: None,
+                    released_release: Some(4),
+                },
+                serde_json::json!({"closed_sprint": null, "released_release": 4}),
+            ),
+            (
+                ErrorExtension::ClosedSprint(None),
+                serde_json::json!({"closed_sprint": null}),
+            ),
+            (
+                ErrorExtension::ClosedSprint(Some(3)),
+                serde_json::json!({"closed_sprint": 3}),
+            ),
+            (
+                ErrorExtension::ReleasedRelease(Some(3)),
+                serde_json::json!({"released_release": 3}),
+            ),
+            (
+                ErrorExtension::AssignedItems(vec![4, 5]),
+                serde_json::json!({"assigned_items": [4, 5]}),
+            ),
+            (
+                ErrorExtension::CurrentRole(Role::Viewer),
+                serde_json::json!({"current_role": "viewer"}),
+            ),
+            (
+                ErrorExtension::Failures(Vec::new()),
+                serde_json::json!({"failures": []}),
+            ),
+            (
+                ErrorExtension::Columns(Vec::new()),
+                serde_json::json!({"columns": []}),
+            ),
+            (
+                ErrorExtension::Failures(vec![
+                    BulkFailure {
+                        wiid: 7,
+                        code: Code::SprAssignmentFrozen,
+                        requirement: "FR-SPR-020",
+                        frozen_source: None,
+                    },
+                    BulkFailure {
+                        wiid: 8,
+                        code: Code::RelAssignmentFrozen,
+                        requirement: "FR-REL-015",
+                        frozen_source: Some(2),
+                    },
+                    BulkFailure {
+                        wiid: 9,
+                        code: Code::NotFound,
+                        requirement: "FR-SPR-027",
+                        frozen_source: None,
+                    },
+                ]),
+                serde_json::json!({"failures": [
+                    {"wiid": 7, "code": "SPR_ASSIGNMENT_FROZEN", "requirement": "FR-SPR-020", "closed_sprint": null},
+                    {"wiid": 8, "code": "REL_ASSIGNMENT_FROZEN", "requirement": "FR-REL-015", "released_release": 2},
+                    {"wiid": 9, "code": "NOT_FOUND", "requirement": "FR-SPR-027"}
+                ]}),
+            ),
+        ];
+        for (extension, expected) in cases {
+            assert_members_only(extension, &expected);
+        }
+    }
+
+    /// web-api.md Errors, members of 2026-12-09: each on its problem only; `closed_sprint` and
+    /// `released_release` both present, `null` for the one that does not apply (FR-CLS-006);
+    /// `caller_role` `null` without a role (FR-ACC-024); `work_items` and `duplicates` in the
+    /// `errors` entries (FR-KBN-025, FR-KBN-031).
+    #[test]
+    fn members_of_2026_12_09_on_their_problems_only() {
+        use planner_business_contracts::error::{FieldCode, FieldError};
+        use planner_domain::enums::Role;
+        let cases = [
+            (
+                ErrorExtension::OpenItems(vec![4, 5]),
+                serde_json::json!({"open_items": [4, 5]}),
+            ),
+            (
+                ErrorExtension::ActiveSprint(3),
+                serde_json::json!({"active_sprint": 3}),
+            ),
+            (
+                ErrorExtension::Parent(10),
+                serde_json::json!({"parent": 10}),
+            ),
+            (
+                ErrorExtension::ClosedItems(vec![21, 22]),
+                serde_json::json!({"closed_items": [21, 22]}),
+            ),
+            (
+                ErrorExtension::Frozen {
+                    closed_sprint: Some(2),
+                    released_release: None,
+                },
+                serde_json::json!({"closed_sprint": 2, "released_release": null}),
+            ),
+            (
+                ErrorExtension::RoleRefusal {
+                    caller_role: None,
+                    required_role: Role::Member,
+                },
+                serde_json::json!({"caller_role": null, "required_role": "member"}),
+            ),
+            (
+                ErrorExtension::RoleRefusal {
+                    caller_role: Some(Role::Viewer),
+                    required_role: Role::Member,
+                },
+                serde_json::json!({"caller_role": "viewer", "required_role": "member"}),
+            ),
+            (
+                ErrorExtension::UserId(35),
+                serde_json::json!({"user_id": 35}),
+            ),
+        ];
+        for (extension, expected) in cases {
+            assert_members_only(extension, &expected);
+        }
+        let error = BusinessError::validation(
+            "x",
+            vec![
+                FieldError::new("wiid", FieldCode::NotInColumn, "FR-KBN-025")
+                    .with_work_items([8, 7, 8]),
+                FieldError::new("wiid", FieldCode::Repeated, "FR-KBN-025").with_duplicates([3]),
+            ],
+        );
+        let json = serde_json::to_value(ApiError::business(error, id()).problem()).unwrap();
+        assert_eq!(
+            json["errors"],
+            serde_json::json!([
+                {"field": "wiid", "code": "NOT_IN_COLUMN", "requirement": "FR-KBN-025", "work_items": [7, 8]},
+                {"field": "wiid", "code": "REPEATED", "requirement": "FR-KBN-025", "duplicates": [3]}
+            ])
+        );
     }
 
     #[test]

@@ -7,11 +7,11 @@ use planner_business_contracts::dto::{
     BulkAssignmentInput, BulkAssignmentResult, NewReleaseInput, PageInput, ReleaseInput,
     ReleasePatch, ReleaseView, ResultPage,
 };
-use planner_business_contracts::error::{BusinessError, Code, FieldCode};
+use planner_business_contracts::error::{BusinessError, Code, ErrorExtension, FieldCode};
 use planner_business_contracts::services::releases::IReleaseService;
 use planner_data::backend::IDataBackend;
 use planner_data::page::LockMode;
-use planner_data::repositories::ReleaseFilter;
+use planner_data::repositories::{ReleaseFilter, WorkItemFilter};
 use planner_data::source::IDataSource;
 use planner_domain::entities::{NewRelease, Release};
 use planner_domain::enums::{AuditAction, ProjectAuditEntity};
@@ -26,8 +26,8 @@ use crate::internal::changes;
 use crate::internal::clock::IClock;
 use crate::internal::input::{Fields, invalid_field, page_request, project_path, trimmed};
 use crate::internal::permission::Need;
-use crate::internal::plumbing::project::releases;
-use crate::internal::refusal::{conflict, entity_refusal, from_op, internal, not_found};
+use crate::internal::plumbing::project::{releases, work_items};
+use crate::internal::refusal::{conflict, entity_refusal, from_op, has_items, internal, not_found};
 use crate::internal::repositories::{ICentralRepositories, IProjectRepositories};
 use crate::internal::tx_runner::OpError;
 use crate::internal::unit::{ProjectDeps, check_write, result_page, write_audit};
@@ -225,11 +225,15 @@ where
             )
             .await?;
             if !open.is_empty() {
+                // The ids are read in ascending id (R5): `open_items` (FR-REL-005).
                 return Err(conflict(
                     Code::RelOpenItems,
                     "FR-REL-005",
                     "The Release has open Work Items.",
                 )
+                .with_extension(ErrorExtension::OpenItems(
+                    open.iter().map(|id| id.get()).collect(),
+                ))
                 .into());
             }
         }
@@ -242,8 +246,23 @@ where
                 )
                 .into());
             }
-            // FR-REL-016: `fk_work_items_release` refuses a Release with Work Items,
-            // `REL_HAS_ITEMS`.
+            // FR-REL-016: under the X on the Release, an S locking read of every Work Item
+            // assigned to it, open and closed (data-integrity-and-concurrency.md, Rule
+            // enforcement); `fk_work_items_release` stays as safety net.
+            let assigned = work_items::list_locked::<B, P::WorkItems>(
+                repositories.work_items(),
+                &mut *tx,
+                name,
+                &WorkItemFilter {
+                    release: Some(id),
+                    ..WorkItemFilter::default()
+                },
+                LockMode::Shared,
+            )
+            .await?;
+            if !assigned.is_empty() {
+                return Err(has_items(Code::RelHasItems, "FR-REL-016", &assigned).into());
+            }
             releases::delete::<B, P::Releases>(repositories.releases(), &mut *tx, name, &id)
                 .await?;
             audit.project(

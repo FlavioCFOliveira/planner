@@ -1,4 +1,4 @@
-//! `/projects`, `/projects/{p}`, `/projects/{p}/members[/{user_id}]` and
+//! `/projects`, `/projects/{p}`, `/projects/{p}/members[/{user}]` and
 //! `/projects/{p}/user-search`: token clients read projects, manage membership and search users
 //! (FR-PRJ-001, FR-PRJ-010, FR-ACC-001, FR-ACC-009, FR-ACC-019, FR-ACC-020).
 //!
@@ -10,7 +10,7 @@ use axum::response::IntoResponse;
 use axum::routing::get;
 use axum::{Json, Router};
 use planner_api_types::dto::{
-    Member, MemberCreateRequest, MemberListResponse, MemberPatchRequest, ProjectItem,
+    Member, MemberCreateRequest, MemberListResponse, MemberPatchRequest, MemberUser, ProjectItem,
     ProjectListResponse, ProjectPatchRequest, ProjectResponse, UserSearchQuery, UserSearchResponse,
 };
 use planner_api_types::pagination::{NamePageQuery, Page, PageQuery};
@@ -38,7 +38,7 @@ pub fn routes<S: IServices>() -> Router<Arc<S>> {
             get(list_members::<S>).post(add_member::<S>),
         )
         .route(
-            "/projects/{p}/members/{user_id}",
+            "/projects/{p}/members/{user}",
             axum::routing::patch(update_member::<S>).delete(remove_member::<S>),
         )
         .route("/projects/{p}/user-search", get(search_users::<S>))
@@ -135,14 +135,51 @@ async fn list_members<S: IServices>(
     Ok(Json(convert::page(members, member)))
 }
 
-/// `POST /projects/{p}/members` (`user`, `role`) (FR-ACC-009, FR-ACC-018).
+/// The user id of a membership operation's user (W17, web-api.md Member designation): an id as
+/// is; an `email` resolved by the business layer after its permission check (FR-CLI-018…020).
+async fn member_user_id<S: IServices>(
+    api: &Api<S>,
+    project: &str,
+    user: MemberUser,
+) -> ApiResult<u32> {
+    match user {
+        MemberUser::Id(id) => Ok(id),
+        MemberUser::Email(email) => api
+            .services
+            .access()
+            .resolve_member_email(&api.caller, project, &email)
+            .await
+            .map_err(api.refused()),
+    }
+}
+
+/// The path segment `{user}` of a membership operation (W17): only the digits `0`–`9` are a
+/// user id, which must fit an unsigned 32-bit integer (else 400 `INVALID_REQUEST`, P6); any
+/// other value, already percent-decoded by `Path` [S157], is an `email`.
+fn member_segment<S>(api: &Api<S>, segment: String) -> ApiResult<MemberUser> {
+    if !segment.is_empty() && segment.bytes().all(|b| b.is_ascii_digit()) {
+        segment
+            .parse::<u32>()
+            .map(MemberUser::Id)
+            .map_err(|_| api.invalid("The user id in the path is out of range."))
+    } else {
+        Ok(MemberUser::Email(segment))
+    }
+}
+
+/// `POST /projects/{p}/members` (`user`: id or `email`, `role`) (FR-ACC-009, FR-ACC-018,
+/// FR-CLI-018…020).
 async fn add_member<S: IServices>(
     api: Api<S>,
     ApiPath(project): ApiPath<String>,
     ApiJson(body): ApiJson<MemberCreateRequest>,
 ) -> ApiResult<Created<Member>> {
+    let user = match body.user {
+        Some(user) => Some(member_user_id(&api, &project, user).await?),
+        None => None,
+    };
     let input = NewMemberInput {
-        user: body.user,
+        user,
         role: body.role,
     };
     let added = api
@@ -157,12 +194,15 @@ async fn add_member<S: IServices>(
     ))
 }
 
-/// `PATCH /projects/{p}/members/{user_id}` (`role`) (FR-ACC-009, FR-ACC-014).
+/// `PATCH /projects/{p}/members/{user}` (`role`; `{user}` id or `email`) (FR-ACC-009,
+/// FR-ACC-014, FR-CLI-018…020).
 async fn update_member<S: IServices>(
     api: Api<S>,
-    ApiPath((project, user_id)): ApiPath<(String, u32)>,
+    ApiPath((project, user)): ApiPath<(String, String)>,
     ApiJson(body): ApiJson<MemberPatchRequest>,
 ) -> ApiResult<Json<Member>> {
+    let user = member_segment(&api, user)?;
+    let user_id = member_user_id(&api, &project, user).await?;
     let patch = MemberPatch { role: body.role };
     let updated = api
         .services
@@ -173,11 +213,14 @@ async fn update_member<S: IServices>(
     Ok(Json(member(updated)))
 }
 
-/// `DELETE /projects/{p}/members/{user_id}` (FR-ACC-009, FR-ACC-014).
+/// `DELETE /projects/{p}/members/{user}` (`{user}` id or `email`) (FR-ACC-009, FR-ACC-014,
+/// FR-CLI-018…020).
 async fn remove_member<S: IServices>(
     api: Api<S>,
-    ApiPath((project, user_id)): ApiPath<(String, u32)>,
+    ApiPath((project, user)): ApiPath<(String, String)>,
 ) -> ApiResult<impl IntoResponse> {
+    let user = member_segment(&api, user)?;
+    let user_id = member_user_id(&api, &project, user).await?;
     api.services
         .access()
         .remove_member(&api.caller, &project, user_id)

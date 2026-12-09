@@ -31,7 +31,7 @@ use planner_business::tags::TagService;
 use planner_business::views::ViewService;
 use planner_business::work_items::WorkItemService;
 use planner_business_contracts::caller::Caller;
-use planner_business_contracts::error::{BusinessError, Code, FieldCode};
+use planner_business_contracts::error::{BusinessError, Code, ErrorExtension, FieldCode};
 use planner_data::capabilities::{
     CentralScope, ICreateRepository, IReadRepository, IUpdateRepository,
 };
@@ -825,6 +825,28 @@ pub fn assert_rule<T: std::fmt::Debug>(
 ) {
     let error = assert_code(result, code);
     assert_eq!(error.requirement(), Some(requirement), "{error}");
+}
+
+/// Asserts `result` is the role refusal of FR-ACC-024 (W18, web-api.md Role refusals):
+/// `FORBIDDEN`, requirement FR-ACC-024, `caller_role` `caller` (`None`: no role) and
+/// `required_role` `required`.
+#[track_caller]
+pub fn assert_role_refusal<T: std::fmt::Debug>(
+    result: Result<T, BusinessError>,
+    caller: Option<planner_domain::enums::Role>,
+    required: planner_domain::enums::Role,
+) -> BusinessError {
+    let error = assert_code(result, Code::Forbidden);
+    assert_eq!(error.requirement(), Some("FR-ACC-024"), "{error}");
+    assert_eq!(
+        error.extension(),
+        Some(&ErrorExtension::RoleRefusal {
+            caller_role: caller,
+            required_role: required,
+        }),
+        "{error}"
+    );
+    error
 }
 
 /// Asserts `result` is `VALIDATION_FAILED` with an error on `field` with `code`.

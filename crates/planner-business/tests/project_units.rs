@@ -39,7 +39,7 @@ use planner_data::page::{Order, PageRequest};
 use planner_data::photo_store::{IPhotoStore as _, PhotoFileName};
 use planner_data::repositories::BoardCardFilter;
 use planner_domain::entities::{NewProject, Session};
-use planner_domain::enums::{AuditAction, BoardColumnKind, ProjectAuditEntity, ProjectState};
+use planner_domain::enums::{AuditAction, BoardColumnKind, ProjectAuditEntity, ProjectState, Role};
 use planner_domain::ids::BoardColumnId;
 use planner_domain::values::{PhotoKey, ProjectName, SessionIdHash};
 use support::*;
@@ -240,6 +240,90 @@ async fn fr_aud_014_work_item_create_update_delete_entries() {
     assert_code(
         wi.get_work_item(&p.member_c(), p.name, story).await,
         Code::NotFound,
+    );
+}
+
+/// FR-WI-016, FR-CLS-001, FR-PLT-010 (refusal content, 2026-12-08): the refusal carries the
+/// data its requirement names (web-api.md Errors: `child_kind`, `allowed_parent_kinds`,
+/// `open_children`, `blocking_issues`).
+#[tokio::test]
+async fn fr_wi_016_fr_cls_001_refusals_carry_the_data_they_name() {
+    use planner_business_contracts::error::ErrorExtension;
+    use planner_domain::enums::WorkItemKind;
+    let p = Proj::new().await;
+    let wi = p.w.work_items_unit();
+    let epic = p.wi("epic", "Epic").await;
+    let task = p.wi("task", "Task").await;
+    let defect = p.wi("defect", "Defect").await;
+    let parent_of = |id: u32| WorkItemPatch {
+        parent: Some(Some(id)),
+        ..Default::default()
+    };
+    let e = assert_code(
+        wi.update_work_item(&p.member_c(), p.name, task, &parent_of(epic))
+            .await,
+        Code::WiParentNotAllowed,
+    );
+    assert_eq!(e.requirement(), Some("FR-WI-016"));
+    assert_eq!(
+        e.extension(),
+        Some(&ErrorExtension::ParentNotAllowed {
+            child_kind: WorkItemKind::Task,
+            allowed_parent_kinds: vec![
+                WorkItemKind::UserStory,
+                WorkItemKind::Defect,
+                WorkItemKind::Refactoring,
+                WorkItemKind::Spike,
+            ],
+        })
+    );
+    // BR-WI-016: a Defect allows no parent: the array is present and empty.
+    let e = assert_code(
+        wi.update_work_item(&p.member_c(), p.name, defect, &parent_of(epic))
+            .await,
+        Code::WiParentNotAllowed,
+    );
+    assert_eq!(
+        e.extension(),
+        Some(&ErrorExtension::ParentNotAllowed {
+            child_kind: WorkItemKind::Defect,
+            allowed_parent_kinds: Vec::new(),
+        })
+    );
+
+    // BR-CLS-001: open Tasks named, the closed one not.
+    let story = p.wi("userstory", "Story").await;
+    let first = p.wi_with("task", "T1", |i| i.parent = Some(story)).await;
+    let second = p.wi_with("task", "T2", |i| i.parent = Some(story)).await;
+    let closed = p.wi_with("task", "T3", |i| i.parent = Some(story)).await;
+    p.close(closed).await;
+    let e = assert_code(
+        wi.close_work_item(&p.member_c(), p.name, story).await,
+        Code::ClsOpenChildren,
+    );
+    assert_eq!(e.requirement(), Some("BR-CLS-001"));
+    assert_eq!(
+        e.extension(),
+        Some(&ErrorExtension::OpenChildren(vec![first, second]))
+    );
+
+    // BR-CLS-002: the open blocking Issues named, ascending, the closed one not.
+    let blocked = p.wi("task", "Blocked").await;
+    let issue_a = p.wi("issue", "A").await;
+    let issue_b = p.wi("issue", "B").await;
+    let issue_c = p.wi("issue", "C").await;
+    p.block(issue_b, blocked).await;
+    p.block(issue_a, blocked).await;
+    p.block(issue_c, blocked).await;
+    p.close(issue_c).await;
+    let e = assert_code(
+        wi.close_work_item(&p.member_c(), p.name, blocked).await,
+        Code::ClsBlockedByOpenIssue,
+    );
+    assert_eq!(e.requirement(), Some("BR-CLS-002"));
+    assert_eq!(
+        e.extension(),
+        Some(&ErrorExtension::BlockingIssues(vec![issue_a, issue_b]))
     );
 }
 
@@ -506,21 +590,25 @@ async fn business_outputs_work_item_flags_and_rights() {
         .expect("member");
     assert!(!d.can_close && d.can_reopen);
     // Writes need `read+write` and a writing role.
-    assert_code(
+    // FR-ACC-024 (W18): each refusal names the role, or none, and the least role.
+    assert_role_refusal(
         wi.create_work_item(&p.viewer_c(), p.name, &wi_input("task"))
             .await,
-        Code::Forbidden,
+        Some(Role::Viewer),
+        Role::Member,
     );
     // A token has its user's role (FR-AUTH-008): a viewer's token cannot write.
     let read = p.token_c(p.viewer).await;
-    assert_code(
+    assert_role_refusal(
         wi.create_work_item(&read, p.name, &wi_input("task")).await,
-        Code::Forbidden,
+        Some(Role::Viewer),
+        Role::Member,
     );
-    assert_code(
+    assert_role_refusal(
         wi.create_work_item(&p.outsider_c(), p.name, &wi_input("task"))
             .await,
-        Code::NotFound,
+        None,
+        Role::Member,
     );
     let rw = p.token_c(p.member).await;
     wi.create_work_item(&rw, p.name, &wi_input("task"))
@@ -1402,12 +1490,17 @@ async fn uc_kbn_001_card_move_changes_tags_closes_and_reopens() {
         Proj::entries_since(&log, start),
         vec![(AuditAction::Modify, ProjectAuditEntity::WorkItem, a); 3]
     );
-    // Refusals: the card is not in `from`; a column not on the board; the closing rules.
-    assert_code(
+    // Refusals: the card is not in `from` (FR-KBN-031, W19: VALIDATION_FAILED, `NOT_IN_COLUMN`
+    // on `from` naming the card); a column not on the board; the closing rules.
+    let e = assert_field(
         unit.move_card(&p.member_c(), p.name, bid, &mv(doing, closed))
             .await,
-        Code::NotFound,
+        "from",
+        FieldCode::NotInColumn,
     );
+    assert_eq!(e.errors().len(), 1);
+    assert_eq!(e.errors()[0].requirement, "FR-KBN-031");
+    assert_eq!(e.errors()[0].work_items, Some(vec![a]));
     assert_code(
         unit.move_card(
             &p.member_c(),
@@ -1419,8 +1512,8 @@ async fn uc_kbn_001_card_move_changes_tags_closes_and_reopens() {
         Code::NotFound,
     );
     let story = p.wi("userstory", "S").await;
-    p.wi_with("task", "child", |i| i.parent = Some(story)).await;
-    assert_rule(
+    let child = p.wi_with("task", "child", |i| i.parent = Some(story)).await;
+    let refused = assert_code(
         unit.move_card(
             &p.member_c(),
             p.name,
@@ -1434,7 +1527,12 @@ async fn uc_kbn_001_card_move_changes_tags_closes_and_reopens() {
         )
         .await,
         Code::ClsOpenChildren,
-        "BR-CLS-001",
+    );
+    // FR-CLS-001 on a card move (FR-KBN-013): the same extension member.
+    assert_eq!(refused.requirement(), Some("BR-CLS-001"));
+    assert_eq!(
+        refused.extension(),
+        Some(&planner_business_contracts::error::ErrorExtension::OpenChildren(vec![child]))
     );
     assert_code(
         unit.move_card(&p.viewer_c(), p.name, bid, &mv(open, doing))
@@ -1775,11 +1873,12 @@ async fn fr_view_006_017_sprints_and_releases_drawn_whatever_the_filters() {
         .find(|row_v| row_v.id.get() == r3)
         .expect("r3");
     assert_eq!((r3v.planned, r3v.released), (None, Some(9)));
-    assert_code(
+    assert_role_refusal(
         p.w.views()
             .gantt(&p.outsider_c(), p.name, &FilterInput::default())
             .await,
-        Code::NotFound,
+        None,
+        Role::Viewer,
     );
 }
 
@@ -1993,9 +2092,10 @@ async fn fr_view_027_empty_tree_and_fr_view_020_access() {
                 .expect("served");
         assert_eq!(tree_rows(&tree.roots), vec![(spike, 0, None)]);
     }
-    assert_code(
+    assert_role_refusal(
         p.w.views().work_item_tree(&p.outsider_c(), p.name).await,
-        Code::NotFound,
+        None,
+        Role::Viewer,
     );
 }
 
@@ -2062,10 +2162,11 @@ async fn fr_aud_010_project_log_both_orders_with_actor() {
     unit.project_audit(&token, p.name, &PageInput::default())
         .await
         .expect("token reads");
-    assert_code(
+    assert_role_refusal(
         unit.project_audit(&p.outsider_c(), p.name, &PageInput::default())
             .await,
-        Code::NotFound,
+        None,
+        Role::Viewer,
     );
 }
 
@@ -2470,4 +2571,854 @@ async fn readiness_reports_a_failing_ping() {
     m.startup().await.expect("startup");
     w.source.fail_next(DataError::PoolExhausted);
     assert_code(m.readiness().await, Code::PoolExhausted);
+}
+
+// =============================================================================================
+// Refusal data of 2026-12-09 (FR-PLT-010; web-api.md Errors; testing.md Refusal data)
+// =============================================================================================
+
+/// FR-SPR-008, FR-SPR-009, FR-REL-005: the refusal names the active Sprint, or every open
+/// Work Item assigned, ascending, and no closed one; nothing changes.
+#[tokio::test]
+async fn fr_spr_008_009_fr_rel_005_refusals_name_the_sprint_and_the_open_items() {
+    use planner_business_contracts::error::ErrorExtension;
+    use planner_domain::enums::SprintState;
+    let p = Proj::new().await;
+    let sprints = p.w.sprints_unit();
+    let s1 = p.sprint("S1", "2026-06-01", "2026-06-14").await;
+    let s2 = p.sprint("S2", "2026-06-15", "2026-06-28").await;
+    sprints
+        .activate_sprint(&p.member_c(), p.name, s1)
+        .await
+        .expect("activate S1");
+    // FR-SPR-008: Sprint S2 refused, naming S1; S2 stays planned.
+    let e = assert_code(
+        sprints.activate_sprint(&p.member_c(), p.name, s2).await,
+        Code::SprAlreadyActive,
+    );
+    assert_eq!(e.requirement(), Some("FR-SPR-008"));
+    assert_eq!(
+        e.extension(),
+        Some(&ErrorExtension::ActiveSprint(u32::from(s1)))
+    );
+    let v = sprints
+        .get_sprint(&p.member_c(), p.name, s2)
+        .await
+        .expect("S2");
+    assert_eq!(v.sprint.state(), SprintState::Planned);
+    // The active Sprint itself is an invalid transition, not a second active Sprint.
+    assert_code(
+        sprints.activate_sprint(&p.member_c(), p.name, s1).await,
+        Code::SprInvalidTransition,
+    );
+
+    // FR-SPR-009: open #4 and #5 named, closed #6 not; S1 stays active.
+    let t4 = p.wi_with("task", "T4", |i| i.sprint = Some(s1)).await;
+    let t5 = p.wi_with("task", "T5", |i| i.sprint = Some(s1)).await;
+    let t6 = p.wi_with("task", "T6", |i| i.sprint = Some(s1)).await;
+    p.close(t6).await;
+    let e = assert_code(
+        sprints.close_sprint(&p.member_c(), p.name, s1).await,
+        Code::SprOpenItems,
+    );
+    assert_eq!(e.requirement(), Some("FR-SPR-009"));
+    assert_eq!(
+        e.extension(),
+        Some(&ErrorExtension::OpenItems(vec![t4, t5]))
+    );
+    let v = sprints
+        .get_sprint(&p.member_c(), p.name, s1)
+        .await
+        .expect("S1");
+    assert_eq!(v.sprint.state(), SprintState::Active);
+
+    // FR-REL-005: open #2 and #3 named, closed #4 not; the Release stays unreleased.
+    let releases = p.w.releases_unit();
+    let r = p.release("1.0.0", None).await;
+    let story = p.wi_with("userstory", "US", |i| i.release = Some(r)).await;
+    let task = p.wi_with("task", "T", |i| i.release = Some(r)).await;
+    let done = p.wi_with("task", "Done", |i| i.release = Some(r)).await;
+    p.close(done).await;
+    let e = assert_code(
+        releases
+            .release_release(
+                &p.member_c(),
+                p.name,
+                r,
+                &ReleaseInput {
+                    releaseddt: Some("2026-06-15".to_owned()),
+                },
+            )
+            .await,
+        Code::RelOpenItems,
+    );
+    assert_eq!(e.requirement(), Some("FR-REL-005"));
+    assert_eq!(
+        e.extension(),
+        Some(&ErrorExtension::OpenItems(vec![story, task]))
+    );
+    let v = releases
+        .get_release(&p.member_c(), p.name, r)
+        .await
+        .expect("release");
+    assert!(v.release.releaseddt().is_none());
+}
+
+/// FR-CLS-002, FR-CLS-003, FR-CLS-006 and their card moves (FR-KBN-014): a refused reopen names
+/// the closed parent, every closed Work Item the Issue blocks and no open one, or the closed
+/// Sprint and the released Release (both members present, `None` for the one that does not
+/// apply); the Work Item stays closed.
+#[tokio::test]
+async fn fr_cls_002_003_006_fr_kbn_014_reopen_refusals_carry_the_data_they_name() {
+    use planner_business_contracts::error::ErrorExtension;
+    let p = Proj::new().await;
+    let wi = p.w.work_items_unit();
+
+    // FR-CLS-002: closed #11 under closed #10.
+    let story = p.wi("userstory", "US").await;
+    let task = p.wi_with("task", "T", |i| i.parent = Some(story)).await;
+    p.close(task).await;
+    p.close(story).await;
+    let e = assert_code(
+        wi.reopen_work_item(&p.member_c(), p.name, task).await,
+        Code::ClsParentClosed,
+    );
+    assert_eq!(e.requirement(), Some("FR-CLS-002"));
+    assert_eq!(e.extension(), Some(&ErrorExtension::Parent(story)));
+    // The create under a closed parent names it too (web-api.md Errors: on its problem always).
+    let e = assert_code(
+        wi.create_work_item(
+            &p.member_c(),
+            p.name,
+            &NewWorkItemInput {
+                kind: Some("task".into()),
+                title: Some("Late".into()),
+                desc: Some("About Late".into()),
+                parent: Some(story),
+                ..Default::default()
+            },
+        )
+        .await,
+        Code::ClsParentClosed,
+    );
+    assert_eq!(e.extension(), Some(&ErrorExtension::Parent(story)));
+    // FR-KBN-014: the card move out of `closed` names the same parent.
+    let board = p.board("Main", vec![]).await;
+    let refused = assert_code(
+        p.w.boards_unit()
+            .move_card(
+                &p.member_c(),
+                p.name,
+                board.id.get(),
+                &CardMoveInput {
+                    wiid: Some(task),
+                    from: Some(col(&board, BoardColumnKind::Closed).get()),
+                    to: Some(col(&board, BoardColumnKind::Open).get()),
+                    ..Default::default()
+                },
+            )
+            .await,
+        Code::ClsParentClosed,
+    );
+    assert_eq!(refused.extension(), Some(&ErrorExtension::Parent(story)));
+
+    // FR-CLS-003: closed Issue #20 blocks closed #21, #22 and open #23.
+    let issue = p.wi("issue", "I").await;
+    let t21 = p.wi("task", "T21").await;
+    let t22 = p.wi("task", "T22").await;
+    let t23 = p.wi("task", "T23").await;
+    for blocked in [t22, t23, t21] {
+        p.block(issue, blocked).await;
+    }
+    p.close(issue).await;
+    p.close(t21).await;
+    p.close(t22).await;
+    let e = assert_code(
+        wi.reopen_work_item(&p.member_c(), p.name, issue).await,
+        Code::ClsBlocksClosedItem,
+    );
+    assert_eq!(e.requirement(), Some("FR-CLS-003"));
+    assert_eq!(
+        e.extension(),
+        Some(&ErrorExtension::ClosedItems(vec![t21, t22]))
+    );
+
+    // FR-CLS-006: #30 in closed Sprint 2 and unreleased Release 5; #31 in closed Sprint 2 and
+    // released Release 4.
+    let sprint = p.sprint("S", "2026-06-01", "2026-06-14").await;
+    let unreleased = p.release("1.0", None).await;
+    let released = p.release("0.9", None).await;
+    let t30 = p
+        .wi_with("task", "T30", |i| {
+            i.sprint = Some(sprint);
+            i.release = Some(unreleased);
+        })
+        .await;
+    let t31 = p
+        .wi_with("task", "T31", |i| {
+            i.sprint = Some(sprint);
+            i.release = Some(released);
+        })
+        .await;
+    p.close(t30).await;
+    p.close(t31).await;
+    let sprints = p.w.sprints_unit();
+    sprints
+        .activate_sprint(&p.member_c(), p.name, sprint)
+        .await
+        .expect("activate");
+    sprints
+        .close_sprint(&p.member_c(), p.name, sprint)
+        .await
+        .expect("close sprint");
+    p.w.releases_unit()
+        .release_release(
+            &p.member_c(),
+            p.name,
+            released,
+            &ReleaseInput {
+                releaseddt: Some("2026-06-15".to_owned()),
+            },
+        )
+        .await
+        .expect("release");
+    let e = assert_code(
+        wi.reopen_work_item(&p.member_c(), p.name, t30).await,
+        Code::ClsReopenFrozen,
+    );
+    assert_eq!(e.requirement(), Some("FR-CLS-006"));
+    assert_eq!(
+        e.extension(),
+        Some(&ErrorExtension::Frozen {
+            closed_sprint: Some(u32::from(sprint)),
+            released_release: None,
+        })
+    );
+    let e = assert_code(
+        wi.reopen_work_item(&p.member_c(), p.name, t31).await,
+        Code::ClsReopenFrozen,
+    );
+    assert_eq!(
+        e.extension(),
+        Some(&ErrorExtension::Frozen {
+            closed_sprint: Some(u32::from(sprint)),
+            released_release: Some(u32::from(released)),
+        })
+    );
+    for id in [task, issue, t30, t31] {
+        let d = wi
+            .get_work_item(&p.member_c(), p.name, id)
+            .await
+            .expect("get");
+        assert!(d.item.closeddt().is_some(), "#{id} stays closed");
+    }
+}
+
+/// FR-KBN-025 (web-api.md Card order): `NOT_IN_COLUMN` names every named `wiid` not in the
+/// column, `REPEATED` every card of the column named more than once, each ascending and without
+/// repeats; a `wiid` outside the column is listed in `work_items` only; the order is kept.
+#[tokio::test]
+async fn fr_kbn_025_reorder_refusals_name_the_cards() {
+    let p = Proj::new().await;
+    let board = p.board("Main", vec![]).await;
+    let bid = board.id.get();
+    let open = col(&board, BoardColumnKind::Open);
+    let w1 = p.wi("task", "1").await;
+    let w2 = p.wi("task", "2").await;
+    let w3 = p.wi("task", "3").await;
+    let w7 = p.wi("task", "7").await;
+    let w8 = p.wi("task", "8").await;
+    p.close(w7).await;
+    p.close(w8).await;
+    let unit = p.w.boards_unit();
+    let order = p.column(bid, open).await;
+    let (unit, p) = (&unit, &p);
+    let reorder = |wiids: Vec<u32>| async move {
+        unit.reorder_column(
+            &p.member_c(),
+            p.name,
+            bid,
+            open.get(),
+            &ColumnOrderInput { wiids },
+        )
+        .await
+    };
+    let e = assert_code(reorder(vec![w2, w8, w7]).await, Code::ValidationFailed);
+    assert_eq!(e.errors().len(), 1);
+    assert_eq!(
+        (e.errors()[0].field.as_ref(), e.errors()[0].code),
+        ("wiid", FieldCode::NotInColumn)
+    );
+    assert_eq!(e.errors()[0].requirement, "FR-KBN-025");
+    assert_eq!(e.errors()[0].work_items, Some(vec![w7, w8]));
+    assert_eq!(e.errors()[0].duplicates, None);
+    let e = assert_code(reorder(vec![w3, w1, w3]).await, Code::ValidationFailed);
+    assert_eq!(e.errors().len(), 1);
+    assert_eq!(e.errors()[0].code, FieldCode::Repeated);
+    assert_eq!(e.errors()[0].duplicates, Some(vec![w3]));
+    assert_eq!(e.errors()[0].work_items, None);
+    // Both at once, an outside id named twice (and one beyond the id range) in `work_items`
+    // only.
+    let e = assert_code(
+        reorder(vec![w7, w2, w7, w2, 20_000_000]).await,
+        Code::ValidationFailed,
+    );
+    assert_eq!(e.errors().len(), 2);
+    assert_eq!(e.errors()[0].work_items, Some(vec![w7, 20_000_000]));
+    assert_eq!(e.errors()[1].duplicates, Some(vec![w2]));
+    assert_eq!(p.column(bid, open).await, order);
+}
+
+/// FR-ACC-024 (W18, web-api.md Role refusals): each refusal names the caller's role, or none,
+/// and the least role for the operation on the object; a session administrator is never
+/// refused; a project that does not exist is `NOT_FOUND`; a deactivated acting user's `FORBIDDEN`
+/// carries neither requirement nor members.
+#[tokio::test]
+async fn fr_acc_024_role_refusals_name_the_role_and_the_least_role() {
+    let p = Proj::new().await;
+    let wi = p.w.work_items_unit();
+    let comments = p.w.comments_unit();
+    let item = p.wi("task", "T").await;
+    let note = |text: &str| NewCommentInput {
+        kind: Some("NOTE".into()),
+        text: Some(text.into()),
+    };
+    let own = comments
+        .create_comment(&p.member_c(), p.name, item, &note("mine"))
+        .await
+        .expect("member comment")
+        .comment
+        .id
+        .get();
+    let others = comments
+        .create_comment(&p.owner_c(), p.name, item, &note("owner's"))
+        .await
+        .expect("owner comment")
+        .comment
+        .id
+        .get();
+    let edit = CommentPatch {
+        text: Some("edited".into()),
+    };
+    // A `member` editing another user's comment: `owner`.
+    assert_role_refusal(
+        comments
+            .update_comment(&p.member_c(), p.name, others, &edit)
+            .await,
+        Some(Role::Member),
+        Role::Owner,
+    );
+    assert_role_refusal(
+        comments.delete_comment(&p.member_c(), p.name, others).await,
+        Some(Role::Member),
+        Role::Owner,
+    );
+    // A caller without a role: `member` for a comment of its own, `owner` otherwise, and for a
+    // comment that does not exist (nothing about the project's objects).
+    assert_role_refusal(
+        comments
+            .update_comment(&p.outsider_c(), p.name, others, &edit)
+            .await,
+        None,
+        Role::Owner,
+    );
+    assert_role_refusal(
+        comments
+            .update_comment(&p.outsider_c(), p.name, 9_999, &edit)
+            .await,
+        None,
+        Role::Owner,
+    );
+    assert_role_refusal(
+        comments
+            .edit_comment_form(&p.outsider_c(), p.name, 9_999)
+            .await,
+        None,
+        Role::Owner,
+    );
+    assert_role_refusal(
+        comments.get_comment(&p.outsider_c(), p.name, own).await,
+        None,
+        Role::Viewer,
+    );
+    // A `member` changing a board: `owner`.
+    let board = p.board("Main", vec![]).await;
+    assert_role_refusal(
+        p.w.boards_unit()
+            .update_board(
+                &p.member_c(),
+                p.name,
+                board.id.get(),
+                &BoardPatch {
+                    name: Some("Renamed".into()),
+                    tags: None,
+                },
+            )
+            .await,
+        Some(Role::Member),
+        Role::Owner,
+    );
+    // A token administrator without a role (FR-AUTH-046, OQ-117): `member` to create, `viewer`
+    // to read; on the WEBSITE the administrator is never refused (BR-ACC-003).
+    let token = p.token_c(p.admin).await;
+    assert_role_refusal(
+        wi.create_work_item(&token, p.name, &wi_input("task")).await,
+        None,
+        Role::Member,
+    );
+    assert_role_refusal(
+        wi.get_work_item(&token, p.name, item).await,
+        None,
+        Role::Viewer,
+    );
+    wi.get_work_item(&p.admin_c(), p.name, item)
+        .await
+        .expect("session administrator");
+    // A project that does not exist: NOT_FOUND, never a role refusal.
+    let e = assert_code(
+        wi.get_work_item(&token, "nosuch", item).await,
+        Code::NotFound,
+    );
+    assert_eq!(e.extension(), None);
+    // The author demoted to `viewer` edits its own comment: `member`.
+    p.w.access()
+        .update_member(
+            &p.owner_c(),
+            p.name,
+            p.member.get(),
+            &planner_business_contracts::dto::MemberPatch {
+                role: Some("viewer".into()),
+            },
+        )
+        .await
+        .expect("demote");
+    assert_role_refusal(
+        comments
+            .update_comment(&p.member_c(), p.name, own, &edit)
+            .await,
+        Some(Role::Viewer),
+        Role::Member,
+    );
+    assert_role_refusal(
+        comments.edit_comment_form(&p.member_c(), p.name, own).await,
+        Some(Role::Viewer),
+        Role::Member,
+    );
+    // A deactivated acting user: FORBIDDEN without requirement or members.
+    p.w.deactivate(p.viewer).await;
+    let e = assert_code(
+        wi.get_work_item(&p.viewer_c(), p.name, item).await,
+        Code::Forbidden,
+    );
+    assert_eq!((e.requirement(), e.extension()), (None, None));
+}
+
+/// FR-PLT-010 refusal data of 2026-12-09 (testing.md Refusal data): FR-CLS-005 names the closed
+/// parent; FR-WI-024 names the closed Sprint and the released Release, both present;
+/// FR-SPR-020 / FR-REL-015 name the frozen source of a removal or move (also from a closed
+/// Sprint to a closed one) and `None` for an assignment to a frozen target, as do the bulk
+/// `failures` entries; FR-SPR-021 / FR-REL-016 name every assigned Work Item, open and closed.
+/// Nothing changes in any refusal.
+#[tokio::test]
+async fn fr_plt_010_refusals_of_2026_12_09_carry_the_data_they_name() {
+    use planner_business_contracts::dto::BulkAssignmentInput;
+    use planner_business_contracts::error::{BulkFailure, ErrorExtension};
+    let p = Proj::new().await;
+    let wi = p.w.work_items_unit();
+    let sprints = p.w.sprints_unit();
+    let releases = p.w.releases_unit();
+    let release_now = |id: u16| {
+        let releases = &releases;
+        let p = &p;
+        async move {
+            releases
+                .release_release(
+                    &p.member_c(),
+                    p.name,
+                    id,
+                    &ReleaseInput {
+                        releaseddt: Some("2026-06-15".to_owned()),
+                    },
+                )
+                .await
+                .expect("release");
+        }
+    };
+    let close_sprint = |id: u16| {
+        let sprints = &sprints;
+        let p = &p;
+        async move {
+            sprints
+                .activate_sprint(&p.member_c(), p.name, id)
+                .await
+                .expect("activate");
+            sprints
+                .close_sprint(&p.member_c(), p.name, id)
+                .await
+                .expect("close sprint");
+        }
+    };
+
+    // FR-CLS-005: open #12, closed #10 given as its parent.
+    let story = p.wi("userstory", "US").await;
+    p.close(story).await;
+    let task = p.wi("task", "T12").await;
+    let e = assert_code(
+        wi.update_work_item(
+            &p.member_c(),
+            p.name,
+            task,
+            &WorkItemPatch {
+                parent: Some(Some(story)),
+                ..WorkItemPatch::default()
+            },
+        )
+        .await,
+        Code::ClsNewParentClosed,
+    );
+    assert_eq!(e.requirement(), Some("FR-CLS-005"));
+    assert_eq!(e.extension(), Some(&ErrorExtension::Parent(story)));
+
+    // Sprints: s3 closed holding #t3 (closed) and #t3b; s4 planned; s5 closed and empty.
+    let s3 = p.sprint("S3", "2026-06-01", "2026-06-14").await;
+    let s4 = p.sprint("S4", "2026-06-15", "2026-06-28").await;
+    let s5 = p.sprint("S5", "2026-07-01", "2026-07-14").await;
+    let t3 = p.wi_with("task", "T3", |i| i.sprint = Some(s3)).await;
+    let t3b = p.wi_with("task", "T3b", |i| i.sprint = Some(s3)).await;
+    p.close(t3).await;
+    p.close(t3b).await;
+    close_sprint(s3).await;
+    close_sprint(s5).await;
+    let outsider = p.wi("task", "out").await;
+    let frozen = |e: &planner_business_contracts::error::BusinessError, source: Option<u16>| {
+        assert_eq!(e.requirement(), Some("FR-SPR-020"));
+        assert_eq!(
+            e.extension(),
+            Some(&ErrorExtension::ClosedSprint(source.map(u32::from)))
+        );
+    };
+    for (id, to, source) in [
+        (t3, None, Some(s3)),
+        (t3, Some(s4), Some(s3)),
+        (t3, Some(s5), Some(s3)),
+        (outsider, Some(s3), None),
+    ] {
+        let change = WorkItemPatch {
+            sprint: Some(to),
+            ..WorkItemPatch::default()
+        };
+        let e = assert_code(
+            wi.update_work_item(&p.member_c(), p.name, id, &change)
+                .await,
+            Code::SprAssignmentFrozen,
+        );
+        frozen(&e, source);
+    }
+    let e = assert_code(
+        wi.create_work_item(
+            &p.member_c(),
+            p.name,
+            &NewWorkItemInput {
+                kind: Some("task".into()),
+                title: Some("Late".into()),
+                desc: Some("Late".into()),
+                sprint: Some(s3),
+                ..Default::default()
+            },
+        )
+        .await,
+        Code::SprAssignmentFrozen,
+    );
+    frozen(&e, None);
+    // Bulk: the same rule on each `failures` entry.
+    let e = assert_code(
+        sprints
+            .assign(
+                &p.member_c(),
+                p.name,
+                s4,
+                &BulkAssignmentInput {
+                    wiids: Some(vec![t3]),
+                },
+            )
+            .await,
+        Code::SprBulkRefused,
+    );
+    assert_eq!(
+        e.extension(),
+        Some(&ErrorExtension::Failures(vec![BulkFailure {
+            wiid: t3,
+            code: Code::SprAssignmentFrozen,
+            requirement: "FR-SPR-020",
+            frozen_source: Some(u32::from(s3)),
+        }]))
+    );
+    let e = assert_code(
+        sprints
+            .assign(
+                &p.member_c(),
+                p.name,
+                s5,
+                &BulkAssignmentInput {
+                    wiids: Some(vec![outsider, t3]),
+                },
+            )
+            .await,
+        Code::SprBulkRefused,
+    );
+    assert_eq!(
+        e.extension(),
+        Some(&ErrorExtension::Failures(vec![
+            BulkFailure {
+                wiid: outsider,
+                code: Code::SprAssignmentFrozen,
+                requirement: "FR-SPR-020",
+                frozen_source: None,
+            },
+            BulkFailure {
+                wiid: t3,
+                code: Code::SprAssignmentFrozen,
+                requirement: "FR-SPR-020",
+                frozen_source: Some(u32::from(s3)),
+            },
+        ]))
+    );
+    let e = assert_code(
+        sprints
+            .unassign(
+                &p.member_c(),
+                p.name,
+                s3,
+                &BulkAssignmentInput {
+                    wiids: Some(vec![t3]),
+                },
+            )
+            .await,
+        Code::SprBulkRefused,
+    );
+    assert_eq!(
+        e.extension(),
+        Some(&ErrorExtension::Failures(vec![BulkFailure {
+            wiid: t3,
+            code: Code::SprAssignmentFrozen,
+            requirement: "FR-SPR-020",
+            frozen_source: Some(u32::from(s3)),
+        }]))
+    );
+
+    // Releases: r3 released holding #r3t; r4 unreleased.
+    let r3 = p.release("3.0", None).await;
+    let r4 = p.release("4.0", None).await;
+    let r3t = p.wi_with("task", "R3T", |i| i.release = Some(r3)).await;
+    p.close(r3t).await;
+    release_now(r3).await;
+    for (id, to, source) in [
+        (r3t, None, Some(r3)),
+        (r3t, Some(r4), Some(r3)),
+        (outsider, Some(r3), None),
+    ] {
+        let change = WorkItemPatch {
+            release: Some(to),
+            ..WorkItemPatch::default()
+        };
+        let e = assert_code(
+            wi.update_work_item(&p.member_c(), p.name, id, &change)
+                .await,
+            Code::RelAssignmentFrozen,
+        );
+        assert_eq!(e.requirement(), Some("FR-REL-015"));
+        assert_eq!(
+            e.extension(),
+            Some(&ErrorExtension::ReleasedRelease(source.map(u32::from)))
+        );
+    }
+    let e = assert_code(
+        releases
+            .unassign(
+                &p.member_c(),
+                p.name,
+                r3,
+                &BulkAssignmentInput {
+                    wiids: Some(vec![r3t]),
+                },
+            )
+            .await,
+        Code::RelBulkRefused,
+    );
+    assert_eq!(
+        e.extension(),
+        Some(&ErrorExtension::Failures(vec![BulkFailure {
+            wiid: r3t,
+            code: Code::RelAssignmentFrozen,
+            requirement: "FR-REL-015",
+            frozen_source: Some(u32::from(r3)),
+        }]))
+    );
+
+    // FR-WI-024: #t30 in closed s3 and unreleased r4; #t31 in closed s3 and released r3.
+    let s6 = p.sprint("S6", "2026-08-01", "2026-08-14").await;
+    let r5 = p.release("5.0", None).await;
+    let r6 = p.release("6.0", None).await;
+    let t30 = p
+        .wi_with("task", "T30", |i| {
+            i.sprint = Some(s6);
+            i.release = Some(r5);
+        })
+        .await;
+    let t31 = p
+        .wi_with("task", "T31", |i| {
+            i.sprint = Some(s6);
+            i.release = Some(r6);
+        })
+        .await;
+    let t32 = p.wi_with("task", "T32", |i| i.release = Some(r6)).await;
+    for id in [t30, t31, t32] {
+        p.close(id).await;
+    }
+    close_sprint(s6).await;
+    release_now(r6).await;
+    for (id, closed_sprint, released_release) in [
+        (t30, Some(s6), None),
+        (t31, Some(s6), Some(r6)),
+        (t32, None, Some(r6)),
+    ] {
+        let e = assert_code(
+            wi.delete_work_item(&p.member_c(), p.name, id).await,
+            Code::WiDeleteFrozen,
+        );
+        assert_eq!(e.requirement(), Some("FR-WI-024"));
+        assert_eq!(
+            e.extension(),
+            Some(&ErrorExtension::Frozen {
+                closed_sprint: closed_sprint.map(u32::from),
+                released_release: released_release.map(u32::from),
+            }),
+            "#{id}"
+        );
+        wi.get_work_item(&p.member_c(), p.name, id)
+            .await
+            .expect("not deleted");
+    }
+
+    // FR-SPR-021 / FR-REL-016: open #4 and closed #5 assigned; both named, ascending.
+    let s7 = p.sprint("S7", "2026-09-01", "2026-09-14").await;
+    let r7 = p.release("7.0", None).await;
+    let open = p
+        .wi_with("task", "Open", |i| {
+            i.sprint = Some(s7);
+            i.release = Some(r7);
+        })
+        .await;
+    let closed = p
+        .wi_with("task", "Closed", |i| {
+            i.sprint = Some(s7);
+            i.release = Some(r7);
+        })
+        .await;
+    p.close(closed).await;
+    let e = assert_code(
+        sprints.delete_sprint(&p.member_c(), p.name, s7).await,
+        Code::SprHasItems,
+    );
+    assert_eq!(e.requirement(), Some("FR-SPR-021"));
+    assert_eq!(
+        e.extension(),
+        Some(&ErrorExtension::AssignedItems(vec![open, closed]))
+    );
+    let e = assert_code(
+        releases.delete_release(&p.member_c(), p.name, r7).await,
+        Code::RelHasItems,
+    );
+    assert_eq!(e.requirement(), Some("FR-REL-016"));
+    assert_eq!(
+        e.extension(),
+        Some(&ErrorExtension::AssignedItems(vec![open, closed]))
+    );
+    sprints
+        .get_sprint(&p.member_c(), p.name, s7)
+        .await
+        .expect("sprint kept");
+    releases
+        .get_release(&p.member_c(), p.name, r7)
+        .await
+        .expect("release kept");
+}
+
+/// web-api.md Constraint refusal details (testing.md Refusal data): `SPR_ALREADY_ACTIVE`,
+/// `SPR_HAS_ITEMS`, `REL_HAS_ITEMS` and `ACC_ALREADY_MEMBER` raised through their constraints,
+/// by the repository write without the service check: each carries its own `detail`, no
+/// extension member, and is logged at ERROR as a defect.
+#[tokio::test]
+async fn constraint_safety_nets_carry_no_member_and_are_logged_at_error() {
+    use planner_business::internal::constraints::{Table, central, project};
+    use planner_business::internal::tx_runner::{constraint_detail, map_data_error};
+    use planner_data::capabilities::{IDeleteRepository, IUpdateRepository};
+    use planner_domain::entities::NewProjectRole;
+    use planner_domain::ids::{ReleaseId, SprintId};
+    let p = Proj::new().await;
+    let scope = ProjectName::new(p.name).expect("name");
+    let s1 = p.sprint("S1", "2026-06-01", "2026-06-14").await;
+    let s2 = p.sprint("S2", "2026-06-15", "2026-06-28").await;
+    let r1 = p.release("1.0", None).await;
+    p.wi_with("task", "T", |i| {
+        i.sprint = Some(s1);
+        i.release = Some(r1);
+    })
+    .await;
+    p.w.sprints_unit()
+        .activate_sprint(&p.member_c(), p.name, s1)
+        .await
+        .expect("activate");
+    let mut second = IReadRepository::get(&p.w.sprints, None, &scope, &SprintId::new(s2))
+        .await
+        .expect("read")
+        .expect("sprint");
+    second.activate().expect("planned to active");
+    let writes = [
+        (
+            IUpdateRepository::update(&p.w.sprints, None, &scope, &second)
+                .await
+                .map(|_| ()),
+            Table::Project(project::Table::Sprints),
+            Code::SprAlreadyActive,
+        ),
+        (
+            IDeleteRepository::delete(&p.w.sprints, None, &scope, &SprintId::new(s1))
+                .await
+                .map(|_| ()),
+            Table::Project(project::Table::Sprints),
+            Code::SprHasItems,
+        ),
+        (
+            IDeleteRepository::delete(&p.w.releases, None, &scope, &ReleaseId::new(r1))
+                .await
+                .map(|_| ()),
+            Table::Project(project::Table::Releases),
+            Code::RelHasItems,
+        ),
+        (
+            ICreateRepository::create(
+                &p.w.roles,
+                None,
+                &CentralScope,
+                &NewProjectRole::new(p.id, p.viewer, Role::Member),
+            )
+            .await
+            .map(|_| ()),
+            Table::Central(central::Table::ProjectRoles),
+            Code::AccAlreadyMember,
+        ),
+    ];
+    for (write, table, code) in writes {
+        let error = write.expect_err("the constraint refuses the write");
+        let (capture, guard) = capture();
+        let e = map_data_error(error, Some(table));
+        drop(guard);
+        assert_eq!(e.code(), code);
+        assert_eq!(Some(e.detail()), constraint_detail(code), "{code}");
+        assert_eq!(e.extension(), None, "{code}: no extension member");
+        let errors = capture.errors();
+        assert_eq!(errors.len(), 1, "{code}: {errors:?}");
+        assert!(errors[0].text.contains(code.as_str()), "{:?}", errors[0]);
+    }
 }

@@ -690,13 +690,6 @@ const FIELD_BOUND: &[(&str, &str, &str, &str, Option<&str>)] = &[
         None,
     ),
     (
-        "ACC_NO_PROFILE",
-        "POST",
-        "/projects/{p}/members",
-        "user",
-        None,
-    ),
-    (
         "ACC_USER_DEACTIVATED",
         "POST",
         "/projects/{p}/members",
@@ -1187,6 +1180,11 @@ mod tests {
         "REPEATED",
         "KBN_SOURCE_AMBIGUOUS",
         "KBN_CARD_NOT_ON_BOARD",
+        // An `email` designation is CLI only (web-api.md Member designation, WEBSITE row), and
+        // the WEBSITE photo route answers IDN_NO_PHOTO with an empty 404 (architecture.md Error
+        // messages).
+        "ACC_USER_AMBIGUOUS",
+        "IDN_NO_PHOTO",
     ];
 
     #[test]
@@ -1379,7 +1377,7 @@ mod tests {
         ("ZZ", None, 502, INTERNAL_MESSAGE),
         (
             "CLS_OPEN_CHILDREN",
-            Some("FR-CLS-001"),
+            Some("BR-CLS-001"),
             409,
             "This Work Item has open children. Close them first.",
         ),
@@ -1859,7 +1857,6 @@ mod tests {
             "/projects/{p}/boards/{id}",
             "tags",
         ),
-        ("ACC_NO_PROFILE", "POST", "/projects/{p}/members", "user"),
         (
             "ACC_USER_DEACTIVATED",
             "POST",

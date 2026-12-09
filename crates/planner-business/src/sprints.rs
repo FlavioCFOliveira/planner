@@ -7,11 +7,11 @@ use planner_business_contracts::dto::{
     BulkAssignmentInput, BulkAssignmentResult, NewSprintInput, PageInput, ResultPage, SprintPatch,
     SprintView,
 };
-use planner_business_contracts::error::{BusinessError, Code, FieldCode};
+use planner_business_contracts::error::{BusinessError, Code, ErrorExtension, FieldCode};
 use planner_business_contracts::services::sprints::ISprintService;
 use planner_data::backend::IDataBackend;
 use planner_data::page::LockMode;
-use planner_data::repositories::SprintFilter;
+use planner_data::repositories::{SprintFilter, WorkItemFilter};
 use planner_data::source::IDataSource;
 use planner_domain::entities::{NewSprint, Sprint};
 use planner_domain::enums::{AuditAction, ProjectAuditEntity, SprintState};
@@ -26,8 +26,8 @@ use crate::internal::changes;
 use crate::internal::clock::IClock;
 use crate::internal::input::{Fields, page_request, project_path};
 use crate::internal::permission::Need;
-use crate::internal::plumbing::project::sprints;
-use crate::internal::refusal::{conflict, entity_refusal, from_op, internal, not_found};
+use crate::internal::plumbing::project::{sprints, work_items};
+use crate::internal::refusal::{conflict, entity_refusal, from_op, has_items, internal, not_found};
 use crate::internal::repositories::{ICentralRepositories, IProjectRepositories};
 use crate::internal::tx_runner::OpError;
 use crate::internal::unit::{ProjectDeps, check_write, result_page, write_audit};
@@ -130,6 +130,17 @@ impl SprintEdit {
     }
 }
 
+/// `SPR_ALREADY_ACTIVE` (FR-SPR-008) naming `active`, the Sprint that is `active` (web-api.md
+/// Errors, `active_sprint`).
+fn already_active(active: SprintId) -> BusinessError {
+    conflict(
+        Code::SprAlreadyActive,
+        "FR-SPR-008",
+        "Another Sprint of this project is already active; close it before activating this one.",
+    )
+    .with_extension(ErrorExtension::ActiveSprint(u32::from(active.get())))
+}
+
 /// A change of an existing Sprint.
 #[derive(Debug, Clone, Copy)]
 enum Change<'a> {
@@ -162,6 +173,22 @@ where
 {
     let grant = check_write::<B, R, C>(&mut *tx, central, clock, caller, name, Need::Write).await?;
     let can_write = grant.permission.allows(Need::Write);
+    // FR-SPR-008: an S locking read through `uq_sprints_one_active` before the X on the Sprint
+    // to activate (data-integrity-and-concurrency.md, Rule enforcement). With no active Sprint
+    // the gap lock makes a concurrent activation wait; two such activations deadlock and L4
+    // retries one, which then finds the other active.
+    let active = match change {
+        Change::Activate => {
+            calls::lock_active_sprint::<B, P::Sprints>(
+                repositories.sprints(),
+                &mut *tx,
+                name,
+                LockMode::Shared,
+            )
+            .await?
+        }
+        Change::Edit(_) | Change::Close | Change::Delete => None,
+    };
     let mut sprint = sprints::get_locked::<B, P::Sprints>(
         repositories.sprints(),
         &mut *tx,
@@ -175,7 +202,12 @@ where
     let mut audit = AuditWriter::for_caller(caller);
     match change {
         Change::Edit(edit) => edit.apply(&mut sprint)?,
-        Change::Activate => sprint.activate().map_err(entity_refusal)?,
+        Change::Activate => {
+            sprint.activate().map_err(entity_refusal)?;
+            if let Some(active) = active.filter(|active| *active != id) {
+                return Err(already_active(active).into());
+            }
+        }
         Change::Close => {
             sprint.close().map_err(entity_refusal)?;
             // FR-SPR-009, BR-SPR-002: S on the open Work Items assigned to it.
@@ -188,11 +220,15 @@ where
             )
             .await?;
             if !open.is_empty() {
+                // The ids are read in ascending id (R5): `open_items` (FR-SPR-009).
                 return Err(conflict(
                     Code::SprOpenItems,
                     "FR-SPR-009",
                     "The Sprint has open Work Items.",
                 )
+                .with_extension(ErrorExtension::OpenItems(
+                    open.iter().map(|id| id.get()).collect(),
+                ))
                 .into());
             }
         }
@@ -205,8 +241,23 @@ where
                 )
                 .into());
             }
-            // FR-SPR-021: `fk_work_items_sprint` refuses a Sprint with Work Items,
-            // `SPR_HAS_ITEMS`.
+            // FR-SPR-021: under the X on the Sprint, an S locking read of every Work Item
+            // assigned to it, open and closed (data-integrity-and-concurrency.md, Rule
+            // enforcement); `fk_work_items_sprint` stays as safety net.
+            let assigned = work_items::list_locked::<B, P::WorkItems>(
+                repositories.work_items(),
+                &mut *tx,
+                name,
+                &WorkItemFilter {
+                    sprint: Some(id),
+                    ..WorkItemFilter::default()
+                },
+                LockMode::Shared,
+            )
+            .await?;
+            if !assigned.is_empty() {
+                return Err(has_items(Code::SprHasItems, "FR-SPR-021", &assigned).into());
+            }
             sprints::delete::<B, P::Sprints>(repositories.sprints(), &mut *tx, name, &id).await?;
             audit.project(
                 AuditAction::Delete,
@@ -218,8 +269,9 @@ where
         }
     }
     if sprint != before {
-        // `uq_sprints_name` (SPR_NAME_TAKEN) and `uq_sprints_one_active` (SPR_ALREADY_ACTIVE)
-        // refuse through the constraint mapping.
+        // `uq_sprints_name` (SPR_NAME_TAKEN) refuses through the constraint mapping;
+        // `uq_sprints_one_active` (SPR_ALREADY_ACTIVE) stays as safety net behind the locking
+        // read (web-api.md Constraint refusal details).
         sprints::update::<B, P::Sprints>(repositories.sprints(), &mut *tx, name, &sprint).await?;
         audit.project_modify(
             ProjectAuditEntity::Sprint,

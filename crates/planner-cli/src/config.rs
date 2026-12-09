@@ -517,14 +517,19 @@ impl EnvCredential {
         let raw = device_id.ok_or_else(|| {
             CliError::new(
                 ErrorCode::DeviceIdMissing,
-                "PLANNER_TOKEN is set but PLANNER_DEVICE_ID is not; set it to the device_id \
-                 printed by `planner auth setup-token`",
+                format!(
+                    "PLANNER_TOKEN is set but PLANNER_DEVICE_ID is not. {}",
+                    output::DEVICE_ID_FIX_HINT
+                ),
             )
         })?;
         let device_id = DeviceId::parse(&raw).ok_or_else(|| {
             CliError::new(
                 ErrorCode::DeviceIdInvalid,
-                "PLANNER_DEVICE_ID does not match [A-Za-z0-9]{24}",
+                format!(
+                    "PLANNER_DEVICE_ID does not match [A-Za-z0-9]{{24}}. {}",
+                    output::DEVICE_ID_FIX_HINT
+                ),
             )
         })?;
         if !is_setup_token(&token) {
@@ -534,6 +539,42 @@ impl EnvCredential {
             token: Secret::new(token),
             device_id,
         })
+    }
+}
+
+/// The environment credential as `auth status` reads it (cli.md, `auth status`; FR-AUTH-064,
+/// OQ-118): a `PLANNER_DEVICE_ID` outside `[A-Za-z0-9]{24}` beside `PLANNER_TOKEN` is reported
+/// in the output, not raised as a failure.
+#[derive(Debug)]
+pub enum StatusEnv {
+    /// The credential, as every other command reads it.
+    Credential(EnvCredential),
+    /// `PLANNER_TOKEN` is set and `PLANNER_DEVICE_ID` does not match `[A-Za-z0-9]{24}`.
+    DeviceIdInvalid {
+        /// `PLANNER_DEVICE_ID`, as given.
+        device_id: String,
+    },
+}
+
+impl StatusEnv {
+    /// Reads `PLANNER_TOKEN` and `PLANNER_DEVICE_ID` for `auth status`.
+    ///
+    /// Errors: those of [`EnvCredential::from_env`] except `DEVICE_ID_INVALID`.
+    pub fn from_env() -> Result<Self, CliError> {
+        Self::resolve(env_override(ENV_TOKEN)?, env_override(ENV_DEVICE_ID)?)
+    }
+
+    fn resolve(token: Option<String>, device_id: Option<String>) -> Result<Self, CliError> {
+        if let (Some(token), Some(raw)) = (&token, &device_id)
+            && DeviceId::parse(raw).is_none()
+        {
+            // Checked before PLANNER_TOKEN, as for every command (cli.md, Overrides).
+            output::register_secret(token);
+            return Ok(Self::DeviceIdInvalid {
+                device_id: raw.clone(),
+            });
+        }
+        EnvCredential::resolve(token, device_id).map(Self::Credential)
     }
 }
 
@@ -967,6 +1008,34 @@ mod tests {
         assert!(no_access.usable_access(now).is_none());
     }
 
+    /// FR-AUTH-064 (OQ-118): `auth status` reads a malformed `PLANNER_DEVICE_ID` beside
+    /// `PLANNER_TOKEN` as a case to report, whatever the token; everything else as every
+    /// command does, `DEVICE_ID_MISSING` included.
+    #[test]
+    fn status_environment_reports_a_malformed_device_id() {
+        let st = format!("plnr_st_{}", "S".repeat(43));
+        let short = "A".repeat(23);
+        for token in [st.clone(), "plnr_at_whatever".to_owned()] {
+            match StatusEnv::resolve(Some(token), Some(short.clone())) {
+                Ok(StatusEnv::DeviceIdInvalid { device_id }) => assert_eq!(device_id, short),
+                other => panic!("{other:?}"),
+            }
+        }
+        assert!(matches!(
+            StatusEnv::resolve(None, Some(short)),
+            Ok(StatusEnv::Credential(EnvCredential::None))
+        ));
+        assert!(matches!(
+            StatusEnv::resolve(
+                Some(st.clone()),
+                Some("AbCdEfGhIjKlMnOpQrStUv12".to_owned())
+            ),
+            Ok(StatusEnv::Credential(EnvCredential::Setup { .. }))
+        ));
+        let err = StatusEnv::resolve(Some(st), None).expect_err("missing");
+        assert_eq!(err.code(), ErrorCode::DeviceIdMissing);
+    }
+
     /// cli.md, Overrides: `PLANNER_DEVICE_ID` applies only with `PLANNER_TOKEN`; a token that
     /// is not a setup token is reported, not used.
     #[test]
@@ -987,9 +1056,23 @@ mod tests {
         let err = EnvCredential::resolve(Some(st.clone()), None).expect_err("missing");
         assert_eq!(err.code(), ErrorCode::DeviceIdMissing);
         assert_eq!(err.exit(), Exit::Local);
+        // The remedy of FR-AUTH-064 too: the same fix sentence as auth status gives.
+        assert_eq!(
+            err.detail(),
+            "PLANNER_TOKEN is set but PLANNER_DEVICE_ID is not. Set PLANNER_DEVICE_ID to the \
+             device_id that planner auth setup-token printed with this token, or run planner \
+             auth setup-token for a new token."
+        );
         let err = EnvCredential::resolve(Some(st), Some("GUI".to_owned())).expect_err("bad");
         assert_eq!(err.code(), ErrorCode::DeviceIdInvalid);
         assert_eq!(err.exit(), Exit::Local);
+        // The remedy of FR-AUTH-064, as auth status gives it.
+        assert_eq!(
+            err.detail(),
+            "PLANNER_DEVICE_ID does not match [A-Za-z0-9]{24}. Set PLANNER_DEVICE_ID to the \
+             device_id that planner auth setup-token printed with this token, or run planner \
+             auth setup-token for a new token."
+        );
         for not_setup in [
             ACCESS.to_owned(),
             REFRESH.to_owned(),

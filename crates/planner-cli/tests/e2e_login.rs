@@ -632,9 +632,10 @@ mod e2e {
 
     /// FR-AUTH-008, BR-AUTH-005: a token has, in each project, its user's role at the time of
     /// the request: owner in `alpha`, viewer in `beta`, nothing in `gamma` → `alpha` and `beta`
-    /// listed, a write in `beta` refused (4), `gamma` not found (5); promoted in `beta`, the
-    /// same token writes. FR-AUTH-046: an administrator's token gives nothing where the
-    /// administrator holds no role (empty list, 404), and the role's rights where one is held.
+    /// listed, a write in `beta` refused (4), `gamma` refused for holding no role (4,
+    /// FR-ACC-024, W18); promoted in `beta`, the same token writes. FR-AUTH-046: an
+    /// administrator's token gives nothing where the administrator holds no role (empty list,
+    /// 403 with no role), and the role's rights where one is held.
     #[test]
     #[allow(clippy::too_many_lines, reason = "one server for the whole matrix")]
     fn role_based_access_across_projects() {
@@ -675,13 +676,27 @@ mod e2e {
         carol_box
             .run(&["tag", "list", "--project", "beta"])
             .success();
-        carol_box
+        let problem = carol_box
             .run(&["tag", "create", "--project", "beta", "--name", "nope"])
             .refused(4, "FORBIDDEN");
+        assert_eq!(
+            (
+                &problem["requirement"],
+                &problem["caller_role"],
+                &problem["required_role"]
+            ),
+            (&json!("FR-ACC-024"), &json!("viewer"), &json!("member"))
+        );
+        // W18: an existing active project where the caller holds no role is 403, not 404.
         for project in ["gamma", PROJECT] {
-            carol_box
+            let problem = carol_box
                 .run(&["project", "show", "--project", project])
-                .refused(5, "NOT_FOUND");
+                .refused(4, "FORBIDDEN");
+            assert_eq!(
+                (&problem["caller_role"], &problem["required_role"]),
+                (&Value::Null, &json!("viewer")),
+                "{problem}"
+            );
         }
         // The role changes; the same token follows at its next request.
         owner_box
@@ -705,9 +720,10 @@ mod e2e {
         let page = admin_box.run(&["project", "list"]).success();
         assert_eq!(names(&page), Vec::<(String, String)>::new());
         for project in ["alpha", "beta", "gamma", PROJECT] {
-            admin_box
+            let problem = admin_box
                 .run(&["wi", "list", "--project", project])
-                .refused(5, "NOT_FOUND");
+                .refused(4, "FORBIDDEN");
+            assert_eq!(problem["caller_role"], Value::Null, "{problem}");
         }
         // With a viewer role in `gamma`: that project only, read-only.
         owner_box

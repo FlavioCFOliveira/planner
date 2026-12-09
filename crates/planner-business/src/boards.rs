@@ -12,7 +12,7 @@ use planner_business_contracts::dto::{
     ResultPage, WorkItemDetail,
 };
 use planner_business_contracts::error::{
-    BusinessError, Code, ErrorExtension, ErrorKind, FieldCode,
+    BusinessError, Code, ErrorExtension, ErrorKind, FieldCode, FieldError,
 };
 use planner_business_contracts::services::boards::IBoardService;
 use planner_data::backend::IDataBackend;
@@ -713,7 +713,15 @@ where
             .await?
             .is_some();
             if !in_from {
-                return Err(not_found("The card is not in the source column.").into());
+                // FR-KBN-031, W19: the card is not in the named source column; nothing changes.
+                return Err(BusinessError::validation(
+                    "The card is not in the source column.",
+                    vec![
+                        FieldError::new("from", FieldCode::NotInColumn, "FR-KBN-031")
+                            .with_work_items([wiid.get()]),
+                    ],
+                )
+                .into());
             }
             from
         }
@@ -951,25 +959,33 @@ where
     cards.sort_by_key(|c| (c.position(), c.wiid()));
     let present: BTreeSet<WorkItemId> = cards.iter().map(BoardCard::wiid).collect();
     let mut named = Vec::with_capacity(wiids.len());
-    let (mut repeated, mut outside) = (false, false);
+    // FR-KBN-025: every named `wiid` not in the column (listed there only, repeated or not) and
+    // every card of the column named more than once, as given (web-api.md Errors).
+    let (mut repeated, mut outside) = (BTreeSet::new(), BTreeSet::new());
     for raw in wiids {
         match WorkItemId::new(*raw) {
             Ok(wiid) if present.contains(&wiid) => {
                 if named.contains(&wiid) {
-                    repeated = true;
+                    repeated.insert(*raw);
                 } else {
                     named.push(wiid);
                 }
             }
-            _ => outside = true,
+            _ => {
+                outside.insert(*raw);
+            }
         }
     }
     let mut fields = Fields::new();
-    if outside {
-        fields.refuse("wiid", FieldCode::NotInColumn, "FR-KBN-025");
+    if !outside.is_empty() {
+        fields.push(
+            FieldError::new("wiid", FieldCode::NotInColumn, "FR-KBN-025").with_work_items(outside),
+        );
     }
-    if repeated {
-        fields.refuse("wiid", FieldCode::Repeated, "FR-KBN-025");
+    if !repeated.is_empty() {
+        fields.push(
+            FieldError::new("wiid", FieldCode::Repeated, "FR-KBN-025").with_duplicates(repeated),
+        );
     }
     fields.finish()?;
     if named.is_empty() {

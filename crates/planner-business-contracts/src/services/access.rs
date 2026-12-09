@@ -51,6 +51,20 @@ pub trait IAccessService: Send + Sync {
         user_id: u32,
     ) -> impl Future<Output = Result<(), BusinessError>> + Send;
 
+    /// The user id of the active user designated by `email` for a membership operation of
+    /// `project` (W17, FR-CLI-018…020; web-api.md Member designation). The caller's permission
+    /// (`owner` or administrator, level W) is checked first, by a plain read, so a refusal is
+    /// the same whatever `email` is: `NOT_FOUND` for a project the caller cannot read,
+    /// `FORBIDDEN` otherwise. Then `email`, trimmed, matches the active users with an `email`
+    /// whose lower case equals its lower case: none is `NOT_FOUND` (requirement FR-CLI-019),
+    /// several `ACC_USER_AMBIGUOUS` with `matching_users` (FR-CLI-020). Changes nothing.
+    fn resolve_member_email(
+        &self,
+        caller: &Caller,
+        project: &str,
+        email: &str,
+    ) -> impl Future<Output = Result<u32, BusinessError>> + Send;
+
     /// Searches the active users by `name`, `displayname` or `email` for the project
     /// membership; `read` and the `owner` role, or administrator (FR-ACC-019, FR-ACC-020;
     /// web-api.md User search). `GET /projects/{p}/user-search`.

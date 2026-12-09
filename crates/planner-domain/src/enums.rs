@@ -53,6 +53,29 @@ db_enum! {
 }
 
 impl WorkItemKind {
+    /// Every kind, in the order of FR-WI-001.
+    pub const ALL: [Self; 8] = [
+        Self::Epic,
+        Self::Feature,
+        Self::UserStory,
+        Self::Task,
+        Self::Defect,
+        Self::Refactoring,
+        Self::Spike,
+        Self::Issue,
+    ];
+
+    /// The kinds a Work Item of this kind may have as parent under BR-WI-014, in FR-WI-001
+    /// order; empty for a kind that never has a parent (BR-WI-016). The refusal of FR-WI-016
+    /// names them (web-api.md Errors, `allowed_parent_kinds`).
+    #[must_use]
+    pub fn allowed_parent_kinds(self) -> Vec<Self> {
+        Self::ALL
+            .into_iter()
+            .filter(|parent| self.may_have_parent_of(*parent))
+            .collect()
+    }
+
     /// Whether a Work Item of this kind may have a parent of kind `parent` (BR-WI-014,
     /// BR-WI-016). Epics, Issues, Defects, Refactorings and Spikes never have a parent.
     #[must_use]

@@ -101,6 +101,14 @@ impl Fake {
         self.script.lock().unwrap().push_back((status, body));
     }
 
+    /// Scripts a response whose body is `body` as written, so its member order is kept.
+    fn push_raw(&self, status: u16, body: &str) {
+        self.script
+            .lock()
+            .unwrap()
+            .push_back((status, body.to_owned()));
+    }
+
     fn take(&self) -> Vec<Seen> {
         std::mem::take(&mut *self.seen.lock().unwrap())
     }
@@ -442,11 +450,15 @@ fn paste_login_status_refresh_hint_and_logout() {
     let problem = json_line(&out.stderr);
     assert_eq!(problem["code"], "TOKEN_REVOKED");
     assert_eq!(problem["request_id"], "r1");
+    assert_eq!(
+        (&problem["status"], &problem["exit"]),
+        (&json!(401), &json!(3))
+    );
     assert!(
         problem["detail"]
             .as_str()
             .unwrap()
-            .contains("`planner auth login`"),
+            .contains("run planner auth login "),
         "{problem}"
     );
     assert_eq!(fake.take().len(), 1);
@@ -479,7 +491,7 @@ fn paste_login_status_refresh_hint_and_logout() {
         problem["detail"]
             .as_str()
             .unwrap()
-            .contains("`planner auth login`")
+            .contains("run planner auth login ")
     );
     assert!(fake.take().is_empty());
 }
@@ -515,11 +527,13 @@ fn refused_refresh_removes_the_credentials_and_status_reports_it() {
     assert_eq!(problem["status"], 400);
     assert_eq!(problem["title"], "Bad Request");
     assert_eq!(problem["requirement"], "FR-AUTH-026");
+    // FR-CLI-013, C16: a token endpoint refusal states the exit code.
+    assert_eq!(problem["exit"], 3);
     assert!(
         problem["detail"]
             .as_str()
             .unwrap()
-            .contains("`planner auth login`")
+            .contains("run planner auth login ")
     );
     let seen = fake.take();
     assert_eq!(seen.len(), 1, "no request after the refused refresh");
@@ -562,7 +576,7 @@ fn setup_token_from_the_environment() {
         problem["detail"]
             .as_str()
             .unwrap()
-            .contains("`planner auth setup-token`"),
+            .contains("run planner auth setup-token "),
         "{problem}"
     );
     let seen = fake.take();
@@ -603,7 +617,228 @@ fn setup_token_from_the_environment() {
         (status["reason"].as_str(), status["run"].as_str()),
         (Some("TOKEN_INVALID"), Some("planner auth setup-token"))
     );
+    assert_eq!(
+        status["fix"],
+        "Set PLANNER_TOKEN to the setup token that planner auth setup-token printed (plnr_st_ \
+         followed by 43 characters), or run planner auth setup-token for a new token."
+    );
     assert!(fake.take().is_empty());
+    let out = sandbox.run(&["project", "list"], &not_setup);
+    assert!(
+        json_line(&out.stderr)["detail"]
+            .as_str()
+            .unwrap()
+            .contains("not a well-formed setup token (expected plnr_st_…)")
+    );
+}
+
+/// cli.md, `auth status` and Overrides: `PLANNER_TOKEN` set without `PLANNER_DEVICE_ID` stays
+/// the failure `DEVICE_ID_MISSING` (exit 8), even for `auth status`, whose help names this
+/// exception; the detail carries the setup-token fix sentence. A well-formed setup token the
+/// server refuses as `TOKEN_INVALID` is reported with that reason but no `fix`, unlike a
+/// malformed `PLANNER_TOKEN`, which is checked without sending anything.
+#[test]
+fn auth_status_device_id_missing_and_server_token_invalid() {
+    let fake = Fake::start();
+    let sandbox = Sandbox::new(fake.url());
+    for args in [&["auth", "status"][..], &["project", "list"]] {
+        let out = sandbox.run(args, &[("PLANNER_TOKEN", SETUP)]);
+        assert_eq!(out.status.code(), Some(8), "{args:?}");
+        assert_eq!(
+            json_line(&out.stderr),
+            json!({
+                "title": "DEVICE-ID missing",
+                "detail": "PLANNER_TOKEN is set but PLANNER_DEVICE_ID is not. Set \
+                           PLANNER_DEVICE_ID to the device_id that planner auth setup-token \
+                           printed with this token, or run planner auth setup-token for a new \
+                           token.",
+                "code": "DEVICE_ID_MISSING",
+                "exit": 8,
+            }),
+            "{args:?}"
+        );
+    }
+    assert!(fake.take().is_empty(), "nothing sent");
+    let help = String::from_utf8(sandbox.run(&["auth", "--help"], &[]).stdout).expect("UTF-8");
+    assert!(
+        help.contains(
+            "exit 0 when not logged in, except `PLANNER_TOKEN` set without \
+             `PLANNER_DEVICE_ID` (exit 8)"
+        ),
+        "{help}"
+    );
+
+    fake.push(
+        401,
+        &json!({"title": "Unauthorized", "status": 401, "code": "TOKEN_INVALID"}),
+    );
+    let out = sandbox.run(
+        &["auth", "status"],
+        &[
+            ("PLANNER_TOKEN", SETUP),
+            ("PLANNER_DEVICE_ID", SETUP_DEVICE),
+        ],
+    );
+    assert_eq!(out.status.code(), Some(0));
+    let status = json_line(&out.stdout);
+    assert_eq!(
+        (&status["reason"], &status["run"]),
+        (&json!("TOKEN_INVALID"), &json!("planner auth setup-token"))
+    );
+    assert!(status.get("fix").is_none(), "{status}");
+    assert_eq!(fake.take().len(), 1, "the well-formed token was sent");
+}
+
+/// cli.md, Server certificate: with `SSL_CERT_FILE` or `SSL_CERT_DIR` naming nothing usable no
+/// server certificate root loads; the `IO_ERROR` (exit 8) names the variable, the path, what is
+/// wrong and the Private CA help, instead of the TLS stack's "No CA certificates were loaded
+/// from the system".
+#[test]
+fn bad_ssl_cert_file_names_the_variable_and_the_path() {
+    let fake = Fake::start();
+    let sandbox = Sandbox::new(fake.url());
+    let junk = sandbox.root.join("junk.pem");
+    fs::write(&junk, "not a certificate\n").expect("write");
+    let missing = sandbox.root.join("missing.pem");
+    let env = [
+        ("PLANNER_TOKEN", SETUP),
+        ("PLANNER_DEVICE_ID", SETUP_DEVICE),
+    ];
+    for (variable, path, what) in [
+        ("SSL_CERT_FILE", &missing, "which cannot be read ("),
+        ("SSL_CERT_FILE", &junk, "which contains no PEM certificate"),
+        ("SSL_CERT_DIR", &missing, "which cannot be read ("),
+    ] {
+        let path_text = path.to_str().expect("UTF-8 path");
+        let mut all = env.to_vec();
+        all.push((variable, path_text));
+        let out = sandbox.run(&["project", "list"], &all);
+        assert_eq!(out.status.code(), Some(8), "{variable}");
+        let problem = json_line(&out.stderr);
+        assert_eq!(problem["code"], "IO_ERROR");
+        let detail = problem["detail"].as_str().expect("detail");
+        let named = if variable == "SSL_CERT_FILE" {
+            format!("SSL_CERT_FILE is set to '{path_text}', {what}")
+        } else {
+            format!("SSL_CERT_DIR names '{path_text}', {what}")
+        };
+        assert!(detail.contains(&named), "{detail}");
+        assert!(
+            detail.ends_with("see Private CA in planner --help."),
+            "{detail}"
+        );
+        assert!(!detail.contains("No CA certificates"), "{detail}");
+    }
+    assert!(fake.take().is_empty(), "nothing sent");
+}
+
+/// FR-AUTH-063, FR-AUTH-064 (OQ-118; cli.md, `auth status`): a setup token whose
+/// `PLANNER_DEVICE_ID` is malformed (23 characters) or is not the token's is reported, exit 0,
+/// with the value given, the reason that names the case, the command and `fix`; the malformed
+/// one sends nothing. Every other command still fails on the malformed one (exit 8).
+#[test]
+fn fr_auth_064_status_reports_a_bad_setup_device_id() {
+    let fake = Fake::start();
+    let sandbox = Sandbox::new(fake.url());
+    let short = "EnvDeviceIdForSetupTkn0";
+    assert_eq!(short.len(), 23);
+    let fix = "Set PLANNER_DEVICE_ID to the device_id that planner auth setup-token printed \
+               with this token, or run planner auth setup-token for a new token.";
+
+    let out = sandbox.run(
+        &["auth", "status"],
+        &[("PLANNER_TOKEN", SETUP), ("PLANNER_DEVICE_ID", short)],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        json_line(&out.stdout),
+        json!({
+            "logged_in": false,
+            "server_url": fake.url(),
+            "device_id": short,
+            "kind": "setup-token",
+            "reason": "DEVICE_ID_INVALID",
+            "run": "planner auth setup-token",
+            "fix": fix,
+        })
+    );
+    assert!(fake.take().is_empty(), "nothing sent");
+    let out = sandbox.run(
+        &["project", "list"],
+        &[("PLANNER_TOKEN", SETUP), ("PLANNER_DEVICE_ID", short)],
+    );
+    assert_eq!(out.status.code(), Some(8));
+    let problem = json_line(&out.stderr);
+    assert_eq!(problem["code"], "DEVICE_ID_INVALID");
+    // The remedy of auth status's fix, on a normal command too (FR-AUTH-064 remedy).
+    assert!(
+        problem["detail"].as_str().is_some_and(|d| d.ends_with(
+            "Set PLANNER_DEVICE_ID to the device_id that planner auth setup-token printed \
+             with this token, or run planner auth setup-token for a new token."
+        )),
+        "{problem}"
+    );
+
+    let other = "OtherDeviceIdNotTheTkns1";
+    fake.push(
+        401,
+        &json!({"title": "Unauthorized", "status": 401, "code": "DEVICE_MISMATCH",
+                "requirement": "FR-AUTH-011", "detail": "x"}),
+    );
+    let out = sandbox.run(
+        &["auth", "status"],
+        &[("PLANNER_TOKEN", SETUP), ("PLANNER_DEVICE_ID", other)],
+    );
+    assert_eq!(out.status.code(), Some(0));
+    let status = json_line(&out.stdout);
+    assert_eq!(
+        (
+            &status["device_id"],
+            &status["reason"],
+            &status["run"],
+            &status["fix"]
+        ),
+        (
+            &json!(other),
+            &json!("DEVICE_MISMATCH"),
+            &json!("planner auth setup-token"),
+            &json!(fix)
+        )
+    );
+    let seen = fake.take();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].target, "/api/v1/me");
+    assert_eq!(seen[0].headers["x-device-id"], other);
+
+    // On a normal command the same refusal names the same remedy, not the browser flow alone.
+    fake.push(
+        401,
+        &json!({"title": "Unauthorized", "status": 401, "code": "DEVICE_MISMATCH",
+                "requirement": "FR-AUTH-011", "detail": "x"}),
+    );
+    let out = sandbox.run(
+        &["project", "list"],
+        &[("PLANNER_TOKEN", SETUP), ("PLANNER_DEVICE_ID", other)],
+    );
+    assert_eq!(out.status.code(), Some(3));
+    let problem = json_line(&out.stderr);
+    assert_eq!(
+        (&problem["code"], &problem["detail"]),
+        (
+            &json!("DEVICE_MISMATCH"),
+            &json!(
+                "The setup token in PLANNER_TOKEN is bound to another DEVICE-ID than the one in \
+                 PLANNER_DEVICE_ID. Set PLANNER_DEVICE_ID to the device_id that planner auth \
+                 setup-token printed with this token, or run planner auth setup-token for a \
+                 new token."
+            )
+        )
+    );
 }
 
 #[test]
@@ -677,7 +912,7 @@ fn loopback_hand_back_with_a_browser() {
         problem["detail"]
             .as_str()
             .unwrap()
-            .contains("`planner auth login`")
+            .contains("run planner auth login ")
     );
     fake.take();
 
@@ -903,7 +1138,9 @@ fn f1_f8_commands_on_the_wire() {
     );
     assert_eq!(out.status.code(), Some(6));
     assert_eq!(String::from_utf8_lossy(&out.stdout), "");
-    assert_eq!(json_line(&out.stderr), refused);
+    let mut expected = refused.clone();
+    expected["exit"] = json!(6);
+    assert_eq!(json_line(&out.stderr), expected);
     let seen = fake.take();
     assert_eq!(seen[0].target, "/api/v1/projects/p1/releases/3/unassign");
     assert_eq!(
@@ -959,6 +1196,465 @@ fn f1_f8_commands_on_the_wire() {
         &env,
     );
     assert_eq!(out.status.code(), Some(6));
-    assert_eq!(json_line(&out.stderr), ambiguous);
+    let mut expected = ambiguous.clone();
+    expected["exit"] = json!(6);
+    assert_eq!(json_line(&out.stderr), expected);
     assert_eq!(fake.take().len(), 1);
+}
+
+/// The member names of the JSON object on `bytes`, in order.
+fn member_names(bytes: &[u8]) -> Vec<String> {
+    use serde::de::{Deserializer as _, IgnoredAny, MapAccess, Visitor};
+    struct Names;
+    impl<'de> Visitor<'de> for Names {
+        type Value = Vec<String>;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a JSON object")
+        }
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Vec<String>, A::Error> {
+            let mut names = Vec::new();
+            while let Some((name, IgnoredAny)) = map.next_entry::<String, IgnoredAny>()? {
+                names.push(name);
+            }
+            Ok(names)
+        }
+    }
+    serde_json::Deserializer::from_slice(bytes)
+        .deserialize_map(Names)
+        .unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(bytes)))
+}
+
+fn tag(id: u16, name: &str, value: Option<&str>) -> Value {
+    json!({"id": id, "name": name, "value": value, "color": null, "desc": null})
+}
+
+/// FR-CLI-014, FR-CLI-015 (cli.md, Tag arguments, C17): a written form is resolved from the
+/// tag listing, by pages of 200 until every one matched; the command then carries the ids; a
+/// form that matches no tag is the local `NOT_FOUND` (exit 5, no status) naming `planner tag
+/// list`, and the command is not sent; a refused listing is reported as that response.
+#[test]
+fn fr_cli_014_015_tag_written_forms_are_resolved_from_the_listing() {
+    let fake = Fake::start();
+    let sandbox = Sandbox::new(fake.url());
+    let env = [
+        ("PLANNER_TOKEN", SETUP),
+        ("PLANNER_DEVICE_ID", SETUP_DEVICE),
+    ];
+
+    // One page holds the match: the listing stops there although `next` is not null.
+    fake.push(
+        200,
+        &json!({"items": [tag(3, "bug", None), tag(12, "prioridade", Some("1-critica"))],
+                "next": 12}),
+    );
+    let detail = json!({"id": 5, "tags": []});
+    fake.push(200, &detail);
+    let out = sandbox.run(
+        &[
+            "wi",
+            "tag",
+            "--project",
+            "p1",
+            "5",
+            "--tag",
+            "prioridade::1-critica",
+        ],
+        &env,
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(json_line(&out.stdout), detail);
+    let seen = fake.take();
+    assert_eq!(seen.len(), 2);
+    assert_eq!(
+        (seen[0].method.as_str(), seen[0].target.as_str()),
+        ("GET", "/api/v1/projects/p1/tags?limit=200")
+    );
+    assert_eq!(
+        (seen[1].method.as_str(), seen[1].target.as_str()),
+        ("PUT", "/api/v1/projects/p1/workitems/5/tags/12")
+    );
+
+    // An id alone sends no listing.
+    fake.push(200, &detail);
+    let out = sandbox.run(
+        &["wi", "untag", "--project", "p1", "5", "--tag", "12"],
+        &env,
+    );
+    assert_eq!(out.status.code(), Some(0));
+    let seen = fake.take();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].target, "/api/v1/projects/p1/workitems/5/tags/12");
+
+    // Two pages; ids and written forms mixed keep their order.
+    fake.push(200, &json!({"items": [tag(1, "bug", None)], "next": 200}));
+    fake.push(
+        200,
+        &json!({"items": [tag(9, "status", Some("doing"))], "next": null}),
+    );
+    let board = json!({"id": 2, "name": "Flow", "columns": []});
+    fake.push(201, &board);
+    let out = sandbox.run(
+        &[
+            "board",
+            "create",
+            "--project",
+            "p1",
+            "--name",
+            "Flow",
+            "--column-tag",
+            "bug",
+            "--column-tag",
+            "4",
+            "--column-tag",
+            "status::doing",
+        ],
+        &env,
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let seen = fake.take();
+    assert_eq!(seen.len(), 3);
+    assert_eq!(seen[0].target, "/api/v1/projects/p1/tags?limit=200");
+    assert_eq!(
+        seen[1].target,
+        "/api/v1/projects/p1/tags?limit=200&after=200"
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&seen[2].body).unwrap(),
+        json!({"name": "Flow", "tags": [1, 4, 9]})
+    );
+
+    // No match: local NOT_FOUND, exit 5, no status, the command not sent.
+    fake.push(200, &json!({"items": [tag(3, "bug", None)], "next": null}));
+    let out = sandbox.run(
+        &[
+            "wi",
+            "untag",
+            "--project",
+            "p1",
+            "5",
+            "--tag",
+            "prioridade::9-x",
+        ],
+        &env,
+    );
+    assert_eq!(out.status.code(), Some(5));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "");
+    assert_eq!(
+        member_names(&out.stderr),
+        ["title", "detail", "code", "exit"]
+    );
+    let problem = json_line(&out.stderr);
+    assert_eq!(problem["code"], "NOT_FOUND");
+    assert_eq!(problem["exit"], 5);
+    assert_eq!(
+        problem["detail"],
+        "No tag of project p1 is written prioridade::9-x; run planner tag list --project p1 \
+         for the valid tags."
+    );
+    assert_eq!(fake.take().len(), 1, "only the listing was sent");
+
+    // A scoped tag's name alone: the detail lists its scoped forms (FR-CLI-015).
+    fake.push(
+        200,
+        &json!({"items": [tag(4, "ht2prio", Some("low")), tag(5, "ht2prio", Some("high")),
+                          tag(6, "other", None)], "next": null}),
+    );
+    let out = sandbox.run(
+        &["wi", "tag", "--project", "p1", "5", "--tag", "ht2prio"],
+        &env,
+    );
+    assert_eq!(out.status.code(), Some(5));
+    let problem = json_line(&out.stderr);
+    assert_eq!(problem["title"], "Not Found", "the server's title");
+    assert_eq!(
+        problem["detail"],
+        "No tag of project p1 is written ht2prio; run planner tag list --project p1 for the \
+         valid tags. ht2prio is the name of scoped tags only; write one of: ht2prio::high, \
+         ht2prio::low."
+    );
+    assert_eq!(fake.take().len(), 1, "only the listing was sent");
+
+    // A refused listing: that response (status 404, exit 5); the command is not sent.
+    fake.push(
+        404,
+        &json!({"title": "Not Found", "status": 404, "detail": "The project does not exist.",
+                "code": "NOT_FOUND", "request_id": "r9"}),
+    );
+    let out = sandbox.run(&["tag", "show", "--project", "nope", "bug"], &env);
+    assert_eq!(out.status.code(), Some(5));
+    let problem = json_line(&out.stderr);
+    assert_eq!(
+        (&problem["status"], &problem["exit"]),
+        (&json!(404), &json!(5))
+    );
+    assert_eq!(problem["request_id"], "r9");
+    assert_eq!(fake.take().len(), 1);
+}
+
+/// FR-CLI-018…020 (cli.md, User arguments, C18), FR-IDN-032 and FR-CLI-013 on the wire: an
+/// e-mail address is sent as a JSON string and as a strictly encoded path segment; a 404 of
+/// FR-CLI-019 names `planner member search`; `ACC_USER_AMBIGUOUS` passes with
+/// `matching_users`; `IDN_NO_PHOTO` is exit 5 and writes no file.
+#[test]
+fn fr_cli_018_020_member_emails_and_idn_no_photo_on_the_wire() {
+    let fake = Fake::start();
+    let sandbox = Sandbox::new(fake.url());
+    let env = [
+        ("PLANNER_TOKEN", SETUP),
+        ("PLANNER_DEVICE_ID", SETUP_DEVICE),
+    ];
+
+    let member = json!({"user": {"id": 7, "display": "Ana"}, "role": "member"});
+    fake.push(201, &member);
+    let out = sandbox.run(
+        &[
+            "member",
+            "add",
+            "--project",
+            "p1",
+            "--user",
+            "Ana@Example.com",
+            "--role",
+            "member",
+        ],
+        &env,
+    );
+    assert_eq!(out.status.code(), Some(0));
+    let seen = fake.take();
+    assert_eq!(seen[0].target, "/api/v1/projects/p1/members");
+    assert_eq!(
+        serde_json::from_str::<Value>(&seen[0].body).unwrap(),
+        json!({"user": "Ana@Example.com", "role": "member"})
+    );
+
+    // Written in the server's member order, which the failure object keeps (FR-CLI-013).
+    fake.push_raw(
+        404,
+        r#"{"title":"Not Found","status":404,"detail":"No active user has that e-mail address.","code":"NOT_FOUND","requirement":"FR-CLI-019","request_id":"r1"}"#,
+    );
+    let out = sandbox.run(
+        &[
+            "member",
+            "set-role",
+            "--project",
+            "p1",
+            "--user",
+            "rui+x@example.com",
+            "--role",
+            "viewer",
+        ],
+        &env,
+    );
+    assert_eq!(out.status.code(), Some(5));
+    assert_eq!(
+        fake.take()[0].target,
+        "/api/v1/projects/p1/members/rui%2Bx%40example.com"
+    );
+    assert_eq!(
+        member_names(&out.stderr),
+        [
+            "title",
+            "status",
+            "detail",
+            "code",
+            "requirement",
+            "request_id",
+            "exit"
+        ]
+    );
+    let problem = json_line(&out.stderr);
+    assert_eq!(
+        problem["detail"],
+        "'rui+x@example.com' is not a user id (a user id is digits only) and no active user has \
+         it as e-mail address; designate the user by user id or e-mail address: run planner \
+         member search --project p1 --q <text> to find the user id."
+    );
+    assert_eq!(
+        (&problem["status"], &problem["exit"]),
+        (&json!(404), &json!(5))
+    );
+
+    // A value that is not digits and does not look like an e-mail address is still sent as an
+    // `email` (FR-CLI-018); the detail does not call it an e-mail address only.
+    fake.push_raw(
+        404,
+        r#"{"title":"Not Found","status":404,"detail":"x","code":"NOT_FOUND","requirement":"FR-CLI-019","request_id":"r5"}"#,
+    );
+    let out = sandbox.run(
+        &[
+            "member",
+            "add",
+            "--project",
+            "p1",
+            "--user",
+            "bruno",
+            "--role",
+            "member",
+        ],
+        &env,
+    );
+    assert_eq!(out.status.code(), Some(5));
+    assert_eq!(
+        serde_json::from_str::<Value>(&fake.take()[0].body).unwrap(),
+        json!({"user": "bruno", "role": "member"})
+    );
+    assert_eq!(
+        json_line(&out.stderr)["detail"],
+        "'bruno' is not a user id (a user id is digits only) and no active user has it as \
+         e-mail address; designate the user by user id or e-mail address: run planner member \
+         search --project p1 --q <text> to find the user id."
+    );
+
+    // An empty value can match no user: a usage failure, nothing sent.
+    let out = sandbox.run(
+        &[
+            "member",
+            "add",
+            "--project",
+            "p1",
+            "--user",
+            "",
+            "--role",
+            "member",
+        ],
+        &env,
+    );
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(json_line(&out.stderr)["code"], "USAGE");
+    assert!(fake.take().is_empty(), "nothing sent");
+
+    // Another 404 keeps the server's detail.
+    let other = json!({"title": "Not Found", "status": 404, "detail": "The user is not a member \
+                       of the project.", "code": "NOT_FOUND", "request_id": "r2"});
+    fake.push(404, &other);
+    let out = sandbox.run(
+        &["member", "remove", "--project", "p1", "--user", "9"],
+        &env,
+    );
+    assert_eq!(out.status.code(), Some(5));
+    assert_eq!(
+        json_line(&out.stderr)["detail"],
+        "The user is not a member of the project."
+    );
+    assert_eq!(fake.take()[0].target, "/api/v1/projects/p1/members/9");
+
+    let ambiguous = json!({"title": "Conflict", "status": 409, "detail": "x",
+                           "code": "ACC_USER_AMBIGUOUS", "requirement": "FR-CLI-020",
+                           "request_id": "r3", "matching_users": [4, 9]});
+    fake.push(409, &ambiguous);
+    let out = sandbox.run(
+        &[
+            "member",
+            "remove",
+            "--project",
+            "p1",
+            "--user",
+            "team@example.com",
+        ],
+        &env,
+    );
+    assert_eq!(out.status.code(), Some(6));
+    let mut expected = ambiguous.clone();
+    expected["exit"] = json!(6);
+    assert_eq!(json_line(&out.stderr), expected);
+    fake.take();
+
+    // FR-ACC-025: `member add` of a user who already holds a role keeps the server's members
+    // and order; its detail gains the set-role command with the values given.
+    fake.push_raw(
+        409,
+        r#"{"title":"Conflict","status":409,"detail":"The user already holds a role in this project (viewer).","code":"ACC_ALREADY_MEMBER","requirement":"FR-ACC-025","request_id":"r6","current_role":"viewer"}"#,
+    );
+    let out = sandbox.run(
+        &[
+            "member",
+            "add",
+            "--project",
+            "p1",
+            "--user",
+            "Ana@Example.com",
+            "--role",
+            "owner",
+        ],
+        &env,
+    );
+    assert_eq!(out.status.code(), Some(6));
+    assert_eq!(
+        member_names(&out.stderr),
+        [
+            "title",
+            "status",
+            "detail",
+            "code",
+            "requirement",
+            "request_id",
+            "current_role",
+            "exit"
+        ]
+    );
+    assert_eq!(
+        json_line(&out.stderr)["detail"],
+        "The user already holds a role in this project (viewer); to change it, run planner \
+         member set-role --project p1 --user Ana@Example.com --role <ROLE>"
+    );
+    fake.take();
+    // set-role never appends it: its own refusals keep the server's detail.
+    fake.push_raw(
+        409,
+        r#"{"title":"Conflict","status":409,"detail":"The project needs an owner.","code":"ACC_LAST_OWNER","requirement":"FR-ACC-010"}"#,
+    );
+    let out = sandbox.run(
+        &[
+            "member",
+            "set-role",
+            "--project",
+            "p1",
+            "--user",
+            "7",
+            "--role",
+            "viewer",
+        ],
+        &env,
+    );
+    assert_eq!(
+        json_line(&out.stderr)["detail"],
+        "The project needs an owner."
+    );
+    fake.take();
+
+    let no_photo = json!({"title": "Not Found", "status": 404, "detail": "The user has no photo.",
+                          "code": "IDN_NO_PHOTO", "requirement": "FR-IDN-032", "request_id": "r4"});
+    fake.push(404, &no_photo);
+    let file = sandbox.root.join("photo.webp");
+    let out = sandbox.run(
+        &[
+            "user",
+            "photo",
+            "3",
+            "--out",
+            file.to_str().expect("UTF-8 path"),
+        ],
+        &env,
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(5),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let problem = json_line(&out.stderr);
+    assert_eq!(problem["code"], "IDN_NO_PHOTO");
+    assert_eq!(problem["exit"], 5);
+    assert!(!file.exists(), "no file is written without a photo");
+    assert_eq!(fake.take()[0].target, "/api/v1/users/3/photo");
 }

@@ -7,13 +7,14 @@ use crate::cmd::Context;
 use crate::cmd::args::{PageArgs, ProjectArg};
 use crate::exit::Exit;
 use crate::output::CliError;
-use crate::schema::Meta;
+use crate::schema::{Meta, Sends};
 
 /// `planner audit <verb>`.
 #[derive(Debug, Subcommand)]
 pub enum AuditCommand {
-    /// List the project's audit log entries by id (a page). Each entry carries changes: for a
-    /// modify entry, one {field, before, after} per changed field (long texts: {field} only;
+    /// List the project's audit log entries by id (a page), each with its changes.
+    ///
+    /// Each entry carries changes: for a modify entry, one {field, before, after} per changed field (long texts: {field} only;
     /// a card's board column: {field: `board_column`, board, before, after} with column ids; a
     /// column's card order: {field: `card_order`, column}); null for create and delete, and for
     /// a modify entry recorded before changes were kept. createddt has milliseconds
@@ -34,16 +35,22 @@ pub struct ListArgs {
 pub const META: &[Meta] = &[Meta {
     verb: "list",
     output: "Page<AuditEntry>",
+    sends: Sends::Get,
     codes: &[],
+    field_codes: &[],
 }];
 
 /// Runs an `audit` command.
 pub fn run(command: AuditCommand, ctx: &Context) -> Result<Exit, CliError> {
-    let request = match command {
+    ctx.call(&request(command))
+}
+
+/// The request of an `audit` command.
+pub(super) fn request(command: AuditCommand) -> ApiRequest {
+    match command {
         AuditCommand::List(a) => {
             a.page
                 .apply(ApiRequest::get(&["projects", &a.project.project, "audit"]))
         }
-    };
-    ctx.call(&request)
+    }
 }

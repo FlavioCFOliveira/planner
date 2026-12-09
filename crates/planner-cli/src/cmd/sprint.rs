@@ -7,9 +7,10 @@ use planner_api_types::dto::{SprintCreateRequest, SprintPatchRequest};
 use crate::client::ApiRequest;
 use crate::cmd::Context;
 use crate::cmd::args::{self, PageArgs, ProjectArg};
+use crate::cmd::designators;
 use crate::exit::Exit;
 use crate::output::CliError;
-use crate::schema::Meta;
+use crate::schema::{Meta, Sends};
 
 /// `planner sprint <verb>`.
 #[derive(Debug, Subcommand)]
@@ -23,26 +24,44 @@ pub enum SprintCommand {
     /// Change a Sprint's fields; omitted fields are unchanged; a closed Sprint is frozen.
     Update(UpdateArgs),
     /// Delete a Sprint that has no Work Items and is not closed.
+    ///
+    /// Refused with `SPR_HAS_ITEMS` while Work Items are assigned to it; the problem's
+    /// `assigned_items` lists their ids, open and closed, ascending (FR-SPR-021). Unassign them
+    /// first with `planner sprint unassign <id> --project <p> --wi <id> ...`.
     Delete(IdArgs),
-    /// Make a planned Sprint active (planned to active, FR-SPR-007); no other command starts
-    /// a Sprint; one active Sprint per project.
+    /// Make a planned Sprint active; one active Sprint per project.
+    ///
+    /// Planned to active (FR-SPR-007); no other command starts a Sprint. Refused with
+    /// `SPR_ALREADY_ACTIVE` while another Sprint of the project is active, whose id the
+    /// problem's `active_sprint` gives (FR-SPR-008).
     Activate(IdArgs),
     /// Close an active Sprint whose Work Items are all closed.
+    ///
+    /// Refused with `SPR_OPEN_ITEMS` while a Work Item of the Sprint is open; the problem's
+    /// `open_items` lists the open ids, ascending (FR-SPR-009). Close them, or move them first
+    /// to another Sprint with `planner sprint assign <other-id> --project <p> --wi <id> ...`
+    /// (or out of this one with `planner sprint unassign <this-id> --project <p> --wi <id>
+    /// ...`).
     Close(IdArgs),
-    /// Assign Work Items to this Sprint in one all-or-nothing operation (FR-SPR-025,
-    /// FR-SPR-027): each --wi leaves its current Sprint for this one under the rules of a single
+    /// Assign Work Items to this Sprint, all-or-nothing; prints {changed, unchanged}.
+    ///
+    /// One all-or-nothing operation (FR-SPR-025, FR-SPR-027): each --wi leaves its current Sprint for this one under the rules of a single
     /// assignment (no Epic or Feature; neither this Sprint nor its current one closed); one
     /// already in this Sprint is accepted unchanged. Prints {changed, unchanged}, the ids in
     /// request order. If any item fails, nothing changes and the 409 `SPR_BULK_REFUSED` problem
     /// lists every failing item in failures: [{wiid, code, requirement}], code `REPEATED`,
-    /// `NOT_FOUND`, `SPR_KIND_NOT_ALLOWED` or `SPR_ASSIGNMENT_FROZEN`.
+    /// `NOT_FOUND`, `SPR_KIND_NOT_ALLOWED` or `SPR_ASSIGNMENT_FROZEN`; a `SPR_ASSIGNMENT_FROZEN`
+    /// entry also gives `closed_sprint`: the id of the item's current Sprint when that one is
+    /// closed, null when this Sprint is the closed one (FR-SPR-020).
     Assign(BulkArgs),
-    /// Remove Work Items from this Sprint in one all-or-nothing operation (FR-SPR-026,
-    /// FR-SPR-027): each --wi must be in this Sprint, which must not be closed; its sprint
+    /// Remove Work Items from this Sprint, all-or-nothing; prints {changed, unchanged}.
+    ///
+    /// One all-or-nothing operation (FR-SPR-026, FR-SPR-027): each --wi must be in this Sprint, which must not be closed; its sprint
     /// becomes null. Prints {changed, unchanged}, the ids in request order (unchanged is empty:
     /// an item not in the Sprint fails). If any item fails, nothing changes and the 409
     /// `SPR_BULK_REFUSED` problem lists every failing item in failures: [{wiid, code,
-    /// requirement}], code `REPEATED`, `NOT_FOUND`, `SPR_NOT_ASSIGNED` or `SPR_ASSIGNMENT_FROZEN`.
+    /// requirement}], code `REPEATED`, `NOT_FOUND`, `SPR_NOT_ASSIGNED` or `SPR_ASSIGNMENT_FROZEN`;
+    /// a `SPR_ASSIGNMENT_FROZEN` entry also gives `closed_sprint`, this Sprint's id (FR-SPR-020).
     Unassign(BulkArgs),
 }
 
@@ -61,6 +80,7 @@ pub struct IdArgs {
     #[command(flatten)]
     project: ProjectArg,
     /// Sprint id.
+    #[arg(value_parser = designators::sprint_id)]
     id: u16,
 }
 
@@ -70,10 +90,17 @@ pub struct BulkArgs {
     #[command(flatten)]
     project: ProjectArg,
     /// Sprint id.
+    #[arg(value_parser = designators::sprint_id)]
     id: u16,
-    /// Work Item id; repeat for each Work Item (at least one). Sent in the order given; an id
-    /// given twice fails as `REPEATED`.
-    #[arg(long = "wi", value_name = "ID", required = true)]
+    /// Work Item id; repeat --wi for each Work Item (at least one): --wi 39 --wi 31. Sent in the
+    /// order given as the API field `wiids`, the name a refusal gives it (errors[].field); an
+    /// id given twice fails as `REPEATED`.
+    #[arg(
+        long = "wi",
+        value_name = "ID",
+        required = true,
+        value_parser = designators::repeated_work_item_id
+    )]
     wis: Vec<u32>,
 }
 
@@ -102,6 +129,7 @@ pub struct UpdateArgs {
     #[command(flatten)]
     project: ProjectArg,
     /// Sprint id.
+    #[arg(value_parser = designators::sprint_id)]
     id: u16,
     /// New name.
     #[arg(long, value_name = "TEXT")]
@@ -125,47 +153,65 @@ pub const META: &[Meta] = &[
     Meta {
         verb: "list",
         output: "Page<Sprint>",
+        sends: Sends::Get,
         codes: &[],
+        field_codes: &[],
     },
     Meta {
         verb: "show",
         output: "Sprint",
+        sends: Sends::Get,
         codes: &[],
+        field_codes: &[],
     },
     Meta {
         verb: "create",
         output: "Sprint",
-        codes: &["SPR_NAME_TAKEN", "ID_SPACE_EXHAUSTED"],
+        sends: Sends::WriteBody,
+        codes: &["SPR_NAME_TAKEN", "ID_SPACE_EXHAUSTED", "VALIDATION_FAILED"],
+        field_codes: &["REQUIRED", "TOO_LONG", "MALFORMED", "END_BEFORE_START"],
     },
     Meta {
         verb: "update",
         output: "Sprint",
-        codes: &["SPR_NAME_TAKEN", "SPR_FROZEN"],
+        sends: Sends::WriteBody,
+        codes: &["SPR_NAME_TAKEN", "SPR_FROZEN", "VALIDATION_FAILED"],
+        field_codes: &["REQUIRED", "TOO_LONG", "MALFORMED", "END_BEFORE_START"],
     },
     Meta {
         verb: "delete",
         output: "{}",
+        sends: Sends::Write,
         codes: &["SPR_HAS_ITEMS", "SPR_DELETE_CLOSED"],
+        field_codes: &[],
     },
     Meta {
         verb: "activate",
         output: "Sprint",
+        sends: Sends::Write,
         codes: &["SPR_INVALID_TRANSITION", "SPR_ALREADY_ACTIVE"],
+        field_codes: &[],
     },
     Meta {
         verb: "close",
         output: "Sprint",
+        sends: Sends::Write,
         codes: &["SPR_INVALID_TRANSITION", "SPR_OPEN_ITEMS"],
+        field_codes: &[],
     },
     Meta {
         verb: "assign",
         output: "BulkAssignment",
+        sends: Sends::WriteBody,
         codes: &["SPR_BULK_REFUSED"],
+        field_codes: &[],
     },
     Meta {
         verb: "unassign",
         output: "BulkAssignment",
+        sends: Sends::WriteBody,
         codes: &["SPR_BULK_REFUSED"],
+        field_codes: &[],
     },
 ];
 
@@ -175,7 +221,7 @@ pub fn run(command: SprintCommand, ctx: &Context) -> Result<Exit, CliError> {
 }
 
 /// The request of a `sprint` command.
-fn request(command: SprintCommand) -> Result<ApiRequest, CliError> {
+pub(super) fn request(command: SprintCommand) -> Result<ApiRequest, CliError> {
     Ok(match command {
         SprintCommand::List(a) => a.page.apply(ApiRequest::get(&[
             "projects",

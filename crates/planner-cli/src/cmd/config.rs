@@ -9,12 +9,13 @@ use crate::client::check_server_url;
 use crate::cmd::Context;
 use crate::exit::Exit;
 use crate::output::{self, CliError};
-use crate::schema::Meta;
+use crate::schema::{Meta, Sends};
 
 /// `planner config <verb>`.
 #[derive(Debug, Subcommand)]
 pub enum ConfigCommand {
     /// Save the server URL: https, or http on `127.0.0.1`, `::1` or `localhost`.
+    #[command(after_help = private_ca!())]
     SetServer(SetServerArgs),
 }
 
@@ -29,7 +30,9 @@ pub struct SetServerArgs {
 pub const META: &[Meta] = &[Meta {
     verb: "set-server",
     output: "ServerUrl",
-    codes: &[],
+    sends: Sends::Nothing,
+    codes: &["INSECURE_URL"],
+    field_codes: &[],
 }];
 
 /// Runs a `config` command.

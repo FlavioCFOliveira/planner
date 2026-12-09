@@ -35,6 +35,11 @@ fake_service! {
             project: &str => String,
             user_id: u32 => u32,
         ) -> ();
+        fn resolve_member_email(
+            caller: &Caller => Caller,
+            project: &str => String,
+            email: &str => String,
+        ) -> u32;
         fn search_project_users(
             caller: &Caller => Caller,
             project: &str => String,

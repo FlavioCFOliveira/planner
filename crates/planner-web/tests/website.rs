@@ -291,9 +291,18 @@ async fn the_user_photo_is_webp_or_a_bare_404() {
     assert_eq!(&response.body[..], b"RIFF....WEBP");
     assert_csp(&response, "photo");
 
-    app.services.identity().user_photo.push_ok(None);
+    // FR-IDN-032: IDN_NO_PHOTO is an empty 404 on the WEBSITE route, never the error page.
+    app.services.identity().user_photo.push_err(
+        BusinessError::new(
+            ErrorKind::NotFound,
+            Code::IdnNoPhoto,
+            "The user has no photo.",
+        )
+        .with_requirement("FR-IDN-032"),
+    );
     let response = app.send(Req::get("/users/3/photo").session()).await;
     assert_eq!(response.status, StatusCode::NOT_FOUND);
+    assert!(response.body.is_empty(), "{:?}", response.body);
     assert_csp(&response, "photo 404");
 }
 
@@ -1162,12 +1171,6 @@ const FIELD_BOUND: &[(Code, Method, &str, &str)] = &[
     ),
     (
         Code::AccAlreadyMember,
-        Method::POST,
-        "/projects/demo/members",
-        "user",
-    ),
-    (
-        Code::AccNoProfile,
         Method::POST,
         "/projects/demo/members",
         "user",

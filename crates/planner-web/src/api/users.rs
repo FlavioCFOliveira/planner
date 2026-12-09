@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use axum::Router;
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::http::{HeaderValue, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use planner_api_types::dto::User;
@@ -38,21 +38,18 @@ async fn user_card<S: IServices>(
     Ok(axum::Json(convert::user(card.user)))
 }
 
-/// `GET /users/{id}/photo`: the WebP bytes; a user without a photo is a plain 404, since the
-/// service reports no error for it and the presentation raises no business code (LA13).
+/// `GET /users/{id}/photo`: the WebP bytes; a user without a photo is the business layer's
+/// 404 `IDN_NO_PHOTO` problem (FR-IDN-032; web-api.md Status mapping).
 async fn user_photo<S: IServices>(api: Api<S>, ApiPath(id): ApiPath<u32>) -> ApiResult<Response> {
-    let photo = api
+    let bytes = api
         .services
         .identity()
         .user_photo(&api.caller, id)
         .await
         .map_err(api.refused())?;
-    Ok(match photo {
-        Some(bytes) => (
-            [(header::CONTENT_TYPE, HeaderValue::from_static(IMAGE_WEBP))],
-            bytes,
-        )
-            .into_response(),
-        None => StatusCode::NOT_FOUND.into_response(),
-    })
+    Ok((
+        [(header::CONTENT_TYPE, HeaderValue::from_static(IMAGE_WEBP))],
+        bytes,
+    )
+        .into_response())
 }

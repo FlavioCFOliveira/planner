@@ -10,6 +10,7 @@
 //! The client is blocking: one run makes one request, so an async runtime would add size and
 //! nothing else (cli.md is silent on the I/O model).
 
+use std::ffi::OsStr;
 use std::fmt::Display;
 use std::fs::{self, File};
 use std::io::Write;
@@ -38,6 +39,16 @@ const API_PREFIX: [&str; 2] = ["api", "v1"];
 /// keeps its brackets).
 const LOOPBACK_HOSTS: [&str; 3] = ["127.0.0.1", "[::1]", "localhost"];
 
+/// One path segment of an [`ApiRequest`], encoded when the URL is built.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Segment {
+    /// Percent-encoded by the URL's own path-segment rules: a project name, a noun, an id.
+    Plain(String),
+    /// Every byte outside the RFC 3986 unreserved set (`A–Z a–z 0–9 - . _ ~`) percent-encoded:
+    /// a user `email` (cli.md, User arguments; C18).
+    Strict(String),
+}
+
 /// One request to `/api/v1`: method, path segments below `/api/v1`, query and JSON body.
 ///
 /// Path segments are percent-encoded when the URL is built, so a project name or an id is
@@ -45,7 +56,7 @@ const LOOPBACK_HOSTS: [&str; 3] = ["127.0.0.1", "[::1]", "localhost"];
 #[derive(Debug, Clone)]
 pub struct ApiRequest {
     method: Method,
-    segments: Vec<String>,
+    segments: Vec<Segment>,
     query: Vec<(&'static str, String)>,
     body: Option<serde_json::Value>,
 }
@@ -56,10 +67,21 @@ impl ApiRequest {
     pub fn new<S: AsRef<str>>(method: Method, segments: &[S]) -> Self {
         Self {
             method,
-            segments: segments.iter().map(|s| s.as_ref().to_owned()).collect(),
+            segments: segments
+                .iter()
+                .map(|s| Segment::Plain(s.as_ref().to_owned()))
+                .collect(),
             query: Vec::new(),
             body: None,
         }
+    }
+
+    /// Appends a path segment encoded strictly: every byte outside the RFC 3986 unreserved set
+    /// percent-encoded (cli.md, User arguments: the `{user}` segment of the membership verbs).
+    #[must_use]
+    pub fn strict_segment(mut self, segment: &str) -> Self {
+        self.segments.push(Segment::Strict(segment.to_owned()));
+        self
     }
 
     /// `GET /api/v1/<segments…>`.
@@ -245,7 +267,7 @@ impl ApiClient {
         let raw = server_url.ok_or_else(|| {
             CliError::new(
                 ErrorCode::ServerUrlMissing,
-                "no server URL configured; run `planner config set-server` or set \
+                "no server URL configured; run planner config set-server or set \
                  PLANNER_SERVER_URL",
             )
         })?;
@@ -257,12 +279,7 @@ impl ApiClient {
             .redirect(Policy::none())
             .user_agent(concat!("planner-cli/", env!("CARGO_PKG_VERSION")))
             .build()
-            .map_err(|e| {
-                CliError::new(
-                    ErrorCode::IoError,
-                    format!("cannot initialise the HTTP client: {}", chain(&e)),
-                )
-            })?;
+            .map_err(|e| client_build_error(&e))?;
         Ok(Self { http, base })
     }
 
@@ -377,15 +394,43 @@ impl ApiClient {
 pub fn request_url(base: &Url, request: &ApiRequest) -> Url {
     let mut url = base.clone();
     if let Ok(mut path) = url.path_segments_mut() {
-        path.pop_if_empty()
-            .extend(API_PREFIX)
-            .extend(request.segments.iter());
+        path.pop_if_empty().extend(API_PREFIX);
+    }
+    for segment in &request.segments {
+        match segment {
+            Segment::Plain(text) => {
+                if let Ok(mut path) = url.path_segments_mut() {
+                    path.push(text);
+                }
+            }
+            // `set_path` keeps `%XX` as it is and the text holds only unreserved bytes and
+            // `%XX`, so the encoding is exactly the strict one.
+            Segment::Strict(text) => {
+                let path = format!("{}/{}", url.path(), strict_encode(text));
+                url.set_path(&path);
+            }
+        }
     }
     if !request.query.is_empty() {
         url.query_pairs_mut()
             .extend_pairs(request.query.iter().map(|(k, v)| (*k, v.as_str())));
     }
     url
+}
+
+/// `text` with every byte outside the RFC 3986 unreserved set (`A–Z a–z 0–9 - . _ ~`)
+/// percent-encoded, upper-case hex digits (RFC 3986 §2.1, §2.3).
+fn strict_encode(text: &str) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            out.push(char::from(byte));
+        } else {
+            let _ = write!(out, "%{byte:02X}");
+        }
+    }
+    out
 }
 
 /// Parses `raw` and applies the transport policy: `https`, or `http` with host `127.0.0.1`,
@@ -449,8 +494,16 @@ fn form_body(pairs: &[(&str, &str)]) -> String {
     url.query().unwrap_or_default().to_owned()
 }
 
+/// The `detail` of a server certificate the CLI cannot verify (cli.md, Server certificate
+/// failures; C22, FR-CLI-021).
+pub const CERTIFICATE_DETAIL: &str = "The server certificate could not be verified; to trust a \
+     certificate issued by a private certificate authority, see Private CA in planner --help.";
+
 fn network(e: reqwest::Error) -> CliError {
     let e = e.without_url();
+    if is_certificate_failure(&e) {
+        return CliError::new(ErrorCode::Network, CERTIFICATE_DETAIL);
+    }
     let what = if e.is_timeout() {
         "the request timed out after 30 s"
     } else if e.is_connect() {
@@ -466,6 +519,131 @@ fn io_error(path: &Path, e: &std::io::Error) -> CliError {
         ErrorCode::IoError,
         format!("cannot write {}: {e}", path.display()),
     )
+}
+
+/// Whether a `rustls::Error::InvalidCertificate` is anywhere in the source chain of `e`
+/// (cli.md, Server certificate failures). A type check, not the text: the text of an error is
+/// no contract of the TLS crate.
+fn is_certificate_failure(e: &(dyn std::error::Error + 'static)) -> bool {
+    has_rustls_error(e, |error| {
+        matches!(error, rustls::Error::InvalidCertificate(_))
+    })
+}
+
+/// Whether a `rustls::Error` satisfying `test` is anywhere in the source chain of `e`: at each
+/// error a `downcast_ref`, and for an `io::Error` also its wrapped error (`get_ref`), because
+/// `io::Error::source()` returns the source of the wrapped error, not the wrapped error
+/// itself.
+fn has_rustls_error(
+    e: &(dyn std::error::Error + 'static),
+    test: fn(&rustls::Error) -> bool,
+) -> bool {
+    let mut current = Some(e);
+    while let Some(error) = current {
+        if error.downcast_ref::<rustls::Error>().is_some_and(test) {
+            return true;
+        }
+        if let Some(wrapped) = error
+            .downcast_ref::<std::io::Error>()
+            .and_then(std::io::Error::get_ref)
+            && has_rustls_error(wrapped, test)
+        {
+            return true;
+        }
+        current = error.source();
+    }
+    false
+}
+
+/// The failure of building the HTTP client (`IO_ERROR`, exit 8). With `SSL_CERT_FILE` or
+/// `SSL_CERT_DIR` set, the server certificate roots come only from them (cli.md, Configuration
+/// and credentials, Server certificate): when none loads, `rustls-platform-verifier` 0.7.1
+/// fails the build with a `rustls::Error` ("No CA certificates were loaded from the system"),
+/// and the `detail` names the variable, its path and what is wrong with it
+/// ([`certificate_roots_detail`]).
+fn client_build_error(e: &reqwest::Error) -> CliError {
+    if has_rustls_error(e, |_| true)
+        && let Some(detail) = certificate_roots_detail(
+            std::env::var_os("SSL_CERT_FILE").as_deref(),
+            std::env::var_os("SSL_CERT_DIR").as_deref(),
+        )
+    {
+        return CliError::new(ErrorCode::IoError, detail);
+    }
+    CliError::new(
+        ErrorCode::IoError,
+        format!("cannot initialise the HTTP client: {}", chain(e)),
+    )
+}
+
+/// The start of a PEM certificate, the only form `rustls-native-certs` 0.8.5 loads.
+const PEM_CERTIFICATE: &[u8] = b"-----BEGIN CERTIFICATE-----";
+
+/// Why no server certificate root could be loaded from `file` (`SSL_CERT_FILE`) and `dirs`
+/// (`SSL_CERT_DIR`, paths separated as in `PATH`), or `None` when neither is set: each path
+/// that cannot be read or holds no PEM certificate, then that the system store is not used
+/// while either is set and where the help says how to set them (Private CA).
+fn certificate_roots_detail(file: Option<&OsStr>, dirs: Option<&OsStr>) -> Option<String> {
+    if file.is_none() && dirs.is_none() {
+        return None;
+    }
+    let holds_pem = |bytes: &[u8]| {
+        bytes
+            .windows(PEM_CERTIFICATE.len())
+            .any(|w| w == PEM_CERTIFICATE)
+    };
+    let mut problems: Vec<String> = Vec::new();
+    if let Some(file) = file {
+        let path = Path::new(file);
+        match fs::read(path) {
+            Err(e) => problems.push(format!(
+                "SSL_CERT_FILE is set to '{}', which cannot be read ({e})",
+                path.display()
+            )),
+            Ok(bytes) if !holds_pem(&bytes) => problems.push(format!(
+                "SSL_CERT_FILE is set to '{}', which contains no PEM certificate (no \
+                 -----BEGIN CERTIFICATE----- block)",
+                path.display()
+            )),
+            Ok(_) => {}
+        }
+    }
+    for dir in dirs
+        .map(std::env::split_paths)
+        .into_iter()
+        .flatten()
+        .filter(|d| !d.as_os_str().is_empty())
+    {
+        match fs::read_dir(&dir) {
+            Err(e) => problems.push(format!(
+                "SSL_CERT_DIR names '{}', which cannot be read ({e})",
+                dir.display()
+            )),
+            Ok(entries) => {
+                let any_pem = entries
+                    .flatten()
+                    .any(|entry| fs::read(entry.path()).is_ok_and(|bytes| holds_pem(&bytes)));
+                if !any_pem {
+                    problems.push(format!(
+                        "SSL_CERT_DIR names '{}', which holds no file with a PEM certificate",
+                        dir.display()
+                    ));
+                }
+            }
+        }
+    }
+    if problems.is_empty() {
+        problems.push(
+            "no certificate in SSL_CERT_FILE or SSL_CERT_DIR could be loaded (each PEM \
+             certificate there is invalid)"
+                .to_owned(),
+        );
+    }
+    Some(format!(
+        "No server certificate root could be loaded: {}; while SSL_CERT_FILE or SSL_CERT_DIR is \
+         set, the system certificate store is not used; see Private CA in planner --help.",
+        problems.join("; ")
+    ))
 }
 
 /// The error and its sources, joined by `: `.
@@ -484,6 +662,152 @@ fn chain(e: &dyn std::error::Error) -> String {
 mod tests {
     use super::*;
     use crate::exit::Exit;
+
+    /// A fresh scratch directory of this test process.
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("planner-cli-client-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("scratch dir");
+        dir
+    }
+
+    /// cli.md, Server certificate: with `SSL_CERT_FILE` or `SSL_CERT_DIR` set and no root loaded,
+    /// the detail names the variable, the path, what is wrong and the Private CA help.
+    #[test]
+    fn certificate_roots_detail_names_the_variable_and_the_path() {
+        assert_eq!(certificate_roots_detail(None, None), None);
+        let dir = scratch("roots");
+        let missing = dir.join("missing.pem");
+        let detail = certificate_roots_detail(Some(missing.as_os_str()), None).expect("detail");
+        assert!(
+            detail.starts_with(&format!(
+                "No server certificate root could be loaded: SSL_CERT_FILE is set to '{}', \
+                 which cannot be read (",
+                missing.display()
+            )),
+            "{detail}"
+        );
+        assert!(
+            detail.ends_with(
+                "; while SSL_CERT_FILE or SSL_CERT_DIR is set, the system certificate store \
+                 is not used; see Private CA in planner --help."
+            ),
+            "{detail}"
+        );
+        let junk = dir.join("junk.pem");
+        fs::write(&junk, "not a certificate\n").expect("write");
+        let detail = certificate_roots_detail(Some(junk.as_os_str()), None).expect("detail");
+        assert!(
+            detail.contains(&format!(
+                "SSL_CERT_FILE is set to '{}', which contains no PEM certificate",
+                junk.display()
+            )),
+            "{detail}"
+        );
+        let empty = dir.join("empty");
+        fs::create_dir_all(&empty).expect("dir");
+        let dirs = std::env::join_paths([&empty, &dir.join("nodir")]).expect("join");
+        let detail = certificate_roots_detail(None, Some(&dirs)).expect("detail");
+        assert!(
+            detail.contains(&format!(
+                "SSL_CERT_DIR names '{}', which holds no file with a PEM certificate",
+                empty.display()
+            )) && detail.contains(&format!(
+                "SSL_CERT_DIR names '{}', which cannot be read (",
+                dir.join("nodir").display()
+            )),
+            "{detail}"
+        );
+        // A PEM block that rustls cannot use: the generic sentence, still naming both.
+        let pem = dir.join("bad.pem");
+        fs::write(
+            &pem,
+            "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n",
+        )
+        .expect("write");
+        let detail = certificate_roots_detail(Some(pem.as_os_str()), None).expect("detail");
+        assert!(
+            detail.contains("each PEM certificate there is invalid"),
+            "{detail}"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// cli.md, User arguments (C18): an `email` segment is percent-encoded outside the RFC 3986
+    /// unreserved set, `/`, `+`, `@` and non-ASCII included; plain segments keep their rules.
+    #[test]
+    fn strict_segments_encode_every_byte_outside_the_unreserved_set() {
+        let base = Url::parse("https://planner.test/base/").expect("base");
+        let request =
+            ApiRequest::delete(&["projects", "p 1", "members"]).strict_segment("A.b_c~d-e+f/g@é x");
+        assert_eq!(
+            request_url(&base, &request).as_str(),
+            "https://planner.test/base/api/v1/projects/p%201/members/A.b_c~d-e%2Bf%2Fg%40%C3%A9%20x"
+        );
+        let request = ApiRequest::patch(&["projects", "p", "members"]).strict_segment("7");
+        assert_eq!(
+            request_url(&base, &request).path(),
+            "/base/api/v1/projects/p/members/7"
+        );
+        assert_eq!(strict_encode("100%"), "100%25");
+    }
+
+    /// An error that wraps another, as `hyper` and `reqwest` wrap the I/O error of the TLS
+    /// handshake.
+    #[derive(Debug)]
+    struct Wrapper(Box<dyn std::error::Error + Send + Sync>);
+
+    impl std::fmt::Display for Wrapper {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("client error (Connect)")
+        }
+    }
+
+    impl std::error::Error for Wrapper {
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+            Some(&*self.0)
+        }
+    }
+
+    /// FR-CLI-021, cli.md Server certificate failures: `InvalidCertificate` is found by type
+    /// through an `io::Error` (whose `source()` skips the wrapped error) at any depth; every
+    /// other TLS or I/O error is an ordinary network failure.
+    #[test]
+    fn fr_cli_021_certificate_failure_is_found_through_the_chain() {
+        use rustls::CertificateError;
+        let tls = |e: rustls::Error| std::io::Error::new(std::io::ErrorKind::InvalidData, e);
+        let unknown_issuer = || {
+            Wrapper(Box::new(Wrapper(Box::new(tls(
+                rustls::Error::InvalidCertificate(CertificateError::UnknownIssuer),
+            )))))
+        };
+        assert!(
+            std::error::Error::source(&tls(rustls::Error::InvalidCertificate(
+                CertificateError::Expired
+            )))
+            .is_none(),
+            "io::Error::source() skips the wrapped error, so get_ref is needed"
+        );
+        assert!(is_certificate_failure(&unknown_issuer()));
+        assert!(is_certificate_failure(&tls(
+            rustls::Error::InvalidCertificate(CertificateError::NotValidForName)
+        )));
+        assert!(is_certificate_failure(&rustls::Error::InvalidCertificate(
+            CertificateError::BadSignature
+        )));
+        for other in [
+            Wrapper(Box::new(tls(rustls::Error::DecryptError))),
+            Wrapper(Box::new(std::io::Error::from(
+                std::io::ErrorKind::ConnectionRefused,
+            ))),
+            Wrapper(Box::new(std::io::Error::other("certificate verify failed"))),
+        ] {
+            assert!(!is_certificate_failure(&other), "{other:?}");
+        }
+        assert!(CERTIFICATE_DETAIL.contains("could not be verified"));
+        assert!(CERTIFICATE_DETAIL.contains("Private CA in planner --help"));
+    }
 
     #[test]
     fn https_is_accepted_on_any_host() {

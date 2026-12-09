@@ -35,14 +35,15 @@ use std::time::{Duration, Instant};
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::BoardSummary;
 use planner_business_contracts::dto::{
-    CardMoveInput, MemberPatch, NewBoardInput, NewMemberInput, NewSprintInput, NewTagInput,
-    NewWorkItemInput, PageInput, WorkItemListInput,
+    CardMoveInput, MemberPatch, NewBoardInput, NewMemberInput, NewReleaseInput, NewSprintInput,
+    NewTagInput, NewWorkItemInput, PageInput, WorkItemListInput, WorkItemPatch,
 };
-use planner_business_contracts::error::{BusinessError, ErrorKind};
+use planner_business_contracts::error::{BusinessError, ErrorExtension, ErrorKind};
 use planner_business_contracts::services::access::IAccessService;
 use planner_business_contracts::services::boards::IBoardService;
 use planner_business_contracts::services::identity::IIdentityService;
 use planner_business_contracts::services::registry::IServices;
+use planner_business_contracts::services::releases::IReleaseService;
 use planner_business_contracts::services::sprints::ISprintService;
 use planner_business_contracts::services::tags::ITagService;
 use planner_business_contracts::services::work_items::IWorkItemService;
@@ -325,7 +326,8 @@ async fn last_admin_demotion_race() {
 }
 
 /// FR-SPR-008 / BR-SPR-001: two planned Sprints activated concurrently: one becomes active, the
-/// other is refused with `SPR_ALREADY_ACTIVE` and stays planned.
+/// other is refused with `SPR_ALREADY_ACTIVE` carrying the active one's id as `active_sprint`
+/// and stays planned (testing.md Concurrency; TOQ-055).
 #[tokio::test(flavor = "multi_thread")]
 async fn second_active_sprint_race() {
     let world = World::start().await;
@@ -370,6 +372,16 @@ async fn second_active_sprint_race() {
         } else {
             (ids[1], ids[0])
         };
+        // FR-SPR-008 (TOQ-055): the refusal comes from the locking read, naming the winner,
+        // never from the constraint safety net (which carries no `active_sprint`).
+        let refused = if a.is_ok() { &b } else { &a };
+        let refused = refused.as_ref().expect_err("one refused");
+        assert_eq!(
+            refused.extension(),
+            Some(&ErrorExtension::ActiveSprint(u32::from(active))),
+            "#{i}: {}",
+            refused.detail()
+        );
         let caller = &world.owner_caller;
         let state = |id| async move {
             sprints
@@ -387,6 +399,182 @@ async fn second_active_sprint_race() {
             .unwrap_or_else(|e| panic!("#{i}: close: {}", e.detail()));
     }
     tally.report("second_active_sprint", counts.finish());
+    world.server.stop().await;
+}
+
+/// A refused deletion names the Work Item assigned meanwhile as `assigned_items`.
+fn names_assigned<T>(deleted: &Result<T, BusinessError>, task: u32, i: u32) {
+    if let Err(refused) = deleted {
+        assert_eq!(
+            refused.extension(),
+            Some(&ErrorExtension::AssignedItems(vec![task])),
+            "#{i}: {}",
+            refused.detail()
+        );
+    }
+}
+
+/// FR-SPR-021 / FR-REL-016: the deletion of a Sprint (Release) raced with the assignment of a
+/// Work Item to it: either the deletion succeeds and the assignment is refused
+/// `REFERENCE_NOT_FOUND`, or the deletion is refused with `assigned_items` naming the Work Item
+/// (testing.md Concurrency; data-integrity-and-concurrency.md, Rule enforcement).
+#[tokio::test(flavor = "multi_thread")]
+async fn sprint_and_release_deletion_vs_assignment_race() {
+    let world = World::start().await;
+    let services = world.server.services();
+    let (sprints, releases, work_items) = (
+        services.sprints(),
+        services.releases(),
+        services.work_items(),
+    );
+    let caller = &world.owner_caller;
+    let counts = Counts::start();
+    let mut tally = Tally::default();
+    for i in 0..N {
+        let sprint = sprints
+            .create_sprint(
+                caller,
+                P,
+                &NewSprintInput {
+                    name: Some(format!("d{i}")),
+                    goal: None,
+                    startdt: Some("2027-01-04".to_owned()),
+                    enddt: Some("2027-01-15".to_owned()),
+                },
+            )
+            .await
+            .expect("create sprint")
+            .sprint
+            .id
+            .get();
+        let release = releases
+            .create_release(
+                caller,
+                P,
+                &NewReleaseInput {
+                    name: Some(format!("d{i}")),
+                    desc: None,
+                    plandt: None,
+                    releaseddt: None,
+                },
+            )
+            .await
+            .expect("create release")
+            .release
+            .id
+            .get();
+        let task = world.task(&format!("assign-{i}")).await;
+        let to_sprint = WorkItemPatch {
+            sprint: Some(Some(sprint)),
+            ..WorkItemPatch::default()
+        };
+        let (deleted, assigned) = race(
+            i,
+            sprints.delete_sprint(caller, P, sprint),
+            work_items.update_work_item(caller, P, task, &to_sprint),
+        )
+        .await;
+        assert_no_failure("delete the Sprint", &deleted);
+        assert_no_failure("assign to the Sprint", &assigned);
+        let pair = (outcome(&deleted), outcome(&assigned));
+        assert_one_of(
+            "sprint deletion vs assignment",
+            i,
+            pair,
+            &[("ok", "REFERENCE_NOT_FOUND"), ("SPR_HAS_ITEMS", "ok")],
+        );
+        tally.add(pair.0, pair.1);
+        names_assigned(&deleted, task, i);
+        let to_release = WorkItemPatch {
+            release: Some(Some(release)),
+            ..WorkItemPatch::default()
+        };
+        let (deleted, assigned) = race(
+            i,
+            releases.delete_release(caller, P, release),
+            work_items.update_work_item(caller, P, task, &to_release),
+        )
+        .await;
+        assert_no_failure("delete the Release", &deleted);
+        assert_no_failure("assign to the Release", &assigned);
+        let pair = (outcome(&deleted), outcome(&assigned));
+        assert_one_of(
+            "release deletion vs assignment",
+            i,
+            pair,
+            &[("ok", "REFERENCE_NOT_FOUND"), ("REL_HAS_ITEMS", "ok")],
+        );
+        tally.add(pair.0, pair.1);
+        names_assigned(&deleted, task, i);
+    }
+    tally.report("deletion_vs_assignment", counts.finish());
+    world.server.stop().await;
+}
+
+/// FR-ACC-025: two concurrent adds of one user to the project, with different roles: one
+/// succeeds, the other is refused `ACC_ALREADY_MEMBER` naming the first's role as
+/// `current_role`, which the user then holds (testing.md Concurrency).
+#[tokio::test(flavor = "multi_thread")]
+async fn two_adds_of_one_user_race() {
+    let world = World::start().await;
+    let access = world.server.services().access();
+    let counts = Counts::start();
+    let mut tally = Tally::default();
+    let input = |user: u32, role: &str| NewMemberInput {
+        user: Some(user),
+        role: Some(role.to_owned()),
+    };
+    for i in 0..N {
+        let user = world.server.user(&format!("joiner-{i}")).await;
+        let (as_viewer, as_member) = (input(user, "viewer"), input(user, "member"));
+        let (a, b) = race(
+            i,
+            access.add_member(&world.owner_caller, P, &as_viewer),
+            access.add_member(&world.owner_caller, P, &as_member),
+        )
+        .await;
+        assert_no_failure("add as viewer", &a);
+        assert_no_failure("add as member", &b);
+        let pair = (outcome(&a), outcome(&b));
+        assert_one_of(
+            "two adds of one user",
+            i,
+            pair,
+            &[("ok", "ACC_ALREADY_MEMBER"), ("ACC_ALREADY_MEMBER", "ok")],
+        );
+        tally.add(pair.0, pair.1);
+        let (held, refused) = match (&a, &b) {
+            (Ok(_), Err(refused)) => (Role::Viewer, refused),
+            (Err(refused), Ok(_)) => (Role::Member, refused),
+            _ => unreachable!("checked above"),
+        };
+        assert_eq!(
+            refused.extension(),
+            Some(&ErrorExtension::CurrentRole(held)),
+            "#{i}: {}",
+            refused.detail()
+        );
+        let members = access
+            .list_members(
+                &world.owner_caller,
+                P,
+                &PageInput {
+                    after: None,
+                    limit: Some(200),
+                    order: None,
+                },
+            )
+            .await
+            .expect("list members");
+        let roles: Vec<Role> = members
+            .items
+            .iter()
+            .filter(|m| m.user.id.get() == user)
+            .map(|m| m.role)
+            .collect();
+        assert_eq!(roles, [held], "#{i}: one role, the first's");
+    }
+    tally.report("two_adds_of_one_user", counts.finish());
     world.server.stop().await;
 }
 
@@ -622,8 +810,8 @@ async fn card_append_in_one_column_race() {
 }
 
 /// UC-KBN-001: one card moved from `open` to two different columns concurrently: one move
-/// succeeds, the other finds the card gone from `open` (`NOT_FOUND`); the cards match the
-/// Work Item's tags.
+/// succeeds, the other finds the card gone from `open` (`VALIDATION_FAILED`, `NOT_IN_COLUMN` on
+/// `from`, FR-KBN-031, W19); the cards match the Work Item's tags.
 #[tokio::test(flavor = "multi_thread")]
 async fn two_card_moves_race() {
     let world = World::start().await;
@@ -659,8 +847,20 @@ async fn two_card_moves_race() {
             "two card moves",
             i,
             pair,
-            &[("ok", "NOT_FOUND"), ("NOT_FOUND", "ok")],
+            &[("ok", "VALIDATION_FAILED"), ("VALIDATION_FAILED", "ok")],
         );
+        let refused = if a.is_ok() { &b } else { &a };
+        let refused = refused.as_ref().expect_err("one refused");
+        assert_eq!(refused.errors().len(), 1, "#{i}: {refused}");
+        assert_eq!(
+            (
+                refused.errors()[0].field.as_ref(),
+                refused.errors()[0].requirement
+            ),
+            ("from", "FR-KBN-031"),
+            "#{i}"
+        );
+        assert_eq!(refused.errors()[0].work_items, Some(vec![wiid]), "#{i}");
         tally.add(pair.0, pair.1);
         let violations = world.card_violations(&direct).await;
         assert!(violations.is_empty(), "#{i}: {violations:#?}");
@@ -728,9 +928,9 @@ async fn tag_apply_and_remove_race() {
 }
 
 /// Permission check in writes (FR-AUTH-008, NFR-SEC-001): a member's role removed while the
-/// member writes with a token: the write succeeds (it came first) or is refused
-/// with `NOT_FOUND` (the removal came first: without a role the caller cannot read the
-/// project, web-api.md Status mapping); the removal always succeeds.
+/// member writes with a token: the write succeeds (it came first) or is refused with
+/// `FORBIDDEN` naming no role and `member` (the removal came first: FR-ACC-024, W18); the
+/// removal always succeeds.
 #[tokio::test(flavor = "multi_thread")]
 async fn role_removal_vs_write_race() {
     let world = World::start().await;
@@ -755,8 +955,18 @@ async fn role_removal_vs_write_race() {
             "role removal vs write",
             i,
             pair,
-            &[("ok", "ok"), ("ok", "NOT_FOUND")],
+            &[("ok", "ok"), ("ok", "FORBIDDEN")],
         );
+        if let Err(refused) = &b {
+            assert_eq!(
+                refused.extension(),
+                Some(&ErrorExtension::RoleRefusal {
+                    caller_role: None,
+                    required_role: planner_domain::enums::Role::Member,
+                }),
+                "#{i}: {refused}"
+            );
+        }
         tally.add(pair.0, pair.1);
         world.add_member(member, "member").await;
     }

@@ -247,19 +247,80 @@ pub fn map_data_error(error: DataError, table: Option<Table>) -> BusinessError {
 }
 
 /// The refusal of a mapped constraint violation (409, or 422 for `REFERENCE_NOT_FOUND` by
-/// code, LA33).
+/// code, LA33), with the `detail` of its code (W16, FR-PLT-010).
 fn constraint_refusal(mapped: Mapped) -> BusinessError {
-    let detail = match mapped.code {
-        Code::Duplicate => "A row with the same key already exists.",
-        Code::InUse => "The row is still referenced.",
-        Code::ReferenceNotFound => "A referenced row does not exist.",
-        _ => "The change conflicts with an existing row.",
+    let detail = constraint_detail(mapped.code).unwrap_or_else(|| {
+        // Every code the generated mapping returns has a text; a code without one is a defect
+        // of this table, reported without hiding the code from the caller.
+        tracing::error!(code = %mapped.code, "constraint code without a detail (W16)");
+        "The change conflicts with an existing row."
+    });
+    // A service locking read precedes the write of each of these codes, so the constraint path
+    // is unreachable while it holds; reached, it is a defect, logged at ERROR, and the refusal
+    // carries no extension member (web-api.md Constraint refusal details).
+    let safety_net = match mapped.code {
+        Code::SprAlreadyActive => Some(
+            "uq_sprints_one_active refused an activation the locking read let through (FR-SPR-008)",
+        ),
+        Code::SprHasItems => Some(
+            "fk_work_items_sprint refused a Sprint deletion the locking read let through (FR-SPR-021)",
+        ),
+        Code::RelHasItems => Some(
+            "fk_work_items_release refused a Release deletion the locking read let through (FR-REL-016)",
+        ),
+        Code::AccAlreadyMember => {
+            Some("uq_project_roles refused an add the locking read let through (FR-ACC-025)")
+        }
+        _ => None,
     };
+    if let Some(defect) = safety_net {
+        tracing::error!(code = %mapped.code, "{defect}");
+    }
     let error = BusinessError::new(ErrorKind::Conflict, mapped.code, detail);
     match mapped.requirement {
         Some(requirement) => error.with_requirement(requirement),
         None => error,
     }
+}
+
+/// The `detail` of a refusal mapped from a constraint violation, by its `code` (web-api.md
+/// Constraint refusal details; W16, FR-PLT-010): one text per code, so refusals for different
+/// rules are told apart; `KBN_DUPLICATE_COLUMN` has the text of its service refusal. `None` for
+/// a code the constraint mapping never returns.
+#[must_use]
+pub const fn constraint_detail(code: Code) -> Option<&'static str> {
+    Some(match code {
+        Code::AccAlreadyMember => "The user already holds a role in this project.",
+        Code::SprAlreadyActive => {
+            "Another Sprint of this project is already active; close it before activating this one."
+        }
+        Code::SprNameTaken => {
+            "Another Sprint of this project already has this name (letter case and accents are \
+             ignored)."
+        }
+        Code::SprHasItems => {
+            "Work Items are assigned to this Sprint, so it cannot be deleted; unassign them first."
+        }
+        Code::RelNameTaken => {
+            "Another Release of this project already has this name (letter case and accents are \
+             ignored)."
+        }
+        Code::RelHasItems => {
+            "Work Items are assigned to this Release, so it cannot be deleted; unassign them first."
+        }
+        Code::WiLinkExists => "The Issue already blocks this Work Item.",
+        Code::TagDuplicate => "Another tag of this project already has this name and value.",
+        Code::TagAlreadyApplied => "The Work Item already has this tag.",
+        Code::KbnNameTaken => {
+            "Another board of this project already has this name (letter case and accents are \
+             ignored)."
+        }
+        Code::KbnDuplicateColumn => "The board already has a column for that tag.",
+        Code::Duplicate => "A row with the same key already exists.",
+        Code::InUse => "The row is still referenced.",
+        Code::ReferenceNotFound => "A referenced row does not exist.",
+        _ => return None,
+    })
 }
 
 /// A constraint violation the mapping does not know: a defect.

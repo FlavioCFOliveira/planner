@@ -19,7 +19,7 @@ use crate::config::{ConfigStore, DeviceId, NewLoginTokens, PendingLogin, Secret,
 use crate::exit::Exit;
 use crate::login::{self, AuthorizeParams, CLIENT_ID, Callback, Event, Outcome, TokenKind};
 use crate::output::{self, CliError, CredentialKind, ErrorCode};
-use crate::schema::Meta;
+use crate::schema::{Meta, Sends};
 use crate::utc;
 
 /// `planner auth <verb>`.
@@ -36,6 +36,7 @@ pub enum AuthCommand {
     /// invocation within 10 minutes; the first invocation then ends with success too. On
     /// success prints `{"logged_in":true,...}` on stdout. Never started automatically by other
     /// commands.
+    #[command(after_help = private_ca!())]
     Login(LoginArgs),
     /// Create a setup token for automation (CI): shown once, never stored; waits up to 10 min.
     ///
@@ -48,12 +49,27 @@ pub enum AuthCommand {
     /// Revoke and remove the stored login token; prints {"revoked": true|false}, exit 0.
     ///
     /// The stored credentials are removed even when the server cannot be reached or refuses;
-    /// `revoked` says whether the server revoked the token. `PLANNER_TOKEN` is not affected.
+    /// `revoked` says whether the server revoked the token. It acts only on the login token
+    /// stored on this device: with `PLANNER_TOKEN` set, it still revokes and removes that stored
+    /// login token, and the setup token in `PLANNER_TOKEN` is neither revoked nor affected
+    /// (FR-AUTH-042).
     Logout,
-    /// Show server, DEVICE-ID, user and token expiries; exit 0 even when not logged in.
+    /// Who am I: server, DEVICE-ID, user and token expiries; exit 0 when not logged in, except
+    /// `PLANNER_TOKEN` set without `PLANNER_DEVICE_ID` (exit 8).
     ///
-    /// Without a usable token prints `{"logged_in": false, ...}`; when a token exists but
-    /// cannot be used, `reason` gives the server's code and `run` the command to run.
+    /// Without a usable token prints `{"logged_in": false, ...}`, exit 0; when a token exists
+    /// but cannot be used, `reason` gives the code and `run` the command to run. A
+    /// `PLANNER_TOKEN` that is not a well-formed setup token (`plnr_st_` followed by 43
+    /// characters) is reported without sending anything: `reason` `TOKEN_INVALID` and `fix`
+    /// saying how to correct `PLANNER_TOKEN`. A well-formed setup token the server refuses is
+    /// reported with the server's code as `reason` (for example `TOKEN_INVALID` for a token it
+    /// does not know, `TOKEN_REVOKED`, `TOKEN_EXPIRED`) and no `fix`: run `planner auth
+    /// setup-token` for a new one. A setup token whose `PLANNER_DEVICE_ID` is malformed
+    /// (`reason` `DEVICE_ID_INVALID`, nothing sent) or is not the token's (`reason`
+    /// `DEVICE_MISMATCH`) is reported the same way, with `device_id` the value given and `fix`
+    /// saying how to correct `PLANNER_DEVICE_ID` (FR-AUTH-064). The one exception to exit 0
+    /// for a credential that cannot be used: `PLANNER_TOKEN` set while `PLANNER_DEVICE_ID` is
+    /// not set fails with `DEVICE_ID_MISSING`, exit 8, whose detail says how to set it.
     Status,
 }
 
@@ -65,11 +81,20 @@ pub struct LoginArgs {
     code: Option<String>,
 }
 
-/// The output and codes of each verb (`planner schema`).
+/// The output and codes of each verb (`planner schema`). The `auth` commands declare their
+/// complete code lists, the traits `every command` and `config` aside (cli.md, Command codes):
+/// their credential handling differs from the other commands'. `login` and `setup-token`: the
+/// code exchange refusals, the login steps, the server URL checks, the transport and a failure
+/// response of the token endpoint (a form body); `logout` none, as it prints {"revoked": …}
+/// whatever the server does; `status` reports every credential refusal, a malformed
+/// `PLANNER_DEVICE_ID` included, in its exit-0 output, and fails only without `PLANNER_DEVICE_ID`
+/// beside `PLANNER_TOKEN`, on the server URL checks, the transport and a failure response of a
+/// refresh or of `GET /api/v1/me` that is not an authentication refusal.
 pub const META: &[Meta] = &[
     Meta {
         verb: "login",
         output: "LoginResult",
+        sends: Sends::Own,
         codes: &[
             "INVALID_REQUEST",
             "AUTH_CLIENT_INVALID",
@@ -84,11 +109,24 @@ pub const META: &[Meta] = &[
             "LOGIN_CODE_MALFORMED",
             "LOGIN_STATE_MISMATCH",
             "LOGIN_NOT_PENDING",
+            "SERVER_URL_MISSING",
+            "INSECURE_URL",
+            "NETWORK",
+            "HTTPS_REQUIRED",
+            "RATE_LIMITED",
+            "PROCESSING_TIMEOUT",
+            "RETRY_EXHAUSTED",
+            "POOL_EXHAUSTED",
+            "INTERNAL",
+            "PAYLOAD_TOO_LARGE",
+            "REQUEST_TIMEOUT",
         ],
+        field_codes: &[],
     },
     Meta {
         verb: "setup-token",
         output: "SetupTokenResult",
+        sends: Sends::Own,
         codes: &[
             "INVALID_REQUEST",
             "AUTH_CLIENT_INVALID",
@@ -101,17 +139,46 @@ pub const META: &[Meta] = &[
             "LOGIN_REQUEST_INVALID",
             "LOGIN_CODE_MALFORMED",
             "LOGIN_STATE_MISMATCH",
+            "SERVER_URL_MISSING",
+            "INSECURE_URL",
+            "NETWORK",
+            "HTTPS_REQUIRED",
+            "RATE_LIMITED",
+            "PROCESSING_TIMEOUT",
+            "RETRY_EXHAUSTED",
+            "POOL_EXHAUSTED",
+            "INTERNAL",
+            "PAYLOAD_TOO_LARGE",
+            "REQUEST_TIMEOUT",
         ],
+        field_codes: &[],
     },
     Meta {
         verb: "logout",
         output: "LogoutResult",
+        sends: Sends::Own,
         codes: &[],
+        field_codes: &[],
     },
     Meta {
         verb: "status",
         output: "AuthStatus",
-        codes: &[],
+        sends: Sends::Own,
+        codes: &[
+            "DEVICE_ID_MISSING",
+            "SERVER_URL_MISSING",
+            "INSECURE_URL",
+            "NETWORK",
+            "HTTPS_REQUIRED",
+            "RATE_LIMITED",
+            "PROCESSING_TIMEOUT",
+            "RETRY_EXHAUSTED",
+            "POOL_EXHAUSTED",
+            "INTERNAL",
+            "PAYLOAD_TOO_LARGE",
+            "REQUEST_TIMEOUT",
+        ],
+        field_codes: &[],
     },
 ];
 
@@ -452,7 +519,7 @@ fn consumed(store: &ConfigStore, state: &str, device_id: &DeviceId) -> Result<Ex
     }
     Err(CliError::new(
         ErrorCode::LoginSuperseded,
-        "another `planner auth login` replaced this pending login; complete that one instead",
+        "another planner auth login replaced this pending login; complete that one instead",
     ))
 }
 
@@ -537,7 +604,7 @@ fn login_with_code(ctx: &Context, value: &str) -> Result<Exit, CliError> {
             CliError::new(
                 ErrorCode::LoginNotPending,
                 "no pending login on this device, or it is 10 minutes old or more; run \
-                 `planner auth login` first",
+                 planner auth login first",
             )
         })?;
     let code = login::parse_code_value(value, &pending.state)?;
@@ -606,11 +673,28 @@ fn status(ctx: &Context) -> Result<Exit, CliError> {
     let report = StatusReport {
         server_url: ctx.server_url.as_deref(),
     };
-    match ctx.credential()? {
-        Credential::None => report.not_logged_in(&ctx.device_id),
-        Credential::NotSetupToken { device_id } => {
-            report.unusable(&device_id, CredentialKind::SetupToken, "TOKEN_INVALID")
+    let credential = match ctx.status_credential()? {
+        Ok(credential) => credential,
+        // A malformed PLANNER_DEVICE_ID beside PLANNER_TOKEN: reported, no request sent
+        // (FR-AUTH-064, OQ-118).
+        Err(device_id) => {
+            return report.unusable(
+                &device_id,
+                CredentialKind::SetupToken,
+                "DEVICE_ID_INVALID",
+                Some(DEVICE_ID_FIX),
+            );
         }
+    };
+    match credential {
+        Credential::None => report.not_logged_in(&ctx.device_id),
+        // Checked here, nothing sent: not the server's TOKEN_INVALID, which has no fix.
+        Credential::NotSetupToken { device_id } => report.unusable(
+            device_id.as_str(),
+            CredentialKind::SetupToken,
+            "TOKEN_INVALID",
+            Some(TOKEN_FIX),
+        ),
         Credential::Setup { token, device_id } => {
             let api = ctx.api()?;
             let response = api.send(
@@ -666,13 +750,37 @@ fn status_refresh(
             )
         }),
         Refresh::Refused { error, .. } => report
-            .unusable(&ctx.device_id, CredentialKind::Login, error.reason())
+            .unusable(
+                ctx.device_id.as_str(),
+                CredentialKind::Login,
+                error.reason(),
+                None,
+            )
             .map(Err),
         Refresh::Other(response) => {
             output::emit_api_response(response.status, &response.body).map(Err)
         }
         Refresh::LoggedOut => report.not_logged_in(&ctx.device_id).map(Err),
     }
+}
+
+/// The `fix` of `auth status` for a setup token whose `DEVICE-ID` is malformed or not the
+/// token's (cli.md, `auth status`; FR-AUTH-064): the sentence that also ends the `detail` of
+/// `DEVICE_ID_MISSING` and `DEVICE_ID_INVALID`.
+const DEVICE_ID_FIX: &str = output::DEVICE_ID_FIX_HINT;
+
+/// The `fix` of `auth status` for a `PLANNER_TOKEN` that is not a setup token (`TOKEN_INVALID`,
+/// FR-AUTH-045; cli.md, `auth status`).
+const TOKEN_FIX: &str = "Set PLANNER_TOKEN to the setup token that planner auth setup-token \
+                         printed (plnr_st_ followed by 43 characters), or run planner auth \
+                         setup-token for a new token.";
+
+/// The `fix` of `auth status` for a 401 of `GET /api/v1/me` with code `reason` (cli.md, `auth
+/// status`): only a setup token's `DEVICE_MISMATCH` has one, the agent correcting
+/// `PLANNER_DEVICE_ID`; a token the server refuses (its `TOKEN_INVALID` included, for a
+/// well-formed token it does not know) needs a new token, which `run` names.
+fn server_refusal_fix(kind: CredentialKind, reason: &str) -> Option<&'static str> {
+    (kind == CredentialKind::SetupToken && reason == "DEVICE_MISMATCH").then_some(DEVICE_ID_FIX)
 }
 
 /// The outputs of `auth status`.
@@ -694,26 +802,40 @@ impl StatusReport<'_> {
         })
     }
 
-    /// A credential that cannot be used: `kind`, the server's `reason` and the command to
-    /// `run`.
+    /// A credential that cannot be used: `kind`, the `reason` and the command to `run`, and
+    /// `fix` when given; `device_id` is the one sent, or the malformed one given.
     fn unusable(
         &self,
-        device_id: &DeviceId,
+        device_id: &str,
         kind: CredentialKind,
         reason: &str,
+        fix: Option<&str>,
     ) -> Result<Exit, CliError> {
-        output::print_json(&self.unusable_value(device_id, kind, reason))
+        output::print_json(&self.unusable_value(device_id, kind, reason, fix))
     }
 
-    fn unusable_value(&self, device_id: &DeviceId, kind: CredentialKind, reason: &str) -> Value {
-        json!({
+    /// The object of [`StatusReport::unusable`]. Only a `PLANNER_TOKEN` that is not a setup
+    /// token (checked by the CLI) and a setup token whose `DEVICE-ID` is malformed or not the
+    /// token's carry `fix` (cli.md, `auth status`); the callers pass it for those cases only.
+    fn unusable_value(
+        &self,
+        device_id: &str,
+        kind: CredentialKind,
+        reason: &str,
+        fix: Option<&str>,
+    ) -> Value {
+        let mut value = json!({
             "logged_in": false,
             "server_url": self.server_url,
-            "device_id": device_id.as_str(),
+            "device_id": device_id,
             "kind": kind.as_str(),
             "reason": reason,
             "run": kind.command(),
-        })
+        });
+        if let (Some(fix), Value::Object(members)) = (fix, &mut value) {
+            members.insert("fix".to_owned(), json!(fix));
+        }
+        value
     }
 
     /// A usable credential, from the body of `GET /api/v1/me`.
@@ -751,7 +873,8 @@ impl StatusReport<'_> {
         if response.status == 401
             && let Some(reason) = problem_code(&response.body)
         {
-            return self.unusable(device_id, kind, &reason);
+            let fix = server_refusal_fix(kind, &reason);
+            return self.unusable(device_id.as_str(), kind, &reason, fix);
         }
         if Exit::from_http(response.status) != Exit::Success {
             return output::emit_api_response(response.status, &response.body);
@@ -873,7 +996,12 @@ mod tests {
             server_url: Some("https://p.example.org"),
         };
         assert_eq!(
-            report.unusable_value(&device(), CredentialKind::Login, "REFRESH_EXPIRED"),
+            report.unusable_value(
+                device().as_str(),
+                CredentialKind::Login,
+                "REFRESH_EXPIRED",
+                None
+            ),
             json!({
                 "logged_in": false,
                 "server_url": "https://p.example.org",
@@ -883,9 +1011,89 @@ mod tests {
                 "run": "planner auth login",
             })
         );
-        let setup = report.unusable_value(&device(), CredentialKind::SetupToken, "TOKEN_REVOKED");
+        let setup = report.unusable_value(
+            device().as_str(),
+            CredentialKind::SetupToken,
+            "TOKEN_REVOKED",
+            server_refusal_fix(CredentialKind::SetupToken, "TOKEN_REVOKED"),
+        );
         assert_eq!(setup["run"], "planner auth setup-token");
         assert_eq!(setup["kind"], "setup-token");
+        assert!(setup.get("fix").is_none());
+    }
+
+    /// FR-AUTH-064 (OQ-118): a setup token whose `DEVICE-ID` is malformed or not the token's is
+    /// reported with the value given, the reason that names the case, the command and `fix`.
+    #[test]
+    fn status_object_of_a_bad_setup_device_id() {
+        let report = StatusReport {
+            server_url: Some("https://p.example.org"),
+        };
+        let short = "A".repeat(23);
+        assert_eq!(
+            report.unusable_value(
+                &short,
+                CredentialKind::SetupToken,
+                "DEVICE_ID_INVALID",
+                Some(DEVICE_ID_FIX)
+            ),
+            json!({
+                "logged_in": false,
+                "server_url": "https://p.example.org",
+                "device_id": short,
+                "kind": "setup-token",
+                "reason": "DEVICE_ID_INVALID",
+                "run": "planner auth setup-token",
+                "fix": "Set PLANNER_DEVICE_ID to the device_id that planner auth setup-token \
+                        printed with this token, or run planner auth setup-token for a new token.",
+            })
+        );
+        assert_eq!(
+            server_refusal_fix(CredentialKind::SetupToken, "DEVICE_MISMATCH"),
+            Some(DEVICE_ID_FIX)
+        );
+        // A login token's device mismatch is a refused refresh: no fix (only the setup-token
+        // rows carry one).
+        assert_eq!(
+            server_refusal_fix(CredentialKind::Login, "DEVICE_MISMATCH"),
+            None
+        );
+    }
+
+    /// FR-AUTH-064, cli.md `auth status`: a `PLANNER_TOKEN` that is not a setup token is
+    /// reported with reason `TOKEN_INVALID`, the command and the `fix` of the specification.
+    #[test]
+    fn status_object_of_a_malformed_setup_token() {
+        let report = StatusReport { server_url: None };
+        assert_eq!(
+            report.unusable_value(
+                device().as_str(),
+                CredentialKind::SetupToken,
+                "TOKEN_INVALID",
+                Some(TOKEN_FIX)
+            ),
+            json!({
+                "logged_in": false,
+                "server_url": null,
+                "device_id": "AbCdEfGhIjKlMnOpQrStUv12",
+                "kind": "setup-token",
+                "reason": "TOKEN_INVALID",
+                "run": "planner auth setup-token",
+                "fix": "Set PLANNER_TOKEN to the setup token that planner auth setup-token \
+                        printed (plnr_st_ followed by 43 characters), or run planner auth \
+                        setup-token for a new token.",
+            })
+        );
+        // A well-formed setup token the server refuses as TOKEN_INVALID (unknown to it): the
+        // same reason, but no fix, since correcting the format cannot help.
+        assert_eq!(
+            server_refusal_fix(CredentialKind::SetupToken, "TOKEN_INVALID"),
+            None
+        );
+        assert_eq!(
+            server_refusal_fix(CredentialKind::Login, "TOKEN_INVALID"),
+            None
+        );
     }
 
     /// cli.md, `auth status`, Usable: from `GET /api/v1/me`; `refresh_expires` null for a

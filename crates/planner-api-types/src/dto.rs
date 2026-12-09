@@ -25,12 +25,13 @@ use serde::{Deserialize, Deserializer, Serialize};
 use crate::pagination::Page;
 
 /// Deserialises a `PATCH` member: present (value or `null`) is `Some(_)`; absent is the
-/// `#[serde(default)]` `None` (web-api.md Representation, Update).
+/// `#[serde(default)]` `None` (web-api.md Representation, Update). Also the members of a
+/// problem that are present on it with a value possibly `null` (web-api.md Errors).
 #[allow(
     clippy::option_option,
     reason = "PATCH: omitted is unchanged, null clears (web-api.md Representation)"
 )]
-fn present<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+pub(crate) fn present<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
 where
     D: Deserializer<'de>,
     T: Deserialize<'de>,
@@ -129,13 +130,25 @@ pub struct Member {
 /// `GET /projects/{p}/members`.
 pub type MemberListResponse = Page<Member>;
 
+/// The user of a membership operation: the user `id` (a JSON number) or the user's `email` (a
+/// JSON string), which the server resolves among the active users (web-api.md W17, Member
+/// designation; FR-CLI-018). Any other JSON type does not parse (400 `INVALID_REQUEST`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum MemberUser {
+    /// The user id (FR-IDN-026).
+    Id(u32),
+    /// The user's `email`, compared without regard to letter case (FR-CLI-018).
+    Email(String),
+}
+
 /// `POST /projects/{p}/members` (`user`, `role`) (FR-ACC-009, FR-ACC-018).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MemberCreateRequest {
-    /// The user id (FR-IDN-026).
+    /// The user: id or `email` (W17).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub user: Option<u32>,
+    pub user: Option<MemberUser>,
     /// `owner`, `member` or `viewer`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<String>,

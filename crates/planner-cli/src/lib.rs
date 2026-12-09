@@ -6,6 +6,17 @@
 //! tested with `cargo test -p planner-cli --lib` and the end-to-end tests can walk the parser
 //! ([`command`]). The library is not a public API: only the binary and the tests use it.
 
+/// The sentence that tells how to trust a server certificate issued by a private certificate
+/// authority (cli.md, Help content; FR-CLI-016, FR-CLI-017), as a literal for `concat!` and the
+/// clap attributes of `planner --help`, `config set-server --help` and `auth login --help`.
+macro_rules! private_ca {
+    () => {
+        "To trust a server certificate issued by a private certificate authority, set \
+         SSL_CERT_FILE to a PEM file holding that authority's certificate (or SSL_CERT_DIR to a \
+         directory of them); while either is set, the system certificate store is not used."
+    };
+}
+
 #[cfg(windows)]
 #[allow(unsafe_code)]
 mod acl_windows;
@@ -18,11 +29,61 @@ mod output;
 mod schema;
 mod utc;
 
-use clap::{ColorChoice, CommandFactory, Parser};
+use std::any::TypeId;
+
+use clap::{ColorChoice, CommandFactory, FromArgMatches, Parser};
 // Dependency edges of the crate graph (layered-architecture.md LA9), used from sprint 3 on.
 use planner_api_types as _;
 
 use crate::exit::Exit;
+
+/// The text after the top-level help (cli.md, Help content; C19, FR-CLI-016): exit codes,
+/// environment variables, files and the private-CA sentence.
+const AFTER_HELP: &str = concat!(
+    "Run `planner schema` for every command, argument, output shape and error code as one JSON \
+     document (`planner schema <group> [<subcommand>]` for one part). Log in once with \
+     `planner auth login`. Who am I: `planner auth status` shows the server, the DEVICE-ID, \
+     the logged-in user and the token's expiry.\n",
+    "\n",
+    "Exit codes:\n",
+    "  0  Success: 2xx\n",
+    "  2  Usage: invalid arguments, or the server refused the input (parse error; server URL \
+     that does not parse; 400, 413, 422, any other 4xx)\n",
+    "  3  Authentication: 401; no token configured; token endpoint invalid_grant or \
+     invalid_client; login refused, timed out or superseded\n",
+    "  4  Permission: 403\n",
+    "  5  Not found: 404 (IDN_NO_PHOTO included); a tag written form (name or name::value) that matches no tag (local NOT_FOUND)\n",
+    "  6  Business rule or conflict: 409\n",
+    "  7  Network or server: connection failure, timeout, 408, 429, 5xx, 1xx, 3xx, any other \
+     status\n",
+    "  8  Local failure: configuration unreadable or invalid, no server URL configured, file \
+     permissions too open or not settable, local I/O error\n",
+    "\n",
+    "Environment:\n",
+    "  PLANNER_SERVER_URL  Server URL; replaces the one saved by `planner config set-server`\n",
+    "  PLANNER_TOKEN  Setup token (plnr_st_...) used instead of the stored login token, which is \
+     then ignored and never refreshed; needs PLANNER_DEVICE_ID\n",
+    "  PLANNER_DEVICE_ID  The DEVICE-ID of the setup token in PLANNER_TOKEN; ignored without \
+     PLANNER_TOKEN\n",
+    "  SSL_CERT_FILE  PEM file of the trusted server certificate roots; replaces the system \
+     certificate store\n",
+    "  SSL_CERT_DIR  Directories of trusted server certificate roots; replaces the system \
+     certificate store\n",
+    "  HTTPS_PROXY, HTTP_PROXY, ALL_PROXY, NO_PROXY (or https_proxy, http_proxy, all_proxy, \
+     no_proxy)  Proxy for the requests, and the hosts reached without it\n",
+    "  XDG_CONFIG_HOME, HOME  Where the configuration directory is (see Files)\n",
+    "  DISPLAY, WAYLAND_DISPLAY, SSH_CONNECTION, SSH_TTY  `planner auth login` opens a browser \
+     only when DISPLAY or WAYLAND_DISPLAY is set and neither SSH_CONNECTION nor SSH_TTY is set\n",
+    "\n",
+    "Files:\n",
+    "  $XDG_CONFIG_HOME/planner/config.toml, else $HOME/.config/planner/config.toml: the server \
+     URL, this device's DEVICE-ID and the login token, readable by its owner only; \
+     config.lock beside it serialises writes\n",
+    "\n",
+    "Private CA:\n",
+    "  ",
+    private_ca!(),
+);
 
 /// planner CLI: JSON-only client of the planner WEB API, designed for AI agents.
 #[derive(Debug, Parser)]
@@ -30,8 +91,7 @@ use crate::exit::Exit;
     name = "planner",
     version,
     about,
-    after_help = "Run `planner schema` for every command, argument, output shape and error code \
-                  as one JSON document. Log in once with `planner auth login`.",
+    after_help = AFTER_HELP,
     color = ColorChoice::Never
 )]
 struct Cli {
@@ -43,16 +103,106 @@ struct Cli {
 /// `output`. Returns the exit code (cli.md, Exit codes).
 #[must_use]
 pub fn run() -> Exit {
-    let cli = match Cli::try_parse() {
+    let cli = match command()
+        .try_get_matches()
+        .and_then(|matches| Cli::from_arg_matches(&matches))
+    {
         Ok(cli) => cli,
-        Err(e) => return output::emit_clap_error(&e),
+        Err(e) => {
+            // The leading arguments name the help a usage failure points to (NFR-USE-003); a
+            // non-UTF-8 argument is only read here, lossily, never parsed this way.
+            let rest: Vec<String> = std::env::args_os()
+                .skip(1)
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect();
+            return output::emit_clap_error(&e, &rest, &command());
+        }
     };
     cmd::run(cli.command).unwrap_or_else(|e| output::emit_error(&e))
 }
 
 /// The clap definition of the command line, the one `run` parses and `planner schema`
-/// describes.
+/// describes, every numeric argument accepting a negative value as its value, so that its own
+/// parser names the range.
 #[must_use]
 pub fn command() -> clap::Command {
-    Cli::command()
+    repeatable_wi_usage(negative_numbers_are_values(Cli::command()))
+}
+
+/// `root` with the usage line of every command whose `--wi` is repeatable (`sprint`/`release`
+/// `assign`/`unassign`, `board reorder`) showing `--wi <ID>...` (NFR-USE-003): clap writes one
+/// `<ID>` for an option that takes one value per occurrence, which, followed by the positional
+/// `<ID>`, reads as one `--wi` taking two values. The line is clap's own, with only that
+/// change.
+fn repeatable_wi_usage(mut root: clap::Command) -> clap::Command {
+    let mut built = root.clone();
+    built.build();
+    let mut usages: Vec<(String, String, String)> = Vec::new();
+    for group in built.get_subcommands_mut() {
+        let group_name = group.get_name().to_owned();
+        for sub in group.get_subcommands_mut() {
+            let repeatable = sub.get_arguments().any(|arg| {
+                arg.get_long() == Some("wi") && matches!(arg.get_action(), clap::ArgAction::Append)
+            });
+            if repeatable {
+                let rendered = sub.render_usage().to_string();
+                let usage = rendered
+                    .strip_prefix("Usage: ")
+                    .unwrap_or(&rendered)
+                    .replacen("--wi <ID>", "--wi <ID>...", 1);
+                usages.push((group_name.clone(), sub.get_name().to_owned(), usage));
+            }
+        }
+    }
+    for (group, sub, usage) in usages {
+        root = root.mut_subcommand(group, |g| {
+            g.mut_subcommand(sub, |c| c.override_usage(usage))
+        });
+    }
+    root
+}
+
+/// Parses `planner <args…>` (`args` without the program name) as `run` does, for the tests.
+#[cfg(test)]
+fn try_parse_from<'a>(args: impl IntoIterator<Item = &'a str>) -> Result<Cli, clap::Error> {
+    command()
+        .try_get_matches_from(std::iter::once("planner").chain(args))
+        .and_then(|matches| Cli::from_arg_matches(&matches))
+}
+
+/// Whether `arg` takes a number (an id, a cursor, a page size) or is the paging cursor
+/// `--after`.
+fn takes_a_number(arg: &clap::Arg) -> bool {
+    let parser = arg.get_value_parser().type_id();
+    [
+        TypeId::of::<u16>(),
+        TypeId::of::<u32>(),
+        TypeId::of::<cmd::designators::PageLimit>(),
+    ]
+    .into_iter()
+    .any(|t| parser == t)
+        || arg.get_long() == Some("after")
+}
+
+/// `command` and its subcommands with `allow_negative_numbers` on every argument that takes a
+/// number, positional or option (NFR-USE-003): `--after -1` or `wi show -1` then reaches the
+/// argument's own parser, whose usage failure names the range and the command that lists the
+/// valid values, as for `--limit -1`, instead of clap's "unexpected argument '-1'".
+fn negative_numbers_are_values(mut command: clap::Command) -> clap::Command {
+    let numeric: Vec<clap::Id> = command
+        .get_arguments()
+        .filter(|arg| takes_a_number(arg))
+        .map(|arg| arg.get_id().clone())
+        .collect();
+    for id in numeric {
+        command = command.mut_arg(id, |arg| arg.allow_negative_numbers(true));
+    }
+    let subcommands: Vec<String> = command
+        .get_subcommands()
+        .map(|sub| sub.get_name().to_owned())
+        .collect();
+    for name in subcommands {
+        command = command.mut_subcommand(name, negative_numbers_are_values);
+    }
+    command
 }

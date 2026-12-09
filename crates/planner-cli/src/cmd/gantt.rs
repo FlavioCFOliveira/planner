@@ -7,7 +7,7 @@ use crate::cmd::Context;
 use crate::cmd::args::{FilterArgs, ProjectArg};
 use crate::exit::Exit;
 use crate::output::CliError;
-use crate::schema::Meta;
+use crate::schema::{Meta, Sends};
 
 /// `planner gantt <verb>`.
 #[derive(Debug, Subcommand)]
@@ -29,16 +29,22 @@ pub struct ShowArgs {
 pub const META: &[Meta] = &[Meta {
     verb: "show",
     output: "Gantt",
+    sends: Sends::Get,
     codes: &[],
+    field_codes: &[],
 }];
 
 /// Runs a `gantt` command.
 pub fn run(command: GanttCommand, ctx: &Context) -> Result<Exit, CliError> {
-    let request = match command {
+    ctx.call(&request(command))
+}
+
+/// The request of a `gantt` command.
+pub(super) fn request(command: GanttCommand) -> ApiRequest {
+    match command {
         GanttCommand::Show(a) => {
             a.filter
                 .apply(ApiRequest::get(&["projects", &a.project.project, "gantt"]))
         }
-    };
-    ctx.call(&request)
+    }
 }

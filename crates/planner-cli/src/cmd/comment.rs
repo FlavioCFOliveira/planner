@@ -8,9 +8,10 @@ use planner_api_types::dto::{CommentCreateRequest, CommentPatchRequest};
 use crate::client::ApiRequest;
 use crate::cmd::Context;
 use crate::cmd::args::{self, PageArgs, ProjectArg};
+use crate::cmd::designators;
 use crate::exit::Exit;
 use crate::output::CliError;
-use crate::schema::Meta;
+use crate::schema::{Meta, Sends};
 
 /// `planner comment <verb>`.
 #[derive(Debug, Subcommand)]
@@ -106,7 +107,7 @@ pub struct ListArgs {
     #[command(flatten)]
     project: ProjectArg,
     /// Work Item id.
-    #[arg(long, value_name = "ID")]
+    #[arg(long, value_name = "ID", value_parser = designators::work_item_id)]
     wi: u32,
     #[command(flatten)]
     page: PageArgs,
@@ -118,6 +119,7 @@ pub struct IdArgs {
     #[command(flatten)]
     project: ProjectArg,
     /// Comment id.
+    #[arg(value_parser = designators::comment_id)]
     id: u32,
 }
 
@@ -139,9 +141,9 @@ pub struct AddArgs {
     #[command(flatten)]
     project: ProjectArg,
     /// Work Item id.
-    #[arg(long, value_name = "ID")]
+    #[arg(long, value_name = "ID", value_parser = designators::work_item_id)]
     wi: u32,
-    /// Comment type.
+    /// Comment type, written in upper case exactly as listed (e.g. DECISION, FOLLOW-UP).
     #[arg(long, value_enum)]
     kind: Kind,
     #[command(flatten)]
@@ -155,6 +157,7 @@ pub struct EditArgs {
     #[command(flatten)]
     project: ProjectArg,
     /// Comment id.
+    #[arg(value_parser = designators::comment_id)]
     id: u32,
     #[command(flatten)]
     text: TextInput,
@@ -165,33 +168,48 @@ pub const META: &[Meta] = &[
     Meta {
         verb: "list",
         output: "Page<Comment>",
+        sends: Sends::Get,
         codes: &[],
+        field_codes: &[],
     },
     Meta {
         verb: "show",
         output: "Comment",
+        sends: Sends::Get,
         codes: &[],
+        field_codes: &[],
     },
     Meta {
         verb: "add",
         output: "Comment",
-        codes: &["ID_SPACE_EXHAUSTED"],
+        sends: Sends::WriteBody,
+        codes: &["ID_SPACE_EXHAUSTED", "VALIDATION_FAILED"],
+        field_codes: &["REQUIRED", "TOO_LONG"],
     },
     Meta {
         verb: "edit",
         output: "Comment",
-        codes: &[],
+        sends: Sends::WriteBody,
+        codes: &["VALIDATION_FAILED"],
+        field_codes: &["REQUIRED", "TOO_LONG"],
     },
     Meta {
         verb: "delete",
         output: "{}",
+        sends: Sends::Write,
         codes: &[],
+        field_codes: &[],
     },
 ];
 
 /// Runs a `comment` command.
 pub fn run(command: CommentCommand, ctx: &Context) -> Result<Exit, CliError> {
-    let request = match command {
+    ctx.call(&request(command)?)
+}
+
+/// The request of a `comment` command; a `--text-file` is read here.
+pub(super) fn request(command: CommentCommand) -> Result<ApiRequest, CliError> {
+    Ok(match command {
         CommentCommand::List(a) => a.page.apply(ApiRequest::get(&[
             "projects",
             &a.project.project,
@@ -221,8 +239,7 @@ pub fn run(command: CommentCommand, ctx: &Context) -> Result<Exit, CliError> {
             ApiRequest::patch(&comment(&a.project, a.id)).json(args::body(&body)?)
         }
         CommentCommand::Delete(a) => ApiRequest::delete(&comment(&a.project, a.id)),
-    };
-    ctx.call(&request)
+    })
 }
 
 /// `projects/{p}/comments/{id}`.

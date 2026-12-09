@@ -7,9 +7,10 @@ use planner_api_types::dto::{ReleaseCreateRequest, ReleasePatchRequest, ReleaseR
 use crate::client::ApiRequest;
 use crate::cmd::Context;
 use crate::cmd::args::{self, PageArgs, ProjectArg};
+use crate::cmd::designators;
 use crate::exit::Exit;
 use crate::output::CliError;
-use crate::schema::Meta;
+use crate::schema::{Meta, Sends};
 
 /// `planner release <verb>`.
 #[derive(Debug, Subcommand)]
@@ -23,23 +24,40 @@ pub enum ReleaseCommand {
     /// Change an unreleased Release's fields; omitted fields are unchanged.
     Update(UpdateArgs),
     /// Delete a Release that has no Work Items and is not released.
+    ///
+    /// Refused with `REL_HAS_ITEMS` while Work Items are assigned to it; the problem's
+    /// `assigned_items` lists their ids, open and closed, ascending (FR-REL-016). Unassign them
+    /// first with `planner release unassign <id> --project <p> --wi <id> ...`.
     Delete(IdArgs),
     /// Release a Release: set its release date; all its Work Items must be closed.
+    ///
+    /// Refused with `REL_OPEN_ITEMS` while a Work Item of the Release is open; the problem's
+    /// `open_items` lists the open ids, ascending (FR-REL-005). Close them, or move them first
+    /// to another Release with `planner release assign <other-id> --project <p> --wi <id> ...`
+    /// (or out of this one with `planner release unassign <this-id> --project <p> --wi <id>
+    /// ...`). Also refused with `REL_DATE_IN_FUTURE` for a date after today (UTC) and
+    /// `REL_FROZEN` for a Release already released.
     Release(ReleaseArgs),
-    /// Assign Work Items to this Release in one all-or-nothing operation (FR-REL-022,
-    /// FR-REL-024): each --wi leaves its current Release for this one under the rules of a
+    /// Assign Work Items to this Release, all-or-nothing; prints {changed, unchanged}.
+    ///
+    /// One all-or-nothing operation (FR-REL-022, FR-REL-024): each --wi leaves its current Release for this one under the rules of a
     /// single assignment (no Issue; neither this Release nor its current one released); one
     /// already in this Release is accepted unchanged. Prints {changed, unchanged}, the ids in
     /// request order. If any item fails, nothing changes and the 409 `REL_BULK_REFUSED` problem
     /// lists every failing item in failures: [{wiid, code, requirement}], code `REPEATED`,
-    /// `NOT_FOUND`, `REL_KIND_NOT_ALLOWED` or `REL_ASSIGNMENT_FROZEN`.
+    /// `NOT_FOUND`, `REL_KIND_NOT_ALLOWED` or `REL_ASSIGNMENT_FROZEN`; a `REL_ASSIGNMENT_FROZEN`
+    /// entry also gives `released_release`: the id of the item's current Release when that one
+    /// is released, null when this Release is the released one (FR-REL-015).
     Assign(BulkArgs),
-    /// Remove Work Items from this Release in one all-or-nothing operation (FR-REL-023,
-    /// FR-REL-024): each --wi must be in this Release, which must not be released; its release
+    /// Remove Work Items from this Release, all-or-nothing; prints {changed, unchanged}.
+    ///
+    /// One all-or-nothing operation (FR-REL-023, FR-REL-024): each --wi must be in this Release, which must not be released; its release
     /// becomes null. Prints {changed, unchanged}, the ids in request order (unchanged is empty:
     /// an item not in the Release fails). If any item fails, nothing changes and the 409
     /// `REL_BULK_REFUSED` problem lists every failing item in failures: [{wiid, code,
-    /// requirement}], code `REPEATED`, `NOT_FOUND`, `REL_NOT_ASSIGNED` or `REL_ASSIGNMENT_FROZEN`.
+    /// requirement}], code `REPEATED`, `NOT_FOUND`, `REL_NOT_ASSIGNED` or `REL_ASSIGNMENT_FROZEN`;
+    /// a `REL_ASSIGNMENT_FROZEN` entry also gives `released_release`, this Release's id
+    /// (FR-REL-015).
     Unassign(BulkArgs),
 }
 
@@ -58,6 +76,7 @@ pub struct IdArgs {
     #[command(flatten)]
     project: ProjectArg,
     /// Release id.
+    #[arg(value_parser = designators::release_id)]
     id: u16,
 }
 
@@ -67,10 +86,17 @@ pub struct BulkArgs {
     #[command(flatten)]
     project: ProjectArg,
     /// Release id.
+    #[arg(value_parser = designators::release_id)]
     id: u16,
-    /// Work Item id; repeat for each Work Item (at least one). Sent in the order given; an id
-    /// given twice fails as `REPEATED`.
-    #[arg(long = "wi", value_name = "ID", required = true)]
+    /// Work Item id; repeat --wi for each Work Item (at least one): --wi 39 --wi 31. Sent in the
+    /// order given as the API field `wiids`, the name a refusal gives it (errors[].field); an
+    /// id given twice fails as `REPEATED`.
+    #[arg(
+        long = "wi",
+        value_name = "ID",
+        required = true,
+        value_parser = designators::repeated_work_item_id
+    )]
     wis: Vec<u32>,
 }
 
@@ -96,6 +122,7 @@ pub struct UpdateArgs {
     #[command(flatten)]
     project: ProjectArg,
     /// Release id.
+    #[arg(value_parser = designators::release_id)]
     id: u16,
     /// New name.
     #[arg(long, value_name = "TEXT")]
@@ -120,6 +147,7 @@ pub struct ReleaseArgs {
     #[command(flatten)]
     project: ProjectArg,
     /// Release id.
+    #[arg(value_parser = designators::release_id)]
     id: u16,
     /// Release date, YYYY-MM-DD (UTC), not after today.
     #[arg(long, value_name = "DATE")]
@@ -131,42 +159,63 @@ pub const META: &[Meta] = &[
     Meta {
         verb: "list",
         output: "Page<Release>",
+        sends: Sends::Get,
         codes: &[],
+        field_codes: &[],
     },
     Meta {
         verb: "show",
         output: "Release",
+        sends: Sends::Get,
         codes: &[],
+        field_codes: &[],
     },
     Meta {
         verb: "create",
         output: "Release",
-        codes: &["REL_NAME_TAKEN", "ID_SPACE_EXHAUSTED"],
+        sends: Sends::WriteBody,
+        codes: &["REL_NAME_TAKEN", "ID_SPACE_EXHAUSTED", "VALIDATION_FAILED"],
+        field_codes: &["REQUIRED", "TOO_LONG", "MALFORMED"],
     },
     Meta {
         verb: "update",
         output: "Release",
-        codes: &["REL_NAME_TAKEN", "REL_FROZEN"],
+        sends: Sends::WriteBody,
+        codes: &["REL_NAME_TAKEN", "REL_FROZEN", "VALIDATION_FAILED"],
+        field_codes: &["REQUIRED", "TOO_LONG", "MALFORMED"],
     },
     Meta {
         verb: "delete",
         output: "{}",
+        sends: Sends::Write,
         codes: &["REL_HAS_ITEMS", "REL_DELETE_RELEASED"],
+        field_codes: &[],
     },
     Meta {
         verb: "release",
         output: "Release",
-        codes: &["REL_OPEN_ITEMS", "REL_DATE_IN_FUTURE", "REL_FROZEN"],
+        sends: Sends::WriteBody,
+        codes: &[
+            "REL_OPEN_ITEMS",
+            "REL_DATE_IN_FUTURE",
+            "REL_FROZEN",
+            "VALIDATION_FAILED",
+        ],
+        field_codes: &["REQUIRED", "MALFORMED"],
     },
     Meta {
         verb: "assign",
         output: "BulkAssignment",
+        sends: Sends::WriteBody,
         codes: &["REL_BULK_REFUSED"],
+        field_codes: &[],
     },
     Meta {
         verb: "unassign",
         output: "BulkAssignment",
+        sends: Sends::WriteBody,
         codes: &["REL_BULK_REFUSED"],
+        field_codes: &[],
     },
 ];
 
@@ -176,7 +225,7 @@ pub fn run(command: ReleaseCommand, ctx: &Context) -> Result<Exit, CliError> {
 }
 
 /// The request of a `release` command.
-fn request(command: ReleaseCommand) -> Result<ApiRequest, CliError> {
+pub(super) fn request(command: ReleaseCommand) -> Result<ApiRequest, CliError> {
     Ok(match command {
         ReleaseCommand::List(a) => a.page.apply(ApiRequest::get(&[
             "projects",

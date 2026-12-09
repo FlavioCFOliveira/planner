@@ -18,6 +18,8 @@ use std::borrow::Cow;
 use std::error::Error;
 use std::fmt;
 
+use planner_domain::enums::{Role, WorkItemKind};
+
 use crate::dto::BoardColumnSummary;
 
 /// The kind of a [`BusinessError`]: the closed list of layered-architecture.md Contracts
@@ -87,7 +89,8 @@ codes! {
     TokenRevoked => "TOKEN_REVOKED",
     /// The `DEVICE-ID` differs from the token's (FR-AUTH-010, FR-AUTH-011).
     DeviceMismatch => "DEVICE_MISMATCH",
-    /// Insufficient level or role (security.md, Authorisation).
+    /// Insufficient level or role (security.md, Authorisation); with requirement FR-ACC-024,
+    /// `caller_role` and `required_role` when the caller's project role decides (W18).
     Forbidden => "FORBIDDEN",
     /// The login of a deactivated user (FR-IDN-014; security.md, OIDC login; status 403 by
     /// code, LA33).
@@ -114,7 +117,8 @@ codes! {
     RefreshReused => "REFRESH_REUSED",
     /// Token endpoint: a refresh credential expired (FR-AUTH-026; 400).
     RefreshExpired => "REFRESH_EXPIRED",
-    /// A project not visible to the caller, or an entity absent (web-api.md Status mapping).
+    /// A project absent or not active, or an entity absent (web-api.md Status mapping); with
+    /// requirement FR-ACC-023 and `user_id` for a membership operation naming no user.
     NotFound => "NOT_FOUND",
     /// A duplicate key with no code of its own (web-api.md Status mapping).
     Duplicate => "DUPLICATE",
@@ -134,19 +138,19 @@ codes! {
     /// Any other failure: a defect, logged at ERROR (LA22).
     Internal => "INTERNAL",
     // Business-rule codes (web-api.md).
-    /// BR-CLS-001 / FR-CLS-001.
+    /// BR-CLS-001 (FR-CLS-001), with `open_children`.
     ClsOpenChildren => "CLS_OPEN_CHILDREN",
-    /// BR-CLS-002 / FR-CLS-001.
+    /// BR-CLS-002 (FR-CLS-001), with `blocking_issues`.
     ClsBlockedByOpenIssue => "CLS_BLOCKED_BY_OPEN_ISSUE",
-    /// FR-CLS-002.
+    /// FR-CLS-002, with `parent`.
     ClsParentClosed => "CLS_PARENT_CLOSED",
-    /// FR-CLS-003.
+    /// FR-CLS-003, with `closed_items`.
     ClsBlocksClosedItem => "CLS_BLOCKS_CLOSED_ITEM",
     /// FR-CLS-004.
     ClsLinkToClosedItem => "CLS_LINK_TO_CLOSED_ITEM",
-    /// FR-CLS-005.
+    /// FR-CLS-005, with `parent`.
     ClsNewParentClosed => "CLS_NEW_PARENT_CLOSED",
-    /// FR-CLS-006.
+    /// FR-CLS-006, with `closed_sprint` and `released_release`.
     ClsReopenFrozen => "CLS_REOPEN_FROZEN",
     /// FR-CLS-007.
     ClsAlreadyClosed => "CLS_ALREADY_CLOSED",
@@ -154,7 +158,7 @@ codes! {
     ClsNotClosed => "CLS_NOT_CLOSED",
     /// FR-WI-010.
     WiKindImmutable => "WI_KIND_IMMUTABLE",
-    /// FR-WI-016.
+    /// FR-WI-016, with `child_kind` and `allowed_parent_kinds`.
     WiParentNotAllowed => "WI_PARENT_NOT_ALLOWED",
     /// FR-WI-009.
     WiBlockerNotIssue => "WI_BLOCKER_NOT_ISSUE",
@@ -164,27 +168,27 @@ codes! {
     WiLinkExists => "WI_LINK_EXISTS",
     /// FR-WI-023.
     WiBlockingCycle => "WI_BLOCKING_CYCLE",
-    /// FR-WI-024.
+    /// FR-WI-024, with `closed_sprint` and `released_release`.
     WiDeleteFrozen => "WI_DELETE_FROZEN",
     /// FR-SPR-007.
     SprInvalidTransition => "SPR_INVALID_TRANSITION",
-    /// FR-SPR-008.
+    /// FR-SPR-008, with `active_sprint` when the service raises it.
     SprAlreadyActive => "SPR_ALREADY_ACTIVE",
-    /// FR-SPR-009.
+    /// FR-SPR-009, with `open_items`.
     SprOpenItems => "SPR_OPEN_ITEMS",
     /// FR-SPR-011.
     SprKindNotAllowed => "SPR_KIND_NOT_ALLOWED",
     /// FR-SPR-016.
     SprNameTaken => "SPR_NAME_TAKEN",
-    /// FR-SPR-020.
+    /// FR-SPR-020, with `closed_sprint`.
     SprAssignmentFrozen => "SPR_ASSIGNMENT_FROZEN",
-    /// FR-SPR-021.
+    /// FR-SPR-021, with `assigned_items` when the service raises it.
     SprHasItems => "SPR_HAS_ITEMS",
     /// FR-SPR-022.
     SprFrozen => "SPR_FROZEN",
     /// FR-SPR-023.
     SprDeleteClosed => "SPR_DELETE_CLOSED",
-    /// FR-REL-005.
+    /// FR-REL-005, with `open_items`.
     RelOpenItems => "REL_OPEN_ITEMS",
     /// FR-REL-007.
     RelKindNotAllowed => "REL_KIND_NOT_ALLOWED",
@@ -192,9 +196,9 @@ codes! {
     RelNameTaken => "REL_NAME_TAKEN",
     /// FR-REL-014.
     RelUnrelease => "REL_UNRELEASE",
-    /// FR-REL-015.
+    /// FR-REL-015, with `released_release`.
     RelAssignmentFrozen => "REL_ASSIGNMENT_FROZEN",
-    /// FR-REL-016.
+    /// FR-REL-016, with `assigned_items` when the service raises it.
     RelHasItems => "REL_HAS_ITEMS",
     /// FR-REL-018.
     RelDateInFuture => "REL_DATE_IN_FUTURE",
@@ -214,17 +218,24 @@ codes! {
     KbnTooManyColumns => "KBN_TOO_MANY_COLUMNS",
     /// FR-KBN-021 (position bound).
     KbnPositionExhausted => "KBN_POSITION_EXHAUSTED",
-    /// FR-ACC-002 (already a member).
+    /// FR-ACC-025, FR-ACC-002 (already a member), with `current_role` when the service raises
+    /// it.
     AccAlreadyMember => "ACC_ALREADY_MEMBER",
     /// FR-ACC-014, FR-IDN-018 (deactivation of a last owner).
     AccLastOwner => "ACC_LAST_OWNER",
     /// FR-ACC-016, FR-IDN-020 (removal of administrator status from, or deactivation of, the
     /// last active administrator).
     AccLastAdmin => "ACC_LAST_ADMIN",
-    /// FR-ACC-018.
+    /// FR-ACC-018, on the owners of a project creation only (FR-ACC-015); a membership
+    /// operation naming no user is `NOT_FOUND`, FR-ACC-023.
     AccNoProfile => "ACC_NO_PROFILE",
     /// FR-ACC-022 (a role for a deactivated user).
     AccUserDeactivated => "ACC_USER_DEACTIVATED",
+    /// FR-CLI-020 (an `email` that matches more than one active user), with
+    /// `matching_users` (web-api.md Member designation).
+    AccUserAmbiguous => "ACC_USER_AMBIGUOUS",
+    /// FR-IDN-032 (the photo of a user who has no photo; status 404 by code, LA33).
+    IdnNoPhoto => "IDN_NO_PHOTO",
     /// FR-IDN-028.
     IdnAlreadyDeactivated => "IDN_ALREADY_DEACTIVATED",
     /// FR-IDN-029.
@@ -338,6 +349,12 @@ pub struct FieldError {
     pub requirement: &'static str,
     /// The refused input as given, where the requirement names it (FR-VIEW-030).
     pub value: Option<String>,
+    /// The Work Items a `NOT_IN_COLUMN` entry names, ascending, without repeats (FR-KBN-025,
+    /// FR-KBN-031; web-api.md Errors, `work_items`).
+    pub work_items: Option<Vec<u32>>,
+    /// The cards a `REPEATED` entry of a reorder names more than once, ascending (FR-KBN-025;
+    /// web-api.md Errors, `duplicates`).
+    pub duplicates: Option<Vec<u32>>,
 }
 
 impl FieldError {
@@ -353,6 +370,8 @@ impl FieldError {
             code,
             requirement,
             value: None,
+            work_items: None,
+            duplicates: None,
         }
     }
 
@@ -362,6 +381,30 @@ impl FieldError {
         self.value = Some(value.into());
         self
     }
+
+    /// The same error naming the Work Items `ids`, ascending and without repeats whatever the
+    /// order given (`work_items`, FR-KBN-025, FR-KBN-031).
+    #[must_use]
+    pub fn with_work_items(mut self, ids: impl IntoIterator<Item = u32>) -> Self {
+        self.work_items = Some(ascending(ids));
+        self
+    }
+
+    /// The same error naming the cards `ids` given more than once, ascending and without
+    /// repeats (`duplicates`, FR-KBN-025).
+    #[must_use]
+    pub fn with_duplicates(mut self, ids: impl IntoIterator<Item = u32>) -> Self {
+        self.duplicates = Some(ascending(ids));
+        self
+    }
+}
+
+/// `ids` in ascending order, without repeats.
+fn ascending(ids: impl IntoIterator<Item = u32>) -> Vec<u32> {
+    let mut ids: Vec<u32> = ids.into_iter().collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids
 }
 
 /// One failing Work Item of a refused bulk assignment: its `wiid` as given, the first failing
@@ -374,6 +417,12 @@ pub struct BulkFailure {
     pub code: Code,
     /// The requirement of the reason.
     pub requirement: &'static str,
+    /// On a `SPR_ASSIGNMENT_FROZEN` or `REL_ASSIGNMENT_FROZEN` entry, the id of the Work Item's
+    /// current Sprint (Release) when it is closed (released) and the item would be moved or
+    /// removed out of it; `None` for an assignment to a closed (released) target, and on every
+    /// other entry. Carried as `closed_sprint` / `released_release` on the frozen entries only
+    /// (web-api.md Bulk assignment; FR-SPR-020, FR-REL-015).
+    pub frozen_source: Option<u32>,
 }
 
 /// The extension member of a refusal beyond the W2 members (web-api.md Errors).
@@ -383,6 +432,69 @@ pub enum ErrorExtension {
     Failures(Vec<BulkFailure>),
     /// `columns` of `KBN_SOURCE_AMBIGUOUS`: the columns holding the card, in board order.
     Columns(Vec<BoardColumnSummary>),
+    /// `child_kind` and `allowed_parent_kinds` of `WI_PARENT_NOT_ALLOWED` (FR-WI-016): the
+    /// child's kind and the kinds BR-WI-014 allows as its parent, in FR-WI-001 order; empty for
+    /// a kind that never has a parent (BR-WI-016).
+    ParentNotAllowed {
+        /// The child's kind.
+        child_kind: WorkItemKind,
+        /// The kinds allowed as its parent.
+        allowed_parent_kinds: Vec<WorkItemKind>,
+    },
+    /// `open_children` of `CLS_OPEN_CHILDREN` (FR-CLS-001): the ids of every open child,
+    /// ascending.
+    OpenChildren(Vec<u32>),
+    /// `blocking_issues` of `CLS_BLOCKED_BY_OPEN_ISSUE` (FR-CLS-001): the ids of every open
+    /// Issue that blocks the Work Item, ascending.
+    BlockingIssues(Vec<u32>),
+    /// `matching_users` of `ACC_USER_AMBIGUOUS` (FR-CLI-020): the user ids of every active user
+    /// whose `email` matches, ascending.
+    MatchingUsers(Vec<u32>),
+    /// `open_items` of `SPR_OPEN_ITEMS` and `REL_OPEN_ITEMS` (FR-SPR-009, FR-REL-005): the ids
+    /// of every open Work Item assigned to the Sprint or Release, ascending.
+    OpenItems(Vec<u32>),
+    /// `active_sprint` of `SPR_ALREADY_ACTIVE` (FR-SPR-008): the id of the active Sprint.
+    ActiveSprint(u32),
+    /// `parent` of `CLS_PARENT_CLOSED` (FR-CLS-002) and `CLS_NEW_PARENT_CLOSED` (FR-CLS-005):
+    /// the id of the closed parent, of the Work Item created or reopened, or given as the new
+    /// parent.
+    Parent(u32),
+    /// `closed_items` of `CLS_BLOCKS_CLOSED_ITEM` (FR-CLS-003): the ids of every closed Work
+    /// Item the Issue blocks, ascending.
+    ClosedItems(Vec<u32>),
+    /// `closed_sprint` and `released_release` of `CLS_REOPEN_FROZEN` (FR-CLS-006) and
+    /// `WI_DELETE_FROZEN` (FR-WI-024): both always present, `None` for the one that does not
+    /// apply.
+    Frozen {
+        /// The id of the Work Item's Sprint when it is closed.
+        closed_sprint: Option<u32>,
+        /// The id of the Work Item's Release when it is released.
+        released_release: Option<u32>,
+    },
+    /// `closed_sprint` of `SPR_ASSIGNMENT_FROZEN` (FR-SPR-020): the id of the Work Item's
+    /// current Sprint when it is closed (a removal, or a move out of it); `None` for an
+    /// assignment to a closed Sprint from a Sprint that is not closed or from none.
+    ClosedSprint(Option<u32>),
+    /// `released_release` of `REL_ASSIGNMENT_FROZEN` (FR-REL-015), as [`Self::ClosedSprint`]
+    /// for the Work Item's current Release when it is released.
+    ReleasedRelease(Option<u32>),
+    /// `assigned_items` of `SPR_HAS_ITEMS` and `REL_HAS_ITEMS` (FR-SPR-021, FR-REL-016): the ids
+    /// of every Work Item assigned to the Sprint or Release, open and closed, ascending.
+    AssignedItems(Vec<u32>),
+    /// `current_role` of `ACC_ALREADY_MEMBER` (FR-ACC-025): the role the user already holds in
+    /// the project.
+    CurrentRole(Role),
+    /// `caller_role` and `required_role` of `FORBIDDEN` with requirement FR-ACC-024 (W18).
+    RoleRefusal {
+        /// The caller's role in the project; `None` when the caller holds none.
+        caller_role: Option<Role>,
+        /// The least role, in the order `viewer`, `member`, `owner`, that permits the
+        /// operation on the object.
+        required_role: Role,
+    },
+    /// `user_id` of `NOT_FOUND` with requirement FR-ACC-023: the user id given, which
+    /// designates no user.
+    UserId(u32),
 }
 
 /// The error of every business operation (LA13).

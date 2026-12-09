@@ -4,9 +4,10 @@
 //! [`effective_permission`] is the pure evaluation of the security.md table over the caller
 //! kind, the administrator status and the project role (FR-ACC-002…006, FR-AUTH-008,
 //! FR-AUTH-046, BR-ACC-003): a token carries no grant and gives exactly its user's role.
-//! [`Need`] states what an operation requires; [`EffectivePermission::require`] refuses with
-//! `NOT_FOUND` when the caller cannot read the project (web-api.md Status mapping: project
-//! names do not leak) and `FORBIDDEN` when it can read but lacks the level or role.
+//! [`Need`] states what an operation requires; [`EffectivePermission::require`] refuses an
+//! unmet need with `FORBIDDEN`, requirement FR-ACC-024, naming the caller's role (`None` when
+//! it holds none) and the least role that permits the operation (W18, web-api.md Role
+//! refusals). Only a project that does not exist or is not active is `NOT_FOUND`.
 //!
 //! [`PermissionCheck::check_write`] reads the rows the rule depends on with locking reads, in
 //! L3 order, inside the write's own transaction (L1, L2): S on the `projects` row
@@ -19,7 +20,7 @@
 //! writes only).
 
 use planner_business_contracts::caller::Caller;
-use planner_business_contracts::error::{BusinessError, Code, ErrorKind};
+use planner_business_contracts::error::{BusinessError, Code, ErrorExtension, ErrorKind};
 use planner_data::backend::IDataBackend;
 use planner_data::capabilities::CentralScope;
 use planner_data::error::DataError;
@@ -72,6 +73,26 @@ pub enum Need {
     /// membership, board configuration and the project description (FR-ACC-008, FR-KBN-016,
     /// FR-KBN-023, FR-PRJ-010).
     OwnerWrite,
+    /// A comment edit or deletion, whose rights depend on the authorship, known only once the
+    /// comment is read (FR-CMT-006, FR-CMT-007, FR-CMT-010). The check grants it to every
+    /// caller it does not refuse otherwise (token, deactivated user), a caller without a role
+    /// included, so that the refusal of FR-ACC-024 can name the least role for that comment;
+    /// the operation MUST then decide with [`EffectivePermission::require_comment_change`].
+    CommentChange,
+}
+
+impl Need {
+    /// The least role, in the order `viewer`, `member`, `owner`, that satisfies the need
+    /// (web-api.md Role refusals); for [`Need::CommentChange`], the least role whatever the
+    /// authorship, `member`.
+    #[must_use]
+    pub const fn required_role(self) -> Role {
+        match self {
+            Self::Read => Role::Viewer,
+            Self::Write | Self::CommentChange => Role::Member,
+            Self::OwnerRead | Self::OwnerWrite => Role::Owner,
+        }
+    }
 }
 
 /// The effective permission of a caller in one project (security.md Authorisation).
@@ -89,9 +110,9 @@ pub struct EffectivePermission {
 /// |--------|---------------|------|-----------|
 /// | session | yes | any or none | every operation |
 /// | session | no | `owner` / `member` / `viewer` | the role's rights |
-/// | session | no | none | none |
+/// | session | no | none | none: 403, FR-ACC-024 |
 /// | token, either kind | yes or no | `owner` / `member` / `viewer` | the role's rights |
-/// | token, either kind | yes or no | none | none (FR-AUTH-046) |
+/// | token, either kind | yes or no | none | none: 403, FR-ACC-024 (FR-AUTH-046) |
 ///
 /// Administrators hold every right of every role (BR-ACC-003), the owner's included, on the
 /// WEBSITE only: through a token an administrator has exactly the role held.
@@ -159,6 +180,7 @@ impl EffectivePermission {
             Need::Write => write,
             Need::OwnerRead => self.level.is_some() && self.owner,
             Need::OwnerWrite => write && self.owner,
+            Need::CommentChange => true,
         }
     }
 
@@ -172,33 +194,31 @@ impl EffectivePermission {
         write && (self.owner || author_rights)
     }
 
-    /// Refuses unless the permission satisfies `need`: `NOT_FOUND` when the caller cannot
-    /// read the project, `FORBIDDEN` otherwise (web-api.md Status mapping).
+    /// Refuses unless the permission satisfies `need`, with the role refusal of FR-ACC-024
+    /// ([`role_refusal`]), also when the caller holds no role (W18).
     pub fn require(&self, need: Need) -> Result<(), BusinessError> {
-        if !self.can_read() {
-            Err(project_not_found())
-        } else if self.allows(need) {
+        if self.allows(need) {
             Ok(())
         } else {
-            Err(forbidden())
+            Err(role_refusal(self.role, need.required_role()))
         }
     }
 
     /// As [`EffectivePermission::require`], for a comment edit or deletion
-    /// ([`EffectivePermission::allows_comment_change`]).
+    /// ([`EffectivePermission::allows_comment_change`]): the least role is `member` for its
+    /// author and `owner` otherwise (web-api.md Role refusals).
     pub fn require_comment_change(&self, is_author: bool) -> Result<(), BusinessError> {
-        if !self.can_read() {
-            Err(project_not_found())
-        } else if self.allows_comment_change(is_author) {
+        if self.allows_comment_change(is_author) {
             Ok(())
         } else {
-            Err(forbidden())
+            let required = if is_author { Role::Member } else { Role::Owner };
+            Err(role_refusal(self.role, required))
         }
     }
 }
 
-/// `NOT_FOUND` for a project that is absent, not active, or not readable by the caller: the
-/// three are indistinguishable (web-api.md Status mapping).
+/// `NOT_FOUND` for a project that is absent or not active (web-api.md Status mapping; an
+/// existing active project where the caller holds no role is a role refusal, W18).
 fn project_not_found() -> BusinessError {
     BusinessError::new(
         ErrorKind::NotFound,
@@ -207,7 +227,32 @@ fn project_not_found() -> BusinessError {
     )
 }
 
-/// `FORBIDDEN`: insufficient level or role (security.md Authorisation).
+/// `FORBIDDEN`, requirement FR-ACC-024, because the caller's role in the project, `caller`
+/// (`None` when it holds none), does not permit the operation, whose least role is `required`
+/// (web-api.md Role refusals). The refusal states nothing else about the project.
+#[must_use]
+pub fn role_refusal(caller: Option<Role>, required: Role) -> BusinessError {
+    let required_text = required.as_db_str();
+    let detail = match caller {
+        Some(role) => format!(
+            "Your role in this project ({}) does not permit this operation; the least role \
+             that permits it is {required_text}.",
+            role.as_db_str()
+        ),
+        None => format!(
+            "You hold no role in this project; the least role that permits this operation is \
+             {required_text}."
+        ),
+    };
+    BusinessError::new(ErrorKind::Forbidden, Code::Forbidden, detail)
+        .with_requirement("FR-ACC-024")
+        .with_extension(ErrorExtension::RoleRefusal {
+            caller_role: caller,
+            required_role: required,
+        })
+}
+
+/// `FORBIDDEN` without requirement: a deactivated acting user (security.md Authorisation).
 fn forbidden() -> BusinessError {
     BusinessError::new(
         ErrorKind::Forbidden,
@@ -317,10 +362,11 @@ impl<'a, P, U, R, T, C> PermissionCheck<'a, P, U, R, T, C> {
 
     /// The locked check of a write to `project` by `caller`, in the write's transaction `tx`
     /// (data-integrity-and-concurrency.md, Permission check in writes): locks the rows in L3
-    /// order with `modes`, then refuses an absent or not active project or a project the
-    /// caller cannot read (`NOT_FOUND`), an unknown or revoked token, an expired access
-    /// credential or token, or a device mismatch (`TOKEN_INVALID`, `TOKEN_REVOKED`, `TOKEN_EXPIRED`, `DEVICE_MISMATCH`), a
-    /// deactivated acting user and an unmet `need` (`FORBIDDEN`).
+    /// order with `modes`, then refuses an absent or not active project (`NOT_FOUND`), an
+    /// unknown or revoked token, an expired access credential or token, or a device mismatch
+    /// (`TOKEN_INVALID`, `TOKEN_REVOKED`, `TOKEN_EXPIRED`, `DEVICE_MISMATCH`), a deactivated
+    /// acting user (`FORBIDDEN`) and an unmet `need`, no role included (`FORBIDDEN`,
+    /// FR-ACC-024).
     #[expect(
         clippy::manual_async_fn,
         reason = "the future is declared Send so callers need no auto-trait leakage through \

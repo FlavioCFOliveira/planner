@@ -14,8 +14,9 @@ use serde_json::{Map, Value, json};
 
 use crate::Cli;
 use crate::cmd;
+use crate::cmd::designators::{PageLimit, TagArg, UserArg};
 use crate::exit::Exit;
-use crate::output::{self, ErrorCode};
+use crate::output::{self, CliError, ErrorCode};
 
 /// What a command declares for `planner schema` beyond its clap definition.
 #[derive(Debug, Clone, Copy)]
@@ -25,72 +26,279 @@ pub struct Meta {
     /// The output shape on success: a name of the schema's `shapes` table, `Page<Shape>` for
     /// `{"items": [Shape], "next": …}`, or `{}`.
     pub output: &'static str,
-    /// The problem `code` values specific to this command, beyond the common ones.
+    /// What the command sends, which gives it the traits `api`, `body` and `write` (cli.md,
+    /// Command codes).
+    pub sends: Sends,
+    /// The command's own problem `code` values: the business codes of its operation,
+    /// `VALIDATION_FAILED` when it sends fields the server validates, and any other code
+    /// specific to it; its traits add the rest ([`command_codes`]).
     pub codes: &'static [&'static str],
+    /// The `errors[].code` values its own `VALIDATION_FAILED` can carry.
+    pub field_codes: &'static [&'static str],
 }
 
-/// Whether a command calls the WEB API or works locally: selects its common codes.
+/// What a command sends to the server (cli.md, Command codes): its traits `api`, `body` and
+/// `write` follow.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Scope {
-    Api,
-    Local,
+pub enum Sends {
+    /// Nothing: a local command.
+    Nothing,
+    /// Requests whose codes the command declares in full: the `auth` commands, whose
+    /// credential handling differs.
+    Own,
+    /// `/api/v1` requests, every one a `GET` (trait `api`).
+    Get,
+    /// An `/api/v1` request other than `GET`, without a body (traits `api`, `write`).
+    Write,
+    /// An `/api/v1` request other than `GET`, with a body (traits `api`, `body`, `write`).
+    WriteBody,
 }
 
-impl Scope {
-    const fn as_str(self) -> &'static str {
-        match self {
-            Self::Api => "api",
-            Self::Local => "local",
-        }
+impl Sends {
+    /// Trait `api`: the command sends an `/api/v1` request and is not an `auth` command.
+    const fn api(self) -> bool {
+        matches!(self, Self::Get | Self::Write | Self::WriteBody)
+    }
+
+    /// Trait `body`: it sends a request with a body.
+    const fn body(self) -> bool {
+        matches!(self, Self::WriteBody)
+    }
+
+    /// Trait `write`: it sends a request other than `GET`.
+    const fn write(self) -> bool {
+        matches!(self, Self::Write | Self::WriteBody)
+    }
+
+    /// Whether the command uses a credential: the convention `credentials` applies to it.
+    const fn credentials(self) -> bool {
+        !matches!(self, Self::Nothing)
     }
 }
 
 /// The declarations of every noun, keyed by the first element of the command path.
-const NOUNS: &[(&str, Scope, &[Meta])] = &[
-    ("auth", Scope::Api, cmd::auth::META),
-    ("project", Scope::Api, cmd::project::META),
-    ("member", Scope::Api, cmd::member::META),
-    ("wi", Scope::Api, cmd::wi::META),
-    ("comment", Scope::Api, cmd::comment::META),
-    ("tag", Scope::Api, cmd::tag::META),
-    ("sprint", Scope::Api, cmd::sprint::META),
-    ("release", Scope::Api, cmd::release::META),
-    ("board", Scope::Api, cmd::board::META),
-    ("gantt", Scope::Api, cmd::gantt::META),
-    ("audit", Scope::Api, cmd::audit::META),
-    ("user", Scope::Api, cmd::user::META),
-    ("device-id", Scope::Local, cmd::device_id::META),
-    ("config", Scope::Local, cmd::config::META),
+const NOUNS: &[(&str, &[Meta])] = &[
+    ("auth", cmd::auth::META),
+    ("project", cmd::project::META),
+    ("member", cmd::member::META),
+    ("wi", cmd::wi::META),
+    ("comment", cmd::comment::META),
+    ("tag", cmd::tag::META),
+    ("sprint", cmd::sprint::META),
+    ("release", cmd::release::META),
+    ("board", cmd::board::META),
+    ("gantt", cmd::gantt::META),
+    ("audit", cmd::audit::META),
+    ("user", cmd::user::META),
+    ("device-id", cmd::device_id::META),
+    ("config", cmd::config::META),
 ];
 
 /// `planner schema`, a command without verbs.
 const SCHEMA: Meta = Meta {
     verb: "schema",
     output: "Schema",
+    sends: Sends::Nothing,
     codes: &[],
+    field_codes: &[],
 };
 
-/// The problem codes the server can return for any `/api/v1` request (web-api.md, Status
-/// mapping).
-const COMMON_API_CODES: &[&str] = &[
-    "INVALID_REQUEST",
-    "VALIDATION_FAILED",
+/// Trait `every command` (cli.md, Command codes).
+const EVERY_CODES: &[&str] = &["USAGE"];
+
+/// Trait `config`: every command but `schema` opens the configuration file.
+const CONFIG_CODES: &[&str] = &["CONFIG_UNREADABLE", "CONFIG_PERMISSIONS", "IO_ERROR"];
+
+/// Trait `api`: every command that sends an `/api/v1` request, except those of `auth`. Local:
+/// the server URL, the transport and the credential of the environment; refresh: the token
+/// endpoint refusals of a refresh of the stored login token; server: what any `/api/v1`
+/// request can be refused with (web-api.md, Status mapping).
+const API_CODES_TRAIT: &[&str] = &[
+    "SERVER_URL_MISSING",
+    "INSECURE_URL",
+    "NETWORK",
     "TOKEN_MISSING",
     "TOKEN_INVALID",
+    "DEVICE_ID_MISSING",
+    "DEVICE_ID_INVALID",
+    "REFRESH_INVALID",
+    "REFRESH_REUSED",
+    "REFRESH_EXPIRED",
+    "INVALID_REQUEST",
     "TOKEN_EXPIRED",
     "TOKEN_REVOKED",
     "DEVICE_MISMATCH",
-    "FORBIDDEN",
     "HTTPS_REQUIRED",
-    "NOT_FOUND",
-    "REQUEST_TIMEOUT",
-    "PAYLOAD_TOO_LARGE",
+    "FORBIDDEN",
     "RATE_LIMITED",
     "PROCESSING_TIMEOUT",
-    "RETRY_EXHAUSTED",
     "POOL_EXHAUSTED",
     "INTERNAL",
 ];
+
+/// Trait `project`: takes `--project` (a project absent or not active, or an entity absent).
+const PROJECT_CODES: &[&str] = &["NOT_FOUND"];
+
+/// Trait `body`: sends a request with a body.
+const BODY_CODES: &[&str] = &["PAYLOAD_TOO_LARGE", "REQUEST_TIMEOUT"];
+
+/// Trait `write`: sends a request other than `GET`.
+const WRITE_CODES: &[&str] = &["RETRY_EXHAUSTED"];
+
+/// Trait `tag`: has a tag argument (C17): the local `NOT_FOUND` of a written form that
+/// matches no tag.
+const TAG_CODES: &[&str] = &["NOT_FOUND"];
+
+/// The traits of `command` (at `path`, declared by `meta`), each with the codes and field
+/// codes it adds (cli.md, Command codes): `--project` and the tag arguments are read from the
+/// clap definition; `api`, `body` and `write` from `meta`.
+///
+/// The paging arguments add no code (FR-CLI-011: only codes the command can produce): `--limit`
+/// (1 to 200) and `--order` (a value enum) are checked before sending, so the server's
+/// `OUT_OF_RANGE` and `MALFORMED` for them cannot happen; the refusals of a `--after` the CLI
+/// lets through depend on the list's cursor, and the commands whose cursor the server can
+/// refuse declare them in their `Meta` (`project list`, `member list`, `wi list`, `board
+/// cards`).
+fn traits(
+    command: &Command,
+    path: &[&str],
+    meta: &Meta,
+) -> Vec<(&'static str, &'static [&'static str])> {
+    let has_long = |names: &[&str]| {
+        command
+            .get_arguments()
+            .any(|a| a.get_long().is_some_and(|long| names.contains(&long)))
+    };
+    let has_tag = command
+        .get_arguments()
+        .any(|a| a.get_value_parser().type_id() == TypeId::of::<TagArg>());
+    let mut out: Vec<(&'static str, &'static [&'static str])> =
+        vec![("every command", EVERY_CODES)];
+    if path != ["schema"] {
+        out.push(("config", CONFIG_CODES));
+    }
+    if meta.sends.api() {
+        out.push(("api", API_CODES_TRAIT));
+    }
+    if has_long(&["project"]) {
+        out.push(("project", PROJECT_CODES));
+    }
+    if meta.sends.body() {
+        out.push(("body", BODY_CODES));
+    }
+    if meta.sends.write() {
+        out.push(("write", WRITE_CODES));
+    }
+    if has_tag {
+        out.push(("tag", TAG_CODES));
+    }
+    out
+}
+
+/// A code catalogue of `planner schema`: `api_codes`, `token_codes` or `local_codes`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Catalogue {
+    /// `api_codes`: a problem of an `/api/v1` response.
+    Api,
+    /// `token_codes`: a refusal of the token endpoint.
+    Token,
+    /// `local_codes`: a failure the CLI detects itself.
+    Local,
+}
+
+impl Catalogue {
+    /// Every catalogue, with the document member that holds it.
+    const ALL: [(Self, &'static str); 3] = [
+        (Self::Api, "api_codes"),
+        (Self::Token, "token_codes"),
+        (Self::Local, "local_codes"),
+    ];
+
+    /// Whether the catalogue describes `code`.
+    fn describes(self, code: &str) -> bool {
+        match self {
+            Self::Api => API_CODES.iter().any(|c| c.code == code),
+            Self::Token => TOKEN_CODES.iter().any(|c| c.code == code),
+            Self::Local => ErrorCode::ALL.iter().any(|c| c.as_str() == code),
+        }
+    }
+}
+
+/// The catalogues whose meaning of `code` the trait `name` produces (FR-CLI-011: a code with
+/// several meanings is listed only in the catalogues of the failures the command can meet).
+/// `every command`, `config` and `tag` are local (the `tag` `NOT_FOUND` is the written form
+/// that matches no tag, never the server's); `project`, `body` and `write` are server problems;
+/// `api` is each code's every meaning except the token endpoint's `INVALID_REQUEST`, which a
+/// refresh, built by the CLI, never meets.
+fn trait_catalogues(name: &str, code: &str) -> Vec<Catalogue> {
+    let candidates: &[Catalogue] = match (name, code) {
+        ("every command" | "config" | "tag", _) => &[Catalogue::Local],
+        ("project" | "body" | "write", _) | ("api", "INVALID_REQUEST") => &[Catalogue::Api],
+        _ => &[Catalogue::Api, Catalogue::Token, Catalogue::Local],
+    };
+    candidates
+        .iter()
+        .copied()
+        .filter(|c| c.describes(code))
+        .collect()
+}
+
+/// The catalogue of an own code of a command that `sends`: for the `auth` commands, whose
+/// requests are to the token endpoint, its refusal first; for every other command, the server
+/// problem first (`user show` `NOT_FOUND` is the server's); a code no remote catalogue
+/// describes is local (`config set-server` `INSECURE_URL`).
+fn own_catalogue(sends: Sends, code: &str) -> Catalogue {
+    let order = if sends == Sends::Own {
+        [Catalogue::Token, Catalogue::Api]
+    } else {
+        [Catalogue::Api, Catalogue::Token]
+    };
+    order
+        .into_iter()
+        .find(|c| c.describes(code))
+        .unwrap_or(Catalogue::Local)
+}
+
+/// Every code `command` (at `path`, declared by `meta`) can produce, with the catalogue that
+/// describes the meaning it produces: its own codes, then those of its traits; a code with
+/// several meanings appears once per meaning.
+fn catalogued_codes(
+    command: &Command,
+    path: &[&str],
+    meta: &Meta,
+) -> Vec<(Catalogue, &'static str)> {
+    let mut out: Vec<(Catalogue, &'static str)> = meta
+        .codes
+        .iter()
+        .map(|code| (own_catalogue(meta.sends, code), *code))
+        .collect();
+    for (name, codes) in traits(command, path, meta) {
+        for code in codes {
+            out.extend(trait_catalogues(name, code).into_iter().map(|c| (c, *code)));
+        }
+    }
+    out.sort_unstable_by_key(|(c, code)| (*code, Catalogue::ALL.iter().position(|(a, _)| a == c)));
+    out.dedup();
+    out
+}
+
+/// The `codes` and `field_codes` of `command` (cli.md, Command codes; C21, FR-CLI-010,
+/// FR-CLI-011): its own codes and those of each of its traits, each once, in code order.
+fn command_codes(
+    command: &Command,
+    path: &[&str],
+    meta: &Meta,
+) -> (Vec<&'static str>, Vec<&'static str>) {
+    let mut codes: Vec<&'static str> = catalogued_codes(command, path, meta)
+        .into_iter()
+        .map(|(_, code)| code)
+        .collect();
+    codes.dedup();
+    let mut fields: Vec<&'static str> = meta.field_codes.to_vec();
+    fields.sort_unstable();
+    fields.dedup();
+    (codes, fields)
+}
 
 /// A refusal of `POST /api/v1/oauth/token` (web-api.md, Token endpoint, W9): an RFC 6749
 /// error body, which the CLI prints as a problem with `status` 400 and the exit code of its
@@ -191,22 +399,12 @@ const TOKEN_CODES: &[TokenCode] = &[
     ),
 ];
 
-/// The token endpoint refusals any `api` command can meet when it refreshes the stored login
-/// token (cli.md, Credential storage and refresh).
-const REFRESH_CODES: &[&str] = &[
-    "REFRESH_INVALID",
-    "REFRESH_REUSED",
-    "REFRESH_EXPIRED",
-    "TOKEN_REVOKED",
-    "DEVICE_MISMATCH",
-];
-
 /// The `errors[].code` values of a `VALIDATION_FAILED` problem, with their meanings
 /// (web-api.md, Field-error codes).
 const FIELD_CODES: &[(&str, &str)] = &[
     (
         "REQUIRED",
-        "A required value is missing, or text is empty after trimming; also --anchor or --place given without the other, or a bulk assignment naming no Work Item (field wiids)",
+        "A required value is missing, or text is empty after trimming",
     ),
     (
         "TOO_LONG",
@@ -218,7 +416,7 @@ const FIELD_CODES: &[(&str, &str)] = &[
     ),
     (
         "MALFORMED",
-        "Not of the form the type requires: character set, pattern, colour, e-mail, date or date-time format (a starteddt with more than 3 fractional second digits included), or a wi list kind or state the server does not know (the entry's value member names a refused kind)",
+        "Not of the form the type requires: character set, pattern, colour, e-mail, date or date-time format (a starteddt with more than 3 fractional second digits included), or a project list --after that is not a valid project name",
     ),
     (
         "OUT_OF_RANGE",
@@ -230,17 +428,12 @@ const FIELD_CODES: &[(&str, &str)] = &[
     ),
     (
         "REPEATED",
-        "An entry given twice in a list; also a failures[].code of SPR_BULK_REFUSED and REL_BULK_REFUSED: the wiid is given more than once",
-    ),
-    (
-        "NOT_A_PERMUTATION",
-        "A column order that is not a permutation of the board's tag columns",
+        "An entry given twice in a list (a board reorder: field wiid, which is board reorder --wi; duplicates lists the cards named more than once, ascending); also a failures[].code of SPR_BULK_REFUSED and REL_BULK_REFUSED: the wiid is given more than once",
     ),
     (
         "NOT_IN_COLUMN",
-        "A reorder names a card that is not in the column",
+        "A board reorder names a card that is not in the column (field wiid, which is board reorder --wi), or a board move's --from is a column that does not hold the card (field from, FR-KBN-031); work_items lists the Work Item ids, ascending",
     ),
-    ("NOT_SETTABLE", "The field cannot be set by this operation"),
 ];
 
 /// A problem `code` the server can return, as the schema's `api_codes` catalogue describes it.
@@ -287,9 +480,8 @@ const API_CODES: &[ApiCode] = &[
         "VALIDATION_FAILED",
         400,
         None,
-        "A field rule refused a value (including --limit above 200); errors[] gives each field with a field_codes code and its requirement, and the refused value as value where the requirement names it",
+        "A field rule refused a value; errors[] gives each field with a field_codes code and its requirement, and the Work Item ids as work_items (NOT_IN_COLUMN) or duplicates (REPEATED of a board reorder)",
     ),
-    api("TOKEN_MISSING", 401, None, "The request carried no token"),
     api(
         "TOKEN_INVALID",
         401,
@@ -318,7 +510,7 @@ const API_CODES: &[ApiCode] = &[
         "FORBIDDEN",
         403,
         None,
-        "The caller's project role or platform level does not allow the operation, or the acting user is deactivated",
+        "The caller's project role does not permit the operation, or the caller holds no role in the project (requirement FR-ACC-024, with caller_role: viewer, member, owner or null for no role, and required_role: the least role that permits it); without that requirement and those members: the acting user is deactivated, or the operation is not open to a token",
     ),
     api(
         "HTTPS_REQUIRED",
@@ -330,7 +522,7 @@ const API_CODES: &[ApiCode] = &[
         "NOT_FOUND",
         404,
         None,
-        "The entity does not exist, or the project is not visible to the caller (the two are indistinguishable)",
+        "The project does not exist or is not active, or the entity does not exist (a project where the caller holds no role is FORBIDDEN, not NOT_FOUND); for member add, set-role and remove: requirement FR-ACC-023 with user_id, no user has that user id; requirement FR-CLI-019, --user given as an e-mail address that no active user has (run planner member search); without requirement, the user is not a member of the project",
     ),
     api(
         "REQUEST_TIMEOUT",
@@ -390,26 +582,26 @@ const API_CODES: &[ApiCode] = &[
     api(
         "CLS_OPEN_CHILDREN",
         409,
-        Some("FR-CLS-001"),
-        "The Work Item has open children; close them first",
+        Some("BR-CLS-001"),
+        "The Work Item has open children; open_children lists their ids, ascending; close them first",
     ),
     api(
         "CLS_BLOCKED_BY_OPEN_ISSUE",
         409,
-        Some("FR-CLS-001"),
-        "The Work Item is blocked by an open Issue; close the Issue or remove the blocking link first",
+        Some("BR-CLS-002"),
+        "The Work Item is blocked by open Issues; blocking_issues lists their ids, ascending; close them or remove the blocking links (wi unblock) first",
     ),
     api(
         "CLS_PARENT_CLOSED",
         409,
         Some("FR-CLS-002"),
-        "The parent is closed: a Work Item cannot be created under, or reopened under, a closed parent",
+        "The parent is closed: a Work Item cannot be created under, or reopened under, a closed parent (wi create, wi reopen, a board move out of closed); parent is the closed parent's id",
     ),
     api(
         "CLS_BLOCKS_CLOSED_ITEM",
         409,
         Some("FR-CLS-003"),
-        "An Issue that blocks a closed Work Item cannot be created or reopened; remove that blocking link first",
+        "An Issue that blocks a closed Work Item cannot be created or reopened; on a reopen closed_items lists the ids of the closed Work Items it blocks, ascending; remove those blocking links (wi unblock) first",
     ),
     api(
         "CLS_LINK_TO_CLOSED_ITEM",
@@ -421,13 +613,13 @@ const API_CODES: &[ApiCode] = &[
         "CLS_NEW_PARENT_CLOSED",
         409,
         Some("FR-CLS-005"),
-        "The parent of an open Work Item cannot be set to a closed Work Item",
+        "The parent of an open Work Item cannot be set to a closed Work Item (wi update --parent); parent is the closed Work Item's id",
     ),
     api(
         "CLS_REOPEN_FROZEN",
         409,
         Some("FR-CLS-006"),
-        "The Work Item is assigned to a closed Sprint or a released Release, so it cannot be reopened",
+        "The Work Item is assigned to a closed Sprint or a released Release, so it cannot be reopened; closed_sprint is the closed Sprint's id and released_release the released Release's id, each null when it does not apply",
     ),
     api(
         "CLS_ALREADY_CLOSED",
@@ -445,7 +637,7 @@ const API_CODES: &[ApiCode] = &[
         "WI_PARENT_NOT_ALLOWED",
         409,
         Some("FR-WI-016"),
-        "A Work Item of this kind cannot have a parent of that kind (allowed parent > child: epic > feature > userstory > task; defect, refactoring, spike > task; epic, issue, defect, refactoring and spike have no parent)",
+        "A Work Item of this kind cannot have a parent of that kind; child_kind names the child's kind and allowed_parent_kinds the kinds allowed as its parent ([] when it never has one). Allowed parent > child: epic > feature > userstory > task; defect, refactoring, spike > task; epic, issue, defect, refactoring and spike never have a parent",
     ),
     api(
         "WI_BLOCKER_NOT_ISSUE",
@@ -475,7 +667,7 @@ const API_CODES: &[ApiCode] = &[
         "WI_DELETE_FROZEN",
         409,
         Some("FR-WI-024"),
-        "The Work Item is assigned to a closed Sprint or a released Release, so it cannot be deleted",
+        "The Work Item is assigned to a closed Sprint or a released Release, so it cannot be deleted; closed_sprint is the closed Sprint's id and released_release the released Release's id, each null when it does not apply",
     ),
     api(
         "SPR_INVALID_TRANSITION",
@@ -487,13 +679,13 @@ const API_CODES: &[ApiCode] = &[
         "SPR_ALREADY_ACTIVE",
         409,
         Some("FR-SPR-008"),
-        "Another Sprint of the project is already active; close it first",
+        "Another Sprint of the project is already active; active_sprint is its id; close it first",
     ),
     api(
         "SPR_OPEN_ITEMS",
         409,
         Some("FR-SPR-009"),
-        "The Sprint has open Work Items; close them or move them to another Sprint first",
+        "The Sprint has open Work Items; open_items lists their ids, ascending; close them, or move them to another Sprint (planner sprint assign <other-id> --project <p> --wi <id> ...) or out of this one (planner sprint unassign <this-id> --project <p> --wi <id> ...) first",
     ),
     api(
         "SPR_KIND_NOT_ALLOWED",
@@ -511,13 +703,13 @@ const API_CODES: &[ApiCode] = &[
         "SPR_ASSIGNMENT_FROZEN",
         409,
         Some("FR-SPR-020"),
-        "The Sprint is closed, so Work Items cannot be assigned to it, removed from it or moved out of it; a planned or active Sprint accepts open and closed Work Items (FR-SPR-019)",
+        "The Sprint is closed, so Work Items cannot be assigned to it, removed from it or moved out of it; a planned or active Sprint accepts open and closed Work Items (FR-SPR-019). closed_sprint is the id of the Work Item's current Sprint when that Sprint is closed (a removal, or a move out of it), null for an assignment to a closed Sprint; as a failures[].code of SPR_BULK_REFUSED, the entry carries closed_sprint by the same rule",
     ),
     api(
         "SPR_HAS_ITEMS",
         409,
         Some("FR-SPR-021"),
-        "The Sprint has Work Items assigned, so it cannot be deleted; move them out first",
+        "The Sprint has Work Items assigned, so it cannot be deleted; assigned_items lists the ids of every Work Item assigned to it, open and closed, ascending; unassign them first (planner sprint unassign <id> --project <p> --wi <id> ...)",
     ),
     api(
         "SPR_FROZEN",
@@ -535,7 +727,7 @@ const API_CODES: &[ApiCode] = &[
         "SPR_BULK_REFUSED",
         409,
         Some("FR-SPR-027"),
-        "A sprint assign or unassign was refused as a whole, so no Work Item changed; failures lists every failing Work Item once, in request order, as {wiid, code, requirement}, code one of this entry's failure_codes",
+        "A sprint assign or unassign was refused as a whole, so no Work Item changed; failures lists every failing Work Item once, in request order, as {wiid, code, requirement}, code one of this entry's failure_codes; an entry with code SPR_ASSIGNMENT_FROZEN also carries closed_sprint: the id of the Work Item's current Sprint when it is closed and the item would leave it, otherwise null",
     ),
     api(
         "SPR_NOT_ASSIGNED",
@@ -547,7 +739,7 @@ const API_CODES: &[ApiCode] = &[
         "REL_OPEN_ITEMS",
         409,
         Some("FR-REL-005"),
-        "The Release has open Work Items, so it cannot be released; close them or move them to another Release first",
+        "The Release has open Work Items, so it cannot be released; open_items lists their ids, ascending; close them, or move them to another Release (planner release assign <other-id> --project <p> --wi <id> ...) or out of this one (planner release unassign <this-id> --project <p> --wi <id> ...) first",
     ),
     api(
         "REL_KIND_NOT_ALLOWED",
@@ -565,13 +757,13 @@ const API_CODES: &[ApiCode] = &[
         "REL_ASSIGNMENT_FROZEN",
         409,
         Some("FR-REL-015"),
-        "The Release is released, so Work Items cannot be assigned to it, removed from it or moved out of it",
+        "The Release is released, so Work Items cannot be assigned to it, removed from it or moved out of it; released_release is the id of the Work Item's current Release when that Release is released (a removal, or a move out of it), null for an assignment to a released Release; as a failures[].code of REL_BULK_REFUSED, the entry carries released_release by the same rule",
     ),
     api(
         "REL_HAS_ITEMS",
         409,
         Some("FR-REL-016"),
-        "The Release has Work Items assigned, so it cannot be deleted; move them out first",
+        "The Release has Work Items assigned, so it cannot be deleted; assigned_items lists the ids of every Work Item assigned to it, open and closed, ascending; unassign them first (planner release unassign <id> --project <p> --wi <id> ...)",
     ),
     api(
         "REL_DATE_IN_FUTURE",
@@ -595,7 +787,7 @@ const API_CODES: &[ApiCode] = &[
         "REL_BULK_REFUSED",
         409,
         Some("FR-REL-024"),
-        "A release assign or unassign was refused as a whole, so no Work Item changed; failures lists every failing Work Item once, in request order, as {wiid, code, requirement}, code one of this entry's failure_codes",
+        "A release assign or unassign was refused as a whole, so no Work Item changed; failures lists every failing Work Item once, in request order, as {wiid, code, requirement}, code one of this entry's failure_codes; an entry with code REL_ASSIGNMENT_FROZEN also carries released_release: the id of the Work Item's current Release when it is released and the item would leave it, otherwise null",
     ),
     api(
         "REL_NOT_ASSIGNED",
@@ -660,8 +852,8 @@ const API_CODES: &[ApiCode] = &[
     api(
         "ACC_ALREADY_MEMBER",
         409,
-        Some("FR-ACC-002"),
-        "The user is already a member of the project",
+        Some("FR-ACC-025"),
+        "The user already holds a role in the project, whatever the role requested; current_role is that role (owner, member or viewer); nothing changed; to change it, run planner member set-role",
     ),
     api(
         "ACC_LAST_OWNER",
@@ -670,16 +862,22 @@ const API_CODES: &[ApiCode] = &[
         "A project must keep at least one owner; make another member an owner first",
     ),
     api(
-        "ACC_NO_PROFILE",
-        409,
-        Some("FR-ACC-018"),
-        "The user has never signed in, so they cannot be given a role yet",
-    ),
-    api(
         "ACC_USER_DEACTIVATED",
         409,
         Some("FR-ACC-022"),
         "The user is deactivated and cannot be given a role",
+    ),
+    api(
+        "ACC_USER_AMBIGUOUS",
+        409,
+        Some("FR-CLI-020"),
+        "--user is an e-mail address that more than one active user has (letter case ignored); matching_users lists their user ids, ascending; nothing changed; retry with one of the ids",
+    ),
+    api(
+        "IDN_NO_PHOTO",
+        404,
+        Some("FR-IDN-032"),
+        "The user exists but has no photo; no file is written. A user who does not exist is NOT_FOUND",
     ),
 ];
 
@@ -716,16 +914,14 @@ fn failure_codes(code: &str) -> Option<&'static [&'static str]> {
         .map(|(_, codes)| *codes)
 }
 
-/// The `Meta` of the command at `path`, with the scope of its noun.
-fn meta(path: &[&str]) -> Option<(Scope, &'static Meta)> {
+/// The `Meta` of the command at `path`.
+fn meta(path: &[&str]) -> Option<&'static Meta> {
     match path {
-        ["schema"] => Some((Scope::Local, &SCHEMA)),
+        ["schema"] => Some(&SCHEMA),
         [noun, verb] => NOUNS
             .iter()
-            .find(|(n, _, _)| n == noun)
-            .and_then(|(_, scope, metas)| {
-                metas.iter().find(|m| m.verb == *verb).map(|m| (*scope, m))
-            }),
+            .find(|(n, _)| n == noun)
+            .and_then(|(_, metas)| metas.iter().find(|m| m.verb == *verb)),
         _ => None,
     }
 }
@@ -745,15 +941,261 @@ pub fn document() -> Value {
         "api_codes": api_codes(),
         "token_codes": token_codes(),
         "local_codes": local_codes(),
-        "common_codes": {
-            "api": COMMON_API_CODES,
-            "refresh": REFRESH_CODES,
-            "local": local_code_names(),
-        },
         "field_codes": field_codes(),
         "shapes": shapes(),
         "commands": commands,
     })
+}
+
+/// The document for `planner schema [<group> [<subcommand>]]` (cli.md, Help and schema;
+/// FR-CLI-009…012): whole without a group; otherwise only the selected commands, with only
+/// the codes, shapes and conventions that apply to them.
+///
+/// Errors: a group that does not exist, or a subcommand that does not exist in the group (a
+/// group without subcommands included): `USAGE`, exit 2, whose `detail` lists the valid
+/// command groups or the valid subcommands of the group (cli.md, Usage failures).
+pub fn select(group: Option<&str>, subcommand: Option<&str>) -> Result<Value, CliError> {
+    let Some(group) = group else {
+        return Ok(document());
+    };
+    let mut root = Cli::command();
+    root.build();
+    let mut args = vec!["schema".to_owned(), group.to_owned()];
+    args.extend(subcommand.map(str::to_owned));
+    let usage = |sentence: String| {
+        CliError::new(
+            ErrorCode::Usage,
+            output::usage_failure_detail(&sentence, &root, &args),
+        )
+    };
+    let Some(found) = output::visible_subcommands(&root).find(|g| g.get_name() == group) else {
+        return Err(usage(format!(
+            "command group '{group}' does not exist; valid command groups: {}",
+            output::subcommand_names(&root).join(", ")
+        )));
+    };
+    let names = output::subcommand_names(found);
+    let selected: Vec<Vec<&str>> = match subcommand {
+        // A group without subcommands (`schema`) is itself the command (`planner schema schema`).
+        None if names.is_empty() => vec![vec![group]],
+        Some(sub) if names.is_empty() && sub == group => vec![vec![group]],
+        None => names.iter().map(|sub| vec![group, *sub]).collect(),
+        Some(sub) if names.contains(&sub) => vec![vec![group, sub]],
+        Some(sub) => {
+            let valid = if names.is_empty() {
+                "none".to_owned()
+            } else {
+                names.join(", ")
+            };
+            return Err(usage(format!(
+                "subcommand '{sub}' does not exist in command group {group}; valid subcommands \
+                 of {group}: {valid}"
+            )));
+        }
+    };
+    Ok(reduce(document(), &selected))
+}
+
+/// `document` reduced to the commands at `selected` paths (cli.md, Help and schema, the table
+/// of kept members).
+fn reduce(mut document: Value, selected: &[Vec<&str>]) -> Value {
+    let commands: Vec<Value> = document["commands"].as_array().map_or_default(|all| {
+        all.iter()
+            .filter(|c| selected.iter().any(|path| c["path"] == json!(path)))
+            .cloned()
+            .collect()
+    });
+    let credentials = commands.iter().any(|c| {
+        let path: Vec<&str> = c["path"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        meta(&path).is_some_and(|m| m.sends.credentials())
+    });
+
+    // Codes: in each catalogue, the meanings the selected commands produce (FR-CLI-011: the
+    // local `NOT_FOUND` of a tag argument only for a command with one, the token endpoint's
+    // `INVALID_REQUEST` only for `auth login` and `auth setup-token`), plus, in `api_codes`,
+    // the failure codes of a kept code; the field codes: their `field_codes`, plus the failure
+    // codes that are field codes (cli.md, Help and schema).
+    let mut root = Cli::command();
+    root.build();
+    let mut kept: Vec<(Catalogue, &'static str)> = Vec::new();
+    let mut kept_fields: Vec<String> = Vec::new();
+    for command in &commands {
+        let path: Vec<&str> = command["path"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        if let (Some(clap_command), Some(meta)) = (command_at(&root, &path), meta(&path)) {
+            kept.extend(catalogued_codes(clap_command, &path, meta));
+        }
+        kept_fields.extend(
+            command["field_codes"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(str::to_owned),
+        );
+    }
+    let failures: Vec<&'static str> = kept
+        .iter()
+        .filter(|(c, _)| *c == Catalogue::Api)
+        .filter_map(|(_, code)| failure_codes(code))
+        .flatten()
+        .copied()
+        .collect();
+    kept.extend(failures.iter().map(|code| (Catalogue::Api, *code)));
+    kept_fields.extend(failures.iter().map(|code| (*code).to_owned()));
+    for (catalogue, list) in Catalogue::ALL {
+        if let Some(entries) = document[list].as_array_mut() {
+            entries.retain(|e| {
+                e["code"]
+                    .as_str()
+                    .is_some_and(|code| kept.iter().any(|(c, k)| *c == catalogue && *k == code))
+            });
+        }
+    }
+    if let Some(entries) = document["field_codes"].as_array_mut() {
+        entries.retain(|e| {
+            e["code"]
+                .as_str()
+                .is_some_and(|code| kept_fields.iter().any(|k| k == code))
+        });
+    }
+
+    // Shapes: the outputs and every shape they name, transitively.
+    let all_shapes = document["shapes"].as_object().cloned().unwrap_or_default();
+    let mut kept: Vec<String> = Vec::new();
+    let mut pending: Vec<String> = Vec::new();
+    for command in &commands {
+        if let Some(output) = command["output"].as_str() {
+            pending.extend(shape_names_in(output, &all_shapes));
+        }
+    }
+    while let Some(name) = pending.pop() {
+        if kept.contains(&name) {
+            continue;
+        }
+        if let Some(shape) = all_shapes.get(&name) {
+            pending.extend(shape_names_in(&shape.to_string(), &all_shapes));
+        }
+        kept.push(name);
+    }
+    let shapes: Map<String, Value> = all_shapes
+        .iter()
+        .filter(|(name, _)| kept.contains(name))
+        .map(|(name, shape)| (name.clone(), shape.clone()))
+        .collect();
+
+    let conventions = kept_conventions(&document["conventions"], &commands, &shapes, credentials);
+    if let Value::Object(members) = &mut document {
+        members.insert("commands".into(), Value::Array(commands));
+        members.insert("shapes".into(), Value::Object(shapes));
+        members.insert("conventions".into(), conventions);
+        if members["field_codes"].as_array().is_none_or(Vec::is_empty) {
+            members.remove("field_codes");
+        }
+    }
+    document
+}
+
+/// The subcommand of `root` at `path`.
+fn command_at<'a>(root: &'a Command, path: &[&str]) -> Option<&'a Command> {
+    path.iter()
+        .try_fold(root, |command, name| command.find_subcommand(name))
+}
+
+/// The shape names `text` mentions: a whole key such as `Page<ProjectItem>`, and every word
+/// that is a key.
+fn shape_names_in(text: &str, shapes: &Map<String, Value>) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    if shapes.contains_key(text) {
+        names.push(text.to_owned());
+    }
+    for word in text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')) {
+        if !word.is_empty() && shapes.contains_key(word) && !names.iter().any(|n| n == word) {
+            names.push(word.to_owned());
+        }
+    }
+    names
+}
+
+/// The conventions that apply to `commands` and the kept `shapes` (cli.md, Help and schema).
+fn kept_conventions(
+    all: &Value,
+    commands: &[Value],
+    shapes: &Map<String, Value>,
+    credentials: bool,
+) -> Value {
+    let arguments = || {
+        commands
+            .iter()
+            .flat_map(|c| c["arguments"].as_array().into_iter().flatten())
+    };
+    let shape_words: Vec<String> = shapes
+        .values()
+        .flat_map(|shape| {
+            shape
+                .as_object()
+                .into_iter()
+                .flat_map(|members| members.values())
+                .filter_map(Value::as_str)
+                .flat_map(|text| {
+                    text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                        .map(str::to_owned)
+                        .collect::<Vec<_>>()
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let keep = |name: &str| -> bool {
+        match name {
+            "invocation" | "stdout" | "stderr" | "codes" => true,
+            "groups" => commands
+                .iter()
+                .any(|c| c["groups"].as_array().is_some_and(|g| !g.is_empty())),
+            "pagination" => {
+                commands
+                    .iter()
+                    .any(|c| c["output"].as_str().is_some_and(|o| o.starts_with("Page<")))
+                    || arguments().any(|a| a["name"] == "--after")
+            }
+            "patch" => commands
+                .iter()
+                .any(|c| c["path"].as_array().and_then(|p| p.last()) == Some(&json!("update"))),
+            "text_files" => {
+                arguments().any(|a| a["name"].as_str().is_some_and(|n| n.ends_with("-file")))
+            }
+            "dates" => {
+                arguments().any(|a| {
+                    matches!(
+                        a["value_name"].as_str(),
+                        Some("DATE" | "DATETIME" | "DATETIME_MS")
+                    )
+                }) || shape_words
+                    .iter()
+                    .any(|w| matches!(w.as_str(), "date" | "datetime" | "datetime_ms"))
+            }
+            "users" => arguments().any(|a| a["name"] == "--user") || shapes.contains_key("User"),
+            "tags" => arguments().any(|a| a["type"] == "TAG"),
+            "credentials" => credentials,
+            _ => false,
+        }
+    };
+    let kept: Map<String, Value> = all
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(name, _)| keep(name))
+        .map(|(name, text)| (name.clone(), text.clone()))
+        .collect();
+    Value::Object(kept)
 }
 
 /// Appends the description of every leaf command under `command` (whose path is `path`).
@@ -769,11 +1211,9 @@ fn collect<'a>(command: &'a Command, path: &mut Vec<&'a str>, out: &mut Vec<Valu
     }
 }
 
-/// The subcommands of `command` other than clap's generated `help`.
+/// The subcommands of `command` other than clap's generated `help` and hidden ones.
 fn visible_subcommands(command: &Command) -> impl Iterator<Item = &Command> {
-    command
-        .get_subcommands()
-        .filter(|sub| sub.get_name() != "help" && !sub.is_hide_set())
+    output::visible_subcommands(command)
 }
 
 /// The arguments of `command` other than clap's generated `--help` and `--version`.
@@ -786,20 +1226,24 @@ fn visible_arguments(command: &Command) -> impl Iterator<Item = &Arg> {
 
 /// One leaf command.
 fn describe(command: &Command, path: &[&str]) -> Value {
-    let found = meta(path);
-    debug_assert!(found.is_some(), "no schema Meta for {path:?}");
-    let (scope, meta) = found.map_or((Scope::Api, None), |(s, m)| (s, Some(m)));
+    let meta = meta(path);
+    debug_assert!(meta.is_some(), "no schema Meta for {path:?}");
     let arguments: Vec<Value> = visible_arguments(command)
         .map(|arg| argument(command, arg))
         .collect();
+    let (codes, field_codes) =
+        meta.map_or_else(Default::default, |m| command_codes(command, path, m));
     json!({
         "path": path,
-        "purpose": command.get_about().map(ToString::to_string),
+        "purpose": command
+            .get_long_about()
+            .or_else(|| command.get_about())
+            .map(ToString::to_string),
         "arguments": arguments,
         "groups": groups(command),
         "output": meta.map(|m| m.output),
-        "codes": meta.map_or(&[][..], |m| m.codes),
-        "common_codes": scope.as_str(),
+        "codes": codes,
+        "field_codes": field_codes,
     })
 }
 
@@ -914,6 +1358,18 @@ fn value_type(arg: &Arg) -> (&'static str, Option<(u64, u64)>) {
         ("string", None)
     } else if id == TypeId::of::<PathBuf>() {
         ("path", None)
+    } else if id == TypeId::of::<PageLimit>() {
+        // web-api.md W3: `--limit` is 1 to 200, enforced by the parser.
+        (
+            "integer",
+            Some((u64::from(PageLimit::MIN), u64::from(PageLimit::MAX))),
+        )
+    } else if id == TypeId::of::<TagArg>() {
+        // cli.md, Help and schema: a tag id or its written form (C17).
+        ("TAG", None)
+    } else if id == TypeId::of::<UserArg>() {
+        // A user id or an e-mail address (C18).
+        ("string", None)
     } else {
         debug_assert!(false, "unknown value type of {}", arg.get_id());
         ("string", None)
@@ -964,19 +1420,110 @@ fn groups(command: &Command) -> Vec<Value> {
         .collect()
 }
 
+/// The extension members of a server problem, in the order the server sends them
+/// (web-api.md Errors, W16; `planner_api_types::problem::Problem`): `errors` and the members
+/// that each sit on their own problem only.
+const PROBLEM_EXTENSIONS: &[&str] = &[
+    "errors",
+    "failures",
+    "columns",
+    "child_kind",
+    "allowed_parent_kinds",
+    "open_children",
+    "blocking_issues",
+    "matching_users",
+    "open_items",
+    "active_sprint",
+    "parent",
+    "closed_items",
+    "closed_sprint",
+    "released_release",
+    "assigned_items",
+    "current_role",
+    "caller_role",
+    "required_role",
+    "user_id",
+];
+
+/// The members an `errors[]` entry can carry besides `field`, `code` and `requirement`
+/// (web-api.md Errors; `planner_api_types::problem::ProblemFieldError`). The server's `value`
+/// is not among them: only the `kind` refusal of FR-VIEW-030 carries it, and the CLI never
+/// sends a `kind` the server refuses (C15), so no command can meet it (cli.md, Local
+/// validation).
+const FIELD_ERROR_EXTENSIONS: &[&str] = &["work_items", "duplicates"];
+
+/// The members every `failures[]` entry of a refused bulk assignment carries (web-api.md, Bulk
+/// assignment; `planner_api_types::problem::ProblemBulkFailure`).
+const BULK_FAILURE_MEMBERS: &[&str] = &["wiid", "code", "requirement"];
+
+/// The members a `failures[]` entry carries besides [`BULK_FAILURE_MEMBERS`], each with the
+/// entry `code` that carries it, always (`null` included), and the problem whose `failures`
+/// can hold such an entry (web-api.md, Bulk assignment; FR-SPR-020, FR-REL-015).
+const BULK_FAILURE_EXTENSIONS: &[(&str, &str, &str)] = &[
+    ("closed_sprint", "SPR_ASSIGNMENT_FROZEN", "SPR_BULK_REFUSED"),
+    (
+        "released_release",
+        "REL_ASSIGNMENT_FROZEN",
+        "REL_BULK_REFUSED",
+    ),
+];
+
+/// The convention `stderr`: the failure object, naming every extension member of a server
+/// problem from [`PROBLEM_EXTENSIONS`] and [`FIELD_ERROR_EXTENSIONS`], and the members of a
+/// `failures` entry from [`BULK_FAILURE_MEMBERS`] and [`BULK_FAILURE_EXTENSIONS`].
+fn stderr_convention() -> String {
+    let entries = match FIELD_ERROR_EXTENSIONS {
+        [rest @ .., last] if !rest.is_empty() => format!("{} or {last}", rest.join(", ")),
+        members => members.join(", "),
+    };
+    let bulk = BULK_FAILURE_EXTENSIONS
+        .iter()
+        .map(|(member, code, _)| format!("{member} on a {code} entry"))
+        .collect::<Vec<_>>()
+        .join(" and ");
+    let failures = format!(
+        "failures, whose entries are {{{}}}, with {bulk}",
+        BULK_FAILURE_MEMBERS.join(", ")
+    );
+    let others = PROBLEM_EXTENSIONS
+        .iter()
+        .filter(|m| !matches!(**m, "errors" | "failures"))
+        .copied()
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "on failure, exactly one JSON object, the failure object: exit (the process exit code) \
+         always; status (an HTTP status) only when a WEB API response caused the failure. A \
+         server problem keeps its members in their order ({{title, status, detail, code, \
+         requirement, request_id, ...}}) with its extension members (errors, whose entries can \
+         carry {entries}; {failures}; {others}; each named in the meaning of its code in \
+         api_codes) and exit appended; its detail is replaced only for an authentication \
+         failure (it names the command to run) and for a member --user e-mail address that \
+         matches no active user (it names planner member search). A local failure is {{title, \
+         detail, code, exit}} with a code of local_codes and no status; a usage failure's \
+         detail names the most specific --help and, for a command group or subcommand that \
+         does not exist, the valid names, and, for a positional argument given as an option, \
+         the correct form to run; a server certificate the CLI cannot verify is the local \
+         NETWORK whose detail names Private CA in planner --help. One exception: auth login \
+         and auth setup-token first write one line {{event: login_url, url, browser_opened}}, \
+         then a failure adds its problem as a second line"
+    )
+}
+
 /// How to read the document and the CLI's output.
 fn conventions() -> Value {
     json!({
-        "invocation": "planner <noun> <verb> [arguments]; planner schema; planner --version",
+        "invocation": "planner <group> <subcommand> [arguments]; planner schema [<group> [<subcommand>]] (the whole document, one command group, or one command); planner --version; planner <group> [<subcommand>] --help",
         "stdout": "on success, exactly one JSON value: the API response body unchanged ({} for an empty body)",
-        "stderr": "on failure, exactly one JSON problem object {title, status, detail, code, ...}, with its extension members (errors, failures, columns) when the server gives them; a server problem is passed unchanged except that the detail of an authentication failure names the command to run, a local one has a code of local_codes and status = the exit code; one exception: auth login and auth setup-token first write one line {event: login_url, url, browser_opened}, then a failure adds its problem as a second line",
-        "codes": "a command can return its own codes plus the common_codes of its scope (api: the server codes, the refresh codes when it uses the stored login token, and the local codes; local: the local codes); api_codes, token_codes and local_codes give each code's meaning, status and exit code",
+        "stderr": stderr_convention(),
+        "codes": "a command's codes lists every problem code it can produce, and its field_codes every errors[].code its VALIDATION_FAILED can carry; api_codes, token_codes and local_codes give each code's meaning, status and exit code (a code with several meanings, such as NOT_FOUND, TOKEN_INVALID, TOKEN_REVOKED, DEVICE_MISMATCH or INVALID_REQUEST, is in each catalogue that has one of them; planner schema <group> [<subcommand>] keeps in each catalogue only the meanings its commands can produce), and field_codes each field code's meaning",
         "groups": "a command's groups constrain its arguments: exactly_one means exactly one argument of the group must be given, at_most_one that at most one may be; each argument of an exactly_one group also carries required_one_of, the arguments of its group",
-        "pagination": "a Page<T> is {items: [T], next}; pass next as --after for the following page; next is null on the last page",
+        "pagination": "a Page<T> is {items: [T], next}; pass next as --after for the following page; an empty page or next: null ends the listing; --limit is 1 to 200 (default 50)",
         "patch": "on update commands an omitted option leaves the field unchanged; --clear-<field> sets it to null",
         "text_files": "--<field>-file <PATH> reads the text from a file; - reads stdin",
-        "dates": "dates YYYY-MM-DD and date-times YYYY-MM-DDTHH:MM:SSZ, UTC; the Work Item starteddt and closeddt and the audit createddt are printed with milliseconds, YYYY-MM-DDTHH:MM:SS.sssZ (always 3 digits), and a DATETIME_MS argument takes 0 to 3 fractional digits",
-        "users": "users are designated by their numeric user id",
+        "dates": "dates YYYY-MM-DD and date-times YYYY-MM-DDTHH:MM:SSZ, UTC; the Work Item starteddt and closeddt and the audit createddt are printed with milliseconds, YYYY-MM-DDTHH:MM:SS.sssZ (always 3 digits), and a DATETIME_MS argument takes the trailing Z and 0 to 3 fractional digits (YYYY-MM-DDTHH:MM:SS[.sss]Z)",
+        "users": "users are designated by their numeric user id, in output and in every argument, except --user of member add, member set-role and member remove, which takes a user id (digits only) or the user's e-mail address, compared ignoring letter case among active users: no match is NOT_FOUND (run planner member search to find the id), several are ACC_USER_AMBIGUOUS with matching_users",
+        "tags": "a tag argument (type TAG) takes the tag id (digits only) or its written form, name for a simple tag or name::value for a scoped tag, matched exactly; the CLI resolves a written form from the project's tag list before sending the command, and one that matches no tag fails with the local NOT_FOUND (exit 5), whose detail names planner tag list",
         "credentials": "log in once with planner auth login; the CLI refreshes its token by itself and never logs in on its own; PLANNER_TOKEN with PLANNER_DEVICE_ID supplies a setup token (planner auth setup-token), which takes precedence over the stored token; PLANNER_SERVER_URL overrides the configured server URL",
     })
 }
@@ -987,8 +1534,8 @@ fn exit_codes() -> Value {
         { "code": 0, "meaning": "success (2xx)" },
         { "code": 2, "meaning": "usage: invalid arguments or server URL, or the server refused the input (400, 413, 422, other 4xx)" },
         { "code": 3, "meaning": "authentication: 401, no usable credential, a token endpoint invalid_grant or invalid_client, or a login refused, timed out or superseded" },
-        { "code": 4, "meaning": "permission: 403" },
-        { "code": 5, "meaning": "not found: 404" },
+        { "code": 4, "meaning": "permission: 403, a project role that does not permit the operation or no role in the project included (FORBIDDEN with caller_role and required_role)" },
+        { "code": 5, "meaning": "not found: 404 (a project that does not exist or is not active, an entity that does not exist, IDN_NO_PHOTO), or a tag written form that matches no tag (local NOT_FOUND)" },
         { "code": 6, "meaning": "business rule or conflict: 409" },
         { "code": 7, "meaning": "network or server: connection failure, timeout, 408, 429, 5xx, 1xx, 3xx" },
         { "code": 8, "meaning": "local failure: configuration unreadable, invalid or too open, no server URL, local I/O error" },
@@ -1045,7 +1592,9 @@ fn field_codes() -> Vec<Value> {
 /// credentials).
 const fn local_meaning(code: ErrorCode) -> &'static str {
     match code {
-        ErrorCode::Usage => "Invalid arguments, or a server URL that is not a URL",
+        ErrorCode::Usage => {
+            "Invalid arguments, or a server URL that is not a URL; the detail names the most specific --help"
+        }
         ErrorCode::InsecureUrl => {
             "The server URL is not https and its host is not 127.0.0.1, ::1 or localhost"
         }
@@ -1053,10 +1602,12 @@ const fn local_meaning(code: ErrorCode) -> &'static str {
             "The CLI is not logged in (no stored login token) and PLANNER_TOKEN is not set; run planner auth login"
         }
         ErrorCode::TokenInvalid => {
-            "PLANNER_TOKEN is not a setup token (plnr_st_...); run planner auth setup-token"
+            "PLANNER_TOKEN is not a well-formed setup token (expected plnr_st_…); run planner auth setup-token"
         }
         ErrorCode::DeviceIdMissing => "PLANNER_TOKEN is set without PLANNER_DEVICE_ID",
-        ErrorCode::DeviceIdInvalid => "PLANNER_DEVICE_ID does not match [A-Za-z0-9]{24}",
+        ErrorCode::DeviceIdInvalid => {
+            "PLANNER_DEVICE_ID does not match [A-Za-z0-9]{24} (auth status reports it instead, with reason DEVICE_ID_INVALID)"
+        }
         ErrorCode::LoginRefused => "The user refused on the consent page; no token was created",
         ErrorCode::LoginTimeout => {
             "Nothing completed the login within 10 minutes; the pending login ended; run the command again"
@@ -1077,7 +1628,7 @@ const fn local_meaning(code: ErrorCode) -> &'static str {
             "auth login --code found no pending login on this device, or one 10 minutes old or more"
         }
         ErrorCode::Network => {
-            "Connection failure or timeout, or a failure response whose body is not a problem object"
+            "Connection failure or timeout, a server certificate that cannot be verified (detail: see Private CA in planner --help; FR-CLI-021), or a failure response whose body is not a problem object"
         }
         ErrorCode::ConfigUnreadable => "The configuration file cannot be read or is invalid",
         ErrorCode::ConfigPermissions => {
@@ -1088,6 +1639,9 @@ const fn local_meaning(code: ErrorCode) -> &'static str {
         }
         ErrorCode::ServerUrlMissing => {
             "No server URL in the configuration file and no PLANNER_SERVER_URL"
+        }
+        ErrorCode::NotFound => {
+            "A tag argument's written form (name or name::value) matches no tag of the project; nothing was sent; run planner tag list (FR-CLI-015); a scoped tag's name given alone makes the detail list its name::value forms"
         }
     }
 }
@@ -1104,15 +1658,6 @@ fn local_codes() -> Vec<Value> {
                 "meaning": local_meaning(*code),
             })
         })
-        .collect()
-}
-
-/// The local codes any command can raise: every code but those of the login.
-fn local_code_names() -> Vec<&'static str> {
-    ErrorCode::ALL
-        .iter()
-        .filter(|code| !code.is_login_only())
-        .map(|code| code.as_str())
         .collect()
 }
 
@@ -1147,7 +1692,7 @@ fn shapes() -> Value {
         "Comment": {
             "id": "integer",
             "wiid": "integer",
-            "kind": "comment type (see comment add --kind)",
+            "kind": "HYPOTHESIS|TEST|FINDING|DECISION|PROGRESS|UPDATE|NOTE|QUESTION|FOLLOW-UP|BLOCKER|HANDOFF|ASSUMPTION|RISK|REVIEW|DEBT (upper case; see comment add --kind)",
             "text": "string",
             "author": "User",
             "createddt": "datetime",
@@ -1264,8 +1809,9 @@ fn auth_shapes() -> Value {
             "kind": "login|setup-token (absent when there is no credential)",
             "access_expires": "datetime (logged_in true only)",
             "refresh_expires": "datetime|null (logged_in true only; null for a setup token)",
-            "reason": "string (logged_in false with a credential: the server's code, e.g. REFRESH_EXPIRED, TOKEN_REVOKED)",
+            "reason": "string (logged_in false with a credential: the server's code, e.g. REFRESH_EXPIRED, TOKEN_REVOKED; TOKEN_INVALID for a PLANNER_TOKEN that is not a setup token; DEVICE_ID_INVALID for a PLANNER_DEVICE_ID that does not match [A-Za-z0-9]{24}, device_id then being the value given and nothing sent; DEVICE_MISMATCH for a PLANNER_DEVICE_ID that is not the setup token's)",
             "run": "planner auth login|planner auth setup-token (with reason)",
+            "fix": "string (with reason TOKEN_INVALID, DEVICE_ID_INVALID or DEVICE_MISMATCH of a setup token only: how to correct PLANNER_TOKEN or PLANNER_DEVICE_ID)",
         },
     })
 }
@@ -1273,6 +1819,7 @@ fn auth_shapes() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use clap::ArgGroup;
 
     fn leaves() -> Vec<Vec<String>> {
         let mut root = Cli::command();
@@ -1305,7 +1852,7 @@ mod tests {
         let leaves = leaves();
         let mut declared: Vec<Vec<String>> = NOUNS
             .iter()
-            .flat_map(|(noun, _, metas)| {
+            .flat_map(|(noun, metas)| {
                 metas
                     .iter()
                     .map(|m| vec![(*noun).to_owned(), m.verb.to_owned()])
@@ -1321,7 +1868,7 @@ mod tests {
     #[test]
     fn every_output_names_a_shape() {
         let shapes = shapes();
-        for (_, _, metas) in NOUNS {
+        for (_, metas) in NOUNS {
             for m in *metas {
                 let name = m
                     .output
@@ -1339,20 +1886,21 @@ mod tests {
         }
     }
 
-    /// Every code a command can return, by declaration or as a common `api` code, and the
-    /// `failures[].code` values of those codes.
-    fn referenced_api_codes() -> Vec<&'static str> {
-        let mut codes: Vec<&str> = NOUNS
+    /// Every code a command can return, and the `failures[].code` values of those codes.
+    fn referenced_api_codes() -> Vec<String> {
+        let doc = document();
+        let mut codes: Vec<String> = doc["commands"]
+            .as_array()
+            .unwrap()
             .iter()
-            .flat_map(|(_, _, metas)| metas.iter())
-            .flat_map(|m| m.codes.iter().copied())
-            .chain(COMMON_API_CODES.iter().copied())
+            .flat_map(|c| c["codes"].as_array().unwrap().iter())
+            .map(|c| c.as_str().unwrap().to_owned())
             .collect();
-        let failures: Vec<&str> = codes
+        let failures: Vec<String> = codes
             .iter()
             .filter_map(|code| failure_codes(code))
             .flatten()
-            .copied()
+            .map(|c| (*c).to_owned())
             .collect();
         codes.extend(failures);
         codes.sort_unstable();
@@ -1363,6 +1911,7 @@ mod tests {
     #[test]
     fn every_referenced_code_has_a_meaning() {
         for code in referenced_api_codes() {
+            let code = code.as_str();
             if let Some(entry) = API_CODES.iter().find(|c| c.code == code) {
                 assert!(!entry.meaning.trim().is_empty(), "{code}: empty meaning");
                 assert!((400..600).contains(&entry.status), "{code}: status");
@@ -1386,13 +1935,14 @@ mod tests {
         let referenced = referenced_api_codes();
         for entry in TOKEN_CODES {
             assert!(
-                referenced.contains(&entry.code) || REFRESH_CODES.contains(&entry.code),
+                referenced.iter().any(|c| c == entry.code),
                 "{} is catalogued but no command returns it",
                 entry.code
             );
         }
-        for code in REFRESH_CODES {
-            let entry = TOKEN_CODES.iter().find(|c| c.code == *code);
+        for code in ["REFRESH_INVALID", "REFRESH_REUSED", "REFRESH_EXPIRED"] {
+            assert!(API_CODES_TRAIT.contains(&code), "{code}");
+            let entry = TOKEN_CODES.iter().find(|c| c.code == code);
             assert_eq!(entry.map(|c| c.error), Some("invalid_grant"), "{code}");
         }
         for entry in token_codes() {
@@ -1407,17 +1957,281 @@ mod tests {
         }
     }
 
-    /// The login-only local codes are declared by the login commands, not common.
+    /// The login-only local codes are produced by the login commands only; every command with
+    /// a tag argument lists `NOT_FOUND` (trait `tag`).
     #[test]
-    fn login_local_codes_are_declared_not_common() {
-        let common = local_code_names();
-        for code in ErrorCode::ALL {
-            let declared = cmd::auth::META
+    fn login_local_codes_belong_to_the_login_commands() {
+        let doc = document();
+        for command in doc["commands"].as_array().unwrap() {
+            let login = command["path"] == json!(["auth", "login"])
+                || command["path"] == json!(["auth", "setup-token"]);
+            let codes = command["codes"].as_array().unwrap();
+            for code in ErrorCode::ALL.iter().filter(|c| c.is_login_only()) {
+                if !login {
+                    assert!(
+                        !codes.contains(&json!(code.as_str())),
+                        "{} {}",
+                        command["path"],
+                        code.as_str()
+                    );
+                }
+            }
+            let has_tag = command["arguments"]
+                .as_array()
+                .unwrap()
                 .iter()
-                .any(|m| m.codes.contains(&code.as_str()));
-            assert_eq!(code.is_login_only(), declared, "{}", code.as_str());
-            assert_eq!(!code.is_login_only(), common.contains(&code.as_str()));
+                .any(|a| a["type"] == "TAG");
+            if has_tag {
+                assert!(codes.contains(&json!("NOT_FOUND")), "{}", command["path"]);
+            }
         }
+        for code in ErrorCode::ALL.iter().filter(|c| c.is_login_only()) {
+            assert!(
+                cmd::auth::META[0].codes.contains(&code.as_str()),
+                "auth login lacks {}",
+                code.as_str()
+            );
+        }
+    }
+
+    /// cli.md, Help and schema (C17, C18, 2026-12-08): the tag arguments have the type TAG;
+    /// `--user` of the membership verbs takes an id or an e-mail address; the new codes are
+    /// declared and catalogued; the closing-rule codes carry BR-CLS-001 and BR-CLS-002.
+    #[test]
+    fn tag_user_and_new_codes_are_described() {
+        let doc = document();
+        for (path, name) in [
+            (&["wi", "tag"][..], "--tag"),
+            (&["wi", "untag"], "--tag"),
+            (&["tag", "show"], "tag"),
+            (&["tag", "update"], "tag"),
+            (&["tag", "delete"], "tag"),
+            (&["board", "create"], "--column-tag"),
+            (&["board", "update"], "--column-tag"),
+        ] {
+            let arg = argument_doc(command_doc(&doc, path), name);
+            assert_eq!(arg["type"], "TAG", "{path:?} {name}");
+            assert_eq!(arg["value_name"], "TAG", "{path:?} {name}");
+        }
+        for verb in ["add", "set-role", "remove"] {
+            let command = command_doc(&doc, &["member", verb]);
+            let user = argument_doc(command, "--user");
+            assert_eq!(user["value_name"], "USER");
+            assert!(user["description"].as_str().unwrap().contains("e-mail"));
+            assert!(
+                command["codes"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!("ACC_USER_AMBIGUOUS"))
+            );
+        }
+        let photo = command_doc(&doc, &["user", "photo"]);
+        let photo_codes = photo["codes"].as_array().unwrap();
+        assert!(photo_codes.contains(&json!("IDN_NO_PHOTO")));
+        assert!(photo_codes.contains(&json!("NOT_FOUND")));
+        let code = |name: &str| {
+            doc["api_codes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|c| c["code"] == name)
+                .cloned()
+                .unwrap_or_else(|| panic!("{name}"))
+        };
+        assert_eq!(code("CLS_OPEN_CHILDREN")["requirement"], "BR-CLS-001");
+        assert_eq!(
+            code("CLS_BLOCKED_BY_OPEN_ISSUE")["requirement"],
+            "BR-CLS-002"
+        );
+        assert_eq!(
+            (
+                code("IDN_NO_PHOTO")["status"].clone(),
+                code("IDN_NO_PHOTO")["exit"].clone()
+            ),
+            (json!(404), json!(5))
+        );
+        assert_eq!(code("ACC_USER_AMBIGUOUS")["exit"], 6);
+        let local = doc["local_codes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["code"] == "NOT_FOUND")
+            .expect("local NOT_FOUND");
+        assert_eq!(local["exit"], 5);
+        let conventions = &doc["conventions"];
+        assert!(
+            conventions["tags"]
+                .as_str()
+                .unwrap()
+                .contains("name::value")
+        );
+        assert!(conventions["users"].as_str().unwrap().contains("e-mail"));
+        assert!(
+            conventions["pagination"]
+                .as_str()
+                .unwrap()
+                .contains("an empty page or next: null ends the listing")
+        );
+        let stderr = conventions["stderr"].as_str().unwrap();
+        assert!(
+            stderr.contains("exit (the process exit code) always"),
+            "{stderr}"
+        );
+    }
+
+    /// FR-CLI-010: a command group selects every command of the group, and only the codes,
+    /// shapes and conventions that apply to them.
+    #[test]
+    fn fr_cli_010_schema_of_a_group() {
+        let doc = select(Some("wi"), None).expect("wi");
+        let paths: Vec<&Value> = doc["commands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| &c["path"])
+            .collect();
+        assert_eq!(paths.len(), cmd::wi::META.len());
+        assert!(paths.iter().all(|p| p[0] == "wi"), "{paths:?}");
+        let api: Vec<&str> = doc["api_codes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["code"].as_str().unwrap())
+            .collect();
+        assert!(api.contains(&"WI_PARENT_NOT_ALLOWED") && api.contains(&"FORBIDDEN"));
+        assert!(!api.contains(&"SPR_BULK_REFUSED") && !api.contains(&"ACC_LAST_OWNER"));
+        assert!(doc["shapes"]["WorkItemDetail"].is_object());
+        assert!(doc["shapes"]["Tag"].is_object(), "named by WorkItemDetail");
+        assert!(doc["shapes"]["Board"].is_null());
+        assert!(doc["field_codes"].is_array());
+        assert!(
+            doc.get("common_codes").is_none(),
+            "no class-wide code lists (C21)"
+        );
+        assert!(!api.contains(&"SPR_OPEN_ITEMS") && !api.contains(&"BOARD_CURSOR_STALE"));
+        // Exactly the union of the codes of the group's commands (FR-CLI-010).
+        let mut union: Vec<&str> = doc["commands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|c| c["codes"].as_array().unwrap().iter())
+            .map(|c| c.as_str().unwrap())
+            .collect();
+        union.sort_unstable();
+        union.dedup();
+        for list in ["api_codes", "token_codes", "local_codes"] {
+            for entry in doc[list].as_array().unwrap() {
+                let code = entry["code"].as_str().unwrap();
+                assert!(union.contains(&code), "{list}: {code} is no wi command's");
+            }
+        }
+        assert!(doc["conventions"]["tags"].is_string(), "wi tag takes a TAG");
+        assert!(doc["conventions"]["patch"].is_string(), "wi update");
+        assert!(doc["conventions"]["text_files"].is_string(), "--desc-file");
+        assert!(
+            doc["conventions"]["users"].is_null(),
+            "no User shape, no --user"
+        );
+        for whole in ["name", "version", "exit_codes"] {
+            assert_eq!(doc[whole], document()[whole], "{whole}");
+        }
+    }
+
+    /// FR-CLI-011: a group and a subcommand select that command only.
+    #[test]
+    fn fr_cli_011_schema_of_a_command() {
+        let doc = select(Some("wi"), Some("create")).expect("wi create");
+        let commands = doc["commands"].as_array().unwrap();
+        assert_eq!(commands.len(), 1);
+        assert_eq!(commands[0]["path"], json!(["wi", "create"]));
+        assert!(doc["shapes"]["WorkItem"].is_object());
+        assert!(doc["shapes"]["WorkItemDetail"].is_null());
+        assert!(doc["conventions"]["dates"].is_string());
+        assert!(doc["conventions"]["pagination"].is_null());
+        assert!(doc["conventions"]["patch"].is_null());
+        assert!(doc["conventions"]["tags"].is_null());
+        let doc = select(Some("member"), Some("add")).expect("member add");
+        assert!(doc["conventions"]["users"].is_string());
+        let api: Vec<&str> = doc["api_codes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["code"].as_str().unwrap())
+            .collect();
+        assert!(api.contains(&"ACC_USER_AMBIGUOUS"));
+        assert!(!api.contains(&"WI_PARENT_NOT_ALLOWED"));
+        // A local command: no server codes, no field codes, no credentials.
+        let doc = select(Some("config"), Some("set-server")).expect("config");
+        assert!(doc["field_codes"].is_null());
+        assert_eq!(doc["api_codes"], json!([]));
+        assert_eq!(
+            doc["commands"][0]["codes"],
+            json!([
+                "CONFIG_PERMISSIONS",
+                "CONFIG_UNREADABLE",
+                "INSECURE_URL",
+                "IO_ERROR",
+                "USAGE"
+            ])
+        );
+        let local: Vec<&str> = doc["local_codes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["code"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            local,
+            [
+                "USAGE",
+                "CONFIG_UNREADABLE",
+                "CONFIG_PERMISSIONS",
+                "IO_ERROR",
+                "INSECURE_URL"
+            ]
+        );
+        assert!(doc["conventions"]["credentials"].is_null());
+        // `schema` is a group without subcommands: itself the command.
+        for sub in [None, Some("schema")] {
+            let doc = select(Some("schema"), sub).expect("schema");
+            assert_eq!(doc["commands"][0]["path"], json!(["schema"]));
+        }
+        // A failure code of a kept code is kept.
+        let doc = select(Some("sprint"), Some("assign")).expect("sprint assign");
+        let api: Vec<&str> = doc["api_codes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["code"].as_str().unwrap())
+            .collect();
+        assert!(api.contains(&"SPR_BULK_REFUSED") && api.contains(&"SPR_ASSIGNMENT_FROZEN"));
+    }
+
+    /// FR-CLI-012: an unknown group or subcommand is a usage failure listing the valid names.
+    #[test]
+    fn fr_cli_012_unknown_group_or_subcommand_lists_the_valid_names() {
+        let err = select(Some("nosuchgroup"), None).expect_err("unknown group");
+        assert_eq!(err.code(), ErrorCode::Usage);
+        assert!(
+            err.detail().contains(
+                "valid command groups: auth, project, member, wi, comment, tag, sprint, release, \
+                 board, gantt, audit, user, device-id, config, schema"
+            ),
+            "{}",
+            err.detail()
+        );
+        assert!(err.detail().ends_with("; see planner schema --help"));
+        let err = select(Some("wi"), Some("nosuchverb")).expect_err("unknown subcommand");
+        assert!(
+            err.detail().contains(
+                "valid subcommands of wi: list, show, create, update, delete, close, reopen, \
+                 tag, untag, block, unblock"
+            ),
+            "{}",
+            err.detail()
+        );
+        let err = select(Some("schema"), Some("x")).expect_err("schema has no subcommand");
+        assert!(err.detail().contains("valid subcommands of schema: none"));
     }
 
     /// rmp #203 AC: the four `auth` commands and no `config set-token`.
@@ -1450,12 +2264,243 @@ mod tests {
         let mut seen = Vec::new();
         for entry in API_CODES {
             assert!(
-                referenced.contains(&entry.code),
+                referenced.iter().any(|c| c == entry.code),
                 "{} is catalogued but no command returns it",
                 entry.code
             );
             assert!(!seen.contains(&entry.code), "{} twice", entry.code);
             seen.push(entry.code);
+        }
+    }
+
+    /// Whether `text` names `member` as a whole word (`parent` is not named by
+    /// `allowed_parent_kinds`).
+    fn names_member(text: &str, member: &str) -> bool {
+        let is_ident = |c: char| c.is_ascii_lowercase() || c == '_';
+        text.match_indices(member).any(|(at, _)| {
+            let before = text[..at].chars().next_back();
+            let after = text[at + member.len()..].chars().next();
+            !before.is_some_and(is_ident) && !after.is_some_and(is_ident)
+        })
+    }
+
+    /// A server problem with every member set, built from the server's own type
+    /// (`planner_api_types::problem`): a member added to `Problem` or `ProblemFieldError` fails
+    /// to compile here until the schema names it.
+    fn full_problem() -> planner_api_types::problem::Problem {
+        use planner_api_types::dto::BoardColumn;
+        use planner_api_types::problem::{Problem, ProblemBulkFailure, ProblemFieldError};
+
+        let entry = ProblemFieldError {
+            field: "wiid".into(),
+            code: "NOT_IN_COLUMN".into(),
+            requirement: "FR-KBN-025".into(),
+            value: Some("x".into()),
+            work_items: Some(vec![1]),
+            duplicates: Some(vec![1]),
+        };
+        Problem {
+            title: "Conflict".into(),
+            status: 409,
+            detail: "x".into(),
+            code: "X".into(),
+            requirement: Some("FR-X".into()),
+            request_id: "r".into(),
+            errors: vec![entry],
+            failures: Some(vec![ProblemBulkFailure {
+                wiid: 1,
+                code: "NOT_FOUND".into(),
+                requirement: "FR-SPR-027".into(),
+                closed_sprint: Some(None),
+                released_release: Some(None),
+            }]),
+            columns: Some(vec![BoardColumn {
+                id: 1,
+                kind: "open".into(),
+                tag: None,
+            }]),
+            child_kind: Some("task".into()),
+            allowed_parent_kinds: Some(Vec::new()),
+            open_children: Some(Vec::new()),
+            blocking_issues: Some(Vec::new()),
+            matching_users: Some(Vec::new()),
+            open_items: Some(Vec::new()),
+            active_sprint: Some(1),
+            parent: Some(1),
+            closed_items: Some(Vec::new()),
+            closed_sprint: Some(None),
+            released_release: Some(None),
+            assigned_items: Some(Vec::new()),
+            current_role: Some("viewer".into()),
+            caller_role: Some(None),
+            required_role: Some("owner".into()),
+            user_id: Some(1),
+        }
+    }
+
+    /// Each extension member with a code that carries it (web-api.md Errors).
+    const CARRIERS: &[(&str, &str)] = &[
+        ("errors", "VALIDATION_FAILED"),
+        ("failures", "SPR_BULK_REFUSED"),
+        ("failures", "REL_BULK_REFUSED"),
+        ("columns", "KBN_SOURCE_AMBIGUOUS"),
+        ("child_kind", "WI_PARENT_NOT_ALLOWED"),
+        ("allowed_parent_kinds", "WI_PARENT_NOT_ALLOWED"),
+        ("open_children", "CLS_OPEN_CHILDREN"),
+        ("blocking_issues", "CLS_BLOCKED_BY_OPEN_ISSUE"),
+        ("matching_users", "ACC_USER_AMBIGUOUS"),
+        ("open_items", "SPR_OPEN_ITEMS"),
+        ("open_items", "REL_OPEN_ITEMS"),
+        ("active_sprint", "SPR_ALREADY_ACTIVE"),
+        ("parent", "CLS_PARENT_CLOSED"),
+        ("parent", "CLS_NEW_PARENT_CLOSED"),
+        ("closed_items", "CLS_BLOCKS_CLOSED_ITEM"),
+        ("closed_sprint", "CLS_REOPEN_FROZEN"),
+        ("released_release", "CLS_REOPEN_FROZEN"),
+        ("closed_sprint", "WI_DELETE_FROZEN"),
+        ("released_release", "WI_DELETE_FROZEN"),
+        ("closed_sprint", "SPR_ASSIGNMENT_FROZEN"),
+        ("released_release", "REL_ASSIGNMENT_FROZEN"),
+        ("assigned_items", "SPR_HAS_ITEMS"),
+        ("assigned_items", "REL_HAS_ITEMS"),
+        ("current_role", "ACC_ALREADY_MEMBER"),
+        ("caller_role", "FORBIDDEN"),
+        ("required_role", "FORBIDDEN"),
+        ("user_id", "NOT_FOUND"),
+    ];
+
+    /// web-api.md Errors, W16: the extension members the schema names are exactly those the
+    /// server serialises, by the server's own type (`planner_api_types::problem`). The problem
+    /// is [`full_problem`].
+    #[test]
+    fn extension_members_match_the_server_problem() {
+        let json = serde_json::to_value(full_problem()).unwrap();
+        let members = |value: &Value, base: &[&str]| {
+            let mut names: Vec<String> = value
+                .as_object()
+                .unwrap()
+                .keys()
+                .filter(|k| !base.contains(&k.as_str()))
+                .cloned()
+                .collect();
+            names.sort_unstable();
+            names
+        };
+        let sorted = |list: &[&str]| {
+            let mut names: Vec<String> = list.iter().map(|m| (*m).to_owned()).collect();
+            names.sort_unstable();
+            names
+        };
+        assert_eq!(
+            members(
+                &json,
+                &[
+                    "title",
+                    "status",
+                    "detail",
+                    "code",
+                    "requirement",
+                    "request_id"
+                ]
+            ),
+            sorted(PROBLEM_EXTENSIONS)
+        );
+        // `value` is the server's, unreachable from the CLI (cli.md, Local validation): it is
+        // the only member of the server's entry the schema leaves out.
+        assert_eq!(
+            members(
+                &json["errors"][0],
+                &["field", "code", "requirement", "value"]
+            ),
+            sorted(FIELD_ERROR_EXTENSIONS)
+        );
+        assert!(json["errors"][0].get("value").is_some());
+        let doc = document();
+        let stderr = doc["conventions"]["stderr"].as_str().unwrap();
+        for member in PROBLEM_EXTENSIONS.iter().chain(FIELD_ERROR_EXTENSIONS) {
+            assert!(names_member(stderr, member), "stderr omits {member}");
+        }
+        // Each member is named in the meaning of the code that carries it.
+        let meaning = |code: &str| {
+            API_CODES
+                .iter()
+                .find(|c| c.code == code)
+                .unwrap_or_else(|| panic!("{code}"))
+                .meaning
+        };
+        for member in FIELD_ERROR_EXTENSIONS {
+            assert!(
+                names_member(meaning("VALIDATION_FAILED"), member),
+                "VALIDATION_FAILED omits {member}"
+            );
+        }
+        for (member, code) in CARRIERS {
+            assert!(
+                PROBLEM_EXTENSIONS.contains(member),
+                "{member} is no extension"
+            );
+            assert!(names_member(meaning(code), member), "{code} omits {member}");
+        }
+        for member in PROBLEM_EXTENSIONS {
+            assert!(
+                CARRIERS.iter().any(|(m, _)| m == member),
+                "{member}: no code carries it"
+            );
+        }
+    }
+
+    /// web-api.md Bulk assignment: the members of a `failures` entry the schema names are
+    /// exactly those the server serialises (`ProblemBulkFailure` of [`full_problem`]), and each
+    /// is documented in the stderr convention and in the meanings of the codes concerned.
+    #[test]
+    fn bulk_failure_members_match_the_server_entry() {
+        let json = serde_json::to_value(full_problem()).unwrap();
+        let entry = json["failures"][0].as_object().unwrap();
+        let mut names: Vec<&str> = entry.keys().map(String::as_str).collect();
+        names.sort_unstable();
+        let mut expected: Vec<&str> = BULK_FAILURE_MEMBERS
+            .iter()
+            .copied()
+            .chain(BULK_FAILURE_EXTENSIONS.iter().map(|(m, _, _)| *m))
+            .collect();
+        expected.sort_unstable();
+        assert_eq!(names, expected);
+        let doc = document();
+        let stderr = doc["conventions"]["stderr"].as_str().unwrap();
+        for member in BULK_FAILURE_MEMBERS {
+            assert!(names_member(stderr, member), "stderr omits {member}");
+        }
+        let meaning = |code: &str| {
+            API_CODES
+                .iter()
+                .find(|c| c.code == code)
+                .unwrap_or_else(|| panic!("{code}"))
+                .meaning
+        };
+        // A bulk entry's members: named in the meaning of each problem carrying `failures`;
+        // each extension with the entry code that carries it, in the stderr convention and in
+        // the meanings of the bulk problem and of the entry code.
+        for (bulk_code, _) in FAILURE_CODES {
+            for member in BULK_FAILURE_MEMBERS {
+                assert!(
+                    names_member(meaning(bulk_code), member),
+                    "{bulk_code} omits {member}"
+                );
+            }
+        }
+        for (member, code, bulk_code) in BULK_FAILURE_EXTENSIONS {
+            assert!(
+                stderr.contains(&format!("{member} on a {code} entry")),
+                "stderr omits {member} of {code}"
+            );
+            for (text, other) in [(meaning(bulk_code), code), (meaning(code), bulk_code)] {
+                assert!(names_member(text, member), "{text}: omits {member}");
+                assert!(text.contains(other), "{text}: omits {other}");
+            }
+            assert!(
+                failure_codes(bulk_code).is_some_and(|codes| codes.contains(code)),
+                "{code} is no failure code of {bulk_code}"
+            );
         }
     }
 
@@ -1521,7 +2566,7 @@ mod tests {
         let doc = document();
         let declared: Vec<&str> = NOUNS
             .iter()
-            .flat_map(|(_, _, metas)| metas.iter())
+            .flat_map(|(_, metas)| metas.iter())
             .flat_map(|m| m.codes.iter().copied())
             .collect();
         for (code, failures) in FAILURE_CODES {
@@ -1548,6 +2593,662 @@ mod tests {
             .filter(|e| e.get("failure_codes").is_some())
             .count();
         assert_eq!(with_failures, FAILURE_CODES.len());
+    }
+
+    /// A sample command line for `command` at `path`: every required argument, and the first
+    /// argument of every `exactly_one` group, with a value of its type.
+    fn sample_args(command: &Command, path: &[&str]) -> Vec<String> {
+        let mut args: Vec<String> = path.iter().map(|p| (*p).to_owned()).collect();
+        let group_firsts: Vec<String> = command
+            .get_groups()
+            .filter(|g| g.is_required_set() && !ArgGroup::clone(g).is_multiple())
+            .filter_map(|g| g.get_args().next().map(|id| id.as_str().to_owned()))
+            .collect();
+        for arg in visible_arguments(command) {
+            let id = arg.get_id().as_str();
+            if !arg.is_required_set() && !group_firsts.iter().any(|g| g == id) {
+                continue;
+            }
+            let (kind, _) = value_type(arg);
+            if let Some(long) = arg.get_long() {
+                args.push(format!("--{long}"));
+            }
+            if kind == "flag" {
+                continue;
+            }
+            let value_name = arg
+                .get_value_names()
+                .and_then(<[_]>::first)
+                .map(|n| n.as_str().to_owned());
+            let value = match (kind, value_name.as_deref()) {
+                ("enum", _) => arg.get_possible_values()[0].get_name().to_owned(),
+                (_, Some("DATE")) => "2026-01-01".to_owned(),
+                (_, Some("DATETIME" | "DATETIME_MS")) => "2026-01-01T00:00:00Z".to_owned(),
+                ("integer" | "TAG", _) => "1".to_owned(),
+                ("path", _) => "/nonexistent/planner-sample".to_owned(),
+                _ => "x".to_owned(),
+            };
+            args.push(value);
+        }
+        args
+    }
+
+    /// cli.md, Command codes: every command's traits `api`, `body` and `write` match the
+    /// requests it sends.
+    #[test]
+    fn every_command_sends_what_its_traits_say() {
+        let mut root = Cli::command();
+        root.build();
+        let mut checked = 0;
+        for path in leaves() {
+            let path: Vec<&str> = path.iter().map(String::as_str).collect();
+            let mut command = &root;
+            for name in &path {
+                command = command.find_subcommand(name).expect("subcommand");
+            }
+            let meta = meta(&path).expect("meta");
+            let args = sample_args(command, &path);
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            let parsed =
+                cmd::testing::parse(&args).unwrap_or_else(|e| panic!("{args:?}: {}", e.render()));
+            let requests = cmd::testing::requests_of(parsed);
+            let get = |r: &crate::client::ApiRequest| r.method() == reqwest::Method::GET;
+            match meta.sends {
+                Sends::Nothing | Sends::Own => assert!(requests.is_empty(), "{path:?}"),
+                Sends::Get => {
+                    assert!(!requests.is_empty() && requests.iter().all(get), "{path:?}");
+                }
+                Sends::Write => assert!(
+                    requests.iter().any(|r| !get(r)) && requests.iter().all(|r| r.body().is_none()),
+                    "{path:?}"
+                ),
+                Sends::WriteBody => assert!(
+                    requests.iter().any(|r| !get(r) && r.body().is_some()),
+                    "{path:?}"
+                ),
+            }
+            checked += 1;
+        }
+        assert_eq!(checked, leaves().len());
+    }
+
+    /// The `codes` of a command, from the whole document.
+    fn codes_of(doc: &Value, path: &[&str]) -> Vec<String> {
+        command_doc(doc, path)["codes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c.as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    /// C21, FR-CLI-011: a command's codes are exactly its own and its traits', in code order,
+    /// each once; a field code list goes with `VALIDATION_FAILED`; no code of another command.
+    #[test]
+    fn fr_cli_011_command_codes_are_exact() {
+        let doc = document();
+        for command in doc["commands"].as_array().unwrap() {
+            let codes: Vec<&str> = command["codes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|c| c.as_str().unwrap())
+                .collect();
+            let mut sorted = codes.clone();
+            sorted.sort_unstable();
+            sorted.dedup();
+            assert_eq!(codes, sorted, "{}", command["path"]);
+            let fields = command["field_codes"].as_array().unwrap();
+            assert_eq!(
+                !fields.is_empty(),
+                codes.contains(&"VALIDATION_FAILED"),
+                "{}",
+                command["path"]
+            );
+            assert!(codes.contains(&"USAGE"), "{}", command["path"]);
+            assert!(command.get("common_codes").is_none());
+        }
+        // The acceptance criterion of FR-CLI-011: no code that only another command produces.
+        let create = codes_of(&doc, &["wi", "create"]);
+        for other in [
+            "SPR_OPEN_ITEMS",
+            "REL_OPEN_ITEMS",
+            "BOARD_CURSOR_STALE",
+            "ACC_LAST_OWNER",
+        ] {
+            assert!(!create.iter().any(|c| c == other), "{other}");
+        }
+        assert_eq!(codes_of(&doc, &["schema"]), ["USAGE"]);
+        assert_eq!(
+            codes_of(&doc, &["device-id", "show"]),
+            [
+                "CONFIG_PERMISSIONS",
+                "CONFIG_UNREADABLE",
+                "IO_ERROR",
+                "USAGE"
+            ]
+        );
+        // A GET without --project or paging: no NOT_FOUND unless its own, no body or write codes.
+        let user = codes_of(&doc, &["user", "show"]);
+        assert!(user.iter().any(|c| c == "NOT_FOUND"));
+        for absent in [
+            "PAYLOAD_TOO_LARGE",
+            "REQUEST_TIMEOUT",
+            "RETRY_EXHAUSTED",
+            "VALIDATION_FAILED",
+        ] {
+            assert!(!user.iter().any(|c| c == absent), "{absent}");
+        }
+        assert!(
+            !codes_of(&doc, &["project", "list"])
+                .iter()
+                .any(|c| c == "NOT_FOUND")
+        );
+    }
+
+    /// The `code` members of the catalogue `list` of `doc`, in catalogue order.
+    fn catalogue(doc: &Value, list: &str) -> Vec<String> {
+        doc[list]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["code"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    /// FR-CLI-011: each catalogue of a command's document keeps only the meanings the command
+    /// can produce: the local `NOT_FOUND` (a tag written form) only with a tag argument, the
+    /// token endpoint's `INVALID_REQUEST` only for the code exchanges of `auth`.
+    #[test]
+    fn fr_cli_011_catalogues_keep_only_the_meanings_of_the_command() {
+        let refresh = [
+            "REFRESH_INVALID",
+            "REFRESH_REUSED",
+            "REFRESH_EXPIRED",
+            "TOKEN_REVOKED",
+            "DEVICE_MISMATCH",
+        ];
+        for (group, sub) in [("member", "add"), ("wi", "close"), ("sprint", "close")] {
+            let doc = select(Some(group), Some(sub)).expect("command");
+            let local = catalogue(&doc, "local_codes");
+            assert!(
+                !local.iter().any(|c| c == "NOT_FOUND"),
+                "{group} {sub}: {local:?}"
+            );
+            assert!(local.iter().any(|c| c == "TOKEN_INVALID"), "{group} {sub}");
+            let api = catalogue(&doc, "api_codes");
+            for code in [
+                "NOT_FOUND",
+                "TOKEN_INVALID",
+                "INVALID_REQUEST",
+                "DEVICE_MISMATCH",
+            ] {
+                assert!(api.iter().any(|c| c == code), "{group} {sub}: {code}");
+            }
+            assert_eq!(catalogue(&doc, "token_codes"), refresh, "{group} {sub}");
+        }
+        // A tag argument: the local NOT_FOUND too.
+        for (group, sub) in [("wi", "tag"), ("tag", "show"), ("board", "create")] {
+            let doc = select(Some(group), Some(sub)).expect("command");
+            assert!(
+                catalogue(&doc, "local_codes")
+                    .iter()
+                    .any(|c| c == "NOT_FOUND"),
+                "{group} {sub}"
+            );
+        }
+        let doc = select(Some("wi"), None).expect("wi");
+        assert!(
+            catalogue(&doc, "local_codes")
+                .iter()
+                .any(|c| c == "NOT_FOUND")
+        );
+        // The code exchanges: the token endpoint's INVALID_REQUEST, no refresh refusal.
+        let doc = select(Some("auth"), Some("login")).expect("auth login");
+        let token = catalogue(&doc, "token_codes");
+        assert!(token.iter().any(|c| c == "INVALID_REQUEST"), "{token:?}");
+        assert!(
+            !token.iter().any(|c| c.starts_with("REFRESH_")),
+            "{token:?}"
+        );
+        assert!(
+            !catalogue(&doc, "api_codes")
+                .iter()
+                .any(|c| c == "INVALID_REQUEST")
+        );
+        // Local commands: no remote catalogue entry.
+        let doc = select(Some("device-id"), Some("show")).expect("device-id show");
+        assert_eq!(doc["api_codes"], json!([]));
+        assert_eq!(doc["token_codes"], json!([]));
+        // `user show` has no tag argument: NOT_FOUND is the server's only.
+        let doc = select(Some("user"), Some("show")).expect("user show");
+        assert!(
+            !catalogue(&doc, "local_codes")
+                .iter()
+                .any(|c| c == "NOT_FOUND")
+        );
+        assert!(
+            catalogue(&doc, "api_codes")
+                .iter()
+                .any(|c| c == "NOT_FOUND")
+        );
+    }
+
+    /// FR-CLI-011: every code of a command is described by at least one catalogue entry of its
+    /// own document, and every entry there is a code of the command (or a failure code of one).
+    #[test]
+    fn fr_cli_011_every_command_document_describes_exactly_its_codes() {
+        for path in leaves() {
+            let (group, sub) = match path.as_slice() {
+                [g] => (g.as_str(), None),
+                [g, s] => (g.as_str(), Some(s.as_str())),
+                other => panic!("{other:?}"),
+            };
+            let doc = select(Some(group), sub).expect("command");
+            let codes: Vec<String> = doc["commands"][0]["codes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|c| c.as_str().unwrap().to_owned())
+                .collect();
+            let mut described: Vec<String> = ["api_codes", "token_codes", "local_codes"]
+                .into_iter()
+                .flat_map(|list| catalogue(&doc, list))
+                .collect();
+            for code in &codes {
+                assert!(described.contains(code), "{path:?}: {code} not described");
+            }
+            let failures: Vec<&str> = codes
+                .iter()
+                .filter_map(|c| failure_codes(c))
+                .flatten()
+                .copied()
+                .collect();
+            described.retain(|c| !failures.contains(&c.as_str()));
+            for code in &described {
+                assert!(
+                    codes.contains(code),
+                    "{path:?}: {code} is not the command's"
+                );
+            }
+        }
+    }
+
+    /// FR-CLI-011: the paging arguments checked before sending (`--limit`, `--order`) add no
+    /// code; only a `--after` the server can refuse adds `VALIDATION_FAILED`, with the field code
+    /// of its cursor; `wi list --kind` and `--state` are value enums, so no `MALFORMED`.
+    #[test]
+    fn fr_cli_011_paging_codes_only_where_the_server_can_refuse_the_cursor() {
+        let doc = document();
+        let mut paged: Vec<(String, Value, Value)> = Vec::new();
+        for command in doc["commands"].as_array().unwrap() {
+            if command["arguments"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|a| a["name"] == "--after")
+            {
+                let path: Vec<&str> = command["path"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|p| p.as_str().unwrap())
+                    .collect();
+                let validation = command["codes"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!("VALIDATION_FAILED"));
+                paged.push((
+                    path.join(" "),
+                    json!(validation),
+                    command["field_codes"].clone(),
+                ));
+            }
+        }
+        let expected = [
+            ("project list", true, json!(["MALFORMED"])),
+            ("member list", true, json!(["OUT_OF_RANGE"])),
+            ("wi list", true, json!(["OUT_OF_RANGE"])),
+            ("comment list", false, json!([])),
+            ("tag list", false, json!([])),
+            ("sprint list", false, json!([])),
+            ("release list", false, json!([])),
+            ("board list", false, json!([])),
+            ("board cards", true, json!(["OUT_OF_RANGE"])),
+            ("audit list", false, json!([])),
+        ];
+        let expected: Vec<(String, Value, Value)> = expected
+            .into_iter()
+            .map(|(p, v, f)| (p.to_owned(), json!(v), f))
+            .collect();
+        assert_eq!(paged, expected);
+    }
+
+    /// No command can produce `NOT_A_PERMUTATION` (the server's board update refuses a repeated
+    /// tag as `KBN_DUPLICATE_COLUMN` first): the catalogue does not describe it.
+    #[test]
+    fn not_a_permutation_is_not_catalogued() {
+        assert!(
+            !catalogue(&document(), "field_codes")
+                .iter()
+                .any(|c| c == "NOT_A_PERMUTATION")
+        );
+    }
+
+    /// cli.md, Local validation and Command codes: the whole document describes no meaning
+    /// that no command can produce: no `NOT_SETTABLE` (no command sends `releaseddt` on a
+    /// Release create or update), no `REQUIRED` on `wiids` (`--wi` requires a value), no
+    /// `errors[]` member `value`, and no server `TOKEN_MISSING` (the CLI fails locally first).
+    #[test]
+    fn local_validation_leaves_out_unreachable_meanings() {
+        let doc = document();
+        let fields = catalogue(&doc, "field_codes");
+        assert!(!fields.iter().any(|c| c == "NOT_SETTABLE"), "{fields:?}");
+        let required = doc["field_codes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["code"] == "REQUIRED")
+            .unwrap()["meaning"]
+            .as_str()
+            .unwrap();
+        assert!(!names_member(required, "wiids"), "{required}");
+        assert!(!required.contains("--anchor"), "{required}");
+        assert!(
+            !catalogue(&doc, "api_codes")
+                .iter()
+                .any(|c| c == "TOKEN_MISSING")
+        );
+        assert!(
+            catalogue(&doc, "local_codes")
+                .iter()
+                .any(|c| c == "TOKEN_MISSING")
+        );
+        // A command of the trait `api` still lists TOKEN_MISSING, described locally only.
+        let project = select(Some("project"), Some("list")).expect("project list");
+        assert!(
+            project["commands"][0]["codes"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("TOKEN_MISSING"))
+        );
+        assert!(
+            !catalogue(&project, "api_codes")
+                .iter()
+                .any(|c| c == "TOKEN_MISSING")
+        );
+        assert!(
+            catalogue(&project, "local_codes")
+                .iter()
+                .any(|c| c == "TOKEN_MISSING")
+        );
+    }
+
+    /// cli.md, Command codes: the whole document's `api_codes` and `field_codes` hold every
+    /// code that at least one command can produce (or that a `failures` entry of one can
+    /// carry), and no other.
+    #[test]
+    fn whole_document_describes_only_producible_codes() {
+        let mut root = Cli::command();
+        root.build();
+        let mut api: Vec<&str> = Vec::new();
+        let mut fields: Vec<&str> = Vec::new();
+        for path in leaves() {
+            let path: Vec<&str> = path.iter().map(String::as_str).collect();
+            let (Some(command), Some(meta)) = (command_at(&root, &path), meta(&path)) else {
+                panic!("{path:?}");
+            };
+            for (catalogue, code) in catalogued_codes(command, &path, meta) {
+                if catalogue == Catalogue::Api {
+                    api.push(code);
+                    api.extend(failure_codes(code).into_iter().flatten());
+                    fields.extend(failure_codes(code).into_iter().flatten());
+                }
+            }
+            fields.extend(meta.field_codes);
+        }
+        let doc = document();
+        for code in catalogue(&doc, "api_codes") {
+            assert!(
+                api.contains(&code.as_str()),
+                "api_codes: {code} unreachable"
+            );
+        }
+        for code in catalogue(&doc, "field_codes") {
+            assert!(
+                fields.contains(&code.as_str()),
+                "field_codes: {code} unreachable"
+            );
+        }
+    }
+
+    /// The `codes` and `field_codes` of the commands of
+    /// [`codes_of_the_commands_of_the_2026_12_09_refusals`], for the cross-check with the
+    /// server.
+    const EXPECTED_CODES: [(&[&str], &[&str], &[&str]); 6] = [
+        (
+            &["sprint", "close"],
+            &[
+                "CONFIG_PERMISSIONS",
+                "CONFIG_UNREADABLE",
+                "DEVICE_ID_INVALID",
+                "DEVICE_ID_MISSING",
+                "DEVICE_MISMATCH",
+                "FORBIDDEN",
+                "HTTPS_REQUIRED",
+                "INSECURE_URL",
+                "INTERNAL",
+                "INVALID_REQUEST",
+                "IO_ERROR",
+                "NETWORK",
+                "NOT_FOUND",
+                "POOL_EXHAUSTED",
+                "PROCESSING_TIMEOUT",
+                "RATE_LIMITED",
+                "REFRESH_EXPIRED",
+                "REFRESH_INVALID",
+                "REFRESH_REUSED",
+                "RETRY_EXHAUSTED",
+                "SERVER_URL_MISSING",
+                "SPR_INVALID_TRANSITION",
+                "SPR_OPEN_ITEMS",
+                "TOKEN_EXPIRED",
+                "TOKEN_INVALID",
+                "TOKEN_MISSING",
+                "TOKEN_REVOKED",
+                "USAGE",
+            ],
+            &[],
+        ),
+        (
+            &["release", "release"],
+            &[
+                "CONFIG_PERMISSIONS",
+                "CONFIG_UNREADABLE",
+                "DEVICE_ID_INVALID",
+                "DEVICE_ID_MISSING",
+                "DEVICE_MISMATCH",
+                "FORBIDDEN",
+                "HTTPS_REQUIRED",
+                "INSECURE_URL",
+                "INTERNAL",
+                "INVALID_REQUEST",
+                "IO_ERROR",
+                "NETWORK",
+                "NOT_FOUND",
+                "PAYLOAD_TOO_LARGE",
+                "POOL_EXHAUSTED",
+                "PROCESSING_TIMEOUT",
+                "RATE_LIMITED",
+                "REFRESH_EXPIRED",
+                "REFRESH_INVALID",
+                "REFRESH_REUSED",
+                "REL_DATE_IN_FUTURE",
+                "REL_FROZEN",
+                "REL_OPEN_ITEMS",
+                "REQUEST_TIMEOUT",
+                "RETRY_EXHAUSTED",
+                "SERVER_URL_MISSING",
+                "TOKEN_EXPIRED",
+                "TOKEN_INVALID",
+                "TOKEN_MISSING",
+                "TOKEN_REVOKED",
+                "USAGE",
+                "VALIDATION_FAILED",
+            ],
+            &["MALFORMED", "REQUIRED"],
+        ),
+        (
+            &["wi", "reopen"],
+            &[
+                "CLS_BLOCKS_CLOSED_ITEM",
+                "CLS_NOT_CLOSED",
+                "CLS_PARENT_CLOSED",
+                "CLS_REOPEN_FROZEN",
+                "CONFIG_PERMISSIONS",
+                "CONFIG_UNREADABLE",
+                "DEVICE_ID_INVALID",
+                "DEVICE_ID_MISSING",
+                "DEVICE_MISMATCH",
+                "FORBIDDEN",
+                "HTTPS_REQUIRED",
+                "INSECURE_URL",
+                "INTERNAL",
+                "INVALID_REQUEST",
+                "IO_ERROR",
+                "KBN_POSITION_EXHAUSTED",
+                "NETWORK",
+                "NOT_FOUND",
+                "POOL_EXHAUSTED",
+                "PROCESSING_TIMEOUT",
+                "RATE_LIMITED",
+                "REFRESH_EXPIRED",
+                "REFRESH_INVALID",
+                "REFRESH_REUSED",
+                "RETRY_EXHAUSTED",
+                "SERVER_URL_MISSING",
+                "TOKEN_EXPIRED",
+                "TOKEN_INVALID",
+                "TOKEN_MISSING",
+                "TOKEN_REVOKED",
+                "USAGE",
+            ],
+            &[],
+        ),
+        (
+            &["board", "move"],
+            &[
+                "CLS_BLOCKED_BY_OPEN_ISSUE",
+                "CLS_BLOCKS_CLOSED_ITEM",
+                "CLS_OPEN_CHILDREN",
+                "CLS_PARENT_CLOSED",
+                "CLS_REOPEN_FROZEN",
+                "CONFIG_PERMISSIONS",
+                "CONFIG_UNREADABLE",
+                "DEVICE_ID_INVALID",
+                "DEVICE_ID_MISSING",
+                "DEVICE_MISMATCH",
+                "FORBIDDEN",
+                "HTTPS_REQUIRED",
+                "INSECURE_URL",
+                "INTERNAL",
+                "INVALID_REQUEST",
+                "IO_ERROR",
+                "KBN_CARD_NOT_ON_BOARD",
+                "KBN_POSITION_EXHAUSTED",
+                "KBN_SOURCE_AMBIGUOUS",
+                "NETWORK",
+                "NOT_FOUND",
+                "PAYLOAD_TOO_LARGE",
+                "POOL_EXHAUSTED",
+                "PROCESSING_TIMEOUT",
+                "RATE_LIMITED",
+                "REFRESH_EXPIRED",
+                "REFRESH_INVALID",
+                "REFRESH_REUSED",
+                "REQUEST_TIMEOUT",
+                "RETRY_EXHAUSTED",
+                "SERVER_URL_MISSING",
+                "TOKEN_EXPIRED",
+                "TOKEN_INVALID",
+                "TOKEN_MISSING",
+                "TOKEN_REVOKED",
+                "USAGE",
+                "VALIDATION_FAILED",
+            ],
+            &["NOT_IN_COLUMN"],
+        ),
+        (
+            &["member", "add"],
+            &[
+                "ACC_ALREADY_MEMBER",
+                "ACC_USER_AMBIGUOUS",
+                "ACC_USER_DEACTIVATED",
+                "CONFIG_PERMISSIONS",
+                "CONFIG_UNREADABLE",
+                "DEVICE_ID_INVALID",
+                "DEVICE_ID_MISSING",
+                "DEVICE_MISMATCH",
+                "FORBIDDEN",
+                "HTTPS_REQUIRED",
+                "INSECURE_URL",
+                "INTERNAL",
+                "INVALID_REQUEST",
+                "IO_ERROR",
+                "NETWORK",
+                "NOT_FOUND",
+                "PAYLOAD_TOO_LARGE",
+                "POOL_EXHAUSTED",
+                "PROCESSING_TIMEOUT",
+                "RATE_LIMITED",
+                "REFRESH_EXPIRED",
+                "REFRESH_INVALID",
+                "REFRESH_REUSED",
+                "REQUEST_TIMEOUT",
+                "RETRY_EXHAUSTED",
+                "SERVER_URL_MISSING",
+                "TOKEN_EXPIRED",
+                "TOKEN_INVALID",
+                "TOKEN_MISSING",
+                "TOKEN_REVOKED",
+                "USAGE",
+            ],
+            &[],
+        ),
+        (
+            &["auth", "status"],
+            &[
+                "CONFIG_PERMISSIONS",
+                "CONFIG_UNREADABLE",
+                "DEVICE_ID_MISSING",
+                "HTTPS_REQUIRED",
+                "INSECURE_URL",
+                "INTERNAL",
+                "IO_ERROR",
+                "NETWORK",
+                "PAYLOAD_TOO_LARGE",
+                "POOL_EXHAUSTED",
+                "PROCESSING_TIMEOUT",
+                "RATE_LIMITED",
+                "REQUEST_TIMEOUT",
+                "RETRY_EXHAUSTED",
+                "SERVER_URL_MISSING",
+                "USAGE",
+            ],
+            &[],
+        ),
+    ];
+
+    /// The exact lists of the commands the server changes of 2026-12-09 touch (W18, W19,
+    /// FR-SPR-009, FR-REL-005, FR-CLS-002/003/006, FR-KBN-031, FR-ACC-023, FR-AUTH-064).
+    #[test]
+    fn codes_of_the_commands_of_the_2026_12_09_refusals() {
+        let doc = document();
+        for (path, codes, fields) in EXPECTED_CODES {
+            let command = command_doc(&doc, path);
+            assert_eq!(command["codes"], json!(codes), "{path:?}");
+            assert_eq!(command["field_codes"], json!(fields), "{path:?}");
+        }
     }
 
     fn command_doc<'a>(doc: &'a Value, path: &[&str]) -> &'a Value {
@@ -1618,7 +3319,12 @@ mod tests {
             for verb in ["assign", "unassign"] {
                 let command = command_doc(&doc, &[noun, verb]);
                 assert_eq!(command["output"], "BulkAssignment", "{noun} {verb}");
-                assert_eq!(command["codes"], json!([code]), "{noun} {verb}");
+                let codes = command["codes"].as_array().unwrap();
+                assert!(codes.contains(&json!(code)), "{noun} {verb}");
+                assert!(
+                    !codes.contains(&json!("VALIDATION_FAILED")),
+                    "{noun} {verb}"
+                );
                 let wi = argument_doc(command, "--wi");
                 assert_eq!(
                     (&wi["required"], &wi["repeatable"], &wi["type"]),
@@ -1667,6 +3373,32 @@ mod tests {
                 "{path:?}"
             );
         }
+    }
+
+    /// web-api.md W3: every `--limit` is an integer from 1 to 200, default 50.
+    #[test]
+    fn every_limit_is_1_to_200() {
+        let doc = document();
+        let mut seen = 0;
+        for command in doc["commands"].as_array().unwrap() {
+            for arg in command["arguments"].as_array().unwrap() {
+                if arg["name"] == "--limit" {
+                    assert_eq!(
+                        (
+                            &arg["type"],
+                            &arg["minimum"],
+                            &arg["maximum"],
+                            &arg["default"]
+                        ),
+                        (&json!("integer"), &json!(1), &json!(200), &json!(50)),
+                        "{}",
+                        command["path"]
+                    );
+                    seen += 1;
+                }
+            }
+        }
+        assert!(seen >= 10, "{seen}");
     }
 
     #[test]

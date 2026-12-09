@@ -148,6 +148,23 @@ async fn status_of(
     (status.as_u16(), body)
 }
 
+/// Asserts a role refusal problem of FR-ACC-024 (W18, web-api.md Role refusals): 403
+/// `FORBIDDEN`, requirement FR-ACC-024, `caller_role` (`null` without a role, present either
+/// way) and `required_role`.
+#[track_caller]
+fn assert_role_problem(status: u16, body: &Value, caller_role: Option<&str>, required: &str) {
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(body["code"], "FORBIDDEN", "{body}");
+    assert_eq!(body["requirement"], "FR-ACC-024", "{body}");
+    assert!(
+        body.as_object()
+            .is_some_and(|o| o.contains_key("caller_role")),
+        "{body}"
+    );
+    assert_eq!(body["caller_role"], json!(caller_role), "{body}");
+    assert_eq!(body["required_role"], required, "{body}");
+}
+
 async fn search_project(
     env: &Env,
     caller: &Caller,
@@ -182,8 +199,8 @@ fn user(
 /// administrator remove them; with two owners one demotes themselves. FR-ACC-001, FR-ACC-002,
 /// FR-ACC-009: the owner adds, re-roles and removes members, each audited in the central log
 /// (`create`/`modify`/`delete` `role`, FR-AUD-007); a `member` cannot. FR-ACC-002 /
-/// `ACC_ALREADY_MEMBER`, FR-ACC-018 / `ACC_NO_PROFILE` (never logged in), FR-ACC-022 /
-/// `ACC_USER_DEACTIVATED` (also as the owner of a new project). FR-ACC-015: a project without an
+/// `ACC_ALREADY_MEMBER`, FR-ACC-023 / `NOT_FOUND` with `user_id` (an id of no user, never logged
+/// in), FR-ACC-022 / `ACC_USER_DEACTIVATED` (also as the owner of a new project). FR-ACC-015: a project without an
 /// owner is refused.
 #[tokio::test(flavor = "multi_thread")]
 async fn fr_acc_001_002_009_014_015_018_022_membership_rules() {
@@ -234,15 +251,39 @@ async fn fr_acc_001_002_009_014_015_018_022_membership_rules() {
         add(&env, &env.member.caller, PROJECT, newcomer.id, "viewer").await,
         Code::Forbidden,
     );
-    assert_code(
-        add(&env, &second.caller, PROJECT, env.member.id, "viewer").await,
-        Code::AccAlreadyMember,
+    // FR-ACC-025: refused whatever the role requested, naming the role held, which stays.
+    for requested in ["viewer", "member"] {
+        let error = assert_code(
+            add(&env, &second.caller, PROJECT, env.member.id, requested).await,
+            Code::AccAlreadyMember,
+        );
+        assert_eq!(error.requirement(), Some("FR-ACC-025"));
+        assert_eq!(
+            error.extension(),
+            Some(
+                &planner_business_contracts::error::ErrorExtension::CurrentRole(
+                    planner_domain::enums::Role::Member
+                )
+            )
+        );
+    }
+    // FR-ACC-024 first: a `member` adding a user who holds a role gets the role refusal.
+    let error = assert_code(
+        add(&env, &env.member.caller, PROJECT, env.viewer.id, "member").await,
+        Code::Forbidden,
     );
+    assert_eq!(error.requirement(), Some("FR-ACC-024"));
     let error = assert_code(
         add(&env, &second.caller, PROJECT, 999_999, "viewer").await,
-        Code::AccNoProfile,
+        Code::NotFound,
     );
-    assert_eq!(error.requirement(), Some("FR-ACC-018"));
+    assert_eq!(error.requirement(), Some("FR-ACC-023"));
+    assert_eq!(
+        error.extension(),
+        Some(&planner_business_contracts::error::ErrorExtension::UserId(
+            999_999
+        ))
+    );
     let gone = env
         .server
         .insert_user(&NewUser::new("gone-1").deactivated())
@@ -1383,9 +1424,10 @@ async fn fr_auth_004_005_011_028_041_044_revocation_device_and_expiry() {
 
 /// FR-AUTH-008: a token has its user's role at each request: a viewer's token cannot write; a
 /// member's token writes until the user is demoted to `viewer`, then only reads; a user with no
-/// role has nothing (404). A `member`'s token cannot configure a board (FR-KBN-016).
-/// FR-AUTH-046: an administrator's token gives nothing where the administrator holds no role
-/// (404), and the role's rights where one is held. FR-AUTH-024: a third-party client creates a
+/// role has nothing (403 naming no role, FR-ACC-024, W18). A `member`'s token cannot configure a
+/// board (FR-KBN-016). FR-AUTH-046: an administrator's token gives nothing where the
+/// administrator holds no role (403, `caller_role` null), and the role's rights where one is
+/// held. FR-AUTH-024: a third-party client creates a
 /// Work Item within its user's role and cannot create a project. BR-AUTH-001, BR-AUTH-002,
 /// BR-ACC-002, FR-AUD-005, FR-AUTH-015: the entry names the token's user and device; a WEBSITE
 /// change is `GUI`.
@@ -1398,12 +1440,7 @@ async fn fr_auth_008_024_046_br_auth_001_002_token_permissions() {
 
     let viewer = env.token(env.viewer.id).await;
     let (status, body) = status_of(&env, Method::PATCH, &path, &viewer, title()).await;
-    assert_problem(
-        support::StatusCode::from_u16(status).expect("status"),
-        &body,
-        403,
-        "FORBIDDEN",
-    );
+    assert_role_problem(status, &body, Some("viewer"), "member");
 
     let demoted = env.actor(named("member-2", "Mia Member")).await;
     env.add_member(demoted.id, "member").await;
@@ -1416,12 +1453,7 @@ async fn fr_auth_008_024_046_br_auth_001_002_token_permissions() {
         .await
         .expect("demote");
     let (status, body) = status_of(&env, Method::PATCH, &path, &rw, title()).await;
-    assert_problem(
-        support::StatusCode::from_u16(status).expect("status"),
-        &body,
-        403,
-        "FORBIDDEN",
-    );
+    assert_role_problem(status, &body, Some("viewer"), "member");
     assert_eq!(
         status_of(&env, Method::GET, &path, &rw, None).await.0,
         200,
@@ -1431,12 +1463,7 @@ async fn fr_auth_008_024_046_br_auth_001_002_token_permissions() {
     let outsider = env.actor(named("out-1", "Oscar Outsider")).await;
     let no_role = env.token(outsider.id).await;
     let (status, body) = status_of(&env, Method::GET, &path, &no_role, None).await;
-    assert_problem(
-        support::StatusCode::from_u16(status).expect("status"),
-        &body,
-        404,
-        "NOT_FOUND",
-    );
+    assert_role_problem(status, &body, None, "viewer");
 
     let member_rw = env.token(env.member.id).await;
     let (status, body) = status_of(
@@ -1447,22 +1474,38 @@ async fn fr_auth_008_024_046_br_auth_001_002_token_permissions() {
         Some(json!({"name": "Mine", "tags": []})),
     )
     .await;
-    assert_problem(
-        support::StatusCode::from_u16(status).expect("status"),
-        &body,
-        403,
-        "FORBIDDEN",
-    );
+    assert_role_problem(status, &body, Some("member"), "owner");
 
-    // FR-AUTH-046: no role, no access, administrator or not.
+    // FR-AUTH-046, FR-ACC-024 (OQ-117): no role, no access, administrator or not: 403 naming
+    // no role and the least role, `viewer` to read and `member` to create; a project that does
+    // not exist stays 404.
     let admin = env.token(env.admin.id).await;
     let (status, body) = status_of(&env, Method::GET, &path, &admin, None).await;
+    assert_role_problem(status, &body, None, "viewer");
+    let (status, body) = status_of(
+        &env,
+        Method::POST,
+        &format!("/api/v1/projects/{PROJECT}/workitems"),
+        &admin,
+        Some(json!({"kind": "task", "title": "T", "desc": "D"})),
+    )
+    .await;
+    assert_role_problem(status, &body, None, "member");
+    let (status, body) = status_of(
+        &env,
+        Method::GET,
+        &format!("/api/v1/projects/nosuch/workitems/{wi}"),
+        &admin,
+        None,
+    )
+    .await;
     assert_problem(
         support::StatusCode::from_u16(status).expect("status"),
         &body,
         404,
         "NOT_FOUND",
     );
+    assert!(body.get("caller_role").is_none(), "{body}");
     let listed = env
         .server
         .client()
@@ -1635,6 +1678,10 @@ async fn fr_auth_027_fr_idn_021_025_to_027_031_user_reads_and_no_idp_subject() {
         .await
         .expect("GET photo");
     assert_eq!(response.status().as_u16(), 404, "no photo");
+    // FR-IDN-032: the refusal says that the user has no photo, distinct from NOT_FOUND.
+    let problem: serde_json::Value = response.json().await.expect("problem JSON");
+    assert_eq!(problem["code"], "IDN_NO_PHOTO", "{problem}");
+    assert_eq!(problem["requirement"], "FR-IDN-032", "{problem}");
 
     // Every `/api/v1` read that names users: no IdP subject anywhere.
     let spy = env
@@ -2147,5 +2194,185 @@ async fn fr_aud_001_002_004_006_010_to_012_br_aud_001_audit_reads_and_append_onl
         "entries intact"
     );
 
+    env.stop().await;
+}
+
+/// Member designation (testing.md; W17, FR-CLI-018…020, FR-ACC-023, FR-ACC-024): over HTTP, the
+/// user as a JSON number and as a string in `POST`, by id and by percent-encoded e-mail in the
+/// path of `PATCH` and `DELETE` (`a%2Fb@example.com`); letter case ignored; a deactivated user
+/// and one without e-mail never match (404, FR-CLI-019); two matches are 409
+/// `ACC_USER_AMBIGUOUS` with `matching_users` ascending; a `member` caller is refused 403
+/// whatever the e-mail or id, existing or not; user id 35 of no user is 404, requirement
+/// FR-ACC-023, `user_id` 35, for add, set role and remove. Nothing changes in any refusal.
+#[tokio::test(flavor = "multi_thread")]
+async fn w17_fr_acc_023_member_designation_over_http() {
+    let env = Env::start().await;
+    let mut slash = NewUser::new("slash-1");
+    slash.email = Some("A/B@Example.com".to_owned());
+    let slash = env.server.insert_user(&slash).await;
+    let mut gone = NewUser::new("gone-2").deactivated();
+    gone.email = Some("gone@example.com".to_owned());
+    env.server.insert_user(&gone).await;
+    let mut silent = NewUser::new("silent-1");
+    silent.email = None;
+    env.server.insert_user(&silent).await;
+    let mut twins = Vec::new();
+    for subject in ["twin-1", "twin-2"] {
+        let mut twin = NewUser::new(subject);
+        twin.email = Some("Team@Example.com".to_owned());
+        twins.push(env.server.insert_user(&twin).await);
+    }
+    twins.sort_unstable();
+    // User id 35 designates no user (FR-ACC-023).
+    assert_code(
+        env.services()
+            .identity()
+            .user_card(&env.admin.caller, 35)
+            .await,
+        Code::NotFound,
+    );
+    let owner = env.token(env.owner.id).await;
+    let member = env.token(env.member.id).await;
+    let base = format!("/api/v1/projects/{PROJECT}/members");
+    let before = members(&env, PROJECT).await;
+    let central = env.platform_audit().await.len();
+
+    // Refusals first: nothing may change.
+    for (token, user, status, code) in [
+        (&owner, json!("gone@example.com"), 404, "NOT_FOUND"),
+        (&owner, json!("silent-1@example.test"), 404, "NOT_FOUND"),
+        (&owner, json!("team@example.com"), 409, "ACC_USER_AMBIGUOUS"),
+        (&owner, json!(35), 404, "NOT_FOUND"),
+        (&member, json!("a/b@example.com"), 403, "FORBIDDEN"),
+        (&member, json!("nobody@example.com"), 403, "FORBIDDEN"),
+        (&member, json!(35), 403, "FORBIDDEN"),
+        (&member, json!(slash), 403, "FORBIDDEN"),
+    ] {
+        let (got, body) = status_of(
+            &env,
+            Method::POST,
+            &base,
+            token,
+            Some(json!({"user": user, "role": "member"})),
+        )
+        .await;
+        assert_eq!((got, body["code"].as_str()), (status, Some(code)), "{body}");
+        match code {
+            "ACC_USER_AMBIGUOUS" => {
+                assert_eq!(body["requirement"], "FR-CLI-020", "{body}");
+                assert_eq!(body["matching_users"], json!(twins), "{body}");
+            }
+            "FORBIDDEN" => assert_role_problem(got, &body, Some("member"), "owner"),
+            _ if user == json!(35) => {
+                assert_eq!(body["requirement"], "FR-ACC-023", "{body}");
+                assert_eq!(body["user_id"], 35, "{body}");
+                assert_eq!(body["detail"], "No user has user id 35.", "{body}");
+            }
+            _ => assert_eq!(body["requirement"], "FR-CLI-019", "{body}"),
+        }
+    }
+    for method in [Method::PATCH, Method::DELETE] {
+        let body = (method == Method::PATCH).then(|| json!({"role": "viewer"}));
+        let (got, problem) = status_of(
+            &env,
+            method.clone(),
+            &format!("{base}/35"),
+            &owner,
+            body.clone(),
+        )
+        .await;
+        assert_eq!(got, 404, "{problem}");
+        assert_eq!(problem["requirement"], "FR-ACC-023", "{problem}");
+        assert_eq!(problem["user_id"], 35, "{problem}");
+        let (got, problem) = status_of(
+            &env,
+            method.clone(),
+            &format!("{base}/35"),
+            &member,
+            body.clone(),
+        )
+        .await;
+        assert_role_problem(got, &problem, Some("member"), "owner");
+        let (got, problem) = status_of(
+            &env,
+            method.clone(),
+            &format!("{base}/team%40example.com"),
+            &owner,
+            body,
+        )
+        .await;
+        assert_eq!(
+            (got, problem["code"].as_str()),
+            (409, Some("ACC_USER_AMBIGUOUS")),
+            "{problem}"
+        );
+    }
+    assert_eq!(members(&env, PROJECT).await, before, "nothing changed");
+    assert_eq!(env.platform_audit().await.len(), central, "no entry");
+
+    // The e-mail, letter case ignored, as a JSON string; then set role and remove through the
+    // percent-encoded e-mail in the path; the body names the user by id (FR-IDN-026).
+    let (got, body) = status_of(
+        &env,
+        Method::POST,
+        &base,
+        &owner,
+        Some(json!({"user": " a/b@EXAMPLE.com ", "role": "member"})),
+    )
+    .await;
+    assert_eq!(got, 201, "{body}");
+    assert_eq!(body["user"]["id"], slash, "{body}");
+    let (got, body) = status_of(
+        &env,
+        Method::PATCH,
+        &format!("{base}/a%2Fb%40example.com"),
+        &owner,
+        Some(json!({"role": "viewer"})),
+    )
+    .await;
+    assert_eq!(got, 200, "{body}");
+    assert_eq!(
+        (body["user"]["id"].as_u64(), body["role"].as_str()),
+        (Some(u64::from(slash)), Some("viewer")),
+        "{body}"
+    );
+    let (got, body) = status_of(
+        &env,
+        Method::DELETE,
+        &format!("{base}/a%2Fb@example.com"),
+        &owner,
+        None,
+    )
+    .await;
+    assert_eq!(got, 204, "{body}");
+    // The id forms, as before.
+    let (got, body) = status_of(
+        &env,
+        Method::POST,
+        &base,
+        &owner,
+        Some(json!({"user": slash, "role": "viewer"})),
+    )
+    .await;
+    assert_eq!(got, 201, "{body}");
+    let (got, body) = status_of(
+        &env,
+        Method::PATCH,
+        &format!("{base}/{slash}"),
+        &owner,
+        Some(json!({"role": "member"})),
+    )
+    .await;
+    assert_eq!(got, 200, "{body}");
+    let (got, body) = status_of(
+        &env,
+        Method::DELETE,
+        &format!("{base}/{slash}"),
+        &owner,
+        None,
+    )
+    .await;
+    assert_eq!(got, 204, "{body}");
+    assert_eq!(members(&env, PROJECT).await, before);
     env.stop().await;
 }

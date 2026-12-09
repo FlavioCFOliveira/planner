@@ -9,7 +9,7 @@ use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
     NewWorkItemInput, ResultPage, WorkItemDetail, WorkItemListInput, WorkItemPatch,
 };
-use planner_business_contracts::error::{BusinessError, Code, FieldCode};
+use planner_business_contracts::error::{BusinessError, Code, ErrorExtension, FieldCode};
 use planner_business_contracts::services::work_items::IWorkItemService;
 use planner_data::backend::IDataBackend;
 use planner_data::error::DataError;
@@ -29,6 +29,7 @@ use crate::internal::audit_writer::AuditWriter;
 use crate::internal::calls;
 use crate::internal::changes::{self, WorkItemChanges};
 use crate::internal::clock::IClock;
+use crate::internal::closing;
 use crate::internal::input::{Fields, page_request, project_path};
 use crate::internal::permission::{EffectivePermission, Need};
 use crate::internal::plumbing::project::{
@@ -74,22 +75,31 @@ pub(crate) fn work_item_path(id: u32) -> Result<WorkItemId, BusinessError> {
     WorkItemId::new(id).map_err(|_| work_item_not_found())
 }
 
-/// `SPR_ASSIGNMENT_FROZEN` (FR-SPR-020).
-fn sprint_frozen() -> BusinessError {
+/// `SPR_ASSIGNMENT_FROZEN` (FR-SPR-020) naming `closed_sprint`: the Work Item's current Sprint
+/// when it is closed (a removal, or a move out of it), `None` for an assignment to a closed
+/// Sprint from one that is not closed or from none (web-api.md Errors).
+fn sprint_frozen(closed_sprint: Option<SprintId>) -> BusinessError {
     conflict(
         Code::SprAssignmentFrozen,
         "FR-SPR-020",
         "The assignments of a closed Sprint are frozen.",
     )
+    .with_extension(ErrorExtension::ClosedSprint(
+        closed_sprint.map(|id| u32::from(id.get())),
+    ))
 }
 
-/// `REL_ASSIGNMENT_FROZEN` (FR-REL-015).
-fn release_frozen() -> BusinessError {
+/// `REL_ASSIGNMENT_FROZEN` (FR-REL-015) naming `released_release`, as [`sprint_frozen`] for the
+/// Work Item's current Release when it is released.
+fn release_frozen(released_release: Option<ReleaseId>) -> BusinessError {
     conflict(
         Code::RelAssignmentFrozen,
         "FR-REL-015",
         "The assignments of a released Release are frozen.",
     )
+    .with_extension(ErrorExtension::ReleasedRelease(
+        released_release.map(|id| u32::from(id.get())),
+    ))
 }
 
 /// Whether `sprint` is closed (FR-SPR-020, FR-CLS-006).
@@ -423,6 +433,7 @@ where
             "FR-CLS-005",
             "The new parent Work Item is closed.",
         )
+        .with_extension(ErrorExtension::Parent(row.id.get()))
         .into());
     }
     Ok(Some(ParentRef {
@@ -1211,7 +1222,8 @@ where
         .await?
         .ok_or_else(|| reference_not_found("The Sprint does not exist."))?;
         if sprint_closed(Some(&row)) {
-            return Err(sprint_frozen().into());
+            // A creation leaves no Sprint: `closed_sprint` null.
+            return Err(sprint_frozen(None).into());
         }
     }
     if let Some(release) = new.release {
@@ -1225,7 +1237,7 @@ where
         .await?
         .ok_or_else(|| reference_not_found("The Release does not exist."))?;
         if release_released(Some(&row)) {
-            return Err(release_frozen().into());
+            return Err(release_frozen(None).into());
         }
     }
     let parent_ref = match parent {
@@ -1241,12 +1253,7 @@ where
             .await?
             .ok_or_else(|| reference_not_found("The parent Work Item does not exist."))?;
             if row.closeddt().is_some() {
-                return Err(conflict(
-                    Code::ClsParentClosed,
-                    "FR-CLS-002",
-                    "The parent Work Item is closed.",
-                )
-                .into());
+                return Err(closing::parent_closed(row.id).into());
             }
             Some(ParentRef {
                 id: row.id,
@@ -1340,19 +1347,23 @@ where
     if let Some(sprint) = edit.sprint
         && sprint != item.sprint()
     {
-        if sprint_closed(assigned.sprint.as_ref()) || sprint_closed(assigned.target_sprint.as_ref())
-        {
-            return Err(sprint_frozen().into());
+        if sprint_closed(assigned.sprint.as_ref()) {
+            // A removal or a move out of the closed Sprint names it.
+            return Err(sprint_frozen(before.sprint()).into());
+        }
+        if sprint_closed(assigned.target_sprint.as_ref()) {
+            return Err(sprint_frozen(None).into());
         }
         item.set_sprint(sprint).map_err(entity_refusal)?;
     }
     if let Some(release) = edit.release
         && release != item.release()
     {
-        if release_released(assigned.release.as_ref())
-            || release_released(assigned.target_release.as_ref())
-        {
-            return Err(release_frozen().into());
+        if release_released(assigned.release.as_ref()) {
+            return Err(release_frozen(before.release()).into());
+        }
+        if release_released(assigned.target_release.as_ref()) {
+            return Err(release_frozen(None).into());
         }
         item.set_release(release).map_err(entity_refusal)?;
     }
@@ -1410,12 +1421,27 @@ where
     )
     .await?;
     let assigned = lock_assigned::<B, P>(&mut *tx, repositories, name, id, None, None).await?;
-    if sprint_closed(assigned.sprint.as_ref()) || release_released(assigned.release.as_ref()) {
+    // FR-WI-024: both read under the S locks of `lock_assigned`, both named.
+    let closed_sprint = assigned
+        .sprint
+        .as_ref()
+        .filter(|s| sprint_closed(Some(s)))
+        .map(|s| u32::from(s.id.get()));
+    let released_release = assigned
+        .release
+        .as_ref()
+        .filter(|r| release_released(Some(r)))
+        .map(|r| u32::from(r.id.get()));
+    if closed_sprint.is_some() || released_release.is_some() {
         return Err(conflict(
             Code::WiDeleteFrozen,
             "FR-WI-024",
             "The Work Item is in a closed Sprint or a released Release.",
         )
+        .with_extension(ErrorExtension::Frozen {
+            closed_sprint,
+            released_release,
+        })
         .into());
     }
     let children = work_items::list_locked::<B, P::WorkItems>(

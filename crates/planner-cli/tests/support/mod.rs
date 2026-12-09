@@ -380,7 +380,7 @@ impl Outcome {
         let problem = self.refused(3, problem_code);
         let detail = problem["detail"].as_str().expect("detail");
         assert!(
-            detail.contains(&format!("`{command}`")),
+            detail.contains(&format!("run {command} ")),
             "the hint names {command}: {problem}"
         );
         problem
@@ -411,10 +411,20 @@ impl Outcome {
             problem["title"].is_string(),
             "problem without title: {problem}"
         );
-        assert!(
-            problem["status"].is_u64(),
-            "problem without status: {problem}"
+        // FR-CLI-013, C16: `exit` always, equal to the process exit code.
+        assert_eq!(
+            problem["exit"], code,
+            "the failure object states the exit code: {problem}"
         );
+        problem
+    }
+
+    /// Asserts a failure caused by a WEB API response: `status` is that HTTP status and `exit`
+    /// the exit code (cli.md, Failure object).
+    #[track_caller]
+    pub fn api_refused(&self, code: i32, status: u16, problem_code: &str) -> Value {
+        let problem = self.refused(code, problem_code);
+        assert_eq!(problem["status"], status, "{problem}");
         problem
     }
 
@@ -426,17 +436,41 @@ impl Outcome {
         problem
     }
 
-    /// Asserts a local problem: `status` equals the exit code (cli.md, Output).
+    /// Asserts a local problem: exactly `{title, detail, code, exit}`, in this order, with no
+    /// `status` (cli.md, Failure object; C16, FR-CLI-013).
     #[track_caller]
     pub fn local(&self, code: i32, problem_code: &str) -> Value {
         let problem = self.refused(code, problem_code);
         assert_eq!(
-            problem["status"], code,
-            "local status is the exit code: {problem}"
+            member_names(&self.stderr),
+            ["title", "detail", "code", "exit"],
+            "a local failure has no status: {problem}"
         );
         assert!(problem["detail"].is_string(), "{problem}");
         problem
     }
+}
+
+/// The member names of the JSON object in `text`, in document order.
+pub fn member_names(text: &str) -> Vec<String> {
+    use serde::de::{Deserializer as _, IgnoredAny, MapAccess, Visitor};
+    struct Names;
+    impl<'de> Visitor<'de> for Names {
+        type Value = Vec<String>;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a JSON object")
+        }
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Vec<String>, A::Error> {
+            let mut names = Vec::new();
+            while let Some((name, IgnoredAny)) = map.next_entry::<String, IgnoredAny>()? {
+                names.push(name);
+            }
+            Ok(names)
+        }
+    }
+    serde_json::Deserializer::from_str(text.trim_end())
+        .deserialize_map(Names)
+        .unwrap_or_else(|e| panic!("not a JSON object ({e}): {text}"))
 }
 
 /// `text` as exactly one JSON value followed by one newline.

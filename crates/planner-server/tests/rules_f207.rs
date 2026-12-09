@@ -600,7 +600,8 @@ async fn fr_rel_022_026_bulk_release_assignment_over_http() {
         body["failures"],
         json!([
             {"wiid": i6, "code": "REL_KIND_NOT_ALLOWED", "requirement": "FR-REL-007"},
-            {"wiid": t7, "code": "REL_ASSIGNMENT_FROZEN", "requirement": "FR-REL-015"}
+            // t7 would leave the released 0.9.0, which the entry names (FR-REL-015).
+            {"wiid": t7, "code": "REL_ASSIGNMENT_FROZEN", "requirement": "FR-REL-015", "released_release": r0}
         ])
     );
     // Precedence: an Issue named for the released Release reports the kind, not the freeze.

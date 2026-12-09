@@ -280,6 +280,7 @@ where
             wiid: *raw,
             code,
             requirement,
+            frozen_source: None,
         };
         if occurrences.get(raw).copied().unwrap_or(0) > 1 {
             failures.push(failure((Code::Repeated, requirement)));
@@ -299,13 +300,23 @@ where
                 failures.push(failure(target.kind_refusal()));
             }
             Direction::Assign if target_frozen || current_frozen => {
-                failures.push(failure(target.frozen_refusal()));
+                // `closed_sprint` / `released_release`: the frozen current Sprint (Release)
+                // the item would leave; `null` for an assign to a frozen target from one that
+                // is not frozen or from none (web-api.md Bulk assignment).
+                failures.push(BulkFailure {
+                    frozen_source: current.filter(|_| current_frozen).map(u32::from),
+                    ..failure(target.frozen_refusal())
+                });
             }
             Direction::Unassign if current != Some(target_id) => {
                 failures.push(failure(target.not_assigned_refusal()));
             }
             Direction::Unassign if target_frozen => {
-                failures.push(failure(target.frozen_refusal()));
+                // The item would leave the frozen `{id}`, which the entry names.
+                failures.push(BulkFailure {
+                    frozen_source: Some(u32::from(target_id)),
+                    ..failure(target.frozen_refusal())
+                });
             }
             Direction::Assign | Direction::Unassign => changed.push(item.id),
         }

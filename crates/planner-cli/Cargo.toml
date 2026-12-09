@@ -26,6 +26,9 @@ clap.workspace = true
 directories.workspace = true
 rand.workspace = true
 reqwest = { workspace = true, features = ["blocking"] }
+# The TLS error type reqwest returns, to detect a server certificate that cannot be verified
+# by type (cli.md C22, FR-CLI-021); already in Cargo.lock through reqwest.
+rustls = { version = "=0.23.46", default-features = false }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

@@ -431,23 +431,43 @@ async fn fr_prj_010_settings_change_needs_the_owner_rights_and_read_write() {
     let patch = ProjectSettingsPatch {
         desc: Some(Some("x".into())),
     };
-    assert_code(
+    // FR-ACC-024 (W18): each refusal names the caller's role, or none, and `owner`.
+    assert_role_refusal(
         unit.update_settings(&p.member_c(), p.name, &patch).await,
-        Code::Forbidden,
+        Some(Role::Member),
+        Role::Owner,
     );
-    assert_code(
+    assert_role_refusal(
         unit.update_settings(&p.viewer_c(), p.name, &patch).await,
-        Code::Forbidden,
+        Some(Role::Viewer),
+        Role::Owner,
     );
-    assert_code(
+    let e = assert_role_refusal(
         unit.update_settings(&p.outsider_c(), p.name, &patch).await,
-        Code::NotFound,
+        None,
+        Role::Owner,
+    );
+    assert_eq!(
+        e.detail(),
+        "You hold no role in this project; the least role that permits this operation is owner."
     );
     // A token has its user's role (FR-AUTH-008): a member's token cannot change settings.
     let read = p.token_c(p.member).await;
-    assert_code(
+    let e = assert_role_refusal(
         unit.update_settings(&read, p.name, &patch).await,
-        Code::Forbidden,
+        Some(Role::Member),
+        Role::Owner,
+    );
+    assert_eq!(
+        e.detail(),
+        "Your role in this project (member) does not permit this operation; the least role \
+         that permits it is owner."
+    );
+    // Only a project that does not exist is NOT_FOUND (W18).
+    assert_code(
+        unit.update_settings(&p.outsider_c(), "nosuch", &patch)
+            .await,
+        Code::NotFound,
     );
     let ctx = unit
         .settings_context(&p.owner_c(), p.name)
@@ -730,6 +750,107 @@ async fn fr_acc_009_add_member_creates_the_role_and_its_entry() {
     );
 }
 
+/// FR-ACC-023 (web-api.md Member designation, step 5): a user id of no user, 0 and ids above
+/// the `users` id range included, is `NOT_FOUND` naming it in `user_id`, for add, set role and
+/// remove alike, after the permission check: a `member` caller is refused for lack of
+/// permission whatever the id (FR-ACC-024). An existing user who is not a member stays
+/// `NOT_FOUND` without requirement. Nothing changes in any refusal.
+#[tokio::test]
+async fn fr_acc_023_membership_operations_on_a_user_id_of_no_user() {
+    use planner_business_contracts::error::ErrorExtension;
+    let p = Proj::new().await;
+    let access = p.w.access();
+    let entries = p.w.central_log().await.len();
+    let roles = roles_of_project(&p.w, p.id).await;
+    let patch = MemberPatch {
+        role: Some("member".into()),
+    };
+    for id in [35, 0, 16_777_216, u32::MAX] {
+        let check = |e: planner_business_contracts::error::BusinessError| {
+            assert_eq!(e.code(), Code::NotFound, "{id}: {e}");
+            assert_eq!(e.requirement(), Some("FR-ACC-023"), "{id}");
+            assert_eq!(e.extension(), Some(&ErrorExtension::UserId(id)), "{id}");
+            assert_eq!(e.detail(), format!("No user has user id {id}."));
+        };
+        check(
+            access
+                .add_member(&p.owner_c(), p.name, &member_input(id, "viewer"))
+                .await
+                .expect_err("add"),
+        );
+        check(
+            access
+                .update_member(&p.owner_c(), p.name, id, &patch)
+                .await
+                .expect_err("set role"),
+        );
+        check(
+            access
+                .remove_member(&p.owner_c(), p.name, id)
+                .await
+                .expect_err("remove"),
+        );
+        // Permission first: the same refusal as for an existing user (FR-ACC-023).
+        for caller in [p.member_c(), p.viewer_c()] {
+            assert_code(
+                access
+                    .add_member(&caller, p.name, &member_input(id, "viewer"))
+                    .await,
+                Code::Forbidden,
+            );
+            assert_code(
+                access.update_member(&caller, p.name, id, &patch).await,
+                Code::Forbidden,
+            );
+            assert_code(
+                access.remove_member(&caller, p.name, id).await,
+                Code::Forbidden,
+            );
+        }
+        assert_role_refusal(
+            access
+                .add_member(&p.member_c(), p.name, &member_input(id, "viewer"))
+                .await,
+            Some(Role::Member),
+            Role::Owner,
+        );
+        assert_role_refusal(
+            access.remove_member(&p.outsider_c(), p.name, id).await,
+            None,
+            Role::Owner,
+        );
+    }
+    // The same `member` refusal for an existing user's id (FR-ACC-023, FR-ACC-024).
+    assert_role_refusal(
+        access
+            .add_member(
+                &p.member_c(),
+                p.name,
+                &member_input(p.outsider.get(), "viewer"),
+            )
+            .await,
+        Some(Role::Member),
+        Role::Owner,
+    );
+    // An existing user who is not a member: NOT_FOUND without requirement.
+    for result in [
+        access
+            .update_member(&p.owner_c(), p.name, p.outsider.get(), &patch)
+            .await
+            .map(|_| ()),
+        access
+            .remove_member(&p.owner_c(), p.name, p.outsider.get())
+            .await,
+    ] {
+        let e = assert_code(result, Code::NotFound);
+        assert_eq!(e.requirement(), None);
+        assert_eq!(e.extension(), None);
+        assert_eq!(e.detail(), "The user is not a member of the project.");
+    }
+    assert_eq!(p.w.central_log().await.len(), entries);
+    assert_eq!(roles_of_project(&p.w, p.id).await, roles);
+}
+
 #[tokio::test]
 async fn fr_acc_002_add_member_refusals() {
     let p = Proj::new().await;
@@ -743,14 +864,15 @@ async fn fr_acc_002_add_member_refusals() {
             )
             .await,
         Code::AccAlreadyMember,
-        "FR-ACC-002",
+        "FR-ACC-025",
     );
+    // FR-ACC-023 (OQ-116): an id of no user is NOT_FOUND, not ACC_NO_PROFILE.
     assert_rule(
         access
             .add_member(&p.owner_c(), p.name, &member_input(999, "viewer"))
             .await,
-        Code::AccNoProfile,
-        "FR-ACC-018",
+        Code::NotFound,
+        "FR-ACC-023",
     );
     let gone = p.w.user("gone", false).await;
     p.w.deactivate(gone).await;
@@ -784,6 +906,62 @@ async fn fr_acc_002_add_member_refusals() {
         Code::Forbidden,
     );
     assert_empty(&p.w.central_log().await);
+}
+
+/// FR-ACC-025 (web-api.md Member designation, step 6; Errors, `current_role`): adding a user
+/// who already holds a role is refused naming that role, whether the role requested is the one
+/// held or another; the role is unchanged and nothing is audited. FR-ACC-024 precedes it: a
+/// `member` adding the `viewer` is refused for lack of permission, without `current_role`.
+#[tokio::test]
+async fn fr_acc_025_already_member_names_the_role_held_after_the_permission_check() {
+    use planner_business_contracts::error::ErrorExtension;
+    let p = Proj::new().await;
+    let access = p.w.access();
+    let roles = roles_of_project(&p.w, p.id).await;
+    let entries = p.w.central_log().await.len();
+    for requested in ["member", "viewer", "owner"] {
+        let e = assert_code(
+            access
+                .add_member(
+                    &p.owner_c(),
+                    p.name,
+                    &member_input(p.viewer.get(), requested),
+                )
+                .await,
+            Code::AccAlreadyMember,
+        );
+        assert_eq!(e.requirement(), Some("FR-ACC-025"), "{requested}");
+        assert_eq!(
+            e.extension(),
+            Some(&ErrorExtension::CurrentRole(Role::Viewer)),
+            "{requested}"
+        );
+        assert!(e.detail().contains("viewer"), "{}", e.detail());
+    }
+    let e = assert_code(
+        access
+            .add_member(&p.owner_c(), p.name, &member_input(p.owner.get(), "member"))
+            .await,
+        Code::AccAlreadyMember,
+    );
+    assert_eq!(
+        e.extension(),
+        Some(&ErrorExtension::CurrentRole(Role::Owner))
+    );
+    // FR-ACC-024 first: the `member` gets the role refusal, which says nothing of the role held.
+    assert_role_refusal(
+        access
+            .add_member(
+                &p.member_c(),
+                p.name,
+                &member_input(p.viewer.get(), "member"),
+            )
+            .await,
+        Some(Role::Member),
+        Role::Owner,
+    );
+    assert_eq!(roles_of_project(&p.w, p.id).await, roles, "roles unchanged");
+    assert_eq!(p.w.central_log().await.len(), entries, "nothing audited");
 }
 
 #[tokio::test]
@@ -1049,6 +1227,137 @@ async fn fr_acc_019_user_search_rights_escaping_and_deactivated_users() {
             .expect("search")
             .items,
     );
+}
+
+/// A user whose `IdP` profile has the `email` given (FR-IDN-023: stored as received).
+async fn user_with_email(w: &World, sub: &str, email: &str) -> UserId {
+    use planner_data::capabilities::ICreateRepository as _;
+    let new = planner_domain::entities::NewUser::from_idp(
+        IdpSubject::new(sub).expect("valid sub"),
+        Some(sub),
+        Some(email),
+        false,
+    );
+    w.users
+        .create(None, &CentralScope, &new)
+        .await
+        .expect("create user")
+}
+
+/// FR-CLI-018…020 (web-api.md Member designation): an `email` resolves, ignoring letter case
+/// and surrounding spaces, to the one active user who has it; deactivated users never match;
+/// none is `NOT_FOUND` (FR-CLI-019), several `ACC_USER_AMBIGUOUS` naming the ids ascending.
+#[tokio::test]
+async fn fr_cli_018_020_member_email_resolution() {
+    use planner_business_contracts::error::ErrorExtension;
+    let p = Proj::new().await;
+    let access = p.w.access();
+    let ana = user_with_email(&p.w, "ana", "Ana@Example.com").await;
+    let rui = user_with_email(&p.w, "rui", "rui@example.com").await;
+    p.w.deactivate(rui).await;
+    let team_a = user_with_email(&p.w, "team-a", "team@example.com").await;
+    let team_b = user_with_email(&p.w, "team-b", "TEAM@example.com").await;
+    let entries = p.w.central_log().await.len();
+
+    let id = access
+        .resolve_member_email(&p.owner_c(), p.name, "  ana@example.COM ")
+        .await
+        .expect("resolved");
+    assert_eq!(id, ana.get());
+    // An administrator has the owner's rights.
+    let id = access
+        .resolve_member_email(&p.admin_c(), p.name, "ana@example.com")
+        .await
+        .expect("resolved");
+    assert_eq!(id, ana.get());
+
+    for email in ["rui@example.com", "nobody@example.com", ""] {
+        let e = assert_code(
+            access
+                .resolve_member_email(&p.owner_c(), p.name, email)
+                .await,
+            Code::NotFound,
+        );
+        assert_eq!(e.requirement(), Some("FR-CLI-019"), "{email}");
+        assert_eq!(e.detail(), "No active user has that e-mail address.");
+    }
+
+    let e = assert_code(
+        access
+            .resolve_member_email(&p.owner_c(), p.name, "team@example.com")
+            .await,
+        Code::AccUserAmbiguous,
+    );
+    assert_eq!(e.requirement(), Some("FR-CLI-020"));
+    let mut expected = vec![team_a.get(), team_b.get()];
+    expected.sort_unstable();
+    assert_eq!(
+        e.extension(),
+        Some(&ErrorExtension::MatchingUsers(expected))
+    );
+
+    // Permission first: the same refusal whether or not the e-mail matches (FR-CLI-018).
+    for email in ["ana@example.com", "nobody@example.com", "team@example.com"] {
+        // FR-ACC-024 (W18): the role refusal names the role, or none, and `owner`.
+        assert_role_refusal(
+            access
+                .resolve_member_email(&p.member_c(), p.name, email)
+                .await,
+            Some(Role::Member),
+            Role::Owner,
+        );
+        assert_role_refusal(
+            access
+                .resolve_member_email(&p.outsider_c(), p.name, email)
+                .await,
+            None,
+            Role::Owner,
+        );
+    }
+    // Nothing was written.
+    assert_eq!(p.w.central_log().await.len(), entries);
+}
+
+/// FR-IDN-032: the photo of a user without one, or whose file is absent, is `IDN_NO_PHOTO`;
+/// a user who does not exist stays `NOT_FOUND`.
+#[tokio::test]
+async fn fr_idn_032_user_photo_without_a_photo_is_idn_no_photo() {
+    let p = Proj::new().await;
+    let identity = p.w.identity();
+    let e = assert_code(
+        identity.user_photo(&p.member_c(), p.owner.get()).await,
+        Code::IdnNoPhoto,
+    );
+    assert_eq!(e.requirement(), Some("FR-IDN-032"));
+    assert_eq!(e.detail(), "The user has no photo.");
+    assert_eq!(e.kind(), ErrorKind::NotFound);
+    let e = assert_code(
+        identity.user_photo(&p.member_c(), 999_999).await,
+        Code::NotFound,
+    );
+    assert_eq!(e.requirement(), None);
+    // A key whose file is absent.
+    let key = PhotoKey::new([7; 16]);
+    let mut row = p.w.get_user(p.owner).await;
+    row.photo = Some(key);
+    p.w.users
+        .update(None, &CentralScope, &row)
+        .await
+        .expect("update");
+    assert_code(
+        identity.user_photo(&p.member_c(), p.owner.get()).await,
+        Code::IdnNoPhoto,
+    );
+    p.w.photos.insert(
+        &PhotoFileName::Photo(key),
+        b"RIFF....WEBP",
+        at("2026-01-01T00:00:00"),
+    );
+    let bytes = identity
+        .user_photo(&p.member_c(), p.owner.get())
+        .await
+        .expect("photo");
+    assert_eq!(bytes, b"RIFF....WEBP");
 }
 
 // =============================================================================================

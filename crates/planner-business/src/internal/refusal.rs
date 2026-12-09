@@ -2,7 +2,9 @@
 //! layered-architecture.md LA13, LA22, LA33).
 
 use planner_business_contracts::caller::Caller;
-use planner_business_contracts::error::{BusinessError, Code, ErrorKind, FieldCode};
+use planner_business_contracts::error::{
+    BusinessError, Code, ErrorExtension, ErrorKind, FieldCode,
+};
 use planner_data::error::DataError;
 use planner_domain::entities::EntityError;
 
@@ -47,6 +49,23 @@ pub fn forbidden() -> BusinessError {
 #[must_use]
 pub fn conflict(code: Code, requirement: &'static str, detail: &str) -> BusinessError {
     BusinessError::new(ErrorKind::Conflict, code, detail).with_requirement(requirement)
+}
+
+/// `SPR_HAS_ITEMS` (FR-SPR-021) or `REL_HAS_ITEMS` (FR-REL-016) raised by the service, naming
+/// `assigned`, every Work Item assigned to the Sprint or Release, open and closed, as read under
+/// the S locks of the check (`assigned_items`, ascending; web-api.md Errors). The `detail` is the
+/// code's own text, which the constraint path gives too (web-api.md Constraint refusal details).
+#[must_use]
+pub fn has_items(
+    code: Code,
+    requirement: &'static str,
+    assigned: &[planner_domain::entities::WorkItem],
+) -> BusinessError {
+    let detail = crate::internal::tx_runner::constraint_detail(code)
+        .unwrap_or("Work Items are assigned to it, so it cannot be deleted.");
+    let mut ids: Vec<u32> = assigned.iter().map(|w| w.id.get()).collect();
+    ids.sort_unstable();
+    conflict(code, requirement, detail).with_extension(ErrorExtension::AssignedItems(ids))
 }
 
 /// `INTERNAL`: a defect, logged at ERROR with `what` (LA22; web-api.md Status mapping, any other
@@ -132,9 +151,20 @@ pub fn entity_refusal(error: EntityError) -> BusinessError {
         }
         other => return internal(&format!("unexpected entity refusal: {other}")),
     };
-    match error.requirement() {
+    let refusal = match error.requirement() {
         Some(requirement) => conflict(code, requirement, detail),
-        None => internal(&format!("entity refusal without requirement: {error}")),
+        None => return internal(&format!("entity refusal without requirement: {error}")),
+    };
+    match error {
+        // FR-WI-016: the refusal names the child's kind and the kinds allowed as its parent
+        // (web-api.md Errors, `child_kind`, `allowed_parent_kinds`).
+        EntityError::WorkItemParentNotAllowed { kind, .. } => {
+            refusal.with_extension(ErrorExtension::ParentNotAllowed {
+                child_kind: kind,
+                allowed_parent_kinds: kind.allowed_parent_kinds(),
+            })
+        }
+        _ => refusal,
     }
 }
 

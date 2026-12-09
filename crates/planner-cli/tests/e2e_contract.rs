@@ -171,7 +171,7 @@ mod local {
     }
 
     /// cli.md, Output: every local `code` and its exit code.
-    const LOCAL_CODES: [(&str, u64); 18] = [
+    const LOCAL_CODES: [(&str, u64); 19] = [
         ("USAGE", 2),
         ("INSECURE_URL", 2),
         ("TOKEN_MISSING", 3),
@@ -190,6 +190,7 @@ mod local {
         ("CONFIG_PERMISSIONS", 8),
         ("IO_ERROR", 8),
         ("SERVER_URL_MISSING", 8),
+        ("NOT_FOUND", 5),
     ];
 
     /// cli.md, Help and schema: `planner schema` lists exactly the commands and arguments the
@@ -338,6 +339,20 @@ mod local {
             &["wi"],
             &[],
             &["wi", "list", "--project", "p", "--limit", "many"],
+            // web-api.md W3: --limit is 1 to 200, refused before any request.
+            &["wi", "list", "--project", "p", "--limit", "0"],
+            &[
+                "board",
+                "cards",
+                "1",
+                "--project",
+                "p",
+                "--column",
+                "2",
+                "--limit",
+                "201",
+            ],
+            &["project", "list", "--limit", "201"],
             &[
                 "wi",
                 "create",
@@ -367,6 +382,116 @@ mod local {
             ],
         ] {
             bare(args).local(2, "USAGE");
+        }
+    }
+
+    /// NFR-USE-003 (cli.md, Usage failures, C20): a usage failure names the most specific
+    /// help and lists the valid names of a command group or subcommand that does not exist.
+    #[test]
+    fn nfr_use_003_usage_failures_name_the_most_specific_help() {
+        let detail = |args: &[&str]| {
+            bare(args).local(2, "USAGE")["detail"]
+                .as_str()
+                .expect("detail")
+                .to_owned()
+        };
+        let d = detail(&["wi", "create", "--project", "p"]);
+        assert!(d.ends_with("; see planner wi create --help"), "{d}");
+        let d = detail(&["wi", "nosuchverb"]);
+        assert!(
+            d.contains(
+                "; valid subcommands of wi: list, show, create, update, delete, close, reopen, \
+                 tag, untag, block, unblock; see planner wi --help"
+            ),
+            "{d}"
+        );
+        let d = detail(&["nosuchgroup"]);
+        assert!(
+            d.contains("; valid command groups: auth, project, member, wi,"),
+            "{d}"
+        );
+        assert!(d.ends_with("; see planner --help"), "{d}");
+        let d = detail(&["wi"]);
+        assert_eq!(d, "a subcommand is required; see planner wi --help");
+        // A non-numeric id names what is expected and the listing command.
+        let d = detail(&["wi", "show", "abc", "--project", "p"]);
+        assert!(d.contains("expected a Work Item id"), "{d}");
+        assert!(d.contains("planner wi list"), "{d}");
+        assert!(d.ends_with("; see planner wi show --help"), "{d}");
+        // A DATETIME_MS without the trailing Z is refused before any request.
+        let d = detail(&[
+            "wi",
+            "update",
+            "--project",
+            "p",
+            "3",
+            "--starteddt",
+            "2026-12-07T10:11:12",
+        ]);
+        assert!(d.contains("YYYY-MM-DDTHH:MM:SSZ"), "{d}");
+    }
+
+    /// FR-CLI-010…012 through the binary: a group, a command, and the usage failures.
+    #[test]
+    fn fr_cli_010_012_schema_filters_by_group_and_command() {
+        let doc = bare(&["schema", "wi"]).success();
+        let commands = doc["commands"].as_array().expect("commands");
+        assert!(commands.len() > 1, "{commands:?}");
+        assert!(commands.iter().all(|c| c["path"][0] == "wi"));
+        let doc = bare(&["schema", "wi", "create"]).success();
+        assert_eq!(doc["commands"].as_array().expect("commands").len(), 1);
+        assert_eq!(doc["commands"][0]["path"], json!(["wi", "create"]));
+        let out = bare(&["schema", "nosuchgroup"]);
+        let detail = out.local(2, "USAGE")["detail"].as_str().unwrap().to_owned();
+        assert!(detail.contains("valid command groups: "), "{detail}");
+        let out = bare(&["schema", "wi", "nosuchverb"]);
+        let detail = out.local(2, "USAGE")["detail"].as_str().unwrap().to_owned();
+        assert!(
+            detail.contains("valid subcommands of wi: list,"),
+            "{detail}"
+        );
+    }
+
+    /// FR-CLI-016, FR-CLI-017 (cli.md, Help content, C19): the top-level help states the exit
+    /// codes, the environment, the files and the private-CA trust; `config set-server --help`
+    /// and `auth login --help` state the private-CA trust.
+    #[test]
+    fn fr_cli_016_017_help_content() {
+        const PRIVATE_CA: &str = "To trust a server certificate issued by a private \
+             certificate authority, set SSL_CERT_FILE to a PEM file holding that authority's \
+             certificate (or SSL_CERT_DIR to a directory of them); while either is set, the \
+             system certificate store is not used.";
+        let top = bare(&["--help"]).stdout;
+        for code in 2..=8 {
+            assert!(top.contains(&format!("\n  {code}  ")), "exit {code}: {top}");
+        }
+        for needle in [
+            "Exit codes:",
+            "Environment:",
+            "Files:",
+            "Private CA:",
+            "PLANNER_SERVER_URL",
+            "PLANNER_TOKEN",
+            "PLANNER_DEVICE_ID",
+            "SSL_CERT_FILE",
+            "SSL_CERT_DIR",
+            "HTTPS_PROXY",
+            "NO_PROXY",
+            "XDG_CONFIG_HOME",
+            "WAYLAND_DISPLAY",
+            "SSH_CONNECTION",
+            "config.toml",
+            "config.lock",
+            PRIVATE_CA,
+        ] {
+            assert!(top.contains(needle), "{needle}: {top}");
+        }
+        for args in [
+            &["config", "set-server", "--help"][..],
+            &["auth", "login", "--help"],
+        ] {
+            let help = bare(args).stdout;
+            assert!(help.contains(PRIVATE_CA), "{args:?}: {help}");
         }
     }
 
@@ -443,7 +568,7 @@ mod local {
         assert!(
             problem["detail"]
                 .as_str()
-                .is_some_and(|d| d.contains("`planner auth login`")),
+                .is_some_and(|d| d.contains("run planner auth login ")),
             "{problem}"
         );
         let out = sandbox.run_with(&["project", "list"], &setup_env(SETUP, SETUP_DEVICE), None);
@@ -672,15 +797,22 @@ mod local {
                 // Authentication hints; FR-AUTH-069).
                 let mut expected: Value = serde_json::from_str(&body).expect("JSON");
                 expected["detail"] = problem["detail"].clone();
+                expected["exit"] = json!(exit);
                 assert_eq!(problem, expected, "{status}");
                 assert!(
                     problem["detail"]
                         .as_str()
-                        .is_some_and(|d| d.contains("`planner auth login`")),
+                        .is_some_and(|d| d.contains("run planner auth login ")),
                     "{problem}"
                 );
             } else {
-                assert_eq!(out.stderr, format!("{body}\n"), "{status}: unchanged");
+                // FR-CLI-013 (cli.md, Failure object): the members unchanged and in their
+                // order, `exit` appended.
+                let expected = format!(
+                    "{},\"exit\":{exit}}}\n",
+                    body.strip_suffix('}').expect("an object")
+                );
+                assert_eq!(out.stderr, expected, "{status}: unchanged but for exit");
             }
         }
     }

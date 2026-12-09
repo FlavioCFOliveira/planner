@@ -27,7 +27,7 @@ mod support;
 use planner_business_contracts::dto::{
     NewCommentInput, NewReleaseInput, NewSprintInput, NewTagInput, ReleaseInput, WorkItemPatch,
 };
-use planner_business_contracts::error::{Code, FieldCode};
+use planner_business_contracts::error::{Code, ErrorExtension, FieldCode};
 use planner_business_contracts::services::comments::ICommentService;
 use planner_business_contracts::services::registry::IServices;
 use planner_business_contracts::services::releases::IReleaseService;
@@ -377,21 +377,44 @@ async fn fr_cls_002_to_005_closed_parents_and_blocked_items() {
     let task = env.wi("task", Some(story)).await;
     env.close(task).await.expect("close task");
     env.close(story).await.expect("close story");
-    assert_code(
+    // FR-CLS-002: both refusals name the closed parent (web-api.md Errors, `parent`).
+    let error = assert_code(
         env.create(&env.member.caller, &new_wi("task", Some(story)))
             .await,
         Code::ClsParentClosed,
     );
-    assert_code(env.reopen(task).await, Code::ClsParentClosed);
+    assert_eq!(error.extension(), Some(&ErrorExtension::Parent(story)));
+    let error = assert_code(env.reopen(task).await, Code::ClsParentClosed);
+    assert_eq!(error.requirement(), Some("FR-CLS-002"));
+    assert_eq!(error.extension(), Some(&ErrorExtension::Parent(story)));
 
+    // FR-CLS-003: the Issue blocks two closed Tasks and an open one: the closed ones named,
+    // ascending, the open one not.
     let closed_task = env.wi("task", None).await;
+    let second_closed = env.wi("task", None).await;
+    let still_open = env.wi("task", None).await;
     let issue = env.wi("issue", None).await;
-    env.block(issue, closed_task)
-        .await
-        .expect("link while both open");
+    for blocked in [still_open, second_closed, closed_task] {
+        env.block(issue, blocked)
+            .await
+            .expect("link while both open");
+    }
     env.close(issue).await.expect("close the issue");
     env.close(closed_task).await.expect("close the task");
-    assert_code(env.reopen(issue).await, Code::ClsBlocksClosedItem);
+    env.close(second_closed).await.expect("close the task");
+    let error = assert_code(env.reopen(issue).await, Code::ClsBlocksClosedItem);
+    assert_eq!(error.requirement(), Some("FR-CLS-003"));
+    assert_eq!(
+        error.extension(),
+        Some(&ErrorExtension::ClosedItems(vec![
+            closed_task,
+            second_closed
+        ]))
+    );
+    assert!(
+        env.get(issue).await.item.closeddt().is_some(),
+        "stays closed"
+    );
 
     let open_issue = env.wi("issue", None).await;
     assert_code(
@@ -427,12 +450,30 @@ async fn fr_cls_006_fr_wi_020_024_frozen_reopen_and_delete() {
         .close_sprint(&env.member.caller, PROJECT, active)
         .await
         .expect("close the sprint");
-    assert_code(env.reopen(in_sprint).await, Code::ClsReopenFrozen);
-    assert_code(
+    // FR-CLS-006: the closed Sprint named, no Release (`released_release` null).
+    let error = assert_code(env.reopen(in_sprint).await, Code::ClsReopenFrozen);
+    assert_eq!(error.requirement(), Some("FR-CLS-006"));
+    assert_eq!(
+        error.extension(),
+        Some(&ErrorExtension::Frozen {
+            closed_sprint: Some(u32::from(active)),
+            released_release: None,
+        })
+    );
+    // FR-WI-024: the deletion names the same, both members present.
+    let error = assert_code(
         work_items
             .delete_work_item(&env.member.caller, PROJECT, in_sprint)
             .await,
         Code::WiDeleteFrozen,
+    );
+    assert_eq!(error.requirement(), Some("FR-WI-024"));
+    assert_eq!(
+        error.extension(),
+        Some(&ErrorExtension::Frozen {
+            closed_sprint: Some(u32::from(active)),
+            released_release: None,
+        })
     );
 
     let rel = release(&env, "1.0.0").await;
@@ -453,12 +494,27 @@ async fn fr_cls_006_fr_wi_020_024_frozen_reopen_and_delete() {
         )
         .await
         .expect("release");
-    assert_code(env.reopen(in_release).await, Code::ClsReopenFrozen);
-    assert_code(
+    // FR-CLS-006: the released Release named, no Sprint (`closed_sprint` null).
+    let error = assert_code(env.reopen(in_release).await, Code::ClsReopenFrozen);
+    assert_eq!(
+        error.extension(),
+        Some(&ErrorExtension::Frozen {
+            closed_sprint: None,
+            released_release: Some(u32::from(rel)),
+        })
+    );
+    let error = assert_code(
         work_items
             .delete_work_item(&env.member.caller, PROJECT, in_release)
             .await,
         Code::WiDeleteFrozen,
+    );
+    assert_eq!(
+        error.extension(),
+        Some(&ErrorExtension::Frozen {
+            closed_sprint: None,
+            released_release: Some(u32::from(rel)),
+        })
     );
     assert!(env.get(in_release).await.item.closeddt().is_some());
 

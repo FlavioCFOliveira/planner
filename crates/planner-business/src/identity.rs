@@ -109,6 +109,18 @@ fn login_invalid() -> BusinessError {
     )
 }
 
+/// `IDN_NO_PHOTO`: the photo of an existing user who has no photo, or whose photo file is
+/// absent (FR-IDN-032; web-api.md Status mapping, 404 by code, LA33), told apart from the
+/// `NOT_FOUND` of a user who does not exist (FR-PLT-010).
+fn no_photo() -> BusinessError {
+    BusinessError::new(
+        ErrorKind::NotFound,
+        Code::IdnNoPhoto,
+        "The user has no photo.",
+    )
+    .with_requirement("FR-IDN-032")
+}
+
 /// `AUTH_IDP_UNAVAILABLE`, logged at ERROR with `what` (security.md, OIDC login, Login
 /// refusals; status 503 by code, LA33).
 fn idp_unavailable(what: &str) -> BusinessError {
@@ -864,23 +876,20 @@ where
         Ok(user_card(&user))
     }
 
-    async fn user_photo(
-        &self,
-        caller: &Caller,
-        user_id: u32,
-    ) -> Result<Option<Vec<u8>>, BusinessError> {
+    async fn user_photo(&self, caller: &Caller, user_id: u32) -> Result<Vec<u8>, BusinessError> {
         // Any session or any valid token (FR-AUTH-027), whose acting user is active
-        // (security.md, Authorisation); a key whose file is absent is served as "no photo"
-        // (architecture.md, User photo storage).
+        // (security.md, Authorisation); no photo, or a key whose file is absent, is
+        // `IDN_NO_PHOTO` (FR-IDN-032; architecture.md, User photo storage).
         actor::active_user::<B, R::Users>(self.central.users(), caller).await?;
         let user = self.user(user_path(user_id)?).await?;
         let Some(key) = user.photo else {
-            return Ok(None);
+            return Err(no_photo());
         };
         self.photos
             .read(&key)
             .await
-            .map_err(|e| map_data_error(e, None))
+            .map_err(|e| map_data_error(e, None))?
+            .ok_or_else(no_photo)
     }
 
     async fn own_profile(&self, caller: &Caller) -> Result<ProfileView, BusinessError> {

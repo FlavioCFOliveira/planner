@@ -23,6 +23,7 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::Response;
 use axum::routing::{get, post};
 use planner_business_contracts::dto::ProfilePatch;
+use planner_business_contracts::error::Code;
 use planner_business_contracts::services::authentication::IAuthenticationService;
 use planner_business_contracts::services::identity::IIdentityService;
 use planner_business_contracts::services::registry::IServices;
@@ -87,22 +88,22 @@ async fn user_card<S: IServices>(web: Web<S>, WebPath(id): WebPath<u32>) -> WebR
     Ok(fragment(StatusCode::OK, &UserCardFragment { card: &card }))
 }
 
-/// `GET /users/{id}/photo`: the photo as `image/webp`, or a bare 404 without one.
+/// `GET /users/{id}/photo`: the photo as `image/webp`; on `IDN_NO_PHOTO` a bare 404 with an
+/// empty body, never the error page, since it is an `<img>` source (web-api.md WEBSITE
+/// routes; FR-IDN-032).
 async fn user_photo<S: IServices>(web: Web<S>, WebPath(id): WebPath<u32>) -> WebResult {
-    let photo = web
-        .run(web.services.identity().user_photo(&web.caller, id))
-        .await?;
-    Ok(match photo {
-        Some(bytes) => {
+    match web.services.identity().user_photo(&web.caller, id).await {
+        Ok(bytes) => {
             let mut response = bare(StatusCode::OK);
             *response.body_mut() = Body::from(bytes);
             response
                 .headers_mut()
                 .insert(header::CONTENT_TYPE, HeaderValue::from_static(IMAGE_WEBP));
-            response
+            Ok(response)
         }
-        None => bare(StatusCode::NOT_FOUND),
-    })
+        Err(error) if error.code() == Code::IdnNoPhoto => Ok(bare(StatusCode::NOT_FOUND)),
+        Err(error) => Err(web.refused()(error)),
+    }
 }
 
 /// `GET /profile`: the own profile page.

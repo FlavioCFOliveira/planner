@@ -7,34 +7,58 @@
 //! checks here take S on the rows the rule depends on: the open children and the open blocking
 //! Issues for a close; the parent and the Work Items an Issue blocks for a reopen.
 
-use planner_business_contracts::error::{BusinessError, Code};
+use planner_business_contracts::error::{BusinessError, Code, ErrorExtension};
 use planner_data::backend::IDataBackend;
 use planner_data::page::LockMode;
 use planner_data::repositories::{BlockingFilter, IBlockingRepository, IWorkItemRepository};
 use planner_domain::entities::{Release, Sprint, WorkItem};
 use planner_domain::enums::{SprintState, WorkItemKind};
+use planner_domain::ids::WorkItemId;
 use planner_domain::values::ProjectName;
 
 use crate::internal::plumbing::project::{blockings, work_items};
 use crate::internal::refusal::{conflict, internal};
 use crate::internal::tx_runner::{OnTable, OpError};
 
-/// `CLS_OPEN_CHILDREN` (BR-CLS-001, FR-CLS-001).
-fn open_children() -> BusinessError {
+/// `CLS_OPEN_CHILDREN` (BR-CLS-001, FR-CLS-001) naming `children`, the ids of the open
+/// children in ascending order (web-api.md Errors, `open_children`).
+fn open_children(children: &[WorkItemId]) -> BusinessError {
     conflict(
         Code::ClsOpenChildren,
         "BR-CLS-001",
         "The Work Item has open children.",
     )
+    .with_extension(ErrorExtension::OpenChildren(ids(children)))
 }
 
-/// `CLS_BLOCKED_BY_OPEN_ISSUE` (BR-CLS-002, FR-CLS-001).
-fn blocked_by_open_issue() -> BusinessError {
+/// `CLS_BLOCKED_BY_OPEN_ISSUE` (BR-CLS-002, FR-CLS-001) naming `blockers`, the ids of the open
+/// Issues that block the Work Item in ascending order (web-api.md Errors, `blocking_issues`).
+fn blocked_by_open_issue(blockers: &[WorkItemId]) -> BusinessError {
     conflict(
         Code::ClsBlockedByOpenIssue,
         "BR-CLS-002",
         "The Work Item is blocked by an open Issue.",
     )
+    .with_extension(ErrorExtension::BlockingIssues(ids(blockers)))
+}
+
+/// `CLS_PARENT_CLOSED` (FR-CLS-002) naming `parent`, the closed parent (web-api.md Errors,
+/// `parent`): the create and the reopen of a Work Item under it.
+#[must_use]
+pub fn parent_closed(parent: WorkItemId) -> BusinessError {
+    conflict(
+        Code::ClsParentClosed,
+        "FR-CLS-002",
+        "The parent Work Item is closed.",
+    )
+    .with_extension(ErrorExtension::Parent(parent.get()))
+}
+
+/// The numeric ids of `items`, in ascending order whatever the order given.
+fn ids(items: &[WorkItemId]) -> Vec<u32> {
+    let mut ids: Vec<u32> = items.iter().map(|id| id.get()).collect();
+    ids.sort_unstable();
+    ids
 }
 
 /// The closing rules over the Work Item and blocking repositories.
@@ -80,7 +104,7 @@ impl<'a, W, K> ClosingRules<'a, W, K> {
                 .await
                 .on(work_items::TABLE)?;
             if !children.is_empty() {
-                return Err(open_children().into());
+                return Err(open_children(&children).into());
             }
             let blockers = self
                 .blockings
@@ -88,7 +112,7 @@ impl<'a, W, K> ClosingRules<'a, W, K> {
                 .await
                 .on(blockings::TABLE)?;
             if !blockers.is_empty() {
-                return Err(blocked_by_open_issue().into());
+                return Err(blocked_by_open_issue(&blockers).into());
             }
             Ok(())
         }
@@ -111,15 +135,24 @@ impl<'a, W, K> ClosingRules<'a, W, K> {
         W: IWorkItemRepository<B> + Sync,
         K: IBlockingRepository<B> + Sync,
     {
-        let frozen = sprint.is_some_and(|s| s.state() == SprintState::Closed)
-            || release.is_some_and(|r| r.releaseddt().is_some());
+        // FR-CLS-006: the closed Sprint, the released Release, or both.
+        let closed_sprint = sprint
+            .filter(|s| s.state() == SprintState::Closed)
+            .map(|s| u32::from(s.id.get()));
+        let released_release = release
+            .filter(|r| r.releaseddt().is_some())
+            .map(|r| u32::from(r.id.get()));
         async move {
-            if frozen {
+            if closed_sprint.is_some() || released_release.is_some() {
                 return Err(conflict(
                     Code::ClsReopenFrozen,
                     "FR-CLS-006",
                     "The Work Item is in a closed Sprint or a released Release.",
                 )
+                .with_extension(ErrorExtension::Frozen {
+                    closed_sprint,
+                    released_release,
+                })
                 .into());
             }
             if let Some(parent) = item.parent() {
@@ -130,12 +163,7 @@ impl<'a, W, K> ClosingRules<'a, W, K> {
                     .on(work_items::TABLE)?
                     .ok_or_else(|| internal("a Work Item names a parent that does not exist"))?;
                 if row.closeddt().is_some() {
-                    return Err(conflict(
-                        Code::ClsParentClosed,
-                        "FR-CLS-002",
-                        "The parent Work Item is closed.",
-                    )
-                    .into());
+                    return Err(parent_closed(row.id).into());
                 }
             }
             if item.kind() == WorkItemKind::Issue {
@@ -153,6 +181,9 @@ impl<'a, W, K> ClosingRules<'a, W, K> {
                     .map(planner_domain::entities::Blocking::blocked)
                     .collect();
                 blocked.sort();
+                // Every blocked Work Item is locked and read, so the refusal names each closed
+                // one (FR-CLS-003).
+                let mut closed = Vec::new();
                 for id in &blocked {
                     let row = self
                         .work_items
@@ -160,13 +191,17 @@ impl<'a, W, K> ClosingRules<'a, W, K> {
                         .await
                         .on(work_items::TABLE)?;
                     if row.is_some_and(|w| w.closeddt().is_some()) {
-                        return Err(conflict(
-                            Code::ClsBlocksClosedItem,
-                            "FR-CLS-003",
-                            "The Issue blocks a closed Work Item.",
-                        )
-                        .into());
+                        closed.push(*id);
                     }
+                }
+                if !closed.is_empty() {
+                    return Err(conflict(
+                        Code::ClsBlocksClosedItem,
+                        "FR-CLS-003",
+                        "The Issue blocks a closed Work Item.",
+                    )
+                    .with_extension(ErrorExtension::ClosedItems(ids(&closed)))
+                    .into());
                 }
             }
             Ok(())

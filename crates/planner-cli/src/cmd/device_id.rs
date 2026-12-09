@@ -6,7 +6,7 @@ use serde_json::json;
 use crate::cmd::Context;
 use crate::exit::Exit;
 use crate::output::{self, CliError};
-use crate::schema::Meta;
+use crate::schema::{Meta, Sends};
 
 /// `planner device-id <verb>`.
 #[derive(Debug, Subcommand)]
@@ -19,7 +19,9 @@ pub enum DeviceIdCommand {
 pub const META: &[Meta] = &[Meta {
     verb: "show",
     output: "DeviceId",
+    sends: Sends::Nothing,
     codes: &[],
+    field_codes: &[],
 }];
 
 /// Runs a `device-id` command: prints `{"device_id": "…"}` (FR-AUTH-009).

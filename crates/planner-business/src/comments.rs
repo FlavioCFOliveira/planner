@@ -56,6 +56,20 @@ fn comment_not_found() -> BusinessError {
     not_found("The comment does not exist.")
 }
 
+/// The refusal of a comment change naming no comment: `NOT_FOUND` for a caller who can read
+/// the project; for a caller without a role, the role refusal of a comment it did not write
+/// (`owner`), so that the refusal states nothing about the project's objects (FR-ACC-024).
+fn absent_comment(permission: EffectivePermission) -> BusinessError {
+    if permission.can_read() {
+        comment_not_found()
+    } else {
+        permission
+            .require_comment_change(false)
+            .err()
+            .unwrap_or_else(comment_not_found)
+    }
+}
+
 /// The comment view of `comment` by `author` for a caller with `permission` (LA29): edit and
 /// delete need `read+write` and the owner's rights, or the authorship while holding `member` or
 /// `owner` (FR-CMT-006, FR-CMT-007, FR-CMT-010).
@@ -116,14 +130,16 @@ where
             .ok_or_else(|| internal("a comment names an author without a users row"))
     }
 
-    /// The comment `id` of a readable project, with the caller's permission.
+    /// The comment `id` of a project, with the caller's permission satisfying `need`: `Read`,
+    /// or `CommentChange`, after which the caller decides with `require_comment_change`.
     async fn read(
         &self,
         caller: &Caller,
         project: &str,
         id: u32,
+        need: Need,
     ) -> Result<(Comment, EffectivePermission), BusinessError> {
-        let grant = self.deps.check_read(caller, project, Need::Read).await?;
+        let grant = self.deps.check_read(caller, project, need).await?;
         let comment = comments::get::<B, P::Comments>(
             self.deps.project.comments(),
             None,
@@ -132,7 +148,7 @@ where
         )
         .await
         .map_err(from_op)?
-        .ok_or_else(comment_not_found)?;
+        .ok_or_else(|| absent_comment(grant.permission))?;
         Ok((comment, grant.permission))
     }
 
@@ -194,9 +210,11 @@ where
     P: IProjectRepositories<B>,
 {
     // The rights depend on the authorship, known after the comment is read: the check runs
-    // with `read`, then the comment rights decide (`allows_comment_change` includes
-    // the write level of the role, FR-AUTH-008).
-    let grant = check_write::<B, R, C>(&mut *tx, central, clock, caller, name, Need::Read).await?;
+    // with `CommentChange`, then the comment rights decide (`allows_comment_change` includes
+    // the write level of the role, FR-AUTH-008), so a refusal names the least role for this
+    // comment (FR-ACC-024).
+    let grant =
+        check_write::<B, R, C>(&mut *tx, central, clock, caller, name, Need::CommentChange).await?;
     let mut comment = comments::get_locked::<B, P::Comments>(
         repositories.comments(),
         &mut *tx,
@@ -205,7 +223,7 @@ where
         LockMode::Exclusive,
     )
     .await?
-    .ok_or_else(comment_not_found)?;
+    .ok_or_else(|| absent_comment(grant.permission))?;
     grant
         .permission
         .require_comment_change(comment.author() == caller.user())?;
@@ -385,7 +403,7 @@ where
         project: &str,
         id: u32,
     ) -> Result<CommentView, BusinessError> {
-        let (comment, permission) = self.read(caller, project, id).await?;
+        let (comment, permission) = self.read(caller, project, id, Need::Read).await?;
         let author = self.author(comment.author()).await?;
         Ok(view(comment, author, caller, permission))
     }
@@ -396,7 +414,7 @@ where
         project: &str,
         id: u32,
     ) -> Result<CommentView, BusinessError> {
-        let (comment, permission) = self.read(caller, project, id).await?;
+        let (comment, permission) = self.read(caller, project, id, Need::CommentChange).await?;
         permission.require_comment_change(comment.author() == caller.user())?;
         let author = self.author(comment.author()).await?;
         Ok(view(comment, author, caller, permission))

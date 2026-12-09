@@ -12,6 +12,7 @@ use clap::{Args, ValueEnum};
 use serde::Serialize;
 
 use crate::client::ApiRequest;
+use crate::cmd::designators::{self, PageLimit};
 use crate::output::{CliError, ErrorCode};
 
 /// `--project <name>`: the project the command acts in (web-api.md W6).
@@ -22,15 +23,26 @@ pub struct ProjectArg {
     pub project: String,
 }
 
+/// The help of every `--limit` (web-api.md W3, Pagination).
+pub const LIMIT_HELP: &str = "Page size: a whole number from 1 to 200 (default 50); any other \
+                              value is refused before sending (USAGE).";
+
 /// The keyset page of a list ordered by id (web-api.md Pagination).
 #[derive(Debug, Args)]
 pub struct PageArgs {
-    /// Start after this id, exclusive: the `next` of the previous page.
-    #[arg(long, value_name = "ID")]
+    /// Start after this id, exclusive: the `next` of the previous page; an empty page or
+    /// `next: null` ends the listing.
+    #[arg(long, value_name = "ID", value_parser = designators::page_cursor)]
     pub after: Option<u32>,
-    /// Page size; the server refuses more than 200.
-    #[arg(long, value_name = "N", default_value_t = 50)]
-    pub limit: u32,
+    #[arg(
+        long,
+        value_name = "N",
+        default_value_t = PageLimit::DEFAULT,
+        value_parser = designators::page_limit,
+        allow_negative_numbers = true,
+        help = LIMIT_HELP
+    )]
+    pub limit: PageLimit,
     /// Order by id.
     #[arg(long, value_enum, default_value_t = Order::Asc)]
     pub order: Order,
@@ -71,10 +83,10 @@ impl Order {
 #[derive(Debug, Args)]
 pub struct FilterArgs {
     /// Only Work Items of this Sprint id.
-    #[arg(long, value_name = "ID")]
+    #[arg(long, value_name = "ID", value_parser = designators::sprint_id)]
     pub sprint: Option<u16>,
     /// Only Work Items of this Release id.
-    #[arg(long, value_name = "ID")]
+    #[arg(long, value_name = "ID", value_parser = designators::release_id)]
     pub release: Option<u16>,
 }
 

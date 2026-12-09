@@ -1,8 +1,9 @@
 //! JSON output: one value on stdout, one problem object on stderr (C4, C7).
 //!
 //! docs/technical-spec/cli.md#output: on success exactly one JSON value on stdout; on failure
-//! exactly one JSON object on stderr, the server's problem details unchanged or, for a local
-//! failure, an object of the same shape with a CLI `code`. Nothing else is ever written: no
+//! exactly one JSON object on stderr, the failure object (cli.md, Failure object; C16): the
+//! server's problem details with `status` and `exit` set, or, for a local failure, `{title,
+//! detail, code, exit}` with a CLI `code` and no `status`. Nothing else is ever written: no
 //! prompt, colour, pager or progress output (C7).
 //!
 //! Every byte written goes through [`scrub`], so the token never appears in any output
@@ -58,11 +59,14 @@ pub enum ErrorCode {
     LoginStateMismatch,
     /// `--code` with no pending login, or one 10 minutes old or more (exit 2, FR-AUTH-055).
     LoginNotPending,
+    /// A tag written form that matches no tag of the project (exit 5, FR-CLI-015; cli.md, Tag
+    /// arguments). Also a server code; the local one carries no `status` (C16).
+    NotFound,
 }
 
 impl ErrorCode {
     /// Every local code, for `planner schema`.
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 19] = [
         Self::Usage,
         Self::Network,
         Self::ConfigUnreadable,
@@ -81,10 +85,11 @@ impl ErrorCode {
         Self::LoginCodeMalformed,
         Self::LoginStateMismatch,
         Self::LoginNotPending,
+        Self::NotFound,
     ];
 
-    /// Whether the code is raised only by `auth login` and `auth setup-token`; every other
-    /// local code can be raised by any command.
+    /// Whether the code is raised only by `auth login` and `auth setup-token`.
+    #[cfg(test)]
     #[must_use]
     pub const fn is_login_only(self) -> bool {
         matches!(
@@ -121,6 +126,7 @@ impl ErrorCode {
             Self::LoginCodeMalformed => "LOGIN_CODE_MALFORMED",
             Self::LoginStateMismatch => "LOGIN_STATE_MISMATCH",
             Self::LoginNotPending => "LOGIN_NOT_PENDING",
+            Self::NotFound => "NOT_FOUND",
         }
     }
 
@@ -134,8 +140,9 @@ impl ErrorCode {
             Self::ConfigPermissions => "Configuration permissions",
             Self::IoError => "Local I/O error",
             Self::InsecureUrl => "Insecure server URL",
-            Self::TokenMissing => "Authentication required",
-            Self::TokenInvalid => "Invalid setup token",
+            // The codes the server also returns take the server's title, the reason phrase of
+            // their HTTP status (web-api.md, Errors).
+            Self::TokenMissing | Self::TokenInvalid => "Unauthorized",
             Self::DeviceIdMissing => "DEVICE-ID missing",
             Self::DeviceIdInvalid => "Invalid DEVICE-ID",
             Self::ServerUrlMissing => "Server URL missing",
@@ -146,6 +153,7 @@ impl ErrorCode {
             Self::LoginCodeMalformed => "Login code malformed",
             Self::LoginStateMismatch => "Login state mismatch",
             Self::LoginNotPending => "No pending login",
+            Self::NotFound => "Not Found",
         }
     }
 
@@ -171,6 +179,7 @@ impl ErrorCode {
             | Self::DeviceIdMissing
             | Self::DeviceIdInvalid
             | Self::ServerUrlMissing => Exit::Local,
+            Self::NotFound => Exit::NotFound,
         }
     }
 }
@@ -211,16 +220,14 @@ impl CliError {
     }
 }
 
-/// The local problem object: the members of a server problem that apply to a local failure
-/// (`{title, status, detail, code}`).
-///
-/// `status` carries the exit code: a local failure has no HTTP status.
+/// The local problem object of a failure no WEB API response caused: `{title, detail, code,
+/// exit}`, in this order, with no `status` (cli.md, Failure object; C16, FR-CLI-013).
 #[derive(Serialize)]
 struct LocalProblem<'a> {
     title: &'a str,
-    status: u8,
     detail: &'a str,
     code: &'a str,
+    exit: u8,
 }
 
 /// Writes `value` as one JSON value and a newline to stdout.
@@ -290,35 +297,236 @@ pub fn print_problem(body: &[u8]) {
 
 /// Prints a server response and returns its exit code (cli.md, Output and Exit codes).
 ///
-/// 2xx: the body unchanged on stdout (`{}` when empty). Any other status: the body unchanged
-/// on stderr when it is a JSON object (the server's problem details); otherwise a problem
-/// object of the same shape with the HTTP status, its reason phrase and the code `NETWORK`
-/// (a body that is not a problem comes from something other than planner, typically a
-/// proxy).
+/// 2xx: the body unchanged on stdout (`{}` when empty). Any other status: the
+/// [failure object](emit_failure_response) on stderr.
 pub fn emit_api_response(status: u16, body: &[u8]) -> Result<Exit, CliError> {
     let exit = Exit::from_http(status);
     if exit == Exit::Success {
         print_body(body)?;
         return Ok(exit);
     }
-    let is_object = serde_json::from_slice::<serde_json::Value>(body).is_ok_and(|v| v.is_object());
-    if is_object {
-        print_problem(body);
-    } else {
-        let title = reason_phrase(status);
-        let detail =
-            format!("the server answered {status} with a body that is not a problem object");
-        let problem = ServerlessProblem {
-            title,
-            status,
-            detail: &detail,
-            code: ErrorCode::Network.as_str(),
+    Ok(emit_failure_response(status, body, None))
+}
+
+/// A `detail` the CLI writes on a failure response that matches, naming the command that
+/// recovers, which the server never names (cli.md, User arguments: the 404 of FR-CLI-019, whose
+/// `detail` names `planner member search`; the 409 `ACC_ALREADY_MEMBER` of FR-ACC-025 of
+/// `member add`, whose `detail` gains the `planner member set-role` to run).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DetailRewrite {
+    /// The HTTP status the response must have.
+    pub status: u16,
+    /// The `requirement` member the problem must carry.
+    pub requirement: &'static str,
+    /// How the CLI's text combines with the server's `detail`.
+    pub detail: DetailText,
+}
+
+/// The text of a [`DetailRewrite`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DetailText {
+    /// Written in place of the server's `detail`.
+    Replace(String),
+    /// Appended to the server's `detail`, whose final full stop is dropped (the text starts
+    /// with `; `); written alone when the problem has no `detail`.
+    Append(String),
+}
+
+impl DetailRewrite {
+    /// The `detail` this rewrite gives the problem `body` of a `status` response, if it matches.
+    fn apply(&self, status: u16, body: &[u8]) -> Option<String> {
+        let problem = serde_json::from_slice::<serde_json::Value>(body).ok()?;
+        if self.status != status
+            || problem
+                .get("requirement")
+                .and_then(serde_json::Value::as_str)
+                != Some(self.requirement)
+        {
+            return None;
+        }
+        Some(match &self.detail {
+            DetailText::Replace(text) => text.clone(),
+            DetailText::Append(text) => {
+                let server = problem
+                    .get("detail")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default();
+                let server = server.trim_end().trim_end_matches('.');
+                if server.is_empty() {
+                    text.trim_start_matches("; ").to_owned()
+                } else {
+                    format!("{server}{text}")
+                }
+            }
+        })
+    }
+}
+
+/// Prints the failure object of a non-2xx response and returns its exit code (cli.md, Failure
+/// object; C16, FR-CLI-013).
+///
+/// A body that is a JSON object keeps its members in their order; `detail` is replaced by
+/// `detail` when given; `status` is set to the HTTP status; `exit` is appended. Any other
+/// body is replaced by a synthesized problem `{title, status, detail, code: NETWORK, exit}`
+/// (cli.md, Non-problem failure responses: it comes from something other than planner,
+/// typically a proxy).
+fn emit_failure_response(status: u16, body: &[u8], detail: Option<&str>) -> Exit {
+    let (exit, rendered) = failure_body(status, body, detail);
+    if let Some(body) = rendered {
+        print_problem(&body);
+    }
+    exit
+}
+
+/// The exit code and the failure object of [`emit_failure_response`], unwritten.
+fn failure_body(status: u16, body: &[u8], detail: Option<&str>) -> (Exit, Option<Vec<u8>>) {
+    let exit = Exit::from_http(status);
+    let rendered =
+        if let Ok(OrderedJson::Object(mut members)) = serde_json::from_slice::<OrderedJson>(body) {
+            if let Some(detail) = detail {
+                set_member(
+                    &mut members,
+                    "detail",
+                    OrderedJson::String(detail.to_owned()),
+                );
+            }
+            set_member(&mut members, "status", OrderedJson::from(u64::from(status)));
+            members.retain(|(name, _)| name != "exit");
+            members.push(("exit".to_owned(), OrderedJson::from(u64::from(exit.code()))));
+            serde_json::to_vec(&OrderedJson::Object(members)).ok()
+        } else {
+            let detail =
+                format!("the server answered {status} with a body that is not a problem object");
+            serde_json::to_vec(&ServerlessProblem {
+                title: reason_phrase(status),
+                status,
+                detail: &detail,
+                code: ErrorCode::Network.as_str(),
+                exit: exit.code(),
+            })
+            .ok()
         };
-        if let Ok(body) = serde_json::to_vec(&problem) {
-            print_problem(&body);
+    (exit, rendered)
+}
+
+/// Sets the member `name` of an object: in its place when present, else appended.
+fn set_member(members: &mut Vec<(String, OrderedJson)>, name: &str, value: OrderedJson) {
+    match members.iter_mut().find(|(n, _)| n == name) {
+        Some((_, slot)) => *slot = value,
+        None => members.push((name.to_owned(), value)),
+    }
+}
+
+/// A JSON value whose objects keep their members in document order (`serde_json::Value` sorts
+/// them without its `preserve_order` feature), so that a server problem is passed with its
+/// members in their order (cli.md, Failure object).
+#[derive(Debug, Clone, PartialEq)]
+enum OrderedJson {
+    Null,
+    Bool(bool),
+    Number(serde_json::Number),
+    String(String),
+    Array(Vec<OrderedJson>),
+    Object(Vec<(String, OrderedJson)>),
+}
+
+impl From<u64> for OrderedJson {
+    fn from(n: u64) -> Self {
+        Self::Number(n.into())
+    }
+}
+
+impl Serialize for OrderedJson {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::{SerializeMap, SerializeSeq};
+        match self {
+            Self::Null => serializer.serialize_unit(),
+            Self::Bool(b) => serializer.serialize_bool(*b),
+            Self::Number(n) => n.serialize(serializer),
+            Self::String(text) => serializer.serialize_str(text),
+            Self::Array(items) => {
+                let mut seq = serializer.serialize_seq(Some(items.len()))?;
+                for item in items {
+                    seq.serialize_element(item)?;
+                }
+                seq.end()
+            }
+            Self::Object(members) => {
+                let mut map = serializer.serialize_map(Some(members.len()))?;
+                for (name, value) in members {
+                    map.serialize_entry(name, value)?;
+                }
+                map.end()
+            }
         }
     }
-    Ok(exit)
+}
+
+impl<'de> serde::Deserialize<'de> for OrderedJson {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(OrderedVisitor)
+    }
+}
+
+/// The visitor of [`OrderedJson`].
+struct OrderedVisitor;
+
+impl<'de> serde::de::Visitor<'de> for OrderedVisitor {
+    type Value = OrderedJson;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a JSON value")
+    }
+
+    fn visit_unit<E>(self) -> Result<OrderedJson, E> {
+        Ok(OrderedJson::Null)
+    }
+
+    fn visit_none<E>(self) -> Result<OrderedJson, E> {
+        Ok(OrderedJson::Null)
+    }
+
+    fn visit_bool<E>(self, v: bool) -> Result<OrderedJson, E> {
+        Ok(OrderedJson::Bool(v))
+    }
+
+    fn visit_i64<E>(self, v: i64) -> Result<OrderedJson, E> {
+        Ok(OrderedJson::Number(v.into()))
+    }
+
+    fn visit_u64<E>(self, v: u64) -> Result<OrderedJson, E> {
+        Ok(OrderedJson::Number(v.into()))
+    }
+
+    fn visit_f64<E: serde::de::Error>(self, v: f64) -> Result<OrderedJson, E> {
+        serde_json::Number::from_f64(v)
+            .map(OrderedJson::Number)
+            .ok_or_else(|| E::custom("a non-finite number"))
+    }
+
+    fn visit_str<E>(self, v: &str) -> Result<OrderedJson, E> {
+        Ok(OrderedJson::String(v.to_owned()))
+    }
+
+    fn visit_string<E>(self, v: String) -> Result<OrderedJson, E> {
+        Ok(OrderedJson::String(v))
+    }
+
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<OrderedJson, A::Error> {
+        let mut items = Vec::new();
+        while let Some(item) = seq.next_element()? {
+            items.push(item);
+        }
+        Ok(OrderedJson::Array(items))
+    }
+
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<OrderedJson, A::Error> {
+        let mut members = Vec::new();
+        while let Some((name, value)) = map.next_entry::<String, OrderedJson>()? {
+            members.push((name, value));
+        }
+        Ok(OrderedJson::Object(members))
+    }
 }
 
 /// The credential a request was sent with, which selects the command an authentication
@@ -356,10 +564,10 @@ impl CredentialKind {
     pub const fn hint(self) -> &'static str {
         match self {
             Self::Login => {
-                "The CLI's login token cannot be used; run `planner auth login` to log in again."
+                "The CLI's login token cannot be used; run planner auth login to log in again."
             }
             Self::SetupToken => {
-                "The setup token in PLANNER_TOKEN cannot be used; run `planner auth setup-token` \
+                "The setup token in PLANNER_TOKEN cannot be used; run planner auth setup-token \
                  for a new one, then set PLANNER_TOKEN and PLANNER_DEVICE_ID to its token and \
                  device_id."
             }
@@ -367,24 +575,67 @@ impl CredentialKind {
     }
 }
 
+/// How to correct the `DEVICE-ID` of a setup token, as a literal for `concat!`: the remedy of
+/// FR-AUTH-064, the `fix` of `auth status` word for word (cli.md, `auth status`), the commands
+/// written plain as in every failure detail.
+macro_rules! device_id_fix_hint {
+    () => {
+        "Set PLANNER_DEVICE_ID to the device_id that planner auth setup-token printed with this \
+         token, or run planner auth setup-token for a new token."
+    };
+}
+
+/// The remedy that ends the `detail` of a missing or malformed `PLANNER_DEVICE_ID`
+/// (`DEVICE_ID_MISSING`, `DEVICE_ID_INVALID`) and is the `fix` of `auth status`: the agent can correct the environment variable itself, without the browser flow of `auth
+/// setup-token`.
+pub const DEVICE_ID_FIX_HINT: &str = device_id_fix_hint!();
+
+/// The `detail` of a setup token refused with 401 `DEVICE_MISMATCH` (FR-AUTH-011): the
+/// `DEVICE-ID` in `PLANNER_DEVICE_ID` is not the token's.
+pub const SETUP_DEVICE_MISMATCH: &str = concat!(
+    "The setup token in PLANNER_TOKEN is bound to another DEVICE-ID than the one in \
+     PLANNER_DEVICE_ID. ",
+    device_id_fix_hint!()
+);
+
 /// The `detail` of `TOKEN_MISSING`: no stored login token and no `PLANNER_TOKEN` (FR-AUTH-063).
-pub const NOT_LOGGED_IN: &str = "The CLI is not logged in; run `planner auth login` (or set PLANNER_TOKEN and \
+pub const NOT_LOGGED_IN: &str = "The CLI is not logged in; run planner auth login (or set PLANNER_TOKEN and \
      PLANNER_DEVICE_ID to a setup token).";
 
 /// Prints a failed response of a request sent with a `kind` credential: as
 /// [`emit_api_response`], except that the `detail` of a 401 problem is replaced by the hint of
-/// `kind` (C14); every other member is unchanged.
-pub fn emit_api_failure(status: u16, body: &[u8], kind: CredentialKind) -> Result<Exit, CliError> {
-    if status == 401
-        && let Ok(serde_json::Value::Object(mut problem)) = serde_json::from_slice(body)
-    {
-        problem.insert("detail".into(), kind.hint().into());
-        if let Ok(body) = serde_json::to_vec(&problem) {
-            print_problem(&body);
-            return Ok(Exit::Auth);
-        }
+/// `kind` (C14), a setup token's `DEVICE_MISMATCH` by [`SETUP_DEVICE_MISMATCH`], and that of a
+/// problem matching one of `rewrites` as the first such rewrite states (cli.md, User
+/// arguments); every other member is unchanged.
+pub fn emit_api_failure(
+    status: u16,
+    body: &[u8],
+    kind: CredentialKind,
+    rewrites: &[DetailRewrite],
+) -> Result<Exit, CliError> {
+    if Exit::from_http(status) == Exit::Success {
+        return emit_api_response(status, body);
     }
-    emit_api_response(status, body)
+    let detail = if status == 401 {
+        Some(auth_hint(body, kind).to_owned())
+    } else {
+        rewrites.iter().find_map(|r| r.apply(status, body))
+    };
+    Ok(emit_failure_response(status, body, detail.as_deref()))
+}
+
+/// The `detail` of a 401 problem `body` of a request sent with a `kind` credential: the hint
+/// of `kind`, except for a setup token refused with `DEVICE_MISMATCH`, whose remedy is first to
+/// correct `PLANNER_DEVICE_ID` (FR-AUTH-064 remedy).
+fn auth_hint(body: &[u8], kind: CredentialKind) -> &'static str {
+    let code = serde_json::from_slice::<serde_json::Value>(body)
+        .ok()
+        .and_then(|v| v.get("code")?.as_str().map(str::to_owned));
+    if kind == CredentialKind::SetupToken && code.as_deref() == Some("DEVICE_MISMATCH") {
+        SETUP_DEVICE_MISMATCH
+    } else {
+        kind.hint()
+    }
 }
 
 /// The problem written for a refusal of `POST /api/v1/oauth/token` (cli.md, Token endpoint
@@ -399,6 +650,7 @@ struct TokenProblem<'a> {
     code: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     requirement: Option<&'a str>,
+    exit: u8,
 }
 
 /// Prints the problem of a token endpoint refusal and returns its exit code: 3 for
@@ -424,6 +676,7 @@ pub fn emit_token_refusal(
         detail,
         code: refusal.code.as_deref().unwrap_or(&refusal.error),
         requirement: refusal.requirement.as_deref(),
+        exit: exit.code(),
     };
     if let Ok(body) = serde_json::to_vec(&problem) {
         print_problem(&body);
@@ -451,13 +704,14 @@ fn reason_phrase(status: u16) -> &'static str {
 }
 
 /// A problem object for a non-2xx response whose body is not one: `status` is the HTTP
-/// status.
+/// status, `exit` the exit code (cli.md, Non-problem failure responses).
 #[derive(Serialize)]
 struct ServerlessProblem<'a> {
     title: &'a str,
     status: u16,
     detail: &'a str,
     code: &'a str,
+    exit: u8,
 }
 
 /// Writes `err` as a local problem object to stderr and returns its exit code.
@@ -473,19 +727,22 @@ pub fn emit_error(err: &CliError) -> Exit {
 fn problem_json(err: &CliError) -> Option<Vec<u8>> {
     let problem = LocalProblem {
         title: err.code.title(),
-        status: err.exit().code(),
         detail: &err.detail,
         code: err.code.as_str(),
+        exit: err.exit().code(),
     };
     serde_json::to_vec(&problem).ok()
 }
 
-/// Handles a clap parse outcome that is not a parsed command line.
+/// Handles a clap parse outcome that is not a parsed command line; `args` are the arguments
+/// after the program name and `root` the command they were parsed with.
 ///
 /// `--help` prints clap's text to stdout and exits 0 (cli.md, Help and schema: `--help` is
 /// text). `--version` prints `{"version": "<semver>"}` on stdout and exits 0 (user decision
-/// 2026-12-04). Every other parse error becomes a `USAGE` problem object on stderr, exit 2.
-pub fn emit_clap_error(err: &clap::Error) -> Exit {
+/// 2026-12-04). Every other parse error becomes a `USAGE` problem object on stderr, exit 2,
+/// whose `detail` names the most specific help and, for a command group or subcommand that
+/// does not exist, the valid names (cli.md, Usage failures; NFR-USE-003).
+pub fn emit_clap_error(err: &clap::Error, args: &[String], root: &clap::Command) -> Exit {
     use clap::error::ErrorKind;
     match err.kind() {
         ErrorKind::DisplayVersion => {
@@ -501,13 +758,313 @@ pub fn emit_clap_error(err: &clap::Error) -> Exit {
         // "error", which is not one human sentence.
         ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand => emit_error(&CliError::new(
             ErrorCode::Usage,
-            "a subcommand is required; see `planner --help` or `planner schema`",
+            usage_failure_detail("a subcommand is required", root, args),
         )),
         _ => emit_error(&CliError::new(
             ErrorCode::Usage,
-            usage_detail(&err.render().to_string()),
+            usage_failure_detail(&usage_sentence(err, args, root), root, args),
         )),
     }
+}
+
+/// The first part of a usage failure's `detail` (cli.md, Usage failures, items 1 and 3): for a
+/// positional argument given as an option, the correct form to run; otherwise clap's sentence,
+/// with, for a value of the wrong letter case, the value as it must be written.
+fn usage_sentence(err: &clap::Error, args: &[String], root: &clap::Command) -> String {
+    if let Some(sentence) = positional_given_as_option(err, args, root) {
+        return sentence;
+    }
+    if let Some(sentence) = work_items_not_repeated(err, args, root) {
+        return sentence;
+    }
+    let sentence = usage_detail(&err.render().to_string());
+    match case_hint(err, args, root) {
+        // clap's tip "a similar value exists" names the value without saying why it was
+        // refused; the case hint, the same for every value enum, takes its place.
+        Some(hint) => {
+            let mut parts: Vec<&str> = sentence
+                .split("; ")
+                .filter(|part| !part.starts_with("tip: a similar value exists"))
+                .collect();
+            parts.push(&hint);
+            parts.join("; ")
+        }
+        None => sentence,
+    }
+}
+
+/// The sentence of a repeatable `--wi` given several Work Item ids in one occurrence: `repeat
+/// --wi for each Work Item: --wi 39 --wi 31`. `values` are the ids as given.
+#[must_use]
+pub fn repeat_wi_sentence<S: AsRef<str>>(values: &[S]) -> String {
+    let repeated: Vec<String> = values
+        .iter()
+        .map(|value| format!("--wi {}", value.as_ref()))
+        .collect();
+    format!("repeat --wi for each Work Item: {}", repeated.join(" "))
+}
+
+/// `--wi 39 31` on a command whose `--wi` is repeatable (NFR-USE-003): clap takes one value per
+/// `--wi` and refuses `31` as an unexpected argument; the failure names the form to write
+/// instead ([`repeat_wi_sentence`]). The values are the one of the `--wi` and the bare
+/// arguments after it, up to the next option, which hold the refused one.
+fn work_items_not_repeated(
+    err: &clap::Error,
+    args: &[String],
+    root: &clap::Command,
+) -> Option<String> {
+    use clap::error::{ContextKind, ErrorKind};
+    if err.kind() != ErrorKind::UnknownArgument {
+        return None;
+    }
+    let refused = context_string(err, ContextKind::InvalidArg)?;
+    let (command, path_len) = named_command(root, args)?;
+    let repeatable = command.get_arguments().any(|arg| {
+        arg.get_long() == Some("wi") && matches!(arg.get_action(), clap::ArgAction::Append)
+    });
+    if !repeatable {
+        return None;
+    }
+    (path_len..args.len()).find_map(|at| {
+        // The value of this `--wi` and the index of the first argument after it.
+        let (value, next) = match args[at].strip_prefix("--wi=") {
+            Some(value) => (value, at + 1),
+            None if args[at] == "--wi" => (args.get(at + 1)?.as_str(), at + 2),
+            None => return None,
+        };
+        let mut values = vec![value];
+        values.extend(
+            args.get(next..)
+                .unwrap_or_default()
+                .iter()
+                .take_while(|a| !a.starts_with('-'))
+                .map(String::as_str),
+        );
+        (values.len() > 1 && values[1..].contains(&refused.as_str()))
+            .then(|| repeat_wi_sentence(&values))
+    })
+}
+
+/// The command the leading non-option arguments of `args` name, and how many arguments name
+/// it: `planner <group> <subcommand>`, or a group without subcommands (`schema`).
+fn named_command<'a>(
+    root: &'a clap::Command,
+    args: &[String],
+) -> Option<(&'a clap::Command, usize)> {
+    let mut leading = args.iter().take_while(|a| !a.starts_with('-'));
+    let name = leading.next()?;
+    let group = visible_subcommands(root).find(|g| g.get_name() == name)?;
+    if !group.has_subcommands() {
+        return Some((group, 1));
+    }
+    let sub = leading.next()?;
+    visible_subcommands(group)
+        .find(|c| c.get_name() == sub)
+        .map(|c| (c, 2))
+}
+
+/// The string of a context of a clap error.
+fn context_string(err: &clap::Error, kind: clap::error::ContextKind) -> Option<String> {
+    match err.get(kind)? {
+        clap::error::ContextValue::String(text) => Some(text.clone()),
+        _ => None,
+    }
+}
+
+/// cli.md, Usage failures, item 3 (NFR-USE-003): an unknown option whose name, without its
+/// leading `--` and any `=value`, names a positional argument of the command named
+/// ([`positional_aliases`]): `<NAME> is a positional argument, not an option; run: <correct
+/// form>`, clap's tip to pass the option after `--` dropped. The correct form is the command,
+/// the misplaced value (the token after the option, or the text after `=`; `<NAME>` when there
+/// is none) in the place of the positional argument, then the other arguments as given.
+fn positional_given_as_option(
+    err: &clap::Error,
+    args: &[String],
+    root: &clap::Command,
+) -> Option<String> {
+    use clap::error::{ContextKind, ErrorKind};
+    if err.kind() != ErrorKind::UnknownArgument {
+        return None;
+    }
+    let given = context_string(err, ContextKind::InvalidArg)?;
+    let name = given.strip_prefix("--")?.split('=').next()?;
+    let (command, path_len) = named_command(root, args)?;
+    let group = (path_len == 2).then(|| args[0].as_str());
+    let positional = command
+        .get_arguments()
+        .filter(|arg| arg.is_positional())
+        .enumerate()
+        .find(|(index, arg)| {
+            positional_aliases(arg, (*index == 0).then_some(group).flatten())
+                .iter()
+                .any(|alias| alias == name)
+        })
+        .map(|(_, arg)| arg)?;
+    let label = format!(
+        "<{}>",
+        positional
+            .get_value_names()
+            .and_then(<[_]>::first)
+            .map_or_else(
+                || positional.get_id().as_str().to_uppercase(),
+                |v| v.as_str().to_owned()
+            )
+    );
+    let option = format!("--{name}");
+    let at = args
+        .iter()
+        .position(|a| *a == option || a.starts_with(&format!("{option}=")))?;
+    let inline = args[at].split_once('=').map(|(_, value)| value);
+    let (value, used) = match inline {
+        Some(value) => (value.to_owned(), 1),
+        None => match args.get(at + 1) {
+            Some(next) if !next.starts_with("--") => (next.clone(), 2),
+            _ => (label.clone(), 1),
+        },
+    };
+    let mut form: Vec<String> = vec!["planner".to_owned()];
+    form.extend(args[..path_len].iter().cloned());
+    form.push(value);
+    form.extend(
+        args.iter()
+            .enumerate()
+            .skip(path_len)
+            .filter(|(i, _)| *i < at || *i >= at + used)
+            .map(|(_, a)| a.clone()),
+    );
+    Some(format!(
+        "{label} is a positional argument, not an option; run: {}",
+        form.join(" ")
+    ))
+}
+
+/// The option names an agent may write for the positional argument `arg` (cli.md, Usage
+/// failures, item 3), lower case with `-` for `_`: its id and its value name (`issue-id` for
+/// `issue_id`, `user` for `USER`), each also without a trailing `-id` (`issue`); for the first
+/// positional argument of a command of `group`, which designates the group's entity, also the
+/// group name and the group name with `-id` (`--sprint 9` and `--sprint-id 9` for `planner
+/// sprint close <ID>`, `--wi 5` for `planner wi show <ID>`). Only an option the command does
+/// not have reaches this test, so an alias never hides a real option.
+fn positional_aliases(arg: &clap::Arg, group: Option<&str>) -> Vec<String> {
+    let normal = |text: &str| text.to_lowercase().replace('_', "-");
+    let mut names: Vec<String> = vec![normal(arg.get_id().as_str())];
+    names.extend(
+        arg.get_value_names()
+            .into_iter()
+            .flatten()
+            .map(|v| normal(v.as_str())),
+    );
+    let stems: Vec<String> = names
+        .iter()
+        .filter_map(|n| n.strip_suffix("-id").map(str::to_owned))
+        .collect();
+    names.extend(stems);
+    if let Some(group) = group {
+        names.push(group.to_owned());
+        names.push(format!("{group}-id"));
+    }
+    names.sort_unstable();
+    names.dedup();
+    names
+}
+
+/// For an invalid value that differs only in letter case from an allowed value of its
+/// argument (for example `comment add --kind decision`), the value as it must be written; the
+/// allowed values are listed by clap's own sentence.
+fn case_hint(err: &clap::Error, args: &[String], root: &clap::Command) -> Option<String> {
+    use clap::error::{ContextKind, ErrorKind};
+    if err.kind() != ErrorKind::InvalidValue {
+        return None;
+    }
+    let value = context_string(err, ContextKind::InvalidValue)?;
+    let arg_text = context_string(err, ContextKind::InvalidArg)?;
+    let long = arg_text
+        .strip_prefix("--")?
+        .split([' ', '='])
+        .next()?
+        .to_owned();
+    let (command, _) = named_command(root, args)?;
+    let arg = command
+        .get_arguments()
+        .find(|a| a.get_long() == Some(long.as_str()))?;
+    let allowed = arg
+        .get_possible_values()
+        .into_iter()
+        .find(|v| v.get_name() != value && v.get_name().eq_ignore_ascii_case(&value))?;
+    Some(format!(
+        "values are case-sensitive: write '{}', not '{value}'",
+        allowed.get_name()
+    ))
+}
+
+/// The `detail` of a usage failure (cli.md, Usage failures; NFR-USE-003): `sentence`, then,
+/// for a command group or a subcommand that does not exist, `; valid command groups: …` or
+/// `; valid subcommands of <group>: …`, then `; see <help>`, the most specific help the leading
+/// non-option arguments of `args` name.
+#[must_use]
+pub fn usage_failure_detail(sentence: &str, root: &clap::Command, args: &[String]) -> String {
+    let (listing, help) = usage_pointer(root, args);
+    let mut detail = sentence.to_owned();
+    if let Some(listing) = listing {
+        detail.push_str("; ");
+        detail.push_str(&listing);
+    }
+    detail.push_str("; see ");
+    detail.push_str(&help);
+    detail
+}
+
+/// The listing of valid names, when the leading non-option arguments of `args` name a command
+/// group or a subcommand that does not exist, and the most specific help they name: `planner
+/// <group> <subcommand> --help` for a valid command (a group without subcommands, such as
+/// `schema`, is itself a command), `planner <group> --help` for a valid group with no valid
+/// subcommand, `planner --help` otherwise.
+#[must_use]
+pub fn usage_pointer(root: &clap::Command, args: &[String]) -> (Option<String>, String) {
+    let mut leading = args.iter().take_while(|a| !a.starts_with('-'));
+    let Some(name) = leading.next() else {
+        return (None, "planner --help".to_owned());
+    };
+    let Some(group) = visible_subcommands(root).find(|g| g.get_name() == name) else {
+        let listing = format!(
+            "valid command groups: {}",
+            subcommand_names(root).join(", ")
+        );
+        return (Some(listing), "planner --help".to_owned());
+    };
+    let group_help = format!("planner {name} --help");
+    if !group.has_subcommands() {
+        return (None, group_help);
+    }
+    match leading.next() {
+        None => (None, group_help),
+        Some(sub) if visible_subcommands(group).any(|c| c.get_name() == sub) => {
+            (None, format!("planner {name} {sub} --help"))
+        }
+        Some(_) => {
+            let listing = format!(
+                "valid subcommands of {name}: {}",
+                subcommand_names(group).join(", ")
+            );
+            (Some(listing), group_help)
+        }
+    }
+}
+
+/// The subcommands of `command` other than clap's generated `help` and hidden ones, in
+/// definition order.
+pub fn visible_subcommands(command: &clap::Command) -> impl Iterator<Item = &clap::Command> {
+    command
+        .get_subcommands()
+        .filter(|sub| sub.get_name() != "help" && !sub.is_hide_set())
+}
+
+/// The names of [`visible_subcommands`] of `command`, in definition order.
+#[must_use]
+pub fn subcommand_names(command: &clap::Command) -> Vec<&str> {
+    visible_subcommands(command)
+        .map(clap::Command::get_name)
+        .collect()
 }
 
 /// The `detail` of a `USAGE` problem from clap's rendered error, on one line.
@@ -536,6 +1093,11 @@ fn usage_detail(rendered: &str) -> String {
             continue;
         }
         let item = item.strip_prefix("error: ").unwrap_or(item);
+        // clap's tip to pass an unknown option after `--` [S161] never helps an agent: every
+        // value of the CLI is an argument's (cli.md, Usage failures, item 3).
+        if is_double_dash_tip(item) {
+            continue;
+        }
         let indented = line.starts_with(char::is_whitespace);
         if current.is_empty() {
             current.push_str(item);
@@ -556,6 +1118,11 @@ fn usage_detail(rendered: &str) -> String {
         paragraphs.push(current);
     }
     paragraphs.join("; ")
+}
+
+/// Whether `item` is clap's tip "to pass '…' as a value, use '-- …'".
+fn is_double_dash_tip(item: &str) -> bool {
+    item.starts_with("tip: to pass '") && item.contains("as a value, use '-- ")
 }
 
 /// `text` without ANSI CSI escape sequences (`ESC [ … final byte`).
@@ -718,6 +1285,7 @@ mod tests {
             (ErrorCode::LoginCodeMalformed, "LOGIN_CODE_MALFORMED", 2),
             (ErrorCode::LoginStateMismatch, "LOGIN_STATE_MISMATCH", 2),
             (ErrorCode::LoginNotPending, "LOGIN_NOT_PENDING", 2),
+            (ErrorCode::NotFound, "NOT_FOUND", 5),
         ];
         assert_eq!(table.len(), ErrorCode::ALL.len());
         for (code, name, exit) in table {
@@ -727,22 +1295,219 @@ mod tests {
         }
     }
 
-    /// A local problem is `{title, status, detail, code}` with `status` = the exit code.
+    /// FR-CLI-013, C16: a local problem is `{title, detail, code, exit}`, in this order, with
+    /// `exit` the exit code and no `status`.
     #[test]
-    fn local_problem_shape() {
+    fn fr_cli_013_local_problem_shape() {
         for code in ErrorCode::ALL {
             let err = CliError::new(code, "something failed");
             let body = problem_json(&err).expect("serialisable");
+            let ordered: OrderedJson = serde_json::from_slice(&body).expect("JSON");
+            let OrderedJson::Object(members) = ordered else {
+                panic!("not an object");
+            };
+            let keys: Vec<&str> = members.iter().map(|(k, _)| k.as_str()).collect();
+            assert_eq!(keys, ["title", "detail", "code", "exit"]);
             let value: serde_json::Value = serde_json::from_slice(&body).expect("JSON");
-            let object = value.as_object().expect("an object");
-            let mut keys: Vec<&str> = object.keys().map(String::as_str).collect();
-            keys.sort_unstable();
-            assert_eq!(keys, ["code", "detail", "status", "title"]);
-            assert_eq!(value["status"], u64::from(code.exit().code()));
+            assert_eq!(value["exit"], u64::from(code.exit().code()));
             assert_eq!(value["code"], code.as_str());
             assert_eq!(value["title"], code.title());
             assert_eq!(value["detail"], "something failed");
         }
+    }
+
+    /// The members of `body`, in order.
+    fn member_names(body: &[u8]) -> Vec<String> {
+        match serde_json::from_slice::<OrderedJson>(body).expect("JSON") {
+            OrderedJson::Object(members) => members.into_iter().map(|(k, _)| k).collect(),
+            other => panic!("not an object: {other:?}"),
+        }
+    }
+
+    /// The failure object of a response, unwritten.
+    fn failure_of(status: u16, body: &[u8], detail: Option<&str>) -> Vec<u8> {
+        failure_body(status, body, detail).1.expect("rendered")
+    }
+
+    /// FR-CLI-013, cli.md Failure object: a server problem keeps its members in their order,
+    /// nested objects included, `status` is the HTTP status and `exit` is appended.
+    #[test]
+    fn fr_cli_013_server_problem_keeps_its_order_and_gains_exit() {
+        let body = br#"{"title":"Conflict","status":409,"detail":"d","code":"CLS_OPEN_CHILDREN","requirement":"BR-CLS-001","request_id":"r","open_children":[4,5],"columns":[{"id":5,"kind":"tag","tag":{"name":"b","id":3}}]}"#;
+        let out = failure_of(409, body, None);
+        assert_eq!(
+            member_names(&out),
+            [
+                "title",
+                "status",
+                "detail",
+                "code",
+                "requirement",
+                "request_id",
+                "open_children",
+                "columns",
+                "exit"
+            ]
+        );
+        let text = String::from_utf8(out).expect("UTF-8");
+        assert!(text.contains(r#""tag":{"name":"b","id":3}"#), "{text}");
+        assert!(text.ends_with(r#""exit":6}"#), "{text}");
+        // A detail rewrite keeps the member's place; a body without status gains one.
+        let out = failure_of(404, br#"{"detail":"x","code":"NOT_FOUND"}"#, Some("y"));
+        assert_eq!(member_names(&out), ["detail", "code", "status", "exit"]);
+        let value: serde_json::Value = serde_json::from_slice(&out).expect("JSON");
+        assert_eq!(
+            (&value["detail"], &value["status"], &value["exit"]),
+            (
+                &serde_json::json!("y"),
+                &serde_json::json!(404),
+                &serde_json::json!(5)
+            )
+        );
+        // A non-problem body: the synthesized problem with exit.
+        let out = failure_of(502, b"<html>", None);
+        assert_eq!(
+            member_names(&out),
+            ["title", "status", "detail", "code", "exit"]
+        );
+    }
+
+    /// FR-CLI-019: the rewrite applies only to its status and requirement.
+    #[test]
+    fn fr_cli_019_rewrite_matches_status_and_requirement() {
+        let rewrite = DetailRewrite {
+            status: 404,
+            requirement: "FR-CLI-019",
+            detail: DetailText::Replace("y".to_owned()),
+        };
+        assert_eq!(
+            rewrite
+                .apply(
+                    404,
+                    br#"{"detail":"x","code":"NOT_FOUND","requirement":"FR-CLI-019"}"#
+                )
+                .as_deref(),
+            Some("y")
+        );
+        assert_eq!(rewrite.apply(404, br#"{"code":"NOT_FOUND"}"#), None);
+        assert_eq!(
+            rewrite.apply(409, br#"{"code":"NOT_FOUND","requirement":"FR-CLI-019"}"#),
+            None
+        );
+        assert_eq!(rewrite.apply(404, b"<html>"), None);
+    }
+
+    /// FR-ACC-025: an appended text follows the server's `detail`, its full stop dropped, and
+    /// stands alone when the problem has no `detail`.
+    #[test]
+    fn fr_acc_025_rewrite_appends_to_the_server_detail() {
+        let rewrite = DetailRewrite {
+            status: 409,
+            requirement: "FR-ACC-025",
+            detail: DetailText::Append("; to change it, run x".to_owned()),
+        };
+        let body = br#"{"detail":"The user already holds a role in this project (viewer).","code":"ACC_ALREADY_MEMBER","requirement":"FR-ACC-025"}"#;
+        assert_eq!(
+            rewrite.apply(409, body).as_deref(),
+            Some("The user already holds a role in this project (viewer); to change it, run x")
+        );
+        assert_eq!(
+            rewrite
+                .apply(
+                    409,
+                    br#"{"code":"ACC_ALREADY_MEMBER","requirement":"FR-ACC-025"}"#
+                )
+                .as_deref(),
+            Some("to change it, run x")
+        );
+    }
+
+    /// NFR-USE-003: the most specific help, and the valid names of an unknown group or
+    /// subcommand.
+    #[test]
+    fn nfr_use_003_usage_pointer_names_the_most_specific_help() {
+        let root = command();
+        let args = |a: &[&str]| a.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        assert_eq!(
+            usage_pointer(&root, &args(&["create", "--kind", "x"])),
+            (None, "planner create --help".to_owned())
+        );
+        assert_eq!(
+            usage_pointer(&root, &args(&["nosuch"])),
+            (
+                Some("valid command groups: create, list".to_owned()),
+                "planner --help".to_owned()
+            )
+        );
+        assert_eq!(
+            usage_pointer(&root, &args(&[])),
+            (None, "planner --help".to_owned())
+        );
+        let nested = Command::new("planner").subcommand(
+            Command::new("wi")
+                .subcommand(Command::new("show"))
+                .subcommand(Command::new("list")),
+        );
+        assert_eq!(
+            usage_pointer(&nested, &args(&["wi", "show", "abc"])),
+            (None, "planner wi show --help".to_owned())
+        );
+        assert_eq!(
+            usage_pointer(&nested, &args(&["wi"])),
+            (None, "planner wi --help".to_owned())
+        );
+        assert_eq!(
+            usage_pointer(&nested, &args(&["wi", "nosuch", "--x"])),
+            (
+                Some("valid subcommands of wi: show, list".to_owned()),
+                "planner wi --help".to_owned()
+            )
+        );
+        assert_eq!(
+            usage_failure_detail("bad", &nested, &args(&["wi", "nosuch"])),
+            "bad; valid subcommands of wi: show, list; see planner wi --help"
+        );
+    }
+
+    /// NFR-USE-003 item 3 on the real parser: the misplaced positional without a value is shown
+    /// as its value name; an unknown option that is no positional keeps clap's sentence.
+    #[test]
+    fn nfr_use_003_positional_given_as_option_on_the_real_parser() {
+        let root = crate::command();
+        let sentence = |args: &[&str]| {
+            let err = crate::command()
+                .try_get_matches_from(std::iter::once("planner").chain(args.iter().copied()))
+                .expect_err("invalid");
+            let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+            usage_sentence(&err, &args, &root)
+        };
+        assert_eq!(
+            sentence(&["user", "show", "--user"]),
+            "<USER> is a positional argument, not an option; run: planner user show <USER>"
+        );
+        assert_eq!(
+            sentence(&["tag", "delete", "--project", "p1", "--tag", "bug"]),
+            "<TAG> is a positional argument, not an option; run: planner tag delete bug \
+             --project p1"
+        );
+        let other = sentence(&["user", "show", "--nosuch", "1"]);
+        assert!(
+            other.starts_with("unexpected argument '--nosuch'"),
+            "{other}"
+        );
+        let case = sentence(&["wi", "list", "--project", "p1", "--state", "OPEN"]);
+        assert!(
+            case.contains("write 'open', not 'OPEN'") || case.contains("a similar value exists"),
+            "{case}"
+        );
+    }
+
+    /// The local codes the server also returns take the server's title (web-api.md, Errors).
+    #[test]
+    fn shared_codes_take_the_server_titles() {
+        assert_eq!(ErrorCode::NotFound.title(), "Not Found");
+        assert_eq!(ErrorCode::TokenMissing.title(), "Unauthorized");
+        assert_eq!(ErrorCode::TokenInvalid.title(), "Unauthorized");
     }
 
     /// A registered secret is redacted from every local problem, whatever its code, and the
@@ -796,17 +1561,55 @@ mod tests {
     /// Hints name the command of the credential sent (C14).
     #[test]
     fn hints_name_the_command_of_the_credential() {
+        // Command names are written plain in every failure detail (cli.md quotes them so).
         assert!(
             CredentialKind::Login
                 .hint()
-                .contains("`planner auth login`")
+                .contains("run planner auth login ")
         );
         assert!(
             CredentialKind::SetupToken
                 .hint()
-                .contains("`planner auth setup-token`")
+                .contains("run planner auth setup-token ")
         );
-        assert!(NOT_LOGGED_IN.contains("`planner auth login`"));
+        assert!(NOT_LOGGED_IN.contains("run planner auth login "));
+        for text in [
+            CredentialKind::Login.hint(),
+            CredentialKind::SetupToken.hint(),
+            NOT_LOGGED_IN,
+            SETUP_DEVICE_MISMATCH,
+            DEVICE_ID_FIX_HINT,
+        ] {
+            assert!(!text.contains('`'), "{text}");
+        }
+    }
+
+    /// A setup token refused with 401 `DEVICE_MISMATCH` gets the remedy of correcting
+    /// `PLANNER_DEVICE_ID` (FR-AUTH-064 remedy); any other 401, and a login token's mismatch, the
+    /// hint of the credential.
+    #[test]
+    fn setup_token_device_mismatch_names_the_device_id_fix() {
+        let mismatch = br#"{"title":"Unauthorized","status":401,"code":"DEVICE_MISMATCH"}"#;
+        let detail = auth_hint(mismatch, CredentialKind::SetupToken);
+        assert_eq!(
+            detail,
+            "The setup token in PLANNER_TOKEN is bound to another DEVICE-ID than the one in \
+             PLANNER_DEVICE_ID. Set PLANNER_DEVICE_ID to the device_id that planner auth \
+             setup-token printed with this token, or run planner auth setup-token for a new \
+             token."
+        );
+        assert!(detail.ends_with(DEVICE_ID_FIX_HINT));
+        assert_eq!(
+            auth_hint(mismatch, CredentialKind::Login),
+            CredentialKind::Login.hint()
+        );
+        let revoked = br#"{"status":401,"code":"TOKEN_REVOKED"}"#;
+        assert_eq!(
+            auth_hint(revoked, CredentialKind::SetupToken),
+            CredentialKind::SetupToken.hint()
+        );
+        let body = failure_of(401, mismatch, Some(detail));
+        assert!(String::from_utf8_lossy(&body).contains("bound to another DEVICE-ID"));
     }
 
     #[test]
