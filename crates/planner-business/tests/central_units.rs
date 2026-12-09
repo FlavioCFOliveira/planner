@@ -1616,6 +1616,31 @@ async fn fr_idn_004_023_first_login_creates_the_profile_truncated_to_64_code_poi
     assert_eq!(log[0].createddt(), at_ms("2026-06-15T08:00:00"));
 }
 
+/// FR-IDN-023, FR-IDN-004: a provider identity without `email` (and without `name`) creates the
+/// profile with both NULL and does not block the login. The OIDC tests' `IdP` always asserts an
+/// address in `UserInfo`, so the Identity unit's handling of the absent claim is pinned here.
+#[tokio::test]
+async fn fr_idn_004_023_absent_email_and_name_stay_null() {
+    let w = World::new();
+    w.idp.identity("s-1", None, None);
+    login(&w)
+        .await
+        .expect("the absent claims do not block the login");
+    let user = user_by_sub(&w, "s-1").await.expect("profile created");
+    assert_eq!(user.email(), None);
+    assert_eq!(user.name(), None);
+    assert_eq!(user.displayname, None);
+    assert!(!user.is_admin() && !user.is_deactivated());
+
+    w.idp.identity("s-2", Some("Ann"), None);
+    login(&w)
+        .await
+        .expect("the absent email does not block the login");
+    let user = user_by_sub(&w, "s-2").await.expect("profile created");
+    assert_eq!(user.email(), None);
+    assert_eq!(user.name(), Some("Ann"));
+}
+
 #[tokio::test]
 async fn fr_idn_014_deactivated_user_login_refused() {
     let w = World::new();

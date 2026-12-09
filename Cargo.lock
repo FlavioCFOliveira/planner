@@ -3245,6 +3245,7 @@ dependencies = [
  "planner-business-contracts",
  "planner-data",
  "planner-domain",
+ "rcgen",
  "reqwest",
  "sqlx",
  "testcontainers",
