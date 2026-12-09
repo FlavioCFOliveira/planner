@@ -1,0 +1,60 @@
+# cargo-deny 0.22.0 configuration.
+# `[graph] exclude-dev` is deliberately NOT set: it would hide every dev-dependency from the
+# checks, and the dependency rules apply to dev edges too (layered-architecture.md LA17, LA24;
+# [S61]).
+
+[graph]
+all-features = true
+
+[advisories]
+yanked = "deny"
+# architecture.md A14 (user decision 2026-12-02): `rsa` 0.9 is required by `openidconnect` 4.1.0,
+# the latest release; reviewed when an `openidconnect` release accepts a patched `rsa`.
+ignore = [
+    { id = "RUSTSEC-2023-0071", reason = "planner only verifies ID Token signatures with public keys; no RSA private-key operation" },
+]
+
+[licenses]
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+    # webpki-roots (Mozilla CA data), via sqlx `tls-rustls` (user decision 2026-11-30).
+    "CDLA-Permissive-2.0",
+]
+confidence-threshold = 0.93
+
+[[licenses.exceptions]]
+# option-ext 0.2.0 via directories → dirs-sys (cli.md C9; user decision 2026-12-04)
+crate = "option-ext"
+allow = ["MPL-2.0"]
+
+[licenses.private]
+# Workspace crates are `publish = false`; their own licence is the repository's LICENSE.
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+# External-crate rules of layered-architecture.md#dependency-rules (LA17): only the `wrappers`
+# may depend directly on the banned crate; every other dependent is denied [S61]. The rules ban
+# direct dependencies of planner crates; an external crate that reaches a banned crate is listed
+# as an extra wrapper (user decision 2026-11-30): `tonic`, via testcontainers -> bollard (T5);
+# `axum-extra`, the pre-login cookie jar of security.md (Pre-login cookie), built on `axum`.
+# A wrapper is listed only while it depends on the banned crate, so that cargo-deny reports no
+# unmatched wrapper: LA26 also allows `askama` in `planner-server`, which has no such dependency
+# today; it is added to the `askama` wrappers when it takes one.
+deny = [
+    { crate = "sqlx", wrappers = ["planner-data-mariadb", "planner-testkit"] },
+    { crate = "openidconnect", wrappers = ["planner-business"] },
+    { crate = "image", wrappers = ["planner-business"] },
+    { crate = "axum", wrappers = ["planner-web", "planner-server", "tonic", "axum-extra"] },
+    { crate = "askama", wrappers = ["planner-web"] },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

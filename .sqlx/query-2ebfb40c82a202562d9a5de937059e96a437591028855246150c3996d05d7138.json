@@ -1,0 +1,31 @@
+{
+  "db_name": "MySQL",
+  "query": "SELECT t.`project_id` FROM `planner`.`project_roles` AS t WHERE t.`user_id` = ? AND t.`role` = 'owner' ORDER BY t.`project_id` ASC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "project_id",
+        "type_info": {
+          "type": "Short",
+          "flags": "NOT_NULL | MULTIPLE_KEY | UNSIGNED | NO_DEFAULT_VALUE",
+          "collation": 63,
+          "max_size": 5
+        },
+        "origin": {
+          "Table": {
+            "table": "planner.project_roles",
+            "name": "project_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "2ebfb40c82a202562d9a5de937059e96a437591028855246150c3996d05d7138"
+}

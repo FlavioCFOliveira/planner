@@ -1,0 +1,39 @@
+{%- extends "layout.html" -%}
+{%- import "macros.html" as m -%}
+{%- block title %}Releases - {{+ project.name.as_str() +}} - planner{% endblock -%}
+{%- block nav %}{% let section = "releases" %}{% include "nav_project.html" %}{% endblock -%}
+{%- block header %}
+<div class="page-header d-print-none">
+<div class="container-xl">
+<div class="row g-2 align-items-center">
+<div class="col">
+<div class="page-pretitle">{{ project.name.as_str() }}</div>
+<h1 class="page-title">Releases</h1>
+</div>
+{%- if project.can_write %}
+<div class="col-auto ms-auto d-print-none">
+<div class="btn-list">
+<button type="button" class="btn btn-primary" hx-get="/projects/{{ project.name.as_str() }}/releases/new" hx-target="#release-form-slot" hx-swap="innerHTML">{% call m::icon("plus", "") %}{% endcall %}New Release</button>
+</div>
+</div>
+{%- endif %}
+</div>
+</div>
+</div>
+{%- endblock -%}
+{%- block content %}
+{%- let csrf_token = caller.csrf_token.as_str() %}
+{%- if project.can_write %}
+<div id="release-form-slot"></div>
+{%- endif %}
+<div class="card">
+<div class="table-responsive">
+<table class="table table-vcenter card-table">
+<thead><tr><th>Name</th><th>Description</th><th>Planned</th><th>Released</th><th class="w-1"><span class="visually-hidden">Actions</span></th></tr></thead>
+<tbody id="release-rows">
+{% include "fragments/release_rows.html" %}
+</tbody>
+</table>
+</div>
+</div>
+{%- endblock %}

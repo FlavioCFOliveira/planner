@@ -1,7 +1,7 @@
 ---
 title: Comments
 status: draft
-last-reviewed: 2026-11-23
+last-reviewed: 2026-12-04
 related: [work-items.md, audit-log.md, actors-and-roles.md]
 ---
 
@@ -25,6 +25,7 @@ Each project has a comments component linked to its Work Items. Comments form th
 - FR-CMT-007: The system SHALL allow a comment to be deleted by its author, by a user with the `owner` role in the project, and by a platform administrator.
 - FR-CMT-010: The author's rights under FR-CMT-006 and FR-CMT-007 SHALL apply only while the author holds the `member` or `owner` role in the project.
 - FR-CMT-008: WHEN a comment is edited, the system SHALL set its `editeddt` to the UTC date and time of the edit, persisted in UTC ([NFR-DATA-001](overview.md#non-functional-requirements)).
+- FR-CMT-014: A comment's `kind` SHALL be set when the comment is created and SHALL NOT be changed afterwards. Editing a comment (FR-CMT-006) SHALL change its `text` only, apart from the `editeddt` the system sets (FR-CMT-008). Decided by the user on 2026-12-04; making the type editable was considered and rejected.
 - FR-CMT-009: WHEN a Work Item is deleted, the system SHALL delete its comments ([work-items.md](work-items.md#deletion)).
 
 ## Business Rules
@@ -60,6 +61,7 @@ Each project has a comments component linked to its Work Items. Comments form th
 - Given a comment by another user, when a `member` tries to delete it, then the request is refused.
 - Given a comment by another user, when an `owner` deletes it, then it is deleted.
 - Given a comment without `kind`, when it is submitted, then it is rejected.
+- Given a `PROGRESS` comment, when a user entitled to edit it (FR-CMT-006) edits it, then only its `text` (and `editeddt`) can change, and its `kind` remains `PROGRESS`.
 - Given a `member` creating a comment, then its `author` is that member; when an `owner` later edits the comment, then its `author` is unchanged.
 
 ## Inputs / Outputs
@@ -68,7 +70,7 @@ Each project has a comments component linked to its Work Items. Comments form th
 |-------|-------------|----------|
 | `id` | Automatic, increasing numeric identifier; never reused; may have gaps. | Yes (automatic) |
 | `wiid` | `id` of the Work Item the comment belongs to. | Yes |
-| `kind` | Comment type. | Yes |
+| `kind` | Comment type; set at creation, never changed (FR-CMT-014). | Yes |
 | `text` | Comment content. | Yes |
 | `author` | User who created the comment, designated by the user `id` ([FR-IDN-026](users-and-identity.md#user-profile)); set by the system, never changed. | Yes (automatic) |
 | `createddt` | Date-time of creation, UTC, persisted in UTC ([NFR-DATA-001](overview.md#non-functional-requirements)). | Yes (automatic) |

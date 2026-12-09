@@ -1,0 +1,37 @@
+{%- extends "layout.html" -%}
+{%- block title %}#{{ detail.item.id.get() +}} {{+ detail.item.title.as_str() +}} - {{+ project.name.as_str() +}} - planner{% endblock -%}
+{%- block nav %}{% let section = "workitems" %}{% include "nav_project.html" %}{% endblock -%}
+{%- block content %}
+{%- let csrf_token = caller.csrf_token.as_str() %}
+{%- let wiid = detail.item.id %}
+{% include "fragments/wi_summary.html" %}
+<div class="row g-3">
+<div class="col-lg-6">
+{%- let tags = detail.tags.as_slice() %}
+{% include "fragments/wi_tags.html" %}
+</div>
+<div class="col-lg-6">
+{%- let blocked_by = detail.blocked_by.as_slice() %}
+{%- let blocks = detail.blocks.as_slice() %}
+{%- let can_block = detail.can_block %}
+{% include "fragments/wi_blocks.html" %}
+</div>
+</div>
+<section class="card mb-3 wi-children">
+<div class="card-header">
+<h2 class="card-title">Children</h2>
+</div>
+<div class="table-responsive">
+<table class="table table-vcenter card-table">
+<thead><tr><th>Id</th><th>Kind</th><th>Title</th><th>Parent</th><th>Sprint</th><th>Release</th><th>Planned start</th><th>Planned end</th><th>State</th><th>Closed</th></tr></thead>
+<tbody>
+{%- let page = children %}
+{%- let filters = self.child_filters() %}
+{% include "fragments/wi_rows.html" %}
+</tbody>
+</table>
+</div>
+</section>
+{%- let page = comments %}
+{% include "fragments/comments.html" %}
+{%- endblock %}

@@ -1,0 +1,65 @@
+{
+  "db_name": "MySQL",
+  "query": "SELECT t.`id`, t.`name`, t.`state` FROM `planner`.`projects` AS t WHERE t.`id` = ? LOCK IN SHARE MODE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": {
+          "type": "Short",
+          "flags": "NOT_NULL | PRIMARY_KEY | UNSIGNED | AUTO_INCREMENT",
+          "collation": 63,
+          "max_size": 5
+        },
+        "origin": {
+          "Table": {
+            "table": "planner.projects",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": {
+          "type": "VarString",
+          "flags": "NOT_NULL | UNIQUE_KEY | BINARY | NO_DEFAULT_VALUE",
+          "collation": 224,
+          "max_size": 200
+        },
+        "origin": {
+          "Table": {
+            "table": "planner.projects",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "state",
+        "type_info": {
+          "type": "String",
+          "flags": "NOT_NULL | BINARY | ENUM | NO_DEFAULT_VALUE",
+          "collation": 224,
+          "max_size": 48
+        },
+        "origin": {
+          "Table": {
+            "table": "planner.projects",
+            "name": "state"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "1e57122607171ad141ae461ef4f1ff8182e150eefaae31881548ea59f785afd3"
+}

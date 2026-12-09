@@ -1,0 +1,5 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<div class="d-flex align-items-center gap-2 user-card"><span class="avatar"><span class="icon ti ti-user" aria-hidden="true"></span></span><span class="user">User #2</span></div>

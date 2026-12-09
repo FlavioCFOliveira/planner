@@ -1,0 +1,8 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<li class="list-group-item comment" id="comment-1">
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="badge bg-blue-lt">NOTE</span> <strong><span class="user">User #2</span></strong> <span class="text-secondary">2026-11-30 14:05:09 UTC</span></div>
+<div class="comment-text">N</div>
+</li>

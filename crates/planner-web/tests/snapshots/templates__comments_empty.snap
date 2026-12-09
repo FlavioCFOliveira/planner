@@ -1,0 +1,8 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<section class="card mb-3 comments" id="comments">
+<div class="card-header">
+<h2 class="card-title">Comments</h2></div>
+<ol class="list-group list-group-flush comments" id="comment-list"></ol></section>

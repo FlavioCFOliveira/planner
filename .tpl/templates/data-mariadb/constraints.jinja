@@ -1,0 +1,20 @@
+{#-
+  Constraint catalogue of one database (architecture.md CG6), included into `error_map`: the
+  names of the PRIMARY and UNIQUE keys, FOREIGN KEY constraints and CHECK constraints of every
+  table, each once, in dump order. Render without --table, with --set db=central|project.
+-#}
+{%- if vars.db not in ["central", "project"] %}{{ fail("render data-mariadb/constraints with --set db=central|project") }}{% endif -%}
+{%- set ns = namespace(unique=[], fk=[], ck=[]) -%}
+{%- for t in database.tables -%}
+  {%- for i in t.indexes if i.unique and i.name not in ns.unique -%}{%- set ns.unique = ns.unique + [i.name] -%}{%- endfor -%}
+  {%- for f in t.foreign_keys if f.name not in ns.fk -%}{%- set ns.fk = ns.fk + [f.name] -%}{%- endfor -%}
+  {%- for c in t.check_constraints if c.name not in ns.ck -%}{%- set ns.ck = ns.ck + [c.name] -%}{%- endfor -%}
+{%- endfor -%}
+/// Every `PRIMARY` and `UNIQUE` key name of the {{ vars.db }} database.
+pub const UNIQUE: &[&str] = &[{% for n in ns.unique %}{{ n | json }}{% if not loop.last %}, {% endif %}{% endfor %}];
+
+/// Every `FOREIGN KEY` constraint name of the {{ vars.db }} database.
+pub const FOREIGN_KEY: &[&str] = &[{% for n in ns.fk %}{{ n | json }}{% if not loop.last %}, {% endif %}{% endfor %}];
+
+/// Every `CHECK` constraint name of the {{ vars.db }} database.
+pub const CHECK: &[&str] = &[{% for n in ns.ck %}{{ n | json }}{% if not loop.last %}, {% endif %}{% endfor %}];

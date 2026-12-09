@@ -1,0 +1,1205 @@
+//! Primitive input DTOs and the output types of the services (LA10).
+//!
+//! The output types are those of `docs/technical-spec/business-outputs.md`, with the fields
+//! named there and no others (LA28). They are plain data: no trait, no logic, no serialisation,
+//! no template code. A value whose computation needs the clock or a rule (name to display,
+//! token expiry, Gantt positions and axis, rights and state flags) is computed by the business
+//! layer; a flag reflects only the caller's rights and the item's own state (LA29). No output
+//! carries the `IdP` subject (FR-IDN-027): a user appears as [`UserRef`].
+
+use planner_domain::entities::{AuditEntry, Comment, Release, Sprint, Tag, WorkItem};
+use planner_domain::enums::{BoardColumnKind, Role, TokenKind, WorkItemKind};
+use planner_domain::ids::{
+    BoardColumnId, BoardId, ReleaseId, SprintId, TokenId, UserId, WorkItemId,
+};
+use planner_domain::time::{UtcDate, UtcDateTime};
+use planner_domain::values::{CliDeviceId, Name200, ProjectName, Title};
+
+// ---------------------------------------------------------------------------------------------
+// Common types
+// ---------------------------------------------------------------------------------------------
+
+/// One keyset page of a list output (web-api.md W3).
+///
+/// Distinct from `planner_data::Page`, which the presentation layer cannot name
+/// (layered-architecture.md, Dependency rules). Every list output is a `ResultPage`, except the
+/// board read, the Gantt view model, the user searches, the filter options and the tag options.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResultPage<T, K> {
+    /// The items of the page, in the order of the list (web-api.md W3).
+    pub items: Vec<T>,
+    /// The last key of a full page; `None` on a shorter page (web-api.md W3).
+    pub next: Option<K>,
+}
+
+/// A user as it appears in an output (FR-IDN-025, FR-IDN-026, FR-IDN-027).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserRef {
+    /// The user `id` (FR-IDN-025, FR-IDN-026).
+    pub id: UserId,
+    /// `displayname`, else `name`; `None` when the profile has neither, which means the user has
+    /// no name: the WEBSITE renders `User #<id>` (LA32), the WEB API and the CLI return the absent
+    /// value (FR-IDN-021, FR-IDN-023, FR-IDN-030, FR-IDN-031; web-api.md Representation, Users).
+    pub display: Option<String>,
+}
+
+/// The result of a user search: the project search and the administrator search
+/// (FR-ACC-019, FR-ACC-020, FR-ACC-021; web-api.md User search).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserSearchResult {
+    /// The first 20 matches in order, a user without a name ordered as `User #<id>`
+    /// (FR-ACC-020, FR-ACC-021; web-api.md User search).
+    pub items: Vec<UserRef>,
+    /// True when a 21st match exists (FR-ACC-020, FR-ACC-021; web-api.md User search).
+    pub more: bool,
+}
+
+// ---------------------------------------------------------------------------------------------
+// Caller and projects
+// ---------------------------------------------------------------------------------------------
+
+/// The session caller, for the layout of every WEBSITE page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallerContext {
+    /// The session user, for the layout header (FR-IDN-021).
+    pub user: UserRef,
+    /// Shows the administrator navigation and pages (FR-ACC-007).
+    pub is_admin: bool,
+    /// The session's synchronizer token, base64url, for the forms and the
+    /// `hx-headers:inherited` attribute; returned by the Authentication unit with the session
+    /// `Caller` (security.md, CSRF, step 2).
+    pub csrf_token: String,
+}
+
+/// The project of a project page and the caller's rights on it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectContext {
+    /// The project of the page, by name (FR-ACC-002, FR-ACC-006; web-api.md W6).
+    pub name: ProjectName,
+    /// The caller's role; `None` for an administrator without a role
+    /// (FR-ACC-002, FR-ACC-006; web-api.md W6).
+    pub role: Option<Role>,
+    /// Role `member` or `owner`, or administrator (LA29; FR-ACC-004, BR-ACC-003).
+    pub can_write: bool,
+    /// Role `owner`, or administrator; governs settings, membership, board configuration and
+    /// the project user search (LA29; FR-ACC-003, FR-ACC-008, FR-ACC-009, FR-ACC-019,
+    /// FR-KBN-016, FR-PRJ-010).
+    pub can_manage_settings: bool,
+}
+
+/// A project the caller can read (security.md, Authorisation); for an administrator, every
+/// project.
+///
+/// Paged by name by `list_projects` as `ResultPage<ReadableProject, ProjectName>`, for
+/// `/api/v1/projects` and the administrator project page (web-api.md Project listing); listed
+/// unpaged by [`ProjectSwitcher`] (FR-PRJ-001, FR-PRJ-011, FR-ACC-006, FR-ACC-007).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReadableProject {
+    /// The project name (FR-PRJ-001, FR-ACC-006, FR-ACC-007).
+    pub name: ProjectName,
+    /// The caller's role; `None` for an administrator without a role
+    /// (FR-PRJ-001, FR-ACC-006, FR-ACC-007).
+    pub role: Option<Role>,
+}
+
+/// The WEBSITE project switcher: the caller's project list and current project
+/// (business-outputs.md, Caller and projects; FR-PRJ-011, FR-PRJ-016, FR-PRJ-018).
+///
+/// Not a [`ResultPage`]: the project list is unpaged. It feeds the switcher of every full page
+/// and the project list page (FR-PRJ-012).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectSwitcher {
+    /// The caller's project list, ordered by project name, ascending, by code point
+    /// (FR-PRJ-011).
+    pub projects: Vec<ReadableProject>,
+    /// The remembered project when it names an item of `projects`, otherwise the first item's
+    /// name; `None` when `projects` is empty (FR-PRJ-016).
+    pub current: Option<ProjectName>,
+}
+
+impl ProjectSwitcher {
+    /// True when `name` is the current project (FR-PRJ-018).
+    #[must_use]
+    pub fn is_current(&self, name: &ProjectName) -> bool {
+        self.current.as_ref() == Some(name)
+    }
+}
+
+/// Item of the member list, `ResultPage<ProjectMember, ProjectRoleId>`
+/// (FR-ACC-001, FR-ACC-009, FR-IDN-026).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectMember {
+    /// The member (FR-ACC-001, FR-ACC-009, FR-IDN-026).
+    pub user: UserRef,
+    /// The member's role (FR-ACC-001, FR-ACC-009).
+    pub role: Role,
+}
+
+// ---------------------------------------------------------------------------------------------
+// Work Items and comments
+// ---------------------------------------------------------------------------------------------
+
+/// The detail of one Work Item.
+///
+/// The Work Item list is a `ResultPage<WorkItem, WorkItemId>`; children are the list filtered
+/// by `parent` (FR-VIEW-002, FR-VIEW-006, FR-WI-015; DM7).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkItemDetail {
+    /// The Work Item (FR-WI-002).
+    pub item: WorkItem,
+    /// Every tag applied to it (FR-TAG-005).
+    pub tags: Vec<Tag>,
+    /// The Issues that block it (FR-WI-009, FR-WI-017).
+    pub blocked_by: Vec<WorkItemId>,
+    /// The Work Items it blocks, only when it is an Issue (FR-WI-009, FR-WI-017).
+    pub blocks: Vec<WorkItemId>,
+    /// `can_write`, and the Work Item is open (LA29; FR-WI-007, FR-CLS-007).
+    pub can_close: bool,
+    /// `can_write`, and the Work Item is closed (LA29; FR-WI-008, FR-CLS-008).
+    pub can_reopen: bool,
+    /// `can_write`, and the Work Item is an Issue; the Blocks form appears only then
+    /// (LA29; FR-WI-009).
+    pub can_block: bool,
+}
+
+/// Item of the comment list of one Work Item, `ResultPage<CommentView, CommentId>`
+/// (FR-CMT-002).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommentView {
+    /// The comment (FR-CMT-002).
+    pub comment: Comment,
+    /// The author (FR-CMT-011, FR-CMT-013, FR-IDN-026).
+    pub author: UserRef,
+    /// The caller is the author and holds `member` or `owner`; or holds `owner`; or is an
+    /// administrator (LA29; FR-CMT-006, FR-CMT-007, FR-CMT-010).
+    pub can_edit: bool,
+    /// The caller is the author and holds `member` or `owner`; or holds `owner`; or is an
+    /// administrator (LA29; FR-CMT-006, FR-CMT-007, FR-CMT-010).
+    pub can_delete: bool,
+}
+
+// ---------------------------------------------------------------------------------------------
+// Sprints and Releases
+// ---------------------------------------------------------------------------------------------
+
+/// Item of the Sprint list, `ResultPage<SprintView, SprintId>` (FR-SPR-002).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "the flags are the fields of business-outputs.md (LA28, LA29)"
+)]
+pub struct SprintView {
+    /// The Sprint (FR-SPR-002).
+    pub sprint: Sprint,
+    /// `can_write`, and the Sprint is not `closed` (LA29; FR-SPR-022, FR-SPR-023).
+    pub can_edit: bool,
+    /// `can_write`, and the Sprint is `planned` (LA29; FR-SPR-007).
+    pub can_activate: bool,
+    /// `can_write`, and the Sprint is `active` (LA29; FR-SPR-007).
+    pub can_close: bool,
+    /// `can_write`, and the Sprint is not `closed` (LA29; FR-SPR-022, FR-SPR-023).
+    pub can_delete: bool,
+}
+
+/// Item of the Release list, `ResultPage<ReleaseView, ReleaseId>` (FR-REL-002).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleaseView {
+    /// The Release (FR-REL-002).
+    pub release: Release,
+    /// `can_write`, and the Release is unreleased (LA29; FR-REL-013, FR-REL-019, FR-REL-020).
+    pub can_edit: bool,
+    /// `can_write`, and the Release is unreleased (LA29; FR-REL-013, FR-REL-019, FR-REL-020).
+    pub can_release: bool,
+    /// `can_write`, and the Release is unreleased (LA29; FR-REL-013, FR-REL-019, FR-REL-020).
+    pub can_delete: bool,
+}
+
+/// Every Sprint and every Release of the project, unpaged, for the Sprint and Release filters
+/// of the Work Item list, the boards and the Gantt chart (FR-VIEW-006, FR-KBN-018; the
+/// `sprint` and `release` parameters of web-api.md Resource map).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FilterOptions {
+    /// Every Sprint of the project (FR-VIEW-006, FR-KBN-018).
+    pub sprints: Vec<SprintOption>,
+    /// Every Release of the project (FR-VIEW-006, FR-KBN-018).
+    pub releases: Vec<ReleaseOption>,
+}
+
+/// Every tag of the project, unpaged, for the "Apply a tag" control of the Work Item detail and
+/// the tag columns of the board create and configuration forms (FR-TAG-005, FR-KBN-003,
+/// FR-KBN-023). The tag and board list pages are paged instead.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TagOptions {
+    /// Every tag of the project (FR-TAG-005, FR-KBN-003, FR-KBN-023).
+    pub tags: Vec<Tag>,
+}
+
+/// One Sprint option of a filter (FR-VIEW-006, FR-KBN-018).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SprintOption {
+    /// The Sprint id, the filter value.
+    pub id: SprintId,
+    /// The Sprint name, the option label (FR-SPR-024).
+    pub name: Name200,
+}
+
+/// One Release option of a filter (FR-VIEW-006, FR-KBN-018).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleaseOption {
+    /// The Release id, the filter value.
+    pub id: ReleaseId,
+    /// The Release name, the option label (FR-REL-021).
+    pub name: Name200,
+}
+
+// ---------------------------------------------------------------------------------------------
+// Board read
+// ---------------------------------------------------------------------------------------------
+
+/// The board read.
+///
+/// The board `id` and the column `id`s are the move and reorder targets; the template builds
+/// the move and order URLs of the WEBSITE route map from them (UC-KBN-001, FR-KBN-015; W7).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoardView {
+    /// The board id, a move and reorder target (UC-KBN-001, FR-KBN-015; W7).
+    pub id: BoardId,
+    /// The board name, 1 to 200 characters (FR-KBN-022).
+    pub name: Name200,
+    /// In board order: `open`, the tag columns by position, `closed` (FR-KBN-002, FR-KBN-023).
+    pub columns: Vec<BoardColumnView>,
+    /// `can_write` (LA29; FR-KBN-015, UC-KBN-001).
+    pub can_move: bool,
+}
+
+/// One column of the board read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoardColumnView {
+    /// The column id, a move and reorder target (UC-KBN-001, FR-KBN-015; W7).
+    pub id: BoardColumnId,
+    /// The column kind (FR-KBN-002, FR-KBN-003).
+    pub kind: BoardColumnKind,
+    /// The tag that defines a tag column; `None` for `open` and `closed` (FR-KBN-003).
+    pub tag: Option<Tag>,
+    /// The column's first page in card order, under the Sprint and Release filters; `next` is
+    /// the `wiid` cursor. A following page is a `ResultPage<BoardCardView, WorkItemId>` alone
+    /// (FR-KBN-004…006, FR-KBN-015, FR-KBN-018; web-api.md Board column pages).
+    pub cards: ResultPage<BoardCardView, WorkItemId>,
+}
+
+/// A board's configuration: its columns in board order, each tag column with its whole tag
+/// (FR-KBN-027; business-outputs.md Board read, W13). The output of the board list, of board
+/// creation and of a board configuration change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoardSummary {
+    /// The board id.
+    pub id: BoardId,
+    /// The board name, 1 to 200 characters (FR-KBN-022).
+    pub name: Name200,
+    /// In board order: `open`, the tag columns by position, `closed` (FR-KBN-002, FR-KBN-023,
+    /// FR-KBN-027).
+    pub columns: Vec<BoardColumnSummary>,
+}
+
+/// One column of a [`BoardSummary`], and of the `columns` of `KBN_SOURCE_AMBIGUOUS`
+/// (FR-KBN-027, FR-KBN-030).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoardColumnSummary {
+    /// The column id.
+    pub id: BoardColumnId,
+    /// The column kind (FR-KBN-002, FR-KBN-003).
+    pub kind: BoardColumnKind,
+    /// The whole tag of a tag column; `None` for `open` and `closed` (FR-KBN-027, BR-KBN-001).
+    pub tag: Option<Tag>,
+}
+
+/// One card of a board column.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoardCardView {
+    /// The Work Item of the card (FR-KBN-004…006).
+    pub item: WorkItem,
+    /// Every tag of the Work Item, including those of other columns (FR-KBN-005, FR-KBN-019).
+    pub tags: Vec<Tag>,
+}
+
+// ---------------------------------------------------------------------------------------------
+// Gantt view model
+// ---------------------------------------------------------------------------------------------
+//
+// Built by the Views unit. Every position (`u32`) is a whole number of UTC calendar days from
+// `GanttAxis::start` (offset 0); a date-time contributes its UTC date; the current UTC date
+// comes from the business clock (FR-PLT-005, FR-VIEW-010). The presentation layer only scales
+// offsets to pixels (business-outputs.md, Gantt view model).
+
+/// The Gantt view model (FR-VIEW-006, FR-VIEW-007, FR-VIEW-008, FR-VIEW-016, FR-VIEW-018).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GanttView {
+    /// Set when at least one row, Sprint or Release is drawn; `None` when nothing is drawn,
+    /// and the page shows "Nothing to show for these filters" and no axis
+    /// (FR-VIEW-016, FR-VIEW-018).
+    pub axis: Option<GanttAxis>,
+    /// One row per Work Item selected by the Sprint and Release filters that has at least one
+    /// bar or marker, by ascending `id`; no row for any other (FR-VIEW-006, FR-VIEW-015).
+    pub rows: Vec<GanttRow>,
+    /// Every Sprint, `startdt` to `enddt`, whatever the filters (FR-VIEW-007, FR-VIEW-017).
+    pub sprints: Vec<GanttSprint>,
+    /// Every Release with `plandt` or `releaseddt` set, whatever the filters
+    /// (FR-VIEW-008, FR-VIEW-009, FR-VIEW-017).
+    pub releases: Vec<GanttRelease>,
+}
+
+/// The Gantt axis (FR-VIEW-016).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GanttAxis {
+    /// The earliest drawn date, offset 0 (FR-VIEW-016).
+    pub start: UtcDate,
+    /// The number of days from `start` to the latest drawn date, both included; an open
+    /// history bar draws the current UTC date (FR-VIEW-016).
+    pub days: u32,
+    /// For each first day of a month within the axis, its offset and date (FR-VIEW-016).
+    pub month_labels: Vec<GanttLabel>,
+}
+
+/// A month label of the Gantt axis (FR-VIEW-016).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GanttLabel {
+    /// The offset of the first day of the month from the axis start (FR-VIEW-016).
+    pub day: u32,
+    /// The first day of the month, written `YYYY-MM-DD` by the presentation layer
+    /// (FR-VIEW-016; LA31).
+    pub date: UtcDate,
+}
+
+/// A Gantt bar: `from` ≤ `to` (FR-VIEW-014, FR-WI-014).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GanttSpan {
+    /// The offset of the earlier of the two dates (FR-VIEW-014, FR-WI-014).
+    pub from: u32,
+    /// The offset of the later of the two dates (FR-VIEW-014, FR-WI-014).
+    pub to: u32,
+    /// True when the UTC date of the field that starts the bar is after the UTC date of the
+    /// field that ends it; on the same date the bar is a normal one-day bar
+    /// (FR-VIEW-014, FR-WI-014).
+    pub inverted: bool,
+}
+
+/// One row of the Gantt chart; the presentation layer writes the label `#<id> <title>`
+/// (FR-VIEW-006, FR-VIEW-015).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GanttRow {
+    /// The Work Item id (FR-VIEW-006).
+    pub wiid: WorkItemId,
+    /// The Work Item title (FR-VIEW-006).
+    pub title: Title,
+    /// `planstart` to `planend`, when both are set (FR-VIEW-004, FR-VIEW-014).
+    pub plan: Option<GanttSpan>,
+    /// The date of the one of `planstart` and `planend` that is set, when exactly one is
+    /// (FR-VIEW-011).
+    pub plan_marker: Option<u32>,
+    /// Open with `starteddt`: `starteddt` to the current UTC date, `open = true`
+    /// (FR-VIEW-012, FR-VIEW-014); closed with `starteddt`: `starteddt` to `closeddt`,
+    /// `open = false` (FR-VIEW-005, FR-VIEW-014); without `starteddt`: `None`
+    /// (FR-VIEW-012, FR-VIEW-013).
+    pub history: Option<GanttHistory>,
+    /// The date of `closeddt`, when closed without `starteddt` (FR-VIEW-013).
+    pub close_marker: Option<u32>,
+}
+
+/// The history bar of a Gantt row (FR-VIEW-005, FR-VIEW-012, FR-VIEW-014).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GanttHistory {
+    /// The bar (FR-VIEW-005, FR-VIEW-012, FR-VIEW-014).
+    pub span: GanttSpan,
+    /// True when the Work Item is open and the bar ends at the current UTC date
+    /// (FR-VIEW-012).
+    pub open: bool,
+}
+
+/// A Sprint drawn on the Gantt chart, `startdt` to `enddt` (FR-VIEW-007, FR-VIEW-017).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GanttSprint {
+    /// The Sprint id (FR-VIEW-007).
+    pub id: SprintId,
+    /// The Sprint name, the label of the band (FR-VIEW-007; U, 2026-12-01).
+    pub name: Name200,
+    /// `startdt` to `enddt` (FR-VIEW-007).
+    pub span: GanttSpan,
+}
+
+/// A Release drawn on the Gantt chart (FR-VIEW-008, FR-VIEW-009, FR-VIEW-017).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GanttRelease {
+    /// The Release id (FR-VIEW-008, FR-VIEW-009).
+    pub id: ReleaseId,
+    /// The Release name, the label of its markers (FR-VIEW-008, FR-VIEW-009; U, 2026-12-01).
+    pub name: Name200,
+    /// The date of `plandt`, when set (FR-VIEW-008).
+    pub planned: Option<u32>,
+    /// The date of `releaseddt`, when set (FR-VIEW-009).
+    pub released: Option<u32>,
+}
+
+// ---------------------------------------------------------------------------------------------
+// Work Item tree
+// ---------------------------------------------------------------------------------------------
+//
+// The Work Item tree of the project Overview page, built by the Views unit (FR-VIEW-019…027,
+// BR-VIEW-001, BR-VIEW-002; business-outputs.md, Work Item tree). Each list holds its nodes in
+// pre-order: a node is followed by its subtree, so a node has a child node exactly when the next
+// node of the same list has its `depth` + 1.
+
+/// The Work Item tree (FR-VIEW-021…027). Both lists empty: the page shows "No open Work Items"
+/// in place of the tree (FR-VIEW-027).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WorkItemTree {
+    /// The root nodes, each followed by its subtree: every open Epic by ascending `id`, then
+    /// every open Defect, Refactoring and Spike together by ascending `id` (FR-VIEW-022 items
+    /// 1–2, FR-VIEW-023).
+    pub roots: Vec<WorkItemTreeNode>,
+    /// The nodes of the "No parent" group, each followed by its subtree: every open Feature,
+    /// User Story and Task without a parent, by ascending `id`. Empty: no group
+    /// (FR-VIEW-022 item 3).
+    pub no_parent: Vec<WorkItemTreeNode>,
+}
+
+/// A node of the Work Item tree: an open Work Item that is not an Issue (FR-VIEW-021,
+/// FR-VIEW-024).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkItemTreeNode {
+    /// The Work Item id; the node links to the Work Item from it.
+    pub id: WorkItemId,
+    /// The kind.
+    pub kind: WorkItemKind,
+    /// The title.
+    pub title: Title,
+    /// 0 for a root node and for a top node of the "No parent" group; a child's is its
+    /// parent's + 1 (FR-VIEW-023).
+    pub depth: u8,
+    /// The descendant Tasks at any depth, open and closed; `None` without one, so always for a
+    /// Task (FR-VIEW-025, BR-VIEW-002).
+    pub progress: Option<TaskProgress>,
+}
+
+/// The progress of a Work Item over its descendant Tasks (FR-VIEW-025): `0 ≤ closed ≤ total`,
+/// `total ≥ 1`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TaskProgress {
+    /// The number of closed descendant Tasks.
+    pub closed: u32,
+    /// The number of descendant Tasks.
+    pub total: u32,
+}
+
+// ---------------------------------------------------------------------------------------------
+// Audit entries
+// ---------------------------------------------------------------------------------------------
+
+/// Item of an audit list: `ResultPage<AuditEntryView<ProjectAuditEntity>, AuditEntryId>`
+/// (FR-AUD-010) or `ResultPage<AuditEntryView<PlatformAuditEntity>, AuditEntryId>`
+/// (FR-AUD-011). Structured fields only; the readable description is presentation (LA30).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuditEntryView<E> {
+    /// The audit entry (FR-AUD-010, FR-AUD-011).
+    pub entry: AuditEntry<E>,
+    /// The actor (FR-IDN-026).
+    pub user: UserRef,
+}
+
+// ---------------------------------------------------------------------------------------------
+// Tokens
+// ---------------------------------------------------------------------------------------------
+
+/// Item of the caller's token list, `ResultPage<TokenView, TokenId>`: the caller's active
+/// tokens only; no credential or hash (FR-AUTH-005, FR-AUTH-041, FR-AUTH-044).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TokenView {
+    /// The token id.
+    pub id: TokenId,
+    /// The kind (FR-AUTH-062).
+    pub kind: TokenKind,
+    /// The `DEVICE-ID` the token is bound to (FR-AUTH-009).
+    pub deviceid: CliDeviceId,
+    /// The creation date-time (FR-AUTH-025).
+    pub issueddt: UtcDateTime,
+    /// `refresheddt` for a `login` token; `None` for a setup token, which shows no last use
+    /// (FR-AUTH-044, FR-AUTH-049).
+    pub last_use: Option<UtcDateTime>,
+    /// The expiry date-time (FR-AUTH-026, FR-AUTH-059).
+    pub expiresdt: UtcDateTime,
+    /// Always true in the list, which holds active tokens only; false in the row answering a
+    /// revocation, the token being revoked (LA29; FR-AUTH-004, FR-AUTH-028).
+    pub can_revoke: bool,
+}
+
+/// The parameters of a valid authorization request, echoed by the consent form as hidden
+/// fields (security.md, Authorization request, Consent).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuthorizeRequest {
+    /// `response_type`: `code`.
+    pub response_type: String,
+    /// `client_id`: `planner`.
+    pub client_id: String,
+    /// `redirect_uri`: the loopback URI or `PLANNER_PUBLIC_URL` + `/oauth/code`.
+    pub redirect_uri: String,
+    /// `code_challenge`.
+    pub code_challenge: String,
+    /// `code_challenge_method`: `S256`.
+    pub code_challenge_method: String,
+    /// `state`.
+    pub state: String,
+    /// `device_id`.
+    pub device_id: String,
+    /// `token_kind`: `login` or `setup-token`.
+    pub token_kind: String,
+}
+
+/// The consent page of a CLI login (FR-AUTH-032; security.md, Consent).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConsentView {
+    /// The `DEVICE-ID` of the device that requests the authorisation.
+    pub deviceid: CliDeviceId,
+    /// The signed-in user, with the name to display (FR-IDN-021, FR-IDN-030).
+    pub user: UserRef,
+    /// The requested kind of token (FR-AUTH-062).
+    pub kind: TokenKind,
+    /// The validated parameters, echoed as hidden fields.
+    pub request: AuthorizeRequest,
+}
+
+/// The answer to `GET /oauth/authorize` (security.md, Authorization request).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AuthorizeOutcome {
+    /// The consent page.
+    Consent(Box<ConsentView>),
+    /// A parameter other than `client_id` and `redirect_uri` is invalid in the loopback mode:
+    /// 303 to `redirect_uri?error=invalid_request&state=…`.
+    Redirect {
+        /// The redirect target.
+        location: String,
+    },
+}
+
+/// The answer to the consent `POST` (FR-AUTH-033, FR-AUTH-035, FR-AUTH-056; security.md,
+/// Consent). The login code is shown once and never stored in clear.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConsentOutcome {
+    /// The hand-back page to the loopback listener: `redirect_uri` with `code` and `state`, or
+    /// with `error` and `state` (SE12: a page, never a redirect).
+    HandBack {
+        /// The target of the meta refresh and of the link.
+        location: String,
+    },
+    /// The code page of the pasted-code mode, showing `<code>#<state>`.
+    CodePage {
+        /// The value to paste: the login code, `#`, the `state`.
+        value: String,
+    },
+    /// The refusal page of the pasted-code mode, with no code (FR-AUTH-035).
+    Refused,
+}
+
+/// The credentials a successful code exchange or refresh issues (web-api.md, Token endpoint).
+/// The credentials are shown once and never stored in clear.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IssuedToken {
+    /// The access credential (`plnr_at_…`) or the setup token (`plnr_st_…`).
+    pub access_token: String,
+    /// The refresh credential (`plnr_rt_…`) of a `login` token; `None` for a setup token.
+    pub refresh_token: Option<String>,
+    /// The kind (FR-AUTH-062).
+    pub kind: TokenKind,
+    /// The expiry of the access credential (FR-AUTH-002, FR-AUTH-059).
+    pub access_expiresdt: UtcDateTime,
+    /// The expiry of the token: of the refresh credential for `login` (FR-AUTH-026), of the
+    /// setup token otherwise (FR-AUTH-059).
+    pub expiresdt: UtcDateTime,
+    /// Seconds from the issue to `access_expiresdt` (`expires_in`).
+    pub expires_in: u64,
+    /// The `DEVICE-ID` the token is bound to (FR-AUTH-009).
+    pub deviceid: CliDeviceId,
+}
+
+/// The token's own user, `GET /api/v1/me` (FR-AUTH-064): the only read of `email` through a
+/// token, limited to the token's own user.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnUser {
+    /// The user `id` (FR-IDN-025).
+    pub id: UserId,
+    /// The profile `name`.
+    pub name: Option<String>,
+    /// The name to display (FR-IDN-021).
+    pub display: Option<String>,
+    /// The profile `displayname`.
+    pub displayname: Option<String>,
+    /// The profile `email`.
+    pub email: Option<String>,
+}
+
+/// The token of the request, `GET /api/v1/me` (FR-AUTH-064).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnToken {
+    /// The token id.
+    pub id: TokenId,
+    /// The kind (FR-AUTH-062).
+    pub kind: TokenKind,
+    /// The `DEVICE-ID` the token is bound to.
+    pub deviceid: CliDeviceId,
+    /// The creation date-time (FR-AUTH-025).
+    pub issueddt: UtcDateTime,
+    /// The last use (FR-AUTH-049).
+    pub refresheddt: UtcDateTime,
+    /// The expiry of the token (FR-AUTH-026, FR-AUTH-059).
+    pub expiresdt: UtcDateTime,
+    /// The expiry of the access credential (FR-AUTH-002, FR-AUTH-059).
+    pub access_expiresdt: UtcDateTime,
+}
+
+/// `GET /api/v1/me`: the token's own user and the token (FR-AUTH-064; web-api.md, Own user and
+/// token).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MeView {
+    /// The token's user.
+    pub user: OwnUser,
+    /// The token.
+    pub token: OwnToken,
+}
+
+// ---------------------------------------------------------------------------------------------
+// Administration
+// ---------------------------------------------------------------------------------------------
+
+/// Item of the administrator user list, `ResultPage<AdminUserView, UserId>`
+/// (FR-ACC-007, FR-ACC-013, FR-IDN-010, FR-IDN-015).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "the flags are the fields of business-outputs.md (LA28, LA29)"
+)]
+pub struct AdminUserView {
+    /// The user (FR-ACC-007, FR-IDN-026).
+    pub user: UserRef,
+    /// True when the user is an administrator (FR-ACC-013).
+    pub is_admin: bool,
+    /// True when the user is deactivated (FR-IDN-010, FR-IDN-015).
+    pub is_deactivated: bool,
+    /// The user is active (LA29; FR-IDN-010, FR-IDN-015, FR-IDN-028, FR-IDN-029).
+    pub can_deactivate: bool,
+    /// The user is deactivated (LA29; FR-IDN-010, FR-IDN-015, FR-IDN-028, FR-IDN-029).
+    pub can_reactivate: bool,
+    /// The user is not an administrator (LA29; FR-ACC-013).
+    pub can_grant_admin: bool,
+    /// The user is an administrator (LA29; FR-ACC-013).
+    pub can_remove_admin: bool,
+}
+
+// ---------------------------------------------------------------------------------------------
+// Users and profiles
+// ---------------------------------------------------------------------------------------------
+
+/// The user card of `/users/{id}` (FR-IDN-006, FR-IDN-021, FR-IDN-030, FR-AUTH-027).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserCard {
+    /// The user and the name to display (FR-IDN-021, FR-IDN-030).
+    pub user: UserRef,
+    /// True when the user has a photo to show from `/users/{id}/photo` (FR-IDN-006,
+    /// FR-AUTH-027).
+    pub has_photo: bool,
+}
+
+/// A profile, shown at `/profile` (own) or `/admin/users/{id}` (administrator)
+/// (FR-IDN-006, FR-IDN-007, FR-IDN-022).
+///
+/// It does not carry the domain `User`, whose `IdP` subject must not be exposed (FR-IDN-027).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProfileView {
+    /// The user `id` and name to display; the page title uses the name to display, or
+    /// `User #<id>` (LA32; FR-IDN-021, FR-IDN-030).
+    pub user: UserRef,
+    /// The profile `name` the page shows and edits (FR-IDN-006, FR-IDN-007, FR-IDN-022).
+    pub name: Option<String>,
+    /// The profile `email` the page shows and edits (FR-IDN-006, FR-IDN-007, FR-IDN-022).
+    pub email: Option<String>,
+    /// The profile `displayname` the page shows and edits (FR-IDN-006, FR-IDN-007, FR-IDN-022).
+    pub displayname: Option<Name200>,
+    /// True when the profile has a photo; the photo and its "Remove photo" control are shown
+    /// only then (FR-IDN-006, FR-IDN-007).
+    pub has_photo: bool,
+}
+
+// ---------------------------------------------------------------------------------------------
+// Outputs not rendered by the WEBSITE
+// ---------------------------------------------------------------------------------------------
+//
+// The WEBSITE login redirects rather than renders (security.md, OIDC login): these outputs
+// carry the values the business layer produces and the presentation layer only places in a
+// redirect or a cookie (P8). They are outside LA28, which governs the rendered outputs.
+
+/// The start of a WEBSITE login, `GET /auth/login` (security.md, OIDC login, step 2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoginRedirect {
+    /// The authorization endpoint URL with `response_type`, `scope`, `client_id`,
+    /// `redirect_uri`, `state`, `nonce`, `code_challenge` and `code_challenge_method`
+    /// (security.md, OIDC login, step 2).
+    pub authorization_url: String,
+    /// The content of the pre-login cookie (`state`, `nonce`, PKCE verifier, expiry), produced
+    /// by the business layer; the presentation layer only seals it (P8; security.md,
+    /// Pre-login cookie).
+    pub prelogin: String,
+}
+
+/// The session created by a successful login, `GET /auth/callback` (security.md, OIDC login,
+/// step 6; Website sessions).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoginSession {
+    /// The session id, 32 CSPRNG bytes in base64url without padding: the cookie value
+    /// (security.md, Website sessions).
+    pub session_id: String,
+    /// The cookie `Max-Age` in seconds: the remaining absolute lifetime of the session
+    /// (security.md SE2, Website sessions).
+    pub max_age: u32,
+    /// The `return` path kept in the pre-login cookie, the redirect target after sign-in;
+    /// `None` for the WEBSITE home (security.md, OIDC login, step 6; FR-AUTH-031).
+    pub return_to: Option<String>,
+}
+
+// ---------------------------------------------------------------------------------------------
+// Input DTOs
+// ---------------------------------------------------------------------------------------------
+//
+// LA10: the presentation layer parses only the transport format (JSON, form, query string,
+// path) into these DTOs of primitive types and never constructs a domain value from input; the
+// business layer validates every rule and refuses with `VALIDATION_FAILED` (LA22). A required
+// member is an `Option` so that its absence reaches the business layer, which refuses it with
+// `REQUIRED` (web-api.md Field-error codes). In a PATCH DTO an omitted member is `None`
+// (unchanged) and an optional member cleared with `null` is `Some(None)` (web-api.md
+// Representation, Update). Dates, date-times, colours, kinds, roles and levels are the strings
+// the request carries; the business layer parses them (web-api.md WEBSITE routes, Request
+// bodies). Path parameters are passed to the operations as primitives, not as DTOs.
+
+/// A page request of a keyset list: `after`, `limit`, `order` (web-api.md W3, Pagination).
+///
+/// `limit` defaults to 50; above 200 the business layer refuses it with `VALIDATION_FAILED`,
+/// field `limit`, `OUT_OF_RANGE`, requirement W3. `order` is `asc` (default) or `desc`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PageInput<K> {
+    /// The key after which the page starts, exclusive (web-api.md Pagination).
+    pub after: Option<K>,
+    /// The number of items asked for (web-api.md Pagination).
+    pub limit: Option<u32>,
+    /// `asc` or `desc` (web-api.md Pagination).
+    pub order: Option<String>,
+}
+
+impl<K> Default for PageInput<K> {
+    fn default() -> Self {
+        Self {
+            after: None,
+            limit: None,
+            order: None,
+        }
+    }
+}
+
+/// The Sprint and Release filters of the boards and the Gantt chart (FR-VIEW-006, FR-KBN-018;
+/// the `sprint` and `release` parameters of web-api.md Resource map).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FilterInput {
+    /// The Sprint id to filter by.
+    pub sprint: Option<u16>,
+    /// The Release id to filter by.
+    pub release: Option<u16>,
+}
+
+/// The Work Item list request: `sprint`, `release`, `parent`, `kind` (repeatable), `title`,
+/// `state`, `after`, `limit`, `order` (FR-VIEW-002, FR-VIEW-006, FR-VIEW-028…033, FR-WI-015;
+/// web-api.md Resource map, Work Item list filters). The WEBSITE passes none of `kinds`,
+/// `title` and `state` (FR-VIEW-028).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WorkItemListInput {
+    /// The Sprint id to filter by (FR-VIEW-006).
+    pub sprint: Option<u16>,
+    /// The Release id to filter by (FR-VIEW-006).
+    pub release: Option<u16>,
+    /// The parent Work Item id: the children of that Work Item (FR-WI-015, FR-VIEW-029).
+    pub parent: Option<u32>,
+    /// The kinds to keep, as given; empty drops the filter (FR-VIEW-030).
+    pub kinds: Vec<String>,
+    /// The text the title must contain, as given (FR-VIEW-031).
+    pub title: Option<String>,
+    /// `open` or `closed`, as given (FR-VIEW-032).
+    pub state: Option<String>,
+    /// The page (web-api.md Pagination).
+    pub page: PageInput<u32>,
+}
+
+/// The next card page of a board column: `sprint`, `release`, `after` (a `wiid`), `limit`
+/// (FR-KBN-015, FR-KBN-018; web-api.md Board column pages).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CardPageInput {
+    /// The Sprint id to filter by (FR-KBN-018).
+    pub sprint: Option<u16>,
+    /// The Release id to filter by (FR-KBN-018).
+    pub release: Option<u16>,
+    /// The `wiid` of the card after which the page starts (web-api.md Board column pages).
+    pub after: Option<u32>,
+    /// The number of cards asked for (web-api.md Pagination).
+    pub limit: Option<u32>,
+}
+
+/// `PATCH /projects/{p}` (`desc`): the project settings (FR-PRJ-010, FR-ACC-008).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[allow(
+    clippy::option_option,
+    reason = "PATCH: omitted is unchanged, null clears (web-api.md Representation)"
+)]
+pub struct ProjectSettingsPatch {
+    /// The project description (FR-PRJ-010).
+    pub desc: Option<Option<String>>,
+}
+
+/// `POST /admin/projects` (`name`, owner user ids): a new project (FR-PRJ-005, FR-PRJ-008,
+/// FR-ACC-015).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NewProjectInput {
+    /// The project name (FR-PRJ-005, FR-PRJ-006).
+    pub name: Option<String>,
+    /// The user ids of the initial owners, at least one (FR-ACC-015, FR-ACC-018).
+    pub owners: Vec<u32>,
+}
+
+/// `POST /projects/{p}/members` (`user`, `role`) (FR-ACC-009, FR-ACC-018).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NewMemberInput {
+    /// The user id (FR-IDN-026).
+    pub user: Option<u32>,
+    /// `owner`, `member` or `viewer` (FR-ACC-002).
+    pub role: Option<String>,
+}
+
+/// `PATCH /projects/{p}/members/{user_id}` (`role`) (FR-ACC-009, FR-ACC-014).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MemberPatch {
+    /// `owner`, `member` or `viewer` (FR-ACC-002).
+    pub role: Option<String>,
+}
+
+/// `POST /projects/{p}/workitems`: a new Work Item (FR-WI-002…005, FR-WI-025; work-items.md
+/// Inputs / Outputs). `id` and `closeddt` are not input (FR-WI-003, FR-WI-013).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NewWorkItemInput {
+    /// The kind (FR-WI-001, FR-WI-005).
+    pub kind: Option<String>,
+    /// The title (FR-WI-005, FR-WI-025).
+    pub title: Option<String>,
+    /// The description (FR-WI-005, FR-WI-025).
+    pub desc: Option<String>,
+    /// The parent Work Item id (FR-WI-015, FR-WI-016, FR-CLS-002).
+    pub parent: Option<u32>,
+    /// The planned start date, `YYYY-MM-DD` (FR-WI-011).
+    pub planstart: Option<String>,
+    /// The planned end date, `YYYY-MM-DD` (FR-WI-011).
+    pub planend: Option<String>,
+    /// The start date-time, UTC (FR-WI-012).
+    pub starteddt: Option<String>,
+    /// The Sprint id (FR-WI-018, FR-SPR-011, FR-SPR-020).
+    pub sprint: Option<u16>,
+    /// The Release id (FR-WI-019, FR-REL-007, FR-REL-015).
+    pub release: Option<u16>,
+}
+
+/// `PATCH /projects/{p}/workitems/{id}` (FR-WI-022). `kind` is accepted so that a change is
+/// refused with `WI_KIND_IMMUTABLE` (FR-WI-010).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[allow(
+    clippy::option_option,
+    reason = "PATCH: omitted is unchanged, null clears (web-api.md Representation)"
+)]
+pub struct WorkItemPatch {
+    /// The kind; any change is refused (FR-WI-010).
+    pub kind: Option<String>,
+    /// The title (FR-WI-025).
+    pub title: Option<String>,
+    /// The description (FR-WI-025).
+    pub desc: Option<String>,
+    /// The parent Work Item id, or cleared (FR-WI-022, FR-WI-016, FR-CLS-005).
+    pub parent: Option<Option<u32>>,
+    /// The planned start date (FR-WI-011).
+    pub planstart: Option<Option<String>>,
+    /// The planned end date (FR-WI-011).
+    pub planend: Option<Option<String>>,
+    /// The start date-time (FR-WI-012).
+    pub starteddt: Option<Option<String>>,
+    /// The Sprint id, or cleared (FR-WI-018, FR-SPR-012, FR-SPR-020).
+    pub sprint: Option<Option<u16>>,
+    /// The Release id, or cleared (FR-WI-019, FR-REL-015).
+    pub release: Option<Option<u16>>,
+}
+
+/// `POST /projects/{p}/workitems/{id}/comments` (FR-CMT-004, FR-CMT-005). `author` is not
+/// input (FR-CMT-011).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NewCommentInput {
+    /// The comment type (FR-CMT-003, BR-CMT-001).
+    pub kind: Option<String>,
+    /// The text (FR-CMT-005, FR-CMT-012).
+    pub text: Option<String>,
+}
+
+/// `PATCH /projects/{p}/comments/{id}`: the text (FR-CMT-006, FR-CMT-008).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CommentPatch {
+    /// The text (FR-CMT-012).
+    pub text: Option<String>,
+}
+
+/// `POST /projects/{p}/tags`: a new tag (FR-TAG-002, FR-TAG-012…015).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NewTagInput {
+    /// The name (FR-TAG-002, FR-TAG-012, FR-TAG-014).
+    pub name: Option<String>,
+    /// The description (FR-TAG-002).
+    pub desc: Option<String>,
+    /// The colour, `#RRGGBB` (FR-TAG-013, FR-TAG-015).
+    pub color: Option<String>,
+    /// The sub-value of a scoped tag (FR-TAG-004, FR-TAG-012, FR-TAG-014).
+    pub value: Option<String>,
+}
+
+/// `PATCH /projects/{p}/tags/{id}` (FR-TAG-009).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[allow(
+    clippy::option_option,
+    reason = "PATCH: omitted is unchanged, null clears (web-api.md Representation)"
+)]
+pub struct TagPatch {
+    /// The name (FR-TAG-012, FR-TAG-014).
+    pub name: Option<String>,
+    /// The description.
+    pub desc: Option<Option<String>>,
+    /// The colour (FR-TAG-013, FR-TAG-015).
+    pub color: Option<Option<String>>,
+    /// The sub-value (FR-TAG-014).
+    pub value: Option<Option<String>>,
+}
+
+/// `POST /projects/{p}/sprints`: a new Sprint (FR-SPR-003, FR-SPR-017, FR-SPR-024).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NewSprintInput {
+    /// The name (FR-SPR-003, FR-SPR-016, FR-SPR-024).
+    pub name: Option<String>,
+    /// The goal (FR-SPR-024).
+    pub goal: Option<String>,
+    /// The start date, `YYYY-MM-DD` (FR-SPR-003, FR-SPR-024).
+    pub startdt: Option<String>,
+    /// The end date, `YYYY-MM-DD` (FR-SPR-003, FR-SPR-017, FR-SPR-024).
+    pub enddt: Option<String>,
+}
+
+/// `PATCH /projects/{p}/sprints/{id}` (FR-SPR-022). `state` changes only through activate and
+/// close (FR-SPR-007).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[allow(
+    clippy::option_option,
+    reason = "PATCH: omitted is unchanged, null clears (web-api.md Representation)"
+)]
+pub struct SprintPatch {
+    /// The name (FR-SPR-016, FR-SPR-024).
+    pub name: Option<String>,
+    /// The goal (FR-SPR-024).
+    pub goal: Option<Option<String>>,
+    /// The start date (FR-SPR-017, FR-SPR-024).
+    pub startdt: Option<String>,
+    /// The end date (FR-SPR-017, FR-SPR-024).
+    pub enddt: Option<String>,
+}
+
+/// `POST /projects/{p}/releases`: a new, unreleased Release (FR-REL-010, FR-REL-011,
+/// FR-REL-021; DM6).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NewReleaseInput {
+    /// The name (FR-REL-011, FR-REL-012, FR-REL-021).
+    pub name: Option<String>,
+    /// The description (FR-REL-021).
+    pub desc: Option<String>,
+    /// The planned date, `YYYY-MM-DD` (FR-REL-017, FR-REL-021).
+    pub plandt: Option<String>,
+    /// The release date; any value is refused with `NOT_SETTABLE`, requirement DM6: a Release
+    /// is always created unreleased (web-api.md Resource map, Releases).
+    pub releaseddt: Option<String>,
+}
+
+/// `PATCH /projects/{p}/releases/{id}` (FR-REL-019). `releaseddt` is accepted so that setting it
+/// on an unreleased Release is refused with `NOT_SETTABLE` (FR-REL-013), clearing it on a
+/// released one with `REL_UNRELEASE` (FR-REL-014) and changing it on a released one with
+/// `REL_FROZEN` (FR-REL-019) (web-api.md Resource map, Releases).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[allow(
+    clippy::option_option,
+    reason = "PATCH: omitted is unchanged, null clears (web-api.md Representation)"
+)]
+pub struct ReleasePatch {
+    /// The name (FR-REL-012, FR-REL-021).
+    pub name: Option<String>,
+    /// The description (FR-REL-021).
+    pub desc: Option<Option<String>>,
+    /// The planned date (FR-REL-017, FR-REL-021).
+    pub plandt: Option<Option<String>>,
+    /// The release date (FR-REL-014, FR-REL-019).
+    pub releaseddt: Option<Option<String>>,
+}
+
+/// `POST /projects/{p}/releases/{id}/release` (`releaseddt`) (FR-REL-004, FR-REL-005,
+/// FR-REL-013, FR-REL-018).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReleaseInput {
+    /// The release date, `YYYY-MM-DD` (FR-REL-013, FR-REL-017, FR-REL-018).
+    pub releaseddt: Option<String>,
+}
+
+/// `POST /projects/{p}/boards`: a new board with its ordered tag columns (FR-KBN-003,
+/// FR-KBN-016, FR-KBN-020, FR-KBN-022, FR-KBN-024).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NewBoardInput {
+    /// The name (FR-KBN-022).
+    pub name: Option<String>,
+    /// The tag ids of the intermediate columns, in column order (FR-KBN-003, FR-KBN-023).
+    pub tags: Vec<u16>,
+}
+
+/// `PATCH /projects/{p}/boards/{id}` (`name`, ordered column tags) (FR-KBN-003, FR-KBN-016,
+/// FR-KBN-022, FR-KBN-023).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BoardPatch {
+    /// The name (FR-KBN-022).
+    pub name: Option<String>,
+    /// The tag ids of the intermediate columns, in the new column order (FR-KBN-003,
+    /// FR-KBN-020, FR-KBN-023, FR-KBN-024).
+    pub tags: Option<Vec<u16>>,
+}
+
+/// `POST /projects/{p}/boards/{id}/moves` (`wiid`, `to` column id; optional `from` column id,
+/// `anchor`, `place`) (UC-KBN-001, FR-KBN-007…014, FR-KBN-026, FR-KBN-029).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CardMoveInput {
+    /// The Work Item of the card.
+    pub wiid: Option<u32>,
+    /// The source column id (FR-KBN-007); absent, the column of the board holding the card
+    /// (FR-KBN-029, FR-KBN-030).
+    pub from: Option<u16>,
+    /// The target column id (FR-KBN-007).
+    pub to: Option<u16>,
+    /// The neighbour card of the position in the target column, by `wiid`; given with
+    /// `place` or not at all (FR-KBN-026; web-api.md, Board column pages).
+    pub anchor: Option<u32>,
+    /// `before` or `after` the `anchor`; given with `anchor` or not at all (FR-KBN-026).
+    pub place: Option<String>,
+}
+
+/// `POST …/sprints/{id}/assign`, `…/unassign`, `…/releases/{id}/assign`, `…/unassign`
+/// (`wiids`): the Work Items of a bulk assignment, as given (FR-SPR-025…029, FR-REL-022…026;
+/// web-api.md Bulk assignment).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BulkAssignmentInput {
+    /// The named Work Items, in request order; `None` when the member is absent.
+    pub wiids: Option<Vec<u32>>,
+}
+
+/// The outcome of an applied bulk assignment or unassignment: the Work Items whose `sprint`
+/// (`release`) changed and those left unchanged, each in request order (FR-SPR-025…028,
+/// FR-REL-022…025; business-outputs.md Sprints and Releases).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BulkAssignmentResult {
+    /// The changed Work Items.
+    pub changed: Vec<WorkItemId>,
+    /// The Work Items accepted unchanged (already in the target of an assign).
+    pub unchanged: Vec<WorkItemId>,
+}
+
+/// `PUT /projects/{p}/boards/{id}/columns/{column_id}/order` (ordered `wiid` list)
+/// (FR-KBN-015, FR-KBN-025).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ColumnOrderInput {
+    /// The cards named, in their new relative order (FR-KBN-025).
+    pub wiids: Vec<u32>,
+}
+
+/// `PATCH /profile` and `PATCH /admin/users/{id}` (`name`, `email`, `displayname`)
+/// (FR-IDN-006, FR-IDN-007, FR-IDN-022).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[allow(
+    clippy::option_option,
+    reason = "PATCH: omitted is unchanged, null clears (web-api.md Representation)"
+)]
+pub struct ProfilePatch {
+    /// The profile `name` (FR-IDN-022).
+    pub name: Option<Option<String>>,
+    /// The profile `email` (FR-IDN-022).
+    pub email: Option<Option<String>>,
+    /// The profile `displayname` (FR-IDN-006, FR-IDN-022).
+    pub displayname: Option<Option<String>>,
+}
+
+/// `PUT /profile/photo` and `PUT /admin/users/{id}/photo`: the uploaded file of the field
+/// `photo` (FR-IDN-006; architecture.md, User photo storage).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PhotoInput {
+    /// The file content; its type is decided by content (architecture.md, User photo storage).
+    pub content: Vec<u8>,
+}
+
+/// `GET /oauth/authorize` and the consent `POST /oauth/authorize`: every parameter of the
+/// query string or form, in order, as the request carries them; the consent form also carries
+/// `decision` (security.md, Authorization request, Consent). The business layer parses them,
+/// refusing a missing or repeated parameter.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AuthorizeInput {
+    /// The parameters, `(name, value)` in request order; `csrf_token` excluded.
+    pub params: Vec<(String, String)>,
+}
+
+/// `POST /api/v1/oauth/token` with `grant_type=authorization_code` (web-api.md, Token
+/// endpoint): the members, each present at most once (P6), and the `X-Device-Id` header.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CodeExchangeInput {
+    /// `client_id`.
+    pub client_id: Option<String>,
+    /// `code`: the login code, `plnr_ac_…`.
+    pub code: Option<String>,
+    /// `code_verifier`: the PKCE verifier.
+    pub code_verifier: Option<String>,
+    /// `redirect_uri`, as in the authorization request.
+    pub redirect_uri: Option<String>,
+    /// `token_kind`: `login` or `setup-token`.
+    pub token_kind: Option<String>,
+    /// `replaced_refresh_token`: the refresh credential the CLI holds (FR-AUTH-048).
+    pub replaced_refresh_token: Option<String>,
+    /// The `X-Device-Id` header (FR-AUTH-014).
+    pub device_id: Option<String>,
+}
+
+/// `POST /api/v1/oauth/token` with `grant_type=refresh_token` (web-api.md, Token endpoint).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RefreshInput {
+    /// `client_id`.
+    pub client_id: Option<String>,
+    /// `refresh_token`: `plnr_rt_…`.
+    pub refresh_token: Option<String>,
+    /// The `X-Device-Id` header (FR-AUTH-014).
+    pub device_id: Option<String>,
+}
+
+/// `GET /auth/callback`: the unsealed pre-login cookie and the callback parameters
+/// (security.md, OIDC login, step 3).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LoginCallbackInput {
+    /// The content of the pre-login cookie, as [`LoginRedirect::prelogin`] produced it; `None`
+    /// when the cookie is absent or fails decryption (P8).
+    pub prelogin: Option<String>,
+    /// The `state` parameter.
+    pub state: Option<String>,
+    /// The `code` parameter.
+    pub code: Option<String>,
+    /// The `error` parameter, present when the provider refused or the user cancelled
+    /// (security.md, OIDC login, Login refusals).
+    pub error: Option<String>,
+}

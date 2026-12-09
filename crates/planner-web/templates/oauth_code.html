@@ -1,0 +1,39 @@
+{#- Code page of the pasted-code mode (FR-AUTH-056; security.md, Consent): the value
+    `<code>#<state>`, shown once, with a copy button (`planner.js`, `data-copy`). -#}
+<!DOCTYPE html>
+<html lang="en" data-bs-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Login code - planner</title>
+{%- if let Some(href) = crate::assets::asset_url("vendor/tabler-1.8.0.min.css") %}
+<link rel="stylesheet" href="{{ href }}">
+{%- endif %}
+{%- if let Some(href) = crate::assets::asset_url("css/planner.css") %}
+<link rel="stylesheet" href="{{ href }}">
+{%- endif %}
+</head>
+<body class="border-top-wide border-primary">
+<a href="#content" class="visually-hidden-focusable skip-link">Skip to main content</a>
+<main class="page page-center" id="content">
+<div class="container container-tight py-4">
+<div class="text-center mb-4">
+<span class="navbar-brand navbar-brand-autodark">planner</span>
+</div>
+<div class="card card-md">
+<div class="card-body">
+<h1 class="h2 text-center mb-4">Login code</h1>
+<p>Paste this value into the planner CLI. It is valid for 10 minutes and works once.</p>
+<pre class="mb-3"><code id="login-code">{{ value }}</code></pre>
+<div class="form-footer">
+<button type="button" class="btn btn-primary w-100" data-copy="login-code">Copy</button>
+</div>
+</div>
+</div>
+</div>
+</main>
+{%- if let Some(src) = crate::assets::asset_url("js/planner.js") %}
+<script src="{{ src }}"></script>
+{%- endif %}
+</body>
+</html>

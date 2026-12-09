@@ -1,0 +1,34 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<!DOCTYPE html>
+<html lang="en" data-bs-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Error 400 - planner</title><link rel="stylesheet" href="/static/tabler-1.8.0.min.HASH.css"><link rel="stylesheet" href="/static/planner.HASH.css"></head>
+<body class="border-top-wide border-primary">
+<a href="#content" class="visually-hidden-focusable skip-link">Skip to main content</a>
+<main class="page page-center" id="content">
+<div class="container-tight py-4">
+<div class="empty">
+<div class="empty-header">400</div>
+<div class="empty-subtitle w-100">
+<div id="errors"><div class="alert alert-danger" role="alert" data-status="400" data-code="VALIDATION_FAILED" data-requirement="FR-SPR-017">
+<div class="alert-icon"><span class="icon ti ti-alert-circle alert-icon" aria-hidden="true"></span></div>
+<div>
+<h3 class="alert-heading">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</h3>
+<div class="alert-description">
+<p>&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</p><ul class="alert-list"><li data-field="&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;" data-code="&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;" data-requirement="&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;"><span class="field">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span>: <span class="message">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></li><li data-field="enddt" data-code="END_BEFORE_START" data-requirement="FR-SPR-017"><span class="field">enddt</span>: <span class="message">The end date must be on or after the start date.</span></li></ul><p class="text-secondary mb-0">Request id: <code class="request-id">8f14e45f-ceea-467f-a8f1-9f2b3c1d0e7a</code></p>
+</div>
+</div></div></div>
+</div>
+<div class="empty-action">
+<a href="/" class="btn btn-primary"><span class="icon ti ti-arrow-left" aria-hidden="true"></span>Take me home</a>
+</div>
+</div>
+</div>
+</main>
+</body>
+</html>

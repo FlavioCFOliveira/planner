@@ -1,0 +1,28 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<tr>
+<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z">px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z</a></td>
+<td class="text-secondary">none</td>
+<td><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-project-px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z">Delete</button>
+<div class="modal modal-blur fade" id="delete-project-px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-project-px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-status bg-danger"></div>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-project-px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z-title">Delete this project?</h3>
+<div class="text-secondary">Deleting the project drops its database and removes every role and token permission on it.</div>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/admin/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z" hx-target="closest tr" hx-swap="outerHTML">Delete px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></td>
+</tr>

@@ -1,8 +1,8 @@
 ---
 title: Work Items
 status: draft
-last-reviewed: 2026-11-23
-related: [closing-rules.md, tags.md, comments.md, sprints.md, releases.md, project-views.md, kanban-boards.md]
+last-reviewed: 2026-12-09
+related: [overview.md, closing-rules.md, tags.md, comments.md, sprints.md, releases.md, project-views.md, kanban-boards.md]
 ---
 
 # Work Items
@@ -34,15 +34,16 @@ The Work Item (WI) is the central entity of planner. Every Work Item has a type,
 - FR-WI-011: `planstart` and `planend` SHALL be calendar dates without a time of day, interpreted as UTC dates (FR-PLT-005) and persisted in UTC ([NFR-DATA-001](overview.md#non-functional-requirements)).
 - FR-WI-012: `starteddt` SHALL be a date and time entered by the user, in UTC and persisted in UTC ([NFR-DATA-001](overview.md#non-functional-requirements)); the user SHALL be able to set, change and clear it.
 - FR-WI-006: The `closeddt` of a Work Item SHALL be empty while the Work Item is open.
-- FR-WI-007: WHEN a Work Item is closed, the system SHALL set its `closeddt` to the UTC date and time of the close operation, persisted in UTC ([NFR-DATA-001](overview.md#non-functional-requirements)).
+- FR-WI-007: WHEN a Work Item is closed, the system SHALL set its `closeddt` to the UTC date and time of the close operation, persisted in UTC ([NFR-DATA-001](overview.md#non-functional-requirements)). Closing a Work Item that is already closed is refused (FR-CLS-007 in [closing-rules.md](closing-rules.md)).
 - FR-WI-013: The system SHALL NOT allow a user to enter or edit `closeddt`.
-- FR-WI-008: WHEN a Work Item is reopened, the system SHALL clear its `closeddt`.
+- FR-WI-008: WHEN a Work Item is reopened, the system SHALL clear its `closeddt`. Reopening a Work Item that is open is refused (FR-CLS-008 in [closing-rules.md](closing-rules.md)).
+- FR-WI-026: The system SHALL record and return `starteddt` and `closeddt` with millisecond precision (FR-PLT-009). `closeddt` SHALL carry the milliseconds of the close operation, so that two Work Items closed within the same second keep the order of their closes. `planstart` and `planend` are unchanged. Decided by the user on 2026-12-07, from friction F4 of [cli-agent-run.md](../benchmarks/cli-agent-run.md).
 - FR-WI-014: The system SHALL NOT validate the relative order of a Work Item's dates. For example, `planstart` may be later than `planend`, and `starteddt` may be later than `closeddt`.
 
 ### Hierarchy
 
 - FR-WI-015: The system SHALL record a Work Item's parent in the optional field `parent`, which holds the `id` of the parent Work Item in the same project.
-- FR-WI-016: IF a request would set a `parent` that violates BR-WI-014 or BR-WI-016, THEN the system SHALL refuse it.
+- FR-WI-016: IF a request would set a `parent` that violates BR-WI-014 or BR-WI-016, THEN the system SHALL refuse it. The refusal SHALL name the `kind` of the child and every `kind` allowed as its parent under BR-WI-014, or, for a `kind` that never has a parent (BR-WI-016), state that it allows no parent (FR-PLT-010). The content of the refusal was decided by the user on 2026-12-08.
 - FR-WI-022: The system SHALL allow the `parent` of a Work Item to be changed or cleared after creation, subject to FR-WI-016 and FR-CLS-005.
 
 ### Issue blocking
@@ -53,13 +54,13 @@ The Work Item (WI) is the central entity of planner. Every Work Item has a type,
 
 ### Sprint and Release assignment
 
-- FR-WI-018: A Work Item SHALL have an optional field `sprint`, which holds the `id` of the Sprint it is assigned to. Assignment rules are in [sprints.md](sprints.md).
-- FR-WI-019: A Work Item SHALL have an optional field `release`, which holds the `id` of the Release it is assigned to. Assignment rules are in [releases.md](releases.md).
+- FR-WI-018: A Work Item SHALL have an optional field `sprint`, which holds the `id` of the Sprint it is assigned to. Assignment rules, including bulk assignment, are in [sprints.md](sprints.md).
+- FR-WI-019: A Work Item SHALL have an optional field `release`, which holds the `id` of the Release it is assigned to. Assignment rules, including bulk assignment, are in [releases.md](releases.md).
 
 ### Deletion
 
 - FR-WI-020: The system SHALL allow a Work Item to be deleted, except as FR-WI-024 states.
-- FR-WI-024: IF a request would delete a Work Item assigned to a closed Sprint or to a released Release, THEN the system SHALL refuse it.
+- FR-WI-024: IF a request would delete a Work Item assigned to a closed Sprint or to a released Release, THEN the system SHALL refuse it. The refusal SHALL state this rule and name the `id` of the closed Sprint, the `id` of the released Release, or both when both apply (FR-PLT-010). The content of the refusal was added on 2026-12-09 under the user-approved FR-PLT-010 principle.
 - FR-WI-021: WHEN a Work Item is deleted, the system SHALL, in the same operation:
   - clear the `parent` field of each of its children, which become parentless;
   - delete its comments;
@@ -130,8 +131,8 @@ Base data structure, shared by every Work Item:
 | `parent` | `id` of the parent Work Item (BR-WI-014 to BR-WI-016). | No |
 | `planstart` | Planned start date: calendar date, UTC, persisted in UTC ([NFR-DATA-001](overview.md#non-functional-requirements)). | No |
 | `planend` | Planned end date: calendar date, UTC, persisted in UTC ([NFR-DATA-001](overview.md#non-functional-requirements)). | No |
-| `starteddt` | Start date-time, UTC, persisted in UTC ([NFR-DATA-001](overview.md#non-functional-requirements)); entered by the user. | No |
-| `closeddt` | Date-time of the close operation, UTC, persisted in UTC ([NFR-DATA-001](overview.md#non-functional-requirements)); set by the system. Empty while open; cleared on reopen. | Set by the system on close |
+| `starteddt` | Start date-time, UTC, persisted in UTC ([NFR-DATA-001](overview.md#non-functional-requirements)), with millisecond precision (FR-WI-026); entered by the user. | No |
+| `closeddt` | Date-time of the close operation, UTC, persisted in UTC ([NFR-DATA-001](overview.md#non-functional-requirements)), with millisecond precision (FR-WI-026); set by the system. Empty while open; cleared on reopen. | Set by the system on close |
 | `sprint` | `id` of the Sprint the Work Item is assigned to ([sprints.md](sprints.md)). | No |
 | `release` | `id` of the Release the Work Item is assigned to ([releases.md](releases.md)). | No |
 
@@ -151,10 +152,14 @@ Base data structure, shared by every Work Item:
 - Given a Work Item of kind `task`, when a user tries to change its `kind` to `defect`, then the request is refused.
 - Given an open Epic, when a user creates a Task with that Epic as parent, then the request is refused (BR-WI-014).
 - Given a Defect, when a user tries to set a Feature as its parent, then the request is refused (BR-WI-016).
+- Given an open Epic, when a user creates a Task with that Epic as parent, then the refusal names the child `kind` `task` and the allowed parent kinds `userstory`, `defect`, `refactoring` and `spike`; given a Defect, when a user sets a parent on it, then the refusal states that a `defect` allows no parent (FR-WI-016).
 - Given a parentless open Task and an open User Story, when a user sets the User Story as the Task's parent, then the change is accepted.
 - Given Issue A blocking Issue B, when a user adds a link by which B blocks A, then the request is refused.
 - Given Issue A, when a user adds a link by which A blocks A, then the request is refused.
 - Given a User Story with two Tasks, three comments, one tag and one blocking Issue, when the User Story is deleted, then the Tasks become parentless, the comments are deleted, and the tag assignment and the blocking link are removed.
 - Given a Work Item with `planstart` later than `planend`, when it is saved, then it is accepted.
+- Given an open Task, when an AI agent sets its `starteddt` to 2026-12-07 09:00:00.250 UTC through the CLI, then reading the Task returns that `starteddt` with its 250 milliseconds (FR-WI-026).
 - Given a closed Task assigned to a closed Sprint, when a user deletes it, then the request is refused.
+- Given a closed Task #30 assigned to the closed Sprint with `id` 2 and to the unreleased Release with `id` 5, when a user deletes #30, then the refusal states the rule of FR-WI-024 and names Sprint `id` 2 and no Release; given a closed Task #31 assigned to the closed Sprint with `id` 2 and to the released Release with `id` 4, when a user deletes #31, then the refusal names Sprint `id` 2 and Release `id` 4 (FR-WI-024).
 - Given an Epic with no Features that is not blocked by an open Issue, when a user closes it, then it is closed.
+- Given a User Story #4 whose only open Task is #6, when an AI agent closes #6 at 2026-12-07 10:15:30.120 UTC and then closes #4 at 2026-12-07 10:15:30.480 UTC, then the WEB API and the CLI return `closeddt` `2026-12-07T10:15:30.120Z` for #6 and `2026-12-07T10:15:30.480Z` for #4, so that #4's `closeddt` is later than #6's, and the audit entries of the two closes carry `createddt` values in the same order (FR-WI-026, FR-AUD-020). The textual form of the values is illustrative; the format is left to the technical specification.

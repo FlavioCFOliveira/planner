@@ -1,0 +1,35 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<tr class="edit"><td colspan="6">
+<form novalidate class="card card-sm sprint-form" hx-patch="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/2" hx-target="closest tr" hx-swap="outerHTML">
+<div class="card-header">
+<h2 class="card-title">Edit Sprint</h2>
+</div><input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<div class="card-body">
+<div class="mb-3">
+<label class="form-label" for="sprint-name">Name</label>
+<input type="text" class="form-control" id="sprint-name" name="name" required value="&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé">
+</div>
+<div class="mb-3">
+<label class="form-label" for="sprint-goal">Goal</label>
+<textarea class="form-control" id="sprint-goal" name="goal" rows="3">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+Second line of a long description.</textarea>
+</div>
+<div class="row g-3">
+<div class="col-md-6">
+<label class="form-label" for="sprint-startdt">Start</label>
+<input type="date" class="form-control" id="sprint-startdt" name="startdt" required value="2026-11-30">
+</div>
+<div class="col-md-6">
+<label class="form-label" for="sprint-enddt">End</label>
+<input type="date" class="form-control" id="sprint-enddt" name="enddt" required value="2026-12-13">
+</div>
+</div>
+</div>
+<div class="card-footer">
+<div class="btn-list justify-content-end"><a class="btn" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/2">Cancel</a><button type="submit" class="btn btn-primary">Save</button>
+</div>
+</div>
+</form></td></tr>

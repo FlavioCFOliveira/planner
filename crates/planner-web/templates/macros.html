@@ -1,0 +1,150 @@
+{#- Shared macros of the WEBSITE templates (Tabler 1.8.0 markup, architecture.md A15). -#}
+
+{#- A Tabler Icons icon, drawn as a CSS mask (architecture.md, Template icons): `name` is the
+    Tabler Icons name, which needs its `.ti-{name}` rule in `planner.css` and its file
+    `assets/vendor/tabler-icons/icon-{name}.svg`; `class` holds the extra classes, empty for
+    none. -#}
+{%- macro icon(name, class) -%}
+<span class="icon ti ti-{{ name }}{% if !class.is_empty() +%} {{+ class }}{% endif %}" aria-hidden="true"></span>
+{%- endmacro -%}
+
+{#- A user: the name to display, or `User #<id>` when it is absent (LA32, FR-IDN-030). -#}
+{%- macro user(u) -%}
+<span class="user">{% if let Some(name) = u.display %}{{ name }}{% else %}User #{{ u.id.get() }}{% endif %}</span>
+{%- endmacro -%}
+
+{#- The "load more" row of a paged table: requests `url` with `after` = the `next` key of the
+    page and replaces itself with the following rows (web-api.md W3, W7 Pages). Renders nothing
+    on the last page (`next` is `None`). -#}
+{%- macro pager(url, next, cols) -%}
+{%- if let Some(key) = next -%}
+<tr class="pager"><td colspan="{{ cols }}"><button type="button" class="btn btn-sm" hx-get="{{ url }}" hx-vals='{"after": "{{ key.get() }}"}' hx-target="closest tr" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator text-secondary ms-2"><span class="spinner-border spinner-border-sm" role="status"></span> Loading…</span></td></tr>
+{%- endif -%}
+{%- endmacro -%}
+
+{#- The pager row of a list paged by project name (web-api.md Project listing): `next` is the
+    last project name of a full page. A project name needs no escaping in JSON (FR-PRJ-005). -#}
+{%- macro name_pager(url, next, cols) -%}
+{%- if let Some(key) = next -%}
+<tr class="pager"><td colspan="{{ cols }}"><button type="button" class="btn btn-sm" hx-get="{{ url }}" hx-vals='{"after": "{{ key.as_str() }}"}' hx-target="closest tr" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator text-secondary ms-2"><span class="spinner-border spinner-border-sm" role="status"></span> Loading…</span></td></tr>
+{%- endif -%}
+{%- endmacro -%}
+
+{#- One row of the Work Item list (FR-VIEW-002, FR-VIEW-006): id, kind, title linking to the
+    detail, parent (`ParentRef`, DM7), Sprint, Release, `planstart`, `planend`, the closed
+    state and `closeddt` (LA31). `p` is the project name. Ten columns. -#}
+{%- macro wi_row(p, wi) -%}
+<tr>
+<td class="text-secondary">#{{ wi.id.get() }}</td>
+<td><span class="badge">{{ wi.kind().as_db_str() }}</span></td>
+<td><a href="/projects/{{ p.as_str() }}/workitems/{{ wi.id.get() }}">{{ wi.title.as_str() }}</a></td>
+<td>{% if let Some(parent) = wi.parent() %}<a href="/projects/{{ p.as_str() }}/workitems/{{ parent.id.get() }}">#{{ parent.id.get() }}</a> {{+ parent.kind.as_db_str() }}{% endif %}</td>
+<td>{% if let Some(sprint) = wi.sprint() %}<a href="/projects/{{ p.as_str() }}/sprints/{{ sprint.get() }}">#{{ sprint.get() }}</a>{% endif %}</td>
+<td>{% if let Some(release) = wi.release() %}<a href="/projects/{{ p.as_str() }}/releases/{{ release.get() }}">#{{ release.get() }}</a>{% endif %}</td>
+<td class="text-secondary">{{ wi.planstart|utc_date }}</td>
+<td class="text-secondary">{{ wi.planend|utc_date }}</td>
+<td>{% if wi.closeddt().is_some() %}<span class="badge bg-secondary-lt">closed</span>{% else %}<span class="badge bg-green-lt">open</span>{% endif %}</td>
+<td class="text-secondary">{{ wi.closeddt()|utc_datetime }}</td>
+</tr>
+{%- endmacro -%}
+
+{#- The "load more" item of a paged list (`<ul>`/`<ol>`): as `pager`, but an `<li>` that
+    replaces itself with the following items (web-api.md W3, W7 Pages); `class` holds the
+    classes the list's items carry. -#}
+{%- macro list_pager(url, next, class) -%}
+{%- if let Some(key) = next -%}
+<li class="{{ class +}} pager"><button type="button" class="btn btn-sm" hx-get="{{ url }}" hx-vals='{"after": "{{ key.get() }}"}' hx-target="closest li" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator text-secondary ms-2"><span class="spinner-border spinner-border-sm" role="status"></span> Loading…</span></li>
+{%- endif -%}
+{%- endmacro -%}
+
+{#- The status dot of a tag colour (Tabler "Tags with status"); the colour is the typed
+    `Color`, `#RRGGBB` (FR-TAG-013, FR-TAG-015; security.md SE7, `style` attribute values). -#}
+{%- macro swatch(color) -%}
+<span class="badge badge-dot" style="background-color: {{+ color }}"></span>
+{%- endmacro -%}
+
+{#- A tag as a GitLab-style scoped-label pill on Tabler's `badge badge-pill` (architecture.md
+    A17, Tag pills): a simple tag is one pill filled with the tag colour; a scoped tag is one
+    pill in two parts, `name` on the tag colour and `value` on `#262626` in the value text
+    colour, with a visually hidden `::` between them. The colours are typed `#RRGGBB` values
+    computed by `tags::tag_colors` (security.md SE7, `style` attribute values). -#}
+{%- macro tag(t) -%}
+{%- let c = crate::templates::tags::tag_colors(t.color) -%}
+{%- if let Some(value) = t.value -%}
+<span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:{{ c.bg }};border-color:{{ c.bg }}"><span class="planner-tag-name" style="background-color:{{ c.bg }};color:{{ c.fg }}">{{ t.name.as_str() }}</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:{{ c.value }}">{{ value.as_str() }}</span></span>
+{%- else -%}
+<span class="badge badge-pill planner-tag" style="background-color:{{ c.bg }};border-color:{{ c.bg }};color:{{ c.fg }}">{{ t.name.as_str() }}</span>
+{%- endif -%}
+{%- endmacro -%}
+
+{#- The move and remove buttons of one tag column in a board form; `planner.js` acts on
+    `data-col` (W7 Request bodies). -#}
+{%- macro tag_col_buttons() -%}
+<span class="btn-list ms-auto"><button type="button" class="btn btn-sm" data-col="up">Up</button><button type="button" class="btn btn-sm" data-col="down">Down</button><button type="button" class="btn btn-sm btn-ghost-danger" data-col="del">Remove</button></span>
+{%- endmacro -%}
+
+{#- The "add a tag column" control of a board form: a select over the project `tags` (not
+    submitted: no `name`; options are plain `name::value` text) and, per tag, the `<template>`
+    of its new column item with the pill the `tag` macro renders, which `planner.js` clones
+    into the `data-tag-cols` list (architecture.md A17, One macro). -#}
+{%- macro tag_col_add(tags) -%}
+<div class="input-group mb-3"><select class="form-select" data-tag-add data-error-for="tags" aria-label="Tag of the new column"><option value="">Choose a tag</option>
+{%- for t in tags %}<option value="{{ t.id.get() }}">{{ t.name.as_str() }}{% if let Some(value) = t.value %}::{{ value.as_str() }}{% endif %}</option>{% endfor -%}
+</select><button type="button" class="btn" data-col="add">Add column</button></div>
+{%- for t in tags %}<template data-tag-tpl="{{ t.id.get() }}"><li class="list-group-item d-flex align-items-center gap-2"><input type="hidden" name="tag" value="{{ t.id.get() }}">{% call tag(t) %}{% endcall %}{% call tag_col_buttons() %}{% endcall %}</li></template>{% endfor -%}
+{%- endmacro -%}
+
+{#- A confirmation of a destructive action (Tabler danger modal, preview `modals.html`
+    `#modal-danger`): the trigger button `label` and the modal `delete-<kind>-<key>` holding
+    `title` and `text`; the call block is the confirm control (a button or a form whose submit
+    button carries `data-bs-dismiss="modal"`, so the modal closes as the request leaves). -#}
+{%- macro confirm(kind, key, label, title, text) -%}
+<button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-{{ kind }}-{{ key }}">{{ label }}</button>
+<div class="modal modal-blur fade" id="delete-{{ kind }}-{{ key }}" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-{{ kind }}-{{ key }}-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-status bg-danger"></div>
+<div class="modal-body text-center py-4">
+{% call icon("alert-triangle", "mb-2 text-danger icon-lg") %}{% endcall %}
+<h3 id="delete-{{ kind }}-{{ key }}-title">{{ title }}</h3>
+<div class="text-secondary">{{ text }}</div>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col">{{ caller() }}</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+{%- endmacro -%}
+
+{#- One node of the Overview Work Item tree (FR-VIEW-024, FR-VIEW-025; architecture.md,
+    Overview Work Item tree): kind badge, `#id`, title linking to the Work Item, then the
+    progress of its descendant Tasks when it has any. Phrasing content only, since it goes in a
+    `summary`. `p` is the project name. -#}
+{%- macro tree_node(p, node) -%}
+<span class="badge">{{ node.kind.as_db_str() }}</span> <span class="text-secondary">#{{ node.id.get() }}</span> <a href="/projects/{{ p.as_str() }}/workitems/{{ node.id.get() }}">{{ node.title.as_str() }}</a>
+{%- if let Some(progress) = node.progress %}
+{%- let n = crate::templates::overview::percent(progress) +%} <span class="planner-tree-progress"><span class="text-secondary">{{ progress.closed }}/{{ progress.total }}</span><span class="progress progress-sm"><span class="progress-bar" style="width:{{ n }}%" role="progressbar" aria-valuenow="{{ n }}" aria-valuemin="0" aria-valuemax="100" aria-label="{{ n }}% Complete"><span class="visually-hidden">{{ n }}% Complete</span></span></span></span>
+{%- endif %}
+{%- endmacro -%}
+
+{#- A pre-order list of Work Item tree nodes (business-outputs.md, Work Item tree), one loop and
+    no recursion: a node with a child node opens `<li><details><summary>…</summary><ul>`, open
+    on the load when `top_open` and it is a depth-0 node (FR-VIEW-026); a node without one is a
+    plain item, after which the levels that end are closed. `p` is the project name. -#}
+{%- macro tree_nodes(p, nodes, top_open) -%}
+{%- for node in nodes %}
+{%- if crate::templates::overview::has_children(nodes, loop.index0) %}
+<li><details{% if top_open && node.depth == 0 +%} open{% endif %}><summary>{% call tree_node(p, node) %}{% endcall %}</summary><ul>
+{%- else %}
+<li><span class="planner-tree-node">{% call tree_node(p, node) %}{% endcall %}</span></li>
+{%- for _ in 0..crate::templates::overview::closes(nodes, loop.index0) %}</ul></details></li>{% endfor %}
+{%- endif %}
+{%- endfor %}
+{%- endmacro -%}

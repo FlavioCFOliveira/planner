@@ -1,0 +1,9 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<section class="card mb-3 wi-tags">
+<div class="card-header">
+<h2 class="card-title">Tags</h2></div>
+<div class="card-body"><p class="text-secondary mb-0">No tags.</p></div>
+</section>

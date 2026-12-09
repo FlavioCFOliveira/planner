@@ -1,0 +1,67 @@
+{%- extends "layout.html" -%}
+{%- import "macros.html" as m -%}
+{%- block title %}Work Items - {{+ project.name.as_str() +}} - planner{% endblock -%}
+{%- block nav %}{% let section = "workitems" %}{% include "nav_project.html" %}{% endblock -%}
+{%- block header %}
+<div class="page-header d-print-none">
+<div class="container-xl">
+<div class="row g-2 align-items-center">
+<div class="col">
+<div class="page-pretitle">{{ project.name.as_str() }}</div>
+<h1 class="page-title">Work Items</h1>
+</div>
+{%- if project.can_write %}
+<div class="col-auto ms-auto d-print-none">
+<div class="btn-list">
+<button type="button" class="btn btn-primary" hx-get="/projects/{{ project.name.as_str() }}/workitems/new" hx-target="#wi-form-slot" hx-swap="innerHTML">{% call m::icon("plus", "") %}{% endcall %}New Work Item</button>
+</div>
+</div>
+{%- endif %}
+</div>
+</div>
+</div>
+{%- endblock -%}
+{%- block content %}
+<form novalidate class="card card-body mb-3" method="get" action="/projects/{{ project.name.as_str() }}/workitems">
+<div class="row g-2 align-items-end">
+<div class="col-sm-auto">
+<label class="form-label" for="wi-filter-sprint">Sprint</label>
+<select class="form-select" id="wi-filter-sprint" name="sprint">
+<option value="">Any</option>
+{%- for s in options.sprints %}
+<option value="{{ s.id.get() }}"{% if filters.sprint == Some(s.id.get()) +%} selected{% endif %}>{{ s.name.as_str() }}</option>
+{%- endfor %}
+</select>
+</div>
+<div class="col-sm-auto">
+<label class="form-label" for="wi-filter-release">Release</label>
+<select class="form-select" id="wi-filter-release" name="release">
+<option value="">Any</option>
+{%- for r in options.releases %}
+<option value="{{ r.id.get() }}"{% if filters.release == Some(r.id.get()) +%} selected{% endif %}>{{ r.name.as_str() }}</option>
+{%- endfor %}
+</select>
+</div>
+<div class="col-sm-auto">
+<label class="form-label" for="wi-filter-parent">Parent</label>
+<input type="text" class="form-control" id="wi-filter-parent" name="parent" inputmode="numeric" value="{% if let Some(parent) = filters.parent %}{{ parent }}{% endif %}">
+</div>
+<div class="col-sm-auto">
+<button type="submit" class="btn">{% call m::icon("filter", "") %}{% endcall %}Filter</button>
+</div>
+</div>
+</form>
+{%- if project.can_write %}
+<div id="wi-form-slot"></div>
+{%- endif %}
+<div class="card">
+<div class="table-responsive">
+<table class="table table-vcenter card-table">
+<thead><tr><th>Id</th><th>Kind</th><th>Title</th><th>Parent</th><th>Sprint</th><th>Release</th><th>Planned start</th><th>Planned end</th><th>State</th><th>Closed</th></tr></thead>
+<tbody id="wi-rows">
+{% include "fragments/wi_rows.html" %}
+</tbody>
+</table>
+</div>
+</div>
+{%- endblock %}

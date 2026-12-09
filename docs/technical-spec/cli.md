@@ -1,15 +1,15 @@
 ---
 title: CLI
 status: draft
-last-reviewed: 2026-11-23
-related: [web-api.md, security.md, architecture.md, ../functional-spec/cli.md, ../functional-spec/cli-authentication.md]
+last-reviewed: 2026-12-09
+related: [web-api.md, security.md, architecture.md, database-schema.md, ../functional-spec/cli.md, ../functional-spec/tags.md, ../functional-spec/users-and-identity.md, ../functional-spec/actors-and-roles.md, ../functional-spec/cli-authentication.md, ../functional-spec/project-views.md, ../functional-spec/sprints.md, ../functional-spec/releases.md, ../functional-spec/kanban-boards.md]
 ---
 
 # CLI
 
 ## Overview
 
-The `planner` binary is a client of [`/api/v1`](web-api.md) whose primary user is an AI agent (NFR-USE-001, NFR-USE-002). It runs on Linux, macOS and Windows (FR-CLI-007). Every design choice below favours predictable, machine-readable behaviour over interactive convenience. Source ids `[Sn]` refer to the [source register](database-schema.md#sources). Decider key: [README.md](README.md#conventions).
+The `planner` binary is a client of [`/api/v1`](web-api.md) whose primary user is an AI agent (NFR-USE-001, NFR-USE-002). It is not organised in layers; it uses the WEB API's JSON types from the shared `planner-api-types` crate and depends on no other planner crate ([layered-architecture.md](layered-architecture.md#cli)). It runs on Linux (FR-CLI-007); macOS and Windows are future scope: the parts below written for them stay specified, are not required now, and are neither implemented nor validated unless marked otherwise. Every design choice below favours predictable, machine-readable behaviour over interactive convenience. Source ids `[Sn]` refer to the [source register](database-schema.md#sources). Decider key: [README.md](README.md#conventions).
 
 ## Decisions
 
@@ -17,14 +17,26 @@ The `planner` binary is a client of [`/api/v1`](web-api.md) whose primary user i
 |---|----------|-----------|----|
 | C1 | Argument parsing with clap 4.6.9 [S28, S32]. | Nested subcommands, generated `--help`, and runtime introspection of the command tree (`get_subcommands`, `get_arguments`, …) [S32], which produces `planner schema` from the same definition as the parser. | B |
 | C2 | Commands are noun–verb: `planner <noun> <verb> [args]`. | One fixed shape lets an agent derive commands from the resource map ([web-api.md](web-api.md#resource-map)). | U |
-| C3 | Help has two forms: concise text `--help`, and `planner schema`, a JSON description of every command, argument, type and error code. | Agents discover the whole surface in one call (NFR-USE-001). | U (command name: B) |
+| C3 | Help has two forms: concise text `--help`, and `planner schema`, a JSON description of every command, argument, type and error code; `planner schema <group> [<subcommand>]` returns the part for one command group or one command ([Help and schema](#help-and-schema)). | Agents discover the whole surface in one call (NFR-USE-001), or only the part they need (FR-CLI-010, FR-CLI-011). | U (command name: B; filter: P, 2026-12-08) |
 | C4 | Output is JSON (FR-CLI-002). Errors are JSON too and carry the problem `code`. | Agents parse one format. | U |
 | C5 | Exit codes 0, 2–8 ([below](#exit-codes)). | Agents branch on the class of failure without parsing. | U |
-| C6 | Credentials in a config file in the platform's per-user configuration directory, readable by the user only; `PLANNER_TOKEN` and `PLANNER_SERVER_URL` override it. | [Below](#configuration-and-credentials). FR-CLI-007. | U |
+| C6 | The `login` token's credentials in the config file in the per-user configuration directory, readable by the user only (FR-AUTH-065). `PLANNER_TOKEN` with `PLANNER_DEVICE_ID` supplies a setup token, which takes precedence over the stored token (FR-AUTH-061); `PLANNER_SERVER_URL` overrides the server URL. | [Below](#configuration-and-credentials). | U (setup-token variables: U, 2026-12-04) |
 | C7 | No prompts, no colour, no pager, no progress output. | An agent cannot answer a prompt; decoration corrupts JSON. | B |
 | C8 | HTTP client: `reqwest` 0.13.5 with default features disabled and the `rustls` and `json` features [S28, S53]. | One pure-Rust TLS stack on all three platforms (A8). | U (features: B) |
 | C9 | Configuration directory from `directories` 6.0.0, `ProjectDirs::from("", "", "planner")` [S54]. | It maps one call to the platform conventions below. | B |
-| C10 | Windows ACL through `windows-sys` 0.61.2, Microsoft's raw Windows API bindings [S28, S59]. | `windows-acl` 0.3.0 was last released on 2021-01-11 [S28]; the official bindings are maintained and expose the needed calls [S59]. | B |
+| C10 | Windows ACL through `windows-sys` 0.61.2, Microsoft's raw Windows API bindings [S28, S59]. Unsupported and unvalidated (FR-CLI-007): `acl_windows.rs` stays in the code. | `windows-acl` 0.3.0 was last released on 2021-01-11 [S28]; the official bindings are maintained and expose the needed calls [S59]. | B (unsupported: U, 2026-12-04) |
+| C11 | `planner auth login` runs the OAuth 2.0 code flow with PKCE of [security.md](security.md#cli-login) itself: a loopback listener on `std::net::TcpListener`, a stdin reader and a browser opener, with no new crate. PKCE uses `sha2` 0.11.3 and `base64` 0.22.1, and random values `rand` 0.9.5 `OsRng` ([architecture.md](architecture.md#decisions) A20). | One invocation completes on whichever of hand-back and pasted code comes first (FR-AUTH-054); [below](#login). | U (flow: 2026-12-04); P (implementation; built-in RFC 3339 date parser, no new crate: U, 2026-12-04, [below](#credential-storage-and-refresh)) |
+| C12 | Credential writes and refreshes are serialised across processes by an exclusive lock on `config.lock`, `std::fs::File::lock` [S138]. | Reuse detection revokes a token whose refresh credential is presented twice (FR-AUTH-053), so two CLI processes must never refresh with the same credential; [below](#credential-storage-and-refresh). | P |
+| C13 | macOS (future scope, not implemented): credentials in the Keychain as one generic password through `security-framework` =3.7.0 [S143], target-specific dependency. | Like Claude Code (U, 2026-12-04). 3.7.0 is already in `Cargo.lock` through `reqwest`'s TLS stack, under `MIT OR Apache-2.0`, which O8 allows [S143]. | U (2026-12-04; future scope: U, 2026-12-04) |
+| C15 | `wi list --kind` (repeatable) and `--state` are clap value enums with the server's literals; a value outside them is refused locally, `USAGE`, exit 2, before any request, and the `detail` kept from clap's error ([Output](#output)) names the value. `--title` is passed as given; the server trims it. | FR-VIEW-030 and FR-VIEW-032 refuse such values and FR-VIEW-030 names the value; refusing before the request saves a round trip, and `planner schema` lists the allowed values, as for `wi create --kind` and `board move --place`. | P (rmp #206) |
+| C14 | The authentication hint of a failure (`planner auth login` or `planner auth setup-token`) is written by the CLI into the problem's `detail`; the server returns only the code. | The CLI knows which credential it sent; the commands are CLI vocabulary that other WEB API clients do not have (FR-AUTH-024, FR-AUTH-063, FR-AUTH-068, FR-AUTH-069). | U (2026-12-04) |
+| C16 | Every failure object on stderr carries `exit`, the process exit code; `status`, the HTTP status, only when a WEB API response caused the failure ([Failure object](#failure-object)). | FR-CLI-013. Reverses the 2026-12-04 decision that a local problem's `status` holds the exit code: agents confused the two meanings of `status`. | FR-CLI-013: U, 2026-12-08; member names: coordinator, 2026-12-08 |
+| C17 | A tag argument takes a tag `id` or its written form; the CLI resolves a written form itself from `GET /projects/{p}/tags` ([Tag arguments](#tag-arguments)). | FR-CLI-014, FR-CLI-015. The listing exists, so no WEB API change; FR-CLI-014 binds the CLI only. | P, 2026-12-08 |
+| C18 | `--user` of `member add`, `set-role` and `remove` takes a user `id` or an `email` and passes it to the server, which resolves it ([User arguments](#user-arguments), [web-api.md](web-api.md#member-designation)). | FR-CLI-018…020; the permission check must precede the resolution (FR-CLI-018), which only the server can order. | Server-side: coordinator, 2026-12-08, reported as the user's decision |
+| C19 | The top-level `--help`, and the help of `config set-server` and `auth login`, carry the fixed texts of [Help content](#help-content). | FR-CLI-016, FR-CLI-017. | P, 2026-12-08 |
+| C20 | A usage failure names the most specific help, lists the valid names when a command group or subcommand does not exist, and corrects a positional argument given as an option ([Usage failures](#usage-failures)). | NFR-USE-003. | P, 2026-12-08 (positional clause: P, 2026-12-09) |
+| C21 | Each command's `codes` in `planner schema` is its exact list, computed from its own codes and its traits; the document has no class-wide code lists ([Command codes](#command-codes)). | FR-CLI-010, FR-CLI-011 as amended on 2026-12-09 forbid listing a class's whole set in place of a command's codes. | P, 2026-12-09 |
+| C22 | A server certificate the CLI cannot verify is a local `NETWORK` failure, exit 7, no `status`, whose `detail` names `planner --help` ([Server certificate failures](#server-certificate-failures)); detected by type on the error chain, with `rustls` =0.23.46 as a direct dependency of `planner-cli`, `default-features = false`. | FR-CLI-021. A type check is a contract of the TLS crate; the error's text is not. `rustls` 0.23.46 is already in `Cargo.lock` through `reqwest` ([S150]), so the type is the one `reqwest` returns (`Cargo.lock`). | Code and exit: coordinator, 2026-12-09. Detection: P, 2026-12-09 |
 
 ## Command map
 
@@ -33,63 +45,338 @@ Each project-scoped command takes `--project <name>`. The set equals FR-CLI-005 
 | Noun | Verbs | API resource |
 |------|-------|--------------|
 | `project` | `list`, `show`, `update` (`--desc`) | `/projects`, `/projects/{p}` |
-| `member` | `list`, `search` (`--q`; prints `{"items", "more"}`), `add`, `set-role`, `remove` | `/projects/{p}/members`, `/projects/{p}/user-search` (FR-ACC-019, FR-ACC-020) |
-| `wi` | `list` (`--sprint`, `--release`, `--parent`), `show`, `create`, `update`, `delete`, `close`, `reopen`, `tag`, `untag`, `block`, `unblock` | `/projects/{p}/workitems…` |
-| `comment` | `list` (`--wi`), `show`, `add`, `edit`, `delete` | `…/comments` |
-| `tag` | `list`, `show`, `create`, `update`, `delete` | `/projects/{p}/tags` |
-| `sprint` | `list`, `show`, `create`, `update`, `delete`, `activate`, `close` | `/projects/{p}/sprints` |
-| `release` | `list`, `show`, `create`, `update`, `delete`, `release` | `/projects/{p}/releases` |
-| `board` | `list`, `show` (`--sprint`, `--release`), `cards` (`--column`, `--after`, `--limit`), `create`, `update`, `delete`, `move`, `reorder` | `/projects/{p}/boards…` ([board column pages](web-api.md#board-column-pages)) |
+| `member` | `list`, `search` (`--q`; prints `{"items", "more"}`), `add`, `set-role`, `remove` (`--user <USER>`: user `id` or `email`, C18) | `/projects/{p}/members`, `/projects/{p}/user-search` (FR-ACC-019, FR-ACC-020) |
+| `wi` | `list` (`--sprint`, `--release`, `--parent`, `--kind <KIND>` repeatable, `--title <TEXT>`, `--state open\|closed`; C15, FR-VIEW-028…033), `show`, `create`, `update` (no `--kind`: the kind never changes, FR-WI-010), `delete`, `close`, `reopen`, `tag`, `untag` (`--tag <TAG>`, C17), `block`, `unblock` | `/projects/{p}/workitems…` |
+| `comment` | `list` (`--wi`), `show`, `add`, `edit <id>` (`--text` or `--text-file`, one required; no `--kind`: a comment's type is fixed at creation, user decision 2026-12-04), `delete` | `…/comments` |
+| `tag` | `list`, `show <TAG>`, `create`, `update <TAG>`, `delete <TAG>` (C17) | `/projects/{p}/tags` |
+| `sprint` | `list`, `show`, `create`, `update`, `delete`, `activate`, `close`, `assign <id> --wi <ID>…`, `unassign <id> --wi <ID>…` (`--wi` repeatable, at least one; sent as `wiids` in the given order, repeats included, so the server reports them, FR-SPR-027) | `/projects/{p}/sprints`, `…/sprints/{id}/assign`, `…/unassign` ([bulk assignment](web-api.md#bulk-assignment)) |
+| `release` | `list`, `show`, `create`, `update` (no `--releaseddt`: only `release` sets it, FR-REL-013, FR-REL-014, FR-REL-019), `delete`, `release`, `assign <id> --wi <ID>…`, `unassign <id> --wi <ID>…` (as for `sprint`, FR-REL-024) | `/projects/{p}/releases`, `…/releases/{id}/assign`, `…/unassign` |
+| `board` | `list`, `show` (`--sprint`, `--release`), `cards` (`--column`, `--sprint`, `--release`, `--after`, `--limit`), `create`, `update` (`--column-tag <TAG>`, repeatable, C17), `delete`, `move <id> --wi --to [--from] [--anchor <wiid> --place before\|after]` (`--from` optional: without it the server uses the card's column, FR-KBN-029, and refuses an ambiguous one, FR-KBN-030; positioned move, FR-KBN-026; `--anchor` and `--place` both or neither; neither: bottom of the column, FR-KBN-021; prints the moved Work Item, FR-KBN-028), `reorder` | `/projects/{p}/boards…` ([board column pages](web-api.md#board-column-pages)) |
 | `gantt` | `show` (`--sprint`, `--release`) | `/projects/{p}/gantt` |
 | `audit` | `list` | `/projects/{p}/audit` |
-| `user` | `show` (`id` and `display`; never the IdP subject, FR-IDN-027), `photo` (`--out <path>`: writes the WebP file and prints `{"path": …}`) | `/users/{id}`, `/users/{id}/photo` (FR-AUTH-027) (B) |
-| `schema` | (none) | local |
-| `device-id` | `show` | local: prints the `DEVICE-ID` to supply when issuing a token on the WEBSITE (FR-AUTH-009) |
-| `config` | `set-server`, `set-token` | local |
+| `user` | `show <USER>` (`id` and `display`; never the IdP subject, FR-IDN-027), `photo <USER>` (`--out <path>`: writes the WebP file and prints `{"path": …}`) | `/users/{id}`, `/users/{id}/photo` (FR-AUTH-027) (B) |
+| `auth` | `login [--code <code#state>]`, `setup-token`, `logout`, `status` ([below](#login)) | `/oauth/authorize` (browser), `/api/v1/oauth/token`, `/api/v1/me`, `/api/v1/me/token` |
+| `schema` | (none); optional `<group> [<subcommand>]` ([Help and schema](#help-and-schema)) | local |
+| `device-id` | `show` | local: prints the device's `DEVICE-ID`, the one the consent page shows for `planner auth login` (FR-AUTH-032) |
+| `config` | `set-server` | local. `set-token` is removed: the CLI accepts no credential entered by hand (FR-AUTH-045). |
 
-Absent by FR-CLI-006: token issue/list/revoke, project create/delete, user (de)activation, administrator status, profile edits, central audit log. Membership search is present (FR-CLI-006 as amended, FR-ACC-019).
+Absent by FR-CLI-006: token list, revocation of any token but the CLI's own (`auth logout`), credential entry by hand, project create/delete, user (de)activation, administrator status, profile edits, central audit log. Membership search is present (FR-CLI-006 as amended, FR-ACC-019).
 
-Users are designated by the user `id` in arguments and output (FR-IDN-026).
+Users are designated by the user `id` in output and in every argument, except `--user` of the three membership verbs (C18, FR-IDN-026).
 
 List commands accept `--after`, `--limit` and `--order` and return the API's `{"items", "next"}` unchanged ([web-api.md](web-api.md#pagination)).
 
 ## Help and schema
 
-- `--help` on any command: text, one line of purpose, then arguments with types and defaults. No examples longer than one line.
+- `--help` on any command: text, one line of purpose, then arguments with types and defaults. No examples longer than one line. Fixed additions: [Help content](#help-content).
+- `planner schema [<group> [<subcommand>]]` (FR-CLI-009…012; P, 2026-12-08). A command group is a visible subcommand of `planner` (clap's `help` excluded); a subcommand is a visible subcommand of the group. `schema` is a group with no subcommand: `planner schema schema` selects the command `["schema"]`. A group that does not exist, or a subcommand that does not exist in the group given (a group with none included): `USAGE`, exit 2, no output on stdout, `detail` per [Usage failures](#usage-failures), listing the valid groups or the valid subcommands of that group. With a group or a command selected, the document keeps its members and their form, reduced as follows:
+
+  | Member | Kept |
+  |--------|------|
+  | `name`, `version`, `exit_codes` | Whole |
+  | `commands` | The selected commands only: every command of the group, or the one command |
+  | `api_codes`, `token_codes`, `local_codes` | Filtered by meaning, per catalogue, not by code string: an entry is kept only when a selected command can produce that catalogue's meaning of the code ([Command codes](#command-codes), Meanings), plus the `failure_codes` of a kept `api_codes` entry. A code with several meanings can therefore keep one entry and lose another; for example the local `NOT_FOUND` stays only when a selected command has a tag argument. (FR-CLI-010, FR-CLI-011; P, 2026-12-09) |
+  | `field_codes` | The entries whose code is in the `field_codes` of a selected command; absent when none |
+  | `shapes` | The `output` shapes of the selected commands and every shape they name, transitively |
+  | `conventions` | `invocation`, `stdout`, `stderr`, `codes`: always (its text: a command's `codes` lists every code it can produce, and the catalogues give each code's meaning, status and exit code). `groups`: a selected command has a non-empty `groups`. `pagination`: a selected command outputs a `Page<…>` or takes `--after`. `patch`: a selected command is an `update` verb. `text_files`: a selected command takes a `--<field>-file` argument. `dates`: a selected command takes an argument of format `DATE`, `DATETIME` or `DATETIME_MS`, or a kept shape has a `date` or `datetime` member. `users`: a selected command takes `--user`, or a kept shape names `User`. `tags`: a selected command takes a tag argument (C17). `credentials`: a selected command has scope `api` |
+
+  Without arguments the whole document is printed, as before.
+- Conventions changed on 2026-12-08 (P): `stderr` states the [Failure object](#failure-object) (`exit` always, `status` only from a WEB API response); `users` states that `--user` of `member add`, `set-role` and `remove` takes an `id` or an `email`; new `tags`: a tag argument takes the tag `id` (digits only) or its written form, `name` or `name::value`, exact, resolved by the CLI (C17). Tag arguments have the type `TAG` in `planner schema`.
+- Own codes added on 2026-12-08 (P): `user photo` declares `IDN_NO_PHOTO`; `member add`, `member set-role` and `member remove` declare `ACC_USER_AMBIGUOUS`; `local_codes` gains `NOT_FOUND` (exit 5), which every command with a tag argument lists (trait `tag`, [Command codes](#command-codes)). `api_codes` gives `CLS_OPEN_CHILDREN` the requirement BR-CLS-001 and `CLS_BLOCKED_BY_OPEN_ISSUE` BR-CLS-002, as the server sends ([web-api.md](web-api.md#business-rule-codes)).
 - `planner schema` prints one JSON document: for each command, its path (`["wi","create"]`), purpose, arguments (name, type, required, default, allowed values, repeatable), the output shape, and the problem `code` values it can return ([web-api.md](web-api.md#business-rule-codes)). It needs no server and no credentials. It is generated from the clap definition [S32] plus a static table of codes, so it cannot drift from the parser. (Generation method: B.)
+- Per-verb codes and shapes added by rmp #206 (P): `wi list` lists `VALIDATION_FAILED` with the field code `MALFORMED` for its filters (withdrawn on 2026-12-09: C15 refuses those values locally; `wi list` now declares `VALIDATION_FAILED` with `OUT_OF_RANGE` for `--after`, [Local validation](#local-validation)); `sprint assign` and `sprint unassign` declare `SPR_BULK_REFUSED`, `release assign` and `release unassign` `REL_BULK_REFUSED`, each with output shape `BulkAssignment` (`{"changed", "unchanged"}`) and the `failures` codes of [web-api.md](web-api.md#bulk-assignment) in `api_codes`; `board move` declares `KBN_SOURCE_AMBIGUOUS` and `KBN_CARD_NOT_ON_BOARD` besides its closing-rule codes, output shape `WorkItemDetail` instead of `{}`; `audit list` keeps `Page<AuditEntry>`, whose shape gains `changes`; `board list` keeps `Page<Board>`, whose `BoardColumn` shape carries the whole `Tag` (W13). The value name `DATETIME_MS` of `wi create` and `wi update --starteddt` has the format `YYYY-MM-DDTHH:MM:SS[.sss]Z` in `planner schema` (`format_of`); `DATETIME` keeps `YYYY-MM-DDTHH:MM:SSZ`.
+- Code catalogues of `planner schema` (U, 2026-12-04): `api_codes` (server problem codes); `token_codes`, separate, one entry per token-endpoint refusal of [web-api.md](web-api.md#token-endpoint) with `code`, `error`, `status` 400, `exit` (3 for `invalid_grant` and `invalid_client`, 2 for `invalid_request`), `requirement` and `meaning`; `local_codes`. The refusals any command using the stored `login` token can meet on a refresh (`REFRESH_INVALID`, `REFRESH_REUSED`, `REFRESH_EXPIRED`, `TOKEN_REVOKED`, `DEVICE_MISMATCH`) come from the trait `api` ([Command codes](#command-codes)); the document has no `common_codes` member (C21). Of the login-only local codes (`LOGIN_*`), `auth login` declares all seven, `auth setup-token` all but `LOGIN_SUPERSEDED` and `LOGIN_NOT_PENDING`; both also declare the code-exchange refusals (`INVALID_REQUEST`, `AUTH_CLIENT_INVALID`, `AUTH_CODE_INVALID`, `AUTH_CODE_EXPIRED`, `AUTH_PKCE_MISMATCH`, `IDN_DEACTIVATED`).
+- Help content and usage failures: [below](#help-content).
+
+### Command codes
+
+C21, FR-CLI-010, FR-CLI-011. Each command entry of `planner schema` carries `codes`, every problem `code` the command can produce, and `field_codes`, every `errors[].code` its `VALIDATION_FAILED` can carry; each list holds a code once, in code order. A code with several meanings is listed once in `codes`; each catalogue describes its own meaning ([Meanings](#meanings)). The command entry no longer carries `common_codes`, and the document has no `common_codes` member. (P, 2026-12-09)
+
+`codes` = the command's own codes (its `Meta`: the business codes of its operation, `VALIDATION_FAILED` and its field codes when it sends fields the server validates, and any other code specific to it) ∪ the codes of each trait it has:
+
+| Trait | Commands | `codes` added | `field_codes` added |
+|-------|----------|---------------|---------------------|
+| every command | all | `USAGE` | — |
+| `config` | all except `schema` | `CONFIG_UNREADABLE`, `CONFIG_PERMISSIONS`, `IO_ERROR` | — |
+| `api` | every command that sends an `/api/v1` request, except those of `auth` | local `SERVER_URL_MISSING`, `INSECURE_URL`, `NETWORK`, `TOKEN_MISSING`, `TOKEN_INVALID`, `DEVICE_ID_MISSING`, `DEVICE_ID_INVALID`; refresh (token endpoint) `REFRESH_INVALID`, `REFRESH_REUSED`, `REFRESH_EXPIRED`, `TOKEN_REVOKED`, `DEVICE_MISMATCH`; server `INVALID_REQUEST`, `TOKEN_INVALID`, `TOKEN_EXPIRED`, `TOKEN_REVOKED`, `DEVICE_MISMATCH`, `HTTPS_REQUIRED`, `FORBIDDEN`, `RATE_LIMITED`, `PROCESSING_TIMEOUT`, `POOL_EXHAUSTED`, `INTERNAL`. `TOKEN_INVALID` thus has a local and a server meaning, `TOKEN_REVOKED` and `DEVICE_MISMATCH` a server and a token-endpoint meaning. The token endpoint's `INVALID_REQUEST` is not added: a refresh, built by the CLI, never meets it; only `auth login` and `auth setup-token` declare it | — |
+| `project` | takes `--project` | `NOT_FOUND` | — |
+| `body` | sends a request with a body | `PAYLOAD_TOO_LARGE`, `REQUEST_TIMEOUT` | — |
+| `write` | sends a request other than `GET` | `RETRY_EXHAUSTED` | — |
+| `paged` | takes `--after`, `--limit` or `--order` | none: `--limit` and `--order` are checked locally; the cursor refusals the server can still return are own codes of the commands concerned ([Local validation](#local-validation)) | — |
+| `tag` | has a tag argument (C17) | `NOT_FOUND` (local) | — |
+
+- The traits of a command are derived from its clap definition (`--project`, paging and tag arguments) and from its `Meta` (`api`, `body`, `write`), so they cannot drift from the parser; a test checks every command's traits against the requests it sends.
+- The commands of `auth` declare their complete lists as own codes: their credential handling differs ([Login](#login)); for example `auth status` turns credential refusals into its exit-0 output.
+- `schema` lists `USAGE` only; `device-id show` `USAGE` and the `config` codes; `config set-server` also `INSECURE_URL`.
+- The document-level catalogues of the whole document hold every code that at least one command can produce, and no other: `field_codes` has no `NOT_A_PERMUTATION`, which no command can produce (`board create` and `board update` send a tag list whose repeats the server refuses as `KBN_DUPLICATE_COLUMN` before it orders the columns, so the order is always a permutation). A filtered document holds those of its commands ([above](#help-and-schema)). (P, 2026-12-09)
+- `planner --version` prints `{"version": "<semver>"}` on stdout and exits 0: every output of the CLI is JSON (C4). `--help` alone stays text. (U, 2026-12-04, rmp #133)
+
+### Local validation
+
+FR-CLI-011 (P, 2026-12-09). A command's `codes` and `field_codes` exclude every code that the CLI's own parsing makes unreachable: a server refusal of a value that the command's parser never sends is not a code the command can produce. A field code is listed only when some value the command accepts can reach the server and be refused with it.
+
+| Argument | Local check (else `USAGE`, exit 2) | Server field refusal | Listed |
+|----------|------------------------------------|----------------------|--------|
+| `--limit` | whole number 1 to 200 | `limit` `OUT_OF_RANGE` | no |
+| `--order` | clap value enum `asc`, `desc` | `order` `MALFORMED` | no |
+| `--after`, id list of a 16-bit id type (Sprint, Release, board, tag) | unsigned 32-bit integer | none: a value above 65,535 is 400 `INVALID_REQUEST` (trait `api`), refused by the presentation layer (`planner-web` `api/extract.rs`, `Api::after`) | no |
+| `--after`, id list of a full 32-bit id type (comment, audit entry) | unsigned 32-bit integer | none | no |
+| `--after`, id list of a `MEDIUMINT` id type: `wi list`, `board cards` (Work Item), `member list` (role) | unsigned 32-bit integer | `after` `OUT_OF_RANGE` above 16,777,215, the id type's maximum (`planner-business` `internal/input.rs`, `page_request`) | yes: own codes `VALIDATION_FAILED`, field code `OUT_OF_RANGE` |
+| `--after` of `project list` | none (text) | `after` `MALFORMED` ([web-api.md](web-api.md#project-listing)) | yes: own codes `VALIDATION_FAILED`, field code `MALFORMED` |
+| `wi list --kind`, `--state` | clap value enums (C15) | `kind`, `state` `MALFORMED` | no |
+| `board move --place`, `--anchor` | clap value enum; each requires the other | `place` `MALFORMED`; `anchor`, `place` `REQUIRED` | no |
+
+Each command's own `field_codes` follow the same rule, so a command with no reachable field refusal lists no `VALIDATION_FAILED`. Supersedes the `paged` trait of 2026-12-09 (`OUT_OF_RANGE`, `MALFORMED` for every paged command) and the `wi list` `MALFORMED` of rmp #206.
+
+The same rule governs what the `field_codes` catalogue and the conventions document: the CLI documents no field-error meaning that no command can produce. Removed from the CLI's documents, kept in [web-api.md](web-api.md#field-error-codes) for the server: `NOT_SETTABLE` (no command sends `releaseddt` on a Release create or update, [Command map](#command-map) `release update`); the `REQUIRED` meaning on `wiids` (`--wi` of `sprint`/`release` `assign`/`unassign` requires at least one value); the `errors[]` member `value`, which only the server's `kind` refusal of FR-VIEW-030 carries and C15 makes unreachable; `NOT_A_PERMUTATION` ([above](#command-codes)). (Coordinator, 2026-12-09)
+
+### Meanings
+
+FR-CLI-011 (P, 2026-12-09). A command's codes are assembled per meaning, each with the catalogue that describes it: an own code is the token endpoint's for the commands of `auth`, otherwise the server's, otherwise local (`config set-server` `INSECURE_URL`); the codes of the traits `every command`, `config` and `tag` are local; those of `project`, `body` and `write` are server problems; those of `api` take each meaning the [api row](#command-codes) gives. `codes` lists each code once; a catalogue entry is kept in a filtered document only for a meaning so produced ([Help and schema](#help-and-schema)).
+
+### Field names in refusals
+
+The `field` of an `errors` entry, and the members of the other refusals, are the WEB API's names ([web-api.md](web-api.md#errors)); the CLI passes them through unchanged ([Output](#output)) and never renames them to option names. Where an option's name differs from the API field it sends, the option's `--help` line states the field name, so an agent can map a refusal back to its argument. (P, 2026-12-09)
+
+| Option | API field |
+|--------|-----------|
+| `board move --wi`, `board reorder --wi` | `wiid` |
+| `sprint assign`, `sprint unassign`, `release assign`, `release unassign` `--wi` | `wiids` |
+| `board create --column-tag`, `board update --column-tag` | `tags` |
+| `--<field>-file` (`--desc-file`, `--text-file`) | `<field>` |
+
+Every other option that sends a body member or a query parameter has the API field's name (`--parent` → `parent`, `--title` → `title`, `--from` → `from`, …).
 
 ## Output
 
 | Stream | Content | By |
 |--------|---------|----|
-| stdout | On success, exactly one JSON value: the API response body, unchanged. | U (stream: B) |
-| stderr | On failure, exactly one JSON object: the problem details from the server, unchanged, or for local failures an object of the same shape with a CLI `code` (`USAGE`, `NETWORK`, `CONFIG_UNREADABLE`, `CONFIG_PERMISSIONS`, `IO_ERROR`, `INSECURE_URL`). | U (stream: B; local codes: B) |
+| stdout | On success, exactly one JSON value: the API response body, unchanged; on a 204 with no body ([web-api.md](web-api.md#decisions) W8), `{}`. | U (stream: B; 204: U, 2026-12-02) |
+| stderr | On failure, exactly one JSON object, the [failure object](#failure-object): the problem details from the server, unchanged except the `detail` of an authentication failure ([Authentication hints](#authentication-hints)) or of FR-CLI-019 ([User arguments](#user-arguments)), with `status` and `exit` set; a [synthesized problem](#non-problem-failure-responses) when a failure response's body is not one; or, for a local failure, a local problem. One exception: `auth login` and `auth setup-token` first write one line `{"event": "login_url", "url": …, "browser_opened": true\|false}` ([Login](#login)), before their result or failure; a failure then adds its problem as a second line. | U (stream: B; `login_url` line: U, 2026-12-04) |
 
-Date-times are printed as the API returns them, in UTC with `Z` (FR-PLT-007).
+A reader that closes the stdout pipe (`planner … | head -1`) is not a failure: the rest of the output is dropped, nothing is written to stderr, and the process exits with the command's own exit code (U, 2026-12-04).
+
+### Failure object
+
+C16, FR-CLI-013. `exit` (integer) is the process exit code ([Exit codes](#exit-codes)) and is always present. `status` (integer) is the HTTP status of the WEB API response that caused the failure, and is present only then. (FR-CLI-013: U, 2026-12-08; names: coordinator, 2026-12-08)
+
+| Failure | Members |
+|---------|---------|
+| Response whose body is a JSON object (a problem) | The body's members, in their order; `detail` replaced only as [Authentication hints](#authentication-hints) and [User arguments](#user-arguments) state; `status` set to the response's HTTP status; `exit` appended |
+| Token endpoint refusal | As [Token endpoint failures](#token-endpoint-failures), then `exit` |
+| Response whose body is not a problem | As [Non-problem failure responses](#non-problem-failure-responses), then `exit` |
+| Local failure: no WEB API response caused it (usage, configuration, connection failure or timeout, login steps, a tag written form that matches no tag) | Local problem `{"title", "detail", "code", "exit"}`, in this order; no `status` |
+
+Reversed: the decision of 2026-12-04 (U, rmp #133) that a local problem carries `status` holding the exit code. Why: agents read `status` as an HTTP status, and its two meanings confused them; FR-CLI-013 now forbids an HTTP status without a WEB API response. Rejected: keeping `status` as the exit code for local failures (two meanings of one member); an HTTP-like status for local failures (it reports a response that never happened).
+
+| Local `code` | Exit | By |
+|--------------|------|----|
+| `USAGE` | 2 | B |
+| `INSECURE_URL` | 2 | B |
+| `TOKEN_MISSING` | 3 | U (2026-12-04, rmp #132); `detail` names `planner auth login` (FR-AUTH-063) |
+| `TOKEN_INVALID` | 3 | U (2026-12-04): `PLANNER_TOKEN` is not `plnr_st_` followed by exactly 43 characters of `[A-Za-z0-9_-]` (FR-AUTH-045) |
+| `DEVICE_ID_MISSING` | 8 | U (2026-12-04): `PLANNER_TOKEN` set without `PLANNER_DEVICE_ID` |
+| `DEVICE_ID_INVALID` | 8 | U (2026-12-04): `PLANNER_DEVICE_ID` does not match `[A-Za-z0-9]{24}` (FR-AUTH-013). `detail`: `PLANNER_DEVICE_ID does not match [A-Za-z0-9]{24}.`, a space, then the setup-token fix sentence of [Authentication hints](#authentication-hints) (P, 2026-12-09) |
+| `LOGIN_REFUSED` | 3 | P: the user refused on the consent page (FR-AUTH-035) |
+| `LOGIN_TIMEOUT` | 3 | P: 10 minutes passed (FR-AUTH-066) |
+| `LOGIN_SUPERSEDED` | 3 | P: another `auth login` replaced the pending login while this one waited |
+| `LOGIN_REQUEST_INVALID` | 2 | P: the server answered the authorization request with an `error` other than `access_denied` |
+| `LOGIN_CODE_MALFORMED` | 2 | P: a pasted or `--code` value that is not `<code>#<state>` |
+| `LOGIN_STATE_MISMATCH` | 2 | P: its `state` is not the pending login's (FR-AUTH-056) |
+| `LOGIN_NOT_PENDING` | 2 | P: `--code` with no pending login, or one older than 10 minutes (FR-AUTH-055, FR-AUTH-066) |
+| `NETWORK` | 7 | B; also a server certificate that cannot be verified ([Server certificate failures](#server-certificate-failures), FR-CLI-021) |
+| `CONFIG_UNREADABLE` | 8 | B |
+| `CONFIG_PERMISSIONS` | 8 | B |
+| `IO_ERROR` | 8 | B |
+| `SERVER_URL_MISSING` | 8 | U (2026-12-04, rmp #129) |
+| `NOT_FOUND` | 5 | P, 2026-12-08: a tag written form that matches no tag of the project (FR-CLI-015, [Tag arguments](#tag-arguments)) |
+
+`TOKEN_MISSING`, `TOKEN_INVALID` and `NOT_FOUND` are also server codes ([web-api.md](web-api.md#status-mapping)); the CLI uses the same codes, and a local one carries no `status` (C16). When they occur: [Configuration and credentials](#configuration-and-credentials).
+
+### Server certificate failures
+
+C22, FR-CLI-021. (P, 2026-12-09)
+
+| Aspect | Rule |
+|--------|------|
+| Detection | A request fails with a `reqwest::Error`. The CLI walks its `std::error::Error::source()` chain; at each error it checks `downcast_ref::<rustls::Error>()` and, for a `std::io::Error`, also `get_ref()` downcast to `rustls::Error`, because `io::Error::source()` returns the source of the wrapped error, not the wrapped error itself [S162]. A `rustls::Error::InvalidCertificate(_)` found anywhere in the chain is this failure. |
+| Why that variant | `tokio-rustls` 0.26.6 wraps the handshake's `rustls::Error` in `io::Error::new(InvalidData, …)`; `rustls` 0.23.46 reports a rejected server certificate as `InvalidCertificate`, an untrusted root as `InvalidCertificate(CertificateError::UnknownIssuer)`, and `rustls-platform-verifier` 0.7.1 returns its verifier's errors as `InvalidCertificate` [S160]. `rustls::Error` is `#[non_exhaustive]` [S160]; every other variant stays an ordinary `NETWORK` failure. |
+| Output | Local failure ([Failure object](#failure-object)): code `NETWORK`, exit 7, no `status`; `detail`: `The server certificate could not be verified; to trust a certificate issued by a private certificate authority, see Private CA in planner --help.` |
+| Scope | Every request: `/api/v1`, the token endpoint (refresh, code exchange) and `auth logout`, whose result stays `{"revoked": false}` ([`auth logout`](#auth-logout)). |
+| Rejected | Matching the error's text, which no crate documents as stable. |
+
+### Token endpoint failures
+
+A refusal of `POST /api/v1/oauth/token` is an RFC 6749 error body, not a problem ([web-api.md](web-api.md#token-endpoint), W9). The CLI writes on stderr a problem built from it with exactly the members `title` (the reason phrase of the HTTP status), `status` (the HTTP status), `detail`, `code` (the body's `code`, else its `error`), `requirement` (omitted when the body has none) and `exit` (C16); the body's `request_id` is not copied. `detail`: for `invalid_grant`, the hint of [Authentication hints](#authentication-hints); otherwise `error_description`, else `The token endpoint refused the request.` Exit: 3 for `invalid_grant` and `invalid_client`, 2 for `invalid_request` and `unsupported_grant_type`, otherwise from the HTTP status. A response that is neither a 200 token response nor a 4xx RFC 6749 body (403 `HTTPS_REQUIRED`, 429, 5xx) is printed as any API failure. (U, 2026-12-04)
+
+### Authentication hints
+
+C14. On every 401 whose body is a JSON object, whatever its `code`, on a refused refresh (`invalid_grant`), and on `TOKEN_MISSING`, the CLI replaces `detail` with one sentence naming the command to run, chosen by the credential it sent: the stored `login` token → `planner auth login` (FR-AUTH-063, FR-AUTH-069); `PLANNER_TOKEN` → `planner auth setup-token` (FR-AUTH-068, FR-AUTH-069). `TOKEN_MISSING`, raised with no credential, names `planner auth login`. One exception: a setup token refused with 401 `DEVICE_MISMATCH` (its `DEVICE-ID` is not the token's, FR-AUTH-011) gets two sentences, ``The setup token in PLANNER_TOKEN is bound to another DEVICE-ID than the one in PLANNER_DEVICE_ID. Set PLANNER_DEVICE_ID to the device_id that `planner auth setup-token` printed with this token, or run `planner auth setup-token` for a new token.``; the second is the setup-token fix sentence, which also ends the `DEVICE_ID_INVALID` detail ([Output](#failure-object)) (P, 2026-12-09). Every other member is unchanged. The CLI never starts a login on its own (FR-AUTH-063). (U, 2026-12-04)
+
+### Non-problem failure responses
+
+A non-2xx response whose body is not a problem object (for example an HTML page from a proxy) is replaced on stderr by a synthesized problem: `title` the reason phrase of the HTTP status, `status` the HTTP status, `detail`, `code` `NETWORK`, `exit` (C16); the exit code follows the HTTP status ([Exit codes](#exit-codes)). Rejected: a new `UPSTREAM_ERROR` code. (U, 2026-12-04, rmp #132)
+
+Date-times are printed as the API returns them, in UTC with `Z` (FR-PLT-007): `starteddt`, `closeddt` and audit `createddt` with three fractional digits, every other date-time in whole seconds (W15, FR-PLT-009). Output is passed through unchanged, the new members included: the `changes` of audit entries, the `columns` of a board list, the `WorkItemDetail` of `board move`, the `{"changed", "unchanged"}` of a bulk assignment, and, on stderr, the extension members of a refusal ([web-api.md](web-api.md#errors): `failures`, `columns`, since 2026-12-08 `child_kind`, `allowed_parent_kinds`, `open_children`, `blocking_issues`, `matching_users`, and since 2026-12-09 `closed_sprint`, `released_release`, `assigned_items`, `current_role`) ([Output](#output)). (P, rmp #206; 2026-12-08 and 2026-12-09 members: P)
 
 ## Exit codes
 
 | Code | Meaning | From |
 |------|---------|------|
 | 0 | Success | 2xx |
-| 2 | Usage: invalid arguments, or the server refused the input | parse error; 400, 422 |
-| 3 | Authentication | 401; no token configured |
+| 2 | Usage: invalid arguments, or the server refused the input | parse error; server URL that does not parse; 400, 413, 422, any other 4xx |
+| 3 | Authentication | 401; no token configured; token endpoint `invalid_grant` or `invalid_client`; login refused, timed out or superseded |
 | 4 | Permission | 403 |
-| 5 | Not found | 404 |
+| 5 | Not found | 404 (`IDN_NO_PHOTO` included, FR-IDN-032); a tag written form that matches no tag, local (FR-CLI-015) |
 | 6 | Business rule or conflict | 409 |
-| 7 | Network or server | connection failure, timeout, 429, 5xx |
-| 8 | Local failure: configuration unreadable or invalid, file permissions too open or not settable, local I/O error | CLI |
+| 7 | Network or server | connection failure, timeout, 408, 429, 5xx (including 503), 1xx, 3xx, any other status |
+| 8 | Local failure: configuration unreadable or invalid, no server URL configured, file permissions too open or not settable, local I/O error | CLI |
 
-Mapping of 400/422 to 2 and of 429 to 7: B. Exit code 8: U. A non-`https`, non-loopback server URL is a usage error (2, `INSECURE_URL`) (B).
+Mapping of 400/422 to 2 and of 429 to 7: B. Mapping of 413 to 2 and of 408 and 503 to 7: U (2026-12-01). Exit code 8: U. A non-`https`, non-loopback server URL is a usage error (2, `INSECURE_URL`) (B). Statuses the table does not name: any other 4xx → 2; 1xx, 3xx and any other status → 7 (U, 2026-12-04, rmp #132). A 3xx reaches this mapping because the CLI follows no redirect ([Configuration and credentials](#configuration-and-credentials), Transport).
+
+## Argument designators
+
+### Tag arguments
+
+C17, FR-CLI-014, FR-CLI-015. (P, 2026-12-08)
+
+| Aspect | Rule |
+|--------|------|
+| Arguments | `wi tag --tag`, `wi untag --tag`, `tag show <TAG>`, `tag update <TAG>`, `tag delete <TAG>`, `board create --column-tag`, `board update --column-tag` (repeatable, order kept) |
+| Value | Only the digits `0`–`9`: a tag `id`; one that does not fit an unsigned 16-bit integer (the tag id type) is `USAGE`, exit 2, as today. Any other value: a written form. FR-TAG-012 keeps `::` out of `name` and `value`, so the written form of each tag is unique (BR-TAG-002). |
+| Resolution | Only when the invocation has a written form. Before the command's own request, the CLI reads `GET /api/v1/projects/{p}/tags?limit=200`, then each following page (`after` = `next`), until every written form of the invocation has matched or `next` is `null`. A listed tag's written form is `name` when `value` is `null`, else `name::value`; it matches when it equals the argument exactly. The command is then sent with the ids. |
+| No match | Local failure, code `NOT_FOUND`, exit 5, no `status` (C16: no WEB API response caused it); `detail`: `No tag of project <p> is written <values>; run planner tag list --project <p> for the valid tags.`, `<values>` being every unmatched written form in argument order, comma-separated. The command's request is not sent. |
+| Lookup refused | A non-2xx response to the listing (for example 404 for the project) is reported as that response ([Failure object](#failure-object)); the command's request is not sent. |
+| Cost | ⌈tags / 200⌉ extra requests at most, stopping at the page of the last match. |
+| Race | A tag renamed or deleted between the listing and the command: the command acts on, or is refused for, the resolved `id`. |
+| Rejected | Server-side resolution: it would change three API resources and the board body for a convenience FR-CLI-014 gives the CLI only. |
+
+### User arguments
+
+C18, FR-CLI-018…020. `--user` of `member add`, `member set-role` and `member remove`.
+
+| Value | Sent |
+|-------|------|
+| Only the digits `0`–`9` | The user `id`: JSON number in the `POST` body, path segment as is. One that does not fit an unsigned 32-bit integer: `USAGE`, exit 2, before any request. |
+| Any other non-empty value | The `email`: JSON string in the `POST` body; path segment with every byte outside the RFC 3986 unreserved set (`A–Z a–z 0–9 - . _ ~`) percent-encoded. The server resolves it ([web-api.md](web-api.md#member-designation)). |
+
+On a 404 whose `requirement` is FR-CLI-019, the CLI replaces `detail` with `'<v>' is not a user id (a user id is digits only) and no active user has it as e-mail address; designate the user by user id or e-mail address: run planner member search --project <p> --q <text> to find the user id.`, `<v>` being the `--user` value as given (FR-CLI-019; as C14, the server does not name CLI commands; the value need not look like an e-mail address, so the text states both readings) (P, 2026-12-09). An empty `--user` is a local `USAGE` failure, exit 2, before any request: it can be neither a user `id` nor any user's `email` (FR-CLI-018) (P, 2026-12-09). `ACC_USER_AMBIGUOUS` (exit 6) and its `matching_users` are passed unchanged (FR-CLI-020). Every other user argument and option takes the user `id` only (FR-IDN-026). (P, 2026-12-08)
+
+## Help content
+
+C19, FR-CLI-016, FR-CLI-017. clap `after_help` text, plain, no colour (C7). (P, 2026-12-08)
+
+| Help | Content |
+|------|---------|
+| `planner --help` | The present lines (`planner schema`, `planner auth login`), then four labelled blocks. **Exit codes**: one line per row of [Exit codes](#exit-codes), code and meaning. **Environment**: one line per variable the CLI reads and its effect: `PLANNER_SERVER_URL`, `PLANNER_TOKEN`, `PLANNER_DEVICE_ID` ([Configuration and credentials](#configuration-and-credentials), Overrides); `SSL_CERT_FILE`, `SSL_CERT_DIR` (server certificate roots [S150]); `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` and their lower-case forms (proxies, read by `reqwest` by default [S159]); `XDG_CONFIG_HOME`, `HOME` (configuration directory [S45, S54]); `DISPLAY`, `WAYLAND_DISPLAY`, `SSH_CONNECTION`, `SSH_TTY` (whether `auth login` opens a browser, [Browser opening](#browser-opening)). **Files**: `config.toml` in `$XDG_CONFIG_HOME/planner`, else `$HOME/.config/planner`, holding the server URL, the `DEVICE-ID` and the `login` token, owner-only; `config.lock` beside it. **Private CA**: the sentence below. |
+| `planner config set-server --help`, `planner auth login --help` | The sentence below. |
+
+Private CA sentence: `To trust a server certificate issued by a private certificate authority, set SSL_CERT_FILE to a PEM file holding that authority's certificate (or SSL_CERT_DIR to a directory of them); while either is set, the system certificate store is not used.` Source: [S150], [Configuration and credentials](#configuration-and-credentials) (Server certificate).
+
+## Usage failures
+
+C20, NFR-USE-003. A `USAGE` failure's `detail` (P, 2026-12-08):
+
+1. clap's sentence, as kept today ([Output](#output); `usage_detail`), or, for a group given without a subcommand, `a subcommand is required`. clap's tip "to pass '…' as a value, use '-- …'" [S161] is dropped from every usage failure: every value of the CLI belongs to an argument (P, 2026-12-09). Every numeric argument, positional or option (ids, `--after`, `--limit`), accepts a leading `-` as part of its value (clap `allow_negative_numbers`), so a negative value reaches the argument's own parser and fails with its range message (for example `expected a Work Item id: a whole number from 0 to 4294967295; …`) instead of clap's "unexpected argument" (`planner-cli` `lib.rs`, `negative_numbers_are_values`; P, 2026-12-09).
+2. For a command group that does not exist: `; valid command groups: <names>`. For a subcommand that does not exist in a valid group: `; valid subcommands of <group>: <names>`. Names comma-separated, in definition order, clap's `help` excluded. The same applies to the arguments of `planner schema` ([Help and schema](#help-and-schema)).
+3. A positional argument given as an option (`ErrorKind::UnknownArgument` whose `ContextKind::InvalidArg` [S161], without its leading `--` and any `=value`, equals an alias of a positional argument of the command named): the clap sentence of item 1 is replaced by `<NAME> is a positional argument, not an option; run: <correct form>`. Aliases, lower case with `-` for `_`: the argument's id and its value name (`issue-id` for `issue_id`, `user` for `USER`); each of these without a trailing `-id` (`issue`); for the first positional argument of a command, which designates the group's entity, also the group name and the group name followed by `-id` (`--sprint 9` and `--sprint-id 9` for `planner sprint close <ID>`, `--wi 5` for `planner wi show <ID>`). Only an option the command does not have is tested, so an alias never hides a real option (`planner-cli` `output.rs`, `positional_aliases`; aliases: P, 2026-12-09). `<correct form>`: `planner <group> <subcommand>`, then the positional arguments in their order, the misplaced one holding its value (the token after the option, or the text after `=`; `<NAME>` when there is none), then the other arguments as given. Example: `planner user show --user 35` → `<USER> is a positional argument, not an option; run: planner user show 35; see planner user show --help`. The positional argument of `user show` and `user photo` is named `user` (value name `USER`), the name of the option `--user` of the membership verbs. (P, 2026-12-09)
+4. `; see <help>`, `<help>` being `planner <group> <subcommand> --help` when the leading non-option arguments name a valid command, `planner <group> --help` when they name a valid group but no valid subcommand of it, and `planner --help` otherwise.
 
 ## Configuration and credentials
 
 | Item | Rule | By |
 |------|------|----|
 | File | `config.toml` in `ProjectDirs::config_dir()` [S54]: Linux `$XDG_CONFIG_HOME/planner` or `$HOME/.config/planner` [S45]; macOS `$HOME/Library/Application Support/<project path>`; Windows `{FOLDERID_RoamingAppData}\<project path>\config` (`%APPDATA%`). If no home directory can be determined (`from` returns `None` [S54]), the CLI exits with 8. | Per-platform location: U. Format: B. Crate: B |
-| Protection | Linux and macOS: directory mode 0700, file mode 0600; the CLI refuses to read a token from a file readable by group or others. Windows: the CLI sets on the directory and the file a protected DACL (inheritance off) whose only entry grants the current user access, using `windows-sys` 0.61.2 (`SetEntriesInAclW`, `SetNamedSecurityInfoW` with `SE_FILE_OBJECT`, `GetNamedSecurityInfoW`) [S59]; it refuses to read a token from a file whose DACL grants access to anyone else. Refusal on any platform: exit 8, `CONFIG_PERMISSIONS`. | U (Unix modes, Windows ACL rule); crate: B |
-| Contents | `server_url`, `device_id`, `token`. | U |
-| `DEVICE-ID` | 24 characters from `[A-Za-z0-9]`, drawn with the operating system's CSPRNG (FR-AUTH-013), generated when the CLI runs and finds none, and written to the file (FR-AUTH-012); an existing value is reused (FR-AUTH-021). Never `GUI` (FR-AUTH-016; the pattern excludes it). | U |
-| Overrides | `PLANNER_TOKEN` replaces `token`; `PLANNER_SERVER_URL` replaces `server_url`. The `DEVICE-ID` has no override. | U |
-| Transport | Every request sends `Authorization: Bearer` and `X-Device-Id` ([security.md](security.md#cli-tokens)). The server URL MUST be `https`, except that `http` is accepted when the host is `127.0.0.1`, `::1` or `localhost`. | U |
-| Secrets | The token never appears in output, errors or `planner schema`. | B |
+| Protection | Linux and macOS: directory mode 0700, file mode 0600; the CLI refuses to read credentials from a file readable by group or others. Windows (unsupported, C10): the CLI sets on the directory and the file a protected DACL (inheritance off) whose only entry grants the current user access, using `windows-sys` 0.61.2 (`SetEntriesInAclW`, `SetNamedSecurityInfoW` with `SE_FILE_OBJECT`, `GetNamedSecurityInfoW`) [S59]; it refuses to read credentials from a file whose DACL grants access to anyone else. Refusal on any platform: exit 8, `CONFIG_PERMISSIONS`. The same rules apply to `config.lock`. | U (Unix modes, Windows ACL rule); crate: B |
+| Contents | `server_url`, `device_id`; the `login` token: `access_token`, `access_expires`, `refresh_token`, `refresh_expires` (RFC 3339 UTC, from the token endpoint's `access_expiresdt` and `expiresdt`); the table `pending_login`: `state`, `code_verifier`, `created`; `completed_state` ([Login](#login)). macOS (future scope, C13): the four credential keys live in the Keychain instead ([below](#credential-storage-and-refresh)). Written in this order, absent keys omitted: `server_url`, `device_id`, `access_token`, `access_expires`, `refresh_token`, `refresh_expires`, `completed_state`, then the table `[pending_login]` (`state`, `code_verifier`, `created`), last because a TOML table follows the plain keys. Any other key makes the file invalid (exit 8, `CONFIG_UNREADABLE`), except a legacy `token` key, from before the CLI login, which is accepted, ignored and removed at the next write: central migration 2 revoked every such token ([database-schema.md](database-schema.md#central-migration-2-cli_login)). | U (keys and order: 2026-12-04) |
+| `DEVICE-ID` | 24 characters from `[A-Za-z0-9]`, drawn with the operating system's CSPRNG (FR-AUTH-013), generated when the CLI runs and finds none, and written to the file (FR-AUTH-012); an existing value is reused (FR-AUTH-021). Never `GUI` (FR-AUTH-016; the pattern excludes it). The `DEVICE-ID` generated for a setup token follows the same rule and is never written (FR-AUTH-058). | U |
+| Overrides | `PLANNER_SERVER_URL` replaces `server_url`. `PLANNER_TOKEN`, when set and non-empty, supplies a setup token; `PLANNER_DEVICE_ID` then supplies its `DEVICE-ID`, sent in place of `device_id` (FR-AUTH-014, FR-AUTH-061). `PLANNER_DEVICE_ID` applies only together with `PLANNER_TOKEN` and is ignored otherwise: it is the one exception to "the `DEVICE-ID` has no override". With `PLANNER_TOKEN` set, the stored `login` token is ignored and never refreshed (FR-AUTH-061). Checks, in this order: `PLANNER_DEVICE_ID` absent → `DEVICE_ID_MISSING`; not `[A-Za-z0-9]{24}` → `DEVICE_ID_INVALID`; only then `PLANNER_TOKEN` not `plnr_st_` + 43 characters of `[A-Za-z0-9_-]` → `TOKEN_INVALID` ([Output](#output); order and format: U, 2026-12-04). | U (2026-12-04) |
+| Missing values | No usable credential (neither `PLANNER_TOKEN` nor a stored `refresh_token`): exit 3, `TOKEN_MISSING`, except `auth status` ([Login](#login)). No server URL in the file and no `PLANNER_SERVER_URL`: exit 8, `SERVER_URL_MISSING`. Rejected: `CONFIG_UNREADABLE` for a missing server URL. | U (2026-12-04, rmp #129, #132) |
+| Transport | Every request sends `X-Device-Id` and, except the token endpoint, `Authorization: Bearer` ([security.md](security.md#request-authentication)). The server URL MUST be `https`, except that `http` is accepted when the host is `127.0.0.1`, `::1` or `localhost`. A server URL that fails this scheme and host policy: exit 2, `INSECURE_URL`; one that is not a URL at all: exit 2, `USAGE`. Rejected: `CONFIG_UNREADABLE` for either. | U (URL refusals: U, 2026-12-04, rmp #132) |
+| Redirects | Not followed: `reqwest` `redirect::Policy::none()` ("does not follow any redirect" [S133]; the default follows up to 10 [S133]). A redirect is never part of `/api/v1`, and following one could carry the token to another origin. A 3xx is a failure ([Exit codes](#exit-codes)). | Implemented in `planner-cli` `client.rs`, rmp #132; recorded by U, 2026-12-04 |
+| Server certificate | Verified through `reqwest`'s `rustls` feature (C8), which uses `rustls-platform-verifier` 0.7.1; on Linux that verifier loads its roots with `rustls-native-certs` 0.8.5 [S150]. On Linux, a private CA for the server is trusted by setting `SSL_CERT_FILE` (a PEM file) or `SSL_CERT_DIR` (directories); when either is set, the roots come only from those locations, not from the system store [S150]. The CLI has no setting of its own for it. The [e2e harness](testing.md#end-to-end-cli-tests) relies on it. | Behaviour of the TLS stack [S150]; recorded by U, 2026-12-06 |
+| Secrets | No credential appears in output, errors or `planner schema`, with one exception: the setup token in the result of `auth setup-token`, shown once (FR-AUTH-060). Pending-login values (`state`, verifier) are never printed. Scrubbing (`crates/planner-cli/src/output.rs`) replaces with `[REDACTED]` every secret registered at run time (8 bytes or more) and every `plnr_` followed by 8 or more base64url characters (`[A-Za-z0-9_-]`); a shorter run, such as the bare credential-type prefix `plnr_st_` named in the CLI's own guidance, stays visible (`d9fa4fe`). | B (exception: FR-AUTH-060; 8-character run: `d9fa4fe`) |
+
+## Login
+
+C11. Server side: [security.md](security.md#cli-login). Requirements: FR-AUTH-030, FR-AUTH-033, FR-AUTH-035, FR-AUTH-042, FR-AUTH-048, FR-AUTH-052, FR-AUTH-054…061, FR-AUTH-064, FR-AUTH-066, FR-AUTH-067. (Flow: U, 2026-12-04; details: P unless marked.)
+
+### `auth login` and `auth setup-token`
+
+| Step | Rule |
+|------|------|
+| Start | Generate `state` and a PKCE verifier (each 32 CSPRNG bytes, base64url: 43 characters [S37 §4.1]) and the challenge [S37 §4.2]. `setup-token` also generates its `DEVICE-ID` (FR-AUTH-058). `login` only, under the lock (C12): write `pending_login` (`state`, `code_verifier`, `created` = now), replacing any earlier one: one pending login per device. `setup-token` keeps all three in memory only, so it has no `--code` completion (FR-AUTH-055 covers `auth login`) and stores nothing (FR-AUTH-058, FR-AUTH-060). |
+| Listener | Bind `127.0.0.1:0` (an ephemeral port, loopback only [S136 §7.3, §8.3]). If binding fails, there is no browser path; the login goes on with the pasted code. |
+| URLs | `<server_url>/oauth/authorize` (the server URL's path kept, its query and fragment dropped) with exactly these query parameters, in this order: `response_type=code`, `client_id=planner`, `redirect_uri`, `code_challenge`, `code_challenge_method=S256`, `state`, `device_id`, `token_kind` ([security.md](security.md#authorization-request)). Browser URL: `redirect_uri=http://127.0.0.1:<port>/callback`. Printed URL: `redirect_uri=<server_url>/oauth/code`, the server URL's path kept; the server accepts it when it equals `<origin>/oauth/code`, `<origin>` being `PLANNER_PUBLIC_URL` (an `https` origin without path), after the normalisation of [security.md](security.md#authorization-request) (scheme and host case, default port), so the server URL MUST be that origin, with no path. (Order and paste URI: U, 2026-12-04) |
+| Browser | Opened with the browser URL when [usable](#browser-opening); `browser_opened` reports whether the opener succeeded. |
+| `login_url` line | One line on stderr, flushed before waiting: `{"event": "login_url", "url": "<printed URL>", "browser_opened": true\|false}` (FR-AUTH-054; U, 2026-12-04). The printed URL leads to the code page, so it works from a browser on any device. |
+| Wait | Until the first of: a valid hand-back on the listener; a valid `code#state` line on stdin; for `login`, the pending login consumed by another invocation (FR-AUTH-067); the [Timeout](#auth-login-and-auth-setup-token) (FR-AUTH-066). While waiting, the CLI re-reads `pending_login` and `completed_state` once per second. |
+| Hand-back | The listener accepts connections one at a time, reads at most 8 KiB of request head with a 5 s timeout, and answers with `Connection: close`, `Cache-Control: no-store`, `Referrer-Policy: no-referrer`. `GET /callback` with this `state` and a non-empty `code`: exchange, then 302 to `<server_url>/oauth/result?outcome=authorized&device_id=<id>` (FR-AUTH-057), or `outcome=failed` when the exchange is refused. With this `state` and `error=access_denied`: 302 to `outcome=refused`, end with `LOGIN_REFUSED` (FR-AUTH-035). With this `state` and another `error`: 302 to `outcome=failed`, end with `LOGIN_REQUEST_INVALID`. The 302 is `HTTP/1.1 302 Found` with `Location`, the three headers above and `Content-Length: 0`; `<id>` is the login's `DEVICE-ID` (for `setup-token`, the generated one); the `outcome` and `device_id` parameters are in this order, after the server URL's path, its query dropped. Answered 400 `Bad Request` in plain text, and the wait goes on: on `/callback`, another `state`, no `state`, a repeated `state`, `code` or `error`, this `state` with neither `code` nor `error` (or an empty `code`), any method other than `GET`, or an unreadable request (a response without a matching `state` is rejected [S136 §8.9]). Any other path: 404 `Not Found` in plain text, and the wait goes on. The listener closes when the login ends [S136 §8.3]. (400 cases and 302 form: U, 2026-12-04) |
+| Stdin | A thread reads stdin line by line, whether or not it is a terminal; no prompt is written (C7). Empty lines are skipped. A line is split at its only `#` into code and `state`: another shape ends the invocation with `LOGIN_CODE_MALFORMED`, a `state` other than this login's with `LOGIN_STATE_MISMATCH` (FR-AUTH-056); the pending login stays for `--code`. A valid line is exchanged with `redirect_uri=<server_url>/oauth/code`. End of input or a read error stops the thread; the wait goes on for the hand-back and, for `login`, the completion by another invocation. |
+| Exchange | Under the lock (C12) for `login`: check that `pending_login.state` is still this login's (else proceed as below for a consumed pending login); `POST /api/v1/oauth/token` ([Wire format](#wire-format)) with `X-Device-Id` = the login's `DEVICE-ID`, `token_kind`, and for `login` the stored `refresh_token`, if any, as `replaced_refresh_token` (FR-AUTH-048); on success write the credentials, remove `pending_login`, set `completed_state` = `state`. A refusal ends the invocation ([Token endpoint failures](#token-endpoint-failures)); the pending login is kept until its 10 minutes end, since the user may authorise again with the same URL. |
+| Pending consumed | `login` only: `pending_login` no longer holds this `state`. If `completed_state` equals it, another invocation completed this login: print the result from the stored credentials, exit 0 (FR-AUTH-067). Otherwise another `auth login` replaced it: end with `LOGIN_SUPERSEDED`. |
+| Timeout | `login`: the deadline is the saved `pending_login.created` plus 10 minutes, the rule `--code` uses (below); it is the only deadline, with no in-process timer. It is checked at the once-per-second re-read of the Wait step: while `pending_login` still holds this `state` and its `created` is 10 minutes old or more (or unreadable, [Dates](#credential-storage-and-refresh)), remove `pending_login` and end with `LOGIN_TIMEOUT` (FR-AUTH-066). Rejected: an in-process clock only. (U, 2026-12-06) `setup-token`, which saves no pending login: the deadline is its in-memory `created` (UTC wall-clock time, Start) plus 10 minutes, checked at the same once-per-second wait tick; when reached, end with `LOGIN_TIMEOUT`. Nothing is written to disk. Rejected: an in-process-timer exception for `setup-token`; saving its pending login (FR-AUTH-060). (U, 2026-12-06) |
+| Result, `login` | stdout: `{"logged_in": true, "kind": "login", "device_id", "access_expires", "refresh_expires"}`, exit 0. |
+| Result, `setup-token` | stdout, once: `{"kind": "setup-token", "token": "plnr_st_…", "device_id": "<its DEVICE-ID>", "expires": "<expiresdt>"}`, exit 0; nothing is written to the device (FR-AUTH-060). The automation sets `PLANNER_TOKEN` = `token` and `PLANNER_DEVICE_ID` = `device_id`. |
+
+`auth login --code <code#state>` completes the pending login from a separate invocation (FR-AUTH-055): under the lock, with no `pending_login` or one whose `created` is 10 minutes old or more → `LOGIN_NOT_PENDING`; a malformed value → `LOGIN_CODE_MALFORMED`; another `state` → `LOGIN_STATE_MISMATCH`; otherwise the Exchange step, then the `login` result. A running first invocation notices it within a second (Pending consumed).
+
+### Browser opening
+
+| Platform | Usable when | Opener |
+|----------|-------------|--------|
+| Linux (supported) | `DISPLAY` [S141] or `WAYLAND_DISPLAY` [S142] is set and non-empty, and neither `SSH_CONNECTION` nor `SSH_TTY` is set [S141] | `xdg-open <url>` [S140] with stdin, stdout and stderr on the null device, so nothing reaches the JSON streams (C7); success = exit status 0 within 10 s; a spawn error, another status or no exit within 10 s → `browser_opened: false` (the child is left running) |
+| macOS (future scope) | neither `SSH_CONNECTION` nor `SSH_TTY` is set | `/usr/bin/open <url>`, as on Linux; its behaviour is not confirmed in the official documentation (TOQ-048) |
+| Windows (unsupported, C10) | neither `SSH_CONNECTION` nor `SSH_TTY` is set (whether Windows OpenSSH sets them is not confirmed, TOQ-048) | `CoInitializeEx(NULL, COINIT_APARTMENTTHREADED \| COINIT_DISABLE_OLE1DDE)`, then `ShellExecuteW(NULL, "open", url, NULL, NULL, SW_SHOWNORMAL)`, success when it returns more than 32 [S139, S144]; `windows-sys` features `Win32_System_Com`, `Win32_UI_Shell`, `Win32_UI_WindowsAndMessaging`. A process argument is never built from the URL, so no shell parses it. |
+
+The URL is built by the CLI from `server_url` and generated values only. The `$BROWSER` variable is not read.
+
+### `auth logout`
+
+FR-AUTH-042. Under the lock: with no stored `login` token, print `{"revoked": false}`, exit 0. Otherwise refresh first when the access credential is absent, its expiry unknown, or it expires within 60 s (the Proactive refresh rule [below](#credential-storage-and-refresh)), then `DELETE /api/v1/me/token` once ([Wire format](#wire-format)); a 401 is not followed by a refresh or a retry. `revoked` is `true` on 204 and `false` on any other outcome: a refused refresh, a network failure, and a missing or invalid server URL (no request is sent) included. The stored credentials are removed in every case, and the result `{"revoked": true|false}` is printed with exit 0. `PLANNER_TOKEN` is neither used nor affected (FR-AUTH-042). (U, 2026-12-04)
+
+### `auth status`
+
+FR-AUTH-064, FR-AUTH-063 (U, 2026-12-04; `DEVICE-ID` cases: U, 2026-12-09, OQ-118). Always exit 0 except a local failure (8), a network or server failure (7), and, with a credential to check, a missing server URL (8, `SERVER_URL_MISSING`) or one that is not a URL or not allowed (2, `USAGE` or `INSECURE_URL`). Without a credential, or with a `PLANNER_TOKEN` that is not a setup token, no request is sent and the server URL is not checked. The credential is chosen as for any command (`PLANNER_TOKEN` first, with the checks of [Overrides](#configuration-and-credentials)), except that a malformed `PLANNER_DEVICE_ID` is reported in the output below, not as a failure; a refresh is made if needed. (Server URL failures: U, 2026-12-04)
+
+| Case | stdout |
+|------|--------|
+| No credential | `{"logged_in": false, "server_url", "device_id"}` |
+| Credential unusable: refresh refused, or `GET /api/v1/me` refused with 401 | `{"logged_in": false, "server_url", "device_id", "kind", "reason": "<code>", "run": "planner auth login" \| "planner auth setup-token"}`; `reason` is the server's code (for example `REFRESH_EXPIRED`, `TOKEN_REVOKED`, `TOKEN_EXPIRED`) |
+| `PLANNER_TOKEN` not a setup token | The same object with `kind` `setup-token`, `reason` `TOKEN_INVALID`, `run` `planner auth setup-token`, and `fix`; exit 0 (U, 2026-12-04; `fix`: coordinator, 2026-12-09) |
+| Setup token, `PLANNER_DEVICE_ID` not `[A-Za-z0-9]{24}` (checked before `PLANNER_TOKEN`, as in Overrides) | The same object with `device_id` the value supplied, as given, `kind` `setup-token`, `reason` `DEVICE_ID_INVALID`, `run` `planner auth setup-token`, and `fix`; no request is sent; exit 0 (P, 2026-12-09) |
+| Setup token, `GET /api/v1/me` refused with 401 `DEVICE_MISMATCH` (the `DEVICE-ID` is not the token's, FR-AUTH-011) | The same object with `kind` `setup-token`, `reason` `DEVICE_MISMATCH`, `run` `planner auth setup-token`, and `fix`; exit 0 (P, 2026-12-09) |
+
+`fix`, a string present only in the `TOKEN_INVALID` row and the two `DEVICE-ID` rows. `DEVICE-ID` rows: `Set PLANNER_DEVICE_ID to the device_id that planner auth setup-token printed with this token, or run planner auth setup-token for a new token.` `TOKEN_INVALID` row: `Set PLANNER_TOKEN to the setup token that planner auth setup-token printed (plnr_st_ followed by 43 characters), or run planner auth setup-token for a new token.` (presence: coordinator, 2026-12-09; text: P, 2026-12-09). `reason` names which case applies (FR-AUTH-064). `PLANNER_TOKEN` set without `PLANNER_DEVICE_ID` stays the failure `DEVICE_ID_MISSING`, exit 8: FR-AUTH-064 covers a `DEVICE-ID` supplied but malformed or not the token's.
+| Usable | `{"logged_in": true, "server_url", "device_id", "user": {"id", "name", "displayname", "display", "email"}, "kind", "access_expires", "refresh_expires"}` from `GET /api/v1/me`; `refresh_expires` is `null` for a setup token |
+
+`device_id` is the one sent: `PLANNER_DEVICE_ID` with a setup token, otherwise the device's.
+
+### Wire format
+
+What the CLI sends; the server's rules for each member are in [web-api.md](web-api.md#cli-login-endpoints). Every request carries `User-Agent: planner-cli/<version>` and follows no redirect ([Configuration and credentials](#configuration-and-credentials)). (U, 2026-12-04)
+
+| Request | Headers | Body or query, in this order |
+|---------|---------|------------------------------|
+| Code exchange: `POST <server_url>/api/v1/oauth/token` | `Content-Type: application/x-www-form-urlencoded`, `X-Device-Id` = the login's `DEVICE-ID`; no `Authorization` | `grant_type=authorization_code`, `client_id=planner`, `code`, `code_verifier`, `redirect_uri` (the one of the URL the code answers), `token_kind`, then, for `login` with a stored refresh credential only, `replaced_refresh_token` |
+| Refresh: `POST <server_url>/api/v1/oauth/token` | as above, `X-Device-Id` = the device's | `grant_type=refresh_token`, `client_id=planner`, `refresh_token` |
+| `auth status`: `GET <server_url>/api/v1/me` | `Authorization: Bearer <access credential or setup token>`, `X-Device-Id` (`PLANNER_DEVICE_ID` with a setup token, otherwise the device's) | none |
+| `auth logout`: `DELETE <server_url>/api/v1/me/token` | `Authorization: Bearer <stored access credential>`, `X-Device-Id` = the device's | none |
+
+From a 200 token response the CLI reads `access_token`, `refresh_token`, `access_expiresdt` (else now + `expires_in`) and `expiresdt`, and ignores every other member [S135 §5.1].
+
+## Credential storage and refresh
+
+C12, C13. FR-AUTH-038…040, FR-AUTH-063, FR-AUTH-065. (P unless marked.)
+
+| Aspect | Rule |
+|--------|------|
+| Linux | The config file ([Configuration and credentials](#configuration-and-credentials)), written atomically (temporary file, flush, rename) with owner-only permissions. |
+| macOS (future scope, not implemented) | One Keychain generic password, service `planner`, account `credentials`, whose value is the JSON object `{"access_token", "access_expires", "refresh_token", "refresh_expires"}`: `set_generic_password` writes it, `generic_password` reads it, `delete_generic_password` removes it, and `errSecItemNotFound` means "no credential" [S143]. The file keeps `server_url`, `device_id`, `pending_login` and `completed_state`. Migration: credential keys found in the file are written to the Keychain, then removed from the file. A Keychain failure is a local failure (exit 8, `CONFIG_UNREADABLE`). Logout deletes the item. (U, 2026-12-04) |
+| Lock | `config.lock` in the configuration directory, created owner-only (Linux: mode 0600) and never deleted (U, 2026-12-04); `File::lock` blocks until the lock is free and the lock goes when the process ends [S138]. Held while refreshing, completing a login, logging out and writing `pending_login`; never while waiting for a login. |
+| Proactive refresh | Before a request, when the stored access credential is absent, `access_expires` is absent or unreadable, or `access_expires` ≤ now + 60 s. |
+| Dates | `access_expires`, `refresh_expires` and `pending_login.created` are compared with the clock through a built-in parser, with no new crate (C11): it accepts `YYYY-MM-DDTHH:MM:SS[.fraction]Z` (`T` and `Z` in either case; the fraction ignored; second 60 read as the next second) and treats any other text, or an impossible date, as unreadable: an unreadable `access_expires` forces a refresh, an unreadable `created` makes the pending login expired. The CLI writes `YYYY-MM-DDTHH:MM:SSZ`. (U, 2026-12-04) |
+| Reactive refresh | On a 401 `TOKEN_EXPIRED`: one refresh, then the request is sent once more. Any other 401 is not refreshed. |
+| Refresh | Take the lock, re-read the stored credentials. If the stored `access_token` differs from the one that expired and is still valid, another process refreshed: use it. Otherwise `POST /api/v1/oauth/token` with `grant_type=refresh_token` ([Wire format](#wire-format)), write the new credentials, release the lock. This keeps a refresh credential from being presented twice by this device (FR-AUTH-053). |
+| Refresh refused | `invalid_grant`: the stored credentials are removed and the command fails with exit 3 ([Token endpoint failures](#token-endpoint-failures)); no login is started (FR-AUTH-063). A network failure keeps the credentials (exit 7). |
+| Setup token | Never refreshed; a 401 fails with exit 3 and the `planner auth setup-token` hint (FR-AUTH-068, FR-AUTH-069). |

@@ -1,0 +1,29 @@
+{%- extends "layout.html" -%}
+{%- block title %}{{ view.release.name().as_str() +}} - {{+ project.name.as_str() +}} - planner{% endblock -%}
+{%- block nav %}{% let section = "releases" %}{% include "nav_project.html" %}{% endblock -%}
+{%- block header %}
+<div class="page-header d-print-none">
+<div class="container-xl">
+<div class="row g-2 align-items-center">
+<div class="col">
+<div class="page-pretitle">{{ project.name.as_str() }}</div>
+<h1 class="page-title">Release {{+ view.release.name().as_str() }}</h1>
+</div>
+
+</div>
+</div>
+</div>
+{%- endblock -%}
+{%- block content %}
+{%- let csrf_token = caller.csrf_token.as_str() %}
+<div class="card">
+<div class="table-responsive">
+<table class="table table-vcenter card-table">
+<thead><tr><th>Name</th><th>Description</th><th>Planned</th><th>Released</th><th class="w-1"><span class="visually-hidden">Actions</span></th></tr></thead>
+<tbody>
+{% include "fragments/release.html" %}
+</tbody>
+</table>
+</div>
+</div>
+{%- endblock %}

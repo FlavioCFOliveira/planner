@@ -1,0 +1,5 @@
+{%- import "macros.html" as m -%}
+{%- for wi in page.items %}
+{% call m::wi_row(project.name, wi) %}{% endcall %}
+{%- endfor %}
+{% call m::pager(filters.url(project.name), page.next, 10) %}{% endcall %}

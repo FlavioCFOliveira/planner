@@ -1,0 +1,463 @@
+//! The `Tags` unit: the project's tags (layered-architecture.md, Business units; tags.md). Tag
+//! application belongs to the `WorkItems` unit; the unpaged `TagOptions` to the `Views` unit.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use planner_business_contracts::caller::Caller;
+use planner_business_contracts::dto::{NewTagInput, PageInput, ResultPage, TagPatch};
+use planner_business_contracts::error::BusinessError;
+use planner_business_contracts::services::tags::ITagService;
+use planner_data::backend::IDataBackend;
+use planner_data::page::LockMode;
+use planner_data::repositories::{TagFilter, WorkItemTagFilter};
+use planner_data::source::IDataSource;
+use planner_domain::entities::{Board, NewTag, Tag};
+use planner_domain::enums::{AuditAction, BoardColumnKind, ProjectAuditEntity};
+use planner_domain::ids::{BoardColumnId, BoardId, TagId, WorkItemId};
+use planner_domain::values::{
+    Color, LongText, ProjectName, TagName, TagValue, ValueError, ValueRule,
+};
+
+use crate::internal::audit_writer::AuditWriter;
+use crate::internal::calls;
+use crate::internal::changes::{self, WorkItemChanges};
+use crate::internal::clock::IClock;
+use crate::internal::input::{Fields, page_request, project_path};
+use crate::internal::permission::Need;
+use crate::internal::plumbing::project::{tags, work_item_tags};
+use crate::internal::refusal::{entity_refusal, from_op, internal, not_found};
+use crate::internal::repositories::{ICentralRepositories, IProjectRepositories};
+use crate::internal::tx_runner::OpError;
+use crate::internal::unit::{ProjectDeps, check_write, result_page, write_audit};
+
+/// The `Tags` unit (LA2 naming: `ITagService` / `TagService`), over the data source `D`, the
+/// clock `C`, the central repositories `R` and the project repositories `P`
+/// (layered-architecture.md, Business units).
+#[derive(Debug)]
+pub struct TagService<B, D, C, R, P> {
+    deps: ProjectDeps<B, D, C, R, P>,
+}
+
+impl<B, D, C, R, P> TagService<B, D, C, R, P> {
+    /// The unit over its dependencies, each shared by the container (LA20).
+    #[must_use]
+    pub const fn new(source: Arc<D>, clock: Arc<C>, central: Arc<R>, project: Arc<P>) -> Self {
+        Self {
+            deps: ProjectDeps::new(source, clock, central, project),
+        }
+    }
+}
+
+/// `NOT_FOUND` for a tag id that names no tag.
+fn tag_not_found() -> BusinessError {
+    not_found("The tag does not exist.")
+}
+
+/// The requirement of a refused tag `name` or `value`: the character set (FR-TAG-012) or the
+/// length (FR-TAG-014).
+fn tag_text<T>(result: Result<T, ValueError>) -> (Result<T, ValueError>, &'static str) {
+    let requirement = match &result {
+        Err(e) if e.rule() == ValueRule::TooLong => "FR-TAG-014",
+        _ => "FR-TAG-012",
+    };
+    (result, requirement)
+}
+
+/// The fields of a tag after validation (FR-TAG-002, FR-TAG-012…015).
+#[derive(Debug)]
+#[allow(
+    clippy::option_option,
+    reason = "PATCH: omitted is unchanged, null clears (web-api.md Representation)"
+)]
+struct TagEdit {
+    name: Option<TagName>,
+    value: Option<Option<TagValue>>,
+    color: Option<Option<Color>>,
+    desc: Option<Option<LongText>>,
+}
+
+impl TagEdit {
+    /// Parses a creation: `name` required; `value`, `color` and `desc` optional, empty meaning
+    /// absent (FR-PLT-006).
+    fn create(input: &NewTagInput) -> Result<NewTag, BusinessError> {
+        let mut fields = Fields::new();
+        let name = fields
+            .required("name", input.name.as_deref(), "FR-TAG-002")
+            .and_then(|n| {
+                let (result, requirement) = tag_text(TagName::new(n));
+                fields.check("name", result, requirement)
+            });
+        let value = input.value.as_deref().and_then(|v| {
+            let (result, requirement) = tag_text(TagValue::new(v));
+            if v.trim().is_empty() {
+                None
+            } else {
+                fields.check("value", result, requirement)
+            }
+        });
+        let color = fields.optional("color", input.color.as_deref(), Color::new, "FR-TAG-013");
+        let desc = fields.optional("desc", input.desc.as_deref(), LongText::new, "FR-TAG-002");
+        fields.finish()?;
+        let name = name.ok_or_else(|| internal("tag input accepted without a name"))?;
+        Ok(NewTag::new(name, value, color, desc))
+    }
+
+    /// Parses a `PATCH` (FR-TAG-009).
+    fn patch(patch: &TagPatch) -> Result<Self, BusinessError> {
+        let mut fields = Fields::new();
+        let name = patch.name.as_deref().and_then(|n| {
+            let (result, requirement) = tag_text(TagName::new(n));
+            fields.check("name", result, requirement)
+        });
+        let value = match &patch.value {
+            None => None,
+            Some(None) => Some(None),
+            Some(Some(v)) if v.trim().is_empty() => Some(None),
+            Some(Some(v)) => {
+                let (result, requirement) = tag_text(TagValue::new(v));
+                fields.check("value", result, requirement).map(Some)
+            }
+        };
+        let color = fields.patch("color", patch.color.as_ref(), Color::new, "FR-TAG-013");
+        let desc = fields.patch("desc", patch.desc.as_ref(), LongText::new, "FR-TAG-002");
+        fields.finish()?;
+        Ok(Self {
+            name,
+            value,
+            color,
+            desc,
+        })
+    }
+
+    /// Applies the edit to `tag`.
+    fn apply(&self, tag: &mut Tag) {
+        if let Some(name) = &self.name {
+            tag.name = name.clone();
+        }
+        if let Some(value) = &self.value {
+            tag.value.clone_from(value);
+        }
+        if let Some(color) = self.color {
+            tag.color = color;
+        }
+        if let Some(desc) = &self.desc {
+            tag.desc.clone_from(desc);
+        }
+    }
+}
+
+impl<B, D, C, R, P> TagService<B, D, C, R, P>
+where
+    B: IDataBackend,
+    D: IDataSource<B>,
+    C: IClock,
+    R: ICentralRepositories<B>,
+    P: IProjectRepositories<B>,
+{
+    /// Creates or edits a tag: `TAG_DUPLICATE` from `uq_tags_name_value` (FR-TAG-007);
+    /// `create` or `modify` `tag`.
+    async fn save(
+        &self,
+        caller: &Caller,
+        project: &str,
+        save: Save<'_>,
+    ) -> Result<Tag, BusinessError> {
+        let name = project_path(project)?;
+        let (central, clock, repositories) =
+            (&*self.deps.central, &*self.deps.clock, &*self.deps.project);
+        let name = &name;
+        self.deps
+            .runner()
+            .run(|mut tx| async move {
+                let result = async {
+                    check_write::<B, R, C>(&mut tx, central, clock, caller, name, Need::Write)
+                        .await?;
+                    let mut audit = AuditWriter::for_caller(caller);
+                    let tag = match save {
+                        Save::Create(new) => {
+                            let id =
+                                tags::create::<B, P::Tags>(repositories.tags(), &mut tx, name, new)
+                                    .await?;
+                            audit.project(
+                                AuditAction::Create,
+                                ProjectAuditEntity::Tag,
+                                u32::from(id.get()),
+                            );
+                            Tag {
+                                id,
+                                name: new.name().clone(),
+                                value: new.value().cloned(),
+                                color: new.color(),
+                                desc: new.desc().cloned(),
+                            }
+                        }
+                        Save::Edit(id, edit) => {
+                            let mut tag = tags::get_locked::<B, P::Tags>(
+                                repositories.tags(),
+                                &mut tx,
+                                name,
+                                &id,
+                                LockMode::Exclusive,
+                            )
+                            .await?
+                            .ok_or_else(tag_not_found)?;
+                            let before = tag.clone();
+                            edit.apply(&mut tag);
+                            if tag != before {
+                                tags::update::<B, P::Tags>(
+                                    repositories.tags(),
+                                    &mut tx,
+                                    name,
+                                    &tag,
+                                )
+                                .await?;
+                                audit.project_modify(
+                                    ProjectAuditEntity::Tag,
+                                    u32::from(id.get()),
+                                    changes::tag(&before, &tag),
+                                );
+                            }
+                            tag
+                        }
+                    };
+                    write_audit::<B, P, C>(&mut tx, repositories, clock, name, audit).await?;
+                    Ok(tag)
+                }
+                .await;
+                (tx, result)
+            })
+            .await
+    }
+}
+
+/// A tag creation or edit.
+#[derive(Debug, Clone, Copy)]
+enum Save<'a> {
+    /// A new tag.
+    Create(&'a NewTag),
+    /// An edit of the tag with this id.
+    Edit(TagId, &'a TagEdit),
+}
+
+/// The columns `tag` defines, each with its board, by board id (Tag deletion step 1), from
+/// `boards` as locked by the boards and columns step.
+fn columns_of_tag(boards: &[Board], tag: TagId) -> BTreeMap<BoardId, (&Board, BoardColumnId)> {
+    boards
+        .iter()
+        .flat_map(|board| {
+            board
+                .columns()
+                .iter()
+                .filter(move |c| c.kind == BoardColumnKind::Tag(tag))
+                .map(move |c| (board.id, (board, c.id)))
+        })
+        .collect()
+}
+
+/// The transaction of a tag deletion, the five steps of data-integrity-and-concurrency.md, Tag
+/// deletion (FR-TAG-010, FR-KBN-017, FR-AUD-014):
+///
+/// 1. X on every board and column (L3, FR-KBN-024), which gives the columns the tag defines;
+///    S on the Work Items, which gives the open ones (L7); X on the tag; X on its assignments
+///    (deleted by the cascade);
+/// 2. per board with such a column, in ascending id: the open Work Items that, without that
+///    column, carry none of its remaining column tags;
+/// 3. the tag deleted: the cascade removes its assignments, its columns and their cards;
+/// 4. the Work Items of step 2 appended to `open` (FR-KBN-004, FR-KBN-021);
+/// 5. `delete` `tag`; `modify` `workitem` per Work Item that lost it; `modify` `board` per
+///    board that lost a column.
+async fn delete_in_tx<B, C, R, P>(
+    tx: &mut B::Tx<'_>,
+    (central, clock, repositories): (&R, &C, &P),
+    caller: &Caller,
+    name: &ProjectName,
+    id: TagId,
+) -> Result<(), OpError>
+where
+    B: IDataBackend,
+    C: IClock,
+    R: ICentralRepositories<B>,
+    P: IProjectRepositories<B>,
+{
+    check_write::<B, R, C>(&mut *tx, central, clock, caller, name, Need::Write).await?;
+    // L3: X on every board and column before the tag (FR-KBN-024); the board columns the tag
+    // defines are read there, a current read (L7).
+    let locked = calls::lock_boards::<B, P::Boards>(
+        repositories.boards(),
+        &mut *tx,
+        name,
+        (LockMode::Exclusive, LockMode::Exclusive),
+    )
+    .await?;
+    let cards = repositories.cards();
+    // L3: Work Item rows before `tags`; a current read under the board lock (L7).
+    let (open, _) = cards.open_and_closed::<B>(&mut *tx, name).await?;
+    tags::get_locked::<B, P::Tags>(
+        repositories.tags(),
+        &mut *tx,
+        name,
+        &id,
+        LockMode::Exclusive,
+    )
+    .await?
+    .ok_or_else(tag_not_found)?;
+    let carrying: BTreeSet<WorkItemId> = work_item_tags::list_locked::<B, P::WorkItemTags>(
+        repositories.work_item_tags(),
+        &mut *tx,
+        name,
+        &WorkItemTagFilter {
+            wiid: None,
+            tag: Some(id),
+        },
+        LockMode::Exclusive,
+    )
+    .await?
+    .iter()
+    .map(planner_domain::entities::WorkItemTag::wiid)
+    .collect();
+    // L8: the whole tag set of each Work Item that loses the tag, S (its row of this tag is
+    // already held X), before the cascade deletes that row.
+    let carrying_ids: Vec<WorkItemId> = carrying.iter().copied().collect();
+    let tag_sets = calls::lock_tag_sets::<B, P::WorkItemTags>(
+        repositories.work_item_tags(),
+        &mut *tx,
+        name,
+        &carrying_ids,
+        LockMode::Shared,
+    )
+    .await?;
+    let columns: BTreeMap<BoardId, (&Board, BoardColumnId)> = columns_of_tag(&locked, id);
+    let mut entering = Vec::with_capacity(columns.len());
+    for (board, column) in columns.values() {
+        if let Some(found) = cards
+            .entering_open::<B>(&mut *tx, name, (board, *column), &open)
+            .await?
+        {
+            entering.push(found);
+        }
+    }
+    tags::delete::<B, P::Tags>(repositories.tags(), &mut *tx, name, &id).await?;
+    for (open, wiids) in &entering {
+        cards
+            .append_to_column::<B>(&mut *tx, name, *open, wiids)
+            .await?;
+    }
+    let mut audit = AuditWriter::for_caller(caller);
+    audit.project(
+        AuditAction::Delete,
+        ProjectAuditEntity::Tag,
+        u32::from(id.get()),
+    );
+    for (wiid, before) in &tag_sets {
+        let mut after = before.clone();
+        after.remove(&id);
+        audit.project_modify(
+            ProjectAuditEntity::WorkItem,
+            wiid.get(),
+            WorkItemChanges::new().tags(before, &after).finish(),
+        );
+    }
+    for (board_id, (board, column)) in &columns {
+        let before = (*board).clone();
+        let mut after = before.clone();
+        after.remove_tag_column(*column).map_err(entity_refusal)?;
+        audit.project_modify(
+            ProjectAuditEntity::Board,
+            u32::from(board_id.get()),
+            changes::board(&before, &after),
+        );
+    }
+    write_audit::<B, P, C>(&mut *tx, repositories, clock, name, audit).await
+}
+
+impl<B, D, C, R, P> ITagService for TagService<B, D, C, R, P>
+where
+    B: IDataBackend,
+    D: IDataSource<B>,
+    C: IClock,
+    R: ICentralRepositories<B>,
+    P: IProjectRepositories<B>,
+{
+    async fn list_tags(
+        &self,
+        caller: &Caller,
+        project: &str,
+        page: &PageInput<u16>,
+    ) -> Result<ResultPage<Tag, TagId>, BusinessError> {
+        let request = page_request(page, |after| Some(TagId::new(after)))?;
+        let grant = self.deps.check_read(caller, project, Need::Read).await?;
+        let page = tags::list::<B, P::Tags>(
+            self.deps.project.tags(),
+            None,
+            grant.project.name(),
+            &TagFilter {},
+            &request,
+        )
+        .await
+        .map_err(from_op)?;
+        Ok(result_page(page, |tag| tag))
+    }
+
+    async fn create_tag(
+        &self,
+        caller: &Caller,
+        project: &str,
+        input: &NewTagInput,
+    ) -> Result<Tag, BusinessError> {
+        let new = TagEdit::create(input)?;
+        self.save(caller, project, Save::Create(&new)).await
+    }
+
+    async fn get_tag(&self, caller: &Caller, project: &str, id: u16) -> Result<Tag, BusinessError> {
+        let grant = self.deps.check_read(caller, project, Need::Read).await?;
+        tags::get::<B, P::Tags>(
+            self.deps.project.tags(),
+            None,
+            grant.project.name(),
+            &TagId::new(id),
+        )
+        .await
+        .map_err(from_op)?
+        .ok_or_else(tag_not_found)
+    }
+
+    async fn update_tag(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u16,
+        patch: &TagPatch,
+    ) -> Result<Tag, BusinessError> {
+        let edit = TagEdit::patch(patch)?;
+        self.save(caller, project, Save::Edit(TagId::new(id), &edit))
+            .await
+    }
+
+    async fn delete_tag(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u16,
+    ) -> Result<(), BusinessError> {
+        let name = project_path(project)?;
+        let id = TagId::new(id);
+        let (central, clock, repositories) =
+            (&*self.deps.central, &*self.deps.clock, &*self.deps.project);
+        let name = &name;
+        self.deps
+            .runner()
+            .run(|mut tx| async move {
+                let result = delete_in_tx::<B, C, R, P>(
+                    &mut tx,
+                    (central, clock, repositories),
+                    caller,
+                    name,
+                    id,
+                )
+                .await;
+                (tx, result)
+            })
+            .await
+    }
+}

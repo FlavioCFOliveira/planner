@@ -1,0 +1,16 @@
+{%- import "macros.html" as m -%}
+<section class="card mb-3 profile">
+<div class="card-header">
+<h2 class="card-title">Profile</h2>
+<div class="card-actions">
+<button type="button" class="btn btn-sm" hx-get="{{ base }}/edit" hx-target="closest .profile" hx-swap="outerHTML">{% call m::icon("pencil", "") %}{% endcall %}Edit</button>
+</div>
+</div>
+<div class="card-body">
+<div class="datagrid">
+<div class="datagrid-item"><div class="datagrid-title">Name</div><div class="datagrid-content">{% if let Some(name) = profile.name %}{{ name }}{% else %}<span class="text-secondary">not set</span>{% endif %}</div></div>
+<div class="datagrid-item"><div class="datagrid-title">E-mail</div><div class="datagrid-content">{% if let Some(email) = profile.email %}{{ email }}{% else %}<span class="text-secondary">not set</span>{% endif %}</div></div>
+<div class="datagrid-item"><div class="datagrid-title">Display name</div><div class="datagrid-content">{% if let Some(displayname) = profile.displayname %}{{ displayname.as_str() }}{% else %}<span class="text-secondary">not set</span>{% endif %}</div></div>
+</div>
+</div>
+</section>

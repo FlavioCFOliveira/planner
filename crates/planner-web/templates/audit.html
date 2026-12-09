@@ -1,0 +1,33 @@
+{%- extends "layout.html" -%}
+{%- block title %}Audit log{% if let Some(project) = project +%} - {{+ project.name.as_str() }}{% endif +%} - planner{% endblock -%}
+{%- block nav %}{% if let Some(project) = project %}{% let section = "audit" %}{% include "nav_project.html" %}{% endif %}{% endblock -%}
+{%- block header %}
+<div class="page-header d-print-none">
+<div class="container-xl">
+<div class="row g-2 align-items-center">
+<div class="col">
+<div class="page-pretitle">{% if let Some(project) = project %}{{ project.name.as_str() }}{% else %}Administration{% endif %}</div>
+<h1 class="page-title">{% if let Some(project) = project %}Audit log of {{+ project.name.as_str() }}{% else %}Central audit log{% endif %}</h1>
+</div>
+<div class="col-auto ms-auto d-print-none">
+<div class="btn-group" role="group" aria-label="Order">
+<a class="btn" href="{{ self.url() }}?order=asc">Oldest first</a>
+<a class="btn" href="{{ self.url() }}?order=desc">Newest first</a>
+</div>
+</div>
+</div>
+</div>
+</div>
+{%- endblock -%}
+{%- block content %}
+<div class="card">
+<div class="table-responsive">
+<table class="table table-vcenter card-table">
+<thead><tr><th>Date (UTC)</th><th>User</th><th>Device</th><th>Description</th></tr></thead>
+<tbody id="audit-rows">
+{% include "fragments/audit_rows.html" %}
+</tbody>
+</table>
+</div>
+</div>
+{%- endblock %}

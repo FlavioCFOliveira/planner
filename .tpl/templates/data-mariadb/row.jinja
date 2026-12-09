@@ -1,0 +1,150 @@
+{#-
+  Row structs and binding of one table (architecture.md CG6, layered-architecture.md LA8,
+  R7), included into `repositories::base::<db>::<table>` of planner-data-mariadb. Render
+  with --table <name> --set db=central|project.
+
+  * `Row`: a row as read, every column but the generated ones, owned.
+  * `Key`: the primary key; `Row::key`.
+  * `RowRef<'a>`: a row to write, every column but the generated ones, borrowed; for a table
+    whose key is AUTO_INCREMENT, also `NewRef<'a>`, the same without the key (DM3).
+  * `CheckRow`: the struct the hand-written row checks of validation.rs take (CG9): `NewRef`
+    where it exists, `RowRef` otherwise.
+  * `validate`: the LA19 checks of the whole row, columns then row checks.
+
+  Every path is absolute: this file and data-mariadb/sql share one module.
+-#}
+{%- import "data-mariadb/_types.jinja" as types -%}
+{%- import "data-mariadb/_checks.jinja" as checks -%}
+{%- if table is undefined %}{{ fail("render data-mariadb/row with --table <name>") }}{% endif -%}
+{%- if vars.db not in ["central", "project"] %}{{ fail("render data-mariadb/row with --set db=central|project") }}{% endif -%}
+{%- if table.primary_key is none %}{{ fail("data-mariadb/row: " ~ table.name ~ " has no primary key") }}{% endif -%}
+{%- set rules = "crate::validation::" ~ vars.db ~ "::" ~ (table.name | upper_snake) -%}
+{%- set checks_mod = "crate::validation::" ~ vars.db ~ "_checks" -%}
+{%- set ns = namespace(ai=none, row_ref=false, new_ref=false, key_copy=true) -%}
+{%- for c in table.columns if c.generated is none -%}
+  {%- if c is auto_increment -%}{%- set ns.ai = c -%}{%- endif -%}
+  {%- if types.borrows(c) == "ref" -%}
+    {%- set ns.row_ref = true -%}
+    {%- if c is not auto_increment -%}{%- set ns.new_ref = true -%}{%- endif -%}
+  {%- endif -%}
+{%- endfor -%}
+{%- for k in table.primary_key.columns -%}
+  {%- if types.kind(column(table.name, k.name)) == "bytes" -%}{%- set ns.key_copy = false -%}{%- endif -%}
+{%- endfor -%}
+{%- if ns.ai is not none and (table.primary_key.columns | length != 1 or table.primary_key.columns[0].name != ns.ai.name) -%}
+  {{ fail("data-mariadb/row: the AUTO_INCREMENT column of " ~ table.name ~ " is not its whole primary key") }}
+{%- endif -%}
+{%- set row_lt = "<'a>" if ns.row_ref else "" -%}
+{%- set new_lt = "<'a>" if ns.new_ref else "" -%}
+/// A row of `{{ table.name }}` as read: every column but the generated ones.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Row {
+{%- for c in table.columns if c.generated is none %}
+    /// `{{ c.name }}` `{{ c.column_type }}`{{ ", NULL" if c is nullable }}.
+    pub {{ c.name }}: {{ types.owned(c) }},
+{%- endfor %}
+}
+
+/// The primary key of `{{ table.name }}`.
+#[derive(Debug, Clone,{{ " Copy," if ns.key_copy }} PartialEq, Eq, Hash)]
+pub struct Key {
+{%- for k in table.primary_key.columns %}
+    /// `{{ k.name }}`.
+    pub {{ k.name }}: {{ types.owned_base(column(table.name, k.name)) }},
+{%- endfor %}
+}
+
+impl Row {
+    /// The primary key of the row.
+    #[must_use]
+    pub fn key(&self) -> Key {
+        Key {
+{%- for k in table.primary_key.columns %}
+            {{ k.name }}: self.{{ k.name }}{{ ".clone()" if types.kind(column(table.name, k.name)) == "bytes" }},
+{%- endfor %}
+        }
+    }
+}
+
+impl<'r> ::sqlx::FromRow<'r, ::sqlx::mysql::MySqlRow> for Row {
+    fn from_row(row: &'r ::sqlx::mysql::MySqlRow) -> Result<Self, ::sqlx::Error> {
+        Ok(Self {
+{%- for c in table.columns if c.generated is none %}
+            {{ c.name }}: ::sqlx::Row::try_get(row, {{ c.name | json }})?,
+{%- endfor %}
+        })
+    }
+}
+
+/// A row of `{{ table.name }}` to write: every column but the generated ones, borrowed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RowRef{{ row_lt }} {
+{%- for c in table.columns if c.generated is none %}
+    /// `{{ c.name }}` `{{ c.column_type }}`{{ ", NULL" if c is nullable }}.
+    pub {{ c.name }}: {{ types.borrowed(c) }},
+{%- endfor %}
+}
+{%- if ns.ai is not none %}
+
+/// A new row of `{{ table.name }}`: every column but the generated ones and the `AUTO_INCREMENT`
+/// key `{{ ns.ai.name }}`, borrowed (DM3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewRef{{ new_lt }} {
+{%- for c in table.columns if c.generated is none and c is not auto_increment %}
+    /// `{{ c.name }}` `{{ c.column_type }}`{{ ", NULL" if c is nullable }}.
+    pub {{ c.name }}: {{ types.borrowed(c) }},
+{%- endfor %}
+}
+
+/// The struct the hand-written row checks of `{{ table.name }}` take (CG9).
+pub type CheckRow{{ new_lt }} = NewRef{{ new_lt }};
+
+impl{{ row_lt }} RowRef{{ row_lt }} {
+    /// The row without its key `{{ ns.ai.name }}`.
+    #[must_use]
+    pub fn to_new(&self) -> NewRef{{ new_lt }} {
+        NewRef {
+{%- for c in table.columns if c.generated is none and c is not auto_increment %}
+            {{ c.name }}: self.{{ c.name }},
+{%- endfor %}
+        }
+    }
+
+    /// Checks the whole row against the storage rules of `{{ table.name }}` (LA19, R7).
+    pub fn validate(&self) -> Result<(), ::planner_data::error::DataError> {
+        let rules = &{{ rules }};
+{%- for c in table.columns %}
+{%- if c is auto_increment %}
+        crate::validation::check_column(rules, &rules.columns[{{ loop.index0 }}], {{ types.value(c, "self." ~ c.name) }})?;
+{%- endif %}
+{%- endfor %}
+        self.to_new().validate()
+    }
+}
+
+impl NewRef{{ "<'_>" if ns.new_ref }} {
+{%- set target = "NewRef" %}
+{%- else %}
+
+/// The struct the hand-written row checks of `{{ table.name }}` take (CG9).
+pub type CheckRow{{ row_lt }} = RowRef{{ row_lt }};
+
+impl RowRef{{ "<'_>" if ns.row_ref }} {
+{%- set target = "RowRef" %}
+{%- endif %}
+    /// Checks the whole row against the storage rules of `{{ table.name }}` (LA19, R7).
+    pub fn validate(&self) -> Result<(), ::planner_data::error::DataError> {
+        let rules = &{{ rules }};
+{%- for c in table.columns %}
+{%- if c.generated is none and c is not auto_increment %}
+        crate::validation::check_column(rules, &rules.columns[{{ loop.index0 }}], {{ types.value(c, "self." ~ c.name) }})?;
+{%- endif %}
+{%- endfor %}
+{%- for ck in table.check_constraints %}
+{%- if checks.simple(ck, table) == "" %}
+        crate::validation::row_check(rules, {{ ck.name | json }}, {{ checks_mod }}::{{ ck.name }}(self))?;
+{%- endif %}
+{%- endfor %}
+        Ok(())
+    }
+}

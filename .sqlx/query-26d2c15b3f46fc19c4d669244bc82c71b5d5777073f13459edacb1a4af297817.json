@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "INSERT INTO `planner`.`refresh_credentials` (`token_id`, `secret_hash`, `issueddt`, `replaced`) VALUES (?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "26d2c15b3f46fc19c4d669244bc82c71b5d5777073f13459edacb1a4af297817"
+}

@@ -1,0 +1,143 @@
+{%- import "macros.html" as m -%}
+{#- Tabler horizontal layout (preview `layout-horizontal.html`, `shared/layouts/DefaultLayout.astro`
+    and `shared/components/navbar/Navbar.astro` at `@tabler/core@1.8.0`), dark colour mode only
+    (architecture.md A15, A16). Blocks: `title`; `nav`, the project items of the menu; `header`,
+    the page header; `content`, the page body. -#}
+<!DOCTYPE html>
+<html lang="en" data-bs-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="csrf-token" content="{{ caller.csrf_token }}">
+<meta name="htmx-config" content="includeIndicatorCSS:false,defaultSettleDelay:0">
+<title>{% block title %}planner{% endblock %}</title>
+{%- if let Some(href) = crate::assets::asset_url("vendor/tabler-1.8.0.min.css") %}
+<link rel="stylesheet" href="{{ href }}">
+{%- endif %}
+{%- if let Some(href) = crate::assets::asset_url("css/planner.css") %}
+<link rel="stylesheet" href="{{ href }}">
+{%- endif %}
+{%- if let Some(src) = crate::assets::asset_url("vendor/htmx-4.0.2.min.js") %}
+<script src="{{ src }}" defer></script>
+{%- endif %}
+{%- if let Some(src) = crate::assets::asset_url("vendor/Sortable-1.15.7.min.js") %}
+<script src="{{ src }}" defer></script>
+{%- endif %}
+{%- if let Some(src) = crate::assets::asset_url("vendor/tabler-1.8.0.min.js") %}
+<script src="{{ src }}" defer></script>
+{%- endif %}
+{%- if let Some(src) = crate::assets::asset_url("js/planner.js") %}
+<script src="{{ src }}" defer></script>
+{%- endif %}
+</head>
+<body hx-headers:inherited='{"X-CSRF-Token": "{{ caller.csrf_token }}"}'>
+<a href="#content" class="visually-hidden-focusable skip-link">Skip to main content</a>
+<div class="page">
+<header class="navbar navbar-expand-md d-print-none">
+<div class="container-xl">
+<button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar-menu" aria-controls="navbar-menu" aria-expanded="false" aria-label="Toggle primary navigation">
+<span class="navbar-toggler-icon"></span>
+</button>
+<div class="navbar-brand navbar-brand-autodark pe-0 pe-md-3">
+<a href="/">planner</a>
+</div>
+<div class="navbar-nav flex-row order-md-last">
+{#- The project switcher (architecture.md A19, Project switcher; FR-PRJ-018, FR-PRJ-022): Tabler's
+    navbar action dropdown (`NavbarSideLanguage.astro` at `@tabler/core@1.8.0`), at every width,
+    scrollable, without the menu arrow; the toggle has the structure and classes of the
+    Administration toggle (icon in `nav-link-icon`, label in `nav-link-title`, caret of
+    `dropdown-toggle`). On a project page the page's project is a non-navigating button; every
+    other entry links to its target (web-api.md Project switcher targets). -#}
+{%- if let Some(switcher) = caller.switcher %}
+<div class="nav-item dropdown me-3">
+<a href="#" class="nav-link dropdown-toggle" data-bs-toggle="dropdown" aria-label="Switch project" aria-expanded="false"><span class="nav-link-icon">{% call m::icon("folders", "") %}{% endcall %}</span><span class="nav-link-title">{{ switcher.label() }}</span></a>
+<div class="dropdown-menu dropdown-menu-end dropdown-menu-scrollable">
+{%- for item in switcher.list.projects %}
+{%- if switcher.list.is_current(item.name) %}
+{%- if switcher.project_page %}
+<button type="button" class="dropdown-item active" aria-current="true">{{ item.name.as_str() }}</button>
+{%- else %}
+<a class="dropdown-item active" aria-current="true" href="/projects/{{ item.name.as_str() }}{{ switcher.target }}">{{ item.name.as_str() }}</a>
+{%- endif %}
+{%- else %}
+<a class="dropdown-item" href="/projects/{{ item.name.as_str() }}{{ switcher.target }}">{{ item.name.as_str() }}</a>
+{%- endif %}
+{%- endfor %}
+{%- if !switcher.list.projects.is_empty() %}
+<div class="dropdown-divider"></div>
+{%- endif %}
+<a class="dropdown-item" href="/projects">All projects</a>
+</div>
+</div>
+{%- endif %}
+<div class="nav-item dropdown">
+{%- let session_user = caller.user %}
+<a href="#" class="nav-link d-flex lh-1 p-0 px-2" data-bs-toggle="dropdown" aria-label="Open user menu">
+<span class="avatar avatar-sm">{% call m::icon("user", "") %}{% endcall %}</span>
+<div class="d-none d-xl-block ps-2">
+<div>{% call m::user(session_user) %}{% endcall %}</div>
+{%- if caller.is_admin %}
+<div class="mt-1 small text-secondary">Administrator</div>
+{%- endif %}
+</div>
+</a>
+<div class="dropdown-menu dropdown-menu-end dropdown-menu-arrow">
+<a class="dropdown-item" href="/profile">{% call m::icon("user", "dropdown-item-icon") %}{% endcall %}Profile</a>
+<a class="dropdown-item" href="/tokens">{% call m::icon("key", "dropdown-item-icon") %}{% endcall %}CLI tokens</a>
+<div class="dropdown-divider"></div>
+<form novalidate method="post" action="/auth/logout">
+<input type="hidden" name="csrf_token" value="{{ caller.csrf_token }}">
+<button type="submit" class="dropdown-item">{% call m::icon("logout", "dropdown-item-icon") %}{% endcall %}Sign out</button>
+</form>
+</div>
+</div>
+</div>
+</div>
+</header>
+<div class="navbar-expand-md">
+<div class="collapse navbar-collapse" id="navbar-menu">
+<div class="navbar">
+<div class="container-xl">
+<div class="row flex-column flex-md-row flex-fill align-items-center">
+<div class="col">
+<nav aria-label="Primary" class="nav-overflow" data-bs-toggle="nav-overflow">
+<ul class="navbar-nav">
+{% block nav %}{% endblock %}
+</ul>
+</nav>
+</div>
+{%- if caller.is_admin %}
+<div class="col col-md-auto">
+<div class="navbar-side">
+<ul class="navbar-nav">
+<li class="nav-item dropdown">
+<a class="nav-link dropdown-toggle" href="#" data-bs-toggle="dropdown" data-bs-auto-close="outside" role="button" aria-haspopup="true" aria-expanded="false"><span class="nav-link-icon">{% call m::icon("shield-lock", "") %}{% endcall %}</span><span class="nav-link-title">Administration</span></a>
+<div class="dropdown-menu dropdown-menu-end">
+<a class="dropdown-item" href="/admin/projects">Projects</a>
+<a class="dropdown-item" href="/admin/users">Users</a>
+<a class="dropdown-item" href="/admin/audit">Audit log</a>
+</div>
+</li>
+</ul>
+</div>
+</div>
+{%- endif %}
+</div>
+</div>
+</div>
+</div>
+</div>
+<div class="page-wrapper">
+<main id="content" class="d-flex flex-column flex-fill">
+{% block header %}{% endblock %}
+<div class="page-body">
+<div class="container-xl">
+<div id="errors" tabindex="-1"></div>
+{% block content %}{% endblock %}
+</div>
+</div>
+</main>
+</div>
+</div>
+</body>
+</html>

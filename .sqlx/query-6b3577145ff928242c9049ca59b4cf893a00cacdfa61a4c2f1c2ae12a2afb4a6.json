@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "UPDATE `planner`.`sessions` SET `lastseendt` = ? WHERE `id_hash` = ? AND `createddt` <= ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "6b3577145ff928242c9049ca59b4cf893a00cacdfa61a4c2f1c2ae12a2afb4a6"
+}

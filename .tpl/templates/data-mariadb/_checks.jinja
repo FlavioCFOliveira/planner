@@ -1,0 +1,27 @@
+{#-
+  Row CHECK shapes (architecture.md CG9, TOQ-031). Imported as
+
+      {% import "data-mariadb/_checks.jinja" as checks %}
+
+  The dump gives a CHECK as the clause text normalised by the server. Three shapes on one
+  column are generated; every other clause is a row check, enforced by a hand-written
+  function of validation.rs named after the constraint.
+-#}
+
+{#- The `validation::CheckKind` of `ck` on column `c`, or "" when `ck` is not one of the
+    generated shapes on `c`. -#}
+{%- macro shape(ck, c) -%}
+{%- set q = c.name | quote -%}
+{%- if ck.clause == q ~ " in (0,1)" -%}Boolean
+{%- elif ck.clause == q ~ " <> ''" -%}NotEmpty
+{%- elif ck.clause == q ~ " is null or " ~ q ~ " <> ''" -%}NullOrNotEmpty
+{%- endif -%}
+{%- endmacro -%}
+
+{#- Whether `ck` is one of the generated shapes on some column of `t` ("simple") or a row
+    check (""). -#}
+{%- macro simple(ck, t) -%}
+{%- set ns = namespace(hit=false) -%}
+{%- for c in t.columns -%}{%- if shape(ck, c) != "" -%}{%- set ns.hit = true -%}{%- endif -%}{%- endfor -%}
+{%- if ns.hit -%}simple{%- endif -%}
+{%- endmacro -%}

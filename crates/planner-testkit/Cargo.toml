@@ -1,0 +1,26 @@
+[package]
+name = "planner-testkit"
+description = "planner test support (test-only, never a normal dependency)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+planner-business-contracts.workspace = true
+planner-data.workspace = true
+planner-domain.workspace = true
+sqlx.workspace = true
+testcontainers.workspace = true
+tokio = { workspace = true, features = ["sync", "macros", "rt-multi-thread"] }
+# The performance seeder binary (`src/bin/seed.rs`, testing.md T11).
+clap.workspace = true
+reqwest.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

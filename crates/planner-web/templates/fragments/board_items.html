@@ -1,0 +1,5 @@
+{%- import "macros.html" as m -%}
+{%- for board in page.items %}
+<li class="list-group-item"><a href="/projects/{{ project.name.as_str() }}/boards/{{ board.id.get() }}">{% call m::icon("layout-kanban", "me-2") %}{% endcall %}{{ board.name.as_str() }}</a></li>
+{%- endfor %}
+{% call m::list_pager(crate::templates::urls::project_url(project.name, "/boards"), page.next, "list-group-item") %}{% endcall %}

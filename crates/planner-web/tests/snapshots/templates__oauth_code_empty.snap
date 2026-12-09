@@ -1,0 +1,30 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<!DOCTYPE html>
+<html lang="en" data-bs-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Login code - planner</title><link rel="stylesheet" href="/static/tabler-1.8.0.min.HASH.css"><link rel="stylesheet" href="/static/planner.HASH.css"></head>
+<body class="border-top-wide border-primary">
+<a href="#content" class="visually-hidden-focusable skip-link">Skip to main content</a>
+<main class="page page-center" id="content">
+<div class="container container-tight py-4">
+<div class="text-center mb-4">
+<span class="navbar-brand navbar-brand-autodark">planner</span>
+</div>
+<div class="card card-md">
+<div class="card-body">
+<h1 class="h2 text-center mb-4">Login code</h1>
+<p>Paste this value into the planner CLI. It is valid for 10 minutes and works once.</p>
+<pre class="mb-3"><code id="login-code">plnr_ac_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcde#sssssssssssssssssssssssssssssssssssssssssss</code></pre>
+<div class="form-footer">
+<button type="button" class="btn btn-primary w-100" data-copy="login-code">Copy</button>
+</div>
+</div>
+</div>
+</div>
+</main><script src="/static/planner.HASH.js"></script></body>
+</html>

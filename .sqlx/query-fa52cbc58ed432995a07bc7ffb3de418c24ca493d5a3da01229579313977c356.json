@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "INSERT INTO `planner`.`audit_log` (`createddt`, `user_id`, `deviceid`, `action`, `entity`, `entityid`, `changes`) VALUES (?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "fa52cbc58ed432995a07bc7ffb3de418c24ca493d5a3da01229579313977c356"
+}

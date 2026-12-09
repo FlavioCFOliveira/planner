@@ -1,0 +1,24 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<section class="card mb-3 wi-blocks">
+<div class="card-header">
+<h2 class="card-title">Blocking links</h2>
+</div>
+<div class="card-body">
+<div class="row g-3">
+<div class="col-md-6">
+<h3 class="card-title">Blocked by</h3><div class="tag-list mb-3"><span class="tag"><a href="/projects/demo/workitems/12">#12</a><button type="button" class="btn-close" aria-label="Remove #12" hx-delete="/projects/demo/workitems/12/blocks/10?shown=10" hx-target="closest .wi-blocks" hx-swap="outerHTML"></button></span></div><form novalidate method="post" data-block-url="/projects/demo/workitems/{id}/blocks/10?shown=10" data-block-role="blocked" data-wiid-message="Enter a Work Item id (a whole number above 0)." hx-target="closest .wi-blocks" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<label class="form-label" for="wi-blocked-by-10">Blocking Issue id</label>
+<div class="input-group">
+<input type="text" class="form-control" id="wi-blocked-by-10" name="wiid" inputmode="numeric">
+<button type="submit" class="btn">Add</button>
+</div>
+</form></div>
+<div class="col-md-6">
+<h3 class="card-title">Blocks</h3><p class="text-secondary">None.</p></div>
+</div>
+</div>
+</section>

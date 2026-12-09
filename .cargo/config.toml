@@ -1,0 +1,3 @@
+# Builds never need a live database: compile-time checked queries read `.sqlx/` (DA3).
+[env]
+SQLX_OFFLINE = "true"

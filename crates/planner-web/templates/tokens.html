@@ -1,0 +1,29 @@
+{%- extends "layout.html" -%}
+{%- import "macros.html" as m -%}
+{%- block title %}CLI tokens - planner{% endblock -%}
+{%- block header %}
+<div class="page-header d-print-none">
+<div class="container-xl">
+<div class="row g-2 align-items-center">
+<div class="col">
+<div class="page-pretitle">Account</div>
+<h1 class="page-title">CLI tokens</h1>
+</div>
+</div>
+</div>
+</div>
+{%- endblock -%}
+{%- block content %}
+{%- let csrf_token = caller.csrf_token.as_str() %}
+<p class="text-secondary">Tokens are created by logging in from the CLI: <code>planner auth login</code>, or <code>planner auth setup-token</code> for automation.</p>
+<div class="card">
+<div class="table-responsive">
+<table class="table table-vcenter card-table">
+<thead><tr><th>Id</th><th>Kind</th><th>DEVICE-ID</th><th>Issued (UTC)</th><th>Last use (UTC)</th><th>Expires (UTC)</th><th class="w-1"><span class="visually-hidden">Actions</span></th></tr></thead>
+<tbody id="token-rows">
+{% include "fragments/token_rows.html" %}
+</tbody>
+</table>
+</div>
+</div>
+{%- endblock %}

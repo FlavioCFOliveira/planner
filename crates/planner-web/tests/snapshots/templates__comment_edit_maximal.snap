@@ -1,0 +1,19 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<li class="list-group-item comment" id="comment-2">
+<form novalidate class="comment-form" hx-patch="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/2" hx-target="closest li" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<div class="mb-2 comment-meta"><span class="badge bg-blue-lt">TEST</span></div>
+<div class="mb-3">
+<label class="form-label" for="comment-edit-2">Text</label>
+<textarea class="form-control" id="comment-edit-2" name="text" rows="6" required>&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+Second line of a long description.</textarea>
+</div>
+<div class="btn-list justify-content-end">
+<button type="button" class="btn" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/2" hx-target="closest li" hx-swap="outerHTML">Cancel</button>
+<button type="submit" class="btn btn-primary">Save</button>
+</div>
+</form>
+</li>

@@ -1,0 +1,692 @@
+//! The `Views` unit: the Gantt view model, the unpaged `FilterOptions` and `TagOptions`, and the
+//! Work Item tree of the Overview page (layered-architecture.md, Business units;
+//! project-views.md; business-outputs.md, Gantt view model, Sprints and Releases, Work Item
+//! tree).
+//!
+//! Every operation is a read that decides nothing, so it runs with plain reads after the plain
+//! permission check (layered-architecture.md, Transactions). The Gantt geometry is computed
+//! here, in whole UTC calendar days with integer arithmetic only; the presentation layer only
+//! scales day offsets to pixels (business-outputs.md, Gantt view model).
+
+use std::sync::Arc;
+
+use planner_business_contracts::caller::Caller;
+use planner_business_contracts::dto::{
+    FilterInput, FilterOptions, GanttAxis, GanttHistory, GanttLabel, GanttRelease, GanttRow,
+    GanttSpan, GanttSprint, GanttView, ReleaseOption, SprintOption, TagOptions, TaskProgress,
+    WorkItemTree, WorkItemTreeNode,
+};
+use planner_business_contracts::error::BusinessError;
+use planner_business_contracts::services::views::IViewService;
+use planner_data::backend::IDataBackend;
+use planner_data::repositories::{TagFilter, WorkItemFilter, WorkItemOutline};
+use planner_data::source::IDataSource;
+use planner_domain::entities::{Release, Sprint, WorkItem};
+use planner_domain::enums::WorkItemKind;
+use planner_domain::ids::{ReleaseId, SprintId};
+use planner_domain::time::{UtcDate, UtcDateTimeMs};
+use time::Date;
+
+use crate::internal::calls;
+use crate::internal::clock::IClock;
+use crate::internal::permission::Need;
+use crate::internal::plumbing::project::tags;
+use crate::internal::refusal::{self, from_op};
+use crate::internal::repositories::{ICentralRepositories, IProjectRepositories};
+use crate::internal::unit::{ProjectDeps, all_pages};
+
+/// The `Views` unit (LA2 naming: `IViewService` / `ViewService`), over the data source `D`, the
+/// clock `C`, the central repositories `R` and the project repositories `P`
+/// (layered-architecture.md, Business units).
+#[derive(Debug)]
+pub struct ViewService<B, D, C, R, P> {
+    deps: ProjectDeps<B, D, C, R, P>,
+}
+
+impl<B, D, C, R, P> ViewService<B, D, C, R, P> {
+    /// The unit over its dependencies, each shared by the container (LA20).
+    #[must_use]
+    pub const fn new(source: Arc<D>, clock: Arc<C>, central: Arc<R>, project: Arc<P>) -> Self {
+        Self {
+            deps: ProjectDeps::new(source, clock, central, project),
+        }
+    }
+}
+
+impl<B, D, C, R, P> IViewService for ViewService<B, D, C, R, P>
+where
+    B: IDataBackend,
+    D: IDataSource<B>,
+    C: IClock,
+    R: ICentralRepositories<B>,
+    P: IProjectRepositories<B>,
+{
+    async fn gantt(
+        &self,
+        caller: &Caller,
+        project: &str,
+        filter: &FilterInput,
+    ) -> Result<GanttView, BusinessError> {
+        let grant = self.deps.check_read(caller, project, Need::Read).await?;
+        let name = grant.project.name();
+        let repositories = &*self.deps.project;
+        // The filters select Work Items only; every Sprint and Release is drawn whatever the
+        // filters (FR-VIEW-006, FR-VIEW-017).
+        let filter = WorkItemFilter {
+            sprint: filter.sprint.map(SprintId::new),
+            release: filter.release.map(ReleaseId::new),
+            ..WorkItemFilter::default()
+        };
+        let items =
+            calls::all_work_items::<B, P::WorkItems>(repositories.work_items(), name, &filter)
+                .await
+                .map_err(from_op)?;
+        let sprints = calls::all_sprints::<B, P::Sprints>(repositories.sprints(), name)
+            .await
+            .map_err(from_op)?;
+        let releases = calls::all_releases::<B, P::Releases>(repositories.releases(), name)
+            .await
+            .map_err(from_op)?;
+        Ok(gantt_view(
+            items,
+            sprints,
+            releases,
+            self.deps.clock.today(),
+        ))
+    }
+
+    async fn filter_options(
+        &self,
+        caller: &Caller,
+        project: &str,
+    ) -> Result<FilterOptions, BusinessError> {
+        let grant = self.deps.check_read(caller, project, Need::Read).await?;
+        let name = grant.project.name();
+        let repositories = &*self.deps.project;
+        let sprints = calls::all_sprints::<B, P::Sprints>(repositories.sprints(), name)
+            .await
+            .map_err(from_op)?;
+        let releases = calls::all_releases::<B, P::Releases>(repositories.releases(), name)
+            .await
+            .map_err(from_op)?;
+        Ok(FilterOptions {
+            sprints: sprints
+                .iter()
+                .map(|s| SprintOption {
+                    id: s.id,
+                    name: s.name().clone(),
+                })
+                .collect(),
+            releases: releases
+                .iter()
+                .map(|r| ReleaseOption {
+                    id: r.id,
+                    name: r.name().clone(),
+                })
+                .collect(),
+        })
+    }
+
+    async fn tag_options(
+        &self,
+        caller: &Caller,
+        project: &str,
+    ) -> Result<TagOptions, BusinessError> {
+        let grant = self.deps.check_read(caller, project, Need::Read).await?;
+        let name = grant.project.name();
+        let repository = self.deps.project.tags();
+        let filter = TagFilter {};
+        let tags = all_pages(|request| {
+            let filter = &filter;
+            async move { tags::list::<B, P::Tags>(repository, None, name, filter, &request).await }
+        })
+        .await
+        .map_err(from_op)?;
+        Ok(TagOptions { tags })
+    }
+
+    async fn work_item_tree(
+        &self,
+        caller: &Caller,
+        project: &str,
+    ) -> Result<WorkItemTree, BusinessError> {
+        let grant = self.deps.check_read(caller, project, Need::Read).await?;
+        let rows = calls::work_item_outline::<B, P::WorkItems>(
+            self.deps.project.work_items(),
+            grant.project.name(),
+        )
+        .await
+        .map_err(from_op)?;
+        work_item_tree(&rows).map_err(refusal::internal)
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Gantt geometry
+// ---------------------------------------------------------------------------------------------
+
+/// A bar between the date of the field that starts it and the date of the field that ends it,
+/// before the axis is known.
+#[derive(Debug, Clone, Copy)]
+struct Bar {
+    start: Date,
+    end: Date,
+}
+
+impl Bar {
+    const fn new(start: Date, end: Date) -> Self {
+        Self { start, end }
+    }
+
+    /// The earlier and the later of the two dates.
+    fn bounds(self) -> (Date, Date) {
+        if self.start <= self.end {
+            (self.start, self.end)
+        } else {
+            (self.end, self.start)
+        }
+    }
+}
+
+/// The marks of one Gantt row in dates, before the axis is known (business-outputs.md, Gantt
+/// view model). Plain dates only: it is computed twice per Work Item (extent, then output)
+/// rather than kept in an intermediate collection.
+#[derive(Debug, Clone, Copy)]
+struct RowDates {
+    plan: Option<Bar>,
+    plan_marker: Option<Date>,
+    /// The history bar and whether the Work Item is open.
+    history: Option<(Bar, bool)>,
+    close_marker: Option<Date>,
+}
+
+impl RowDates {
+    /// The marks of `item`, `today` being the current UTC date (FR-VIEW-004, FR-VIEW-005,
+    /// FR-VIEW-011…014).
+    fn of(item: &WorkItem, today: Date) -> Self {
+        let (plan, plan_marker) = match (item.planstart, item.planend) {
+            (Some(start), Some(end)) => (Some(Bar::new(start.get(), end.get())), None),
+            (Some(one), None) | (None, Some(one)) => (None, Some(one.get())),
+            (None, None) => (None, None),
+        };
+        let closed = item.closeddt().map(date_of);
+        let (history, close_marker) = match (item.starteddt.map(date_of), closed) {
+            (Some(started), Some(closed)) => (Some((Bar::new(started, closed), false)), None),
+            (Some(started), None) => (Some((Bar::new(started, today), true)), None),
+            (None, Some(closed)) => (None, Some(closed)),
+            (None, None) => (None, None),
+        };
+        Self {
+            plan,
+            plan_marker,
+            history,
+            close_marker,
+        }
+    }
+
+    /// True when the row draws at least one bar or marker (FR-VIEW-015).
+    const fn is_drawn(&self) -> bool {
+        self.plan.is_some()
+            || self.plan_marker.is_some()
+            || self.history.is_some()
+            || self.close_marker.is_some()
+    }
+
+    /// Every date the row draws.
+    fn dates(self) -> impl Iterator<Item = Date> {
+        let bar = |b: Bar| [b.start, b.end];
+        self.plan
+            .map(bar)
+            .into_iter()
+            .flatten()
+            .chain(self.history.map(|(b, _)| bar(b)).into_iter().flatten())
+            .chain(self.plan_marker)
+            .chain(self.close_marker)
+    }
+}
+
+/// The UTC date of a date-time (business-outputs.md: a date-time contributes its UTC date).
+const fn date_of(value: UtcDateTimeMs) -> Date {
+    value.get().date()
+}
+
+/// The earliest and the latest drawn date (FR-VIEW-016).
+#[derive(Debug, Default)]
+struct Extent(Option<(Date, Date)>);
+
+impl Extent {
+    fn include(&mut self, date: Date) {
+        self.0 = Some(match self.0 {
+            None => (date, date),
+            Some((first, last)) => (first.min(date), last.max(date)),
+        });
+    }
+}
+
+/// The months since the start of year 0 up to the month of `date`, a count that grows by one
+/// from each month to the next.
+fn month_number(date: Date) -> i32 {
+    date.year() * 12 + i32::from(u8::from(date.month()))
+}
+
+/// The axis over `first ..= last`: its start, its length in days and the first day of every
+/// month within it (FR-VIEW-016). The labels are allocated once, at their exact count.
+fn axis(first: Date, last: Date) -> GanttAxis {
+    let start = first.to_julian_day();
+    let end = last.to_julian_day();
+    // The first month that starts on or after `first`, through the month of `last`.
+    let first_month = month_number(first) + i32::from(first.day() != 1);
+    let count = usize::try_from(month_number(last) - first_month + 1).unwrap_or(0);
+    // The first day of the month that starts on or after `first`.
+    let mut month = if first.day() == 1 {
+        start
+    } else {
+        start - i32::from(first.day() - 1) + i32::from(first.month().length(first.year()))
+    };
+    let mut month_labels = Vec::with_capacity(count);
+    while month <= end {
+        let Ok(date) = Date::from_julian_day(month) else {
+            break;
+        };
+        month_labels.push(GanttLabel {
+            day: month.abs_diff(start),
+            date: UtcDate::new(date),
+        });
+        month += i32::from(date.month().length(date.year()));
+    }
+    debug_assert_eq!(month_labels.len(), count, "one label per month start");
+    GanttAxis {
+        start: UtcDate::new(first),
+        days: end.abs_diff(start) + 1,
+        month_labels,
+    }
+}
+
+/// The dates a Release draws: `plandt`, then `releaseddt` (FR-VIEW-008, FR-VIEW-009).
+fn release_dates(release: &Release) -> impl Iterator<Item = Date> {
+    release
+        .plandt()
+        .into_iter()
+        .chain(release.releaseddt())
+        .map(UtcDate::get)
+}
+
+/// The Gantt view model of the Work Items selected by the filters, every Sprint and every
+/// Release, `today` being the current UTC date from the business clock (business-outputs.md,
+/// Gantt view model; FR-VIEW-003…018). Every position is a whole number of days from the axis
+/// start, computed with integer arithmetic on Julian day numbers; no floating point.
+///
+/// The inputs are taken by value so that each label (`title`, `name`) moves into the output
+/// instead of being copied. A first pass over the inputs finds the axis and counts the drawn
+/// rows and Releases without allocating; each output collection (rows, Sprint bands, Release
+/// markers, month labels) is then allocated once, at its exact length: at most four
+/// allocations whatever the number of Work Items.
+#[must_use]
+pub fn gantt_view(
+    items: Vec<WorkItem>,
+    sprints: Vec<Sprint>,
+    releases: Vec<Release>,
+    today: UtcDate,
+) -> GanttView {
+    let today = today.get();
+    let mut extent = Extent::default();
+    let mut drawn_rows = 0_usize;
+    for item in &items {
+        let dates = RowDates::of(item, today);
+        if dates.is_drawn() {
+            drawn_rows += 1;
+            dates.dates().for_each(|date| extent.include(date));
+        }
+    }
+    for sprint in &sprints {
+        extent.include(sprint.startdt().get());
+        extent.include(sprint.enddt().get());
+    }
+    let mut drawn_releases = 0_usize;
+    for release in &releases {
+        let mut dates = release_dates(release).peekable();
+        if dates.peek().is_some() {
+            drawn_releases += 1;
+            dates.for_each(|date| extent.include(date));
+        }
+    }
+    // Nothing drawn: no row, no Sprint and no Release (FR-VIEW-018).
+    let Extent(Some((first, last))) = extent else {
+        return GanttView {
+            axis: None,
+            rows: Vec::new(),
+            sprints: Vec::new(),
+            releases: Vec::new(),
+        };
+    };
+
+    let origin = first.to_julian_day();
+    let offset = |date: Date| date.to_julian_day().abs_diff(origin);
+    let span = |bar: Bar| {
+        let (from, to) = bar.bounds();
+        GanttSpan {
+            from: offset(from),
+            to: offset(to),
+            inverted: bar.start > bar.end,
+        }
+    };
+
+    let mut rows = Vec::with_capacity(drawn_rows);
+    for item in items {
+        let dates = RowDates::of(&item, today);
+        if dates.is_drawn() {
+            rows.push(GanttRow {
+                wiid: item.id,
+                plan: dates.plan.map(span),
+                plan_marker: dates.plan_marker.map(offset),
+                history: dates.history.map(|(bar, open)| GanttHistory {
+                    span: span(bar),
+                    open,
+                }),
+                close_marker: dates.close_marker.map(offset),
+                title: item.title,
+            });
+        }
+    }
+    // By ascending id (business-outputs.md); in place, the ids being unique.
+    rows.sort_unstable_by_key(|row| row.wiid);
+
+    let mut bands = Vec::with_capacity(sprints.len());
+    for sprint in sprints {
+        bands.push(GanttSprint {
+            id: sprint.id,
+            span: span(Bar::new(sprint.startdt().get(), sprint.enddt().get())),
+            name: sprint.into_name(),
+        });
+    }
+
+    let mut markers = Vec::with_capacity(drawn_releases);
+    for release in releases {
+        if release.plandt().is_some() || release.releaseddt().is_some() {
+            markers.push(GanttRelease {
+                id: release.id,
+                planned: release.plandt().map(|d| offset(d.get())),
+                released: release.releaseddt().map(|d| offset(d.get())),
+                name: release.into_name(),
+            });
+        }
+    }
+
+    GanttView {
+        axis: Some(axis(first, last)),
+        rows,
+        sprints: bands,
+        releases: markers,
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Work Item tree
+// ---------------------------------------------------------------------------------------------
+
+/// The longest parent chain: Task → User Story → Feature → Epic (`ck_work_items_hierarchy`).
+const MAX_LINKS: u8 = 3;
+
+/// True for the kinds whose open Work Items are root nodes (FR-VIEW-022 items 1–2); they never
+/// have a parent (BR-WI-016).
+const fn is_root_kind(kind: WorkItemKind) -> bool {
+    matches!(
+        kind,
+        WorkItemKind::Epic | WorkItemKind::Defect | WorkItemKind::Refactoring | WorkItemKind::Spike
+    )
+}
+
+/// The Work Item tree of the outline `rows`, every non-Issue Work Item, open and closed, in
+/// ascending `id` (business-outputs.md, Work Item tree; FR-VIEW-021…025, BR-VIEW-001,
+/// BR-VIEW-002).
+///
+/// Parents are found by binary search in the rows; each Task adds itself to the counts of its
+/// at most 3 ancestors, closed ones included; children are kept in ascending `id` in one flat
+/// adjacency array; each list is emitted in pre-order with an explicit stack. Linear in the rows
+/// but for the binary searches.
+///
+/// # Errors
+///
+/// The defect found, when the rows break a guarantee of the outline read: ids not strictly
+/// ascending, a parent absent from the rows, a root kind with a parent, an open child of a
+/// closed parent (BR-VIEW-001), a parent chain longer than 3 links, or an open row without a
+/// title.
+fn work_item_tree(rows: &[WorkItemOutline]) -> Result<WorkItemTree, &'static str> {
+    let outline = Outline::new(rows)?;
+    let roots = outline.preorder(outline.top(|k| k == WorkItemKind::Epic).chain(outline.top(
+        |k| {
+            matches!(
+                k,
+                WorkItemKind::Defect | WorkItemKind::Refactoring | WorkItemKind::Spike
+            )
+        },
+    )))?;
+    let no_parent = outline.preorder(outline.top(|k| {
+        matches!(
+            k,
+            WorkItemKind::Feature | WorkItemKind::UserStory | WorkItemKind::Task
+        )
+    }))?;
+    Ok(WorkItemTree { roots, no_parent })
+}
+
+/// The outline rows with, for each row by index, its parent's index, its Task counts and its
+/// open children.
+struct Outline<'a> {
+    rows: &'a [WorkItemOutline],
+    parents: Vec<Option<usize>>,
+    progress: Vec<TaskProgress>,
+    /// `starts[i]..starts[i + 1]` is the range of row `i`'s open children in `children`.
+    starts: Vec<usize>,
+    children: Vec<usize>,
+}
+
+impl<'a> Outline<'a> {
+    fn new(rows: &'a [WorkItemOutline]) -> Result<Self, &'static str> {
+        if !rows.is_sorted_by(|a, b| a.id < b.id) {
+            return Err("work item outline not in strictly ascending id");
+        }
+        let parents = rows
+            .iter()
+            .map(|row| {
+                row.parent
+                    .map(|parent| {
+                        rows.binary_search_by_key(&parent, |r| r.id)
+                            .map_err(|_| "work item outline parent absent")
+                    })
+                    .transpose()
+            })
+            .collect::<Result<Vec<Option<usize>>, _>>()?;
+        let progress = task_progress(rows, &parents)?;
+        let (starts, children) = open_children(rows, &parents)?;
+        Ok(Self {
+            rows,
+            parents,
+            progress,
+            starts,
+            children,
+        })
+    }
+
+    /// The indices of the open parentless rows whose kind `kinds` selects, in ascending id.
+    fn top(&self, kinds: fn(WorkItemKind) -> bool) -> impl Iterator<Item = usize> + '_ {
+        self.rows
+            .iter()
+            .zip(&self.parents)
+            .enumerate()
+            .filter(move |(_, (row, parent))| !row.closed && parent.is_none() && kinds(row.kind))
+            .map(|(i, _)| i)
+    }
+
+    /// The nodes of the rows `top`, each followed by its subtree in pre-order (FR-VIEW-023).
+    fn preorder(
+        &self,
+        top: impl Iterator<Item = usize>,
+    ) -> Result<Vec<WorkItemTreeNode>, &'static str> {
+        let mut nodes = Vec::new();
+        let mut stack: Vec<(usize, u8)> = Vec::new();
+        for first in top {
+            stack.push((first, 0));
+            while let Some((i, depth)) = stack.pop() {
+                let row = &self.rows[i];
+                let counts = self.progress[i];
+                nodes.push(WorkItemTreeNode {
+                    id: row.id,
+                    kind: row.kind,
+                    title: row
+                        .title
+                        .clone()
+                        .ok_or("work item outline open row without a title")?,
+                    depth,
+                    progress: (counts.total > 0).then_some(counts),
+                });
+                // Reversed, so that the lowest id is popped first.
+                for &child in self.children[self.starts[i]..self.starts[i + 1]]
+                    .iter()
+                    .rev()
+                {
+                    stack.push((child, depth.saturating_add(1)));
+                }
+            }
+        }
+        Ok(nodes)
+    }
+}
+
+/// The Task counts of every row: each Task, open or closed, counts for each of its ancestors
+/// (FR-VIEW-025, BR-VIEW-002).
+fn task_progress(
+    rows: &[WorkItemOutline],
+    parents: &[Option<usize>],
+) -> Result<Vec<TaskProgress>, &'static str> {
+    let mut progress = vec![
+        TaskProgress {
+            closed: 0,
+            total: 0
+        };
+        rows.len()
+    ];
+    for (row, parent) in rows.iter().zip(parents) {
+        if row.kind != WorkItemKind::Task {
+            continue;
+        }
+        let mut at = *parent;
+        let mut links = 0_u8;
+        while let Some(ancestor) = at {
+            links += 1;
+            if links > MAX_LINKS {
+                return Err("work item outline parent chain longer than 3 links");
+            }
+            let counts = &mut progress[ancestor];
+            counts.total = counts.total.saturating_add(1);
+            if row.closed {
+                counts.closed = counts.closed.saturating_add(1);
+            }
+            at = parents[ancestor];
+        }
+    }
+    Ok(progress)
+}
+
+/// The open children of every row, in ascending id (FR-VIEW-023), as a flat adjacency array:
+/// `(starts, children)`, row `i`'s children being `children[starts[i]..starts[i + 1]]`.
+fn open_children(
+    rows: &[WorkItemOutline],
+    parents: &[Option<usize>],
+) -> Result<(Vec<usize>, Vec<usize>), &'static str> {
+    let mut starts = vec![0_usize; rows.len() + 1];
+    for (row, parent) in rows.iter().zip(parents) {
+        let Some(parent) = *parent else { continue };
+        if is_root_kind(row.kind) {
+            return Err("work item outline root kind with a parent");
+        }
+        if row.closed {
+            continue;
+        }
+        if rows[parent].closed {
+            return Err("work item outline open child of a closed parent");
+        }
+        starts[parent + 1] += 1;
+    }
+    for i in 1..starts.len() {
+        starts[i] += starts[i - 1];
+    }
+    let mut filled = starts.clone();
+    let mut children = vec![0_usize; starts[rows.len()]];
+    for (i, (row, parent)) in rows.iter().zip(parents).enumerate() {
+        if let (Some(parent), false) = (*parent, row.closed) {
+            children[filled[parent]] = i;
+            filled[parent] += 1;
+        }
+    }
+    Ok((starts, children))
+}
+
+#[cfg(test)]
+mod tests {
+    //! The defect paths of the Work Item tree build: rows that break a guarantee of the outline
+    //! read, which the fakes and the database cannot produce.
+
+    use planner_data::repositories::WorkItemOutline;
+    use planner_domain::enums::WorkItemKind;
+    use planner_domain::ids::WorkItemId;
+    use planner_domain::values::Title;
+
+    use super::work_item_tree;
+
+    fn row(id: u32, kind: WorkItemKind, parent: Option<u32>, closed: bool) -> WorkItemOutline {
+        WorkItemOutline {
+            id: WorkItemId::new(id).expect("id"),
+            kind,
+            parent: parent.map(|p| WorkItemId::new(p).expect("id")),
+            closed,
+            title: (!closed).then(|| Title::new("t").expect("title")),
+        }
+    }
+
+    #[test]
+    fn rows_breaking_the_outline_guarantees_are_defects() {
+        use WorkItemKind::{Defect, Epic, Feature, Task, UserStory};
+        let cases: [(&str, Vec<WorkItemOutline>); 6] = [
+            (
+                "not in strictly ascending id",
+                vec![row(2, Epic, None, false), row(1, Epic, None, false)],
+            ),
+            ("parent absent", vec![row(2, Feature, Some(1), false)]),
+            (
+                "root kind with a parent",
+                vec![row(1, Epic, None, false), row(2, Defect, Some(1), false)],
+            ),
+            (
+                "open child of a closed parent",
+                vec![row(1, Epic, None, true), row(2, Feature, Some(1), false)],
+            ),
+            (
+                "parent chain longer than 3 links",
+                vec![
+                    row(1, Feature, Some(4), false),
+                    row(2, UserStory, Some(1), false),
+                    row(3, Task, Some(2), false),
+                    row(4, Feature, Some(1), false),
+                ],
+            ),
+            (
+                "open row without a title",
+                vec![WorkItemOutline {
+                    title: None,
+                    ..row(1, Epic, None, false)
+                }],
+            ),
+        ];
+        for (what, rows) in cases {
+            let error = work_item_tree(&rows).expect_err(what);
+            assert!(error.ends_with(what), "{what}: {error}");
+        }
+    }
+
+    #[test]
+    fn empty_outline_is_an_empty_tree() {
+        let tree = work_item_tree(&[]).expect("tree");
+        assert_eq!((tree.roots.len(), tree.no_parent.len()), (0, 0));
+    }
+}

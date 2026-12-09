@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "INSERT INTO `planner`.`users` (`idp_subject`, `name`, `email`, `displayname`, `photo_key`, `is_admin`, `is_deactivated`) VALUES (?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "669002ee088d4bf64016f1f1d6c652f44263a957297ed0a13cfdbf661ede2cfb"
+}

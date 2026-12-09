@@ -1,0 +1,7 @@
+{#-
+  The tables of the database, one name per line: the list build.rs of planner-data-mariadb
+  renders the per-table templates for (architecture.md CG5). Render without --table.
+-#}
+{%- for t in database.tables %}
+{{ t.name }}
+{%- endfor %}

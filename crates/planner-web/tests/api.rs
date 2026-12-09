@@ -1,0 +1,1807 @@
+//! WEB API contract tests (task #121; testing.md, Layer tests: Presentation; LA16).
+//!
+//! `planner_web::router()` over the `planner-testkit` contract fakes (#175): the API honours
+//! its authentication, representation, error and rate-limit contract with no rule of its own
+//! (web-api.md W1–W8, Errors, Status mapping, Pagination; security.md CLI tokens, Rate
+//! limiting, Reverse proxy and client address; layered-architecture.md P1–P3, P5–P7, LA13,
+//! LA33).
+
+mod common;
+mod harness;
+
+use std::time::Duration;
+
+use axum::body::Body;
+use axum::http::{Method, StatusCode};
+use harness::{
+    App, DEVICE, LOOPBACK, PendingBody, Req, SECRET, SlowServices, assert_no_operation, error, key,
+    operations_called, token_caller,
+};
+use planner_business_contracts::dto::PageInput;
+use planner_business_contracts::error::{BusinessError, Code, ErrorKind, FieldCode, FieldError};
+use planner_business_contracts::services::registry::IServices;
+use planner_web::http::p2_rate_limit::RateLimitConfig;
+
+/// The `WWW-Authenticate` of every `/api/v1` 401 (security.md, CLI tokens; RFC 6750 §3.1).
+const BEARER_CHALLENGE: &str = r#"Bearer error="invalid_token""#;
+
+/// The default rate limits with the general bucket at 1 request per second, burst 1.
+fn general_burst_one() -> RateLimitConfig {
+    RateLimitConfig {
+        ip_rps: std::num::NonZeroU32::MIN,
+        ip_burst: std::num::NonZeroU32::MIN,
+        ..RateLimitConfig::default()
+    }
+}
+
+/// Request headers of a table row.
+type Headers = &'static [(&'static str, &'static str)];
+
+/// True when `id` is 32 lowercase hex characters (P7).
+fn is_generated_id(id: &str) -> bool {
+    id.len() == 32
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Token authentication (P6, security.md CLI tokens)
+// ---------------------------------------------------------------------------------------------
+
+#[tokio::test]
+async fn missing_authorization_is_token_missing_without_a_service_call() {
+    let app = App::bare();
+    let response = app.send(Req::get("/api/v1/projects")).await;
+    assert_eq!(response.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(response.header("www-authenticate"), Some(BEARER_CHALLENGE));
+    let problem = response.problem();
+    assert_eq!(problem["code"], "TOKEN_MISSING");
+    assert!(
+        problem.get("requirement").is_none(),
+        "a presentation code carries no requirement: {problem}"
+    );
+    assert_eq!(app.services.authentication().calls(), Vec::<&str>::new());
+    assert_no_operation(&app.services, "");
+}
+
+#[tokio::test]
+async fn malformed_authorization_is_token_invalid_without_a_service_call() {
+    for value in [
+        "Basic dXNlcjpwYXNz",
+        "Bearer",
+        "Bearer a b",
+        "Token plnr_x",
+        "Bearer ===",
+    ] {
+        let app = App::bare();
+        let response = app
+            .send(
+                Req::get("/api/v1/projects")
+                    .header("authorization", value)
+                    .header("x-device-id", DEVICE),
+            )
+            .await;
+        assert_eq!(response.status, StatusCode::UNAUTHORIZED, "{value}");
+        assert_eq!(response.header("www-authenticate"), Some(BEARER_CHALLENGE));
+        let problem = response.problem();
+        assert_eq!(problem["code"], "TOKEN_INVALID", "{value}");
+        assert!(problem.get("requirement").is_none());
+        assert_eq!(app.services.authentication().calls(), Vec::<&str>::new());
+    }
+    // Two Authorization headers.
+    let app = App::bare();
+    let response = app
+        .send(
+            Req::get("/api/v1/projects")
+                .bearer()
+                .header("authorization", "Bearer x"),
+        )
+        .await;
+    assert_eq!(response.problem()["code"], "TOKEN_INVALID");
+    assert_eq!(app.services.authentication().calls(), Vec::<&str>::new());
+}
+
+#[tokio::test]
+async fn the_raw_credentials_reach_the_authentication_unit() {
+    let app = App::scripted();
+    let response = app.send(Req::get("/api/v1/projects").bearer()).await;
+    assert_eq!(response.status, StatusCode::OK);
+    assert_eq!(
+        app.services.authentication().authenticate_token.calls(),
+        vec![(Some(SECRET.to_owned()), Some(DEVICE.to_owned()))]
+    );
+    // The Caller of the token reaches the operation unchanged.
+    let calls = app.services.projects().list_projects.calls();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].0, token_caller(7));
+
+    // No X-Device-Id: passed as absent, the business layer decides (FR-AUTH-014).
+    let app = App::scripted();
+    app.send(Req::get("/api/v1/projects").header("authorization", &format!("bearer  {SECRET}")))
+        .await;
+    assert_eq!(
+        app.services.authentication().authenticate_token.calls(),
+        vec![(Some(SECRET.to_owned()), None)]
+    );
+}
+
+#[tokio::test]
+async fn token_refusals_of_the_unit_are_401_with_the_bearer_challenge() {
+    for code in [
+        Code::TokenInvalid,
+        Code::TokenExpired,
+        Code::TokenRevoked,
+        Code::DeviceMismatch,
+    ] {
+        let app = App::bare();
+        app.services
+            .authentication()
+            .authenticate_token
+            .push_err(error(ErrorKind::Unauthenticated, code).with_requirement("FR-AUTH-011"));
+        let response = app.send(Req::get("/api/v1/projects").bearer()).await;
+        assert_eq!(response.status, StatusCode::UNAUTHORIZED, "{code}");
+        assert_eq!(
+            response.header("www-authenticate"),
+            Some(BEARER_CHALLENGE),
+            "{code}"
+        );
+        let problem = response.problem();
+        assert_eq!(problem["code"], code.as_str());
+        assert_eq!(problem["requirement"], "FR-AUTH-011");
+        assert_no_operation(&app.services, "");
+    }
+}
+
+#[tokio::test]
+async fn a_non_401_refusal_of_the_unit_keeps_its_status_and_no_challenge() {
+    let app = App::bare();
+    app.services
+        .authentication()
+        .authenticate_token
+        .push_err(error(ErrorKind::Unavailable, Code::PoolExhausted));
+    let response = app.send(Req::get("/api/v1/projects").bearer()).await;
+    assert_eq!(response.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(response.header("retry-after"), Some("1"));
+    assert_eq!(response.header("www-authenticate"), None);
+    assert_eq!(response.problem()["code"], "POOL_EXHAUSTED");
+}
+
+/// security.md CLI tokens: a token refusal is "401 with `WWW-Authenticate: Bearer
+/// error=\"invalid_token\"`"; data-integrity-and-concurrency.md, Permission check in writes:
+/// every write re-checks the token row under its lock, so an operation can itself refuse a
+/// token that was revoked or expired after `authenticate_token` passed.
+#[tokio::test]
+async fn a_token_refusal_raised_by_an_operation_also_carries_the_bearer_challenge() {
+    for code in [Code::TokenRevoked, Code::TokenExpired, Code::DeviceMismatch] {
+        let app = App::scripted();
+        app.services
+            .access()
+            .remove_member
+            .push_err(error(ErrorKind::Unauthenticated, code));
+        let response = app
+            .send(Req::new(Method::DELETE, "/api/v1/projects/demo/members/3").bearer())
+            .await;
+        assert_eq!(response.status, StatusCode::UNAUTHORIZED, "{code}");
+        assert_eq!(response.problem()["code"], code.as_str());
+        assert_eq!(
+            response.header("www-authenticate"),
+            Some(BEARER_CHALLENGE),
+            "RFC 9110 §15.5.2 and security.md: every 401 of /api/v1 carries the challenge"
+        );
+    }
+}
+
+/// security.md Rate limiting (#184 DECISION): a 401 raised by an operation is charged to the
+/// failed-authentication bucket like a 401 of the token authentication, once.
+#[tokio::test]
+async fn a_token_refusal_raised_by_an_operation_charges_the_failed_authentication_bucket() {
+    let two = std::num::NonZeroU32::new(2).expect("2");
+    let config = RateLimitConfig {
+        authfail_per_min: two,
+        authfail_burst: two,
+        ..RateLimitConfig::default()
+    };
+    let app = App::scripted_with_limits(&config);
+    for code in [Code::TokenRevoked, Code::DeviceMismatch] {
+        app.services
+            .access()
+            .remove_member
+            .push_err(error(ErrorKind::Unauthenticated, code));
+        let response = app
+            .send(Req::new(Method::DELETE, "/api/v1/projects/demo/members/3").bearer())
+            .await;
+        assert_eq!(response.status, StatusCode::UNAUTHORIZED, "{code}");
+    }
+    // Two charges of a burst of two: the next request is refused before the lookup.
+    let calls = app
+        .services
+        .authentication()
+        .authenticate_token
+        .call_count();
+    let refused = app.send(Req::get("/api/v1/projects").bearer()).await;
+    assert_eq!(refused.status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(refused.problem()["code"], "RATE_LIMITED");
+    assert_eq!(
+        app.services
+            .authentication()
+            .authenticate_token
+            .call_count(),
+        calls,
+        "refused before the token lookup"
+    );
+}
+
+/// A non-401 refusal by an operation is not charged: the bucket stays full.
+#[tokio::test]
+async fn a_non_401_refusal_of_an_operation_is_not_charged() {
+    let one = std::num::NonZeroU32::new(1).expect("1");
+    let config = RateLimitConfig {
+        authfail_per_min: one,
+        authfail_burst: one,
+        ..RateLimitConfig::default()
+    };
+    let app = App::scripted_with_limits(&config);
+    app.services
+        .access()
+        .remove_member
+        .push_err(error(ErrorKind::Forbidden, Code::Forbidden));
+    let response = app
+        .send(Req::new(Method::DELETE, "/api/v1/projects/demo/members/3").bearer())
+        .await;
+    assert_eq!(response.status, StatusCode::FORBIDDEN);
+    assert_eq!(response.header("www-authenticate"), None);
+    let response = app.send(Req::get("/api/v1/projects").bearer()).await;
+    assert_eq!(response.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn cookies_are_ignored_by_the_api() {
+    let app = App::bare();
+    let response = app.send(Req::get("/api/v1/projects").session()).await;
+    assert_eq!(response.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(response.problem()["code"], "TOKEN_MISSING");
+    assert_eq!(app.services.authentication().calls(), Vec::<&str>::new());
+}
+
+// ---------------------------------------------------------------------------------------------
+// P3 and P1: HTTPS, loopback, trusted proxies
+// ---------------------------------------------------------------------------------------------
+
+#[tokio::test]
+async fn https_is_required_unless_direct_loopback() {
+    // (peer, headers, accepted)
+    let cases: &[(&str, Headers, bool)] = &[
+        // Direct loopback, IPv4 and IPv6: the P3 exception.
+        (LOOPBACK, &[], true),
+        ("::1", &[], true),
+        // Loopback peer with X-Forwarded-For is a proxied request, not direct.
+        (LOOPBACK, &[("x-forwarded-for", "198.51.100.1")], false),
+        // Non-loopback peer over plain HTTP.
+        ("203.0.113.5", &[], false),
+        // Untrusted peer: X-Forwarded-Proto is ignored.
+        ("203.0.113.5", &[("x-forwarded-proto", "https")], false),
+        // Trusted proxy: the last X-Forwarded-Proto decides.
+        ("10.0.0.2", &[("x-forwarded-proto", "https")], true),
+        ("10.0.0.2", &[("x-forwarded-proto", "HTTPS")], true),
+        ("10.0.0.2", &[("x-forwarded-proto", "http")], false),
+        ("10.0.0.2", &[("x-forwarded-proto", "https, http")], false),
+        ("10.0.0.2", &[("x-forwarded-proto", "http, https")], true),
+        (
+            "10.0.0.2",
+            &[
+                ("x-forwarded-proto", "https"),
+                ("x-forwarded-proto", "http"),
+            ],
+            false,
+        ),
+        ("10.0.0.2", &[], false),
+        (
+            "10.0.0.2",
+            &[
+                ("x-forwarded-for", "198.51.100.1"),
+                ("x-forwarded-proto", "https"),
+            ],
+            true,
+        ),
+    ];
+    for (peer, headers, accepted) in cases {
+        let app = App::scripted();
+        let mut request = Req::get("/api/v1/projects").peer(peer).bearer();
+        for (name, value) in *headers {
+            request = request.header(name, value);
+        }
+        let response = app.send(request).await;
+        let what = format!("{peer} {headers:?}");
+        let token_calls = app
+            .services
+            .authentication()
+            .authenticate_token
+            .call_count();
+        if *accepted {
+            assert_eq!(response.status, StatusCode::OK, "{what}");
+            assert_eq!(token_calls, 1, "{what}");
+        } else {
+            assert_eq!(response.status, StatusCode::FORBIDDEN, "{what}");
+            let problem = response.problem();
+            assert_eq!(problem["code"], "HTTPS_REQUIRED", "{what}");
+            assert!(problem.get("requirement").is_none());
+            assert_eq!(token_calls, 0, "refused before the token lookup: {what}");
+            assert_no_operation(&app.services, "");
+        }
+    }
+}
+
+/// P1 through the general bucket (burst 1): the bucket key is the client IP that P1
+/// resolves.
+#[tokio::test]
+async fn the_client_ip_is_resolved_from_trusted_proxies_only() {
+    let app = App::scripted_with_limits(&general_burst_one());
+    let via = |proxy: &str, forwarded: &str| {
+        Req::get("/api/v1/projects")
+            .peer(proxy)
+            .bearer()
+            .header("x-forwarded-for", forwarded)
+            .header("x-forwarded-proto", "https")
+    };
+    let status = |response: &harness::Resp| response.status;
+
+    // Client 198.51.100.1 behind the trusted proxy: one request, then 429.
+    assert_eq!(
+        status(&app.send(via("10.0.0.2", "198.51.100.1")).await),
+        StatusCode::OK
+    );
+    let refused = app.send(via("10.0.0.3", "198.51.100.1")).await;
+    assert_eq!(refused.status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(refused.problem()["code"], "RATE_LIMITED");
+    // Another client behind the same proxy has its own bucket.
+    assert_eq!(
+        status(&app.send(via("10.0.0.2", "198.51.100.2")).await),
+        StatusCode::OK
+    );
+    // Multi-hop: walked right to left, trusted hops skipped; the client is 198.51.100.3.
+    assert_eq!(
+        status(
+            &app.send(via("10.0.0.2", "6.6.6.6, 198.51.100.3, 10.0.0.7"))
+                .await
+        ),
+        StatusCode::OK
+    );
+    assert_eq!(
+        status(&app.send(via("10.0.0.4", "198.51.100.3")).await),
+        StatusCode::TOO_MANY_REQUESTS,
+        "same client 198.51.100.3"
+    );
+    // 6.6.6.6, left of the client, was not believed: it still has its burst.
+    assert_eq!(
+        status(&app.send(via("10.0.0.2", "6.6.6.6")).await),
+        StatusCode::OK
+    );
+    // Every hop trusted: the client is the peer.
+    assert_eq!(
+        status(&app.send(via("10.0.0.5", "10.0.0.6")).await),
+        StatusCode::OK
+    );
+    assert_eq!(
+        status(&app.send(Req::get("/health").peer("10.0.0.5")).await),
+        StatusCode::TOO_MANY_REQUESTS,
+        "peer 10.0.0.5 was the client"
+    );
+    // A malformed entry stops the walk: the client is the peer.
+    assert_eq!(
+        status(&app.send(via("10.0.0.8", "198.51.100.9, garbage")).await),
+        StatusCode::OK
+    );
+    assert_eq!(
+        status(&app.send(Req::get("/health").peer("10.0.0.8")).await),
+        StatusCode::TOO_MANY_REQUESTS,
+        "peer 10.0.0.8 was the client"
+    );
+    assert_eq!(
+        status(&app.send(via("10.0.0.2", "198.51.100.9")).await),
+        StatusCode::OK,
+        "198.51.100.9 was not charged"
+    );
+
+    // An untrusted peer: X-Forwarded-For is ignored, the peer is the client.
+    let first = app.send(via("203.0.113.9", "198.51.100.20")).await;
+    assert_eq!(
+        first.problem()["code"],
+        "HTTPS_REQUIRED",
+        "charged, then refused by P3"
+    );
+    let second = app.send(via("203.0.113.9", "198.51.100.21")).await;
+    assert_eq!(second.status, StatusCode::TOO_MANY_REQUESTS);
+}
+
+// ---------------------------------------------------------------------------------------------
+// P2 rate limiting
+// ---------------------------------------------------------------------------------------------
+
+#[tokio::test]
+async fn the_general_bucket_refuses_with_429_and_retry_after() {
+    let app = App::scripted_with_limits(&general_burst_one());
+    assert_eq!(
+        app.send(Req::get("/api/v1/projects").bearer()).await.status,
+        StatusCode::OK
+    );
+    let refused = app.send(Req::get("/api/v1/projects").bearer()).await;
+    assert_eq!(refused.status, StatusCode::TOO_MANY_REQUESTS);
+    let seconds: u64 = refused
+        .header("retry-after")
+        .expect("Retry-After")
+        .parse()
+        .expect("whole seconds");
+    assert!(seconds >= 1);
+    let problem = refused.problem();
+    assert_eq!(problem["code"], "RATE_LIMITED");
+    assert!(problem.get("requirement").is_none());
+    assert_eq!(
+        app.services
+            .authentication()
+            .authenticate_token
+            .call_count(),
+        1,
+        "the general bucket runs before authentication"
+    );
+}
+
+#[tokio::test]
+async fn the_token_bucket_is_keyed_by_token_id() {
+    let config = RateLimitConfig {
+        token_rps: std::num::NonZeroU32::MIN,
+        token_burst: std::num::NonZeroU32::MIN,
+        ..RateLimitConfig::default()
+    };
+    let app = App::scripted_with_limits(&config);
+    let token = &app.services.authentication().authenticate_token;
+    token.push_ok(token_caller(7));
+    token.push_ok(token_caller(7));
+    token.push_ok(token_caller(8));
+    let first = app.send(Req::get("/api/v1/projects").bearer()).await;
+    assert_eq!(first.status, StatusCode::OK);
+    let second = app.send(Req::get("/api/v1/projects").bearer()).await;
+    assert_eq!(second.status, StatusCode::TOO_MANY_REQUESTS);
+    assert!(second.header("retry-after").is_some());
+    assert_eq!(second.problem()["code"], "RATE_LIMITED");
+    let other = app.send(Req::get("/api/v1/projects").bearer()).await;
+    assert_eq!(other.status, StatusCode::OK, "token 8 has its own bucket");
+    assert_eq!(
+        app.services.projects().list_projects.call_count(),
+        2,
+        "the refused request reached no operation"
+    );
+}
+
+#[tokio::test]
+async fn the_failed_authentication_bucket_counts_401_responses() {
+    let two = std::num::NonZeroU32::new(2).expect("2");
+    let config = RateLimitConfig {
+        authfail_per_min: two,
+        authfail_burst: two,
+        ..RateLimitConfig::default()
+    };
+    let app = App::scripted_with_limits(&config);
+    // Two 401s: a missing header and a refusal by the unit.
+    assert_eq!(
+        app.send(Req::get("/api/v1/projects")).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+    app.services
+        .authentication()
+        .authenticate_token
+        .push_err(error(ErrorKind::Unauthenticated, Code::TokenRevoked));
+    assert_eq!(
+        app.send(Req::get("/api/v1/projects").bearer()).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+    // The bucket is empty: even a valid token is refused before the lookup.
+    let refused = app.send(Req::get("/api/v1/projects").bearer()).await;
+    assert_eq!(refused.status, StatusCode::TOO_MANY_REQUESTS);
+    assert!(refused.header("retry-after").is_some());
+    assert_eq!(refused.problem()["code"], "RATE_LIMITED");
+    assert_eq!(
+        app.services
+            .authentication()
+            .authenticate_token
+            .call_count(),
+        1
+    );
+    // Another client IP is not affected.
+    assert_eq!(
+        app.send(Req::get("/api/v1/projects").peer("::1").bearer())
+            .await
+            .status,
+        StatusCode::OK
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
+// P7 request id
+// ---------------------------------------------------------------------------------------------
+
+#[tokio::test]
+async fn every_response_carries_a_request_id() {
+    let app = App::scripted();
+    let requests = [
+        Req::get("/api/v1/projects").bearer(),
+        Req::get("/api/v1/projects"),
+        Req::get("/api/v1/no-such-resource").bearer(),
+        Req::new(Method::PUT, "/api/v1/projects").bearer(),
+        Req::get("/health"),
+        Req::get("/"),
+        Req::get("/no-such-page"),
+    ];
+    let mut seen = Vec::new();
+    for request in requests {
+        let response = app.send(request).await;
+        let id = response
+            .header("x-request-id")
+            .unwrap_or_else(|| panic!("X-Request-Id on {}", response.status))
+            .to_owned();
+        assert!(is_generated_id(&id), "{id}");
+        assert!(!seen.contains(&id), "a fresh id per request");
+        seen.push(id);
+    }
+}
+
+#[tokio::test]
+async fn a_request_id_is_accepted_from_a_trusted_proxy_only() {
+    let app = App::bare();
+    let response = app
+        .send(
+            Req::get("/api/v1/projects")
+                .peer("10.0.0.2")
+                .header("x-forwarded-proto", "https")
+                .header("x-request-id", "proxy-id-42"),
+        )
+        .await;
+    assert_eq!(response.header("x-request-id"), Some("proxy-id-42"));
+    assert_eq!(response.problem()["request_id"], "proxy-id-42");
+
+    let response = app
+        .send(
+            Req::get("/api/v1/projects")
+                .peer("203.0.113.7")
+                .header("x-request-id", "spoofed"),
+        )
+        .await;
+    let id = response.header("x-request-id").expect("X-Request-Id");
+    assert!(
+        is_generated_id(id),
+        "an untrusted peer's id is ignored: {id}"
+    );
+    assert_eq!(response.problem()["request_id"], id);
+}
+
+// ---------------------------------------------------------------------------------------------
+// P6 parsing, W3 pagination
+// ---------------------------------------------------------------------------------------------
+
+#[tokio::test]
+async fn unparsable_requests_are_invalid_request_without_an_operation_call() {
+    let cases = [
+        Req::new(Method::POST, "/api/v1/projects/demo/members")
+            .bearer()
+            .json(r#"{"user": 3, "role": "member", "admin": true}"#),
+        Req::new(Method::POST, "/api/v1/projects/demo/members")
+            .bearer()
+            .json(r#"{"user": 3, "role": "#),
+        // W17: the user is a JSON number (id) or string (email); any other type is P6's.
+        Req::new(Method::POST, "/api/v1/projects/demo/members")
+            .bearer()
+            .json(r#"{"user": true}"#),
+        Req::new(Method::POST, "/api/v1/projects/demo/members")
+            .bearer()
+            .json(r#"{"user": 4294967296}"#),
+        Req::new(Method::POST, "/api/v1/projects/demo/members")
+            .bearer()
+            .body(Body::from(r#"{"user": 3}"#)),
+        Req::get("/api/v1/projects?colour=red").bearer(),
+        Req::get("/api/v1/projects?limit=abc").bearer(),
+        // The project listing's `after` is a name, refused by the business layer (web-api.md
+        // Project listing); an id cursor that does not parse or fit is P6's.
+        Req::get("/api/v1/projects/demo/members?after=-1").bearer(),
+        Req::get("/api/v1/projects/demo/sprints?after=65536").bearer(),
+        Req::get("/api/v1/projects/demo/workitems/abc").bearer(),
+        // W17: digits only are an id, which must fit an unsigned 32-bit integer.
+        Req::new(Method::DELETE, "/api/v1/projects/demo/members/4294967296").bearer(),
+        Req::new(Method::PATCH, "/api/v1/projects/demo/members/99999999999")
+            .bearer()
+            .json(r#"{"role": "member"}"#),
+        Req::get("/api/v1/projects/demo/tags/70000").bearer(),
+        // FR-KBN-026: a non-integer `anchor` is INVALID_REQUEST, as for `wiid`.
+        Req::new(Method::POST, "/api/v1/projects/demo/boards/1/moves")
+            .bearer()
+            .json(r#"{"wiid": 10, "from": 1, "to": 2, "anchor": "eleven", "place": "before"}"#),
+        Req::new(Method::POST, "/api/v1/projects/demo/boards/1/moves")
+            .bearer()
+            .json(r#"{"wiid": 10, "from": 1, "to": 2, "anchor": -1, "place": "after"}"#),
+    ];
+    for request in cases {
+        let app = App::scripted();
+        let response = app.send(request).await;
+        assert_eq!(
+            response.status,
+            StatusCode::BAD_REQUEST,
+            "{}",
+            response.text()
+        );
+        let problem = response.problem();
+        assert_eq!(problem["code"], "INVALID_REQUEST", "{problem}");
+        assert!(problem.get("requirement").is_none(), "{problem}");
+        assert!(problem.get("errors").is_none(), "{problem}");
+        assert_no_operation(&app.services, &format!("{problem}"));
+    }
+}
+
+#[tokio::test]
+async fn a_card_move_passes_its_position_on() {
+    // FR-KBN-026: `anchor` and `place` reach the service as sent; the unit validates them.
+    for (body, anchor, place) in [
+        (
+            r#"{"wiid": 10, "from": 1, "to": 2, "anchor": 11, "place": "before"}"#,
+            Some(11),
+            Some("before"),
+        ),
+        (
+            r#"{"wiid": 10, "from": 1, "to": 2, "place": "aside"}"#,
+            None,
+            Some("aside"),
+        ),
+        (r#"{"wiid": 10, "from": 1, "to": 2}"#, None, None),
+    ] {
+        let app = App::scripted();
+        let response = app
+            .send(
+                Req::new(Method::POST, "/api/v1/projects/demo/boards/1/moves")
+                    .bearer()
+                    .json(body),
+            )
+            .await;
+        assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+        let calls = app.services.boards().move_card.calls();
+        let input = &calls[0].3;
+        assert_eq!(
+            (input.anchor, input.place.as_deref()),
+            (anchor, place),
+            "{body}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_limit_bound_is_business_validation() {
+    // W3: limit=201 reaches the service unchanged; its refusal is VALIDATION_FAILED.
+    let app = App::scripted();
+    app.services
+        .projects()
+        .list_projects
+        .push_err(BusinessError::validation(
+            "The page size is too large.",
+            vec![FieldError::new("limit", FieldCode::OutOfRange, "W3")],
+        ));
+    let response = app
+        .send(Req::get("/api/v1/projects?limit=201&order=sideways&after=5").bearer())
+        .await;
+    assert_eq!(response.status, StatusCode::BAD_REQUEST);
+    let problem = response.problem();
+    assert_eq!(problem["code"], "VALIDATION_FAILED");
+    assert_eq!(
+        problem["errors"],
+        serde_json::json!([{"field": "limit", "code": "OUT_OF_RANGE", "requirement": "W3"}])
+    );
+    let calls = app.services.projects().list_projects.calls();
+    assert_eq!(
+        calls[0].1,
+        PageInput {
+            after: Some("5".to_owned()),
+            limit: Some(201),
+            order: Some("sideways".to_owned()),
+        }
+    );
+}
+
+#[tokio::test]
+async fn keyset_pages_serialise_next() {
+    let app = App::scripted();
+    let response = app.send(Req::get("/api/v1/projects").bearer()).await;
+    assert_eq!(response.status, StatusCode::OK);
+    assert_eq!(response.header("content-type"), Some("application/json"));
+    let body = response.json();
+    // The project listing pages by name: `next` is the last name, a JSON string (web-api.md
+    // Project listing).
+    assert_eq!(body["next"], "website");
+    assert_eq!(body["items"].as_array().expect("items").len(), 3);
+    assert_eq!(
+        body["items"][0],
+        serde_json::json!({"name": "demo", "role": "member"})
+    );
+
+    app.services
+        .projects()
+        .list_projects
+        .push_ok(planner_business_contracts::dto::ResultPage {
+            items: Vec::new(),
+            next: None,
+        });
+    let body = app.send(Req::get("/api/v1/projects").bearer()).await.json();
+    assert_eq!(body, serde_json::json!({"items": [], "next": null}));
+}
+
+#[tokio::test]
+async fn fr_prj_011_the_project_listing_cursor_is_a_project_name() {
+    // web-api.md Project listing: `after` is passed through as the name, `next` is a string.
+    let app = App::scripted();
+    let response = app
+        .send(Req::get("/api/v1/projects?after=demo&limit=2&order=desc").bearer())
+        .await;
+    assert_eq!(response.status, StatusCode::OK);
+    assert_eq!(response.json()["next"], "website");
+    let calls = app.services.projects().list_projects.calls();
+    assert_eq!(
+        calls[0].1,
+        PageInput {
+            after: Some("demo".to_owned()),
+            limit: Some(2),
+            order: Some("desc".to_owned()),
+        }
+    );
+    // A malformed name is the business layer's refusal, not a P6 one.
+    let app = App::scripted();
+    app.services
+        .projects()
+        .list_projects
+        .push_err(BusinessError::validation(
+            "One or more fields are invalid.",
+            vec![FieldError::new("after", FieldCode::Malformed, "W3")],
+        ));
+    let response = app
+        .send(Req::get("/api/v1/projects?after=9x").bearer())
+        .await;
+    assert_eq!(response.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        response.problem()["errors"],
+        serde_json::json!([{"field": "after", "code": "MALFORMED", "requirement": "W3"}])
+    );
+    assert_eq!(
+        app.services.projects().list_projects.calls()[0]
+            .1
+            .after
+            .as_deref(),
+        Some("9x")
+    );
+    // The switcher is a WEBSITE operation: no API request asks for it (FR-PRJ-023).
+    assert_eq!(app.services.projects().project_switcher.call_count(), 0);
+}
+
+#[tokio::test]
+async fn colours_are_upper_case_on_output() {
+    let app = App::scripted();
+    let response = app
+        .send(Req::get("/api/v1/projects/demo/tags/1").bearer())
+        .await;
+    assert_eq!(response.status, StatusCode::OK);
+    let tag = response.json();
+    let colour = tag["color"].as_str().expect("a colour");
+    assert_eq!(colour, colour.to_ascii_uppercase(), "W4: {tag}");
+    assert!(colour.starts_with('#') && colour.len() == 7, "{tag}");
+}
+
+// ---------------------------------------------------------------------------------------------
+// W8 success statuses
+// ---------------------------------------------------------------------------------------------
+
+#[tokio::test]
+async fn a_creating_post_is_201_with_location() {
+    let app = App::scripted();
+    let response = app
+        .send(
+            Req::new(Method::POST, "/api/v1/projects/demo/members")
+                .bearer()
+                .json(r#"{"user": 3, "role": "member"}"#),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::CREATED);
+    assert_eq!(
+        response.header("location"),
+        Some("/api/v1/projects/demo/members/3")
+    );
+    assert_eq!(response.json()["user"]["id"], 3);
+
+    let response = app
+        .send(
+            Req::new(Method::POST, "/api/v1/projects/demo/workitems/10/comments")
+                .bearer()
+                .json(r#"{"kind": "decision", "text": "Use OIDC."}"#),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::CREATED, "{}", response.text());
+    assert_eq!(
+        response.header("location"),
+        Some("/api/v1/projects/demo/comments/1")
+    );
+}
+
+#[tokio::test]
+async fn operations_without_output_are_204_without_body() {
+    let cases = [
+        Req::new(Method::DELETE, "/api/v1/projects/demo/members/3"),
+        Req::new(Method::DELETE, "/api/v1/projects/demo/workitems/10"),
+        Req::new(Method::PUT, "/api/v1/projects/demo/workitems/12/blocks/10"),
+        Req::new(
+            Method::DELETE,
+            "/api/v1/projects/demo/workitems/12/blocks/10",
+        ),
+        Req::new(
+            Method::PUT,
+            "/api/v1/projects/demo/boards/1/columns/1/order",
+        )
+        .json(r#"{"wiids": [11, 10]}"#),
+        Req::new(Method::DELETE, "/api/v1/projects/demo/tags/1"),
+    ];
+    for request in cases {
+        let app = App::scripted();
+        let response = app.send(request.bearer()).await;
+        assert_eq!(
+            response.status,
+            StatusCode::NO_CONTENT,
+            "{}",
+            response.text()
+        );
+        assert!(response.body.is_empty());
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Status mapping (web-api.md; LA33)
+// ---------------------------------------------------------------------------------------------
+
+#[tokio::test]
+async fn business_errors_take_the_status_of_their_code_else_their_kind() {
+    // (kind, code, status, Retry-After)
+    let rows: &[(ErrorKind, Code, u16, Option<&str>)] = &[
+        (ErrorKind::Validation, Code::ValidationFailed, 400, None),
+        // Code first: a code of the table wins over a different kind (LA33).
+        (ErrorKind::Conflict, Code::ImageTooLarge, 400, None),
+        (ErrorKind::Validation, Code::AuthLoginInvalid, 400, None),
+        (ErrorKind::Internal, Code::TokenExpired, 401, None),
+        (ErrorKind::Forbidden, Code::Forbidden, 403, None),
+        (ErrorKind::Forbidden, Code::IdnDeactivated, 403, None),
+        (ErrorKind::NotFound, Code::NotFound, 404, None),
+        (ErrorKind::Conflict, Code::ClsOpenChildren, 409, None),
+        (ErrorKind::Conflict, Code::Duplicate, 409, None),
+        (ErrorKind::Conflict, Code::InUse, 409, None),
+        (ErrorKind::Conflict, Code::SprHasItems, 409, None),
+        (ErrorKind::Conflict, Code::BoardCursorStale, 409, None),
+        (ErrorKind::Conflict, Code::ReferenceNotFound, 422, None),
+        (ErrorKind::NotFound, Code::ReferenceNotFound, 422, None),
+        (ErrorKind::Unavailable, Code::AuthIdpUnavailable, 503, None),
+        (ErrorKind::Unavailable, Code::RetryExhausted, 503, Some("1")),
+        (ErrorKind::Unavailable, Code::PoolExhausted, 503, Some("1")),
+        (ErrorKind::Internal, Code::IdSpaceExhausted, 500, None),
+        (ErrorKind::Internal, Code::Internal, 500, None),
+        // Not in the table: the kind decides.
+        (ErrorKind::Forbidden, Code::CsrfRejected, 403, None),
+    ];
+    for &(kind, code, status, retry_after) in rows {
+        let app = App::scripted();
+        app.services
+            .projects()
+            .get_settings
+            .push_err(error(kind, code).with_requirement("FR-PRJ-010"));
+        let response = app.send(Req::get("/api/v1/projects/demo").bearer()).await;
+        assert_eq!(response.status.as_u16(), status, "{code} ({kind:?})");
+        assert_eq!(response.header("retry-after"), retry_after, "{code}");
+        let problem = response.problem();
+        assert_eq!(problem["code"], code.as_str());
+        assert_eq!(problem["detail"], "The operation was refused.");
+        assert_eq!(problem["requirement"], "FR-PRJ-010", "{problem}");
+        assert!(problem.get("errors").is_none(), "{problem}");
+    }
+}
+
+#[tokio::test]
+async fn a_business_error_without_requirement_omits_the_member() {
+    let app = App::scripted();
+    app.services
+        .projects()
+        .get_settings
+        .push_err(error(ErrorKind::NotFound, Code::NotFound));
+    let response = app.send(Req::get("/api/v1/projects/demo").bearer()).await;
+    assert_eq!(response.status, StatusCode::NOT_FOUND);
+    let problem = response.problem();
+    assert!(problem.get("requirement").is_none(), "{problem}");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Route table (web-api.md Resource map, W5)
+// ---------------------------------------------------------------------------------------------
+
+/// The 54 method–path pairs of the resource map, with a body for each write.
+const RESOURCE_MAP: &[(&str, &str)] = &[
+    ("GET", "/projects"),
+    ("GET", "/projects/demo"),
+    ("PATCH", "/projects/demo"),
+    ("GET", "/projects/demo/members"),
+    ("POST", "/projects/demo/members"),
+    ("PATCH", "/projects/demo/members/3"),
+    ("DELETE", "/projects/demo/members/3"),
+    ("GET", "/projects/demo/user-search?q=ri"),
+    ("GET", "/projects/demo/workitems"),
+    ("POST", "/projects/demo/workitems"),
+    ("GET", "/projects/demo/workitems/10"),
+    ("PATCH", "/projects/demo/workitems/10"),
+    ("DELETE", "/projects/demo/workitems/10"),
+    ("POST", "/projects/demo/workitems/10/close"),
+    ("POST", "/projects/demo/workitems/10/reopen"),
+    ("PUT", "/projects/demo/workitems/10/tags/1"),
+    ("DELETE", "/projects/demo/workitems/10/tags/1"),
+    ("PUT", "/projects/demo/workitems/12/blocks/10"),
+    ("DELETE", "/projects/demo/workitems/12/blocks/10"),
+    ("GET", "/projects/demo/workitems/10/comments"),
+    ("POST", "/projects/demo/workitems/10/comments"),
+    ("GET", "/projects/demo/comments/1"),
+    ("PATCH", "/projects/demo/comments/1"),
+    ("DELETE", "/projects/demo/comments/1"),
+    ("GET", "/projects/demo/tags"),
+    ("POST", "/projects/demo/tags"),
+    ("GET", "/projects/demo/tags/1"),
+    ("PATCH", "/projects/demo/tags/1"),
+    ("DELETE", "/projects/demo/tags/1"),
+    ("GET", "/projects/demo/sprints"),
+    ("POST", "/projects/demo/sprints"),
+    ("GET", "/projects/demo/sprints/3"),
+    ("PATCH", "/projects/demo/sprints/3"),
+    ("DELETE", "/projects/demo/sprints/3"),
+    ("POST", "/projects/demo/sprints/3/activate"),
+    ("POST", "/projects/demo/sprints/3/close"),
+    ("GET", "/projects/demo/releases"),
+    ("POST", "/projects/demo/releases"),
+    ("GET", "/projects/demo/releases/1"),
+    ("PATCH", "/projects/demo/releases/1"),
+    ("DELETE", "/projects/demo/releases/1"),
+    ("POST", "/projects/demo/releases/1/release"),
+    ("GET", "/projects/demo/boards"),
+    ("POST", "/projects/demo/boards"),
+    ("GET", "/projects/demo/boards/1"),
+    ("PATCH", "/projects/demo/boards/1"),
+    ("DELETE", "/projects/demo/boards/1"),
+    ("GET", "/projects/demo/boards/1/columns/1/cards"),
+    ("POST", "/projects/demo/boards/1/moves"),
+    ("PUT", "/projects/demo/boards/1/columns/1/order"),
+    ("GET", "/projects/demo/gantt"),
+    ("GET", "/projects/demo/audit"),
+    ("GET", "/users/3"),
+    ("GET", "/users/3/photo"),
+];
+
+#[tokio::test]
+async fn every_resource_map_pair_is_routed() {
+    assert_eq!(RESOURCE_MAP.len(), 54);
+    for &(method, path) in RESOURCE_MAP {
+        let app = App::scripted();
+        let method: Method = method.parse().expect("method");
+        let mut request = Req::new(method.clone(), &format!("/api/v1{path}")).bearer();
+        if matches!(method, Method::POST | Method::PATCH | Method::PUT) {
+            request = request.json("{}");
+        }
+        let response = app.send(request).await;
+        assert!(
+            response.status != StatusCode::NOT_FOUND
+                && response.status != StatusCode::METHOD_NOT_ALLOWED,
+            "{method} {path}: {} {}",
+            response.status,
+            response.text()
+        );
+        // Every routed request reached an operation, or was refused by P6 parsing.
+        assert!(
+            !operations_called(&app.services).is_empty()
+                || response.status == StatusCode::BAD_REQUEST,
+            "{method} {path}: {}",
+            response.status
+        );
+    }
+}
+
+#[tokio::test]
+async fn website_only_operations_are_not_api_resources() {
+    // W5, FR-AUTH-024: a token caller cannot reach any of these operations.
+    let excluded = [
+        ("GET", "/tokens"),
+        ("POST", "/tokens"),
+        ("GET", "/tokens/new"),
+        ("POST", "/tokens/7/revoke"),
+        ("GET", "/profile"),
+        ("PATCH", "/profile"),
+        ("PUT", "/profile/photo"),
+        ("POST", "/projects"),
+        ("DELETE", "/projects/demo"),
+        ("GET", "/admin/projects"),
+        ("POST", "/admin/projects"),
+        ("GET", "/admin/users"),
+        ("PATCH", "/admin/users/3"),
+        ("POST", "/admin/users/3/deactivate"),
+        ("PUT", "/admin/users/3/admin"),
+        ("GET", "/admin/user-search?q=ri"),
+        ("GET", "/admin/audit"),
+        ("PATCH", "/users/3"),
+        ("PUT", "/users/3/photo"),
+        ("DELETE", "/users/3/photo"),
+        ("GET", "/auth/login"),
+        ("POST", "/auth/logout"),
+        ("GET", "/audit"),
+        ("GET", "/user-search?q=ri"),
+        ("GET", "/projects/demo/edit"),
+    ];
+    for (method, path) in excluded {
+        let app = App::scripted();
+        let method: Method = method.parse().expect("method");
+        let mut request = Req::new(method.clone(), &format!("/api/v1{path}")).bearer();
+        if matches!(method, Method::POST | Method::PATCH | Method::PUT) {
+            request = request.json("{}");
+        }
+        let response = app.send(request).await;
+        assert!(
+            response.status == StatusCode::NOT_FOUND
+                || response.status == StatusCode::METHOD_NOT_ALLOWED,
+            "{method} {path}: {}",
+            response.status
+        );
+        assert_no_operation(&app.services, &format!("{method} {path}"));
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// P5 request limits
+// ---------------------------------------------------------------------------------------------
+
+/// A JSON body `{"role":"aaa…"}` of exactly `total` bytes.
+fn json_of_len(total: usize) -> String {
+    let frame = r#"{"role":""}"#.len();
+    format!(r#"{{"role":"{}"}}"#, "a".repeat(total - frame))
+}
+
+#[tokio::test]
+async fn a_body_over_one_mebibyte_is_413() {
+    let app = App::scripted();
+    let response = app
+        .send(
+            Req::new(Method::POST, "/api/v1/projects/demo/members")
+                .bearer()
+                .json(json_of_len(1_048_577)),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::PAYLOAD_TOO_LARGE);
+    let problem = response.problem();
+    assert_eq!(problem["code"], "PAYLOAD_TOO_LARGE");
+    assert!(problem.get("requirement").is_none());
+    assert_no_operation(&app.services, "");
+
+    // Exactly the limit is read and reaches the operation.
+    let app = App::scripted();
+    let response = app
+        .send(
+            Req::new(Method::POST, "/api/v1/projects/demo/members")
+                .bearer()
+                .json(json_of_len(1_048_576)),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::CREATED);
+    assert_eq!(app.services.access().add_member.call_count(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_incomplete_body_at_30_seconds_is_408() {
+    let app = App::scripted();
+    let started = tokio::time::Instant::now();
+    let response = app
+        .send(
+            Req::new(Method::POST, "/api/v1/projects/demo/members")
+                .bearer()
+                .header("content-type", "application/json")
+                .body(Body::new(PendingBody)),
+        )
+        .await;
+    assert_eq!(started.elapsed(), Duration::from_secs(30));
+    assert_eq!(response.status, StatusCode::REQUEST_TIMEOUT);
+    assert_eq!(response.header("retry-after"), None);
+    let problem = response.problem();
+    assert_eq!(problem["code"], "REQUEST_TIMEOUT");
+    assert!(problem.get("requirement").is_none());
+    assert_no_operation(&app.services, "");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_response_not_ready_at_30_seconds_is_503_without_retry_after() {
+    let app = App::build(
+        SlowServices::new(Duration::from_secs(31)),
+        &RateLimitConfig::default(),
+        key(1),
+        None,
+    );
+    let started = tokio::time::Instant::now();
+    let response = app.send(Req::get("/api/v1/projects").bearer()).await;
+    assert_eq!(started.elapsed(), Duration::from_secs(30));
+    assert_eq!(response.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(response.header("retry-after"), None);
+    let problem = response.problem();
+    assert_eq!(problem["code"], "PROCESSING_TIMEOUT");
+    assert!(problem.get("requirement").is_none());
+
+    // Ready within the timer: answered normally.
+    let app = App::build(
+        SlowServices::new(Duration::from_secs(29)),
+        &RateLimitConfig::default(),
+        key(1),
+        None,
+    );
+    let response = app.send(Req::get("/api/v1/projects").bearer()).await;
+    assert_eq!(response.status, StatusCode::OK);
+    assert_eq!(app.services.inner.projects().list_projects.call_count(), 1);
+}
+
+/// architecture.md Field-bound refusals: the WEBSITE renders a field-bound business refusal as
+/// one field entry, and `/api/v1` is unchanged: the problem keeps its `detail` and carries no
+/// `errors`.
+#[tokio::test]
+async fn a_field_bound_code_is_unchanged_in_the_api() {
+    let app = App::scripted();
+    app.services.access().add_member.push_err(
+        error(ErrorKind::Conflict, Code::AccAlreadyMember)
+            .with_requirement("FR-ACC-025")
+            .with_extension(
+                planner_business_contracts::error::ErrorExtension::CurrentRole(
+                    planner_domain::enums::Role::Viewer,
+                ),
+            ),
+    );
+    let response = app
+        .send(
+            Req::new(Method::POST, "/api/v1/projects/demo/members")
+                .bearer()
+                .json(r#"{"user": 3, "role": "member"}"#),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::CONFLICT);
+    let problem = response.problem();
+    assert_eq!(problem["code"], "ACC_ALREADY_MEMBER");
+    assert_eq!(problem["requirement"], "FR-ACC-025");
+    assert_eq!(problem["current_role"], "viewer", "FR-ACC-025");
+    assert_eq!(problem["detail"], "The operation was refused.");
+    assert!(
+        problem
+            .get("errors")
+            .is_none_or(|e| e.as_array().is_some_and(Vec::is_empty)),
+        "{problem}"
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
+// CLI login: token endpoint and own user (web-api.md W9, CLI login endpoints)
+// ---------------------------------------------------------------------------------------------
+
+fn issued() -> planner_business_contracts::dto::IssuedToken {
+    planner_business_contracts::dto::IssuedToken {
+        access_token: SECRET.to_owned(),
+        refresh_token: Some(format!("plnr_rt_{}", "r".repeat(43))),
+        kind: planner_domain::enums::TokenKind::Login,
+        access_expiresdt: common::datetime(2026, 12, 4, 18, 0, 0),
+        expiresdt: common::datetime(2027, 1, 3, 10, 0, 0),
+        expires_in: 28_800,
+        deviceid: planner_domain::values::CliDeviceId::new(DEVICE).expect("device"),
+    }
+}
+
+const EXCHANGE: &str = "grant_type=authorization_code&client_id=planner\
+    &code=plnr_ac_cccccccccccccccccccccccccccccccccccccccccccc&code_verifier=\
+    dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk&redirect_uri=http%3A%2F%2F127.0.0.1%3A53682%2Fcallback\
+    &token_kind=login";
+
+#[tokio::test]
+async fn w9_token_endpoint_success_is_the_rfc_6749_body_with_no_store() {
+    let app = App::bare();
+    app.services
+        .authentication()
+        .exchange_code
+        .push_ok(issued());
+    let response = app
+        .send(
+            Req::new(Method::POST, "/api/v1/oauth/token")
+                .header("x-device-id", DEVICE)
+                .form(EXCHANGE),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+    assert_eq!(response.header("cache-control"), Some("no-store"));
+    assert_eq!(response.header("pragma"), Some("no-cache"));
+    let body = response.json();
+    assert_eq!(body["access_token"], SECRET);
+    assert_eq!(body["token_type"], "Bearer");
+    assert_eq!(body["expires_in"], 28_800);
+    assert_eq!(body["token_kind"], "login");
+    assert_eq!(body["access_expiresdt"], "2026-12-04T18:00:00Z");
+    assert_eq!(body["device_id"], DEVICE);
+    let calls = app.services.authentication().exchange_code.calls();
+    assert_eq!(calls[0].0.device_id.as_deref(), Some(DEVICE));
+    assert_eq!(calls[0].0.token_kind.as_deref(), Some("login"));
+    assert_eq!(
+        calls[0].0.redirect_uri.as_deref(),
+        Some("http://127.0.0.1:53682/callback")
+    );
+}
+
+#[tokio::test]
+async fn w9_token_endpoint_refusals_are_rfc_6749_errors() {
+    // `invalid_grant`, with the planner members.
+    let app = App::bare();
+    app.services.authentication().refresh.push_err(
+        BusinessError::new(ErrorKind::Validation, Code::RefreshReused, "reused")
+            .with_requirement("FR-AUTH-053"),
+    );
+    let response = app
+        .send(Req::new(Method::POST, "/api/v1/oauth/token").form(format!(
+            "grant_type=refresh_token&client_id=planner&refresh_token=plnr_rt_{}",
+            "r".repeat(43)
+        )))
+        .await;
+    assert_eq!(response.status, StatusCode::BAD_REQUEST);
+    let body = response.json();
+    assert_eq!(body["error"], "invalid_grant");
+    assert_eq!(body["code"], "REFRESH_REUSED");
+    assert_eq!(body["requirement"], "FR-AUTH-053");
+    assert!(body["request_id"].as_str().is_some_and(|id| !id.is_empty()));
+    // A validation refusal is `invalid_request`.
+    let app = App::bare();
+    app.services
+        .authentication()
+        .exchange_code
+        .push_err(BusinessError::validation(
+            "bad",
+            vec![FieldError::new("code", FieldCode::Malformed, "SE4")],
+        ));
+    let response = app
+        .send(Req::new(Method::POST, "/api/v1/oauth/token").form(EXCHANGE))
+        .await;
+    let body = response.json();
+    assert_eq!(
+        (body["error"].as_str(), body["code"].as_str()),
+        (Some("invalid_request"), Some("INVALID_REQUEST"))
+    );
+    // P6 refusals call no service: a repeated member, no or an unknown grant type.
+    for (form, error) in [
+        (
+            "grant_type=refresh_token&grant_type=refresh_token",
+            "invalid_request",
+        ),
+        ("client_id=planner", "invalid_request"),
+        ("grant_type=password", "unsupported_grant_type"),
+    ] {
+        let app = App::bare();
+        let response = app
+            .send(Req::new(Method::POST, "/api/v1/oauth/token").form(form))
+            .await;
+        assert_eq!(response.status, StatusCode::BAD_REQUEST, "{form}");
+        assert_eq!(response.json()["error"], error, "{form}");
+        assert_eq!(response.json()["code"], "INVALID_REQUEST", "{form}");
+        assert_eq!(app.services.authentication().calls(), Vec::<&str>::new());
+    }
+}
+
+#[tokio::test]
+async fn w9_token_endpoint_requires_https_off_loopback() {
+    let app = App::bare();
+    let response = app
+        .send(
+            Req::new(Method::POST, "/api/v1/oauth/token")
+                .peer("198.51.100.7")
+                .form(EXCHANGE),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::FORBIDDEN);
+    assert_eq!(response.problem()["code"], "HTTPS_REQUIRED");
+    assert_eq!(app.services.authentication().calls(), Vec::<&str>::new());
+}
+
+#[tokio::test]
+async fn fr_auth_042_064_me_and_logout_routes() {
+    let app = App::scripted();
+    let world = common::World::new(common::Variant::Typical);
+    let at = world.token.issueddt;
+    app.services
+        .authentication()
+        .me
+        .push_ok(planner_business_contracts::dto::MeView {
+            user: planner_business_contracts::dto::OwnUser {
+                id: planner_domain::ids::UserId::new(2).expect("id"),
+                name: Some("Ana Silva".to_owned()),
+                display: Some("ana".to_owned()),
+                displayname: Some("ana".to_owned()),
+                email: None,
+            },
+            token: planner_business_contracts::dto::OwnToken {
+                id: planner_domain::ids::TokenId::new(7).expect("id"),
+                kind: planner_domain::enums::TokenKind::SetupToken,
+                deviceid: planner_domain::values::CliDeviceId::new(DEVICE).expect("device"),
+                issueddt: at,
+                refresheddt: at,
+                expiresdt: at,
+                access_expiresdt: at,
+            },
+        });
+    let response = app.send(Req::get("/api/v1/me").bearer()).await;
+    assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+    let body = response.json();
+    assert_eq!(body["user"]["id"], 2);
+    assert_eq!(body["user"]["email"], serde_json::Value::Null);
+    assert_eq!(body["token"]["kind"], "setup-token");
+    assert_eq!(body["token"]["deviceid"], DEVICE);
+    let response = app
+        .send(Req::new(Method::DELETE, "/api/v1/me/token").bearer())
+        .await;
+    assert_eq!(response.status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        app.services.authentication().revoke_own_token.calls(),
+        vec![(token_caller(7),)]
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
+// rmp #206 / #207: Work Item list filters, bulk assignment, card move result, problem members
+// ---------------------------------------------------------------------------------------------
+
+#[tokio::test]
+async fn w12_a_card_move_returns_the_moved_work_item_and_from_is_optional() {
+    // FR-KBN-028, FR-KBN-029: 200 with the Work Item as `GET …/workitems/{id}` returns it; an
+    // absent `from` reaches the service as absent.
+    let app = App::scripted();
+    let response = app
+        .send(
+            Req::new(Method::POST, "/api/v1/projects/demo/boards/1/moves")
+                .bearer()
+                .json(r#"{"wiid": 10, "to": 2}"#),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+    let body = response.json();
+    for member in [
+        "id",
+        "kind",
+        "title",
+        "closeddt",
+        "tags",
+        "blocked_by",
+        "blocks",
+    ] {
+        assert!(body.get(member).is_some(), "{member}: {body}");
+    }
+    let detail = app
+        .send(Req::get("/api/v1/projects/demo/workitems/10").bearer())
+        .await;
+    assert_eq!(detail.json(), body, "the move body equals the single read");
+    let calls = app.services.boards().move_card.calls();
+    assert_eq!(
+        (calls[0].3.wiid, calls[0].3.from, calls[0].3.to),
+        (Some(10), None, Some(2))
+    );
+}
+
+#[tokio::test]
+async fn w10_a_repeated_kind_is_collected_and_a_repeated_scalar_is_refused() {
+    let app = App::scripted();
+    let response = app
+        .send(
+            Req::get(
+                "/api/v1/projects/demo/workitems?kind=userstory&kind=defect&title=%20reset%20&state=open&sprint=3",
+            )
+            .bearer(),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+    let calls = app.services.work_items().list_work_items.calls();
+    let input = &calls[0].2;
+    assert_eq!(input.kinds, ["userstory", "defect"]);
+    assert_eq!(
+        input.title.as_deref(),
+        Some(" reset "),
+        "trimmed by the business layer"
+    );
+    assert_eq!(
+        (input.state.as_deref(), input.sprint),
+        (Some("open"), Some(3))
+    );
+    for query in [
+        "title=a&title=b",
+        "state=open&state=closed",
+        "sprint=1&sprint=2",
+        "limit=1&limit=2",
+    ] {
+        let app = App::scripted();
+        let response = app
+            .send(Req::get(&format!("/api/v1/projects/demo/workitems?{query}")).bearer())
+            .await;
+        assert_eq!(response.status, StatusCode::BAD_REQUEST, "{query}");
+        assert_eq!(response.problem()["code"], "INVALID_REQUEST", "{query}");
+        assert_no_operation(&app.services, query);
+    }
+}
+
+#[tokio::test]
+async fn fr_view_030_a_refused_kind_names_its_value() {
+    let app = App::scripted();
+    app.services
+        .work_items()
+        .list_work_items
+        .push_err(BusinessError::validation(
+            "One or more fields are invalid.",
+            vec![FieldError::new("kind", FieldCode::Malformed, "FR-VIEW-030").with_value("story")],
+        ));
+    let response = app
+        .send(Req::get("/api/v1/projects/demo/workitems?kind=story").bearer())
+        .await;
+    assert_eq!(response.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        response.problem()["errors"],
+        serde_json::json!([{"field": "kind", "code": "MALFORMED", "requirement": "FR-VIEW-030", "value": "story"}])
+    );
+}
+
+#[tokio::test]
+async fn w11_bulk_assignment_routes_pass_the_wiids_and_return_changed_and_unchanged() {
+    use planner_business_contracts::dto::BulkAssignmentResult;
+    use planner_domain::ids::WorkItemId;
+    for (path, release) in [
+        ("sprints/2/assign", false),
+        ("sprints/2/unassign", false),
+        ("releases/2/assign", true),
+        ("releases/2/unassign", true),
+    ] {
+        let app = App::scripted();
+        let result = BulkAssignmentResult {
+            changed: vec![WorkItemId::new(4).unwrap()],
+            unchanged: vec![WorkItemId::new(6).unwrap()],
+        };
+        let (sprints, releases) = (app.services.sprints(), app.services.releases());
+        let method = match (release, path.ends_with("/assign")) {
+            (false, true) => &sprints.assign,
+            (false, false) => &sprints.unassign,
+            (true, true) => &releases.assign,
+            (true, false) => &releases.unassign,
+        };
+        method.push(Ok(result));
+        let response = app
+            .send(
+                Req::new(Method::POST, &format!("/api/v1/projects/demo/{path}"))
+                    .bearer()
+                    .json(r#"{"wiids": [4, 6]}"#),
+            )
+            .await;
+        assert_eq!(
+            response.status,
+            StatusCode::OK,
+            "{path}: {}",
+            response.text()
+        );
+        assert_eq!(
+            response.json(),
+            serde_json::json!({"changed": [4], "unchanged": [6]})
+        );
+        let calls = method.calls();
+        assert_eq!(
+            (calls[0].2, calls[0].3.wiids.clone()),
+            (2, Some(vec![4, 6])),
+            "{path}"
+        );
+    }
+    // A non-integer element is not a parsable body (W11).
+    let app = App::scripted();
+    let response = app
+        .send(
+            Req::new(Method::POST, "/api/v1/projects/demo/sprints/2/assign")
+                .bearer()
+                .json(r#"{"wiids": [4, "x"]}"#),
+        )
+        .await;
+    assert_eq!(response.problem()["code"], "INVALID_REQUEST");
+}
+
+/// W17, FR-CLI-018: an `email` designates the user in the `POST` body and in the `{user}`
+/// segment; the business layer resolves it (permission first), then the operation runs on the
+/// id. Digits are an id and are not resolved. An encoded `/` (`%2F`) reaches the handler
+/// decoded (TOQ-055 check: `a%2Fb@example.com`).
+#[tokio::test]
+async fn fr_cli_018_membership_operations_take_an_id_or_an_email() {
+    let app = App::scripted();
+    app.services.access().resolve_member_email.push_ok(7);
+    let response = app
+        .send(
+            Req::new(Method::POST, "/api/v1/projects/demo/members")
+                .bearer()
+                .json(r#"{"user": "Ana@Example.com", "role": "member"}"#),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::CREATED, "{}", response.text());
+    let resolved = app.services.access().resolve_member_email.calls();
+    assert_eq!(resolved.len(), 1);
+    assert_eq!(
+        (resolved[0].1.as_str(), resolved[0].2.as_str()),
+        ("demo", "Ana@Example.com")
+    );
+    let added = app.services.access().add_member.calls();
+    assert_eq!(added[0].2.user, Some(7));
+
+    let app = App::scripted();
+    app.services.access().resolve_member_email.push_ok(9);
+    let response = app
+        .send(
+            Req::new(
+                Method::PATCH,
+                "/api/v1/projects/demo/members/a%2Fb@example.com",
+            )
+            .bearer()
+            .json(r#"{"role": "viewer"}"#),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+    let resolved = app.services.access().resolve_member_email.calls();
+    assert_eq!(resolved[0].2, "a/b@example.com");
+    assert_eq!(app.services.access().update_member.calls()[0].2, 9);
+
+    let app = App::scripted();
+    app.services.access().resolve_member_email.push_ok(4);
+    let response = app
+        .send(
+            Req::new(
+                Method::DELETE,
+                "/api/v1/projects/demo/members/team%2Bx%40example.com",
+            )
+            .bearer(),
+        )
+        .await;
+    assert_eq!(
+        response.status,
+        StatusCode::NO_CONTENT,
+        "{}",
+        response.text()
+    );
+    assert_eq!(
+        app.services.access().resolve_member_email.calls()[0].2,
+        "team+x@example.com"
+    );
+    assert_eq!(app.services.access().remove_member.calls()[0].2, 4);
+
+    // Digits: the id as before, no resolution.
+    let app = App::scripted();
+    let response = app
+        .send(Req::new(Method::DELETE, "/api/v1/projects/demo/members/3").bearer())
+        .await;
+    assert_eq!(response.status, StatusCode::NO_CONTENT);
+    assert_eq!(app.services.access().resolve_member_email.call_count(), 0);
+    assert_eq!(app.services.access().remove_member.calls()[0].2, 3);
+}
+
+/// FR-CLI-019, FR-CLI-020: a refusal of the resolution is the problem, and the operation is
+/// not called (nothing changes).
+#[tokio::test]
+async fn fr_cli_019_020_an_unresolved_email_is_refused_and_changes_nothing() {
+    use planner_business_contracts::error::ErrorExtension;
+    let app = App::scripted();
+    app.services.access().resolve_member_email.push_err(
+        BusinessError::new(
+            ErrorKind::NotFound,
+            Code::NotFound,
+            "No active user has that e-mail address.",
+        )
+        .with_requirement("FR-CLI-019"),
+    );
+    let response = app
+        .send(
+            Req::new(Method::POST, "/api/v1/projects/demo/members")
+                .bearer()
+                .json(r#"{"user": "rui@example.com", "role": "member"}"#),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::NOT_FOUND);
+    assert_eq!(response.problem()["requirement"], "FR-CLI-019");
+    assert_eq!(app.services.access().add_member.call_count(), 0);
+
+    let app = App::scripted();
+    app.services.access().resolve_member_email.push_err(
+        BusinessError::new(ErrorKind::Conflict, Code::AccUserAmbiguous, "Ambiguous.")
+            .with_requirement("FR-CLI-020")
+            .with_extension(ErrorExtension::MatchingUsers(vec![4, 9])),
+    );
+    let response = app
+        .send(
+            Req::new(
+                Method::DELETE,
+                "/api/v1/projects/demo/members/team@example.com",
+            )
+            .bearer(),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::CONFLICT);
+    let problem = response.problem();
+    assert_eq!(problem["code"], "ACC_USER_AMBIGUOUS");
+    assert_eq!(problem["matching_users"], serde_json::json!([4, 9]));
+    assert_eq!(app.services.access().remove_member.call_count(), 0);
+}
+
+/// FR-IDN-032: `/api/v1/users/{id}/photo` answers a user without a photo with the 404
+/// `IDN_NO_PHOTO` problem, distinct from `NOT_FOUND`.
+#[tokio::test]
+async fn fr_idn_032_no_photo_is_an_idn_no_photo_problem() {
+    let app = App::scripted();
+    app.services.identity().user_photo.push_err(
+        BusinessError::new(
+            ErrorKind::NotFound,
+            Code::IdnNoPhoto,
+            "The user has no photo.",
+        )
+        .with_requirement("FR-IDN-032"),
+    );
+    let response = app.send(Req::get("/api/v1/users/3/photo").bearer()).await;
+    assert_eq!(response.status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        response.header("content-type"),
+        Some("application/problem+json")
+    );
+    let problem = response.problem();
+    assert_eq!(problem["code"], "IDN_NO_PHOTO");
+    assert_eq!(problem["requirement"], "FR-IDN-032");
+    assert_eq!(problem["detail"], "The user has no photo.");
+}
+
+#[tokio::test]
+async fn the_failures_and_columns_extension_members_are_written() {
+    use planner_business_contracts::dto::BoardColumnSummary;
+    use planner_business_contracts::error::{BulkFailure, ErrorExtension};
+    use planner_domain::enums::BoardColumnKind;
+    use planner_domain::ids::BoardColumnId;
+    let app = App::scripted();
+    app.services.sprints().assign.push_err(
+        BusinessError::new(ErrorKind::Conflict, Code::SprBulkRefused, "Refused.")
+            .with_requirement("FR-SPR-027")
+            .with_extension(ErrorExtension::Failures(vec![
+                BulkFailure {
+                    wiid: 7,
+                    code: Code::SprKindNotAllowed,
+                    requirement: "FR-SPR-011",
+                    frozen_source: None,
+                },
+                BulkFailure {
+                    wiid: 9,
+                    code: Code::Repeated,
+                    requirement: "FR-SPR-027",
+                    frozen_source: None,
+                },
+            ])),
+    );
+    let response = app
+        .send(
+            Req::new(Method::POST, "/api/v1/projects/demo/sprints/2/assign")
+                .bearer()
+                .json(r#"{"wiids": [7, 9, 9]}"#),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::CONFLICT);
+    let problem = response.problem();
+    assert_eq!(problem["code"], "SPR_BULK_REFUSED");
+    assert_eq!(
+        problem["failures"],
+        serde_json::json!([
+            {"wiid": 7, "code": "SPR_KIND_NOT_ALLOWED", "requirement": "FR-SPR-011"},
+            {"wiid": 9, "code": "REPEATED", "requirement": "FR-SPR-027"}
+        ])
+    );
+    let app = App::scripted();
+    app.services.boards().move_card.push_err(
+        BusinessError::new(ErrorKind::Conflict, Code::KbnSourceAmbiguous, "Ambiguous.")
+            .with_requirement("FR-KBN-030")
+            .with_extension(ErrorExtension::Columns(vec![
+                BoardColumnSummary {
+                    id: BoardColumnId::new(5),
+                    kind: BoardColumnKind::Open,
+                    tag: None,
+                },
+                BoardColumnSummary {
+                    id: BoardColumnId::new(6),
+                    kind: BoardColumnKind::Closed,
+                    tag: None,
+                },
+            ])),
+    );
+    let response = app
+        .send(
+            Req::new(Method::POST, "/api/v1/projects/demo/boards/1/moves")
+                .bearer()
+                .json(r#"{"wiid": 10, "to": 2}"#),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::CONFLICT);
+    assert_eq!(
+        response.problem()["columns"],
+        serde_json::json!([
+            {"id": 5, "kind": "open", "tag": null},
+            {"id": 6, "kind": "closed", "tag": null}
+        ])
+    );
+}
+
+/// W18, W19, FR-ACC-023, FR-ACC-024 (web-api.md Errors, Role refusals, Card move, Member
+/// designation): the HTTP problems of the refusals of 2026-12-09, members as the CLI reads them.
+#[tokio::test]
+async fn refusals_of_2026_12_09_reach_the_wire_with_their_members() {
+    use planner_business_contracts::error::ErrorExtension;
+    use planner_domain::enums::Role;
+    // FR-ACC-024: a caller without a role, 403 with `caller_role` null.
+    let app = App::scripted();
+    app.services.work_items().create_work_item.push_err(
+        BusinessError::new(ErrorKind::Forbidden, Code::Forbidden, "No role.")
+            .with_requirement("FR-ACC-024")
+            .with_extension(ErrorExtension::RoleRefusal {
+                caller_role: None,
+                required_role: Role::Member,
+            }),
+    );
+    let response = app
+        .send(
+            Req::new(Method::POST, "/api/v1/projects/demo/workitems")
+                .bearer()
+                .json(r#"{"kind": "task", "title": "T"}"#),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::FORBIDDEN);
+    let problem = response.problem();
+    assert_eq!(problem["requirement"], "FR-ACC-024");
+    assert!(problem.as_object().unwrap().contains_key("caller_role"));
+    assert!(problem["caller_role"].is_null());
+    assert_eq!(problem["required_role"], "member");
+    // FR-KBN-031, W19: 400 with one `NOT_IN_COLUMN` entry on `from` naming the card.
+    let app = App::scripted();
+    app.services
+        .boards()
+        .move_card
+        .push_err(BusinessError::validation(
+            "The card is not in the source column.",
+            vec![
+                FieldError::new("from", FieldCode::NotInColumn, "FR-KBN-031").with_work_items([3]),
+            ],
+        ));
+    let response = app
+        .send(
+            Req::new(Method::POST, "/api/v1/projects/demo/boards/1/moves")
+                .bearer()
+                .json(r#"{"wiid": 3, "from": 4, "to": 2}"#),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        response.problem()["errors"],
+        serde_json::json!([
+            {"field": "from", "code": "NOT_IN_COLUMN", "requirement": "FR-KBN-031", "work_items": [3]}
+        ])
+    );
+    // FR-ACC-023: 404 with `user_id`.
+    let app = App::scripted();
+    app.services.access().add_member.push_err(
+        BusinessError::new(
+            ErrorKind::NotFound,
+            Code::NotFound,
+            "No user has user id 35.",
+        )
+        .with_requirement("FR-ACC-023")
+        .with_extension(ErrorExtension::UserId(35)),
+    );
+    let response = app
+        .send(
+            Req::new(Method::POST, "/api/v1/projects/demo/members")
+                .bearer()
+                .json(r#"{"user": 35, "role": "member"}"#),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::NOT_FOUND);
+    let problem = response.problem();
+    assert_eq!(problem["requirement"], "FR-ACC-023");
+    assert_eq!(problem["user_id"], 35);
+}

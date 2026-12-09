@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "UPDATE `planner`.`tokens` SET `access_hash` = ?, `access_expiresdt` = ?, `refresheddt` = ?, `expiresdt` = ?, `revoked` = ? WHERE `id` = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "91d60289c4bb7badbda428506e1edfa697a1c9a11e021daf6d2d85946301e6ae"
+}

@@ -1,0 +1,34 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<!DOCTYPE html>
+<html lang="en" data-bs-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Error 409 - planner</title><link rel="stylesheet" href="/static/tabler-1.8.0.min.HASH.css"><link rel="stylesheet" href="/static/planner.HASH.css"></head>
+<body class="border-top-wide border-primary">
+<a href="#content" class="visually-hidden-focusable skip-link">Skip to main content</a>
+<main class="page page-center" id="content">
+<div class="container-tight py-4">
+<div class="empty">
+<div class="empty-header">409</div>
+<div class="empty-subtitle w-100">
+<div id="errors"><div class="alert alert-danger" role="alert" data-status="409" data-code="SPRINT_ALREADY_ACTIVE" data-requirement="FR-SPR-008">
+<div class="alert-icon"><span class="icon ti ti-alert-circle alert-icon" aria-hidden="true"></span></div>
+<div>
+<h3 class="alert-heading">Could not make this change</h3>
+<div class="alert-description">
+<p>Another Sprint of this project is already active. Close it first.</p><p class="text-secondary mb-0">Request id: <code class="request-id">8f14e45f-ceea-467f-a8f1-9f2b3c1d0e7a</code></p>
+</div>
+</div></div></div>
+</div>
+<div class="empty-action">
+<a href="/" class="btn btn-primary"><span class="icon ti ti-arrow-left" aria-hidden="true"></span>Take me home</a>
+</div>
+</div>
+</div>
+</main>
+</body>
+</html>

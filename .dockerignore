@@ -1,0 +1,6 @@
+target/
+.git/
+dev/data/
+dev/planner.env
+.tpl/.cfg
+.tpl/.cache/

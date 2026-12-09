@@ -1,0 +1,41 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<section class="card mb-3 photo">
+<div class="card-header">
+<h2 class="card-title">Photo</h2>
+</div>
+<div class="card-body">
+<div class="row align-items-center g-3">
+<div class="col-auto"><span class="avatar avatar-xl" style="background-image: url(/users/2/photo)" role="img" aria-label="Photo"></span></div>
+<div class="col">
+<form novalidate hx-put="/profile/photo" enctype="multipart/form-data" hx-target="closest .photo" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<label class="form-label" for="photo-file-2">New photo</label>
+<div class="input-group">
+<input type="file" class="form-control" id="photo-file-2" name="photo">
+<button type="submit" class="btn"><span class="icon ti ti-upload" aria-hidden="true"></span>Upload</button>
+</div>
+</form>
+</div><div class="col-auto"><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-photo-2">Remove photo</button>
+<div class="modal modal-blur fade" id="delete-photo-2" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-photo-2-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-status bg-danger"></div>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-photo-2-title">Remove the photo?</h3>
+<div class="text-secondary">The photo is deleted.</div>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/profile/photo" hx-target="closest .photo" hx-swap="outerHTML">Remove</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></div></div></div>
+</section>

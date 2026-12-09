@@ -1,0 +1,27 @@
+{%- import "macros.html" as m -%}
+{#- Tabler dismissible danger alert with a heading and a description (preview `alerts.html`,
+    `alert-danger alert-dismissible`, at `@tabler/core@1.8.0`; architecture.md Error display,
+    A18). Heading and message come from the catalogue (Error messages), never from `detail`;
+    `status`, `code` and `requirement` are carried in `data-` attributes, never shown; each
+    field entry is moved next to its control by `planner.js`. The error page has no close
+    button. -#}
+<div class="alert alert-danger{% if self.dismissible() +%} alert-dismissible{% endif %}" role="alert" data-status="{{ status }}" data-code="{{ code }}"{% if let Some(req) = requirement +%} data-requirement="{{ req }}"{% endif %}>
+<div class="alert-icon">{% call m::icon("alert-circle", "alert-icon") %}{% endcall %}</div>
+<div>
+<h3 class="alert-heading">{{ heading }}</h3>
+<div class="alert-description">
+<p>{{ message }}</p>
+{%- if !fields.is_empty() %}
+<ul class="alert-list">
+{%- for f in fields %}
+<li data-field="{{ f.field }}" data-code="{{ f.code }}"{% if let Some(req) = f.requirement +%} data-requirement="{{ req }}"{% endif %}><span class="field">{{ f.field }}</span>: <span class="message">{{ f.message }}</span></li>
+{%- endfor %}
+</ul>
+{%- endif %}
+<p class="text-secondary mb-0">Request id: <code class="request-id">{{ request_id }}</code></p>
+</div>
+</div>
+{%- if self.dismissible() %}
+<button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="close"></button>
+{%- endif %}
+</div>

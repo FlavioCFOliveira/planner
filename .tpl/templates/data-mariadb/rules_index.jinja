@@ -1,0 +1,16 @@
+{#-
+  Validation rules of every table of one database (architecture.md CG6), included as
+  `validation::<db>`: the per-table rules of data-mariadb/rules and `TABLES`. Render without
+  --table, with --set db=central|project.
+-#}
+{%- if vars.db not in ["central", "project"] %}{{ fail("render data-mariadb/rules_index with --set db=central|project") }}{% endif -%}
+{%- for t in database.tables %}
+include!(concat!(env!("OUT_DIR"), "/tpl/{{ vars.db }}/rules/{{ t.name }}.rs"));
+{%- endfor %}
+
+/// The storage rules of every table of the {{ vars.db }} database.
+pub static TABLES: &[&crate::validation::TableRules] = &[
+{%- for t in database.tables %}
+    &{{ t.name | upper_snake }},
+{%- endfor %}
+];

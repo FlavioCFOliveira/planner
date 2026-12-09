@@ -1,0 +1,120 @@
+{#-
+  The DataError constraint mapping of one database (architecture.md CG7; layered-architecture.md
+  Errors; web-api.md Status mapping, Business-rule codes), included as
+  `internal::constraints::<db>`. Render without --table, with --set db=central|project.
+
+  * `Table`: every table of the dump; the business layer keys a UNIQUE / PRIMARY violation by
+    the table of the repository it called (U, 2026-11-30).
+  * `Table::unique`: 1062 -> the code of the constraint in `codes` (_model.jinja, CG8), else
+    `DUPLICATE`.
+  * `foreign_key_referenced`: 1451 -> the code of the foreign key in `codes`, else `IN_USE`.
+    Foreign-key names are unique within a database, so the key is the constraint alone.
+  * `is_foreign_key`: 1452 -> `REFERENCE_NOT_FOUND` for every known foreign key.
+  * `is_check`: 4025 -> `INTERNAL` (LA22).
+  A constraint absent from these lists is unknown to the business layer: a defect (INTERNAL).
+-#}
+{%- import "_model.jinja" as model -%}
+{%- if vars.db not in ["central", "project"] %}{{ fail("render business/constraints with --set db=central|project") }}{% endif -%}
+{%- set codes = model.codes[vars.db] -%}
+{%- set names = database.tables | map(attribute="name") | list -%}
+{%- for table in codes -%}
+  {%- if table not in names %}{{ fail("_model.jinja codes names table " ~ table ~ ", absent from the " ~ vars.db ~ " dump") }}{% endif -%}
+  {%- set t = table_named(table) -%}
+  {%- set known = (t.indexes | selectattr("unique") | map(attribute="name") | list) + (t.foreign_keys | map(attribute="name") | list) -%}
+  {%- for constraint in codes[table] -%}
+    {%- if constraint not in known %}{{ fail("_model.jinja codes names " ~ table ~ "." ~ constraint ~ ", not a UNIQUE, PRIMARY or FOREIGN KEY constraint of the " ~ vars.db ~ " dump") }}{% endif -%}
+  {%- endfor -%}
+{%- endfor -%}
+{%- set ns = namespace(fk=[], ck=[]) -%}
+{%- for t in database.tables -%}
+  {%- for f in t.foreign_keys %}{% set ns.fk = ns.fk + [f.name | json] %}{% endfor -%}
+  {%- for c in t.check_constraints %}{% set ns.ck = ns.ck + [c.name | json] %}{% endfor -%}
+{%- endfor -%}
+use planner_business_contracts::error::Code;
+
+use crate::internal::constraints::Mapped;
+
+/// The tables of the {{ vars.db }} database.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Table {
+{%- for t in database.tables %}
+    /// `{{ t.name }}`.
+    {{ t.name | pascal }},
+{%- endfor %}
+}
+
+impl Table {
+    /// Every table, in dump order.
+    pub const ALL: &[Self] = &[{% for t in database.tables %}Self::{{ t.name | pascal }}{% if not loop.last %}, {% endif %}{% endfor %}];
+
+    /// The table name.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+{%- for t in database.tables %}
+            Self::{{ t.name | pascal }} => {{ t.name | json }},
+{%- endfor %}
+        }
+    }
+
+    /// The table named `name`.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+{%- for t in database.tables %}
+            {{ t.name | json }} => Some(Self::{{ t.name | pascal }}),
+{%- endfor %}
+            _ => None,
+        }
+    }
+
+    /// The refusal of a `UNIQUE` or `PRIMARY` violation of `constraint` on this table (1062);
+    /// `None` for a constraint the table does not have.
+    #[must_use]
+    pub fn unique(self, constraint: &str) -> Option<Mapped> {
+        match (self, constraint) {
+{%- for t in database.tables %}
+{%- for i in t.indexes if i.unique %}
+{%- set c = codes[t.name][i.name] if t.name in codes and i.name in codes[t.name] else none %}
+            (Self::{{ t.name | pascal }}, {{ i.name | json }}) => Some({% if c %}Mapped::rule(Code::{{ c.code | lower | pascal }}, {{ c.requirement | json }}){% else %}Mapped::DUPLICATE{% endif %}),
+{%- endfor %}
+{%- endfor %}
+            _ => None,
+        }
+    }
+}
+
+/// The refusal of a `FOREIGN KEY` violation of `constraint` on a row still referenced
+/// (1451); `None` for an unknown constraint.
+#[must_use]
+pub fn foreign_key_referenced(constraint: &str) -> Option<Mapped> {
+    match constraint {
+{%- for t in database.tables %}
+{%- for f in t.foreign_keys %}
+{%- set c = codes[t.name][f.name] if t.name in codes and f.name in codes[t.name] else none %}
+        {{ f.name | json }} => Some({% if c %}Mapped::rule(Code::{{ c.code | lower | pascal }}, {{ c.requirement | json }}){% else %}Mapped::IN_USE{% endif %}),
+{%- endfor %}
+{%- endfor %}
+        _ => None,
+    }
+}
+
+/// Whether `constraint` is a `FOREIGN KEY` of the {{ vars.db }} database (1452 maps to
+/// `REFERENCE_NOT_FOUND`).
+#[must_use]
+pub fn is_foreign_key(constraint: &str) -> bool {
+    matches!(
+        constraint,
+        {{ ns.fk | join(" | ") }}
+    )
+}
+
+/// Whether `constraint` is a `CHECK` of the {{ vars.db }} database (4025 maps to `INTERNAL`,
+/// LA22).
+#[must_use]
+pub fn is_check(constraint: &str) -> bool {
+    matches!(
+        constraint,
+        {{ ns.ck | join(" | ") }}
+    )
+}

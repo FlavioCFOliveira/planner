@@ -1,0 +1,11 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<li class="col-12" data-wiid="1">
+<div class="card card-sm">
+<div class="card-body">
+<div class="d-flex align-items-center gap-2 mb-1"><a href="/projects/demo/workitems/1">#1</a> <span class="badge">task</span></div>
+<h3 class="card-title mb-0">A</h3></div>
+</div>
+</li>

@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "DELETE FROM `planner`.`sessions` WHERE `user_id` = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "10aac9e11aba51ff8797a92c790ad50943472319ee42770b5dbb546f819bce3d"
+}

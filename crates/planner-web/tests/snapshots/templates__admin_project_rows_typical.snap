@@ -1,0 +1,74 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<tr>
+<td><a href="/projects/demo">demo</a></td>
+<td class="text-secondary">member</td>
+<td><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-project-demo">Delete</button>
+<div class="modal modal-blur fade" id="delete-project-demo" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-project-demo-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-status bg-danger"></div>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-project-demo-title">Delete this project?</h3>
+<div class="text-secondary">Deleting the project drops its database and removes every role and token permission on it.</div>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/admin/projects/demo" hx-target="closest tr" hx-swap="outerHTML">Delete demo</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></td>
+</tr><tr>
+<td><a href="/projects/ops">ops</a></td>
+<td class="text-secondary">viewer</td>
+<td><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-project-ops">Delete</button>
+<div class="modal modal-blur fade" id="delete-project-ops" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-project-ops-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-status bg-danger"></div>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-project-ops-title">Delete this project?</h3>
+<div class="text-secondary">Deleting the project drops its database and removes every role and token permission on it.</div>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/admin/projects/ops" hx-target="closest tr" hx-swap="outerHTML">Delete ops</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></td>
+</tr><tr>
+<td><a href="/projects/website">website</a></td>
+<td class="text-secondary">owner</td>
+<td><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-project-website">Delete</button>
+<div class="modal modal-blur fade" id="delete-project-website" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-project-website-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-status bg-danger"></div>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-project-website-title">Delete this project?</h3>
+<div class="text-secondary">Deleting the project drops its database and removes every role and token permission on it.</div>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/admin/projects/website" hx-target="closest tr" hx-swap="outerHTML">Delete website</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></td>
+</tr><tr class="pager"><td colspan="3"><button type="button" class="btn btn-sm" hx-get="/admin/projects" hx-vals='{"after": "website"}' hx-target="closest tr" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator text-secondary ms-2"><span class="spinner-border spinner-border-sm" role="status"></span> Loading…</span></td></tr>

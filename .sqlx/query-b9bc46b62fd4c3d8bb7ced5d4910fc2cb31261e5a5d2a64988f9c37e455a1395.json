@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "INSERT INTO `planner`.`sessions` (`id_hash`, `user_id`, `csrf_token`, `createddt`, `lastseendt`) VALUES (?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "b9bc46b62fd4c3d8bb7ced5d4910fc2cb31261e5a5d2a64988f9c37e455a1395"
+}

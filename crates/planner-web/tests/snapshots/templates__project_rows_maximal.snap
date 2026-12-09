@@ -1,0 +1,11 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<tr>
+<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z">px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z</a></td>
+<td class="text-secondary">none</td>
+</tr><tr>
+<td><a href="/projects/demo">demo</a></td>
+<td class="text-secondary">owner</td>
+</tr>

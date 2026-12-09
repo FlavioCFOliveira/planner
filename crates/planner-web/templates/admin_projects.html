@@ -1,0 +1,33 @@
+{%- extends "layout.html" -%}
+{%- import "macros.html" as m -%}
+{%- block title %}Projects (administration) - planner{% endblock -%}
+{%- block header %}
+<div class="page-header d-print-none">
+<div class="container-xl">
+<div class="row g-2 align-items-center">
+<div class="col">
+<div class="page-pretitle">Administration</div>
+<h1 class="page-title">Projects</h1>
+</div>
+<div class="col-auto ms-auto d-print-none">
+<div class="btn-list">
+<button type="button" class="btn btn-primary" hx-get="/admin/projects/new" hx-target="#admin-project-form-slot" hx-swap="innerHTML">{% call m::icon("plus", "") %}{% endcall %}New project</button>
+</div>
+</div>
+</div>
+</div>
+</div>
+{%- endblock -%}
+{%- block content %}
+<div id="admin-project-form-slot"></div>
+<div class="card">
+<div class="table-responsive">
+<table class="table table-vcenter card-table">
+<thead><tr><th>Project</th><th>Your role</th><th class="w-1"><span class="visually-hidden">Actions</span></th></tr></thead>
+<tbody id="admin-project-rows">
+{% include "fragments/admin_project_rows.html" %}
+</tbody>
+</table>
+</div>
+</div>
+{%- endblock %}

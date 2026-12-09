@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "UPDATE `planner`.`projects` SET `state` = ? WHERE `id` = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "bfa17c836488eaea41692bc9f284cfc4d0e942e28cb64c6fa54eaf38c6e53f41"
+}

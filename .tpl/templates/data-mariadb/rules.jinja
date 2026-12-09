@@ -1,0 +1,38 @@
+{#-
+  LA19 validation rules of one table (architecture.md CG6, layered-architecture.md Data
+  validation): the static `TableRules` named after the table, included into
+  `validation::<db>`. Render with --table <name> --set db=central|project.
+-#}
+{%- import "data-mariadb/_types.jinja" as types -%}
+{%- import "data-mariadb/_checks.jinja" as checks -%}
+{%- if table is undefined %}{{ fail("render data-mariadb/rules with --table <name>") }}{% endif -%}
+/// Storage rules of `{{ table.name }}` ({{ vars.db }} database), from the schema dump.
+pub static {{ table.name | upper_snake }}: crate::validation::TableRules = crate::validation::TableRules {
+    table: {{ table.name | json }},
+    columns: &[
+{%- for c in table.columns %}
+{%- set ns = namespace(check="None") %}
+{%- for ck in table.check_constraints %}
+{%- set kind = checks.shape(ck, c) %}
+{%- if kind != "" %}
+{%- if ns.check != "None" %}{{ fail("data-mariadb/rules: two generated CHECKs on " ~ table.name ~ "." ~ c.name) }}{% endif %}
+{%- set ns.check = "Some(crate::validation::ColumnCheck { constraint: " ~ (ck.name | json) ~ ", kind: crate::validation::CheckKind::" ~ kind ~ " })" %}
+{%- endif %}
+{%- endfor %}
+        crate::validation::ColumnRule {
+            name: {{ c.name | json }},
+            ty: crate::validation::ColumnType::{{ types.column_type(c) }},
+            nullable: {{ "true" if c is nullable else "false" }},
+            generated: {{ "false" if c.generated is none else "true" }},
+            check: {{ ns.check }},
+        },
+{%- endfor %}
+    ],
+    row_checks: &[
+{%- for ck in table.check_constraints %}
+{%- if checks.simple(ck, table) == "" %}
+        {{ ck.name | json }},
+{%- endif %}
+{%- endfor %}
+    ],
+};

@@ -1,0 +1,31 @@
+{
+  "db_name": "MySQL",
+  "query": "SELECT t.`user_id` AS `user_id: u32` FROM `planner`.`project_roles` AS t WHERE t.`project_id` = ? AND t.`role` = 'owner' ORDER BY t.`user_id` ASC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "user_id: u32",
+        "type_info": {
+          "type": "Int24",
+          "flags": "NOT_NULL | MULTIPLE_KEY | UNSIGNED | NO_DEFAULT_VALUE",
+          "collation": 63,
+          "max_size": 8
+        },
+        "origin": {
+          "Table": {
+            "table": "planner.project_roles",
+            "name": "user_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "e36b5f3f7624a0390279afae4a97493ace9fc06073c4617718f41a7cf031514f"
+}

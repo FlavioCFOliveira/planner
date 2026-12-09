@@ -1,0 +1,28 @@
+<form novalidate class="comment-form" hx-post="/projects/{{ project.name.as_str() }}/workitems/{{ wiid.get() }}/comments" hx-target="#comment-list" hx-swap="beforeend">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<div class="mb-3">
+<label class="form-label" for="comment-kind">Type</label>
+<select class="form-select" id="comment-kind" name="kind" required>
+<option value="">Choose a type</option>
+{%- for (kind, _) in crate::templates::comments::COMMENT_KINDS %}
+<option value="{{ kind.as_db_str() }}">{{ kind.as_db_str() }}</option>
+{%- endfor %}
+</select>
+<details class="form-hint mt-2">
+<summary>Comment types</summary>
+<dl class="mb-0">
+{%- for (kind, definition) in crate::templates::comments::COMMENT_KINDS %}
+<dt>{{ kind.as_db_str() }}</dt>
+<dd>{{ definition }}</dd>
+{%- endfor %}
+</dl>
+</details>
+</div>
+<div class="mb-3">
+<label class="form-label" for="comment-text">Text</label>
+<textarea class="form-control" id="comment-text" name="text" rows="6" required></textarea>
+</div>
+<div class="text-end">
+<button type="submit" class="btn btn-primary">Add comment</button>
+</div>
+</form>

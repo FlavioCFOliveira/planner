@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "INSERT INTO `planner`.`projects` (`name`, `state`) VALUES (?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "e7192c27f2ac1ed68fbe62e7538031bfacad1cbf39d379a5a489d93f9c683a32"
+}

@@ -1,0 +1,85 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<tr>
+<td><a href="/admin/users/1"><span class="user">Admin</span></a></td>
+<td><span class="badge bg-purple-lt">administrator</span></td>
+<td><span class="badge bg-green-lt">active</span></td>
+<td>
+<div class="btn-list flex-nowrap"><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-deactivate-1">Deactivate</button>
+<div class="modal modal-blur fade" id="delete-deactivate-1" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-deactivate-1-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-status bg-danger"></div>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-deactivate-1-title">Deactivate this user?</h3>
+<div class="text-secondary">The user can no longer sign in or use a CLI token.</div>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><form novalidate hx-post="/admin/users/1/deactivate" hx-target="closest tr" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<button type="submit" data-bs-dismiss="modal" class="btn btn-danger w-100">Deactivate this user</button>
+</form></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-admin-1">Remove administrator</button>
+<div class="modal modal-blur fade" id="delete-admin-1" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-admin-1-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-status bg-danger"></div>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-admin-1-title">Remove administrator status?</h3>
+<div class="text-secondary">The user keeps their project roles.</div>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/admin/users/1/admin" hx-target="closest tr" hx-swap="outerHTML">Remove administrator status</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></div>
+</td>
+</tr><tr>
+<td><a href="/admin/users/3"><span class="user">Rui Costa</span></a></td>
+<td><span class="text-secondary">no</span></td>
+<td><span class="badge bg-green-lt">active</span></td>
+<td>
+<div class="btn-list flex-nowrap"><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-deactivate-3">Deactivate</button>
+<div class="modal modal-blur fade" id="delete-deactivate-3" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-deactivate-3-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-status bg-danger"></div>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-deactivate-3-title">Deactivate this user?</h3>
+<div class="text-secondary">The user can no longer sign in or use a CLI token.</div>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><form novalidate hx-post="/admin/users/3/deactivate" hx-target="closest tr" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<button type="submit" data-bs-dismiss="modal" class="btn btn-danger w-100">Deactivate this user</button>
+</form></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div><form novalidate hx-put="/admin/users/3/admin" hx-target="closest tr" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<button type="submit" class="btn btn-sm">Make administrator</button>
+</form></div>
+</td>
+</tr><tr class="pager"><td colspan="4"><button type="button" class="btn btn-sm" hx-get="/admin/users" hx-vals='{"after": "3"}' hx-target="closest tr" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator text-secondary ms-2"><span class="spinner-border spinner-border-sm" role="status"></span> Loading…</span></td></tr>

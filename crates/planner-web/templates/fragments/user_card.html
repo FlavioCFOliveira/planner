@@ -1,0 +1,9 @@
+{%- import "macros.html" as m -%}
+<div class="d-flex align-items-center gap-2 user-card">
+{%- if card.has_photo %}
+<span class="avatar" style="background-image: url(/users/{{ card.user.id.get() }}/photo)"></span>
+{%- else %}
+<span class="avatar">{% call m::icon("user", "") %}{% endcall %}</span>
+{%- endif %}
+{% call m::user(card.user) %}{% endcall %}
+</div>

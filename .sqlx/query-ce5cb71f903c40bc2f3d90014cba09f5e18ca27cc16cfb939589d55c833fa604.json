@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "UPDATE `planner`.`auth_codes` SET `used` = ?, `token_id` = ? WHERE `code_hash` = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "ce5cb71f903c40bc2f3d90014cba09f5e18ca27cc16cfb939589d55c833fa604"
+}

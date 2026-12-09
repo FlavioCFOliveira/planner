@@ -1,0 +1,31 @@
+{%- extends "layout.html" -%}
+{%- block title %}Projects - planner{% endblock -%}
+{%- block header %}
+<div class="page-header d-print-none">
+<div class="container-xl">
+<div class="row g-2 align-items-center">
+<div class="col">
+<h1 class="page-title">Projects</h1>
+</div>
+</div>
+</div>
+</div>
+{%- endblock -%}
+{%- block content %}
+<div class="card">
+{%- if projects.is_empty() %}
+<div class="card-body">
+<p class="text-secondary mb-0">No projects</p>
+</div>
+{%- else %}
+<div class="table-responsive">
+<table class="table table-vcenter card-table">
+<thead><tr><th>Project</th><th>Role</th></tr></thead>
+<tbody>
+{% include "fragments/project_rows.html" %}
+</tbody>
+</table>
+</div>
+{%- endif %}
+</div>
+{%- endblock %}
