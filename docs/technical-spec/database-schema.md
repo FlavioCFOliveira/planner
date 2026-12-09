@@ -630,7 +630,7 @@ D32. `PROJECT_SCHEMA_VERSION` becomes 3 (D23); provisioning replays it after mig
 | Step kind | One atomic `ALTER TABLE` [S62]. No GRANT step: the runtime account's table-level grant on `work_items` is relied on to cover the new column, as for `changes` (TOQ-054); the migration test proves it. |
 | Idempotency | Both clauses carry `IF NOT EXISTS` [S24]: a re-run after a crash before the `schema_version` update is a no-op (D20). |
 | Existing data | Every existing Work Item gets `assignee_id` NULL: no assignee. |
-| `app_version` | The version of the release that ships it ([Catalogue](#catalogue)). Release `v0.1.0` shipped `PROJECT_SCHEMA_VERSION` 2, so it is not `0.1.0`; the next release version is not decided. |
+| `app_version` | `0.1.1` (U, 2026-12-09). Release `v0.1.0` shipped `PROJECT_SCHEMA_VERSION` 2 ([Catalogue](#catalogue)). |
 | Cost | One secondary index built over at most 10,000 rows per project (NFR-PERF-005), for each of up to 500 projects (NFR-PERF-001), at the startup that applies it (D16). Not measured. |
 | Proof | That the step loads on MariaDB 11.8 is proved by the migration tests ([testing.md](testing.md#integration-tests)), not by a source. |
 

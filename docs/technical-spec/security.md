@@ -242,7 +242,7 @@ A token carries no grant and no level of its own; a role change takes effect at 
 - Administrator user search (FR-ACC-021): a session caller who is an administrator; refused for every other caller, whatever their project roles, and for every token `Caller` (FR-AUTH-047); WEBSITE-only ([web-api.md](web-api.md#website-routes)).
 - A user's photo and name to display (FR-AUTH-027: `displayname`, else `name`, as FR-IDN-021): any valid token; read-only.
 - The token's own user and token, `GET /api/v1/me` (FR-AUTH-064): any valid token; with the member list, one of the two reads of `email` through a token, this one limited to the token's own user (U, 2026-12-04).
-- The member list, `GET /api/v1/projects/{p}/members` (FR-ACC-027): **R**; returns the `email` of each member of the project to every role (P, rmp #217, for the user's decision OQ-121.e).
+- The member list, `GET /api/v1/projects/{p}/members` (FR-ACC-027): **R**; returns the `email` of each member of the project to every role, viewers and tokens included (U, 2026-12-09).
 - Revocation of the token's own token, `DELETE /api/v1/me/token` (FR-AUTH-042): any valid token, for itself only.
 
 Refused with 403 `FORBIDDEN` ([web-api.md](web-api.md#status-mapping)): a token `Caller` on a WEBSITE-only operation (FR-AUTH-024, [layered-architecture.md](layered-architecture.md#presentation-layer)); any operation, read or write, platform or project, whose acting user is deactivated, administrator or not, once a token caller's token has passed its checks ([refusal precedence](#request-authentication)) (in writes under the locks of [data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#permission-check-in-writes)). (U, 2026-12-02)
