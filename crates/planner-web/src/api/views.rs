@@ -10,7 +10,7 @@ use axum::routing::get;
 use axum::{Json, Router};
 use planner_api_types::dto::{AuditListResponse, FilterQuery, GanttResponse};
 use planner_api_types::pagination::PageQuery;
-use planner_business_contracts::dto::FilterInput;
+use planner_business_contracts::dto::GanttFilterInput;
 use planner_business_contracts::services::audit::IAuditService;
 use planner_business_contracts::services::registry::IServices;
 use planner_business_contracts::services::views::IViewService;
@@ -32,10 +32,9 @@ async fn gantt<S: IServices>(
     ApiPath(project): ApiPath<String>,
     ApiQuery(query): ApiQuery<FilterQuery>,
 ) -> ApiResult<Json<GanttResponse>> {
-    let filter = FilterInput {
+    let filter = GanttFilterInput {
         sprint: query.sprint,
         release: query.release,
-        assignee: None,
     };
     let view = api
         .services

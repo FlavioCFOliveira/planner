@@ -39,18 +39,6 @@ where
     Option::<T>::deserialize(deserializer).map(Some)
 }
 
-/// Deserialises a query value that is meaningful even when empty: present is `Some`, `""`
-/// included; absent is the `#[serde(default)]` `None`. The deserializer of the repeatable list
-/// query (`serde_html_form`) turns an empty value into `None` for an `Option`, which would read
-/// `assignee=` as "no filter" where web-api.md Work Item assignee, Filter refuses it (400
-/// `VALIDATION_FAILED`, `MALFORMED`).
-pub(crate) fn present_text<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    String::deserialize(deserializer).map(Some)
-}
-
 // ---------------------------------------------------------------------------------------------
 // Users
 // ---------------------------------------------------------------------------------------------
@@ -231,55 +219,12 @@ pub struct WorkItemDetail {
     pub blocks: Vec<u32>,
 }
 
-/// `GET /projects/{p}/workitems` (`sprint`, `release`, `parent`, `kind` repeatable, `title`,
-/// `state`, `assignee`, `no_assignee`, `after`, `limit`, `order`) (FR-VIEW-002, FR-VIEW-006,
-/// FR-VIEW-028…034, FR-WI-015; web-api.md W10, W20, Work Item list filters). Parsed with a
-/// deserializer that collects a repeated key into a `Vec` (`kind`) and refuses a repeated
-/// scalar.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct WorkItemListQuery {
-    /// The Sprint id to filter by.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sprint: Option<u16>,
-    /// The Release id to filter by.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub release: Option<u16>,
-    /// The parent Work Item id: its children.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub parent: Option<u32>,
-    /// The kinds to keep, repeatable: `?kind=userstory&kind=defect` (FR-VIEW-030).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub kind: Vec<String>,
-    /// The text the title contains, ignoring letter case (FR-VIEW-031).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
-    /// `open` or `closed` (FR-VIEW-032).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub state: Option<String>,
-    /// The assignee to filter by: only digits, a user id; any other value, an `email`; present
-    /// and empty, refused (FR-VIEW-034; web-api.md Work Item assignee).
-    #[serde(
-        default,
-        deserialize_with = "present_text",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub assignee: Option<String>,
-    /// `true`: only the Work Items with no assignee (FR-VIEW-034); never with `assignee`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub no_assignee: Option<bool>,
-    /// See [`crate::pagination::PageQuery::after`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub after: Option<u32>,
-    /// See [`crate::pagination::PageQuery::limit`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub limit: Option<u32>,
-    /// See [`crate::pagination::PageQuery::order`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub order: Option<String>,
-}
-
-/// `POST /projects/{p}/workitems` (FR-WI-002…005, FR-WI-025, FR-WI-038). Response: [`WorkItem`].
+/// `GET /projects/{p}/workitems` takes the filter of web-api.md Work Item filter (W21) as raw
+/// query pairs (`<field>`, `not[<field>]`, `or[<field>]`, `search`), besides `after`, `limit`
+/// and `order`; it has no typed query struct, since its keys are open-ended and repeatable.
+///
+/// `POST /projects/{p}/workitems` (FR-WI-002…005, FR-WI-025, FR-WI-038, FR-WI-039). Response:
+/// [`WorkItem`].
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorkItemCreateRequest {
@@ -313,6 +258,10 @@ pub struct WorkItemCreateRequest {
     /// The assignee: user id or `email`; absent or `null`, no assignee (FR-WI-038; W20).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assignee: Option<MemberUser>,
+    /// The ids of the tags to apply in the same operation, each once; absent means none
+    /// (FR-WI-039; W23).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<u32>,
 }
 
 /// `PATCH /projects/{p}/workitems/{id}` (FR-WI-022). `kind` is accepted so that a change is
@@ -676,6 +625,12 @@ pub struct BoardColumn {
     pub kind: String,
     /// The whole tag of a tag column, as the tag resource; `null` for `open` and `closed`.
     pub tag: Option<Tag>,
+    /// The tag column's WIP limit; `null` without one and for `open` and `closed`
+    /// (FR-KBN-036, FR-KBN-037; W22).
+    pub wip_limit: Option<u16>,
+    /// The column's unfiltered card count exceeds `wip_limit`; `false` without a limit
+    /// (FR-KBN-037; W22).
+    pub wip_exceeded: bool,
 }
 
 /// A board with its columns in board order: item of `GET /projects/{p}/boards`, and the response
@@ -718,12 +673,21 @@ pub struct BoardViewColumn {
     pub kind: String,
     /// The tag of a tag column; `null` for `open` and `closed`.
     pub tag: Option<Tag>,
-    /// The first page of cards under the Sprint and Release filters.
+    /// The column's cards under the filter, every page counted (FR-KBN-035; W22).
+    pub count: u32,
+    /// The tag column's WIP limit; `null` without one and for `open` and `closed`
+    /// (FR-KBN-037; W22).
+    pub wip_limit: Option<u16>,
+    /// `count` > `wip_limit`; `false` without a limit (FR-KBN-037; W22).
+    pub wip_exceeded: bool,
+    /// The first page of cards under the filter.
     pub cards: CardPage,
 }
 
-/// `GET /projects/{p}/boards/{id}` (`sprint`, `release`, `assignee`, `no_assignee`): the board
-/// read (FR-KBN-004…006, FR-KBN-018, FR-KBN-032).
+/// `GET /projects/{p}/boards/{id}` (the filter of web-api.md Work Item filter, without
+/// `state`): the board read (FR-KBN-004…006, FR-KBN-034, FR-KBN-035, FR-KBN-037). The
+/// following card pages, `GET …/columns/{column_id}/cards`, take the same filter with `after`
+/// and `limit` as raw query pairs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BoardView {
     /// Id, unique within the project.
@@ -745,50 +709,6 @@ pub struct FilterQuery {
     /// The Release id to filter by.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release: Option<u16>,
-}
-
-/// The Sprint, Release and assignee filters of `GET /projects/{p}/boards/{id}` (FR-KBN-018,
-/// FR-KBN-032; web-api.md Work Item assignee, Filter).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct BoardQuery {
-    /// The Sprint id to filter by.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sprint: Option<u16>,
-    /// The Release id to filter by.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub release: Option<u16>,
-    /// The assignee to filter by: only digits, a user id; any other value, an `email`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub assignee: Option<String>,
-    /// `true`: only the cards of Work Items with no assignee; never with `assignee`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub no_assignee: Option<bool>,
-}
-
-/// `GET /projects/{p}/boards/{id}/columns/{column_id}/cards` (`sprint`, `release`, `assignee`,
-/// `no_assignee`, `after`, `limit`) (FR-KBN-015, FR-KBN-032; web-api.md Board column pages).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CardPageQuery {
-    /// The Sprint id to filter by.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sprint: Option<u16>,
-    /// The Release id to filter by.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub release: Option<u16>,
-    /// As [`BoardQuery::assignee`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub assignee: Option<String>,
-    /// As [`BoardQuery::no_assignee`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub no_assignee: Option<bool>,
-    /// The `wiid` of the card after which the page starts.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub after: Option<u32>,
-    /// See [`crate::pagination::PageQuery::limit`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub limit: Option<u32>,
 }
 
 /// `POST /projects/{p}/boards` (FR-KBN-016, FR-KBN-022). Response: [`Board`].
@@ -861,14 +781,88 @@ pub struct BulkAssignmentResponse {
     pub unchanged: Vec<u32>,
 }
 
-/// `PUT /projects/{p}/boards/{id}/columns/{column_id}/order` (ordered `wiid` list)
-/// (FR-KBN-015, FR-KBN-025).
+/// `PUT /projects/{p}/boards/{id}/columns/{column_id}/order`: an ordered `wiid` list
+/// (FR-KBN-015, FR-KBN-025), or one `wiid` with `place` `start` or `end` (FR-KBN-043, W23).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ColumnOrderRequest {
-    /// The `wiid`s of the cards named, in their new relative order.
-    #[serde(default)]
+    /// The `wiid`s of the cards named, in their new relative order; absent is the empty array.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub wiids: Vec<u32>,
+    /// The one card of a reorder to an end, given with `place` (FR-KBN-043).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wiid: Option<u32>,
+    /// `start` or `end`, given with `wiid` (FR-KBN-043).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<String>,
+}
+
+/// `PATCH /projects/{p}/boards/{id}/columns/{column_id}` (`wip_limit`) (FR-KBN-036; W22).
+/// Response: [`Board`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[allow(
+    clippy::option_option,
+    reason = "absent is refused, null clears (web-api.md Board column pages)"
+)]
+pub struct ColumnPatchRequest {
+    /// The WIP limit: a JSON number, kept as its text so that the business layer refuses one
+    /// that is not a whole number from 1 to 65,535; `null` clears it; absent is refused with
+    /// `REQUIRED`. Another JSON type is 400 `INVALID_REQUEST`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub wip_limit: Option<Option<JsonNumber>>,
+}
+
+/// The text of a JSON number, as received (web-api.md Board column pages: `planner-api-types`
+/// keeps the member as the text of any JSON number). An integer keeps its digits; a number with
+/// a fraction or an exponent is written as its `f64` value. Serialised back as a JSON number.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JsonNumber(pub String);
+
+impl Serialize for JsonNumber {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if let Ok(n) = self.0.parse::<u64>() {
+            serializer.serialize_u64(n)
+        } else if let Ok(n) = self.0.parse::<i64>() {
+            serializer.serialize_i64(n)
+        } else if let Ok(n) = self.0.parse::<f64>() {
+            serializer.serialize_f64(n)
+        } else {
+            Err(serde::ser::Error::custom("not a number"))
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for JsonNumber {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+
+        impl serde::de::Visitor<'_> for Visitor {
+            type Value = JsonNumber;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a number")
+            }
+
+            fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<JsonNumber, E> {
+                Ok(JsonNumber(v.to_string()))
+            }
+
+            fn visit_i64<E: serde::de::Error>(self, v: i64) -> Result<JsonNumber, E> {
+                Ok(JsonNumber(v.to_string()))
+            }
+
+            fn visit_f64<E: serde::de::Error>(self, v: f64) -> Result<JsonNumber, E> {
+                Ok(JsonNumber(v.to_string()))
+            }
+        }
+
+        deserializer.deserialize_any(Visitor)
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1017,6 +1011,18 @@ pub enum AuditChange {
         before: u16,
         /// The target column.
         after: u16,
+    },
+    /// The WIP limit of a tag column: `{"field": "wip_limit", "tag", "before", "after"}`, each
+    /// limit a number or `null` (no limit) (FR-KBN-039).
+    WipLimit {
+        /// `wip_limit`.
+        field: String,
+        /// The tag of the column.
+        tag: u16,
+        /// The previous limit.
+        before: Option<u16>,
+        /// The new limit.
+        after: Option<u16>,
     },
     /// The card order of a column: `{"field": "card_order", "column"}` (FR-AUD-019).
     CardOrder {

@@ -1,10 +1,10 @@
 //! The Work Item `assignee` of the `/api/v1` requests (W20; web-api.md Work Item assignee): the
-//! user `id` or `email` of the `POST` and `PATCH` bodies, and the `assignee` / `no_assignee`
-//! filter of the list and board reads. An `email` is resolved by the business layer after its
+//! user `id` or `email` of the `POST` and `PATCH` bodies, and the `email` values of the
+//! `assignee` tokens of the filter of the list and board reads (W21). An `email` is resolved by the business layer after its
 //! permission check (FR-WI-032, FR-CLI-018…020), then the user id goes to the operation.
 
 use planner_api_types::dto::MemberUser;
-use planner_business_contracts::dto::{AssigneeInput, UserEmailPurpose};
+use planner_business_contracts::dto::{FilterInput, UserEmailPurpose};
 use planner_business_contracts::error::{BusinessError, FieldCode, FieldError};
 use planner_business_contracts::services::access::IAccessService;
 use planner_business_contracts::services::registry::IServices;
@@ -81,34 +81,33 @@ pub async fn for_patch<S: IServices>(
     }
 }
 
-/// The assignee filter of a list or board read (FR-VIEW-034, FR-KBN-032): `assignee` of only
-/// the digits `0`–`9` is a user id (beyond 32 bits: 400 `INVALID_REQUEST`), any other value an
-/// `email` resolved after the read permission check; empty after trimming is `MALFORMED`;
-/// `no_assignee=true` keeps the Work Items without assignee, and with `assignee` is 400
-/// `INVALID_REQUEST`.
-pub async fn filter<S: IServices>(
+/// Resolves the `email` values of the `assignee` tokens of `filter` to user ids, in place
+/// (web-api.md Work Item filter, Values, step 7; FR-VIEW-040, FR-CLI-018): a value of the keys
+/// `assignee`, `not[assignee]` and `or[assignee]` that is neither empty after trimming, nor
+/// only digits, nor a special value (`None`, `Any`, `Me`, exact), nor the deprecated
+/// `assignee=none` (FR-VIEW-046), is an `email`, resolved by the business layer after the read
+/// permission check (`UserEmailPurpose::Filter`); every other pair is left for the business
+/// layer to validate.
+pub async fn resolve_filter_emails<S: IServices>(
     api: &Api<S>,
     project: &str,
-    assignee: Option<String>,
-    no_assignee: Option<bool>,
-) -> ApiResult<Option<AssigneeInput>> {
-    let unassigned = no_assignee == Some(true);
-    match assignee {
-        Some(_) if unassigned => Err(api
-            .invalid("The parameters `assignee` and `no_assignee=true` cannot be given together.")),
-        None if unassigned => Ok(Some(AssigneeInput::Unassigned)),
-        None => Ok(None),
-        Some(value) if value.trim().is_empty() => Err(api.refused()(empty_assignee())),
-        Some(value) if value.bytes().all(|b| b.is_ascii_digit()) => value
-            .parse::<u32>()
-            .map(|id| Some(AssigneeInput::User(id)))
-            .map_err(|_| api.invalid("The parameter `assignee` is out of range.")),
-        Some(email) => api
+    filter: &mut FilterInput,
+) -> ApiResult<()> {
+    for (key, value) in &mut filter.pairs {
+        let is_assignee = matches!(key.as_str(), "assignee" | "not[assignee]" | "or[assignee]");
+        let special = matches!(value.as_str(), "None" | "Any" | "Me")
+            || (key == "assignee" && value == "none");
+        let digits = !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit());
+        if !is_assignee || special || digits || value.trim().is_empty() {
+            continue;
+        }
+        let id = api
             .services
             .access()
-            .resolve_user_email(&api.caller, project, &email, UserEmailPurpose::Filter)
+            .resolve_user_email(&api.caller, project, value, UserEmailPurpose::Filter)
             .await
-            .map(|id| Some(AssigneeInput::User(id)))
-            .map_err(api.refused()),
+            .map_err(api.refused())?;
+        *value = id.to_string();
     }
+    Ok(())
 }

@@ -19,7 +19,7 @@ use axum::http::request::Parts;
 use axum::response::{IntoResponse, Response};
 use planner_api_types::pagination::PageQuery;
 use planner_business_contracts::caller::Caller;
-use planner_business_contracts::dto::PageInput;
+use planner_business_contracts::dto::{FilterInput, PageInput};
 use planner_business_contracts::error::BusinessError;
 use planner_business_contracts::services::registry::IServices;
 
@@ -162,24 +162,55 @@ where
     }
 }
 
-/// The query string parsed with `T` by `axum_extra::extract::Query` (`serde_html_form`), which
-/// collects a repeated key into a `Vec` member and refuses a repeated scalar (P6; web-api.md
-/// Work Item list filters): any refusal is 400 `INVALID_REQUEST`.
-pub struct ApiMultiQuery<T>(pub T);
+/// The query string of a filtered read (web-api.md W21, Work Item filter): the filter pairs,
+/// decoded, in request order, passed to the business layer as they are (LA10), and the page
+/// parameters `after`, `limit` and `order`. A repeated page parameter, or an `after` or
+/// `limit` that is not an unsigned 32-bit integer, is 400 `INVALID_REQUEST` (P6).
+pub struct ApiFilterQuery {
+    /// Every pair other than `after`, `limit` and `order`.
+    pub filter: FilterInput,
+    /// `after`.
+    pub after: Option<u32>,
+    /// `limit`.
+    pub limit: Option<u32>,
+    /// `order`, as given.
+    pub order: Option<String>,
+}
 
-impl<T, St> FromRequestParts<St> for ApiMultiQuery<T>
-where
-    axum_extra::extract::Query<T>:
-        FromRequestParts<St, Rejection = axum_extra::extract::QueryRejection>,
-    St: Send + Sync,
-{
+impl ApiFilterQuery {
+    /// The filter and page parameters of the decoded `pairs`; the `detail` of the refusal
+    /// otherwise.
+    fn of(pairs: Vec<(String, String)>) -> Result<Self, String> {
+        let (filter, page) = crate::filter::split(pairs)
+            .map_err(|key| format!("The parameter `{key}` is given more than once."))?;
+        let number = |name: &str, value: Option<String>| {
+            value
+                .map(|v| {
+                    v.parse::<u32>()
+                        .map_err(|_| format!("The parameter `{name}` is not an unsigned integer."))
+                })
+                .transpose()
+        };
+        Ok(Self {
+            after: number("after", page.after)?,
+            limit: number("limit", page.limit)?,
+            order: page.order,
+            filter,
+        })
+    }
+}
+
+impl<St: Send + Sync> FromRequestParts<St> for ApiFilterQuery {
     type Rejection = Response;
 
+    /// The pairs are collected by `axum_extra::extract::Query` (`serde_html_form`), percent-
+    /// decoded, in request order [S154] (web-api.md Work Item filter, Keys).
     async fn from_request_parts(parts: &mut Parts, state: &St) -> Result<Self, Response> {
-        axum_extra::extract::Query::<T>::from_request_parts(parts, state)
-            .await
-            .map(|axum_extra::extract::Query(value)| Self(value))
-            .map_err(|rejection| invalid_request(rejection.body_text(), &parts.extensions))
+        let axum_extra::extract::Query(pairs) =
+            axum_extra::extract::Query::<Vec<(String, String)>>::from_request_parts(parts, state)
+                .await
+                .map_err(|rejection| invalid_request(rejection.body_text(), &parts.extensions))?;
+        Self::of(pairs).map_err(|detail| invalid_request(detail, &parts.extensions))
     }
 }
 

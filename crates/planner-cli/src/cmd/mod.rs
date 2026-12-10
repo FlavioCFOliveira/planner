@@ -23,6 +23,7 @@ pub mod user;
 pub mod wi;
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -285,6 +286,68 @@ impl Context {
                     .map_or(0, |(_, id)| *id),
             })
             .collect()))
+    }
+
+    /// The written forms of the tags `ids`, for the tag filter options, which send a written
+    /// form (cli.md, Tag arguments, Filter direction): the project's tag list is read page by
+    /// page until every id has matched or the list ends. An id of no tag fails with the local
+    /// `NOT_FOUND` (exit 5), whose detail names `planner tag list`. `Ok(Err(exit))` when a tag
+    /// listing request fails, its failure already reported.
+    ///
+    /// Errors: a local failure of a tag listing request, or the local `NOT_FOUND`.
+    pub fn resolve_tag_written_forms(
+        &self,
+        project: &str,
+        ids: &[u16],
+    ) -> Result<Result<BTreeMap<u16, String>, Exit>, CliError> {
+        let mut found: BTreeMap<u16, String> = BTreeMap::new();
+        let mut after: Option<String> = None;
+        while !ids.iter().all(|id| found.contains_key(id)) {
+            let request = ApiRequest::get(&["projects", project, "tags"])
+                .query("limit", TAG_PAGE)
+                .query_opt("after", after.as_deref());
+            let page = match self.authorised(|api, bearer| {
+                let response = api.send(&request, bearer)?;
+                Ok(if Exit::from_http(response.status) == Exit::Success {
+                    Sent::Done(response)
+                } else {
+                    Sent::Failed(response)
+                })
+            })? {
+                Ok(response) => tag_page(&response.body)?,
+                Err(exit) => return Ok(Err(exit)),
+            };
+            for tag in page.items {
+                if ids.contains(&tag.id) {
+                    let written = match &tag.value {
+                        Some(value) => format!("{}::{value}", tag.name),
+                        None => tag.name.clone(),
+                    };
+                    found.insert(tag.id, written);
+                }
+            }
+            after = match page.next {
+                Some(serde_json::Value::Null) | None => break,
+                Some(serde_json::Value::String(next)) => Some(next),
+                Some(next) => Some(next.to_string()),
+            };
+        }
+        let missing: Vec<String> = ids
+            .iter()
+            .filter(|id| !found.contains_key(id))
+            .map(u16::to_string)
+            .collect();
+        if !missing.is_empty() {
+            return Err(CliError::new(
+                ErrorCode::NotFound,
+                format!(
+                    "no tag of project {project} has the id {}; planner tag list --project \
+                     {project} lists the project's tags with their ids",
+                    missing.join(", ")
+                ),
+            ));
+        }
+        Ok(Ok(found))
     }
 
     /// The `DEVICE-ID` of this device.

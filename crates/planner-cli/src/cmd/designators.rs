@@ -205,6 +205,15 @@ pub enum UserArg {
 }
 
 impl UserArg {
+    /// The `email` this argument designates; `None` for a user id.
+    #[must_use]
+    pub fn email(&self) -> Option<&str> {
+        match self {
+            Self::Id(_) => None,
+            Self::Email(email) => Some(email),
+        }
+    }
+
     /// The value as the path segment `{user}` carries it, before encoding.
     #[must_use]
     pub fn segment(&self) -> String {
@@ -261,6 +270,110 @@ pub fn assignee_user(value: &str) -> Result<UserArg, String> {
     } else {
         Ok(UserArg::Email(value.to_owned()))
     }
+}
+
+/// A value of an assignee filter option (C24; cli.md, Filter options, Assignee arguments): a
+/// special value (`None`, `Any`, `Me`, exact), a user id (digits only, fitting 32 bits) or an
+/// `email`, sent as given; the server resolves an `email` (FR-CLI-018).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FilterUser(pub String);
+
+impl FilterUser {
+    /// The `email` this value designates, when it is neither a special value nor a user id.
+    #[must_use]
+    pub fn email(&self) -> Option<&str> {
+        let special = matches!(self.0.as_str(), "None" | "Any" | "Me");
+        let digits = self.0.bytes().all(|b| b.is_ascii_digit());
+        (!special && !digits).then_some(self.0.as_str())
+    }
+}
+
+/// Parses an assignee filter option: not empty; digits fit an unsigned 32-bit integer (cli.md,
+/// Local validation).
+pub fn filter_user(value: &str) -> Result<FilterUser, String> {
+    if matches!(value, "None" | "Any" | "Me") {
+        return Ok(FilterUser(value.to_owned()));
+    }
+    assignee_user(value).map(|user| FilterUser(user.segment()))
+}
+
+/// A value of a tag filter option (C24; cli.md, Tag arguments): the special value `None` or
+/// `Any`, exact, or a tag id or written form; an id is sent as its written form.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FilterTag {
+    /// `None` or `Any`.
+    Special(String),
+    /// A tag id or written form.
+    Tag(TagArg),
+}
+
+/// Parses a tag filter option.
+pub fn filter_tag(value: &str) -> Result<FilterTag, String> {
+    if matches!(value, "None" | "Any") {
+        Ok(FilterTag::Special(value.to_owned()))
+    } else {
+        tag(value).map(FilterTag::Tag)
+    }
+}
+
+/// A value of a Sprint filter option (C24): a Sprint id or `None`, `Any`, `Current`, passed
+/// unchanged, case included; the server refuses any other form with the field and the value
+/// (FR-VIEW-036).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FilterSprint(pub String);
+
+impl std::str::FromStr for FilterSprint {
+    type Err = std::convert::Infallible;
+
+    /// Any value, passed unchanged.
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Ok(Self(value.to_owned()))
+    }
+}
+
+/// A value of a Release filter option (C24): a Release id or `None`, `Any`, `Unreleased`,
+/// `Released`, passed unchanged, case included.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FilterRelease(pub String);
+
+impl std::str::FromStr for FilterRelease {
+    type Err = std::convert::Infallible;
+
+    /// Any value, passed unchanged.
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Ok(Self(value.to_owned()))
+    }
+}
+
+/// A value of a parent filter option (C24): a Work Item id or `None`, `Any`, passed unchanged,
+/// case included.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FilterParent(pub String);
+
+impl std::str::FromStr for FilterParent {
+    type Err = std::convert::Infallible;
+
+    /// Any value, passed unchanged.
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Ok(Self(value.to_owned()))
+    }
+}
+
+/// A WIP limit (FR-KBN-036; D33): a whole number from 1 to 65,535.
+pub fn wip_limit(value: &str) -> Result<u16, String> {
+    parse_number(
+        value,
+        "a WIP limit",
+        1,
+        "planner board show --project <NAME> <BOARD>",
+    )
+    .and_then(|limit: u16| {
+        if limit == 0 {
+            Err("expected a WIP limit: a whole number from 1 to 65535".to_owned())
+        } else {
+            Ok(limit)
+        }
+    })
 }
 
 /// A `DATETIME_MS` value, `YYYY-MM-DDTHH:MM:SSZ` or with `.` and fractional digits before the
