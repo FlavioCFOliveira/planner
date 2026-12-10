@@ -1,19 +1,26 @@
 ---
 source: crates/planner-web/tests/templates.rs
+assertion_line: 62
 expression: "html::normalise(&out)"
 ---
-<li class="col-12" data-wiid="10">
-<div class="card card-sm">
-<div class="card-body">
-<div class="d-flex align-items-center gap-2 mb-1"><a href="/projects/demo/workitems/10">#10</a> <span class="badge">feature</span></div>
-<h3 class="card-title mb-0">Sign-in with the identity provider</h3>
-<div class="text-secondary small mt-1 card-assignee"><span class="user">Ana Silva</span></div><div class="badges-list mt-2"><span class="badge badge-pill planner-tag" style="background-color:#D63A2F;border-color:#D63A2F;color:#ffffff">bug</span><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#007ACC;border-color:#007ACC"><span class="planner-tag-name" style="background-color:#007ACC;color:#000000">priority</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#e5e5e5">high</span></span></div></div>
+<li class="card board-card" data-wiid="10" tabindex="0" data-panel-url="/projects/demo/workitems/10/panel" aria-labelledby="card-1-10-title"><div class="card-body planner-card-body" data-wiid="10">
+<h3 class="board-card-title" id="card-1-10-title" data-card-title><a href="/projects/demo/workitems/10">Sign-in with the identity provider</a></h3><div class="board-card-tags"><a href="/projects/demo/boards/1?assignee=None&#38;tag=bug" class="text-reset"><span class="badge badge-pill planner-tag" style="background-color:#D63A2F;border-color:#D63A2F;color:#ffffff">bug</span></a><a href="/projects/demo/boards/1?assignee=None&#38;tag=bug&#38;tag=priority::high" class="text-reset"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#007ACC;border-color:#007ACC"><span class="planner-tag-name" style="background-color:#007ACC;color:#000000">priority</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#e5e5e5">high</span></span></a></div><div class="board-card-meta">
+<span class="board-card-meta-item"><span class="icon ti ti-bulb" aria-hidden="true"></span><span class="visually-hidden">feature</span>#10</span><span class="board-card-meta-item"><span class="icon ti ti-calendar" aria-hidden="true"></span><span class="visually-hidden">Planned end</span>2026-12-12</span><span class="board-card-meta-item board-card-assignee"><span class="icon ti ti-user" aria-hidden="true"></span><span class="user">Ana Silva</span></span>
 </div>
-</li><li class="col-12" data-wiid="11">
-<div class="card card-sm">
-<div class="card-body">
-<div class="d-flex align-items-center gap-2 mb-1"><a href="/projects/demo/workitems/11">#11</a> <span class="badge">userstory</span></div>
-<h3 class="card-title mb-0">As a user I can see my projects</h3>
-<div class="text-secondary small mt-1 card-assignee">No assignee</div></div>
+</div><div class="dropdown board-card-menu">
+<button type="button" class="btn btn-action btn-sm" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Card actions"><span class="icon ti ti-dots-vertical" aria-hidden="true"></span></button>
+<div class="dropdown-menu dropdown-menu-end">
+<button type="button" class="dropdown-item" data-card-move="start">Move to start</button>
+<button type="button" class="dropdown-item" data-card-move="end">Move to end</button>
 </div>
-</li><li class="col-12 pager"><button type="button" class="btn btn-sm" hx-get="/projects/demo/boards/1/columns/1/cards?sprint=2&#38;assignee=none" hx-vals='{"after": "11"}' hx-target="closest li" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator text-secondary ms-2"><span class="spinner-border spinner-border-sm" role="status"></span> Loading…</span></li>
+</div></li><li class="card board-card" data-wiid="11" tabindex="0" data-panel-url="/projects/demo/workitems/11/panel" aria-labelledby="card-1-11-title"><div class="card-body planner-card-body" data-wiid="11">
+<h3 class="board-card-title" id="card-1-11-title" data-card-title><a href="/projects/demo/workitems/11">As a user I can see my projects</a></h3><div class="board-card-meta">
+<span class="board-card-meta-item"><span class="icon ti ti-book" aria-hidden="true"></span><span class="visually-hidden">userstory</span>#11</span><span class="board-card-meta-item board-card-assignee"><span class="icon ti ti-user" aria-hidden="true"></span><span class="text-secondary">No assignee</span></span>
+</div>
+</div><div class="dropdown board-card-menu">
+<button type="button" class="btn btn-action btn-sm" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Card actions"><span class="icon ti ti-dots-vertical" aria-hidden="true"></span></button>
+<div class="dropdown-menu dropdown-menu-end">
+<button type="button" class="dropdown-item" data-card-move="start">Move to start</button>
+<button type="button" class="dropdown-item" data-card-move="end">Move to end</button>
+</div>
+</div></li><li class="pager"><button type="button" class="btn btn-sm w-100" hx-get="/projects/demo/boards/1/columns/1/cards?assignee=None&#38;tag=bug" hx-vals='{"after": "11"}' hx-trigger="click, revealed" hx-target="closest li" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator text-secondary ms-2"><span class="spinner-border spinner-border-sm" role="status"></span> Loading…</span></li>

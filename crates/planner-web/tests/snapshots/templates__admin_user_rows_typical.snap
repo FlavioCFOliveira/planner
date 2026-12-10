@@ -77,9 +77,24 @@ expression: "html::normalise(&out)"
 </div>
 </div>
 </div>
-</div><form novalidate hx-put="/admin/users/3/admin" hx-target="closest tr" hx-swap="outerHTML">
+</div><button type="button" class="btn btn-sm" data-bs-toggle="modal" data-bs-target="#confirm-admin-grant-3">Make administrator</button><div class="modal modal-blur fade" id="confirm-admin-grant-3" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-admin-grant-3-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-body text-center py-4">
+<h3 id="confirm-admin-grant-3-title">Make this user an administrator?</h3><div class="text-secondary">The user gets platform administrator status.</div><form novalidate id="confirm-admin-grant-3-form" hx-put="/admin/users/3/admin" hx-target="closest tr" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<button type="submit" class="btn btn-sm">Make administrator</button>
 </form></div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="submit" form="confirm-admin-grant-3-form" class="btn btn-primary w-100">Make administrator</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></div>
 </td>
 </tr><tr class="pager"><td colspan="4"><button type="button" class="btn btn-sm" hx-get="/admin/users" hx-vals='{"after": "3"}' hx-target="closest tr" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator text-secondary ms-2"><span class="spinner-border spinner-border-sm" role="status"></span> Loading…</span></td></tr>

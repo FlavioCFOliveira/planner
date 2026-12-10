@@ -190,12 +190,22 @@ fn failures(error: &BusinessError) -> Vec<(u32, Code)> {
     }
 }
 
+/// The filter of the query pairs `pairs` (web-api.md W21).
+fn pairs(pairs: &[(&str, &str)]) -> planner_business_contracts::dto::FilterInput {
+    planner_business_contracts::dto::FilterInput {
+        pairs: pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect(),
+    }
+}
+
 async fn list(env: &Env, input: WorkItemListInput) -> Result<Vec<u32>, BusinessError> {
     env.services()
         .work_items()
         .list_work_items(&env.viewer.caller, PROJECT, &input)
         .await
-        .map(|page| page.items.iter().map(|w| w.item.id.get()).collect())
+        .map(|view| view.page.items.iter().map(|w| w.item.id.get()).collect())
 }
 
 /// Waits until a transaction of the server waits for a row lock (a lock-waiting entry in
@@ -219,8 +229,11 @@ async fn wait_for_lock_wait(env: &Env) {
 // Work Item list filters (FR-VIEW-028…033)
 // ---------------------------------------------------------------------------------------------
 
+/// FR-VIEW-036, FR-VIEW-037, FR-VIEW-041, FR-VIEW-042 (superseding FR-VIEW-030…033): the
+/// tokens combine with AND, a value given twice counts once, `search` of spaces is absent, and
+/// a bad value, a repeated single value and an unknown key are refused with their field codes.
 #[tokio::test]
-async fn fr_view_030_033_filters_combine_and_refuse_their_bad_values() {
+async fn fr_view_036_042_filters_combine_and_refuse_their_bad_values() {
     let env = Env::start().await;
     let s1 = sprint(&env, "S1").await;
     let s2 = sprint(&env, "S2").await;
@@ -233,10 +246,12 @@ async fn fr_view_030_033_filters_combine_and_refuse_their_bad_values() {
         list(
             &env,
             WorkItemListInput {
-                sprint: Some(s1),
-                kinds: vec!["task".into()],
-                title: Some("reset".into()),
-                state: Some("open".into()),
+                filter: pairs(&[
+                    ("sprint", &s1.to_string()),
+                    ("kind", "task"),
+                    ("search", "reset"),
+                    ("state", "open"),
+                ]),
                 ..WorkItemListInput::default()
             }
         )
@@ -248,7 +263,7 @@ async fn fr_view_030_033_filters_combine_and_refuse_their_bad_values() {
         list(
             &env,
             WorkItemListInput {
-                kinds: vec!["defect".into(), "defect".into()],
+                filter: pairs(&[("kind", "defect"), ("kind", "defect")]),
                 ..WorkItemListInput::default()
             }
         )
@@ -261,7 +276,7 @@ async fn fr_view_030_033_filters_combine_and_refuse_their_bad_values() {
         list(
             &env,
             WorkItemListInput {
-                state: Some("closed".into()),
+                filter: pairs(&[("state", "closed")]),
                 ..WorkItemListInput::default()
             }
         )
@@ -276,7 +291,7 @@ async fn fr_view_030_033_filters_combine_and_refuse_their_bad_values() {
         list(
             &env,
             WorkItemListInput {
-                title: Some(" \t ".into()),
+                filter: pairs(&[("search", " \t ")]),
                 ..WorkItemListInput::default()
             }
         )
@@ -287,7 +302,7 @@ async fn fr_view_030_033_filters_combine_and_refuse_their_bad_values() {
     );
     assert!(everything.contains(&t10));
 
-    // Refusals over HTTP: `kind=story` names the value; `state=all`; a repeated scalar.
+    // Refusals over HTTP: `kind=story` names the value; `state=all`; a repeated single value.
     let token = env.token(env.viewer.id).await;
     let client = env.server.client();
     let path = format!("/api/v1/projects/{PROJECT}/workitems");
@@ -302,7 +317,8 @@ async fn fr_view_030_033_filters_combine_and_refuse_their_bad_values() {
     assert_problem(status, &body, 400, "VALIDATION_FAILED");
     assert_eq!(
         body["errors"],
-        json!([{"field": "kind", "code": "MALFORMED", "requirement": "FR-VIEW-030", "value": "story"}])
+        // FR-VIEW-036 (superseding FR-VIEW-030, deprecated 2026-12-10).
+        json!([{"field": "kind", "code": "MALFORMED", "requirement": "FR-VIEW-036", "value": "story"}])
     );
     let (status, body) = json(
         client
@@ -313,16 +329,39 @@ async fn fr_view_030_033_filters_combine_and_refuse_their_bad_values() {
     )
     .await;
     assert_problem(status, &body, 400, "VALIDATION_FAILED");
-    assert_eq!(body["errors"][0]["requirement"], "FR-VIEW-032");
+    assert_eq!(body["errors"][0]["requirement"], "FR-VIEW-036", "{body}");
     let (status, body) = json(
         client
-            .api(Method::GET, &format!("{path}?title=a&title=b"), &token)
+            .api(
+                Method::GET,
+                &format!("{path}?state=open&state=closed"),
+                &token,
+            )
             .send()
             .await
             .expect("send"),
     )
     .await;
-    assert_problem(status, &body, 400, "INVALID_REQUEST");
+    // W21: a repeated single-valued key is the business layer's `SINGLE_VALUE` (FR-VIEW-042);
+    // `title` is no longer a key (`UNKNOWN_FIELD`, FR-VIEW-036).
+    assert_problem(status, &body, 400, "VALIDATION_FAILED");
+    assert_eq!(
+        body["errors"],
+        json!([{"field": "state", "code": "SINGLE_VALUE", "requirement": "FR-VIEW-042"}])
+    );
+    let (status, body) = json(
+        client
+            .api(Method::GET, &format!("{path}?title=a"), &token)
+            .send()
+            .await
+            .expect("send"),
+    )
+    .await;
+    assert_problem(status, &body, 400, "VALIDATION_FAILED");
+    assert_eq!(
+        body["errors"],
+        json!([{"field": "title", "code": "UNKNOWN_FIELD", "requirement": "FR-VIEW-036"}])
+    );
     let (status, body) = json(
         client
             .api(
@@ -670,7 +709,8 @@ async fn fr_kbn_027_030_move_result_inferred_source_and_board_list() {
     let review_col = column(BoardColumnKind::Tag(planner_domain::ids::TagId::new(
         review,
     )));
-    // FR-KBN-027: the list carries the whole tag of each tag column, `null` for the others.
+    // FR-KBN-027: the list carries the whole tag of each tag column, `null` for the others; W22:
+    // each column's WIP state (FR-KBN-037).
     let token = env.token(env.member.id).await;
     let client = env.server.client();
     let (status, body) = json(
@@ -689,10 +729,10 @@ async fn fr_kbn_027_030_move_result_inferred_source_and_board_list() {
     assert_eq!(
         body["items"][0]["columns"],
         json!([
-            {"id": open, "kind": "open", "tag": null},
-            {"id": doing_col, "kind": "tag", "tag": {"id": doing, "name": "status", "value": "doing", "color": "#1E90FF", "desc": null}},
-            {"id": review_col, "kind": "tag", "tag": {"id": review, "name": "review", "value": null, "color": null, "desc": null}},
-            {"id": closed, "kind": "closed", "tag": null}
+            {"id": open, "kind": "open", "tag": null, "wip_limit": null, "wip_exceeded": false},
+            {"id": doing_col, "kind": "tag", "tag": {"id": doing, "name": "status", "value": "doing", "color": "#1E90FF", "desc": null}, "wip_limit": null, "wip_exceeded": false},
+            {"id": review_col, "kind": "tag", "tag": {"id": review, "name": "review", "value": null, "color": null, "desc": null}, "wip_limit": null, "wip_exceeded": false},
+            {"id": closed, "kind": "closed", "tag": null, "wip_limit": null, "wip_exceeded": false}
         ])
     );
 

@@ -2,7 +2,7 @@
 source: crates/planner-web/tests/templates.rs
 expression: "html::normalise(&out)"
 ---
-<form novalidate class="card mb-3 wi-summary wi-form" hx-patch="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/102" hx-target="this" hx-swap="outerHTML">
+<form novalidate class="card mb-3 wi-summary wi-form" data-restore hx-patch="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/102" hx-target="this" hx-swap="outerHTML">
 <div class="card-header">
 <h2 class="card-title">Edit #102 task</h2>
 </div>
@@ -46,7 +46,8 @@ Second line of a long description.</textarea>
 </div>
 </div>
 </div>
-<div class="card-footer text-end">
-<button type="submit" class="btn btn-primary">Save</button>
+<div class="card-footer">
+<div class="btn-list justify-content-end"><button type="button" class="btn" data-cancel="restore">Cancel</button><button type="submit" class="btn btn-primary">Save</button>
+</div>
 </div>
 </form>

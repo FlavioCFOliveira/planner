@@ -1,5 +1,6 @@
 ---
 source: crates/planner-web/tests/templates.rs
+assertion_line: 62
 expression: "html::normalise(&out)"
 ---
 <!DOCTYPE html>
@@ -13,7 +14,7 @@ expression: "html::normalise(&out)"
 <body hx-headers:inherited='{"X-CSRF-Token": "dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM"}'>
 <a href="#content" class="visually-hidden-focusable skip-link">Skip to main content</a>
 <div class="page">
-<header class="navbar navbar-expand-md d-print-none">
+<header class="navbar navbar-expand-md d-print-none" data-focus-hide>
 <div class="container-xl">
 <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar-menu" aria-controls="navbar-menu" aria-expanded="false" aria-label="Toggle primary navigation">
 <span class="navbar-toggler-icon"></span>
@@ -34,16 +35,13 @@ expression: "html::normalise(&out)"
 <a class="dropdown-item" href="/profile"><span class="icon ti ti-user dropdown-item-icon" aria-hidden="true"></span>Profile</a>
 <a class="dropdown-item" href="/tokens"><span class="icon ti ti-key dropdown-item-icon" aria-hidden="true"></span>CLI tokens</a>
 <div class="dropdown-divider"></div>
-<form novalidate method="post" action="/auth/logout">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<button type="submit" class="dropdown-item"><span class="icon ti ti-logout dropdown-item-icon" aria-hidden="true"></span>Sign out</button>
-</form>
+<button type="button" class="dropdown-item" data-bs-toggle="modal" data-bs-target="#confirm-signout-session"><span class="icon ti ti-logout dropdown-item-icon" aria-hidden="true"></span>Sign out</button>
 </div>
 </div>
 </div>
 </div>
 </header>
-<div class="navbar-expand-md">
+<div class="navbar-expand-md" data-focus-hide>
 <div class="collapse navbar-collapse" id="navbar-menu">
 <div class="navbar">
 <div class="container-xl">
@@ -98,7 +96,7 @@ expression: "html::normalise(&out)"
 </div>
 </div><div class="page-body">
 <div class="container-xl">
-<div id="errors" tabindex="-1"></div><div id="sprint-form-slot"></div><div class="card">
+<div id="errors" tabindex="-1"></div><div id="sprint-form-slot" data-form-slot></div><div class="card">
 <div class="table-responsive">
 <table class="table table-vcenter card-table">
 <thead><tr><th>Name</th><th>State</th><th>Start</th><th>End</th><th>Goal</th><th class="w-1"><span class="visually-hidden">Actions</span></th></tr></thead>
@@ -109,10 +107,25 @@ expression: "html::normalise(&out)"
 <td class="text-secondary">2026-12-13</td>
 <td class="text-secondary">Finish sign-in.</td>
 <td>
-<div class="btn-list flex-nowrap"><button type="button" class="btn btn-sm" hx-get="/projects/demo/sprints/3/edit" hx-target="closest tr" hx-swap="outerHTML">Edit</button><form novalidate hx-post="/projects/demo/sprints/3/activate" hx-target="closest tr" hx-swap="outerHTML">
+<div class="btn-list flex-nowrap"><button type="button" class="btn btn-sm" hx-get="/projects/demo/sprints/3/edit" hx-target="closest tr" hx-swap="outerHTML">Edit</button><button type="button" class="btn btn-sm btn-primary" data-bs-toggle="modal" data-bs-target="#confirm-sprint-activate-3"><span class="icon ti ti-player-play" aria-hidden="true"></span>Activate</button><div class="modal modal-blur fade" id="confirm-sprint-activate-3" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-sprint-activate-3-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-body text-center py-4">
+<h3 id="confirm-sprint-activate-3-title">Activate this Sprint?</h3><div class="text-secondary">The Sprint becomes active.</div><form novalidate id="confirm-sprint-activate-3-form" hx-post="/projects/demo/sprints/3/activate" hx-target="closest tr" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<button type="submit" class="btn btn-sm btn-primary"><span class="icon ti ti-player-play" aria-hidden="true"></span>Activate</button>
-</form><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-sprint-3">Delete</button>
+</form></div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="submit" form="confirm-sprint-activate-3-form" class="btn btn-primary w-100">Activate</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-sprint-3">Delete</button>
 <div class="modal modal-blur fade" id="delete-sprint-3" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-sprint-3-title" aria-hidden="true">
 <div class="modal-dialog modal-sm modal-dialog-centered">
 <div class="modal-content">
@@ -140,10 +153,25 @@ expression: "html::normalise(&out)"
 <td class="text-secondary">2026-11-29</td>
 <td class="text-secondary">Project list.</td>
 <td>
-<div class="btn-list flex-nowrap"><button type="button" class="btn btn-sm" hx-get="/projects/demo/sprints/2/edit" hx-target="closest tr" hx-swap="outerHTML">Edit</button><form novalidate hx-post="/projects/demo/sprints/2/close" hx-target="closest tr" hx-swap="outerHTML">
+<div class="btn-list flex-nowrap"><button type="button" class="btn btn-sm" hx-get="/projects/demo/sprints/2/edit" hx-target="closest tr" hx-swap="outerHTML">Edit</button><button type="button" class="btn btn-sm btn-success" data-bs-toggle="modal" data-bs-target="#confirm-sprint-close-2"><span class="icon ti ti-check" aria-hidden="true"></span>Close</button><div class="modal modal-blur fade" id="confirm-sprint-close-2" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-sprint-close-2-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-body text-center py-4">
+<h3 id="confirm-sprint-close-2-title">Close this Sprint?</h3><div class="text-secondary">The Sprint is closed.</div><form novalidate id="confirm-sprint-close-2-form" hx-post="/projects/demo/sprints/2/close" hx-target="closest tr" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<button type="submit" class="btn btn-sm btn-success"><span class="icon ti ti-check" aria-hidden="true"></span>Close</button>
-</form><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-sprint-2">Delete</button>
+</form></div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="submit" form="confirm-sprint-close-2-form" class="btn btn-success w-100">Close</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-sprint-2">Delete</button>
 <div class="modal modal-blur fade" id="delete-sprint-2" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-sprint-2-title" aria-hidden="true">
 <div class="modal-dialog modal-sm modal-dialog-centered">
 <div class="modal-content">
@@ -171,6 +199,33 @@ expression: "html::normalise(&out)"
 </div>
 </main>
 </div>
+</div><div class="modal modal-blur fade" id="confirm-signout-session" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-signout-session-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-body text-center py-4">
+<h3 id="confirm-signout-session-title">Sign out?</h3>
+<div class="text-secondary">Your session on this browser ends.</div>
+<form novalidate id="confirm-signout-session-form" method="post" action="/auth/logout">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+</form>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="submit" form="confirm-signout-session-form" class="btn btn-primary w-100">Sign out</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div><div class="offcanvas offcanvas-end wi-panel" tabindex="-1" id="wi-panel" aria-labelledby="wi-panel-title" data-bs-scroll="true" data-bs-backdrop="false">
+<div class="offcanvas-header">
+<h2 class="offcanvas-title text-truncate" id="wi-panel-title" data-panel-title>Work Item</h2>
+<button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close"></button>
+</div>
+<div class="offcanvas-body" id="wi-panel-body" data-panel-body></div>
 </div>
 </body>
 </html>

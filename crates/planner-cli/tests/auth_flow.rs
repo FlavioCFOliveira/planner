@@ -1093,7 +1093,8 @@ fn f1_f8_commands_on_the_wire() {
     assert_eq!(seen[0].method, "GET");
     assert_eq!(
         seen[0].target,
-        "/api/v1/projects/p1/workitems?kind=task&kind=defect&title=login+form&state=closed\
+        // `--title` is sent as `search` (W21; cli.md Filter options).
+        "/api/v1/projects/p1/workitems?kind=task&kind=defect&state=closed&search=login+form\
          &limit=50&order=asc"
     );
 

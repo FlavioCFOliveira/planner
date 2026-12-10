@@ -454,6 +454,33 @@ mod e2e {
             ]),
             json!({})
         );
+        // C25, FR-KBN-036: set and clear the WIP limit of the tag column; the output is the
+        // board as `board list` gives it.
+        let limited = agent.ok_p(&[
+            "board",
+            "wip-limit",
+            &board_id,
+            "--column",
+            &tag_col,
+            "--limit",
+            "3",
+        ]);
+        assert!(
+            limited["columns"]
+                .as_array()
+                .expect("columns")
+                .iter()
+                .any(|c| c["wip_limit"] == 3),
+            "{limited}"
+        );
+        agent.ok_p(&[
+            "board",
+            "wip-limit",
+            &board_id,
+            "--column",
+            &tag_col,
+            "--clear",
+        ]);
         let board = agent.ok_p(&["board", "update", &board_id, "--name", "Flow 2"]);
         assert_eq!(board["name"], "Flow 2");
 

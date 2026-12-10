@@ -202,13 +202,13 @@ async fn project_migration_2_widens_the_state_dates_and_the_audit_createddt() {
     }
     finish_migration(&migrator, &target, 2, 0).await;
     // Migration 2 is `ms_dates_audit_changes`; migration 3 (`work_item_assignee`, D32) follows
-    // it since rmp #217.
+    // it since rmp #217 and migration 4 (`board_wip_limit`, D33) since rmp #223.
     let migration_2 = PROJECT_CATALOGUE
         .iter()
         .find(|m| m.number == 2)
         .expect("project migration 2");
     assert_eq!(migration_2.name, "ms_dates_audit_changes");
-    assert_eq!(PROJECT_SCHEMA_VERSION, 3);
+    assert_eq!(PROJECT_SCHEMA_VERSION, 4);
     for column in ["starteddt", "closeddt"] {
         assert_eq!(
             precision(&mut root, "planner_old", "work_items", column).await,

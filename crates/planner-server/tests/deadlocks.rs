@@ -289,9 +289,11 @@ async fn two_reorders_of_one_board() {
     for i in 0..N {
         let first = ColumnOrderInput {
             wiids: reversed.clone(),
+            ..ColumnOrderInput::default()
         };
         let second = ColumnOrderInput {
             wiids: swapped.clone(),
+            ..ColumnOrderInput::default()
         };
         let (a, b) = race(
             i,

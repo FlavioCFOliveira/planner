@@ -588,7 +588,8 @@ mod e2e {
             panic!("four columns: {board}");
         };
 
-        // FR-KBN-027: columns in board order, each tag column with its whole tag.
+        // FR-KBN-027: columns in board order, each tag column with its whole tag; W22: the WIP
+        // state of each column (no limit yet).
         let page = agent.ok(&["board", "list"]);
         let doing_tag = json!({"id": doing, "name": "status", "value": "doing", "color": "#1E90FF", "desc": null});
         let review_tag =
@@ -596,10 +597,10 @@ mod e2e {
         assert_eq!(
             page["items"][0]["columns"],
             json!([
-                {"id": open, "kind": "open", "tag": null},
-                {"id": doing_col, "kind": "tag", "tag": doing_tag},
-                {"id": review_col, "kind": "tag", "tag": review_tag},
-                {"id": closed, "kind": "closed", "tag": null}
+                {"id": open, "kind": "open", "tag": null, "wip_limit": null, "wip_exceeded": false},
+                {"id": doing_col, "kind": "tag", "tag": doing_tag, "wip_limit": null, "wip_exceeded": false},
+                {"id": review_col, "kind": "tag", "tag": review_tag, "wip_limit": null, "wip_exceeded": false},
+                {"id": closed, "kind": "closed", "tag": null, "wip_limit": null, "wip_exceeded": false}
             ])
         );
 
@@ -696,8 +697,9 @@ mod e2e {
         assert_eq!(
             problem["columns"],
             json!([
-                {"id": doing_col, "kind": "tag", "tag": doing_tag},
-                {"id": review_col, "kind": "tag", "tag": review_tag}
+                // Each column in the W13 form, the WIP state included (W22).
+                {"id": doing_col, "kind": "tag", "tag": doing_tag, "wip_limit": null, "wip_exceeded": false},
+                {"id": review_col, "kind": "tag", "tag": review_tag, "wip_limit": null, "wip_exceeded": false}
             ])
         );
         assert_eq!(agent.show(w5), w5_before, "nothing changed");

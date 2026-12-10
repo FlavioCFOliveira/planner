@@ -1,0 +1,6 @@
+---
+source: crates/planner-web/tests/templates.rs
+assertion_line: 62
+expression: "html::normalise(&out)"
+---
+<h6 class="dropdown-header">Filter by</h6><button type="button" class="dropdown-item" data-filter-field="assignee" data-filter-label="Assignee"><span class="icon ti ti-user me-2" aria-hidden="true"></span>Assignee</button><button type="button" class="dropdown-item" data-filter-field="tag" data-filter-label="Tag"><span class="icon ti ti-tags me-2" aria-hidden="true"></span>Tag</button><button type="button" class="dropdown-item" data-filter-field="sprint" data-filter-label="Sprint"><span class="icon ti ti-run me-2" aria-hidden="true"></span>Sprint</button><button type="button" class="dropdown-item" data-filter-field="release" data-filter-label="Release"><span class="icon ti ti-rocket me-2" aria-hidden="true"></span>Release</button><button type="button" class="dropdown-item" data-filter-field="kind" data-filter-label="Kind"><span class="icon ti ti-list-details me-2" aria-hidden="true"></span>Kind</button><button type="button" class="dropdown-item" data-filter-field="parent" data-filter-label="Parent"><span class="icon ti ti-subtask me-2" aria-hidden="true"></span>Parent</button>

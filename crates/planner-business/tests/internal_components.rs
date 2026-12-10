@@ -1149,8 +1149,8 @@ fn board() -> Board {
         Name200::new("Board").expect("name"),
         BoardColumnId::new(1),
         [
-            (BoardColumnId::new(2), TagId::new(10), 1),
-            (BoardColumnId::new(3), TagId::new(11), 2),
+            (BoardColumnId::new(2), TagId::new(10), 1, None),
+            (BoardColumnId::new(3), TagId::new(11), 2, None),
         ],
         BoardColumnId::new(4),
     )

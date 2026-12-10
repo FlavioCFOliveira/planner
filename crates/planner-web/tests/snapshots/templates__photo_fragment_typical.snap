@@ -16,6 +16,7 @@ expression: "html::normalise(&out)"
 <div class="input-group">
 <input type="file" class="form-control" id="photo-file-2" name="photo">
 <button type="submit" class="btn"><span class="icon ti ti-upload" aria-hidden="true"></span>Upload</button>
+<button type="reset" class="btn" data-cancel="clear">Cancel</button>
 </div>
 </form>
 </div><div class="col-auto"><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-photo-2">Remove photo</button>

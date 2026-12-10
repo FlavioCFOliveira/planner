@@ -15,6 +15,7 @@ expression: "html::normalise(&out)"
 <div class="input-group">
 <input type="text" class="form-control" id="wi-blocked-by-110" name="wiid" inputmode="numeric">
 <button type="submit" class="btn">Add</button>
+<button type="reset" class="btn" data-cancel="clear">Cancel</button>
 </div>
 </form></div>
 <div class="col-md-6">
@@ -24,6 +25,7 @@ expression: "html::normalise(&out)"
 <div class="input-group">
 <input type="text" class="form-control" id="wi-blocks-110" name="wiid" inputmode="numeric">
 <button type="submit" class="btn">Add</button>
+<button type="reset" class="btn" data-cancel="clear">Cancel</button>
 </div>
 </form></div>
 </div>

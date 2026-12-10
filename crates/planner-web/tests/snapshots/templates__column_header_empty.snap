@@ -1,0 +1,11 @@
+---
+source: crates/planner-web/tests/templates.rs
+assertion_line: 62
+expression: "html::normalise(&out)"
+---
+<header class="board-column-header" id="col-1-header">
+<button type="button" class="btn btn-action" data-column-collapse aria-expanded="true" aria-controls="col-1-cards" aria-label="Collapse list" data-label-on="Expand list" data-label-off="Collapse list"><span class="icon ti ti-chevron-down" aria-hidden="true"></span></button>
+<h2 class="board-column-title" id="col-1-title">open</h2>
+<span class="board-column-count" data-column-count data-count="0"><span data-count-value>0</span><span class="visually-hidden" data-wip-exceeded hidden>WIP limit exceeded</span></span>
+<div class="board-column-actions"></div>
+</header>

@@ -14,9 +14,10 @@ mod support;
 use std::time::Duration;
 
 use planner_business_contracts::dto::{
-    BoardPatch, CardMoveInput, CardPageInput, ColumnOrderInput, CommentPatch, FilterInput,
-    NewBoardInput, NewCommentInput, NewReleaseInput, NewSprintInput, NewTagInput, NewWorkItemInput,
-    PageInput, ReleaseInput, ReleasePatch, SprintPatch, TagPatch, WorkItemListInput, WorkItemPatch,
+    BoardPatch, BoardReadInput, CardMoveInput, CardPageInput, ColumnOrderInput, CommentPatch,
+    FilterInput, GanttFilterInput, NewBoardInput, NewCommentInput, NewReleaseInput, NewSprintInput,
+    NewTagInput, NewWorkItemInput, PageInput, ReleaseInput, ReleasePatch, SprintPatch, TagPatch,
+    WorkItemListInput, WorkItemPatch,
 };
 use planner_business_contracts::error::{Code, FieldCode};
 use planner_business_contracts::services::access::IAccessService as _;
@@ -86,9 +87,7 @@ impl Proj {
                 board,
                 column.get(),
                 &CardPageInput {
-                    sprint: None,
-                    release: None,
-                    assignee: None,
+                    filter: FilterInput::default(),
                     after: None,
                     limit: Some(200),
                 },
@@ -111,10 +110,6 @@ impl Proj {
                 &BoardCardFilter {
                     column: Some(column),
                     wiid: None,
-                    sprint: None,
-                    release: None,
-                    assignee: None,
-                    no_assignee: false,
                 },
                 &PageRequest {
                     after: None,
@@ -662,17 +657,17 @@ async fn fr_tag_006_tag_apply_remove_and_list_filters() {
             &p.viewer_c(),
             p.name,
             &WorkItemListInput {
-                sprint: Some(sprint),
-                release: None,
-                parent: None,
+                filter: FilterInput {
+                    pairs: vec![("sprint".to_owned(), sprint.to_string())],
+                },
                 page: PageInput::default(),
-                ..WorkItemListInput::default()
             },
         )
         .await
         .expect("list");
     assert_eq!(
-        page.items
+        page.page
+            .items
             .iter()
             .map(|i| i.item.id.get())
             .collect::<Vec<_>>(),
@@ -1357,12 +1352,12 @@ async fn fr_kbn_board_configuration_refusals_and_rights() {
         Code::ReferenceNotFound,
     );
     let v = unit
-        .get_board(&p.viewer_c(), p.name, 1, &FilterInput::default())
+        .get_board(&p.viewer_c(), p.name, 1, &BoardReadInput::default())
         .await
         .expect("viewer reads");
     assert!(!v.can_move);
     let v = unit
-        .get_board(&p.member_c(), p.name, 1, &FilterInput::default())
+        .get_board(&p.member_c(), p.name, 1, &BoardReadInput::default())
         .await
         .expect("member reads");
     assert!(v.can_move);
@@ -1583,6 +1578,7 @@ async fn fr_kbn_025_partial_reorder_swaps_the_positions_of_the_subset() {
         open.get(),
         &ColumnOrderInput {
             wiids: vec![wd, wb],
+            ..ColumnOrderInput::default()
         },
     )
     .await
@@ -1613,6 +1609,7 @@ async fn fr_kbn_025_partial_reorder_swaps_the_positions_of_the_subset() {
             open.get(),
             &ColumnOrderInput {
                 wiids: vec![wa, closed_card],
+                ..ColumnOrderInput::default()
             },
         )
         .await,
@@ -1628,6 +1625,7 @@ async fn fr_kbn_025_partial_reorder_swaps_the_positions_of_the_subset() {
             open.get(),
             &ColumnOrderInput {
                 wiids: vec![wa, wc, wa],
+                ..ColumnOrderInput::default()
             },
         )
         .await,
@@ -1641,7 +1639,10 @@ async fn fr_kbn_025_partial_reorder_swaps_the_positions_of_the_subset() {
         p.name,
         bid,
         open.get(),
-        &ColumnOrderInput { wiids: vec![] },
+        &ColumnOrderInput {
+            wiids: vec![],
+            ..ColumnOrderInput::default()
+        },
     )
     .await
     .expect("empty");
@@ -1652,7 +1653,10 @@ async fn fr_kbn_025_partial_reorder_swaps_the_positions_of_the_subset() {
             p.name,
             bid,
             open.get(),
-            &ColumnOrderInput { wiids: vec![wa] },
+            &ColumnOrderInput {
+                wiids: vec![wa],
+                ..ColumnOrderInput::default()
+            },
         )
         .await,
         Code::Forbidden,
@@ -1683,7 +1687,7 @@ async fn fr_kbn_016_board_delete_entry() {
                 &p.member_c(),
                 p.name,
                 board.id.get(),
-                &FilterInput::default(),
+                &BoardReadInput::default(),
             )
             .await,
         Code::NotFound,
@@ -1705,7 +1709,7 @@ async fn fr_view_018_axis_none_when_nothing_is_drawn() {
     p.release("Undated", None).await;
     let g =
         p.w.views()
-            .gantt(&p.viewer_c(), p.name, &FilterInput::default())
+            .gantt(&p.viewer_c(), p.name, &GanttFilterInput::default())
             .await
             .expect("gantt");
     assert!(g.axis.is_none());
@@ -1750,7 +1754,7 @@ async fn fr_view_gantt_rows_bars_markers_history_and_month_labels() {
 
     let gantt =
         p.w.views()
-            .gantt(&p.viewer_c(), p.name, &FilterInput::default())
+            .gantt(&p.viewer_c(), p.name, &GanttFilterInput::default())
             .await
             .expect("gantt");
     let axis = gantt.axis.expect("axis");
@@ -1843,10 +1847,9 @@ async fn fr_view_006_017_sprints_and_releases_drawn_whatever_the_filters() {
             .gantt(
                 &p.viewer_c(),
                 p.name,
-                &FilterInput {
+                &GanttFilterInput {
                     sprint: Some(s1),
                     release: None,
-                    assignee: None,
                 },
             )
             .await
@@ -1882,7 +1885,7 @@ async fn fr_view_006_017_sprints_and_releases_drawn_whatever_the_filters() {
     assert_eq!((r3v.planned, r3v.released), (None, Some(9)));
     assert_role_refusal(
         p.w.views()
-            .gantt(&p.outsider_c(), p.name, &FilterInput::default())
+            .gantt(&p.outsider_c(), p.name, &GanttFilterInput::default())
             .await,
         None,
         Role::Viewer,
@@ -2846,7 +2849,10 @@ async fn fr_kbn_025_reorder_refusals_name_the_cards() {
             p.name,
             bid,
             open.get(),
-            &ColumnOrderInput { wiids },
+            &ColumnOrderInput {
+                wiids,
+                ..ColumnOrderInput::default()
+            },
         )
         .await
     };
@@ -3431,15 +3437,33 @@ async fn constraint_safety_nets_carry_no_member_and_are_logged_at_error() {
 }
 
 // =============================================================================================
-// Work Item assignee (work-items.md Assignee; FR-WI-027…038, FR-VIEW-034, FR-KBN-032,
+// Work Item assignee (work-items.md Assignee; FR-WI-027…038, FR-VIEW-039…045, FR-KBN-034,
 // FR-ACC-026; rmp #217, #221)
 // =============================================================================================
 
 mod assignee {
     use planner_business_contracts::dto::{
-        AssigneeInput, FilterInput, MemberPatch, NewWorkItemInput, UserRef, WorkItemListInput,
+        BoardReadInput, FilterInput, MemberPatch, NewWorkItemInput, UserRef, WorkItemListInput,
         WorkItemPatch,
     };
+
+    /// The assignee token of a filter (web-api.md W21): one user id, or no assignee.
+    #[derive(Debug, Clone, Copy)]
+    enum AssigneeInput {
+        User(u32),
+        Unassigned,
+    }
+
+    /// The filter holding the one token `assignee` `=` `assignee`.
+    fn assignee_filter(assignee: AssigneeInput) -> FilterInput {
+        let value = match assignee {
+            AssigneeInput::User(id) => id.to_string(),
+            AssigneeInput::Unassigned => "None".to_owned(),
+        };
+        FilterInput {
+            pairs: vec![("assignee".to_owned(), value)],
+        }
+    }
     use planner_business_contracts::error::{BusinessError, Code, ErrorExtension};
     use planner_business_contracts::services::access::IAccessService as _;
     use planner_business_contracts::services::boards::IBoardService as _;
@@ -3451,7 +3475,7 @@ mod assignee {
     use planner_domain::ids::UserId;
     use planner_domain::values::IdpSubject;
 
-    use crate::support::{Proj, assert_code, assert_role_refusal, assert_rule};
+    use crate::support::{Proj, assert_code, assert_role_refusal};
 
     impl Proj {
         /// The assignee `PATCH` of `wi` as `caller`: `Some` assigns, `None` unassigns.
@@ -3502,12 +3526,12 @@ mod assignee {
                     &self.viewer_c(),
                     self.name,
                     &WorkItemListInput {
-                        assignee: Some(assignee),
+                        filter: assignee_filter(assignee),
                         ..WorkItemListInput::default()
                     },
                 )
                 .await
-                .map(|page| page.items.iter().map(|v| v.item.id.get()).collect())
+                .map(|view| view.page.items.iter().map(|v| v.item.id.get()).collect())
         }
     }
 
@@ -3541,6 +3565,20 @@ mod assignee {
         assert_eq!(
             error.extension(),
             Some(&ErrorExtension::UserId(user)),
+            "{error}"
+        );
+    }
+
+    /// Asserts `NOT_FOUND`, FR-VIEW-045, naming the filter value `user` of `assignee`.
+    fn assert_no_filter_user<T: std::fmt::Debug>(result: Result<T, BusinessError>, user: u32) {
+        let error = assert_code(result, Code::NotFound);
+        assert_eq!(error.requirement(), Some("FR-VIEW-045"), "{error}");
+        assert_eq!(
+            error.extension(),
+            Some(&ErrorExtension::FilterValue {
+                field: "assignee",
+                value: user.to_string(),
+            }),
             "{error}"
         );
     }
@@ -3679,6 +3717,7 @@ mod assignee {
                 .list_work_items(&p.member_c(), p.name, &WorkItemListInput::default())
                 .await
                 .expect("list")
+                .page
                 .items
                 .len();
         assert_ineligible(
@@ -3702,6 +3741,7 @@ mod assignee {
             .list_work_items(&p.member_c(), p.name, &WorkItemListInput::default())
             .await
             .expect("list")
+            .page
             .items
             .len();
         assert_eq!(after, before, "nothing created");
@@ -3776,13 +3816,14 @@ mod assignee {
         }
     }
 
-    /// FR-VIEW-034, FR-KBN-032, FR-WI-030: the assignee filter of the list and the board (a
-    /// former member included, an id of no user refused FR-VIEW-034); the filter options list
+    /// FR-VIEW-039, FR-VIEW-040, FR-VIEW-045, FR-KBN-034, FR-WI-030: the assignee filter of the
+    /// list and the board (a former member included, an id of no user refused FR-VIEW-045 with
+    /// `filter_value`; FR-VIEW-034 and FR-KBN-032 deprecated 2026-12-10); the filter options list
     /// every assignee, former members included, and the assignee options only the `owner` and
     /// `member` holders, both by name to display ignoring case, a nameless user as
     /// `User #<id>`.
     #[tokio::test]
-    async fn fr_view_034_fr_kbn_032_filters_and_options() {
+    async fn fr_view_040_045_fr_kbn_034_assignee_filters_and_options() {
         let p = Proj::new().await;
         let zed = p.w.user("Zed", false).await;
         let ana = p.w.user("ana", false).await;
@@ -3817,7 +3858,7 @@ mod assignee {
             p.listed(AssigneeInput::Unassigned).await.expect("none"),
             [free]
         );
-        assert_no_user(p.listed(AssigneeInput::User(35)).await, 35, "FR-VIEW-034");
+        assert_no_filter_user(p.listed(AssigneeInput::User(35)).await, 35);
         // A user without any Work Item is no refusal: an empty list.
         assert!(
             p.listed(AssigneeInput::User(p.owner.get()))
@@ -3834,9 +3875,9 @@ mod assignee {
                     &p.viewer_c(),
                     p.name,
                     board.id.get(),
-                    &FilterInput {
-                        assignee: Some(AssigneeInput::User(anon.get())),
-                        ..FilterInput::default()
+                    &BoardReadInput {
+                        filter: assignee_filter(AssigneeInput::User(anon.get())),
+                        ..BoardReadInput::default()
                     },
                 )
                 .await
@@ -3857,20 +3898,19 @@ mod assignee {
                 })
             )]
         );
-        assert_rule(
+        assert_no_filter_user(
             p.w.boards_unit()
                 .get_board(
                     &p.viewer_c(),
                     p.name,
                     board.id.get(),
-                    &FilterInput {
-                        assignee: Some(AssigneeInput::User(35)),
-                        ..FilterInput::default()
+                    &BoardReadInput {
+                        filter: assignee_filter(AssigneeInput::User(35)),
+                        ..BoardReadInput::default()
                     },
                 )
                 .await,
-            Code::NotFound,
-            "FR-VIEW-034",
+            35,
         );
 
         // Filter options: ana, User #<anon>, Zed (former member) — lower-case order.

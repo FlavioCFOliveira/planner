@@ -2,7 +2,7 @@
 source: crates/planner-web/tests/templates.rs
 expression: "html::normalise(&out)"
 ---
-<tr class="edit"><td colspan="6">
+<tr class="edit" data-restore><td colspan="6">
 <form novalidate class="card card-sm sprint-form" hx-patch="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/2" hx-target="closest tr" hx-swap="outerHTML">
 <div class="card-header">
 <h2 class="card-title">Edit Sprint</h2>
@@ -29,7 +29,7 @@ Second line of a long description.</textarea>
 </div>
 </div>
 <div class="card-footer">
-<div class="btn-list justify-content-end"><a class="btn" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/2">Cancel</a><button type="submit" class="btn btn-primary">Save</button>
+<div class="btn-list justify-content-end"><button type="button" class="btn" data-cancel="restore">Cancel</button><button type="submit" class="btn btn-primary">Save</button>
 </div>
 </div>
 </form></td></tr>

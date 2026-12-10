@@ -1,5 +1,6 @@
 ---
 source: crates/planner-web/tests/templates.rs
+assertion_line: 62
 expression: "html::normalise(&out)"
 ---
 <!DOCTYPE html>
@@ -13,7 +14,7 @@ expression: "html::normalise(&out)"
 <body hx-headers:inherited='{"X-CSRF-Token": "dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM"}'>
 <a href="#content" class="visually-hidden-focusable skip-link">Skip to main content</a>
 <div class="page">
-<header class="navbar navbar-expand-md d-print-none">
+<header class="navbar navbar-expand-md d-print-none" data-focus-hide>
 <div class="container-xl">
 <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar-menu" aria-controls="navbar-menu" aria-expanded="false" aria-label="Toggle primary navigation">
 <span class="navbar-toggler-icon"></span>
@@ -34,16 +35,13 @@ expression: "html::normalise(&out)"
 <a class="dropdown-item" href="/profile"><span class="icon ti ti-user dropdown-item-icon" aria-hidden="true"></span>Profile</a>
 <a class="dropdown-item" href="/tokens"><span class="icon ti ti-key dropdown-item-icon" aria-hidden="true"></span>CLI tokens</a>
 <div class="dropdown-divider"></div>
-<form novalidate method="post" action="/auth/logout">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<button type="submit" class="dropdown-item"><span class="icon ti ti-logout dropdown-item-icon" aria-hidden="true"></span>Sign out</button>
-</form>
+<button type="button" class="dropdown-item" data-bs-toggle="modal" data-bs-target="#confirm-signout-session"><span class="icon ti ti-logout dropdown-item-icon" aria-hidden="true"></span>Sign out</button>
 </div>
 </div>
 </div>
 </div>
 </header>
-<div class="navbar-expand-md">
+<div class="navbar-expand-md" data-focus-hide>
 <div class="collapse navbar-collapse" id="navbar-menu">
 <div class="navbar">
 <div class="container-xl">
@@ -98,33 +96,16 @@ expression: "html::normalise(&out)"
 </div>
 </div><div class="page-body">
 <div class="container-xl">
-<div id="errors" tabindex="-1"></div><form novalidate class="card card-body mb-3" method="get" action="/projects/demo/workitems">
-<div class="row g-2 align-items-end">
-<div class="col-sm-auto">
-<label class="form-label" for="wi-filter-sprint">Sprint</label>
-<select class="form-select" id="wi-filter-sprint" name="sprint">
-<option value="">Any</option><option value="3">Sprint 3</option><option value="2" selected>Sprint 2</option></select>
+<div id="errors" tabindex="-1"></div><div class="mb-3"><form novalidate class="filter-bar" method="get" action="/projects/demo/workitems" data-filter-bar data-filter-values-url="/projects/demo/filter-values?view=list">
+<div class="form-control filter-bar-box"><span class="icon ti ti-search" aria-hidden="true"></span><span class="filter-tokens" data-filter-tokens><span class="tag filter-token" data-filter-token data-filter-applied><span class="filter-token-field">Assignee</span><span class="filter-token-op">=</span><span class="filter-token-value"><span class="user">Rui Costa</span></span><input type="hidden" name="assignee" value="3"><a class="btn-close" href="/projects/demo/workitems?sprint=2&#38;search=sign%20in" data-filter-remove aria-label="Remove filter Assignee = Rui Costa"></a></span><span class="tag filter-token" data-filter-token data-filter-applied><span class="filter-token-field">Sprint</span><span class="filter-token-op">=</span><span class="filter-token-value">Sprint 2</span><input type="hidden" name="sprint" value="2"><a class="btn-close" href="/projects/demo/workitems?assignee=3&#38;search=sign%20in" data-filter-remove aria-label="Remove filter Sprint = Sprint 2"></a></span></span>
+<span class="tag filter-token filter-token-pending" data-filter-pending hidden><span class="filter-token-field" data-filter-pending-field></span><span class="filter-token-op" data-filter-pending-op></span></span>
+<input type="text" class="filter-bar-input" name="search" value="sign in" data-filter-input role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="filter-menu" aria-label="Search or filter results" autocomplete="off" placeholder="Search or filter results">
+<div class="dropdown-menu filter-bar-menu" id="filter-menu" role="listbox" data-filter-menu></div>
 </div>
-<div class="col-sm-auto">
-<label class="form-label" for="wi-filter-release">Release</label>
-<select class="form-select" id="wi-filter-release" name="release">
-<option value="">Any</option><option value="1">1.0.0</option><option value="2">0.9.0</option></select>
-</div>
-<div class="col-sm-auto">
-<label class="form-label" for="wi-filter-assignee">Assignee</label>
-<select class="form-select" id="wi-filter-assignee" name="assignee">
-<option value="">Any</option>
-<option value="none">No assignee</option><option value="2">Ana Silva</option><option value="3" selected>Rui Costa</option><option value="4">User #4</option></select>
-</div>
-<div class="col-sm-auto">
-<label class="form-label" for="wi-filter-parent">Parent</label>
-<input type="text" class="form-control" id="wi-filter-parent" name="parent" inputmode="numeric" value="">
-</div>
-<div class="col-sm-auto">
+<a class="btn btn-icon" href="/projects/demo/workitems" aria-label="Clear filter"><span class="icon ti ti-x" aria-hidden="true"></span></a>
 <button type="submit" class="btn"><span class="icon ti ti-filter" aria-hidden="true"></span>Filter</button>
-</div>
-</div>
-</form><div id="wi-form-slot"></div><div class="card">
+<button type="reset" class="btn">Cancel</button>
+</form></div><div id="wi-form-slot" data-form-slot></div><div class="card">
 <div class="table-responsive">
 <table class="table table-vcenter card-table">
 <thead><tr><th>Id</th><th>Kind</th><th>Title</th><th>Parent</th><th>Sprint</th><th>Release</th><th>Assignee</th><th>Planned start</th><th>Planned end</th><th>State</th><th>Closed</th></tr></thead>
@@ -164,13 +145,40 @@ expression: "html::normalise(&out)"
 <td class="text-secondary"></td>
 <td><span class="badge bg-secondary-lt">closed</span></td>
 <td class="text-secondary">2026-11-30 14:05:09 UTC</td>
-</tr><tr class="pager"><td colspan="11"><button type="button" class="btn btn-sm" hx-get="/projects/demo/workitems?sprint=2&#38;assignee=3" hx-vals='{"after": "12"}' hx-target="closest tr" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator text-secondary ms-2"><span class="spinner-border spinner-border-sm" role="status"></span> Loading…</span></td></tr></tbody>
+</tr><tr class="pager"><td colspan="11"><button type="button" class="btn btn-sm" hx-get="/projects/demo/workitems?assignee=3&#38;sprint=2&#38;search=sign%20in" hx-vals='{"after": "12"}' hx-target="closest tr" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator text-secondary ms-2"><span class="spinner-border spinner-border-sm" role="status"></span> Loading…</span></td></tr></tbody>
 </table>
 </div>
 </div></div>
 </div>
 </main>
 </div>
+</div><div class="modal modal-blur fade" id="confirm-signout-session" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-signout-session-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-body text-center py-4">
+<h3 id="confirm-signout-session-title">Sign out?</h3>
+<div class="text-secondary">Your session on this browser ends.</div>
+<form novalidate id="confirm-signout-session-form" method="post" action="/auth/logout">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+</form>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="submit" form="confirm-signout-session-form" class="btn btn-primary w-100">Sign out</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div><div class="offcanvas offcanvas-end wi-panel" tabindex="-1" id="wi-panel" aria-labelledby="wi-panel-title" data-bs-scroll="true" data-bs-backdrop="false">
+<div class="offcanvas-header">
+<h2 class="offcanvas-title text-truncate" id="wi-panel-title" data-panel-title>Work Item</h2>
+<button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close"></button>
+</div>
+<div class="offcanvas-body" id="wi-panel-body" data-panel-body></div>
 </div>
 </body>
 </html>

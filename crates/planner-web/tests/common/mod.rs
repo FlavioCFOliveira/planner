@@ -17,13 +17,14 @@ pub mod every_template;
 pub mod volume;
 
 use planner_business_contracts::dto::{
-    AdminUserView, AssigneeInput, AssigneeOptions, AuditEntryView, AuthorizeRequest, BoardCardView,
-    BoardColumnSummary, BoardColumnView, BoardSummary, BoardView, CallerContext, CommentView,
-    ConsentView, FilterOptions, GanttAxis, GanttHistory, GanttLabel, GanttRelease, GanttRow,
+    AdminUserView, AppliedFilter, AppliedToken, AssigneeOptions, AuditEntryView, AuthorizeRequest,
+    BoardCardView, BoardColumnSummary, BoardColumnView, BoardRef, BoardSummary, BoardSwitcher,
+    BoardView, CallerContext, CommentView, ConsentView, FilterField, FilterOp, FilterOptions,
+    FilterSuggestions, FilterValue, GanttAxis, GanttHistory, GanttLabel, GanttRelease, GanttRow,
     GanttSpan, GanttSprint, GanttView, ProfileView, ProjectContext, ProjectMember, ProjectSwitcher,
-    ReadableProject, ReleaseOption, ReleaseView, ResultPage, SprintOption, SprintView, TagOptions,
-    TaskProgress, TokenView, UserCard, UserRef, UserSearchResult, WorkItemDetail, WorkItemTree,
-    WorkItemTreeNode, WorkItemView,
+    ReadableProject, ReleaseOption, ReleaseView, ResultPage, SpecialValue, SprintOption,
+    SprintView, TagOptions, TaskProgress, TokenView, UserCard, UserRef, UserSearchResult,
+    WorkItemDetail, WorkItemTree, WorkItemTreeNode, WorkItemView,
 };
 use planner_domain::entities::{
     AuditEntry, Board, Comment, ParentRef, ProjectSettings, Release, Sprint, Tag, WorkItem,
@@ -39,14 +40,38 @@ use planner_domain::ids::{
 use planner_domain::time::{UtcDate, UtcDateTime, UtcDateTimeMs};
 use planner_domain::values::{
     CliDeviceId, Color, DeviceId, LongText, Name200, ProjectName, TagName, TagValue, Title,
+    WipLimit,
 };
 use planner_web::templates::audit::AuditOrder;
-use planner_web::templates::boards::BoardFilters;
 use planner_web::templates::gantt::GanttFilters;
 use planner_web::templates::identity::ProfilePath;
 use planner_web::templates::layout::{FieldError, PageCaller, SwitcherView};
-use planner_web::templates::work_items::WorkItemFilters;
 use time::{Date, Month, PrimitiveDateTime, Time};
+
+/// The assignee token of a filter as the former assignee filter read it: a user id, or no
+/// assignee (the helpers of the assignee filter tests).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssigneeInput {
+    /// The Work Items of this user id.
+    User(u32),
+    /// The Work Items without assignee.
+    Unassigned,
+}
+
+/// One applied token of `field` and `op` with `values`.
+#[must_use]
+pub fn token(field: FilterField, op: FilterOp, values: Vec<FilterValue>) -> AppliedToken {
+    AppliedToken { field, op, values }
+}
+
+/// A board of the switcher.
+#[must_use]
+pub fn board_ref(id: u16, name: &str) -> BoardRef {
+    BoardRef {
+        id: BoardId::new(id),
+        name: name200(name),
+    }
+}
 
 /// The request id of the error fixtures (P7).
 pub const REQUEST_ID: &str = "8f14e45f-ceea-467f-a8f1-9f2b3c1d0e7a";
@@ -323,6 +348,7 @@ pub fn board(id: u16, name: &str, tags: &[Tag], first_column: u16) -> Board {
             BoardColumnId::new(first_column + 1 + i),
             t.id,
             u8::try_from(i).expect("position"),
+            None,
         )
     });
     let closed = BoardColumnId::new(first_column + 1 + u16::try_from(tags.len()).expect("len"));
@@ -345,6 +371,8 @@ pub fn board_summary(board: &Board, tags: &[Tag]) -> BoardSummary {
                     .kind
                     .tag_id()
                     .and_then(|id| tags.iter().find(|t| t.id == id).cloned()),
+                wip_limit: column.wip_limit(),
+                wip_exceeded: false,
             })
             .collect(),
     }
@@ -369,6 +397,9 @@ pub fn board_view(
                 BoardColumnKind::Open | BoardColumnKind::Closed => None,
             },
             cards: cards.clone(),
+            count: cards.items.len().try_into().expect("count"),
+            wip_limit: column.wip_limit(),
+            wip_exceeded: false,
         })
         .collect();
     BoardView {
@@ -376,6 +407,8 @@ pub fn board_view(
         name: board.name.clone(),
         columns,
         can_move,
+        filter: AppliedFilter::default(),
+        switcher: BoardSwitcher::default(),
     }
 }
 
@@ -619,7 +652,16 @@ pub struct World {
     /// The edited Work Item of the form: `None` (create form) for the empty variant.
     pub edited: Option<WorkItem>,
     pub options: FilterOptions,
-    pub wi_filters: WorkItemFilters,
+    /// The filter of the Work Item list, as applied.
+    pub wi_filter: AppliedFilter,
+    /// The canonical query of `wi_filter` (web-api.md Work Item filter), set by [`World::new`].
+    pub wi_query: String,
+    /// The canonical query of the board's filter, set by [`World::new`].
+    pub board_query: String,
+    /// The suggestions of the filter bar, with the field and operator asked for.
+    pub suggestions: FilterSuggestions,
+    pub suggestion_field: Option<FilterField>,
+    pub suggestion_op: Option<FilterOp>,
     pub detail: WorkItemDetail,
     pub children: ResultPage<WorkItemView, WorkItemId>,
     pub comments: ResultPage<CommentView, CommentId>,
@@ -631,7 +673,6 @@ pub struct World {
     pub boards: ResultPage<BoardSummary, BoardId>,
     pub board: BoardSummary,
     pub board_view: BoardView,
-    pub board_filters: BoardFilters,
     pub card: BoardCardView,
     pub column_cards: ResultPage<BoardCardView, WorkItemId>,
     pub sprints: ResultPage<SprintView, SprintId>,
@@ -671,6 +712,8 @@ impl World {
             Variant::Maximal => maximal(),
         };
         w.caller.switcher = Some(switcher(&w));
+        w.wi_query = planner_web::filter::canonical_query(&w.wi_filter);
+        w.board_query = planner_web::filter::canonical_query(&w.board_view.filter);
         w
     }
 }
@@ -791,7 +834,15 @@ fn empty() -> World {
             releases: Vec::new(),
             assignees: Vec::new(),
         },
-        wi_filters: WorkItemFilters::default(),
+        wi_filter: AppliedFilter::default(),
+        wi_query: String::new(),
+        board_query: String::new(),
+        suggestions: FilterSuggestions {
+            fields: FilterField::ALL[..6].to_vec(),
+            ..FilterSuggestions::default()
+        },
+        suggestion_field: None,
+        suggestion_op: None,
         detail: WorkItemDetail {
             item: work_item,
             assignee: None,
@@ -817,11 +868,16 @@ fn empty() -> World {
         boards: empty_page(),
         board_view: board_view(&board0, &[], &cards, false),
         board: board_summary(&board0, &[]),
-        board_filters: BoardFilters::default(),
         card: BoardCardView {
             item: Wi::minimal(1, "A").build(),
             assignee: None,
             tags: Vec::new(),
+            assignee_has_photo: false,
+            sprint: None,
+            release: None,
+            overdue: false,
+            open_blockers: 0,
+            children: None,
         },
         column_cards: cards,
         sprints: empty_page(),
@@ -935,11 +991,23 @@ fn typical() -> World {
                 item: work_items[0].clone(),
                 assignee: Some(user(2, Some("Ana Silva"))),
                 tags: vec![tags[0].clone(), tags[1].clone()],
+                assignee_has_photo: false,
+                sprint: None,
+                release: None,
+                overdue: false,
+                open_blockers: 0,
+                children: None,
             },
             BoardCardView {
                 item: work_items[1].clone(),
                 assignee: None,
                 tags: Vec::new(),
+                assignee_has_photo: false,
+                sprint: None,
+                release: None,
+                overdue: false,
+                open_blockers: 0,
+                children: None,
             },
         ],
         next: Some(wid(11)),
@@ -1097,12 +1165,36 @@ fn typical() -> World {
                 user(4, None),
             ],
         },
-        wi_filters: WorkItemFilters {
-            sprint: Some(2),
-            release: None,
-            parent: None,
-            assignee: Some(AssigneeInput::User(3)),
+        wi_query: String::new(),
+        board_query: String::new(),
+        wi_filter: AppliedFilter {
+            tokens: vec![
+                token(
+                    FilterField::Assignee,
+                    FilterOp::Is,
+                    vec![FilterValue::User(user(3, Some("Rui Costa")))],
+                ),
+                token(
+                    FilterField::Sprint,
+                    FilterOp::Is,
+                    vec![FilterValue::Sprint(SprintOption {
+                        id: SprintId::new(2),
+                        name: name200("Sprint 2"),
+                    })],
+                ),
+            ],
+            search: Some("sign in".to_owned()),
         },
+        suggestions: FilterSuggestions {
+            values: vec![
+                FilterValue::Special(SpecialValue::Me),
+                FilterValue::User(user(2, Some("Ana Silva"))),
+                FilterValue::User(user(4, None)),
+            ],
+            ..FilterSuggestions::default()
+        },
+        suggestion_field: Some(FilterField::Assignee),
+        suggestion_op: Some(FilterOp::IsNot),
         detail: WorkItemDetail {
             item: detail_item,
             assignee: Some(user(2, Some("Ana Silva"))),
@@ -1147,17 +1239,39 @@ fn typical() -> World {
             ],
             next: None,
         },
-        board_view: board_view(&board0, &tags, &card_page, true),
+        board_view: {
+            let mut view = board_view(&board0, &tags, &card_page, true);
+            view.filter = AppliedFilter {
+                tokens: vec![
+                    token(
+                        FilterField::Assignee,
+                        FilterOp::Is,
+                        vec![FilterValue::Special(SpecialValue::None)],
+                    ),
+                    token(
+                        FilterField::Tag,
+                        FilterOp::Is,
+                        vec![FilterValue::Tag(tags[0].clone())],
+                    ),
+                ],
+                search: None,
+            };
+            view.switcher = BoardSwitcher {
+                boards: vec![board_ref(1, "Development"), board_ref(2, "Support")],
+                more: false,
+                recent: Vec::new(),
+            };
+            // FR-KBN-037: `2/1` over its limit (red, stated in text), `2/5` within it.
+            view.columns[1].wip_limit = Some(WipLimit::new(1).expect("limit"));
+            view.columns[1].wip_exceeded = true;
+            view.columns[2].wip_limit = Some(WipLimit::new(5).expect("limit"));
+            view
+        },
         board: board_summary(&board0, &tags),
         tag_options: TagOptions { tags: tags.clone() },
         tags: ResultPage {
             items: tags,
             next: None,
-        },
-        board_filters: BoardFilters {
-            sprint: Some(2),
-            release: None,
-            assignee: Some(AssigneeInput::Unassigned),
         },
         card: card_page.items[0].clone(),
         column_cards: card_page,
@@ -1405,10 +1519,24 @@ fn maximal() -> World {
         .collect();
     // The card fixture carries every tag (FR-KBN-019); the board's cards carry two each, so the
     // 52 columns stay readable in the snapshot.
+    // Every element of FR-KBN-040: Sprint, Release, overdue `planend`, open blockers, child
+    // progress and the assignee's photo.
     let card = BoardCardView {
         item: work_items[0].clone(),
         assignee: Some(user(1, Some(XSS))),
         tags: tags.clone(),
+        assignee_has_photo: true,
+        sprint: Some(SprintOption {
+            id: SprintId::new(3),
+            name: name200(&t200),
+        }),
+        release: Some(ReleaseOption {
+            id: ReleaseId::new(2),
+            name: name200(&t200),
+        }),
+        overdue: true,
+        open_blockers: 2,
+        children: Some((1, 3)),
     };
     let cards = ResultPage {
         items: work_items
@@ -1418,7 +1546,13 @@ fn maximal() -> World {
             .map(|(item, assignee)| BoardCardView {
                 item: item.clone(),
                 assignee,
+                assignee_has_photo: false,
                 tags: tags[..2].to_vec(),
+                sprint: None,
+                release: None,
+                overdue: false,
+                open_blockers: 0,
+                children: None,
             })
             .collect(),
         next: Some(wid(103)),
@@ -1560,13 +1694,66 @@ fn maximal() -> World {
                 .collect(),
             assignees: vec![user(1, Some(XSS)), user(9, None)],
         },
-        // User 35 is none of the options: one more option `User #35`, selected.
-        wi_filters: WorkItemFilters {
-            sprint: Some(2),
-            release: Some(1),
-            parent: Some(99),
-            assignee: Some(AssigneeInput::User(35)),
+        wi_query: String::new(),
+        board_query: String::new(),
+        wi_filter: AppliedFilter {
+            tokens: vec![
+                token(
+                    FilterField::Assignee,
+                    FilterOp::Is,
+                    vec![FilterValue::User(user(35, None))],
+                ),
+                token(
+                    FilterField::Assignee,
+                    FilterOp::IsNot,
+                    vec![
+                        FilterValue::Special(SpecialValue::Me),
+                        FilterValue::User(user(1, Some(XSS))),
+                    ],
+                ),
+                token(
+                    FilterField::Tag,
+                    FilterOp::IsOneOf,
+                    tags[..3].iter().cloned().map(FilterValue::Tag).collect(),
+                ),
+                token(
+                    FilterField::Release,
+                    FilterOp::IsNot,
+                    vec![FilterValue::Special(SpecialValue::Released)],
+                ),
+                token(
+                    FilterField::Kind,
+                    FilterOp::IsOneOf,
+                    vec![
+                        FilterValue::Kind(WorkItemKind::Defect),
+                        FilterValue::Kind(WorkItemKind::Issue),
+                    ],
+                ),
+                token(
+                    FilterField::Parent,
+                    FilterOp::Is,
+                    vec![FilterValue::WorkItem(wid(99))],
+                ),
+                token(
+                    FilterField::State,
+                    FilterOp::Is,
+                    vec![FilterValue::State(
+                        planner_business_contracts::dto::WorkItemState::Open,
+                    )],
+                ),
+            ],
+            search: Some(XSS.to_owned()),
         },
+        suggestions: FilterSuggestions {
+            values: std::iter::once(FilterValue::Special(SpecialValue::None))
+                .chain(std::iter::once(FilterValue::Special(SpecialValue::Any)))
+                .chain(tags[..20].iter().cloned().map(FilterValue::Tag))
+                .collect(),
+            more: true,
+            ..FilterSuggestions::default()
+        },
+        suggestion_field: Some(FilterField::Tag),
+        suggestion_op: Some(FilterOp::Is),
         detail: WorkItemDetail {
             item: work_items[9].clone(),
             assignee: Some(user(9, None)),
@@ -1605,13 +1792,44 @@ fn maximal() -> World {
             items: vec![board_summary(&board0, &tags)],
             next: Some(BoardId::new(u16::MAX - 1)),
         },
-        board_view: board_view(&board0, &tags, &cards, true),
-        board: board_summary(&board0, &tags),
-        board_filters: BoardFilters {
-            sprint: Some(2),
-            release: Some(1),
-            assignee: Some(AssigneeInput::User(9)),
+        board_view: {
+            let mut view = board_view(&board0, &tags, &cards, true);
+            view.filter = AppliedFilter {
+                tokens: vec![
+                    token(
+                        FilterField::Assignee,
+                        FilterOp::IsOneOf,
+                        vec![
+                            FilterValue::Special(SpecialValue::Me),
+                            FilterValue::User(user(9, None)),
+                        ],
+                    ),
+                    token(
+                        FilterField::Tag,
+                        FilterOp::Is,
+                        tags[..2].iter().cloned().map(FilterValue::Tag).collect(),
+                    ),
+                    token(
+                        FilterField::Sprint,
+                        FilterOp::Is,
+                        vec![FilterValue::Special(SpecialValue::Current)],
+                    ),
+                ],
+                search: Some(XSS.to_owned()),
+            };
+            view.switcher = BoardSwitcher {
+                boards: (1..=200)
+                    .map(|i| board_ref(i, &format!("Board {i}")))
+                    .collect(),
+                more: true,
+                recent: vec![board_ref(7, XSS), board_ref(3, "Board 3")],
+            };
+            if let Some(column) = view.columns.get_mut(1) {
+                column.wip_exceeded = true;
+            }
+            view
         },
+        board: board_summary(&board0, &tags),
         card,
         column_cards: cards,
         tag_options: TagOptions { tags: tags.clone() },
@@ -1799,4 +2017,20 @@ fn maximal_gantt(t200: &str) -> GanttView {
             gantt_release(2, t200, None, Some(61)),
         ],
     }
+}
+
+/// The assignee token of `filter`, read as the pages' former assignee filter: a user id, or no
+/// assignee (`assignee=None`, `assignee=none` or `no_assignee=true`); `None` without one.
+#[must_use]
+pub fn assignee_of(filter: &planner_business_contracts::dto::FilterInput) -> Option<AssigneeInput> {
+    filter
+        .pairs
+        .iter()
+        .find_map(|(key, value)| match (key.as_str(), value.as_str()) {
+            ("assignee", "None" | "none") | ("no_assignee", "true") => {
+                Some(AssigneeInput::Unassigned)
+            }
+            ("assignee", id) => id.parse().ok().map(AssigneeInput::User),
+            _ => None,
+        })
 }

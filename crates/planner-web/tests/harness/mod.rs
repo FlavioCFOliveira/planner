@@ -550,7 +550,11 @@ pub fn script_all(s: &FakeServices, w: &World) {
     i.reactivate_user.set_default(Ok(w.admin_user.clone()));
 
     let wi = s.work_items();
-    wi.list_work_items.set_default(Ok(w.work_items.clone()));
+    wi.list_work_items
+        .set_default(Ok(planner_business_contracts::dto::WorkItemListView {
+            page: w.work_items.clone(),
+            filter: planner_business_contracts::dto::AppliedFilter::default(),
+        }));
     wi.get_work_item.set_default(Ok(w.detail.clone()));
     wi.create_work_item
         .set_default(Ok(w.work_item_view.clone()));
@@ -598,13 +602,24 @@ pub fn script_all(s: &FakeServices, w: &World) {
     let b = s.boards();
     b.list_boards.set_default(Ok(w.boards.clone()));
     b.create_board.set_default(Ok(w.board.clone()));
-    b.get_board.set_default(Ok(w.board_view.clone()));
+    // The board as read without a filter: a business layer echoes the filter it was given, so
+    // the unfiltered board page is canonical (200); a filtered read is scripted per test.
+    b.get_board
+        .set_default(Ok(planner_business_contracts::dto::BoardView {
+            filter: planner_business_contracts::dto::AppliedFilter::default(),
+            ..w.board_view.clone()
+        }));
     b.board_configuration.set_default(Ok(w.board.clone()));
     b.column_cards.set_default(Ok(w.column_cards.clone()));
     b.update_board.set_default(Ok(w.board.clone()));
     b.delete_board.set_default(Ok(()));
     b.move_card.set_default(Ok(w.detail.clone()));
     b.reorder_column.set_default(Ok(()));
+    b.set_wip_limit.set_default(Ok(w.board.clone()));
+    b.board_switcher
+        .set_default(Ok(w.board_view.switcher.clone()));
+    // No remembered board unless a test scripts one (FR-KBN-061).
+    b.remembered_board.set_default(Ok(None));
 
     let v = s.views();
     v.gantt.set_default(Ok(w.gantt.clone()));
@@ -613,6 +628,9 @@ pub fn script_all(s: &FakeServices, w: &World) {
     v.assignee_options
         .set_default(Ok(w.assignee_options.clone()));
     v.work_item_tree.set_default(Ok(w.tree.clone()));
+    v.resolve_filter
+        .set_default(Ok(planner_business_contracts::dto::AppliedFilter::default()));
+    v.filter_suggestions.set_default(Ok(w.suggestions.clone()));
 
     let au = s.audit();
     au.project_audit.set_default(Ok(w.project_audit.clone()));

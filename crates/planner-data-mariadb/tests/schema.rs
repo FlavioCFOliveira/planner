@@ -130,6 +130,7 @@ const TESTED: &[&str] = &[
     "fk_board_columns_tag",
     "ck_board_columns_tag",
     "ck_board_columns_position",
+    "ck_board_columns_wip",
     "fk_board_cards_column",
     "fk_board_cards_work_item",
 ];
@@ -2355,6 +2356,40 @@ async fn ck_board_columns_position() {
         "ck_board_columns_position",
     )
     .await;
+}
+
+/// D33, FR-KBN-036: a WIP limit only on a tag column, and at least 1; NULL everywhere and a
+/// limit of 1 or 65,535 on a tag column accepted.
+#[tokio::test]
+async fn ck_board_columns_wip() {
+    let mut conn = board_project("ck_columns_wip").await;
+    let with_limit = |kind: &str, tag_id: &str, position: &str, limit: &str| {
+        format!(
+            "INSERT INTO board_columns (board_id, kind, tag_id, position, wip_limit) \
+             VALUES (1, '{kind}', {tag_id}, {position}, {limit})"
+        )
+    };
+    check(
+        &mut conn,
+        &with_limit("open", "NULL", "NULL", "3"),
+        "ck_board_columns_wip",
+    )
+    .await;
+    check(
+        &mut conn,
+        &with_limit("closed", "NULL", "NULL", "3"),
+        "ck_board_columns_wip",
+    )
+    .await;
+    check(
+        &mut conn,
+        &with_limit("tag", "1", "1", "0"),
+        "ck_board_columns_wip",
+    )
+    .await;
+    exec(&mut conn, &with_limit("open", "NULL", "NULL", "NULL")).await;
+    exec(&mut conn, &with_limit("tag", "1", "1", "1")).await;
+    exec(&mut conn, &with_limit("tag", "2", "2", "65535")).await;
 }
 
 #[tokio::test]

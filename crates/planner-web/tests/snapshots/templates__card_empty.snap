@@ -1,12 +1,10 @@
 ---
 source: crates/planner-web/tests/templates.rs
+assertion_line: 62
 expression: "html::normalise(&out)"
 ---
-<li class="col-12" data-wiid="1">
-<div class="card card-sm">
-<div class="card-body">
-<div class="d-flex align-items-center gap-2 mb-1"><a href="/projects/demo/workitems/1">#1</a> <span class="badge">task</span></div>
-<h3 class="card-title mb-0">A</h3>
-<div class="text-secondary small mt-1 card-assignee">No assignee</div></div>
+<li class="card board-card" data-wiid="1" tabindex="0" data-panel-url="/projects/demo/workitems/1/panel" aria-labelledby="card-1-1-title"><div class="card-body planner-card-body" data-wiid="1">
+<h3 class="board-card-title" id="card-1-1-title" data-card-title><a href="/projects/demo/workitems/1">A</a></h3><div class="board-card-meta">
+<span class="board-card-meta-item"><span class="icon ti ti-checkbox" aria-hidden="true"></span><span class="visually-hidden">task</span>#1</span><span class="board-card-meta-item board-card-assignee"><span class="icon ti ti-user" aria-hidden="true"></span><span class="text-secondary">No assignee</span></span>
 </div>
-</li>
+</div></li>

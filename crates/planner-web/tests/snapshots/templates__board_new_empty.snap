@@ -16,7 +16,10 @@ expression: "html::normalise(&out)"
 <div class="text-secondary mb-2">open</div>
 <ol class="list-group mb-2 board-config-columns" data-tag-cols></ol>
 <div class="text-secondary mb-3">closed</div><div class="input-group mb-3"><select class="form-select" data-tag-add data-error-for="tags" aria-label="Tag of the new column"><option value="">Choose a tag</option></select><button type="button" class="btn" data-col="add">Add column</button></div></div>
-<div class="card-footer text-end">
+<div class="card-footer">
+<div class="btn-list justify-content-end">
+<button type="button" class="btn" data-cancel="slot">Cancel</button>
 <button type="submit" class="btn btn-primary">Create</button>
+</div>
 </div>
 </form>

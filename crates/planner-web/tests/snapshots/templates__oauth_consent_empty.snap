@@ -39,7 +39,7 @@ expression: "html::normalise(&out)"
 <div class="form-footer">
 <div class="btn-list">
 <button type="submit" name="decision" value="approve" class="btn btn-primary">Authorise</button>
-<button type="submit" name="decision" value="deny" class="btn">Refuse</button>
+<button type="submit" name="decision" value="deny" class="btn">Cancel</button>
 </div>
 </div>
 </form>

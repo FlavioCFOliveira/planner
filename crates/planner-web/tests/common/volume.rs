@@ -17,10 +17,8 @@ use planner_domain::entities::{Board, ProjectSettings, Tag, WorkItem};
 use planner_domain::enums::{AuditAction, ProjectAuditEntity, Role, WorkItemKind};
 use planner_domain::ids::{AuditEntryId, CommentId, ProjectId, ReleaseId, SprintId, WorkItemId};
 use planner_domain::values::DeviceId;
-use planner_web::templates::boards::BoardFilters;
 use planner_web::templates::gantt::GanttFilters;
 use planner_web::templates::layout::{PageCaller, SwitcherView};
-use planner_web::templates::work_items::WorkItemFilters;
 
 use super::{
     CSRF, Wi, audit_entry, axis, board, board_view, comment, date, datetime, datetime_ms, device,
@@ -39,7 +37,7 @@ pub struct Volume {
     pub options: FilterOptions,
     /// 200 Work Items.
     pub work_items: ResultPage<WorkItemView, WorkItemId>,
-    pub wi_filters: WorkItemFilters,
+    pub wi_filter: planner_business_contracts::dto::AppliedFilter,
     pub detail: WorkItemDetail,
     pub children: ResultPage<WorkItemView, WorkItemId>,
     /// 100 comments.
@@ -47,7 +45,6 @@ pub struct Volume {
     pub tags: TagOptions,
     /// 6 columns × 50 cards.
     pub board: BoardView,
-    pub board_filters: BoardFilters,
     /// 10,000 rows, 50 Sprints, 20 Releases.
     pub gantt: GanttView,
     pub gantt_filters: GanttFilters,
@@ -114,6 +111,12 @@ impl Volume {
                     item: work_item(i),
                     assignee: None,
                     tags: vec![tags[usize::try_from(i % 4).expect("index")].clone()],
+                    assignee_has_photo: false,
+                    sprint: None,
+                    release: None,
+                    overdue: false,
+                    open_blockers: 0,
+                    children: None,
                 })
                 .collect(),
             next: Some(wid(50)),
@@ -155,7 +158,7 @@ impl Volume {
                     .collect(),
                 next: Some(wid(200)),
             },
-            wi_filters: WorkItemFilters::default(),
+            wi_filter: planner_business_contracts::dto::AppliedFilter::default(),
             detail: WorkItemDetail {
                 item: work_item(1),
                 assignee: None,
@@ -200,7 +203,6 @@ impl Volume {
                 next: Some(CommentId::new(100)),
             },
             board: board_view(&board_entity, &tags, &card_page, true),
-            board_filters: BoardFilters::default(),
             tags: TagOptions { tags },
             gantt: gantt(),
             gantt_filters: GanttFilters::default(),
@@ -347,8 +349,7 @@ macro_rules! for_each_page {
                 caller: &v.caller,
                 project: &v.project,
                 page: &v.work_items,
-                options: &v.options,
-                filters: v.wi_filters,
+                filter: &v.wi_filter,
             }
         );
         $visit!(
@@ -368,8 +369,6 @@ macro_rules! for_each_page {
                 caller: &v.caller,
                 project: &v.project,
                 board: &v.board,
-                options: &v.options,
-                filters: v.board_filters,
             }
         );
         $visit!(

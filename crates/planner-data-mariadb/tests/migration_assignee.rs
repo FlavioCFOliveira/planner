@@ -12,7 +12,7 @@
 mod schema_support;
 
 use planner_data::migrator::{ISchemaMigrator, SchemaTarget};
-use planner_data_mariadb::catalogue::{PROJECT_CATALOGUE, PROJECT_SCHEMA_VERSION};
+use planner_data_mariadb::catalogue::PROJECT_CATALOGUE;
 use planner_testkit::mariadb::{DbSet, TestMariaDb};
 use schema_support::{
     config, connect, exec, finish_migration, migrator, project, project_at_version_zero, root,
@@ -164,13 +164,17 @@ async fn project_migration_3_adds_the_nullable_assignee_and_its_index() {
         exec(&mut root, sql).await;
     }
 
-    // Migration 3 is `work_item_assignee`, the current project version (D32).
+    // Migration 3 is `work_item_assignee` (D32), followed since rmp #223 by migration 4
+    // (`migration_wip_limit.rs`, D33), so the current project version is past it.
     let migration_3 = PROJECT_CATALOGUE
         .iter()
         .find(|m| m.number == 3)
         .expect("project migration 3");
     assert_eq!(migration_3.name, "work_item_assignee");
-    assert_eq!(PROJECT_SCHEMA_VERSION, 3);
+    assert!(
+        PROJECT_CATALOGUE.iter().any(|m| m.number == 4),
+        "migration 4 follows (D33)"
+    );
     assert_eq!(
         migration_3.steps.len(),
         1,

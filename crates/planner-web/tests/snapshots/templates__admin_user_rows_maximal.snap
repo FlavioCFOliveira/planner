@@ -29,13 +29,43 @@ expression: "html::normalise(&out)"
 </div>
 </div>
 </div>
-</div><form novalidate hx-post="/admin/users/9/reactivate" hx-target="closest tr" hx-swap="outerHTML">
+</div><button type="button" class="btn btn-sm" data-bs-toggle="modal" data-bs-target="#confirm-reactivate-9">Reactivate</button><div class="modal modal-blur fade" id="confirm-reactivate-9" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-reactivate-9-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-body text-center py-4">
+<h3 id="confirm-reactivate-9-title">Reactivate this user?</h3><div class="text-secondary">The user can sign in and use a CLI token again.</div><form novalidate id="confirm-reactivate-9-form" hx-post="/admin/users/9/reactivate" hx-target="closest tr" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<button type="submit" class="btn btn-sm">Reactivate</button>
-</form><form novalidate hx-put="/admin/users/9/admin" hx-target="closest tr" hx-swap="outerHTML">
+</form></div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="submit" form="confirm-reactivate-9-form" class="btn btn-primary w-100">Reactivate</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div><button type="button" class="btn btn-sm" data-bs-toggle="modal" data-bs-target="#confirm-admin-grant-9">Make administrator</button><div class="modal modal-blur fade" id="confirm-admin-grant-9" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-admin-grant-9-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-body text-center py-4">
+<h3 id="confirm-admin-grant-9-title">Make this user an administrator?</h3><div class="text-secondary">The user gets platform administrator status.</div><form novalidate id="confirm-admin-grant-9-form" hx-put="/admin/users/9/admin" hx-target="closest tr" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<button type="submit" class="btn btn-sm">Make administrator</button>
-</form><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-admin-9">Remove administrator</button>
+</form></div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="submit" form="confirm-admin-grant-9-form" class="btn btn-primary w-100">Make administrator</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-admin-9">Remove administrator</button>
 <div class="modal modal-blur fade" id="delete-admin-9" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-admin-9-title" aria-hidden="true">
 <div class="modal-dialog modal-sm modal-dialog-centered">
 <div class="modal-content">
@@ -83,13 +113,43 @@ expression: "html::normalise(&out)"
 </div>
 </div>
 </div>
-</div><form novalidate hx-post="/admin/users/1/reactivate" hx-target="closest tr" hx-swap="outerHTML">
+</div><button type="button" class="btn btn-sm" data-bs-toggle="modal" data-bs-target="#confirm-reactivate-1">Reactivate</button><div class="modal modal-blur fade" id="confirm-reactivate-1" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-reactivate-1-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-body text-center py-4">
+<h3 id="confirm-reactivate-1-title">Reactivate this user?</h3><div class="text-secondary">The user can sign in and use a CLI token again.</div><form novalidate id="confirm-reactivate-1-form" hx-post="/admin/users/1/reactivate" hx-target="closest tr" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<button type="submit" class="btn btn-sm">Reactivate</button>
-</form><form novalidate hx-put="/admin/users/1/admin" hx-target="closest tr" hx-swap="outerHTML">
+</form></div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="submit" form="confirm-reactivate-1-form" class="btn btn-primary w-100">Reactivate</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div><button type="button" class="btn btn-sm" data-bs-toggle="modal" data-bs-target="#confirm-admin-grant-1">Make administrator</button><div class="modal modal-blur fade" id="confirm-admin-grant-1" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-admin-grant-1-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-body text-center py-4">
+<h3 id="confirm-admin-grant-1-title">Make this user an administrator?</h3><div class="text-secondary">The user gets platform administrator status.</div><form novalidate id="confirm-admin-grant-1-form" hx-put="/admin/users/1/admin" hx-target="closest tr" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<button type="submit" class="btn btn-sm">Make administrator</button>
-</form><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-admin-1">Remove administrator</button>
+</form></div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="submit" form="confirm-admin-grant-1-form" class="btn btn-primary w-100">Make administrator</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-admin-1">Remove administrator</button>
 <div class="modal modal-blur fade" id="delete-admin-1" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-admin-1-title" aria-hidden="true">
 <div class="modal-dialog modal-sm modal-dialog-centered">
 <div class="modal-content">

@@ -1,5 +1,6 @@
 ---
 source: crates/planner-web/tests/templates.rs
+assertion_line: 62
 expression: "html::normalise(&out)"
 ---
 <!DOCTYPE html>
@@ -13,7 +14,7 @@ expression: "html::normalise(&out)"
 <body hx-headers:inherited='{"X-CSRF-Token": "dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM"}'>
 <a href="#content" class="visually-hidden-focusable skip-link">Skip to main content</a>
 <div class="page">
-<header class="navbar navbar-expand-md d-print-none">
+<header class="navbar navbar-expand-md d-print-none" data-focus-hide>
 <div class="container-xl">
 <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar-menu" aria-controls="navbar-menu" aria-expanded="false" aria-label="Toggle primary navigation">
 <span class="navbar-toggler-icon"></span>
@@ -34,16 +35,13 @@ expression: "html::normalise(&out)"
 <a class="dropdown-item" href="/profile"><span class="icon ti ti-user dropdown-item-icon" aria-hidden="true"></span>Profile</a>
 <a class="dropdown-item" href="/tokens"><span class="icon ti ti-key dropdown-item-icon" aria-hidden="true"></span>CLI tokens</a>
 <div class="dropdown-divider"></div>
-<form novalidate method="post" action="/auth/logout">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<button type="submit" class="dropdown-item"><span class="icon ti ti-logout dropdown-item-icon" aria-hidden="true"></span>Sign out</button>
-</form>
+<button type="button" class="dropdown-item" data-bs-toggle="modal" data-bs-target="#confirm-signout-session"><span class="icon ti ti-logout dropdown-item-icon" aria-hidden="true"></span>Sign out</button>
 </div>
 </div>
 </div>
 </div>
 </header>
-<div class="navbar-expand-md">
+<div class="navbar-expand-md" data-focus-hide>
 <div class="collapse navbar-collapse" id="navbar-menu">
 <div class="navbar">
 <div class="container-xl">
@@ -115,9 +113,9 @@ expression: "html::normalise(&out)"
 <div class="card-body" data-error-scope>
 <div class="mb-3">
 <label class="form-label" for="member-search">Find a user</label>
-<input type="search" class="form-control" id="member-search" name="q" data-error-for="user" autocomplete="off" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/user-search" hx-trigger="input changed delay:300ms" hx-target="#member-search-results">
+<input type="search" class="form-control" id="member-search" name="q" data-error-for="user" data-clear autocomplete="off" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/user-search" hx-trigger="input delay:300ms" hx-target="#member-search-results">
 </div>
-<div id="member-search-results" class="mb-3"></div>
+<div id="member-search-results" class="mb-3" data-clear></div>
 <form novalidate id="member-add" hx-post="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/members" hx-target="#member-rows" hx-swap="afterbegin">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <div class="row g-2 align-items-end">
@@ -130,7 +128,10 @@ expression: "html::normalise(&out)"
 </select>
 </div>
 <div class="col-sm-auto">
+<div class="btn-list">
 <button type="submit" class="btn btn-primary">Add</button>
+<button type="reset" class="btn" data-cancel="clear">Cancel</button>
+</div>
 </div>
 </div>
 </form>
@@ -141,14 +142,17 @@ expression: "html::normalise(&out)"
 <thead><tr><th>User</th><th>E-mail</th><th>Role</th><th class="w-1"><span class="visually-hidden">Actions</span></th></tr></thead>
 <tbody id="member-rows"><tr>
 <td><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></td>
-<td class="text-secondary">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;@example.com</td><td>
-<form novalidate hx-patch="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/members/1" hx-trigger="change" hx-target="closest tr" hx-swap="outerHTML">
+<td class="text-secondary">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;@example.com</td><td><form novalidate hx-patch="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/members/1" hx-target="closest tr" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<div class="input-group input-group-sm flex-nowrap">
 <select class="form-select form-select-sm w-auto" name="role" aria-label="Role">
 <option value="owner" selected>owner</option>
 <option value="member">member</option>
 <option value="viewer">viewer</option>
 </select>
+<button type="submit" class="btn btn-primary">Save</button>
+<button type="reset" class="btn" data-cancel="clear">Cancel</button>
+</div>
 </form>
 </td>
 <td><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-member-1">Remove</button>
@@ -172,14 +176,17 @@ expression: "html::normalise(&out)"
 </div>
 </div></td></tr><tr>
 <td><span class="user">User #9</span></td>
-<td class="text-secondary"></td><td>
-<form novalidate hx-patch="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/members/9" hx-trigger="change" hx-target="closest tr" hx-swap="outerHTML">
+<td class="text-secondary"></td><td><form novalidate hx-patch="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/members/9" hx-target="closest tr" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<div class="input-group input-group-sm flex-nowrap">
 <select class="form-select form-select-sm w-auto" name="role" aria-label="Role">
 <option value="owner">owner</option>
 <option value="member">member</option>
 <option value="viewer" selected>viewer</option>
 </select>
+<button type="submit" class="btn btn-primary">Save</button>
+<button type="reset" class="btn" data-cancel="clear">Cancel</button>
+</div>
 </form>
 </td>
 <td><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-member-9">Remove</button>
@@ -208,6 +215,33 @@ expression: "html::normalise(&out)"
 </div>
 </main>
 </div>
+</div><div class="modal modal-blur fade" id="confirm-signout-session" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-signout-session-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-body text-center py-4">
+<h3 id="confirm-signout-session-title">Sign out?</h3>
+<div class="text-secondary">Your session on this browser ends.</div>
+<form novalidate id="confirm-signout-session-form" method="post" action="/auth/logout">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+</form>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="submit" form="confirm-signout-session-form" class="btn btn-primary w-100">Sign out</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div><div class="offcanvas offcanvas-end wi-panel" tabindex="-1" id="wi-panel" aria-labelledby="wi-panel-title" data-bs-scroll="true" data-bs-backdrop="false">
+<div class="offcanvas-header">
+<h2 class="offcanvas-title text-truncate" id="wi-panel-title" data-panel-title>Work Item</h2>
+<button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close"></button>
+</div>
+<div class="offcanvas-body" id="wi-panel-body" data-panel-body></div>
 </div>
 </body>
 </html>

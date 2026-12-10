@@ -9,7 +9,9 @@
 //! sends the values of a `DELETE` in the URL), on markup that escaped from a text
 //! field, on a date-time without the `UTC` marker (FR-PLT-007, FR-PLT-008, LA31), and on a
 //! construct the SE7 policy forbids (security.md, Templates and scripts), a `style` attribute
-//! with a value that is not typed included.
+//! with a value that is not typed included, on a `<form>` without its confirm control and its
+//! Cancel action (FR-PLT-011 to FR-PLT-013), and on a confirmation dialog without the Cancel
+//! that dismisses it (FR-PLT-018, FR-PLT-019).
 
 use std::fmt::Write as _;
 
@@ -216,6 +218,8 @@ pub fn violations(dom: &Dom, csrf: &str) -> Vec<String> {
     csrf_rule(dom, csrf, &mut out);
     se7_rule(dom, &mut out);
     utc_rule(dom, &mut out);
+    form_actions_rule(dom, &mut out);
+    dialog_rule(dom, &mut out);
     out
 }
 
@@ -268,7 +272,8 @@ fn check_token(input: &Handle, csrf: &str, out: &mut Vec<String>) {
 
 /// True when `value` is a typed value of a `style` attribute (security.md SE7, `style`
 /// attribute values): a number or percentage (`42`, `42%`, `1.5rem`), a `Color` (`#RRGGBB`,
-/// FR-TAG-013), or the server-built photo URL of a user id (`url(/users/<id>/photo)`).
+/// FR-TAG-013), the server-built photo URL of a user id (`url(/users/<id>/photo)`), or a
+/// border of a length, `solid` and a `Color`.
 fn typed_style_value(value: &str) -> bool {
     let number = |v: &str| {
         let digits = v.trim_end_matches(|c: char| c.is_ascii_alphabetic() || c == '%');
@@ -285,7 +290,13 @@ fn typed_style_value(value: &str) -> bool {
             .and_then(|rest| rest.strip_suffix("/photo)"))
             .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
     };
-    number(value) || color(value) || photo(value)
+    // The tag-colour top border of a board column: `<length> solid #RRGGBB` (architecture.md,
+    // Board page, Columns).
+    let border = |v: &str| {
+        let parts: Vec<&str> = v.split_ascii_whitespace().collect();
+        matches!(parts.as_slice(), [width, "solid", c] if number(width) && color(c))
+    };
+    number(value) || color(value) || photo(value) || border(value)
 }
 
 /// The declarations of a `style` attribute that do not take a typed value, or whose property
@@ -342,6 +353,129 @@ fn se7_rule(dom: &Dom, out: &mut Vec<String>) {
             }
         }
     });
+}
+
+/// The htmx attributes that issue a request that may change state.
+const WRITE_ATTRS: [&str; 4] = ["hx-post", "hx-put", "hx-patch", "hx-delete"];
+
+/// True when `node` is a submit button: a `<button>` of type `submit` (the default type) or an
+/// `<input type="submit">`.
+fn is_submit(node: &Handle) -> bool {
+    match tag(node).as_deref() {
+        Some("button") => attr(node, "type").is_none_or(|t| t.eq_ignore_ascii_case("submit")),
+        Some("input") => attr(node, "type").is_some_and(|t| t.eq_ignore_ascii_case("submit")),
+        _ => false,
+    }
+}
+
+/// True when `node` is a control labelled `Cancel` (FR-PLT-012): a `<button>` or an `<a>`.
+fn is_cancel(node: &Handle) -> bool {
+    matches!(tag(node).as_deref(), Some("button" | "a")) && text(node).trim() == "Cancel"
+}
+
+/// The controls of `form` matching `keep`: its descendants that no `form` attribute binds
+/// elsewhere, and the elements of `dom` bound to it by `form="<its id>"`.
+fn form_controls(dom: &Dom, form: &Handle, keep: impl Fn(&Handle) -> bool) -> Vec<Handle> {
+    let id = attr(form, "id");
+    let mut out = Vec::new();
+    walk(form, &mut |n| {
+        if keep(n) && attr(n, "form").is_none_or(|f| Some(&f) == id.as_ref()) {
+            out.push(n.clone());
+        }
+    });
+    if let Some(id) = &id {
+        walk(dom.root(), &mut |n| {
+            if keep(n)
+                && attr(n, "form").as_ref() == Some(id)
+                && !out.iter().any(|o| std::rc::Rc::ptr_eq(o, n))
+            {
+                out.push(n.clone());
+            }
+        });
+    }
+    out
+}
+
+/// The innermost `.modal` element holding `form`, found by walking down from the root.
+fn enclosing_modal(dom: &Dom, form: &Handle) -> Option<Handle> {
+    fn down(node: &Handle, form: &Handle, modal: Option<&Handle>, found: &mut Option<Handle>) {
+        if std::rc::Rc::ptr_eq(node, form) {
+            *found = modal.cloned();
+            return;
+        }
+        let here =
+            attr(node, "class").is_some_and(|c| c.split_ascii_whitespace().any(|c| c == "modal"));
+        let modal = if here { Some(node) } else { modal };
+        for child in node.children.borrow().iter() {
+            down(child, form, modal, found);
+        }
+    }
+    let mut found = None;
+    down(dom.root(), form, None, &mut found);
+    found
+}
+
+/// FR-PLT-011 to FR-PLT-013, FR-PLT-022: every form has a confirm control (a submit button,
+/// inside it or bound to it by `form`) and a Cancel action: a control labelled `Cancel` inside
+/// it or bound to it, or, for a form inside a confirm dialog (FR-PLT-018, FR-PLT-019), the
+/// dialog's own `Cancel` that dismisses it. A Cancel sends no request that changes state: it
+/// carries no htmx write attribute and is no submit button, except the consent page's, which
+/// refuses the request with `decision=deny` (FR-PLT-022).
+fn form_actions_rule(dom: &Dom, out: &mut Vec<String>) {
+    for form in elements(dom, "form") {
+        let label = || format!("{:?}", attrs(&form));
+        let submits = form_controls(dom, &form, |n| is_submit(n) && !is_cancel(n));
+        if submits.is_empty() {
+            out.push(format!("form {} has no confirm control", label()));
+        }
+        let mut cancels = form_controls(dom, &form, is_cancel);
+        if cancels.is_empty()
+            && let Some(modal) = enclosing_modal(dom, &form)
+        {
+            walk(&modal, &mut |n| {
+                if is_cancel(n) && attr(n, "data-bs-dismiss").as_deref() == Some("modal") {
+                    cancels.push(n.clone());
+                }
+            });
+        }
+        if cancels.is_empty() {
+            out.push(format!("form {} has no Cancel action", label()));
+        }
+        for cancel in &cancels {
+            let consent_refusal = attr(cancel, "name").as_deref() == Some("decision")
+                && attr(cancel, "value").as_deref() == Some("deny");
+            let writes = WRITE_ATTRS.iter().any(|a| attr(cancel, a).is_some());
+            if writes || (is_submit(cancel) && !consent_refusal) {
+                out.push(format!(
+                    "form {}: its Cancel {:?} would send a request",
+                    label(),
+                    attrs(cancel)
+                ));
+            }
+        }
+    }
+}
+
+/// FR-PLT-018, FR-PLT-019: every dialog (an element of class `modal`) holds a `Cancel` that
+/// dismisses it (`data-bs-dismiss="modal"`) and sends no request.
+fn dialog_rule(dom: &Dom, out: &mut Vec<String>) {
+    for modal in with_class(dom, "modal") {
+        let mut dismissing = 0;
+        walk(&modal, &mut |n| {
+            if is_cancel(n) && attr(n, "data-bs-dismiss").as_deref() == Some("modal") {
+                dismissing += 1;
+                if is_submit(n) || WRITE_ATTRS.iter().any(|a| attr(n, a).is_some()) {
+                    out.push(format!("dialog Cancel {:?} would send a request", attrs(n)));
+                }
+            }
+        });
+        if dismissing == 0 {
+            out.push(format!(
+                "dialog {:?} has no Cancel that dismisses it",
+                attr(&modal, "id")
+            ));
+        }
+    }
 }
 
 /// True when `bytes[at..]` starts with `pattern`, `d` matching an ASCII digit.
