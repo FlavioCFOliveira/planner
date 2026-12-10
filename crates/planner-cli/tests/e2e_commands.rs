@@ -345,6 +345,13 @@ mod e2e {
         ]);
         assert_eq!(detail["title"], "Story 2");
         assert!(detail["planend"].is_null());
+        // C23: assign the story to its owner (an owner can be assigned, FR-WI-030), then
+        // unassign it; both print the Work Item with its `assignee`.
+        let owner_id = owner.to_string();
+        let detail = agent.ok_p(&["wi", "assign", &story_id, "--user", &owner_id]);
+        assert_eq!(detail["assignee"]["id"], owner, "{detail}");
+        let detail = agent.ok_p(&["wi", "unassign", &story_id]);
+        assert!(detail["assignee"].is_null(), "{detail}");
         let detail = agent.ok_p(&["wi", "tag", &story_id, "--tag", &tag_id]);
         assert_eq!(detail["tags"][0]["name"], "area");
         let detail = agent.ok_p(&["wi", "untag", &story_id, "--tag", &tag_id]);

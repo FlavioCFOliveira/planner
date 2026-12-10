@@ -12,8 +12,8 @@ use axum::response::IntoResponse;
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use planner_api_types::dto::{
-    Board, BoardCreateRequest, BoardListResponse, BoardPatchRequest, BoardView, CardMoveRequest,
-    CardPage, CardPageQuery, ColumnOrderRequest, FilterQuery, WorkItemDetail,
+    Board, BoardCreateRequest, BoardListResponse, BoardPatchRequest, BoardQuery, BoardView,
+    CardMoveRequest, CardPage, CardPageQuery, ColumnOrderRequest, WorkItemDetail,
 };
 use planner_api_types::pagination::PageQuery;
 use planner_business_contracts::dto::{
@@ -22,6 +22,7 @@ use planner_business_contracts::dto::{
 use planner_business_contracts::services::boards::IBoardService;
 use planner_business_contracts::services::registry::IServices;
 
+use super::assignee;
 use super::convert;
 use super::extract::{Api, ApiJson, ApiPath, ApiQuery, ApiResult, Created, NO_CONTENT};
 
@@ -87,16 +88,18 @@ async fn create_board<S: IServices>(
     ))
 }
 
-/// `GET /projects/{p}/boards/{id}` (`sprint`, `release`): the columns, each with its first page
-/// of cards (FR-KBN-004…006, FR-KBN-018).
+/// `GET /projects/{p}/boards/{id}` (`sprint`, `release`, `assignee`, `no_assignee`): the
+/// columns, each with its first page of cards (FR-KBN-004…006, FR-KBN-018, FR-KBN-032).
 async fn get_board<S: IServices>(
     api: Api<S>,
     ApiPath((project, id)): ApiPath<(String, u16)>,
-    ApiQuery(query): ApiQuery<FilterQuery>,
+    ApiQuery(query): ApiQuery<BoardQuery>,
 ) -> ApiResult<Json<BoardView>> {
+    let assignee = assignee::filter(&api, &project, query.assignee, query.no_assignee).await?;
     let filter = FilterInput {
         sprint: query.sprint,
         release: query.release,
+        assignee,
     };
     let view = api
         .services
@@ -140,16 +143,19 @@ async fn delete_board<S: IServices>(
     Ok(NO_CONTENT)
 }
 
-/// `GET /projects/{p}/boards/{id}/columns/{column_id}/cards` (`sprint`, `release`, `after`,
-/// `limit`): the cards after the `wiid` cursor, in card order (FR-KBN-015).
+/// `GET /projects/{p}/boards/{id}/columns/{column_id}/cards` (`sprint`, `release`, `assignee`,
+/// `no_assignee`, `after`, `limit`): the cards after the `wiid` cursor, in card order
+/// (FR-KBN-015, FR-KBN-032).
 async fn column_cards<S: IServices>(
     api: Api<S>,
     ApiPath((project, id, column_id)): ApiPath<(String, u16, u16)>,
     ApiQuery(query): ApiQuery<CardPageQuery>,
 ) -> ApiResult<Json<CardPage>> {
+    let assignee = assignee::filter(&api, &project, query.assignee, query.no_assignee).await?;
     let input = CardPageInput {
         sprint: query.sprint,
         release: query.release,
+        assignee,
         after: query.after,
         limit: query.limit,
     };

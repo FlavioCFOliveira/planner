@@ -5,7 +5,9 @@
 //! Work Item tree of the Overview page (business-outputs.md, Work Item tree).
 
 use crate::caller::Caller;
-use crate::dto::{FilterInput, FilterOptions, GanttView, TagOptions, WorkItemTree};
+use crate::dto::{
+    AssigneeOptions, FilterInput, FilterOptions, GanttView, TagOptions, WorkItemTree,
+};
 use crate::error::BusinessError;
 
 /// The views unit (layered-architecture.md, Business units). Every operation needs `read`.
@@ -21,12 +23,22 @@ pub trait IViewService: Send + Sync {
     ) -> impl Future<Output = Result<GanttView, BusinessError>> + Send;
 
     /// Every Sprint and every Release of the project, unpaged, for the filters and the Work
-    /// Item form selects (FR-VIEW-006, FR-KBN-018, FR-WI-018, FR-WI-019).
+    /// Item form selects, and every user assigned to one of its Work Items, for the assignee
+    /// filter (FR-VIEW-006, FR-VIEW-034, FR-KBN-018, FR-KBN-032, FR-WI-018, FR-WI-019).
     fn filter_options(
         &self,
         caller: &Caller,
         project: &str,
     ) -> impl Future<Output = Result<FilterOptions, BusinessError>> + Send;
+
+    /// The members of the project who may be assigned to a Work Item, those holding `owner` or
+    /// `member` (FR-WI-028, FR-WI-030, FR-WI-038), for the WEBSITE assignee form and create
+    /// form; needs `read` (business-outputs.md, Sprints and Releases).
+    fn assignee_options(
+        &self,
+        caller: &Caller,
+        project: &str,
+    ) -> impl Future<Output = Result<AssigneeOptions, BusinessError>> + Send;
 
     /// Every tag of the project, unpaged, for tag application and the board column forms
     /// (FR-TAG-005, FR-KBN-003, FR-KBN-023).

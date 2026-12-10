@@ -131,6 +131,7 @@ const FIELD_MESSAGES: &[FieldMessage] = &[
     on("MALFORMED", "user", FROM_LIST),
     on("MALFORMED", "owners", FROM_LIST),
     on("MALFORMED", "tags", FROM_LIST),
+    on("MALFORMED", "assignee", FROM_LIST),
     on("MALFORMED", "parent", WORK_ITEM_ID),
     on("MALFORMED", "wiid", WORK_ITEM_ID),
     on("MALFORMED", "anchor", WORK_ITEM_ID),
@@ -399,6 +400,11 @@ const ERROR_MESSAGES: &[(&str, Option<&str>, &str)] = &[
         "WI_DELETE_FROZEN",
         None,
         "This Work Item belongs to a closed Sprint or a released Release, so it cannot be deleted.",
+    ),
+    (
+        "WI_ASSIGNEE_INELIGIBLE",
+        None,
+        "Only an owner or member of this project can be assigned. Choose another user, or No assignee.",
     ),
     (
         "SPR_INVALID_TRANSITION",
@@ -734,6 +740,20 @@ const FIELD_BOUND: &[(&str, &str, &str, &str, Option<&str>)] = &[
     ("REL_ASSIGNMENT_FROZEN", "POST", WORK_ITEMS, "release", None),
     ("REL_ASSIGNMENT_FROZEN", "PATCH", WORK_ITEM, "release", None),
     (
+        "WI_ASSIGNEE_INELIGIBLE",
+        "POST",
+        WORK_ITEMS,
+        "assignee",
+        None,
+    ),
+    (
+        "WI_ASSIGNEE_INELIGIBLE",
+        "PATCH",
+        WORK_ITEM,
+        "assignee",
+        None,
+    ),
+    (
         "REL_DATE_IN_FUTURE",
         "POST",
         "/projects/{p}/releases/{id}/release",
@@ -1038,6 +1058,12 @@ mod tests {
             "MALFORMED",
             "tags",
             Some("FR-KBN-003"),
+            "Choose a value from the list.",
+        ),
+        (
+            "MALFORMED",
+            "assignee",
+            Some("FR-WI-028"),
             "Choose a value from the list.",
         ),
         (
@@ -1472,6 +1498,12 @@ mod tests {
             "This Work Item belongs to a closed Sprint or a released Release, so it cannot be deleted.",
         ),
         (
+            "WI_ASSIGNEE_INELIGIBLE",
+            None,
+            409,
+            "Only an owner or member of this project can be assigned. Choose another user, or No assignee.",
+        ),
+        (
             "SPR_INVALID_TRANSITION",
             None,
             409,
@@ -1870,6 +1902,18 @@ mod tests {
             "PATCH",
             "/projects/{p}/members/{user_id}",
             "role",
+        ),
+        (
+            "WI_ASSIGNEE_INELIGIBLE",
+            "POST",
+            "/projects/{p}/workitems",
+            "assignee",
+        ),
+        (
+            "WI_ASSIGNEE_INELIGIBLE",
+            "PATCH",
+            "/projects/{p}/workitems/{id}",
+            "assignee",
         ),
     ];
 

@@ -7,7 +7,8 @@ expression: "html::normalise(&out)"
 <div>
 <div class="card-subtitle">feature</div>
 <h1 class="card-title">#10 Sign-in with the identity provider</h1>
-</div><div class="card-actions btn-list"><button type="button" class="btn btn-sm" hx-get="/projects/demo/workitems/10/edit" hx-target="closest .wi-summary" hx-swap="outerHTML"><span class="icon ti ti-pencil" aria-hidden="true"></span>Edit</button><form novalidate hx-post="/projects/demo/workitems/10/close" hx-target="closest .wi-summary" hx-swap="outerHTML">
+</div><div class="card-actions btn-list"><button type="button" class="btn btn-sm" hx-get="/projects/demo/workitems/10/edit" hx-target="closest .wi-summary" hx-swap="outerHTML"><span class="icon ti ti-pencil" aria-hidden="true"></span>Edit</button>
+<button type="button" class="btn btn-sm" hx-get="/projects/demo/workitems/10/assign" hx-target="closest .wi-summary" hx-swap="outerHTML"><span class="icon ti ti-user" aria-hidden="true"></span>Assign</button><form novalidate hx-post="/projects/demo/workitems/10/close" hx-target="closest .wi-summary" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="btn btn-sm btn-success"><span class="icon ti ti-check" aria-hidden="true"></span>Close</button>
 </form><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-workitem-10">Delete</button>
@@ -39,6 +40,7 @@ expression: "html::normalise(&out)"
 <div class="datagrid-item"><div class="datagrid-title">Started</div><div class="datagrid-content">2026-12-01 09:00:00 UTC</div></div>
 <div class="datagrid-item"><div class="datagrid-title">Closed</div><div class="datagrid-content"><span class="badge bg-green-lt">open</span></div></div>
 <div class="datagrid-item"><div class="datagrid-title">Sprint</div><div class="datagrid-content"><span class="text-secondary">none</span></div></div>
+<div class="datagrid-item"><div class="datagrid-title">Assignee</div><div class="datagrid-content"><span class="user">Ana Silva</span></div></div>
 <div class="datagrid-item"><div class="datagrid-title">Release</div><div class="datagrid-content"><a href="/projects/demo/releases/1">#1</a></div></div>
 </div>
 <div class="datagrid mt-3">

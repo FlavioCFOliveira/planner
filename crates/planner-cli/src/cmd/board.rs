@@ -1,5 +1,6 @@
 //! `board`: list, show, cards, create, update, delete, move, reorder (FR-CLI-001, FR-KBN-*,
-//! UC-KBN-001; web-api.md Board column pages, Card move W12, board columns W13).
+//! UC-KBN-001; web-api.md Board column pages, Card move W12, board columns W13; assignee
+//! filter C23, FR-KBN-032).
 
 use clap::{Args, Subcommand, ValueEnum};
 use planner_api_types::dto::{
@@ -8,8 +9,8 @@ use planner_api_types::dto::{
 
 use crate::client::ApiRequest;
 use crate::cmd::Context;
-use crate::cmd::args::{self, FilterArgs, PageArgs, ProjectArg};
-use crate::cmd::designators::{self, PageLimit, TagArg};
+use crate::cmd::args::{self, AssigneeFilterArgs, FilterArgs, PageArgs, ProjectArg};
+use crate::cmd::designators::{self, PageLimit, TagArg, UserArg};
 use crate::exit::Exit;
 use crate::output::CliError;
 use crate::schema::{Meta, Sends};
@@ -28,8 +29,13 @@ pub enum BoardCommand {
     /// The columns come in board order, each with its whole Tag (columns[].tag: id, name,
     /// value, color, desc; null for open and closed), its first page of up to 50 cards in card
     /// order and its next; pass next as `planner board cards --after` for the following page.
+    /// Each card carries its Work Item's `assignee` ({id, display} or null); --assignee and
+    /// --no-assignee filter the cards of every column (FR-KBN-032, FR-KBN-033).
     Show(ShowArgs),
     /// List the next page of cards of one board column, in card order.
+    ///
+    /// Pass the same --sprint, --release and --assignee / --no-assignee as the `board show`
+    /// whose `next` is given as --after.
     Cards(CardsArgs),
     /// Create a board: open, the given tag columns in order, closed (role owner).
     Create(CreateArgs),
@@ -99,6 +105,8 @@ pub struct ShowArgs {
     id: u16,
     #[command(flatten)]
     filter: FilterArgs,
+    #[command(flatten)]
+    assignee: AssigneeFilterArgs,
 }
 
 /// `board cards`: cursor `after` is a card's Work Item id (web-api.md Board column pages).
@@ -114,6 +122,8 @@ pub struct CardsArgs {
     column: u16,
     #[command(flatten)]
     filter: FilterArgs,
+    #[command(flatten)]
+    assignee: AssigneeFilterArgs,
     /// Start after this card (Work Item id), exclusive: the column's `next`; an empty page or
     /// `next: null` ends the column.
     #[arg(long, value_name = "ID", value_parser = designators::work_item_id)]
@@ -262,7 +272,7 @@ pub const META: &[Meta] = &[
         verb: "show",
         output: "BoardView",
         sends: Sends::Get,
-        codes: &[],
+        codes: &["ACC_USER_AMBIGUOUS"],
         field_codes: &[],
     },
     Meta {
@@ -271,7 +281,11 @@ pub const META: &[Meta] = &[
         sends: Sends::Get,
         // A --after cursor beyond 16777215, the range of a Work Item id, is refused (field
         // after, W3; database-schema.md D2).
-        codes: &["BOARD_CURSOR_STALE", "VALIDATION_FAILED"],
+        codes: &[
+            "BOARD_CURSOR_STALE",
+            "ACC_USER_AMBIGUOUS",
+            "VALIDATION_FAILED",
+        ],
         field_codes: &["OUT_OF_RANGE"],
     },
     Meta {
@@ -327,6 +341,17 @@ pub const META: &[Meta] = &[
 /// Runs a `board` command; the `--column-tag` values given by their written form are resolved
 /// first (C17).
 pub fn run(command: BoardCommand, ctx: &Context) -> Result<Exit, CliError> {
+    // FR-CLI-019: an --assignee e-mail address of no active user names `planner member list`.
+    if let BoardCommand::Show(ShowArgs {
+        project, assignee, ..
+    })
+    | BoardCommand::Cards(CardsArgs {
+        project, assignee, ..
+    }) = &command
+        && let Some(UserArg::Email(value)) = &assignee.assignee
+    {
+        ctx.rewrite_failure_detail(args::assignee_not_found_rewrite(&project.project, value));
+    }
     let tags = match &command {
         BoardCommand::Create(a) => ctx.resolve_tags(&a.project.project, &a.column_tags)?,
         BoardCommand::Update(a) => ctx.resolve_tags(&a.project.project, &a.column_tags)?,
@@ -346,17 +371,19 @@ pub(super) fn request(command: BoardCommand, tags: Vec<u16>) -> Result<ApiReques
             a.page
                 .apply(ApiRequest::get(&["projects", &a.project.project, "boards"]))
         }
-        BoardCommand::Show(a) => a
-            .filter
-            .apply(ApiRequest::get(&board(&a.project, a.id, &[]))),
+        BoardCommand::Show(a) => a.assignee.apply(a.filter.apply(ApiRequest::get(&board(
+            &a.project,
+            a.id,
+            &[],
+        )))),
         BoardCommand::Cards(a) => {
             let column = a.column.to_string();
-            a.filter
-                .apply(ApiRequest::get(&board(
+            a.assignee
+                .apply(a.filter.apply(ApiRequest::get(&board(
                     &a.project,
                     a.id,
                     &["columns", &column, "cards"],
-                )))
+                ))))
                 .query_opt("after", a.after)
                 .query("limit", a.limit)
         }

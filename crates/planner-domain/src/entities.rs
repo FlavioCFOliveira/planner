@@ -382,6 +382,7 @@ pub struct NewWorkItem {
     starteddt: Option<UtcDateTimeMs>,
     sprint: Option<SprintId>,
     release: Option<ReleaseId>,
+    assignee: Option<UserId>,
 }
 
 impl NewWorkItem {
@@ -390,7 +391,8 @@ impl NewWorkItem {
     ///
     /// Refuses a parent pair outside [`WorkItemKind::may_have_parent_of`] (FR-WI-016), a Sprint
     /// for an Epic or a Feature (FR-SPR-011) and a Release for an Issue (FR-REL-007). Date order
-    /// is not validated (FR-WI-014).
+    /// is not validated (FR-WI-014). The assignee's eligibility (FR-WI-030, FR-WI-031,
+    /// FR-WI-038) is checked by the business layer.
     #[expect(
         clippy::too_many_arguments,
         reason = "one argument per field given at creation (domain-model.md WorkItem)"
@@ -405,6 +407,7 @@ impl NewWorkItem {
         starteddt: Option<UtcDateTimeMs>,
         sprint: Option<SprintId>,
         release: Option<ReleaseId>,
+        assignee: Option<UserId>,
     ) -> Result<Self, EntityError> {
         let parent = check_parent(kind, parent)?;
         check_sprint(kind, sprint)?;
@@ -419,6 +422,7 @@ impl NewWorkItem {
             starteddt,
             sprint,
             release,
+            assignee,
         })
     }
 
@@ -481,6 +485,12 @@ impl NewWorkItem {
     pub const fn release(&self) -> Option<ReleaseId> {
         self.release
     }
+
+    /// The assignee; column `assignee_id` (FR-WI-027, FR-WI-038, D32).
+    #[must_use]
+    pub const fn assignee(&self) -> Option<UserId> {
+        self.assignee
+    }
 }
 
 /// A Work Item (work-items.md). Tags, blocking links, comments and board cards are associations
@@ -504,6 +514,7 @@ pub struct WorkItem {
     closeddt: Option<UtcDateTimeMs>,
     sprint: Option<SprintId>,
     release: Option<ReleaseId>,
+    assignee: Option<UserId>,
 }
 
 impl WorkItem {
@@ -526,6 +537,7 @@ impl WorkItem {
         closeddt: Option<UtcDateTimeMs>,
         sprint: Option<SprintId>,
         release: Option<ReleaseId>,
+        assignee: Option<UserId>,
     ) -> Self {
         Self {
             id,
@@ -539,6 +551,7 @@ impl WorkItem {
             closeddt,
             sprint,
             release,
+            assignee,
         }
     }
 
@@ -572,6 +585,20 @@ impl WorkItem {
     #[must_use]
     pub const fn release(&self) -> Option<ReleaseId> {
         self.release
+    }
+
+    /// The assignee; column `assignee_id`, a logical reference to `users` (FR-WI-027, D10,
+    /// D32). Changes only through [`WorkItem::set_assignee`].
+    #[must_use]
+    pub const fn assignee(&self) -> Option<UserId> {
+        self.assignee
+    }
+
+    /// Assigns, replaces or clears the assignee (FR-WI-027, FR-WI-028, FR-WI-034). No refusal:
+    /// the assignee's eligibility (FR-WI-030, FR-WI-031) is checked by the business layer, and
+    /// neither the closed state nor a closed Sprint or released Release applies (FR-WI-035).
+    pub const fn set_assignee(&mut self, assignee: Option<UserId>) {
+        self.assignee = assignee;
     }
 
     /// Sets, changes or clears the parent; `parent` is the new parent's [`ParentRef`] (DM7)
@@ -1718,6 +1745,7 @@ pub const WORK_ITEM_FIELDS: &[AuditField] = &[
     field("closeddt", AuditFieldKind::DateTimeMs),
     field("sprint", AuditFieldKind::Id),
     field("release", AuditFieldKind::Id),
+    field("assignee", AuditFieldKind::Id),
     field("tags", AuditFieldKind::Ids),
     field("blocked_by", AuditFieldKind::Ids),
     field("blocks", AuditFieldKind::Ids),

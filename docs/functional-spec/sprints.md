@@ -38,8 +38,8 @@ A Sprint is an iteration of a project. Work Items are assigned to Sprints. Sprin
 - FR-SPR-010: A Work Item SHALL be assigned to at most one Sprint, through its optional `sprint` field, which holds the Sprint's `id` ([work-items.md](work-items.md)).
 - FR-SPR-011: Only Work Items of kind `userstory`, `defect`, `refactoring`, `spike`, `task` or `issue` MAY be assigned to a Sprint. IF a request would assign an Epic or a Feature to a Sprint, THEN the system SHALL refuse it.
 - FR-SPR-019: The system SHALL allow both open and closed Work Items to be assigned to a `planned` or `active` Sprint.
-- FR-SPR-020: The assignments of a closed Sprint SHALL be frozen. IF a request would assign a Work Item to a closed Sprint, or remove or move a Work Item out of a closed Sprint, THEN the system SHALL refuse it. A refusal because a Work Item would be removed or moved out of a closed Sprint SHALL state this rule and name the `id` of the closed Sprint to which the Work Item is assigned (FR-PLT-010). The content of the refusal was added on 2026-12-09 under the user-approved FR-PLT-010 principle.
-- FR-SPR-022: A closed Sprint SHALL be fully frozen. IF a request would edit any field of a closed Sprint, THEN the system SHALL refuse it.
+- FR-SPR-020: The assignments of a closed Sprint SHALL be frozen. IF a request would assign a Work Item to a closed Sprint, or remove or move a Work Item out of a closed Sprint, THEN the system SHALL refuse it. A refusal because a Work Item would be removed or moved out of a closed Sprint SHALL state this rule and name the `id` of the closed Sprint to which the Work Item is assigned (FR-PLT-010). The content of the refusal was added on 2026-12-09 under the user-approved FR-PLT-010 principle. This freezing concerns a Work Item's `sprint` field only; it SHALL NOT prevent a change of the `assignee` of a Work Item assigned to a closed Sprint (FR-WI-035), as decided by the user on 2026-12-09.
+- FR-SPR-022: A closed Sprint SHALL be fully frozen. IF a request would edit any field of a closed Sprint, THEN the system SHALL refuse it. The fields of its Work Items are not fields of the Sprint; in particular, their `assignee` may change (FR-WI-035).
 - FR-SPR-012: Moving a Work Item from one Sprint to another SHALL consist of changing its `sprint` field. The audit entry of the change records the previous and the new `sprint` (FR-AUD-017, FR-AUD-018). Amended on 2026-12-07: it previously stated that the audit log did not record which Sprints were involved.
 
 ### Bulk assignment
@@ -66,7 +66,7 @@ Decided by the user on 2026-12-07, from friction F3 of the AI-agent runs recorde
 
 - BR-SPR-001: At most one Sprint per project is `active` at any time.
 - BR-SPR-002: A Sprint can be closed only when every Work Item assigned to it is closed. Because a closed Sprint's assignments are frozen (FR-SPR-020) and its Work Items cannot be reopened (FR-CLS-006), every Work Item of a closed Sprint stays closed.
-- BR-SPR-003: A closed Sprint is final: it cannot be reopened, edited or deleted, and its assignments cannot change.
+- BR-SPR-003: A closed Sprint is final: it cannot be reopened, edited or deleted, and its assignments cannot change. The assignments meant are the Work Items' `sprint` fields; the `assignee` of its Work Items can still change (FR-WI-035).
 
 ## Use Cases
 

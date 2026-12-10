@@ -267,6 +267,8 @@ fn work_item_flags_drive_the_controls() {
         [
             &[
                 "hx-get /projects/demo/workitems/10/edit",
+                // The Assign button follows `can_write` (FR-WI-029; business-outputs.md).
+                "hx-get /projects/demo/workitems/10/assign",
                 "hx-delete /projects/demo/workitems/10",
             ],
             &["hx-post /projects/demo/workitems/10/close"],
@@ -804,7 +806,9 @@ fn dates_and_date_times_follow_fr_plt_008() {
         },
     );
     let cells: Vec<String> = elements(&closed, "td").iter().map(text).collect();
-    assert_eq!(cells[9], "2026-11-30 14:05:09 UTC");
+    // Columns: id, kind, title, parent, Sprint, Release, assignee, planned start, planned end,
+    // state, closed.
+    assert_eq!(cells[10], "2026-11-30 14:05:09 UTC");
     let planned = render(
         "wi_row",
         &WorkItemRow {
@@ -813,15 +817,16 @@ fn dates_and_date_times_follow_fr_plt_008() {
         },
     );
     let cells: Vec<String> = elements(&planned, "td").iter().map(text).collect();
-    assert_eq!(cells[6], "2026-12-01");
-    assert_eq!(cells[9], "");
+    assert_eq!(cells[7], "2026-12-01");
+    assert_eq!(cells[10], "");
     // The edit form keeps the seconds of `starteddt` in its datetime-local value.
     let form = render(
         "wi_form",
         &WorkItemForm {
             project: &w.project,
-            item: Some(&w.work_items.items[0]),
+            item: Some(&w.work_items.items[0].item),
             options: &w.options,
+            assignees: None,
             csrf_token: CSRF,
         },
     );
@@ -2382,6 +2387,11 @@ fn work_items_and_their_actions_resolve_their_fields() {
                 project: &w.project,
                 item: w.edited.as_ref(),
                 options: &w.options,
+                assignees: if w.edited.is_none() {
+                    Some(&w.assignee_options)
+                } else {
+                    None
+                },
                 csrf_token: CSRF,
             },
         );
@@ -2400,6 +2410,11 @@ fn work_items_and_their_actions_resolve_their_fields() {
         if create {
             cases.push(("kind", Some("#wi-kind")));
             constrained.push(("#wi-kind", &["required"]));
+            // FR-WI-038: `WI_ASSIGNEE_INELIGIBLE` and `MALFORMED` on the create form's select.
+            cases.push(("assignee", Some("#wi-assignee")));
+        } else {
+            // The edit form has no assignee control: the refusal stays in the alert.
+            cases.push(("assignee", None));
         }
         family(
             "wi_form",
@@ -2675,4 +2690,372 @@ fn profiles_and_tokens_resolve_their_fields() {
             &[],
         );
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Work Item assignee (testing.md T9, Assignee; FR-WI-028, FR-WI-030, FR-WI-034, FR-WI-037,
+// FR-WI-038, FR-VIEW-034, FR-KBN-032, FR-KBN-033, FR-ACC-027; rmp #217, #221)
+// ---------------------------------------------------------------------------------------------
+
+/// `(value, label, selected)` of each option of the one select `#id`.
+fn select_options(dom: &Dom, id: &str) -> Vec<(String, String, bool)> {
+    let selects = with_attr(dom, "id", id);
+    assert_eq!(selects.len(), 1, "one #{id}");
+    let mut options = Vec::new();
+    html::walk(&selects[0], &mut |node| {
+        if html::tag(node).as_deref() == Some("option") {
+            options.push((
+                attr(node, "value").unwrap_or_default(),
+                text(node),
+                attr(node, "selected").is_some(),
+            ));
+        }
+    });
+    options
+}
+
+/// An option `(value, label, selected)`.
+fn opt(value: &str, label: &str, selected: bool) -> (String, String, bool) {
+    (value.to_owned(), label.to_owned(), selected)
+}
+
+fn wi_list_dom(w: &World) -> Dom {
+    render(
+        "wi_list",
+        &WorkItemList {
+            caller: &w.caller,
+            project: &w.project,
+            page: &w.work_items,
+            options: &w.options,
+            filters: w.wi_filters,
+        },
+    )
+}
+
+fn board_dom(w: &World) -> Dom {
+    render(
+        "board",
+        &BoardPage {
+            caller: &w.caller,
+            project: &w.project,
+            board: &w.board_view,
+            options: &w.options,
+            filters: w.board_filters,
+        },
+    )
+}
+
+/// FR-VIEW-034, FR-KBN-032: the assignee filter selects of the list and the board hold "Any",
+/// "No assignee" and every assignee of the options (a nameless one as `User #<id>`), the active
+/// filter selected; a filtered user absent from the options is one more option, selected; the
+/// "load more" URLs carry the filter.
+#[test]
+fn fr_view_034_fr_kbn_032_the_assignee_filter_selects() {
+    let typical = world(Variant::Typical);
+    let dom = wi_list_dom(typical);
+    assert_eq!(
+        select_options(&dom, "wi-filter-assignee"),
+        [
+            opt("", "Any", false),
+            opt("none", "No assignee", false),
+            opt("2", "Ana Silva", false),
+            opt("3", "Rui Costa", true),
+            opt("4", "User #4", false),
+        ]
+    );
+    assert!(
+        strings(&dom).iter().any(|s| s.contains("assignee=3")),
+        "the list's load more carries the filter"
+    );
+    let dom = board_dom(typical);
+    assert_eq!(
+        select_options(&dom, "board-filter-assignee"),
+        [
+            opt("", "Any", false),
+            opt("none", "No assignee", true),
+            opt("2", "Ana Silva", false),
+            opt("3", "Rui Costa", false),
+            opt("4", "User #4", false),
+        ]
+    );
+    assert!(
+        strings(&dom).iter().any(|s| s.contains("assignee=none")),
+        "the column's load more carries the filter"
+    );
+
+    let maximal = world(Variant::Maximal);
+    let options = select_options(&wi_list_dom(maximal), "wi-filter-assignee");
+    assert_eq!(
+        options,
+        [
+            opt("", "Any", false),
+            opt("none", "No assignee", false),
+            opt("1", XSS, false),
+            opt("9", "User #9", false),
+            opt("35", "User #35", true),
+        ]
+    );
+    assert_eq!(
+        select_options(&board_dom(maximal), "board-filter-assignee"),
+        [
+            opt("", "Any", false),
+            opt("none", "No assignee", false),
+            opt("1", XSS, false),
+            opt("9", "User #9", true),
+        ]
+    );
+
+    // No filter: nothing selected, so "Any" shows.
+    let empty = world(Variant::Empty);
+    assert_eq!(
+        select_options(&wi_list_dom(empty), "wi-filter-assignee"),
+        [opt("", "Any", false), opt("none", "No assignee", false)]
+    );
+    assert_eq!(
+        select_options(&board_dom(empty), "board-filter-assignee"),
+        [opt("", "Any", false), opt("none", "No assignee", false)]
+    );
+}
+
+/// FR-WI-037, FR-KBN-033: the list rows, the children table, the board cards and the item page
+/// show the assignee by name to display (`User #<id>` without one), or "No assignee".
+#[test]
+fn fr_wi_037_fr_kbn_033_the_assignee_shows_on_rows_cards_and_the_item_page() {
+    let w = world(Variant::Typical);
+    let rows = render(
+        "wi_rows",
+        &t::work_items::WorkItemRows {
+            project: &w.project,
+            page: &w.work_items,
+            filters: w.wi_filters,
+        },
+    );
+    assert_eq!(user_texts(&rows), ["Ana Silva", "Rui Costa"]);
+    let row_texts: Vec<String> = elements(&rows, "tr").iter().map(text).collect();
+    assert!(row_texts[2].contains("No assignee"), "{row_texts:?}");
+    let row = render(
+        "wi_row",
+        &WorkItemRow {
+            project: &w.project,
+            item: &w.work_item_view,
+        },
+    );
+    assert_eq!(user_texts(&row), ["User #4"]);
+    let summary = render(
+        "wi_summary",
+        &WorkItemSummary {
+            project: &w.project,
+            detail: &w.detail,
+            csrf_token: CSRF,
+        },
+    );
+    assert_eq!(user_texts(&summary), ["Ana Silva"]);
+    let detail = render(
+        "wi_detail",
+        &WorkItemDetailPage {
+            caller: &w.caller,
+            project: &w.project,
+            detail: &w.detail,
+            children: &w.children,
+            comments: &w.comments,
+            tag_options: &w.tag_options,
+        },
+    );
+    let texts = user_texts(&detail);
+    assert!(
+        texts.contains(&"Rui Costa".to_owned()),
+        "the child's assignee: {texts:?}"
+    );
+    let cards = render(
+        "column_cards",
+        &t::boards::ColumnCards {
+            project: &w.project,
+            board_id: w.board_view.id.get(),
+            column_id: w.board_view.columns[0].id.get(),
+            page: &w.column_cards,
+            filters: w.board_filters,
+        },
+    );
+    let assignees: Vec<String> = with_class(&cards, "card-assignee")
+        .iter()
+        .map(text)
+        .collect();
+    assert_eq!(assignees, ["Ana Silva", "No assignee"]);
+    let m = world(Variant::Maximal);
+    let card = render(
+        "card",
+        &t::boards::CardFragment {
+            project: &m.project,
+            card: &m.card,
+        },
+    );
+    assert_eq!(user_texts(&card), [XSS]);
+    let summary = render(
+        "wi_summary",
+        &WorkItemSummary {
+            project: &m.project,
+            detail: &m.detail,
+            csrf_token: CSRF,
+        },
+    );
+    assert_eq!(user_texts(&summary), ["User #9"]);
+    let e = world(Variant::Empty);
+    let summary = render(
+        "wi_summary",
+        &WorkItemSummary {
+            project: &e.project,
+            detail: &e.detail,
+            csrf_token: CSRF,
+        },
+    );
+    assert!(user_texts(&summary).is_empty(), "no user named");
+    assert!(
+        strings(&summary).iter().any(|s| s == "No assignee"),
+        "no assignee is said"
+    );
+}
+
+fn assign_form_dom(w: &World) -> Dom {
+    render(
+        "wi_assign_form",
+        &t::work_items::WorkItemAssignForm {
+            project: &w.project,
+            detail: &w.detail,
+            options: &w.assignee_options,
+            csrf_token: CSRF,
+        },
+    )
+}
+
+/// FR-WI-028, FR-WI-030, FR-WI-034: the assignee form submits `PATCH …/workitems/{id}` with
+/// `assignee` only: "No assignee" (empty) then the assignable members, the current assignee
+/// selected; a current assignee no longer assignable is one more option, selected, labelled
+/// " (not assignable)". `WI_ASSIGNEE_INELIGIBLE` and `MALFORMED` on `assignee` resolve to its
+/// select (A18, Field to control).
+#[test]
+fn fr_wi_028_030_034_the_assign_form() {
+    let typical = world(Variant::Typical);
+    let dom = assign_form_dom(typical);
+    assert_eq!(
+        select_options(&dom, "wi-assign-assignee"),
+        [
+            opt("", "No assignee", false),
+            opt("2", "Ana Silva", true),
+            opt("3", "Rui Costa", false),
+        ]
+    );
+    let forms = elements(&dom, "form");
+    assert_eq!(forms.len(), 1);
+    assert_eq!(
+        attr(&forms[0], "hx-patch").as_deref(),
+        Some("/projects/demo/workitems/10")
+    );
+    // Only the assignee (and the CSRF token) is submitted.
+    let names: BTreeSet<String> = with_any_attr(&dom, "name")
+        .iter()
+        .filter_map(|n| attr(n, "name"))
+        .collect();
+    assert_eq!(names, set(&["assignee", "csrf_token"]));
+    family(
+        "wi_assign_form",
+        &dom,
+        ("hx-patch", "/workitems/"),
+        &[("assignee", Some("#wi-assign-assignee"))],
+        &[],
+    );
+
+    let maximal = world(Variant::Maximal);
+    assert_eq!(
+        select_options(&assign_form_dom(maximal), "wi-assign-assignee"),
+        [
+            opt("", "No assignee", false),
+            opt("1", XSS, false),
+            opt("9", "User #9 (not assignable)", true),
+        ]
+    );
+    let empty = world(Variant::Empty);
+    assert_eq!(
+        select_options(&assign_form_dom(empty), "wi-assign-assignee"),
+        [opt("", "No assignee", true), opt("2", "User #2", false)]
+    );
+}
+
+/// FR-WI-038: the create form offers the assignee select ("No assignee" selected, then the
+/// assignable members); the edit form has no assignee control, so an assignee refusal there
+/// stays in the alert.
+#[test]
+fn fr_wi_038_the_create_form_has_the_assignee_select_and_the_edit_form_none() {
+    let empty = world(Variant::Empty);
+    assert!(
+        empty.edited.is_none(),
+        "the empty variant renders the create form"
+    );
+    let create = render(
+        "wi_form",
+        &WorkItemForm {
+            project: &empty.project,
+            item: None,
+            options: &empty.options,
+            assignees: Some(&empty.assignee_options),
+            csrf_token: CSRF,
+        },
+    );
+    assert_eq!(
+        select_options(&create, "wi-assignee"),
+        [opt("", "No assignee", true), opt("2", "User #2", false)]
+    );
+    let typical = world(Variant::Typical);
+    let edit = render(
+        "wi_form",
+        &WorkItemForm {
+            project: &typical.project,
+            item: typical.edited.as_ref(),
+            options: &typical.options,
+            assignees: None,
+            csrf_token: CSRF,
+        },
+    );
+    assert!(
+        with_attr(&edit, "id", "wi-assignee").is_empty(),
+        "no assignee select"
+    );
+    assert!(
+        with_attr(&edit, "name", "assignee").is_empty(),
+        "no assignee field"
+    );
+}
+
+/// FR-ACC-027: the members page shows each member's e-mail, nothing when absent.
+#[test]
+fn fr_acc_027_the_member_list_shows_the_email() {
+    let w = world(Variant::Typical);
+    let dom = render(
+        "members",
+        &Members {
+            caller: &w.caller,
+            project: &w.project,
+            page: &w.members,
+        },
+    );
+    let headers: Vec<String> = elements(&dom, "th").iter().map(text).collect();
+    assert!(headers.iter().any(|h| h == "E-mail"), "{headers:?}");
+    let rows: Vec<Vec<String>> = elements(&dom, "tr")
+        .iter()
+        .skip(1)
+        .map(|tr| {
+            let mut cells = Vec::new();
+            html::walk(tr, &mut |n| {
+                if html::tag(n).as_deref() == Some("td") {
+                    cells.push(text(n));
+                }
+            });
+            cells
+        })
+        .filter(|cells| cells.len() > 1)
+        .collect();
+    assert_eq!(
+        rows[0][..2],
+        ["Ana Silva".to_owned(), "ana.silva@example.com".to_owned()]
+    );
+    assert_eq!(rows[1][..2], ["Rui Costa".to_owned(), String::new()]);
 }

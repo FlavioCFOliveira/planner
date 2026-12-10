@@ -114,7 +114,7 @@
     "repository": "IWorkItemRepository",
     "caps": "RCUD",
     "mutable": ["title", "description", "parent_id", "parent_kind", "planstart", "planend",
-                "starteddt", "closeddt", "sprint_id", "release_id"],
+                "starteddt", "closeddt", "sprint_id", "release_id", "assignee_id"],
     "filter": [
       {"field": "sprint", "column": "sprint_id"},
       {"field": "release", "column": "release_id"},
@@ -125,6 +125,8 @@
        "binds": 1, "type_column": "description"},
       {"field": "open_only", "flag": "t.`closeddt` IS NULL"},
       {"field": "closed_only", "flag": "t.`closeddt` IS NOT NULL"},
+      {"field": "assignee", "column": "assignee_id"},
+      {"field": "no_assignee", "flag": "t.`assignee_id` IS NULL"},
     ],
   },
   "blockings": {
@@ -180,6 +182,10 @@
        "sql": "EXISTS (SELECT 1 FROM {db}.`work_items` AS w WHERE w.`id` = t.`work_item_id` AND w.`sprint_id` = ?)"},
       {"field": "release", "binds": 1, "type_table": "work_items", "type_column": "release_id",
        "sql": "EXISTS (SELECT 1 FROM {db}.`work_items` AS w WHERE w.`id` = t.`work_item_id` AND w.`release_id` = ?)"},
+      {"field": "assignee", "binds": 1, "type_table": "work_items", "type_column": "assignee_id",
+       "sql": "EXISTS (SELECT 1 FROM {db}.`work_items` AS w WHERE w.`id` = t.`work_item_id` AND w.`assignee_id` = ?)"},
+      {"field": "no_assignee",
+       "flag": "EXISTS (SELECT 1 FROM {db}.`work_items` AS w WHERE w.`id` = t.`work_item_id` AND w.`assignee_id` IS NULL)"},
     ],
   },
   "audit_log": {

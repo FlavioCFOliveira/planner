@@ -47,8 +47,11 @@ expression: "html::normalise(&out)"
 <select class="form-select" id="wi-release" name="release">
 <option value="">None</option></select>
 </div>
-</div>
-<div class="row g-3">
+</div><div class="mb-3">
+<label class="form-label" for="wi-assignee">Assignee</label>
+<select class="form-select" id="wi-assignee" name="assignee">
+<option value="" selected>No assignee</option><option value="2">User #2</option></select>
+</div><div class="row g-3">
 <div class="col-md-4">
 <label class="form-label" for="wi-planstart">Planned start (UTC date)</label>
 <input type="date" class="form-control" id="wi-planstart" name="planstart" value="">

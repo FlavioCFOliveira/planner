@@ -39,12 +39,24 @@ where
     Option::<T>::deserialize(deserializer).map(Some)
 }
 
+/// Deserialises a query value that is meaningful even when empty: present is `Some`, `""`
+/// included; absent is the `#[serde(default)]` `None`. The deserializer of the repeatable list
+/// query (`serde_html_form`) turns an empty value into `None` for an `Option`, which would read
+/// `assignee=` as "no filter" where web-api.md Work Item assignee, Filter refuses it (400
+/// `VALIDATION_FAILED`, `MALFORMED`).
+pub(crate) fn present_text<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    String::deserialize(deserializer).map(Some)
+}
+
 // ---------------------------------------------------------------------------------------------
 // Users
 // ---------------------------------------------------------------------------------------------
 
-/// A user wherever one appears: member `user`, comment `author`, audit `user`, search results,
-/// `GET /users/{id}` (FR-IDN-021, FR-IDN-025, FR-IDN-026, FR-AUTH-027).
+/// A user wherever one appears: member `user`, comment `author`, Work Item `assignee`, audit
+/// `user`, search results, `GET /users/{id}` (FR-IDN-021, FR-IDN-025, FR-IDN-026, FR-AUTH-027).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct User {
     /// The user `id` (FR-IDN-025).
@@ -118,11 +130,13 @@ pub struct ProjectPatchRequest {
 }
 
 /// Item of `GET /projects/{p}/members`; also the response of `POST` and `PATCH` of a member
-/// (FR-ACC-001, FR-ACC-009).
+/// (FR-ACC-001, FR-ACC-009, FR-ACC-027).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Member {
     /// The member (FR-IDN-026).
     pub user: User,
+    /// The member's `email`; `null` when absent (FR-ACC-027).
+    pub email: Option<String>,
     /// `owner`, `member` or `viewer`.
     pub role: String,
 }
@@ -130,9 +144,11 @@ pub struct Member {
 /// `GET /projects/{p}/members`.
 pub type MemberListResponse = Page<Member>;
 
-/// The user of a membership operation: the user `id` (a JSON number) or the user's `email` (a
-/// JSON string), which the server resolves among the active users (web-api.md W17, Member
-/// designation; FR-CLI-018). Any other JSON type does not parse (400 `INVALID_REQUEST`).
+/// The user of a membership operation or of a Work Item `assignee`: the user `id` (a JSON
+/// number) or the user's `email` (a JSON string), which the server resolves among the active
+/// users (web-api.md W17, W20, Member designation, Work Item assignee; FR-CLI-018). Any other
+/// JSON type, and a number that does not fit an unsigned 32-bit integer, does not parse (400
+/// `INVALID_REQUEST`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum MemberUser {
@@ -192,6 +208,9 @@ pub struct WorkItem {
     pub sprint: Option<u16>,
     /// The Release id.
     pub release: Option<u16>,
+    /// The assignee, whatever their current role or state; `null` without one (FR-WI-027,
+    /// FR-WI-033, FR-WI-037; W20).
+    pub assignee: Option<User>,
 }
 
 /// `GET /projects/{p}/workitems`.
@@ -213,9 +232,10 @@ pub struct WorkItemDetail {
 }
 
 /// `GET /projects/{p}/workitems` (`sprint`, `release`, `parent`, `kind` repeatable, `title`,
-/// `state`, `after`, `limit`, `order`) (FR-VIEW-002, FR-VIEW-006, FR-VIEW-028…033, FR-WI-015;
-/// web-api.md W10, Work Item list filters). Parsed with a deserializer that collects a
-/// repeated key into a `Vec` (`kind`) and refuses a repeated scalar.
+/// `state`, `assignee`, `no_assignee`, `after`, `limit`, `order`) (FR-VIEW-002, FR-VIEW-006,
+/// FR-VIEW-028…034, FR-WI-015; web-api.md W10, W20, Work Item list filters). Parsed with a
+/// deserializer that collects a repeated key into a `Vec` (`kind`) and refuses a repeated
+/// scalar.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorkItemListQuery {
@@ -237,6 +257,17 @@ pub struct WorkItemListQuery {
     /// `open` or `closed` (FR-VIEW-032).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<String>,
+    /// The assignee to filter by: only digits, a user id; any other value, an `email`; present
+    /// and empty, refused (FR-VIEW-034; web-api.md Work Item assignee).
+    #[serde(
+        default,
+        deserialize_with = "present_text",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub assignee: Option<String>,
+    /// `true`: only the Work Items with no assignee (FR-VIEW-034); never with `assignee`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub no_assignee: Option<bool>,
     /// See [`crate::pagination::PageQuery::after`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after: Option<u32>,
@@ -248,7 +279,7 @@ pub struct WorkItemListQuery {
     pub order: Option<String>,
 }
 
-/// `POST /projects/{p}/workitems` (FR-WI-002…005, FR-WI-025). Response: [`WorkItem`].
+/// `POST /projects/{p}/workitems` (FR-WI-002…005, FR-WI-025, FR-WI-038). Response: [`WorkItem`].
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorkItemCreateRequest {
@@ -279,6 +310,9 @@ pub struct WorkItemCreateRequest {
     /// The Release id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release: Option<u16>,
+    /// The assignee: user id or `email`; absent or `null`, no assignee (FR-WI-038; W20).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assignee: Option<MemberUser>,
 }
 
 /// `PATCH /projects/{p}/workitems/{id}` (FR-WI-022). `kind` is accepted so that a change is
@@ -341,6 +375,13 @@ pub struct WorkItemPatchRequest {
         skip_serializing_if = "Option::is_none"
     )]
     pub release: Option<Option<u16>>,
+    /// The assignee: user id or `email` assigns, `null` unassigns (FR-WI-028, FR-WI-034; W20).
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub assignee: Option<Option<MemberUser>>,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -652,8 +693,8 @@ pub struct Board {
 /// `GET /projects/{p}/boards`.
 pub type BoardListResponse = Page<Board>;
 
-/// A card of a board column: the Work Item and every tag it carries (FR-KBN-004…006,
-/// FR-KBN-019).
+/// A card of a board column: the Work Item, its assignee among its members, and every tag it
+/// carries (FR-KBN-004…006, FR-KBN-019, FR-KBN-033).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Card {
     /// The Work Item's own members.
@@ -681,8 +722,8 @@ pub struct BoardViewColumn {
     pub cards: CardPage,
 }
 
-/// `GET /projects/{p}/boards/{id}` (`sprint`, `release`): the board read
-/// (FR-KBN-004…006, FR-KBN-018).
+/// `GET /projects/{p}/boards/{id}` (`sprint`, `release`, `assignee`, `no_assignee`): the board
+/// read (FR-KBN-004…006, FR-KBN-018, FR-KBN-032).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BoardView {
     /// Id, unique within the project.
@@ -693,8 +734,8 @@ pub struct BoardView {
     pub columns: Vec<BoardViewColumn>,
 }
 
-/// The Sprint and Release filters: `GET /projects/{p}/boards/{id}` and
-/// `GET /projects/{p}/gantt` (FR-KBN-018, FR-VIEW-006).
+/// The Sprint and Release filters of `GET /projects/{p}/gantt` (FR-VIEW-006), which takes no
+/// assignee filter (web-api.md Work Item assignee, Filter).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FilterQuery {
@@ -706,8 +747,27 @@ pub struct FilterQuery {
     pub release: Option<u16>,
 }
 
-/// `GET /projects/{p}/boards/{id}/columns/{column_id}/cards` (`sprint`, `release`, `after`,
-/// `limit`) (FR-KBN-015; web-api.md Board column pages).
+/// The Sprint, Release and assignee filters of `GET /projects/{p}/boards/{id}` (FR-KBN-018,
+/// FR-KBN-032; web-api.md Work Item assignee, Filter).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BoardQuery {
+    /// The Sprint id to filter by.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sprint: Option<u16>,
+    /// The Release id to filter by.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release: Option<u16>,
+    /// The assignee to filter by: only digits, a user id; any other value, an `email`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assignee: Option<String>,
+    /// `true`: only the cards of Work Items with no assignee; never with `assignee`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub no_assignee: Option<bool>,
+}
+
+/// `GET /projects/{p}/boards/{id}/columns/{column_id}/cards` (`sprint`, `release`, `assignee`,
+/// `no_assignee`, `after`, `limit`) (FR-KBN-015, FR-KBN-032; web-api.md Board column pages).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CardPageQuery {
@@ -717,6 +777,12 @@ pub struct CardPageQuery {
     /// The Release id to filter by.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release: Option<u16>,
+    /// As [`BoardQuery::assignee`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assignee: Option<String>,
+    /// As [`BoardQuery::no_assignee`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub no_assignee: Option<bool>,
     /// The `wiid` of the card after which the page starts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after: Option<u32>,

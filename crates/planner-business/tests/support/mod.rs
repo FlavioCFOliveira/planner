@@ -1054,6 +1054,7 @@ impl Proj {
             .create_work_item(&self.member_c(), self.name, &input)
             .await
             .expect("create work item")
+            .item
             .id
             .get()
     }

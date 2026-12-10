@@ -3,4 +3,5 @@ source: crates/planner-web/tests/templates.rs
 expression: "html::normalise(&out)"
 ---
 <tr>
-<td><span class="user">Rui Costa</span></td><td class="text-secondary">member</td></tr>
+<td><span class="user">Rui Costa</span></td>
+<td class="text-secondary"></td><td class="text-secondary">member</td></tr>

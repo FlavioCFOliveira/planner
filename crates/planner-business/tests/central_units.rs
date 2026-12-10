@@ -15,6 +15,7 @@ use planner_business_contracts::dto::{
     AuthorizeInput, AuthorizeOutcome, CodeExchangeInput, ConsentOutcome, IssuedToken,
     LoginCallbackInput, MemberPatch, NewMemberInput, NewProjectInput, PageInput, PhotoInput,
     ProfilePatch, ProjectSettingsPatch, ProjectSwitcher, ReadableProject, RefreshInput,
+    UserEmailPurpose,
 };
 use planner_business_contracts::error::{Code, ErrorKind, FieldCode};
 use planner_business_contracts::services::access::IAccessService as _;
@@ -1260,13 +1261,23 @@ async fn fr_cli_018_020_member_email_resolution() {
     let entries = p.w.central_log().await.len();
 
     let id = access
-        .resolve_member_email(&p.owner_c(), p.name, "  ana@example.COM ")
+        .resolve_user_email(
+            &p.owner_c(),
+            p.name,
+            "  ana@example.COM ",
+            UserEmailPurpose::Membership,
+        )
         .await
         .expect("resolved");
     assert_eq!(id, ana.get());
     // An administrator has the owner's rights.
     let id = access
-        .resolve_member_email(&p.admin_c(), p.name, "ana@example.com")
+        .resolve_user_email(
+            &p.admin_c(),
+            p.name,
+            "ana@example.com",
+            UserEmailPurpose::Membership,
+        )
         .await
         .expect("resolved");
     assert_eq!(id, ana.get());
@@ -1274,7 +1285,7 @@ async fn fr_cli_018_020_member_email_resolution() {
     for email in ["rui@example.com", "nobody@example.com", ""] {
         let e = assert_code(
             access
-                .resolve_member_email(&p.owner_c(), p.name, email)
+                .resolve_user_email(&p.owner_c(), p.name, email, UserEmailPurpose::Membership)
                 .await,
             Code::NotFound,
         );
@@ -1284,7 +1295,12 @@ async fn fr_cli_018_020_member_email_resolution() {
 
     let e = assert_code(
         access
-            .resolve_member_email(&p.owner_c(), p.name, "team@example.com")
+            .resolve_user_email(
+                &p.owner_c(),
+                p.name,
+                "team@example.com",
+                UserEmailPurpose::Membership,
+            )
             .await,
         Code::AccUserAmbiguous,
     );
@@ -1301,14 +1317,14 @@ async fn fr_cli_018_020_member_email_resolution() {
         // FR-ACC-024 (W18): the role refusal names the role, or none, and `owner`.
         assert_role_refusal(
             access
-                .resolve_member_email(&p.member_c(), p.name, email)
+                .resolve_user_email(&p.member_c(), p.name, email, UserEmailPurpose::Membership)
                 .await,
             Some(Role::Member),
             Role::Owner,
         );
         assert_role_refusal(
             access
-                .resolve_member_email(&p.outsider_c(), p.name, email)
+                .resolve_user_email(&p.outsider_c(), p.name, email, UserEmailPurpose::Membership)
                 .await,
             None,
             Role::Owner,

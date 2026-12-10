@@ -12,24 +12,27 @@ use std::sync::Arc;
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    FilterInput, FilterOptions, GanttAxis, GanttHistory, GanttLabel, GanttRelease, GanttRow,
-    GanttSpan, GanttSprint, GanttView, ReleaseOption, SprintOption, TagOptions, TaskProgress,
-    WorkItemTree, WorkItemTreeNode,
+    AssigneeOptions, FilterInput, FilterOptions, GanttAxis, GanttHistory, GanttLabel, GanttRelease,
+    GanttRow, GanttSpan, GanttSprint, GanttView, ReleaseOption, SprintOption, TagOptions,
+    TaskProgress, WorkItemTree, WorkItemTreeNode,
 };
 use planner_business_contracts::error::BusinessError;
 use planner_business_contracts::services::views::IViewService;
 use planner_data::backend::IDataBackend;
-use planner_data::repositories::{TagFilter, WorkItemFilter, WorkItemOutline};
+use planner_data::repositories::{ProjectRoleFilter, TagFilter, WorkItemFilter, WorkItemOutline};
 use planner_data::source::IDataSource;
 use planner_domain::entities::{Release, Sprint, WorkItem};
-use planner_domain::enums::WorkItemKind;
+use planner_domain::enums::{Role, WorkItemKind};
 use planner_domain::ids::{ReleaseId, SprintId};
 use planner_domain::time::{UtcDate, UtcDateTimeMs};
 use time::Date;
 
+use crate::internal::assignee;
 use crate::internal::calls;
 use crate::internal::clock::IClock;
+use crate::internal::outputs::user_ref;
 use crate::internal::permission::Need;
+use crate::internal::plumbing::central::{project_roles, users};
 use crate::internal::plumbing::project::tags;
 use crate::internal::refusal::{self, from_op};
 use crate::internal::repositories::{ICentralRepositories, IProjectRepositories};
@@ -109,6 +112,19 @@ where
         let releases = calls::all_releases::<B, P::Releases>(repositories.releases(), name)
             .await
             .map_err(from_op)?;
+        // FR-VIEW-034: every user assigned to a Work Item of the project, whatever their role
+        // or state, former members included.
+        let assigned =
+            calls::list_assignees::<B, P::WorkItems>(repositories.work_items(), None, name)
+                .await
+                .map_err(from_op)?;
+        let mut assignees: Vec<_> =
+            assignee::user_refs::<B, R>(None, &*self.deps.central, assigned)
+                .await
+                .map_err(from_op)?
+                .into_values()
+                .collect();
+        assignee::sort_by_display(&mut assignees);
         Ok(FilterOptions {
             sprints: sprints
                 .iter()
@@ -124,7 +140,52 @@ where
                     name: r.name().clone(),
                 })
                 .collect(),
+            assignees,
         })
+    }
+
+    async fn assignee_options(
+        &self,
+        caller: &Caller,
+        project: &str,
+    ) -> Result<AssigneeOptions, BusinessError> {
+        let grant = self.deps.check_read(caller, project, Need::Read).await?;
+        let central = &*self.deps.central;
+        let filter = ProjectRoleFilter {
+            project: Some(grant.project.id),
+            user: None,
+        };
+        // Every role of the project, page by page as the member list reads them, kept when
+        // `owner` or `member` (FR-WI-030); a deactivated user holds no role (FR-IDN-012).
+        let roles = all_pages(|request| {
+            let filter = &filter;
+            async move {
+                project_roles::list::<B, R::ProjectRoles>(
+                    central.project_roles(),
+                    None,
+                    filter,
+                    &request,
+                )
+                .await
+            }
+        })
+        .await
+        .map_err(from_op)?;
+        let mut members = Vec::new();
+        for role in roles
+            .iter()
+            .filter(|r| matches!(r.role, Role::Owner | Role::Member))
+        {
+            let user = users::get::<B, R::Users>(central.users(), None, &role.user())
+                .await
+                .map_err(from_op)?
+                .ok_or_else(|| {
+                    refusal::internal("a project role names a user without a users row")
+                })?;
+            members.push(user_ref(&user));
+        }
+        assignee::sort_by_display(&mut members);
+        Ok(AssigneeOptions { members })
     }
 
     async fn tag_options(

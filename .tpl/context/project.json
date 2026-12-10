@@ -739,6 +739,29 @@
                     "invisible": false,
                     "generated": null,
                     "on_update": null
+                  },
+                  {
+                    "name": "assignee_id",
+                    "table_name": "work_items",
+                    "position": 13,
+                    "column_type": "mediumint(8) unsigned",
+                    "data_type": "mediumint",
+                    "precision": 8,
+                    "scale": 0,
+                    "length": null,
+                    "unsigned": true,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": true,
+                    "default": {
+                      "kind": "null"
+                    },
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
                   }
                 ],
                 "indexes": [
@@ -748,6 +771,20 @@
                     "columns": [
                       {
                         "name": "id",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  },
+                  {
+                    "name": "ix_work_items_assignee",
+                    "unique": false,
+                    "columns": [
+                      {
+                        "name": "assignee_id",
                         "direction": "A",
                         "prefix_length": null
                       }
@@ -1208,6 +1245,29 @@
                     "invisible": false,
                     "generated": null,
                     "on_update": null
+                  },
+                  {
+                    "name": "assignee_id",
+                    "table_name": "work_items",
+                    "position": 13,
+                    "column_type": "mediumint(8) unsigned",
+                    "data_type": "mediumint",
+                    "precision": 8,
+                    "scale": 0,
+                    "length": null,
+                    "unsigned": true,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": true,
+                    "default": {
+                      "kind": "null"
+                    },
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
                   }
                 ],
                 "indexes": [
@@ -1217,6 +1277,20 @@
                     "columns": [
                       {
                         "name": "id",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  },
+                  {
+                    "name": "ix_work_items_assignee",
+                    "unique": false,
+                    "columns": [
+                      {
+                        "name": "assignee_id",
                         "direction": "A",
                         "prefix_length": null
                       }
@@ -2097,6 +2171,29 @@
                     "invisible": false,
                     "generated": null,
                     "on_update": null
+                  },
+                  {
+                    "name": "assignee_id",
+                    "table_name": "work_items",
+                    "position": 13,
+                    "column_type": "mediumint(8) unsigned",
+                    "data_type": "mediumint",
+                    "precision": 8,
+                    "scale": 0,
+                    "length": null,
+                    "unsigned": true,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": true,
+                    "default": {
+                      "kind": "null"
+                    },
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
                   }
                 ],
                 "indexes": [
@@ -2106,6 +2203,20 @@
                     "columns": [
                       {
                         "name": "id",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  },
+                  {
+                    "name": "ix_work_items_assignee",
+                    "unique": false,
+                    "columns": [
+                      {
+                        "name": "assignee_id",
                         "direction": "A",
                         "prefix_length": null
                       }
@@ -3898,6 +4009,29 @@
                     "invisible": false,
                     "generated": null,
                     "on_update": null
+                  },
+                  {
+                    "name": "assignee_id",
+                    "table_name": "work_items",
+                    "position": 13,
+                    "column_type": "mediumint(8) unsigned",
+                    "data_type": "mediumint",
+                    "precision": 8,
+                    "scale": 0,
+                    "length": null,
+                    "unsigned": true,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": true,
+                    "default": {
+                      "kind": "null"
+                    },
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
                   }
                 ],
                 "indexes": [
@@ -3907,6 +4041,20 @@
                     "columns": [
                       {
                         "name": "id",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  },
+                  {
+                    "name": "ix_work_items_assignee",
+                    "unique": false,
+                    "columns": [
+                      {
+                        "name": "assignee_id",
                         "direction": "A",
                         "prefix_length": null
                       }
@@ -4630,6 +4778,29 @@
                     "invisible": false,
                     "generated": null,
                     "on_update": null
+                  },
+                  {
+                    "name": "assignee_id",
+                    "table_name": "work_items",
+                    "position": 13,
+                    "column_type": "mediumint(8) unsigned",
+                    "data_type": "mediumint",
+                    "precision": 8,
+                    "scale": 0,
+                    "length": null,
+                    "unsigned": true,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": true,
+                    "default": {
+                      "kind": "null"
+                    },
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
                   }
                 ],
                 "indexes": [
@@ -4639,6 +4810,20 @@
                     "columns": [
                       {
                         "name": "id",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  },
+                  {
+                    "name": "ix_work_items_assignee",
+                    "unique": false,
+                    "columns": [
+                      {
+                        "name": "assignee_id",
                         "direction": "A",
                         "prefix_length": null
                       }
@@ -5745,6 +5930,29 @@
                     "invisible": false,
                     "generated": null,
                     "on_update": null
+                  },
+                  {
+                    "name": "assignee_id",
+                    "table_name": "work_items",
+                    "position": 13,
+                    "column_type": "mediumint(8) unsigned",
+                    "data_type": "mediumint",
+                    "precision": 8,
+                    "scale": 0,
+                    "length": null,
+                    "unsigned": true,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": true,
+                    "default": {
+                      "kind": "null"
+                    },
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
                   }
                 ],
                 "indexes": [
@@ -5754,6 +5962,20 @@
                     "columns": [
                       {
                         "name": "id",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  },
+                  {
+                    "name": "ix_work_items_assignee",
+                    "unique": false,
+                    "columns": [
+                      {
+                        "name": "assignee_id",
                         "direction": "A",
                         "prefix_length": null
                       }
@@ -7136,6 +7358,29 @@
                     "invisible": false,
                     "generated": null,
                     "on_update": null
+                  },
+                  {
+                    "name": "assignee_id",
+                    "table_name": "work_items",
+                    "position": 13,
+                    "column_type": "mediumint(8) unsigned",
+                    "data_type": "mediumint",
+                    "precision": 8,
+                    "scale": 0,
+                    "length": null,
+                    "unsigned": true,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": true,
+                    "default": {
+                      "kind": "null"
+                    },
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
                   }
                 ],
                 "indexes": [
@@ -7145,6 +7390,20 @@
                     "columns": [
                       {
                         "name": "id",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  },
+                  {
+                    "name": "ix_work_items_assignee",
+                    "unique": false,
+                    "columns": [
+                      {
+                        "name": "assignee_id",
                         "direction": "A",
                         "prefix_length": null
                       }
@@ -7598,6 +7857,29 @@
               "invisible": false,
               "generated": null,
               "on_update": null
+            },
+            {
+              "name": "assignee_id",
+              "table_name": "work_items",
+              "position": 13,
+              "column_type": "mediumint(8) unsigned",
+              "data_type": "mediumint",
+              "precision": 8,
+              "scale": 0,
+              "length": null,
+              "unsigned": true,
+              "charset": null,
+              "collation": null,
+              "values": null,
+              "nullable": true,
+              "default": {
+                "kind": "null"
+              },
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
             }
           ],
           "indexes": [
@@ -7607,6 +7889,20 @@
               "columns": [
                 {
                   "name": "id",
+                  "direction": "A",
+                  "prefix_length": null
+                }
+              ],
+              "type": "BTREE",
+              "comment": "",
+              "ignored": false
+            },
+            {
+              "name": "ix_work_items_assignee",
+              "unique": false,
+              "columns": [
+                {
+                  "name": "assignee_id",
                   "direction": "A",
                   "prefix_length": null
                 }
@@ -8016,6 +8312,29 @@
                     "invisible": false,
                     "generated": null,
                     "on_update": null
+                  },
+                  {
+                    "name": "assignee_id",
+                    "table_name": "work_items",
+                    "position": 13,
+                    "column_type": "mediumint(8) unsigned",
+                    "data_type": "mediumint",
+                    "precision": 8,
+                    "scale": 0,
+                    "length": null,
+                    "unsigned": true,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": true,
+                    "default": {
+                      "kind": "null"
+                    },
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
                   }
                 ],
                 "indexes": [
@@ -8025,6 +8344,20 @@
                     "columns": [
                       {
                         "name": "id",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  },
+                  {
+                    "name": "ix_work_items_assignee",
+                    "unique": false,
+                    "columns": [
+                      {
+                        "name": "assignee_id",
                         "direction": "A",
                         "prefix_length": null
                       }
@@ -9861,6 +10194,29 @@
                     "invisible": false,
                     "generated": null,
                     "on_update": null
+                  },
+                  {
+                    "name": "assignee_id",
+                    "table_name": "work_items",
+                    "position": 13,
+                    "column_type": "mediumint(8) unsigned",
+                    "data_type": "mediumint",
+                    "precision": 8,
+                    "scale": 0,
+                    "length": null,
+                    "unsigned": true,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": true,
+                    "default": {
+                      "kind": "null"
+                    },
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
                   }
                 ],
                 "indexes": [
@@ -9870,6 +10226,20 @@
                     "columns": [
                       {
                         "name": "id",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  },
+                  {
+                    "name": "ix_work_items_assignee",
+                    "unique": false,
+                    "columns": [
+                      {
+                        "name": "assignee_id",
                         "direction": "A",
                         "prefix_length": null
                       }

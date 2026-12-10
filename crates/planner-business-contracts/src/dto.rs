@@ -43,6 +43,19 @@ pub struct UserRef {
     pub display: Option<String>,
 }
 
+/// The operation for which `IAccessService::resolve_user_email` resolves an `email`, which
+/// fixes the permission checked before the resolution (web-api.md Member designation, Work
+/// Item assignee).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum UserEmailPurpose {
+    /// A membership operation: level **W** and the `owner` role, or administrator (W17).
+    Membership,
+    /// An assignment, or a creation with an assignee: level **W** (FR-WI-029, FR-WI-032).
+    Assignment,
+    /// An assignee filter of a list or board read: level **R** (FR-VIEW-034, FR-KBN-032).
+    Filter,
+}
+
 /// The result of a user search: the project search and the administrator search
 /// (FR-ACC-019, FR-ACC-020, FR-ACC-021; web-api.md User search).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -125,12 +138,14 @@ impl ProjectSwitcher {
     }
 }
 
-/// Item of the member list, `ResultPage<ProjectMember, ProjectRoleId>`
-/// (FR-ACC-001, FR-ACC-009, FR-IDN-026).
+/// Item of the member list, `ResultPage<ProjectMember, ProjectRoleId>`, and the result of the
+/// membership writes (FR-ACC-001, FR-ACC-009, FR-ACC-027, FR-IDN-026).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectMember {
     /// The member (FR-ACC-001, FR-ACC-009, FR-IDN-026).
     pub user: UserRef,
+    /// The member's `users.email`; `None` when absent. Shown to every role (FR-ACC-027).
+    pub email: Option<String>,
     /// The member's role (FR-ACC-001, FR-ACC-009).
     pub role: Role,
 }
@@ -139,14 +154,26 @@ pub struct ProjectMember {
 // Work Items and comments
 // ---------------------------------------------------------------------------------------------
 
+/// A Work Item with its assignee: the item of the Work Item list, a
+/// `ResultPage<WorkItemView, WorkItemId>` whose children are the list filtered by `parent`
+/// (FR-VIEW-002, FR-VIEW-006, FR-WI-015; DM7), and the result of `create_work_item`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkItemView {
+    /// The Work Item (FR-WI-002).
+    pub item: WorkItem,
+    /// The assignee, whatever their current role or state; `None` without one (FR-WI-027,
+    /// FR-WI-033, FR-WI-037).
+    pub assignee: Option<UserRef>,
+}
+
 /// The detail of one Work Item.
-///
-/// The Work Item list is a `ResultPage<WorkItem, WorkItemId>`; children are the list filtered
-/// by `parent` (FR-VIEW-002, FR-VIEW-006, FR-WI-015; DM7).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkItemDetail {
     /// The Work Item (FR-WI-002).
     pub item: WorkItem,
+    /// The assignee, whatever their current role or state; `None` without one (FR-WI-027,
+    /// FR-WI-033, FR-WI-037).
+    pub assignee: Option<UserRef>,
     /// Every tag applied to it (FR-TAG-005).
     pub tags: Vec<Tag>,
     /// The Issues that block it (FR-WI-009, FR-WI-017).
@@ -223,6 +250,19 @@ pub struct FilterOptions {
     pub sprints: Vec<SprintOption>,
     /// Every Release of the project (FR-VIEW-006, FR-KBN-018).
     pub releases: Vec<ReleaseOption>,
+    /// Every user assigned to at least one Work Item of the project, whatever their current role
+    /// or state, former members included, ordered by name to display compared in lower case (a
+    /// user without one as `User #<id>`), ties by id (FR-VIEW-034, FR-KBN-032, FR-WI-033).
+    pub assignees: Vec<UserRef>,
+}
+
+/// The users who may be assigned to a Work Item of the project: its members holding `owner` or
+/// `member` (FR-WI-030), for the assignee form and the create form of the WEBSITE, ordered as
+/// [`FilterOptions::assignees`] (business-outputs.md, Sprints and Releases).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AssigneeOptions {
+    /// The assignable members (FR-WI-028, FR-WI-030, FR-WI-038).
+    pub members: Vec<UserRef>,
 }
 
 /// Every tag of the project, unpaged, for the "Apply a tag" control of the Work Item detail and
@@ -318,6 +358,8 @@ pub struct BoardColumnSummary {
 pub struct BoardCardView {
     /// The Work Item of the card (FR-KBN-004…006).
     pub item: WorkItem,
+    /// The assignee of the Work Item; `None` without one (FR-KBN-033, FR-WI-037).
+    pub assignee: Option<UserRef>,
     /// Every tag of the Work Item, including those of other columns (FR-KBN-005, FR-KBN-019).
     pub tags: Vec<Tag>,
 }
@@ -800,14 +842,28 @@ impl<K> Default for PageInput<K> {
     }
 }
 
-/// The Sprint and Release filters of the boards and the Gantt chart (FR-VIEW-006, FR-KBN-018;
-/// the `sprint` and `release` parameters of web-api.md Resource map).
+/// The Sprint, Release and assignee filters of the boards, and the Sprint and Release filters
+/// of the Gantt chart (FR-VIEW-006, FR-KBN-018, FR-KBN-032; the `sprint`, `release`,
+/// `assignee` and `no_assignee` parameters of web-api.md Resource map).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FilterInput {
     /// The Sprint id to filter by.
     pub sprint: Option<u16>,
     /// The Release id to filter by.
     pub release: Option<u16>,
+    /// The assignee filter of the boards (FR-KBN-032); the Gantt routes never set it.
+    pub assignee: Option<AssigneeInput>,
+}
+
+/// The assignee filter of a list or board read, after the presentation layer resolved an
+/// `email` to a user id (FR-VIEW-034, FR-KBN-032; web-api.md Work Item assignee).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AssigneeInput {
+    /// The Work Items assigned to this user id; an id of no user is refused, `NOT_FOUND` with
+    /// requirement FR-VIEW-034 and `user_id`.
+    User(u32),
+    /// The Work Items with no assignee.
+    Unassigned,
 }
 
 /// The Work Item list request: `sprint`, `release`, `parent`, `kind` (repeatable), `title`,
@@ -828,6 +884,8 @@ pub struct WorkItemListInput {
     pub title: Option<String>,
     /// `open` or `closed`, as given (FR-VIEW-032).
     pub state: Option<String>,
+    /// The assignee filter (FR-VIEW-034).
+    pub assignee: Option<AssigneeInput>,
     /// The page (web-api.md Pagination).
     pub page: PageInput<u32>,
 }
@@ -840,6 +898,8 @@ pub struct CardPageInput {
     pub sprint: Option<u16>,
     /// The Release id to filter by (FR-KBN-018).
     pub release: Option<u16>,
+    /// The assignee filter (FR-KBN-032).
+    pub assignee: Option<AssigneeInput>,
     /// The `wiid` of the card after which the page starts (web-api.md Board column pages).
     pub after: Option<u32>,
     /// The number of cards asked for (web-api.md Pagination).
@@ -905,6 +965,8 @@ pub struct NewWorkItemInput {
     pub sprint: Option<u16>,
     /// The Release id (FR-WI-019, FR-REL-007, FR-REL-015).
     pub release: Option<u16>,
+    /// The assignee's user id (FR-WI-038, FR-WI-030, FR-WI-031).
+    pub assignee: Option<u32>,
 }
 
 /// `PATCH /projects/{p}/workitems/{id}` (FR-WI-022). `kind` is accepted so that a change is
@@ -933,6 +995,9 @@ pub struct WorkItemPatch {
     pub sprint: Option<Option<u16>>,
     /// The Release id, or cleared (FR-WI-019, FR-REL-015).
     pub release: Option<Option<u16>>,
+    /// The assignee's user id, or cleared: unassigned (FR-WI-028, FR-WI-030, FR-WI-031,
+    /// FR-WI-034).
+    pub assignee: Option<Option<u32>>,
 }
 
 /// `POST /projects/{p}/workitems/{id}/comments` (FR-CMT-004, FR-CMT-005). `author` is not

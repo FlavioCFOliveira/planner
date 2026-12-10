@@ -31,8 +31,7 @@ Second line of a long description.</textarea>
 <select class="form-select" id="wi-release" name="release">
 <option value="">None</option><option value="2">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</option><option value="1">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</option></select>
 </div>
-</div>
-<div class="row g-3">
+</div><div class="row g-3">
 <div class="col-md-4">
 <label class="form-label" for="wi-planstart">Planned start (UTC date)</label>
 <input type="date" class="form-control" id="wi-planstart" name="planstart" value="2026-12-20">

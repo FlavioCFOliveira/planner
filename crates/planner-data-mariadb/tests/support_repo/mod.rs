@@ -355,6 +355,7 @@ pub fn new_work_item(
         None,
         sprint,
         release,
+        None,
     )
     .expect("valid work item")
 }

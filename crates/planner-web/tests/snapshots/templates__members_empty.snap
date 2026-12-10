@@ -98,7 +98,7 @@ expression: "html::normalise(&out)"
 <div id="errors" tabindex="-1"></div><div class="card">
 <div class="table-responsive">
 <table class="table table-vcenter card-table">
-<thead><tr><th>User</th><th>Role</th></tr></thead>
+<thead><tr><th>User</th><th>E-mail</th><th>Role</th></tr></thead>
 <tbody id="member-rows"></tbody>
 </table>
 </div>

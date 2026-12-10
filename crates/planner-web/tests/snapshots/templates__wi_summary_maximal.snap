@@ -7,7 +7,8 @@ expression: "html::normalise(&out)"
 <div>
 <div class="card-subtitle">issue</div>
 <h1 class="card-title">#110 &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</h1>
-</div><div class="card-actions btn-list"><button type="button" class="btn btn-sm" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/edit" hx-target="closest .wi-summary" hx-swap="outerHTML"><span class="icon ti ti-pencil" aria-hidden="true"></span>Edit</button><form novalidate hx-post="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/close" hx-target="closest .wi-summary" hx-swap="outerHTML">
+</div><div class="card-actions btn-list"><button type="button" class="btn btn-sm" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/edit" hx-target="closest .wi-summary" hx-swap="outerHTML"><span class="icon ti ti-pencil" aria-hidden="true"></span>Edit</button>
+<button type="button" class="btn btn-sm" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/assign" hx-target="closest .wi-summary" hx-swap="outerHTML"><span class="icon ti ti-user" aria-hidden="true"></span>Assign</button><form novalidate hx-post="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/close" hx-target="closest .wi-summary" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <button type="submit" class="btn btn-sm btn-success"><span class="icon ti ti-check" aria-hidden="true"></span>Close</button>
 </form><form novalidate hx-post="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/reopen" hx-target="closest .wi-summary" hx-swap="outerHTML">
@@ -42,6 +43,7 @@ expression: "html::normalise(&out)"
 <div class="datagrid-item"><div class="datagrid-title">Started</div><div class="datagrid-content">2026-12-31 23:59:59 UTC</div></div>
 <div class="datagrid-item"><div class="datagrid-title">Closed</div><div class="datagrid-content">2026-12-01 00:00:00 UTC</div></div>
 <div class="datagrid-item"><div class="datagrid-title">Sprint</div><div class="datagrid-content"><span class="text-secondary">none</span></div></div>
+<div class="datagrid-item"><div class="datagrid-title">Assignee</div><div class="datagrid-content"><span class="user">User #9</span></div></div>
 <div class="datagrid-item"><div class="datagrid-title">Release</div><div class="datagrid-content"><span class="text-secondary">none</span></div></div>
 </div>
 <div class="datagrid mt-3">

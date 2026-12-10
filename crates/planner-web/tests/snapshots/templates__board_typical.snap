@@ -107,6 +107,12 @@ expression: "html::normalise(&out)"
 <option value="">Any</option><option value="1">1.0.0</option><option value="2">0.9.0</option></select>
 </div>
 <div class="col-sm-auto">
+<label class="form-label" for="board-filter-assignee">Assignee</label>
+<select class="form-select" id="board-filter-assignee" name="assignee">
+<option value="">Any</option>
+<option value="none" selected>No assignee</option><option value="2">Ana Silva</option><option value="3">Rui Costa</option><option value="4">User #4</option></select>
+</div>
+<div class="col-sm-auto">
 <button type="submit" class="btn"><span class="icon ti ti-filter" aria-hidden="true"></span>Filter</button>
 </div>
 </div>
@@ -116,60 +122,68 @@ expression: "html::normalise(&out)"
 <div class="card card-sm">
 <div class="card-body">
 <div class="d-flex align-items-center gap-2 mb-1"><a href="/projects/demo/workitems/10">#10</a> <span class="badge">feature</span></div>
-<h3 class="card-title mb-0">Sign-in with the identity provider</h3><div class="badges-list mt-2"><span class="badge badge-pill planner-tag" style="background-color:#D63A2F;border-color:#D63A2F;color:#ffffff">bug</span><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#007ACC;border-color:#007ACC"><span class="planner-tag-name" style="background-color:#007ACC;color:#000000">priority</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#e5e5e5">high</span></span></div></div>
+<h3 class="card-title mb-0">Sign-in with the identity provider</h3>
+<div class="text-secondary small mt-1 card-assignee"><span class="user">Ana Silva</span></div><div class="badges-list mt-2"><span class="badge badge-pill planner-tag" style="background-color:#D63A2F;border-color:#D63A2F;color:#ffffff">bug</span><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#007ACC;border-color:#007ACC"><span class="planner-tag-name" style="background-color:#007ACC;color:#000000">priority</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#e5e5e5">high</span></span></div></div>
 </div>
 </li><li class="col-12" data-wiid="11">
 <div class="card card-sm">
 <div class="card-body">
 <div class="d-flex align-items-center gap-2 mb-1"><a href="/projects/demo/workitems/11">#11</a> <span class="badge">userstory</span></div>
-<h3 class="card-title mb-0">As a user I can see my projects</h3></div>
+<h3 class="card-title mb-0">As a user I can see my projects</h3>
+<div class="text-secondary small mt-1 card-assignee">No assignee</div></div>
 </div>
-</li><li class="col-12 pager"><button type="button" class="btn btn-sm" hx-get="/projects/demo/boards/1/columns/1/cards?sprint=2" hx-vals='{"after": "11"}' hx-target="closest li" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator text-secondary ms-2"><span class="spinner-border spinner-border-sm" role="status"></span> Loading…</span></li></ul>
+</li><li class="col-12 pager"><button type="button" class="btn btn-sm" hx-get="/projects/demo/boards/1/columns/1/cards?sprint=2&#38;assignee=none" hx-vals='{"after": "11"}' hx-target="closest li" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator text-secondary ms-2"><span class="spinner-border spinner-border-sm" role="status"></span> Loading…</span></li></ul>
 </section><section class="col-12 col-md-6 col-lg board-column">
 <h2 class="mb-3"><span class="badge badge-pill planner-tag" style="background-color:#D63A2F;border-color:#D63A2F;color:#ffffff">bug</span></h2>
 <ul class="row row-cards list-unstyled mb-4 board-cards" data-column-id="2" data-move-url="/projects/demo/boards/1/moves" data-order-url="/projects/demo/boards/1/columns/2/order"><li class="col-12" data-wiid="10">
 <div class="card card-sm">
 <div class="card-body">
 <div class="d-flex align-items-center gap-2 mb-1"><a href="/projects/demo/workitems/10">#10</a> <span class="badge">feature</span></div>
-<h3 class="card-title mb-0">Sign-in with the identity provider</h3><div class="badges-list mt-2"><span class="badge badge-pill planner-tag" style="background-color:#D63A2F;border-color:#D63A2F;color:#ffffff">bug</span><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#007ACC;border-color:#007ACC"><span class="planner-tag-name" style="background-color:#007ACC;color:#000000">priority</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#e5e5e5">high</span></span></div></div>
+<h3 class="card-title mb-0">Sign-in with the identity provider</h3>
+<div class="text-secondary small mt-1 card-assignee"><span class="user">Ana Silva</span></div><div class="badges-list mt-2"><span class="badge badge-pill planner-tag" style="background-color:#D63A2F;border-color:#D63A2F;color:#ffffff">bug</span><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#007ACC;border-color:#007ACC"><span class="planner-tag-name" style="background-color:#007ACC;color:#000000">priority</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#e5e5e5">high</span></span></div></div>
 </div>
 </li><li class="col-12" data-wiid="11">
 <div class="card card-sm">
 <div class="card-body">
 <div class="d-flex align-items-center gap-2 mb-1"><a href="/projects/demo/workitems/11">#11</a> <span class="badge">userstory</span></div>
-<h3 class="card-title mb-0">As a user I can see my projects</h3></div>
+<h3 class="card-title mb-0">As a user I can see my projects</h3>
+<div class="text-secondary small mt-1 card-assignee">No assignee</div></div>
 </div>
-</li><li class="col-12 pager"><button type="button" class="btn btn-sm" hx-get="/projects/demo/boards/1/columns/2/cards?sprint=2" hx-vals='{"after": "11"}' hx-target="closest li" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator text-secondary ms-2"><span class="spinner-border spinner-border-sm" role="status"></span> Loading…</span></li></ul>
+</li><li class="col-12 pager"><button type="button" class="btn btn-sm" hx-get="/projects/demo/boards/1/columns/2/cards?sprint=2&#38;assignee=none" hx-vals='{"after": "11"}' hx-target="closest li" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator text-secondary ms-2"><span class="spinner-border spinner-border-sm" role="status"></span> Loading…</span></li></ul>
 </section><section class="col-12 col-md-6 col-lg board-column">
 <h2 class="mb-3"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#007ACC;border-color:#007ACC"><span class="planner-tag-name" style="background-color:#007ACC;color:#000000">priority</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#e5e5e5">high</span></span></h2>
 <ul class="row row-cards list-unstyled mb-4 board-cards" data-column-id="3" data-move-url="/projects/demo/boards/1/moves" data-order-url="/projects/demo/boards/1/columns/3/order"><li class="col-12" data-wiid="10">
 <div class="card card-sm">
 <div class="card-body">
 <div class="d-flex align-items-center gap-2 mb-1"><a href="/projects/demo/workitems/10">#10</a> <span class="badge">feature</span></div>
-<h3 class="card-title mb-0">Sign-in with the identity provider</h3><div class="badges-list mt-2"><span class="badge badge-pill planner-tag" style="background-color:#D63A2F;border-color:#D63A2F;color:#ffffff">bug</span><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#007ACC;border-color:#007ACC"><span class="planner-tag-name" style="background-color:#007ACC;color:#000000">priority</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#e5e5e5">high</span></span></div></div>
+<h3 class="card-title mb-0">Sign-in with the identity provider</h3>
+<div class="text-secondary small mt-1 card-assignee"><span class="user">Ana Silva</span></div><div class="badges-list mt-2"><span class="badge badge-pill planner-tag" style="background-color:#D63A2F;border-color:#D63A2F;color:#ffffff">bug</span><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#007ACC;border-color:#007ACC"><span class="planner-tag-name" style="background-color:#007ACC;color:#000000">priority</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#e5e5e5">high</span></span></div></div>
 </div>
 </li><li class="col-12" data-wiid="11">
 <div class="card card-sm">
 <div class="card-body">
 <div class="d-flex align-items-center gap-2 mb-1"><a href="/projects/demo/workitems/11">#11</a> <span class="badge">userstory</span></div>
-<h3 class="card-title mb-0">As a user I can see my projects</h3></div>
+<h3 class="card-title mb-0">As a user I can see my projects</h3>
+<div class="text-secondary small mt-1 card-assignee">No assignee</div></div>
 </div>
-</li><li class="col-12 pager"><button type="button" class="btn btn-sm" hx-get="/projects/demo/boards/1/columns/3/cards?sprint=2" hx-vals='{"after": "11"}' hx-target="closest li" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator text-secondary ms-2"><span class="spinner-border spinner-border-sm" role="status"></span> Loading…</span></li></ul>
+</li><li class="col-12 pager"><button type="button" class="btn btn-sm" hx-get="/projects/demo/boards/1/columns/3/cards?sprint=2&#38;assignee=none" hx-vals='{"after": "11"}' hx-target="closest li" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator text-secondary ms-2"><span class="spinner-border spinner-border-sm" role="status"></span> Loading…</span></li></ul>
 </section><section class="col-12 col-md-6 col-lg board-column">
 <h2 class="mb-3">closed</h2>
 <ul class="row row-cards list-unstyled mb-4 board-cards" data-column-id="4" data-move-url="/projects/demo/boards/1/moves" data-order-url="/projects/demo/boards/1/columns/4/order"><li class="col-12" data-wiid="10">
 <div class="card card-sm">
 <div class="card-body">
 <div class="d-flex align-items-center gap-2 mb-1"><a href="/projects/demo/workitems/10">#10</a> <span class="badge">feature</span></div>
-<h3 class="card-title mb-0">Sign-in with the identity provider</h3><div class="badges-list mt-2"><span class="badge badge-pill planner-tag" style="background-color:#D63A2F;border-color:#D63A2F;color:#ffffff">bug</span><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#007ACC;border-color:#007ACC"><span class="planner-tag-name" style="background-color:#007ACC;color:#000000">priority</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#e5e5e5">high</span></span></div></div>
+<h3 class="card-title mb-0">Sign-in with the identity provider</h3>
+<div class="text-secondary small mt-1 card-assignee"><span class="user">Ana Silva</span></div><div class="badges-list mt-2"><span class="badge badge-pill planner-tag" style="background-color:#D63A2F;border-color:#D63A2F;color:#ffffff">bug</span><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#007ACC;border-color:#007ACC"><span class="planner-tag-name" style="background-color:#007ACC;color:#000000">priority</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#e5e5e5">high</span></span></div></div>
 </div>
 </li><li class="col-12" data-wiid="11">
 <div class="card card-sm">
 <div class="card-body">
 <div class="d-flex align-items-center gap-2 mb-1"><a href="/projects/demo/workitems/11">#11</a> <span class="badge">userstory</span></div>
-<h3 class="card-title mb-0">As a user I can see my projects</h3></div>
+<h3 class="card-title mb-0">As a user I can see my projects</h3>
+<div class="text-secondary small mt-1 card-assignee">No assignee</div></div>
 </div>
-</li><li class="col-12 pager"><button type="button" class="btn btn-sm" hx-get="/projects/demo/boards/1/columns/4/cards?sprint=2" hx-vals='{"after": "11"}' hx-target="closest li" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator text-secondary ms-2"><span class="spinner-border spinner-border-sm" role="status"></span> Loading…</span></li></ul>
+</li><li class="col-12 pager"><button type="button" class="btn btn-sm" hx-get="/projects/demo/boards/1/columns/4/cards?sprint=2&#38;assignee=none" hx-vals='{"after": "11"}' hx-target="closest li" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator text-secondary ms-2"><span class="spinner-border spinner-border-sm" role="status"></span> Loading…</span></li></ul>
 </section></div></div>
 </div>
 </main>

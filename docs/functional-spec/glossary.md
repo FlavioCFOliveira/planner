@@ -1,7 +1,7 @@
 ---
 title: Glossary
 status: draft
-last-reviewed: 2026-12-07
+last-reviewed: 2026-12-09
 related: [README.md]
 ---
 
@@ -16,6 +16,10 @@ The part of a token that the CLI presents with every request to the WEB API: val
 ### AI agent
 
 An automated agent, such as Claude Code, that operates the CLI. AI agents are the primary user of the CLI. See [cli.md](cli.md).
+
+### Assignee
+
+The user responsible for a Work Item, recorded by user `id` in the Work Item's optional `assignee` field. A Work Item has at most one assignee; only a user who holds the `owner` or `member` role in the project can be assigned, and the assignee stays when that user later loses the role or is deactivated. Distinct from assigning a Work Item to a Sprint or a Release. See [work-items.md](work-items.md#assignee).
 
 ### Audit log
 

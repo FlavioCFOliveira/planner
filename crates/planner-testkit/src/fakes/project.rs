@@ -24,7 +24,7 @@ use planner_domain::entities::{
 };
 use planner_domain::enums::{BoardColumnKind, ProjectAuditEntity, SprintState, WorkItemKind};
 use planner_domain::ids::{
-    AuditEntryId, BoardColumnId, BoardId, CommentId, ReleaseId, SprintId, TagId, WorkItemId,
+    AuditEntryId, BoardColumnId, BoardId, CommentId, ReleaseId, SprintId, TagId, UserId, WorkItemId,
 };
 use planner_domain::values::{ProjectName, TagName, TagValue};
 
@@ -477,6 +477,8 @@ fn work_item_matches(item: &WorkItem, filter: &WorkItemFilter) -> bool {
             WorkItemState::Open => item.closeddt().is_none(),
             WorkItemState::Closed => item.closeddt().is_some(),
         })
+        && filter.assignee.is_none_or(|a| item.assignee() == Some(a))
+        && (!filter.no_assignee || item.assignee().is_none())
 }
 
 /// Whether `title` contains `text`, ignoring letter case only (FR-VIEW-031). The MariaDB
@@ -534,6 +536,7 @@ impl ICreateRepository<FakeBackend> for FakeWorkItemRepository {
                 new.closeddt(),
                 new.sprint(),
                 new.release(),
+                new.assignee(),
             );
             check_work_item_references(db, &item)?;
             db.work_items.rows.insert(id, item);
@@ -568,6 +571,7 @@ impl IUpdateRepository<FakeBackend> for FakeWorkItemRepository {
                 entity.closeddt(),
                 entity.sprint(),
                 entity.release(),
+                entity.assignee(),
             );
             check_work_item_references(db, &item)?;
             db.work_items.rows.insert(entity.id, item);
@@ -690,6 +694,24 @@ impl IWorkItemRepository<FakeBackend> for FakeWorkItemRepository {
                     }
                 })
                 .collect())
+        })
+    }
+
+    async fn list_assignees(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+    ) -> Result<Vec<UserId>, DataError> {
+        self.faults.check()?;
+        self.data.read(tx, |state| {
+            let ids: std::collections::BTreeSet<UserId> = state
+                .project(project)?
+                .work_items
+                .rows
+                .values()
+                .filter_map(WorkItem::assignee)
+                .collect();
+            Ok(ids.into_iter().collect())
         })
     }
 
@@ -1647,7 +1669,8 @@ impl IRepository for FakeBoardCardRepository {
     type Filter = BoardCardFilter;
 }
 
-/// Whether `card` meets `filter`; the Sprint and Release conditions read its Work Item.
+/// Whether `card` meets `filter`; the Sprint, Release and assignee conditions read its Work
+/// Item.
 fn card_matches(db: &ProjectDb, card: &BoardCard, filter: &BoardCardFilter) -> bool {
     let item = || db.work_items.rows.get(&card.wiid());
     filter.column.is_none_or(|c| card.column() == c)
@@ -1658,6 +1681,10 @@ fn card_matches(db: &ProjectDb, card: &BoardCard, filter: &BoardCardFilter) -> b
         && filter
             .release
             .is_none_or(|r| item().is_some_and(|w| w.release() == Some(r)))
+        && filter
+            .assignee
+            .is_none_or(|a| item().is_some_and(|w| w.assignee() == Some(a)))
+        && (!filter.no_assignee || item().is_some_and(|w| w.assignee().is_none()))
 }
 
 impl View for FakeBoardCardRepository {

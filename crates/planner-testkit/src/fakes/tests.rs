@@ -90,6 +90,7 @@ fn work_item(kind: WorkItemKind, parent: Option<ParentRef>) -> NewWorkItem {
         None,
         None,
         None,
+        None,
     )
     .expect("work item")
 }

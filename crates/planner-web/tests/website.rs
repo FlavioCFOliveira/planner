@@ -2696,6 +2696,7 @@ const NOT_PAGE_ROUTES: &[&str] = &[
     "/projects/{p}/user-search",
     "/projects/{p}/workitems/new",
     "/projects/{p}/workitems/{id}/edit",
+    "/projects/{p}/workitems/{id}/assign",
     "/projects/{p}/workitems/{id}/comments",
     "/projects/{p}/workitems/{id}/comments/new",
     "/projects/{p}/comments/{id}",
@@ -3398,4 +3399,295 @@ async fn fr_kbn_028_the_website_move_keeps_204() {
         response.text()
     );
     assert!(response.body.is_empty());
+}
+
+// ---------------------------------------------------------------------------------------------
+// Work Item assignee (testing.md, Assignee filter, planner-web; web-api.md WEBSITE routes,
+// Assignee controls; FR-WI-028, FR-WI-030, FR-WI-038, FR-VIEW-034, FR-KBN-032; rmp #217, #221)
+// ---------------------------------------------------------------------------------------------
+
+/// FR-VIEW-034, FR-KBN-032: the WEBSITE `assignee` parameter of the list, the board and a card
+/// page: `""` is no filter, `none` the Work Items without assignee, a user id that user's;
+/// anything else (an `email` included: the WEBSITE takes none, FR-IDN-026) is 400
+/// `INVALID_REQUEST` before any operation (P6).
+#[tokio::test]
+async fn fr_view_034_fr_kbn_032_the_website_assignee_filter_values() {
+    use planner_business_contracts::dto::AssigneeInput;
+    let cases = [
+        ("", None),
+        ("none", Some(AssigneeInput::Unassigned)),
+        ("7", Some(AssigneeInput::User(7))),
+        ("4294967295", Some(AssigneeInput::User(u32::MAX))),
+    ];
+    for (value, want) in cases {
+        let app = App::scripted();
+        let response = app
+            .send(Req::get(&format!("/projects/demo/workitems?assignee={value}")).session())
+            .await;
+        assert_html(&response, StatusCode::OK, value);
+        assert_eq!(
+            app.services.work_items().list_work_items.calls()[0]
+                .2
+                .assignee,
+            want,
+            "list {value:?}"
+        );
+        let app = App::scripted();
+        let response = app
+            .send(Req::get(&format!("/projects/demo/boards/1?assignee={value}")).session())
+            .await;
+        assert_html(&response, StatusCode::OK, value);
+        assert_eq!(
+            app.services.boards().get_board.calls()[0].3.assignee,
+            want,
+            "board {value:?}"
+        );
+        let app = App::scripted();
+        let response = app
+            .send(
+                Req::get(&format!(
+                    "/projects/demo/boards/1/columns/2/cards?assignee={value}&after=10"
+                ))
+                .session()
+                .htmx(),
+            )
+            .await;
+        assert_eq!(
+            response.status,
+            StatusCode::OK,
+            "{value}: {}",
+            response.text()
+        );
+        assert_eq!(
+            app.services.boards().column_cards.calls()[0].4.assignee,
+            want,
+            "card page {value:?}"
+        );
+    }
+    // Absent: no filter.
+    let app = App::scripted();
+    app.send(Req::get("/projects/demo/workitems").session())
+        .await;
+    assert_eq!(
+        app.services.work_items().list_work_items.calls()[0]
+            .2
+            .assignee,
+        None
+    );
+    for bad in ["x", "ana%40example.com", "-1", "4294967296", "None", "%207"] {
+        for path in [
+            format!("/projects/demo/workitems?assignee={bad}"),
+            format!("/projects/demo/boards/1?assignee={bad}"),
+            format!("/projects/demo/boards/1/columns/2/cards?assignee={bad}"),
+        ] {
+            let app = App::scripted();
+            let response = app.send(Req::get(&path).session()).await;
+            assert_html(&response, StatusCode::BAD_REQUEST, &path);
+            assert!(response.text().contains("INVALID_REQUEST"), "{path}");
+            assert_no_operation(&app.services, &path);
+        }
+    }
+}
+
+/// The `assignee` member the business layer receives for a WEBSITE Work Item `PATCH` `body`.
+async fn assignee_patched(body: &str) -> (StatusCode, Option<Option<u32>>, String) {
+    let app = App::scripted();
+    let response = app
+        .send(
+            Req::new(Method::PATCH, "/projects/demo/workitems/10")
+                .web_write()
+                .form(body),
+        )
+        .await;
+    let calls = app.services.work_items().update_work_item.calls();
+    (
+        response.status,
+        calls.first().and_then(|c| c.3.assignee),
+        response.text().to_owned(),
+    )
+}
+
+/// FR-WI-028, FR-WI-034 (web-api.md WEBSITE routes, Assignee controls): the assignee form's
+/// empty value sends `null` (unassigns), a number assigns, a form without `assignee` (the edit
+/// form) leaves it unchanged, and a non-number is a `MALFORMED` field error on `assignee`
+/// without the operation. The create form's empty value is no assignee (FR-WI-038).
+#[tokio::test]
+async fn fr_wi_028_038_the_website_assignee_form_values() {
+    let (status, sent, _) = assignee_patched("assignee=").await;
+    assert_eq!(
+        (status, sent),
+        (StatusCode::OK, Some(None)),
+        "empty unassigns"
+    );
+    let (status, sent, _) = assignee_patched("assignee=7").await;
+    assert_eq!(
+        (status, sent),
+        (StatusCode::OK, Some(Some(7))),
+        "a number assigns"
+    );
+    let (status, sent, _) = assignee_patched("title=T").await;
+    assert_eq!((status, sent), (StatusCode::OK, None), "absent: unchanged");
+    for bad in ["ana", "ana%40example.com", "-1", "4294967296"] {
+        let app = App::scripted();
+        let response = app
+            .send(
+                Req::new(Method::PATCH, "/projects/demo/workitems/10")
+                    .web_write()
+                    .form(format!("assignee={bad}")),
+            )
+            .await;
+        assert_html(&response, StatusCode::BAD_REQUEST, bad);
+        assert_eq!(
+            field_entries(response.text()),
+            [(
+                "assignee".to_owned(),
+                "MALFORMED".to_owned(),
+                "FR-WI-028".to_owned()
+            )],
+            "{bad}"
+        );
+        assert!(
+            response.text().contains("Choose a value from the list."),
+            "{bad}"
+        );
+        assert_no_operation(&app.services, bad);
+    }
+
+    // The create form: empty is no assignee, a number the assignee, else MALFORMED (FR-WI-038).
+    for (value, want) in [("", None), ("7", Some(7))] {
+        let app = App::scripted();
+        let response = app
+            .send(
+                Req::new(Method::POST, "/projects/demo/workitems")
+                    .web_write()
+                    .form(format!("kind=task&title=T&desc=D&assignee={value}")),
+            )
+            .await;
+        assert!(response.status.is_success(), "{value}: {}", response.text());
+        assert_eq!(
+            app.services.work_items().create_work_item.calls()[0]
+                .2
+                .assignee,
+            want,
+            "{value:?}"
+        );
+    }
+    let app = App::scripted();
+    let response = app
+        .send(
+            Req::new(Method::POST, "/projects/demo/workitems")
+                .web_write()
+                .form("kind=task&title=T&desc=D&assignee=ana"),
+        )
+        .await;
+    assert_html(&response, StatusCode::BAD_REQUEST, "create assignee=ana");
+    assert_eq!(
+        field_entries(response.text()),
+        [(
+            "assignee".to_owned(),
+            "MALFORMED".to_owned(),
+            "FR-WI-038".to_owned()
+        )]
+    );
+    assert_no_operation(&app.services, "create assignee=ana");
+}
+
+/// FR-WI-030 (architecture.md Field-bound refusals): `WI_ASSIGNEE_INELIGIBLE` of the assignee
+/// form and of the create form renders as one field entry on `assignee` with the catalogue
+/// message, 409.
+#[tokio::test]
+async fn fr_wi_030_the_ineligible_refusal_shows_next_to_the_assignee_select() {
+    let ineligible =
+        || error(ErrorKind::Conflict, Code::WiAssigneeIneligible).with_requirement("FR-WI-030");
+    let app = App::scripted();
+    app.services
+        .work_items()
+        .update_work_item
+        .push_err(ineligible());
+    let response = app
+        .send(
+            Req::new(Method::PATCH, "/projects/demo/workitems/10")
+                .web_write()
+                .htmx()
+                .form("assignee=9"),
+        )
+        .await;
+    let app_create = App::scripted();
+    app_create
+        .services
+        .work_items()
+        .create_work_item
+        .push_err(ineligible());
+    let created = app_create
+        .send(
+            Req::new(Method::POST, "/projects/demo/workitems")
+                .web_write()
+                .htmx()
+                .form("kind=task&title=T&desc=D&assignee=9"),
+        )
+        .await;
+    for (what, response) in [("PATCH", &response), ("POST", &created)] {
+        assert_eq!(response.status, StatusCode::CONFLICT, "{what}");
+        let text = response.text();
+        assert_eq!(
+            field_entries(text),
+            [(
+                "assignee".to_owned(),
+                "WI_ASSIGNEE_INELIGIBLE".to_owned(),
+                "FR-WI-030".to_owned()
+            )],
+            "{what}: {text}"
+        );
+        assert!(
+            text.contains(
+                "Only an owner or member of this project can be assigned. Choose another user, \
+                 or No assignee."
+            ),
+            "{what}: {text}"
+        );
+        assert_eq!(response.header("hx-retarget"), Some("#errors"), "{what}");
+    }
+}
+
+/// FR-WI-028, FR-WI-029: the assignee form route renders the fragment from the Work Item and
+/// the assignable members, with the level of the `PATCH` (a write context).
+#[tokio::test]
+async fn fr_wi_028_029_the_assign_route_renders_the_assignee_form() {
+    let app = App::scripted();
+    let response = app
+        .send(
+            Req::get("/projects/demo/workitems/10/assign")
+                .session()
+                .htmx(),
+        )
+        .await;
+    assert_html(&response, StatusCode::OK, "assign form");
+    let text = response.text();
+    assert!(text.contains("id=\"wi-assign-assignee\""), "{text}");
+    assert!(
+        text.contains("hx-patch=\"/projects/demo/workitems/10\""),
+        "{text}"
+    );
+    assert_eq!(app.services.views().assignee_options.calls().len(), 1);
+    assert_eq!(app.services.projects().write_context.calls().len(), 1);
+    // A refused write context (a viewer) is a 403 without the form.
+    let app = App::scripted();
+    app.services
+        .projects()
+        .write_context
+        .push_err(error(ErrorKind::Forbidden, Code::Forbidden).with_requirement("FR-ACC-024"));
+    let response = app
+        .send(
+            Req::get("/projects/demo/workitems/10/assign")
+                .session()
+                .htmx(),
+        )
+        .await;
+    assert_eq!(
+        response.status,
+        StatusCode::FORBIDDEN,
+        "{}",
+        response.text()
+    );
+    assert!(!response.text().contains("wi-assign-assignee"));
 }

@@ -63,6 +63,17 @@
 </select>
 </div>
 </div>
+{%- if let Some(assignees) = assignees %}
+<div class="mb-3">
+<label class="form-label" for="wi-assignee">Assignee</label>
+<select class="form-select" id="wi-assignee" name="assignee">
+<option value="" selected>No assignee</option>
+{%- for u in assignees.members %}
+<option value="{{ u.id.get() }}">{% if let Some(name) = u.display %}{{ name }}{% else %}User #{{ u.id.get() }}{% endif %}</option>
+{%- endfor %}
+</select>
+</div>
+{%- endif %}
 <div class="row g-3">
 <div class="col-md-4">
 <label class="form-label" for="wi-planstart">Planned start (UTC date)</label>

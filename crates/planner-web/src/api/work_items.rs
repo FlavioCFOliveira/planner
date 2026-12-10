@@ -20,6 +20,7 @@ use planner_business_contracts::dto::{
 use planner_business_contracts::services::registry::IServices;
 use planner_business_contracts::services::work_items::IWorkItemService;
 
+use super::assignee;
 use super::convert;
 use super::extract::{Api, ApiJson, ApiMultiQuery, ApiPath, ApiResult, Created, NO_CONTENT};
 
@@ -55,12 +56,14 @@ pub fn routes<S: IServices>() -> Router<Arc<S>> {
 }
 
 /// `GET /projects/{p}/workitems` (`sprint`, `release`, `parent`, `kind` repeatable, `title`,
-/// `state`, `after`, `limit`, `order`) (FR-VIEW-002, FR-VIEW-006, FR-VIEW-028…033; W10).
+/// `state`, `assignee`, `no_assignee`, `after`, `limit`, `order`) (FR-VIEW-002, FR-VIEW-006,
+/// FR-VIEW-028…034; W10, W20).
 async fn list_work_items<S: IServices>(
     api: Api<S>,
     ApiPath(project): ApiPath<String>,
     ApiMultiQuery(query): ApiMultiQuery<WorkItemListQuery>,
 ) -> ApiResult<Json<WorkItemListResponse>> {
+    let assignee = assignee::filter(&api, &project, query.assignee, query.no_assignee).await?;
     let input = WorkItemListInput {
         sprint: query.sprint,
         release: query.release,
@@ -68,6 +71,7 @@ async fn list_work_items<S: IServices>(
         kinds: query.kind,
         title: query.title,
         state: query.state,
+        assignee,
         page: PageInput {
             after: query.after,
             limit: query.limit,
@@ -80,15 +84,18 @@ async fn list_work_items<S: IServices>(
         .list_work_items(&api.caller, &project, &input)
         .await
         .map_err(api.refused())?;
-    Ok(Json(convert::page(items, |item| convert::work_item(&item))))
+    Ok(Json(convert::page(items, |view| {
+        convert::work_item_view(&view)
+    })))
 }
 
-/// `POST /projects/{p}/workitems` (FR-WI-002…005).
+/// `POST /projects/{p}/workitems` (FR-WI-002…005, FR-WI-038).
 async fn create_work_item<S: IServices>(
     api: Api<S>,
     ApiPath(project): ApiPath<String>,
     ApiJson(body): ApiJson<WorkItemCreateRequest>,
 ) -> ApiResult<Created<WorkItem>> {
+    let assignee = assignee::for_create(&api, &project, body.assignee).await?;
     let input = NewWorkItemInput {
         kind: body.kind,
         title: body.title,
@@ -99,16 +106,17 @@ async fn create_work_item<S: IServices>(
         starteddt: body.starteddt,
         sprint: body.sprint,
         release: body.release,
+        assignee,
     };
-    let item = api
+    let view = api
         .services
         .work_items()
         .create_work_item(&api.caller, &project, &input)
         .await
         .map_err(api.refused())?;
     Ok(Created::at(
-        format_args!("/projects/{project}/workitems/{}", item.id.get()),
-        convert::work_item(&item),
+        format_args!("/projects/{project}/workitems/{}", view.item.id.get()),
+        convert::work_item_view(&view),
     ))
 }
 
@@ -127,12 +135,13 @@ async fn get_work_item<S: IServices>(
 }
 
 /// `PATCH /projects/{p}/workitems/{id}` (FR-WI-022): an omitted member is unchanged, `null`
-/// clears an optional one.
+/// clears an optional one; `assignee` assigns (id or `email`) or unassigns (`null`) (W20).
 async fn update_work_item<S: IServices>(
     api: Api<S>,
     ApiPath((project, id)): ApiPath<(String, u32)>,
     ApiJson(body): ApiJson<WorkItemPatchRequest>,
 ) -> ApiResult<Json<WorkItemDetail>> {
+    let assignee = assignee::for_patch(&api, &project, body.assignee).await?;
     let patch = WorkItemPatch {
         kind: body.kind,
         title: body.title,
@@ -143,6 +152,7 @@ async fn update_work_item<S: IServices>(
         starteddt: body.starteddt,
         sprint: body.sprint,
         release: body.release,
+        assignee,
     };
     let detail = api
         .services

@@ -3,7 +3,7 @@
 {% include "fragments/member_row.html" %}
 {%- endfor %}
 {%- if project.can_manage_settings %}
-{% call m::pager(crate::templates::urls::project_url(project.name, "/members"), page.next, 3) %}{% endcall %}
+{% call m::pager(crate::templates::urls::project_url(project.name, "/members"), page.next, 4) %}{% endcall %}
 {%- else %}
-{% call m::pager(crate::templates::urls::project_url(project.name, "/members"), page.next, 2) %}{% endcall %}
+{% call m::pager(crate::templates::urls::project_url(project.name, "/members"), page.next, 3) %}{% endcall %}
 {%- endif %}

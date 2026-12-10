@@ -180,6 +180,29 @@ where
     }
 }
 
+/// `IWorkItemRepository::list_assignees`: the distinct assignees of the project's Work Items,
+/// ascending (FR-VIEW-034).
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn list_assignees<'a, B, R>(
+    repository: &'a R,
+    tx: Option<&'a mut B::Tx<'_>>,
+    project: &'a ProjectName,
+) -> impl Future<Output = Result<Vec<UserId>, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: IWorkItemRepository<B> + Sync,
+{
+    async move {
+        repository
+            .list_assignees(tx, project)
+            .await
+            .on(work_items::TABLE)
+    }
+}
+
 /// `IBoardRepository::lock_with_columns` in `tx`: the boards and columns step of L3 for the
 /// board `id`, the board locked with `board` and its columns with `columns`.
 #[expect(

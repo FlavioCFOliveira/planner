@@ -11,7 +11,7 @@
 use planner_business_contracts::dto::{
     AuditEntryView, BoardCardView, BoardView, CallerContext, CommentView, FilterOptions, GanttRow,
     GanttView, ProjectContext, ProjectSwitcher, ReadableProject, ReleaseOption, ResultPage,
-    SprintOption, TagOptions, WorkItemDetail, WorkItemTree,
+    SprintOption, TagOptions, WorkItemDetail, WorkItemTree, WorkItemView,
 };
 use planner_domain::entities::{Board, ProjectSettings, Tag, WorkItem};
 use planner_domain::enums::{AuditAction, ProjectAuditEntity, Role, WorkItemKind};
@@ -38,10 +38,10 @@ pub struct Volume {
     pub project: ProjectContext,
     pub options: FilterOptions,
     /// 200 Work Items.
-    pub work_items: ResultPage<WorkItem, WorkItemId>,
+    pub work_items: ResultPage<WorkItemView, WorkItemId>,
     pub wi_filters: WorkItemFilters,
     pub detail: WorkItemDetail,
-    pub children: ResultPage<WorkItem, WorkItemId>,
+    pub children: ResultPage<WorkItemView, WorkItemId>,
     /// 100 comments.
     pub comments: ResultPage<CommentView, CommentId>,
     pub tags: TagOptions,
@@ -112,6 +112,7 @@ impl Volume {
             items: (1..=50)
                 .map(|i| BoardCardView {
                     item: work_item(i),
+                    assignee: None,
                     tags: vec![tags[usize::try_from(i % 4).expect("index")].clone()],
                 })
                 .collect(),
@@ -146,14 +147,18 @@ impl Volume {
                         name: name200(&format!("1.{i}.0")),
                     })
                     .collect(),
+                assignees: Vec::new(),
             },
             work_items: ResultPage {
-                items: (1..=200).map(work_item).collect(),
+                items: (1..=200)
+                    .map(|i| crate::common::view(work_item(i)))
+                    .collect(),
                 next: Some(wid(200)),
             },
             wi_filters: WorkItemFilters::default(),
             detail: WorkItemDetail {
                 item: work_item(1),
+                assignee: None,
                 tags: tags.clone(),
                 blocked_by: vec![wid(7)],
                 blocks: Vec::new(),
@@ -162,7 +167,9 @@ impl Volume {
                 can_block: false,
             },
             children: ResultPage {
-                items: (2..=11).map(work_item).collect(),
+                items: (2..=11)
+                    .map(|i| crate::common::view(work_item(i)))
+                    .collect(),
                 next: None,
             },
             settings: ProjectSettings {

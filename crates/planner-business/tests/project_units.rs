@@ -88,6 +88,7 @@ impl Proj {
                 &CardPageInput {
                     sprint: None,
                     release: None,
+                    assignee: None,
                     after: None,
                     limit: Some(200),
                 },
@@ -112,6 +113,8 @@ impl Proj {
                     wiid: None,
                     sprint: None,
                     release: None,
+                    assignee: None,
+                    no_assignee: false,
                 },
                 &PageRequest {
                     after: None,
@@ -669,7 +672,10 @@ async fn fr_tag_006_tag_apply_remove_and_list_filters() {
         .await
         .expect("list");
     assert_eq!(
-        page.items.iter().map(|i| i.id.get()).collect::<Vec<_>>(),
+        page.items
+            .iter()
+            .map(|i| i.item.id.get())
+            .collect::<Vec<_>>(),
         vec![in_sprint]
     );
 }
@@ -1840,6 +1846,7 @@ async fn fr_view_006_017_sprints_and_releases_drawn_whatever_the_filters() {
                 &FilterInput {
                     sprint: Some(s1),
                     release: None,
+                    assignee: None,
                 },
             )
             .await
@@ -3420,5 +3427,484 @@ async fn constraint_safety_nets_carry_no_member_and_are_logged_at_error() {
         let errors = capture.errors();
         assert_eq!(errors.len(), 1, "{code}: {errors:?}");
         assert!(errors[0].text.contains(code.as_str()), "{:?}", errors[0]);
+    }
+}
+
+// =============================================================================================
+// Work Item assignee (work-items.md Assignee; FR-WI-027…038, FR-VIEW-034, FR-KBN-032,
+// FR-ACC-026; rmp #217, #221)
+// =============================================================================================
+
+mod assignee {
+    use planner_business_contracts::dto::{
+        AssigneeInput, FilterInput, MemberPatch, NewWorkItemInput, UserRef, WorkItemListInput,
+        WorkItemPatch,
+    };
+    use planner_business_contracts::error::{BusinessError, Code, ErrorExtension};
+    use planner_business_contracts::services::access::IAccessService as _;
+    use planner_business_contracts::services::boards::IBoardService as _;
+    use planner_business_contracts::services::views::IViewService as _;
+    use planner_business_contracts::services::work_items::IWorkItemService as _;
+    use planner_data::capabilities::{CentralScope, ICreateRepository};
+    use planner_domain::entities::{AuditChange, AuditValue, NewUser};
+    use planner_domain::enums::{AuditAction, ProjectAuditEntity, Role};
+    use planner_domain::ids::UserId;
+    use planner_domain::values::IdpSubject;
+
+    use crate::support::{Proj, assert_code, assert_role_refusal, assert_rule};
+
+    impl Proj {
+        /// The assignee `PATCH` of `wi` as `caller`: `Some` assigns, `None` unassigns.
+        async fn set_assignee(
+            &self,
+            caller: &planner_business_contracts::caller::Caller,
+            wi: u32,
+            user: Option<UserId>,
+        ) -> Result<planner_business_contracts::dto::WorkItemDetail, BusinessError> {
+            self.w
+                .work_items_unit()
+                .update_work_item(
+                    caller,
+                    self.name,
+                    wi,
+                    &WorkItemPatch {
+                        assignee: Some(user.map(UserId::get)),
+                        ..WorkItemPatch::default()
+                    },
+                )
+                .await
+        }
+
+        /// The assignee id of `wi`, read by the member.
+        async fn assignee_of(&self, wi: u32) -> Option<UserId> {
+            self.w
+                .work_items_unit()
+                .get_work_item(&self.member_c(), self.name, wi)
+                .await
+                .expect("get work item")
+                .assignee
+                .map(|a| a.id)
+        }
+
+        /// `(action, changes)` of the project log entries from `from` on.
+        async fn changes_since(&self, from: usize) -> Vec<(AuditAction, Option<Vec<AuditChange>>)> {
+            self.log().await[from..]
+                .iter()
+                .map(|e| (e.action(), e.changes().map(<[_]>::to_vec)))
+                .collect()
+        }
+
+        /// The Work Item ids of the list under `assignee`, read by the viewer.
+        async fn listed(&self, assignee: AssigneeInput) -> Result<Vec<u32>, BusinessError> {
+            self.w
+                .work_items_unit()
+                .list_work_items(
+                    &self.viewer_c(),
+                    self.name,
+                    &WorkItemListInput {
+                        assignee: Some(assignee),
+                        ..WorkItemListInput::default()
+                    },
+                )
+                .await
+                .map(|page| page.items.iter().map(|v| v.item.id.get()).collect())
+        }
+    }
+
+    /// The `assignee` change from `before` to `after` (FR-WI-036, FR-AUD-018).
+    fn change(before: Option<UserId>, after: Option<UserId>) -> Vec<AuditChange> {
+        let value = |v: Option<UserId>| v.map_or(AuditValue::Absent, |u| AuditValue::Id(u.get()));
+        vec![AuditChange::values("assignee", value(before), value(after))]
+    }
+
+    /// Asserts `WI_ASSIGNEE_INELIGIBLE`, FR-WI-030, with `user_id` `user`.
+    #[track_caller]
+    fn assert_ineligible<T: std::fmt::Debug>(result: Result<T, BusinessError>, user: u32) {
+        let error = assert_code(result, Code::WiAssigneeIneligible);
+        assert_eq!(error.requirement(), Some("FR-WI-030"), "{error}");
+        assert_eq!(
+            error.extension(),
+            Some(&ErrorExtension::UserId(user)),
+            "{error}"
+        );
+    }
+
+    /// Asserts `NOT_FOUND` with `requirement` and `user_id` `user`.
+    #[track_caller]
+    fn assert_no_user<T: std::fmt::Debug>(
+        result: Result<T, BusinessError>,
+        user: u32,
+        requirement: &str,
+    ) {
+        let error = assert_code(result, Code::NotFound);
+        assert_eq!(error.requirement(), Some(requirement), "{error}");
+        assert_eq!(
+            error.extension(),
+            Some(&ErrorExtension::UserId(user)),
+            "{error}"
+        );
+    }
+
+    /// A user profile with no name at all (shown as `User #<id>`, FR-IDN-031).
+    async fn nameless(p: &Proj, subject: &str) -> UserId {
+        let new = NewUser::from_idp(
+            IdpSubject::new(subject).expect("subject"),
+            None,
+            None,
+            false,
+        );
+        p.w.users
+            .create(None, &CentralScope, &new)
+            .await
+            .expect("create user")
+    }
+
+    /// FR-WI-027, FR-WI-028, FR-WI-034, FR-WI-036: assign, reassign and unassign each append
+    /// one `modify` entry listing `assignee` only; re-assigning the current eligible assignee
+    /// and unassigning a Work Item without assignee are accepted with no entry.
+    #[tokio::test]
+    async fn fr_wi_028_034_036_assign_reassign_unassign_and_no_ops() {
+        let p = Proj::new().await;
+        let wi = p.wi("task", "Assigned").await;
+        let from = p.log().await.len();
+        let member = Some(p.member);
+        let owner = Some(p.owner);
+        let detail = p
+            .set_assignee(&p.member_c(), wi, member)
+            .await
+            .expect("assign");
+        assert_eq!(
+            detail.assignee,
+            Some(UserRef {
+                id: p.member,
+                display: Some("member".to_owned()),
+            })
+        );
+        p.set_assignee(&p.member_c(), wi, owner)
+            .await
+            .expect("reassign");
+        p.set_assignee(&p.member_c(), wi, None)
+            .await
+            .expect("unassign");
+        assert_eq!(
+            p.changes_since(from).await,
+            [
+                (AuditAction::Modify, Some(change(None, member))),
+                (AuditAction::Modify, Some(change(member, owner))),
+                (AuditAction::Modify, Some(change(owner, None))),
+            ]
+        );
+        let from = p.log().await.len();
+        p.set_assignee(&p.member_c(), wi, None)
+            .await
+            .expect("unassign without assignee");
+        p.set_assignee(&p.member_c(), wi, member)
+            .await
+            .expect("assign");
+        let assigned = p.log().await.len();
+        let detail = p
+            .set_assignee(&p.owner_c(), wi, member)
+            .await
+            .expect("the current assignee again");
+        assert_eq!(detail.assignee.map(|a| a.id), member);
+        assert_eq!(
+            assigned,
+            from + 1,
+            "only the real assignment wrote an entry"
+        );
+        assert_eq!(p.log().await.len(), assigned, "no entry for the no-op");
+    }
+
+    /// FR-WI-029…032, FR-WI-038, FR-ACC-026: a `viewer` is refused for lack of permission
+    /// whatever the user designated; a `member` assigning a `viewer`, a non-member, an
+    /// administrator without a role or a deactivated user is refused `WI_ASSIGNEE_INELIGIBLE`,
+    /// and an id of no user `NOT_FOUND` (FR-WI-031); creation follows the same rules, with one
+    /// `create` entry and no `changes` when accepted, nothing created when refused.
+    #[tokio::test]
+    async fn fr_wi_029_to_032_038_refusals_precedence_and_creation() {
+        let p = Proj::new().await;
+        let gone = p.w.user("gone", false).await;
+        p.w.role(p.id, gone, Role::Member).await;
+        p.w.deactivate(gone).await;
+        let wi = p.wi("task", "Free").await;
+        let from = p.log().await.len();
+        for user in [p.member, p.viewer, p.outsider, p.admin, gone] {
+            assert_role_refusal(
+                p.set_assignee(&p.viewer_c(), wi, Some(user)).await,
+                Some(Role::Viewer),
+                Role::Member,
+            );
+        }
+        assert_role_refusal(
+            p.set_assignee(&p.viewer_c(), wi, None).await,
+            Some(Role::Viewer),
+            Role::Member,
+        );
+        for user in [p.viewer, p.outsider, p.admin, gone] {
+            assert_ineligible(
+                p.set_assignee(&p.member_c(), wi, Some(user)).await,
+                user.get(),
+            );
+        }
+        let ids = p.w.work_items_unit();
+        for user in [35, 0, 16_777_216] {
+            assert_no_user(
+                ids.update_work_item(
+                    &p.member_c(),
+                    p.name,
+                    wi,
+                    &WorkItemPatch {
+                        assignee: Some(Some(user)),
+                        ..WorkItemPatch::default()
+                    },
+                )
+                .await,
+                user,
+                "FR-WI-031",
+            );
+        }
+        assert_eq!(p.assignee_of(wi).await, None);
+        assert_eq!(p.log().await.len(), from, "no entry for a refusal");
+
+        // FR-WI-038: creation with an assignee.
+        let input = |user: u32| NewWorkItemInput {
+            kind: Some("task".to_owned()),
+            title: Some("T".to_owned()),
+            desc: Some("D".to_owned()),
+            assignee: Some(user),
+            ..NewWorkItemInput::default()
+        };
+        let before =
+            p.w.work_items_unit()
+                .list_work_items(&p.member_c(), p.name, &WorkItemListInput::default())
+                .await
+                .expect("list")
+                .items
+                .len();
+        assert_ineligible(
+            ids.create_work_item(&p.member_c(), p.name, &input(p.viewer.get()))
+                .await,
+            p.viewer.get(),
+        );
+        assert_no_user(
+            ids.create_work_item(&p.member_c(), p.name, &input(35))
+                .await,
+            35,
+            "FR-WI-031",
+        );
+        assert_role_refusal(
+            ids.create_work_item(&p.viewer_c(), p.name, &input(35))
+                .await,
+            Some(Role::Viewer),
+            Role::Member,
+        );
+        let after = ids
+            .list_work_items(&p.member_c(), p.name, &WorkItemListInput::default())
+            .await
+            .expect("list")
+            .items
+            .len();
+        assert_eq!(after, before, "nothing created");
+        assert_eq!(p.log().await.len(), from, "no entry");
+        let created = ids
+            .create_work_item(&p.member_c(), p.name, &input(p.owner.get()))
+            .await
+            .expect("create with an assignee");
+        assert_eq!(created.assignee.map(|a| a.id), Some(p.owner));
+        let entries = p.log().await;
+        assert_eq!(entries.len(), from + 1, "one entry");
+        let entry = entries.last().expect("entry");
+        assert_eq!(
+            (
+                entry.action(),
+                entry.entity(),
+                entry.entityid(),
+                entry.changes()
+            ),
+            (
+                AuditAction::Create,
+                ProjectAuditEntity::WorkItem,
+                created.item.id.get(),
+                None
+            )
+        );
+    }
+
+    /// FR-WI-033, FR-WI-034: the assignee stays when its role changes to `viewer` or it is
+    /// removed from the project; re-assigning it is then refused, unassigning allowed.
+    #[tokio::test]
+    async fn fr_wi_033_034_assignee_kept_after_role_loss() {
+        let p = Proj::new().await;
+        let ana = p.w.user("ana", false).await;
+        let bea = p.w.user("bea", false).await;
+        p.w.role(p.id, ana, Role::Member).await;
+        p.w.role(p.id, bea, Role::Member).await;
+        let first = p
+            .wi_with("task", "A", |i| i.assignee = Some(ana.get()))
+            .await;
+        let second = p
+            .wi_with("task", "B", |i| i.assignee = Some(bea.get()))
+            .await;
+        let access = p.w.access();
+        access
+            .update_member(
+                &p.owner_c(),
+                p.name,
+                ana.get(),
+                &MemberPatch {
+                    role: Some("viewer".to_owned()),
+                },
+            )
+            .await
+            .expect("demote");
+        access
+            .remove_member(&p.owner_c(), p.name, bea.get())
+            .await
+            .expect("remove");
+        assert_eq!(p.assignee_of(first).await, Some(ana));
+        assert_eq!(p.assignee_of(second).await, Some(bea));
+        for (wi, user) in [(first, ana), (second, bea)] {
+            assert_ineligible(
+                p.set_assignee(&p.member_c(), wi, Some(user)).await,
+                user.get(),
+            );
+            assert_eq!(p.assignee_of(wi).await, Some(user));
+            p.set_assignee(&p.member_c(), wi, None)
+                .await
+                .expect("unassign");
+            assert_eq!(p.assignee_of(wi).await, None);
+        }
+    }
+
+    /// FR-VIEW-034, FR-KBN-032, FR-WI-030: the assignee filter of the list and the board (a
+    /// former member included, an id of no user refused FR-VIEW-034); the filter options list
+    /// every assignee, former members included, and the assignee options only the `owner` and
+    /// `member` holders, both by name to display ignoring case, a nameless user as
+    /// `User #<id>`.
+    #[tokio::test]
+    async fn fr_view_034_fr_kbn_032_filters_and_options() {
+        let p = Proj::new().await;
+        let zed = p.w.user("Zed", false).await;
+        let ana = p.w.user("ana", false).await;
+        let anon = nameless(&p, "sub-anon").await;
+        for user in [zed, ana, anon] {
+            p.w.role(p.id, user, Role::Member).await;
+        }
+        let z = p
+            .wi_with("task", "Z", |i| i.assignee = Some(zed.get()))
+            .await;
+        let a = p
+            .wi_with("task", "A", |i| i.assignee = Some(ana.get()))
+            .await;
+        let n = p
+            .wi_with("task", "N", |i| i.assignee = Some(anon.get()))
+            .await;
+        let free = p.wi("task", "Free").await;
+        p.w.access()
+            .remove_member(&p.owner_c(), p.name, zed.get())
+            .await
+            .expect("remove");
+
+        assert_eq!(
+            p.listed(AssigneeInput::User(zed.get())).await.expect("zed"),
+            [z]
+        );
+        assert_eq!(
+            p.listed(AssigneeInput::User(ana.get())).await.expect("ana"),
+            [a]
+        );
+        assert_eq!(
+            p.listed(AssigneeInput::Unassigned).await.expect("none"),
+            [free]
+        );
+        assert_no_user(p.listed(AssigneeInput::User(35)).await, 35, "FR-VIEW-034");
+        // A user without any Work Item is no refusal: an empty list.
+        assert!(
+            p.listed(AssigneeInput::User(p.owner.get()))
+                .await
+                .expect("owner")
+                .is_empty(),
+            "a user without Work Items lists nothing"
+        );
+
+        let board = p.board("B", Vec::new()).await;
+        let read =
+            p.w.boards_unit()
+                .get_board(
+                    &p.viewer_c(),
+                    p.name,
+                    board.id.get(),
+                    &FilterInput {
+                        assignee: Some(AssigneeInput::User(anon.get())),
+                        ..FilterInput::default()
+                    },
+                )
+                .await
+                .expect("board");
+        let cards: Vec<(u32, Option<UserRef>)> = read
+            .columns
+            .iter()
+            .flat_map(|c| &c.cards.items)
+            .map(|c| (c.item.id.get(), c.assignee.clone()))
+            .collect();
+        assert_eq!(
+            cards,
+            [(
+                n,
+                Some(UserRef {
+                    id: anon,
+                    display: None
+                })
+            )]
+        );
+        assert_rule(
+            p.w.boards_unit()
+                .get_board(
+                    &p.viewer_c(),
+                    p.name,
+                    board.id.get(),
+                    &FilterInput {
+                        assignee: Some(AssigneeInput::User(35)),
+                        ..FilterInput::default()
+                    },
+                )
+                .await,
+            Code::NotFound,
+            "FR-VIEW-034",
+        );
+
+        // Filter options: ana, User #<anon>, Zed (former member) — lower-case order.
+        let options =
+            p.w.views()
+                .filter_options(&p.viewer_c(), p.name)
+                .await
+                .expect("filter options");
+        let mut want = [
+            (ana, "ana".to_owned()),
+            (anon, format!("user #{}", anon.get())),
+            (zed, "zed".to_owned()),
+        ];
+        want.sort_by(|x, y| x.1.cmp(&y.1));
+        assert_eq!(
+            options.assignees.iter().map(|u| u.id).collect::<Vec<_>>(),
+            want.iter().map(|w| w.0).collect::<Vec<_>>()
+        );
+        // Assignee options: the owner and member holders only (no viewer, no former member).
+        let assignable =
+            p.w.views()
+                .assignee_options(&p.viewer_c(), p.name)
+                .await
+                .expect("assignee options");
+        let mut want = [
+            (p.owner, "owner".to_owned()),
+            (p.member, "member".to_owned()),
+            (ana, "ana".to_owned()),
+            (anon, format!("user #{}", anon.get())),
+        ];
+        want.sort_by(|x, y| x.1.cmp(&y.1));
+        assert_eq!(
+            assignable.members.iter().map(|u| u.id).collect::<Vec<_>>(),
+            want.iter().map(|w| w.0).collect::<Vec<_>>()
+        );
     }
 }

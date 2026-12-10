@@ -77,6 +77,7 @@ fn new_item(
         None,
         sprint,
         release,
+        None,
     )
 }
 
@@ -87,6 +88,7 @@ fn stored(kind: WorkItemKind) -> WorkItem {
         kind,
         Title::new("Title").unwrap(),
         LongText::new("Description").unwrap(),
+        None,
         None,
         None,
         None,
@@ -113,6 +115,7 @@ fn fr_wi_003_fr_wi_006_new_work_item_keeps_its_fields_and_is_open() {
         Some(dt(9)),
         Some(SprintId::new(3)),
         Some(ReleaseId::new(4)),
+        None,
     )
     .unwrap();
     assert_eq!(item.kind(), WorkItemKind::Task);
@@ -138,6 +141,7 @@ fn fr_wi_014_new_work_item_does_not_validate_date_order() {
         None,
         Some(date(20)),
         Some(date(1)),
+        None,
         None,
         None,
         None,
@@ -244,6 +248,7 @@ fn la8_work_item_restore_keeps_every_field() {
         Some(dt(10)),
         Some(SprintId::new(6)),
         Some(ReleaseId::new(7)),
+        None,
     );
     assert_eq!(item.id, wi(5));
     assert_eq!(item.kind(), WorkItemKind::Task);

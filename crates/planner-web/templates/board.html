@@ -43,6 +43,19 @@
 </select>
 </div>
 <div class="col-sm-auto">
+<label class="form-label" for="board-filter-assignee">Assignee</label>
+<select class="form-select" id="board-filter-assignee" name="assignee">
+<option value="">Any</option>
+<option value="none"{% if crate::templates::assignee::is_unassigned(filters.assignee) +%} selected{% endif %}>No assignee</option>
+{%- for u in options.assignees %}
+<option value="{{ u.id.get() }}"{% if crate::templates::assignee::is_user(filters.assignee, u.id) +%} selected{% endif %}>{% if let Some(name) = u.display %}{{ name }}{% else %}User #{{ u.id.get() }}{% endif %}</option>
+{%- endfor %}
+{%- if let Some(id) = crate::templates::assignee::absent(filters.assignee, options.assignees.as_slice()) %}
+<option value="{{ id }}" selected>User #{{ id }}</option>
+{%- endif %}
+</select>
+</div>
+<div class="col-sm-auto">
 <button type="submit" class="btn">{% call m::icon("filter", "") %}{% endcall %}Filter</button>
 </div>
 </div>

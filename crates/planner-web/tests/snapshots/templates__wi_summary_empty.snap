@@ -17,6 +17,7 @@ expression: "html::normalise(&out)"
 <div class="datagrid-item"><div class="datagrid-title">Started</div><div class="datagrid-content"></div></div>
 <div class="datagrid-item"><div class="datagrid-title">Closed</div><div class="datagrid-content"><span class="badge bg-green-lt">open</span></div></div>
 <div class="datagrid-item"><div class="datagrid-title">Sprint</div><div class="datagrid-content"><span class="text-secondary">none</span></div></div>
+<div class="datagrid-item"><div class="datagrid-title">Assignee</div><div class="datagrid-content"><span class="text-secondary">No assignee</span></div></div>
 <div class="datagrid-item"><div class="datagrid-title">Release</div><div class="datagrid-content"><span class="text-secondary">none</span></div></div>
 </div>
 <div class="datagrid mt-3">

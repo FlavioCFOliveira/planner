@@ -107,6 +107,12 @@ expression: "html::normalise(&out)"
 <option value="">Any</option></select>
 </div>
 <div class="col-sm-auto">
+<label class="form-label" for="wi-filter-assignee">Assignee</label>
+<select class="form-select" id="wi-filter-assignee" name="assignee">
+<option value="">Any</option>
+<option value="none">No assignee</option></select>
+</div>
+<div class="col-sm-auto">
 <label class="form-label" for="wi-filter-parent">Parent</label>
 <input type="text" class="form-control" id="wi-filter-parent" name="parent" inputmode="numeric" value="">
 </div>
@@ -117,7 +123,7 @@ expression: "html::normalise(&out)"
 </form><div class="card">
 <div class="table-responsive">
 <table class="table table-vcenter card-table">
-<thead><tr><th>Id</th><th>Kind</th><th>Title</th><th>Parent</th><th>Sprint</th><th>Release</th><th>Planned start</th><th>Planned end</th><th>State</th><th>Closed</th></tr></thead>
+<thead><tr><th>Id</th><th>Kind</th><th>Title</th><th>Parent</th><th>Sprint</th><th>Release</th><th>Assignee</th><th>Planned start</th><th>Planned end</th><th>State</th><th>Closed</th></tr></thead>
 <tbody id="wi-rows"></tbody>
 </table>
 </div>

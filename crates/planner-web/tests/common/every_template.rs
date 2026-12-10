@@ -59,7 +59,7 @@ macro_rules! every_template {
                 filters: w.wi_filters,
             };
             wi_rows, true => |w| t::work_items::WorkItemRows { project: &w.project, page: &w.work_items, filters: w.wi_filters };
-            wi_row, true => |w| t::work_items::WorkItemRow { project: &w.project, item: &w.work_item };
+            wi_row, true => |w| t::work_items::WorkItemRow { project: &w.project, item: &w.work_item_view };
             wi_detail, true => |w| t::work_items::WorkItemDetailPage {
                 caller: &w.caller,
                 project: &w.project,
@@ -73,6 +73,13 @@ macro_rules! every_template {
                 project: &w.project,
                 item: w.edited.as_ref(),
                 options: &w.options,
+                assignees: if w.edited.is_none() { Some(&w.assignee_options) } else { None },
+                csrf_token: $crate::common::CSRF,
+            };
+            wi_assign_form, true => |w| t::work_items::WorkItemAssignForm {
+                project: &w.project,
+                detail: &w.detail,
+                options: &w.assignee_options,
                 csrf_token: $crate::common::CSRF,
             };
             wi_tags, false => |w| t::work_items::WorkItemTags {

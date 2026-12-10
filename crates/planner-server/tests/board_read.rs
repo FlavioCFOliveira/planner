@@ -1,6 +1,7 @@
 //! The board read is set-based (testing.md › Integration tests, Board pages; business-outputs.md
 //! › Board read, card page read; rmp #127, fix #207): a board of 3 columns × 50 cards, each card
-//! with tags, is read with a statement count independent of the number of cards, on one pool
+//! with tags and one of 2 assignees (rmp #217, FR-KBN-033), is read with a statement count
+//! independent of the number of cards (2 per page plus 1 per distinct assignee), on one pool
 //! connection, and its output equals the per-card reads it replaced.
 //!
 //! The probe is MariaDB's general query log (`log_output = TABLE`): every statement of the
@@ -26,12 +27,14 @@ mod support;
 
 use std::collections::BTreeSet;
 
-use planner_business_contracts::dto::{BoardView, FilterInput, NewBoardInput, NewTagInput};
+use planner_business_contracts::dto::{
+    BoardView, FilterInput, NewBoardInput, NewTagInput, NewWorkItemInput,
+};
 use planner_business_contracts::services::boards::IBoardService;
 use planner_business_contracts::services::registry::IServices;
 use planner_business_contracts::services::tags::ITagService;
 use planner_business_contracts::services::work_items::IWorkItemService;
-use rules_support::{Env, PROJECT};
+use rules_support::{Env, PROJECT, new_wi};
 
 /// The statements the runtime account ran while `read` ran: (`thread_id`, `command_type`), in
 /// log order.
@@ -119,11 +122,26 @@ async fn tag(env: &Env, name: &str) -> u16 {
 }
 
 /// Adds one card to each of the three columns: an open Work Item with `label` only, one with
-/// `doing` and `label`, and a closed one with `label`.
+/// `doing` and `label` assigned to the member, and a closed one with `label`; the other two
+/// assigned to the owner (2 distinct assignees, FR-KBN-033).
 async fn add_cards(env: &Env, (doing, label): (u16, u16)) {
     let work_items = env.services().work_items();
     for state in 0..3 {
-        let id = env.wi("task", None).await;
+        let assignee = if state == 1 {
+            env.member.id
+        } else {
+            env.owner.id
+        };
+        let id = env
+            .create(
+                &env.member.caller,
+                &NewWorkItemInput {
+                    assignee: Some(assignee),
+                    ..new_wi("task", None)
+                },
+            )
+            .await
+            .expect("create an assigned task");
         work_items
             .apply_tag(&env.member.caller, PROJECT, id, label)
             .await
@@ -202,8 +220,9 @@ async fn nfr_perf_003_the_board_read_costs_the_same_statements_for_1_or_50_cards
         executes(&small),
         "the statement count does not grow with the card count: {large:?}"
     );
-    // Two statements per card page and a few for the board itself.
-    assert!(executes(&large) <= 12, "{large:?}");
+    // Two statements per card page, one per distinct assignee (2) and a few for the board
+    // itself.
+    assert!(executes(&large) <= 14, "{large:?}");
     assert_eq!(
         connections(&large).len(),
         1,
@@ -216,6 +235,8 @@ async fn nfr_perf_003_the_board_read_costs_the_same_statements_for_1_or_50_cards
         for card in &column.cards.items {
             let detail = env.get(card.item.id.get()).await;
             assert_eq!(card.item, detail.item);
+            assert!(card.assignee.is_some(), "every card is assigned");
+            assert_eq!(card.assignee, detail.assignee, "FR-KBN-033");
             let ids = |tags: &[planner_domain::entities::Tag]| {
                 tags.iter().map(|t| t.id).collect::<Vec<_>>()
             };

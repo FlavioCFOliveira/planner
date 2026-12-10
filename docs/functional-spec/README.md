@@ -11,7 +11,7 @@ related: []
 
 This folder is the single source of truth for what planner does: its requirements, business rules, actors, use cases and vocabulary. It states *what* the system does, not *how* it is built. Technical design, architecture decisions and code are out of scope.
 
-The specification was bootstrapped on 2026-11-23 from the functional description then held in the repository's `README.md` and `CLAUDE.md`. Every requirement here traces either to that description or to a decision the user made in answer to the open questions raised during and after the bootstrap (decisions of 2026-11-23 and later, the latest dated 2026-12-09). Remaining gaps are recorded in [open-questions.md](open-questions.md), not resolved.
+The specification was bootstrapped on 2026-11-23 from the functional description then held in the repository's `README.md` and `CLAUDE.md`. Every requirement here traces either to that description or to a decision the user made in answer to the open questions raised during and after the bootstrap (decisions of 2026-11-23 and later, the latest dated 2026-12-09, which added the Work Item assignee). Remaining gaps are recorded in [open-questions.md](open-questions.md), not resolved.
 
 ## Index
 
@@ -21,14 +21,14 @@ The specification was bootstrapped on 2026-11-23 from the functional description
 | [glossary.md](glossary.md) | Definitions of every domain term used in the specification. |
 | [actors-and-roles.md](actors-and-roles.md) | Actors, per-project roles and the platform administrator. |
 | [users-and-identity.md](users-and-identity.md) | OIDC delegation and the planner user profile. |
-| [work-items.md](work-items.md) | Work Item types, base data structure, hierarchy and Issue blocking. |
+| [work-items.md](work-items.md) | Work Item types, base data structure, hierarchy, assignee and Issue blocking. |
 | [closing-rules.md](closing-rules.md) | When a Work Item may be closed, and what closing and reopening do. |
 | [tags.md](tags.md) | Simple and scoped tags, their fields and uniqueness rules. |
 | [comments.md](comments.md) | The per-project work log: comment fields and comment types. |
 | [sprints.md](sprints.md) | Sprints: fields, states, Work Item assignment and bulk assignment, closing rule. |
 | [releases.md](releases.md) | Releases: fields, Work Item assignment and bulk assignment, release rule. |
-| [project-views.md](project-views.md) | Work Item list and Gantt chart views, Sprint and Release filters, the parent, kind, title and state filters of the WEB API and the CLI, and the project Overview page with the Work Item tree. |
-| [kanban-boards.md](kanban-boards.md) | Boards, columns, the board list and card-move semantics. |
+| [project-views.md](project-views.md) | Work Item list and Gantt chart views, Sprint and Release filters, the parent, kind, title and state filters of the WEB API and the CLI, the assignee filter of the list and the Kanban boards, and the project Overview page with the Work Item tree. |
+| [kanban-boards.md](kanban-boards.md) | Boards, columns, their filters, the board list and card-move semantics. |
 | [audit-log.md](audit-log.md) | Project and platform audit logs, and the change details of their `modify` entries. |
 | [cli.md](cli.md) | The AI-agent-oriented command-line interface: its machine-readable command description, failure output, tag and user arguments, and help content. |
 | [cli-authentication.md](cli-authentication.md) | CLI login through the WEBSITE, user-wide login tokens with access and refresh credentials, setup tokens for automation, status, logout and revocation, and the `DEVICE-ID`. |

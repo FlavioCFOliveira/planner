@@ -33,6 +33,7 @@ REST over HTTPS (NFR-ARCH-003), JSON, under `/api/v1`. It serves the CLI and oth
 | W17 | The three membership operations accept the user as a user `id` or an `email` in the same place: the member `user` of the `POST` body (JSON number or string) and the path segment `{user}` (digits only, or anything else). The server resolves the `email` after the permission check ([Member designation](#member-designation)). | FR-CLI-018…020. One designator per operation keeps the current body member and path; the `id` form is unchanged, so existing clients keep working. A separate `email` member would need a second path form for `PATCH` and `DELETE`. | Server-side resolution: coordinator, 2026-12-08, reported as the user's decision. Shape: P, 2026-12-08 |
 | W18 | A refusal because of the caller's project role is 403 `FORBIDDEN`, requirement FR-ACC-024, with `caller_role` and `required_role`, also when the caller holds no role in an existing active project; only a project that does not exist or is not active is 404 `NOT_FOUND` ([Status mapping](#status-mapping)). | FR-ACC-024; OQ-117 rejected reporting the project as not found. Reverses the rule that a project the caller cannot read is indistinguishable from a missing one: an authenticated caller can now learn that a project name exists. | FR-ACC-024: U, 2026-12-09. Members: coordinator, 2026-12-09 |
 | W19 | A card move whose given `from` does not hold the card is 400 `VALIDATION_FAILED`, one `errors` entry `NOT_IN_COLUMN` on `from` with `work_items` ([Card move](#card-move)), as a reorder that names a card outside the column. | FR-KBN-031 names the card and the condition; one code for "a named card is not in the named column". Reverses the 404 `NOT_FOUND` of 2026-12-02. | FR-KBN-031: U, 2026-12-09. Code and member: P, 2026-12-09 (member name: coordinator) |
+| W20 | A Work Item's `assignee` is a member of the Work Item resource: output `{"id", "display"}` or `null`; input in the `POST` body (create) and the `PATCH` body (assign: user `id` or `email`; unassign: `null`), with no dedicated endpoint. The list and board reads filter by `assignee` (user `id` or `email`) or `no_assignee=true` ([Work Item assignee](#work-item-assignee)). | FR-WI-027…038, FR-VIEW-034, FR-KBN-032. The `PATCH` already sets and clears single-valued references (`parent`, `sprint`, `release`: omitted unchanged, `null` clears), and FR-WI-029 gives assignment the permission of a modification; a dedicated endpoint would duplicate the response, the audit path and the locking of the `PATCH`. The `email` form serves the CLI arguments of FR-CLI-018 and is resolved by the server, as W17, because the permission check precedes the resolution (FR-WI-032) and the filter may name a user no longer in the project (FR-VIEW-034), whom no read open to every role can resolve. "No assignee" is a separate parameter because any value of `assignee` that is not digits is an `email` (FR-CLI-018). | P, rmp #217 |
 | W15 | The date-times of FR-PLT-009 (`starteddt`, `closeddt`, audit `createddt`) are returned as `YYYY-MM-DDTHH:MM:SS.sssZ`, always three fractional digits; every other date-time keeps whole seconds ([Representation](#representation)). | FR-PLT-009, FR-WI-026, FR-AUD-020; RFC 3339 `time-secfrac` [S39 §5.6]. A fixed width makes the text order equal the time order. | P (rmp #206) |
 
 ## Authentication
@@ -52,7 +53,7 @@ Every request carries `X-Device-Id` and, except `POST /api/v1/oauth/token`, `Aut
 | Colour | Input `#RRGGBB` in either case; output upper case. | U |
 | Absent optional value | `null`, never `""` (FR-PLT-006). | B |
 | Update | `PATCH`: an omitted member is unchanged; `null` clears an optional member. Text is trimmed before validation (FR-PLT-006). System fields (`id`, `closeddt`, `author`, `createddt`, `editeddt`) are refused as input (FR-WI-013, FR-CMT-011). | B |
-| Users | A user is designated by the user `id` (`users.id`, FR-IDN-025, FR-IDN-026): member `user`, comment `author`, audit `user`, search results. One input exception: the membership operations also take an `email` (W17, [Member designation](#member-designation)); every output designates the user by `id`. Wherever a user appears, the body gives `id` and `display` (FR-IDN-021); `display` is `null` when the user has neither `displayname` nor `name`, with no text substituted (FR-IDN-031). The IdP subject (`idp_subject`) is never returned by any `/api/v1` resource (FR-IDN-027). | U |
+| Users | A user is designated by the user `id` (`users.id`, FR-IDN-025, FR-IDN-026): member `user`, comment `author`, Work Item `assignee`, audit `user`, search results. Input exceptions: the membership operations (W17, [Member designation](#member-designation)) and the Work Item `assignee` and assignee filter (W20, [Work Item assignee](#work-item-assignee)) also take an `email`; every output designates the user by `id`. Wherever a user appears, the body gives `id` and `display` (FR-IDN-021); `display` is `null` when the user has neither `displayname` nor `name`, with no text substituted (FR-IDN-031). The IdP subject (`idp_subject`) is never returned by any `/api/v1` resource (FR-IDN-027). | U |
 
 ## Pagination
 
@@ -84,7 +85,7 @@ Cards are ordered by `(position, work_item_id)` (FR-KBN-015), not by id. (U)
 - `GET /projects/{p}/boards/{id}` returns the board's columns, each with its first page of cards and its `next`.
 - `GET /projects/{p}/boards/{id}/columns/{column_id}/cards?after=<wiid>&limit=N` returns the following page. The server reads the card `(column_id, after)` to obtain its `(position, work_item_id)` and returns the cards after it in that order (`ix_board_cards_order`). `limit` follows [Pagination](#pagination).
 - If the card named by `after` is no longer in the column, the request is refused with 409 `BOARD_CURSOR_STALE` (B); the client restarts from the first page.
-- Sprint and Release filters apply to every page.
+- Sprint, Release and assignee filters apply to every page, `open` and `closed` included (FR-KBN-032).
 - `PUT /projects/{p}/boards/{id}/columns/{column_id}/order` names any subset of the column's cards in their new relative order (`/api/v1` member `wiids`, an array of `wiid`s; absent is the empty array; WEBSITE: [Request bodies](#website-routes)): the named cards take, in that order, the places in the column's order that those same cards occupied, and every other card keeps its place in the column's order. The column's positions are then renumbered `1…n` in the column's order, so the stored position of a card not named can change ([database-schema.md](database-schema.md#project-database-planner_project), `board_cards.position` growth). A card not in the column, or a card named twice, refuses the whole request with 400 `VALIDATION_FAILED` (FR-KBN-025): one `errors` entry `{"field": "wiid", "code": "NOT_IN_COLUMN", "requirement": "FR-KBN-025", "work_items": […]}` listing every named `wiid` not in the column, and one entry `{"field": "wiid", "code": "REPEATED", "requirement": "FR-KBN-025", "duplicates": […]}` listing every card of the column named more than once; each array ascending, without repeats; a `wiid` outside the column is listed in `work_items` only ([Errors](#errors); P, 2026-12-09). The rule is the same for `/api/v1` and the WEBSITE. (U, 2026-12-01; renumbering: U, 2026-12-02)
 - `POST /projects/{p}/boards/{id}/moves` MAY name a position in the target column (FR-KBN-026) with two optional members, given together or not at all, the same for `/api/v1` (JSON) and the WEBSITE (form fields):
 
@@ -136,7 +137,7 @@ Problem members: `type` omitted (it then means `about:blank` [S38 §3.1]), `titl
 | `assigned_items` | `SPR_HAS_ITEMS`, `REL_HAS_ITEMS` | Array of the ids of every Work Item assigned to the Sprint or Release, open and closed, ascending, as read under the S locks of the check | FR-SPR-021, FR-REL-016 |
 | `current_role` | `ACC_ALREADY_MEMBER` | String: the role the user already holds in the project, `owner`, `member` or `viewer`, as read under the S lock of the check | FR-ACC-025 |
 | `caller_role`, `required_role` | `FORBIDDEN` with requirement FR-ACC-024 | `caller_role`: the caller's role in the project, `viewer`, `member` or `owner`, or `null` when the caller holds none. `required_role`: the least role, in the order `viewer`, `member`, `owner`, that permits the operation on the object ([Role refusals](#role-refusals)). Absent from a `FORBIDDEN` without that requirement | FR-ACC-024 |
-| `user_id` | `NOT_FOUND` with requirement FR-ACC-023 | Integer: the user `id` given, which designates no user ([Member designation](#member-designation)) | FR-ACC-023 |
+| `user_id` | `NOT_FOUND` with requirement FR-ACC-023, FR-WI-031 or FR-VIEW-034; `WI_ASSIGNEE_INELIGIBLE` | Integer: the user `id` given, which designates no user ([Member designation](#member-designation), [Work Item assignee](#work-item-assignee)), or, on `WI_ASSIGNEE_INELIGIBLE`, the user who may not be assigned (P, rmp #217) | FR-ACC-023, FR-WI-030, FR-WI-031, FR-VIEW-034 |
 
 The `CLS_*` extension members are the same when a card move raises the code (FR-KBN-013, FR-KBN-014). (Members of 2026-12-09: names, coordinator; content, P. `current_role`: name, coordinator, for the user's decision FR-ACC-025.)
 
@@ -170,6 +171,7 @@ A WEBSITE write's form field that the presentation layer parses as a number (P6)
 | `POST /projects/{p}/workitems`, `PATCH /projects/{p}/workitems/{id}` | `parent` | `parent` | FR-WI-015 |
 | same | `sprint` | `sprint` | FR-SPR-010 |
 | same | `release` | `release` | FR-REL-006 |
+| same | `assignee` | `assignee` | FR-WI-028 |
 | `POST /projects/{p}/members` | `user` | `user` | FR-ACC-009 |
 | `POST /admin/projects` | `owner` (repeated) | `owners` | FR-ACC-015 |
 | `POST /projects/{p}/boards`, `PATCH /projects/{p}/boards/{id}` | `tag` (repeated) | `tags` | FR-KBN-003 |
@@ -198,6 +200,7 @@ A `BusinessError` takes the status this table gives its `code`, otherwise the st
 | Token request not received over HTTPS | 403 | `HTTPS_REQUIRED` |
 | Project absent or not active, or entity absent | 404 | `NOT_FOUND`. An existing active project where the caller holds no role is 403 `FORBIDDEN` (W18). |
 | Membership operation naming a user `id` of no user, after the permission check (FR-ACC-023, [Member designation](#member-designation)) | 404 | `NOT_FOUND`, requirement FR-ACC-023, `user_id`, `detail` "No user has user id <id>." |
+| Assignment or creation naming an assignee `id` of no user, after the permission check (FR-WI-031); assignee filter naming one (FR-VIEW-034) ([Work Item assignee](#work-item-assignee)) | 404 | `NOT_FOUND`, requirement FR-WI-031 or FR-VIEW-034, `user_id`, `detail` "No user has user id <id>." (P, rmp #217) |
 | Photo of an existing user who has no photo, or whose photo file is absent (FR-IDN-032; [architecture.md](architecture.md#user-photo-storage)) | 404 | `IDN_NO_PHOTO`, requirement FR-IDN-032, `detail` "The user has no photo.", raised by the business layer (LA13, LA23). A user who does not exist stays `NOT_FOUND`. |
 | Business-rule refusal ([below](#business-rule-codes)) | 409 | rule code |
 | Duplicate key 1062 [S26] | 409 | code of the unique index or, for a primary key (`PRIMARY`), of the table's primary key ([below](#business-rule-codes); [layered-architecture.md](layered-architecture.md#errors)), else `DUPLICATE` |
@@ -234,6 +237,7 @@ A `BusinessError` takes the status this table gives its `code`, otherwise the st
 | FR-WI-017 (link already present) | `WI_LINK_EXISTS` | PK of `blockings` |
 | FR-WI-023 | `WI_BLOCKING_CYCLE` | service |
 | FR-WI-024 | `WI_DELETE_FROZEN`, with `closed_sprint`, `released_release` | service |
+| FR-WI-030 (assignee without the `owner` or `member` role, or deactivated) | `WI_ASSIGNEE_INELIGIBLE`, with `user_id` | service, under the locks of [data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#rule-enforcement) (P, rmp #217) |
 | FR-SPR-007 | `SPR_INVALID_TRANSITION` | service |
 | FR-SPR-008 | `SPR_ALREADY_ACTIVE`, with `active_sprint` | service, by a locking read through `uq_sprints_one_active` ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#rule-enforcement)); the constraint stays as safety net (P, 2026-12-09) |
 | FR-SPR-009 | `SPR_OPEN_ITEMS`, with `open_items` | service |
@@ -263,7 +267,7 @@ A `BusinessError` takes the status this table gives its `code`, otherwise the st
 | FR-ACC-014, FR-IDN-018 (deactivation of a last owner; U, 2026-12-02) | `ACC_LAST_OWNER` | service |
 | FR-ACC-016, FR-IDN-020 (removal of administrator status from, or deactivation of, the last active administrator) | `ACC_LAST_ADMIN` | service (U, 2026-12-02) |
 | FR-ACC-018, on `POST /admin/projects` owners only (FR-ACC-015) | `ACC_NO_PROFILE` | service. A membership operation (FR-ACC-009) naming a user `id` of no user is `NOT_FOUND`, FR-ACC-023 (P, 2026-12-09) |
-| FR-CLI-020 (an `email` that matches more than one active user) | `ACC_USER_AMBIGUOUS`, with `matching_users` | service ([Member designation](#member-designation)) (P, 2026-12-08) |
+| FR-CLI-020 (an `email` that matches more than one active user) | `ACC_USER_AMBIGUOUS`, with `matching_users` | service ([Member designation](#member-designation), [Work Item assignee](#work-item-assignee)) (P, 2026-12-08) |
 | FR-ACC-022 | `ACC_USER_DEACTIVATED` | service, under the S lock on the target user's row ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#rule-enforcement)) (U, 2026-12-02) |
 | FR-IDN-028 | `IDN_ALREADY_DEACTIVATED` | service (type check) |
 | FR-IDN-029 | `IDN_NOT_DEACTIVATED` | service (type check) |
@@ -308,13 +312,13 @@ Prefix `/api/v1`; `{p}` = project name. Level: **R** = read, which every role gi
 | `/projects` | GET (projects where the token's user holds a role, by name, [Project listing](#project-listing)) | R | — | FR-PRJ-001, FR-PRJ-011 |
 | `/projects/{p}` | GET | R | — | FR-PRJ-010 |
 | `/projects/{p}` | PATCH (`desc`) | W | `owner` | FR-PRJ-010 |
-| `/projects/{p}/members` | GET | R | — | FR-ACC-001 |
+| `/projects/{p}/members` | GET: items `{"user": {"id", "display"}, "email", "role"}`, `email` `null` when absent | R | — | FR-ACC-001, FR-ACC-027 |
 | `/projects/{p}/members` | POST (`user`: user `id` or `email`, W17; `role`) | W | `owner` | FR-ACC-009, FR-ACC-018, FR-CLI-018…020 |
 | `/projects/{p}/members/{user}` | PATCH (`role`), DELETE; `{user}`: user `id` or `email` (W17) | W | `owner` | FR-ACC-009, FR-ACC-014, FR-CLI-018…020 |
-| `/projects/{p}/workitems` | GET (`sprint`, `release`, `parent`, `kind` repeatable, `title`, `state`, `after`, `limit`, `order`; [filters](#work-item-list-filters)) | R | — | FR-VIEW-002, FR-VIEW-006, FR-VIEW-028…033 |
-| `/projects/{p}/workitems` | POST | W | — | FR-WI-002…005 |
+| `/projects/{p}/workitems` | GET (`sprint`, `release`, `parent`, `kind` repeatable, `title`, `state`, `assignee`, `no_assignee`, `after`, `limit`, `order`; [filters](#work-item-list-filters)) | R | — | FR-VIEW-002, FR-VIEW-006, FR-VIEW-028…034 |
+| `/projects/{p}/workitems` | POST (optional `assignee`, W20) | W | — | FR-WI-002…005, FR-WI-038 |
 | `/projects/{p}/workitems/{id}` | GET | R | — | |
-| `/projects/{p}/workitems/{id}` | PATCH, DELETE | W | — | FR-WI-022, FR-WI-020 |
+| `/projects/{p}/workitems/{id}` | PATCH (`assignee` assigns or unassigns, W20), DELETE | W | — | FR-WI-022, FR-WI-020, FR-WI-028…036 |
 | `/projects/{p}/workitems/{id}/close`, `/reopen` | POST | W | — | FR-WI-007, FR-WI-008, closing rules |
 | `/projects/{p}/workitems/{id}/tags/{tag_id}` | PUT, DELETE | W | — | FR-TAG-005, FR-TAG-006 |
 | `/projects/{p}/workitems/{id}/blocks/{blocked_id}` | PUT, DELETE (`{id}` is the Issue) | W | — | FR-WI-009, FR-WI-017, FR-WI-023 |
@@ -334,8 +338,8 @@ Prefix `/api/v1`; `{p}` = project name. Level: **R** = read, which every role gi
 | `/projects/{p}/releases/{id}/assign`, `/unassign` | POST (`{"wiids": [<wiid>, …]}`; [Bulk assignment](#bulk-assignment)) | W | — | FR-REL-022…026 |
 | `/projects/{p}/boards` | GET: each board with its columns in board order, a tag column carrying its whole tag (W13) | R | — | FR-KBN-001, FR-KBN-027 |
 | `/projects/{p}/boards` | POST (`name`, `tags`; Board configuration below) | W | `owner` | FR-KBN-016 |
-| `/projects/{p}/boards/{id}` | GET (`sprint`, `release`): columns, each with its first page of cards | R | — | FR-KBN-004…006, FR-KBN-018 |
-| `/projects/{p}/boards/{id}/columns/{column_id}/cards` | GET (`sprint`, `release`, `after`, `limit`) | R | — | FR-KBN-015, [board column pages](#board-column-pages) |
+| `/projects/{p}/boards/{id}` | GET (`sprint`, `release`, `assignee`, `no_assignee`): columns, each with its first page of cards | R | — | FR-KBN-004…006, FR-KBN-018, FR-KBN-032, FR-KBN-033 |
+| `/projects/{p}/boards/{id}/columns/{column_id}/cards` | GET (`sprint`, `release`, `assignee`, `no_assignee`, `after`, `limit`) | R | — | FR-KBN-015, FR-KBN-032, [board column pages](#board-column-pages) |
 | `/projects/{p}/boards/{id}` | PATCH (`name`, `tags`; Board configuration below), DELETE | W | `owner` | FR-KBN-003, FR-KBN-016, FR-KBN-022, FR-KBN-023 |
 | `/projects/{p}/boards/{id}/moves` | POST (`wiid`, `to` column id; optional `from` column id, `anchor`, `place`; [Card move](#card-move)): 200 `WorkItemDetail` | W | — | UC-KBN-001, FR-KBN-026, FR-KBN-028…030 |
 | `/projects/{p}/boards/{id}/columns/{column_id}/order` | PUT (`{"wiids": [<wiid>, …]}`, [board column pages](#board-column-pages)) | W | — | FR-KBN-015 |
@@ -382,6 +386,55 @@ Steps of an operation (an `email` adds steps 2 and 3; FR-ACC-023 applies to both
 | WEBSITE | The mirrored WEBSITE routes take the user `id` only: form field `user` ([WEBSITE form numbers](#website-form-numbers)) and path `{user_id}`. The `email` exception covers CLI arguments (FR-IDN-026). |
 | Cost | Step 2 scans `users` ([Index coverage](#index-coverage)), as the user search does; owners only. |
 
+### Work Item assignee
+
+W20. FR-WI-027…038, FR-VIEW-034, FR-KBN-032, FR-KBN-033, FR-CLI-018…020, FR-PLT-010. (P, rmp #217)
+
+Output: every Work Item representation (`WorkItem`, hence `WorkItemDetail`, list items, cards, the `POST`, `PATCH`, close, reopen and card move responses) carries `assignee`: `{"id", "display"}` as in [Representation](#representation) Users, or `null` (FR-WI-037). The user is shown whatever their current role or state (FR-WI-033).
+
+Input:
+
+| Place | Absent | `null` | JSON number | JSON string | Other JSON type |
+|-------|--------|--------|-------------|-------------|-----------------|
+| `POST …/workitems` member `assignee` | no assignee | no assignee | user `id` | `email` | 400 `INVALID_REQUEST` |
+| `PATCH …/workitems/{id}` member `assignee` | unchanged | unassign | assign user `id` | assign `email` | 400 `INVALID_REQUEST` |
+
+A number that does not fit an unsigned 32-bit integer is 400 `INVALID_REQUEST`. A string empty after trimming (FR-PLT-006) is 400 `VALIDATION_FAILED`, field `assignee`, `MALFORMED`, requirement FR-CLI-018: it can be neither a user `id` nor any user's `email`. `planner-api-types` reuses the untagged `MemberUser` type (W17) for the member.
+
+Steps of a request that names a user (assign, or create with `assignee`):
+
+1. Field validation of the request (400), as today.
+2. Permission, level **W** (FR-WI-029). For an `email`, the plain-read check of W17 step 1 with level **W** and no role, before any resolution; for an `id`, the transaction's own check. A refused caller gets 404 `NOT_FOUND` (project) or 403 `FORBIDDEN` (FR-ACC-024) whatever the user designated, whether that user exists or may be assigned (FR-WI-032, FR-CLI-018).
+3. `email` only: resolution as W17 steps 2 and 3, outside the transaction: none → 404 `NOT_FOUND`, requirement FR-CLI-019; several → 409 `ACC_USER_AMBIGUOUS`, requirement FR-CLI-020, `matching_users`. Nothing changes.
+4. In the transaction, before any project row ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#rule-enforcement)): a user `id` with no `users` row, `0` and ids above the `users` id range included → 404 `NOT_FOUND`, requirement FR-WI-031, `user_id`, `detail` "No user has user id <id>."; a user without the `owner` or `member` role in the project, or deactivated, a platform administrator without a role included → 409 `WI_ASSIGNEE_INELIGIBLE`, requirement FR-WI-030, `user_id`, `detail` "Only a user who holds the owner or member role in this project can be assigned; user id <id> holds neither." Nothing is created or changed. Applied also when the user is the current assignee (FR-WI-034).
+5. The rest of the operation, with its own refusals.
+
+| Case | Outcome |
+|------|---------|
+| Assign the current assignee, who still holds `owner` or `member` | 200, nothing changes, no audit entry (FR-WI-034; the empty change capture, TOQ-052) |
+| Unassign a Work Item with no assignee | 200, nothing changes, no audit entry (FR-WI-034) |
+| Unassign | Never examines the assignee: no step 3 or 4 (FR-WI-034) |
+| Assignee changed | One `modify` `workitem` entry whose `changes` hold `{"field": "assignee", "before", "after"}`, user ids or `null` ([Audit entries](#audit-entries); FR-WI-036, FR-AUD-018), with any other field the same `PATCH` changed |
+| Create with `assignee` | One `create` entry, `changes` `null`; no `modify` entry (FR-WI-038, FR-AUD-017) |
+| Closed Work Item; Work Item in a closed Sprint or a released Release; any kind | Accepted: no freeze or state check applies to `assignee` (FR-WI-035) |
+
+Filter of `GET …/workitems`, `GET …/boards/{id}` and `GET …/boards/{id}/columns/{column_id}/cards` (FR-VIEW-034, FR-KBN-032):
+
+| Parameter | Rule | Refusal |
+|-----------|------|---------|
+| `assignee` | Only the digits `0`–`9`: a user `id`; any other value: an `email`, resolved as step 3 above after the read permission check. Keeps the Work Items whose `assignee_id` equals the user, whatever the user's current role or state (FR-WI-033). | Digits that do not fit an unsigned 32-bit integer: 400 `INVALID_REQUEST`. Empty after trimming: 400 `VALIDATION_FAILED`, field `assignee`, `MALFORMED`, requirement FR-CLI-018. A user `id` of no user (`0` and ids above the range included): 404 `NOT_FOUND`, requirement FR-VIEW-034, `user_id`, `detail` "No user has user id <id>." (OQ-121.a). `email` refusals as step 3. |
+| `no_assignee` | `true`: keeps the Work Items with `assignee_id` NULL. `false`: no filter. | Any other value, or `no_assignee=true` with `assignee`: 400 `INVALID_REQUEST`. |
+
+Combined with every other filter of the read by AND (FR-VIEW-033, FR-KBN-032). The Gantt read takes neither parameter (an unknown parameter, 400 `INVALID_REQUEST`): FR-VIEW-034 does not require it there.
+
+| Aspect | Rule |
+|--------|------|
+| Locks | Steps 2 and 3 for an `email` hold no lock, as W17; a change between step 3 and the transaction is caught by step 4. |
+| Display | The business layer reads the `users` row of each distinct assignee of the response once, by primary key, with plain reads after the permission check ([business-outputs.md](business-outputs.md#work-items-and-comments)). A set read in one statement is not used: central SQL is `query!` with a literal (DA3, [architecture.md](architecture.md#database-access)), which fixes the number of bound values, so it cannot carry a variable-length `IN` list, and `FIND_IN_SET` would scan `users`. |
+| Business contract | `IAccessService::resolve_member_email` becomes `resolve_user_email(caller, project, email, purpose)`: `purpose` `Membership` (level **W**, role `owner`, as today), `Assignment` (level **W**), `Filter` (level **R**); same resolution and refusals. The presentation layer resolves an `email` through it, then passes the user `id` to the operation, as it does for W17. |
+| WEBSITE | The WEBSITE takes the user `id` only ([WEBSITE routes](#website-routes), Assignee controls). `ACC_USER_AMBIGUOUS` and the `email` refusals are therefore `/api/v1`-only. |
+| Cost | An `email` scans `users` ([Index coverage](#index-coverage)), as W17. |
+
 ### Role refusals
 
 W18, FR-ACC-024. The business layer's permission check (`EffectivePermission::require`, `require_comment_change`) raises the refusal; a session administrator is never refused (BR-ACC-003); a token administrator is treated as the role held (FR-AUTH-046). (P, 2026-12-09)
@@ -407,9 +460,10 @@ W10. `GET /api/v1/projects/{p}/workitems`. The WEBSITE route keeps its parameter
 | `title` | Trimmed of `White_Space` characters (FR-PLT-006); empty after trimming: the filter is not applied. Otherwise keeps the Work Items whose `title` contains it, ignoring letter case, not diacritics: `title COLLATE utf8mb4_uca1400_nopad_as_ci LIKE ? ESCAPE '!'`, the parameter built as in [User search](#user-search) (`!`, `%`, `_` escaped with `!`). | none |
 | `state` | `open`: `closeddt IS NULL`; `closed`: `closeddt IS NOT NULL`. | Any other value: 400 `VALIDATION_FAILED`, field `state`, `MALFORMED`, requirement FR-VIEW-032 |
 | `sprint`, `release`, `parent` | Unchanged. | — |
+| `assignee`, `no_assignee` | [Work Item assignee](#work-item-assignee), Filter (FR-VIEW-034). | There |
 
 - Every given filter applies (FR-VIEW-033); pagination ([Pagination](#pagination)) runs over the filtered rows, by id.
-- A scalar parameter given twice (`title`, `state`, `sprint`, `release`, `parent`, `after`, `limit`, `order`) is 400 `INVALID_REQUEST`, as any parameter that does not parse.
+- A scalar parameter given twice (`title`, `state`, `sprint`, `release`, `parent`, `assignee`, `no_assignee`, `after`, `limit`, `order`) is 400 `INVALID_REQUEST`, as any parameter that does not parse.
 - Query parsing: `axum` `Query` does not take repeated keys; `axum_extra::extract::Query` (feature `query`, deserializer `serde_html_form`) collects them into a `Vec` [S154]. `planner-web` enables the `query` feature of its existing `axum-extra` 0.12.6 dependency; `serde_html_form` is `MIT` [S154], which O8 allows.
 - Collation: `utf8mb4_uca1400_nopad_as_ci` is accent-sensitive (`_as`) and case-insensitive (`_ci`) [S6]. A UCA `_ci` comparison may also equate other tertiary differences, such as full-width and normal-width letters, as D5's `_ai_ci` collation does [S22]; such equalities are accepted, as for Sprint, Release and board names (U, 2026-12-07, TOQ-053). That the collation matches the FR-VIEW-031 examples is **unverified** (TOQ-054).
 - Cost: a leading `%` prevents index use, so the title filter scans the rows the other filters select; at most 10,000 Work Items per project (NFR-PERF-005); lists have no latency target (NFR-PERF-004). No index added.
@@ -467,7 +521,7 @@ Fields per entity, in their order; *name only* marks the long-text fields of FR-
 
 | Log | `entity` | Fields |
 |-----|----------|--------|
-| project | `workitem` | `title`, `desc` (name only), `parent`, `planstart`, `planend`, `starteddt`, `closeddt`, `sprint`, `release`, `tags` (tag ids), `blocked_by`, `blocks` (Work Item ids), `board_column` |
+| project | `workitem` | `title`, `desc` (name only), `parent`, `planstart`, `planend`, `starteddt`, `closeddt`, `sprint`, `release`, `assignee` (user id; FR-WI-036; P, rmp #217), `tags` (tag ids), `blocked_by`, `blocks` (Work Item ids), `board_column` |
 | project | `comment` | `text` (name only), `editeddt` |
 | project | `tag` | `name`, `value`, `color`, `desc` (name only) |
 | project | `board` | `name`, `columns` (the ordered tag ids of the tag columns; `open` and `closed` are implicit), `card_order` |
@@ -574,13 +628,14 @@ Level and role: **R**, **W** and the roles as in the [resource map](#resource-ma
 | `/projects` | GET | page: the project list page, `ProjectSwitcher.projects` in their order, unpaged; "No projects" in place of the list when it is empty | S | FR-PRJ-011, FR-PRJ-012 |
 | `/projects/{p}` | GET / PATCH (`desc`) | page: the Overview, project with `desc` and the Work Item tree (`WorkItemTree`, [architecture.md](architecture.md#overview-work-item-tree)) / fragment | R / W `owner` | FR-PRJ-010, FR-VIEW-019…027 |
 | `/projects/{p}/edit` | GET | fragment: `desc` form | W `owner` | FR-PRJ-010 |
-| `/projects/{p}/members` | GET / POST (`user`, `role`) | page: members, add form, search / fragment: member row | R / W `owner` | FR-ACC-001, FR-ACC-009, FR-ACC-018 |
+| `/projects/{p}/members` | GET / POST (`user`, `role`) | page: members with user id, name to display, `email` and role, add form, search / fragment: member row | R / W `owner` | FR-ACC-001, FR-ACC-009, FR-ACC-018, FR-ACC-027 |
 | `/projects/{p}/members/{user_id}` | PATCH (`role`) / DELETE; `{user_id}` the user `id` only ([Member designation](#member-designation)) | fragment: member row / empty (U, 2026-12-01) | W `owner` | FR-ACC-009, FR-ACC-014 |
 | `/projects/{p}/user-search` | GET (`q`) | fragment: `UserSearchResult` | R `owner` | FR-ACC-019, FR-ACC-020 |
-| `/projects/{p}/workitems` | GET (`sprint`, `release`, `parent`, `after`, `limit`, `order`) / POST | page: list and filters / fragment: row | R / W | FR-VIEW-002, FR-VIEW-006, FR-WI-002…005 |
+| `/projects/{p}/workitems` | GET (`sprint`, `release`, `parent`, `assignee`, `after`, `limit`, `order`) / POST | page: list and filters / fragment: row | R / W | FR-VIEW-002, FR-VIEW-006, FR-VIEW-034, FR-WI-002…005, FR-WI-038 |
 | `/projects/{p}/workitems/new` | GET | fragment: create form | W | FR-WI-002…005 |
 | `/projects/{p}/workitems/{id}` | GET / PATCH, DELETE | page: `WorkItemDetail` with tags, links, children and comments / fragment | R / W | FR-WI-020, FR-WI-022 |
 | `/projects/{p}/workitems/{id}/edit` | GET | fragment: edit form | W | FR-WI-022 |
+| `/projects/{p}/workitems/{id}/assign` | GET | fragment: assignee form ([Assignee controls](#website-routes)) | W | FR-WI-028, FR-WI-029 |
 | `/projects/{p}/workitems/{id}/close`, `/reopen` | POST | fragment: Work Item | W | FR-WI-007, FR-WI-008 |
 | `/projects/{p}/workitems/{id}/tags/{tag_id}` | PUT, DELETE | fragment: the Work Item's tags | W | FR-TAG-005, FR-TAG-006 |
 | `/projects/{p}/workitems/{id}/blocks/{blocked_id}` | PUT, DELETE (`shown`) | fragment: the blocking links of the Work Item named by `shown` ([below](#website-routes)) | W | FR-WI-009, FR-WI-017, FR-WI-023 |
@@ -604,9 +659,9 @@ Level and role: **R**, **W** and the roles as in the [resource map](#resource-ma
 | `/projects/{p}/releases/{id}/release` | POST (`releaseddt`) | fragment: Release | W | FR-REL-004, FR-REL-005, FR-REL-013 |
 | `/projects/{p}/boards` | GET / POST | page: `ResultPage<BoardSummary, BoardId>` with "Load more" / fragment | R / W `owner` | FR-KBN-001, FR-KBN-016 |
 | `/projects/{p}/boards/new` | GET | fragment: create form (name, ordered tags) | W `owner` | FR-KBN-016, FR-KBN-022 |
-| `/projects/{p}/boards/{id}` | GET (`sprint`, `release`) / PATCH, DELETE | page: `BoardView` / fragment | R / W `owner` | FR-KBN-002…006, FR-KBN-018, FR-KBN-023 |
+| `/projects/{p}/boards/{id}` | GET (`sprint`, `release`, `assignee`) / PATCH, DELETE | page: `BoardView` / fragment | R / W `owner` | FR-KBN-002…006, FR-KBN-018, FR-KBN-023, FR-KBN-032, FR-KBN-033 |
 | `/projects/{p}/boards/{id}/edit` | GET | fragment: board configuration form | W `owner` | FR-KBN-003, FR-KBN-016, FR-KBN-023 |
-| `/projects/{p}/boards/{id}/columns/{column_id}/cards` | GET (`sprint`, `release`, `after`, `limit`) | fragment: next card page | R | FR-KBN-015, [Board column pages](#board-column-pages) |
+| `/projects/{p}/boards/{id}/columns/{column_id}/cards` | GET (`sprint`, `release`, `assignee`, `after`, `limit`) | fragment: next card page | R | FR-KBN-015, FR-KBN-032, [Board column pages](#board-column-pages) |
 | `/projects/{p}/boards/{id}/moves` | POST (`wiid`, `from`, `to`; optional `anchor`, `place`) | 204: FR-KBN-028 binds the WEB API and the CLI only; `planner.js` always sends `from` | W | UC-KBN-001, FR-KBN-026 |
 | `/projects/{p}/boards/{id}/columns/{column_id}/order` | PUT (repeated `wiid`, in the new order) | 204 | W | FR-KBN-015 |
 | `/projects/{p}/gantt` | GET (`sprint`, `release`) | page: `GanttView` | R | FR-VIEW-003…018 |
@@ -646,6 +701,20 @@ Tag colour: the tag create and edit forms edit `color` (FR-TAG-002, FR-TAG-013) 
 The well carries no `alpha` and no `colorspace` attribute, so it submits `#` and six lower-case hexadecimal digits [S111], which FR-TAG-013 accepts and FR-TAG-015 compares case-insensitively. Choosing a colour while "No colour" is checked saves no colour.
 
 Start date-time on the Work Item edit form (FR-WI-026, FR-PLT-008; U, 2026-12-07, TOQ-050): the form carries, besides the `starteddt` control (seconds, [architecture.md](architecture.md#date-times-and-audit-changes)), a hidden field `starteddt_stored` holding the stored value in the W15 form (`YYYY-MM-DDTHH:MM:SS.sssZ`), empty when the Work Item has none. The presentation layer (P6) maps the pair before calling the business layer, with no script: when `starteddt_stored` is non-empty and the submitted `starteddt` equals it truncated to the second, it sends `starteddt_stored` as the value, so the milliseconds stay and the change capture finds no change (FR-AUD-017); otherwise it sends the submitted value. `starteddt_stored` is not a member of the business input and is ignored on create forms. A `starteddt_stored` that does not parse in the W15 form is refused with 400 `INVALID_REQUEST`, without calling the business layer.
+
+Assignee controls (FR-WI-028, FR-WI-029, FR-WI-033, FR-WI-037, FR-WI-038, FR-VIEW-002, FR-VIEW-034, FR-KBN-032, FR-KBN-033; P, rmp #217). The WEBSITE designates users by `id` only (FR-IDN-026); a user is rendered by the macro `user` (name to display, else `User #<id>`, LA32), no assignee as "No assignee".
+
+| Place | Template | Control |
+|-------|----------|---------|
+| Work Item page | `fragments/wi_summary.html` | A datagrid item "Assignee". With `can_write`, an "Assign" button loads `GET …/workitems/{id}/assign` into the summary card. |
+| Assignee form | `fragments/wi_assign_form.html` (new) | `<select name="assignee">`: first "No assignee" (`value=""`), then `AssigneeOptions` ([business-outputs.md](business-outputs.md#sprints-and-releases)) with `value` = user `id`. A current assignee absent from the options (no longer `owner` or `member`, or deactivated) is one more option, selected, labelled with " (not assignable)": submitting it unchanged is refused under FR-WI-030 (FR-WI-034). Otherwise the current assignee, or "No assignee", is selected. Submits `PATCH …/workitems/{id}` with `assignee` only; empty = unassign (`null`), a number = assign. Response: the summary fragment, as the edit form. |
+| Create form | `fragments/wi_form.html`, create mode | The same select, "No assignee" selected; an empty value sends no `assignee`. The edit mode has no assignee control, so an edit leaves the assignee unchanged, including an ineligible one. |
+| Work Item list, children table | `wi_list.html`, `wi_detail.html`, macro `wi_row` | One column "Assignee" after "Release". |
+| Board card | `fragments/card.html` | The assignee, or "No assignee", below the title. |
+| Filters | `wi_list.html`, `board.html` | `<select name="assignee">`: "Any" (`value=""`, no filter), "No assignee" (`value="none"`), then `FilterOptions::assignees`, the assignees of the project's Work Items, former members included (U, 2026-12-09). A filtered user absent from them is one more option, selected, labelled `User #<id>`. The card-page and "Load more" URLs carry `assignee` as they carry `sprint` and `release`. |
+| Member list | `members.html`, `fragments/member_row.html` | One column "E-mail" (FR-ACC-027), empty when absent. |
+
+The WEBSITE `assignee` query parameter takes `""` (no filter), `none` (no assignee) or a user `id`; any other value is 400 `INVALID_REQUEST`, as a parameter that does not parse. `none` is unambiguous here because the WEBSITE takes no `email`; `/api/v1` uses `no_assignee` instead ([Work Item assignee](#work-item-assignee)). The assignee form and the create form send the form field `assignee` ([WEBSITE form numbers](#website-form-numbers)).
 
 Creating a blocking link: the form carries the URL template of `PUT /projects/{p}/workitems/{id}/blocks/{blocked_id}` in a `data-*` attribute; `planner.js` substitutes the typed Work Item id (as `{id}` when the Work Item shown is the blocked one, as `{blocked_id}` otherwise) and sends the `PUT` with the `X-CSRF-Token` header. The API path is kept. (U, 2026-12-01)
 
@@ -717,6 +786,11 @@ Checked against the DDL of [database-schema.md](database-schema.md) and the NFR-
 | Work Item list by Sprint / Release (FR-VIEW-006) | `ix_work_items_sprint (sprint_id, closeddt)`, `ix_work_items_release (release_id, closeddt)`, then sort by `id` | Adequate: one Sprint or Release holds a small subset of the 10,000 rows. Lists have no latency target (NFR-PERF-004). No index added. |
 | Children of a Work Item | `ix_work_items_parent` | Covered |
 | Work Item list by `kind`, `title`, `state` (FR-VIEW-030…032), alone or with the filters above | Primary key range, or the Sprint / Release / parent index; then a row filter. `state` uses the `closeddt` suffix of those indexes. | Adequate: at most 10,000 rows; lists have no latency target (NFR-PERF-004). No index added (P, rmp #206). |
+| Work Item list by assignee, named user or none (FR-VIEW-034), alone or with the filters above | `ix_work_items_assignee (assignee_id)`, then sort by `id`, or the access path of the other filters and a row filter | Adequate: lists have no latency target (NFR-PERF-004). That MariaDB 11.8 uses the index for `assignee_id IS NULL` is not confirmed in the MariaDB documentation (TOQ-055); at most 10,000 rows are scanned otherwise. (P, rmp #217) |
+| Board column cards by assignee (FR-KBN-032) | `ix_board_cards_order`, then a primary-key lookup into `work_items` per card, as the Sprint/Release filter | Covered |
+| Distinct assignees of a project (WEBSITE filter options) | `ix_work_items_assignee` | Covered |
+| Assignee eligibility (FR-WI-030) | PK of `users`; `uq_project_roles` | Covered |
+| Name to display of each distinct assignee of a response | PK of `users`, one read per distinct user | Covered |
 | Columns holding a card on one board (inferred source, FR-KBN-029) | `ix_board_cards_work_item (work_item_id)`, filtered by the board's column ids | Covered: one row per board column holding the Work Item |
 | Named Work Items of a bulk assignment | Primary key, one locking read per id | Covered |
 | Comments of a Work Item, by id | `ix_comments_work_item (work_item_id)` + `id` | Covered |
@@ -732,6 +806,6 @@ Checked against the DDL of [database-schema.md](database-schema.md) and the NFR-
 | Sessions of a user (deactivation) | `ix_sessions_user` | Covered (new with `sessions`) |
 | Expired sessions (hourly purge) | `ix_sessions_lastseen`, `ix_sessions_created`, one `DELETE` each | Covered (new) |
 | User search | Scan of `users` | Adequate ([above](#user-search)) |
-| Active users by `email` ([Member designation](#member-designation)) | Scan of `users`; no index on `email` | Adequate: as the user search (≥ 500 rows at NFR-PERF-001), owners only. No index added. |
+| Active users by `email` ([Member designation](#member-designation), [Work Item assignee](#work-item-assignee)) | Scan of `users`; no index on `email` | Adequate: as the user search (≥ 500 rows at NFR-PERF-001); owners only for membership, writers and readers of the project for the assignee. No index added. |
 
-No index was added to the project schema. The `DATETIME(3)` migration widens the keys that contain `closeddt` or `createddt` ([database-schema.md](database-schema.md#project-migration-2-ms_dates_audit_changes)).
+Project migration 3 adds `ix_work_items_assignee` ([database-schema.md](database-schema.md#project-migration-3-work_item_assignee)); no other index was added to the project schema. The `DATETIME(3)` migration widens the keys that contain `closeddt` or `createddt` ([database-schema.md](database-schema.md#project-migration-2-ms_dates_audit_changes)).

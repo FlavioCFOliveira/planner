@@ -65,6 +65,7 @@ fn filters<S: IServices>(
     Ok(BoardFilters {
         sprint: web.number("sprint", query.get("sprint"))?,
         release: web.number("release", query.get("release"))?,
+        assignee: web.assignee_filter(query.get("assignee"))?,
     })
 }
 
@@ -151,8 +152,8 @@ async fn new_form<S: IServices>(web: Web<S>, WebPath(p): WebPath<String>) -> Web
     ))
 }
 
-/// `GET /projects/{p}/boards/{id}` (`sprint`, `release`): the board page, each column with its
-/// first card page.
+/// `GET /projects/{p}/boards/{id}` (`sprint`, `release`, `assignee`): the board page, each
+/// column with its first card page (FR-KBN-018, FR-KBN-032).
 async fn board<S: IServices>(
     mut web: Web<S>,
     WebPath((p, id)): WebPath<(String, u16)>,
@@ -162,6 +163,7 @@ async fn board<S: IServices>(
     let filter = FilterInput {
         sprint: filters.sprint,
         release: filters.release,
+        assignee: filters.assignee,
     };
     let board = web
         .run(
@@ -266,6 +268,7 @@ async fn column_cards<S: IServices>(
     let input = CardPageInput {
         sprint: filters.sprint,
         release: filters.release,
+        assignee: filters.assignee,
         after: web.number("after", query.get("after"))?,
         limit: web.number("limit", query.get("limit"))?,
     };

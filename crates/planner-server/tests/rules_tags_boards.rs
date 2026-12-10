@@ -1229,6 +1229,7 @@ async fn fr_kbn_015_018_board_cursor_pages_and_filters() {
     let page = |after: Option<u32>, sprint: Option<u16>| CardPageInput {
         sprint,
         release: None,
+        assignee: None,
         after,
         limit: Some(2),
     };
@@ -1283,6 +1284,7 @@ async fn fr_kbn_015_018_board_cursor_pages_and_filters() {
     let filter = FilterInput {
         sprint: Some(sprint),
         release: None,
+        assignee: None,
     };
     let filtered = contents(&env, b, &filter).await;
     assert_eq!(filtered[1], (tag_column(doing), vec![ids[0], ids[3]]));

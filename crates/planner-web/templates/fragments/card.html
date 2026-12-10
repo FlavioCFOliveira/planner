@@ -4,6 +4,7 @@
 <div class="card-body">
 <div class="d-flex align-items-center gap-2 mb-1"><a href="/projects/{{ project.name.as_str() }}/workitems/{{ card.item.id.get() }}">#{{ card.item.id.get() }}</a> <span class="badge">{{ card.item.kind().as_db_str() }}</span></div>
 <h3 class="card-title mb-0">{{ card.item.title.as_str() }}</h3>
+<div class="text-secondary small mt-1 card-assignee">{% if let Some(a) = card.assignee %}{% call m::user(a) %}{% endcall %}{% else %}No assignee{% endif %}</div>
 {%- if !card.tags.is_empty() %}
 <div class="badges-list mt-2">{% for t in card.tags %}{% call m::tag(t) %}{% endcall %}{% endfor %}</div>
 {%- endif %}

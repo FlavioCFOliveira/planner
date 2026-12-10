@@ -1,7 +1,7 @@
 ---
 title: Project views
 status: draft
-last-reviewed: 2026-12-07
+last-reviewed: 2026-12-09
 related: [work-items.md, closing-rules.md, actors-and-roles.md, kanban-boards.md, sprints.md, releases.md, cli.md, multi-project.md]
 ---
 
@@ -9,14 +9,14 @@ related: [work-items.md, closing-rules.md, actors-and-roles.md, kanban-boards.md
 
 ## Overview
 
-The WEBSITE offers several ways of viewing a project. The CLI offers the same views for AI agents ([cli.md](cli.md)). Kanban boards are specified in [kanban-boards.md](kanban-boards.md).
+The WEBSITE offers several ways of viewing a project. The CLI offers the same views for AI agents ([cli.md](cli.md)). Kanban boards are specified in [kanban-boards.md](kanban-boards.md). The Work Item list and Kanban boards can also be filtered by assignee ([Assignee filter](#assignee-filter)).
 
 In addition, the WEBSITE offers each project an Overview page, the project's home page, which shows the Work Item tree: the open Work Items arranged by the hierarchy of [work-items.md](work-items.md#hierarchy), with the progress of their Tasks ([Overview page](#overview-page)). The WEBSITE home shows the Overview page of the user's current project, and the project switcher moves the user between projects ([multi-project.md](multi-project.md#project-list-current-project-and-switcher)).
 
 ## Functional Requirements
 
 - FR-VIEW-001: The WEBSITE SHALL offer three views of a project: the Work Item list, Kanban boards and the Gantt chart.
-- FR-VIEW-002: The Work Item list SHALL list the project's Work Items.
+- FR-VIEW-002: The Work Item list SHALL list the project's Work Items, showing the assignee of each, or that it has none (FR-WI-037).
 - FR-VIEW-003: The Gantt chart SHALL show a timeline of the project.
 - FR-VIEW-004: The Gantt chart SHALL show planning from each Work Item's `planstart` and `planend`. WHERE a Work Item has both `planstart` and `planend`, the Gantt chart SHALL show a planned bar for it; WHERE it lacks either date, the Gantt chart SHALL NOT show a planned bar for it (FR-VIEW-011).
 - FR-VIEW-011: WHERE a Work Item has exactly one of `planstart` and `planend`, the Gantt chart SHALL show a single-date marker for it on that date, and no planned bar.
@@ -43,7 +43,13 @@ The filters below were decided by the user on 2026-12-07, from friction F1 of th
 - FR-VIEW-030: WHERE the kind filter names one or more Work Item types (FR-WI-001), the Work Item list SHALL show only the Work Items whose `kind` is one of the named types. IF the kind filter names a value that is not a Work Item type, THEN the system SHALL refuse the request and SHALL name that value in the refusal.
 - FR-VIEW-031: WHERE the title filter gives a text, the Work Item list SHALL show only the Work Items whose `title` contains that text, compared without regard to letter case (for example, the text `password reset` matches the title `Password Reset form`). Differences in accents or other diacritics SHALL NOT be ignored by this comparison. The system SHALL remove the leading and trailing whitespace of the text (FR-PLT-006); a text that is empty after this removal SHALL be treated as absent, so that the title filter is not applied. Decided by the user on 2026-12-07 (OQ-114): ignoring diacritics as well, as the name-uniqueness rules do, and refusing a text of only whitespace, were considered and rejected.
 - FR-VIEW-032: WHERE the state filter is `open`, the Work Item list SHALL show only open Work Items (empty `closeddt`); WHERE it is `closed`, only closed Work Items (`closeddt` set). IF the state filter has any other value, THEN the system SHALL refuse the request.
-- FR-VIEW-033: WHERE several of the filters of FR-VIEW-006 and FR-VIEW-029 to FR-VIEW-032 are given together, the Work Item list SHALL show only the Work Items that satisfy every one of them.
+- FR-VIEW-033: WHERE several of the filters of FR-VIEW-006, FR-VIEW-029 to FR-VIEW-032 and FR-VIEW-034 are given together, the Work Item list SHALL show only the Work Items that satisfy every one of them.
+
+### Assignee filter
+
+Decided by the user on 2026-12-09 (sprint "Assign users to Work Items"). Unlike the filters of FR-VIEW-029 to FR-VIEW-032, the assignee filter is required of the WEBSITE as well.
+
+- FR-VIEW-034: The Work Item list and Kanban boards SHALL be filterable by assignee (FR-WI-027), through the WEBSITE, the WEB API and the CLI. The assignee filter is optional; when given, it names either one user, designated by the user `id` (FR-IDN-026), or no assignee. WHERE it names a user, the Work Item list SHALL show only the Work Items whose `assignee` is that user, including when that user no longer holds a role in the project or is deactivated (FR-WI-033). WHERE it names no assignee, the Work Item list SHALL show only the Work Items that have no `assignee`. IF the filter names a user `id` that is the user `id` of no user profile (FR-IDN-025), THEN the system SHALL refuse the request as not found, and the refusal SHALL state that no user has that user `id` and name the user `id` given (FR-PLT-010); the CLI SHALL report it as a not-found failure (FR-CLI-013). Decided by the user on 2026-12-09 (OQ-121.a); returning an empty result was considered and rejected. In the CLI, the argument of the filter SHALL accept the user `id` or the user's `email`, as FR-CLI-018 to FR-CLI-020 state (OQ-121.d). WHERE the assignee filter is given together with other filters of the Work Item list, the list SHALL show only the Work Items that satisfy every one of them (FR-VIEW-033). On Kanban boards the filter follows FR-KBN-032. The Gantt chart is not required to offer the assignee filter.
 
 ### Overview page
 
@@ -88,6 +94,11 @@ The filters below were decided by the user on 2026-12-07, from friction F1 of th
 - Given a project with any Work Items, when an AI agent lists Work Items with a title filter of only spaces, then the list is the same as with no title filter (FR-VIEW-031).
 - Given open Task #5 and closed Task #6, when an AI agent lists Work Items with the state filter `open`, then the list holds #5 and not #6; with the state filter `closed`, it holds #6 and not #5 (FR-VIEW-032).
 - Given Sprint `S1` holding open Task #7 titled `Reset email`, closed Task #8 titled `Reset email`, and open Defect #9 titled `Reset email`, and Sprint `S2` holding open Task #10 titled `Reset email`, when an AI agent lists Work Items with the Sprint filter `S1`, the kind filter `task`, the title filter `reset` and the state filter `open`, then the list holds #7 only (FR-VIEW-033).
+- Given Task #20 assigned to user `id` 7, Task #21 assigned to user `id` 8 and Task #22 with no assignee, when a user filters the Work Item list by the assignee user `id` 7, through the WEBSITE, the WEB API or the CLI, then the list holds #20 only; when the filter names no assignee, then the list holds #22 only (FR-VIEW-034).
+- Given Task #20 assigned to user `id` 7, who has since been removed from the project, when an AI agent filters the Work Item list by the assignee user `id` 7, then the list holds #20 (FR-VIEW-034).
+- Given a project and no user profile with user `id` 35, when an AI agent filters the Work Item list or a board by the assignee user `id` 35, then the request is refused as not found, the refusal states that no user has user `id` 35, and the CLI reports a not-found failure (FR-VIEW-034).
+- Given Task #20 assigned to an active user with user `id` 7 and `email` `Ana@Example.com`, when an AI agent filters the Work Item list through the CLI by the assignee `ana@example.com`, then the result is the same as with the assignee user `id` 7 (FR-VIEW-034, FR-CLI-018).
+- Given open Task #20 and closed Task #23, both assigned to user `id` 7, and open Task #24 with no assignee, when an AI agent lists Work Items with the assignee filter user `id` 7 and the state filter `open`, then the list holds #20 only; with the Sprint filter of a Sprint holding #23 and #24 and the assignee filter naming no assignee, then the list holds #24 only (FR-VIEW-033, FR-VIEW-034).
 - Given User Story #11 with open Task #12 titled `Write tests` and closed Task #13 titled `Write tests`, and open parentless Task #14 titled `Write tests`, when an AI agent lists Work Items with the parent filter #11 and the state filter `open`, then the list holds #12 only (FR-VIEW-029, FR-VIEW-033).
 - Given an open Epic #1 with an open Feature #2, which has an open User Story #3 with Tasks #4 (closed), #5 (open) and #6 (open), when the Overview page is shown, then the tree shows the root node `#1` expanded, the node `#2` below it, the node `#3` below `#2`, and the nodes `#5` and `#6` below `#3`, not `#4`; and the nodes `#1`, `#2` and `#3` each show progress `1/3` with a progress bar one third filled, while the nodes `#5` and `#6` show no progress.
 - Given the project of the previous scenario and no other Work Item, when the Overview page is shown, then the node `#2` and the node `#3` are collapsed and the user can expand and collapse each of them, and the tree shows no "No parent" group.
@@ -107,4 +118,4 @@ The filters below were decided by the user on 2026-12-07, from friction F1 of th
 
 ## Glossary References
 
-[Work Item](glossary.md#work-item-wi), [Overview page](glossary.md#overview-page), [Work Item tree](glossary.md#work-item-tree), [Descendant](glossary.md#descendant), [Child](glossary.md#child), [Open](glossary.md#open), [Closed](glossary.md#closed), [Kanban board](glossary.md#kanban-board), [Sprint](glossary.md#sprint), [Release](glossary.md#release).
+[Work Item](glossary.md#work-item-wi), [Overview page](glossary.md#overview-page), [Work Item tree](glossary.md#work-item-tree), [Descendant](glossary.md#descendant), [Child](glossary.md#child), [Open](glossary.md#open), [Closed](glossary.md#closed), [Kanban board](glossary.md#kanban-board), [Sprint](glossary.md#sprint), [Release](glossary.md#release), [Assignee](glossary.md#assignee).

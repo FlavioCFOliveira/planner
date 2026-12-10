@@ -17,7 +17,7 @@ use planner_domain::entities::{
     USER_STATES, User, WORK_ITEM_FIELDS, WorkItem,
 };
 use planner_domain::enums::Role;
-use planner_domain::ids::{BoardColumnId, BoardId, TagId, WorkItemId};
+use planner_domain::ids::{BoardColumnId, BoardId, TagId, UserId, WorkItemId};
 use planner_domain::time::{UtcDate, UtcDateTime, UtcDateTimeMs};
 use planner_domain::values::{Color, LongText, Name200, TagValue};
 
@@ -108,8 +108,8 @@ impl WorkItemChanges {
     }
 
     /// The Work Item's own fields: `title`, `desc` (name only), `parent`, `planstart`,
-    /// `planend`, `starteddt`, `closeddt`, `sprint`, `release`. `kind` never changes
-    /// (FR-WI-010).
+    /// `planend`, `starteddt`, `closeddt`, `sprint`, `release`, `assignee` (user id; FR-WI-036).
+    /// `kind` never changes (FR-WI-010).
     pub fn fields(mut self, before: &WorkItem, after: &WorkItem) -> Self {
         let out = &mut self.changes;
         value(
@@ -155,6 +155,13 @@ impl WorkItemChanges {
             "release",
             before.release().map(|r| u32::from(r.get())),
             after.release().map(|r| u32::from(r.get())),
+            id,
+        );
+        value(
+            out,
+            "assignee",
+            before.assignee().map(UserId::get),
+            after.assignee().map(UserId::get),
             id,
         );
         self
@@ -504,6 +511,7 @@ mod tests {
             Some(ms(250)),
             None,
             Some(SprintId::new(1)),
+            None,
             None,
         )
     }

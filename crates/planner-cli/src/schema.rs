@@ -522,7 +522,7 @@ const API_CODES: &[ApiCode] = &[
         "NOT_FOUND",
         404,
         None,
-        "The project does not exist or is not active, or the entity does not exist (a project where the caller holds no role is FORBIDDEN, not NOT_FOUND); for member add, set-role and remove: requirement FR-ACC-023 with user_id, no user has that user id; requirement FR-CLI-019, --user given as an e-mail address that no active user has (run planner member search); without requirement, the user is not a member of the project",
+        "The project does not exist or is not active, or the entity does not exist (a project where the caller holds no role is FORBIDDEN, not NOT_FOUND); for member add, set-role and remove: requirement FR-ACC-023 with user_id, no user has that user id; requirement FR-CLI-019, --user given as an e-mail address that no active user has (run planner member search); without requirement, the user is not a member of the project. For wi assign --user and wi create --assignee: requirement FR-WI-031 with user_id, no user has that user id; for the --assignee filter of wi list, board show and board cards: requirement FR-VIEW-034 with user_id; requirement FR-CLI-019 for an assignee given as an e-mail address that no active user has (run planner member list to list the members with their user ids)",
     ),
     api(
         "REQUEST_TIMEOUT",
@@ -662,6 +662,12 @@ const API_CODES: &[ApiCode] = &[
         409,
         Some("FR-WI-023"),
         "The blocking link would create a cycle of blocking links",
+    ),
+    api(
+        "WI_ASSIGNEE_INELIGIBLE",
+        409,
+        Some("FR-WI-030"),
+        "Only a user who holds the owner or member role in the project can be assigned; user_id is the user given, who is a viewer, not a member, deactivated or an administrator without a role; nothing changed; choose another user (planner member list shows the roles), or leave the Work Item unassigned",
     ),
     api(
         "WI_DELETE_FROZEN",
@@ -871,7 +877,7 @@ const API_CODES: &[ApiCode] = &[
         "ACC_USER_AMBIGUOUS",
         409,
         Some("FR-CLI-020"),
-        "--user is an e-mail address that more than one active user has (letter case ignored); matching_users lists their user ids, ascending; nothing changed; retry with one of the ids",
+        "--user or --assignee is an e-mail address that more than one active user has (letter case ignored); matching_users lists their user ids, ascending; nothing changed; retry with one of the ids",
     ),
     api(
         "IDN_NO_PHOTO",
@@ -1182,7 +1188,10 @@ fn kept_conventions(
                     .iter()
                     .any(|w| matches!(w.as_str(), "date" | "datetime" | "datetime_ms"))
             }
-            "users" => arguments().any(|a| a["name"] == "--user") || shapes.contains_key("User"),
+            "users" => {
+                arguments().any(|a| a["name"] == "--user" || a["name"] == "--assignee")
+                    || shapes.contains_key("User")
+            }
             "tags" => arguments().any(|a| a["type"] == "TAG"),
             "credentials" => credentials,
             _ => false,
@@ -1522,7 +1531,7 @@ fn conventions() -> Value {
         "patch": "on update commands an omitted option leaves the field unchanged; --clear-<field> sets it to null",
         "text_files": "--<field>-file <PATH> reads the text from a file; - reads stdin",
         "dates": "dates YYYY-MM-DD and date-times YYYY-MM-DDTHH:MM:SSZ, UTC; the Work Item starteddt and closeddt and the audit createddt are printed with milliseconds, YYYY-MM-DDTHH:MM:SS.sssZ (always 3 digits), and a DATETIME_MS argument takes the trailing Z and 0 to 3 fractional digits (YYYY-MM-DDTHH:MM:SS[.sss]Z)",
-        "users": "users are designated by their numeric user id, in output and in every argument, except --user of member add, member set-role and member remove, which takes a user id (digits only) or the user's e-mail address, compared ignoring letter case among active users: no match is NOT_FOUND (run planner member search to find the id), several are ACC_USER_AMBIGUOUS with matching_users",
+        "users": "users are designated by their numeric user id, in output and in every argument, except --user of member add, member set-role, member remove and wi assign, and --assignee of wi create, wi list, board show and board cards, which take a user id (digits only) or the user's e-mail address, compared ignoring letter case among active users: no match is NOT_FOUND (for a membership verb run planner member search to find the id; for an assignee run planner member list), several are ACC_USER_AMBIGUOUS with matching_users",
         "tags": "a tag argument (type TAG) takes the tag id (digits only) or its written form, name for a simple tag or name::value for a scoped tag, matched exactly; the CLI resolves a written form from the project's tag list before sending the command, and one that matches no tag fails with the local NOT_FOUND (exit 5), whose detail names planner tag list",
         "credentials": "log in once with planner auth login; the CLI refreshes its token by itself and never logs in on its own; PLANNER_TOKEN with PLANNER_DEVICE_ID supplies a setup token (planner auth setup-token), which takes precedence over the stored token; PLANNER_SERVER_URL overrides the configured server URL",
     })
@@ -1668,7 +1677,7 @@ fn shapes() -> Value {
         "User": { "id": "integer", "display": "string|null" },
         "ProjectItem": { "name": "string", "role": "owner|member|viewer|null" },
         "Project": { "name": "string", "desc": "string|null" },
-        "Member": { "user": "User", "role": "owner|member|viewer" },
+        "Member": { "user": "User", "email": "string|null", "role": "owner|member|viewer" },
         "UserSearchResult": { "items": "[User]", "more": "boolean" },
         "WorkItem": {
             "id": "integer",
@@ -1682,6 +1691,7 @@ fn shapes() -> Value {
             "closeddt": "datetime_ms|null (YYYY-MM-DDTHH:MM:SS.sssZ; null while open)",
             "sprint": "integer|null",
             "release": "integer|null",
+            "assignee": "User|null (null: no assignee; the user is shown whatever their current role or state)",
         },
         "WorkItemDetail": {
             "(WorkItem)": "every member of WorkItem",
@@ -2128,9 +2138,10 @@ mod tests {
         assert!(doc["conventions"]["tags"].is_string(), "wi tag takes a TAG");
         assert!(doc["conventions"]["patch"].is_string(), "wi update");
         assert!(doc["conventions"]["text_files"].is_string(), "--desc-file");
+        // `wi assign --user`, `--assignee` and the `assignee` of `WorkItem` (C23).
         assert!(
-            doc["conventions"]["users"].is_null(),
-            "no User shape, no --user"
+            doc["conventions"]["users"].is_string(),
+            "wi assign --user, --assignee, WorkItem.assignee"
         );
         for whole in ["name", "version", "exit_codes"] {
             assert_eq!(doc[whole], document()[whole], "{whole}");
@@ -2224,8 +2235,8 @@ mod tests {
         let err = select(Some("wi"), Some("nosuchverb")).expect_err("unknown subcommand");
         assert!(
             err.detail().contains(
-                "valid subcommands of wi: list, show, create, update, delete, close, reopen, \
-                 tag, untag, block, unblock"
+                "valid subcommands of wi: list, show, create, update, assign, unassign, \
+                 delete, close, reopen, tag, untag, block, unblock"
             ),
             "{}",
             err.detail()
@@ -2367,6 +2378,7 @@ mod tests {
         ("caller_role", "FORBIDDEN"),
         ("required_role", "FORBIDDEN"),
         ("user_id", "NOT_FOUND"),
+        ("user_id", "WI_ASSIGNEE_INELIGIBLE"),
     ];
 
     /// web-api.md Errors, W16: the extension members the schema names are exactly those the
