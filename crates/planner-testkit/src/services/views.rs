@@ -2,7 +2,8 @@
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    AssigneeOptions, FilterInput, FilterOptions, GanttView, TagOptions, WorkItemTree,
+    AppliedFilter, AssigneeOptions, FilterInput, FilterMode, FilterOptions, FilterSuggestions,
+    FilterView, GanttFilterInput, GanttView, TagOptions, WorkItemTree,
 };
 use planner_business_contracts::error::BusinessError;
 use planner_business_contracts::services::views::IViewService;
@@ -15,7 +16,7 @@ fake_service! {
         fn gantt(
             caller: &Caller => Caller,
             project: &str => String,
-            filter: &FilterInput => FilterInput,
+            filter: &GanttFilterInput => GanttFilterInput,
         ) -> GanttView;
         fn filter_options(caller: &Caller => Caller, project: &str => String) -> FilterOptions;
         fn assignee_options(
@@ -23,6 +24,21 @@ fake_service! {
             project: &str => String,
         ) -> AssigneeOptions;
         fn tag_options(caller: &Caller => Caller, project: &str => String) -> TagOptions;
+        fn resolve_filter(
+            caller: &Caller => Caller,
+            project: &str => String,
+            view: FilterView => FilterView,
+            filter: &FilterInput => FilterInput,
+            mode: FilterMode => FilterMode,
+        ) -> AppliedFilter;
+        fn filter_suggestions(
+            caller: &Caller => Caller,
+            project: &str => String,
+            view: FilterView => FilterView,
+            field: Option<&str> => Option<String>,
+            op: Option<&str> => Option<String>,
+            q: Option<&str> => Option<String>,
+        ) -> FilterSuggestions;
         fn work_item_tree(caller: &Caller => Caller, project: &str => String) -> WorkItemTree;
     }
 }

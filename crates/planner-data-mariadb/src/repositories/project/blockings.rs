@@ -262,4 +262,39 @@ impl IBlockingRepository<MariaDb> for BlockingRepository {
         .map_err(crate::error_map::map_error)?;
         Ok(found.is_some())
     }
+
+    async fn open_blocker_counts(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        blocked: &[WorkItemId],
+    ) -> Result<Vec<(WorkItemId, u32)>, DataError> {
+        if blocked.is_empty() {
+            return Ok(Vec::new());
+        }
+        for wiid in blocked {
+            validation::check(
+                &validation::project::BLOCKINGS,
+                "blocked_id",
+                Value::Unsigned(u64::from(wiid.get())),
+            )?;
+        }
+        let db = project_database(project);
+        let marks = super::work_items::marks(blocked.len());
+        // `ix_blockings_blocked` (blocked_id): one range per Work Item, then the blocker's
+        // primary key for its `closeddt`; every blocker is an Issue (FR-WI-009).
+        let mut statement = sqlx::query_as::<_, (u32, u64)>(AssertSqlSafe(format!(
+            "SELECT b.`blocked_id`, CAST(COUNT(*) AS UNSIGNED) FROM {db}.`blockings` AS b \
+             JOIN {db}.`work_items` AS w ON w.`id` = b.`blocker_id` \
+             WHERE b.`blocked_id` IN ({marks}) AND w.`closeddt` IS NULL \
+             GROUP BY b.`blocked_id` ORDER BY b.`blocked_id`"
+        )));
+        for wiid in blocked {
+            statement = statement.bind(wiid.get());
+        }
+        let rows = mapping::run!(statement, fetch_all, tx, self.pool)?;
+        rows.into_iter()
+            .map(|(wiid, count)| Ok((work_item_id(wiid)?, super::work_items::count(count)?)))
+            .collect()
+    }
 }

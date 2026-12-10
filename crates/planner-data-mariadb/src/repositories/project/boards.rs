@@ -52,7 +52,12 @@ fn entity(row: &base::Row, columns: &[columns::Row]) -> Result<Board, DataError>
         match (column.kind.as_str(), column.tag_id, column.position) {
             ("open", None, None) if open.is_none() => open = Some(id),
             ("closed", None, None) if closed.is_none() => closed = Some(id),
-            ("tag", Some(tag), Some(position)) => tags.push((id, TagId::new(tag), position)),
+            ("tag", Some(tag), Some(position)) => tags.push((
+                id,
+                TagId::new(tag),
+                position,
+                super::board_columns::wip_limit(column.wip_limit)?,
+            )),
             _ => {
                 return Err(mapping::inconsistent(
                     TABLE,
@@ -94,7 +99,7 @@ async fn columns_of_range(
     // `uq_board_columns_tag` (board_id, tag_id) serves the range.
     run!(
         sqlx::query_as::<_, columns::Row>(AssertSqlSafe(format!(
-            "SELECT t.`id`, t.`board_id`, t.`kind`, t.`tag_id`, t.`position` \
+            "SELECT t.`id`, t.`board_id`, t.`kind`, t.`tag_id`, t.`position`, t.`wip_limit` \
              FROM {db}.`board_columns` AS t WHERE t.`board_id` BETWEEN ? AND ? \
              ORDER BY t.`board_id` ASC, t.`id` ASC"
         )))

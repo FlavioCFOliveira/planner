@@ -290,6 +290,28 @@ impl Own<u32> for u32 {
     }
 }
 
+impl Own<Vec<u16>> for &[u16] {
+    fn own(self) -> Vec<u16> {
+        self.to_vec()
+    }
+}
+
+impl Own<planner_business_contracts::dto::FilterView>
+    for planner_business_contracts::dto::FilterView
+{
+    fn own(self) -> Self {
+        self
+    }
+}
+
+impl Own<planner_business_contracts::dto::FilterMode>
+    for planner_business_contracts::dto::FilterMode
+{
+    fn own(self) -> Self {
+        self
+    }
+}
+
 impl Own<planner_business_contracts::dto::UserEmailPurpose>
     for planner_business_contracts::dto::UserEmailPurpose
 {

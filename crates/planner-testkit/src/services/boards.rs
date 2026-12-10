@@ -2,8 +2,9 @@
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    BoardCardView, BoardPatch, BoardSummary, BoardView, CardMoveInput, CardPageInput,
-    ColumnOrderInput, FilterInput, NewBoardInput, PageInput, ResultPage, WorkItemDetail,
+    BoardCardView, BoardPatch, BoardReadInput, BoardSummary, BoardSwitcher, BoardView,
+    CardMoveInput, CardPageInput, ColumnOrderInput, ColumnPatch, FilterInput, NewBoardInput,
+    PageInput, RememberedBoard, ResultPage, WorkItemDetail,
 };
 use planner_business_contracts::error::BusinessError;
 use planner_business_contracts::services::boards::IBoardService;
@@ -28,7 +29,7 @@ fake_service! {
             caller: &Caller => Caller,
             project: &str => String,
             id: u16 => u16,
-            filter: &FilterInput => FilterInput,
+            input: &BoardReadInput => BoardReadInput,
         ) -> BoardView;
         fn board_configuration(
             caller: &Caller => Caller,
@@ -62,5 +63,24 @@ fake_service! {
             column_id: u16 => u16,
             input: &ColumnOrderInput => ColumnOrderInput,
         ) -> ();
+        fn set_wip_limit(
+            caller: &Caller => Caller,
+            project: &str => String,
+            id: u16 => u16,
+            column_id: u16 => u16,
+            patch: &ColumnPatch => ColumnPatch,
+        ) -> BoardSummary;
+        fn board_switcher(
+            caller: &Caller => Caller,
+            project: &str => String,
+            recent: &[u16] => Vec<u16>,
+            q: Option<&str> => Option<String>,
+        ) -> BoardSwitcher;
+        fn remembered_board(
+            caller: &Caller => Caller,
+            project: &str => String,
+            board: u16 => u16,
+            filter: &FilterInput => FilterInput,
+        ) -> Option<RememberedBoard>;
     }
 }

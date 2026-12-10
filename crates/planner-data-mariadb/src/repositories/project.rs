@@ -17,6 +17,7 @@ mod project_settings;
 mod releases;
 mod sprints;
 mod tags;
+pub(crate) mod work_item_query;
 mod work_item_tags;
 mod work_items;
 

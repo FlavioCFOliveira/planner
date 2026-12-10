@@ -149,6 +149,9 @@ pub fn entity_refusal(error: EntityError) -> BusinessError {
         EntityError::BoardColumnNotOnBoard(_) => {
             return not_found("The column is not on the board.");
         }
+        EntityError::BoardWipLimitNotSettable(_) => {
+            return invalid_field("wip_limit", FieldCode::NotSettable, "FR-KBN-036");
+        }
         other => return internal(&format!("unexpected entity refusal: {other}")),
     };
     let refusal = match error.requirement() {

@@ -11,14 +11,16 @@ use planner_data::capabilities::{
 };
 use planner_data::error::DataError;
 use planner_data::page::{LockMode, Page, PageRequest};
+use planner_data::query::WorkItemQuery;
 use planner_data::repositories::{BoardCardFilter, IBoardCardRepository};
 use planner_domain::entities::{BoardCard, BoardCardKey, WorkItem};
-use planner_domain::ids::{BoardColumnId, ReleaseId, SprintId, UserId, WorkItemId};
+use planner_domain::ids::{BoardColumnId, WorkItemId};
 use planner_domain::values::ProjectName;
 use sqlx::AssertSqlSafe;
 use sqlx::mysql::MySqlRow;
 
 use super::mapping::{self, Tx, run};
+use super::work_item_query::{self, bind_all};
 use super::work_items::{self, work_item_id};
 use crate::backend::MariaDb;
 use crate::pool::RuntimePool;
@@ -71,10 +73,6 @@ fn filter(filter: &BoardCardFilter) -> base::Filter {
     base::Filter {
         column: filter.column.map(BoardColumnId::get),
         wiid: filter.wiid.map(WorkItemId::get),
-        sprint: filter.sprint.map(SprintId::get),
-        release: filter.release.map(ReleaseId::get),
-        assignee: filter.assignee.map(UserId::get),
-        no_assignee: filter.no_assignee,
     }
 }
 
@@ -84,6 +82,15 @@ const fn row(card: &BoardCard) -> base::RowRef {
         work_item_id: card.wiid().get(),
         position: card.position(),
     }
+}
+
+/// Checks a column id parameter against `board_cards.column_id` (R7, LA19).
+fn check_column(column: BoardColumnId) -> Result<(), DataError> {
+    validation::check(
+        &validation::project::BOARD_CARDS,
+        "column_id",
+        Value::Unsigned(u64::from(column.get())),
+    )
 }
 
 /// The `InvalidInput` of a card position beyond `INT UNSIGNED` (LA19).
@@ -314,59 +321,55 @@ impl IBoardCardRepository<MariaDb> for BoardCardRepository {
         tx: Option<&mut Tx<'_>>,
         project: &ProjectName,
         column: BoardColumnId,
-        filter: &BoardCardFilter,
+        query: &WorkItemQuery,
         after: Option<WorkItemId>,
         limit: u16,
     ) -> Result<Page<(BoardCard, WorkItem), WorkItemId>, DataError> {
         validation::check_limit(&validation::project::BOARD_CARDS, limit)?;
+        check_column(column)?;
         let db = project_database(project);
-        let f = self::filter(filter);
+        let conditions = work_item_query::render(query, &db)?;
         // One statement per page (business-outputs.md Board read, card page read): the cards
         // in card order joined with their Work Items (one primary-key lookup each), under the
-        // conditions of `BoardCardFilter` as in the generated `list` (`_model.jinja`). The
-        // column names of `board_cards` and `work_items` do not collide, so one row decodes as
-        // both rows.
-        let select = "t.`column_id`, t.`work_item_id`, t.`position`, w.`id`, w.`kind`, \
-                      w.`title`, w.`description`, w.`parent_id`, w.`parent_kind`, w.`planstart`, \
-                      w.`planend`, w.`starteddt`, w.`closeddt`, w.`sprint_id`, w.`release_id`, \
-                      w.`assignee_id`";
-        let conditions = "(? IS NULL OR t.`column_id` = ?) \
-             AND (? IS NULL OR t.`work_item_id` = ?) \
-             AND (? IS NULL OR w.`sprint_id` = ?) \
-             AND (? IS NULL OR w.`release_id` = ?) \
-             AND (? IS NULL OR w.`assignee_id` = ?) \
-             AND (? = 0 OR w.`assignee_id` IS NULL)";
+        // Work Item query (layered-architecture.md Work Item query). The column names of
+        // `board_cards` and `work_items` do not collide, so one row decodes as both rows.
+        let select = format!(
+            "t.`column_id`, t.`work_item_id`, t.`position`, {}",
+            work_items::COLUMNS
+        );
         let rows = match after {
             None => {
-                let query = sqlx::query(AssertSqlSafe(format!(
+                let statement = sqlx::query(AssertSqlSafe(format!(
                     "SELECT {select} FROM {db}.`board_cards` AS t \
                      JOIN {db}.`work_items` AS w ON w.`id` = t.`work_item_id` \
-                     WHERE t.`column_id` = ? AND {conditions} \
-                     ORDER BY t.`position` ASC, t.`work_item_id` ASC LIMIT ?"
+                     WHERE t.`column_id` = ?{} \
+                     ORDER BY t.`position` ASC, t.`work_item_id` ASC LIMIT ?",
+                    conditions.sql
                 )))
                 .bind(column.get());
-                let query = bind_filter(query, &f).bind(limit);
-                run!(query, fetch_all, tx, self.pool)?
+                let statement = bind_all!(statement, &conditions.binds).bind(limit);
+                run!(statement, fetch_all, tx, self.pool)?
             }
             Some(wiid) => {
-                // The cursor card is the derived table `c`: a stale cursor (the card no longer
-                // in the column) gives no row at all, and an existing cursor with no following
-                // card gives one row of NULL card columns, so the page needs no second
-                // statement.
-                let query = sqlx::query(AssertSqlSafe(format!(
+                // The cursor card is the derived table `c`, looked up without the query
+                // (web-api.md Board column pages): a stale cursor (the card no longer in the
+                // column) gives no row at all, and an existing cursor with no following card
+                // gives one row of NULL card columns, so the page needs no second statement.
+                let statement = sqlx::query(AssertSqlSafe(format!(
                     "SELECT {select} FROM (SELECT b.`position` AS cp, b.`work_item_id` AS cw \
                        FROM {db}.`board_cards` AS b WHERE b.`column_id` = ? AND b.`work_item_id` = ?) AS c \
                      LEFT JOIN ({db}.`board_cards` AS t \
                        JOIN {db}.`work_items` AS w ON w.`id` = t.`work_item_id`) \
-                     ON t.`column_id` = ? AND {conditions} \
+                     ON t.`column_id` = ?{} \
                        AND (t.`position` > c.cp OR (t.`position` = c.cp AND t.`work_item_id` > c.cw)) \
-                     ORDER BY t.`position` ASC, t.`work_item_id` ASC LIMIT ?"
+                     ORDER BY t.`position` ASC, t.`work_item_id` ASC LIMIT ?",
+                    conditions.sql
                 )))
                 .bind(column.get())
                 .bind(wiid.get())
                 .bind(column.get());
-                let query = bind_filter(query, &f).bind(limit);
-                let rows = run!(query, fetch_all, tx, self.pool)?;
+                let statement = bind_all!(statement, &conditions.binds).bind(limit);
+                let rows = run!(statement, fetch_all, tx, self.pool)?;
                 if rows.is_empty() {
                     return Err(DataError::NotFound);
                 }
@@ -393,6 +396,45 @@ impl IBoardCardRepository<MariaDb> for BoardCardRepository {
             None
         };
         Ok(Page { items, next })
+    }
+
+    async fn count_by_column(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        columns: &[BoardColumnId],
+        query: Option<&WorkItemQuery>,
+    ) -> Result<Vec<(BoardColumnId, u32)>, DataError> {
+        if columns.is_empty() {
+            return Ok(Vec::new());
+        }
+        for column in columns {
+            check_column(*column)?;
+        }
+        let db = project_database(project);
+        let marks = work_items::marks(columns.len());
+        // `ix_board_cards_order` (column_id, …): one range per column; with a query, each card
+        // joined to its Work Item by primary key (web-api.md Index coverage).
+        let (join, conditions) = match query {
+            Some(query) => (
+                format!(" JOIN {db}.`work_items` AS w ON w.`id` = t.`work_item_id`"),
+                work_item_query::render(query, &db)?,
+            ),
+            None => (String::new(), work_item_query::Rendered::default()),
+        };
+        let mut statement = sqlx::query_as::<_, (u16, u64)>(AssertSqlSafe(format!(
+            "SELECT t.`column_id`, CAST(COUNT(*) AS UNSIGNED) FROM {db}.`board_cards` AS t{join} \
+             WHERE t.`column_id` IN ({marks}){} GROUP BY t.`column_id` ORDER BY t.`column_id`",
+            conditions.sql
+        )));
+        for column in columns {
+            statement = statement.bind(column.get());
+        }
+        let statement = bind_all!(statement, &conditions.binds);
+        let rows = run!(statement, fetch_all, tx, self.pool)?;
+        rows.into_iter()
+            .map(|(column, count)| Ok((BoardColumnId::new(column), work_items::count(count)?)))
+            .collect()
     }
 
     async fn lock_columns_of_work_item(
@@ -431,23 +473,4 @@ impl IBoardCardRepository<MariaDb> for BoardCardRepository {
             .map_err(crate::error_map::map_error)?;
         Ok(found.into_iter().map(BoardColumnId::new).collect())
     }
-}
-
-/// Binds the eleven parameters of the `BoardCardFilter` conditions of `page_after`, in order.
-fn bind_filter<'q>(
-    query: sqlx::query::Query<'q, sqlx::MySql, sqlx::mysql::MySqlArguments>,
-    f: &base::Filter,
-) -> sqlx::query::Query<'q, sqlx::MySql, sqlx::mysql::MySqlArguments> {
-    query
-        .bind(f.column)
-        .bind(f.column)
-        .bind(f.wiid)
-        .bind(f.wiid)
-        .bind(f.sprint)
-        .bind(f.sprint)
-        .bind(f.release)
-        .bind(f.release)
-        .bind(f.assignee)
-        .bind(f.assignee)
-        .bind(f.no_assignee)
 }

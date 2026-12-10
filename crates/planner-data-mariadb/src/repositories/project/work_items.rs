@@ -6,9 +6,10 @@ use planner_data::capabilities::{
     ICreateRepository, IDeleteRepository, IReadRepository, IRepository, IUpdateRepository,
 };
 use planner_data::error::DataError;
-use planner_data::page::{LockMode, Page, PageRequest};
+use planner_data::page::{LockMode, Order, Page, PageRequest};
+use planner_data::query::WorkItemQuery;
 use planner_data::repositories::{
-    IWorkItemRepository, WorkItemFilter, WorkItemOutline, WorkItemState,
+    ChildProgress, IWorkItemRepository, WorkItemFilter, WorkItemOutline,
 };
 use planner_domain::entities::{NewWorkItem, ParentRef, WorkItem};
 use planner_domain::enums::WorkItemKind;
@@ -18,6 +19,7 @@ use planner_domain::values::{LongText, ProjectName, Title};
 use sqlx::AssertSqlSafe;
 
 use super::mapping::{self, run};
+use super::work_item_query::{self, bind_all};
 use crate::backend::MariaDb;
 use crate::pool::RuntimePool;
 use crate::repositories::base::project::work_items as base;
@@ -118,43 +120,24 @@ const fn key(id: WorkItemId) -> base::Key {
     base::Key { id: id.get() }
 }
 
-/// The column forms of a [`WorkItemFilter`]: the kind literals comma-separated (for
-/// `FIND_IN_SET`; no literal holds a comma) and the title's `LIKE` pattern (web-api.md Work Item
-/// list filters).
-struct FilterParams {
-    kinds: Option<String>,
-    title: Option<String>,
+/// The generated conditions of a [`WorkItemFilter`] (R2).
+fn filter(filter: &WorkItemFilter) -> base::Filter {
+    base::Filter {
+        sprint: filter.sprint.map(SprintId::get),
+        release: filter.release.map(ReleaseId::get),
+        parent: filter.parent.map(WorkItemId::get),
+    }
 }
 
-impl FilterParams {
-    fn of(filter: &WorkItemFilter) -> Self {
-        let kinds = (!filter.kinds.is_empty()).then(|| {
-            filter
-                .kinds
-                .iter()
-                .map(|k| k.as_db_str())
-                .collect::<Vec<_>>()
-                .join(",")
-        });
-        Self {
-            kinds,
-            title: filter.title.as_deref().map(crate::like_pattern),
-        }
-    }
+/// The columns of a `work_items` row read through the alias `w`, in the order of `base::Row`
+/// (layered-architecture.md Work Item query).
+pub(super) const COLUMNS: &str = "w.`id`, w.`kind`, w.`title`, w.`description`, w.`parent_id`, \
+     w.`parent_kind`, w.`planstart`, w.`planend`, w.`starteddt`, w.`closeddt`, w.`sprint_id`, \
+     w.`release_id`, w.`assignee_id`";
 
-    fn base<'a>(&'a self, filter: &WorkItemFilter) -> base::Filter<'a> {
-        base::Filter {
-            sprint: filter.sprint.map(SprintId::get),
-            release: filter.release.map(ReleaseId::get),
-            parent: filter.parent.map(WorkItemId::get),
-            kinds: self.kinds.as_deref(),
-            title: self.title.as_deref(),
-            open_only: filter.state == Some(WorkItemState::Open),
-            closed_only: filter.state == Some(WorkItemState::Closed),
-            assignee: filter.assignee.map(UserId::get),
-            no_assignee: filter.no_assignee,
-        }
-    }
+/// `(?, ?, …)` of `count` marks.
+pub(super) fn marks(count: usize) -> String {
+    vec!["?"; count].join(", ")
 }
 
 fn row(item: &WorkItem) -> base::RowRef<'_> {
@@ -192,6 +175,11 @@ fn new_row(new: &NewWorkItem) -> base::NewRef<'_> {
         release_id: new.release().map(ReleaseId::get),
         assignee_id: new.assignee().map(UserId::get),
     }
+}
+
+/// A stored count, which a project's 10,000 Work Items (NFR-PERF-005) keep far below `u32`.
+pub(super) fn count(value: u64) -> Result<u32, DataError> {
+    u32::try_from(value).map_err(mapping::corrupt)
 }
 
 /// Checks a parameter of a specific method against its column (R7, LA19).
@@ -262,8 +250,7 @@ impl IReadRepository<MariaDb> for WorkItemRepository {
         page: &PageRequest<WorkItemId>,
     ) -> Result<Page<WorkItem, WorkItemId>, DataError> {
         let page = mapping::page_request(page, |id| key(*id));
-        let params = FilterParams::of(filter);
-        let rows = base::list(tx, &self.pool, scope, &params.base(filter), &page).await?;
+        let rows = base::list(tx, &self.pool, scope, &self::filter(filter), &page).await?;
         mapping::page(rows, |row| entity(&row), |k| work_item_id(k.id))
     }
 
@@ -287,8 +274,7 @@ impl IReadRepository<MariaDb> for WorkItemRepository {
         filter: &WorkItemFilter,
         mode: LockMode,
     ) -> Result<Vec<WorkItem>, DataError> {
-        let params = FilterParams::of(filter);
-        base::list_locked(tx, scope, &params.base(filter), mode)
+        base::list_locked(tx, scope, &self::filter(filter), mode)
             .await?
             .into_iter()
             .map(|row| entity(&row))
@@ -389,8 +375,7 @@ impl IWorkItemRepository<MariaDb> for WorkItemRepository {
     ) -> Result<Vec<WorkItem>, DataError> {
         // The generated keyset `list` carries the filter SQL; pages of the largest `limit` are
         // read until a short one. A project holds about 10,000 Work Items (NFR), one page.
-        let params = FilterParams::of(filter);
-        let filter = params.base(filter);
+        let filter = self::filter(filter);
         let mut items = Vec::new();
         let mut page = PageRequest {
             after: None,
@@ -428,6 +413,82 @@ impl IWorkItemRepository<MariaDb> for WorkItemRepository {
             self.pool
         )?;
         rows.iter().map(outline).collect()
+    }
+
+    async fn list_view(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        query: &WorkItemQuery,
+        page: &PageRequest<WorkItemId>,
+    ) -> Result<Page<WorkItem, WorkItemId>, DataError> {
+        validation::check_limit(&validation::project::WORK_ITEMS, page.limit)?;
+        let db = project_database(project);
+        let conditions = work_item_query::render(query, &db)?;
+        let (cursor, order) = match (page.after, page.order) {
+            (None, Order::Asc) => ("", "ASC"),
+            (None, Order::Desc) => ("", "DESC"),
+            (Some(_), Order::Asc) => (" AND w.`id` > ?", "ASC"),
+            (Some(_), Order::Desc) => (" AND w.`id` < ?", "DESC"),
+        };
+        // The primary key, or the index the optimiser picks for the conditions, then the order
+        // by id (web-api.md Index coverage).
+        let sql = format!(
+            "SELECT {COLUMNS} FROM {db}.`work_items` AS w WHERE TRUE{}{cursor} \
+             ORDER BY w.`id` {order} LIMIT ?",
+            conditions.sql
+        );
+        let mut statement = bind_all!(
+            sqlx::query_as::<_, base::Row>(AssertSqlSafe(sql)),
+            &conditions.binds
+        );
+        if let Some(after) = page.after {
+            statement = statement.bind(after.get());
+        }
+        let rows = run!(statement.bind(page.limit), fetch_all, tx, self.pool)?;
+        let items = rows.iter().map(entity).collect::<Result<Vec<_>, _>>()?;
+        let next = if items.len() == usize::from(page.limit) {
+            items.last().map(|item: &WorkItem| item.id)
+        } else {
+            None
+        };
+        Ok(Page { items, next })
+    }
+
+    async fn child_progress(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        parents: &[WorkItemId],
+    ) -> Result<Vec<ChildProgress>, DataError> {
+        if parents.is_empty() {
+            return Ok(Vec::new());
+        }
+        for parent in parents {
+            check("parent_id", u64::from(parent.get()))?;
+        }
+        let db = project_database(project);
+        let marks = marks(parents.len());
+        // `ix_work_items_parent` (parent_id, parent_kind, closeddt): one range per parent.
+        let mut statement = sqlx::query_as::<_, (u32, u64, u64)>(AssertSqlSafe(format!(
+            "SELECT `parent_id`, CAST(COUNT(*) AS UNSIGNED), \
+             CAST(COALESCE(SUM(`closeddt` IS NOT NULL), 0) AS UNSIGNED) \
+             FROM {db}.`work_items` WHERE `parent_id` IN ({marks}) \
+             GROUP BY `parent_id` ORDER BY `parent_id`"
+        )));
+        for parent in parents {
+            statement = statement.bind(parent.get());
+        }
+        let rows = run!(statement, fetch_all, tx, self.pool)?;
+        rows.into_iter()
+            .map(|(parent, total, closed)| {
+                Ok(ChildProgress {
+                    parent: work_item_id(parent)?,
+                    total: count(total)?,
+                    closed: count(closed)?,
+                })
+            })
+            .collect()
     }
 
     async fn list_assignees(

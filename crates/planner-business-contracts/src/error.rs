@@ -295,8 +295,19 @@ pub enum FieldCode {
     /// A reorder names a card that is not in the column (FR-KBN-025).
     NotInColumn,
     /// The field cannot be set by this operation: `releaseddt` in a Release `POST` (DM6) or
-    /// `PATCH` (FR-REL-013) (web-api.md Resource map, Releases).
+    /// `PATCH` (FR-REL-013) (web-api.md Resource map, Releases); `wip_limit` on `open` or
+    /// `closed` (FR-KBN-036).
     NotSettable,
+    /// A filter key that names no field of the view (FR-VIEW-036, FR-VIEW-042).
+    UnknownField,
+    /// A filter operator, or a special value, the field does not take with it (FR-VIEW-036,
+    /// FR-VIEW-039).
+    OperatorNotAllowed,
+    /// More than one value where the filter allows one (FR-VIEW-038, FR-VIEW-041,
+    /// FR-VIEW-042).
+    SingleValue,
+    /// More filter tokens or values than allowed, with `limit` (FR-VIEW-044).
+    LimitExceeded,
 }
 
 impl FieldCode {
@@ -312,6 +323,10 @@ impl FieldCode {
         FieldCode::NotAPermutation,
         FieldCode::NotInColumn,
         FieldCode::NotSettable,
+        FieldCode::UnknownField,
+        FieldCode::OperatorNotAllowed,
+        FieldCode::SingleValue,
+        FieldCode::LimitExceeded,
     ];
 
     /// The literal of the code, as the `errors` entries carry it (web-api.md Errors).
@@ -328,6 +343,10 @@ impl FieldCode {
             Self::NotAPermutation => "NOT_A_PERMUTATION",
             Self::NotInColumn => "NOT_IN_COLUMN",
             Self::NotSettable => "NOT_SETTABLE",
+            Self::UnknownField => "UNKNOWN_FIELD",
+            Self::OperatorNotAllowed => "OPERATOR_NOT_ALLOWED",
+            Self::SingleValue => "SINGLE_VALUE",
+            Self::LimitExceeded => "LIMIT_EXCEEDED",
         }
     }
 }
@@ -358,6 +377,9 @@ pub struct FieldError {
     /// The cards a `REPEATED` entry of a reorder names more than once, ascending (FR-KBN-025;
     /// web-api.md Errors, `duplicates`).
     pub duplicates: Option<Vec<u32>>,
+    /// The limit a `LIMIT_EXCEEDED` entry of the filter exceeds: 20 tokens or 50 values
+    /// (FR-VIEW-044; web-api.md Errors, `limit`).
+    pub limit: Option<u32>,
 }
 
 impl FieldError {
@@ -375,6 +397,7 @@ impl FieldError {
             value: None,
             work_items: None,
             duplicates: None,
+            limit: None,
         }
     }
 
@@ -390,6 +413,13 @@ impl FieldError {
     #[must_use]
     pub fn with_work_items(mut self, ids: impl IntoIterator<Item = u32>) -> Self {
         self.work_items = Some(ascending(ids));
+        self
+    }
+
+    /// The same error naming the `limit` exceeded (`limit`, FR-VIEW-044).
+    #[must_use]
+    pub const fn with_limit(mut self, limit: u32) -> Self {
+        self.limit = Some(limit);
         self
     }
 
@@ -498,6 +528,17 @@ pub enum ErrorExtension {
     /// `user_id` of `NOT_FOUND` with requirement FR-ACC-023: the user id given, which
     /// designates no user.
     UserId(u32),
+    /// `filter_value` of `NOT_FOUND` with requirement FR-VIEW-045: the filter field and the
+    /// value as given, which designates no entity of that kind.
+    FilterValue {
+        /// The field: `assignee`, `tag`, `sprint`, `release` or `parent`.
+        field: &'static str,
+        /// The value as given.
+        value: String,
+    },
+    /// `missing_tags` of `NOT_FOUND` with requirement FR-WI-039: the tag ids given that name no
+    /// tag of the project, ascending, without repeats.
+    MissingTags(Vec<u32>),
 }
 
 /// The error of every business operation (LA13).
