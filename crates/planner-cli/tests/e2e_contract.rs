@@ -948,6 +948,218 @@ mod local {
             .local(7, "NETWORK");
         assert_eq!(server.received().len(), 2);
     }
+
+    /// cli.md, Assignee arguments (C23; testing.md, `make cli-no-server`, rmp #217): an empty
+    /// `--assignee`, `--assignee` with `--no-assignee`, and an empty `wi assign --user` fail
+    /// `USAGE` locally, with no request.
+    #[test]
+    fn assignee_usage_failures_send_nothing() {
+        let Some((sandbox, server)) = against(Canned::problem("500 Internal Server Error", "X"))
+        else {
+            return;
+        };
+        let cases: [&[&str]; 9] = [
+            &["wi", "list", "--project", "p", "--assignee", ""],
+            &["board", "show", "--project", "p", "1", "--assignee", ""],
+            &[
+                "board",
+                "cards",
+                "--project",
+                "p",
+                "1",
+                "--column",
+                "2",
+                "--assignee",
+                "",
+            ],
+            &[
+                "wi",
+                "create",
+                "--project",
+                "p",
+                "--kind",
+                "task",
+                "--title",
+                "T",
+                "--desc",
+                "d",
+                "--assignee",
+                "",
+            ],
+            &["wi", "assign", "--project", "p", "7", "--user", ""],
+            &[
+                "wi",
+                "list",
+                "--project",
+                "p",
+                "--assignee",
+                "7",
+                "--no-assignee",
+            ],
+            &[
+                "board",
+                "show",
+                "--project",
+                "p",
+                "1",
+                "--assignee",
+                "7",
+                "--no-assignee",
+            ],
+            &[
+                "board",
+                "cards",
+                "--project",
+                "p",
+                "1",
+                "--column",
+                "2",
+                "--no-assignee",
+                "--assignee",
+                "a@example.com",
+            ],
+            &["wi", "assign", "--project", "p", "7"],
+        ];
+        for args in cases {
+            let problem = sandbox.run(args).local(2, "USAGE");
+            let detail = problem["detail"].as_str().expect("detail");
+            assert!(
+                detail.contains("--assignee") || detail.contains("--user"),
+                "{args:?}: {problem}"
+            );
+        }
+        assert!(server.received().is_empty(), "nothing was sent");
+    }
+
+    /// cli.md, Assignee arguments (C23): what the assignee commands send: `wi assign` and `wi
+    /// unassign` `PATCH` the Work Item; `--assignee` of a user id or a percent-encoded e-mail
+    /// address and `--no-assignee=true` reach the list, board and card page queries.
+    #[test]
+    fn assignee_commands_send_their_requests() {
+        let body = r#"{"items":[],"next":null}"#;
+        let Some((sandbox, server)) = against(Canned::new("200 OK", "application/json", body))
+        else {
+            return;
+        };
+        let cases: [(&[&str], &str, &str); 7] = [
+            (
+                &["wi", "assign", "--project", "p", "7", "--user", "12"],
+                "PATCH /api/v1/projects/p/workitems/7 ",
+                "",
+            ),
+            (
+                &["wi", "unassign", "--project", "p", "7"],
+                "PATCH /api/v1/projects/p/workitems/7 ",
+                "",
+            ),
+            (
+                &["wi", "list", "--project", "p", "--assignee", "12"],
+                "GET /api/v1/projects/p/workitems?",
+                "assignee=12",
+            ),
+            (
+                &[
+                    "wi",
+                    "list",
+                    "--project",
+                    "p",
+                    "--assignee",
+                    "Ana@Example.com",
+                ],
+                "GET /api/v1/projects/p/workitems?",
+                "assignee=Ana%40Example.com",
+            ),
+            (
+                &["wi", "list", "--project", "p", "--no-assignee"],
+                "GET /api/v1/projects/p/workitems?",
+                "no_assignee=true",
+            ),
+            (
+                &["board", "show", "--project", "p", "3", "--assignee", "12"],
+                "GET /api/v1/projects/p/boards/3?",
+                "assignee=12",
+            ),
+            (
+                &[
+                    "board",
+                    "cards",
+                    "--project",
+                    "p",
+                    "3",
+                    "--column",
+                    "4",
+                    "--no-assignee",
+                ],
+                "GET /api/v1/projects/p/boards/3/columns/4/cards?",
+                "no_assignee=true",
+            ),
+        ];
+        for (i, (args, start, query)) in cases.iter().enumerate() {
+            sandbox.run(args).success();
+            let received = server.received();
+            let line = &received[i].request_line;
+            assert!(line.starts_with(start), "{args:?}: {line}");
+            assert!(line.contains(query), "{args:?}: {line}");
+        }
+    }
+
+    /// cli.md, Help and schema (rmp #217): `schema wi assign` lists `WI_ASSIGNEE_INELIGIBLE`
+    /// and `ACC_USER_AMBIGUOUS`, `schema wi unassign` neither; the help documents the assignee
+    /// commands and arguments.
+    #[test]
+    fn assignee_schema_and_help() {
+        let codes = |verb: &str| -> Vec<String> {
+            let doc = bare(&["schema", "wi", verb]).success();
+            doc["commands"][0]["codes"]
+                .as_array()
+                .expect("codes")
+                .iter()
+                .map(|c| c.as_str().expect("code").to_owned())
+                .collect()
+        };
+        let assign = codes("assign");
+        for code in ["WI_ASSIGNEE_INELIGIBLE", "ACC_USER_AMBIGUOUS"] {
+            assert!(assign.iter().any(|c| c == code), "{code}: {assign:?}");
+        }
+        let unassign = codes("unassign");
+        for code in ["WI_ASSIGNEE_INELIGIBLE", "ACC_USER_AMBIGUOUS"] {
+            assert!(!unassign.iter().any(|c| c == code), "{code}: {unassign:?}");
+        }
+        let create = codes("create");
+        assert!(
+            create.iter().any(|c| c == "WI_ASSIGNEE_INELIGIBLE"),
+            "{create:?}"
+        );
+
+        let wi = bare(&["wi", "--help"]).stdout;
+        for verb in ["assign", "unassign"] {
+            assert!(wi.contains(&format!("\n  {verb} ")), "{verb}: {wi}");
+        }
+        let assign = bare(&["wi", "assign", "--help"]).stdout;
+        for needle in [
+            "--user <USER>",
+            "WI_ASSIGNEE_INELIGIBLE",
+            "planner member list",
+        ] {
+            assert!(assign.contains(needle), "{needle}: {assign}");
+        }
+        let unassign = bare(&["wi", "unassign", "--help"]).stdout;
+        assert!(unassign.contains("assignee"), "{unassign}");
+        for args in [
+            &["wi", "list", "--help"][..],
+            &["board", "show", "--help"],
+            &["board", "cards", "--help"],
+        ] {
+            let help = bare(args).stdout;
+            for needle in ["--assignee <USER>", "--no-assignee"] {
+                assert!(help.contains(needle), "{args:?} {needle}: {help}");
+            }
+        }
+        let create = bare(&["wi", "create", "--help"]).stdout;
+        assert!(create.contains("--assignee <USER>"), "{create}");
+        let members = bare(&["member", "list", "--help"]).stdout;
+        assert!(members.contains("email"), "{members}");
+    }
 }
 
 #[cfg(target_os = "linux")]
