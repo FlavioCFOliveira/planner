@@ -1,7 +1,7 @@
 ---
 title: Work Items
 status: draft
-last-reviewed: 2026-12-09
+last-reviewed: 2026-12-10
 related: [overview.md, closing-rules.md, tags.md, comments.md, sprints.md, releases.md, project-views.md, kanban-boards.md, actors-and-roles.md, users-and-identity.md, audit-log.md, cli.md]
 ---
 
@@ -72,7 +72,13 @@ Decided by the user on 2026-12-09 (sprint "Assign users to Work Items"): every W
 - FR-WI-035: The system SHALL allow a Work Item of every kind to be assigned and unassigned at any moment: whether it is open or closed, and whether or not it is assigned to a closed Sprint or to a released Release. The freezing of the assignments and fields of a closed Sprint (FR-SPR-020, FR-SPR-022) and of a released Release (FR-REL-015, FR-REL-019) SHALL NOT apply to a Work Item's `assignee`.
 - FR-WI-038: The system SHALL allow a Work Item to be created with an `assignee`. The assignee given SHALL be subject to the rules of an assignment: the permission to create the Work Item (FR-WI-029), FR-WI-030, FR-WI-031 and FR-WI-032. IF the assignee given cannot be assigned under FR-WI-030 or FR-WI-031, THEN the system SHALL refuse the creation, SHALL create nothing and SHALL append no audit entry, with the refusal that FR-WI-030 or FR-WI-031 states. In the CLI, the argument that designates the assignee at creation SHALL accept the user `id` or the user's `email`, as FR-CLI-018 to FR-CLI-020 state. The creation SHALL append one `create` entry, which carries no `changes`, as for every other field given at creation (FR-AUD-017); it SHALL NOT append a `modify` entry for the `assignee`. Decided by the user on 2026-12-09 (OQ-121.f); allowing the `assignee` to be set only after creation was considered and rejected.
 - FR-WI-036: WHEN the `assignee` of a Work Item changes, the system SHALL append a `modify` entry with `entity` `workitem` to the project's audit log whose `changes` list `assignee` with its previous and its new value, each a user `id` or absent (FR-AUD-017, FR-AUD-018).
-- FR-WI-037: The system SHALL show the assignee of a Work Item, or that it has none, on the Work Item's item page (FR-PRJ-013) and in the response that reads a single Work Item through the WEB API or the CLI, in the Work Item list (FR-VIEW-002) and on the Work Item's cards on Kanban boards (FR-KBN-033). The assignee SHALL be designated by the user `id` (FR-IDN-026) and shown by the name to display (FR-IDN-021, FR-IDN-030, FR-IDN-031), including when the assignee no longer holds a role in the project or is deactivated (FR-WI-033).
+- FR-WI-037: The system SHALL show the assignee of a Work Item, or that it has none, on the Work Item's item page (FR-PRJ-013) and in the response that reads a single Work Item through the WEB API or the CLI, in the Work Item list (FR-VIEW-002) and on the Work Item's cards on Kanban boards (FR-KBN-040). The assignee SHALL be designated by the user `id` (FR-IDN-026) and shown by the name to display (FR-IDN-021, FR-IDN-030, FR-IDN-031), including when the assignee no longer holds a role in the project or is deactivated (FR-WI-033).
+
+### Tags at creation
+
+Decided on 2026-12-10 by the user's directive of that date, so that a Work Item created from a board column gets the column's tag in the same operation (OQ-135; FR-KBN-042). Applying a named tag once only was taken under that directive as the option closest to GitLab (OQ-146).
+
+- FR-WI-039: The system SHALL allow a Work Item to be created with one or more tags, through the WEBSITE, the WEB API and the CLI, in one operation: either the Work Item is created with every tag given, or nothing is created. The creation SHALL require both the permission to create a Work Item and the permission to apply tags (FR-ACC-004, FR-TAG-011). IF a tag given does not exist in the project, THEN the system SHALL refuse the creation as not found, SHALL create nothing and SHALL append no audit entry, and the refusal SHALL name the tag given (FR-PLT-010); in the CLI, a tag is designated as FR-CLI-014 states, and a written form that matches no tag follows FR-CLI-015. A tag named more than once in the request SHALL be applied once. The creation SHALL append one `create` entry, which carries no `changes` (FR-AUD-017), as FR-WI-038 states for the `assignee`.
 
 ### Deletion
 
@@ -162,7 +168,7 @@ Base data structure, shared by every Work Item:
 - Classification: [tags.md](tags.md). Work log: [comments.md](comments.md).
 - Iterations and delivery: [sprints.md](sprints.md), [releases.md](releases.md).
 - Presentation: [project-views.md](project-views.md), [kanban-boards.md](kanban-boards.md).
-- Assignee: roles and permissions in [actors-and-roles.md](actors-and-roles.md), user `id` and deactivation in [users-and-identity.md](users-and-identity.md), audit entries in [audit-log.md](audit-log.md), the CLI user argument in [cli.md](cli.md#arguments-that-designate-a-user), the assignee filter in [project-views.md](project-views.md) (FR-VIEW-034).
+- Assignee: roles and permissions in [actors-and-roles.md](actors-and-roles.md), user `id` and deactivation in [users-and-identity.md](users-and-identity.md), audit entries in [audit-log.md](audit-log.md), the CLI user argument in [cli.md](cli.md#arguments-that-designate-a-user), the `assignee` token of the filter in [project-views.md](project-views.md#work-item-filter) (FR-VIEW-035 to FR-VIEW-040).
 
 ## Glossary References
 
@@ -200,4 +206,5 @@ Base data structure, shared by every Work Item:
 - Given Task #20 with no assignee, when a `member` unassigns #20, then the request is accepted, #20 still has no assignee and no audit entry is appended (FR-WI-034).
 - Given a user with user `id` 7 who holds the `member` role, when a `member` creates a Task with `assignee` 7, then the Task is created with `assignee` 7, and exactly one entry, a `create` entry with no `changes`, is appended for it (FR-WI-038).
 - Given a user with user `id` 9 who holds the `viewer` role and no user profile with user `id` 35, when a `member` creates a Task with `assignee` 9, then the creation is refused under FR-WI-030, naming user `id` 9; with `assignee` 35, it is refused as not found under FR-WI-031; in both cases no Work Item is created and no audit entry is appended (FR-WI-038).
+- Given tags `doing` and `frontend` in the project, when a `member` creates a Task with the tags `doing`, `frontend` and `doing`, then the Task is created with exactly the tags `doing` and `frontend`, and exactly one entry, a `create` entry with no `changes`, is appended for it; when a `member` creates a Task with the tags `doing` and `nosuchtag`, then the creation is refused as not found, naming `nosuchtag`, and no Work Item is created; when a `viewer` creates a Task with the tag `doing`, then the request is refused for lack of permission (FR-WI-039).
 - Given Task #20 assigned to user `id` 7, when a `member` deletes #20, then #20 and its `assignee` are deleted and user `id` 7 is not changed (FR-WI-021).
