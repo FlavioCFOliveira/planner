@@ -1,0 +1,35 @@
+{%- import "macros.html" as m -%}
+{#- The body of a card (FR-KBN-040; architecture.md, Board page, Card): title linking to the item
+    page; tags, each a link adding its `tag` token to the filter (FR-KBN-041); kind icon and
+    `#id`, Sprint, Release, `planend` (red and stated when overdue), open blockers, children
+    progress and the assignee. With `oob`, the out-of-band swap of a drawer write. -#}
+{%- let wid = card.item.id.get() %}
+<div class="card-body planner-card-body" data-wiid="{{ wid }}"{% if oob +%} hx-swap-oob="outerHTML:.planner-card-body[data-wiid='{{ wid }}']"{% endif %}>
+<h3 class="board-card-title"{% if let Some(c) = body_column +%} id="card-{{ c }}-{{ wid }}-title"{% endif +%} data-card-title><a href="/projects/{{ project.name.as_str() }}/workitems/{{ wid }}">{{ card.item.title.as_str() }}</a></h3>
+{%- if !card.tags.is_empty() %}
+<div class="board-card-tags">{% for t in card.tags %}<a href="{{ crate::templates::boards::tag_link(project.name, board_id, filter, t) }}" class="text-reset">{% call m::tag(t) %}{% endcall %}</a>{% endfor %}</div>
+{%- endif %}
+<div class="board-card-meta">
+<span class="board-card-meta-item">{% call m::icon(crate::templates::boards::kind_icon(card.item.kind()), "") %}{% endcall %}<span class="visually-hidden">{{ card.item.kind().as_db_str() }}</span>#{{ wid }}</span>
+{%- if let Some(s) = card.sprint %}
+<span class="board-card-meta-item"><a href="/projects/{{ project.name.as_str() }}/sprints/{{ s.id.get() }}" class="text-reset">{% call m::icon("run", "") %}{% endcall %}<span class="visually-hidden">Sprint</span>{{ s.name.as_str() }}</a></span>
+{%- endif %}
+{%- if let Some(r) = card.release %}
+<span class="board-card-meta-item"><a href="/projects/{{ project.name.as_str() }}/releases/{{ r.id.get() }}" class="text-reset">{% call m::icon("rocket", "") %}{% endcall %}<span class="visually-hidden">Release</span>{{ r.name.as_str() }}</a></span>
+{%- endif %}
+{%- if card.item.planend.is_some() %}
+<span class="board-card-meta-item{% if card.overdue +%} text-danger{% endif %}">{% call m::icon("calendar", "") %}{% endcall %}<span class="visually-hidden">Planned end</span>{{ card.item.planend|utc_date }}{% if card.overdue %}<span class="visually-hidden"> overdue</span>{% endif %}</span>
+{%- endif %}
+{%- if card.open_blockers > 0 %}
+<span class="board-card-meta-item text-danger">{% call m::icon("lock", "") %}{% endcall %}<span class="visually-hidden">Blocked by {{+ card.open_blockers +}} open Issues</span>{{ card.open_blockers }}</span>
+{%- endif %}
+{%- if let Some((closed, total)) = card.children %}
+<span class="board-card-meta-item">{% call m::icon("subtask", "") %}{% endcall %}<span class="visually-hidden">Children closed</span>{{ closed }}/{{ total }}</span>
+{%- endif %}
+<span class="board-card-meta-item board-card-assignee">
+{%- if let Some(a) = card.assignee %}
+{%- if card.assignee_has_photo %}<span class="avatar avatar-xs" style="background-image:url(/users/{{ a.id.get() }}/photo)"></span>{% else %}{% call m::icon("user", "") %}{% endcall %}{% endif %}{% call m::user(a) %}{% endcall %}
+{%- else %}{% call m::icon("user", "") %}{% endcall %}<span class="text-secondary">No assignee</span>{% endif -%}
+</span>
+</div>
+</div>

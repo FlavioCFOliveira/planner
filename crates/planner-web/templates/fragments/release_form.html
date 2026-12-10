@@ -1,5 +1,5 @@
 {%- if let Some(r) = release %}
-<tr class="edit"><td colspan="5">
+<tr class="edit" data-restore><td colspan="5">
 <form novalidate class="card card-sm release-form" hx-patch="/projects/{{ project.name.as_str() }}/releases/{{ r.id.get() }}" hx-target="closest tr" hx-swap="outerHTML">
 <div class="card-header">
 <h2 class="card-title">Edit Release</h2>
@@ -27,8 +27,10 @@
 </div>
 <div class="card-footer">
 <div class="btn-list justify-content-end">
-{%- if let Some(r) = release %}
-<a class="btn" href="/projects/{{ project.name.as_str() }}/releases/{{ r.id.get() }}">Cancel</a>
+{%- if release.is_some() %}
+<button type="button" class="btn" data-cancel="restore">Cancel</button>
+{%- else %}
+<button type="button" class="btn" data-cancel="slot">Cancel</button>
 {%- endif %}
 <button type="submit" class="btn btn-primary">Save</button>
 </div>

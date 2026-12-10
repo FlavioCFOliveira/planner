@@ -22,8 +22,11 @@
 <div class="text-secondary mb-3">closed</div>
 {% call m::tag_col_add(tags.tags) %}{% endcall %}
 </div>
-<div class="card-footer text-end">
+<div class="card-footer">
+<div class="btn-list justify-content-end">
+<button type="button" class="btn" data-cancel="slot">Cancel</button>
 <button type="submit" class="btn btn-primary">Save</button>
+</div>
 </div>
 </form>
 <div class="card-footer">

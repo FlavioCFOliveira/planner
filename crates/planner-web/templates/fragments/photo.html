@@ -19,6 +19,7 @@
 <div class="input-group">
 <input type="file" class="form-control" id="photo-file-{{ profile.user.id.get() }}" name="photo">
 <button type="submit" class="btn">{% call m::icon("upload", "") %}{% endcall %}Upload</button>
+<button type="reset" class="btn" data-cancel="clear">Cancel</button>
 </div>
 </form>
 </div>

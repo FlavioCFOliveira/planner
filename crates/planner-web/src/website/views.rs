@@ -5,6 +5,7 @@
 //! |-------|---------|----------|
 //! | `/projects/{p}/gantt` | GET (`sprint`, `release`) | page: `GanttView` |
 //! | `/projects/{p}/audit` | GET (`after`, `limit`, `order`) | page (paged) |
+//! | `/projects/{p}/filter-values` | GET (`view`, `field`, `op`, `q`) | fragment: the filter bar's suggestions |
 //!
 //! The Gantt template only scales the day offsets of the business view model to pixels; the
 //! audit description is built by the template from the structured entry (LA30). The audit
@@ -16,7 +17,7 @@
 use axum::Router;
 use axum::http::StatusCode;
 use axum::routing::get;
-use planner_business_contracts::dto::FilterInput;
+use planner_business_contracts::dto::{FilterField, FilterOp, FilterView, GanttFilterInput};
 use planner_business_contracts::services::audit::IAuditService;
 use planner_business_contracts::services::registry::IServices;
 use planner_business_contracts::services::views::IViewService;
@@ -24,6 +25,7 @@ use planner_business_contracts::services::views::IViewService;
 use super::extract::{Fields, Web, WebPath, WebQuery, WebResult, WebState, paged};
 use super::render::{fragment, page};
 use crate::templates::audit::{AuditOrder, ProjectAuditPage, ProjectAuditRows};
+use crate::templates::filter_bar::FilterValues;
 use crate::templates::gantt::{GanttFilters, GanttPage};
 
 /// The routes of this module.
@@ -31,6 +33,7 @@ pub fn routes<S: IServices>() -> Router<WebState<S>> {
     Router::new()
         .route("/projects/{p}/gantt", get(gantt::<S>))
         .route("/projects/{p}/audit", get(audit::<S>))
+        .route("/projects/{p}/filter-values", get(filter_values::<S>))
 }
 
 /// The `order` that an audit page's "Load more" keeps: `desc` when the request asked for it.
@@ -53,10 +56,9 @@ async fn gantt<S: IServices>(
         sprint: web.number("sprint", query.get("sprint"))?,
         release: web.number("release", query.get("release"))?,
     };
-    let filter = FilterInput {
+    let filter = GanttFilterInput {
         sprint: filters.sprint,
         release: filters.release,
-        assignee: None,
     };
     let view = web
         .run(web.services.views().gantt(&web.caller, &p, &filter))
@@ -112,4 +114,49 @@ async fn audit<S: IServices>(
             },
         )
     }))
+}
+
+/// `GET /projects/{p}/filter-values` (`view` `list` or `board`; optional `field`, `op` `eq`,
+/// `not` or `or`, `q`): the suggestions of the filter bar, the fields of the view, the
+/// operators of a field or the values of a field and operator (FR-VIEW-047). A `view` that is
+/// neither is 400 `INVALID_REQUEST` (P6); a field or operator the view does not take is the
+/// business layer's refusal.
+async fn filter_values<S: IServices>(
+    web: Web<S>,
+    WebPath(p): WebPath<String>,
+    WebQuery(query): WebQuery,
+) -> WebResult {
+    let view = match query.get("view") {
+        Some("list") => FilterView::List,
+        Some("board") => FilterView::Board,
+        _ => {
+            return Err(web.invalid("The parameter `view` must be `list` or `board`.".to_owned()));
+        }
+    };
+    let field = query.get("field").filter(|f| !f.is_empty());
+    let op = query.get("op").filter(|o| !o.is_empty());
+    let suggestions = web
+        .run(web.services.views().filter_suggestions(
+            &web.caller,
+            &p,
+            view,
+            field,
+            op,
+            query.get("q"),
+        ))
+        .await?;
+    let field = field.and_then(FilterField::from_name);
+    let op = op.and_then(|op| {
+        [FilterOp::Is, FilterOp::IsNot, FilterOp::IsOneOf]
+            .into_iter()
+            .find(|o| o.as_param() == op)
+    });
+    Ok(fragment(
+        StatusCode::OK,
+        &FilterValues {
+            field,
+            op: field.and(op),
+            suggestions: &suggestions,
+        },
+    ))
 }

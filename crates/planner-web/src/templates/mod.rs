@@ -1,10 +1,10 @@
 //! askama templates and their view models (A4).
 
 pub mod admin;
-pub mod assignee;
 pub mod audit;
 pub mod boards;
 pub mod comments;
+pub mod filter_bar;
 pub mod filters;
 pub mod gantt;
 pub mod identity;

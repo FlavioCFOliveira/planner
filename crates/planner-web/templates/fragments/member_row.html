@@ -4,13 +4,19 @@
 <td class="text-secondary">{% if let Some(email) = member.email %}{{ email }}{% endif %}</td>
 {%- if project.can_manage_settings %}
 <td>
-<form novalidate hx-patch="/projects/{{ project.name.as_str() }}/members/{{ member.user.id.get() }}" hx-trigger="change" hx-target="closest tr" hx-swap="outerHTML">
+{#- No submission on change: Save saves the role chosen; Cancel, a reset, gives back the role
+    last saved, the one rendered `selected` (FR-PLT-020). -#}
+<form novalidate hx-patch="/projects/{{ project.name.as_str() }}/members/{{ member.user.id.get() }}" hx-target="closest tr" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<div class="input-group input-group-sm flex-nowrap">
 <select class="form-select form-select-sm w-auto" name="role" aria-label="Role">
 <option value="owner"{% if member.role.as_db_str() == "owner" +%} selected{% endif %}>owner</option>
 <option value="member"{% if member.role.as_db_str() == "member" +%} selected{% endif %}>member</option>
 <option value="viewer"{% if member.role.as_db_str() == "viewer" +%} selected{% endif %}>viewer</option>
 </select>
+<button type="submit" class="btn btn-primary">Save</button>
+<button type="reset" class="btn" data-cancel="clear">Cancel</button>
+</div>
 </form>
 </td>
 <td>

@@ -11,16 +11,18 @@ use std::fmt;
 
 use askama::Template;
 use planner_business_contracts::dto::{
-    AssigneeInput, AssigneeOptions, CommentView, FilterOptions, ProjectContext, ResultPage,
-    TagOptions, UserRef, WorkItemDetail, WorkItemView,
+    AppliedFilter, AssigneeOptions, CommentView, FilterOptions, FilterView, ProjectContext,
+    ResultPage, TagOptions, UserRef, WorkItemDetail, WorkItemView,
 };
 use planner_domain::entities::{Tag, WorkItem};
 use planner_domain::enums::WorkItemKind;
 use planner_domain::ids::{CommentId, ReleaseId, SprintId, TagId, UserId, WorkItemId};
 use planner_domain::values::ProjectName;
 
+use super::filter_bar::FilterBar;
 use super::filters;
 use super::layout::PageCaller;
+use crate::filter::QueryText;
 
 /// The eight Work Item kinds with their definitions (BR-WI-001…008, work-items.md Type
 /// definitions): the options and the static help of the create form (FR-WI-001).
@@ -59,71 +61,68 @@ pub const WORK_ITEM_KINDS: [(WorkItemKind, &str); 8] = [
     ),
 ];
 
-/// The active filters of the Work Item list: `sprint`, `release`, `parent`, `assignee`
-/// (FR-VIEW-002, FR-VIEW-006, FR-VIEW-034; web-api.md WEBSITE routes).
-///
-/// The values are the primitives of the request's query string, echoed into the filter form
-/// and the pager URL: the presentation layer never constructs a domain id from input (LA10).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct WorkItemFilters {
-    /// The Sprint filter (a Sprint id).
-    pub sprint: Option<u16>,
-    /// The Release filter (a Release id).
-    pub release: Option<u16>,
-    /// The parent filter (children of one Work Item, FR-WI-015; a Work Item id).
-    pub parent: Option<u32>,
-    /// The assignee filter: a user id or no assignee (FR-VIEW-034).
-    pub assignee: Option<AssigneeInput>,
-}
-
-impl WorkItemFilters {
-    /// The list URL `/projects/{p}/workitems` with these filters, for the pager (W7 Pages).
-    #[must_use]
-    pub const fn url(self, project: &ProjectName) -> WorkItemListUrl<'_> {
-        WorkItemListUrl {
-            project,
-            filters: self,
-        }
-    }
-}
-
-/// `/projects/{p}/workitems?sprint=…&release=…&parent=…&assignee=…`, written with only the set
-/// filters.
+/// `/projects/{p}/workitems?<query>`: the list address under a canonical filter query, for the
+/// pager (W7 Pages; FR-VIEW-048); `after` is added by the pager.
 #[derive(Debug, Clone, Copy)]
-pub struct WorkItemListUrl<'a> {
+pub struct WorkItemListUrl<'a, Q> {
     project: &'a ProjectName,
-    filters: WorkItemFilters,
+    query: Q,
 }
 
-impl fmt::Display for WorkItemListUrl<'_> {
+impl<Q: QueryText> fmt::Display for WorkItemListUrl<'_, Q> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "/projects/{}/workitems", self.project.as_str())?;
-        let mut separator = '?';
-        if let Some(sprint) = self.filters.sprint {
-            write!(f, "{separator}sprint={sprint}")?;
-            separator = '&';
-        }
-        if let Some(release) = self.filters.release {
-            write!(f, "{separator}release={release}")?;
-            separator = '&';
-        }
-        if let Some(parent) = self.filters.parent {
-            write!(f, "{separator}parent={parent}")?;
-            separator = '&';
-        }
-        if let Some(assignee) = self.filters.assignee {
-            write!(
-                f,
-                "{separator}assignee={}",
-                super::assignee::Param(assignee)
-            )?;
+        if !self.query.is_empty() {
+            write!(f, "?{}", self.query)?;
         }
         Ok(())
     }
 }
 
-/// `wi_list.html`: the Work Item list of `/projects/{p}/workitems`, its filter form and, when
-/// `can_write`, "New Work Item" loading `…/workitems/new` (FR-VIEW-002, FR-VIEW-006).
+/// The list address of `project` under the canonical filter query `query`.
+#[must_use]
+pub const fn list_url<'a, Q: QueryText>(
+    project: &'a ProjectName,
+    query: &Q,
+) -> WorkItemListUrl<'a, Q> {
+    WorkItemListUrl {
+        project,
+        query: *query,
+    }
+}
+
+/// The prefix of the control ids of a Work Item form, as a [`fmt::Display`]: `wi-col-<column
+/// id>` in a board column, `wi-panel` in the drawer, `wi` otherwise.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IdPrefix {
+    /// The board column of a create form.
+    pub column: Option<u16>,
+    /// The form is in the drawer.
+    pub drawer: bool,
+}
+
+impl fmt::Display for IdPrefix {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match (self.column, self.drawer) {
+            (Some(column), _) => write!(f, "wi-col-{column}"),
+            (None, true) => f.write_str("wi-panel"),
+            (None, false) => f.write_str("wi"),
+        }
+    }
+}
+
+/// The board column a create form belongs to (FR-KBN-042): the form posts with
+/// `context=board` and, in a tag column, the column's tag.
+#[derive(Debug, Clone, Copy)]
+pub struct ColumnTarget<'a> {
+    /// The column.
+    pub column_id: u16,
+    /// The column's tag; `None` for `open`.
+    pub tag: Option<&'a Tag>,
+}
+
+/// `wi_list.html`: the Work Item list of `/projects/{p}/workitems`, its filter bar and, when
+/// `can_write`, "New Work Item" loading `…/workitems/new` (FR-VIEW-002, FR-VIEW-035…048).
 #[derive(Debug, Template)]
 #[template(path = "wi_list.html")]
 pub struct WorkItemList<'a> {
@@ -131,26 +130,37 @@ pub struct WorkItemList<'a> {
     pub caller: &'a PageCaller,
     /// The project and the caller's rights on it.
     pub project: &'a ProjectContext,
-    /// The first page of Work Items, with their assignees, under `filters`.
+    /// The first page of Work Items, with their assignees, under `filter`.
     pub page: &'a ResultPage<WorkItemView, WorkItemId>,
-    /// Every Sprint and Release of the project and every assignee of its Work Items: the
-    /// options of the filters (FR-VIEW-006, FR-VIEW-034).
-    pub options: &'a FilterOptions,
-    /// The active filters.
-    pub filters: WorkItemFilters,
+    /// The filter as applied (FR-VIEW-047, FR-VIEW-048).
+    pub filter: &'a AppliedFilter,
+}
+
+impl WorkItemList<'_> {
+    /// The canonical filter query of the page (FR-VIEW-048).
+    #[must_use]
+    pub const fn query(&self) -> crate::filter::Canonical<'_> {
+        crate::filter::canonical(self.filter)
+    }
+
+    /// The filter bar of the list.
+    #[must_use]
+    pub const fn bar(&self) -> FilterBar<'_> {
+        FilterBar::new(&self.project.name, None, FilterView::List, self.filter)
+    }
 }
 
 /// `fragments/wi_rows.html`: the rows of a following page, with the pager row carrying the
-/// active filters (web-api.md W7 Pages).
+/// canonical filter query (web-api.md W7 Pages; FR-VIEW-048).
 #[derive(Debug, Template)]
 #[template(path = "fragments/wi_rows.html")]
 pub struct WorkItemRows<'a> {
     /// The project and the caller's rights on it.
     pub project: &'a ProjectContext,
-    /// A page of Work Items, with their assignees, under `filters`.
+    /// A page of Work Items, with their assignees, under the filter.
     pub page: &'a ResultPage<WorkItemView, WorkItemId>,
-    /// The active filters.
-    pub filters: WorkItemFilters,
+    /// The canonical filter query the pager keeps (with `order` when the page has one).
+    pub query: &'a str,
 }
 
 /// `fragments/wi_row.html`: one row, the response to `POST /projects/{p}/workitems`.
@@ -185,15 +195,27 @@ pub struct WorkItemDetailPage<'a> {
 }
 
 impl WorkItemDetailPage<'_> {
-    /// The filters of the children list: `parent` = this Work Item (FR-WI-015).
+    /// The canonical filter query of the children list: `parent` = this Work Item (FR-WI-015).
     #[must_use]
-    pub const fn child_filters(&self) -> WorkItemFilters {
-        WorkItemFilters {
-            sprint: None,
-            release: None,
-            parent: Some(self.detail.item.id.get()),
-            assignee: None,
-        }
+    pub const fn child_query(&self) -> ParentQuery {
+        ParentQuery(self.detail.item.id.get())
+    }
+}
+
+/// The canonical filter query `parent=<id>`, as a [`fmt::Display`]: the children list of a
+/// Work Item (FR-WI-015).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ParentQuery(pub u32);
+
+impl fmt::Display for ParentQuery {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "parent={}", self.0)
+    }
+}
+
+impl QueryText for ParentQuery {
+    fn is_empty(&self) -> bool {
+        false
     }
 }
 
@@ -207,6 +229,8 @@ pub struct WorkItemSummary<'a> {
     pub project: &'a ProjectContext,
     /// The Work Item with its flags.
     pub detail: &'a WorkItemDetail,
+    /// Rendered in the board drawer: every control carries `drawer=1` (FR-KBN-044).
+    pub drawer: bool,
     /// The session's synchronizer token.
     pub csrf_token: &'a str,
 }
@@ -228,11 +252,28 @@ pub struct WorkItemForm<'a> {
     /// The assignable members, the options of the create form's assignee select
     /// (business-outputs.md `AssigneeOptions`; FR-WI-038); `None` for the edit form.
     pub assignees: Option<&'a AssigneeOptions>,
+    /// The board column of a create form opened from a column (FR-KBN-042); `None` otherwise.
+    pub column: Option<ColumnTarget<'a>>,
+    /// Rendered in the board drawer: the edit form carries `drawer=1` (FR-KBN-044).
+    pub drawer: bool,
     /// The session's synchronizer token.
     pub csrf_token: &'a str,
 }
 
 impl WorkItemForm<'_> {
+    /// The prefix of the control ids, unique on the page: `wi`, `wi-panel` in the drawer,
+    /// `wi-col-<column id>` in a board column.
+    #[must_use]
+    pub const fn ids(&self) -> IdPrefix {
+        IdPrefix {
+            column: match self.column {
+                Some(column) => Some(column.column_id),
+                None => None,
+            },
+            drawer: self.drawer,
+        }
+    }
+
     /// True when the edited Work Item is assigned to the Sprint `id` (selected option).
     #[must_use]
     pub fn is_sprint(&self, id: &SprintId) -> bool {
@@ -260,6 +301,8 @@ pub struct WorkItemAssignForm<'a> {
     pub detail: &'a WorkItemDetail,
     /// The assignable members (business-outputs.md `AssigneeOptions`).
     pub options: &'a AssigneeOptions,
+    /// Rendered in the board drawer: the form carries `drawer=1` (FR-KBN-044).
+    pub drawer: bool,
     /// The session's synchronizer token.
     pub csrf_token: &'a str,
 }
@@ -304,6 +347,8 @@ pub struct WorkItemTags<'a> {
     /// Every tag of the project, unpaged: the choices of "Apply a tag" (business-outputs.md
     /// `TagOptions`; FR-TAG-005).
     pub tag_options: &'a TagOptions,
+    /// Rendered in the board drawer: every control carries `drawer=1` (FR-KBN-044).
+    pub drawer: bool,
     /// The session's synchronizer token.
     pub csrf_token: &'a str,
 }
@@ -329,6 +374,25 @@ pub struct WorkItemBlocks<'a> {
     /// `WorkItemDetail::can_block`: `can_write`, and the Work Item is an Issue; shows the
     /// "Blocks" add form (LA29; FR-WI-009).
     pub can_block: bool,
+    /// Rendered in the board drawer: every control carries `drawer=1` (FR-KBN-044).
+    pub drawer: bool,
+    /// The session's synchronizer token.
+    pub csrf_token: &'a str,
+}
+
+/// `fragments/wi_panel.html`: the body of the board drawer, the response to `GET
+/// /projects/{p}/workitems/{id}/panel`: the item page's summary, tags and blocking links with
+/// their controls, each rendered with `drawer=1`, and the comments, loaded by their own
+/// request (FR-KBN-044; web-api.md WEBSITE routes).
+#[derive(Debug, Template)]
+#[template(path = "fragments/wi_panel.html")]
+pub struct WorkItemPanel<'a> {
+    /// The project and the caller's rights on it.
+    pub project: &'a ProjectContext,
+    /// The Work Item with its tags, blocking links and flags.
+    pub detail: &'a WorkItemDetail,
+    /// Every tag of the project, unpaged: the choices of "Apply a tag".
+    pub tag_options: &'a TagOptions,
     /// The session's synchronizer token.
     pub csrf_token: &'a str,
 }
@@ -343,4 +407,5 @@ crate::render_size!(
     WorkItemAssignForm<'_>,
     WorkItemTags<'_>,
     WorkItemBlocks<'_>,
+    WorkItemPanel<'_>,
 );

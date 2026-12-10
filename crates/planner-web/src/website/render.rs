@@ -108,6 +108,27 @@ pub fn fragment<T: Template + RenderSize>(status: StatusCode, template: &T) -> R
     html(status, template)
 }
 
+/// An htmx fragment followed by `extra`, markup already rendered: the out-of-band card bodies
+/// that a drawer write appends after its own fragment (web-api.md WEBSITE routes, Write
+/// responses; FR-KBN-044). A render error is logged at ERROR and returns 500 with a static
+/// body.
+pub fn fragment_with<T: Template + RenderSize>(
+    status: StatusCode,
+    template: &T,
+    extra: &str,
+) -> Response {
+    let mut buffer = match render_buffer(template) {
+        Ok(buffer) => buffer,
+        Err(error) => return render_failed(std::any::type_name::<T>(), &error),
+    };
+    buffer.push_str(extra);
+    let mut response = response(status, Body::from(buffer));
+    response
+        .headers_mut()
+        .insert(header::CONTENT_TYPE, HeaderValue::from_static(TEXT_HTML));
+    response
+}
+
 /// A refusal for an htmx request: the error fragment with `status` (web-api.md Status
 /// mapping), retargeted to `#errors` (W7 Refusals). A render error is logged at ERROR and
 /// returns 500 with a static body, retargeted too.
