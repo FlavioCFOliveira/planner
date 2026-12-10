@@ -39,6 +39,18 @@ where
     Option::<T>::deserialize(deserializer).map(Some)
 }
 
+/// Deserialises a query value that is meaningful even when empty: present is `Some`, `""`
+/// included; absent is the `#[serde(default)]` `None`. The deserializer of the repeatable list
+/// query (`serde_html_form`) turns an empty value into `None` for an `Option`, which would read
+/// `assignee=` as "no filter" where web-api.md Work Item assignee, Filter refuses it (400
+/// `VALIDATION_FAILED`, `MALFORMED`).
+pub(crate) fn present_text<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    String::deserialize(deserializer).map(Some)
+}
+
 // ---------------------------------------------------------------------------------------------
 // Users
 // ---------------------------------------------------------------------------------------------
@@ -245,9 +257,13 @@ pub struct WorkItemListQuery {
     /// `open` or `closed` (FR-VIEW-032).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<String>,
-    /// The assignee to filter by: only digits, a user id; any other value, an `email`
-    /// (FR-VIEW-034; web-api.md Work Item assignee).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// The assignee to filter by: only digits, a user id; any other value, an `email`; present
+    /// and empty, refused (FR-VIEW-034; web-api.md Work Item assignee).
+    #[serde(
+        default,
+        deserialize_with = "present_text",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub assignee: Option<String>,
     /// `true`: only the Work Items with no assignee (FR-VIEW-034); never with `assignee`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
