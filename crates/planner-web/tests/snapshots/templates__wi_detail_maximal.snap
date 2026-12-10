@@ -140,7 +140,7 @@ expression: "html::normalise(&out)"
 <div class="datagrid-item"><div class="datagrid-title">Started</div><div class="datagrid-content">2026-12-31 23:59:59 UTC</div></div>
 <div class="datagrid-item"><div class="datagrid-title">Closed</div><div class="datagrid-content">2026-12-01 00:00:00 UTC</div></div>
 <div class="datagrid-item"><div class="datagrid-title">Sprint</div><div class="datagrid-content"><span class="text-secondary">none</span></div></div>
-<div class="datagrid-item"><div class="datagrid-title">Assignee</div><div class="datagrid-content"><span class="text-secondary">No assignee</span></div></div>
+<div class="datagrid-item"><div class="datagrid-title">Assignee</div><div class="datagrid-content"><span class="user">User #9</span></div></div>
 <div class="datagrid-item"><div class="datagrid-title">Release</div><div class="datagrid-content"><span class="text-secondary">none</span></div></div>
 </div>
 <div class="datagrid mt-3">
@@ -274,7 +274,7 @@ Second line of a long description.</div></div>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/99">#99</a> userstory</td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/65535">#65535</a></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/65535">#65535</a></td>
-<td><span class="text-secondary">No assignee</span></td>
+<td><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></td>
 <td class="text-secondary">2026-12-20</td>
 <td class="text-secondary">2026-12-01</td>
 <td><span class="badge bg-green-lt">open</span></td>
@@ -286,7 +286,7 @@ Second line of a long description.</div></div>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/99">#99</a> userstory</td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/65535">#65535</a></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/65535">#65535</a></td>
-<td><span class="text-secondary">No assignee</span></td>
+<td><span class="user">User #9</span></td>
 <td class="text-secondary">2026-12-20</td>
 <td class="text-secondary">2026-12-01</td>
 <td><span class="badge bg-secondary-lt">closed</span></td>
@@ -310,7 +310,7 @@ Second line of a long description.</div></div>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/99">#99</a> userstory</td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/65535">#65535</a></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/65535">#65535</a></td>
-<td><span class="text-secondary">No assignee</span></td>
+<td><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></td>
 <td class="text-secondary">2026-12-20</td>
 <td class="text-secondary">2026-12-01</td>
 <td><span class="badge bg-secondary-lt">closed</span></td>
@@ -322,7 +322,7 @@ Second line of a long description.</div></div>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/99">#99</a> userstory</td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/65535">#65535</a></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/65535">#65535</a></td>
-<td><span class="text-secondary">No assignee</span></td>
+<td><span class="user">User #9</span></td>
 <td class="text-secondary">2026-12-20</td>
 <td class="text-secondary">2026-12-01</td>
 <td><span class="badge bg-green-lt">open</span></td>
@@ -346,7 +346,7 @@ Second line of a long description.</div></div>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/99">#99</a> userstory</td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/65535">#65535</a></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/65535">#65535</a></td>
-<td><span class="text-secondary">No assignee</span></td>
+<td><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></td>
 <td class="text-secondary">2026-12-20</td>
 <td class="text-secondary">2026-12-01</td>
 <td><span class="badge bg-green-lt">open</span></td>
@@ -358,7 +358,7 @@ Second line of a long description.</div></div>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/99">#99</a> userstory</td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/65535">#65535</a></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/65535">#65535</a></td>
-<td><span class="text-secondary">No assignee</span></td>
+<td><span class="user">User #9</span></td>
 <td class="text-secondary">2026-12-20</td>
 <td class="text-secondary">2026-12-01</td>
 <td><span class="badge bg-secondary-lt">closed</span></td>
@@ -382,7 +382,7 @@ Second line of a long description.</div></div>
 <td></td>
 <td></td>
 <td></td>
-<td><span class="text-secondary">No assignee</span></td>
+<td><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></td>
 <td class="text-secondary">2026-12-20</td>
 <td class="text-secondary">2026-12-01</td>
 <td><span class="badge bg-secondary-lt">closed</span></td>

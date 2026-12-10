@@ -7,7 +7,7 @@ expression: "html::normalise(&out)"
 <div class="card-body">
 <div class="d-flex align-items-center gap-2 mb-1"><a href="/projects/demo/workitems/10">#10</a> <span class="badge">feature</span></div>
 <h3 class="card-title mb-0">Sign-in with the identity provider</h3>
-<div class="text-secondary small mt-1 card-assignee">No assignee</div><div class="badges-list mt-2"><span class="badge badge-pill planner-tag" style="background-color:#D63A2F;border-color:#D63A2F;color:#ffffff">bug</span><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#007ACC;border-color:#007ACC"><span class="planner-tag-name" style="background-color:#007ACC;color:#000000">priority</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#e5e5e5">high</span></span></div></div>
+<div class="text-secondary small mt-1 card-assignee"><span class="user">Ana Silva</span></div><div class="badges-list mt-2"><span class="badge badge-pill planner-tag" style="background-color:#D63A2F;border-color:#D63A2F;color:#ffffff">bug</span><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#007ACC;border-color:#007ACC"><span class="planner-tag-name" style="background-color:#007ACC;color:#000000">priority</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#e5e5e5">high</span></span></div></div>
 </div>
 </li><li class="col-12" data-wiid="11">
 <div class="card card-sm">
@@ -16,4 +16,4 @@ expression: "html::normalise(&out)"
 <h3 class="card-title mb-0">As a user I can see my projects</h3>
 <div class="text-secondary small mt-1 card-assignee">No assignee</div></div>
 </div>
-</li><li class="col-12 pager"><button type="button" class="btn btn-sm" hx-get="/projects/demo/boards/1/columns/1/cards?sprint=2" hx-vals='{"after": "11"}' hx-target="closest li" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator text-secondary ms-2"><span class="spinner-border spinner-border-sm" role="status"></span> Loading…</span></li>
+</li><li class="col-12 pager"><button type="button" class="btn btn-sm" hx-get="/projects/demo/boards/1/columns/1/cards?sprint=2&#38;assignee=none" hx-vals='{"after": "11"}' hx-target="closest li" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator text-secondary ms-2"><span class="spinner-border spinner-border-sm" role="status"></span> Loading…</span></li>

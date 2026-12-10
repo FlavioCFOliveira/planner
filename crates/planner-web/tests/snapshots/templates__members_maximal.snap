@@ -141,7 +141,7 @@ expression: "html::normalise(&out)"
 <thead><tr><th>User</th><th>E-mail</th><th>Role</th><th class="w-1"><span class="visually-hidden">Actions</span></th></tr></thead>
 <tbody id="member-rows"><tr>
 <td><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></td>
-<td class="text-secondary"></td><td>
+<td class="text-secondary">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;@example.com</td><td>
 <form novalidate hx-patch="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/members/1" hx-trigger="change" hx-target="closest tr" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <select class="form-select form-select-sm w-auto" name="role" aria-label="Role">

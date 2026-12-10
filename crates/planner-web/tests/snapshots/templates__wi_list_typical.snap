@@ -114,7 +114,7 @@ expression: "html::normalise(&out)"
 <label class="form-label" for="wi-filter-assignee">Assignee</label>
 <select class="form-select" id="wi-filter-assignee" name="assignee">
 <option value="">Any</option>
-<option value="none">No assignee</option></select>
+<option value="none">No assignee</option><option value="2">Ana Silva</option><option value="3" selected>Rui Costa</option><option value="4">User #4</option></select>
 </div>
 <div class="col-sm-auto">
 <label class="form-label" for="wi-filter-parent">Parent</label>
@@ -135,7 +135,7 @@ expression: "html::normalise(&out)"
 <td><a href="/projects/demo/workitems/2">#2</a> epic</td>
 <td></td>
 <td><a href="/projects/demo/releases/1">#1</a></td>
-<td><span class="text-secondary">No assignee</span></td>
+<td><span class="user">Ana Silva</span></td>
 <td class="text-secondary">2026-12-01</td>
 <td class="text-secondary">2026-12-12</td>
 <td><span class="badge bg-green-lt">open</span></td>
@@ -147,7 +147,7 @@ expression: "html::normalise(&out)"
 <td><a href="/projects/demo/workitems/10">#10</a> feature</td>
 <td><a href="/projects/demo/sprints/2">#2</a></td>
 <td><a href="/projects/demo/releases/1">#1</a></td>
-<td><span class="text-secondary">No assignee</span></td>
+<td><span class="user">Rui Costa</span></td>
 <td class="text-secondary">2026-12-01</td>
 <td class="text-secondary"></td>
 <td><span class="badge bg-green-lt">open</span></td>
@@ -164,7 +164,7 @@ expression: "html::normalise(&out)"
 <td class="text-secondary"></td>
 <td><span class="badge bg-secondary-lt">closed</span></td>
 <td class="text-secondary">2026-11-30 14:05:09 UTC</td>
-</tr><tr class="pager"><td colspan="11"><button type="button" class="btn btn-sm" hx-get="/projects/demo/workitems?sprint=2" hx-vals='{"after": "12"}' hx-target="closest tr" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator text-secondary ms-2"><span class="spinner-border spinner-border-sm" role="status"></span> Loading…</span></td></tr></tbody>
+</tr><tr class="pager"><td colspan="11"><button type="button" class="btn btn-sm" hx-get="/projects/demo/workitems?sprint=2&#38;assignee=3" hx-vals='{"after": "12"}' hx-target="closest tr" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator text-secondary ms-2"><span class="spinner-border spinner-border-sm" role="status"></span> Loading…</span></td></tr></tbody>
 </table>
 </div>
 </div></div>

@@ -50,7 +50,7 @@ expression: "html::normalise(&out)"
 </div><div class="mb-3">
 <label class="form-label" for="wi-assignee">Assignee</label>
 <select class="form-select" id="wi-assignee" name="assignee">
-<option value="" selected>No assignee</option></select>
+<option value="" selected>No assignee</option><option value="2">User #2</option></select>
 </div><div class="row g-3">
 <div class="col-md-4">
 <label class="form-label" for="wi-planstart">Planned start (UTC date)</label>

@@ -1805,3 +1805,238 @@ async fn refusals_of_2026_12_09_reach_the_wire_with_their_members() {
     assert_eq!(problem["requirement"], "FR-ACC-023");
     assert_eq!(problem["user_id"], 35);
 }
+
+// ---------------------------------------------------------------------------------------------
+// rmp #217 (W20): the Work Item assignee of the bodies and the assignee filter
+// ---------------------------------------------------------------------------------------------
+
+/// W20 (web-api.md Work Item assignee, Filter; FR-VIEW-034, FR-KBN-032): `assignee` of digits
+/// is a user id, any other value an `email` resolved for the `Filter` purpose before the read,
+/// `no_assignee=true` the Work Items without assignee, on the list, the board read and a card
+/// page. An `assignee` empty after trimming is 400 `VALIDATION_FAILED` `MALFORMED` (FR-CLI-018);
+/// `assignee` with `no_assignee=true`, another `no_assignee` value, a repeated `assignee` and
+/// digits beyond 32 bits are 400 `INVALID_REQUEST`; the Gantt read takes no assignee. Every
+/// refusal calls no operation.
+#[tokio::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one case per row of web-api.md Work Item assignee"
+)]
+async fn w20_the_assignee_filter_parameters() {
+    use planner_business_contracts::dto::{AssigneeInput, UserEmailPurpose};
+    let lists = [
+        "/api/v1/projects/demo/workitems",
+        "/api/v1/projects/demo/boards/1",
+        "/api/v1/projects/demo/boards/1/columns/2/cards",
+    ];
+    for (i, base) in lists.iter().enumerate() {
+        let filter_of = |app: &App| match i {
+            0 => {
+                app.services.work_items().list_work_items.calls()[0]
+                    .2
+                    .assignee
+            }
+            1 => app.services.boards().get_board.calls()[0].3.assignee,
+            _ => app.services.boards().column_cards.calls()[0].4.assignee,
+        };
+        for (query, want) in [
+            ("assignee=7", Some(AssigneeInput::User(7))),
+            ("assignee=0", Some(AssigneeInput::User(0))),
+            ("no_assignee=true", Some(AssigneeInput::Unassigned)),
+            ("no_assignee=false", None),
+            ("", None),
+        ] {
+            let app = App::scripted();
+            let response = app
+                .send(Req::get(&format!("{base}?{query}")).bearer())
+                .await;
+            assert_eq!(
+                response.status,
+                StatusCode::OK,
+                "{base}?{query}: {}",
+                response.text()
+            );
+            assert_eq!(filter_of(&app), want, "{base}?{query}");
+            assert!(
+                app.services.access().resolve_user_email.calls().is_empty(),
+                "{base}?{query}: no resolution"
+            );
+        }
+        // An e-mail address: resolved for the filter (level R), then passed as the user id.
+        let app = App::scripted();
+        let response = app
+            .send(Req::get(&format!("{base}?assignee=Ana%40Example.com")).bearer())
+            .await;
+        assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+        let resolved = app.services.access().resolve_user_email.calls();
+        assert_eq!(
+            (resolved[0].2.as_str(), resolved[0].3),
+            ("Ana@Example.com", UserEmailPurpose::Filter)
+        );
+        assert_eq!(filter_of(&app), Some(AssigneeInput::User(3)), "{base}");
+        // Refusals, before any operation.
+        for (query, code) in [
+            ("assignee=", "VALIDATION_FAILED"),
+            ("assignee=%20%20", "VALIDATION_FAILED"),
+            ("assignee=7&no_assignee=true", "INVALID_REQUEST"),
+            ("no_assignee=yes", "INVALID_REQUEST"),
+            ("assignee=7&assignee=8", "INVALID_REQUEST"),
+            ("assignee=4294967296", "INVALID_REQUEST"),
+        ] {
+            let app = App::scripted();
+            let what = format!("{base}?{query}");
+            let response = app.send(Req::get(&what).bearer()).await;
+            assert_eq!(response.status, StatusCode::BAD_REQUEST, "{what}");
+            let problem = response.problem();
+            assert_eq!(problem["code"], code, "{what}: {problem}");
+            if code == "VALIDATION_FAILED" {
+                assert_eq!(
+                    problem["errors"],
+                    serde_json::json!([
+                        {"field": "assignee", "code": "MALFORMED", "requirement": "FR-CLI-018"}
+                    ]),
+                    "{what}"
+                );
+            }
+            assert_no_operation(&app.services, &what);
+        }
+    }
+    let app = App::scripted();
+    let response = app
+        .send(Req::get("/api/v1/projects/demo/gantt?assignee=7").bearer())
+        .await;
+    assert_eq!(response.status, StatusCode::BAD_REQUEST);
+    assert_eq!(response.problem()["code"], "INVALID_REQUEST");
+    assert_no_operation(&app.services, "gantt");
+}
+
+/// W20 (web-api.md Work Item assignee, Input; FR-WI-028, FR-WI-034, FR-WI-038): the `PATCH`
+/// `assignee` absent is unchanged, `null` unassigns, a number assigns, a string is an `email`
+/// resolved for the `Assignment` purpose (level W); the `POST` `assignee` likewise, absent and
+/// `null` both no assignee. An empty or blank string is 400 `VALIDATION_FAILED` `MALFORMED`, a
+/// number beyond 32 bits or another JSON type 400 `INVALID_REQUEST`, with no operation.
+#[tokio::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one case per row of web-api.md Work Item assignee"
+)]
+async fn w20_the_assignee_of_the_create_and_patch_bodies() {
+    use planner_business_contracts::dto::UserEmailPurpose;
+    let patch = "/api/v1/projects/demo/workitems/10";
+    for (body, want) in [
+        (r#"{"title": "T"}"#, None),
+        (r#"{"assignee": null}"#, Some(None)),
+        (r#"{"assignee": 7}"#, Some(Some(7))),
+        (r#"{"assignee": " ana@example.com "}"#, Some(Some(3))),
+    ] {
+        let app = App::scripted();
+        let response = app
+            .send(Req::new(Method::PATCH, patch).bearer().json(body))
+            .await;
+        assert_eq!(
+            response.status,
+            StatusCode::OK,
+            "{body}: {}",
+            response.text()
+        );
+        assert_eq!(
+            app.services.work_items().update_work_item.calls()[0]
+                .3
+                .assignee,
+            want,
+            "{body}"
+        );
+        let resolved = app.services.access().resolve_user_email.calls();
+        if body.contains('@') {
+            assert_eq!(
+                (resolved[0].2.as_str(), resolved[0].3),
+                (" ana@example.com ", UserEmailPurpose::Assignment)
+            );
+        } else {
+            assert!(resolved.is_empty(), "{body}");
+        }
+    }
+    let create = "/api/v1/projects/demo/workitems";
+    for (assignee, want) in [
+        ("", None),
+        (r#", "assignee": null"#, None),
+        (r#", "assignee": 7"#, Some(7)),
+        (r#", "assignee": "ana@example.com""#, Some(3)),
+    ] {
+        let body = format!(r#"{{"kind": "task", "title": "T", "desc": "d"{assignee}}}"#);
+        let app = App::scripted();
+        let response = app
+            .send(Req::new(Method::POST, create).bearer().json(body.clone()))
+            .await;
+        assert_eq!(
+            response.status,
+            StatusCode::CREATED,
+            "{body}: {}",
+            response.text()
+        );
+        assert_eq!(
+            app.services.work_items().create_work_item.calls()[0]
+                .2
+                .assignee,
+            want,
+            "{body}"
+        );
+    }
+    for (method, path, body, code) in [
+        (
+            Method::PATCH,
+            patch,
+            r#"{"assignee": ""}"#,
+            "VALIDATION_FAILED",
+        ),
+        (
+            Method::PATCH,
+            patch,
+            r#"{"assignee": "   "}"#,
+            "VALIDATION_FAILED",
+        ),
+        (
+            Method::PATCH,
+            patch,
+            r#"{"assignee": 4294967296}"#,
+            "INVALID_REQUEST",
+        ),
+        (
+            Method::PATCH,
+            patch,
+            r#"{"assignee": {"id": 7}}"#,
+            "INVALID_REQUEST",
+        ),
+        (
+            Method::PATCH,
+            patch,
+            r#"{"assignee": true}"#,
+            "INVALID_REQUEST",
+        ),
+        (
+            Method::POST,
+            create,
+            r#"{"kind": "task", "title": "T", "desc": "d", "assignee": ""}"#,
+            "VALIDATION_FAILED",
+        ),
+        (
+            Method::POST,
+            create,
+            r#"{"kind": "task", "title": "T", "desc": "d", "assignee": [7]}"#,
+            "INVALID_REQUEST",
+        ),
+    ] {
+        let app = App::scripted();
+        let response = app
+            .send(Req::new(method.clone(), path).bearer().json(body))
+            .await;
+        assert_eq!(response.status, StatusCode::BAD_REQUEST, "{body}");
+        let problem = response.problem();
+        assert_eq!(problem["code"], code, "{body}: {problem}");
+        if code == "VALIDATION_FAILED" {
+            assert_eq!(problem["errors"][0]["field"], "assignee", "{body}");
+            assert_eq!(problem["errors"][0]["code"], "MALFORMED", "{body}");
+        }
+        assert_no_operation(&app.services, body);
+    }
+}

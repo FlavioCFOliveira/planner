@@ -76,6 +76,12 @@ macro_rules! every_template {
                 assignees: if w.edited.is_none() { Some(&w.assignee_options) } else { None },
                 csrf_token: $crate::common::CSRF,
             };
+            wi_assign_form, true => |w| t::work_items::WorkItemAssignForm {
+                project: &w.project,
+                detail: &w.detail,
+                options: &w.assignee_options,
+                csrf_token: $crate::common::CSRF,
+            };
             wi_tags, false => |w| t::work_items::WorkItemTags {
                 project: &w.project,
                 wiid: w.detail.item.id,

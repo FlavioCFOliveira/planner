@@ -43,7 +43,7 @@ expression: "html::normalise(&out)"
 <div class="datagrid-item"><div class="datagrid-title">Started</div><div class="datagrid-content">2026-12-31 23:59:59 UTC</div></div>
 <div class="datagrid-item"><div class="datagrid-title">Closed</div><div class="datagrid-content">2026-12-01 00:00:00 UTC</div></div>
 <div class="datagrid-item"><div class="datagrid-title">Sprint</div><div class="datagrid-content"><span class="text-secondary">none</span></div></div>
-<div class="datagrid-item"><div class="datagrid-title">Assignee</div><div class="datagrid-content"><span class="text-secondary">No assignee</span></div></div>
+<div class="datagrid-item"><div class="datagrid-title">Assignee</div><div class="datagrid-content"><span class="user">User #9</span></div></div>
 <div class="datagrid-item"><div class="datagrid-title">Release</div><div class="datagrid-content"><span class="text-secondary">none</span></div></div>
 </div>
 <div class="datagrid mt-3">

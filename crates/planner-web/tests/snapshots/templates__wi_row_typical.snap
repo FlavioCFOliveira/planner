@@ -9,7 +9,7 @@ expression: "html::normalise(&out)"
 <td></td>
 <td><a href="/projects/demo/sprints/2">#2</a></td>
 <td></td>
-<td><span class="text-secondary">No assignee</span></td>
+<td><span class="user">User #4</span></td>
 <td class="text-secondary"></td>
 <td class="text-secondary"></td>
 <td><span class="badge bg-secondary-lt">closed</span></td>

@@ -9,7 +9,7 @@ expression: "html::normalise(&out)"
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/99">#99</a> userstory</td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/65535">#65535</a></td>
 <td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/65535">#65535</a></td>
-<td><span class="text-secondary">No assignee</span></td>
+<td><span class="user">User #9</span></td>
 <td class="text-secondary">2026-12-20</td>
 <td class="text-secondary">2026-12-01</td>
 <td><span class="badge bg-secondary-lt">closed</span></td>
