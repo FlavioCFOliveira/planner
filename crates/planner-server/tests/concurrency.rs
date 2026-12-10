@@ -1120,6 +1120,136 @@ async fn deactivation_vs_ownership_of_a_second_project_race() {
     world.server.stop().await;
 }
 
+/// The assignee `PATCH` of Work Item `wi` as `caller` (FR-WI-028).
+async fn assign_to(
+    world: &World,
+    caller: &Caller,
+    wi: u32,
+    user: u32,
+) -> Result<planner_business_contracts::dto::WorkItemDetail, BusinessError> {
+    world
+        .server
+        .services()
+        .work_items()
+        .update_work_item(
+            caller,
+            P,
+            wi,
+            &WorkItemPatch {
+                assignee: Some(Some(user)),
+                ..WorkItemPatch::default()
+            },
+        )
+        .await
+}
+
+/// The assignee id of Work Item `wi`, read by the owner.
+async fn assignee_of(world: &World, wi: u32) -> Option<u32> {
+    world
+        .server
+        .services()
+        .work_items()
+        .get_work_item(&world.owner_caller, P, wi)
+        .await
+        .expect("read the Work Item")
+        .assignee
+        .map(|a| a.id.get())
+}
+
+/// FR-WI-030, FR-WI-033 (testing.md › Work Item assignee, concurrency; rmp #217): a member is
+/// removed from the project while the owner assigns a Work Item to them. The eligibility is
+/// checked under an S lock of the role row and the removal takes X on the `projects` row the
+/// permission check holds S, so the assignment either came first (both succeed and the
+/// assignee stays, FR-WI-033) or came after the removal (refused `WI_ASSIGNEE_INELIGIBLE` and
+/// the Work Item unassigned).
+#[tokio::test(flavor = "multi_thread")]
+async fn assignment_vs_assignee_removal_race() {
+    let world = World::start().await;
+    let member = world.server.user("member-1").await;
+    world.add_member(member, "member").await;
+    let wi = world.task("assigned").await;
+    let access = world.server.services().access();
+    let counts = Counts::start();
+    let mut tally = Tally::default();
+    for i in 0..N {
+        let (a, b) = race(
+            i,
+            access.remove_member(&world.admin_caller, P, member),
+            assign_to(&world, &world.owner_caller, wi, member),
+        )
+        .await;
+        assert_no_failure("remove the member", &a);
+        assert_no_failure("assign", &b);
+        let pair = (outcome(&a), outcome(&b));
+        assert_one_of(
+            "assignee removal vs assignment",
+            i,
+            pair,
+            &[("ok", "ok"), ("ok", "WI_ASSIGNEE_INELIGIBLE")],
+        );
+        let want = b.is_ok().then_some(member);
+        assert_eq!(assignee_of(&world, wi).await, want, "#{i}");
+        tally.add(pair.0, pair.1);
+        // Back to the start: unassigned, the user a member again.
+        world
+            .server
+            .services()
+            .work_items()
+            .update_work_item(
+                &world.owner_caller,
+                P,
+                wi,
+                &WorkItemPatch {
+                    assignee: Some(None),
+                    ..WorkItemPatch::default()
+                },
+            )
+            .await
+            .expect("unassign");
+        world.add_member(member, "member").await;
+    }
+    tally.report("assignment_vs_assignee_removal", counts.finish());
+    world.server.stop().await;
+}
+
+/// FR-WI-030, FR-IDN-033 (testing.md › Work Item assignee, concurrency; rmp #217): a member is
+/// deactivated while the owner assigns a Work Item to them. The eligibility check holds S on
+/// the user's `users` row, which the deactivation locks X, so the assignment came first (both
+/// succeed and the deactivated user stays the assignee, FR-WI-033) or after (refused
+/// `WI_ASSIGNEE_INELIGIBLE`).
+#[tokio::test(flavor = "multi_thread")]
+async fn assignment_vs_assignee_deactivation_race() {
+    let world = World::start().await;
+    let identity = world.server.services().identity();
+    let counts = Counts::start();
+    let mut tally = Tally::default();
+    for i in 0..N {
+        let user = world.server.user(&format!("assignee-{i}")).await;
+        world.add_member(user, "member").await;
+        let wi = world.task(&format!("a{i}")).await;
+        let (a, b) = race(
+            i,
+            identity.deactivate_user(&world.admin_caller, user),
+            assign_to(&world, &world.owner_caller, wi, user),
+        )
+        .await;
+        assert_no_failure("deactivate", &a);
+        assert_no_failure("assign", &b);
+        let pair = (outcome(&a), outcome(&b));
+        assert_one_of(
+            "assignee deactivation vs assignment",
+            i,
+            pair,
+            &[("ok", "ok"), ("ok", "WI_ASSIGNEE_INELIGIBLE")],
+        );
+        let want = b.is_ok().then_some(user);
+        assert_eq!(assignee_of(&world, wi).await, want, "#{i}");
+        tally.add(pair.0, pair.1);
+    }
+    tally.report("assignment_vs_assignee_deactivation", counts.finish());
+    world.server.stop().await;
+}
+
 // --- retry ------------------------------------------------------------------------------------
 
 /// Holds X on the project's `projects` row in a transaction of `direct`.
