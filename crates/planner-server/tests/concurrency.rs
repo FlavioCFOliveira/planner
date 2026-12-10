@@ -743,12 +743,15 @@ async fn close_vs_child_create_race() {
                 &world.owner_caller,
                 P,
                 &WorkItemListInput {
-                    parent: Some(parent),
+                    filter: planner_business_contracts::dto::FilterInput {
+                        pairs: vec![("parent".to_owned(), parent.to_string())],
+                    },
                     ..WorkItemListInput::default()
                 },
             )
             .await
             .expect("list the children")
+            .page
             .items
             .len();
         assert_eq!(closed, a.is_ok(), "#{i}");

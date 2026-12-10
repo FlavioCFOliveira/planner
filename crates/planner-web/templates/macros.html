@@ -124,6 +124,41 @@
 </div>
 {%- endmacro -%}
 
+{#- The confirm step of a single-action form (FR-PLT-018; Tabler modal, preview `modals.html`,
+    without the danger status): the modal `confirm-<kind>-<key>` holding `title`, `text` (empty
+    for none), the call block and a footer with the Cancel action, which only dismisses the
+    modal (FR-PLT-013), and the confirm control labelled `action` with the classes
+    `action_class`. The call block is the form `confirm-<kind>-<key>-form`, which the confirm
+    control submits through its `form` attribute, with any field of the operation (the
+    `releaseddt` of FR-REL-013). The trigger button, which opens the modal with
+    `data-bs-toggle="modal"`, is written by the caller. `planner.js` hides the modal when the
+    response replaces the content around it, or when the refusal leaves an alert that the
+    modal would cover; a field message of the form stays visible in the open modal. -#}
+{%- macro dialog(kind, key, title, text, action, action_class) -%}
+<div class="modal modal-blur fade" id="confirm-{{ kind }}-{{ key }}" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-{{ kind }}-{{ key }}-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-body text-center py-4">
+<h3 id="confirm-{{ kind }}-{{ key }}-title">{{ title }}</h3>
+{%- if !text.is_empty() %}
+<div class="text-secondary">{{ text }}</div>
+{%- endif %}
+{{ caller() }}
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="submit" form="confirm-{{ kind }}-{{ key }}-form" class="btn {{+ action_class +}} w-100">{{ action }}</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+{%- endmacro -%}
+
 {#- One node of the Overview Work Item tree (FR-VIEW-024, FR-VIEW-025; architecture.md,
     Overview Work Item tree): kind badge, `#id`, title linking to the Work Item, then the
     progress of its descendant Tasks when it has any. Phrasing content only, since it goes in a
@@ -148,4 +183,32 @@
 {%- for _ in 0..crate::templates::overview::closes(nodes, loop.index0) %}</ul></details></li>{% endfor %}
 {%- endif %}
 {%- endfor %}
+{%- endmacro -%}
+
+{#- A filter value as its token pill shows it (architecture.md, Board page, Filter bar): a user
+    by the `user` macro, a tag by the `tag` macro (A17), a Sprint or Release by its name, a
+    Work Item as `#<id>`, a kind, a state or a special value by its literal. -#}
+{%- macro filter_value(v) -%}
+{%- match v -%}
+{%- when planner_business_contracts::dto::FilterValue::User(u) -%}{% call user(u) %}{% endcall %}
+{%- when planner_business_contracts::dto::FilterValue::Tag(t) -%}{% call tag(t) %}{% endcall %}
+{%- when planner_business_contracts::dto::FilterValue::Sprint(s) -%}{{ s.name.as_str() }}
+{%- when planner_business_contracts::dto::FilterValue::Release(r) -%}{{ r.name.as_str() }}
+{%- when planner_business_contracts::dto::FilterValue::WorkItem(id) -%}#{{ id.get() }}
+{%- when planner_business_contracts::dto::FilterValue::Kind(k) -%}{{ k.as_db_str() }}
+{%- when planner_business_contracts::dto::FilterValue::State(s) -%}{{ s.as_str() }}
+{%- when planner_business_contracts::dto::FilterValue::Special(s) -%}{{ s.as_str() }}
+{%- endmatch -%}
+{%- endmacro -%}
+
+{#- The pager item of a board column (FR-KBN-050; architecture.md, Board page, Load more): the
+    button requests `url` with `after` = the `next` key and replaces the item with the following
+    cards; it fires when clicked and once when the item scrolls into the column's view
+    (`revealed`). On the last page, "Showing all Work Items" when `end` is true. -#}
+{%- macro board_pager(url, next, end) -%}
+{%- if let Some(key) = next -%}
+<li class="pager"><button type="button" class="btn btn-sm w-100" hx-get="{{ url }}" hx-vals='{"after": "{{ key.get() }}"}' hx-trigger="click, revealed" hx-target="closest li" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator text-secondary ms-2"><span class="spinner-border spinner-border-sm" role="status"></span> Loading…</span></li>
+{%- else if end -%}
+<li class="board-cards-end">Showing all Work Items</li>
+{%- endif -%}
 {%- endmacro -%}

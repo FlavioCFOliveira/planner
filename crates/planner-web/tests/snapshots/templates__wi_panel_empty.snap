@@ -1,0 +1,50 @@
+---
+source: crates/planner-web/tests/templates.rs
+assertion_line: 62
+expression: "html::normalise(&out)"
+---
+<section class="card mb-3 wi-summary" id="wi-summary">
+<div class="card-header">
+<div>
+<div class="card-subtitle">task</div>
+<h1 class="card-title">#1 A</h1>
+</div></div>
+<div class="card-body">
+<div class="datagrid">
+<div class="datagrid-item"><div class="datagrid-title">Kind</div><div class="datagrid-content">task</div></div>
+<div class="datagrid-item"><div class="datagrid-title">Parent</div><div class="datagrid-content"><span class="text-secondary">none</span></div></div>
+<div class="datagrid-item"><div class="datagrid-title">Planned start</div><div class="datagrid-content"></div></div>
+<div class="datagrid-item"><div class="datagrid-title">Planned end</div><div class="datagrid-content"></div></div>
+<div class="datagrid-item"><div class="datagrid-title">Started</div><div class="datagrid-content"></div></div>
+<div class="datagrid-item"><div class="datagrid-title">Closed</div><div class="datagrid-content"><span class="badge bg-green-lt">open</span></div></div>
+<div class="datagrid-item"><div class="datagrid-title">Sprint</div><div class="datagrid-content"><span class="text-secondary">none</span></div></div>
+<div class="datagrid-item"><div class="datagrid-title">Assignee</div><div class="datagrid-content"><span class="text-secondary">No assignee</span></div></div>
+<div class="datagrid-item"><div class="datagrid-title">Release</div><div class="datagrid-content"><span class="text-secondary">none</span></div></div>
+</div>
+<div class="datagrid mt-3">
+<div class="datagrid-item"><div class="datagrid-title">Description</div><div class="datagrid-content desc">To do.</div></div>
+</div>
+</div>
+</section><section class="card mb-3 wi-tags">
+<div class="card-header">
+<h2 class="card-title">Tags</h2></div>
+<div class="card-body"><p class="text-secondary mb-0">No tags.</p></div>
+</section><section class="card mb-3 wi-blocks">
+<div class="card-header">
+<h2 class="card-title">Blocking links</h2>
+</div>
+<div class="card-body">
+<div class="row g-3">
+<div class="col-md-6">
+<h3 class="card-title">Blocked by</h3><p class="text-secondary">None.</p></div>
+<div class="col-md-6">
+<h3 class="card-title">Blocks</h3><p class="text-secondary">None.</p></div>
+</div>
+</div>
+</section><p class="mb-3"><a href="/projects/demo/workitems?parent=1"><span class="icon ti ti-subtask me-1" aria-hidden="true"></span>Children of #1</a> · <a href="/projects/demo/workitems/1">Open the item page</a></p>
+<section class="card mb-3 comments" id="comments">
+<div class="card-header">
+<h2 class="card-title">Comments</h2></div>
+<ol class="list-group list-group-flush comments" id="comment-list" hx-get="/projects/demo/workitems/1/comments" hx-trigger="load" hx-swap="innerHTML">
+<li class="list-group-item text-secondary">Loading comments…</li>
+</ol></section>

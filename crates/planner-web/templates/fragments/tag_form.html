@@ -3,7 +3,7 @@
     `color_none`; the edit form sets the well to the tag's colour, or checks `color_none` when
     the tag has none. -#}
 {%- if let Some(t) = tag %}
-<tr class="edit"><td colspan="6">
+<tr class="edit" data-restore><td colspan="6">
 <form novalidate class="card card-sm tag-form" hx-patch="/projects/{{ project.name.as_str() }}/tags/{{ t.id.get() }}" hx-target="closest tr" hx-swap="outerHTML">
 <div class="card-header">
 <h2 class="card-title">Edit tag</h2>
@@ -44,8 +44,10 @@
 </div>
 <div class="card-footer">
 <div class="btn-list justify-content-end">
-{%- if let Some(t) = tag %}
-<button type="button" class="btn" hx-get="/projects/{{ project.name.as_str() }}/tags/{{ t.id.get() }}" hx-target="closest tr" hx-swap="outerHTML">Cancel</button>
+{%- if tag.is_some() %}
+<button type="button" class="btn" data-cancel="restore">Cancel</button>
+{%- else %}
+<button type="button" class="btn" data-cancel="slot">Cancel</button>
 {%- endif %}
 <button type="submit" class="btn btn-primary">Save</button>
 </div>

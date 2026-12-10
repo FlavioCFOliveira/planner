@@ -12,16 +12,16 @@
 </form>{% endcall %}
 {%- endif %}
 {%- if view.can_reactivate %}
-<form novalidate hx-post="/admin/users/{{ view.user.id.get() }}/reactivate" hx-target="closest tr" hx-swap="outerHTML">
+<button type="button" class="btn btn-sm" data-bs-toggle="modal" data-bs-target="#confirm-reactivate-{{ view.user.id.get() }}">Reactivate</button>
+{% call m::dialog("reactivate", view.user.id.get(), "Reactivate this user?", "The user can sign in and use a CLI token again.", "Reactivate", "btn-primary") %}<form novalidate id="confirm-reactivate-{{ view.user.id.get() }}-form" hx-post="/admin/users/{{ view.user.id.get() }}/reactivate" hx-target="closest tr" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-<button type="submit" class="btn btn-sm">Reactivate</button>
-</form>
+</form>{% endcall %}
 {%- endif %}
 {%- if view.can_grant_admin %}
-<form novalidate hx-put="/admin/users/{{ view.user.id.get() }}/admin" hx-target="closest tr" hx-swap="outerHTML">
+<button type="button" class="btn btn-sm" data-bs-toggle="modal" data-bs-target="#confirm-admin-grant-{{ view.user.id.get() }}">Make administrator</button>
+{% call m::dialog("admin-grant", view.user.id.get(), "Make this user an administrator?", "The user gets platform administrator status.", "Make administrator", "btn-primary") %}<form novalidate id="confirm-admin-grant-{{ view.user.id.get() }}-form" hx-put="/admin/users/{{ view.user.id.get() }}/admin" hx-target="closest tr" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-<button type="submit" class="btn btn-sm">Make administrator</button>
-</form>
+</form>{% endcall %}
 {%- endif %}
 {%- if view.can_remove_admin %}
 {% call m::confirm("admin", view.user.id.get(), "Remove administrator", "Remove administrator status?", "The user keeps their project roles.") %}<button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/admin/users/{{ view.user.id.get() }}/admin" hx-target="closest tr" hx-swap="outerHTML">Remove administrator status</button>{% endcall %}

@@ -7,8 +7,9 @@ use planner_domain::ids::{BoardId, WorkItemId};
 
 use crate::caller::Caller;
 use crate::dto::{
-    BoardCardView, BoardPatch, BoardSummary, BoardView, CardMoveInput, CardPageInput,
-    ColumnOrderInput, FilterInput, NewBoardInput, PageInput, ResultPage, WorkItemDetail,
+    BoardCardView, BoardPatch, BoardReadInput, BoardSummary, BoardSwitcher, BoardView,
+    CardMoveInput, CardPageInput, ColumnOrderInput, ColumnPatch, FilterInput, NewBoardInput,
+    PageInput, RememberedBoard, ResultPage, WorkItemDetail,
 };
 use crate::error::BusinessError;
 
@@ -36,15 +37,17 @@ pub trait IBoardService: Send + Sync {
         input: &NewBoardInput,
     ) -> impl Future<Output = Result<BoardSummary, BusinessError>> + Send;
 
-    /// The board read: its columns in board order, each with its first card page under the
-    /// filters (FR-KBN-002…006, FR-KBN-015, FR-KBN-018, FR-KBN-019; web-api.md Board column
-    /// pages). `GET /projects/{p}/boards/{id}`.
+    /// The board read: its columns in board order, each with its count, its WIP state and its
+    /// first card page under the filter, the card contents, the applied filter and the board
+    /// switcher (FR-KBN-002…006, FR-KBN-015, FR-KBN-019, FR-KBN-034, FR-KBN-035, FR-KBN-037,
+    /// FR-KBN-040, FR-KBN-053, FR-KBN-054, FR-KBN-058; web-api.md Board column pages).
+    /// `GET /projects/{p}/boards/{id}`.
     fn get_board(
         &self,
         caller: &Caller,
         project: &str,
         id: u16,
-        filter: &FilterInput,
+        input: &BoardReadInput,
     ) -> impl Future<Output = Result<BoardView, BusinessError>> + Send;
 
     /// The board with its columns, for the configuration form, refused with `FORBIDDEN`
@@ -58,8 +61,8 @@ pub trait IBoardService: Send + Sync {
         id: u16,
     ) -> impl Future<Output = Result<BoardSummary, BusinessError>> + Send;
 
-    /// The following card page of a column, after the card `after`, under the filters
-    /// (FR-KBN-015, FR-KBN-018; web-api.md Board column pages).
+    /// The following card page of a column, after the card `after`, under the filter
+    /// (FR-KBN-015, FR-KBN-034, FR-KBN-040, FR-KBN-050; web-api.md Board column pages).
     /// `GET /projects/{p}/boards/{id}/columns/{column_id}/cards`.
     fn column_cards(
         &self,
@@ -102,7 +105,8 @@ pub trait IBoardService: Send + Sync {
     ) -> impl Future<Output = Result<WorkItemDetail, BusinessError>> + Send;
 
     /// Reorders a subset of a column's cards among the positions they occupy (FR-KBN-015,
-    /// FR-KBN-025). `PUT /projects/{p}/boards/{id}/columns/{column_id}/order`.
+    /// FR-KBN-025), or moves one card to the start or the end of the column (FR-KBN-043).
+    /// `PUT /projects/{p}/boards/{id}/columns/{column_id}/order`.
     fn reorder_column(
         &self,
         caller: &Caller,
@@ -111,4 +115,40 @@ pub trait IBoardService: Send + Sync {
         column_id: u16,
         input: &ColumnOrderInput,
     ) -> impl Future<Output = Result<(), BusinessError>> + Send;
+
+    /// Sets or clears the WIP limit of a tag column (FR-KBN-016, FR-KBN-036, FR-KBN-039); returns
+    /// the board as the board list gives it (W22). Level **W**, role `owner`.
+    /// `PATCH /projects/{p}/boards/{id}/columns/{column_id}`.
+    fn set_wip_limit(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u16,
+        column_id: u16,
+        patch: &ColumnPatch,
+    ) -> impl Future<Output = Result<BoardSummary, BusinessError>> + Send;
+
+    /// The board switcher: the boards of the project ordered by name ignoring letter case, the
+    /// first 200 of those whose name contains `q` ignoring letter case, and the `recent` boards
+    /// that still exist when the project has more than 10 boards (FR-KBN-053, FR-KBN-054,
+    /// FR-KBN-058). Level **R**. `GET /projects/{p}/boards/switcher` (WEBSITE).
+    fn board_switcher(
+        &self,
+        caller: &Caller,
+        project: &str,
+        recent: &[u16],
+        q: Option<&str>,
+    ) -> impl Future<Output = Result<BoardSwitcher, BusinessError>> + Send;
+
+    /// The remembered board of the project for the caller: `None` when `board` is not a board
+    /// of the project; otherwise the board with `filter` resolved in lenient mode, each stale
+    /// or invalid token dropped (FR-KBN-061, FR-KBN-063, BR-KBN-007). Level **R**. WEBSITE only
+    /// (FR-KBN-059).
+    fn remembered_board(
+        &self,
+        caller: &Caller,
+        project: &str,
+        board: u16,
+        filter: &FilterInput,
+    ) -> impl Future<Output = Result<Option<RememberedBoard>, BusinessError>> + Send;
 }

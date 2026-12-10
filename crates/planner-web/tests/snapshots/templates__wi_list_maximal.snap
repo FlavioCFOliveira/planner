@@ -1,5 +1,6 @@
 ---
 source: crates/planner-web/tests/templates.rs
+assertion_line: 62
 expression: "html::normalise(&out)"
 ---
 <!DOCTYPE html>
@@ -13,7 +14,7 @@ expression: "html::normalise(&out)"
 <body hx-headers:inherited='{"X-CSRF-Token": "dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM"}'>
 <a href="#content" class="visually-hidden-focusable skip-link">Skip to main content</a>
 <div class="page">
-<header class="navbar navbar-expand-md d-print-none">
+<header class="navbar navbar-expand-md d-print-none" data-focus-hide>
 <div class="container-xl">
 <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar-menu" aria-controls="navbar-menu" aria-expanded="false" aria-label="Toggle primary navigation">
 <span class="navbar-toggler-icon"></span>
@@ -34,16 +35,13 @@ expression: "html::normalise(&out)"
 <a class="dropdown-item" href="/profile"><span class="icon ti ti-user dropdown-item-icon" aria-hidden="true"></span>Profile</a>
 <a class="dropdown-item" href="/tokens"><span class="icon ti ti-key dropdown-item-icon" aria-hidden="true"></span>CLI tokens</a>
 <div class="dropdown-divider"></div>
-<form novalidate method="post" action="/auth/logout">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<button type="submit" class="dropdown-item"><span class="icon ti ti-logout dropdown-item-icon" aria-hidden="true"></span>Sign out</button>
-</form>
+<button type="button" class="dropdown-item" data-bs-toggle="modal" data-bs-target="#confirm-signout-session"><span class="icon ti ti-logout dropdown-item-icon" aria-hidden="true"></span>Sign out</button>
 </div>
 </div>
 </div>
 </div>
 </header>
-<div class="navbar-expand-md">
+<div class="navbar-expand-md" data-focus-hide>
 <div class="collapse navbar-collapse" id="navbar-menu">
 <div class="navbar">
 <div class="container-xl">
@@ -111,33 +109,16 @@ expression: "html::normalise(&out)"
 </div>
 </div><div class="page-body">
 <div class="container-xl">
-<div id="errors" tabindex="-1"></div><form novalidate class="card card-body mb-3" method="get" action="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems">
-<div class="row g-2 align-items-end">
-<div class="col-sm-auto">
-<label class="form-label" for="wi-filter-sprint">Sprint</label>
-<select class="form-select" id="wi-filter-sprint" name="sprint">
-<option value="">Any</option><option value="3">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</option><option value="2" selected>&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</option><option value="1">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</option></select>
+<div id="errors" tabindex="-1"></div><div class="mb-3"><form novalidate class="filter-bar" method="get" action="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems" data-filter-bar data-filter-values-url="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/filter-values?view=list">
+<div class="form-control filter-bar-box"><span class="icon ti ti-search" aria-hidden="true"></span><span class="filter-tokens" data-filter-tokens><span class="tag filter-token" data-filter-token data-filter-applied><span class="filter-token-field">Assignee</span><span class="filter-token-op">=</span><span class="filter-token-value"><span class="user">User #35</span></span><input type="hidden" name="assignee" value="35"><a class="btn-close" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems?not%5Bassignee%5D=Me&#38;not%5Bassignee%5D=1&#38;or%5Btag%5D=tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-02-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-03-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;not%5Brelease%5D=Released&#38;or%5Bkind%5D=defect&#38;or%5Bkind%5D=issue&#38;parent=99&#38;state=open&#38;search=%22%27%3E%3Cscript%3Ealert%281%29%3C%2Fscript%3E" data-filter-remove aria-label="Remove filter Assignee = User #35"></a></span><span class="tag filter-token" data-filter-token data-filter-applied><span class="filter-token-field">Assignee</span><span class="filter-token-op">!=</span><span class="filter-token-value">Me</span><input type="hidden" name="not[assignee]" value="Me"><a class="btn-close" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems?assignee=35&#38;not%5Bassignee%5D=1&#38;or%5Btag%5D=tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-02-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-03-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;not%5Brelease%5D=Released&#38;or%5Bkind%5D=defect&#38;or%5Bkind%5D=issue&#38;parent=99&#38;state=open&#38;search=%22%27%3E%3Cscript%3Ealert%281%29%3C%2Fscript%3E" data-filter-remove aria-label="Remove filter Assignee != Me"></a></span><span class="tag filter-token" data-filter-token data-filter-applied><span class="filter-token-field">Assignee</span><span class="filter-token-op">!=</span><span class="filter-token-value"><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></span><input type="hidden" name="not[assignee]" value="1"><a class="btn-close" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems?assignee=35&#38;not%5Bassignee%5D=Me&#38;or%5Btag%5D=tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-02-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-03-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;not%5Brelease%5D=Released&#38;or%5Bkind%5D=defect&#38;or%5Bkind%5D=issue&#38;parent=99&#38;state=open&#38;search=%22%27%3E%3Cscript%3Ealert%281%29%3C%2Fscript%3E" data-filter-remove aria-label="Remove filter Assignee != &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;"></a></span><span class="tag filter-token" data-filter-token data-filter-applied><span class="filter-token-field">Tag</span><span class="filter-token-op">||</span><span class="filter-token-value"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFFE;border-color:#FFFFFE"><span class="planner-tag-name" style="background-color:#FFFFFE;color:#000000">tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFFE">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span></span><input type="hidden" name="or[tag]" value="tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv"><a class="btn-close" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems?assignee=35&#38;not%5Bassignee%5D=Me&#38;not%5Bassignee%5D=1&#38;or%5Btag%5D=tag-02-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-03-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;not%5Brelease%5D=Released&#38;or%5Bkind%5D=defect&#38;or%5Bkind%5D=issue&#38;parent=99&#38;state=open&#38;search=%22%27%3E%3Cscript%3Ealert%281%29%3C%2Fscript%3E" data-filter-remove aria-label="Remove filter Tag || tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv"></a></span><span class="tag filter-token" data-filter-token data-filter-applied><span class="filter-token-field">Tag</span><span class="filter-token-op">||</span><span class="filter-token-value"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFFD;border-color:#FFFFFD"><span class="planner-tag-name" style="background-color:#FFFFFD;color:#000000">tag-02-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFFD">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span></span><input type="hidden" name="or[tag]" value="tag-02-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv"><a class="btn-close" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems?assignee=35&#38;not%5Bassignee%5D=Me&#38;not%5Bassignee%5D=1&#38;or%5Btag%5D=tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-03-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;not%5Brelease%5D=Released&#38;or%5Bkind%5D=defect&#38;or%5Bkind%5D=issue&#38;parent=99&#38;state=open&#38;search=%22%27%3E%3Cscript%3Ealert%281%29%3C%2Fscript%3E" data-filter-remove aria-label="Remove filter Tag || tag-02-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv"></a></span><span class="tag filter-token" data-filter-token data-filter-applied><span class="filter-token-field">Tag</span><span class="filter-token-op">||</span><span class="filter-token-value"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFFC;border-color:#FFFFFC"><span class="planner-tag-name" style="background-color:#FFFFFC;color:#000000">tag-03-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFFC">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span></span><input type="hidden" name="or[tag]" value="tag-03-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv"><a class="btn-close" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems?assignee=35&#38;not%5Bassignee%5D=Me&#38;not%5Bassignee%5D=1&#38;or%5Btag%5D=tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-02-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;not%5Brelease%5D=Released&#38;or%5Bkind%5D=defect&#38;or%5Bkind%5D=issue&#38;parent=99&#38;state=open&#38;search=%22%27%3E%3Cscript%3Ealert%281%29%3C%2Fscript%3E" data-filter-remove aria-label="Remove filter Tag || tag-03-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv"></a></span><span class="tag filter-token" data-filter-token data-filter-applied><span class="filter-token-field">Release</span><span class="filter-token-op">!=</span><span class="filter-token-value">Released</span><input type="hidden" name="not[release]" value="Released"><a class="btn-close" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems?assignee=35&#38;not%5Bassignee%5D=Me&#38;not%5Bassignee%5D=1&#38;or%5Btag%5D=tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-02-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-03-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Bkind%5D=defect&#38;or%5Bkind%5D=issue&#38;parent=99&#38;state=open&#38;search=%22%27%3E%3Cscript%3Ealert%281%29%3C%2Fscript%3E" data-filter-remove aria-label="Remove filter Release != Released"></a></span><span class="tag filter-token" data-filter-token data-filter-applied><span class="filter-token-field">Kind</span><span class="filter-token-op">||</span><span class="filter-token-value">defect</span><input type="hidden" name="or[kind]" value="defect"><a class="btn-close" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems?assignee=35&#38;not%5Bassignee%5D=Me&#38;not%5Bassignee%5D=1&#38;or%5Btag%5D=tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-02-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-03-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;not%5Brelease%5D=Released&#38;or%5Bkind%5D=issue&#38;parent=99&#38;state=open&#38;search=%22%27%3E%3Cscript%3Ealert%281%29%3C%2Fscript%3E" data-filter-remove aria-label="Remove filter Kind || defect"></a></span><span class="tag filter-token" data-filter-token data-filter-applied><span class="filter-token-field">Kind</span><span class="filter-token-op">||</span><span class="filter-token-value">issue</span><input type="hidden" name="or[kind]" value="issue"><a class="btn-close" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems?assignee=35&#38;not%5Bassignee%5D=Me&#38;not%5Bassignee%5D=1&#38;or%5Btag%5D=tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-02-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-03-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;not%5Brelease%5D=Released&#38;or%5Bkind%5D=defect&#38;parent=99&#38;state=open&#38;search=%22%27%3E%3Cscript%3Ealert%281%29%3C%2Fscript%3E" data-filter-remove aria-label="Remove filter Kind || issue"></a></span><span class="tag filter-token" data-filter-token data-filter-applied><span class="filter-token-field">Parent</span><span class="filter-token-op">=</span><span class="filter-token-value">#99</span><input type="hidden" name="parent" value="99"><a class="btn-close" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems?assignee=35&#38;not%5Bassignee%5D=Me&#38;not%5Bassignee%5D=1&#38;or%5Btag%5D=tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-02-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-03-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;not%5Brelease%5D=Released&#38;or%5Bkind%5D=defect&#38;or%5Bkind%5D=issue&#38;state=open&#38;search=%22%27%3E%3Cscript%3Ealert%281%29%3C%2Fscript%3E" data-filter-remove aria-label="Remove filter Parent = #99"></a></span><span class="tag filter-token" data-filter-token data-filter-applied><span class="filter-token-field">State</span><span class="filter-token-op">=</span><span class="filter-token-value">open</span><input type="hidden" name="state" value="open"><a class="btn-close" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems?assignee=35&#38;not%5Bassignee%5D=Me&#38;not%5Bassignee%5D=1&#38;or%5Btag%5D=tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-02-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-03-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;not%5Brelease%5D=Released&#38;or%5Bkind%5D=defect&#38;or%5Bkind%5D=issue&#38;parent=99&#38;search=%22%27%3E%3Cscript%3Ealert%281%29%3C%2Fscript%3E" data-filter-remove aria-label="Remove filter State = open"></a></span></span>
+<span class="tag filter-token filter-token-pending" data-filter-pending hidden><span class="filter-token-field" data-filter-pending-field></span><span class="filter-token-op" data-filter-pending-op></span></span>
+<input type="text" class="filter-bar-input" name="search" value="&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;" data-filter-input role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="filter-menu" aria-label="Search or filter results" autocomplete="off" placeholder="Search or filter results">
+<div class="dropdown-menu filter-bar-menu" id="filter-menu" role="listbox" data-filter-menu></div>
 </div>
-<div class="col-sm-auto">
-<label class="form-label" for="wi-filter-release">Release</label>
-<select class="form-select" id="wi-filter-release" name="release">
-<option value="">Any</option><option value="2">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</option><option value="1" selected>&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</option></select>
-</div>
-<div class="col-sm-auto">
-<label class="form-label" for="wi-filter-assignee">Assignee</label>
-<select class="form-select" id="wi-filter-assignee" name="assignee">
-<option value="">Any</option>
-<option value="none">No assignee</option><option value="1">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</option><option value="9">User #9</option><option value="35" selected>User #35</option></select>
-</div>
-<div class="col-sm-auto">
-<label class="form-label" for="wi-filter-parent">Parent</label>
-<input type="text" class="form-control" id="wi-filter-parent" name="parent" inputmode="numeric" value="99">
-</div>
-<div class="col-sm-auto">
+<a class="btn btn-icon" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems" aria-label="Clear filter"><span class="icon ti ti-x" aria-hidden="true"></span></a>
 <button type="submit" class="btn"><span class="icon ti ti-filter" aria-hidden="true"></span>Filter</button>
-</div>
-</div>
-</form><div id="wi-form-slot"></div><div class="card">
+<button type="reset" class="btn">Cancel</button>
+</form></div><div id="wi-form-slot" data-form-slot></div><div class="card">
 <div class="table-responsive">
 <table class="table table-vcenter card-table">
 <thead><tr><th>Id</th><th>Kind</th><th>Title</th><th>Parent</th><th>Sprint</th><th>Release</th><th>Assignee</th><th>Planned start</th><th>Planned end</th><th>State</th><th>Closed</th></tr></thead>
@@ -261,13 +242,40 @@ expression: "html::normalise(&out)"
 <td class="text-secondary">2026-12-01</td>
 <td><span class="badge bg-secondary-lt">closed</span></td>
 <td class="text-secondary">2026-12-01 00:00:00 UTC</td>
-</tr><tr class="pager"><td colspan="11"><button type="button" class="btn btn-sm" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems?sprint=2&#38;release=1&#38;parent=99&#38;assignee=35" hx-vals='{"after": "110"}' hx-target="closest tr" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator text-secondary ms-2"><span class="spinner-border spinner-border-sm" role="status"></span> Loading…</span></td></tr></tbody>
+</tr><tr class="pager"><td colspan="11"><button type="button" class="btn btn-sm" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems?assignee=35&#38;not%5Bassignee%5D=Me&#38;not%5Bassignee%5D=1&#38;or%5Btag%5D=tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-02-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-03-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;not%5Brelease%5D=Released&#38;or%5Bkind%5D=defect&#38;or%5Bkind%5D=issue&#38;parent=99&#38;state=open&#38;search=%22%27%3E%3Cscript%3Ealert%281%29%3C%2Fscript%3E" hx-vals='{"after": "110"}' hx-target="closest tr" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator text-secondary ms-2"><span class="spinner-border spinner-border-sm" role="status"></span> Loading…</span></td></tr></tbody>
 </table>
 </div>
 </div></div>
 </div>
 </main>
 </div>
+</div><div class="modal modal-blur fade" id="confirm-signout-session" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-signout-session-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-body text-center py-4">
+<h3 id="confirm-signout-session-title">Sign out?</h3>
+<div class="text-secondary">Your session on this browser ends.</div>
+<form novalidate id="confirm-signout-session-form" method="post" action="/auth/logout">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+</form>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="submit" form="confirm-signout-session-form" class="btn btn-primary w-100">Sign out</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div><div class="offcanvas offcanvas-end wi-panel" tabindex="-1" id="wi-panel" aria-labelledby="wi-panel-title" data-bs-scroll="true" data-bs-backdrop="false">
+<div class="offcanvas-header">
+<h2 class="offcanvas-title text-truncate" id="wi-panel-title" data-panel-title>Work Item</h2>
+<button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close"></button>
+</div>
+<div class="offcanvas-body" id="wi-panel-body" data-panel-body></div>
 </div>
 </body>
 </html>

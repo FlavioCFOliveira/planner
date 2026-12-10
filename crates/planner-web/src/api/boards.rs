@@ -3,28 +3,34 @@
 //! move cards and reorder a column (FR-KBN-*, UC-KBN-001; web-api.md Board column pages).
 //!
 //! The column order body names any subset of the column's cards in their new relative order
-//! (FR-KBN-025); whether each card is in the column, named once, and how positions are
-//! exchanged is the service's (LA1).
+//! (FR-KBN-025), or one card and `start` or `end` (FR-KBN-043); whether each card is in the
+//! column, named once, and how positions are exchanged is the service's (LA1). The board read
+//! and the column pages take the filter of web-api.md Work Item filter (W21), whose `email`
+//! values of `assignee` are resolved here before the call; `PATCH …/columns/{column_id}` sets
+//! or clears a tag column's WIP limit (W22).
 
 use std::sync::Arc;
 
 use axum::response::IntoResponse;
-use axum::routing::{get, post, put};
+use axum::routing::{get, patch, post, put};
 use axum::{Json, Router};
 use planner_api_types::dto::{
-    Board, BoardCreateRequest, BoardListResponse, BoardPatchRequest, BoardQuery, BoardView,
-    CardMoveRequest, CardPage, CardPageQuery, ColumnOrderRequest, WorkItemDetail,
+    Board, BoardCreateRequest, BoardListResponse, BoardPatchRequest, BoardView, CardMoveRequest,
+    CardPage, ColumnOrderRequest, ColumnPatchRequest, WorkItemDetail,
 };
 use planner_api_types::pagination::PageQuery;
 use planner_business_contracts::dto::{
-    BoardPatch, CardMoveInput, CardPageInput, ColumnOrderInput, FilterInput, NewBoardInput,
+    BoardPatch, BoardReadInput, CardMoveInput, CardPageInput, ColumnOrderInput, ColumnPatch,
+    NewBoardInput,
 };
 use planner_business_contracts::services::boards::IBoardService;
 use planner_business_contracts::services::registry::IServices;
 
 use super::assignee;
 use super::convert;
-use super::extract::{Api, ApiJson, ApiPath, ApiQuery, ApiResult, Created, NO_CONTENT};
+use super::extract::{
+    Api, ApiFilterQuery, ApiJson, ApiPath, ApiQuery, ApiResult, Created, NO_CONTENT,
+};
 
 /// The routes of this module, relative to `/api/v1`.
 pub fn routes<S: IServices>() -> Router<Arc<S>> {
@@ -42,6 +48,10 @@ pub fn routes<S: IServices>() -> Router<Arc<S>> {
         .route(
             "/projects/{p}/boards/{id}/columns/{column_id}/cards",
             get(column_cards::<S>),
+        )
+        .route(
+            "/projects/{p}/boards/{id}/columns/{column_id}",
+            patch(set_wip_limit::<S>),
         )
         .route("/projects/{p}/boards/{id}/moves", post(move_card::<S>))
         .route(
@@ -88,23 +98,31 @@ async fn create_board<S: IServices>(
     ))
 }
 
-/// `GET /projects/{p}/boards/{id}` (`sprint`, `release`, `assignee`, `no_assignee`): the
-/// columns, each with its first page of cards (FR-KBN-004…006, FR-KBN-018, FR-KBN-032).
+/// `GET /projects/{p}/boards/{id}` (the filter without `state`, W21): the columns, each with
+/// its count, its WIP state and its first page of cards (FR-KBN-004…006, FR-KBN-034,
+/// FR-KBN-035, FR-KBN-037; W22). The board read takes no page parameter: `after`, `limit` and
+/// `order` are 400 `INVALID_REQUEST` (P6). No remembered board on `/api/v1` (FR-KBN-059).
 async fn get_board<S: IServices>(
     api: Api<S>,
     ApiPath((project, id)): ApiPath<(String, u16)>,
-    ApiQuery(query): ApiQuery<BoardQuery>,
+    query: ApiFilterQuery,
 ) -> ApiResult<Json<BoardView>> {
-    let assignee = assignee::filter(&api, &project, query.assignee, query.no_assignee).await?;
-    let filter = FilterInput {
-        sprint: query.sprint,
-        release: query.release,
-        assignee,
+    if query.after.is_some() || query.limit.is_some() || query.order.is_some() {
+        return Err(api.invalid(
+            "The board read takes no `after`, `limit` or `order`; page a column with \
+             `…/columns/{column_id}/cards`.",
+        ));
+    }
+    let mut filter = query.filter;
+    assignee::resolve_filter_emails(&api, &project, &mut filter).await?;
+    let input = BoardReadInput {
+        filter,
+        recent: Vec::new(),
     };
     let view = api
         .services
         .boards()
-        .get_board(&api.caller, &project, id, &filter)
+        .get_board(&api.caller, &project, id, &input)
         .await
         .map_err(api.refused())?;
     Ok(Json(convert::board_view(view)))
@@ -143,19 +161,21 @@ async fn delete_board<S: IServices>(
     Ok(NO_CONTENT)
 }
 
-/// `GET /projects/{p}/boards/{id}/columns/{column_id}/cards` (`sprint`, `release`, `assignee`,
-/// `no_assignee`, `after`, `limit`): the cards after the `wiid` cursor, in card order
-/// (FR-KBN-015, FR-KBN-032).
+/// `GET /projects/{p}/boards/{id}/columns/{column_id}/cards` (the filter without `state`,
+/// `after`, `limit`): the cards after the `wiid` cursor, in card order (FR-KBN-015,
+/// FR-KBN-034). `order` is 400 `INVALID_REQUEST`: a column has its card order (P6).
 async fn column_cards<S: IServices>(
     api: Api<S>,
     ApiPath((project, id, column_id)): ApiPath<(String, u16, u16)>,
-    ApiQuery(query): ApiQuery<CardPageQuery>,
+    query: ApiFilterQuery,
 ) -> ApiResult<Json<CardPage>> {
-    let assignee = assignee::filter(&api, &project, query.assignee, query.no_assignee).await?;
+    if query.order.is_some() {
+        return Err(api.invalid("A column page takes no `order`: cards keep the column's order."));
+    }
+    let mut filter = query.filter;
+    assignee::resolve_filter_emails(&api, &project, &mut filter).await?;
     let input = CardPageInput {
-        sprint: query.sprint,
-        release: query.release,
-        assignee,
+        filter,
         after: query.after,
         limit: query.limit,
     };
@@ -193,17 +213,46 @@ async fn move_card<S: IServices>(
 }
 
 /// `PUT /projects/{p}/boards/{id}/columns/{column_id}/order` (`{"wiids": [...]}`, any subset
-/// of the column's cards in their new relative order) (FR-KBN-015, FR-KBN-025).
+/// of the column's cards in their new relative order; or `{"wiid", "place": "start" | "end"}`)
+/// (FR-KBN-015, FR-KBN-025, FR-KBN-043; W23). `wiid` or `place` with a non-empty `wiids` is 400
+/// `INVALID_REQUEST`: the two forms are exclusive (web-api.md Board column pages).
 async fn reorder_column<S: IServices>(
     api: Api<S>,
     ApiPath((project, id, column_id)): ApiPath<(String, u16, u16)>,
     ApiJson(body): ApiJson<ColumnOrderRequest>,
 ) -> ApiResult<impl IntoResponse> {
-    let input = ColumnOrderInput { wiids: body.wiids };
+    if !body.wiids.is_empty() && (body.wiid.is_some() || body.place.is_some()) {
+        return Err(api.invalid("Give either `wiids`, or `wiid` with `place`, not both."));
+    }
+    let input = ColumnOrderInput {
+        wiids: body.wiids,
+        wiid: body.wiid,
+        place: body.place,
+    };
     api.services
         .boards()
         .reorder_column(&api.caller, &project, id, column_id, &input)
         .await
         .map_err(api.refused())?;
     Ok(NO_CONTENT)
+}
+
+/// `PATCH /projects/{p}/boards/{id}/columns/{column_id}` (`{"wip_limit": <number> | null}`):
+/// sets or clears the WIP limit of a tag column; 200 with the board as the board list gives it
+/// (FR-KBN-036, FR-KBN-039; W22).
+async fn set_wip_limit<S: IServices>(
+    api: Api<S>,
+    ApiPath((project, id, column_id)): ApiPath<(String, u16, u16)>,
+    ApiJson(body): ApiJson<ColumnPatchRequest>,
+) -> ApiResult<Json<Board>> {
+    let patch = ColumnPatch {
+        wip_limit: body.wip_limit.map(|limit| limit.map(|number| number.0)),
+    };
+    let board = api
+        .services
+        .boards()
+        .set_wip_limit(&api.caller, &project, id, column_id, &patch)
+        .await
+        .map_err(api.refused())?;
+    Ok(Json(convert::board(&board)))
 }

@@ -764,6 +764,33 @@ pub fn is_pasted_redirect(redirect_uri: &str, pasted: &str) -> bool {
     normalise_http_url(redirect_uri).is_some_and(|uri| uri == pasted)
 }
 
+/// The WIP limit of a tag column (FR-KBN-036): a whole number from 1 to 65,535, the range of
+/// `board_columns.wip_limit SMALLINT UNSIGNED` (database-schema.md D33).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct WipLimit(std::num::NonZeroU16);
+
+impl WipLimit {
+    const REQUIREMENT: &str = "FR-KBN-036";
+
+    /// The limit `value`, refusing 0 (FR-KBN-036: at least 1).
+    pub const fn new(value: u16) -> Result<Self, ValueError> {
+        match std::num::NonZeroU16::new(value) {
+            Some(limit) => Ok(Self(limit)),
+            None => Err(ValueError::new(
+                "WipLimit",
+                ValueRule::OutOfRange,
+                Self::REQUIREMENT,
+            )),
+        }
+    }
+
+    /// The limit as a number.
+    #[must_use]
+    pub const fn get(self) -> u16 {
+        self.0.get()
+    }
+}
+
 #[cfg(test)]
 mod url_tests {
     use super::*;

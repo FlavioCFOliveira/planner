@@ -1,5 +1,6 @@
 ---
 source: crates/planner-web/tests/templates.rs
+assertion_line: 62
 expression: "html::normalise(&out)"
 ---
 <section class="card mb-3 wi-summary" id="wi-summary">
@@ -8,13 +9,41 @@ expression: "html::normalise(&out)"
 <div class="card-subtitle">issue</div>
 <h1 class="card-title">#110 &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</h1>
 </div><div class="card-actions btn-list"><button type="button" class="btn btn-sm" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/edit" hx-target="closest .wi-summary" hx-swap="outerHTML"><span class="icon ti ti-pencil" aria-hidden="true"></span>Edit</button>
-<button type="button" class="btn btn-sm" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/assign" hx-target="closest .wi-summary" hx-swap="outerHTML"><span class="icon ti ti-user" aria-hidden="true"></span>Assign</button><form novalidate hx-post="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/close" hx-target="closest .wi-summary" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<button type="submit" class="btn btn-sm btn-success"><span class="icon ti ti-check" aria-hidden="true"></span>Close</button>
-</form><form novalidate hx-post="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/reopen" hx-target="closest .wi-summary" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<button type="submit" class="btn btn-sm"><span class="icon ti ti-refresh" aria-hidden="true"></span>Reopen</button>
-</form><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-workitem-110">Delete</button>
+<button type="button" class="btn btn-sm" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/assign" hx-target="closest .wi-summary" hx-swap="outerHTML"><span class="icon ti ti-user" aria-hidden="true"></span>Assign</button><button type="button" class="btn btn-sm btn-success" data-bs-toggle="modal" data-bs-target="#confirm-workitem-close-110"><span class="icon ti ti-check" aria-hidden="true"></span>Close</button><div class="modal modal-blur fade" id="confirm-workitem-close-110" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-workitem-close-110-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-body text-center py-4">
+<h3 id="confirm-workitem-close-110-title">Close this Work Item?</h3><div class="text-secondary">The Work Item is closed.</div><form novalidate id="confirm-workitem-close-110-form" hx-post="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/close" hx-target="closest .wi-summary" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM"></form></div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="submit" form="confirm-workitem-close-110-form" class="btn btn-success w-100">Close</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div><button type="button" class="btn btn-sm" data-bs-toggle="modal" data-bs-target="#confirm-workitem-reopen-110"><span class="icon ti ti-refresh" aria-hidden="true"></span>Reopen</button><div class="modal modal-blur fade" id="confirm-workitem-reopen-110" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-workitem-reopen-110-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-body text-center py-4">
+<h3 id="confirm-workitem-reopen-110-title">Reopen this Work Item?</h3><div class="text-secondary">The Work Item is open again.</div><form novalidate id="confirm-workitem-reopen-110-form" hx-post="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/reopen" hx-target="closest .wi-summary" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM"></form></div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="submit" form="confirm-workitem-reopen-110-form" class="btn btn-primary w-100">Reopen</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-workitem-110">Delete</button>
 <div class="modal modal-blur fade" id="delete-workitem-110" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-workitem-110-title" aria-hidden="true">
 <div class="modal-dialog modal-sm modal-dialog-centered">
 <div class="modal-content">

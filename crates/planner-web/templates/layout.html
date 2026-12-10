@@ -33,7 +33,7 @@
 <body hx-headers:inherited='{"X-CSRF-Token": "{{ caller.csrf_token }}"}'>
 <a href="#content" class="visually-hidden-focusable skip-link">Skip to main content</a>
 <div class="page">
-<header class="navbar navbar-expand-md d-print-none">
+<header class="navbar navbar-expand-md d-print-none" data-focus-hide>
 <div class="container-xl">
 <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar-menu" aria-controls="navbar-menu" aria-expanded="false" aria-label="Toggle primary navigation">
 <span class="navbar-toggler-icon"></span>
@@ -85,16 +85,13 @@
 <a class="dropdown-item" href="/profile">{% call m::icon("user", "dropdown-item-icon") %}{% endcall %}Profile</a>
 <a class="dropdown-item" href="/tokens">{% call m::icon("key", "dropdown-item-icon") %}{% endcall %}CLI tokens</a>
 <div class="dropdown-divider"></div>
-<form novalidate method="post" action="/auth/logout">
-<input type="hidden" name="csrf_token" value="{{ caller.csrf_token }}">
-<button type="submit" class="dropdown-item">{% call m::icon("logout", "dropdown-item-icon") %}{% endcall %}Sign out</button>
-</form>
+<button type="button" class="dropdown-item" data-bs-toggle="modal" data-bs-target="#confirm-signout-session">{% call m::icon("logout", "dropdown-item-icon") %}{% endcall %}Sign out</button>
 </div>
 </div>
 </div>
 </div>
 </header>
-<div class="navbar-expand-md">
+<div class="navbar-expand-md" data-focus-hide>
 <div class="collapse navbar-collapse" id="navbar-menu">
 <div class="navbar">
 <div class="container-xl">
@@ -131,13 +128,50 @@
 <main id="content" class="d-flex flex-column flex-fill">
 {% block header %}{% endblock %}
 <div class="page-body">
-<div class="container-xl">
+<div class="{% block container %}container-xl{% endblock %}">
 <div id="errors" tabindex="-1"></div>
 {% block content %}{% endblock %}
 </div>
 </div>
 </main>
 </div>
+</div>
+{#- The confirm step of signing out (FR-PLT-018), outside the navbar and its dropdown: the
+    markup of the `dialog` macro, written out because a `{% call %}` block here cannot reach the
+    `caller` field of the layout (askama reserves the name for the call block). -#}
+<div class="modal modal-blur fade" id="confirm-signout-session" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-signout-session-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-body text-center py-4">
+<h3 id="confirm-signout-session-title">Sign out?</h3>
+<div class="text-secondary">Your session on this browser ends.</div>
+<form novalidate id="confirm-signout-session-form" method="post" action="/auth/logout">
+<input type="hidden" name="csrf_token" value="{{ caller.csrf_token }}">
+</form>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="submit" form="confirm-signout-session-form" class="btn btn-primary w-100">Sign out</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+{#- The Work Item drawer of the board page (architecture.md, Board page; FR-KBN-044): Tabler's
+    offcanvas (`docs/content/ui/components/offcanvas.mdx` at `@tabler/core@1.8.0`, header with
+    title and close button), without backdrop and with page scrolling, so no focus trap and the
+    board stays usable. `planner.js` loads the panel of the chosen card into `[data-panel-body]`
+    and sets the title. `data-focus-hide` above marks what focus mode hides (FR-KBN-046). -#}
+<div class="offcanvas offcanvas-end wi-panel" tabindex="-1" id="wi-panel" aria-labelledby="wi-panel-title" data-bs-scroll="true" data-bs-backdrop="false">
+<div class="offcanvas-header">
+<h2 class="offcanvas-title text-truncate" id="wi-panel-title" data-panel-title>Work Item</h2>
+<button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close"></button>
+</div>
+<div class="offcanvas-body" id="wi-panel-body" data-panel-body></div>
 </div>
 </body>
 </html>

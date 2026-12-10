@@ -625,6 +625,17 @@ pub(crate) mod project_checks {
         holds((row.kind == "tag") == row.tag_id.is_some(), "tag_id")
     }
 
+    /// `ck_board_columns_wip`: `wip_limit IS NULL OR (kind = 'tag' AND wip_limit >= 1)` (D33).
+    pub(crate) fn ck_board_columns_wip(
+        row: &board_columns::CheckRow<'_>,
+    ) -> Result<(), &'static str> {
+        holds(
+            row.wip_limit
+                .is_none_or(|limit| row.kind == "tag" && limit >= 1),
+            "wip_limit",
+        )
+    }
+
     /// `ck_project_settings_single`: `id = 1`.
     pub(crate) fn ck_project_settings_single(
         row: &project_settings::CheckRow<'_>,
@@ -1059,6 +1070,7 @@ mod tests {
             kind: "open",
             tag_id: None,
             position: Some(1),
+            wip_limit: None,
         };
         assert_eq!(
             outcome(column.validate()),

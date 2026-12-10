@@ -1,7 +1,7 @@
 ---
 title: Audit log
 status: draft
-last-reviewed: 2026-12-09
+last-reviewed: 2026-12-10
 related: [cli-authentication.md, multi-project.md, actors-and-roles.md, work-items.md, sprints.md, releases.md, kanban-boards.md, overview.md]
 ---
 
@@ -29,7 +29,7 @@ The audit log records which state changes users make, through the WEBSITE or the
   - deleting a tag records a `delete` entry for the tag, a `modify` entry with `entity` `workitem` for each Work Item it is removed from, and a `modify` entry with `entity` `board` for each board that loses a column;
   - deleting a project records, in the central audit log, a `delete` entry for the project and one entry for each role removed (FR-PRJ-009);
   - deactivating a user records, in the central audit log, a `modify` entry for the user, one entry for each token revoked and one entry for each project role removed (FR-IDN-012);
-  - only a manual reordering of cards (FR-KBN-015) records a `modify` entry with `entity` `board`; the placement of a card that enters a column, at the bottom of the column (FR-KBN-021) or at the position named by a move (FR-KBN-026), records no entry with `entity` `board`, because the change that caused it is already recorded as a `modify` entry with `entity` `workitem`.
+  - among the changes of the order of a board's cards, only a manual reordering of cards (FR-KBN-015, FR-KBN-043) records a `modify` entry with `entity` `board`; a change of the board configuration, such as a WIP limit (FR-KBN-039), records its own `modify` entry with `entity` `board`; the placement of a card that enters a column, at the bottom of the column (FR-KBN-021) or at the position named by a move (FR-KBN-026), records no entry with `entity` `board`, because the change that caused it is already recorded as a `modify` entry with `entity` `workitem`.
 - FR-AUD-015: WHEN a user edits a project's description (`desc`, FR-PRJ-010), the system SHALL append an entry with `entity` `project` to that project's audit log, and SHALL NOT record the edit in the central audit log.
 - FR-AUD-016: The central audit log SHALL record, for tokens, exactly: the creation of a token of either kind (FR-AUTH-062) by a login; its revocation by logout; and its revocation by any other means (on the WEBSITE, by a new login on the same device, whoever the replaced token's user is (FR-AUTH-048), by the reuse of a replaced refresh credential, by the reuse of a login code that already completed a login (FR-AUTH-071), or by the deactivation of its user). Each such entry SHALL record the `DEVICE-ID` the token is bound to, whatever the origin of the request. A refresh SHALL NOT be recorded. Decided by the user on 2026-12-04 ([cli-authentication.md](cli-authentication.md)); recording refreshes too, and recording creation and revocation only, were considered and rejected.
 - FR-AUD-013: WHEN a project is deleted, the system SHALL record the deletion in the central audit log. The project's own audit log is removed with the project's database ([multi-project.md](multi-project.md)).

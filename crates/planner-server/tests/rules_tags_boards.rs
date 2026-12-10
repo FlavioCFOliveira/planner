@@ -27,9 +27,9 @@ mod support;
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::MemberPatch;
 use planner_business_contracts::dto::{
-    BoardPatch, BoardView, CardMoveInput, CardPageInput, ColumnOrderInput, CommentPatch,
-    CommentView, FilterInput, NewBoardInput, NewCommentInput, NewSprintInput, NewTagInput,
-    TagPatch, WorkItemPatch,
+    BoardPatch, BoardReadInput, BoardView, CardMoveInput, CardPageInput, ColumnOrderInput,
+    CommentPatch, CommentView, FilterInput, NewBoardInput, NewCommentInput, NewSprintInput,
+    NewTagInput, TagPatch, WorkItemPatch,
 };
 use planner_business_contracts::error::{BusinessError, Code, FieldCode};
 use planner_business_contracts::services::access::IAccessService;
@@ -113,9 +113,13 @@ async fn board(env: &Env, name: &str, tags: &[u16]) -> u16 {
 }
 
 async fn view(env: &Env, board: u16, filter: &FilterInput) -> BoardView {
+    let input = BoardReadInput {
+        filter: filter.clone(),
+        recent: Vec::new(),
+    };
     env.services()
         .boards()
-        .get_board(&env.member.caller, PROJECT, board, filter)
+        .get_board(&env.member.caller, PROJECT, board, &input)
         .await
         .unwrap_or_else(|e| panic!("get board {board}: {e}"))
 }
@@ -205,6 +209,7 @@ async fn reorder(env: &Env, board: u16, column: u16, wiids: &[u32]) -> Result<()
             column,
             &ColumnOrderInput {
                 wiids: wiids.to_vec(),
+                ..ColumnOrderInput::default()
             },
         )
         .await
@@ -1180,6 +1185,7 @@ async fn fr_kbn_015_021_025_card_order() {
                 review_col,
                 &ColumnOrderInput {
                     wiids: vec![card_a],
+                    ..ColumnOrderInput::default()
                 },
             )
             .await,
@@ -1227,9 +1233,12 @@ async fn fr_kbn_015_018_board_cursor_pages_and_filters() {
     reorder(&env, b, doing_col, &order).await.expect("reorder");
 
     let page = |after: Option<u32>, sprint: Option<u16>| CardPageInput {
-        sprint,
-        release: None,
-        assignee: None,
+        filter: FilterInput {
+            pairs: sprint
+                .map(|s| ("sprint".to_owned(), s.to_string()))
+                .into_iter()
+                .collect(),
+        },
         after,
         limit: Some(2),
     };
@@ -1282,9 +1291,7 @@ async fn fr_kbn_015_018_board_cursor_pages_and_filters() {
         .expect("assign");
     }
     let filter = FilterInput {
-        sprint: Some(sprint),
-        release: None,
-        assignee: None,
+        pairs: vec![("sprint".to_owned(), sprint.to_string())],
     };
     let filtered = contents(&env, b, &filter).await;
     assert_eq!(filtered[1], (tag_column(doing), vec![ids[0], ids[3]]));

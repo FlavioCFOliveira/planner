@@ -14,7 +14,9 @@ use serde_json::{Map, Value, json};
 
 use crate::Cli;
 use crate::cmd;
-use crate::cmd::designators::{PageLimit, TagArg, UserArg};
+use crate::cmd::designators::{
+    FilterParent, FilterRelease, FilterSprint, FilterTag, FilterUser, PageLimit, TagArg, UserArg,
+};
 use crate::exit::Exit;
 use crate::output::{self, CliError, ErrorCode};
 
@@ -169,9 +171,10 @@ fn traits(
             .get_arguments()
             .any(|a| a.get_long().is_some_and(|long| names.contains(&long)))
     };
-    let has_tag = command
-        .get_arguments()
-        .any(|a| a.get_value_parser().type_id() == TypeId::of::<TagArg>());
+    let has_tag = command.get_arguments().any(|a| {
+        let id = a.get_value_parser().type_id();
+        id == TypeId::of::<TagArg>() || id == TypeId::of::<FilterTag>()
+    });
     let mut out: Vec<(&'static str, &'static [&'static str])> =
         vec![("every command", EVERY_CODES)];
     if path != ["schema"] {
@@ -416,7 +419,7 @@ const FIELD_CODES: &[(&str, &str)] = &[
     ),
     (
         "MALFORMED",
-        "Not of the form the type requires: character set, pattern, colour, e-mail, date or date-time format (a starteddt with more than 3 fractional second digits included), or a project list --after that is not a valid project name",
+        "Not of the form the type requires: character set, pattern, colour, e-mail, date or date-time format (a starteddt with more than 3 fractional second digits included), or a project list --after that is not a valid project name; for a filter option, a value of no form of its field, such as --sprint current (special values are exact), with value: the value given",
     ),
     (
         "OUT_OF_RANGE",
@@ -433,6 +436,22 @@ const FIELD_CODES: &[(&str, &str)] = &[
     (
         "NOT_IN_COLUMN",
         "A board reorder names a card that is not in the column (field wiid, which is board reorder --wi), or a board move's --from is a column that does not hold the card (field from, FR-KBN-031); work_items lists the Work Item ids, ascending",
+    ),
+    (
+        "NOT_SETTABLE",
+        "The field cannot be set by this operation: board wip-limit on the open or the closed column (field wip_limit, FR-KBN-036)",
+    ),
+    (
+        "OPERATOR_NOT_ALLOWED",
+        "A filter option takes no such value: a special value with an option that does not take it (--not-tag None), or None or Any not alone (field: the filter key, such as not[tag]; value: the value given)",
+    ),
+    (
+        "SINGLE_VALUE",
+        "A filter option that takes one value was given several: --assignee, --sprint, --release, --parent, --state, --not-sprint, --not-release, --not-parent, --search (field: the filter key)",
+    ),
+    (
+        "LIMIT_EXCEEDED",
+        "The filter holds more than 20 tokens (field filter; each --tag value counts as one, every other option given as one, --search as one) or an option more than 50 values (field: its key); limit: the limit exceeded",
     ),
 ];
 
@@ -480,7 +499,7 @@ const API_CODES: &[ApiCode] = &[
         "VALIDATION_FAILED",
         400,
         None,
-        "A field rule refused a value; errors[] gives each field with a field_codes code and its requirement, and the Work Item ids as work_items (NOT_IN_COLUMN) or duplicates (REPEATED of a board reorder)",
+        "A field rule refused a value; errors[] gives each field with a field_codes code and its requirement, the Work Item ids as work_items (NOT_IN_COLUMN) or duplicates (REPEATED of a board reorder), the refused filter value as value (MALFORMED, OPERATOR_NOT_ALLOWED of a filter option) and the limit exceeded as limit (LIMIT_EXCEEDED: 20 tokens, 50 values)",
     ),
     api(
         "TOKEN_INVALID",
@@ -522,7 +541,7 @@ const API_CODES: &[ApiCode] = &[
         "NOT_FOUND",
         404,
         None,
-        "The project does not exist or is not active, or the entity does not exist (a project where the caller holds no role is FORBIDDEN, not NOT_FOUND); for member add, set-role and remove: requirement FR-ACC-023 with user_id, no user has that user id; requirement FR-CLI-019, --user given as an e-mail address that no active user has (run planner member search); without requirement, the user is not a member of the project. For wi assign --user and wi create --assignee: requirement FR-WI-031 with user_id, no user has that user id; for the --assignee filter of wi list, board show and board cards: requirement FR-VIEW-034 with user_id; requirement FR-CLI-019 for an assignee given as an e-mail address that no active user has (run planner member list to list the members with their user ids)",
+        "The project does not exist or is not active, or the entity does not exist (a project where the caller holds no role is FORBIDDEN, not NOT_FOUND); for member add, set-role and remove: requirement FR-ACC-023 with user_id, no user has that user id; requirement FR-CLI-019, --user given as an e-mail address that no active user has (run planner member search); without requirement, the user is not a member of the project. For wi assign --user and wi create --assignee: requirement FR-WI-031 with user_id, no user has that user id; for a filter option of wi list, board show and board cards: requirement FR-VIEW-045 with filter_value {field, value}, no user, Sprint, Release, Work Item or tag has that value; requirement FR-CLI-019 for an assignee given as an e-mail address that no active user has (run planner member list to list the members with their user ids). For wi create --tag: requirement FR-WI-039 with missing_tags, the tag ids that name no tag; nothing is created",
     ),
     api(
         "REQUEST_TIMEOUT",
@@ -1189,10 +1208,17 @@ fn kept_conventions(
                     .any(|w| matches!(w.as_str(), "date" | "datetime" | "datetime_ms"))
             }
             "users" => {
-                arguments().any(|a| a["name"] == "--user" || a["name"] == "--assignee")
-                    || shapes.contains_key("User")
+                arguments().any(|a| {
+                    matches!(
+                        a["name"].as_str(),
+                        Some("--user" | "--assignee" | "--not-assignee" | "--or-assignee")
+                    )
+                }) || shapes.contains_key("User")
             }
             "tags" => arguments().any(|a| a["type"] == "TAG"),
+            "filter" => {
+                arguments().any(|a| a.get("special_values").is_some() || a["name"] == "--search")
+            }
             "credentials" => credentials,
             _ => false,
         }
@@ -1306,6 +1332,19 @@ fn argument(command: &Command, arg: &Arg) -> Value {
             .collect();
         out.insert("values".into(), json!(values));
     }
+    if let Some((filter_type, specials)) = filter_option(arg) {
+        if kind == "enum" {
+            let allowed: Vec<String> = arg
+                .get_possible_values()
+                .iter()
+                .filter(|v| !v.is_hide_set())
+                .map(|v| v.get_name().to_owned())
+                .collect();
+            out.insert("allowed_values".into(), json!(allowed));
+        }
+        out.insert("type".into(), json!(filter_type));
+        out.insert("special_values".into(), json!(specials));
+    }
     out.insert(
         "description".into(),
         json!(arg.get_help().map(ToString::to_string)),
@@ -1319,6 +1358,54 @@ fn argument(command: &Command, arg: &Arg) -> Value {
         out.insert("conflicts_with".into(), json!(conflicts));
     }
     Value::Object(out)
+}
+
+/// The filter options (C24; cli.md, Filter options): by long name, the schema type and the
+/// special values the field takes with that operator, exact.
+const FILTER_OPTIONS: &[(&str, &str, &[&str])] = &[
+    ("assignee", "USER", &["None", "Any", "Me"]),
+    ("not-assignee", "USER", &["Me"]),
+    ("or-assignee", "USER", &["Me"]),
+    ("tag", "TAG", &["None", "Any"]),
+    ("not-tag", "TAG", &[]),
+    ("or-tag", "TAG", &[]),
+    ("sprint", "SPRINT", &["None", "Any", "Current"]),
+    ("not-sprint", "SPRINT", &["Current"]),
+    (
+        "release",
+        "RELEASE",
+        &["None", "Any", "Unreleased", "Released"],
+    ),
+    ("not-release", "RELEASE", &["Unreleased", "Released"]),
+    ("kind", "KIND", &[]),
+    ("not-kind", "KIND", &[]),
+    ("or-kind", "KIND", &[]),
+    ("parent", "PARENT", &["None", "Any"]),
+    ("not-parent", "PARENT", &[]),
+    ("state", "STATE", &[]),
+    ("search", "TEXT", &[]),
+];
+
+/// The schema type and special values of `arg` when it is a filter option: the options of
+/// [`FILTER_OPTIONS`] whose value is a filter value (repeatable), never the `--assignee` of
+/// `wi create`, the `--tag` of `wi tag` or `wi create`, or the `--sprint` of `gantt show`.
+fn filter_option(arg: &Arg) -> Option<(&'static str, &'static [&'static str])> {
+    let long = arg.get_long()?;
+    let id = arg.get_value_parser().type_id();
+    let filter_value = id == TypeId::of::<FilterUser>()
+        || id == TypeId::of::<FilterTag>()
+        || id == TypeId::of::<FilterSprint>()
+        || id == TypeId::of::<FilterRelease>()
+        || id == TypeId::of::<FilterParent>();
+    let repeatable_enum_or_text = matches!(arg.get_action(), ArgAction::Append)
+        && matches!(long, "kind" | "not-kind" | "or-kind" | "state" | "search");
+    if !(filter_value || repeatable_enum_or_text) {
+        return None;
+    }
+    FILTER_OPTIONS
+        .iter()
+        .find(|(name, _, _)| *name == long)
+        .map(|(_, kind, specials)| (*kind, *specials))
 }
 
 /// The text format a value name stands for, by the convention of the noun modules.
@@ -1359,7 +1446,11 @@ fn value_type(arg: &Arg) -> (&'static str, Option<(u64, u64)>) {
         return ("enum", None);
     }
     let id = arg.get_value_parser().type_id();
-    if id == TypeId::of::<u16>() {
+    if id == TypeId::of::<u16>() && arg.get_id() == "limit" {
+        // `board wip-limit --limit`: a WIP limit, 1 to 65,535 (`designators::wip_limit`,
+        // cli.md Local validation; FR-KBN-036, D33). Every page `--limit` is a `PageLimit`.
+        ("integer", Some((1, u64::from(u16::MAX))))
+    } else if id == TypeId::of::<u16>() {
         ("integer", Some((0, u64::from(u16::MAX))))
     } else if id == TypeId::of::<u32>() {
         ("integer", Some((0, u64::from(u32::MAX))))
@@ -1379,6 +1470,18 @@ fn value_type(arg: &Arg) -> (&'static str, Option<(u64, u64)>) {
     } else if id == TypeId::of::<UserArg>() {
         // A user id or an e-mail address (C18).
         ("string", None)
+    } else if id == TypeId::of::<FilterUser>() {
+        // C24: a user id, an e-mail address or a special value.
+        ("USER", None)
+    } else if id == TypeId::of::<FilterTag>() {
+        // C24: a tag id or written form, or a special value.
+        ("TAG", None)
+    } else if id == TypeId::of::<FilterSprint>() {
+        ("SPRINT", None)
+    } else if id == TypeId::of::<FilterRelease>() {
+        ("RELEASE", None)
+    } else if id == TypeId::of::<FilterParent>() {
+        ("PARENT", None)
     } else {
         debug_assert!(false, "unknown value type of {}", arg.get_id());
         ("string", None)
@@ -1452,14 +1555,15 @@ const PROBLEM_EXTENSIONS: &[&str] = &[
     "caller_role",
     "required_role",
     "user_id",
+    "filter_value",
+    "missing_tags",
 ];
 
 /// The members an `errors[]` entry can carry besides `field`, `code` and `requirement`
-/// (web-api.md Errors; `planner_api_types::problem::ProblemFieldError`). The server's `value`
-/// is not among them: only the `kind` refusal of FR-VIEW-030 carries it, and the CLI never
-/// sends a `kind` the server refuses (C15), so no command can meet it (cli.md, Local
-/// validation).
-const FIELD_ERROR_EXTENSIONS: &[&str] = &["work_items", "duplicates"];
+/// (web-api.md Errors; `planner_api_types::problem::ProblemFieldError`): `value` on the
+/// filter's `MALFORMED` and `OPERATOR_NOT_ALLOWED` entries, `limit` on `LIMIT_EXCEEDED`
+/// (cli.md, Local validation; rmp #223).
+const FIELD_ERROR_EXTENSIONS: &[&str] = &["work_items", "duplicates", "value", "limit"];
 
 /// The members every `failures[]` entry of a refused bulk assignment carries (web-api.md, Bulk
 /// assignment; `planner_api_types::problem::ProblemBulkFailure`).
@@ -1531,7 +1635,8 @@ fn conventions() -> Value {
         "patch": "on update commands an omitted option leaves the field unchanged; --clear-<field> sets it to null",
         "text_files": "--<field>-file <PATH> reads the text from a file; - reads stdin",
         "dates": "dates YYYY-MM-DD and date-times YYYY-MM-DDTHH:MM:SSZ, UTC; the Work Item starteddt and closeddt and the audit createddt are printed with milliseconds, YYYY-MM-DDTHH:MM:SS.sssZ (always 3 digits), and a DATETIME_MS argument takes the trailing Z and 0 to 3 fractional digits (YYYY-MM-DDTHH:MM:SS[.sss]Z)",
-        "users": "users are designated by their numeric user id, in output and in every argument, except --user of member add, member set-role, member remove and wi assign, and --assignee of wi create, wi list, board show and board cards, which take a user id (digits only) or the user's e-mail address, compared ignoring letter case among active users: no match is NOT_FOUND (for a membership verb run planner member search to find the id; for an assignee run planner member list), several are ACC_USER_AMBIGUOUS with matching_users",
+        "users": "users are designated by their numeric user id, in output and in every argument, except --user of member add, member set-role, member remove and wi assign, --assignee of wi create, and the assignee filter options (--assignee, --not-assignee, --or-assignee) of wi list, board show and board cards, which take a user id (digits only) or the user's e-mail address, compared ignoring letter case among active users (the filter options also take None, Any and Me, exact): no match is NOT_FOUND (for a membership verb run planner member search to find the id; for an assignee run planner member list), several are ACC_USER_AMBIGUOUS with matching_users",
+        "filter": "wi list, board show and board cards take the filter options: --<field> is \"is\", --not-<field> \"is not one of\", --or-<field> \"is one of\", for the fields assignee, tag, sprint, release, kind, parent (and --state on wi list), plus --search, the free text matched in the title ignoring letter case (#<id> selects that Work Item); each option is repeatable and sends one value per occurrence; options of different keys and the free text combine with AND; a repeated --tag means every tag given; at most 20 tokens (each --tag value one token) and 50 values per option; special_values (None, Any, Me, Current, Unreleased, Released) are exact, case included, and None and Any go only with the plain option and alone; a value that names nothing is NOT_FOUND with filter_value; the board filter applies to every column, open and closed included, and to each column's count",
         "tags": "a tag argument (type TAG) takes the tag id (digits only) or its written form, name for a simple tag or name::value for a scoped tag, matched exactly; the CLI resolves a written form from the project's tag list before sending the command, and one that matches no tag fails with the local NOT_FOUND (exit 5), whose detail names planner tag list",
         "credentials": "log in once with planner auth login; the CLI refreshes its token by itself and never logs in on its own; PLANNER_TOKEN with PLANNER_DEVICE_ID supplies a setup token (planner auth setup-token), which takes precedence over the stored token; PLANNER_SERVER_URL overrides the configured server URL",
     })
@@ -1734,6 +1839,8 @@ fn shapes() -> Value {
             "id": "integer",
             "kind": "open|tag|closed",
             "tag": "Tag|null (null for open and closed)",
+            "wip_limit": "integer|null (the tag column's WIP limit, 1 to 65535; null without one and for open and closed)",
+            "wip_exceeded": "boolean (the column's unfiltered card count exceeds wip_limit; false without one)",
         },
         "Board": { "id": "integer", "name": "string", "columns": "[BoardColumn]" },
         "Card": { "(WorkItem)": "every member of WorkItem", "tags": "[Tag]" },
@@ -1741,6 +1848,9 @@ fn shapes() -> Value {
             "id": "integer",
             "kind": "open|tag|closed",
             "tag": "Tag|null",
+            "count": "integer (the column's cards under the filter, every page counted)",
+            "wip_limit": "integer|null (null without one and for open and closed)",
+            "wip_exceeded": "boolean (count > wip_limit; false without one)",
             "cards": "Page<Card> (next: the Work Item id to pass to board cards --after)",
         },
         "BoardView": { "id": "integer", "name": "string", "columns": "[BoardViewColumn]" },
@@ -1781,11 +1891,12 @@ fn change_shapes() -> Value {
             "changes": "[AuditChange]|null (modify: one per changed field, in a fixed field order per entity; null for create and delete, and for a modify entry recorded before changes were kept)",
         },
         "AuditChange": {
-            "field": "string (the changed field; board_column: a card's column, card_order: a column's card order)",
-            "before": "value|null (the field's API form: ids as numbers, dates, date-times, colours, id sets ascending; absent for a long text and for card_order; board_column: the source column id)",
-            "after": "value|null (as before; board_column: the target column id)",
+            "field": "string (the changed field; board_column: a card's column, card_order: a column's card order, wip_limit: a tag column's WIP limit)",
+            "before": "value|null (the field's API form: ids as numbers, dates, date-times, colours, id sets ascending; absent for a long text and for card_order; board_column: the source column id; wip_limit: the previous limit, null for none)",
+            "after": "value|null (as before; board_column: the target column id; wip_limit: the new limit, null for none)",
             "board": "integer (board_column only: the board id)",
             "column": "integer (card_order only: the reordered column id)",
+            "tag": "integer (wip_limit only: the tag id of the column)",
         },
         "BulkAssignment": {
             "changed": "[integer] (ids of the Work Items whose sprint or release changed, in request order)",
@@ -2160,7 +2271,9 @@ mod tests {
         assert!(doc["conventions"]["dates"].is_string());
         assert!(doc["conventions"]["pagination"].is_null());
         assert!(doc["conventions"]["patch"].is_null());
-        assert!(doc["conventions"]["tags"].is_null());
+        // `wi create --tag` takes a tag argument since rmp #223 (C25; cli.md Help and schema).
+        assert!(doc["conventions"]["tags"].is_string());
+        assert!(doc["conventions"]["filter"].is_null());
         let doc = select(Some("member"), Some("add")).expect("member add");
         assert!(doc["conventions"]["users"].is_string());
         let api: Vec<&str> = doc["api_codes"]
@@ -2309,6 +2422,7 @@ mod tests {
             value: Some("x".into()),
             work_items: Some(vec![1]),
             duplicates: Some(vec![1]),
+            limit: Some(20),
         };
         Problem {
             title: "Conflict".into(),
@@ -2329,6 +2443,8 @@ mod tests {
                 id: 1,
                 kind: "open".into(),
                 tag: None,
+                wip_limit: None,
+                wip_exceeded: false,
             }]),
             child_kind: Some("task".into()),
             allowed_parent_kinds: Some(Vec::new()),
@@ -2346,6 +2462,11 @@ mod tests {
             caller_role: Some(None),
             required_role: Some("owner".into()),
             user_id: Some(1),
+            filter_value: Some(planner_api_types::problem::ProblemFilterValue {
+                field: "sprint".into(),
+                value: "99".into(),
+            }),
+            missing_tags: Some(vec![7]),
         }
     }
 
@@ -2379,6 +2500,9 @@ mod tests {
         ("required_role", "FORBIDDEN"),
         ("user_id", "NOT_FOUND"),
         ("user_id", "WI_ASSIGNEE_INELIGIBLE"),
+        // rmp #223: a filter value of no entity (FR-VIEW-045), tag ids of no tag (FR-WI-039).
+        ("filter_value", "NOT_FOUND"),
+        ("missing_tags", "NOT_FOUND"),
     ];
 
     /// web-api.md Errors, W16: the extension members the schema names are exactly those the
@@ -2417,13 +2541,10 @@ mod tests {
             ),
             sorted(PROBLEM_EXTENSIONS)
         );
-        // `value` is the server's, unreachable from the CLI (cli.md, Local validation): it is
-        // the only member of the server's entry the schema leaves out.
+        // `value` is documented again since rmp #223: the filter's `MALFORMED` and
+        // `OPERATOR_NOT_ALLOWED` entries carry it (cli.md, Local validation).
         assert_eq!(
-            members(
-                &json["errors"][0],
-                &["field", "code", "requirement", "value"]
-            ),
+            members(&json["errors"][0], &["field", "code", "requirement"]),
             sorted(FIELD_ERROR_EXTENSIONS)
         );
         assert!(json["errors"][0].get("value").is_some());
@@ -2920,13 +3041,34 @@ mod tests {
         let expected = [
             ("project list", true, json!(["MALFORMED"])),
             ("member list", true, json!(["OUT_OF_RANGE"])),
-            ("wi list", true, json!(["OUT_OF_RANGE"])),
+            // rmp #223 (cli.md Command codes): the filter's field codes, no UNKNOWN_FIELD.
+            (
+                "wi list",
+                true,
+                json!([
+                    "LIMIT_EXCEEDED",
+                    "MALFORMED",
+                    "OPERATOR_NOT_ALLOWED",
+                    "OUT_OF_RANGE",
+                    "SINGLE_VALUE"
+                ]),
+            ),
             ("comment list", false, json!([])),
             ("tag list", false, json!([])),
             ("sprint list", false, json!([])),
             ("release list", false, json!([])),
             ("board list", false, json!([])),
-            ("board cards", true, json!(["OUT_OF_RANGE"])),
+            (
+                "board cards",
+                true,
+                json!([
+                    "LIMIT_EXCEEDED",
+                    "MALFORMED",
+                    "OPERATOR_NOT_ALLOWED",
+                    "OUT_OF_RANGE",
+                    "SINGLE_VALUE"
+                ]),
+            ),
             ("audit list", false, json!([])),
         ];
         let expected: Vec<(String, Value, Value)> = expected
@@ -2948,14 +3090,31 @@ mod tests {
     }
 
     /// cli.md, Local validation and Command codes: the whole document describes no meaning
-    /// that no command can produce: no `NOT_SETTABLE` (no command sends `releaseddt` on a
-    /// Release create or update), no `REQUIRED` on `wiids` (`--wi` requires a value), no
-    /// `errors[]` member `value`, and no server `TOKEN_MISSING` (the CLI fails locally first).
+    /// that no command can produce: `NOT_SETTABLE` only for `board wip-limit` on `open` or
+    /// `closed` (rmp #223, cli.md Command codes), never `releaseddt` (no command sends it on a
+    /// Release create or update); no `REQUIRED` on `wiids` (`--wi` requires a value).
     #[test]
     fn local_validation_leaves_out_unreachable_meanings() {
         let doc = document();
-        let fields = catalogue(&doc, "field_codes");
-        assert!(!fields.iter().any(|c| c == "NOT_SETTABLE"), "{fields:?}");
+        let not_settable = doc["field_codes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["code"] == "NOT_SETTABLE")
+            .expect("NOT_SETTABLE: board wip-limit")["meaning"]
+            .as_str()
+            .unwrap();
+        assert!(names_member(not_settable, "wip_limit"), "{not_settable}");
+        assert!(!names_member(not_settable, "releaseddt"), "{not_settable}");
+        assert_eq!(
+            command_doc(&doc, &["board", "wip-limit"])["field_codes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|c| *c == "NOT_SETTABLE")
+                .count(),
+            1
+        );
         let required = doc["field_codes"]
             .as_array()
             .unwrap()
@@ -3283,6 +3442,10 @@ mod tests {
 
     /// rmp #208 AC: the schema lists the new commands and flags with their outputs and codes.
     #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one check per command and flag of the acceptance criteria"
+    )]
     fn f1_f8_commands_and_flags_are_listed() {
         let doc = document();
 
@@ -3290,7 +3453,8 @@ mod tests {
         let kind = argument_doc(list, "--kind");
         assert_eq!(
             (&kind["type"], &kind["repeatable"], &kind["required"]),
-            (&json!("enum"), &json!(true), &json!(false))
+            // cli.md Filter options: each filter option carries its type, `KIND` here.
+            (&json!("KIND"), &json!(true), &json!(false))
         );
         let kinds: Vec<&str> = kind["values"]
             .as_array()
@@ -3318,9 +3482,17 @@ mod tests {
                 .contains("BR-WI-003"),
             "{kind}"
         );
-        assert_eq!(argument_doc(list, "--title")["type"], "string");
+        // `--title` is a hidden alias of `--search` since rmp #223 (cli.md Filter options).
+        assert_eq!(argument_doc(list, "--search")["type"], "TEXT");
+        assert!(
+            !list["arguments"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|a| a["name"] == "--title")
+        );
         let state = argument_doc(list, "--state");
-        assert_eq!(state["type"], "enum");
+        assert_eq!(state["type"], "STATE");
         assert_eq!(state["values"][0]["value"], "open");
         assert_eq!(state["values"][1]["value"], "closed");
 
@@ -3387,14 +3559,26 @@ mod tests {
         }
     }
 
-    /// web-api.md W3: every `--limit` is an integer from 1 to 200, default 50.
+    /// web-api.md W3: every page `--limit` is an integer from 1 to 200, default 50; `board
+    /// wip-limit --limit` is a WIP limit from 1 to 65,535 without default (C25).
     #[test]
     fn every_limit_is_1_to_200() {
         let doc = document();
         let mut seen = 0;
         for command in doc["commands"].as_array().unwrap() {
             for arg in command["arguments"].as_array().unwrap() {
-                if arg["name"] == "--limit" {
+                if arg["name"] == "--limit" && command["path"] == json!(["board", "wip-limit"]) {
+                    // C25: a WIP limit, not a page size (FR-KBN-036, D33).
+                    assert_eq!(
+                        (
+                            &arg["type"],
+                            &arg["minimum"],
+                            &arg["maximum"],
+                            &arg["default"]
+                        ),
+                        (&json!("integer"), &json!(1), &json!(65_535), &Value::Null)
+                    );
+                } else if arg["name"] == "--limit" {
                     assert_eq!(
                         (
                             &arg["type"],

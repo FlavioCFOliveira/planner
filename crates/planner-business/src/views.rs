@@ -12,28 +12,34 @@ use std::sync::Arc;
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    AssigneeOptions, FilterInput, FilterOptions, GanttAxis, GanttHistory, GanttLabel, GanttRelease,
-    GanttRow, GanttSpan, GanttSprint, GanttView, ReleaseOption, SprintOption, TagOptions,
-    TaskProgress, WorkItemTree, WorkItemTreeNode,
+    AppliedFilter, AssigneeOptions, FilterField, FilterInput, FilterMode, FilterOp, FilterOptions,
+    FilterSuggestions, FilterValue, FilterView, GanttAxis, GanttFilterInput, GanttHistory,
+    GanttLabel, GanttRelease, GanttRow, GanttSpan, GanttSprint, GanttView, ReleaseOption,
+    SpecialValue, SprintOption, TagOptions, TaskProgress, UserRef, WorkItemState, WorkItemTree,
+    WorkItemTreeNode,
 };
-use planner_business_contracts::error::BusinessError;
+use planner_business_contracts::error::{BusinessError, FieldCode};
 use planner_business_contracts::services::views::IViewService;
 use planner_data::backend::IDataBackend;
+use planner_data::page::{Order, PageRequest};
+use planner_data::query::{Search, WorkItemQuery};
 use planner_data::repositories::{ProjectRoleFilter, TagFilter, WorkItemFilter, WorkItemOutline};
 use planner_data::source::IDataSource;
 use planner_domain::entities::{Release, Sprint, WorkItem};
 use planner_domain::enums::{Role, WorkItemKind};
-use planner_domain::ids::{ReleaseId, SprintId};
+use planner_domain::ids::{ProjectId, ReleaseId, SprintId, UserId, WorkItemId};
 use planner_domain::time::{UtcDate, UtcDateTimeMs};
 use time::Date;
 
 use crate::internal::assignee;
 use crate::internal::calls;
 use crate::internal::clock::IClock;
+use crate::internal::filter;
+use crate::internal::input::invalid_field;
 use crate::internal::outputs::user_ref;
 use crate::internal::permission::Need;
 use crate::internal::plumbing::central::{project_roles, users};
-use crate::internal::plumbing::project::tags;
+use crate::internal::plumbing::project::{tags, work_items};
 use crate::internal::refusal::{self, from_op};
 use crate::internal::repositories::{ICentralRepositories, IProjectRepositories};
 use crate::internal::unit::{ProjectDeps, all_pages};
@@ -68,7 +74,7 @@ where
         &self,
         caller: &Caller,
         project: &str,
-        filter: &FilterInput,
+        filter: &GanttFilterInput,
     ) -> Result<GanttView, BusinessError> {
         let grant = self.deps.check_read(caller, project, Need::Read).await?;
         let name = grant.project.name();
@@ -84,10 +90,10 @@ where
             calls::all_work_items::<B, P::WorkItems>(repositories.work_items(), name, &filter)
                 .await
                 .map_err(from_op)?;
-        let sprints = calls::all_sprints::<B, P::Sprints>(repositories.sprints(), name)
+        let sprints = calls::all_sprints::<B, P::Sprints>(repositories.sprints(), None, name)
             .await
             .map_err(from_op)?;
-        let releases = calls::all_releases::<B, P::Releases>(repositories.releases(), name)
+        let releases = calls::all_releases::<B, P::Releases>(repositories.releases(), None, name)
             .await
             .map_err(from_op)?;
         Ok(gantt_view(
@@ -106,10 +112,10 @@ where
         let grant = self.deps.check_read(caller, project, Need::Read).await?;
         let name = grant.project.name();
         let repositories = &*self.deps.project;
-        let sprints = calls::all_sprints::<B, P::Sprints>(repositories.sprints(), name)
+        let sprints = calls::all_sprints::<B, P::Sprints>(repositories.sprints(), None, name)
             .await
             .map_err(from_op)?;
-        let releases = calls::all_releases::<B, P::Releases>(repositories.releases(), name)
+        let releases = calls::all_releases::<B, P::Releases>(repositories.releases(), None, name)
             .await
             .map_err(from_op)?;
         // FR-VIEW-034: every user assigned to a Work Item of the project, whatever their role
@@ -206,6 +212,97 @@ where
         Ok(TagOptions { tags })
     }
 
+    async fn resolve_filter(
+        &self,
+        caller: &Caller,
+        project: &str,
+        view: FilterView,
+        input: &FilterInput,
+        mode: FilterMode,
+    ) -> Result<AppliedFilter, BusinessError> {
+        let grant = self.deps.check_read(caller, project, Need::Read).await?;
+        let parsed = filter::parse(input, view, mode)?;
+        filter::resolve::<B, R, P>(
+            None,
+            (&*self.deps.central, &*self.deps.project),
+            grant.project.name(),
+            caller.user(),
+            parsed,
+        )
+        .await
+        .map(|resolved| resolved.applied)
+        .map_err(from_op)
+    }
+
+    async fn filter_suggestions(
+        &self,
+        caller: &Caller,
+        project: &str,
+        view: FilterView,
+        field: Option<&str>,
+        op: Option<&str>,
+        q: Option<&str>,
+    ) -> Result<FilterSuggestions, BusinessError> {
+        let grant = self.deps.check_read(caller, project, Need::Read).await?;
+        let fields = filter::fields_of(view);
+        let Some(field_name) = field else {
+            return Ok(FilterSuggestions {
+                fields,
+                ..FilterSuggestions::default()
+            });
+        };
+        let Some(field) = FilterField::from_name(field_name).filter(|f| fields.contains(f)) else {
+            let requirement = if field_name == FilterField::State.as_str() {
+                "FR-VIEW-042"
+            } else {
+                "FR-VIEW-036"
+            };
+            return Err(invalid_field("field", FieldCode::UnknownField, requirement));
+        };
+        let ops = field.operators().to_vec();
+        let Some(op_name) = op else {
+            return Ok(FilterSuggestions {
+                ops,
+                ..FilterSuggestions::default()
+            });
+        };
+        let Some(op) = ops.iter().copied().find(|o| o.as_param() == op_name) else {
+            return Err(invalid_field(
+                "op",
+                FieldCode::OperatorNotAllowed,
+                "FR-VIEW-036",
+            ));
+        };
+        let needle = q.map(str::trim).filter(|q| !q.is_empty());
+        let mut values: Vec<FilterValue> = field
+            .special_values()
+            .iter()
+            .copied()
+            .filter(|s| special_takes(*s, op))
+            .map(FilterValue::Special)
+            .collect();
+        let entities = self
+            .filter_entities(grant.project.name(), grant.project.id, field, needle)
+            .await?;
+        // The `parent` candidates already match the text, by id or by title.
+        let lowered = needle
+            .filter(|_| field != FilterField::Parent)
+            .map(str::to_lowercase);
+        let mut matching = entities.into_iter().filter(|value| {
+            lowered
+                .as_deref()
+                .is_none_or(|n| filter::label(value).to_lowercase().contains(n))
+        });
+        values.extend(matching.by_ref().take(SUGGESTIONS));
+        let more = matching.next().is_some();
+        Ok(FilterSuggestions {
+            fields: Vec::new(),
+            ops: Vec::new(),
+            values,
+            more,
+        })
+    }
+
     async fn work_item_tree(
         &self,
         caller: &Caller,
@@ -219,6 +316,198 @@ where
         .await
         .map_err(from_op)?;
         work_item_tree(&rows).map_err(refusal::internal)
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Filter suggestions
+// ---------------------------------------------------------------------------------------------
+
+/// The most entities a suggestion list holds (business-outputs.md Work Item filter).
+const SUGGESTIONS: usize = 20;
+
+/// Whether the filter bar suggests `special` with `op` (FR-VIEW-039, FR-VIEW-047).
+const fn special_takes(special: SpecialValue, op: FilterOp) -> bool {
+    match special {
+        SpecialValue::None | SpecialValue::Any => matches!(op, FilterOp::Is),
+        SpecialValue::Me => true,
+        SpecialValue::Current | SpecialValue::Unreleased | SpecialValue::Released => {
+            matches!(op, FilterOp::Is | FilterOp::IsNot)
+        }
+    }
+}
+
+impl<B, D, C, R, P> ViewService<B, D, C, R, P>
+where
+    B: IDataBackend,
+    D: IDataSource<B>,
+    C: IClock,
+    R: ICentralRepositories<B>,
+    P: IProjectRepositories<B>,
+{
+    /// The users of the project's roles, every role, with plain reads (FR-ACC-001).
+    async fn role_users(&self, project: ProjectId) -> Result<Vec<UserId>, BusinessError> {
+        let central = &*self.deps.central;
+        let filter = ProjectRoleFilter {
+            project: Some(project),
+            user: None,
+        };
+        let roles = all_pages(|request| {
+            let filter = &filter;
+            async move {
+                project_roles::list::<B, R::ProjectRoles>(
+                    central.project_roles(),
+                    None,
+                    filter,
+                    &request,
+                )
+                .await
+            }
+        })
+        .await
+        .map_err(from_op)?;
+        Ok(roles
+            .iter()
+            .map(planner_domain::entities::ProjectRole::user)
+            .collect())
+    }
+
+    /// The entities of the suggestions of `field` (business-outputs.md Work Item filter,
+    /// `filter_suggestions`): users, the members and every assignee, by name to display; tags
+    /// by written form; Sprints and Releases; kinds in FR-WI-001 order; states; Work Items only
+    /// for a text `q`, by `#<id>` or by title.
+    async fn filter_entities(
+        &self,
+        name: &planner_domain::values::ProjectName,
+        project: ProjectId,
+        field: FilterField,
+        q: Option<&str>,
+    ) -> Result<Vec<FilterValue>, BusinessError> {
+        let central = &*self.deps.central;
+        let repositories = &*self.deps.project;
+        Ok(match field {
+            FilterField::Assignee => {
+                let mut ids = self.role_users(project).await?;
+                ids.extend(
+                    calls::list_assignees::<B, P::WorkItems>(repositories.work_items(), None, name)
+                        .await
+                        .map_err(from_op)?,
+                );
+                let mut users: Vec<UserRef> = assignee::user_refs::<B, R>(None, central, ids)
+                    .await
+                    .map_err(from_op)?
+                    .into_values()
+                    .collect();
+                assignee::sort_by_display(&mut users);
+                users.into_iter().map(FilterValue::User).collect()
+            }
+            FilterField::Tag => {
+                let filter = TagFilter {};
+                let mut tags = all_pages(|request| {
+                    let filter = &filter;
+                    async move {
+                        tags::list::<B, P::Tags>(repositories.tags(), None, name, filter, &request)
+                            .await
+                    }
+                })
+                .await
+                .map_err(from_op)?;
+                tags.sort_by_cached_key(filter::tag_written);
+                tags.into_iter().map(FilterValue::Tag).collect()
+            }
+            FilterField::Sprint => {
+                calls::all_sprints::<B, P::Sprints>(repositories.sprints(), None, name)
+                    .await
+                    .map_err(from_op)?
+                    .iter()
+                    .map(|s| {
+                        FilterValue::Sprint(SprintOption {
+                            id: s.id,
+                            name: s.name().clone(),
+                        })
+                    })
+                    .collect()
+            }
+            FilterField::Release => {
+                calls::all_releases::<B, P::Releases>(repositories.releases(), None, name)
+                    .await
+                    .map_err(from_op)?
+                    .iter()
+                    .map(|r| {
+                        FilterValue::Release(ReleaseOption {
+                            id: r.id,
+                            name: r.name().clone(),
+                        })
+                    })
+                    .collect()
+            }
+            FilterField::Kind => WorkItemKind::ALL
+                .into_iter()
+                .map(FilterValue::Kind)
+                .collect(),
+            FilterField::State => vec![
+                FilterValue::State(WorkItemState::Open),
+                FilterValue::State(WorkItemState::Closed),
+            ],
+            FilterField::Parent => match q {
+                None => Vec::new(),
+                Some(text) => self.parent_candidates(name, text).await?,
+            },
+        })
+    }
+
+    /// The Work Items a `parent` suggestion offers for `text`: the Work Item `#<id>` when it
+    /// exists, otherwise up to 21 Work Items whose title contains `text`, as the free text
+    /// matches (FR-VIEW-041).
+    async fn parent_candidates(
+        &self,
+        name: &planner_domain::values::ProjectName,
+        text: &str,
+    ) -> Result<Vec<FilterValue>, BusinessError> {
+        let repositories = &*self.deps.project;
+        if let Some(digits) = text.strip_prefix('#') {
+            let id = digits
+                .parse::<u32>()
+                .ok()
+                .and_then(|n| WorkItemId::new(n).ok());
+            return Ok(match id {
+                Some(id)
+                    if work_items::exists::<B, P::WorkItems>(
+                        repositories.work_items(),
+                        None,
+                        name,
+                        &id,
+                    )
+                    .await
+                    .map_err(from_op)? =>
+                {
+                    vec![FilterValue::WorkItem(id)]
+                }
+                _ => Vec::new(),
+            });
+        }
+        let query = WorkItemQuery {
+            conditions: Vec::new(),
+            search: Some(Search::Title(text.to_owned())),
+        };
+        let request = PageRequest {
+            after: None,
+            limit: u16::try_from(SUGGESTIONS + 1).unwrap_or(u16::MAX),
+            order: Order::Asc,
+        };
+        Ok(calls::list_view::<B, P::WorkItems>(
+            repositories.work_items(),
+            None,
+            name,
+            &query,
+            &request,
+        )
+        .await
+        .map_err(from_op)?
+        .items
+        .iter()
+        .map(|item| FilterValue::WorkItem(item.id))
+        .collect())
     }
 }
 

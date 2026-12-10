@@ -5,7 +5,8 @@
 //! Each change object carries `field` and, by kind: `before` and `after` (both always present,
 //! `null` for an absent value) for a field with values; nothing more for a long-text field;
 //! `column` for the card order of a column; `board`, `before` and `after` for the board column
-//! of a moved card. Values are in the field's API form: ids as numbers, sets and lists as
+//! of a moved card; `tag`, `before` and `after` (numbers or `null`) for the WIP limit of a tag
+//! column (FR-KBN-039). Values are in the field's API form: ids as numbers, sets and lists as
 //! arrays of numbers, dates `YYYY-MM-DD`, date-times per W4 and W15, colours `#RRGGBB`.
 //!
 //! A stored value is read back through the entity's field table (`AuditEntity::audit_fields`):
@@ -16,9 +17,9 @@ use planner_data::error::DataError;
 use planner_domain::entities::{
     AuditChange, AuditEntity, AuditFieldKind, AuditValue, ChangeDetail,
 };
-use planner_domain::ids::{BoardColumnId, BoardId};
+use planner_domain::ids::{BoardColumnId, BoardId, TagId};
 use planner_domain::time::{UtcDate, UtcDateTime, UtcDateTimeMs};
-use planner_domain::values::Color;
+use planner_domain::values::{Color, WipLimit};
 use serde_json::{Map, Value};
 
 /// The JSON text of `changes`, the value of the `changes` column.
@@ -75,6 +76,12 @@ fn change_json(change: &AuditChange) -> Value {
             object.insert("before".to_owned(), Value::from(before.get()));
             object.insert("after".to_owned(), Value::from(after.get()));
         }
+        ChangeDetail::WipLimit { tag, before, after } => {
+            let limit = |l: &Option<WipLimit>| l.map_or(Value::Null, |l| Value::from(l.get()));
+            object.insert("tag".to_owned(), Value::from(tag.get()));
+            object.insert("before".to_owned(), limit(before));
+            object.insert("after".to_owned(), limit(after));
+        }
     }
     Value::Object(object)
 }
@@ -114,6 +121,21 @@ fn change<E: AuditEntity>(entity: E, item: &Value) -> Option<AuditChange> {
             BoardColumnId::new(u16_member("before")?),
             BoardColumnId::new(u16_member("after")?),
         )),
+        AuditFieldKind::WipLimit => {
+            let limit = |name: &str| -> Option<Option<WipLimit>> {
+                let member = object.get(name)?;
+                if member.is_null() {
+                    return Some(None);
+                }
+                let number = u16::try_from(member.as_u64()?).ok()?;
+                WipLimit::new(number).ok().map(Some)
+            };
+            Some(AuditChange::wip_limit(
+                TagId::new(u16_member("tag")?),
+                limit("before")?,
+                limit("after")?,
+            ))
+        }
         kind => Some(AuditChange::values(
             field.name,
             value(kind, object.get("before")?)?,
@@ -149,7 +171,10 @@ fn value(kind: AuditFieldKind, value: &Value) -> Option<AuditValue> {
             AuditValue::DateTimeMs(UtcDateTimeMs::parse(value.as_str()?).ok()?)
         }
         AuditFieldKind::Color => AuditValue::Color(Color::new(value.as_str()?).ok()?),
-        AuditFieldKind::NameOnly | AuditFieldKind::CardOrder | AuditFieldKind::BoardColumn => {
+        AuditFieldKind::NameOnly
+        | AuditFieldKind::CardOrder
+        | AuditFieldKind::BoardColumn
+        | AuditFieldKind::WipLimit => {
             return None;
         }
     })

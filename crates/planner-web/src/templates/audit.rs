@@ -195,6 +195,16 @@ pub fn change_lines<E: Copy>(entry: &AuditEntry<E>) -> Vec<ChangeLine> {
                 )),
                 tail: format!(" on board #{}", board.get()),
             },
+            ChangeDetail::WipLimit { tag, before, after } => {
+                let limit = |l: &Option<planner_domain::values::WipLimit>| {
+                    ChangeValue::Text(l.map_or_else(|| "none".to_owned(), |l| l.get().to_string()))
+                };
+                ChangeLine {
+                    label: format!("WIP limit of the column of tag #{}", tag.get()),
+                    values: Some((limit(before), limit(after))),
+                    tail: String::new(),
+                }
+            }
         })
         .collect()
 }

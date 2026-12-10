@@ -2,7 +2,7 @@
 source: crates/planner-web/tests/templates.rs
 expression: "html::normalise(&out)"
 ---
-<form novalidate class="card mb-3 profile" hx-patch="/admin/users/16777215" hx-target="this" hx-swap="outerHTML">
+<form novalidate class="card mb-3 profile" data-restore hx-patch="/admin/users/16777215" hx-target="this" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <div class="card-header">
 <h2 class="card-title">Profile</h2>
@@ -23,7 +23,7 @@ expression: "html::normalise(&out)"
 </div>
 <div class="card-footer">
 <div class="btn-list justify-content-end">
-<a class="btn" href="/admin/users/16777215">Cancel</a>
+<button type="button" class="btn" data-cancel="restore">Cancel</button>
 <button type="submit" class="btn btn-primary">Save</button>
 </div>
 </div>

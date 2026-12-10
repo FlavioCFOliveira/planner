@@ -1,7 +1,7 @@
 //! The Work Item assignee through the CLI against the real server (testing.md T3, End-to-end
 //! CLI tests, CLI cases of rmp #217; cli.md, Assignee arguments, C23): the acceptance criteria
 //! of FR-CLI-018, FR-CLI-019, FR-ACC-027 and FR-WI-028 that name the CLI, and the assignee
-//! filters of `wi list`, `board show` and `board cards` (FR-VIEW-034, FR-KBN-032).
+//! filters of `wi list`, `board show` and `board cards` (FR-VIEW-039, FR-VIEW-045, FR-KBN-034).
 //!
 //! Linux only (T8): the whole file sits in the module `e2e`, skipped on macOS and Windows by
 //! the filter `--skip e2e::` and compiled on Linux only.
@@ -283,8 +283,13 @@ mod e2e {
             agent
                 .run(&["wi", "list", "--assignee", "35"])
                 .api_refused(5, 404, "NOT_FOUND");
-        assert_eq!(problem["requirement"], "FR-VIEW-034", "{problem}");
-        assert_eq!(problem["user_id"], 35, "{problem}");
+        // FR-VIEW-045 (superseding FR-VIEW-034): the filter value of no entity.
+        assert_eq!(problem["requirement"], "FR-VIEW-045", "{problem}");
+        assert_eq!(
+            problem["filter_value"],
+            json!({"field": "assignee", "value": "35"}),
+            "{problem}"
+        );
         // The viewer filters too (a read).
         assert_eq!(viewer.ids(&["wi", "list", "--no-assignee"]), [free]);
 

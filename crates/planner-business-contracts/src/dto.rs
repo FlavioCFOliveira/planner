@@ -13,7 +13,7 @@ use planner_domain::ids::{
     BoardColumnId, BoardId, ReleaseId, SprintId, TokenId, UserId, WorkItemId,
 };
 use planner_domain::time::{UtcDate, UtcDateTime};
-use planner_domain::values::{CliDeviceId, Name200, ProjectName, Title};
+use planner_domain::values::{CliDeviceId, Name200, ProjectName, Title, WipLimit};
 
 // ---------------------------------------------------------------------------------------------
 // Common types
@@ -52,7 +52,8 @@ pub enum UserEmailPurpose {
     Membership,
     /// An assignment, or a creation with an assignee: level **W** (FR-WI-029, FR-WI-032).
     Assignment,
-    /// An assignee filter of a list or board read: level **R** (FR-VIEW-034, FR-KBN-032).
+    /// An `assignee` value of the filter of a list or board read: level **R** (FR-VIEW-040;
+    /// web-api.md Work Item filter).
     Filter,
 }
 
@@ -156,7 +157,7 @@ pub struct ProjectMember {
 
 /// A Work Item with its assignee: the item of the Work Item list, a
 /// `ResultPage<WorkItemView, WorkItemId>` whose children are the list filtered by `parent`
-/// (FR-VIEW-002, FR-VIEW-006, FR-WI-015; DM7), and the result of `create_work_item`.
+/// (FR-VIEW-002, FR-VIEW-035, FR-WI-015; DM7), and the result of `create_work_item`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkItemView {
     /// The Work Item (FR-WI-002).
@@ -164,6 +165,17 @@ pub struct WorkItemView {
     /// The assignee, whatever their current role or state; `None` without one (FR-WI-027,
     /// FR-WI-033, FR-WI-037).
     pub assignee: Option<UserRef>,
+}
+
+/// The Work Item list: one page under the filter, and the filter as applied, in canonical
+/// order, for the filter bar and every URL of the page (FR-VIEW-002, FR-VIEW-035…048;
+/// business-outputs.md Work Item filter). `/api/v1` returns `page` only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkItemListView {
+    /// The page of Work Items, in id order (web-api.md W3).
+    pub page: ResultPage<WorkItemView, WorkItemId>,
+    /// The filter as applied (FR-VIEW-047, FR-VIEW-048).
+    pub filter: AppliedFilter,
 }
 
 /// The detail of one Work Item.
@@ -308,8 +320,13 @@ pub struct BoardView {
     pub name: Name200,
     /// In board order: `open`, the tag columns by position, `closed` (FR-KBN-002, FR-KBN-023).
     pub columns: Vec<BoardColumnView>,
-    /// `can_write` (LA29; FR-KBN-015, UC-KBN-001).
+    /// `can_write` (LA29; FR-KBN-015, FR-KBN-043, UC-KBN-001).
     pub can_move: bool,
+    /// The applied filter, for the filter bar and every URL of the page (FR-KBN-034,
+    /// FR-VIEW-047, FR-VIEW-048).
+    pub filter: AppliedFilter,
+    /// The board switcher of the page (FR-KBN-053, FR-KBN-054, FR-KBN-058).
+    pub switcher: BoardSwitcher,
 }
 
 /// One column of the board read.
@@ -321,10 +338,51 @@ pub struct BoardColumnView {
     pub kind: BoardColumnKind,
     /// The tag that defines a tag column; `None` for `open` and `closed` (FR-KBN-003).
     pub tag: Option<Tag>,
-    /// The column's first page in card order, under the Sprint and Release filters; `next` is
-    /// the `wiid` cursor. A following page is a `ResultPage<BoardCardView, WorkItemId>` alone
-    /// (FR-KBN-004…006, FR-KBN-015, FR-KBN-018; web-api.md Board column pages).
+    /// The column's cards under the filter, every page counted (FR-KBN-035).
+    pub count: u32,
+    /// The tag column's WIP limit; `None` without one and for `open` and `closed`
+    /// (FR-KBN-036, FR-KBN-037).
+    pub wip_limit: Option<WipLimit>,
+    /// `count` > `wip_limit`; `false` without a limit (FR-KBN-037).
+    pub wip_exceeded: bool,
+    /// The column's first page in card order, under the filter; `next` is the `wiid` cursor. A
+    /// following page is a `ResultPage<BoardCardView, WorkItemId>` alone (FR-KBN-004…006,
+    /// FR-KBN-015, FR-KBN-034; web-api.md Board column pages).
     pub cards: ResultPage<BoardCardView, WorkItemId>,
+}
+
+/// The board switcher of a board page (FR-KBN-053, FR-KBN-054, FR-KBN-058;
+/// business-outputs.md Board read). The WEBSITE marks the current board.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BoardSwitcher {
+    /// The first 200 boards of the project (of those whose name contains the search, when
+    /// given), ordered by `name` after `str::to_lowercase`, ties by id (FR-KBN-053, FR-KBN-054).
+    pub boards: Vec<BoardRef>,
+    /// True when other boards match beyond the first 200 (FR-KBN-054).
+    pub more: bool,
+    /// The recent boards given that still name a board of the project, in the given order, at
+    /// most 4; empty unless the project has more than 10 boards (FR-KBN-058).
+    pub recent: Vec<BoardRef>,
+}
+
+/// A board as the switcher lists it (FR-KBN-053).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoardRef {
+    /// The board id.
+    pub id: BoardId,
+    /// The board name (FR-KBN-022).
+    pub name: Name200,
+}
+
+/// The remembered board of a project, validated for the caller: the board and its filter
+/// resolved in lenient mode, each stale or invalid token dropped (FR-KBN-061, FR-KBN-063;
+/// security.md Remembered-board cookie).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RememberedBoard {
+    /// The board, a board of the project.
+    pub board: BoardId,
+    /// The filter, in canonical order, without the dropped tokens.
+    pub filter: AppliedFilter,
 }
 
 /// A board's configuration: its columns in board order, each tag column with its whole tag
@@ -351,17 +409,327 @@ pub struct BoardColumnSummary {
     pub kind: BoardColumnKind,
     /// The whole tag of a tag column; `None` for `open` and `closed` (FR-KBN-027, BR-KBN-001).
     pub tag: Option<Tag>,
+    /// The tag column's WIP limit; `None` without one and for `open` and `closed`
+    /// (FR-KBN-036, FR-KBN-037).
+    pub wip_limit: Option<WipLimit>,
+    /// The column's unfiltered card count exceeds `wip_limit`; `false` without a limit
+    /// (FR-KBN-037; W22).
+    pub wip_exceeded: bool,
 }
 
-/// One card of a board column.
+/// One card of a board column (FR-KBN-040).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoardCardView {
     /// The Work Item of the card (FR-KBN-004…006).
     pub item: WorkItem,
-    /// The assignee of the Work Item; `None` without one (FR-KBN-033, FR-WI-037).
+    /// The assignee of the Work Item; `None` without one (FR-KBN-040, FR-WI-037).
     pub assignee: Option<UserRef>,
+    /// The assignee has a photo, shown from `/users/{id}/photo`; otherwise a placeholder
+    /// (FR-KBN-040, FR-IDN-006). `false` without an assignee.
+    pub assignee_has_photo: bool,
     /// Every tag of the Work Item, including those of other columns (FR-KBN-005, FR-KBN-019).
     pub tags: Vec<Tag>,
+    /// The Work Item's Sprint, by id and name (FR-KBN-040).
+    pub sprint: Option<SprintOption>,
+    /// The Work Item's Release, by id and name (FR-KBN-040).
+    pub release: Option<ReleaseOption>,
+    /// `planend` is earlier than the current UTC date and the Work Item is open (FR-KBN-040,
+    /// FR-PLT-005).
+    pub overdue: bool,
+    /// The number of open Issues that block the Work Item; 0 shows no indicator (FR-KBN-040,
+    /// FR-WI-009).
+    pub open_blockers: u32,
+    /// `(closed, total)` of the Work Item's direct children; `None` without children
+    /// (FR-KBN-040).
+    pub children: Option<(u32, u32)>,
+}
+
+// ---------------------------------------------------------------------------------------------
+// Work Item filter
+// ---------------------------------------------------------------------------------------------
+//
+// The filter of the Work Item list and the board reads (FR-VIEW-035…048, FR-KBN-034;
+// business-outputs.md Work Item filter; web-api.md W21). The input is the decoded query pairs;
+// the output is the filter as applied, resolved and in canonical order.
+
+/// How the business layer treats a filter that breaks a rule (business-outputs.md Work Item
+/// filter, Mode).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FilterMode {
+    /// A filter given in a request: the first failing step refuses (FR-VIEW-036…045).
+    Request,
+    /// A filter restored from the remembered board: a failing token is dropped, the others
+    /// kept; never refuses (FR-KBN-063).
+    Remembered,
+}
+
+/// The view a filter applies to (FR-VIEW-042).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FilterView {
+    /// The Work Item list: every field, `state` included.
+    List,
+    /// A Kanban board: every field but `state` (FR-KBN-034).
+    Board,
+}
+
+/// A field of the filter, in the canonical order (web-api.md Work Item filter, Canonical form).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum FilterField {
+    /// `assignee` (FR-WI-027).
+    Assignee,
+    /// `tag` (FR-TAG-005).
+    Tag,
+    /// `sprint` (FR-WI-018).
+    Sprint,
+    /// `release` (FR-WI-019).
+    Release,
+    /// `kind` (FR-WI-001).
+    Kind,
+    /// `parent` (FR-WI-015).
+    Parent,
+    /// `state`, on the Work Item list only (FR-VIEW-042).
+    State,
+}
+
+impl FilterField {
+    /// Every field, in the canonical order.
+    pub const ALL: [Self; 7] = [
+        Self::Assignee,
+        Self::Tag,
+        Self::Sprint,
+        Self::Release,
+        Self::Kind,
+        Self::Parent,
+        Self::State,
+    ];
+
+    /// The field's name, as its key carries it (`assignee`, `not[tag]`, …).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Assignee => "assignee",
+            Self::Tag => "tag",
+            Self::Sprint => "sprint",
+            Self::Release => "release",
+            Self::Kind => "kind",
+            Self::Parent => "parent",
+            Self::State => "state",
+        }
+    }
+
+    /// The field named `name`, exact and lower case.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|f| f.as_str() == name)
+    }
+
+    /// The operators the field takes, in the canonical order (Filter tokens table).
+    #[must_use]
+    pub const fn operators(self) -> &'static [FilterOp] {
+        match self {
+            Self::Assignee | Self::Tag | Self::Kind => {
+                &[FilterOp::Is, FilterOp::IsNot, FilterOp::IsOneOf]
+            }
+            Self::Sprint | Self::Release | Self::Parent => &[FilterOp::Is, FilterOp::IsNot],
+            Self::State => &[FilterOp::Is],
+        }
+    }
+
+    /// The special values the field takes, in the order of the Values table.
+    #[must_use]
+    pub const fn special_values(self) -> &'static [SpecialValue] {
+        match self {
+            Self::Assignee => &[SpecialValue::None, SpecialValue::Any, SpecialValue::Me],
+            Self::Tag | Self::Parent => &[SpecialValue::None, SpecialValue::Any],
+            Self::Sprint => &[SpecialValue::None, SpecialValue::Any, SpecialValue::Current],
+            Self::Release => &[
+                SpecialValue::None,
+                SpecialValue::Any,
+                SpecialValue::Unreleased,
+                SpecialValue::Released,
+            ],
+            Self::Kind | Self::State => &[],
+        }
+    }
+}
+
+/// An operator of a token (FR-VIEW-037), in the canonical order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum FilterOp {
+    /// `=`, "is": key `<field>`.
+    Is,
+    /// `!=`, "is not one of": key `not[<field>]`.
+    IsNot,
+    /// `||`, "is one of": key `or[<field>]`.
+    IsOneOf,
+}
+
+impl FilterOp {
+    /// The key of `field` under this operator, in its canonical, unencoded form (`tag`,
+    /// `not[tag]`, `or[tag]`).
+    #[must_use]
+    pub fn key(self, field: FilterField) -> String {
+        match self {
+            Self::Is => field.as_str().to_owned(),
+            Self::IsNot => format!("not[{}]", field.as_str()),
+            Self::IsOneOf => format!("or[{}]", field.as_str()),
+        }
+    }
+
+    /// The operator's symbol: `=`, `!=` or `||` (FR-VIEW-047).
+    #[must_use]
+    pub const fn symbol(self) -> &'static str {
+        match self {
+            Self::Is => "=",
+            Self::IsNot => "!=",
+            Self::IsOneOf => "||",
+        }
+    }
+
+    /// The suggestion parameter value of the operator: `eq`, `not` or `or` (web-api.md WEBSITE
+    /// routes, `/projects/{p}/filter-values`).
+    #[must_use]
+    pub const fn as_param(self) -> &'static str {
+        match self {
+            Self::Is => "eq",
+            Self::IsNot => "not",
+            Self::IsOneOf => "or",
+        }
+    }
+}
+
+/// A special value (FR-VIEW-039), written exactly as given, letter case included.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SpecialValue {
+    /// The field is empty.
+    None,
+    /// The field is set.
+    Any,
+    /// The user who makes the request.
+    Me,
+    /// The `active` Sprint of the project.
+    Current,
+    /// Any Release of the project that is not released.
+    Unreleased,
+    /// Any Release of the project that is released.
+    Released,
+}
+
+impl SpecialValue {
+    /// The literal (`None`, `Any`, `Me`, `Current`, `Unreleased`, `Released`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "None",
+            Self::Any => "Any",
+            Self::Me => "Me",
+            Self::Current => "Current",
+            Self::Unreleased => "Unreleased",
+            Self::Released => "Released",
+        }
+    }
+
+    /// The special value written exactly `text`, letter case included.
+    #[must_use]
+    pub fn from_literal(text: &str) -> Option<Self> {
+        [
+            Self::None,
+            Self::Any,
+            Self::Me,
+            Self::Current,
+            Self::Unreleased,
+            Self::Released,
+        ]
+        .into_iter()
+        .find(|v| v.as_str() == text)
+    }
+}
+
+/// The state value of the `state` field (FR-VIEW-042).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum WorkItemState {
+    /// `open`: `closeddt` empty.
+    Open,
+    /// `closed`: `closeddt` set.
+    Closed,
+}
+
+impl WorkItemState {
+    /// The literal: `open` or `closed`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::Closed => "closed",
+        }
+    }
+}
+
+/// A value of an applied token, resolved (business-outputs.md Work Item filter, Resolve).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FilterValue {
+    /// A special value; `Me` and `Current` are kept as such in the output.
+    Special(SpecialValue),
+    /// A user, whatever their role or state (FR-VIEW-040).
+    User(UserRef),
+    /// A tag of the project.
+    Tag(Tag),
+    /// A Sprint of the project.
+    Sprint(SprintOption),
+    /// A Release of the project.
+    Release(ReleaseOption),
+    /// A Work Item type.
+    Kind(WorkItemKind),
+    /// A Work Item of the project (`parent`).
+    WorkItem(WorkItemId),
+    /// A state.
+    State(WorkItemState),
+}
+
+/// One applied token: a field, an operator and its values, de-duplicated and in canonical
+/// order (FR-VIEW-035, FR-VIEW-048).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppliedToken {
+    /// The field.
+    pub field: FilterField,
+    /// The operator.
+    pub op: FilterOp,
+    /// The values, special values first, then entities in canonical order.
+    pub values: Vec<FilterValue>,
+}
+
+/// The filter as applied, in canonical order (FR-VIEW-048): the tokens, then the free text.
+/// No token and no free text: no filter.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AppliedFilter {
+    /// The tokens, by field then operator (web-api.md Work Item filter, Canonical form).
+    pub tokens: Vec<AppliedToken>,
+    /// The free text, trimmed; `None` when absent (FR-VIEW-041).
+    pub search: Option<String>,
+}
+
+impl AppliedFilter {
+    /// True when the filter holds no token and no free text.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.tokens.is_empty() && self.search.is_none()
+    }
+}
+
+/// The suggestions of the filter bar (FR-VIEW-047; business-outputs.md Work Item filter):
+/// without a field, the fields of the view; with a field, its operators; with a field and an
+/// operator, its values.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FilterSuggestions {
+    /// The fields of the view, in table order.
+    pub fields: Vec<FilterField>,
+    /// The operators of the field.
+    pub ops: Vec<FilterOp>,
+    /// The values: special values first, then the first 20 entities whose label contains the
+    /// text typed.
+    pub values: Vec<FilterValue>,
+    /// True when a 21st entity matches.
+    pub more: bool,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -842,64 +1210,53 @@ impl<K> Default for PageInput<K> {
     }
 }
 
-/// The Sprint, Release and assignee filters of the boards, and the Sprint and Release filters
-/// of the Gantt chart (FR-VIEW-006, FR-KBN-018, FR-KBN-032; the `sprint`, `release`,
-/// `assignee` and `no_assignee` parameters of web-api.md Resource map).
+/// The Sprint and Release filters of the Gantt chart (FR-VIEW-006; the `sprint` and `release`
+/// parameters of `GET /projects/{p}/gantt`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct FilterInput {
+pub struct GanttFilterInput {
     /// The Sprint id to filter by.
     pub sprint: Option<u16>,
     /// The Release id to filter by.
     pub release: Option<u16>,
-    /// The assignee filter of the boards (FR-KBN-032); the Gantt routes never set it.
-    pub assignee: Option<AssigneeInput>,
 }
 
-/// The assignee filter of a list or board read, after the presentation layer resolved an
-/// `email` to a user id (FR-VIEW-034, FR-KBN-032; web-api.md Work Item assignee).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum AssigneeInput {
-    /// The Work Items assigned to this user id; an id of no user is refused, `NOT_FOUND` with
-    /// requirement FR-VIEW-034 and `user_id`.
-    User(u32),
-    /// The Work Items with no assignee.
-    Unassigned,
+/// The filter of a Work Item list or board read as the request carries it: every query pair
+/// other than `after`, `limit` and `order`, percent-decoded, in request order (web-api.md W21;
+/// LA10). The business layer parses and validates it, deprecated aliases included
+/// (FR-VIEW-046). An `/api/v1` `email` is resolved to a user id before the call.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FilterInput {
+    /// `(key, value)`, decoded, in request order.
+    pub pairs: Vec<(String, String)>,
 }
 
-/// The Work Item list request: `sprint`, `release`, `parent`, `kind` (repeatable), `title`,
-/// `state`, `after`, `limit`, `order` (FR-VIEW-002, FR-VIEW-006, FR-VIEW-028…033, FR-WI-015;
-/// web-api.md Resource map, Work Item list filters). The WEBSITE passes none of `kinds`,
-/// `title` and `state` (FR-VIEW-028).
+/// The Work Item list request: the filter and the page (FR-VIEW-002, FR-VIEW-035…046;
+/// web-api.md Work Item filter).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WorkItemListInput {
-    /// The Sprint id to filter by (FR-VIEW-006).
-    pub sprint: Option<u16>,
-    /// The Release id to filter by (FR-VIEW-006).
-    pub release: Option<u16>,
-    /// The parent Work Item id: the children of that Work Item (FR-WI-015, FR-VIEW-029).
-    pub parent: Option<u32>,
-    /// The kinds to keep, as given; empty drops the filter (FR-VIEW-030).
-    pub kinds: Vec<String>,
-    /// The text the title must contain, as given (FR-VIEW-031).
-    pub title: Option<String>,
-    /// `open` or `closed`, as given (FR-VIEW-032).
-    pub state: Option<String>,
-    /// The assignee filter (FR-VIEW-034).
-    pub assignee: Option<AssigneeInput>,
+    /// The filter (FR-VIEW-035).
+    pub filter: FilterInput,
     /// The page (web-api.md Pagination).
     pub page: PageInput<u32>,
 }
 
-/// The next card page of a board column: `sprint`, `release`, `after` (a `wiid`), `limit`
-/// (FR-KBN-015, FR-KBN-018; web-api.md Board column pages).
+/// The board read request: the filter and the recent boards of the switcher (FR-KBN-034,
+/// FR-KBN-058; business-outputs.md Board read).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BoardReadInput {
+    /// The filter, without `state` (FR-KBN-034, FR-VIEW-042).
+    pub filter: FilterInput,
+    /// The boards shown before on this browser, most recent first, from the remembered-board
+    /// cookie; empty on `/api/v1` (FR-KBN-058, FR-KBN-059).
+    pub recent: Vec<u16>,
+}
+
+/// The next card page of a board column: the filter, `after` (a `wiid`), `limit` (FR-KBN-015,
+/// FR-KBN-034; web-api.md Board column pages).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CardPageInput {
-    /// The Sprint id to filter by (FR-KBN-018).
-    pub sprint: Option<u16>,
-    /// The Release id to filter by (FR-KBN-018).
-    pub release: Option<u16>,
-    /// The assignee filter (FR-KBN-032).
-    pub assignee: Option<AssigneeInput>,
+    /// The filter, without `state` (FR-KBN-034).
+    pub filter: FilterInput,
     /// The `wiid` of the card after which the page starts (web-api.md Board column pages).
     pub after: Option<u32>,
     /// The number of cards asked for (web-api.md Pagination).
@@ -967,6 +1324,8 @@ pub struct NewWorkItemInput {
     pub release: Option<u16>,
     /// The assignee's user id (FR-WI-038, FR-WI-030, FR-WI-031).
     pub assignee: Option<u32>,
+    /// The ids of the tags to apply in the same operation, each once (FR-WI-039).
+    pub tags: Vec<u32>,
 }
 
 /// `PATCH /projects/{p}/workitems/{id}` (FR-WI-022). `kind` is accepted so that a change is
@@ -1160,6 +1519,20 @@ pub struct CardMoveInput {
     pub place: Option<String>,
 }
 
+/// `PATCH /projects/{p}/boards/{id}/columns/{column_id}` (`wip_limit`) (FR-KBN-036; W22): the
+/// limit as the text of the JSON number or of the WEBSITE form field, as received; the business
+/// layer parses it (a whole number from 1 to 65,535). `None`: absent, refused with `REQUIRED`;
+/// `Some(None)`: `null` or an empty field, which clears the limit.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[allow(
+    clippy::option_option,
+    reason = "PATCH: omitted is refused, null clears (web-api.md Board column pages)"
+)]
+pub struct ColumnPatch {
+    /// The WIP limit (FR-KBN-036).
+    pub wip_limit: Option<Option<String>>,
+}
+
 /// `POST …/sprints/{id}/assign`, `…/unassign`, `…/releases/{id}/assign`, `…/unassign`
 /// (`wiids`): the Work Items of a bulk assignment, as given (FR-SPR-025…029, FR-REL-022…026;
 /// web-api.md Bulk assignment).
@@ -1180,12 +1553,16 @@ pub struct BulkAssignmentResult {
     pub unchanged: Vec<WorkItemId>,
 }
 
-/// `PUT /projects/{p}/boards/{id}/columns/{column_id}/order` (ordered `wiid` list)
-/// (FR-KBN-015, FR-KBN-025).
+/// `PUT /projects/{p}/boards/{id}/columns/{column_id}/order`: an ordered `wiid` list
+/// (FR-KBN-015, FR-KBN-025), or one card and `start` or `end` (FR-KBN-043, W23).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ColumnOrderInput {
     /// The cards named, in their new relative order (FR-KBN-025).
     pub wiids: Vec<u32>,
+    /// The one card of a reorder to an end, given with `place` (FR-KBN-043).
+    pub wiid: Option<u32>,
+    /// `start` or `end`, given with `wiid` (FR-KBN-043).
+    pub place: Option<String>,
 }
 
 /// `PATCH /profile` and `PATCH /admin/users/{id}` (`name`, `email`, `displayname`)

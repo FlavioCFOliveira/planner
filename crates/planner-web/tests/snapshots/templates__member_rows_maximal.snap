@@ -4,14 +4,17 @@ expression: "html::normalise(&out)"
 ---
 <tr>
 <td><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></td>
-<td class="text-secondary">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;@example.com</td><td>
-<form novalidate hx-patch="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/members/1" hx-trigger="change" hx-target="closest tr" hx-swap="outerHTML">
+<td class="text-secondary">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;@example.com</td><td><form novalidate hx-patch="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/members/1" hx-target="closest tr" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<div class="input-group input-group-sm flex-nowrap">
 <select class="form-select form-select-sm w-auto" name="role" aria-label="Role">
 <option value="owner" selected>owner</option>
 <option value="member">member</option>
 <option value="viewer">viewer</option>
 </select>
+<button type="submit" class="btn btn-primary">Save</button>
+<button type="reset" class="btn" data-cancel="clear">Cancel</button>
+</div>
 </form>
 </td>
 <td><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-member-1">Remove</button>
@@ -35,14 +38,17 @@ expression: "html::normalise(&out)"
 </div>
 </div></td></tr><tr>
 <td><span class="user">User #9</span></td>
-<td class="text-secondary"></td><td>
-<form novalidate hx-patch="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/members/9" hx-trigger="change" hx-target="closest tr" hx-swap="outerHTML">
+<td class="text-secondary"></td><td><form novalidate hx-patch="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/members/9" hx-target="closest tr" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<div class="input-group input-group-sm flex-nowrap">
 <select class="form-select form-select-sm w-auto" name="role" aria-label="Role">
 <option value="owner">owner</option>
 <option value="member">member</option>
 <option value="viewer" selected>viewer</option>
 </select>
+<button type="submit" class="btn btn-primary">Save</button>
+<button type="reset" class="btn" data-cancel="clear">Cancel</button>
+</div>
 </form>
 </td>
 <td><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-member-9">Remove</button>

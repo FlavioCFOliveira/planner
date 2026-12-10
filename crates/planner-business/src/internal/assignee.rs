@@ -1,11 +1,11 @@
 //! The Work Item assignee rules shared by the units (web-api.md Work Item assignee, W20;
 //! data-integrity-and-concurrency.md, Rule enforcement): the eligibility of a user given as
-//! assignee (FR-WI-030, FR-WI-031), the assignee filter (FR-VIEW-034, FR-KBN-032), and the
-//! `UserRef` of each distinct assignee of an output (FR-WI-037, FR-KBN-033).
+//! assignee (FR-WI-030, FR-WI-031), and the `UserRef` of each distinct assignee of an output,
+//! with whether the user has a photo for a card (FR-WI-037, FR-KBN-040).
 
 use std::collections::BTreeMap;
 
-use planner_business_contracts::dto::{AssigneeInput, UserRef};
+use planner_business_contracts::dto::UserRef;
 use planner_business_contracts::error::{BusinessError, Code, ErrorExtension};
 use planner_data::backend::IDataBackend;
 use planner_data::page::LockMode;
@@ -20,7 +20,7 @@ use crate::internal::repositories::ICentralRepositories;
 use crate::internal::tx_runner::OpError;
 
 /// `NOT_FOUND` naming `user`, an id of no user, with `requirement` (FR-WI-031 for an
-/// assignment or creation, FR-VIEW-034 for a filter; web-api.md Work Item assignee).
+/// assignment or creation; web-api.md Work Item assignee).
 #[must_use]
 pub fn no_user(user: u32, requirement: &'static str) -> BusinessError {
     not_found(&format!("No user has user id {user}."))
@@ -89,42 +89,6 @@ where
     }
 }
 
-/// The repository conditions of an assignee filter, `(assignee, no_assignee)`, after a check
-/// that a named user exists, by a plain read (users are never deleted, FR-IDN-011): an id of no
-/// user, `0` and ids beyond the range included, is `NOT_FOUND` with requirement FR-VIEW-034
-/// (web-api.md Work Item assignee, Filter). Whatever the user's current role or state
-/// (FR-WI-033).
-///
-/// # Errors
-///
-/// The refusal above, or a data failure.
-pub async fn filter<B, R>(
-    tx: Option<&mut B::Tx<'_>>,
-    central: &R,
-    input: Option<AssigneeInput>,
-) -> Result<(Option<UserId>, bool), OpError>
-where
-    B: IDataBackend,
-    R: ICentralRepositories<B>,
-{
-    match input {
-        None => Ok((None, false)),
-        Some(AssigneeInput::Unassigned) => Ok((None, true)),
-        Some(AssigneeInput::User(user)) => {
-            let Ok(id) = UserId::new(user) else {
-                return Err(no_user(user, "FR-VIEW-034").into());
-            };
-            if users::get::<B, R::Users>(central.users(), tx, &id)
-                .await?
-                .is_none()
-            {
-                return Err(no_user(user, "FR-VIEW-034").into());
-            }
-            Ok((Some(id), false))
-        }
-    }
-}
-
 /// The `UserRef` of each of `ids`, each distinct user read once, by primary key, with a plain
 /// read in `tx` when given (business-outputs.md, `WorkItemView`; web-api.md Work Item assignee,
 /// Display). Users are never deleted (FR-IDN-011): a missing row is a defect.
@@ -170,6 +134,39 @@ where
             .await?
             .ok_or_else(|| internal("a Work Item names an assignee without a users row"))?;
         refs.insert(id, user_ref(&user));
+    }
+    Ok(())
+}
+
+/// The assignee of a card: the `UserRef` and whether the user has a photo (FR-KBN-040,
+/// FR-IDN-006).
+pub type CardAssignee = (UserRef, bool);
+
+/// Adds to `cards` the [`CardAssignee`] of each of `ids` not already in it, each user read once
+/// by primary key with a plain read, in `tx` when given (business-outputs.md Board read,
+/// `assignee_has_photo`).
+///
+/// # Errors
+///
+/// As [`user_refs`].
+pub async fn add_card_assignees<B, R>(
+    mut tx: Option<&mut B::Tx<'_>>,
+    central: &R,
+    cards: &mut BTreeMap<UserId, CardAssignee>,
+    ids: impl IntoIterator<Item = UserId>,
+) -> Result<(), OpError>
+where
+    B: IDataBackend,
+    R: ICentralRepositories<B>,
+{
+    for id in ids {
+        if cards.contains_key(&id) {
+            continue;
+        }
+        let user = users::get::<B, R::Users>(central.users(), tx.as_deref_mut(), &id)
+            .await?
+            .ok_or_else(|| internal("a Work Item names an assignee without a users row"))?;
+        cards.insert(id, (user_ref(&user), user.photo.is_some()));
     }
     Ok(())
 }

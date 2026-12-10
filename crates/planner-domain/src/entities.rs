@@ -29,6 +29,7 @@ use crate::time::{UtcDate, UtcDateTime, UtcDateTimeMs};
 use crate::values::{
     CliDeviceId, Color, CredentialHash, DeviceId, Email, IdpSubject, LongText, Name64, Name200,
     PhotoKey, PkceChallenge, ProjectName, RedirectTarget, SessionIdHash, TagName, TagValue, Title,
+    WipLimit,
 };
 
 /// Maximum number of tag columns of a board (FR-KBN-024).
@@ -93,6 +94,8 @@ pub enum EntityError {
     BoardColumnNotOnBoard(BoardColumnId),
     /// A tag column order that is not a permutation of the board's tag columns (FR-KBN-023).
     BoardOrderNotPermutation,
+    /// A WIP limit on the `open` or the `closed` column (FR-KBN-036).
+    BoardWipLimitNotSettable(BoardColumnId),
     /// Deactivating a user who is already deactivated (FR-IDN-028).
     UserAlreadyDeactivated,
     /// Reactivating a user who is active (FR-IDN-029).
@@ -161,6 +164,7 @@ impl EntityError {
                 "FR-KBN-023"
             }
             Self::BoardFixedColumn(_) => "FR-KBN-002",
+            Self::BoardWipLimitNotSettable(_) => "FR-KBN-036",
             Self::BoardColumnNotOnBoard(_) | Self::TokenExpiryOutOfRange => return None,
             Self::UserAlreadyDeactivated => "FR-IDN-028",
             Self::UserNotDeactivated => "FR-IDN-029",
@@ -258,6 +262,9 @@ impl fmt::Display for EntityError {
             }
             Self::BoardOrderNotPermutation => {
                 f.write_str("order is not a permutation of the board's tag columns")?;
+            }
+            Self::BoardWipLimitNotSettable(column) => {
+                write!(f, "column {} cannot have a WIP limit", column.get())?;
             }
             Self::UserAlreadyDeactivated => f.write_str("user is already deactivated")?,
             Self::UserNotDeactivated => f.write_str("user is not deactivated")?,
@@ -1228,6 +1235,7 @@ pub struct BoardColumn {
     /// Kind: `open`, a tag, or `closed` (FR-KBN-002, FR-KBN-003).
     pub kind: BoardColumnKind,
     position: Option<u8>,
+    wip_limit: Option<WipLimit>,
 }
 
 impl BoardColumn {
@@ -1239,13 +1247,22 @@ impl BoardColumn {
         board: BoardId,
         kind: BoardColumnKind,
         position: Option<u8>,
+        wip_limit: Option<WipLimit>,
     ) -> Self {
         Self {
             id,
             board,
             kind,
             position,
+            wip_limit,
         }
+    }
+
+    /// The WIP limit; column `wip_limit`: `None` for `open` and `closed` and for a tag column
+    /// without one (FR-KBN-036, D33). Changes only through [`Board::set_wip_limit`].
+    #[must_use]
+    pub const fn wip_limit(&self) -> Option<WipLimit> {
+        self.wip_limit
     }
 
     /// The board; column `board_id`.
@@ -1386,32 +1403,35 @@ pub struct Board {
 }
 
 impl Board {
-    /// Rebuilds a stored board (LA8, DM4): `open`, the tag columns `(id, tag, position)` in
-    /// `position` order, then `closed`, so the shape of FR-KBN-002 always holds. Refuses a
-    /// repeated tag (FR-KBN-020).
+    /// Rebuilds a stored board (LA8, DM4): `open`, the tag columns `(id, tag, position,
+    /// wip_limit)` in `position` order, then `closed`, so the shape of FR-KBN-002 always holds.
+    /// Refuses a repeated tag (FR-KBN-020).
     pub fn restore(
         id: BoardId,
         name: Name200,
         open: BoardColumnId,
-        tags: impl IntoIterator<Item = (BoardColumnId, TagId, u8)>,
+        tags: impl IntoIterator<Item = (BoardColumnId, TagId, u8, Option<WipLimit>)>,
         closed: BoardColumnId,
     ) -> Result<Self, EntityError> {
-        let mut tags: Vec<(BoardColumnId, TagId, u8)> = tags.into_iter().collect();
-        tags.sort_by_key(|&(_, _, position)| position);
+        let mut tags: Vec<(BoardColumnId, TagId, u8, Option<WipLimit>)> =
+            tags.into_iter().collect();
+        tags.sort_by_key(|&(_, _, position, _)| position);
         let mut columns = Vec::with_capacity(tags.len() + 2);
         columns.push(BoardColumn {
             id: open,
             board: id,
             kind: BoardColumnKind::Open,
             position: None,
+            wip_limit: None,
         });
-        for (column, tag, position) in tags {
+        for (column, tag, position, wip_limit) in tags {
             check_new_tag(&columns, tag)?;
             columns.push(BoardColumn {
                 id: column,
                 board: id,
                 kind: BoardColumnKind::Tag(tag),
                 position: Some(position),
+                wip_limit,
             });
         }
         columns.push(BoardColumn {
@@ -1419,6 +1439,7 @@ impl Board {
             board: id,
             kind: BoardColumnKind::Closed,
             position: None,
+            wip_limit: None,
         });
         Ok(Self { id, name, columns })
     }
@@ -1552,6 +1573,31 @@ impl Board {
         let tags = Self::renumbered(&reordered, 0, 0)?;
         Ok(self.replace_tag_columns(tags))
     }
+
+    /// Sets (`Some`) or clears (`None`) the WIP limit of the tag column `column` (FR-KBN-036).
+    /// Returns the column as changed, for the business layer to update, with its previous
+    /// limit; `None` when the limit is already `limit`, so that no write and no audit entry
+    /// follow (FR-KBN-039). Refuses `open` and `closed`
+    /// ([`EntityError::BoardWipLimitNotSettable`]); a column not on the board is not found
+    /// ([`EntityError::BoardColumnNotOnBoard`]).
+    pub fn set_wip_limit(
+        &mut self,
+        column: BoardColumnId,
+        limit: Option<WipLimit>,
+    ) -> Result<Option<(BoardColumn, Option<WipLimit>)>, EntityError> {
+        let Some(found) = self.columns.iter_mut().find(|c| c.id == column) else {
+            return Err(EntityError::BoardColumnNotOnBoard(column));
+        };
+        if !matches!(found.kind, BoardColumnKind::Tag(_)) {
+            return Err(EntityError::BoardWipLimitNotSettable(column));
+        }
+        if found.wip_limit == limit {
+            return Ok(None);
+        }
+        let before = found.wip_limit;
+        found.wip_limit = limit;
+        Ok(Some((*found, before)))
+    }
 }
 
 /// Project settings; row `project_settings.id = 1`, created by project provisioning. Edited
@@ -1612,6 +1658,16 @@ impl AuditChange {
         }
     }
 
+    /// The WIP limit of the tag column defined by `tag`, with its previous and new value, an
+    /// absent value standing for no WIP limit (FR-KBN-039).
+    #[must_use]
+    pub const fn wip_limit(tag: TagId, before: Option<WipLimit>, after: Option<WipLimit>) -> Self {
+        Self {
+            field: FIELD_WIP_LIMIT,
+            detail: ChangeDetail::WipLimit { tag, before, after },
+        }
+    }
+
     /// The field's API name.
     #[must_use]
     pub const fn field(&self) -> &'static str {
@@ -1629,6 +1685,8 @@ impl AuditChange {
 pub const FIELD_CARD_ORDER: &str = "card_order";
 /// The API name of the board column of a moved card (web-api.md Audit entries).
 pub const FIELD_BOARD_COLUMN: &str = "board_column";
+/// The API name of the WIP limit of a tag column (web-api.md Audit entries; FR-KBN-039).
+pub const FIELD_WIP_LIMIT: &str = "wip_limit";
 
 /// What a `modify` entry records of one changed field (DM9).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1655,6 +1713,15 @@ pub enum ChangeDetail {
         before: BoardColumnId,
         /// The target column.
         after: BoardColumnId,
+    },
+    /// The WIP limit of a tag column, naming the tag that defines it (FR-KBN-039).
+    WipLimit {
+        /// The tag of the column.
+        tag: TagId,
+        /// The previous limit; `None`: no limit.
+        before: Option<WipLimit>,
+        /// The new limit; `None`: no limit.
+        after: Option<WipLimit>,
     },
 }
 
@@ -1712,6 +1779,8 @@ pub enum AuditFieldKind {
     CardOrder,
     /// [`ChangeDetail::BoardColumn`].
     BoardColumn,
+    /// [`ChangeDetail::WipLimit`].
+    WipLimit,
 }
 
 /// One field of an audited entity, in the entity's field order (web-api.md Audit entries).
@@ -1764,6 +1833,7 @@ const TAG_FIELDS: &[AuditField] = &[
 const BOARD_FIELDS: &[AuditField] = &[
     field("name", AuditFieldKind::Text),
     field("columns", AuditFieldKind::Ids),
+    field(FIELD_WIP_LIMIT, AuditFieldKind::WipLimit),
     field(FIELD_CARD_ORDER, AuditFieldKind::CardOrder),
 ];
 const SPRINT_FIELDS: &[AuditField] = &[

@@ -1,18 +1,22 @@
-//! `board`: list, show, cards, create, update, delete, move, reorder (FR-CLI-001, FR-KBN-*,
-//! UC-KBN-001; web-api.md Board column pages, Card move W12, board columns W13; assignee
-//! filter C23, FR-KBN-032).
+//! `board`: list, show, cards, wip-limit, create, update, delete, move, reorder (FR-CLI-001,
+//! FR-KBN-*, UC-KBN-001; web-api.md Board column pages, Card move W12, board columns W13,
+//! column count and WIP limit W22, reorder to an end W23; filter options C24, WIP limit and
+//! reorder to an end C25).
+
+use std::collections::BTreeMap;
 
 use clap::{Args, Subcommand, ValueEnum};
 use planner_api_types::dto::{
-    BoardCreateRequest, BoardPatchRequest, CardMoveRequest, ColumnOrderRequest,
+    BoardCreateRequest, BoardPatchRequest, CardMoveRequest, ColumnOrderRequest, ColumnPatchRequest,
+    JsonNumber,
 };
 
 use crate::client::ApiRequest;
 use crate::cmd::Context;
-use crate::cmd::args::{self, AssigneeFilterArgs, FilterArgs, PageArgs, ProjectArg};
-use crate::cmd::designators::{self, PageLimit, TagArg, UserArg};
+use crate::cmd::args::{self, PageArgs, ProjectArg, WorkItemFilterArgs};
+use crate::cmd::designators::{self, PageLimit, TagArg};
 use crate::exit::Exit;
-use crate::output::CliError;
+use crate::output::{CliError, ErrorCode};
 use crate::schema::{Meta, Sends};
 
 /// `planner board <verb>`.
@@ -20,23 +24,33 @@ use crate::schema::{Meta, Sends};
 pub enum BoardCommand {
     /// List the project's Kanban boards (a page), each with its columns.
     ///
-    /// Each board carries its columns in board order: {id, kind, tag}, kind open, tag or
-    /// closed, and tag the column's whole Tag (id, name, value, color, desc) for a tag column,
-    /// null for open and closed (FR-KBN-027).
+    /// Each board carries its columns in board order: {id, kind, tag, `wip_limit`, `wip_exceeded`},
+    /// kind open, tag or closed, tag the column's whole Tag (id, name, value, color, desc) for a
+    /// tag column, null for open and closed (FR-KBN-027), `wip_limit` the tag column's WIP limit
+    /// or null, and `wip_exceeded` whether its unfiltered card count exceeds it (FR-KBN-037).
     List(ListArgs),
-    /// Show a board: its columns, each with its first page of up to 50 cards.
+    /// Show a board: its columns, each with its count, WIP limit and first page of cards.
     ///
     /// The columns come in board order, each with its whole Tag (columns[].tag: id, name,
-    /// value, color, desc; null for open and closed), its first page of up to 50 cards in card
-    /// order and its next; pass next as `planner board cards --after` for the following page.
-    /// Each card carries its Work Item's `assignee` ({id, display} or null); --assignee and
-    /// --no-assignee filter the cards of every column (FR-KBN-032, FR-KBN-033).
+    /// value, color, desc; null for open and closed), count (its cards under the filter, every
+    /// page counted, FR-KBN-035), `wip_limit` (null without one, always null for open and
+    /// closed), `wip_exceeded` (count > `wip_limit`, FR-KBN-037), its first page of up to 50 cards
+    /// in card order and its next; pass next as `planner board cards --after` for the
+    /// following page. Each card carries its Work Item's `assignee` ({id, display} or null) and
+    /// its tags. The filter options select the cards of every column, open and closed included
+    /// (FR-KBN-034): see the `filter` convention of planner schema.
     Show(ShowArgs),
     /// List the next page of cards of one board column, in card order.
     ///
-    /// Pass the same --sprint, --release and --assignee / --no-assignee as the `board show`
-    /// whose `next` is given as --after.
+    /// Pass the same filter options as the `board show` whose `next` is given as --after.
     Cards(CardsArgs),
+    /// Set or clear the WIP limit of a tag column (role owner); prints the board as board list.
+    ///
+    /// The limit is advisory: a column may hold more cards than it, never refused (FR-KBN-038);
+    /// board show then gives `wip_exceeded` true. Only a tag column takes one: the open or closed
+    /// column is refused with `VALIDATION_FAILED`, field `wip_limit`, `NOT_SETTABLE` (exit 2,
+    /// FR-KBN-036). Setting the current value changes nothing.
+    WipLimit(WipLimitArgs),
     /// Create a board: open, the given tag columns in order, closed (role owner).
     Create(CreateArgs),
     /// Rename a board or replace its tag columns, in order (role owner).
@@ -69,10 +83,13 @@ pub enum BoardCommand {
     /// Reorder cards within a column: the named cards take, in order, the places they hold.
     ///
     /// Every other card keeps its place (FR-KBN-025). Example: a column holding 4, 7, 9 and
-    /// `planner board reorder 2 --project p1 --column 5 --wi 9 --wi 4` gives 9, 7, 4. A card not
-    /// in the column, or named twice, refuses the whole reorder with `VALIDATION_FAILED`
-    /// (exit 2): errors entry `NOT_IN_COLUMN` with `work_items`, `REPEATED` with `duplicates`.
-    /// In those entries, field `wiid` means --wi (the request member that carries its values).
+    /// `planner board reorder 2 --project p1 --column 5 --wi 9 --wi 4` gives 9, 7, 4. With
+    /// --place start or end and exactly one --wi, that card goes first or last in the whole
+    /// column, loaded or not, the others keeping their order; a card already there changes
+    /// nothing (FR-KBN-043). A card not in the column, or named twice, refuses the whole reorder
+    /// with `VALIDATION_FAILED` (exit 2): errors entry `NOT_IN_COLUMN` with `work_items`,
+    /// `REPEATED` with `duplicates`. In those entries, field `wiid` means --wi (the request
+    /// member that carries its values).
     Reorder(ReorderArgs),
 }
 
@@ -104,9 +121,12 @@ pub struct ShowArgs {
     #[arg(value_parser = designators::board_id)]
     id: u16,
     #[command(flatten)]
-    filter: FilterArgs,
-    #[command(flatten)]
-    assignee: AssigneeFilterArgs,
+    filter: WorkItemFilterArgs,
+    /// Only Work Items whose title contains this text, ignoring letter case but not accents;
+    /// `#<id>` selects only that Work Item (FR-VIEW-041). Repeating it is refused
+    /// (`SINGLE_VALUE`).
+    #[arg(long, value_name = "TEXT")]
+    search: Vec<String>,
 }
 
 /// `board cards`: cursor `after` is a card's Work Item id (web-api.md Board column pages).
@@ -121,9 +141,11 @@ pub struct CardsArgs {
     #[arg(long, value_name = "ID", value_parser = designators::column_id)]
     column: u16,
     #[command(flatten)]
-    filter: FilterArgs,
-    #[command(flatten)]
-    assignee: AssigneeFilterArgs,
+    filter: WorkItemFilterArgs,
+    /// Only Work Items whose title contains this text, ignoring letter case but not accents;
+    /// `#<id>` selects only that Work Item (FR-VIEW-041).
+    #[arg(long, value_name = "TEXT")]
+    search: Vec<String>,
     /// Start after this card (Work Item id), exclusive: the column's `next`; an empty page or
     /// `next: null` ends the column.
     #[arg(long, value_name = "ID", value_parser = designators::work_item_id)]
@@ -137,6 +159,26 @@ pub struct CardsArgs {
         help = args::LIMIT_HELP
     )]
     limit: PageLimit,
+}
+
+/// `board wip-limit`: exactly one of --limit and --clear (C25).
+#[derive(Debug, Args)]
+#[command(group(clap::ArgGroup::new("wip").required(true).args(["limit", "clear"])))]
+pub struct WipLimitArgs {
+    #[command(flatten)]
+    project: ProjectArg,
+    /// Board id.
+    #[arg(value_parser = designators::board_id)]
+    id: u16,
+    /// Column id of a tag column (board show lists the columns with their ids).
+    #[arg(long, value_name = "ID", value_parser = designators::column_id)]
+    column: u16,
+    /// The WIP limit: a whole number from 1 to 65535.
+    #[arg(long, value_name = "N", value_parser = designators::wip_limit)]
+    limit: Option<u16>,
+    /// Remove the column's WIP limit (sends null).
+    #[arg(long)]
+    clear: bool,
 }
 
 /// `board create`.
@@ -222,6 +264,24 @@ pub struct MoveArgs {
     place: Option<Place>,
 }
 
+/// The end of a column a card goes to (FR-KBN-043).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum End {
+    /// First in the column.
+    Start,
+    /// Last in the column.
+    End,
+}
+
+impl End {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Start => "start",
+            Self::End => "end",
+        }
+    }
+}
+
 /// `board reorder`.
 #[derive(Debug, Args)]
 pub struct ReorderArgs {
@@ -242,6 +302,10 @@ pub struct ReorderArgs {
         value_parser = designators::repeated_work_item_id
     )]
     wis: Vec<u32>,
+    /// Move the one --wi to the start or the end of the column instead (FR-KBN-043); needs
+    /// exactly one --wi.
+    #[arg(long, value_enum)]
+    place: Option<End>,
 }
 
 /// The codes of a card move: without a source column (FR-KBN-030), into or out of `closed`
@@ -259,6 +323,19 @@ const MOVE_CODES: &[&str] = &[
     "VALIDATION_FAILED",
 ];
 
+/// The codes of a filtered read (C24; cli.md, Command codes): `VALIDATION_FAILED` with the
+/// filter's field codes, reachable through special values, repeated single-valued options and
+/// the limits, and `ACC_USER_AMBIGUOUS` for an e-mail address of several users.
+const FILTER_CODES: &[&str] = &["ACC_USER_AMBIGUOUS", "VALIDATION_FAILED"];
+
+/// The field codes of a filtered read (C24).
+const FILTER_FIELD_CODES: &[&str] = &[
+    "OPERATOR_NOT_ALLOWED",
+    "MALFORMED",
+    "SINGLE_VALUE",
+    "LIMIT_EXCEEDED",
+];
+
 /// The output and codes of each verb (`planner schema`).
 pub const META: &[Meta] = &[
     Meta {
@@ -272,8 +349,8 @@ pub const META: &[Meta] = &[
         verb: "show",
         output: "BoardView",
         sends: Sends::Get,
-        codes: &["ACC_USER_AMBIGUOUS"],
-        field_codes: &[],
+        codes: FILTER_CODES,
+        field_codes: FILTER_FIELD_CODES,
     },
     Meta {
         verb: "cards",
@@ -286,7 +363,20 @@ pub const META: &[Meta] = &[
             "ACC_USER_AMBIGUOUS",
             "VALIDATION_FAILED",
         ],
-        field_codes: &["OUT_OF_RANGE"],
+        field_codes: &[
+            "OUT_OF_RANGE",
+            "OPERATOR_NOT_ALLOWED",
+            "MALFORMED",
+            "SINGLE_VALUE",
+            "LIMIT_EXCEEDED",
+        ],
+    },
+    Meta {
+        verb: "wip-limit",
+        output: "Board",
+        sends: Sends::WriteBody,
+        codes: &["VALIDATION_FAILED"],
+        field_codes: &["NOT_SETTABLE"],
     },
     Meta {
         verb: "create",
@@ -339,18 +429,34 @@ pub const META: &[Meta] = &[
 ];
 
 /// Runs a `board` command; the `--column-tag` values given by their written form are resolved
-/// first (C17).
+/// first (C17), and the tag ids of the filter options to their written forms (C24).
 pub fn run(command: BoardCommand, ctx: &Context) -> Result<Exit, CliError> {
-    // FR-CLI-019: an --assignee e-mail address of no active user names `planner member list`.
-    if let BoardCommand::Show(ShowArgs {
-        project, assignee, ..
-    })
-    | BoardCommand::Cards(CardsArgs {
-        project, assignee, ..
-    }) = &command
-        && let Some(UserArg::Email(value)) = &assignee.assignee
-    {
-        ctx.rewrite_failure_detail(args::assignee_not_found_rewrite(&project.project, value));
+    let filter = match &command {
+        BoardCommand::Show(ShowArgs {
+            project, filter, ..
+        })
+        | BoardCommand::Cards(CardsArgs {
+            project, filter, ..
+        }) => Some((project, filter)),
+        _ => None,
+    };
+    let mut written = BTreeMap::new();
+    if let Some((project, filter)) = filter {
+        // FR-CLI-019: an e-mail address of no active user names `planner member list`.
+        let emails = filter.emails();
+        if !emails.is_empty() {
+            ctx.rewrite_failure_detail(args::assignee_not_found_rewrite(
+                &project.project,
+                &emails.join(", "),
+            ));
+        }
+        let ids = filter.tag_ids();
+        if !ids.is_empty() {
+            match ctx.resolve_tag_written_forms(&project.project, &ids)? {
+                Ok(found) => written = found,
+                Err(exit) => return Ok(exit),
+            }
+        }
     }
     let tags = match &command {
         BoardCommand::Create(a) => ctx.resolve_tags(&a.project.project, &a.column_tags)?,
@@ -358,34 +464,59 @@ pub fn run(command: BoardCommand, ctx: &Context) -> Result<Exit, CliError> {
         _ => Ok(Vec::new()),
     };
     match tags {
-        Ok(tags) => ctx.call(&request(command, tags)?),
+        Ok(tags) => ctx.call(&request_with(command, tags, &written)?),
         Err(exit) => Ok(exit),
     }
 }
 
 /// The request of a `board` command; `tags` holds the resolved ids of `--column-tag`, in
 /// order.
+#[cfg(test)]
 pub(super) fn request(command: BoardCommand, tags: Vec<u16>) -> Result<ApiRequest, CliError> {
+    request_with(command, tags, &BTreeMap::new())
+}
+
+/// As [`request`], `written` holding the written forms of the tag ids of the filter options.
+fn request_with(
+    command: BoardCommand,
+    tags: Vec<u16>,
+    written: &BTreeMap<u16, String>,
+) -> Result<ApiRequest, CliError> {
     Ok(match command {
         BoardCommand::List(a) => {
             a.page
                 .apply(ApiRequest::get(&["projects", &a.project.project, "boards"]))
         }
-        BoardCommand::Show(a) => a.assignee.apply(a.filter.apply(ApiRequest::get(&board(
-            &a.project,
-            a.id,
-            &[],
-        )))),
+        BoardCommand::Show(a) => {
+            let request = a
+                .filter
+                .apply(ApiRequest::get(&board(&a.project, a.id, &[])), written);
+            a.search
+                .iter()
+                .fold(request, |request, text| request.query("search", text))
+        }
         BoardCommand::Cards(a) => {
             let column = a.column.to_string();
-            a.assignee
-                .apply(a.filter.apply(ApiRequest::get(&board(
-                    &a.project,
-                    a.id,
-                    &["columns", &column, "cards"],
-                ))))
+            let request = a.filter.apply(
+                ApiRequest::get(&board(&a.project, a.id, &["columns", &column, "cards"])),
+                written,
+            );
+            a.search
+                .iter()
+                .fold(request, |request, text| request.query("search", text))
                 .query_opt("after", a.after)
                 .query("limit", a.limit)
+        }
+        BoardCommand::WipLimit(a) => {
+            let column = a.column.to_string();
+            let wip_limit = if a.clear {
+                Some(None)
+            } else {
+                a.limit.map(|limit| Some(JsonNumber(limit.to_string())))
+            };
+            let body = ColumnPatchRequest { wip_limit };
+            ApiRequest::patch(&board(&a.project, a.id, &["columns", &column]))
+                .json(args::body(&body)?)
         }
         BoardCommand::Create(a) => {
             let body = BoardCreateRequest {
@@ -416,7 +547,24 @@ pub(super) fn request(command: BoardCommand, tags: Vec<u16>) -> Result<ApiReques
         }
         BoardCommand::Reorder(a) => {
             let column = a.column.to_string();
-            let body = ColumnOrderRequest { wiids: a.wis };
+            let body = match (a.place, a.wis.as_slice()) {
+                (None, _) => ColumnOrderRequest {
+                    wiids: a.wis,
+                    ..ColumnOrderRequest::default()
+                },
+                (Some(place), [wiid]) => ColumnOrderRequest {
+                    wiids: Vec::new(),
+                    wiid: Some(*wiid),
+                    place: Some(place.as_str().to_owned()),
+                },
+                (Some(_), _) => {
+                    return Err(CliError::new(
+                        ErrorCode::Usage,
+                        "--place needs exactly one --wi: the card to move to the start or the \
+                         end of the column; see planner board reorder --help",
+                    ));
+                }
+            };
             ApiRequest::put(&board(&a.project, a.id, &["columns", &column, "order"]))
                 .json(args::body(&body)?)
         }

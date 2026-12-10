@@ -11,8 +11,7 @@ use axum::response::IntoResponse;
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use planner_api_types::dto::{
-    WorkItem, WorkItemCreateRequest, WorkItemDetail, WorkItemListQuery, WorkItemListResponse,
-    WorkItemPatchRequest,
+    WorkItem, WorkItemCreateRequest, WorkItemDetail, WorkItemListResponse, WorkItemPatchRequest,
 };
 use planner_business_contracts::dto::{
     NewWorkItemInput, PageInput, WorkItemListInput, WorkItemPatch,
@@ -22,7 +21,7 @@ use planner_business_contracts::services::work_items::IWorkItemService;
 
 use super::assignee;
 use super::convert;
-use super::extract::{Api, ApiJson, ApiMultiQuery, ApiPath, ApiResult, Created, NO_CONTENT};
+use super::extract::{Api, ApiFilterQuery, ApiJson, ApiPath, ApiResult, Created, NO_CONTENT};
 
 /// The routes of this module, relative to `/api/v1`.
 pub fn routes<S: IServices>() -> Router<Arc<S>> {
@@ -55,41 +54,38 @@ pub fn routes<S: IServices>() -> Router<Arc<S>> {
         )
 }
 
-/// `GET /projects/{p}/workitems` (`sprint`, `release`, `parent`, `kind` repeatable, `title`,
-/// `state`, `assignee`, `no_assignee`, `after`, `limit`, `order`) (FR-VIEW-002, FR-VIEW-006,
-/// FR-VIEW-028…034; W10, W20).
+/// `GET /projects/{p}/workitems` (the filter of web-api.md Work Item filter, W21; `after`,
+/// `limit`, `order`) (FR-VIEW-002, FR-VIEW-035…046). The `email` values of `assignee` are
+/// resolved before the call (W20); the filter as applied is not returned: `/api/v1` returns
+/// the page only (business-outputs.md Work Item filter).
 async fn list_work_items<S: IServices>(
     api: Api<S>,
     ApiPath(project): ApiPath<String>,
-    ApiMultiQuery(query): ApiMultiQuery<WorkItemListQuery>,
+    query: ApiFilterQuery,
 ) -> ApiResult<Json<WorkItemListResponse>> {
-    let assignee = assignee::filter(&api, &project, query.assignee, query.no_assignee).await?;
+    let mut filter = query.filter;
+    assignee::resolve_filter_emails(&api, &project, &mut filter).await?;
     let input = WorkItemListInput {
-        sprint: query.sprint,
-        release: query.release,
-        parent: query.parent,
-        kinds: query.kind,
-        title: query.title,
-        state: query.state,
-        assignee,
+        filter,
         page: PageInput {
             after: query.after,
             limit: query.limit,
             order: query.order,
         },
     };
-    let items = api
+    let view = api
         .services
         .work_items()
         .list_work_items(&api.caller, &project, &input)
         .await
         .map_err(api.refused())?;
-    Ok(Json(convert::page(items, |view| {
-        convert::work_item_view(&view)
+    Ok(Json(convert::page(view.page, |item| {
+        convert::work_item_view(&item)
     })))
 }
 
-/// `POST /projects/{p}/workitems` (FR-WI-002…005, FR-WI-038).
+/// `POST /projects/{p}/workitems` (FR-WI-002…005, FR-WI-038, FR-WI-039): `tags`, the tag ids
+/// applied in the same operation (W23).
 async fn create_work_item<S: IServices>(
     api: Api<S>,
     ApiPath(project): ApiPath<String>,
@@ -107,6 +103,7 @@ async fn create_work_item<S: IServices>(
         sprint: body.sprint,
         release: body.release,
         assignee,
+        tags: body.tags,
     };
     let view = api
         .services

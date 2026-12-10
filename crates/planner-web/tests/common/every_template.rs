@@ -55,10 +55,9 @@ macro_rules! every_template {
                 caller: &w.caller,
                 project: &w.project,
                 page: &w.work_items,
-                options: &w.options,
-                filters: w.wi_filters,
+                filter: &w.wi_filter,
             };
-            wi_rows, true => |w| t::work_items::WorkItemRows { project: &w.project, page: &w.work_items, filters: w.wi_filters };
+            wi_rows, true => |w| t::work_items::WorkItemRows { project: &w.project, page: &w.work_items, query: &w.wi_query };
             wi_row, true => |w| t::work_items::WorkItemRow { project: &w.project, item: &w.work_item_view };
             wi_detail, true => |w| t::work_items::WorkItemDetailPage {
                 caller: &w.caller,
@@ -68,19 +67,22 @@ macro_rules! every_template {
                 comments: &w.comments,
                 tag_options: &w.tag_options,
             };
-            wi_summary, true => |w| t::work_items::WorkItemSummary { project: &w.project, detail: &w.detail, csrf_token: $crate::common::CSRF };
+            wi_summary, true => |w| t::work_items::WorkItemSummary { project: &w.project, detail: &w.detail, csrf_token: $crate::common::CSRF, drawer: false };
             wi_form, true => |w| t::work_items::WorkItemForm {
                 project: &w.project,
                 item: w.edited.as_ref(),
                 options: &w.options,
                 assignees: if w.edited.is_none() { Some(&w.assignee_options) } else { None },
                 csrf_token: $crate::common::CSRF,
+                column: None,
+                drawer: false,
             };
             wi_assign_form, true => |w| t::work_items::WorkItemAssignForm {
                 project: &w.project,
                 detail: &w.detail,
                 options: &w.assignee_options,
                 csrf_token: $crate::common::CSRF,
+                drawer: false,
             };
             wi_tags, false => |w| t::work_items::WorkItemTags {
                 project: &w.project,
@@ -88,6 +90,7 @@ macro_rules! every_template {
                 tags: &w.detail.tags,
                 tag_options: &w.tag_options,
                 csrf_token: $crate::common::CSRF,
+                drawer: false,
             };
             wi_blocks, false => |w| t::work_items::WorkItemBlocks {
                 project: &w.project,
@@ -95,6 +98,13 @@ macro_rules! every_template {
                 blocked_by: &w.detail.blocked_by,
                 blocks: &w.detail.blocks,
                 can_block: w.detail.can_block,
+                csrf_token: $crate::common::CSRF,
+                drawer: false,
+            };
+            wi_panel, true => |w| t::work_items::WorkItemPanel {
+                project: &w.project,
+                detail: &w.detail,
+                tag_options: &w.tag_options,
                 csrf_token: $crate::common::CSRF,
             };
             comments, true => |w| t::comments::Comments { project: &w.project, wiid: w.detail.item.id, page: &w.comments };
@@ -108,16 +118,39 @@ macro_rules! every_template {
                 caller: &w.caller,
                 project: &w.project,
                 board: &w.board_view,
-                options: &w.options,
-                filters: w.board_filters,
             };
-            card, true => |w| t::boards::CardFragment { project: &w.project, card: &w.card };
+            card, true => |w| t::boards::CardFragment { project: &w.project, card: &w.card, board_id: w.board_view.id.get(), column_id: w.board_view.columns[0].id.get(), filter: &w.board_view.filter, can_move: w.board_view.can_move };
             column_cards, true => |w| t::boards::ColumnCards {
                 project: &w.project,
                 board_id: w.board_view.id.get(),
                 column_id: w.board_view.columns[0].id.get(),
                 page: &w.column_cards,
-                filters: w.board_filters,
+                filter: &w.board_view.filter, following: false, can_move: w.board_view.can_move,
+            };
+            column_header, false => |w| t::boards::ColumnHeader {
+                project: &w.project,
+                board_id: w.board_view.id.get(),
+                column: w.board_view.columns.iter().find(|c| c.tag.is_some()).unwrap_or(&w.board_view.columns[0]),
+            };
+            card_body, true => |w| t::boards::CardBody {
+                project: &w.project,
+                board_id: w.board_view.id.get(),
+                body_column: None,
+                card: &w.card,
+                filter: &w.board_view.filter,
+                oob: true,
+            };
+            board_switcher, true => |w| t::boards::BoardSwitcherItems {
+                project_name: &w.project.name,
+                switcher: &w.board_view.switcher,
+                current: Some(w.board_view.id.get()),
+                query: &w.board_query,
+            };
+            column_new, false => |w| t::boards::ColumnNew { project: &w.project, board: &w.board, tags: &w.tag_options, csrf_token: $crate::common::CSRF };
+            filter_values, false => |w| t::filter_bar::FilterValues {
+                field: w.suggestion_field,
+                op: w.suggestion_op,
+                suggestions: &w.suggestions,
             };
             board_new, false => |w| t::boards::BoardNew { project: &w.project, tags: &w.tag_options, csrf_token: $crate::common::CSRF };
             board_config, true => |w| t::boards::BoardConfig { project: &w.project, board: &w.board, tags: &w.tag_options, csrf_token: $crate::common::CSRF };

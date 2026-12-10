@@ -30,7 +30,7 @@ fn board(n: u16) -> Board {
         BOARD,
         name(),
         OPEN,
-        (1..=n).map(|i| (col(i), tag(i), u8::try_from(i).unwrap())),
+        (1..=n).map(|i| (col(i), tag(i), u8::try_from(i).unwrap(), None)),
         CLOSED,
     )
     .unwrap()
@@ -160,12 +160,12 @@ fn fr_kbn_024_new_board_refuses_51_tags() {
 
 #[test]
 fn la8_board_column_restore_keeps_every_field() {
-    let column = BoardColumn::restore(col(3), BOARD, BoardColumnKind::Tag(tag(4)), Some(2));
+    let column = BoardColumn::restore(col(3), BOARD, BoardColumnKind::Tag(tag(4)), Some(2), None);
     assert_eq!(
         (column.id, column.board(), column.kind, column.position()),
         (col(3), BOARD, BoardColumnKind::Tag(tag(4)), Some(2))
     );
-    let open = BoardColumn::restore(OPEN, BOARD, BoardColumnKind::Open, None);
+    let open = BoardColumn::restore(OPEN, BOARD, BoardColumnKind::Open, None, None);
     assert_eq!(open.position(), None);
 }
 
@@ -176,9 +176,9 @@ fn dm4_fr_kbn_002_board_restore_orders_tag_columns_by_position() {
         name(),
         OPEN,
         [
-            (col(3), tag(30), 3),
-            (col(1), tag(10), 1),
-            (col(2), tag(20), 2),
+            (col(3), tag(30), 3, None),
+            (col(1), tag(10), 1, None),
+            (col(2), tag(20), 2, None),
         ],
         CLOSED,
     )
@@ -204,7 +204,7 @@ fn dm4_fr_kbn_020_board_restore_refuses_a_repeated_tag() {
         BOARD,
         name(),
         OPEN,
-        [(col(1), tag(5), 1), (col(2), tag(5), 2)],
+        [(col(1), tag(5), 1, None), (col(2), tag(5), 2, None)],
         CLOSED,
     )
     .unwrap_err();

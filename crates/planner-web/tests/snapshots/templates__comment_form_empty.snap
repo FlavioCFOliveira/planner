@@ -32,7 +32,8 @@ expression: "html::normalise(&out)"
 <label class="form-label" for="comment-text">Text</label>
 <textarea class="form-control" id="comment-text" name="text" rows="6" required></textarea>
 </div>
-<div class="text-end">
+<div class="btn-list justify-content-end">
+<button type="button" class="btn" data-cancel="slot">Cancel</button>
 <button type="submit" class="btn btn-primary">Add comment</button>
 </div>
 </form>

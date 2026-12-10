@@ -1,0 +1,970 @@
+//! The Work Item filter of the Work Item list and the board reads (FR-VIEW-035…046,
+//! FR-KBN-034, FR-KBN-063; business-outputs.md Work Item filter; web-api.md W21, Work Item
+//! filter).
+//!
+//! [`parse`] turns the decoded query pairs into tokens by the key and value rules and the
+//! refusal steps 1–5 of web-api.md (Work Item filter, Refusals), the deprecated aliases
+//! included (FR-VIEW-046); [`resolve`] runs step 6 with plain reads after the read permission
+//! check and gives the [`AppliedFilter`], in canonical order, and its [`WorkItemQuery`]. In mode
+//! `Request` the first failing step refuses, every entry of that step together; in mode
+//! `Remembered` a failing token is dropped and the others kept (FR-KBN-063).
+
+use planner_business_contracts::dto::{
+    AppliedFilter, AppliedToken, FilterField, FilterInput, FilterMode, FilterOp, FilterValue,
+    FilterView, ReleaseOption, SpecialValue, SprintOption, UserRef, WorkItemState,
+};
+use planner_business_contracts::error::{BusinessError, ErrorExtension, FieldCode, FieldError};
+use planner_data::backend::IDataBackend;
+use planner_data::query::{Condition, ReleaseState, Search, WorkItemQuery};
+use planner_domain::entities::Tag;
+use planner_domain::enums::WorkItemKind;
+use planner_domain::ids::{ReleaseId, SprintId, UserId, WorkItemId};
+use planner_domain::values::{ProjectName, TagName, TagValue};
+
+use crate::internal::calls;
+use crate::internal::outputs::user_ref;
+use crate::internal::plumbing::central::users;
+use crate::internal::plumbing::project::{releases, sprints, work_items};
+use crate::internal::refusal::not_found;
+use crate::internal::repositories::{ICentralRepositories, IProjectRepositories};
+use crate::internal::tx_runner::OpError;
+
+/// At most 20 tokens in a filter (FR-VIEW-044).
+pub const MAX_TOKENS: usize = 20;
+/// At most 50 values in one token (FR-VIEW-044).
+pub const MAX_VALUES: usize = 50;
+
+/// The key of the free text (FR-VIEW-041).
+const SEARCH: &str = "search";
+
+/// What a key designates (web-api.md Work Item filter, Keys).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Key {
+    /// A field under an operator.
+    Token(FilterField, FilterOp),
+    /// The free text.
+    Search,
+}
+
+/// The key `key`, exact and lower case: `<field>`, `not[<field>]`, `or[<field>]` or `search`;
+/// `None` for any other key, `search` inside brackets included.
+fn key(key: &str) -> Option<Key> {
+    if key == SEARCH {
+        return Some(Key::Search);
+    }
+    let (op, name) = if let Some(inner) = key.strip_prefix("not[").and_then(|k| k.strip_suffix(']'))
+    {
+        (FilterOp::IsNot, inner)
+    } else if let Some(inner) = key.strip_prefix("or[").and_then(|k| k.strip_suffix(']')) {
+        (FilterOp::IsOneOf, inner)
+    } else {
+        (FilterOp::Is, key)
+    };
+    FilterField::from_name(name).map(|field| Key::Token(field, op))
+}
+
+/// The fields of `view`, in table order (FR-VIEW-042).
+#[must_use]
+pub fn fields_of(view: FilterView) -> Vec<FilterField> {
+    FilterField::ALL
+        .into_iter()
+        .filter(|f| view == FilterView::List || *f != FilterField::State)
+        .collect()
+}
+
+/// Whether `special` may be given with `op` (FR-VIEW-039); `None` and `Any` also need to be
+/// the sole value of their `=` key, checked by the caller.
+const fn special_allows(special: SpecialValue, op: FilterOp) -> bool {
+    match special {
+        SpecialValue::None | SpecialValue::Any => matches!(op, FilterOp::Is),
+        SpecialValue::Me => true,
+        SpecialValue::Current | SpecialValue::Unreleased | SpecialValue::Released => {
+            matches!(op, FilterOp::Is | FilterOp::IsNot)
+        }
+    }
+}
+
+/// The special value `value` of `field`, when `field` takes it (FR-VIEW-039).
+fn special_of(field: FilterField, value: &str) -> Option<SpecialValue> {
+    SpecialValue::from_literal(value).filter(|s| field.special_values().contains(s))
+}
+
+/// The tag written exactly `text`: `name` or `name::value` (BR-TAG-002); `None` when `text`
+/// has no such form.
+#[must_use]
+pub fn written_form(text: &str) -> Option<(TagName, Option<TagValue>)> {
+    let (name, value) = match text.split_once("::") {
+        Some((name, value)) => (name, Some(value)),
+        None => (text, None),
+    };
+    let tag_name = TagName::new(name).ok().filter(|n| n.as_str() == name)?;
+    let tag_value = match value {
+        None => None,
+        Some(value) => Some(TagValue::new(value).ok().filter(|v| v.as_str() == value)?),
+    };
+    Some((tag_name, tag_value))
+}
+
+/// The written form of `tag`: `name`, or `name::value` (BR-TAG-002).
+#[must_use]
+pub fn tag_written(tag: &Tag) -> String {
+    match &tag.value {
+        Some(value) => format!("{}::{}", tag.name.as_str(), value.as_str()),
+        None => tag.name.as_str().to_owned(),
+    }
+}
+
+/// A value of a parsed token, before resolution.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Raw {
+    /// A special value the field takes.
+    Special(SpecialValue),
+    /// The digits of an id: a user, a Sprint, a Release or a Work Item.
+    Digits(String),
+    /// A tag written form.
+    Tag(String, TagName, Option<TagValue>),
+    /// A Work Item type.
+    Kind(WorkItemKind),
+    /// A state.
+    State(WorkItemState),
+}
+
+/// A parsed token: one key's values, de-duplicated, in first-occurrence order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Token {
+    field: FilterField,
+    op: FilterOp,
+    values: Vec<Raw>,
+}
+
+/// A filter after the refusal steps 1–5 (business-outputs.md Work Item filter, Parse).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Parsed {
+    tokens: Vec<Token>,
+    search: Option<String>,
+    mode: FilterMode,
+}
+
+/// The values of one key, in first-occurrence order, without repeats.
+#[derive(Debug)]
+struct Group {
+    key: String,
+    values: Vec<String>,
+}
+
+/// Groups `pairs` by key in first-occurrence order, a value given twice under one key counting
+/// once, after reading the deprecated aliases (FR-VIEW-046): `assignee=none` and
+/// `no_assignee=true` are `assignee=None`, `no_assignee=false` is no element. Returns the
+/// groups, the refused `no_assignee` values, and whether `no_assignee=true` was given.
+fn group(pairs: &[(String, String)]) -> (Vec<Group>, Vec<String>, bool) {
+    let mut groups: Vec<Group> = Vec::new();
+    let mut refused_alias = Vec::new();
+    let mut alias_none = false;
+    for (key, value) in pairs {
+        let (key, value) = match (key.as_str(), value.as_str()) {
+            ("no_assignee", "true") => {
+                alias_none = true;
+                ("assignee", SpecialValue::None.as_str())
+            }
+            ("no_assignee", "false") => continue,
+            ("no_assignee", other) => {
+                if !refused_alias.iter().any(|v: &String| v == other) {
+                    refused_alias.push(other.to_owned());
+                }
+                continue;
+            }
+            ("assignee", "none") => ("assignee", SpecialValue::None.as_str()),
+            (key, value) => (key, value),
+        };
+        match groups.iter_mut().find(|g| g.key == key) {
+            Some(group) => {
+                if !group.values.iter().any(|v| v == value) {
+                    group.values.push(value.to_owned());
+                }
+            }
+            None => groups.push(Group {
+                key: key.to_owned(),
+                values: vec![value.to_owned()],
+            }),
+        }
+    }
+    (groups, refused_alias, alias_none)
+}
+
+/// The refusals of one step, or nothing.
+#[derive(Debug, Default)]
+struct Step {
+    errors: Vec<FieldError>,
+}
+
+impl Step {
+    fn push(&mut self, error: FieldError) {
+        self.errors.push(error);
+    }
+
+    /// `Err` with every entry of the step, in mode `Request`; `Ok` otherwise.
+    fn finish(self, mode: FilterMode) -> Result<(), BusinessError> {
+        if self.errors.is_empty() || mode == FilterMode::Remembered {
+            Ok(())
+        } else {
+            Err(BusinessError::validation(
+                "The filter is invalid.",
+                self.errors,
+            ))
+        }
+    }
+}
+
+/// A classified key with its values, between the steps.
+#[derive(Debug)]
+struct Classified {
+    key: String,
+    field: FilterField,
+    op: FilterOp,
+    values: Vec<String>,
+}
+
+/// Whether the values of a token of `field` with `op` are separate tokens: each value of `tag`
+/// with `=` is a condition of its own (FR-VIEW-037, FR-VIEW-044).
+const fn values_are_tokens(field: FilterField, op: FilterOp) -> bool {
+    matches!((field, op), (FilterField::Tag, FilterOp::Is))
+}
+
+/// Parses `input` for `view` (refusal steps 1–5 of web-api.md Work Item filter).
+///
+/// # Errors
+///
+/// In mode `Request`, `VALIDATION_FAILED` with every entry of the first failing step:
+/// `UNKNOWN_FIELD`, `OPERATOR_NOT_ALLOWED`, `MALFORMED`, `SINGLE_VALUE` or `LIMIT_EXCEEDED`. In
+/// mode `Remembered`, never.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the five refusal steps in their order (web-api.md Work Item filter, Refusals)"
+)]
+pub fn parse(
+    input: &FilterInput,
+    view: FilterView,
+    mode: FilterMode,
+) -> Result<Parsed, BusinessError> {
+    let (groups, refused_alias, alias_none) = group(&input.pairs);
+
+    // Step 1: keys that name no field of the view.
+    let mut step = Step::default();
+    let mut classified: Vec<Classified> = Vec::new();
+    let mut searches: Vec<String> = Vec::new();
+    for group in groups {
+        match key(&group.key) {
+            Some(Key::Search) => searches = group.values,
+            Some(Key::Token(FilterField::State, _)) if view == FilterView::Board => {
+                step.push(FieldError::new(
+                    group.key,
+                    FieldCode::UnknownField,
+                    "FR-VIEW-042",
+                ));
+            }
+            Some(Key::Token(field, op)) => classified.push(Classified {
+                key: op.key(field),
+                field,
+                op,
+                values: group.values,
+            }),
+            None => step.push(FieldError::new(
+                group.key,
+                FieldCode::UnknownField,
+                "FR-VIEW-036",
+            )),
+        }
+    }
+    step.finish(mode)?;
+
+    // Step 2: operators the field does not take; special values with an operator they do not
+    // take, or `None` / `Any` not the sole value of their `=` key.
+    let mut step = Step::default();
+    classified.retain_mut(|c| {
+        if !c.field.operators().contains(&c.op) {
+            step.push(FieldError::new(
+                c.key.clone(),
+                FieldCode::OperatorNotAllowed,
+                "FR-VIEW-036",
+            ));
+            return false;
+        }
+        let several = c.values.len() > 1;
+        let alias_conflict = alias_none && c.field == FilterField::Assignee && c.op == FilterOp::Is;
+        let mut refused = Vec::new();
+        for value in &c.values {
+            let Some(special) = special_of(c.field, value) else {
+                continue;
+            };
+            let sole_needed = matches!(special, SpecialValue::None | SpecialValue::Any);
+            // `no_assignee=true` with another `assignee` value is SINGLE_VALUE (step 4).
+            let not_sole = sole_needed && several && !alias_conflict;
+            if !special_allows(special, c.op) || not_sole {
+                refused.push(value.clone());
+            }
+        }
+        if refused.is_empty() {
+            return true;
+        }
+        for value in &refused {
+            step.push(
+                FieldError::new(c.key.clone(), FieldCode::OperatorNotAllowed, "FR-VIEW-039")
+                    .with_value(value.clone()),
+            );
+        }
+        if values_are_tokens(c.field, c.op) {
+            c.values.retain(|v| !refused.contains(v));
+            !c.values.is_empty()
+        } else {
+            false
+        }
+    });
+    step.finish(mode)?;
+
+    // Step 3: values of no form of their field.
+    let mut step = Step::default();
+    for value in &refused_alias {
+        step.push(
+            FieldError::new("no_assignee", FieldCode::Malformed, "FR-VIEW-046")
+                .with_value(value.clone()),
+        );
+    }
+    let mut tokens: Vec<(String, Token)> = Vec::new();
+    for c in classified {
+        let mut values = Vec::with_capacity(c.values.len());
+        let mut malformed = Vec::new();
+        for value in &c.values {
+            match raw_value(c.field, value) {
+                Ok(raw) => values.push(raw),
+                Err(requirement) => malformed.push((value.clone(), requirement)),
+            }
+        }
+        for (value, requirement) in &malformed {
+            step.push(
+                FieldError::new(c.key.clone(), FieldCode::Malformed, requirement)
+                    .with_value(value.clone()),
+            );
+        }
+        let keep = malformed.is_empty() || (values_are_tokens(c.field, c.op) && !values.is_empty());
+        if keep {
+            tokens.push((
+                c.key,
+                Token {
+                    field: c.field,
+                    op: c.op,
+                    values,
+                },
+            ));
+        }
+    }
+    step.finish(mode)?;
+
+    // Step 4: more than one value where the filter allows one.
+    let mut step = Step::default();
+    tokens.retain(|(key, token)| {
+        let single = match token.op {
+            FilterOp::Is => matches!(
+                token.field,
+                FilterField::Assignee
+                    | FilterField::Sprint
+                    | FilterField::Release
+                    | FilterField::Parent
+                    | FilterField::State
+            ),
+            FilterOp::IsNot => matches!(
+                token.field,
+                FilterField::Sprint | FilterField::Release | FilterField::Parent
+            ),
+            FilterOp::IsOneOf => false,
+        };
+        if single && token.values.len() > 1 {
+            let requirement = match token.field {
+                FilterField::State => "FR-VIEW-042",
+                FilterField::Assignee if alias_none => "FR-VIEW-046",
+                _ => "FR-VIEW-038",
+            };
+            step.push(FieldError::new(
+                key.clone(),
+                FieldCode::SingleValue,
+                requirement,
+            ));
+            false
+        } else {
+            true
+        }
+    });
+    let search = match searches.as_slice() {
+        [] => None,
+        [one] => Some(one.trim())
+            .filter(|t| !t.is_empty())
+            .map(str::to_owned),
+        _ => {
+            // A second free text drops both in mode `Remembered` (FR-KBN-063).
+            step.push(FieldError::new(
+                SEARCH,
+                FieldCode::SingleValue,
+                "FR-VIEW-041",
+            ));
+            None
+        }
+    };
+    step.finish(mode)?;
+
+    // Step 5: more than 20 tokens, or more than 50 values under one key.
+    let mut step = Step::default();
+    tokens.retain(|(key, token)| {
+        if token.values.len() > MAX_VALUES {
+            step.push(
+                FieldError::new(key.clone(), FieldCode::LimitExceeded, "FR-VIEW-044")
+                    .with_limit(limit_u32(MAX_VALUES)),
+            );
+            false
+        } else {
+            true
+        }
+    });
+    tokens.sort_by_key(|(_, t)| (t.field, t.op));
+    let counted: usize = tokens
+        .iter()
+        .map(|(_, t)| {
+            if values_are_tokens(t.field, t.op) {
+                t.values.len()
+            } else {
+                1
+            }
+        })
+        .sum::<usize>()
+        + usize::from(search.is_some());
+    let mut search = search;
+    if counted > MAX_TOKENS {
+        step.push(
+            FieldError::new("filter", FieldCode::LimitExceeded, "FR-VIEW-044")
+                .with_limit(limit_u32(MAX_TOKENS)),
+        );
+        // Mode `Remembered`: the first 20 tokens in canonical order are kept.
+        let mut room = MAX_TOKENS;
+        tokens.retain_mut(|(_, t)| {
+            if values_are_tokens(t.field, t.op) {
+                t.values.truncate(room);
+                room -= t.values.len();
+                !t.values.is_empty()
+            } else if room > 0 {
+                room -= 1;
+                true
+            } else {
+                false
+            }
+        });
+        if room == 0 {
+            search = None;
+        }
+    }
+    step.finish(mode)?;
+
+    Ok(Parsed {
+        tokens: tokens.into_iter().map(|(_, t)| t).collect(),
+        search,
+        mode,
+    })
+}
+
+/// A limit of FR-VIEW-044 as the `limit` member carries it.
+fn limit_u32(limit: usize) -> u32 {
+    u32::try_from(limit).unwrap_or(u32::MAX)
+}
+
+/// The parsed value `value` of `field`, or the requirement of its `MALFORMED` refusal
+/// (step 3; FR-VIEW-036, FR-CLI-018 for an empty `assignee`).
+fn raw_value(field: FilterField, value: &str) -> Result<Raw, &'static str> {
+    if let Some(special) = special_of(field, value) {
+        return Ok(Raw::Special(special));
+    }
+    let digits = !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit());
+    match field {
+        FilterField::Assignee if value.trim().is_empty() => Err("FR-CLI-018"),
+        FilterField::Assignee
+        | FilterField::Sprint
+        | FilterField::Release
+        | FilterField::Parent
+            if digits =>
+        {
+            Ok(Raw::Digits(value.to_owned()))
+        }
+        FilterField::Tag => written_form(value)
+            .map(|(name, tag_value)| Raw::Tag(value.to_owned(), name, tag_value))
+            .ok_or("FR-VIEW-036"),
+        FilterField::Kind => WorkItemKind::from_db_str(value)
+            .map(Raw::Kind)
+            .ok_or("FR-VIEW-036"),
+        FilterField::State => match value {
+            "open" => Ok(Raw::State(WorkItemState::Open)),
+            "closed" => Ok(Raw::State(WorkItemState::Closed)),
+            _ => Err("FR-VIEW-036"),
+        },
+        _ => Err("FR-VIEW-036"),
+    }
+}
+
+/// A filter resolved for the caller: as applied, in canonical order, and as the data layer's
+/// query (business-outputs.md Work Item filter, Resolve, Output, Query).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Resolved {
+    /// The filter as applied.
+    pub applied: AppliedFilter,
+    /// The query of the data layer.
+    pub query: WorkItemQuery,
+}
+
+/// `NOT_FOUND` naming the filter value `value` of `field`, of no entity (FR-VIEW-045).
+fn no_entity(field: FilterField, value: &str, detail: &str) -> BusinessError {
+    not_found(detail)
+        .with_requirement("FR-VIEW-045")
+        .with_extension(ErrorExtension::FilterValue {
+            field: field.as_str(),
+            value: value.to_owned(),
+        })
+}
+
+/// A position in a short list, as a sort key.
+fn index(position: usize) -> u64 {
+    u64::try_from(position).unwrap_or(u64::MAX)
+}
+
+/// A resolved value: as applied, and its query form.
+#[derive(Debug, Clone)]
+enum Value {
+    Special(SpecialValue),
+    User(UserRef),
+    Tag(Tag),
+    Sprint(SprintOption),
+    Release(ReleaseOption),
+    Kind(WorkItemKind),
+    WorkItem(WorkItemId),
+    State(WorkItemState),
+}
+
+impl Value {
+    /// The canonical sort key: special values first in the order of the Values table, then
+    /// ids ascending, tags by written form in byte order, kinds in FR-WI-001 order.
+    fn sort_key(&self, field: FilterField) -> (u8, u64, String) {
+        match self {
+            Self::Special(special) => (
+                0,
+                field
+                    .special_values()
+                    .iter()
+                    .position(|s| s == special)
+                    .map_or(0, index),
+                String::new(),
+            ),
+            Self::User(user) => (1, u64::from(user.id.get()), String::new()),
+            Self::Tag(tag) => (1, 0, tag_written(tag)),
+            Self::Sprint(sprint) => (1, u64::from(sprint.id.get()), String::new()),
+            Self::Release(release) => (1, u64::from(release.id.get()), String::new()),
+            Self::Kind(kind) => (
+                1,
+                WorkItemKind::ALL
+                    .iter()
+                    .position(|k| k == kind)
+                    .map_or(0, index),
+                String::new(),
+            ),
+            Self::WorkItem(id) => (1, u64::from(id.get()), String::new()),
+            Self::State(state) => (1, u64::from(*state == WorkItemState::Closed), String::new()),
+        }
+    }
+
+    fn applied(self) -> FilterValue {
+        match self {
+            Self::Special(special) => FilterValue::Special(special),
+            Self::User(user) => FilterValue::User(user),
+            Self::Tag(tag) => FilterValue::Tag(tag),
+            Self::Sprint(sprint) => FilterValue::Sprint(sprint),
+            Self::Release(release) => FilterValue::Release(release),
+            Self::Kind(kind) => FilterValue::Kind(kind),
+            Self::WorkItem(id) => FilterValue::WorkItem(id),
+            Self::State(state) => FilterValue::State(state),
+        }
+    }
+}
+
+/// Resolves `parsed` (refusal step 6) with plain reads, in `tx` when given, after the read
+/// permission check: `Me` is `caller`; `Current` the `active` Sprint, kept as such in the
+/// output; a tag written form its tag; an id its entity, a user whatever their role or state
+/// (FR-VIEW-039, FR-VIEW-040, FR-VIEW-045).
+///
+/// # Errors
+///
+/// In mode `Request`, `NOT_FOUND` with requirement FR-VIEW-045 and `filter_value` for the first
+/// value, in canonical order, that designates no entity; in mode `Remembered`, the token is
+/// dropped instead. A data failure in both modes.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one resolution per field of the Filter tokens table (FR-VIEW-040)"
+)]
+pub async fn resolve<B, R, P>(
+    mut tx: Option<&mut B::Tx<'_>>,
+    (central, repositories): (&R, &P),
+    name: &ProjectName,
+    caller: UserId,
+    parsed: Parsed,
+) -> Result<Resolved, OpError>
+where
+    B: IDataBackend,
+    R: ICentralRepositories<B>,
+    P: IProjectRepositories<B>,
+{
+    let mode = parsed.mode;
+    let mut resolved: Vec<(FilterField, FilterOp, Vec<Value>)> = Vec::new();
+    let mut active: Option<Option<SprintId>> = None;
+    for token in parsed.tokens {
+        let mut values = Vec::with_capacity(token.values.len());
+        let mut dropped = false;
+        for raw in token.values {
+            let found: Option<Value> = match raw {
+                Raw::Special(special) => Some(Value::Special(special)),
+                Raw::Kind(kind) => Some(Value::Kind(kind)),
+                Raw::State(state) => Some(Value::State(state)),
+                Raw::Digits(digits) => {
+                    let value = match token.field {
+                        FilterField::Assignee => {
+                            match digits.parse::<u32>().ok().and_then(|n| UserId::new(n).ok()) {
+                                Some(id) => users::get::<B, R::Users>(
+                                    central.users(),
+                                    tx.as_deref_mut(),
+                                    &id,
+                                )
+                                .await?
+                                .map(|user| Value::User(user_ref(&user))),
+                                None => None,
+                            }
+                        }
+                        FilterField::Sprint => match digits.parse::<u16>() {
+                            Ok(id) => sprints::get::<B, P::Sprints>(
+                                repositories.sprints(),
+                                tx.as_deref_mut(),
+                                name,
+                                &SprintId::new(id),
+                            )
+                            .await?
+                            .map(|s| {
+                                Value::Sprint(SprintOption {
+                                    id: s.id,
+                                    name: s.name().clone(),
+                                })
+                            }),
+                            Err(_) => None,
+                        },
+                        FilterField::Release => match digits.parse::<u16>() {
+                            Ok(id) => releases::get::<B, P::Releases>(
+                                repositories.releases(),
+                                tx.as_deref_mut(),
+                                name,
+                                &ReleaseId::new(id),
+                            )
+                            .await?
+                            .map(|r| {
+                                Value::Release(ReleaseOption {
+                                    id: r.id,
+                                    name: r.name().clone(),
+                                })
+                            }),
+                            Err(_) => None,
+                        },
+                        _ => match digits
+                            .parse::<u32>()
+                            .ok()
+                            .and_then(|n| WorkItemId::new(n).ok())
+                        {
+                            Some(id) => work_items::exists::<B, P::WorkItems>(
+                                repositories.work_items(),
+                                tx.as_deref_mut(),
+                                name,
+                                &id,
+                            )
+                            .await?
+                            .then_some(Value::WorkItem(id)),
+                            None => None,
+                        },
+                    };
+                    if value.is_none() && mode == FilterMode::Request {
+                        let detail = match token.field {
+                            FilterField::Assignee => format!("No user has user id {digits}."),
+                            FilterField::Sprint => {
+                                format!("No Sprint of this project has id {digits}.")
+                            }
+                            FilterField::Release => {
+                                format!("No Release of this project has id {digits}.")
+                            }
+                            _ => format!("No Work Item of this project has id {digits}."),
+                        };
+                        return Err(no_entity(token.field, &digits, &detail).into());
+                    }
+                    value
+                }
+                Raw::Tag(written, tag_name, tag_value) => {
+                    let tag = calls::tag_by_written_form::<B, P::Tags>(
+                        repositories.tags(),
+                        tx.as_deref_mut(),
+                        name,
+                        (&tag_name, tag_value.as_ref()),
+                    )
+                    .await?;
+                    if tag.is_none() && mode == FilterMode::Request {
+                        let detail = format!("No tag of this project is written {written}.");
+                        return Err(no_entity(token.field, &written, &detail).into());
+                    }
+                    tag.map(Value::Tag)
+                }
+            };
+            match found {
+                Some(value) => values.push(value),
+                None => dropped = true,
+            }
+        }
+        // Mode `Remembered`: a stale value drops its token; each value of `tag` `=` is a token.
+        if dropped && !values_are_tokens(token.field, token.op) {
+            continue;
+        }
+        if values.is_empty() {
+            continue;
+        }
+        if token.field == FilterField::Sprint
+            && values
+                .iter()
+                .any(|v| matches!(v, Value::Special(SpecialValue::Current)))
+            && active.is_none()
+        {
+            let sprint = calls::active_sprint::<B, P::Sprints>(
+                repositories.sprints(),
+                tx.as_deref_mut(),
+                name,
+            )
+            .await?;
+            active = Some(sprint.map(|s| s.id));
+        }
+        values.sort_by_cached_key(|v| v.sort_key(token.field));
+        resolved.push((token.field, token.op, values));
+    }
+    let active = active.flatten();
+    let mut query = WorkItemQuery::default();
+    let mut tokens = Vec::with_capacity(resolved.len());
+    for (field, op, values) in resolved {
+        query
+            .conditions
+            .extend(conditions(field, op, &values, caller, active));
+        tokens.push(AppliedToken {
+            field,
+            op,
+            values: values.into_iter().map(Value::applied).collect(),
+        });
+    }
+    // A `#<digits>` beyond the id range selects nothing (web-api.md Work Item filter, Values).
+    query.search = parsed
+        .search
+        .as_deref()
+        .map(|text| search(text, &mut query));
+    Ok(Resolved {
+        applied: AppliedFilter {
+            tokens,
+            search: parsed.search,
+        },
+        query,
+    })
+}
+
+/// The search of the free text `text`, already trimmed (FR-VIEW-041): `#` followed only by
+/// digits is the Work Item of that id, or nothing when the digits name no possible id (a
+/// `Never` condition is then added to `query`); any other text is the title search.
+fn search(text: &str, query: &mut WorkItemQuery) -> Search {
+    match text.strip_prefix('#') {
+        Some(digits) if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) => {
+            if let Some(id) = digits
+                .parse::<u32>()
+                .ok()
+                .and_then(|n| WorkItemId::new(n).ok())
+            {
+                Search::Id(id)
+            } else {
+                query.conditions.push(Condition::Never);
+                Search::Title(text.to_owned())
+            }
+        }
+        _ => Search::Title(text.to_owned()),
+    }
+}
+
+/// The user ids of `values`, `Me` being `caller`.
+fn user_ids(values: &[Value], caller: UserId) -> Vec<UserId> {
+    let mut ids: Vec<UserId> = values
+        .iter()
+        .filter_map(|v| match v {
+            Value::User(user) => Some(user.id),
+            Value::Special(SpecialValue::Me) => Some(caller),
+            _ => None,
+        })
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids
+}
+
+/// The query conditions of one applied token (business-outputs.md Work Item filter, Query).
+fn conditions(
+    field: FilterField,
+    op: FilterOp,
+    values: &[Value],
+    caller: UserId,
+    active: Option<SprintId>,
+) -> Vec<Condition> {
+    let special = |s: SpecialValue| {
+        values
+            .iter()
+            .any(|v| matches!(v, Value::Special(x) if *x == s))
+    };
+    match (field, op) {
+        (FilterField::Assignee, FilterOp::Is) => {
+            if special(SpecialValue::None) {
+                vec![Condition::AssigneeNone]
+            } else if special(SpecialValue::Any) {
+                vec![Condition::AssigneeAny]
+            } else {
+                user_ids(values, caller)
+                    .into_iter()
+                    .map(Condition::AssigneeIs)
+                    .collect()
+            }
+        }
+        (FilterField::Assignee, FilterOp::IsNot) => {
+            vec![Condition::AssigneeNotIn(user_ids(values, caller))]
+        }
+        (FilterField::Assignee, FilterOp::IsOneOf) => {
+            vec![Condition::AssigneeIn(user_ids(values, caller))]
+        }
+        (FilterField::Tag, FilterOp::Is) => values
+            .iter()
+            .filter_map(|v| match v {
+                Value::Special(SpecialValue::None) => Some(Condition::TagNone),
+                Value::Special(SpecialValue::Any) => Some(Condition::TagAny),
+                Value::Tag(tag) => Some(Condition::TagHas(tag.id)),
+                _ => None,
+            })
+            .collect(),
+        (FilterField::Tag, op) => {
+            let ids = values
+                .iter()
+                .filter_map(|v| match v {
+                    Value::Tag(tag) => Some(tag.id),
+                    _ => None,
+                })
+                .collect();
+            if op == FilterOp::IsNot {
+                vec![Condition::TagNoneOf(ids)]
+            } else {
+                vec![Condition::TagAnyOf(ids)]
+            }
+        }
+        (FilterField::Sprint, op) => sprint_conditions(op, values, active),
+        (FilterField::Release, op) => release_conditions(op, values),
+        (FilterField::Kind, op) => {
+            let kinds: Vec<WorkItemKind> = values
+                .iter()
+                .filter_map(|v| match v {
+                    Value::Kind(kind) => Some(*kind),
+                    _ => None,
+                })
+                .collect();
+            if op == FilterOp::IsNot {
+                vec![Condition::KindNotIn(kinds)]
+            } else {
+                vec![Condition::KindIn(kinds)]
+            }
+        }
+        (FilterField::Parent, op) => values
+            .iter()
+            .filter_map(|v| match (v, op) {
+                (Value::Special(SpecialValue::None), _) => Some(Condition::ParentNone),
+                (Value::Special(SpecialValue::Any), _) => Some(Condition::ParentAny),
+                (Value::WorkItem(id), FilterOp::Is) => Some(Condition::ParentIs(*id)),
+                (Value::WorkItem(id), _) => Some(Condition::ParentNot(*id)),
+                _ => None,
+            })
+            .collect(),
+        (FilterField::State, _) => values
+            .iter()
+            .filter_map(|v| match v {
+                Value::State(WorkItemState::Open) => Some(Condition::Open),
+                Value::State(WorkItemState::Closed) => Some(Condition::Closed),
+                _ => None,
+            })
+            .collect(),
+    }
+}
+
+/// The conditions of a `sprint` token (FR-VIEW-037, FR-VIEW-039): `Current` is the `active`
+/// Sprint, or nothing for `=` and no condition for `!=` when none is active.
+fn sprint_conditions(op: FilterOp, values: &[Value], active: Option<SprintId>) -> Vec<Condition> {
+    values
+        .iter()
+        .filter_map(|v| match (v, op) {
+            (Value::Special(SpecialValue::None), _) => Some(Condition::SprintNone),
+            (Value::Special(SpecialValue::Any), _) => Some(Condition::SprintAny),
+            (Value::Special(SpecialValue::Current), FilterOp::Is) => {
+                Some(active.map_or(Condition::Never, Condition::SprintIs))
+            }
+            // No active Sprint: `!=` `Current` drops out (FR-VIEW-039).
+            (Value::Special(SpecialValue::Current), _) => active.map(Condition::SprintNot),
+            (Value::Sprint(sprint), FilterOp::Is) => Some(Condition::SprintIs(sprint.id)),
+            (Value::Sprint(sprint), _) => Some(Condition::SprintNot(sprint.id)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The conditions of a `release` token (FR-VIEW-037, FR-VIEW-039): `Released` and
+/// `Unreleased` test the state of the Work Item's Release.
+fn release_conditions(op: FilterOp, values: &[Value]) -> Vec<Condition> {
+    values
+        .iter()
+        .filter_map(|v| match (v, op) {
+            (Value::Special(SpecialValue::None), _) => Some(Condition::ReleaseNone),
+            (Value::Special(SpecialValue::Any), _) => Some(Condition::ReleaseAny),
+            (Value::Special(SpecialValue::Released), FilterOp::Is) => {
+                Some(Condition::ReleaseStateIs(ReleaseState::Released))
+            }
+            (Value::Special(SpecialValue::Unreleased), FilterOp::Is) => {
+                Some(Condition::ReleaseStateIs(ReleaseState::Unreleased))
+            }
+            (Value::Special(SpecialValue::Released), _) => {
+                Some(Condition::ReleaseStateNot(ReleaseState::Released))
+            }
+            (Value::Special(SpecialValue::Unreleased), _) => {
+                Some(Condition::ReleaseStateNot(ReleaseState::Unreleased))
+            }
+            (Value::Release(release), FilterOp::Is) => Some(Condition::ReleaseIs(release.id)),
+            (Value::Release(release), _) => Some(Condition::ReleaseNot(release.id)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The label of a value as the filter bar shows it and the suggestions match it: a user by
+/// the name to display (`User #<id>` without one), a tag by its written form, a Sprint or
+/// Release by name, a Work Item by `#<id>`, a kind or state by its literal, a special value by
+/// its literal (FR-VIEW-047).
+#[must_use]
+pub fn label(value: &FilterValue) -> String {
+    match value {
+        FilterValue::Special(special) => special.as_str().to_owned(),
+        FilterValue::User(user) => user
+            .display
+            .clone()
+            .unwrap_or_else(|| format!("User #{}", user.id.get())),
+        FilterValue::Tag(tag) => tag_written(tag),
+        FilterValue::Sprint(sprint) => sprint.name.as_str().to_owned(),
+        FilterValue::Release(release) => release.name.as_str().to_owned(),
+        FilterValue::Kind(kind) => kind.as_db_str().to_owned(),
+        FilterValue::WorkItem(id) => format!("#{}", id.get()),
+        FilterValue::State(state) => state.as_str().to_owned(),
+    }
+}

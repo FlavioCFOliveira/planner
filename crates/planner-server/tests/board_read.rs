@@ -28,7 +28,7 @@ mod support;
 use std::collections::BTreeSet;
 
 use planner_business_contracts::dto::{
-    BoardView, FilterInput, NewBoardInput, NewTagInput, NewWorkItemInput,
+    BoardReadInput, BoardView, NewBoardInput, NewTagInput, NewWorkItemInput,
 };
 use planner_business_contracts::services::boards::IBoardService;
 use planner_business_contracts::services::registry::IServices;
@@ -81,7 +81,12 @@ async fn read(env: &Env, board: u16) -> (BoardView, Vec<(String, String)>) {
     logged(env, || async {
         env.services()
             .boards()
-            .get_board(&env.member.caller, PROJECT, board, &FilterInput::default())
+            .get_board(
+                &env.member.caller,
+                PROJECT,
+                board,
+                &BoardReadInput::default(),
+            )
             .await
             .expect("board read")
     })
@@ -220,9 +225,13 @@ async fn nfr_perf_003_the_board_read_costs_the_same_statements_for_1_or_50_cards
         executes(&small),
         "the statement count does not grow with the card count: {large:?}"
     );
-    // Two statements per card page, one per distinct assignee (2) and a few for the board
-    // itself.
-    assert!(executes(&large) <= 14, "{large:?}");
+    // testing.md Board pages (rmp #223): four statements per card page (the page, its tags,
+    // its open blockers, its child progress; FR-KBN-040), one per distinct assignee (2), the
+    // tag of the tag column, per request the column counts, the Sprints and the Releases
+    // (FR-KBN-035, FR-KBN-040) and the switcher's board scan (FR-KBN-053), and the six
+    // statements of the board itself and the read permission, as before rmp #223. No filter:
+    // no resolution read.
+    assert!(executes(&large) <= 4 * 3 + 2 + 1 + 3 + 1 + 6, "{large:?}");
     assert_eq!(
         connections(&large).len(),
         1,
@@ -275,7 +284,12 @@ async fn nfr_perf_003_the_board_read_costs_the_same_statements_for_1_or_50_cards
 async fn plain_read(env: &Env, board: u16) -> BoardView {
     env.services()
         .boards()
-        .get_board(&env.member.caller, PROJECT, board, &FilterInput::default())
+        .get_board(
+            &env.member.caller,
+            PROJECT,
+            board,
+            &BoardReadInput::default(),
+        )
         .await
         .expect("board read")
 }

@@ -4,6 +4,7 @@
 pub mod api;
 pub mod assets;
 pub mod error;
+pub mod filter;
 pub mod http;
 pub mod router;
 pub mod templates;

@@ -1,7 +1,7 @@
 ---
 title: Glossary
 status: draft
-last-reviewed: 2026-12-09
+last-reviewed: 2026-12-10
 related: [README.md]
 ---
 
@@ -32,6 +32,10 @@ The many-to-many relationship by which an open Issue prevents another Work Item,
 ### Board
 
 See Kanban board.
+
+### Board switcher
+
+The WEBSITE control at the top left of a board page that shows the board shown and lets the user search the project's boards and move to another one, keeping the filter applied. See [kanban-boards.md](kanban-boards.md#board-switcher).
 
 ### Bulk assignment
 
@@ -97,6 +101,10 @@ An identifier of the origin of a request. The CLI generates a random one the fir
 
 The planner-only profile field `displayname`, distinct from the `name` copied from the Identity Provider. When set, it is shown instead of `name`. See [users-and-identity.md](users-and-identity.md#user-profile).
 
+### Drawer
+
+On a WEBSITE board page, the panel that opens on the right side of the board when the user chooses a card, showing that card's Work Item with the content and editing controls of its item page while the board stays usable. See [kanban-boards.md](kanban-boards.md#board-page-on-the-website).
+
 ### Epic
 
 A Work Item type: a large business initiative that cannot be delivered within a single Sprint.
@@ -108,6 +116,14 @@ The WEBSITE page that reports that the requested page cannot be shown. It keeps 
 ### Feature
 
 A Work Item type: a software component that delivers clear value to the end user and usually fits within a single Release.
+
+### Filter token
+
+One condition of the filter shared by the Work Item list and Kanban boards: a field (such as `assignee` or `tag`), an operator (`=` is, `!=` is not one of, `||` is one of) and one or more values, which may be special values such as `None`, `Any`, `Me` or `Current`. A filter combines its tokens and an optional free text with AND. See [project-views.md](project-views.md#work-item-filter).
+
+### Focus mode
+
+A state of a WEBSITE board page in which the WEBSITE's navigation, the project switcher and the page header are hidden so that the board fills the window; it is remembered for each browser. See [kanban-boards.md](kanban-boards.md#board-page-on-the-website).
 
 ### Identity Provider (IdP)
 
@@ -189,6 +205,10 @@ A Work Item type: internal work to improve code quality, performance or architec
 
 A version of the software that a project delivers, to which Work Items other than Issues may be assigned. A Release is released when its `releaseddt` is set. See [releases.md](releases.md).
 
+### Remembered board
+
+For each browser and each project, the board of that project last shown on that browser, with the filter applied to it, which the WEBSITE shows when the user opens the project's board list page. An address that names a board always prevails over it. See [kanban-boards.md](kanban-boards.md#remembered-board).
+
 ### Remembered project
 
 The project a user last used on a given browser, which the WEBSITE keeps across visits. See [multi-project.md](multi-project.md#project-list-current-project-and-switcher).
@@ -260,6 +280,10 @@ The WEBSITE's entry page. It shows the Overview page of the user's current proje
 ### Whitespace
 
 Any character that has the Unicode `White_Space` property. Leading and trailing whitespace is removed from text values entered by users before validation and storage (FR-PLT-006). See [overview.md](overview.md).
+
+### WIP limit
+
+An optional, advisory maximum number of cards set by an `owner` for a tag column of a board. The column's header shows its count against the limit and that the limit is exceeded; no operation is ever refused because of it. See [kanban-boards.md](kanban-boards.md#column-count-and-wip-limit).
 
 ### Work Item (WI)
 

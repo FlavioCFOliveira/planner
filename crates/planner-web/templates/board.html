@@ -2,75 +2,68 @@
 {%- import "macros.html" as m -%}
 {%- block title %}{{ board.name.as_str() +}} - {{+ project.name.as_str() +}} - planner{% endblock -%}
 {%- block nav %}{% let section = "boards" %}{% include "nav_project.html" %}{% endblock -%}
-{%- block header %}
-<div class="page-header d-print-none">
-<div class="container-xl">
-<div class="row g-2 align-items-center">
-<div class="col">
-<div class="page-pretitle">{{ project.name.as_str() }}</div>
-<h1 class="page-title">{{ board.name.as_str() }}</h1>
-</div>
-{%- if project.can_manage_settings %}
-<div class="col-auto ms-auto d-print-none">
-<div class="btn-list">
-<button type="button" class="btn" hx-get="/projects/{{ project.name.as_str() }}/boards/{{ board.id.get() }}/edit" hx-target="#board-config-slot" hx-swap="innerHTML">{% call m::icon("settings", "") %}{% endcall %}Configure</button>
-</div>
-</div>
-{%- endif %}
-</div>
-</div>
-</div>
-{%- endblock -%}
+{%- block container %}container-fluid{% endblock -%}
 {%- block content %}
-<form novalidate class="card card-body mb-3" method="get" action="/projects/{{ project.name.as_str() }}/boards/{{ board.id.get() }}">
-<div class="row g-2 align-items-end">
-<div class="col-sm-auto">
-<label class="form-label" for="board-filter-sprint">Sprint</label>
-<select class="form-select" id="board-filter-sprint" name="sprint">
-<option value="">Any</option>
-{%- for s in options.sprints %}
-<option value="{{ s.id.get() }}"{% if filters.sprint == Some(s.id.get()) +%} selected{% endif %}>{{ s.name.as_str() }}</option>
-{%- endfor %}
-</select>
-</div>
-<div class="col-sm-auto">
-<label class="form-label" for="board-filter-release">Release</label>
-<select class="form-select" id="board-filter-release" name="release">
-<option value="">Any</option>
-{%- for r in options.releases %}
-<option value="{{ r.id.get() }}"{% if filters.release == Some(r.id.get()) +%} selected{% endif %}>{{ r.name.as_str() }}</option>
-{%- endfor %}
-</select>
-</div>
-<div class="col-sm-auto">
-<label class="form-label" for="board-filter-assignee">Assignee</label>
-<select class="form-select" id="board-filter-assignee" name="assignee">
-<option value="">Any</option>
-<option value="none"{% if crate::templates::assignee::is_unassigned(filters.assignee) +%} selected{% endif %}>No assignee</option>
-{%- for u in options.assignees %}
-<option value="{{ u.id.get() }}"{% if crate::templates::assignee::is_user(filters.assignee, u.id) +%} selected{% endif %}>{% if let Some(name) = u.display %}{{ name }}{% else %}User #{{ u.id.get() }}{% endif %}</option>
-{%- endfor %}
-{%- if let Some(id) = crate::templates::assignee::absent(filters.assignee, options.assignees.as_slice()) %}
-<option value="{{ id }}" selected>User #{{ id }}</option>
-{%- endif %}
-</select>
-</div>
-<div class="col-sm-auto">
-<button type="submit" class="btn">{% call m::icon("filter", "") %}{% endcall %}Filter</button>
-</div>
-</div>
-</form>
-{%- if project.can_manage_settings %}
-<div id="board-config-slot"></div>
-{%- endif %}
-<div class="row flex-nowrap overflow-x-auto board">
+{#- GitLab's issue board on Tabler (architecture.md, Board page; board-dom-contract.md): no page
+    header, the board switcher names the board; the top bar stays visible in focus mode
+    (FR-KBN-046). -#}
+{%- let query = self.query() %}
+{%- let csrf_token = caller.csrf_token.as_str() %}
 {%- let board_id = board.id.get() %}
+{%- let project_name = project.name %}
+<h1 class="visually-hidden">{{ board.name.as_str() }}</h1>
+<div class="board-topbar">
+<div class="dropdown" data-board-switcher>
+<button type="button" class="btn board-switcher-toggle" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Switch board">{% call m::icon("layout-kanban", "") %}{% endcall %}<span class="board-switcher-name">{{ board.name.as_str() }}</span>{% call m::icon("chevron-down", "") %}{% endcall %}</button>
+<div class="dropdown-menu dropdown-menu-scrollable board-switcher-menu">
+<div class="board-switcher-search">
+<input type="search" class="form-control form-control-sm" data-board-search placeholder="Search boards" aria-label="Search boards" autocomplete="off"{% if board.switcher.more +%} name="q" hx-get="/projects/{{ project.name.as_str() }}/boards/switcher?current={{ board_id }}{% if !query.is_empty() %}&{{ query }}{% endif %}" hx-trigger="input changed delay:250ms" hx-target="#board-switcher-items" hx-swap="innerHTML"{% endif %}>
+</div>
+<div id="board-switcher-items">
+{%- let switcher = board.switcher %}
+{%- let current = Some(board.id.get()) %}
+{% include "fragments/board_switcher.html" %}
+</div>
+<div class="dropdown-divider"></div>
+{%- if project.can_manage_settings %}
+<button type="button" class="dropdown-item" hx-get="/projects/{{ project.name.as_str() }}/boards/new" hx-target="#board-config-slot" hx-swap="innerHTML">{% call m::icon("plus", "dropdown-item-icon") %}{% endcall %}Create new board</button>
+{%- endif %}
+<a class="dropdown-item" href="/projects/{{ project.name.as_str() }}/boards?all=1">{% call m::icon("list-details", "dropdown-item-icon") %}{% endcall %}All boards</a>
+</div>
+</div>
+{%- let bar = self.bar() %}
+{% include "fragments/filter_bar.html" %}
+<div class="btn-list">
+{%- if project.can_manage_settings %}
+<button type="button" class="btn" hx-get="/projects/{{ project.name.as_str() }}/boards/{{ board_id }}/edit" hx-target="#board-config-slot" hx-swap="innerHTML">{% call m::icon("settings", "") %}{% endcall %}Configure</button>
+<button type="button" class="btn" hx-get="/projects/{{ project.name.as_str() }}/boards/{{ board_id }}/columns/new" hx-target="#board-config-slot" hx-swap="innerHTML">{% call m::icon("plus", "") %}{% endcall %}Create list</button>
+{%- endif %}
+<button type="button" class="btn btn-icon" data-board-focus aria-pressed="false" aria-label="Focus mode">{% call m::icon("maximize", "") %}{% endcall %}</button>
+</div>
+</div>
+{%- if project.can_manage_settings %}
+<div id="board-config-slot" data-form-slot></div>
+{%- endif %}
+<div class="board d-flex gap-2 overflow-x-auto" data-project="{{ project.name.as_str() }}" data-board-id="{{ board_id }}"{% if project.can_manage_settings +%} data-columns-url="/projects/{{ project.name.as_str() }}/boards/{{ board_id }}"{% endif %}>
 {%- for column in board.columns %}
-<section class="col-12 col-md-6 col-lg board-column">
-<h2 class="mb-3">{% if let Some(t) = column.tag %}{% call m::tag(t) %}{% endcall %}{% else %}{{ column.kind.as_db_str() }}{% endif %}</h2>
-<ul class="row row-cards list-unstyled mb-4 board-cards" data-column-id="{{ column.id.get() }}"{% if board.can_move +%} data-move-url="/projects/{{ project.name.as_str() }}/boards/{{ board.id.get() }}/moves" data-order-url="/projects/{{ project.name.as_str() }}/boards/{{ board.id.get() }}/columns/{{ column.id.get() }}/order"{% endif %}>
 {%- let column_id = column.id.get() %}
+{%- if let Some(t) = column.tag %}
+<section class="board-column bg-surface-tertiary rounded-3{% if column.wip_exceeded +%} is-wip-exceeded{% endif %}" data-column-id="{{ column_id }}" aria-labelledby="col-{{ column_id }}-title" data-tag-id="{{ t.id.get() }}" style="border-top:4px solid {{+ crate::templates::tags::tag_colors(t.color).bg }}">
+{%- else %}
+<section class="board-column bg-surface-tertiary rounded-3" data-column-id="{{ column_id }}" aria-labelledby="col-{{ column_id }}-title">
+{%- endif %}
+{% include "fragments/column_header.html" %}
+{%- if project.can_manage_settings %}
+{%- if let Some(t) = column.tag %}
+{% include "fragments/column_dialogs.html" %}
+{%- endif %}
+{%- endif %}
+<div class="board-new-slot" id="col-{{ column_id }}-new" data-form-slot></div>
+<ul class="board-cards" id="col-{{ column_id }}-cards" data-column-id="{{ column_id }}"{% if board.can_move +%} data-move-url="/projects/{{ project.name.as_str() }}/boards/{{ board_id }}/moves" data-order-url="/projects/{{ project.name.as_str() }}/boards/{{ board_id }}/columns/{{ column_id }}/order"{% endif %}>
 {%- let page = column.cards %}
+{%- let filter = board.filter %}
+{%- let following = false %}
+{%- let can_move = board.can_move %}
 {% include "fragments/column_cards.html" %}
 </ul>
 </section>

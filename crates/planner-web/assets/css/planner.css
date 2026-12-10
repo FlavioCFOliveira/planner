@@ -1,8 +1,8 @@
 /* planner WEBSITE stylesheet, loaded after tabler.min.css (architecture.md A15, WEBSITE
    presentation). It holds only what Tabler 1.8.0 does not provide: the htmx indicator rules
    (htmx includeIndicatorCSS:false, security.md SE7), text that keeps its line breaks, the board
-   columns and SortableJS states, the Gantt chart SVG, the template icons, and the overrides of
-   Tabler's data: icons.
+   page (lists, cards, drawer, focus mode, filter bar, board switcher) and SortableJS states,
+   the Gantt chart SVG, the template icons, and the overrides of Tabler's data: icons.
    Colours come from Tabler's custom properties, so the dark colour mode applies (A16). */
 
 /* ---- htmx indicators (SE7: htmx's injected stylesheet is disabled) -------------------- */
@@ -27,31 +27,410 @@
   overflow-wrap: anywhere;
 }
 
-/* ---- Kanban board: one column per board column, scrolled sideways -------------------- */
+/* ---- Kanban board (architecture.md, Board page; FR-KBN-040…058) ------------------------
+   GitLab's issue board arranged on Tabler 1.8.0 (written from scratch, no GitLab code): grey
+   400 px lists that scroll vertically on their own, a 4 px tag-colour top border (typed style
+   attribute), a header with collapse chevron, title, count and actions, a 2.5rem collapsed
+   strip, Tabler cards, a 400 px drawer that the board makes room for, and focus mode. Every
+   colour is a Tabler custom property, so the dark colour mode applies (A16). DOM contract:
+   classes and data-* attributes read by planner.js, documented with the templates. */
+
+/* Top bar: board switcher, filter bar (grows), buttons. */
+.board-topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+
+.board-topbar > .filter-bar {
+  flex: 1 1 20rem;
+  min-width: 0;
+}
+
+/* Board switcher: the toggle shows the board name; the search stays on top while the menu
+   scrolls (.dropdown-menu-scrollable). */
+.board-switcher-toggle {
+  max-width: 20rem;
+  gap: 0.5rem;
+}
+
+.board-switcher-toggle > .board-switcher-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.board-switcher-menu {
+  min-width: 16rem;
+  max-width: 24rem;
+}
+
+.board-switcher-menu .dropdown-item {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.board-switcher-search {
+  position: sticky;
+  top: calc(-1 * var(--tblr-dropdown-padding-y, 0px));
+  z-index: 1;
+  padding: 0.25rem var(--tblr-dropdown-item-padding-x, 0.75rem) 0.5rem;
+  background-color: var(--tblr-dropdown-bg);
+}
+
+/* Filter bar: a form-control-looking box holding the token pills, the token in progress and
+   the text input; the suggestions open below it. */
+/* The box takes the height of the buttons on one line and grows when the tokens wrap. */
+.filter-bar {
+  display: flex;
+  align-items: stretch;
+  gap: 0.5rem;
+}
+
+.filter-bar > .btn {
+  align-self: flex-start;
+}
+
+.filter-bar-box {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+  min-width: 0;
+  padding-top: 0.25rem;
+  padding-bottom: 0.25rem;
+  cursor: text;
+}
+
+.filter-bar-box > .icon {
+  color: var(--tblr-secondary);
+}
+
+.filter-tokens {
+  display: contents;
+}
+
+.filter-bar-input {
+  flex: 1 1 8rem;
+  min-width: 8rem;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  color: inherit;
+  background: transparent;
+}
+
+.filter-token {
+  --tblr-tag-gap: 0.25rem;
+  max-width: 100%;
+  font-size: 0.8125rem;
+}
+
+.filter-token-field {
+  color: var(--tblr-secondary);
+}
+
+.filter-token-op {
+  font-weight: var(--tblr-font-weight-bold);
+}
+
+.filter-token-value {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.filter-token-pending {
+  border-style: dashed;
+}
+
+.filter-bar-menu {
+  top: 100%;
+  inset-inline-start: 0;
+  min-width: 16rem;
+  max-height: 20rem;
+  margin-top: 0.25rem;
+  overflow-y: auto;
+}
+
+/* Board area: the lists side by side, scrolled sideways; planner.js sets --board-top, the
+   board's distance from the top of the page, so the lists end at the bottom of the window. */
+.board {
+  align-items: stretch;
+  height: max(20rem, calc(100vh - var(--board-top, 14rem) - 1rem));
+  padding-bottom: 0.5rem;
+}
 
 .board-column {
-  min-width: 16rem;
+  display: flex;
+  flex: 0 0 25rem;
+  flex-direction: column;
+  width: 25rem;
+  min-height: 0;
 }
 
-.board-cards {
-  min-height: 2.5rem;
+/* Column header: the drag handle of tag columns for the owner (FR-KBN-047). */
+.board-column-header {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 0.25rem;
+  min-height: 3rem;
+  padding: 0.5rem 0.5rem 0.5rem 0.25rem;
+  border-start-start-radius: inherit;
+  border-start-end-radius: inherit;
 }
 
-[data-move-url] [data-wiid] {
+.board[data-columns-url] > .board-column[data-tag-id] > .board-column-header {
   cursor: grab;
 }
 
-/* SortableJS default classes (ghostClass, chosenClass, dragClass). */
-.sortable-ghost {
-  opacity: 0.4;
+.board-column-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: var(--tblr-font-size-h4, 0.875rem);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.sortable-chosen .card {
-  outline: 2px solid var(--tblr-primary);
+.board-column-count {
+  flex: 0 0 auto;
+  font-size: 0.8125rem;
+  font-weight: var(--tblr-font-weight-bold);
+  color: var(--tblr-secondary);
+  white-space: nowrap;
 }
 
-.sortable-drag {
-  cursor: grabbing;
+/* FR-KBN-037: the header of a list over its WIP limit (the count itself is .text-danger). */
+.board-column.is-wip-exceeded > .board-column-header {
+  background-color: var(--tblr-danger-lt);
+}
+
+.board-column-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+}
+
+/* The create form of FR-KBN-042 opens here, above the cards. */
+.board-new-slot {
+  flex: 0 0 auto;
+  padding: 0 0.5rem 0.5rem;
+}
+
+.board-new-slot:empty {
+  display: none;
+}
+
+.board-cards {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-height: 2.5rem;
+  margin: 0;
+  padding: 0 0.5rem 0.5rem;
+  overflow-x: hidden;
+  overflow-y: auto;
+  list-style: none;
+}
+
+/* Cards: Tabler's .card with GitLab's spacing (12 px padding, 8 px between rows). */
+.board-card {
+  --tblr-card-spacer-x: 0.75rem;
+  --tblr-card-spacer-y: 0.75rem;
+  flex: 0 0 auto;
+  cursor: pointer;
+}
+
+[data-move-url] > .board-card {
+  cursor: grab;
+}
+
+.board-card:hover {
+  background-image: linear-gradient(var(--tblr-bg-surface-tertiary), var(--tblr-bg-surface-tertiary));
+}
+
+.board-card:focus-visible {
+  outline: var(--tblr-focus-ring-width) solid var(--tblr-focus-ring-color);
+  outline-offset: 1px;
+}
+
+/* The card whose Work Item the drawer shows. */
+.board-card.is-active {
+  border-color: var(--tblr-primary);
+  box-shadow: 0 0 0 1px var(--tblr-primary);
+}
+
+.planner-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.board-card-title {
+  margin: 0;
+  padding-inline-end: 1.75rem;
+  font-size: 0.875rem;
+  font-weight: var(--tblr-font-weight-medium);
+  line-height: 1.25rem;
+  overflow-wrap: anywhere;
+}
+
+.board-card-title a {
+  color: inherit;
+}
+
+.board-card-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+
+.board-card-meta {
+  --tblr-icon-size: 1rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+  font-size: 0.75rem;
+  color: var(--tblr-secondary);
+}
+
+.board-card-meta-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.board-card-assignee {
+  margin-inline-start: auto;
+}
+
+/* Move to start / end: shown on hover and while the card or its menu has the focus. */
+.board-card-menu {
+  position: absolute;
+  top: 0.375rem;
+  inset-inline-end: 0.375rem;
+  opacity: 0;
+}
+
+.board-card:hover .board-card-menu,
+.board-card:focus-within .board-card-menu,
+.board-card:focus .board-card-menu {
+  opacity: 1;
+}
+
+.board-cards > .pager {
+  text-align: center;
+}
+
+.board-cards-end {
+  padding: 0.75rem 0;
+  font-size: 0.8125rem;
+  color: var(--tblr-secondary);
+  text-align: center;
+}
+
+/* Collapsed list (FR-KBN-045): a 2.5rem strip, title and count written vertically. */
+.board-column.is-collapsed {
+  flex-basis: 2.5rem;
+  width: 2.5rem;
+}
+
+.board-column.is-collapsed > .board-column-header {
+  flex: 1 1 auto;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 0.5rem;
+  padding: 0.5rem 0;
+}
+
+.board-column.is-collapsed .board-column-title,
+.board-column.is-collapsed .board-column-count {
+  flex: 0 1 auto;
+  max-height: 50vh;
+  writing-mode: vertical-rl;
+}
+
+.board-column.is-collapsed .board-column-actions,
+.board-column.is-collapsed > .board-new-slot,
+.board-column.is-collapsed > .board-cards {
+  display: none;
+}
+
+/* SortableJS states (ghostClass "is-ghost"; the fallback drag image "sortable-fallback"). */
+.is-ghost {
+  opacity: 0.3;
+}
+
+.sortable-fallback {
+  box-shadow: var(--tblr-shadow-dropdown);
+}
+
+body.is-dragging,
+body.is-dragging * {
+  cursor: grabbing !important;
+}
+
+/* Esc during a drag (FR-KBN-051): the element is back in place; its drag image hides. */
+body.is-drag-cancelled .sortable-fallback {
+  visibility: hidden;
+}
+
+/* Drawer (FR-KBN-044): Tabler's offcanvas, 400 px (--tblr-offcanvas-width of tabler.min.css
+   1.8.0); the whole width below 576 px. While it is open the board keeps a right margin of
+   its width, so it covers no list. */
+.wi-panel .offcanvas-body {
+  padding-top: 0;
+}
+
+@media (max-width: 575.98px) {
+  .board-column {
+    flex-basis: calc(85vw - 15px);
+    width: calc(85vw - 15px);
+  }
+
+  .wi-panel {
+    --tblr-offcanvas-width: 100%;
+  }
+}
+
+/* The open drawer (FR-KBN-044) covers the right 400 px of the window, Tabler's
+   --tblr-offcanvas-width: the whole page narrows by that width, as GitLab narrows its board
+   area, so no list, filter control or menu sits under the drawer; the board keeps its own
+   horizontal scrolling and stays usable. Below 576 px the drawer covers the window. */
+@media (min-width: 576px) {
+  .wi-panel-open > .page {
+    margin-inline-end: 400px;
+  }
+}
+
+/* Focus mode (FR-KBN-046): the navigation, the project menu ([data-focus-hide] in layout.html)
+   and the page header hide; the board takes the whole width. */
+.board-focus [data-focus-hide],
+.board-focus .page-header {
+  display: none !important;
+}
+
+.board-focus .page-body > .container-xl {
+  max-width: none;
+}
+
+.board-focus .page-body {
+  margin-top: 0.75rem;
 }
 
 /* ---- Gantt chart ---------------------------------------------------------------------- */
@@ -279,12 +658,32 @@
   mask-image: url("vendor/tabler-icons/icon-alert-circle.svg");
 }
 
+.ti-alert-octagon {
+  mask-image: url("vendor/tabler-icons/icon-alert-octagon.svg");
+}
+
 .ti-alert-triangle {
   mask-image: url("vendor/tabler-icons/icon-alert-triangle.svg");
 }
 
 .ti-arrow-left {
   mask-image: url("vendor/tabler-icons/icon-arrow-left.svg");
+}
+
+.ti-book {
+  mask-image: url("vendor/tabler-icons/icon-book.svg");
+}
+
+.ti-bug {
+  mask-image: url("vendor/tabler-icons/icon-bug.svg");
+}
+
+.ti-bulb {
+  mask-image: url("vendor/tabler-icons/icon-bulb.svg");
+}
+
+.ti-calendar {
+  mask-image: url("vendor/tabler-icons/icon-calendar.svg");
 }
 
 .ti-chart-bar {
@@ -295,8 +694,32 @@
   mask-image: url("vendor/tabler-icons/icon-check.svg");
 }
 
+.ti-checkbox {
+  mask-image: url("vendor/tabler-icons/icon-checkbox.svg");
+}
+
+.ti-chevron-down {
+  mask-image: url("vendor/tabler-icons/icon-chevron-down.svg");
+}
+
+.ti-chevron-right {
+  mask-image: url("vendor/tabler-icons/icon-chevron-right.svg");
+}
+
+.ti-crown {
+  mask-image: url("vendor/tabler-icons/icon-crown.svg");
+}
+
+.ti-dots-vertical {
+  mask-image: url("vendor/tabler-icons/icon-dots-vertical.svg");
+}
+
 .ti-filter {
   mask-image: url("vendor/tabler-icons/icon-filter.svg");
+}
+
+.ti-flask {
+  mask-image: url("vendor/tabler-icons/icon-flask.svg");
 }
 
 .ti-folders {
@@ -323,12 +746,24 @@
   mask-image: url("vendor/tabler-icons/icon-list-details.svg");
 }
 
+.ti-lock {
+  mask-image: url("vendor/tabler-icons/icon-lock.svg");
+}
+
 .ti-logout {
   mask-image: url("vendor/tabler-icons/icon-logout.svg");
 }
 
+.ti-maximize {
+  mask-image: url("vendor/tabler-icons/icon-maximize.svg");
+}
+
 .ti-message-plus {
   mask-image: url("vendor/tabler-icons/icon-message-plus.svg");
+}
+
+.ti-minimize {
+  mask-image: url("vendor/tabler-icons/icon-minimize.svg");
 }
 
 .ti-package {
@@ -359,6 +794,10 @@
   mask-image: url("vendor/tabler-icons/icon-run.svg");
 }
 
+.ti-search {
+  mask-image: url("vendor/tabler-icons/icon-search.svg");
+}
+
 .ti-settings {
   mask-image: url("vendor/tabler-icons/icon-settings.svg");
 }
@@ -367,8 +806,16 @@
   mask-image: url("vendor/tabler-icons/icon-shield-lock.svg");
 }
 
+.ti-subtask {
+  mask-image: url("vendor/tabler-icons/icon-subtask.svg");
+}
+
 .ti-tags {
   mask-image: url("vendor/tabler-icons/icon-tags.svg");
+}
+
+.ti-tool {
+  mask-image: url("vendor/tabler-icons/icon-tool.svg");
 }
 
 .ti-upload {
@@ -381,6 +828,10 @@
 
 .ti-users {
   mask-image: url("vendor/tabler-icons/icon-users.svg");
+}
+
+.ti-x {
+  mask-image: url("vendor/tabler-icons/icon-x.svg");
 }
 
 /* ---- Tabler data: icon overrides ------------------------------------------------------

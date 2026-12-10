@@ -19,7 +19,7 @@ use planner_domain::entities::{
 use planner_domain::enums::Role;
 use planner_domain::ids::{BoardColumnId, BoardId, TagId, UserId, WorkItemId};
 use planner_domain::time::{UtcDate, UtcDateTime, UtcDateTimeMs};
-use planner_domain::values::{Color, LongText, Name200, TagValue};
+use planner_domain::values::{Color, LongText, Name200, TagValue, WipLimit};
 
 /// Appends a `Values` change of `field` when `before` and `after` differ.
 fn value<T: PartialEq>(
@@ -443,6 +443,17 @@ pub fn card_order(column: BoardColumnId) -> Vec<AuditChange> {
     vec![AuditChange::card_order(column)]
 }
 
+/// The WIP limit of the tag column defined by `tag`, from `before` to `after`, an absent value
+/// standing for no limit (FR-KBN-039).
+#[must_use]
+pub fn wip_limit(
+    tag: TagId,
+    before: Option<WipLimit>,
+    after: Option<WipLimit>,
+) -> Vec<AuditChange> {
+    vec![AuditChange::wip_limit(tag, before, after)]
+}
+
 #[cfg(test)]
 mod tests {
     //! Each `changes_of` compares every field of its entity, and no other: one variant per
@@ -666,6 +677,7 @@ mod tests {
                         BoardColumnId::new(10 + *t),
                         TagId::new(*t),
                         u8::try_from(i).expect("position"),
+                        None,
                     )
                 }),
                 BoardColumnId::new(2),

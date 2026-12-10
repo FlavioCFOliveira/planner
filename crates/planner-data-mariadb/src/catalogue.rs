@@ -40,7 +40,7 @@ pub const CENTRAL_SCHEMA_VERSION: u16 = 3;
 
 /// The project schema version this binary expects (D23): the number of the last migration of
 /// [`PROJECT_CATALOGUE`].
-pub const PROJECT_SCHEMA_VERSION: u16 = 3;
+pub const PROJECT_SCHEMA_VERSION: u16 = 4;
 
 /// Placeholder of the project name in project-catalogue templates.
 pub const PROJECT_PLACEHOLDER: &str = "{project}";
@@ -580,6 +580,30 @@ pub static PROJECT_CATALOGUE: &[CatalogueMigration] = &[
         name: "work_item_assignee",
         app_version: "0.1.1",
         steps: PROJECT_MIGRATION_3,
+    },
+    CatalogueMigration {
+        number: 4,
+        name: "board_wip_limit",
+        app_version: "0.1.1",
+        steps: PROJECT_MIGRATION_4,
+    },
+];
+
+/// Migration 4 of the project catalogue, `board_wip_limit` (database-schema.md Project
+/// migration 4, D33): the optional WIP limit of a tag column (FR-KBN-036) and its CHECK. Two
+/// atomic `ALTER TABLE`: the column carries `IF NOT EXISTS` and the constraint its guard, so a
+/// re-run is a no-op (D20). No GRANT step: the runtime account's table-level grant on
+/// `board_columns` covers the new column. Provisioning replays it after migration 3.
+const PROJECT_MIGRATION_4: &[Step] = &[
+    ddl(
+        r"ALTER TABLE `planner_{project}`.`board_columns` ADD COLUMN IF NOT EXISTS wip_limit SMALLINT UNSIGNED NULL AFTER position",
+    ),
+    Step::Ddl {
+        statement: r"ALTER TABLE `planner_{project}`.`board_columns` ADD CONSTRAINT ck_board_columns_wip CHECK (wip_limit IS NULL OR (kind = 'tag' AND wip_limit >= 1))",
+        guard: Some(DdlGuard::ConstraintAbsent {
+            table: "board_columns",
+            constraint: "ck_board_columns_wip",
+        }),
     },
 ];
 

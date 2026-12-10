@@ -1,7 +1,8 @@
 {#- Consent page of the CLI login (FR-AUTH-032; security.md, Consent): its own minimal shell
     like the error page (web-api.md, WEBSITE routes of the login), Tabler sign-in card, dark
     colour mode only (architecture.md A15, A16). The form posts every request parameter back as
-    hidden fields, with `csrf_token` and `decision` (one button each). -#}
+    hidden fields, with `csrf_token` and `decision` (one button each). The refusing button is
+    the page's Cancel action, labelled `Cancel`, and still sends `decision=deny` (FR-PLT-022). -#}
 <!DOCTYPE html>
 <html lang="en" data-bs-theme="dark">
 <head>
@@ -46,7 +47,7 @@
 <div class="form-footer">
 <div class="btn-list">
 <button type="submit" name="decision" value="approve" class="btn btn-primary">Authorise</button>
-<button type="submit" name="decision" value="deny" class="btn">Refuse</button>
+<button type="submit" name="decision" value="deny" class="btn">Cancel</button>
 </div>
 </div>
 </form>

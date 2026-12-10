@@ -12,11 +12,11 @@ use planner_data::migrator::{
 use planner_data::page::{LockMode, Order, PageRequest};
 use planner_data::photo_store::{IPhotoStore, PhotoFileName};
 use planner_data::provisioner::IProjectProvisioner;
+use planner_data::query::{Condition, WorkItemQuery};
 use planner_data::repositories::{
-    BoardCardFilter, IAuthCodeRepository, IBlockingRepository, IBoardCardRepository,
-    IProjectRoleRepository, IRefreshCredentialRepository, ITokenRepository, IUserRepository,
-    IWorkItemRepository, IWorkItemTagRepository, ProjectFilter, UserFilter, WorkItemFilter,
-    WorkItemState,
+    IAuthCodeRepository, IBlockingRepository, IBoardCardRepository, IProjectRoleRepository,
+    IRefreshCredentialRepository, ITokenRepository, IUserRepository, IWorkItemRepository,
+    IWorkItemTagRepository, ProjectFilter, UserFilter,
 };
 use planner_data::source::IDataSource;
 use planner_domain::entities::{
@@ -613,12 +613,12 @@ async fn work_item_parent_rules_of_the_schema() {
         .expect("child");
     stored.close(UtcDateTimeMs::now()).expect("close");
     assert!(items.update(None, &project, &stored).await.expect("update"));
-    let open = WorkItemFilter {
-        state: Some(WorkItemState::Open),
-        ..WorkItemFilter::default()
+    let open = WorkItemQuery {
+        conditions: vec![Condition::Open],
+        search: None,
     };
     let listed = items
-        .list(None, &project, &open, &page(None, 10, Order::Asc))
+        .list_view(None, &project, &open, &page(None, 10, Order::Asc))
         .await
         .expect("list");
     assert_eq!(
@@ -786,7 +786,7 @@ async fn boards_are_read_with_columns_and_cards_paged() {
         .renumber(None, &project, open, &[wiids[2], wiids[0], wiids[1]])
         .await
         .expect("renumber");
-    let filter = BoardCardFilter::default();
+    let filter = WorkItemQuery::default();
     let first = cards
         .page_after(None, &project, open, &filter, None, 2)
         .await

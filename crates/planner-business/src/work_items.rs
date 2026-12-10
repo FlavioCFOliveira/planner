@@ -7,14 +7,15 @@ use std::sync::Arc;
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    NewWorkItemInput, ResultPage, WorkItemDetail, WorkItemListInput, WorkItemPatch, WorkItemView,
+    FilterMode, FilterView, NewWorkItemInput, WorkItemDetail, WorkItemListInput, WorkItemListView,
+    WorkItemPatch, WorkItemView,
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorExtension, FieldCode};
 use planner_business_contracts::services::work_items::IWorkItemService;
 use planner_data::backend::IDataBackend;
 use planner_data::error::DataError;
 use planner_data::page::LockMode;
-use planner_data::repositories::{BlockingFilter, CommentFilter, WorkItemFilter, WorkItemState};
+use planner_data::repositories::{BlockingFilter, CommentFilter, WorkItemFilter};
 use planner_data::source::IDataSource;
 use planner_domain::entities::{
     Blocking, BlockingKey, Board, EntityError, NewWorkItem, ParentRef, Release, Sprint, WorkItem,
@@ -31,6 +32,7 @@ use crate::internal::calls;
 use crate::internal::changes::{self, WorkItemChanges};
 use crate::internal::clock::IClock;
 use crate::internal::closing;
+use crate::internal::filter;
 use crate::internal::input::{Fields, page_request, project_path};
 use crate::internal::permission::{EffectivePermission, Need};
 use crate::internal::plumbing::project::{
@@ -283,6 +285,9 @@ struct NewItem {
     sprint: Option<SprintId>,
     release: Option<ReleaseId>,
     assignee: Option<u32>,
+    /// The tag ids to apply, each once, in ascending id (FR-WI-039; L3 locks them in that
+    /// order).
+    tags: Vec<u32>,
 }
 
 impl NewItem {
@@ -320,6 +325,13 @@ impl NewItem {
                 sprint: input.sprint.map(SprintId::new),
                 release: input.release.map(ReleaseId::new),
                 assignee: input.assignee,
+                tags: {
+                    // A tag named more than once is applied once (FR-WI-039).
+                    let mut tags = input.tags.clone();
+                    tags.sort_unstable();
+                    tags.dedup();
+                    tags
+                },
             }),
             _ => Err(internal("Work Item input accepted without a value")),
         }
@@ -451,43 +463,6 @@ where
 /// refusal of the foreign key, `REFERENCE_NOT_FOUND`.
 fn parent_id(id: u32) -> Result<WorkItemId, BusinessError> {
     WorkItemId::new(id).map_err(|_| reference_not_found("The parent Work Item does not exist."))
-}
-
-/// The kind, title and state filters of a Work Item list (web-api.md Work Item list filters):
-/// each `kind` a Work Item literal, a value given twice counting once (FR-VIEW-030); `title`
-/// trimmed of `White_Space`, empty meaning absent (FR-VIEW-031, FR-PLT-006); `state` `open` or
-/// `closed` (FR-VIEW-032). Every refused value in one `VALIDATION_FAILED`, a refused `kind`
-/// naming its value.
-/// The parsed kind, title and state filters of a Work Item list.
-type ListFilters = (Vec<WorkItemKind>, Option<String>, Option<WorkItemState>);
-
-fn list_filters(input: &WorkItemListInput) -> Result<ListFilters, BusinessError> {
-    let mut fields = Fields::new();
-    let mut kinds = Vec::new();
-    for raw in &input.kinds {
-        match WorkItemKind::from_db_str(raw) {
-            Some(kind) if !kinds.contains(&kind) => kinds.push(kind),
-            Some(_) => {}
-            None => fields.refuse_value("kind", FieldCode::Malformed, "FR-VIEW-030", raw),
-        }
-    }
-    let title = input
-        .title
-        .as_deref()
-        .map(str::trim)
-        .filter(|t| !t.is_empty())
-        .map(str::to_owned);
-    let state = match input.state.as_deref() {
-        None => None,
-        Some("open") => Some(WorkItemState::Open),
-        Some("closed") => Some(WorkItemState::Closed),
-        Some(_) => {
-            fields.refuse("state", FieldCode::Malformed, "FR-VIEW-032");
-            None
-        }
-    };
-    fields.finish()?;
-    Ok((kinds, title, state))
 }
 
 /// The `blocked_by` and `blocks` sets of `wiid` among `links` (FR-WI-009).
@@ -632,50 +607,31 @@ where
         })
     }
 
-    /// The Work Items of the project with their assignees, filtered by Sprint, Release, parent,
-    /// kind, title, state and assignee, every given filter applying (FR-VIEW-002, FR-VIEW-006,
-    /// FR-VIEW-028…034, FR-WI-015). A parent id beyond the id range names no Work Item: an
-    /// empty page. An assignee id of no user is `NOT_FOUND`, FR-VIEW-034, after the permission
-    /// check.
+    /// The Work Items of the project with their assignees, under the filter, every token and
+    /// the free text applying, and the filter as applied (FR-VIEW-002, FR-VIEW-035…046,
+    /// FR-WI-015; business-outputs.md Work Item filter): the read permission check, then the
+    /// filter's refusal steps 1–6 (mode `Request`, view `List`), then one page.
     pub(crate) async fn list(
         &self,
         caller: &Caller,
         project: &str,
         input: &WorkItemListInput,
-    ) -> Result<ResultPage<WorkItemView, WorkItemId>, BusinessError> {
+    ) -> Result<WorkItemListView, BusinessError> {
         let request = page_request(&input.page, |after| WorkItemId::new(after).ok())?;
-        let (kinds, title, state) = list_filters(input)?;
         let grant = self.deps.check_read(caller, project, Need::Read).await?;
+        let parsed = filter::parse(&input.filter, FilterView::List, FilterMode::Request)?;
         let central = &*self.deps.central;
-        let (assignee_filter, no_assignee) =
-            assignee::filter::<B, R>(None, central, input.assignee)
+        let repositories = &*self.deps.project;
+        let name = grant.project.name();
+        let resolved =
+            filter::resolve::<B, R, P>(None, (central, repositories), name, caller.user(), parsed)
                 .await
                 .map_err(from_op)?;
-        let parent = match input.parent.map(WorkItemId::new) {
-            None => None,
-            Some(Ok(parent)) => Some(parent),
-            Some(Err(_)) => {
-                return Ok(ResultPage {
-                    items: Vec::new(),
-                    next: None,
-                });
-            }
-        };
-        let filter = WorkItemFilter {
-            sprint: input.sprint.map(SprintId::new),
-            release: input.release.map(ReleaseId::new),
-            parent,
-            kinds,
-            title,
-            state,
-            assignee: assignee_filter,
-            no_assignee,
-        };
-        let page = work_items::list::<B, P::WorkItems>(
-            self.deps.project.work_items(),
+        let page = calls::list_view::<B, P::WorkItems>(
+            repositories.work_items(),
             None,
-            grant.project.name(),
-            &filter,
+            name,
+            &resolved.query,
             &request,
         )
         .await
@@ -687,10 +643,13 @@ where
         )
         .await
         .map_err(from_op)?;
-        Ok(result_page(page, |item| WorkItemView {
-            assignee: assignee::lookup(&refs, item.assignee()),
-            item,
-        }))
+        Ok(WorkItemListView {
+            page: result_page(page, |item| WorkItemView {
+                assignee: assignee::lookup(&refs, item.assignee()),
+                item,
+            }),
+            filter: resolved.applied,
+        })
     }
 
     /// One Work Item with its tags, blocking links and flags.
@@ -715,7 +674,9 @@ where
     /// target Sprint and Release (`SPR_ASSIGNMENT_FROZEN`, `REL_ASSIGNMENT_FROZEN`), then S on
     /// the parent (`CLS_PARENT_CLOSED`, FR-CLS-002), whose kind gives the `ParentRef` (DM7);
     /// the kind rules of `NewWorkItem::new` (`WI_PARENT_NOT_ALLOWED`, `SPR_KIND_NOT_ALLOWED`,
-    /// `REL_KIND_NOT_ALLOWED`); the insert; its cards (FR-KBN-021); `create` `workitem`.
+    /// `REL_KIND_NOT_ALLOWED`); S on each tag given, ascending, a missing one refusing the
+    /// whole creation (FR-WI-039); the insert and its tags; its cards (FR-KBN-021); `create`
+    /// `workitem`, with no `changes`.
     pub(crate) async fn create(
         &self,
         caller: &Caller,
@@ -1228,6 +1189,87 @@ enum StateChange {
     Reopen,
 }
 
+/// The parent of a creation, locked S (L3): `REFERENCE_NOT_FOUND` when it does not exist,
+/// `CLS_PARENT_CLOSED` when it is closed (FR-CLS-002); its kind gives the `ParentRef` (DM7).
+async fn lock_new_parent<B, P>(
+    tx: &mut B::Tx<'_>,
+    repositories: &P,
+    name: &ProjectName,
+    parent: WorkItemId,
+) -> Result<ParentRef, OpError>
+where
+    B: IDataBackend,
+    P: IProjectRepositories<B>,
+{
+    let row = work_items::get_locked::<B, P::WorkItems>(
+        repositories.work_items(),
+        tx,
+        name,
+        &parent,
+        LockMode::Shared,
+    )
+    .await?
+    .ok_or_else(|| reference_not_found("The parent Work Item does not exist."))?;
+    if row.closeddt().is_some() {
+        return Err(closing::parent_closed(row.id).into());
+    }
+    Ok(ParentRef {
+        id: row.id,
+        kind: row.kind(),
+    })
+}
+
+/// The tags of a creation (FR-WI-039; data-integrity-and-concurrency.md, Rule enforcement): S
+/// on each named `tags` row, in the ascending order of `ids` (L3: Work Item rows, then `tags`);
+/// a tag id of no tag, beyond the `tags` id range included, refuses the creation with
+/// `NOT_FOUND`, requirement FR-WI-039, naming every such id in `missing_tags`, and the runner
+/// rolls it back.
+async fn lock_tags_to_apply<B, P>(
+    tx: &mut B::Tx<'_>,
+    repositories: &P,
+    name: &ProjectName,
+    ids: &[u32],
+) -> Result<Vec<TagId>, OpError>
+where
+    B: IDataBackend,
+    P: IProjectRepositories<B>,
+{
+    let mut applied = Vec::with_capacity(ids.len());
+    let mut missing = Vec::new();
+    for raw in ids {
+        let found = match u16::try_from(*raw) {
+            Ok(id) => tags::get_locked::<B, P::Tags>(
+                repositories.tags(),
+                &mut *tx,
+                name,
+                &TagId::new(id),
+                LockMode::Shared,
+            )
+            .await?
+            .map(|tag| tag.id),
+            Err(_) => None,
+        };
+        match found {
+            Some(tag) => applied.push(tag),
+            None => missing.push(*raw),
+        }
+    }
+    if missing.is_empty() {
+        return Ok(applied);
+    }
+    let ids = missing
+        .iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(", ");
+    Err(
+        not_found(&format!("No tag of this project has the id {ids}."))
+            .with_requirement("FR-WI-039")
+            .with_extension(ErrorExtension::MissingTags(missing))
+            .into(),
+    )
+}
+
 /// The transaction of [`WorkItemService::create`].
 async fn create_in_tx<B, C, R, P>(
     tx: &mut B::Tx<'_>,
@@ -1289,25 +1331,10 @@ where
     }
     let parent_ref = match parent {
         None => None,
-        Some(parent) => {
-            let row = work_items::get_locked::<B, P::WorkItems>(
-                repositories.work_items(),
-                &mut *tx,
-                name,
-                &parent,
-                LockMode::Shared,
-            )
-            .await?
-            .ok_or_else(|| reference_not_found("The parent Work Item does not exist."))?;
-            if row.closeddt().is_some() {
-                return Err(closing::parent_closed(row.id).into());
-            }
-            Some(ParentRef {
-                id: row.id,
-                kind: row.kind(),
-            })
-        }
+        Some(parent) => Some(lock_new_parent::<B, P>(&mut *tx, repositories, name, parent).await?),
     };
+    // FR-WI-039: the tags, after the Work Item rows (L3).
+    let applied = lock_tags_to_apply::<B, P>(&mut *tx, repositories, name, &new.tags).await?;
     let entity = NewWorkItem::new(
         new.kind,
         new.title.clone(),
@@ -1338,6 +1365,16 @@ where
         entity.release(),
         entity.assignee(),
     );
+    for tag in applied {
+        work_item_tags::create::<B, P::WorkItemTags>(
+            repositories.work_item_tags(),
+            &mut *tx,
+            name,
+            &WorkItemTag::new(id, tag),
+        )
+        .await?;
+    }
+    // The cards of every column whose tag the Work Item has, else `open` (FR-KBN-021).
     repositories
         .cards()
         .sync_work_item::<B>(&mut *tx, name, &boards, &item)
@@ -1764,7 +1801,7 @@ where
         caller: &Caller,
         project: &str,
         input: &WorkItemListInput,
-    ) -> Result<ResultPage<WorkItemView, WorkItemId>, BusinessError> {
+    ) -> Result<WorkItemListView, BusinessError> {
         self.list(caller, project, input).await
     }
 

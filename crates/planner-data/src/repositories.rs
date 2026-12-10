@@ -34,6 +34,7 @@ use crate::capabilities::{
 };
 use crate::error::DataError;
 use crate::page::{LockMode, Page, PageRequest};
+use crate::query::WorkItemQuery;
 
 // =============================================================================================
 // Central database `planner`
@@ -487,9 +488,10 @@ pub trait IReleaseRepository<B: IDataBackend>:
 
 // --- work_items ------------------------------------------------------------------------------
 
-/// Conditions of a `work_items` list (web-api.md Resource map, Work Item list filters;
-/// FR-VIEW-006, FR-VIEW-028…033), combined by AND. `parent` alone selects every child, open
-/// and closed, for `list_locked` in Work Item deletion.
+/// Conditions of a `work_items` list, combined by AND: the conditions of the rule checks
+/// (layered-architecture.md Repository catalogue). `parent` alone selects every child, open and
+/// closed, for `list_locked` in Work Item deletion. The view filter of the Work Item list is the
+/// [`WorkItemQuery`] of [`IWorkItemRepository::list_view`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WorkItemFilter {
     /// Only Work Items assigned to this Sprint.
@@ -498,27 +500,18 @@ pub struct WorkItemFilter {
     pub release: Option<ReleaseId>,
     /// Only children of this Work Item.
     pub parent: Option<WorkItemId>,
-    /// Only Work Items of one of these kinds; empty drops the condition (FR-VIEW-030).
-    pub kinds: Vec<WorkItemKind>,
-    /// Only Work Items whose title contains this text, ignoring letter case but not diacritics
-    /// (FR-VIEW-031). The business layer trims it and never passes an empty text.
-    pub title: Option<String>,
-    /// Only open or only closed Work Items (FR-VIEW-032).
-    pub state: Option<WorkItemState>,
-    /// Only Work Items assigned to this user (FR-VIEW-034; `ix_work_items_assignee`).
-    pub assignee: Option<UserId>,
-    /// Only Work Items with no assignee (FR-VIEW-034). The business layer never sets it with
-    /// `assignee`.
-    pub no_assignee: bool,
 }
 
-/// The state filter of a Work Item list (FR-VIEW-032).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum WorkItemState {
-    /// `closeddt` NULL.
-    Open,
-    /// `closeddt` set.
-    Closed,
+/// The children of one Work Item, as [`IWorkItemRepository::child_progress`] counts them
+/// (FR-KBN-040): a fact row (R4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChildProgress {
+    /// The parent Work Item.
+    pub parent: WorkItemId,
+    /// The number of its children, at least 1.
+    pub total: u32,
+    /// The number of those children that are closed.
+    pub closed: u32,
 }
 
 /// One row of the Work Item outline, the only read of the Work Item tree
@@ -595,6 +588,29 @@ pub trait IWorkItemRepository<B: IDataBackend>:
         project: &ProjectName,
     ) -> impl Future<Output = Result<Vec<WorkItemOutline>, DataError>> + Send;
 
+    /// A keyset page of the Work Items matching `query`, in id order (`page.order`), at most
+    /// `page.limit` after `page.after`; `next` is the id of the last item of a full page (the
+    /// filtered Work Item list, layered-architecture.md Work Item query; FR-VIEW-002,
+    /// FR-VIEW-035…046). Refuses `limit` = 0, an empty list in a condition and an id beyond its
+    /// column (LA19).
+    fn list_view(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        project: &ProjectName,
+        query: &WorkItemQuery,
+        page: &PageRequest<WorkItemId>,
+    ) -> impl Future<Output = Result<Page<WorkItem, WorkItemId>, DataError>> + Send;
+
+    /// For each Work Item of `parents` that has at least one child, its children's total and
+    /// closed count, in ascending parent id: one `GROUP BY parent_id` statement through
+    /// `ix_work_items_parent` (FR-KBN-040). A Work Item without children is absent. Plain read.
+    fn child_progress(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        project: &ProjectName,
+        parents: &[WorkItemId],
+    ) -> impl Future<Output = Result<Vec<ChildProgress>, DataError>> + Send;
+
     /// The distinct users assigned to at least one Work Item of the project, in ascending id,
     /// through `ix_work_items_assignee` (FR-VIEW-034; the WEBSITE assignee filter options).
     fn list_assignees(
@@ -664,6 +680,17 @@ pub trait IBlockingRepository<B: IDataBackend>:
         to: WorkItemId,
         mode: LockMode,
     ) -> impl Future<Output = Result<bool, DataError>> + Send;
+
+    /// For each Work Item of `blocked` that at least one open Issue blocks, the number of open
+    /// Issues blocking it, in ascending id: one `GROUP BY blocked_id` statement through
+    /// `ix_blockings_blocked` (FR-KBN-040, FR-WI-009). A Work Item no open Issue blocks is
+    /// absent. Plain read.
+    fn open_blocker_counts(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        project: &ProjectName,
+        blocked: &[WorkItemId],
+    ) -> impl Future<Output = Result<Vec<(WorkItemId, u32)>, DataError>> + Send;
 }
 
 // --- tags ------------------------------------------------------------------------------------
@@ -855,22 +882,14 @@ pub trait IBoardColumnRepository<B: IDataBackend>:
 
 // --- board_cards -----------------------------------------------------------------------------
 
-/// Conditions of a `board_cards` list or card page.
+/// Conditions of a `board_cards` list. The filter of a card page is the [`WorkItemQuery`] of
+/// [`IBoardCardRepository::page_after`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BoardCardFilter {
     /// Only cards of this column.
     pub column: Option<BoardColumnId>,
     /// Only cards of this Work Item.
     pub wiid: Option<WorkItemId>,
-    /// Only cards of Work Items assigned to this Sprint (web-api.md Board column pages).
-    pub sprint: Option<SprintId>,
-    /// Only cards of Work Items assigned to this Release (web-api.md Board column pages).
-    pub release: Option<ReleaseId>,
-    /// Only cards of Work Items assigned to this user (FR-KBN-032).
-    pub assignee: Option<UserId>,
-    /// Only cards of Work Items with no assignee (FR-KBN-032). The business layer never sets it
-    /// with `assignee`.
-    pub no_assignee: bool,
 }
 
 /// Repository of `planner_<project>`.`board_cards` (R C U D). `create` takes the card itself
@@ -918,21 +937,34 @@ pub trait IBoardCardRepository<B: IDataBackend>:
         wiids: &[WorkItemId],
     ) -> impl Future<Output = Result<(), DataError>> + Send;
 
-    /// At most `limit` cards of `column` matching `filter`, after the card of `after`, in
-    /// `(position, work_item_id)` order (`ix_board_cards_order`; web-api.md Board column pages),
-    /// each with its Work Item: `board_cards` joined with `work_items` in one statement, the
-    /// cursor card included (business-outputs.md Board read, card page read). `next` is the
-    /// Work Item of the last card of a full page. Returns [`DataError::NotFound`] when the card
-    /// of `after` is not in the column. Refuses `limit` = 0 (LA19).
+    /// At most `limit` cards of `column` whose Work Item matches `query`, after the card of
+    /// `after`, in `(position, work_item_id)` order (`ix_board_cards_order`; web-api.md Board
+    /// column pages), each with its Work Item: `board_cards` joined with `work_items` in one
+    /// statement, the cursor card included and looked up without the query
+    /// (business-outputs.md Board read, card page read; FR-KBN-034). `next` is the Work Item of
+    /// the last card of a full page. Returns [`DataError::NotFound`] when the card of `after`
+    /// is not in the column. Refuses `limit` = 0 and an invalid query (LA19).
     fn page_after(
         &self,
         tx: Option<&mut B::Tx<'_>>,
         project: &ProjectName,
         column: BoardColumnId,
-        filter: &BoardCardFilter,
+        query: &WorkItemQuery,
         after: Option<WorkItemId>,
         limit: u16,
     ) -> impl Future<Output = Result<Page<(BoardCard, WorkItem), WorkItemId>, DataError>> + Send;
+
+    /// The number of cards of each of `columns`, under `query` when given (the cards whose Work
+    /// Item matches it), in ascending column id, a column without such cards absent: one
+    /// `GROUP BY column_id` statement (FR-KBN-035, FR-KBN-037). Plain read. Refuses an invalid
+    /// query (LA19).
+    fn count_by_column(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        project: &ProjectName,
+        columns: &[BoardColumnId],
+        query: Option<&WorkItemQuery>,
+    ) -> impl Future<Output = Result<Vec<(BoardColumnId, u32)>, DataError>> + Send;
 
     /// The columns among `columns` that hold a card of `wiid`, by a locking read of the
     /// Work Item's `board_cards` rows (`ix_board_cards_work_item`) with `mode`, in ascending

@@ -1072,7 +1072,8 @@ mod local {
             (
                 &["wi", "list", "--project", "p", "--no-assignee"],
                 "GET /api/v1/projects/p/workitems?",
-                "no_assignee=true",
+                // `--no-assignee` sends the canonical `assignee=None` (FR-VIEW-046, C24).
+                "assignee=None",
             ),
             (
                 &["board", "show", "--project", "p", "3", "--assignee", "12"],
@@ -1091,7 +1092,8 @@ mod local {
                     "--no-assignee",
                 ],
                 "GET /api/v1/projects/p/boards/3/columns/4/cards?",
-                "no_assignee=true",
+                // `--no-assignee` sends the canonical `assignee=None` (FR-VIEW-046, C24).
+                "assignee=None",
             ),
         ];
         for (i, (args, start, query)) in cases.iter().enumerate() {

@@ -28,7 +28,7 @@ mod support;
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    AssigneeInput, CardPageInput, FilterInput, MemberPatch, NewBoardInput, NewReleaseInput,
+    BoardReadInput, CardPageInput, FilterInput, MemberPatch, NewBoardInput, NewReleaseInput,
     NewSprintInput, NewTagInput, NewWorkItemInput, PageInput, ReleaseInput, UserRef,
     WorkItemDetail, WorkItemListInput, WorkItemPatch,
 };
@@ -162,6 +162,21 @@ fn assert_ineligible<T: std::fmt::Debug>(result: Result<T, BusinessError>, user:
     );
 }
 
+/// Asserts `NOT_FOUND`, FR-VIEW-045, naming the `assignee` filter value `user`.
+#[track_caller]
+fn assert_no_filter_user<T: std::fmt::Debug>(result: Result<T, BusinessError>, user: u32) {
+    let error = assert_code(result, Code::NotFound);
+    assert_eq!(error.requirement(), Some("FR-VIEW-045"), "{error}");
+    assert_eq!(
+        error.extension(),
+        Some(&ErrorExtension::FilterValue {
+            field: "assignee",
+            value: user.to_string(),
+        }),
+        "{error}"
+    );
+}
+
 /// Asserts `NOT_FOUND` with `requirement`, naming `user` (`user_id`; "No user has user id …").
 #[track_caller]
 fn assert_no_user<T: std::fmt::Debug>(
@@ -233,6 +248,32 @@ fn page_ids(body: &Value) -> Vec<u32> {
         .collect()
 }
 
+/// The assignee token of a filter (web-api.md W21): one user id, or no assignee.
+#[derive(Debug, Clone, Copy)]
+enum AssigneeInput {
+    User(u32),
+    Unassigned,
+}
+
+/// `filter` with the token `assignee` `=` `assignee` appended, when given.
+fn with_assignee(mut filter: FilterInput, assignee: Option<AssigneeInput>) -> FilterInput {
+    if let Some(assignee) = assignee {
+        let value = match assignee {
+            AssigneeInput::User(id) => id.to_string(),
+            AssigneeInput::Unassigned => "None".to_owned(),
+        };
+        filter.pairs.push(("assignee".to_owned(), value));
+    }
+    filter
+}
+
+/// The filter of the one pair `key=value`.
+fn pair(key: &str, value: &str) -> FilterInput {
+    FilterInput {
+        pairs: vec![(key.to_owned(), value.to_owned())],
+    }
+}
+
 /// A Work Item of `kind` created by the member with `assignee`; its id.
 async fn wi_assigned(env: &Env, kind: &str, assignee: Option<u32>) -> u32 {
     let input = NewWorkItemInput {
@@ -256,10 +297,13 @@ async fn list(
         .list_work_items(
             &env.viewer.caller,
             PROJECT,
-            &WorkItemListInput { assignee, ..input },
+            &WorkItemListInput {
+                filter: with_assignee(input.filter, assignee),
+                ..input
+            },
         )
         .await
-        .map(|page| page.items.iter().map(|w| w.item.id.get()).collect())
+        .map(|view| view.page.items.iter().map(|w| w.item.id.get()).collect())
 }
 
 /// Every Work Item id of the project, read by the member.
@@ -320,10 +364,12 @@ async fn board_read(
             &env.viewer.caller,
             PROJECT,
             board,
-            &FilterInput {
-                sprint,
-                release: None,
-                assignee,
+            &BoardReadInput {
+                filter: with_assignee(
+                    sprint.map_or_else(FilterInput::default, |s| pair("sprint", &s.to_string())),
+                    assignee,
+                ),
+                recent: Vec::new(),
             },
         )
         .await
@@ -454,6 +500,7 @@ async fn fr_wi_027_028_034_036_037_assign_reassign_unassign_and_audit() {
         .await
         .expect("list");
     let item = page
+        .page
         .items
         .iter()
         .find(|v| v.item.id.get() == wi)
@@ -720,7 +767,12 @@ async fn fr_wi_033_034_037_assignee_kept_after_role_loss_and_deactivation() {
     let view = env
         .services()
         .boards()
-        .get_board(&env.viewer.caller, PROJECT, board, &FilterInput::default())
+        .get_board(
+            &env.viewer.caller,
+            PROJECT,
+            board,
+            &BoardReadInput::default(),
+        )
         .await
         .expect("board read");
     let page = env
@@ -733,6 +785,7 @@ async fn fr_wi_033_034_037_assignee_kept_after_role_loss_and_deactivation() {
         let want = Some(user_ref(user, display));
         assert_eq!(env.get(wi).await.assignee, want, "item page of #{wi}");
         let listed = page
+            .page
             .items
             .iter()
             .find(|v| v.item.id.get() == wi)
@@ -1048,15 +1101,17 @@ async fn w20_fr_cli_018_019_020_assignee_email_forms_over_http() {
 // The assignee filter of the list and the boards
 // ---------------------------------------------------------------------------------------------
 
-/// FR-VIEW-033, FR-VIEW-034, FR-KBN-032, FR-KBN-033: the list, the board read and a card page
-/// filtered by a user (a former member included, by id and by `email`), by "no assignee", and
+/// FR-VIEW-037…040, FR-VIEW-045, FR-VIEW-046, FR-KBN-034, FR-KBN-040 (superseding FR-VIEW-033,
+/// FR-VIEW-034, FR-KBN-032, FR-KBN-033, deprecated 2026-12-10): the list, the board read and a
+/// card page filtered by a user (a former member included, by id and by `email`), by "no assignee", and
 /// combined with `sprint` and `state` (AND), with pagination over the filtered rows; every
 /// column, `open` and `closed` included, is filtered and each card carries its assignee. An id
-/// of no user is 404 FR-VIEW-034 naming `user_id`; `assignee` with `no_assignee=true`,
-/// `no_assignee=yes` and a repeated `assignee` are 400 `INVALID_REQUEST`; an empty `assignee`
-/// 400 `MALFORMED`; the Gantt read refuses `assignee` as an unknown parameter.
+/// of no user is 404 FR-VIEW-045 naming `filter_value`; `assignee` with `no_assignee=true`,
+/// `no_assignee=yes` and a repeated `assignee` are 400 `VALIDATION_FAILED` (`SINGLE_VALUE`,
+/// `MALFORMED`); an empty `assignee` 400 `MALFORMED`; the Gantt read refuses `assignee` as an
+/// unknown parameter.
 #[tokio::test(flavor = "multi_thread")]
-async fn fr_view_033_034_fr_kbn_032_033_assignee_filters() {
+async fn fr_view_039_045_046_fr_kbn_034_assignee_filters() {
     let env = Env::start().await;
     let former = env
         .server
@@ -1151,7 +1206,7 @@ async fn fr_view_033_034_fr_kbn_032_033_assignee_filters() {
         [w4]
     );
     let open_only = || WorkItemListInput {
-        state: Some("open".to_owned()),
+        filter: pair("state", "open"),
         ..WorkItemListInput::default()
     };
     assert_eq!(
@@ -1159,7 +1214,7 @@ async fn fr_view_033_034_fr_kbn_032_033_assignee_filters() {
         [w1, w6]
     );
     let in_sprint = || WorkItemListInput {
-        sprint: Some(s),
+        filter: pair("sprint", &s.to_string()),
         ..WorkItemListInput::default()
     };
     assert_eq!(
@@ -1180,26 +1235,26 @@ async fn fr_view_033_034_fr_kbn_032_033_assignee_filters() {
             &env.viewer.caller,
             PROJECT,
             &WorkItemListInput {
-                assignee: user(member),
+                filter: with_assignee(FilterInput::default(), user(member)),
                 page: PageInput {
                     after: None,
                     limit: Some(2),
                     order: None,
                 },
-                ..WorkItemListInput::default()
             },
         )
         .await
         .expect("first page");
     assert_eq!(
         first
+            .page
             .items
             .iter()
             .map(|v| v.item.id.get())
             .collect::<Vec<_>>(),
         [w1, w2]
     );
-    let after = first.next.expect("a next page").get();
+    let after = first.page.next.expect("a next page").get();
     let second = env
         .services()
         .work_items()
@@ -1207,28 +1262,28 @@ async fn fr_view_033_034_fr_kbn_032_033_assignee_filters() {
             &env.viewer.caller,
             PROJECT,
             &WorkItemListInput {
-                assignee: user(member),
+                filter: with_assignee(FilterInput::default(), user(member)),
                 page: PageInput {
                     after: Some(after),
                     limit: Some(2),
                     order: None,
                 },
-                ..WorkItemListInput::default()
             },
         )
         .await
         .expect("second page");
     assert_eq!(
         second
+            .page
             .items
             .iter()
             .map(|v| v.item.id.get())
             .collect::<Vec<_>>(),
         [w6]
     );
-    assert_eq!(second.next, None);
-    assert_no_user(list(&env, user(35), none()).await, 35, "FR-VIEW-034");
-    assert_no_user(list(&env, user(0), none()).await, 0, "FR-VIEW-034");
+    assert_eq!(second.page.next, None);
+    assert_no_filter_user(list(&env, user(35), none()).await, 35);
+    assert_no_filter_user(list(&env, user(0), none()).await, 0);
 
     // The board read (FR-KBN-032): every column filtered; each card carries its assignee
     // (FR-KBN-033).
@@ -1267,7 +1322,7 @@ async fn fr_view_033_034_fr_kbn_032_033_assignee_filters() {
         .await
         .expect("member and sprint");
     assert_eq!(columns(&view), [vec![w1], vec![], vec![]]);
-    assert_no_user(read(user(35), None).await, 35, "FR-VIEW-034");
+    assert_no_filter_user(read(user(35), None).await, 35);
 
     // A card page under the filter, with pagination over the filtered cards.
     let page = |after| {
@@ -1275,10 +1330,9 @@ async fn fr_view_033_034_fr_kbn_032_033_assignee_filters() {
             &env,
             (board, open),
             CardPageInput {
-                assignee: Some(AssigneeInput::User(former)),
+                filter: with_assignee(FilterInput::default(), Some(AssigneeInput::User(former))),
                 after,
                 limit: Some(1),
-                ..CardPageInput::default()
             },
         )
     };
@@ -1305,7 +1359,7 @@ async fn fr_view_033_034_fr_kbn_032_033_assignee_filters() {
         &env,
         (board, closed),
         CardPageInput {
-            assignee: Some(AssigneeInput::User(member)),
+            filter: with_assignee(FilterInput::default(), Some(AssigneeInput::User(member))),
             ..CardPageInput::default()
         },
     )
@@ -1319,18 +1373,17 @@ async fn fr_view_033_034_fr_kbn_032_033_assignee_filters() {
             .collect::<Vec<_>>(),
         [w2]
     );
-    assert_no_user(
+    assert_no_filter_user(
         card_page(
             &env,
             (board, open),
             CardPageInput {
-                assignee: Some(AssigneeInput::User(35)),
+                filter: with_assignee(FilterInput::default(), Some(AssigneeInput::User(35))),
                 ..CardPageInput::default()
             },
         )
         .await,
         35,
-        "FR-VIEW-034",
     );
 
     // Over HTTP (W20): id, e-mail, no_assignee, and the refusals.
@@ -1360,27 +1413,54 @@ async fn fr_view_033_034_fr_kbn_032_033_assignee_filters() {
         (404, Some("NOT_FOUND")),
         "{body}"
     );
-    assert_eq!(body["requirement"], "FR-VIEW-034", "{body}");
-    assert_eq!(body["user_id"], 35, "{body}");
+    assert_eq!(body["requirement"], "FR-VIEW-045", "{body}");
+    assert_eq!(
+        body["filter_value"],
+        json!({"field": "assignee", "value": "35"}),
+        "{body}"
+    );
     let (status, body) = get(api("workitems?assignee=nobody%40example.com")).await;
     assert_eq!(
         (status, body["requirement"].as_str()),
         (404, Some("FR-CLI-019")),
         "{body}"
     );
-    for query in [
-        format!("assignee={member}&no_assignee=true"),
-        "no_assignee=yes".to_owned(),
-        format!("assignee={member}&assignee={owner}"),
-        "assignee=4294967296".to_owned(),
+    // W21 (web-api.md Work Item filter, Refusals, Deprecated aliases): field errors of the
+    // business layer, no longer `INVALID_REQUEST`; digits beyond 32 bits designate no user.
+    for (query, field, code) in [
+        (
+            format!("assignee={member}&no_assignee=true"),
+            "assignee",
+            "SINGLE_VALUE",
+        ),
+        ("no_assignee=yes".to_owned(), "no_assignee", "MALFORMED"),
+        (
+            format!("assignee={member}&assignee={owner}"),
+            "assignee",
+            "SINGLE_VALUE",
+        ),
     ] {
         let (status, body) = get(api(&format!("workitems?{query}"))).await;
         assert_eq!(
             (status, body["code"].as_str()),
-            (400, Some("INVALID_REQUEST")),
+            (400, Some("VALIDATION_FAILED")),
+            "{query}: {body}"
+        );
+        assert_eq!(
+            (
+                body["errors"][0]["field"].as_str(),
+                body["errors"][0]["code"].as_str()
+            ),
+            (Some(field), Some(code)),
             "{query}: {body}"
         );
     }
+    let (status, body) = get(api("workitems?assignee=4294967296")).await;
+    assert_eq!(
+        (status, body["requirement"].as_str()),
+        (404, Some("FR-VIEW-045")),
+        "{body}"
+    );
     let (status, body) = get(api("workitems?assignee=")).await;
     assert_eq!(
         (status, body["code"].as_str()),
@@ -1423,10 +1503,10 @@ async fn fr_view_033_034_fr_kbn_032_033_assignee_filters() {
     let (status, body) = get(api(&format!("boards/{board}?assignee=35"))).await;
     assert_eq!(
         (status, body["requirement"].as_str()),
-        (404, Some("FR-VIEW-034")),
+        (404, Some("FR-VIEW-045")),
         "{body}"
     );
-    assert_eq!(body["user_id"], 35, "{body}");
+    assert_eq!(body["filter_value"]["value"], "35", "{body}");
     let (status, body) = get(api(&format!(
         "boards/{board}/columns/{open}/cards?assignee={member}&limit=1"
     )))
@@ -1436,8 +1516,16 @@ async fn fr_view_033_034_fr_kbn_032_033_assignee_filters() {
         format!("boards/{board}?assignee={member}&no_assignee=true"),
         format!("boards/{board}?no_assignee=yes"),
         format!("boards/{board}/columns/{open}/cards?assignee={member}&no_assignee=true"),
-        format!("gantt?assignee={member}"),
     ] {
+        let (status, body) = get(api(&path)).await;
+        assert_eq!(
+            (status, body["code"].as_str()),
+            (400, Some("VALIDATION_FAILED")),
+            "{path}: {body}"
+        );
+    }
+    // The Gantt read takes no filter (W21): `assignee` is an unknown parameter.
+    for path in [format!("gantt?assignee={member}")] {
         let (status, body) = get(api(&path)).await;
         assert_eq!(
             (status, body["code"].as_str()),

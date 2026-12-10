@@ -1,6 +1,6 @@
 //! The data-layer reads of rmp #206 / #207 on the real storage (testing.md Integration tests):
-//! the Work Item list filters `kinds`, `title`, `state` (FR-VIEW-028…033) with the collation
-//! cases of TOQ-053 / TOQ-054; the locking reads of association sets (L8); the joined card page
+//! the Work Item query's kind, search and state conditions (FR-VIEW-037, FR-VIEW-041,
+//! FR-VIEW-042) with the collation cases of TOQ-053 / TOQ-054; the locking reads of association sets (L8); the joined card page
 //! and tag reads (business-outputs.md Board read); the inferred-source read (FR-KBN-029).
 
 #![allow(
@@ -12,9 +12,9 @@ mod support_repo;
 
 use planner_data::capabilities::{ICreateRepository, IReadRepository, IUpdateRepository};
 use planner_data::page::{LockMode, Order, PageRequest};
+use planner_data::query::{Condition, Search, WorkItemQuery};
 use planner_data::repositories::{
-    BoardCardFilter, IBlockingRepository, IBoardCardRepository, IWorkItemRepository,
-    IWorkItemTagRepository, WorkItemFilter, WorkItemState,
+    IBlockingRepository, IBoardCardRepository, IWorkItemRepository, IWorkItemTagRepository,
 };
 use planner_data_mariadb::repositories::project::{
     BlockingRepository, BoardCardRepository, BoardColumnRepository, BoardRepository,
@@ -28,18 +28,17 @@ use support_repo::{
     Env, create_sprint, create_tag, create_work_item, create_work_item_with, dt_ms, new_work_item,
 };
 
-/// The ids of the Work Items `filter` keeps, through `list` (one page) and `list_all`, which
-/// must agree.
+/// The ids of the Work Items `query` keeps, through `list_view` (one page).
 async fn kept(
     repo: &WorkItemRepository,
     project: &planner_domain::values::ProjectName,
-    filter: WorkItemFilter,
+    query: WorkItemQuery,
 ) -> Vec<u32> {
     let page = repo
-        .list(
+        .list_view(
             None,
             project,
-            &filter,
+            &query,
             &PageRequest {
                 after: None,
                 limit: 200,
@@ -48,16 +47,20 @@ async fn kept(
         )
         .await
         .expect("list");
-    let all = repo.list_all(None, project, &filter).await.expect("all");
-    let ids: Vec<u32> = page.items.iter().map(|w| w.id.get()).collect();
-    assert_eq!(ids, all.iter().map(|w| w.id.get()).collect::<Vec<_>>());
-    ids
+    page.items.iter().map(|w| w.id.get()).collect()
 }
 
-fn title(text: &str) -> WorkItemFilter {
-    WorkItemFilter {
-        title: Some(text.to_owned()),
-        ..WorkItemFilter::default()
+fn title(text: &str) -> WorkItemQuery {
+    WorkItemQuery {
+        conditions: Vec::new(),
+        search: Some(Search::Title(text.to_owned())),
+    }
+}
+
+fn only(conditions: Vec<Condition>) -> WorkItemQuery {
+    WorkItemQuery {
+        conditions,
+        search: None,
     }
 }
 
@@ -134,10 +137,7 @@ async fn fr_view_030_032_033_kinds_state_and_their_combination() {
         .expect("close");
     assert!(repo.update(None, &p, &closed).await.expect("update"));
 
-    let kinds = |kinds: Vec<WorkItemKind>| WorkItemFilter {
-        kinds,
-        ..WorkItemFilter::default()
-    };
+    let kinds = |kinds: Vec<WorkItemKind>| only(vec![Condition::KindIn(kinds)]);
     assert_eq!(
         kept(
             &repo,
@@ -151,16 +151,12 @@ async fn fr_view_030_032_033_kinds_state_and_their_combination() {
         kept(&repo, &p, kinds(vec![WorkItemKind::Feature])).await,
         [feature.get()]
     );
-    let state = |state| WorkItemFilter {
-        state: Some(state),
-        ..WorkItemFilter::default()
-    };
     assert_eq!(
-        kept(&repo, &p, state(WorkItemState::Closed)).await,
+        kept(&repo, &p, only(vec![Condition::Closed])).await,
         [t8.get()]
     );
     assert!(
-        !kept(&repo, &p, state(WorkItemState::Open))
+        !kept(&repo, &p, only(vec![Condition::Open]))
             .await
             .contains(&t8.get())
     );
@@ -169,12 +165,13 @@ async fn fr_view_030_032_033_kinds_state_and_their_combination() {
         kept(
             &repo,
             &p,
-            WorkItemFilter {
-                sprint: Some(s1),
-                kinds: vec![WorkItemKind::Task],
-                title: Some("reset".to_owned()),
-                state: Some(WorkItemState::Open),
-                ..WorkItemFilter::default()
+            WorkItemQuery {
+                conditions: vec![
+                    Condition::SprintIs(s1),
+                    Condition::KindIn(vec![WorkItemKind::Task]),
+                    Condition::Open,
+                ],
+                search: Some(Search::Title("reset".to_owned())),
             }
         )
         .await,
@@ -182,7 +179,7 @@ async fn fr_view_030_032_033_kinds_state_and_their_combination() {
     );
     // Pagination runs over the filtered rows, by id.
     let first = repo
-        .list(
+        .list_view(
             None,
             &p,
             &title("reset"),
@@ -199,7 +196,7 @@ async fn fr_view_030_032_033_kinds_state_and_their_combination() {
         [t7, t8]
     );
     let rest = repo
-        .list(
+        .list_view(
             None,
             &p,
             &title("reset"),
@@ -342,7 +339,7 @@ async fn card_page_joins_work_items_and_a_cursor_at_the_end_gives_an_empty_page(
     }
     let (open, closed) = (column_ids[0], column_ids[1]);
     cards.append(None, &p, open, 1, &w).await.expect("append");
-    let all = BoardCardFilter::default();
+    let all = WorkItemQuery::default();
     let first = cards
         .page_after(None, &p, open, &all, None, 3)
         .await

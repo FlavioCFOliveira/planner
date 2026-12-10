@@ -18,6 +18,7 @@ use planner_domain::ids::{
     WorkItemId,
 };
 use planner_domain::time::{UtcDate, UtcDateTime, UtcDateTimeMs};
+use planner_domain::values::WipLimit;
 
 /// An id that is the key of a keyset list: its value as the `next` cursor (web-api.md W3).
 pub trait PageCursor: Copy {
@@ -201,6 +202,8 @@ pub fn board_column(column: &BoardColumnSummary) -> api::BoardColumn {
         id: column.id.get(),
         kind: column.kind.as_db_str().to_owned(),
         tag: column.tag.as_ref().map(tag),
+        wip_limit: column.wip_limit.map(WipLimit::get),
+        wip_exceeded: column.wip_exceeded,
     }
 }
 
@@ -239,11 +242,15 @@ fn board_view_column(column: BoardColumnView) -> api::BoardViewColumn {
         id: column.id.get(),
         kind: column.kind.as_db_str().to_owned(),
         tag: column.tag.as_ref().map(tag),
+        count: column.count,
+        wip_limit: column.wip_limit.map(WipLimit::get),
+        wip_exceeded: column.wip_exceeded,
         cards: page(column.cards, |item| card(&item)),
     }
 }
 
-/// The board read (FR-KBN-004…006, FR-KBN-018); `can_move` is a WEBSITE flag, not returned.
+/// The board read (FR-KBN-004…006, FR-KBN-034, FR-KBN-035, FR-KBN-037); `can_move`, the applied
+/// filter and the switcher are WEBSITE outputs, not returned.
 #[must_use]
 pub fn board_view(view: BoardView) -> api::BoardView {
     api::BoardView {
@@ -359,6 +366,12 @@ pub fn audit_change(change: &AuditChange) -> api::AuditChange {
             board: board.get(),
             before: before.get(),
             after: after.get(),
+        },
+        ChangeDetail::WipLimit { tag, before, after } => api::AuditChange::WipLimit {
+            field,
+            tag: tag.get(),
+            before: before.map(WipLimit::get),
+            after: after.map(WipLimit::get),
         },
     }
 }

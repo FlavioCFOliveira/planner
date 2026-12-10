@@ -210,6 +210,38 @@ const GET_ROUTES: &[(&str, Shape, &str, bool)] = &[
         "Sign-in with the identity provider",
         false,
     ),
+    // rmp #223: the switcher search, `Create list`, create from a column, the drawer panel and
+    // the filter bar suggestions (FR-KBN-042, FR-KBN-044, FR-KBN-048, FR-KBN-054, FR-VIEW-047).
+    (
+        "/projects/demo/boards/switcher?current=1&q=de",
+        Shape::Fragment,
+        "data-board-group",
+        false,
+    ),
+    (
+        "/projects/demo/boards/1/columns/new",
+        Shape::Fragment,
+        "Create list",
+        false,
+    ),
+    (
+        "/projects/demo/boards/1/columns/2/new",
+        Shape::Fragment,
+        "name=\"context\" value=\"board\"",
+        false,
+    ),
+    (
+        "/projects/demo/workitems/10/panel",
+        Shape::Fragment,
+        "Sign-in with the identity provider",
+        false,
+    ),
+    (
+        "/projects/demo/filter-values?view=board",
+        Shape::Fragment,
+        "dropdown-header",
+        false,
+    ),
     (
         "/projects/demo/gantt",
         Shape::Page,
@@ -816,7 +848,8 @@ fn write_routes() -> Vec<Write> {
             Method::DELETE,
             "/projects/demo/boards/1",
             "",
-            Redirect("/projects/demo/boards"),
+            // The list, never the remembered board (FR-KBN-057; web-api.md Write responses).
+            Redirect("/projects/demo/boards?all=1"),
             |s, e| {
                 s.boards().delete_board.push_err(e);
             },
@@ -2380,13 +2413,34 @@ async fn website_form_numbers_that_do_not_parse_are_field_errors() {
             assert_no_operation(&app.services, &what);
         }
     }
-    // Other WEBSITE numbers (query and path values) keep 400 INVALID_REQUEST.
+    // Other WEBSITE numbers (page parameters and path values) keep 400 INVALID_REQUEST.
     let app = App::scripted();
+    let response = app
+        .send(Req::get("/projects/demo/workitems?after=x").session())
+        .await;
+    assert_html(&response, StatusCode::BAD_REQUEST, "query after");
+    assert!(response.text().contains("INVALID_REQUEST"));
+    assert_no_operation(&app.services, "query after");
+    // A filter value is the business layer's to judge (W21; `parent=x` is its MALFORMED,
+    // FR-VIEW-036): passed as given.
+    let app = App::scripted();
+    app.services
+        .work_items()
+        .list_work_items
+        .push_err(BusinessError::validation(
+            "The filter is invalid.",
+            vec![FieldError::new("parent", FieldCode::Malformed, "FR-VIEW-036").with_value("x")],
+        ));
     let response = app
         .send(Req::get("/projects/demo/workitems?parent=x").session())
         .await;
     assert_html(&response, StatusCode::BAD_REQUEST, "query parent");
-    assert!(response.text().contains("INVALID_REQUEST"));
+    assert!(response.text().contains("data-code=\"VALIDATION_FAILED\""));
+    let calls = app.services.work_items().list_work_items.calls();
+    assert_eq!(
+        calls[0].2.filter.pairs,
+        [("parent".to_owned(), "x".to_owned())]
+    );
 }
 
 #[tokio::test]
@@ -2711,6 +2765,11 @@ const NOT_PAGE_ROUTES: &[&str] = &[
     "/projects/{p}/boards/new",
     "/projects/{p}/boards/{id}/edit",
     "/projects/{p}/boards/{id}/columns/{column_id}/cards",
+    "/projects/{p}/boards/switcher",
+    "/projects/{p}/boards/{id}/columns/new",
+    "/projects/{p}/boards/{id}/columns/{column_id}/new",
+    "/projects/{p}/workitems/{id}/panel",
+    "/projects/{p}/filter-values",
     "/users/{id}",
     "/users/{id}/photo",
     "/profile/edit",
@@ -2881,6 +2940,17 @@ async fn uc_prj_001_each_entry_targets_its_page_in_the_chosen_project() {
     ];
     for (path, target, project_page) in cases {
         let app = App::scripted();
+        if path.starts_with("/projects/demo/workitems?") {
+            // The list read applies `sprint=3`, so the address is canonical (FR-VIEW-048).
+            app.services.work_items().list_work_items.push_ok(
+                planner_business_contracts::dto::WorkItemListView {
+                    page: common::World::new(common::Variant::Typical)
+                        .work_items
+                        .clone(),
+                    filter: sprint_filter(3),
+                },
+            );
+        }
         let response = app.send(Req::get(path).session()).await;
         assert_html(&response, StatusCode::OK, path);
         let target_of = |q: &str| Some(target.replace("{q}", q));
@@ -3087,7 +3157,18 @@ async fn fr_prj_015_a_full_project_page_writes_the_remembered_project() {
             !attributes.iter().any(|a| a.starts_with("domain")),
             "{cookie}"
         );
-        assert_eq!(response.headers_all("set-cookie").len(), 1, "{path}");
+        // The board page also writes the remembered-board cookie (FR-KBN-060, SE13).
+        let board_page = path == "/projects/demo/boards/1";
+        assert_eq!(
+            response.headers_all("set-cookie").len(),
+            1 + usize::from(board_page),
+            "{path}"
+        );
+        assert_eq!(
+            response.set_cookie("__Secure-planner_board").is_some(),
+            board_page,
+            "{path}"
+        );
     }
 }
 
@@ -3219,6 +3300,13 @@ async fn fr_auth_032_consent_page_and_the_loopback_redirect() {
             .text()
             .contains("name=\"decision\" value=\"approve\"")
     );
+    // FR-PLT-022: the refusal is the page's Cancel action, labelled `Cancel`.
+    assert!(
+        response
+            .text()
+            .contains(r#"name="decision" value="deny" class="btn">Cancel</button>"#)
+    );
+    assert!(!response.text().contains("Refuse"));
     assert!(!response.text().contains(SWITCHER), "its own minimal shell");
     let calls = app.services.authentication().authorize.calls();
     assert_eq!(
@@ -3403,90 +3491,87 @@ async fn fr_kbn_028_the_website_move_keeps_204() {
 
 // ---------------------------------------------------------------------------------------------
 // Work Item assignee (testing.md, Assignee filter, planner-web; web-api.md WEBSITE routes,
-// Assignee controls; FR-WI-028, FR-WI-030, FR-WI-038, FR-VIEW-034, FR-KBN-032; rmp #217, #221)
+// Assignee controls; FR-WI-028, FR-WI-030, FR-WI-038, FR-VIEW-040, FR-KBN-034; rmp #217, #221)
 // ---------------------------------------------------------------------------------------------
 
-/// FR-VIEW-034, FR-KBN-032: the WEBSITE `assignee` parameter of the list, the board and a card
-/// page: `""` is no filter, `none` the Work Items without assignee, a user id that user's;
-/// anything else (an `email` included: the WEBSITE takes none, FR-IDN-026) is 400
-/// `INVALID_REQUEST` before any operation (P6).
+/// W21 (web-api.md Work Item filter, Keys; FR-VIEW-036, FR-VIEW-040, FR-VIEW-046; superseding
+/// FR-VIEW-034 and FR-KBN-032): the WEBSITE passes every `assignee` value of the list, the
+/// board and a card page to the business layer as given, decoded once, whatever it is (an
+/// alias, digits beyond 32 bits, an `email`, which the WEBSITE never resolves, FR-IDN-026):
+/// the business layer refuses what is invalid (`MALFORMED`, FR-VIEW-036).
 #[tokio::test]
-async fn fr_view_034_fr_kbn_032_the_website_assignee_filter_values() {
-    use planner_business_contracts::dto::AssigneeInput;
-    let cases = [
-        ("", None),
-        ("none", Some(AssigneeInput::Unassigned)),
-        ("7", Some(AssigneeInput::User(7))),
-        ("4294967295", Some(AssigneeInput::User(u32::MAX))),
-    ];
-    for (value, want) in cases {
+async fn w21_the_website_passes_assignee_values_as_given() {
+    for (raw, decoded) in [
+        ("", ""),
+        ("none", "none"),
+        ("None", "None"),
+        ("7", "7"),
+        ("4294967296", "4294967296"),
+        ("x", "x"),
+        ("ana%40example.com", "ana@example.com"),
+        ("-1", "-1"),
+        ("%207", " 7"),
+        ("a+b", "a b"),
+    ] {
+        let want = vec![("assignee".to_owned(), decoded.to_owned())];
         let app = App::scripted();
-        let response = app
-            .send(Req::get(&format!("/projects/demo/workitems?assignee={value}")).session())
-            .await;
-        assert_html(&response, StatusCode::OK, value);
+        let path = format!("/projects/demo/workitems?assignee={raw}");
+        let response = app.send(Req::get(&path).session().htmx()).await;
+        assert_html(&response, StatusCode::OK, &path);
         assert_eq!(
             app.services.work_items().list_work_items.calls()[0]
                 .2
-                .assignee,
+                .filter
+                .pairs,
             want,
-            "list {value:?}"
+            "{path}"
         );
         let app = App::scripted();
-        let response = app
-            .send(Req::get(&format!("/projects/demo/boards/1?assignee={value}")).session())
-            .await;
-        assert_html(&response, StatusCode::OK, value);
+        let path = format!("/projects/demo/boards/1?assignee={raw}");
+        let response = app.send(Req::get(&path).session().htmx()).await;
+        assert_html(&response, StatusCode::OK, &path);
         assert_eq!(
-            app.services.boards().get_board.calls()[0].3.assignee,
+            app.services.boards().get_board.calls()[0].3.filter.pairs,
             want,
-            "board {value:?}"
+            "{path}"
         );
         let app = App::scripted();
-        let response = app
-            .send(
-                Req::get(&format!(
-                    "/projects/demo/boards/1/columns/2/cards?assignee={value}&after=10"
-                ))
-                .session()
-                .htmx(),
-            )
-            .await;
+        let path = format!("/projects/demo/boards/1/columns/2/cards?assignee={raw}&after=10");
+        let response = app.send(Req::get(&path).session().htmx()).await;
         assert_eq!(
             response.status,
             StatusCode::OK,
-            "{value}: {}",
+            "{path}: {}",
             response.text()
         );
         assert_eq!(
-            app.services.boards().column_cards.calls()[0].4.assignee,
+            app.services.boards().column_cards.calls()[0].4.filter.pairs,
             want,
-            "card page {value:?}"
+            "{path}"
+        );
+        assert!(
+            app.services.access().resolve_user_email.calls().is_empty(),
+            "{path}: the WEBSITE resolves no e-mail"
         );
     }
-    // Absent: no filter.
+    // The business layer's refusal of a WEBSITE e-mail is shown as a field error, not
+    // redirected.
     let app = App::scripted();
-    app.send(Req::get("/projects/demo/workitems").session())
+    app.services
+        .work_items()
+        .list_work_items
+        .push_err(BusinessError::validation(
+            "The filter is invalid.",
+            vec![
+                FieldError::new("assignee", FieldCode::Malformed, "FR-VIEW-036")
+                    .with_value("ana@example.com"),
+            ],
+        ));
+    let response = app
+        .send(Req::get("/projects/demo/workitems?assignee=ana%40example.com").session())
         .await;
-    assert_eq!(
-        app.services.work_items().list_work_items.calls()[0]
-            .2
-            .assignee,
-        None
-    );
-    for bad in ["x", "ana%40example.com", "-1", "4294967296", "None", "%207"] {
-        for path in [
-            format!("/projects/demo/workitems?assignee={bad}"),
-            format!("/projects/demo/boards/1?assignee={bad}"),
-            format!("/projects/demo/boards/1/columns/2/cards?assignee={bad}"),
-        ] {
-            let app = App::scripted();
-            let response = app.send(Req::get(&path).session()).await;
-            assert_html(&response, StatusCode::BAD_REQUEST, &path);
-            assert!(response.text().contains("INVALID_REQUEST"), "{path}");
-            assert_no_operation(&app.services, &path);
-        }
-    }
+    assert_html(&response, StatusCode::BAD_REQUEST, "e-mail");
+    assert!(response.text().contains("data-code=\"VALIDATION_FAILED\""));
 }
 
 /// The `assignee` member the business layer receives for a WEBSITE Work Item `PATCH` `body`.
@@ -3690,4 +3775,777 @@ async fn fr_wi_028_029_the_assign_route_renders_the_assignee_form() {
         response.text()
     );
     assert!(!response.text().contains("wi-assign-assignee"));
+}
+
+// ---------------------------------------------------------------------------------------------
+// The board page of rmp #223 (testing.md: Work Item filter, Board switcher and remembered board,
+// Column counts and WIP limits, Reorder to an end, Creation with tags; web-api.md Work Item
+// filter, WEBSITE routes; security.md SE13)
+// ---------------------------------------------------------------------------------------------
+
+/// The filter `sprint` `=` Sprint `id`, as applied.
+fn sprint_filter(id: u16) -> planner_business_contracts::dto::AppliedFilter {
+    use planner_business_contracts::dto::{
+        AppliedFilter, FilterField, FilterOp, FilterValue, SprintOption,
+    };
+    AppliedFilter {
+        tokens: vec![common::token(
+            FilterField::Sprint,
+            FilterOp::Is,
+            vec![FilterValue::Sprint(SprintOption {
+                id: planner_domain::ids::SprintId::new(id),
+                name: common::name200(&format!("Sprint {id}")),
+            })],
+        )],
+        search: None,
+    }
+}
+
+/// The filter `assignee` `=` `None`, `sprint` `=` 3 and the free text `search`, as applied.
+fn none_sprint_search(search: Option<&str>) -> planner_business_contracts::dto::AppliedFilter {
+    use planner_business_contracts::dto::{FilterField, FilterOp, FilterValue, SpecialValue};
+    let mut filter = sprint_filter(3);
+    filter.tokens.insert(
+        0,
+        common::token(
+            FilterField::Assignee,
+            FilterOp::Is,
+            vec![FilterValue::Special(SpecialValue::None)],
+        ),
+    );
+    filter.search = search.map(str::to_owned);
+    filter
+}
+
+/// The typical board read, with `filter` as applied.
+fn board_with(
+    filter: planner_business_contracts::dto::AppliedFilter,
+) -> planner_business_contracts::dto::BoardView {
+    planner_business_contracts::dto::BoardView {
+        filter,
+        ..common::World::new(common::Variant::Typical).board_view
+    }
+}
+
+/// The typical list read, with `filter` as applied.
+fn list_with(
+    filter: planner_business_contracts::dto::AppliedFilter,
+) -> planner_business_contracts::dto::WorkItemListView {
+    planner_business_contracts::dto::WorkItemListView {
+        page: common::World::new(common::Variant::Typical).work_items,
+        filter,
+    }
+}
+
+/// FR-VIEW-048 (web-api.md Work Item filter, WEBSITE canonical redirect): a full-page `GET` of
+/// the list or a board whose query string is not byte-identical to the canonical form of the
+/// filter applied (field order, an alias, a `+`, encoded brackets) is answered 303 to the
+/// canonical address, without the remembered-board cookie; the canonical address is 200; an
+/// htmx request is never redirected; an invalid filter is refused, not redirected.
+#[tokio::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one case per row of the canonical redirect rule"
+)]
+async fn fr_view_048_a_non_canonical_full_page_is_redirected_to_the_canonical_address() {
+    let canonical = "assignee=None&sprint=3&search=a%20b";
+    for query in [
+        "sprint=3&assignee=None&search=a%20b",
+        "assignee=none&sprint=3&search=a%20b",
+        "no_assignee=true&sprint=3&search=a+b",
+        "assignee=None&sprint=3&search=a+b",
+    ] {
+        for (base, board) in [
+            ("/projects/demo/workitems", false),
+            ("/projects/demo/boards/1", true),
+        ] {
+            let app = App::scripted();
+            let applied = none_sprint_search(Some("a b"));
+            if board {
+                app.services.boards().get_board.push_ok(board_with(applied));
+            } else {
+                app.services
+                    .work_items()
+                    .list_work_items
+                    .push_ok(list_with(applied));
+            }
+            let what = format!("{base}?{query}");
+            let response = app.send(Req::get(&what).session()).await;
+            assert_eq!(response.status, StatusCode::SEE_OTHER, "{what}");
+            assert_eq!(
+                response.header("location"),
+                Some(format!("{base}?{canonical}").as_str()),
+                "{what}"
+            );
+            assert_eq!(
+                response.set_cookie("__Secure-planner_board"),
+                None,
+                "{what}"
+            );
+            // The `+` reached the business layer as a space; the alias as given.
+            let pairs = if board {
+                app.services.boards().get_board.calls()[0]
+                    .3
+                    .filter
+                    .pairs
+                    .clone()
+            } else {
+                app.services.work_items().list_work_items.calls()[0]
+                    .2
+                    .filter
+                    .pairs
+                    .clone()
+            };
+            assert!(
+                pairs.contains(&("search".to_owned(), "a b".to_owned())),
+                "{what}: {pairs:?}"
+            );
+            // The same request from htmx: no redirect.
+            let app = App::scripted();
+            let applied = none_sprint_search(Some("a b"));
+            if board {
+                app.services.boards().get_board.push_ok(board_with(applied));
+            } else {
+                app.services
+                    .work_items()
+                    .list_work_items
+                    .push_ok(list_with(applied));
+            }
+            let response = app.send(Req::get(&what).session().htmx()).await;
+            assert_html(&response, StatusCode::OK, &what);
+        }
+    }
+    // The canonical addresses: 200.
+    let app = App::scripted();
+    app.services
+        .work_items()
+        .list_work_items
+        .push_ok(list_with(none_sprint_search(Some("a b"))));
+    let what = format!("/projects/demo/workitems?{canonical}");
+    let response = app.send(Req::get(&what).session()).await;
+    assert_html(&response, StatusCode::OK, &what);
+    let app = App::scripted();
+    app.services
+        .boards()
+        .get_board
+        .push_ok(board_with(none_sprint_search(Some("a b"))));
+    let what = format!("/projects/demo/boards/1?{canonical}");
+    let response = app.send(Req::get(&what).session()).await;
+    assert_html(&response, StatusCode::OK, &what);
+    // Keys decoded once: `not%5Btag%5D` is `not[tag]`.
+    let app = App::scripted();
+    app.send(
+        Req::get("/projects/demo/workitems?not%5btag%5D=a%3A%3Ab&or%5Bkind%5D=task")
+            .session()
+            .htmx(),
+    )
+    .await;
+    assert_eq!(
+        app.services.work_items().list_work_items.calls()[0]
+            .2
+            .filter
+            .pairs,
+        [
+            ("not[tag]".to_owned(), "a::b".to_owned()),
+            ("or[kind]".to_owned(), "task".to_owned())
+        ]
+    );
+    // An invalid filter: the refusal, no redirect.
+    let app = App::scripted();
+    app.services
+        .boards()
+        .get_board
+        .push_err(BusinessError::validation(
+            "The filter is invalid.",
+            vec![FieldError::new("sprint", FieldCode::Malformed, "FR-VIEW-036").with_value("x")],
+        ));
+    let response = app
+        .send(Req::get("/projects/demo/boards/1?sprint=x").session())
+        .await;
+    assert_html(&response, StatusCode::BAD_REQUEST, "invalid");
+    assert_eq!(response.set_cookie("__Secure-planner_board"), None);
+}
+
+/// The attributes of the remembered-board cookie of project `p` (security.md SE13).
+fn assert_board_cookie_attributes(cookie: &str, p: &str) {
+    let attributes = cookie_attributes(cookie);
+    for attribute in [
+        "secure".to_owned(),
+        "httponly".to_owned(),
+        "samesite=lax".to_owned(),
+        format!("path=/projects/{p}/boards"),
+        "max-age=31536000".to_owned(),
+    ] {
+        assert!(attributes.contains(&attribute), "{attribute}: {cookie}");
+    }
+    assert!(
+        !attributes.iter().any(|a| a.starts_with("domain")),
+        "{cookie}"
+    );
+}
+
+/// FR-KBN-058, FR-KBN-060, FR-KBN-062, FR-KBN-064 (security.md SE13, Written): a 200 full board
+/// page writes `__Secure-planner_board` with the board, its canonical filter encoded again for
+/// the cookie, and the recent list (the incoming board then its `r` ids, the board shown
+/// removed, 3 kept), and hands the `Recent` section to the business layer; a filter over 2,048
+/// bytes is remembered as the board alone; a fragment, a 303, an error, a move and `/api/v1`
+/// write none.
+#[tokio::test]
+#[allow(clippy::too_many_lines, reason = "one case per row of SE13, Written")]
+async fn fr_kbn_060_064_the_board_page_writes_the_remembered_board_cookie() {
+    // No cookie yet, no filter.
+    let app = App::scripted();
+    let response = app
+        .send(Req::get("/projects/demo/boards/1").session())
+        .await;
+    assert_html(&response, StatusCode::OK, "unfiltered");
+    let cookie = response
+        .set_cookie("__Secure-planner_board")
+        .expect("the remembered board");
+    assert_eq!(cookie_value(cookie), "v1.1.");
+    assert_board_cookie_attributes(cookie, "demo");
+    assert_eq!(
+        app.services.boards().get_board.calls()[0].3.recent,
+        Vec::<u16>::new()
+    );
+    // A filter with `.`, `;`, `,`, a space and non-ASCII text, and an incoming cookie whose
+    // board and `r` ids rotate; the request's single Cookie header holds both cookies.
+    let app = App::scripted();
+    let applied = none_sprint_search(Some("v1.2; a,b é"));
+    let query = planner_web::filter::canonical_query(&applied);
+    app.services.boards().get_board.push_ok(board_with(applied));
+    let response = app
+        .send(
+            Req::get(&format!("/projects/demo/boards/1?{query}")).header(
+                "cookie",
+                &format!(
+                    "__Host-planner_session={SESSION}; __Secure-planner_board=v1.2.tag%3Dbug.r=1-3-4"
+                ),
+            ),
+        )
+        .await;
+    assert_html(&response, StatusCode::OK, &query);
+    assert_eq!(
+        app.services.boards().get_board.calls()[0].3.recent,
+        [2, 1, 3, 4],
+        "the Recent section: the remembered board, then `r` (FR-KBN-058)"
+    );
+    let cookie = response
+        .set_cookie("__Secure-planner_board")
+        .expect("the remembered board");
+    let value = cookie_value(cookie);
+    assert!(
+        value.starts_with("v1.1.assignee%3DNone%26sprint%3D3%26search%3D"),
+        "{value}"
+    );
+    assert!(value.ends_with(".r=2-3-4"), "{value}");
+    assert!(
+        value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_~%.=".contains(&b)),
+        "cookie-octets only: {value}"
+    );
+    let parsed = planner_web::http::p8_cookies::parse_board_cookie(value).expect("parses");
+    assert_eq!(parsed.query, query, "the canonical query round-trips");
+    // Over 2,048 bytes: the board alone, never a shortened filter (FR-KBN-064).
+    let app = App::scripted();
+    let long = "x".repeat(2_100);
+    let applied = planner_business_contracts::dto::AppliedFilter {
+        tokens: Vec::new(),
+        search: Some(long.clone()),
+    };
+    app.services.boards().get_board.push_ok(board_with(applied));
+    let response = app
+        .send(Req::get(&format!("/projects/demo/boards/1?search={long}")).session())
+        .await;
+    assert_html(&response, StatusCode::OK, "long");
+    let cookie = response
+        .set_cookie("__Secure-planner_board")
+        .expect("cookie");
+    assert_eq!(cookie_value(cookie), "v1.1.");
+    // An htmx request, an error, a card page, a move and `/api/v1`: no cookie.
+    let app = App::scripted();
+    let response = app
+        .send(Req::get("/projects/demo/boards/1").session().htmx())
+        .await;
+    assert_eq!(response.set_cookie("__Secure-planner_board"), None, "htmx");
+    let app = App::scripted();
+    app.services.boards().get_board.push_err(BusinessError::new(
+        ErrorKind::NotFound,
+        Code::NotFound,
+        "No board.",
+    ));
+    let response = app
+        .send(Req::get("/projects/demo/boards/9").session())
+        .await;
+    assert_eq!(response.status, StatusCode::NOT_FOUND);
+    assert_eq!(response.set_cookie("__Secure-planner_board"), None, "error");
+    let app = App::scripted();
+    let response = app
+        .send(
+            Req::get("/projects/demo/boards/1/columns/1/cards?after=10")
+                .session()
+                .htmx(),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::OK);
+    assert_eq!(
+        response.set_cookie("__Secure-planner_board"),
+        None,
+        "card page"
+    );
+    let app = App::scripted();
+    let response = app
+        .send(
+            Req::new(Method::POST, "/projects/demo/boards/1/moves")
+                .web_write()
+                .form("wiid=10&from=1&to=2"),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::NO_CONTENT);
+    assert_eq!(response.set_cookie("__Secure-planner_board"), None, "move");
+    let app = App::scripted();
+    let response = app
+        .send(Req::get("/api/v1/projects/demo/boards/1").bearer())
+        .await;
+    assert_eq!(response.status, StatusCode::OK);
+    assert_eq!(response.set_cookie("__Secure-planner_board"), None, "api");
+}
+
+/// FR-KBN-057, FR-KBN-061, FR-KBN-063, BR-KBN-007 (security.md SE13, Read for the redirect): a
+/// full-page `GET /projects/{p}/boards` with an empty query string and a remembered board the
+/// business layer accepts answers 303 to that board with the canonical form of the filter it
+/// resolved leniently (stale tokens dropped); `all=1`, `after`, an htmx request, no cookie and
+/// a malformed cookie read nothing and give the list (200); a board the business layer no
+/// longer gives (deleted, or not openable) gives the list.
+#[tokio::test]
+async fn fr_kbn_061_063_the_board_list_redirects_to_the_remembered_board() {
+    use planner_business_contracts::dto::RememberedBoard;
+    let with_cookie = |path: &str, value: &str| {
+        Req::get(path).header(
+            "cookie",
+            &format!("__Host-planner_session={SESSION}; __Secure-planner_board={value}"),
+        )
+    };
+    let app = App::scripted();
+    app.services
+        .boards()
+        .remembered_board
+        .push_ok(Some(RememberedBoard {
+            board: planner_domain::ids::BoardId::new(2),
+            filter: sprint_filter(3),
+        }));
+    let response = app
+        .send(with_cookie(
+            "/projects/demo/boards",
+            "v1.2.sprint%3D3%26sprint%3D99%26release%3D7.r=1",
+        ))
+        .await;
+    assert_eq!(
+        response.status,
+        StatusCode::SEE_OTHER,
+        "{}",
+        response.text()
+    );
+    assert_eq!(
+        response.header("location"),
+        Some("/projects/demo/boards/2?sprint=3")
+    );
+    let calls = app.services.boards().remembered_board.calls();
+    assert_eq!(calls[0].2, 2);
+    assert_eq!(
+        calls[0].3.pairs,
+        [
+            ("sprint".to_owned(), "3".to_owned()),
+            ("sprint".to_owned(), "99".to_owned()),
+            ("release".to_owned(), "7".to_owned())
+        ],
+        "the remembered filter, decoded, for the lenient resolution"
+    );
+    assert_eq!(app.services.boards().list_boards.call_count(), 0);
+    // No redirect: the list page.
+    for (req, what) in [
+        (with_cookie("/projects/demo/boards?all=1", "v1.2."), "all=1"),
+        (
+            with_cookie("/projects/demo/boards?after=1", "v1.2."),
+            "after",
+        ),
+        (with_cookie("/projects/demo/boards", "v1.2.").htmx(), "htmx"),
+        (Req::get("/projects/demo/boards").session(), "no cookie"),
+        (with_cookie("/projects/demo/boards", "v2.2."), "v2"),
+        (
+            with_cookie("/projects/demo/boards", "v1.70000."),
+            "not a u16",
+        ),
+        (
+            with_cookie("/projects/demo/boards", "v1.2.%FF"),
+            "not UTF-8",
+        ),
+    ] {
+        let app = App::scripted();
+        let response = app.send(req).await;
+        assert_html(&response, StatusCode::OK, what);
+        assert!(
+            app.services.boards().remembered_board.calls().is_empty(),
+            "{what}: the cookie is not read"
+        );
+    }
+    // The board no longer exists, or the caller may not open it.
+    let app = App::scripted();
+    app.services.boards().remembered_board.push_ok(None);
+    let response = app
+        .send(with_cookie("/projects/demo/boards", "v1.9."))
+        .await;
+    assert_html(&response, StatusCode::OK, "stale board");
+    assert!(response.is_page());
+    assert_eq!(app.services.boards().list_boards.call_count(), 1);
+}
+
+/// FR-KBN-053…055, FR-KBN-058 (web-api.md WEBSITE routes, `/projects/{p}/boards/switcher`): the
+/// switcher search fragment resolves the filter leniently on the board view, asks the business
+/// layer for the boards matching `q` (the `Recent` section only without a search) and links
+/// each with the canonical filter.
+#[tokio::test]
+async fn fr_kbn_053_055_the_switcher_search_keeps_the_filter() {
+    use planner_business_contracts::dto::{FilterMode, FilterView};
+    let app = App::scripted();
+    app.services
+        .views()
+        .resolve_filter
+        .push_ok(sprint_filter(3));
+    let response = app
+        .send(
+            Req::get("/projects/demo/boards/switcher?current=1&q=Su&sprint=3&sprint=99")
+                .header(
+                    "cookie",
+                    &format!("__Host-planner_session={SESSION}; __Secure-planner_board=v1.2..r=3"),
+                )
+                .htmx(),
+        )
+        .await;
+    assert_html(&response, StatusCode::OK, "switcher");
+    let resolve = app.services.views().resolve_filter.calls();
+    assert_eq!(
+        (resolve[0].2, resolve[0].4),
+        (FilterView::Board, FilterMode::Remembered)
+    );
+    assert_eq!(
+        resolve[0].3.pairs,
+        [
+            ("sprint".to_owned(), "3".to_owned()),
+            ("sprint".to_owned(), "99".to_owned())
+        ]
+    );
+    let switcher = app.services.boards().board_switcher.calls();
+    assert_eq!(
+        (switcher[0].2.clone(), switcher[0].3.as_deref()),
+        (Vec::<u16>::new(), Some("Su")),
+        "no Recent section with a search"
+    );
+    assert!(
+        response
+            .text()
+            .contains(r#"href="/projects/demo/boards/2?sprint=3""#),
+        "{}",
+        response.text()
+    );
+    assert!(response.text().contains(r#"aria-current="true""#));
+    // Without a search: the Recent section from the cookie.
+    let app = App::scripted();
+    app.send(
+        Req::get("/projects/demo/boards/switcher?current=1")
+            .header(
+                "cookie",
+                &format!("__Host-planner_session={SESSION}; __Secure-planner_board=v1.2..r=3"),
+            )
+            .htmx(),
+    )
+    .await;
+    assert_eq!(app.services.boards().board_switcher.calls()[0].2, [2, 3]);
+}
+
+/// FR-VIEW-047 (web-api.md WEBSITE routes, `/projects/{p}/filter-values`): the suggestions
+/// fragment passes the view, the field, the operator and the text to the business layer; a
+/// `view` other than `list` or `board` is 400 `INVALID_REQUEST` with no operation.
+#[tokio::test]
+async fn fr_view_047_the_filter_values_fragment() {
+    use planner_business_contracts::dto::FilterView;
+    let app = App::scripted();
+    let response = app
+        .send(
+            Req::get("/projects/demo/filter-values?view=board&field=assignee&op=not&q=an")
+                .session()
+                .htmx(),
+        )
+        .await;
+    assert_html(&response, StatusCode::OK, "filter-values");
+    let calls = app.services.views().filter_suggestions.calls();
+    assert_eq!(
+        (
+            calls[0].2,
+            calls[0].3.as_deref(),
+            calls[0].4.as_deref(),
+            calls[0].5.as_deref()
+        ),
+        (FilterView::Board, Some("assignee"), Some("not"), Some("an"))
+    );
+    for view in ["", "?view=gantt"] {
+        let app = App::scripted();
+        let what = format!("/projects/demo/filter-values{view}");
+        let response = app.send(Req::get(&what).session().htmx()).await;
+        assert_html(&response, StatusCode::BAD_REQUEST, &what);
+        assert!(response.text().contains("INVALID_REQUEST"), "{what}");
+        assert_no_operation(&app.services, &what);
+    }
+}
+
+/// FR-KBN-044 (web-api.md WEBSITE routes, Write responses, Drawer context): the panel is the
+/// item page's content with every control carrying `drawer=1`; a write from the drawer on a
+/// board page appends the out-of-band card body of the Work Item, read under `search=#<id>`;
+/// the same write elsewhere appends none.
+#[tokio::test]
+async fn fr_kbn_044_the_drawer_panel_and_its_card_updates() {
+    let app = App::scripted();
+    let response = app
+        .send(
+            Req::get("/projects/demo/workitems/10/panel")
+                .session()
+                .htmx(),
+        )
+        .await;
+    assert_html(&response, StatusCode::OK, "panel");
+    assert!(!response.is_page());
+    assert!(
+        response
+            .text()
+            .contains(r#"<input type="hidden" name="drawer" value="1">"#),
+        "{}",
+        response.text()
+    );
+    let oob = r#"hx-swap-oob="outerHTML:.planner-card-body[data-wiid='10']""#;
+    let app = App::scripted();
+    let response = app
+        .send(
+            Req::new(Method::PATCH, "/projects/demo/workitems/10")
+                .web_write()
+                .header(
+                    "hx-current-url",
+                    &format!("{ORIGIN}/projects/demo/boards/1?tag=bug"),
+                )
+                .form("title=T&drawer=1"),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+    assert!(response.text().contains(oob), "{}", response.text());
+    let read = app.services.boards().get_board.calls();
+    assert_eq!(read[0].2, 1);
+    assert_eq!(
+        read[0].3.filter.pairs,
+        [("search".to_owned(), "#10".to_owned())]
+    );
+    for (current, form) in [
+        (format!("{ORIGIN}/projects/demo/boards/1"), "title=T"),
+        (
+            format!("{ORIGIN}/projects/demo/workitems/10"),
+            "title=T&drawer=1",
+        ),
+        (
+            "https://evil.example/projects/demo/boards/1".to_owned(),
+            "title=T&drawer=1",
+        ),
+    ] {
+        let app = App::scripted();
+        let response = app
+            .send(
+                Req::new(Method::PATCH, "/projects/demo/workitems/10")
+                    .web_write()
+                    .header("hx-current-url", &current)
+                    .form(form),
+            )
+            .await;
+        assert_eq!(response.status, StatusCode::OK, "{current}");
+        assert!(!response.text().contains("hx-swap-oob"), "{current} {form}");
+    }
+}
+
+/// FR-KBN-042, FR-WI-039 (web-api.md WEBSITE routes, Board page context): the column create
+/// form posts the column's tag and `context=board`; the creation passes the tags and answers
+/// 200 with `HX-Redirect` to the board as shown (`HX-Current-URL`, same origin, the filter
+/// kept), or to the plain board address otherwise. `closed`, or a column of no board, gives no
+/// form (404).
+#[tokio::test]
+async fn fr_kbn_042_create_from_a_column() {
+    let app = App::scripted();
+    let response = app
+        .send(
+            Req::get("/projects/demo/boards/1/columns/2/new")
+                .session()
+                .htmx(),
+        )
+        .await;
+    assert_html(&response, StatusCode::OK, "column form");
+    let text = response.text();
+    assert!(text.contains(r#"name="context" value="board""#), "{text}");
+    assert!(
+        text.contains(r#"name="tag" value="1""#),
+        "the column's tag: {text}"
+    );
+    let app = App::scripted();
+    let response = app
+        .send(
+            Req::get("/projects/demo/boards/1/columns/1/new")
+                .session()
+                .htmx(),
+        )
+        .await;
+    assert_html(&response, StatusCode::OK, "open form");
+    assert!(!response.text().contains(r#"name="tag""#), "open: no tag");
+    for column in [4, 99] {
+        let app = App::scripted();
+        let what = format!("/projects/demo/boards/1/columns/{column}/new");
+        let response = app.send(Req::get(&what).session().htmx()).await;
+        assert_eq!(response.status, StatusCode::NOT_FOUND, "{what}");
+    }
+    for (current, location) in [
+        (
+            format!("{ORIGIN}/projects/demo/boards/1?tag=bug"),
+            "/projects/demo/boards/1?tag=bug",
+        ),
+        (
+            "https://evil.example/projects/demo/boards/1?tag=bug".to_owned(),
+            "/projects/demo/boards",
+        ),
+    ] {
+        let app = App::scripted();
+        let response = app
+            .send(
+                Req::new(Method::POST, "/projects/demo/workitems")
+                    .web_write()
+                    .header("hx-current-url", &current)
+                    .form("kind=task&title=T&desc=D&tag=1&tag=3&context=board"),
+            )
+            .await;
+        assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+        assert_eq!(response.header("hx-redirect"), Some(location), "{current}");
+        assert_eq!(
+            app.services.work_items().create_work_item.calls()[0].2.tags,
+            [1, 3]
+        );
+    }
+    // A tag that is not a number: a field error, no operation.
+    let app = App::scripted();
+    let response = app
+        .send(
+            Req::new(Method::POST, "/projects/demo/workitems")
+                .web_write()
+                .form("kind=task&title=T&desc=D&tag=x&context=board"),
+        )
+        .await;
+    assert_html(&response, StatusCode::BAD_REQUEST, "tag x");
+    assert_no_operation(&app.services, "tag x");
+}
+
+/// FR-KBN-036, FR-KBN-037 (W22; web-api.md WEBSITE routes): the WIP limit form passes the
+/// value as given, empty clearing it, and answers the column header, read under the filter of
+/// the board shown; `Move to start` / `Move to end` pass `wiid` and `place` (FR-KBN-043); the
+/// column drag (`context=board`, no htmx) is 204 and `Create list` / `Remove list` redirect to
+/// the board as shown (FR-KBN-047…049).
+#[tokio::test]
+async fn fr_kbn_036_043_047_the_column_controls() {
+    for (form, want) in [
+        ("wip_limit=5&context=board", Some(Some("5".to_owned()))),
+        (
+            "wip_limit=%205%20&context=board",
+            Some(Some("5".to_owned())),
+        ),
+        ("wip_limit=&context=board", Some(None)),
+        ("wip_limit=1.5&context=board", Some(Some("1.5".to_owned()))),
+        ("context=board", None),
+    ] {
+        let app = App::scripted();
+        let response = app
+            .send(
+                Req::new(Method::PATCH, "/projects/demo/boards/1/columns/2")
+                    .web_write()
+                    .header(
+                        "hx-current-url",
+                        &format!("{ORIGIN}/projects/demo/boards/1?tag=bug"),
+                    )
+                    .form(form),
+            )
+            .await;
+        assert_eq!(
+            response.status,
+            StatusCode::OK,
+            "{form}: {}",
+            response.text()
+        );
+        assert!(response.text().contains(r#"id="col-2-header""#), "{form}");
+        assert_eq!(
+            app.services.boards().set_wip_limit.calls()[0].4.wip_limit,
+            want,
+            "{form}"
+        );
+        assert_eq!(
+            app.services.boards().get_board.calls()[0].3.filter.pairs,
+            [("tag".to_owned(), "bug".to_owned())],
+            "{form}: the count under the board's filter"
+        );
+    }
+    for (form, wiid, place) in [
+        ("wiid=10&place=start", Some(10), Some("start")),
+        ("wiid=11&place=end", Some(11), Some("end")),
+    ] {
+        let app = App::scripted();
+        let response = app
+            .send(
+                Req::new(Method::PUT, "/projects/demo/boards/1/columns/2/order")
+                    .web_write()
+                    .form(form),
+            )
+            .await;
+        assert_eq!(response.status, StatusCode::NO_CONTENT, "{form}");
+        let call = &app.services.boards().reorder_column.calls()[0].4;
+        assert_eq!((call.wiid, call.place.as_deref()), (wiid, place), "{form}");
+        assert_eq!(call.wiids, Vec::<u32>::new());
+    }
+    // The column drag of `planner.js`: no htmx, 204.
+    let app = App::scripted();
+    let response = app
+        .send(
+            Req::new(Method::PATCH, "/projects/demo/boards/1")
+                .session()
+                .origin()
+                .header("x-csrf-token", CSRF)
+                .form("tag=2&tag=1&context=board"),
+        )
+        .await;
+    assert_eq!(
+        response.status,
+        StatusCode::NO_CONTENT,
+        "{}",
+        response.text()
+    );
+    assert_eq!(
+        app.services.boards().update_board.calls()[0].3.tags,
+        Some(vec![2, 1])
+    );
+    // `Create list` from htmx: back to the board as shown.
+    let app = App::scripted();
+    let response = app
+        .send(
+            Req::new(Method::PATCH, "/projects/demo/boards/1")
+                .web_write()
+                .header(
+                    "hx-current-url",
+                    &format!("{ORIGIN}/projects/demo/boards/1?sprint=3"),
+                )
+                .form("tag=1&tag=2&tag=3&context=board"),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::OK);
+    assert_eq!(
+        response.header("hx-redirect"),
+        Some("/projects/demo/boards/1?sprint=3")
+    );
 }

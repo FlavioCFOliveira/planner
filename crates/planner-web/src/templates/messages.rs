@@ -167,7 +167,27 @@ const FIELD_MESSAGES: &[FieldMessage] = &[
         "releaseddt",
         "The release date is set only by releasing the Release.",
     ),
+    on(
+        "NOT_SETTABLE",
+        "wip_limit",
+        "Only a tag column can have a WIP limit.",
+    ),
+    on("MALFORMED", "wip_limit", WIP_LIMIT),
+    on("OUT_OF_RANGE", "wip_limit", WIP_LIMIT),
+    generic("UNKNOWN_FIELD", "This filter field does not exist here."),
+    generic(
+        "OPERATOR_NOT_ALLOWED",
+        "This filter does not take that operator or value.",
+    ),
+    generic("SINGLE_VALUE", "This filter takes one value only."),
+    generic(
+        "LIMIT_EXCEEDED",
+        "The filter has too many conditions or values.",
+    ),
 ];
+
+/// The message of a refused WIP limit (architecture.md Field messages; FR-KBN-036).
+const WIP_LIMIT: &str = "Enter a whole number from 1 to 65,535.";
 
 /// The message of a field error with `code` on `field` citing `requirement` (A18 lookup
 /// order); [`UNKNOWN_CODE`] when the catalogue has no entry for `code`.
@@ -809,6 +829,10 @@ mod tests {
             FieldCode::NotAPermutation => "Name each tag column of the board exactly once.",
             FieldCode::NotInColumn => "A card named is not in this column.",
             FieldCode::NotSettable => "This value cannot be set here.",
+            FieldCode::UnknownField => "This filter field does not exist here.",
+            FieldCode::OperatorNotAllowed => "This filter does not take that operator or value.",
+            FieldCode::SingleValue => "This filter takes one value only.",
+            FieldCode::LimitExceeded => "The filter has too many conditions or values.",
         }
     }
 

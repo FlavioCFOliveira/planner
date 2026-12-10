@@ -17,6 +17,7 @@ use planner_data::capabilities::{
 };
 use planner_data::error::{DataError, ForeignKeyKind};
 use planner_data::page::{LockMode, Order, PageRequest};
+use planner_data::query::{Condition, WorkItemQuery};
 use planner_data::repositories::{BoardCardFilter, IBoardCardRepository};
 use planner_data_mariadb::repositories::project::{
     BoardCardRepository, BoardColumnRepository, BoardRepository,
@@ -133,12 +134,12 @@ async fn append_max_position_renumber_and_page_after() {
     );
 
     // Pages in (position, work_item_id) order, after a card.
-    let page = |after: Option<WorkItemId>, limit: u16, filter: BoardCardFilter| {
+    let page = |after: Option<WorkItemId>, limit: u16, query: WorkItemQuery| {
         let repo = repo.clone();
         let p = p.clone();
-        async move { repo.page_after(None, &p, open, &filter, after, limit).await }
+        async move { repo.page_after(None, &p, open, &query, after, limit).await }
     };
-    let all = BoardCardFilter::default();
+    let all = WorkItemQuery::default();
     let first = page(None, 2, all.clone()).await.expect("page");
     assert_eq!(
         (wiids(&first.items), first.next),
@@ -157,10 +158,10 @@ async fn append_max_position_renumber_and_page_after() {
         (vec![w[3], w[4]], Some(w[4]))
     );
 
-    // Sprint / release filters; the cursor card is read without the filter.
-    let in_sprint = BoardCardFilter {
-        sprint: Some(sprint),
-        ..BoardCardFilter::default()
+    // Sprint / release conditions; the cursor card is read without the query.
+    let in_sprint = WorkItemQuery {
+        conditions: vec![Condition::SprintIs(sprint)],
+        search: None,
     };
     assert_eq!(
         wiids(&page(None, 10, in_sprint.clone()).await.expect("page").items),
@@ -171,9 +172,9 @@ async fn append_max_position_renumber_and_page_after() {
         [w[4]],
         "after a card outside the filter"
     );
-    let in_release = BoardCardFilter {
-        release: Some(release),
-        ..BoardCardFilter::default()
+    let in_release = WorkItemQuery {
+        conditions: vec![Condition::ReleaseIs(release)],
+        search: None,
     };
     assert_eq!(
         wiids(&page(None, 10, in_release).await.expect("page").items),
@@ -395,7 +396,8 @@ async fn read_create_update_delete_constraints_and_rules() {
             RULE_RANGE,
         );
         assert_invalid(
-            r.page_after(None, &p, open, &all, None, 0).await,
+            r.page_after(None, &p, open, &WorkItemQuery::default(), None, 0)
+                .await,
             "board_cards",
             "limit",
             RULE_LIMIT,
@@ -459,7 +461,7 @@ async fn work_item_ids_above_255_and_large_appends() {
     env.commit(tx).await;
     assert_eq!(max(&env, &repo, &p, open).await, Some(1_500));
     let first = repo
-        .page_after(None, &p, open, &BoardCardFilter::default(), None, 2)
+        .page_after(None, &p, open, &WorkItemQuery::default(), None, 2)
         .await
         .expect("page");
     assert_eq!(wiids(&first.items), [w[1_499], w[1_498]]);

@@ -1,0 +1,25 @@
+---
+source: crates/planner-web/tests/templates.rs
+assertion_line: 62
+expression: "html::normalise(&out)"
+---
+<form novalidate class="card mb-3 column-new" hx-patch="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/boards/65534" hx-swap="none">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<input type="hidden" name="context" value="board">
+<div class="card-header">
+<h2 class="card-title">Create list</h2>
+</div>
+<div class="card-body">
+<span data-board-tags hidden><input type="hidden" name="tag" value="1"><input type="hidden" name="tag" value="2"><input type="hidden" name="tag" value="3"><input type="hidden" name="tag" value="4"><input type="hidden" name="tag" value="5"><input type="hidden" name="tag" value="6"><input type="hidden" name="tag" value="7"><input type="hidden" name="tag" value="8"><input type="hidden" name="tag" value="9"><input type="hidden" name="tag" value="10"><input type="hidden" name="tag" value="11"><input type="hidden" name="tag" value="12"><input type="hidden" name="tag" value="13"><input type="hidden" name="tag" value="14"><input type="hidden" name="tag" value="15"><input type="hidden" name="tag" value="16"><input type="hidden" name="tag" value="17"><input type="hidden" name="tag" value="18"><input type="hidden" name="tag" value="19"><input type="hidden" name="tag" value="20"><input type="hidden" name="tag" value="21"><input type="hidden" name="tag" value="22"><input type="hidden" name="tag" value="23"><input type="hidden" name="tag" value="24"><input type="hidden" name="tag" value="25"><input type="hidden" name="tag" value="26"><input type="hidden" name="tag" value="27"><input type="hidden" name="tag" value="28"><input type="hidden" name="tag" value="29"><input type="hidden" name="tag" value="30"><input type="hidden" name="tag" value="31"><input type="hidden" name="tag" value="32"><input type="hidden" name="tag" value="33"><input type="hidden" name="tag" value="34"><input type="hidden" name="tag" value="35"><input type="hidden" name="tag" value="36"><input type="hidden" name="tag" value="37"><input type="hidden" name="tag" value="38"><input type="hidden" name="tag" value="39"><input type="hidden" name="tag" value="40"><input type="hidden" name="tag" value="41"><input type="hidden" name="tag" value="42"><input type="hidden" name="tag" value="43"><input type="hidden" name="tag" value="44"><input type="hidden" name="tag" value="45"><input type="hidden" name="tag" value="46"><input type="hidden" name="tag" value="47"><input type="hidden" name="tag" value="48"><input type="hidden" name="tag" value="49"><input type="hidden" name="tag" value="50"></span>
+<label class="form-label" for="column-new-tag-65534">Tag of the new list</label>
+<select class="form-select" id="column-new-tag-65534" name="tag" required data-error-for="tags">
+<option value="">Choose a tag</option></select>
+<div class="form-hint">The list is added after the last list of the board.</div>
+</div>
+<div class="card-footer">
+<div class="btn-list justify-content-end">
+<button type="button" class="btn" data-cancel="slot">Cancel</button>
+<button type="submit" class="btn btn-primary">Create list</button>
+</div>
+</div>
+</form>

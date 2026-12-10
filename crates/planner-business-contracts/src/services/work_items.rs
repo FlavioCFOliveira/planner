@@ -4,11 +4,10 @@
 //! functional-spec/closing-rules.md: CRUD, hierarchy, close and reopen,
 //! blocking links, tag application.
 
-use planner_domain::ids::WorkItemId;
-
 use crate::caller::Caller;
 use crate::dto::{
-    NewWorkItemInput, ResultPage, WorkItemDetail, WorkItemListInput, WorkItemPatch, WorkItemView,
+    NewWorkItemInput, WorkItemDetail, WorkItemListInput, WorkItemListView, WorkItemPatch,
+    WorkItemView,
 };
 use crate::error::BusinessError;
 
@@ -16,15 +15,15 @@ use crate::error::BusinessError;
 ///
 /// Reads need `read`; writes need `read+write` (FR-ACC-004, FR-AUTH-008).
 pub trait IWorkItemService: Send + Sync {
-    /// The Work Items of the project with their assignees, filtered by Sprint, Release, parent,
-    /// kind, title, state and assignee (FR-VIEW-002, FR-VIEW-006, FR-VIEW-028…034, FR-WI-015).
+    /// The Work Items of the project with their assignees, under the filter, and the filter as
+    /// applied (FR-VIEW-002, FR-VIEW-035…046, FR-WI-015; business-outputs.md Work Item filter).
     /// `GET /projects/{p}/workitems`.
     fn list_work_items(
         &self,
         caller: &Caller,
         project: &str,
         input: &WorkItemListInput,
-    ) -> impl Future<Output = Result<ResultPage<WorkItemView, WorkItemId>, BusinessError>> + Send;
+    ) -> impl Future<Output = Result<WorkItemListView, BusinessError>> + Send;
 
     /// One Work Item with its tags, blocking links and flags (FR-WI-002, FR-WI-009, FR-WI-017,
     /// FR-TAG-005; LA29). `GET /projects/{p}/workitems/{id}`.
@@ -37,7 +36,8 @@ pub trait IWorkItemService: Send + Sync {
 
     /// Creates a Work Item (FR-WI-002…005, FR-WI-016, FR-WI-025, FR-CLS-002, FR-CLS-003,
     /// FR-SPR-011, FR-SPR-020, FR-REL-007, FR-REL-015, FR-KBN-021), with its optional assignee
-    /// (FR-WI-038). `POST /projects/{p}/workitems`.
+    /// (FR-WI-038) and tags, all in one operation (FR-WI-039, FR-KBN-042).
+    /// `POST /projects/{p}/workitems`.
     fn create_work_item(
         &self,
         caller: &Caller,

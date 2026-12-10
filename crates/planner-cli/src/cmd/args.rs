@@ -8,11 +8,16 @@ use std::fs;
 use std::io::{self, Read};
 use std::path::Path;
 
+use std::collections::BTreeMap;
+
 use clap::{Args, ValueEnum};
 use serde::Serialize;
 
 use crate::client::ApiRequest;
-use crate::cmd::designators::{self, PageLimit, UserArg};
+use crate::cmd::designators::{
+    self, FilterParent, FilterRelease, FilterSprint, FilterTag, FilterUser, PageLimit, TagArg,
+};
+use crate::cmd::wi::Kind;
 use crate::output::{CliError, DetailRewrite, DetailText, ErrorCode};
 
 /// `--project <name>`: the project the command acts in (web-api.md W6).
@@ -79,7 +84,7 @@ impl Order {
     }
 }
 
-/// The Sprint and Release filters of the project views (FR-VIEW-006, FR-KBN-018).
+/// The Sprint and Release filters of the Gantt chart (FR-VIEW-006): ids only.
 #[derive(Debug, Args)]
 pub struct FilterArgs {
     /// Only Work Items of this Sprint id.
@@ -107,37 +112,169 @@ pub const ASSIGNEE_HELP: &str = "The user: user id (digits only; planner member 
                                  users; no match is NOT_FOUND (exit 5), several are \
                                  ACC_USER_AMBIGUOUS with matching_users (exit 6).";
 
-/// The assignee filter of `wi list`, `board show` and `board cards` (FR-VIEW-034, FR-KBN-032;
-/// cli.md, Assignee arguments, C23): `--assignee <USER>` or `--no-assignee`, never both.
+/// The filter options of `wi list`, `board show` and `board cards` but `--state` and
+/// `--search` (FR-CLI-001, FR-VIEW-035…046, FR-KBN-034; cli.md, Filter options, C24): one
+/// repeatable option per filter key, each value sent as one query pair, in the order given.
+/// Options of different keys and the free text combine with AND; `--x` is "is", `--not-x` "is
+/// not one of", `--or-x` "is one of"; a repeated `--tag` means every tag given; at most 20
+/// tokens and 50 values per option; `None` and `Any` only with the plain option and alone.
 #[derive(Debug, Args)]
-pub struct AssigneeFilterArgs {
-    /// Only Work Items assigned to this user, whatever the user's current role or state
-    /// (former members included): user id (digits only; planner member list --project <NAME>
-    /// lists the members with their user ids) or the user's e-mail address, compared ignoring
-    /// letter case among active users; an unknown user id is `NOT_FOUND` with `user_id` (exit 5).
-    #[arg(
-        long,
-        value_name = "USER",
-        value_parser = designators::assignee_user,
-        conflicts_with = "no_assignee"
-    )]
-    pub assignee: Option<UserArg>,
-    /// Only Work Items with no assignee.
-    #[arg(long)]
+pub struct WorkItemFilterArgs {
+    /// Only Work Items assigned to this user, whatever the user's current role or state;
+    /// repeating it is refused (`SINGLE_VALUE`). USER: user id, e-mail address, or None (no
+    /// assignee), Any (an assignee), Me (the user of the token), exact.
+    #[arg(long = "assignee", value_name = "USER", value_parser = designators::filter_user)]
+    pub assignee: Vec<FilterUser>,
+    /// Only Work Items assigned to none of these users (no assignee included); repeatable.
+    /// USER: user id, e-mail address or Me.
+    #[arg(long = "not-assignee", value_name = "USER", value_parser = designators::filter_user)]
+    pub not_assignee: Vec<FilterUser>,
+    /// Only Work Items assigned to one of these users; repeatable. USER: user id, e-mail
+    /// address or Me.
+    #[arg(long = "or-assignee", value_name = "USER", value_parser = designators::filter_user)]
+    pub or_assignee: Vec<FilterUser>,
+    /// Only Work Items with no assignee: the same as --assignee None.
+    #[arg(long, conflicts_with_all = ["assignee", "not_assignee", "or_assignee"])]
     pub no_assignee: bool,
+    /// Only Work Items that have this tag; repeat for every tag given (all of them). TAG: tag id
+    /// or written form (name, or `name::value`), or None (no tag), Any (a tag), exact.
+    #[arg(long = "tag", value_name = "TAG", value_parser = designators::filter_tag)]
+    pub tag: Vec<FilterTag>,
+    /// Only Work Items that have none of these tags; repeatable. TAG: tag id or written form.
+    #[arg(long = "not-tag", value_name = "TAG", value_parser = designators::filter_tag)]
+    pub not_tag: Vec<FilterTag>,
+    /// Only Work Items that have at least one of these tags; repeatable. TAG: tag id or written
+    /// form.
+    #[arg(long = "or-tag", value_name = "TAG", value_parser = designators::filter_tag)]
+    pub or_tag: Vec<FilterTag>,
+    /// Only Work Items of this Sprint. SPRINT: Sprint id, or None (no Sprint), Any (a Sprint),
+    /// Current (the active Sprint), exact.
+    #[arg(long = "sprint", value_name = "SPRINT")]
+    pub sprint: Vec<FilterSprint>,
+    /// Only Work Items not of this Sprint (no Sprint included). SPRINT: Sprint id or Current.
+    #[arg(long = "not-sprint", value_name = "SPRINT")]
+    pub not_sprint: Vec<FilterSprint>,
+    /// Only Work Items of this Release. RELEASE: Release id, or None (no Release), Any (a
+    /// Release), Unreleased, Released, exact.
+    #[arg(long = "release", value_name = "RELEASE")]
+    pub release: Vec<FilterRelease>,
+    /// Only Work Items not of this Release (no Release included). RELEASE: Release id,
+    /// Unreleased or Released.
+    #[arg(long = "not-release", value_name = "RELEASE")]
+    pub not_release: Vec<FilterRelease>,
+    /// Only Work Items of these types (any of them); repeatable.
+    #[arg(long = "kind", value_enum, value_name = "KIND")]
+    pub kind: Vec<Kind>,
+    /// Only Work Items of none of these types; repeatable.
+    #[arg(long = "not-kind", value_enum, value_name = "KIND")]
+    pub not_kind: Vec<Kind>,
+    /// Only Work Items of one of these types; repeatable.
+    #[arg(long = "or-kind", value_enum, value_name = "KIND")]
+    pub or_kind: Vec<Kind>,
+    /// Only the children of this Work Item. PARENT: Work Item id, or None (no parent), Any (a
+    /// parent), exact.
+    #[arg(long = "parent", value_name = "PARENT")]
+    pub parent: Vec<FilterParent>,
+    /// Only Work Items that are not children of this Work Item (no parent included). PARENT:
+    /// Work Item id.
+    #[arg(long = "not-parent", value_name = "PARENT")]
+    pub not_parent: Vec<FilterParent>,
 }
 
-impl AssigneeFilterArgs {
-    /// Adds `assignee` (a user id as is, an e-mail address percent-encoded) or
-    /// `no_assignee=true` to `request` when given.
+impl WorkItemFilterArgs {
+    /// The tag ids among the tag options, to resolve to their written forms (cli.md, Tag
+    /// arguments, Filter direction).
     #[must_use]
-    pub fn apply(&self, request: ApiRequest) -> ApiRequest {
-        let request = request.query_opt("assignee", self.assignee.as_ref().map(UserArg::segment));
-        if self.no_assignee {
-            request.query("no_assignee", "true")
-        } else {
-            request
+    pub fn tag_ids(&self) -> Vec<u16> {
+        let mut ids = Vec::new();
+        for tag in self.tag.iter().chain(&self.not_tag).chain(&self.or_tag) {
+            if let FilterTag::Tag(TagArg::Id(id)) = tag
+                && !ids.contains(id)
+            {
+                ids.push(*id);
+            }
         }
+        ids
+    }
+
+    /// The e-mail addresses among the user options, in the order given.
+    #[must_use]
+    pub fn emails(&self) -> Vec<&str> {
+        self.assignee
+            .iter()
+            .chain(&self.not_assignee)
+            .chain(&self.or_assignee)
+            .filter_map(FilterUser::email)
+            .collect()
+    }
+
+    /// Adds one query pair per value to `request`, key by key (cli.md, Filter options):
+    /// `assignee`, `not[assignee]`, `or[assignee]`, `tag`, `not[tag]`, `or[tag]`, `sprint`,
+    /// `not[sprint]`, `release`, `not[release]`, `kind`, `not[kind]`, `or[kind]`, `parent`,
+    /// `not[parent]`; `--no-assignee` sends `assignee=None`. A tag id is sent as its written
+    /// form, from `written` (the ids resolved).
+    #[must_use]
+    pub fn apply(&self, request: ApiRequest, written: &BTreeMap<u16, String>) -> ApiRequest {
+        let tag_value = |tag: &FilterTag| match tag {
+            FilterTag::Special(special) => special.clone(),
+            FilterTag::Tag(TagArg::Written(text)) => text.clone(),
+            FilterTag::Tag(TagArg::Id(id)) => {
+                written.get(id).cloned().unwrap_or_else(|| id.to_string())
+            }
+        };
+        let mut request = request;
+        let users: [(&'static str, &[FilterUser]); 3] = [
+            ("assignee", &self.assignee),
+            ("not[assignee]", &self.not_assignee),
+            ("or[assignee]", &self.or_assignee),
+        ];
+        for (key, values) in users {
+            for value in values {
+                request = request.query(key, &value.0);
+            }
+        }
+        if self.no_assignee {
+            request = request.query("assignee", "None");
+        }
+        let tags: [(&'static str, &[FilterTag]); 3] = [
+            ("tag", &self.tag),
+            ("not[tag]", &self.not_tag),
+            ("or[tag]", &self.or_tag),
+        ];
+        for (key, values) in tags {
+            for value in values {
+                request = request.query(key, tag_value(value));
+            }
+        }
+        for value in &self.sprint {
+            request = request.query("sprint", &value.0);
+        }
+        for value in &self.not_sprint {
+            request = request.query("not[sprint]", &value.0);
+        }
+        for value in &self.release {
+            request = request.query("release", &value.0);
+        }
+        for value in &self.not_release {
+            request = request.query("not[release]", &value.0);
+        }
+        let kinds: [(&'static str, &[Kind]); 3] = [
+            ("kind", &self.kind),
+            ("not[kind]", &self.not_kind),
+            ("or[kind]", &self.or_kind),
+        ];
+        for (key, values) in kinds {
+            for value in values {
+                request = request.query(key, value.as_str());
+            }
+        }
+        for value in &self.parent {
+            request = request.query("parent", &value.0);
+        }
+        for value in &self.not_parent {
+            request = request.query("not[parent]", &value.0);
+        }
+        request
     }
 }
 

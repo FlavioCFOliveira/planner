@@ -1,0 +1,31 @@
+{%- import "macros.html" as m -%}
+{#- The body of the board drawer (FR-KBN-044; web-api.md WEBSITE routes): the item page's summary,
+    tags and blocking links with their controls, each rendered with `drawer=1`, so a saved
+    change also refreshes the cards of the Work Item (out-of-band card bodies); the children
+    as a link to the filtered list; the comments, loaded by their own request. -#}
+{%- let drawer = true %}
+{%- let wiid = detail.item.id %}
+{% include "fragments/wi_summary.html" %}
+{%- let tags = detail.tags.as_slice() %}
+{% include "fragments/wi_tags.html" %}
+{%- let blocked_by = detail.blocked_by.as_slice() %}
+{%- let blocks = detail.blocks.as_slice() %}
+{%- let can_block = detail.can_block %}
+{% include "fragments/wi_blocks.html" %}
+<p class="mb-3"><a href="/projects/{{ project.name.as_str() }}/workitems?parent={{ wiid.get() }}">{% call m::icon("subtask", "me-1") %}{% endcall %}Children of #{{ wiid.get() }}</a> · <a href="/projects/{{ project.name.as_str() }}/workitems/{{ wiid.get() }}">Open the item page</a></p>
+<section class="card mb-3 comments" id="comments">
+<div class="card-header">
+<h2 class="card-title">Comments</h2>
+{%- if project.can_write %}
+<div class="card-actions">
+<button type="button" class="btn btn-sm btn-primary" hx-get="/projects/{{ project.name.as_str() }}/workitems/{{ wiid.get() }}/comments/new" hx-target="#comment-form-slot" hx-swap="innerHTML">{% call m::icon("message-plus", "") %}{% endcall %}New comment</button>
+</div>
+{%- endif %}
+</div>
+<ol class="list-group list-group-flush comments" id="comment-list" hx-get="/projects/{{ project.name.as_str() }}/workitems/{{ wiid.get() }}/comments" hx-trigger="load" hx-swap="innerHTML">
+<li class="list-group-item text-secondary">Loading comments…</li>
+</ol>
+{%- if project.can_write %}
+<div class="card-body" id="comment-form-slot" data-form-slot></div>
+{%- endif %}
+</section>

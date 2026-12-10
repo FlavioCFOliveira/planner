@@ -37,7 +37,7 @@ use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header}
 use axum::response::{IntoResponse, Response};
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    AssigneeInput, CallerContext, PageInput, PhotoInput, ProjectContext, ProjectSwitcher,
+    CallerContext, PageInput, PhotoInput, ProjectContext, ProjectSwitcher,
 };
 use planner_business_contracts::error::{
     BusinessError, Code, ErrorKind, FieldCode, FieldError as Refused,
@@ -438,28 +438,6 @@ impl<S: IServices> Web<S> {
                 .project_context(&self.caller, project),
         )
         .await
-    }
-
-    /// The WEBSITE `assignee` filter parameter (web-api.md WEBSITE routes, Assignee controls):
-    /// absent or empty is no filter, `none` the Work Items without assignee, a user id the
-    /// Work Items of that user; any other value is 400 `INVALID_REQUEST`, as a parameter that
-    /// does not parse (P6). The WEBSITE takes no `email` (FR-IDN-026).
-    ///
-    /// # Errors
-    ///
-    /// The `INVALID_REQUEST` refusal.
-    pub fn assignee_filter(&self, value: Option<&str>) -> Result<Option<AssigneeInput>, WebError> {
-        match value {
-            None | Some("") => Ok(None),
-            Some("none") => Ok(Some(AssigneeInput::Unassigned)),
-            Some(text) if text.bytes().all(|b| b.is_ascii_digit()) => text
-                .parse()
-                .map(|id| Some(AssigneeInput::User(id)))
-                .map_err(|_| self.invalid("The parameter `assignee` is out of range.".to_owned())),
-            Some(_) => Err(self.invalid(
-                "The parameter `assignee` must be empty, `none` or a user id.".to_owned(),
-            )),
-        }
     }
 
     /// An optional number field: absent or empty is `None`; otherwise it must parse (P6).

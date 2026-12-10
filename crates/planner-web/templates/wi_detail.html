@@ -4,6 +4,7 @@
 {%- block content %}
 {%- let csrf_token = caller.csrf_token.as_str() %}
 {%- let wiid = detail.item.id %}
+{%- let drawer = false %}
 {% include "fragments/wi_summary.html" %}
 <div class="row g-3">
 <div class="col-lg-6">
@@ -26,7 +27,7 @@
 <thead><tr><th>Id</th><th>Kind</th><th>Title</th><th>Parent</th><th>Sprint</th><th>Release</th><th>Assignee</th><th>Planned start</th><th>Planned end</th><th>State</th><th>Closed</th></tr></thead>
 <tbody>
 {%- let page = children %}
-{%- let filters = self.child_filters() %}
+{%- let query = self.child_query() %}
 {% include "fragments/wi_rows.html" %}
 </tbody>
 </table>

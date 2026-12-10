@@ -6,7 +6,8 @@
 
 use crate::caller::Caller;
 use crate::dto::{
-    AssigneeOptions, FilterInput, FilterOptions, GanttView, TagOptions, WorkItemTree,
+    AppliedFilter, AssigneeOptions, FilterInput, FilterMode, FilterOptions, FilterSuggestions,
+    FilterView, GanttFilterInput, GanttView, TagOptions, WorkItemTree,
 };
 use crate::error::BusinessError;
 
@@ -19,12 +20,13 @@ pub trait IViewService: Send + Sync {
         &self,
         caller: &Caller,
         project: &str,
-        filter: &FilterInput,
+        filter: &GanttFilterInput,
     ) -> impl Future<Output = Result<GanttView, BusinessError>> + Send;
 
-    /// Every Sprint and every Release of the project, unpaged, for the filters and the Work
-    /// Item form selects, and every user assigned to one of its Work Items, for the assignee
-    /// filter (FR-VIEW-006, FR-VIEW-034, FR-KBN-018, FR-KBN-032, FR-WI-018, FR-WI-019).
+    /// Every Sprint and every Release of the project, unpaged, for the Gantt filters, the
+    /// filter bar and the Work Item form selects, and every user assigned to one of its Work
+    /// Items, for the `assignee` suggestions (FR-VIEW-006, FR-VIEW-040, FR-VIEW-047, FR-WI-018,
+    /// FR-WI-019).
     fn filter_options(
         &self,
         caller: &Caller,
@@ -47,6 +49,33 @@ pub trait IViewService: Send + Sync {
         caller: &Caller,
         project: &str,
     ) -> impl Future<Output = Result<TagOptions, BusinessError>> + Send;
+
+    /// The filter `filter` of `view` resolved for the caller, in canonical order: refused at
+    /// the first failing rule in mode `Request`, each failing token dropped in mode
+    /// `Remembered` (FR-VIEW-035…046, FR-KBN-063; business-outputs.md Work Item filter).
+    fn resolve_filter(
+        &self,
+        caller: &Caller,
+        project: &str,
+        view: FilterView,
+        filter: &FilterInput,
+        mode: FilterMode,
+    ) -> impl Future<Output = Result<AppliedFilter, BusinessError>> + Send;
+
+    /// The suggestions of the filter bar: without `field`, the fields of `view`; with `field`,
+    /// its operators; with `field` and `op` (`eq`, `not` or `or`), its values, special values
+    /// first, then the first 20 entities whose label contains `q` ignoring letter case
+    /// (FR-VIEW-047; business-outputs.md Work Item filter). A field or operator the view does
+    /// not take is refused as the filter refuses it.
+    fn filter_suggestions(
+        &self,
+        caller: &Caller,
+        project: &str,
+        view: FilterView,
+        field: Option<&str>,
+        op: Option<&str>,
+        q: Option<&str>,
+    ) -> impl Future<Output = Result<FilterSuggestions, BusinessError>> + Send;
 
     /// The Work Item tree of the project Overview page: open non-Issue Work Items, with the
     /// progress of their descendant Tasks (FR-VIEW-019…027, BR-VIEW-001, BR-VIEW-002;

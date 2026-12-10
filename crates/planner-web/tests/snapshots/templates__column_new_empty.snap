@@ -1,0 +1,25 @@
+---
+source: crates/planner-web/tests/templates.rs
+assertion_line: 62
+expression: "html::normalise(&out)"
+---
+<form novalidate class="card mb-3 column-new" hx-patch="/projects/demo/boards/1" hx-swap="none">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<input type="hidden" name="context" value="board">
+<div class="card-header">
+<h2 class="card-title">Create list</h2>
+</div>
+<div class="card-body">
+<span data-board-tags hidden></span>
+<label class="form-label" for="column-new-tag-1">Tag of the new list</label>
+<select class="form-select" id="column-new-tag-1" name="tag" required data-error-for="tags">
+<option value="">Choose a tag</option></select>
+<div class="form-hint">The list is added after the last list of the board.</div>
+</div>
+<div class="card-footer">
+<div class="btn-list justify-content-end">
+<button type="button" class="btn" data-cancel="slot">Cancel</button>
+<button type="submit" class="btn btn-primary">Create list</button>
+</div>
+</div>
+</form>

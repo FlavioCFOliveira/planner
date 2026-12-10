@@ -13,9 +13,8 @@ use planner_data::capabilities::{
 };
 use planner_data::error::ForeignKeyKind;
 use planner_data::page::{LockMode, Order, PageRequest};
-use planner_data::repositories::{
-    IWorkItemRepository, WorkItemFilter, WorkItemOutline, WorkItemState,
-};
+use planner_data::query::{Condition, WorkItemQuery};
+use planner_data::repositories::{IWorkItemRepository, WorkItemFilter, WorkItemOutline};
 use planner_data_mariadb::repositories::project::WorkItemRepository;
 use planner_data_mariadb::validation::{RULE_DATE_RANGE, RULE_LIMIT};
 use planner_domain::entities::{NewWorkItem, ParentRef, WorkItem};
@@ -241,6 +240,22 @@ async fn read_create_update_delete_filters_and_list_all() {
                 .items)
         }
     };
+    // The view conditions (layered-architecture.md Work Item query), through `list_view`.
+    let viewed = |conditions: Vec<Condition>| {
+        let repo = repo.clone();
+        let p = p.clone();
+        async move {
+            let query = WorkItemQuery {
+                conditions,
+                search: None,
+            };
+            ids(&repo
+                .list_view(None, &p, &query, &page(None, 50, Order::Asc))
+                .await
+                .expect("list")
+                .items)
+        }
+    };
     assert_eq!(
         filtered(WorkItemFilter {
             sprint: Some(sprint),
@@ -258,12 +273,7 @@ async fn read_create_update_delete_filters_and_list_all() {
         [epic, story, task]
     );
     assert_eq!(
-        filtered(WorkItemFilter {
-            release: Some(release),
-            state: Some(WorkItemState::Open),
-            ..WorkItemFilter::default()
-        })
-        .await,
+        viewed(vec![Condition::ReleaseIs(release), Condition::Open]).await,
         [epic, story]
     );
     assert_eq!(
@@ -275,19 +285,11 @@ async fn read_create_update_delete_filters_and_list_all() {
         [task]
     );
     assert_eq!(
-        filtered(WorkItemFilter {
-            kinds: vec![WorkItemKind::Issue],
-            ..WorkItemFilter::default()
-        })
-        .await,
+        viewed(vec![Condition::KindIn(vec![WorkItemKind::Issue])]).await,
         [issue]
     );
     assert_eq!(
-        filtered(WorkItemFilter {
-            state: Some(WorkItemState::Open),
-            ..WorkItemFilter::default()
-        })
-        .await,
+        viewed(vec![Condition::Open]).await,
         [epic, feature, story, issue]
     );
 
@@ -341,7 +343,6 @@ async fn read_create_update_delete_filters_and_list_all() {
                 &p,
                 &WorkItemFilter {
                     sprint: Some(sprint),
-                    state: Some(WorkItemState::Open),
                     ..WorkItemFilter::default()
                 }
             )

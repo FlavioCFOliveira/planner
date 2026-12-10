@@ -1737,9 +1737,32 @@
                     "on_update": null
                   },
                   {
-                    "name": "fixed_kind",
+                    "name": "wip_limit",
                     "table_name": "board_columns",
                     "position": 6,
+                    "column_type": "smallint(5) unsigned",
+                    "data_type": "smallint",
+                    "precision": 5,
+                    "scale": 0,
+                    "length": null,
+                    "unsigned": true,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": true,
+                    "default": {
+                      "kind": "null"
+                    },
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "fixed_kind",
+                    "table_name": "board_columns",
+                    "position": 7,
                     "column_type": "tinyint(3) unsigned",
                     "data_type": "tinyint",
                     "precision": 3,
@@ -1863,6 +1886,11 @@
                     "name": "ck_board_columns_tag",
                     "level": "Table",
                     "clause": "`kind` = 'tag' = (`tag_id` is not null)"
+                  },
+                  {
+                    "name": "ck_board_columns_wip",
+                    "level": "Table",
+                    "clause": "`wip_limit` is null or `kind` = 'tag' and `wip_limit` >= 1"
                   }
                 ]
               },
@@ -2499,9 +2527,32 @@
               "on_update": null
             },
             {
-              "name": "fixed_kind",
+              "name": "wip_limit",
               "table_name": "board_columns",
               "position": 6,
+              "column_type": "smallint(5) unsigned",
+              "data_type": "smallint",
+              "precision": 5,
+              "scale": 0,
+              "length": null,
+              "unsigned": true,
+              "charset": null,
+              "collation": null,
+              "values": null,
+              "nullable": true,
+              "default": {
+                "kind": "null"
+              },
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "fixed_kind",
+              "table_name": "board_columns",
+              "position": 7,
               "column_type": "tinyint(3) unsigned",
               "data_type": "tinyint",
               "precision": 3,
@@ -3116,6 +3167,11 @@
               "name": "ck_board_columns_tag",
               "level": "Table",
               "clause": "`kind` = 'tag' = (`tag_id` is not null)"
+            },
+            {
+              "name": "ck_board_columns_wip",
+              "level": "Table",
+              "clause": "`wip_limit` is null or `kind` = 'tag' and `wip_limit` >= 1"
             }
           ]
         },
@@ -3337,9 +3393,32 @@
                     "on_update": null
                   },
                   {
-                    "name": "fixed_kind",
+                    "name": "wip_limit",
                     "table_name": "board_columns",
                     "position": 6,
+                    "column_type": "smallint(5) unsigned",
+                    "data_type": "smallint",
+                    "precision": 5,
+                    "scale": 0,
+                    "length": null,
+                    "unsigned": true,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": true,
+                    "default": {
+                      "kind": "null"
+                    },
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "fixed_kind",
+                    "table_name": "board_columns",
+                    "position": 7,
                     "column_type": "tinyint(3) unsigned",
                     "data_type": "tinyint",
                     "precision": 3,
@@ -3463,6 +3542,11 @@
                     "name": "ck_board_columns_tag",
                     "level": "Table",
                     "clause": "`kind` = 'tag' = (`tag_id` is not null)"
+                  },
+                  {
+                    "name": "ck_board_columns_wip",
+                    "level": "Table",
+                    "clause": "`wip_limit` is null or `kind` = 'tag' and `wip_limit` >= 1"
                   }
                 ]
               },
@@ -6455,9 +6539,32 @@
                     "on_update": null
                   },
                   {
-                    "name": "fixed_kind",
+                    "name": "wip_limit",
                     "table_name": "board_columns",
                     "position": 6,
+                    "column_type": "smallint(5) unsigned",
+                    "data_type": "smallint",
+                    "precision": 5,
+                    "scale": 0,
+                    "length": null,
+                    "unsigned": true,
+                    "charset": null,
+                    "collation": null,
+                    "values": null,
+                    "nullable": true,
+                    "default": {
+                      "kind": "null"
+                    },
+                    "comment": "",
+                    "auto_increment": false,
+                    "invisible": false,
+                    "generated": null,
+                    "on_update": null
+                  },
+                  {
+                    "name": "fixed_kind",
+                    "table_name": "board_columns",
+                    "position": 7,
                     "column_type": "tinyint(3) unsigned",
                     "data_type": "tinyint",
                     "precision": 3,
@@ -6581,6 +6688,11 @@
                     "name": "ck_board_columns_tag",
                     "level": "Table",
                     "clause": "`kind` = 'tag' = (`tag_id` is not null)"
+                  },
+                  {
+                    "name": "ck_board_columns_wip",
+                    "level": "Table",
+                    "clause": "`wip_limit` is null or `kind` = 'tag' and `wip_limit` >= 1"
                   }
                 ]
               },

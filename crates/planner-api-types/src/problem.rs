@@ -112,6 +112,23 @@ pub struct Problem {
     /// The user id given, which designates no user, of `NOT_FOUND` with requirement FR-ACC-023.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user_id: Option<u32>,
+    /// The filter field and the value as given, which designates no entity, of `NOT_FOUND`
+    /// with requirement FR-VIEW-045 (web-api.md Work Item filter).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filter_value: Option<ProblemFilterValue>,
+    /// The tag ids given that name no tag of the project, ascending, of `NOT_FOUND` with
+    /// requirement FR-WI-039.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missing_tags: Option<Vec<u32>>,
+}
+
+/// `filter_value`: `{"field", "value"}` (web-api.md Errors, FR-VIEW-045).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProblemFilterValue {
+    /// The filter field: `assignee`, `tag`, `sprint`, `release` or `parent`.
+    pub field: String,
+    /// The value as given.
+    pub value: String,
 }
 
 /// One failing Work Item of a refused bulk assignment: `{"wiid", "code", "requirement"}`.
@@ -162,6 +179,9 @@ pub struct ProblemFieldError {
     /// The cards a `REPEATED` entry of a reorder names more than once, ascending (FR-KBN-025).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duplicates: Option<Vec<u32>>,
+    /// The limit a `LIMIT_EXCEEDED` entry of the filter exceeds: 20 or 50 (FR-VIEW-044).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
 }
 
 #[cfg(test)]
@@ -195,6 +215,8 @@ mod tests {
         caller_role: None,
         required_role: None,
         user_id: None,
+        filter_value: None,
+        missing_tags: None,
     };
 
     /// web-api.md Errors (W16), members of 2026-12-09: `closed_sprint` and `released_release`
@@ -245,6 +267,7 @@ mod tests {
             value: None,
             work_items,
             duplicates,
+            limit: None,
         };
         let problem = Problem {
             status: 400,
@@ -337,6 +360,7 @@ mod tests {
                 value: None,
                 work_items: None,
                 duplicates: None,
+                limit: None,
             }],
             failures: None,
             columns: None,
@@ -413,6 +437,7 @@ mod tests {
                 value: Some("v".to_owned()),
                 work_items: Some(vec![1]),
                 duplicates: Some(vec![2]),
+                limit: None,
             }],
             failures: Some(vec![
                 entry("SPR_ASSIGNMENT_FROZEN", Some(None), None),
@@ -424,6 +449,8 @@ mod tests {
                 id: 1,
                 kind: "open".to_owned(),
                 tag: None,
+                wip_limit: None,
+                wip_exceeded: false,
             }]),
             child_kind: Some("task".to_owned()),
             allowed_parent_kinds: Some(vec!["userstory".to_owned()]),
@@ -441,6 +468,8 @@ mod tests {
             caller_role: Some(Some("member".to_owned())),
             required_role: Some("owner".to_owned()),
             user_id: Some(35),
+            filter_value: None,
+            missing_tags: None,
         };
         let json = serde_json::to_value(&problem).unwrap();
         assert_eq!(json["assigned_items"], serde_json::json!([4, 5]));

@@ -1,7 +1,7 @@
 ---
 title: Business output types
 status: draft
-last-reviewed: 2026-12-09
+last-reviewed: 2026-12-10
 related: [layered-architecture.md, domain-model.md, database-schema.md, architecture.md, web-api.md, security.md, open-questions.md, ../functional-spec/project-views.md, ../functional-spec/actors-and-roles.md, ../functional-spec/users-and-identity.md, ../functional-spec/cli-authentication.md, ../functional-spec/kanban-boards.md, ../functional-spec/audit-log.md]
 ---
 
@@ -72,8 +72,8 @@ pub struct CommentView    { pub comment: Comment, pub author: UserRef,
 
 | Output | Content | Source |
 |--------|---------|--------|
-| Work Item list | `ResultPage<WorkItemView, WorkItemId>`; `WorkItem::parent` is a `ParentRef` (id and kind). Children are the list filtered by `parent`. Input `WorkItemListInput { sprint, release, parent, kinds: Vec<String>, title: Option<String>, state: Option<String>, assignee: Option<AssigneeInput>, page }`: the business layer parses `kinds` into `WorkItemKind` and `state`, trims `title`, and refuses as [web-api.md](web-api.md#work-item-list-filters) states; the repository filter gains `kinds`, `title` and `state` (`WorkItemFilter`, [layered-architecture.md](layered-architecture.md#repository-catalogue)). The WEBSITE passes none of the three (FR-VIEW-028). (Filters: P, rmp #206) `enum AssigneeInput { User(u32), Unassigned }`, the assignee filter after `email` resolution; `User` of no user is refused (FR-VIEW-034), then becomes `WorkItemFilter { assignee }`, `Unassigned` `WorkItemFilter { no_assignee: true }`. (P, rmp #217) | FR-VIEW-002, FR-VIEW-006, FR-VIEW-028…034, FR-WI-015; DM7; [web-api.md](web-api.md#resource-map) |
-| `WorkItemView` | The Work Item and its assignee as `UserRef`, `None` without one. Item of the list; result of `create_work_item`, input `NewWorkItemInput` gaining `assignee: Option<u32>` (FR-WI-038). `WorkItemPatch` gains `assignee: Option<Option<u32>>` (omitted unchanged, `None` unassigns). The `UserRef` of each distinct assignee is read once per response, by primary key, with a plain read; users are never deleted (FR-IDN-011), so the read always finds the row, whatever the user's role or state (FR-WI-033, FR-WI-037). (P, rmp #217) | FR-WI-027, FR-WI-037, FR-VIEW-002 |
+| Work Item list | `ResultPage<WorkItemView, WorkItemId>` inside `WorkItemListView` ([Work Item filter](#work-item-filter)); `WorkItem::parent` is a `ParentRef` (id and kind). Children are the list filtered by `parent`. (P, rmp #223; supersedes the inputs of rmp #206 and #217) | FR-VIEW-002, FR-VIEW-035…046, FR-WI-015; DM7; [web-api.md](web-api.md#resource-map) |
+| `WorkItemView` | The Work Item and its assignee as `UserRef`, `None` without one. Item of the list; result of `create_work_item`, input `NewWorkItemInput` gaining `assignee: Option<u32>` (FR-WI-038) and `tags: Vec<u32>` (FR-WI-039, repeats applied once; P, rmp #223). `WorkItemPatch` gains `assignee: Option<Option<u32>>` (omitted unchanged, `None` unassigns). The `UserRef` of each distinct assignee is read once per response, by primary key, with a plain read; users are never deleted (FR-IDN-011), so the read always finds the row, whatever the user's role or state (FR-WI-033, FR-WI-037). (P, rmp #217) | FR-WI-027, FR-WI-037, FR-VIEW-002 |
 | `WorkItemDetail::item` | The Work Item. | FR-WI-002 |
 | `assignee` | As `WorkItemView::assignee`; also in the card move result. (P, rmp #217) | FR-WI-037 |
 | `tags` | Every tag applied to it. | FR-TAG-005 |
@@ -110,20 +110,28 @@ pub struct SprintOption  { pub id: SprintId, pub name: Name200 }
 pub struct ReleaseOption { pub id: ReleaseId, pub name: Name200 }
 ```
 
-`FilterOptions` holds every Sprint and every Release of the project, unpaged, for the Sprint and Release filters of the Work Item list, the boards and the Gantt chart, and for the Sprint and Release selects of the Work Item create and edit forms (FR-VIEW-006, FR-KBN-018, FR-WI-018, FR-WI-019; the `sprint` and `release` parameters of [web-api.md](web-api.md#resource-map)). (U, 2026-12-01)
+`FilterOptions` holds every Sprint and every Release of the project, unpaged, for the Sprint and Release filters of the Gantt chart, the `sprint` and `release` suggestions of the filter bar ([Work Item filter](#work-item-filter)) and the Sprint and Release selects of the Work Item create and edit forms (FR-VIEW-006, FR-VIEW-047, FR-WI-018, FR-WI-019). (U, 2026-12-01; filter bar: P, rmp #223)
 
-`FilterOptions::assignees` holds every user who is the `assignee` of at least one Work Item of the project, whatever their current role or state, former members included (FR-VIEW-034, FR-WI-033), for the assignee filter of the WEBSITE list and boards (U, 2026-12-09): `IWorkItemRepository::list_assignees` ([layered-architecture.md](layered-architecture.md#repository-catalogue)), then the `UserRef` of each. `AssigneeOptions::members` holds the project's members whose role is `owner` or `member`, the users FR-WI-030 lets be assigned, for the assignee form and the create form ([web-api.md](web-api.md#website-routes), Assignee controls): every `project_roles` row of the project, read page by page as `list_members` does, kept when `owner` or `member`. Both are ordered by name to display compared after `str::to_lowercase` [S158], a user without one as `User #<id>`, ties by user `id`. `IViewService::assignee_options(caller, project)`, level **R**. (P, rmp #217)
+`FilterOptions::assignees` holds every user who is the `assignee` of at least one Work Item of the project, whatever their current role or state, former members included (FR-VIEW-040, FR-WI-033), for the `assignee` suggestions of the filter bar (U, 2026-12-09): `IWorkItemRepository::list_assignees` ([layered-architecture.md](layered-architecture.md#repository-catalogue)), then the `UserRef` of each. `AssigneeOptions::members` holds the project's members whose role is `owner` or `member`, the users FR-WI-030 lets be assigned, for the assignee form and the create form ([web-api.md](web-api.md#website-routes), Assignee controls): every `project_roles` row of the project, read page by page as `list_members` does, kept when `owner` or `member`. Both are ordered by name to display compared after `str::to_lowercase` [S158], a user without one as `User #<id>`, ties by user `id`. `IViewService::assignee_options(caller, project)`, level **R**. (P, rmp #217)
 
-`TagOptions` holds every tag of the project, unpaged, for the "Apply a tag" control of the Work Item detail and the tag columns of the board create and configuration forms (FR-TAG-005, FR-KBN-003, FR-KBN-023). The tag and board list pages are paged (`ResultPage<Tag, TagId>`, `ResultPage<BoardSummary, BoardId>`, "Load more"). (U, 2026-12-01)
+`TagOptions` holds every tag of the project, unpaged, for the "Apply a tag" control of the Work Item detail, the tag columns of the board create and configuration forms and of `Create list`, and the `tag` suggestions of the filter bar (FR-TAG-005, FR-KBN-003, FR-KBN-023, FR-KBN-048, FR-VIEW-047). The tag and board list pages are paged (`ResultPage<Tag, TagId>`, `ResultPage<BoardSummary, BoardId>`, "Load more"). (U, 2026-12-01)
 
 ## Board read
 
 ```rust
 pub struct BoardView       { pub id: BoardId, pub name: Name200,
-                             pub columns: Vec<BoardColumnView>, pub can_move: bool }
+                             pub columns: Vec<BoardColumnView>, pub can_move: bool,
+                             pub filter: AppliedFilter, pub switcher: BoardSwitcher }
 pub struct BoardColumnView { pub id: BoardColumnId, pub kind: BoardColumnKind, pub tag: Option<Tag>,
+                             pub count: u32, pub wip_limit: Option<WipLimit>, pub wip_exceeded: bool,
                              pub cards: ResultPage<BoardCardView, WorkItemId> }
-pub struct BoardCardView   { pub item: WorkItem, pub assignee: Option<UserRef>, pub tags: Vec<Tag> }
+pub struct BoardCardView   { pub item: WorkItem, pub assignee: Option<UserRef>, pub assignee_has_photo: bool,
+                             pub tags: Vec<Tag>, pub sprint: Option<SprintOption>,
+                             pub release: Option<ReleaseOption>, pub overdue: bool,
+                             pub open_blockers: u32, pub children: Option<(u32, u32)> }  // (closed, total)
+pub struct BoardSwitcher   { pub boards: Vec<BoardRef>, pub more: bool, pub recent: Vec<BoardRef> }
+pub struct BoardRef        { pub id: BoardId, pub name: Name200 }
+pub struct RememberedBoard { pub board: BoardId, pub filter: AppliedFilter }
 ```
 
 | Field | Content | Source |
@@ -131,10 +139,22 @@ pub struct BoardCardView   { pub item: WorkItem, pub assignee: Option<UserRef>, 
 | `id`, `name` | The board. | FR-KBN-001, FR-KBN-022 |
 | `columns` | In board order: `open`, the tag columns by position, `closed`. | FR-KBN-002, FR-KBN-023 |
 | `BoardColumnView::tag` | The tag that defines a tag column; `None` for `open` and `closed`. | FR-KBN-003 |
-| `cards` | The column's first page in card order, under the Sprint and Release filters; `next` is the `wiid` cursor. A following page is a `ResultPage<BoardCardView, WorkItemId>` alone. | FR-KBN-004…006, FR-KBN-015, FR-KBN-018; [web-api.md](web-api.md#board-column-pages) |
+| `cards` | The column's first page in card order, under the filter; `next` is the `wiid` cursor. A following page is a `ResultPage<BoardCardView, WorkItemId>` alone. Input `BoardReadInput { filter: FilterInput, recent: Vec<u16> }` and `CardPageInput { filter: FilterInput, after, limit }`, mode `Request`, view `Board` ([Work Item filter](#work-item-filter)). (P, rmp #223) | FR-KBN-004…006, FR-KBN-015, FR-KBN-034; [web-api.md](web-api.md#board-column-pages) |
+| `filter` | The applied filter, for the filter bar and every URL of the page. | FR-KBN-034, FR-VIEW-047, FR-VIEW-048 |
+| `BoardColumnView::count` | The column's cards under the filter, every page counted: `IBoardCardRepository::count_by_column` for all the board's columns in one statement. | FR-KBN-035 |
+| `wip_limit`, `wip_exceeded` | The tag column's limit, `None` for none and for `open` and `closed`; `count` > limit, `false` without one. | FR-KBN-036, FR-KBN-037 |
+| `BoardCardView::sprint`, `release` | Name and id of the Work Item's Sprint and Release, from the project's Sprints and Releases read once per request. | FR-KBN-040 |
+| `assignee_has_photo` | `users.photo_key` is set, read with the assignee's `UserRef`; the WEBSITE then shows `/users/{id}/photo`, else a placeholder. | FR-KBN-040, FR-IDN-006 |
+| `overdue` | `planend` < the current UTC date (FR-PLT-005) and the Work Item open; computed with the clock, so by the business layer. | FR-KBN-040 |
+| `open_blockers` | The open Issues blocking the Work Item (`IBlockingRepository::open_blocker_counts`); 0 shows no indicator. | FR-KBN-040, FR-WI-009 |
+| `children` | `(closed, total)` of the Work Item's children (`IWorkItemRepository::child_progress`), `None` without children. Direct children only, unlike the Overview's descendant Tasks (FR-VIEW-025). | FR-KBN-040 |
+| `switcher` | `IBoardService::board_switcher(caller, project, current, recent, q)`: every board of the project (`IBoardRepository` scan of id and name), ordered by `name` after `str::to_lowercase` [S158], ties by id; `boards` the first 200 (of those whose lowered name contains the lowered `q`, when given), `more` when others match. `recent`: the given ids that still name a board of the project, in the given order, at most 4, empty unless the project has more than 10 boards. The WEBSITE marks the current board. | FR-KBN-053, FR-KBN-054, FR-KBN-058 |
+| (remembered board) | `IBoardService::remembered_board(caller, project, board: u16, filter: FilterInput) -> Option<RememberedBoard>`: `None` when the board is not a board of the project; otherwise the filter resolved in mode `Remembered`, view `Board`. The caller is permitted by the read check; the result selects only among what that check allows (BR-KBN-007). Envelope: [security.md](security.md#remembered-board-cookie). | FR-KBN-061, FR-KBN-063 |
+| `set_wip_limit` | `IBoardService::set_wip_limit(caller, project, board, column, limit: Option<String>)` → `BoardSummary`; level **W**, role `owner`. `limit`: the text of the JSON number, or of the WEBSITE form field, as received; `None` clears (`null`, or an empty field). The business layer parses it (whole number, 1–65,535, [web-api.md](web-api.md#board-column-pages)), applies `Board::set_wip_limit`, writes the column and the `modify` `board` entry. | FR-KBN-036, FR-KBN-039 |
+| (reorder to an end) | `IBoardService::reorder_column` input gains `place: Option<String>` with one `wiid`; validated by the unit ([web-api.md](web-api.md#board-column-pages)). | FR-KBN-043 |
 | `BoardCardView::tags` | Every tag of the Work Item, including those of other columns. | FR-KBN-005, FR-KBN-019 |
-| `BoardCardView::assignee` | As `WorkItemView::assignee`; the users of the distinct assignees of the whole board read, or card page, are read once each, on the read's connection, after the card page statements. Input: `FilterInput` and `CardPageInput` gain `assignee: Option<AssigneeInput>` (FR-KBN-032); the Gantt routes never set it. (P, rmp #217) | FR-KBN-032, FR-KBN-033 |
-| (card page read) | Set-based, never per card: each card page (the first page of every column of the board read, and each following page) is read with one statement returning the page's cards in card order with the Work Item columns of each (`board_cards` joined with `work_items`, under the Sprint and Release filters), and one statement returning the tags of all the page's Work Items (`work_item_tags` joined with `tags`, `work_item_id IN (…)`); the business layer groups the tags by Work Item in the page's order. A page therefore costs two statements whatever its length, plus one primary-key read of `users` per distinct assignee not already read for the request (P, rmp #217). Every statement of one board read, or of one card page request, runs on one pool connection acquired once for the request, not one acquisition per statement. Plain reads after the read permission check, as today; the output is unchanged. Origin: the N+1 found by the indicative performance run (`be7fedd`, [../benchmarks/performance.md](../benchmarks/performance.md), Observed bottlenecks 1; rmp #127, fix #207). (P, rmp #206) | NFR-PERF-003, NFR-PERF-004; DA5 |
+| `BoardCardView::assignee` | As `WorkItemView::assignee`; the users of the distinct assignees of the whole board read, or card page, are read once each, on the read's connection, after the card page statements. (P, rmp #217) | FR-KBN-040 |
+| (card page read) | Set-based, never per card: each card page (the first page of every column of the board read, and each following page) is read with one statement returning the page's cards in card order with the Work Item columns of each (`board_cards` joined with `work_items`, under the filter's `WorkItemQuery`), one statement returning the tags of all the page's Work Items (`work_item_tags` joined with `tags`, `work_item_id IN (…)`), one for their open blocker counts and one for their child progress; the business layer groups them by Work Item in the page's order. A page therefore costs four statements whatever its length, plus one primary-key read of `users` per distinct assignee not already read for the request (P, rmp #217); a request adds one statement for the column counts (board read only), one each for the project's Sprints and Releases, and the reads that resolve its filter (P, rmp #223). Every statement of one board read, or of one card page request, runs on one pool connection acquired once for the request, not one acquisition per statement. Plain reads after the read permission check, as today; the output is unchanged. Origin: the N+1 found by the indicative performance run (`be7fedd`, [../benchmarks/performance.md](../benchmarks/performance.md), Observed bottlenecks 1; rmp #127, fix #207). (P, rmp #206) | NFR-PERF-003, NFR-PERF-004; DA5 |
 | Move and reorder targets | The board `id` and the column `id`s; the template builds the move and order URLs of the [WEBSITE route map](web-api.md#website-routes) from them. | UC-KBN-001, FR-KBN-015; W7 |
 | (move result) | `IBoardService::move_card` returns the moved card's `WorkItemDetail` ([above](#work-items-and-comments)), read in the move's transaction after its writes; `/api/v1` returns it (W12), the WEBSITE answers 204 and discards it. Input `from: Option<u16>`. `KBN_SOURCE_AMBIGUOUS` carries the columns holding the card as `Vec<BoardColumnSummary>` in board order, mapped to the problem member `columns`. (P, rmp #206) | FR-KBN-028…030 |
 
@@ -143,8 +163,45 @@ pub struct BoardSummary       { pub id: BoardId, pub name: Name200, pub columns:
 pub struct BoardColumnSummary { pub id: BoardColumnId, pub kind: BoardColumnKind, pub tag: Option<Tag> }
 ```
 
-`BoardSummary` replaces the domain `Board` as the output of the board list (`ResultPage<BoardSummary, BoardId>`), of board creation and of board configuration: columns in board order, each tag column with its `Tag`, `open` and `closed` with `None` (FR-KBN-027, W13). The business layer reads the tags of a page's tag columns by id, with plain reads after the read permission check. The WEBSITE board list page renders the names, as before. (P, rmp #206)
+`BoardSummary` replaces the domain `Board` as the output of the board list (`ResultPage<BoardSummary, BoardId>`), of board creation and of board configuration: columns in board order, each tag column with its `Tag`, `open` and `closed` with `None` (FR-KBN-027, W13). `BoardColumnSummary` gains `wip_limit: Option<WipLimit>` and `wip_exceeded: bool`, the count unfiltered, read for the tag columns with a limit only (`count_by_column` without a query; FR-KBN-037, W22; P, rmp #223). The business layer reads the tags of a page's tag columns by id, with plain reads after the read permission check. The WEBSITE board list page renders the names, as before. (P, rmp #206)
 | `can_move` | Flag ([below](#rights-and-state-flags)). | LA29 |
+
+## Work Item filter
+
+The business side of [web-api.md](web-api.md#work-item-filter) (W21). FR-VIEW-035…046, FR-KBN-034, FR-KBN-063. (P, rmp #223)
+
+```rust
+// planner-business-contracts::dto: input, primitives only (LA10)
+pub struct FilterInput   { pub pairs: Vec<(String, String)> }   // decoded key and value, in request order
+pub enum FilterMode      { Request, Remembered }                // refuse, or drop invalid tokens (FR-KBN-063)
+pub enum FilterView      { List, Board }                        // `state` only on List (FR-VIEW-042)
+// output
+pub struct AppliedFilter { pub tokens: Vec<AppliedToken>, pub search: Option<String> }
+pub struct AppliedToken  { pub field: FilterField, pub op: FilterOp, pub values: Vec<FilterValue> }
+pub enum FilterField     { Assignee, Tag, Sprint, Release, Kind, Parent, State }
+pub enum FilterOp        { Is, IsNot, IsOneOf }                 // =, !=, ||
+pub enum FilterValue     { Special(SpecialValue), User(UserRef), Tag(Tag), Sprint(SprintOption),
+                           Release(ReleaseOption), Kind(WorkItemKind), WorkItem(WorkItemId),
+                           State(WorkItemState) }
+pub enum SpecialValue    { None, Any, Me, Current, Unreleased, Released }
+pub struct FilterSuggestions { pub fields: Vec<FilterField>, pub ops: Vec<FilterOp>,
+                               pub values: Vec<FilterValue>, pub more: bool }
+```
+
+| Step | Rule |
+|------|------|
+| Parse | `FilterInput` → tokens, by the key and value rules and refusal steps 1–5 of [web-api.md](web-api.md#work-item-filter); de-duplication first. The deprecated aliases are read here (FR-VIEW-046), so the presentation layer passes `no_assignee` as any other pair. An `/api/v1` `email` is resolved before the call (`IAccessService::resolve_user_email`, purpose `Filter`) and passed as the user `id`. |
+| Resolve | Refusal step 6 with plain reads after the read permission check; `Me` → the caller's user (`UserRef`, the WEBSITE session user or the token's user); `Current` → the Sprint read through `uq_sprints_one_active` (`ISprintRepository`, "get the active Sprint"), kept as `Special(Current)` in the output; a tag written form → its `Tag`; a user `id` → its `UserRef`, whatever the user's role or state (FR-VIEW-040). |
+| Mode | `Request`: the first failing step refuses ([web-api.md](web-api.md#work-item-filter), Refusals). `Remembered`: a token failing any step is dropped, the others kept; a second free text drops both; never refuses (FR-KBN-063). |
+| Output | `AppliedFilter`, in canonical order and with values de-duplicated, which the presentation layer serialises ([web-api.md](web-api.md#work-item-filter), Canonical form) and renders as the filter bar's token pills, a user by its name to display (FR-IDN-021), a tag by the `tag` macro (FR-VIEW-047). |
+| Query | `AppliedFilter` → `WorkItemQuery` ([layered-architecture.md](layered-architecture.md#work-item-query)): `Is` of a single-valued field → `…Is`; `IsNot` → `…Not`/`…NotIn`; `IsOneOf` → `…In`/`…AnyOf`; `tag` `Is` → one `TagHas` per value; `kind` `Is` → `KindIn` (FR-VIEW-037); `Current` with no active Sprint → `Never` for `Is`, no condition for `IsNot` (FR-VIEW-039); `search` `#<digits>` → `Search::Id`, or `Never` when the digits exceed `u32`; other text → the escaped pattern of [web-api.md](web-api.md#user-search). |
+
+Operations, level **R**:
+
+| Operation | Returns | Source |
+|-----------|---------|--------|
+| `IWorkItemService::list_work_items(caller, project, WorkItemListInput { filter: FilterInput, page })` | `WorkItemListView { page: ResultPage<WorkItemView, WorkItemId>, filter: AppliedFilter }`, mode `Request`, view `List`; `/api/v1` returns `page` only | FR-VIEW-002, FR-VIEW-035…046 |
+| `IViewService::filter_suggestions(caller, project, view, field: Option<&str>, op: Option<&str>, q: Option<&str>)` | Without `field`: the fields of the view, in table order. With `field`: its operators. With both: its values, special values first (as FR-VIEW-047 orders them: `assignee` `Me`, `None`, `Any`; `sprint` `None`, `Any`, `Current`; `release` `None`, `Any`, `Unreleased`, `Released`; `tag`, `parent` `None`, `Any`; only those the operator takes), then the entities: users = the members ∪ `FilterOptions::assignees`, tags = `TagOptions`, Sprints and Releases = `FilterOptions`, kinds in FR-WI-001 order, `state` `open`, `closed`, Work Items (`parent`) only when `q` is given, by `#<id>` or title as the free text matches; entities whose label contains `q` ignoring letter case (`str::to_lowercase` [S158]), first 20, `more` when a 21st exists | FR-VIEW-047 |
 
 ## Gantt view model
 
@@ -294,4 +351,4 @@ LA29. A flag is true when the caller, a session user, holds the right ([security
 
 The project navigation holds no settings link. The settings controls (membership, board configuration, project description: FR-ACC-008) stay on their own pages (`/projects/{p}/members`, `/projects/{p}/boards/…`, `/projects/{p}`, [web-api.md](web-api.md#website-routes)), each shown when `can_manage_settings` allows (U, 2026-12-01).
 
-Controls with no flag above follow `ProjectContext` (Work Item edit and delete, tag management and comment creation: `can_write`; FR-ACC-004, FR-TAG-011; the Assign button: `can_write`, FR-WI-029, P, rmp #217) or `CallerContext::is_admin` (administrator pages).
+Controls with no flag above follow `ProjectContext` (Work Item edit and delete, tag management and comment creation: `can_write`; FR-ACC-004, FR-TAG-011; the Assign button: `can_write`, FR-WI-029, P, rmp #217; on a board, the create control of a column other than `closed`: `can_write`, FR-KBN-042; `Move to start` and `Move to end`: `BoardView::can_move`, FR-KBN-043; the WIP limit control, column drag, `Create list`, `Remove list` and `Create new board`: `can_manage_settings`, FR-KBN-036, FR-KBN-047…049, FR-KBN-056; P, rmp #223) or `CallerContext::is_admin` (administrator pages).

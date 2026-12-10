@@ -17,6 +17,7 @@ use askama::Template;
 use common::{CSRF, REQUEST_ID, Variant, World, XSS};
 use html::{Dom, attr, elements, strings, text, with_attr, with_class};
 use planner_business_contracts::dto::{GanttRow, GanttView, UserCard, WorkItemTree};
+use planner_domain::enums::BoardColumnKind;
 use planner_web::templates as t;
 use planner_web::templates::admin::{AdminProjectForm, AdminUserRow};
 use planner_web::templates::audit::PlatformAuditPage;
@@ -119,7 +120,7 @@ fn fieldless_templates() {
 // ---------------------------------------------------------------------------------------------
 
 /// The request attributes that make a control: htmx requests and the `planner.js` URLs.
-const CONTROL_ATTRS: [&str; 8] = [
+const CONTROL_ATTRS: [&str; 9] = [
     "hx-get",
     "hx-post",
     "hx-put",
@@ -128,6 +129,7 @@ const CONTROL_ATTRS: [&str; 8] = [
     "data-move-url",
     "data-order-url",
     "data-block-url",
+    "data-columns-url",
 ];
 
 /// Every control of `dom`, as `<attribute> <url>`.
@@ -286,6 +288,7 @@ fn work_item_flags_drive_the_controls() {
                     project: &project,
                     detail: &detail,
                     csrf_token: CSRF,
+                    drawer: false,
                 },
             ))
         },
@@ -345,37 +348,92 @@ fn admin_user_flags_drive_the_controls() {
     );
 }
 
+/// `v` as string slices.
+fn strs(v: &[String]) -> Vec<&str> {
+    v.iter().map(String::as_str).collect()
+}
+
+/// LA29 on the board page (FR-KBN-036, FR-KBN-042, FR-KBN-043, FR-KBN-047…049, FR-KBN-056):
+/// `can_move` adds the move and order URLs and `Move to start` / `Move to end` on each card;
+/// `can_manage_settings` (the owner, FR-KBN-016) adds Configure, `Create list`, `Create new
+/// board`, the column drag URL and, on each tag column, the WIP limit form and the `Remove
+/// list` confirmation; `can_write` adds the "+" of every column but `closed`.
 #[test]
 fn board_flags_drive_the_controls() {
     let w = world(Variant::Typical);
-    let mut move_urls = vec!["data-move-url /projects/demo/boards/1/moves".to_owned()];
-    move_urls.extend(w.board_view.columns.iter().map(|c| {
-        format!(
-            "data-order-url /projects/demo/boards/1/columns/{}/order",
-            c.id.get()
-        )
-    }));
-    let move_urls: Vec<&str> = move_urls.iter().map(String::as_str).collect();
-    flags(
-        "board",
-        [&move_urls, &["hx-get /projects/demo/boards/1/edit"]],
-        |[can_move, can_manage_settings]| {
-            let mut board = w.board_view.clone();
-            board.can_move = can_move;
-            let mut project = w.project.clone();
-            project.can_manage_settings = can_manage_settings;
-            controls(&render(
-                "board",
-                &BoardPage {
-                    caller: &w.caller,
-                    project: &project,
-                    board: &board,
-                    options: &w.options,
-                    filters: w.board_filters,
-                },
-            ))
-        },
+    let base = "/projects/demo/boards/1";
+    let mut move_urls = vec![format!("data-move-url {base}/moves")];
+    move_urls.extend(
+        w.board_view
+            .columns
+            .iter()
+            .map(|c| format!("data-order-url {base}/columns/{}/order", c.id.get())),
     );
+    let mut owner = vec![
+        format!("hx-get {base}/edit"),
+        format!("hx-get {base}/columns/new"),
+        "hx-get /projects/demo/boards/new".to_owned(),
+        format!("data-columns-url {base}"),
+        format!("hx-patch {base}"),
+    ];
+    owner.extend(
+        w.board_view
+            .columns
+            .iter()
+            .filter(|c| c.tag.is_some())
+            .map(|c| format!("hx-patch {base}/columns/{}", c.id.get())),
+    );
+    let writer: Vec<String> = w
+        .board_view
+        .columns
+        .iter()
+        .filter(|c| c.kind != BoardColumnKind::Closed)
+        .map(|c| format!("hx-get {base}/columns/{}/new", c.id.get()))
+        .collect();
+    assert!(
+        w.board_view
+            .columns
+            .iter()
+            .any(|c| c.kind == BoardColumnKind::Closed),
+        "the fixture has a closed column"
+    );
+    let (move_urls, owner, writer) = (strs(&move_urls), strs(&owner), strs(&writer));
+    let page = |[can_move, can_manage_settings, can_write]: [bool; 3]| {
+        let mut board = w.board_view.clone();
+        board.can_move = can_move;
+        let mut project = w.project.clone();
+        project.can_manage_settings = can_manage_settings;
+        project.can_write = can_write;
+        render(
+            "board",
+            &BoardPage {
+                caller: &w.caller,
+                project: &project,
+                board: &board,
+            },
+        )
+    };
+    flags("board", [&move_urls, &owner, &writer], |on| {
+        controls(&page(on))
+    });
+    // `Move to start` / `Move to end` only with `can_move` (FR-KBN-043).
+    let card_moves = |dom: &Dom| {
+        let mut n = 0;
+        html::walk(dom.root(), &mut |node| {
+            if attr(node, "data-card-move").is_some() {
+                n += 1;
+            }
+        });
+        n
+    };
+    assert_eq!(card_moves(&page([false, true, true])), 0);
+    let cards: usize = w
+        .board_view
+        .columns
+        .iter()
+        .map(|c| c.cards.items.len())
+        .sum();
+    assert_eq!(card_moves(&page([true, false, false])), 2 * cards);
 }
 
 #[test]
@@ -400,8 +458,7 @@ fn can_write_drives_the_project_controls() {
                     caller: &w.caller,
                     project: &with(on),
                     page: &w.work_items,
-                    options: &w.options,
-                    filters: w.wi_filters,
+                    filter: &w.wi_filter,
                 },
             ))
         },
@@ -486,6 +543,7 @@ fn can_write_drives_the_project_controls() {
                     tags: &w.detail.tags,
                     tag_options: &w.tag_options,
                     csrf_token: CSRF,
+                    drawer: false,
                 },
             ))
         },
@@ -506,6 +564,7 @@ fn can_write_drives_the_project_controls() {
                     blocks: &w.detail.blocks,
                     can_block: false,
                     csrf_token: CSRF,
+                    drawer: false,
                 },
             ))
         },
@@ -538,6 +597,7 @@ fn can_block_drives_the_blocks_form() {
                     blocks: &w.detail.blocks,
                     can_block,
                     csrf_token: CSRF,
+                    drawer: false,
                 },
             ))
         },
@@ -828,6 +888,8 @@ fn dates_and_date_times_follow_fr_plt_008() {
             options: &w.options,
             assignees: None,
             csrf_token: CSRF,
+            column: None,
+            drawer: false,
         },
     );
     assert_eq!(
@@ -1454,6 +1516,7 @@ fn tag_options_feed_apply_a_tag_and_the_board_forms() {
             tags: &[],
             tag_options: options,
             csrf_token: CSRF,
+            drawer: false,
         },
     );
     let puts = controls(&dom)
@@ -1554,7 +1617,8 @@ fn tag_pills_follow_a17() {
     assert_eq!(text(&pills[2]), "frontend");
     assert!(pills.iter().all(|p| attr(p, "aria-label").is_none()));
 
-    // The same pills in "Apply a tag" (`priority::high`, `frontend`) and in the applied tags.
+    // The same pills in "Apply a tag" (`priority::high`, `frontend`), again in their confirm
+    // dialogs (FR-PLT-018), and in the applied tags.
     let pill_texts =
         |dom: &Dom| -> Vec<String> { with_class(dom, "planner-tag").iter().map(text).collect() };
     let dom = render(
@@ -1565,9 +1629,19 @@ fn tag_pills_follow_a17() {
             tags: &w.detail.tags,
             tag_options: &w.tag_options,
             csrf_token: CSRF,
+            drawer: false,
         },
     );
-    assert_eq!(pill_texts(&dom), ["priority::high", "frontend", "bug"]);
+    assert_eq!(
+        pill_texts(&dom),
+        [
+            "priority::high",
+            "frontend",
+            "priority::high",
+            "frontend",
+            "bug"
+        ]
+    );
     // The board-form select keeps plain `name::value` options.
     let dom = render(
         "board_new",
@@ -1657,6 +1731,9 @@ fn the_tag_and_board_lists_are_paged() {
 // The checks themselves
 // ---------------------------------------------------------------------------------------------
 
+/// A Cancel action that sends nothing (FR-PLT-013), for the samples the checks accept.
+const CANCEL: &str = r#"<button type="button">Cancel</button>"#;
+
 #[test]
 fn the_checks_reject_what_they_must() {
     let found = |html: &str| html::violations(&html::parse("check", html), CSRF);
@@ -1672,22 +1749,50 @@ fn the_checks_reject_what_they_must() {
         ))[0]
             .contains("1 csrf_token fields, expected 0")
     );
-    assert!(!rejected(
-        r#"<form hx-delete="/x"><button>Remove</button></form>"#
-    ));
+    assert!(!rejected(&format!(
+        r#"<form hx-delete="/x"><button>Remove</button>{CANCEL}</form>"#
+    )));
     for method in ["hx-put", "hx-patch"] {
         assert!(rejected(&format!(
             r#"<form {method}="/x"><button>Go</button></form>"#
         )));
         assert!(!rejected(&format!(
-            r#"<form {method}="/x"><input type="hidden" name="csrf_token" value="{CSRF}"></form>"#
+            r#"<form {method}="/x"><input type="hidden" name="csrf_token" value="{CSRF}"><button>Go</button>{CANCEL}</form>"#
         )));
     }
     assert!(rejected(
         r#"<form method="post" action="/x"><input type="hidden" name="csrf_token" value="other"></form>"#
     ));
     assert!(!rejected(
-        r#"<form method="get" action="/x"><select name="sprint"></select></form>"#
+        r#"<form method="get" action="/x"><select name="sprint"></select><button>Filter</button><button type="reset">Cancel</button></form>"#
+    ));
+    // FR-PLT-011 to FR-PLT-013: a confirm control and a Cancel action that sends nothing.
+    let get = |body: &str| format!(r#"<form method="get" action="/x">{body}</form>"#);
+    assert!(found(&get(CANCEL))[0].contains("no confirm control"));
+    assert!(found(&get("<button>Go</button>"))[0].contains("no Cancel action"));
+    assert!(
+        found(&get(
+            r#"<button>Go</button><button type="button" hx-post="/x">Cancel</button>"#
+        ))[0]
+            .contains("would send a request")
+    );
+    assert!(
+        found(&get("<button>Go</button><button>Cancel</button>"))[0]
+            .contains("would send a request")
+    );
+    // FR-PLT-022: the consent page's Cancel refuses the request, a submit with decision=deny.
+    assert!(!rejected(&get(
+        r#"<button name="decision" value="approve">Authorise</button><button name="decision" value="deny">Cancel</button>"#
+    )));
+    // Controls bound by `form`, and the dismissing Cancel of a confirm dialog (FR-PLT-018).
+    assert!(!rejected(
+        r#"<form method="get" id="f"></form><button form="f">Go</button><button type="button" form="f">Cancel</button>"#
+    ));
+    assert!(!rejected(
+        r#"<div class="modal"><form method="get" id="f"></form><button type="button" data-bs-dismiss="modal">Cancel</button><button form="f">Go</button></div>"#
+    ));
+    assert!(rejected(
+        r#"<div class="modal"><form method="get" id="f"></form><button type="button">Cancel</button><button form="f">Go</button></div>"#
     ));
     assert!(rejected("<p><script>alert(1)</script></p>"));
     assert!(rejected(r#"<p onclick="x()">x</p>"#));
@@ -2393,6 +2498,8 @@ fn work_items_and_their_actions_resolve_their_fields() {
                     None
                 },
                 csrf_token: CSRF,
+                column: None,
+                drawer: false,
             },
         );
         let create = w.edited.is_none();
@@ -2434,6 +2541,7 @@ fn work_items_and_their_actions_resolve_their_fields() {
             blocks: &w.detail.blocks,
             can_block: w.detail.can_block,
             csrf_token: CSRF,
+            drawer: false,
         },
     );
     family(
@@ -2694,7 +2802,7 @@ fn profiles_and_tokens_resolve_their_fields() {
 
 // ---------------------------------------------------------------------------------------------
 // Work Item assignee (testing.md T9, Assignee; FR-WI-028, FR-WI-030, FR-WI-034, FR-WI-037,
-// FR-WI-038, FR-VIEW-034, FR-KBN-032, FR-KBN-033, FR-ACC-027; rmp #217, #221)
+// FR-WI-038, FR-VIEW-047, FR-KBN-034, FR-KBN-040, FR-ACC-027; rmp #217, #221, #223)
 // ---------------------------------------------------------------------------------------------
 
 /// `(value, label, selected)` of each option of the one select `#id`.
@@ -2726,8 +2834,7 @@ fn wi_list_dom(w: &World) -> Dom {
             caller: &w.caller,
             project: &w.project,
             page: &w.work_items,
-            options: &w.options,
-            filters: w.wi_filters,
+            filter: &w.wi_filter,
         },
     )
 }
@@ -2739,95 +2846,159 @@ fn board_dom(w: &World) -> Dom {
             caller: &w.caller,
             project: &w.project,
             board: &w.board_view,
-            options: &w.options,
-            filters: w.board_filters,
         },
     )
 }
 
-/// FR-VIEW-034, FR-KBN-032: the assignee filter selects of the list and the board hold "Any",
-/// "No assignee" and every assignee of the options (a nameless one as `User #<id>`), the active
-/// filter selected; a filtered user absent from the options is one more option, selected; the
-/// "load more" URLs carry the filter.
-#[test]
-fn fr_view_034_fr_kbn_032_the_assignee_filter_selects() {
-    let typical = world(Variant::Typical);
-    let dom = wi_list_dom(typical);
-    assert_eq!(
-        select_options(&dom, "wi-filter-assignee"),
-        [
-            opt("", "Any", false),
-            opt("none", "No assignee", false),
-            opt("2", "Ana Silva", false),
-            opt("3", "Rui Costa", true),
-            opt("4", "User #4", false),
-        ]
-    );
-    assert!(
-        strings(&dom).iter().any(|s| s.contains("assignee=3")),
-        "the list's load more carries the filter"
-    );
-    let dom = board_dom(typical);
-    assert_eq!(
-        select_options(&dom, "board-filter-assignee"),
-        [
-            opt("", "Any", false),
-            opt("none", "No assignee", true),
-            opt("2", "Ana Silva", false),
-            opt("3", "Rui Costa", false),
-            opt("4", "User #4", false),
-        ]
-    );
-    assert!(
-        strings(&dom).iter().any(|s| s.contains("assignee=none")),
-        "the column's load more carries the filter"
-    );
-
-    let maximal = world(Variant::Maximal);
-    let options = select_options(&wi_list_dom(maximal), "wi-filter-assignee");
-    assert_eq!(
-        options,
-        [
-            opt("", "Any", false),
-            opt("none", "No assignee", false),
-            opt("1", XSS, false),
-            opt("9", "User #9", false),
-            opt("35", "User #35", true),
-        ]
-    );
-    assert_eq!(
-        select_options(&board_dom(maximal), "board-filter-assignee"),
-        [
-            opt("", "Any", false),
-            opt("none", "No assignee", false),
-            opt("1", XSS, false),
-            opt("9", "User #9", true),
-        ]
-    );
-
-    // No filter: nothing selected, so "Any" shows.
-    let empty = world(Variant::Empty);
-    assert_eq!(
-        select_options(&wi_list_dom(empty), "wi-filter-assignee"),
-        [opt("", "Any", false), opt("none", "No assignee", false)]
-    );
-    assert_eq!(
-        select_options(&board_dom(empty), "board-filter-assignee"),
-        [opt("", "Any", false), opt("none", "No assignee", false)]
-    );
+/// The pills of the filter bar of `dom`: `(field, op, value label, hidden key, hidden value,
+/// remove link)`.
+fn pills(dom: &Dom) -> Vec<(String, String, String, String, String, String)> {
+    with_attr(dom, "data-filter-applied", "")
+        .iter()
+        .map(|pill| {
+            let part = |class: &str| {
+                let mut out = String::new();
+                html::walk(pill, &mut |n| {
+                    if attr(n, "class").as_deref() == Some(class) {
+                        out = text(n);
+                    }
+                });
+                out
+            };
+            let mut hidden = (String::new(), String::new());
+            let mut remove = String::new();
+            html::walk(pill, &mut |n| {
+                if attr(n, "type").as_deref() == Some("hidden") {
+                    hidden = (
+                        attr(n, "name").unwrap_or_default(),
+                        attr(n, "value").unwrap_or_default(),
+                    );
+                }
+                if attr(n, "data-filter-remove").is_some() {
+                    remove = attr(n, "href").unwrap_or_default();
+                }
+            });
+            (
+                part("filter-token-field"),
+                part("filter-token-op"),
+                part("filter-token-value"),
+                hidden.0,
+                hidden.1,
+                remove,
+            )
+        })
+        .collect()
 }
 
-/// FR-WI-037, FR-KBN-033: the list rows, the children table, the board cards and the item page
-/// show the assignee by name to display (`User #<id>` without one), or "No assignee".
+/// FR-VIEW-047, FR-VIEW-048, FR-KBN-034 (superseding FR-VIEW-034 and FR-KBN-032, deprecated
+/// 2026-12-10): the filter bar of the list and the board shows one pill per applied value, the
+/// assignee by name to display (`User #<id>` without one), each with the hidden input of its
+/// canonical key and value and a remove link to the canonical address without it; the free
+/// text is the `search` input; the "Load more" URLs carry the canonical filter.
 #[test]
-fn fr_wi_037_fr_kbn_033_the_assignee_shows_on_rows_cards_and_the_item_page() {
+fn fr_view_047_048_fr_kbn_034_the_filter_bar_pills() {
+    let typical = world(Variant::Typical);
+    let dom = wi_list_dom(typical);
+    let list = "/projects/demo/workitems";
+    let pill = |f: &str, o: &str, v: &str, k: &str, h: &str, r: &str| {
+        (
+            f.to_owned(),
+            o.to_owned(),
+            v.to_owned(),
+            k.to_owned(),
+            h.to_owned(),
+            r.to_owned(),
+        )
+    };
+    assert_eq!(
+        pills(&dom),
+        [
+            pill(
+                "Assignee",
+                "=",
+                "Rui Costa",
+                "assignee",
+                "3",
+                &format!("{list}?sprint=2&search=sign%20in")
+            ),
+            pill(
+                "Sprint",
+                "=",
+                "Sprint 2",
+                "sprint",
+                "2",
+                &format!("{list}?assignee=3&search=sign%20in")
+            ),
+        ]
+    );
+    let search = with_attr(&dom, "data-filter-input", "");
+    assert_eq!(attr(&search[0], "value").as_deref(), Some("sign in"));
+    for variant in Variant::ALL {
+        let w = world(variant);
+        // Every pill of the list and the board: hidden input and remove link canonical.
+        for (dom, filter, path) in [
+            (
+                wi_list_dom(w),
+                &w.wi_filter,
+                format!("/projects/{}/workitems", w.project.name.as_str()),
+            ),
+            (
+                board_dom(w),
+                &w.board_view.filter,
+                format!(
+                    "/projects/{}/boards/{}",
+                    w.project.name.as_str(),
+                    w.board_view.id.get()
+                ),
+            ),
+        ] {
+            let mut want = Vec::new();
+            for (t, token) in filter.tokens.iter().enumerate() {
+                for (v, value) in token.values.iter().enumerate() {
+                    want.push((
+                        token.op.key(token.field),
+                        planner_web::filter::value_text(value),
+                        planner_web::filter::address(
+                            &path,
+                            &planner_web::filter::without_value(filter, t, v),
+                        ),
+                    ));
+                }
+            }
+            let got: Vec<(String, String, String)> =
+                pills(&dom).into_iter().map(|p| (p.3, p.4, p.5)).collect();
+            assert_eq!(got, want, "{path} ({})", variant.name());
+        }
+        // The column's "Load more" carries the canonical filter of the board.
+        let query = planner_web::filter::canonical_query(&w.board_view.filter);
+        let pager_urls: Vec<String> = strings(&board_dom(w))
+            .into_iter()
+            .filter(|s| s.contains("/cards"))
+            .collect();
+        if !query.is_empty() {
+            for url in &pager_urls {
+                assert!(url.ends_with(&format!("?{query}")), "{url}");
+            }
+        }
+    }
+}
+
+/// FR-WI-037, FR-KBN-040 (superseding FR-KBN-033): the list rows, the children table, the board
+/// cards and the item page show the assignee by name to display (`User #<id>` without one), or
+/// "No assignee".
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one render per surface that shows the assignee"
+)]
+fn fr_wi_037_fr_kbn_040_the_assignee_shows_on_rows_cards_and_the_item_page() {
     let w = world(Variant::Typical);
     let rows = render(
         "wi_rows",
         &t::work_items::WorkItemRows {
             project: &w.project,
             page: &w.work_items,
-            filters: w.wi_filters,
+            query: "",
         },
     );
     assert_eq!(user_texts(&rows), ["Ana Silva", "Rui Costa"]);
@@ -2847,6 +3018,7 @@ fn fr_wi_037_fr_kbn_033_the_assignee_shows_on_rows_cards_and_the_item_page() {
             project: &w.project,
             detail: &w.detail,
             csrf_token: CSRF,
+            drawer: false,
         },
     );
     assert_eq!(user_texts(&summary), ["Ana Silva"]);
@@ -2873,10 +3045,12 @@ fn fr_wi_037_fr_kbn_033_the_assignee_shows_on_rows_cards_and_the_item_page() {
             board_id: w.board_view.id.get(),
             column_id: w.board_view.columns[0].id.get(),
             page: &w.column_cards,
-            filters: w.board_filters,
+            filter: &w.board_view.filter,
+            following: false,
+            can_move: w.board_view.can_move,
         },
     );
-    let assignees: Vec<String> = with_class(&cards, "card-assignee")
+    let assignees: Vec<String> = with_class(&cards, "board-card-assignee")
         .iter()
         .map(text)
         .collect();
@@ -2887,6 +3061,10 @@ fn fr_wi_037_fr_kbn_033_the_assignee_shows_on_rows_cards_and_the_item_page() {
         &t::boards::CardFragment {
             project: &m.project,
             card: &m.card,
+            board_id: m.board_view.id.get(),
+            column_id: m.board_view.columns[0].id.get(),
+            filter: &m.board_view.filter,
+            can_move: m.board_view.can_move,
         },
     );
     assert_eq!(user_texts(&card), [XSS]);
@@ -2896,6 +3074,7 @@ fn fr_wi_037_fr_kbn_033_the_assignee_shows_on_rows_cards_and_the_item_page() {
             project: &m.project,
             detail: &m.detail,
             csrf_token: CSRF,
+            drawer: false,
         },
     );
     assert_eq!(user_texts(&summary), ["User #9"]);
@@ -2906,6 +3085,7 @@ fn fr_wi_037_fr_kbn_033_the_assignee_shows_on_rows_cards_and_the_item_page() {
             project: &e.project,
             detail: &e.detail,
             csrf_token: CSRF,
+            drawer: false,
         },
     );
     assert!(user_texts(&summary).is_empty(), "no user named");
@@ -2923,6 +3103,7 @@ fn assign_form_dom(w: &World) -> Dom {
             detail: &w.detail,
             options: &w.assignee_options,
             csrf_token: CSRF,
+            drawer: false,
         },
     )
 }
@@ -2998,6 +3179,8 @@ fn fr_wi_038_the_create_form_has_the_assignee_select_and_the_edit_form_none() {
             options: &empty.options,
             assignees: Some(&empty.assignee_options),
             csrf_token: CSRF,
+            column: None,
+            drawer: false,
         },
     );
     assert_eq!(
@@ -3013,6 +3196,8 @@ fn fr_wi_038_the_create_form_has_the_assignee_select_and_the_edit_form_none() {
             options: &typical.options,
             assignees: None,
             csrf_token: CSRF,
+            column: None,
+            drawer: false,
         },
     );
     assert!(
@@ -3058,4 +3243,849 @@ fn fr_acc_027_the_member_list_shows_the_email() {
         ["Ana Silva".to_owned(), "ana.silva@example.com".to_owned()]
     );
     assert_eq!(rows[1][..2], ["Rui Costa".to_owned(), String::new()]);
+}
+
+// ---------------------------------------------------------------------------------------------
+// WEBSITE forms: the confirm action and the Cancel action (FR-PLT-011 to FR-PLT-022). The
+// structural rule of `html` checks every render; these tests check the behaviour of each kind.
+// ---------------------------------------------------------------------------------------------
+
+/// The controls labelled `Cancel` of `dom`.
+fn cancels(dom: &Dom) -> Vec<Node> {
+    let mut out = Vec::new();
+    html::walk(dom.root(), &mut |n| {
+        if matches!(html::tag(n).as_deref(), Some("button" | "a")) && text(n).trim() == "Cancel" {
+            out.push(n.clone());
+        }
+    });
+    out
+}
+
+/// The only element of `dom` whose `id` is `id`.
+fn by_id(dom: &Dom, id: &str) -> Node {
+    let found = with_attr(dom, "id", id);
+    assert_eq!(found.len(), 1, "one element #{id}");
+    found[0].clone()
+}
+
+/// True when `node` lies inside an element of class `modal`.
+fn in_dialog(node: &Node) -> bool {
+    self_and_ancestors(node)
+        .iter()
+        .any(|n| attr(n, "class").is_some_and(|c| c.split_ascii_whitespace().any(|c| c == "modal")))
+}
+
+/// Asserts the one Cancel of an edit or create form: `data-cancel="restore"` inside the
+/// `data-restore` root of an inline edit form (FR-PLT-014), or `data-cancel="slot"`
+/// (FR-PLT-015). Either is a plain button, with no request attribute and no link.
+fn assert_form_cancel(name: &str, dom: &Dom, edit: bool) {
+    // The Cancel of a delete dialog in the same fragment (FR-PLT-019) is not the form's.
+    let found: Vec<Node> = cancels(dom).into_iter().filter(|c| !in_dialog(c)).collect();
+    assert_eq!(found.len(), 1, "{name}: one Cancel");
+    let cancel = &found[0];
+    assert_eq!(attr(cancel, "type").as_deref(), Some("button"), "{name}");
+    for a in CONTROL_ATTRS.iter().chain(&["href"]) {
+        assert_eq!(attr(cancel, a), None, "{name}: Cancel carries {a}");
+    }
+    let roots = with_any_attr(dom, "data-restore");
+    if edit {
+        assert_eq!(
+            attr(cancel, "data-cancel").as_deref(),
+            Some("restore"),
+            "{name}"
+        );
+        assert_eq!(roots.len(), 1, "{name}: one data-restore root");
+        assert!(inside(cancel, &roots[0]), "{name}: Cancel inside its root");
+    } else {
+        assert_eq!(
+            attr(cancel, "data-cancel").as_deref(),
+            Some("slot"),
+            "{name}"
+        );
+        assert!(roots.is_empty(), "{name}: a create form restores nothing");
+    }
+}
+
+/// FR-PLT-014, FR-PLT-015: the Cancel of an inline edit form restores the read-only view it
+/// replaced; the Cancel of a create form opened into a slot closes it and empties the slot.
+/// Both act in the browser alone (`planner.js`), so neither sends a request (FR-PLT-013).
+#[test]
+#[allow(clippy::too_many_lines, reason = "one render per edit or create form")]
+fn fr_plt_014_015_edit_forms_restore_and_create_forms_close_their_slot() {
+    for variant in Variant::ALL {
+        let w = world(variant);
+        let name = |n: &str| format!("{n}_{}", variant.name());
+        let dom = render(
+            "sprint_form",
+            &t::planning::SprintForm {
+                project: &w.project,
+                sprint: w.edited_sprint.as_ref(),
+                csrf_token: CSRF,
+            },
+        );
+        assert_form_cancel(&name("sprint_form"), &dom, w.edited_sprint.is_some());
+        let dom = render(
+            "release_form",
+            &t::planning::ReleaseForm {
+                project: &w.project,
+                release: w.edited_release.as_ref(),
+                csrf_token: CSRF,
+            },
+        );
+        assert_form_cancel(&name("release_form"), &dom, w.edited_release.is_some());
+        let dom = render(
+            "tag_form",
+            &TagForm {
+                project: &w.project,
+                tag: w.edited_tag.as_ref(),
+                csrf_token: CSRF,
+            },
+        );
+        assert_form_cancel(&name("tag_form"), &dom, w.edited_tag.is_some());
+        let dom = render(
+            "wi_form",
+            &WorkItemForm {
+                project: &w.project,
+                item: w.edited.as_ref(),
+                options: &w.options,
+                assignees: None,
+                csrf_token: CSRF,
+                column: None,
+                drawer: false,
+            },
+        );
+        assert_form_cancel(&name("wi_form"), &dom, w.edited.is_some());
+        let edits = [
+            render(
+                "comment_edit",
+                &t::comments::CommentEdit {
+                    project: &w.project,
+                    comment: &w.comment_view.comment,
+                    csrf_token: CSRF,
+                },
+            ),
+            render(
+                "profile_form",
+                &ProfileForm {
+                    profile: &w.profile,
+                    base: w.profile_path,
+                    csrf_token: CSRF,
+                },
+            ),
+            render(
+                "project_desc_form",
+                &t::projects::ProjectDescForm {
+                    project: &w.project,
+                    settings: &w.settings,
+                    csrf_token: CSRF,
+                },
+            ),
+            assign_form_dom(w),
+        ];
+        for dom in &edits {
+            assert_form_cancel(&name("edit form"), dom, true);
+        }
+        let creates = [
+            render(
+                "board_new",
+                &BoardNew {
+                    project: &w.project,
+                    tags: &w.tag_options,
+                    csrf_token: CSRF,
+                },
+            ),
+            // The board configuration opens into its slot from "Configure": its read-only
+            // view is the empty slot.
+            render(
+                "board_config",
+                &BoardConfig {
+                    project: &w.project,
+                    board: &w.board,
+                    tags: &w.tag_options,
+                    csrf_token: CSRF,
+                },
+            ),
+            render(
+                "comment_form",
+                &t::comments::CommentForm {
+                    project: &w.project,
+                    wiid: w.detail.item.id,
+                    csrf_token: CSRF,
+                },
+            ),
+            render("admin_project_form", &AdminProjectForm { csrf_token: CSRF }),
+        ];
+        for dom in &creates {
+            assert_form_cancel(&name("create form"), dom, false);
+        }
+    }
+}
+
+/// FR-PLT-015: every slot a "New ..." or "Configure" control opens a form into is marked for
+/// the slot Cancel (`data-form-slot`), and that control targets it.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one render per page with a form slot"
+)]
+fn fr_plt_015_every_form_slot_is_marked() {
+    let w = world(Variant::Typical);
+    let mut project = w.project.clone();
+    project.can_write = true;
+    project.can_manage_settings = true;
+    let pages = [
+        (
+            "wi-form-slot",
+            render(
+                "wi_list",
+                &WorkItemList {
+                    caller: &w.caller,
+                    project: &project,
+                    page: &w.work_items,
+                    filter: &w.wi_filter,
+                },
+            ),
+        ),
+        (
+            "sprint-form-slot",
+            render(
+                "sprints",
+                &SprintsPage {
+                    caller: &w.caller,
+                    project: &project,
+                    page: &w.sprints,
+                },
+            ),
+        ),
+        (
+            "release-form-slot",
+            render(
+                "releases",
+                &ReleasesPage {
+                    caller: &w.caller,
+                    project: &project,
+                    page: &w.releases,
+                },
+            ),
+        ),
+        (
+            "tag-form-slot",
+            render(
+                "tags",
+                &TagsPage {
+                    caller: &w.caller,
+                    project: &project,
+                    page: &w.tags,
+                },
+            ),
+        ),
+        (
+            "board-form-slot",
+            render(
+                "boards",
+                &BoardsPage {
+                    caller: &w.caller,
+                    project: &project,
+                    page: &w.boards,
+                },
+            ),
+        ),
+        (
+            "board-config-slot",
+            render(
+                "board",
+                &BoardPage {
+                    caller: &w.caller,
+                    project: &project,
+                    board: &w.board_view,
+                },
+            ),
+        ),
+        (
+            "admin-project-form-slot",
+            render(
+                "admin_projects",
+                &t::admin::AdminProjectsPage {
+                    caller: &w.caller,
+                    page: &w.projects,
+                },
+            ),
+        ),
+        (
+            "comment-form-slot",
+            render(
+                "comments",
+                &Comments {
+                    project: &project,
+                    wiid: w.detail.item.id,
+                    page: &w.comments,
+                },
+            ),
+        ),
+    ];
+    for (slot, dom) in &pages {
+        let node = by_id(dom, slot);
+        assert!(attr(&node, "data-form-slot").is_some(), "{slot}");
+        assert!(
+            !with_attr(dom, "hx-target", &format!("#{slot}")).is_empty(),
+            "{slot}: opened by a control"
+        );
+    }
+}
+
+/// FR-PLT-016, FR-PLT-020: the Cancel of an always-visible add form and of the role form is a
+/// reset (the rendered values come back), which `planner.js` extends to the messages and the
+/// `data-clear` inputs.
+#[test]
+fn fr_plt_016_020_add_and_role_forms_reset() {
+    let w = world(Variant::Typical);
+    let resets = |name: &str, dom: &Dom, n: usize| {
+        let found: Vec<Node> = cancels(dom).into_iter().filter(|c| !in_dialog(c)).collect();
+        assert_eq!(found.len(), n, "{name}: Cancel count");
+        for cancel in &found {
+            assert_eq!(attr(cancel, "type").as_deref(), Some("reset"), "{name}");
+            assert_eq!(
+                attr(cancel, "data-cancel").as_deref(),
+                Some("clear"),
+                "{name}"
+            );
+        }
+    };
+    // The member add form (FR-PLT-016): the user search and its results are cleared too.
+    let mut project = w.project.clone();
+    project.can_manage_settings = true;
+    let dom = render(
+        "members",
+        &Members {
+            caller: &w.caller,
+            project: &project,
+            page: &w.members,
+        },
+    );
+    let add = by_id(&dom, "member-add");
+    let add_cancels: Vec<Node> = cancels(&dom)
+        .into_iter()
+        .filter(|c| inside(c, &add))
+        .collect();
+    assert_eq!(add_cancels.len(), 1, "member add: one Cancel");
+    assert_eq!(attr(&add_cancels[0], "type").as_deref(), Some("reset"));
+    assert_eq!(
+        attr(&add_cancels[0], "data-cancel").as_deref(),
+        Some("clear")
+    );
+    assert!(attr(&by_id(&dom, "member-search"), "data-clear").is_some());
+    assert!(attr(&by_id(&dom, "member-search-results"), "data-clear").is_some());
+    // The blocking-link forms (FR-PLT-016, FR-WI-009).
+    let mut project = w.project.clone();
+    project.can_write = true;
+    let dom = render(
+        "wi_blocks",
+        &WorkItemBlocks {
+            project: &project,
+            wiid: w.detail.item.id,
+            blocked_by: &w.detail.blocked_by,
+            blocks: &w.detail.blocks,
+            can_block: true,
+            csrf_token: CSRF,
+            drawer: false,
+        },
+    );
+    resets("wi_blocks", &dom, 2);
+    // The role form (FR-PLT-020): no submission on change; Save and Cancel; the role last
+    // saved is the rendered `selected` option, which the reset gives back.
+    let mut project = w.project.clone();
+    project.can_manage_settings = true;
+    let dom = render(
+        "member_row",
+        &MemberRow {
+            project: &project,
+            member: &w.member,
+            csrf_token: CSRF,
+        },
+    );
+    let forms = elements(&dom, "form");
+    assert_eq!(forms.len(), 1);
+    assert_eq!(
+        attr(&forms[0], "hx-trigger"),
+        None,
+        "FR-PLT-020: no hx-trigger"
+    );
+    let saves: Vec<Node> = elements(&dom, "button")
+        .into_iter()
+        .filter(|b| attr(b, "type").as_deref() == Some("submit"))
+        .collect();
+    assert_eq!(saves.len(), 1);
+    assert_eq!(text(&saves[0]).trim(), "Save");
+    resets("member_row", &dom, 1);
+    let selected: Vec<Node> = elements(&dom, "option")
+        .into_iter()
+        .filter(|o| attr(o, "selected").is_some())
+        .collect();
+    assert_eq!(selected.len(), 1, "the role last saved is selected");
+    assert_eq!(
+        attr(&selected[0], "value").as_deref(),
+        Some(w.member.role.as_db_str())
+    );
+}
+
+/// FR-PLT-021: the photo form offers Upload and a Cancel that resets it, clearing the file
+/// chosen.
+#[test]
+fn fr_plt_021_the_photo_form_resets_the_file() {
+    let w = world(Variant::Typical);
+    let dom = render(
+        "photo",
+        &PhotoFragment {
+            profile: &w.profile,
+            base: w.profile_path,
+            csrf_token: CSRF,
+        },
+    );
+    let found: Vec<Node> = cancels(&dom)
+        .into_iter()
+        .filter(|c| !in_dialog(c))
+        .collect();
+    assert_eq!(found.len(), 1);
+    assert_eq!(attr(&found[0], "type").as_deref(), Some("reset"));
+    assert_eq!(attr(&found[0], "data-cancel").as_deref(), Some("clear"));
+    let form = &elements(&dom, "form")[0];
+    let file: Vec<Node> = elements(&dom, "input")
+        .into_iter()
+        .filter(|i| attr(i, "type").as_deref() == Some("file"))
+        .collect();
+    assert!(
+        inside(&file[0], form),
+        "the file input is reset with the form"
+    );
+    assert!(text(form).contains("Upload"));
+}
+
+/// FR-PLT-017: on the filter bars of the list, the board and the Gantt chart, Cancel is a
+/// reset: it gives back the values rendered from the URL's filter and sends no request.
+#[test]
+fn fr_plt_017_filter_bars_reset_to_the_url_filter() {
+    let w = world(Variant::Maximal);
+    let gantt = render(
+        "gantt",
+        &GanttPage {
+            caller: &w.caller,
+            project: &w.project,
+            view: &w.gantt,
+            options: &w.options,
+            filters: w.gantt_filters,
+        },
+    );
+    for (name, dom) in [
+        ("wi_list", wi_list_dom(w)),
+        ("board", board_dom(w)),
+        ("gantt", gantt),
+    ] {
+        let filter: Vec<Node> = elements(&dom, "form")
+            .into_iter()
+            .filter(|f| attr(f, "method").as_deref() == Some("get"))
+            .collect();
+        assert_eq!(filter.len(), 1, "{name}: one filter bar");
+        let found: Vec<Node> = cancels(&dom)
+            .into_iter()
+            .filter(|c| inside(c, &filter[0]))
+            .collect();
+        assert_eq!(found.len(), 1, "{name}: one Cancel");
+        assert_eq!(attr(&found[0], "type").as_deref(), Some("reset"), "{name}");
+        for a in CONTROL_ATTRS {
+            assert_eq!(attr(&found[0], a), None, "{name}: Cancel carries {a}");
+        }
+        // Every select carries at most one rendered choice, the URL's filter (or none: Any).
+        for select in elements(&dom, "select")
+            .into_iter()
+            .filter(|s| inside(s, &filter[0]))
+        {
+            let mut chosen = 0;
+            html::walk(&select, &mut |n| {
+                if html::tag(n).as_deref() == Some("option") && attr(n, "selected").is_some() {
+                    chosen += 1;
+                }
+            });
+            assert!(chosen <= 1, "{name}: {:?}", attr(&select, "id"));
+        }
+    }
+}
+
+/// Asserts the confirm step `confirm-<id>` (FR-PLT-018): a trigger button outside the dialog
+/// opens it; the dialog, not danger-styled, holds the form `confirm-<id>-form` with the
+/// request `(attribute, url)`, the confirm control labelled `action` that submits it, and a
+/// Cancel that only dismisses the dialog; no form with that request sits outside a dialog.
+fn assert_confirm_step(name: &str, dom: &Dom, id: &str, request: (&str, &str), action: &str) {
+    let modal_id = format!("confirm-{id}");
+    let triggers = with_attr(dom, "data-bs-target", &format!("#{modal_id}"));
+    assert_eq!(triggers.len(), 1, "{name}: one trigger of #{modal_id}");
+    assert_eq!(attr(&triggers[0], "type").as_deref(), Some("button"));
+    assert_eq!(
+        attr(&triggers[0], "data-bs-toggle").as_deref(),
+        Some("modal")
+    );
+    assert!(
+        !in_dialog(&triggers[0]),
+        "{name}: trigger outside the dialog"
+    );
+    let modal = by_id(dom, &modal_id);
+    let mut danger = false;
+    html::walk(&modal, &mut |n| {
+        danger |= attr(n, "class").is_some_and(|c| c.contains("danger"));
+    });
+    assert!(
+        !danger,
+        "{name}: a non-destructive action is not danger-styled"
+    );
+    let form = by_id(dom, &format!("{modal_id}-form"));
+    assert_eq!(html::tag(&form).as_deref(), Some("form"));
+    assert!(inside(&form, &modal), "{name}: the form is in the dialog");
+    assert_eq!(attr(&form, request.0).as_deref(), Some(request.1), "{name}");
+    let submits = with_attr(dom, "form", &format!("{modal_id}-form"));
+    assert_eq!(submits.len(), 1, "{name}: one confirm control");
+    assert_eq!(attr(&submits[0], "type").as_deref(), Some("submit"));
+    assert_eq!(text(&submits[0]).trim(), action, "{name}: FR-PLT-012 label");
+    assert!(inside(&submits[0], &modal));
+    let dismiss: Vec<Node> = cancels(dom)
+        .into_iter()
+        .filter(|c| inside(c, &modal))
+        .collect();
+    assert_eq!(dismiss.len(), 1, "{name}: one Cancel in the dialog");
+    assert_eq!(attr(&dismiss[0], "type").as_deref(), Some("button"));
+    assert_eq!(
+        attr(&dismiss[0], "data-bs-dismiss").as_deref(),
+        Some("modal")
+    );
+    let outside = elements(dom, "form")
+        .into_iter()
+        .filter(|f| attr(f, request.0).as_deref() == Some(request.1) && !in_dialog(f))
+        .count();
+    assert_eq!(
+        outside, 0,
+        "{name}: the operation is reachable only from the dialog"
+    );
+}
+
+/// FR-PLT-018: closing and reopening a Work Item, activating and closing a Sprint, releasing a
+/// Release (with its `releaseddt`, FR-REL-013), granting administrator status, reactivating a
+/// user, signing out and applying a tag each go through a confirm dialog.
+#[test]
+#[allow(clippy::too_many_lines, reason = "one block per confirmed operation")]
+fn fr_plt_018_single_actions_go_through_a_confirm_dialog() {
+    let w = world(Variant::Typical);
+    let mut detail = w.detail.clone();
+    detail.can_close = true;
+    detail.can_reopen = true;
+    let dom = render(
+        "wi_summary",
+        &WorkItemSummary {
+            project: &w.project,
+            detail: &detail,
+            csrf_token: CSRF,
+            drawer: false,
+        },
+    );
+    assert_confirm_step(
+        "wi close",
+        &dom,
+        "workitem-close-10",
+        ("hx-post", "/projects/demo/workitems/10/close"),
+        "Close",
+    );
+    assert_confirm_step(
+        "wi reopen",
+        &dom,
+        "workitem-reopen-10",
+        ("hx-post", "/projects/demo/workitems/10/reopen"),
+        "Reopen",
+    );
+    let mut view = w.sprint_view.clone();
+    view.can_activate = true;
+    view.can_close = true;
+    let dom = render(
+        "sprint",
+        &SprintFragment {
+            project: &w.project,
+            view: &view,
+            csrf_token: CSRF,
+        },
+    );
+    assert_confirm_step(
+        "sprint activate",
+        &dom,
+        "sprint-activate-3",
+        ("hx-post", "/projects/demo/sprints/3/activate"),
+        "Activate",
+    );
+    assert_confirm_step(
+        "sprint close",
+        &dom,
+        "sprint-close-3",
+        ("hx-post", "/projects/demo/sprints/3/close"),
+        "Close",
+    );
+    let mut view = w.release_view.clone();
+    view.can_release = true;
+    let dom = render(
+        "release",
+        &ReleaseFragment {
+            project: &w.project,
+            view: &view,
+            csrf_token: CSRF,
+        },
+    );
+    assert_confirm_step(
+        "release",
+        &dom,
+        "release-1",
+        ("hx-post", "/projects/demo/releases/1/release"),
+        "Release",
+    );
+    // FR-REL-013: the user enters the `releaseddt` in the dialog's form, with its label.
+    let date = by_id(&dom, "release-date-1");
+    assert_eq!(attr(&date, "type").as_deref(), Some("date"));
+    assert_eq!(attr(&date, "name").as_deref(), Some("releaseddt"));
+    assert!(inside(&date, &by_id(&dom, "confirm-release-1-form")));
+    assert_eq!(with_attr(&dom, "for", "release-date-1").len(), 1);
+    let mut view = w.admin_user.clone();
+    view.can_grant_admin = true;
+    view.can_reactivate = true;
+    let dom = render(
+        "admin_user_row",
+        &AdminUserRow {
+            view: &view,
+            csrf_token: CSRF,
+        },
+    );
+    assert_confirm_step(
+        "make administrator",
+        &dom,
+        "admin-grant-3",
+        ("hx-put", "/admin/users/3/admin"),
+        "Make administrator",
+    );
+    assert_confirm_step(
+        "reactivate",
+        &dom,
+        "reactivate-3",
+        ("hx-post", "/admin/users/3/reactivate"),
+        "Reactivate",
+    );
+    let dom = render("layout", &Layout { caller: &w.caller });
+    assert_confirm_step(
+        "sign out",
+        &dom,
+        "signout-session",
+        ("action", "/auth/logout"),
+        "Sign out",
+    );
+    let mut project = w.project.clone();
+    project.can_write = true;
+    let dom = render(
+        "wi_tags",
+        &WorkItemTags {
+            project: &project,
+            wiid: w.detail.item.id,
+            tags: &w.detail.tags,
+            tag_options: &w.tag_options,
+            csrf_token: CSRF,
+            drawer: false,
+        },
+    );
+    for tag in ["2", "3"] {
+        assert_confirm_step(
+            "apply a tag",
+            &dom,
+            &format!("tag-{tag}"),
+            ("hx-put", &format!("/projects/demo/workitems/10/tags/{tag}")),
+            "Apply",
+        );
+    }
+}
+
+/// FR-PLT-022: the consent page's refusal is its Cancel action, labelled `Cancel`, which still
+/// refuses the request (`decision=deny`); `Refuse` is gone.
+#[test]
+fn fr_plt_022_the_consent_refusal_is_labelled_cancel() {
+    let w = world(Variant::Typical);
+    let out = render_buffer(&t::oauth::ConsentPage {
+        view: &w.consent,
+        csrf_token: CSRF,
+    })
+    .expect("render");
+    let dom = html::parse("oauth_consent", &out);
+    html::validate("oauth_consent", &dom, CSRF, &out);
+    let found = cancels(&dom);
+    assert_eq!(found.len(), 1);
+    assert_eq!(attr(&found[0], "type").as_deref(), Some("submit"));
+    assert_eq!(attr(&found[0], "name").as_deref(), Some("decision"));
+    assert_eq!(attr(&found[0], "value").as_deref(), Some("deny"));
+    assert!(!out.contains("Refuse"));
+}
+
+// ---------------------------------------------------------------------------------------------
+// The board page of rmp #223 (testing.md, WEBSITE render tests, Board page)
+// ---------------------------------------------------------------------------------------------
+
+/// The visible text of the element `node`, without the visually hidden texts.
+fn shown_text(node: &markup5ever_rcdom::Handle) -> String {
+    fn down(node: &markup5ever_rcdom::Handle, out: &mut String) {
+        if attr(node, "class").is_some_and(|c| c.split(' ').any(|c| c == "visually-hidden")) {
+            return;
+        }
+        if let markup5ever_rcdom::NodeData::Text { contents } = &node.data {
+            out.push_str(&contents.borrow());
+        }
+        for child in node.children.borrow().iter() {
+            down(child, out);
+        }
+    }
+    let mut out = String::new();
+    down(node, &mut out);
+    out
+}
+
+/// FR-KBN-035, FR-KBN-037: each column header shows its count, `n/limit` with a limit, red
+/// (`text-danger`) with the stated "WIP limit exceeded" over the limit, hidden otherwise.
+#[test]
+fn fr_kbn_035_037_column_counts_and_wip_limits() {
+    let w = world(Variant::Typical);
+    let dom = board_dom(w);
+    let counts = with_attr(&dom, "data-column-count", "");
+    let shown: Vec<(String, bool, bool)> = counts
+        .iter()
+        .map(|c| {
+            let hidden_text = with_attr_in(c, "data-wip-exceeded");
+            (
+                shown_text(c),
+                attr(c, "class").is_some_and(|k| k.contains("text-danger")),
+                hidden_text.iter().all(|h| attr(h, "hidden").is_none()),
+            )
+        })
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("2".to_owned(), false, false),
+            ("2/1".to_owned(), true, true),
+            ("2/5".to_owned(), false, false),
+            ("2".to_owned(), false, false),
+        ]
+    );
+}
+
+/// The descendants of `node` (itself included) carrying the attribute `name`.
+fn with_attr_in(node: &markup5ever_rcdom::Handle, name: &str) -> Vec<markup5ever_rcdom::Handle> {
+    let mut out = Vec::new();
+    html::walk(node, &mut |n| {
+        if attr(n, name).is_some() {
+            out.push(n.clone());
+        }
+    });
+    out
+}
+
+/// FR-KBN-040: a card with every element shows its Sprint and Release names, its `planend` red
+/// and stated overdue, "Blocked by 2 open Issues", the child progress `1/3` and the assignee's
+/// photo; a minimal card shows none of them and "No assignee".
+#[test]
+fn fr_kbn_040_card_contents() {
+    let m = world(Variant::Maximal);
+    let card = render(
+        "card",
+        &t::boards::CardFragment {
+            project: &m.project,
+            card: &m.card,
+            board_id: m.board_view.id.get(),
+            column_id: m.board_view.columns[0].id.get(),
+            filter: &m.board_view.filter,
+            can_move: m.board_view.can_move,
+        },
+    );
+    let all = text(card.root());
+    for part in [
+        "Sprint",
+        "Release",
+        " overdue",
+        "Blocked by 2 open Issues",
+        "Children closed",
+        "1/3",
+    ] {
+        assert!(all.contains(part), "{part}: {all}");
+    }
+    let base = format!("/projects/{}", m.project.name.as_str());
+    let links = strings(&card);
+    assert!(links.contains(&format!("{base}/sprints/3")), "{links:?}");
+    assert!(links.contains(&format!("{base}/releases/2")), "{links:?}");
+    assert!(links.contains(&"background-image:url(/users/1/photo)".to_owned()));
+    assert_eq!(
+        with_class(&card, "text-danger").len(),
+        2,
+        "overdue and blocked"
+    );
+    // The minimal card.
+    let e = world(Variant::Empty);
+    let card = render(
+        "card",
+        &t::boards::CardFragment {
+            project: &e.project,
+            card: &e.card,
+            board_id: e.board_view.id.get(),
+            column_id: e.board_view.columns[0].id.get(),
+            filter: &e.board_view.filter,
+            can_move: e.board_view.can_move,
+        },
+    );
+    let all = text(card.root());
+    for part in [
+        "Sprint",
+        "Release",
+        "Planned end",
+        "Blocked",
+        "Children",
+        "avatar",
+    ] {
+        assert!(!all.contains(part), "{part}: {all}");
+    }
+    assert!(all.contains("No assignee"), "{all}");
+    assert_eq!(with_class(&card, "avatar").len(), 0);
+}
+
+/// FR-KBN-050 (architecture.md, Board page): a column page with `next` ends with a pager that
+/// loads on click and when revealed, its button kept; without `next` there is none. The drawer
+/// container of the layout is an offcanvas without backdrop and with page scrolling
+/// (FR-KBN-044).
+#[test]
+fn fr_kbn_044_050_pager_and_drawer_container() {
+    let w = world(Variant::Typical);
+    let pager = |page: &planner_business_contracts::dto::ResultPage<_, _>| {
+        render(
+            "column_cards",
+            &t::boards::ColumnCards {
+                project: &w.project,
+                board_id: w.board_view.id.get(),
+                column_id: w.board_view.columns[0].id.get(),
+                page,
+                filter: &w.board_view.filter,
+                following: false,
+                can_move: w.board_view.can_move,
+            },
+        )
+    };
+    let dom = pager(&w.column_cards);
+    let buttons = with_attr(&dom, "hx-trigger", "click, revealed");
+    assert_eq!(buttons.len(), 1);
+    assert_eq!(html::tag(&buttons[0]).as_deref(), Some("button"));
+    assert!(text(&buttons[0]).contains("Load more"));
+    let mut last = w.column_cards.clone();
+    last.next = None;
+    assert!(with_attr(&pager(&last), "hx-trigger", "click, revealed").is_empty());
+    let layout = render("layout", &Layout { caller: &w.caller });
+    let drawer = with_attr(&layout, "id", "wi-panel");
+    assert_eq!(drawer.len(), 1);
+    assert_eq!(attr(&drawer[0], "data-bs-scroll").as_deref(), Some("true"));
+    assert_eq!(
+        attr(&drawer[0], "data-bs-backdrop").as_deref(),
+        Some("false")
+    );
+    assert!(attr(&drawer[0], "class").is_some_and(|c| c.contains("offcanvas-end")));
 }

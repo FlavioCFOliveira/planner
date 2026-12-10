@@ -1,7 +1,7 @@
 ---
 title: Domain model
 status: draft
-last-reviewed: 2026-12-09
+last-reviewed: 2026-12-10
 related: [layered-architecture.md, database-schema.md, data-integrity-and-concurrency.md, security.md, web-api.md, ../functional-spec/work-items.md, ../functional-spec/audit-log.md, ../functional-spec/glossary.md]
 ---
 
@@ -107,6 +107,7 @@ All text value objects except `IdpSubject` (DM1) receive the input after trimmin
 | `PkceChallenge` | `^[A-Za-z0-9_-]{43}$`, BASE64URL(SHA256(verifier)) | SE9, [S37 §4.2] | `CHAR(43)` ascii, CHECK |
 | `RedirectTarget` | `enum { Loopback(NonZeroU16), PastedCode }`: `http://127.0.0.1:<port>/callback` or `PLANNER_PUBLIC_URL` + `/oauth/code` | SE9 | `redirect_port`, NULL for `PastedCode`, CHECK |
 | `SessionIdHash` | `[u8; 32]`, SHA-256 of the session cookie value | decision U ([security.md](security.md#website-sessions)) | `BINARY(32)` PK |
+| `WipLimit` | Whole number 1–65,535 (`NonZeroU16`) | FR-KBN-036; maximum: [database-schema.md](database-schema.md#decisions) D33 (P, rmp #223) | `SMALLINT UNSIGNED`, CHECK `ck_board_columns_wip` |
 
 An optional text that is empty after trimming becomes `None` and is stored as NULL, never `''` (FR-PLT-006). Optional text columns carry `CHECK (col IS NULL OR col <> '')`.
 
@@ -291,11 +292,12 @@ pub struct BoardColumn {
     board: BoardId,                    // `board_id`; accessor `board()`
     pub kind: BoardColumnKind,
     position: Option<u8>,              // `position`: 1…n for the tag columns in order, None for open/closed
+    wip_limit: Option<WipLimit>,       // `wip_limit`: None for open/closed and for a tag column without one (D33)
 }
-pub struct NewBoardColumn { board: BoardId, kind: BoardColumnKind, position: Option<u8> }
+pub struct NewBoardColumn { board: BoardId, kind: BoardColumnKind, position: Option<u8> }  // wip_limit None
 ```
 
-`IBoardRepository` writes only the `boards` row. Every column write is made by the business layer through `IBoardColumnRepository`, in the same transaction and under the X lock on the `boards` row ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#rule-enforcement)), from values the `Board` methods produce: `create` takes a `NewBoardColumn`, `delete` the removed column's id, and `update` a `BoardColumn` whose `position` a method changed. `position` therefore changes only through the `Board` methods. (U, 2026-11-30)
+`IBoardRepository` writes only the `boards` row. Every column write is made by the business layer through `IBoardColumnRepository`, in the same transaction and under the X lock on the `boards` row ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#rule-enforcement)), from values the `Board` methods produce: `create` takes a `NewBoardColumn`, `delete` the removed column's id, and `update` a `BoardColumn` whose `position` or `wip_limit` a method changed. `position` and `wip_limit` therefore change only through the `Board` methods. (U, 2026-11-30; `wip_limit`: P, rmp #223)
 
 | Operation | Effect; **T** refusal | Source |
 |-----------|-----------------------|--------|
@@ -304,7 +306,8 @@ pub struct NewBoardColumn { board: BoardId, kind: BoardColumnKind, position: Opt
 | `add_tag_column(tag, index)` | Returns `NewBoardColumn`, the tag column to create at `index`, with position `index` + 1, and the existing columns whose position changed (id, new position). `index` counts from 0 among the tag columns and accepts `0..=n`, where n is the number of tag columns; n appends after the last one. The tag columns from `index` on move up one position; the business layer updates each returned column through `IBoardColumnRepository::update`. Refuses a tag that already defines a column of the board, a board that already has 50 tag columns, and `index` > n. | FR-KBN-003, FR-KBN-020, FR-KBN-023, FR-KBN-024 |
 | `remove_tag_column(column)` | Removes a tag column; the tag columns after it move down one position. Returns the existing columns whose position changed (id, new position); the business layer deletes the column and updates each returned one. Refuses `open` and `closed` (FR-KBN-002). A column not on the board is not found: `NOT_FOUND`, 404 ([web-api.md](web-api.md#status-mapping)); no requirement applies. (U, 2026-11-30) | FR-KBN-002, FR-KBN-003 |
 | `reorder_tag_columns(order)` | Sets the order of the tag columns and their positions 1…n. Returns the columns whose position changed (id, new position); the business layer updates each one. Refuses any `order` that is not a permutation of the board's tag column ids. | FR-KBN-002, FR-KBN-023 |
-| `BoardColumn::restore(id, board, kind, position)` | Rebuilds a stored column; the data layer's rebuild path for `BoardColumn` (DM4). (U, 2026-11-30) | LA8 |
+| `set_wip_limit(column, limit: Option<WipLimit>)` | Sets or clears the WIP limit of a tag column. Returns the column and its previous value; equal values return `None`, so no write and no audit entry follow (FR-WI-034 principle, TOQ-052). Refuses `open` and `closed` (FR-KBN-036): field error `NOT_SETTABLE` on `wip_limit` ([web-api.md](web-api.md#board-column-pages)). A column not on the board: `NOT_FOUND`, as `remove_tag_column`. (P, rmp #223) | FR-KBN-036, FR-KBN-039 |
+| `BoardColumn::restore(id, board, kind, position, wip_limit)` | Rebuilds a stored column; the data layer's rebuild path for `BoardColumn` (DM4). (U, 2026-11-30) | LA8 |
 | `restore(id, name, open, tags, closed)` | Rebuilds a stored board: `open`, the tag columns (id, tag, `position`) in `position` order, `closed`. Refuses a repeated tag (DM4). | LA8, FR-KBN-002, FR-KBN-020 |
 
 The removal of a column whose tag is deleted is a database cascade, not a `Board` operation (FR-KBN-017).
@@ -315,6 +318,7 @@ The removal of a column whose tag is deleted is a database cascade, not a `Board
 | First column `open`, last column `closed`, exactly one of each | FR-KBN-002 | T (every constructor builds both; no method removes or moves them), D (`fixed_kind`), S (created in the same transaction) |
 | No tag twice | FR-KBN-020 | T, D |
 | At most 50 tag columns | FR-KBN-024 | T (`NewBoard::new`, `add_tag_column`, on the board as read) |
+| WIP limit only on tag columns, ≥ 1 | FR-KBN-036 | T (`WipLimit`, `set_wip_limit`), D (`ck_board_columns_wip`) |
 | Order of the intermediate columns | FR-KBN-023 | T (`add_tag_column`, `remove_tag_column`, `reorder_tag_columns`: positions 1…n in order), D (`position`) |
 | Column contents follow FR-KBN-004…006; persisted order; append at bottom | FR-KBN-015, FR-KBN-021 | S ([board card maintenance](data-integrity-and-concurrency.md#board-card-maintenance)) |
 
@@ -345,6 +349,7 @@ pub enum ChangeDetail {
     NameOnly,                                                          // long-text field, FR-AUD-019
     CardOrder { column: BoardColumnId },                               // FR-AUD-019, FR-KBN-015
     BoardColumn { board: BoardId, before: BoardColumnId, after: BoardColumnId }, // FR-AUD-021
+    WipLimit { tag: TagId, before: Option<WipLimit>, after: Option<WipLimit> },  // FR-KBN-039 (P, rmp #223)
 }
 pub enum AuditValue { Absent, Bool(bool), Id(u32), Ids(Vec<u32>), Text(String), Literal(&'static str),
                       Date(UtcDate), DateTime(UtcDateTime), DateTimeMs(UtcDateTimeMs), Color(Color) }
@@ -364,7 +369,7 @@ How a business unit builds the `changes` of a `modify` entry, inside the operati
 
 1. **Before.** The unit reads the object with the locking read the operation already takes (L1, L2): the entity row under X, or, for an association set (a Work Item's tags or blocking links), a locking read of that set's index range (L8). It keeps an immutable copy.
 2. **Apply.** It calls the entity methods (DM2) or writes the association rows, as today.
-3. **Diff.** A per-entity function of the business layer, `changes_of(before, after) -> Vec<AuditChange>`, compares the two copies field by field, in the order of [web-api.md](web-api.md#audit-entries), and emits `Values` for a changed field, `NameOnly` for a changed long-text field (FR-AUD-019), nothing for an unchanged one (FR-AUD-017). Association sets are compared as sets. The card move adds `BoardColumn` from its source, given or inferred, and its target (FR-AUD-021); a reorder adds `CardOrder` per column.
+3. **Diff.** A per-entity function of the business layer, `changes_of(before, after) -> Vec<AuditChange>`, compares the two copies field by field, in the order of [web-api.md](web-api.md#audit-entries), and emits `Values` for a changed field, `NameOnly` for a changed long-text field (FR-AUD-019), nothing for an unchanged one (FR-AUD-017). Association sets are compared as sets. The card move adds `BoardColumn` from its source, given or inferred, and its target (FR-AUD-021); a reorder adds `CardOrder` per column; a WIP limit change adds `WipLimit` for the column's tag (FR-KBN-039).
 4. **Record.** When the diff is empty, the unit writes no `modify` entry for that object (U, 2026-12-07, TOQ-052). Otherwise it passes the changes to the audit writer with the entry ([layered-architecture.md](layered-architecture.md#internal-components)); the writer stamps every entry with the operation's one instant (L5, L9).
 
 Consequence entries (FR-AUD-014) follow the same steps on the affected object. The functions are hand-written, like the audit entries themselves (CG7); a unit test per entity checks that every field of the entity, and no other, is compared.

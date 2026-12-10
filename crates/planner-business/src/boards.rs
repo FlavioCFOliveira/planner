@@ -7,9 +7,10 @@ use std::sync::Arc;
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    BoardCardView, BoardColumnSummary, BoardColumnView, BoardPatch, BoardSummary, BoardView,
-    CardMoveInput, CardPageInput, ColumnOrderInput, FilterInput, NewBoardInput, PageInput,
-    ResultPage, UserRef, WorkItemDetail,
+    BoardCardView, BoardColumnSummary, BoardColumnView, BoardPatch, BoardReadInput, BoardRef,
+    BoardSummary, BoardSwitcher, BoardView, CardMoveInput, CardPageInput, ColumnOrderInput,
+    ColumnPatch, FilterInput, FilterMode, FilterView, NewBoardInput, PageInput, ReleaseOption,
+    RememberedBoard, ResultPage, SprintOption, WorkItemDetail,
 };
 use planner_business_contracts::error::{
     BusinessError, Code, ErrorExtension, ErrorKind, FieldCode, FieldError,
@@ -18,21 +19,25 @@ use planner_business_contracts::services::boards::IBoardService;
 use planner_data::backend::IDataBackend;
 use planner_data::error::DataError;
 use planner_data::page::{LockMode, PageRequest};
+use planner_data::query::WorkItemQuery;
 use planner_data::repositories::{BoardCardFilter, BoardFilter};
 use planner_data::source::IDataSource;
 use planner_domain::entities::{
-    Board, BoardCard, BoardCardKey, EntityError, MAX_TAG_COLUMNS, NewBoard, Tag, WorkItemTag,
+    Board, BoardCard, BoardCardKey, BoardColumn, EntityError, MAX_TAG_COLUMNS, NewBoard, Tag,
+    WorkItem, WorkItemTag,
 };
 use planner_domain::enums::{AuditAction, BoardColumnKind, ProjectAuditEntity};
 use planner_domain::ids::{BoardColumnId, BoardId, ReleaseId, SprintId, TagId, UserId, WorkItemId};
-use planner_domain::values::{Name200, ProjectName};
+use planner_domain::time::UtcDate;
+use planner_domain::values::{Name200, ProjectName, WipLimit};
 
-use crate::internal::assignee;
+use crate::internal::assignee::{self, CardAssignee};
 use crate::internal::audit_writer::AuditWriter;
 use crate::internal::calls;
 use crate::internal::changes::{self, WorkItemChanges};
 use crate::internal::clock::IClock;
-use crate::internal::input::{DEFAULT_LIMIT, Fields, page_request, project_path};
+use crate::internal::filter;
+use crate::internal::input::{DEFAULT_LIMIT, Fields, invalid_field, page_request, project_path};
 use crate::internal::permission::{EffectivePermission, Need};
 use crate::internal::plumbing::project::{
     board_cards, board_columns, boards, tags, work_item_tags, work_items,
@@ -164,21 +169,12 @@ fn place_card(
     placed
 }
 
-/// The card filter of the Sprint, Release and assignee filters (FR-KBN-018, FR-KBN-032);
-/// `assignee` is the pair `(assignee, no_assignee)` of [`assignee::filter`].
-fn card_filter(
-    column: BoardColumnId,
-    sprint: Option<u16>,
-    release: Option<u16>,
-    (assignee, no_assignee): (Option<UserId>, bool),
-) -> BoardCardFilter {
+/// The card filter of `column`: its cards, every Work Item (the card order is that of the
+/// unfiltered column, BR-KBN-006).
+const fn column_filter(column: BoardColumnId) -> BoardCardFilter {
     BoardCardFilter {
         column: Some(column),
         wiid: None,
-        sprint: sprint.map(SprintId::new),
-        release: release.map(ReleaseId::new),
-        assignee,
-        no_assignee,
     }
 }
 
@@ -194,6 +190,151 @@ fn tag_column_ids(board: &Board) -> BTreeMap<TagId, BoardColumnId> {
 // ---------------------------------------------------------------------------------------------
 // Reads
 // ---------------------------------------------------------------------------------------------
+
+/// The most boards the switcher lists (FR-KBN-054).
+const SWITCHER_BOARDS: usize = 200;
+/// The most recent boards the switcher lists (FR-KBN-058).
+const RECENT_BOARDS: usize = 4;
+/// The number of boards beyond which the switcher shows the recent boards (FR-KBN-058).
+const RECENT_THRESHOLD: usize = 10;
+
+/// `wip_exceeded`: `count` greater than `limit`; `false` without a limit (FR-KBN-037).
+fn wip_exceeded(count: u32, limit: Option<WipLimit>) -> bool {
+    limit.is_some_and(|limit| count > u32::from(limit.get()))
+}
+
+/// The tag columns of `boards` that have a WIP limit, whose unfiltered count the summaries
+/// need (FR-KBN-037, W22).
+fn limited_columns(boards: &[Board]) -> Vec<BoardColumnId> {
+    boards
+        .iter()
+        .flat_map(|b| {
+            b.columns()
+                .iter()
+                .filter(|c| c.wip_limit().is_some())
+                .map(|c| c.id)
+        })
+        .collect()
+}
+
+/// The [`BoardSummary`] of `board`, its tag columns' tags taken from `tags` and the unfiltered
+/// counts of its limited columns from `counts` (FR-KBN-027, FR-KBN-037).
+fn summary(
+    board: Board,
+    tags: &BTreeMap<TagId, Option<Tag>>,
+    counts: &BTreeMap<BoardColumnId, u32>,
+) -> BoardSummary {
+    let columns = board
+        .columns()
+        .iter()
+        .map(|c| column_summary(c, tags, counts))
+        .collect();
+    BoardSummary {
+        id: board.id,
+        name: board.name,
+        columns,
+    }
+}
+
+/// The [`BoardColumnSummary`] of `column` (FR-KBN-027, FR-KBN-030, FR-KBN-037).
+fn column_summary(
+    column: &BoardColumn,
+    tags: &BTreeMap<TagId, Option<Tag>>,
+    counts: &BTreeMap<BoardColumnId, u32>,
+) -> BoardColumnSummary {
+    let count = counts.get(&column.id).copied().unwrap_or(0);
+    BoardColumnSummary {
+        id: column.id,
+        kind: column.kind,
+        tag: column
+            .kind
+            .tag_id()
+            .and_then(|t| tags.get(&t).cloned().flatten()),
+        wip_limit: column.wip_limit(),
+        wip_exceeded: wip_exceeded(count, column.wip_limit()),
+    }
+}
+
+/// The board switcher of `boards`, every board of the project (FR-KBN-053, FR-KBN-054,
+/// FR-KBN-058): ordered by `name` after `str::to_lowercase`, ties by id; the first 200 of those
+/// whose lowered name contains the lowered `q`, when given, `more` when others match; the
+/// `recent` ids that still name a board, in the given order, at most 4, only when the project
+/// has more than 10 boards.
+fn switcher(boards: Vec<BoardRef>, recent: &[u16], q: Option<&str>) -> BoardSwitcher {
+    let total = boards.len();
+    let mut ordered: Vec<(String, BoardRef)> = boards
+        .into_iter()
+        .map(|b| (b.name.as_str().to_lowercase(), b))
+        .collect();
+    ordered.sort_by(|(a, x), (b, y)| a.cmp(b).then(x.id.cmp(&y.id)));
+    let mut recent_refs = Vec::new();
+    if total > RECENT_THRESHOLD {
+        for id in recent {
+            if recent_refs.len() == RECENT_BOARDS {
+                break;
+            }
+            if recent_refs.iter().any(|r: &BoardRef| r.id.get() == *id) {
+                continue;
+            }
+            if let Some((_, board)) = ordered.iter().find(|(_, b)| b.id.get() == *id) {
+                recent_refs.push(board.clone());
+            }
+        }
+    }
+    let needle = q
+        .map(str::trim)
+        .filter(|q| !q.is_empty())
+        .map(str::to_lowercase);
+    let mut matching = ordered
+        .into_iter()
+        .filter(|(lower, _)| needle.as_deref().is_none_or(|n| lower.contains(n)))
+        .map(|(_, b)| b);
+    let listed: Vec<BoardRef> = matching.by_ref().take(SWITCHER_BOARDS).collect();
+    let more = matching.next().is_some();
+    BoardSwitcher {
+        boards: listed,
+        more,
+        recent: recent_refs,
+    }
+}
+
+/// Every board of the project as the switcher lists it, by id and name, with plain reads in
+/// `tx` when given: the board scan, one page of the largest `limit` at a time (at most 65,535
+/// boards, D2).
+async fn board_refs<B, P>(
+    mut tx: Option<&mut B::Tx<'_>>,
+    repositories: &P,
+    name: &ProjectName,
+) -> Result<Vec<BoardRef>, OpError>
+where
+    B: IDataBackend,
+    P: IProjectRepositories<B>,
+{
+    let mut refs = Vec::new();
+    let mut request = PageRequest {
+        after: None,
+        limit: u16::MAX,
+        order: planner_data::page::Order::Asc,
+    };
+    loop {
+        let page = boards::list::<B, P::Boards>(
+            repositories.boards(),
+            tx.as_deref_mut(),
+            name,
+            &BoardFilter {},
+            &request,
+        )
+        .await?;
+        refs.extend(page.items.into_iter().map(|b| BoardRef {
+            id: b.id,
+            name: b.name,
+        }));
+        match page.next {
+            Some(next) => request.after = Some(next),
+            None => return Ok(refs),
+        }
+    }
+}
 
 impl<B, D, C, R, P> BoardService<B, D, C, R, P>
 where
@@ -221,8 +362,9 @@ where
         Ok((name, board, grant.permission))
     }
 
-    /// The [`BoardSummary`] of each of `boards`: the tag of each tag column read by id with
-    /// plain reads after the read permission check, each tag once (FR-KBN-027).
+    /// The [`BoardSummary`] of each of `boards`: the tag of each tag column read by id, each
+    /// tag once, and the unfiltered count of each tag column with a WIP limit, with plain reads
+    /// after the read permission check (FR-KBN-027, FR-KBN-037).
     async fn summaries(
         &self,
         name: &ProjectName,
@@ -241,52 +383,99 @@ where
                 slot.insert(row);
             }
         }
+        let limited = limited_columns(&boards);
+        let counts = calls::count_by_column::<B, P::BoardCards>(
+            self.deps.project.board_cards(),
+            None,
+            name,
+            &limited,
+            None,
+        )
+        .await
+        .map_err(from_op)?;
         Ok(boards
             .into_iter()
-            .map(|board| summary(board, &cache))
+            .map(|board| summary(board, &cache, &counts))
             .collect())
     }
 }
 
-/// The [`BoardSummary`] of `board`, its tag columns' tags taken from `tags` (FR-KBN-027).
-fn summary(board: Board, tags: &BTreeMap<TagId, Option<Tag>>) -> BoardSummary {
-    let columns = board
-        .columns()
-        .iter()
-        .map(|c| column_summary(c.id, c.kind, tags))
-        .collect();
-    BoardSummary {
-        id: board.id,
-        name: board.name,
-        columns,
+/// What a card shows besides its Work Item, for one request: the project's Sprints and
+/// Releases by id and the current UTC date (FR-KBN-040, FR-PLT-005).
+struct CardContext {
+    sprints: BTreeMap<SprintId, SprintOption>,
+    releases: BTreeMap<ReleaseId, ReleaseOption>,
+    today: UtcDate,
+}
+
+impl CardContext {
+    /// The context of one request: the project's Sprints and Releases read once, in `tx`
+    /// (business-outputs.md Board read, card page read), and the business clock's date.
+    async fn read<B, P>(
+        tx: &mut B::Tx<'_>,
+        repositories: &P,
+        name: &ProjectName,
+        today: UtcDate,
+    ) -> Result<Self, OpError>
+    where
+        B: IDataBackend,
+        P: IProjectRepositories<B>,
+    {
+        let sprints =
+            calls::all_sprints::<B, P::Sprints>(repositories.sprints(), Some(&mut *tx), name)
+                .await?
+                .into_iter()
+                .map(|s| {
+                    (
+                        s.id,
+                        SprintOption {
+                            id: s.id,
+                            name: s.name().clone(),
+                        },
+                    )
+                })
+                .collect();
+        let releases =
+            calls::all_releases::<B, P::Releases>(repositories.releases(), Some(&mut *tx), name)
+                .await?
+                .into_iter()
+                .map(|r| {
+                    (
+                        r.id,
+                        ReleaseOption {
+                            id: r.id,
+                            name: r.name().clone(),
+                        },
+                    )
+                })
+                .collect();
+        Ok(Self {
+            sprints,
+            releases,
+            today,
+        })
+    }
+
+    /// `overdue`: `planend` earlier than the current UTC date and the Work Item open
+    /// (FR-KBN-040).
+    fn overdue(&self, item: &WorkItem) -> bool {
+        item.closeddt().is_none() && item.planend.is_some_and(|end| end.get() < self.today.get())
     }
 }
 
-/// The [`BoardColumnSummary`] of the column `id` of `kind` (FR-KBN-027, FR-KBN-030).
-fn column_summary(
-    id: BoardColumnId,
-    kind: BoardColumnKind,
-    tags: &BTreeMap<TagId, Option<Tag>>,
-) -> BoardColumnSummary {
-    BoardColumnSummary {
-        id,
-        kind,
-        tag: kind.tag_id().and_then(|t| tags.get(&t).cloned().flatten()),
-    }
-}
-
-/// One card page of `column` after `after`, at most `limit` cards, under `filter`, read in
-/// `tx` with two statements whatever its length (business-outputs.md Board read, card page
-/// read): the cards with their Work Items, then the tags of all the page's Work Items, grouped
-/// here in the page's order; then one primary-key read of `users` per assignee not yet in
-/// `users`, the names already read for the request (FR-KBN-033). `BOARD_CURSOR_STALE` when the
-/// card of `after` is no longer in the column (FR-KBN-015).
+/// One card page of `column` after `after`, at most `limit` cards, under `query`, read in `tx`
+/// with four statements whatever its length (business-outputs.md Board read, card page read):
+/// the cards with their Work Items, the tags of all the page's Work Items, their open blocker
+/// counts and their child progress, grouped here in the page's order; then one primary-key read
+/// of `users` per assignee not yet in `users`, the names already read for the request
+/// (FR-KBN-040). `BOARD_CURSOR_STALE` when the card of `after` is no longer in the column
+/// (FR-KBN-015).
 async fn card_page<B, R, P>(
     tx: &mut B::Tx<'_>,
     (central, repositories): (&R, &P),
-    users: &mut BTreeMap<UserId, UserRef>,
+    (users, context): (&mut BTreeMap<UserId, CardAssignee>, &CardContext),
     name: &ProjectName,
-    (column, filter): (BoardColumnId, &BoardCardFilter),
+    (column, query): (BoardColumnId, &WorkItemQuery),
     request: &PageRequest<WorkItemId>,
 ) -> Result<ResultPage<BoardCardView, WorkItemId>, OpError>
 where
@@ -298,7 +487,7 @@ where
         repositories.board_cards(),
         Some(&mut *tx),
         name,
-        (column, filter),
+        (column, query),
         request.after,
         request.limit,
     )
@@ -328,20 +517,45 @@ where
     {
         by_item.entry(wiid).or_default().push(tag);
     }
+    let blockers = calls::open_blocker_counts::<B, P::Blockings>(
+        repositories.blockings(),
+        Some(&mut *tx),
+        name,
+        &wiids,
+    )
+    .await?;
+    let children = calls::child_progress::<B, P::WorkItems>(
+        repositories.work_items(),
+        Some(&mut *tx),
+        name,
+        &wiids,
+    )
+    .await?;
     let assigned: Vec<UserId> = page
         .items
         .iter()
         .filter_map(|(_, item)| item.assignee())
         .collect();
-    assignee::add_user_refs::<B, R>(Some(&mut *tx), central, users, assigned).await?;
+    assignee::add_card_assignees::<B, R>(Some(&mut *tx), central, users, assigned).await?;
     Ok(ResultPage {
         items: page
             .items
             .into_iter()
-            .map(|(_, item)| BoardCardView {
-                tags: by_item.remove(&item.id).unwrap_or_default(),
-                assignee: assignee::lookup(users, item.assignee()),
-                item,
+            .map(|(_, item)| {
+                let assigned = item.assignee().and_then(|id| users.get(&id));
+                BoardCardView {
+                    tags: by_item.remove(&item.id).unwrap_or_default(),
+                    assignee: assigned.map(|(user, _)| user.clone()),
+                    assignee_has_photo: assigned.is_some_and(|(_, photo)| *photo),
+                    sprint: item.sprint().and_then(|s| context.sprints.get(&s).cloned()),
+                    release: item
+                        .release()
+                        .and_then(|r| context.releases.get(&r).cloned()),
+                    overdue: context.overdue(&item),
+                    open_blockers: blockers.get(&item.id).copied().unwrap_or(0),
+                    children: children.get(&item.id).copied(),
+                    item,
+                }
             })
             .collect(),
         next: page.next,
@@ -349,16 +563,18 @@ where
 }
 
 /// The board read of `id` in `tx`, every statement on its one connection: the permission check,
-/// the board with its columns, each tag column's tag, and each column's first card page (two
-/// statements each). The statement count depends on the number of columns, never on the number
-/// of cards (business-outputs.md Board read; NFR-PERF-003).
+/// the board with its columns, the filter (refusal steps 1–6, view `Board`), the project's
+/// Sprints and Releases, every column's count under the filter in one statement, each tag
+/// column's tag, each column's first card page (four statements each), and the switcher's board
+/// scan. The statement count depends on the number of columns, never on the number of cards
+/// (business-outputs.md Board read; NFR-PERF-003).
 async fn board_in_tx<B, C, R, P>(
     tx: &mut B::Tx<'_>,
     (central, clock, repositories): (&R, &C, &P),
     caller: &Caller,
     name: &ProjectName,
     id: BoardId,
-    filter: &FilterInput,
+    input: &BoardReadInput,
 ) -> Result<BoardView, OpError>
 where
     B: IDataBackend,
@@ -371,8 +587,27 @@ where
     let board = boards::get::<B, P::Boards>(repositories.boards(), Some(&mut *tx), name, &id)
         .await?
         .ok_or_else(board_not_found)?;
-    // FR-KBN-032: an assignee id of no user is refused, after the read permission check.
-    let by_assignee = assignee::filter::<B, R>(Some(&mut *tx), central, filter.assignee).await?;
+    // FR-VIEW-036…045: the filter, after the read permission check.
+    let parsed = filter::parse(&input.filter, FilterView::Board, FilterMode::Request)?;
+    let resolved = filter::resolve::<B, R, P>(
+        Some(&mut *tx),
+        (central, repositories),
+        name,
+        caller.user(),
+        parsed,
+    )
+    .await?;
+    let context = CardContext::read::<B, P>(&mut *tx, repositories, name, clock.today()).await?;
+    let column_ids: Vec<BoardColumnId> = board.columns().iter().map(|c| c.id).collect();
+    let query = (!resolved.query.is_empty()).then_some(&resolved.query);
+    let counts = calls::count_by_column::<B, P::BoardCards>(
+        repositories.board_cards(),
+        Some(&mut *tx),
+        name,
+        &column_ids,
+        query,
+    )
+    .await?;
     let mut users = BTreeMap::new();
     let request = PageRequest {
         after: None,
@@ -390,32 +625,36 @@ where
         let cards = card_page::<B, R, P>(
             &mut *tx,
             (central, repositories),
-            &mut users,
+            (&mut users, &context),
             name,
-            (
-                column.id,
-                &card_filter(column.id, filter.sprint, filter.release, by_assignee),
-            ),
+            (column.id, &resolved.query),
             &request,
         )
         .await?;
+        let count = counts.get(&column.id).copied().unwrap_or(0);
         columns.push(BoardColumnView {
             id: column.id,
             kind: column.kind,
             tag,
+            count,
+            wip_limit: column.wip_limit(),
+            wip_exceeded: wip_exceeded(count, column.wip_limit()),
             cards,
         });
     }
+    let refs = board_refs::<B, P>(Some(&mut *tx), repositories, name).await?;
     Ok(BoardView {
         id: board.id,
         name: board.name,
         columns,
         can_move: grant.permission.allows(Need::Write),
+        filter: resolved.applied,
+        switcher: switcher(refs, &input.recent, None),
     })
 }
 
 /// A following card page of `column` of board `id` in `tx`, every statement on its one
-/// connection (business-outputs.md Board read).
+/// connection (business-outputs.md Board read), under the filter (FR-KBN-034, FR-KBN-050).
 async fn column_cards_in_tx<B, C, R, P>(
     tx: &mut B::Tx<'_>,
     (central, clock, repositories): (&R, &C, &P),
@@ -435,19 +674,62 @@ where
         .await?
         .ok_or_else(board_not_found)?;
     column_kind(&board, column)?;
-    let by_assignee = assignee::filter::<B, R>(Some(&mut *tx), central, input.assignee).await?;
+    let parsed = filter::parse(&input.filter, FilterView::Board, FilterMode::Request)?;
+    let resolved = filter::resolve::<B, R, P>(
+        Some(&mut *tx),
+        (central, repositories),
+        name,
+        caller.user(),
+        parsed,
+    )
+    .await?;
+    let context = CardContext::read::<B, P>(&mut *tx, repositories, name, clock.today()).await?;
     card_page::<B, R, P>(
         &mut *tx,
         (central, repositories),
-        &mut BTreeMap::new(),
+        (&mut BTreeMap::new(), &context),
         name,
-        (
-            column,
-            &card_filter(column, input.sprint, input.release, by_assignee),
-        ),
+        (column, &resolved.query),
         request,
     )
     .await
+}
+
+/// The remembered board `id` in `tx`: `None` when it is not a board of the project; otherwise
+/// the board with `filter` resolved in mode `Remembered` (FR-KBN-061, FR-KBN-063).
+async fn remembered_in_tx<B, C, R, P>(
+    tx: &mut B::Tx<'_>,
+    (central, clock, repositories): (&R, &C, &P),
+    caller: &Caller,
+    name: &ProjectName,
+    id: BoardId,
+    input: &FilterInput,
+) -> Result<Option<RememberedBoard>, OpError>
+where
+    B: IDataBackend,
+    C: IClock,
+    R: ICentralRepositories<B>,
+    P: IProjectRepositories<B>,
+{
+    check_read_in::<B, R, C>(&mut *tx, central, clock, caller, name, Need::Read).await?;
+    let exists =
+        boards::exists::<B, P::Boards>(repositories.boards(), Some(&mut *tx), name, &id).await?;
+    if !exists {
+        return Ok(None);
+    }
+    let parsed = filter::parse(input, FilterView::Board, FilterMode::Remembered)?;
+    let resolved = filter::resolve::<B, R, P>(
+        Some(&mut *tx),
+        (central, repositories),
+        name,
+        caller.user(),
+        parsed,
+    )
+    .await?;
+    Ok(Some(RememberedBoard {
+        board: id,
+        filter: resolved.applied,
+    }))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -892,11 +1174,25 @@ where
                     tag_rows.insert(tag, row);
                 }
             }
+            let limited: Vec<BoardColumnId> = board
+                .columns()
+                .iter()
+                .filter(|c| holding.contains(&c.id) && c.wip_limit().is_some())
+                .map(|c| c.id)
+                .collect();
+            let counts = calls::count_by_column::<B, P::BoardCards>(
+                repositories.board_cards(),
+                Some(&mut *tx),
+                name,
+                &limited,
+                None,
+            )
+            .await?;
             let summaries = board
                 .columns()
                 .iter()
                 .filter(|c| holding.contains(&c.id))
-                .map(|c| column_summary(c.id, c.kind, &tag_rows))
+                .map(|c| column_summary(c, &tag_rows, &counts))
                 .collect();
             Err(BusinessError::new(
                 ErrorKind::Conflict,
@@ -932,7 +1228,7 @@ where
         repositories.board_cards(),
         &mut *tx,
         name,
-        &card_filter(column, None, None, (None, false)),
+        &column_filter(column),
         LockMode::Exclusive,
     )
     .await?;
@@ -947,47 +1243,68 @@ where
     Ok(())
 }
 
-/// The transaction of a column reorder (FR-KBN-015, FR-KBN-025; web-api.md, Board column
-/// pages): S on the board and X on its columns in one step (L3), X on the column's cards; a named card that is not in the
-/// column is `NOT_IN_COLUMN`, a card named twice `REPEATED` (one `VALIDATION_FAILED`); the
-/// named cards take, in the order given, the places those same cards occupy in the card order
-/// `(position, work_item_id)`, every other card keeps its place, and the column is renumbered
-/// `1…n` in that order (database-schema.md, `board_cards.position` growth); `modify` `board`.
-async fn reorder_in_tx<B, C, R, P>(
-    tx: &mut B::Tx<'_>,
-    (central, clock, repositories): (&R, &C, &P),
-    caller: &Caller,
-    name: &ProjectName,
-    (board_id, column): (BoardId, BoardColumnId),
+/// An end of a column (FR-KBN-043).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum End {
+    /// First in the column's order.
+    Start,
+    /// Last in the column's order.
+    End,
+}
+
+/// A manual reordering of a column (FR-KBN-015).
+#[derive(Debug, Clone, Copy)]
+enum Reorder<'a> {
+    /// A subset of the column's cards in their new relative order (FR-KBN-025), as given.
+    Subset(&'a [u32]),
+    /// One card, as given, to the start or the end of the column (FR-KBN-043).
+    End(u32, End),
+}
+
+/// The reorder of a column whose cards are `current`, in card order, from `wiid` and `place`
+/// (FR-KBN-025, FR-KBN-043; web-api.md, Board column pages): `wiid` without `place` refuses
+/// `place` with `REQUIRED`, `place` without `wiid` refuses `wiid`, a `place` other than `start`
+/// or `end` is `MALFORMED`; `wiid` and `place` with a non-empty `wiids` are refused on `wiids`,
+/// the two forms being exclusive.
+fn reorder_of(input: &ColumnOrderInput) -> Result<Reorder<'_>, BusinessError> {
+    if input.wiid.is_none() && input.place.is_none() {
+        return Ok(Reorder::Subset(&input.wiids));
+    }
+    let mut fields = Fields::new();
+    if !input.wiids.is_empty() {
+        fields.refuse("wiids", FieldCode::Malformed, "FR-KBN-043");
+    }
+    let end = match input.place.as_deref() {
+        None => {
+            fields.refuse("place", FieldCode::Required, "FR-KBN-043");
+            None
+        }
+        Some("start") => Some(End::Start),
+        Some("end") => Some(End::End),
+        Some(_) => {
+            fields.refuse("place", FieldCode::Malformed, "FR-KBN-043");
+            None
+        }
+    };
+    if input.wiid.is_none() {
+        fields.refuse("wiid", FieldCode::Required, "FR-KBN-043");
+    }
+    fields.finish()?;
+    match (input.wiid, end) {
+        (Some(wiid), Some(end)) => Ok(Reorder::End(wiid, end)),
+        _ => Err(internal("reorder input accepted without a value")),
+    }
+}
+
+/// The new order of a column whose cards are `current`, in card order, when the request names
+/// `wiids` (FR-KBN-025): the named cards take, in the order given, the places those same cards
+/// occupy, every other card keeps its place; `None` when it names no card. A named `wiid` not
+/// in the column is `NOT_IN_COLUMN`, a card named twice `REPEATED` (one `VALIDATION_FAILED`).
+fn subset_order(
+    current: &[WorkItemId],
     wiids: &[u32],
-) -> Result<(), OpError>
-where
-    B: IDataBackend,
-    C: IClock,
-    R: ICentralRepositories<B>,
-    P: IProjectRepositories<B>,
-{
-    check_write::<B, R, C>(&mut *tx, central, clock, caller, name, Need::Write).await?;
-    let board = calls::lock_board::<B, P::Boards>(
-        repositories.boards(),
-        &mut *tx,
-        name,
-        board_id,
-        (LockMode::Shared, LockMode::Exclusive),
-    )
-    .await?
-    .ok_or_else(board_not_found)?;
-    column_kind(&board, column)?;
-    let mut cards = board_cards::list_locked::<B, P::BoardCards>(
-        repositories.board_cards(),
-        &mut *tx,
-        name,
-        &card_filter(column, None, None, (None, false)),
-        LockMode::Exclusive,
-    )
-    .await?;
-    cards.sort_by_key(|c| (c.position(), c.wiid()));
-    let present: BTreeSet<WorkItemId> = cards.iter().map(BoardCard::wiid).collect();
+) -> Result<Option<Vec<WorkItemId>>, BusinessError> {
+    let present: BTreeSet<WorkItemId> = current.iter().copied().collect();
     let mut named = Vec::with_capacity(wiids.len());
     // FR-KBN-025: every named `wiid` not in the column (listed there only, repeated or not) and
     // every card of the column named more than once, as given (web-api.md Errors).
@@ -1019,20 +1336,192 @@ where
     }
     fields.finish()?;
     if named.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
     let chosen: BTreeSet<WorkItemId> = named.iter().copied().collect();
     let mut next = named.into_iter();
-    let order: Vec<WorkItemId> = cards
-        .iter()
-        .map(|card| {
-            if chosen.contains(&card.wiid()) {
-                next.next().unwrap_or_else(|| card.wiid())
+    Ok(Some(
+        current
+            .iter()
+            .map(|wiid| {
+                if chosen.contains(wiid) {
+                    next.next().unwrap_or(*wiid)
+                } else {
+                    *wiid
+                }
+            })
+            .collect(),
+    ))
+}
+
+/// The new order of a column whose cards are `current`, in card order, when the request moves
+/// the card `raw` to `end` (FR-KBN-043): the card first or last, every other card keeping its
+/// place relative to the others; `None` when it is already there. A card not in the column is
+/// `NOT_IN_COLUMN`, naming it.
+fn end_order(
+    current: &[WorkItemId],
+    raw: u32,
+    end: End,
+) -> Result<Option<Vec<WorkItemId>>, BusinessError> {
+    let Some(wiid) = WorkItemId::new(raw).ok().filter(|w| current.contains(w)) else {
+        return Err(BusinessError::validation(
+            "The card is not in the column.",
+            vec![
+                FieldError::new("wiid", FieldCode::NotInColumn, "FR-KBN-043")
+                    .with_work_items([raw]),
+            ],
+        ));
+    };
+    let already = match end {
+        End::Start => current.first() == Some(&wiid),
+        End::End => current.last() == Some(&wiid),
+    };
+    if already {
+        return Ok(None);
+    }
+    let mut order: Vec<WorkItemId> = current.iter().copied().filter(|w| *w != wiid).collect();
+    match end {
+        End::Start => order.insert(0, wiid),
+        End::End => order.push(wiid),
+    }
+    Ok(Some(order))
+}
+
+/// The transaction of a WIP limit change (FR-KBN-036, FR-KBN-039; web-api.md Board column
+/// pages): the permission check with the owner's rights (FR-KBN-016), X on the board and its
+/// columns (data-integrity-and-concurrency.md, Rule enforcement), `Board::set_wip_limit`
+/// (`NOT_SETTABLE` on `open` and `closed`, `NOT_FOUND` for a column not on the board), the
+/// column written and one `modify` `board` entry naming the column's tag; an unchanged limit
+/// writes nothing. Returns the board.
+async fn wip_limit_in_tx<B, C, R, P>(
+    tx: &mut B::Tx<'_>,
+    (central, clock, repositories): (&R, &C, &P),
+    caller: &Caller,
+    name: &ProjectName,
+    (board_id, column): (BoardId, BoardColumnId),
+    limit: Option<WipLimit>,
+) -> Result<Board, OpError>
+where
+    B: IDataBackend,
+    C: IClock,
+    R: ICentralRepositories<B>,
+    P: IProjectRepositories<B>,
+{
+    check_write::<B, R, C>(&mut *tx, central, clock, caller, name, Need::OwnerWrite).await?;
+    let mut board = lock_board::<B, P>(&mut *tx, repositories, name, board_id).await?;
+    let Some((changed, before)) = board.set_wip_limit(column, limit).map_err(entity_refusal)?
+    else {
+        return Ok(board);
+    };
+    board_columns::update::<B, P::BoardColumns>(
+        repositories.board_columns(),
+        &mut *tx,
+        name,
+        &changed,
+    )
+    .await?;
+    let tag = changed
+        .kind
+        .tag_id()
+        .ok_or_else(|| internal("a WIP limit was set on a column without a tag"))?;
+    let mut audit = AuditWriter::for_caller(caller);
+    audit.project_modify(
+        ProjectAuditEntity::Board,
+        u32::from(board_id.get()),
+        changes::wip_limit(tag, before, changed.wip_limit()),
+    );
+    write_audit::<B, P, C>(&mut *tx, repositories, clock, name, audit).await?;
+    Ok(board)
+}
+
+/// The WIP limit of a column `PATCH` (FR-KBN-036; web-api.md Board column pages): absent is
+/// `REQUIRED`; `null` or a text empty after trimming clears it; otherwise the text of a number,
+/// which must be a whole number (`MALFORMED`) from 1 to 65,535 (`OUT_OF_RANGE`, D33).
+fn wip_limit_input(patch: &ColumnPatch) -> Result<Option<WipLimit>, BusinessError> {
+    let refuse = |code| invalid_field("wip_limit", code, "FR-KBN-036");
+    let Some(value) = &patch.wip_limit else {
+        return Err(refuse(FieldCode::Required));
+    };
+    let Some(text) = value.as_deref().map(str::trim).filter(|t| !t.is_empty()) else {
+        return Ok(None);
+    };
+    let in_range = |n: u16| {
+        WipLimit::new(n)
+            .map(Some)
+            .map_err(|_| refuse(FieldCode::OutOfRange))
+    };
+    if let Ok(whole) = text.parse::<i128>() {
+        return u16::try_from(whole)
+            .map_err(|_| refuse(FieldCode::OutOfRange))
+            .and_then(in_range);
+    }
+    // A JSON number written with a fraction or an exponent: whole (`5.0`, `1e3`) or not.
+    match text.parse::<f64>() {
+        Ok(number) if number.is_finite() && number.fract() == 0.0 => {
+            if (1.0..=f64::from(u16::MAX)).contains(&number) {
+                // Display writes a whole `f64` without a fraction (`5`, `1000`).
+                format!("{number}")
+                    .parse::<u16>()
+                    .map_err(|_| refuse(FieldCode::OutOfRange))
+                    .and_then(in_range)
             } else {
-                card.wiid()
+                Err(refuse(FieldCode::OutOfRange))
             }
-        })
-        .collect();
+        }
+        _ => Err(refuse(FieldCode::Malformed)),
+    }
+}
+
+/// The transaction of a column reorder (FR-KBN-015, FR-KBN-025; web-api.md, Board column
+/// pages): S on the board and X on its columns in one step (L3), X on the column's cards; a named card that is not in the
+/// column is `NOT_IN_COLUMN`, a card named twice `REPEATED` (one `VALIDATION_FAILED`); the
+/// named cards take, in the order given, the places those same cards occupy in the card order
+/// `(position, work_item_id)`, every other card keeps its place, and the column is renumbered
+/// `1…n` in that order (database-schema.md, `board_cards.position` growth); `modify` `board`.
+async fn reorder_in_tx<B, C, R, P>(
+    tx: &mut B::Tx<'_>,
+    (central, clock, repositories): (&R, &C, &P),
+    caller: &Caller,
+    name: &ProjectName,
+    (board_id, column): (BoardId, BoardColumnId),
+    reorder: Reorder<'_>,
+) -> Result<(), OpError>
+where
+    B: IDataBackend,
+    C: IClock,
+    R: ICentralRepositories<B>,
+    P: IProjectRepositories<B>,
+{
+    check_write::<B, R, C>(&mut *tx, central, clock, caller, name, Need::Write).await?;
+    let board = calls::lock_board::<B, P::Boards>(
+        repositories.boards(),
+        &mut *tx,
+        name,
+        board_id,
+        (LockMode::Shared, LockMode::Exclusive),
+    )
+    .await?
+    .ok_or_else(board_not_found)?;
+    column_kind(&board, column)?;
+    let mut cards = board_cards::list_locked::<B, P::BoardCards>(
+        repositories.board_cards(),
+        &mut *tx,
+        name,
+        &column_filter(column),
+        LockMode::Exclusive,
+    )
+    .await?;
+    cards.sort_by_key(|c| (c.position(), c.wiid()));
+    let current: Vec<WorkItemId> = cards.iter().map(BoardCard::wiid).collect();
+    let order = match reorder {
+        Reorder::Subset(wiids) => subset_order(&current, wiids)?,
+        Reorder::End(raw, end) => end_order(&current, raw, end)?,
+    };
+    // A request that names no card, or a card already at that end, changes nothing and is not
+    // audited (FR-KBN-025, FR-KBN-043).
+    let Some(order) = order else {
+        return Ok(());
+    };
     calls::renumber::<B, P::BoardCards>(repositories.board_cards(), &mut *tx, name, column, &order)
         .await?;
     let mut audit = AuditWriter::for_caller(caller);
@@ -1157,7 +1646,7 @@ where
         caller: &Caller,
         project: &str,
         id: u16,
-        filter: &FilterInput,
+        input: &BoardReadInput,
     ) -> Result<BoardView, BusinessError> {
         let name = project_path(project)?;
         let (central, clock, repositories) =
@@ -1174,7 +1663,7 @@ where
                     caller,
                     name,
                     BoardId::new(id),
-                    filter,
+                    input,
                 )
                 .await;
                 (tx, result)
@@ -1328,7 +1817,8 @@ where
         let target = (BoardId::new(id), BoardColumnId::new(column_id));
         let (central, clock, repositories) =
             (&*self.deps.central, &*self.deps.clock, &*self.deps.project);
-        let (name, wiids) = (&name, input.wiids.as_slice());
+        let reorder = reorder_of(input)?;
+        let name = &name;
         self.deps
             .runner()
             .run(|mut tx| async move {
@@ -1338,7 +1828,82 @@ where
                     caller,
                     name,
                     target,
-                    wiids,
+                    reorder,
+                )
+                .await;
+                (tx, result)
+            })
+            .await
+    }
+
+    async fn set_wip_limit(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u16,
+        column_id: u16,
+        patch: &ColumnPatch,
+    ) -> Result<BoardSummary, BusinessError> {
+        let name = project_path(project)?;
+        let limit = wip_limit_input(patch)?;
+        let target = (BoardId::new(id), BoardColumnId::new(column_id));
+        let (central, clock, repositories) =
+            (&*self.deps.central, &*self.deps.clock, &*self.deps.project);
+        let name_ref = &name;
+        let board = self
+            .deps
+            .runner()
+            .run(|mut tx| async move {
+                let result = wip_limit_in_tx::<B, C, R, P>(
+                    &mut tx,
+                    (central, clock, repositories),
+                    caller,
+                    name_ref,
+                    target,
+                    limit,
+                )
+                .await;
+                (tx, result)
+            })
+            .await?;
+        self.summary_after_write(project, board).await
+    }
+
+    async fn board_switcher(
+        &self,
+        caller: &Caller,
+        project: &str,
+        recent: &[u16],
+        q: Option<&str>,
+    ) -> Result<BoardSwitcher, BusinessError> {
+        let grant = self.deps.check_read(caller, project, Need::Read).await?;
+        let refs = board_refs::<B, P>(None, &*self.deps.project, grant.project.name())
+            .await
+            .map_err(from_op)?;
+        Ok(switcher(refs, recent, q))
+    }
+
+    async fn remembered_board(
+        &self,
+        caller: &Caller,
+        project: &str,
+        board: u16,
+        filter: &FilterInput,
+    ) -> Result<Option<RememberedBoard>, BusinessError> {
+        let name = project_path(project)?;
+        let (central, clock, repositories) =
+            (&*self.deps.central, &*self.deps.clock, &*self.deps.project);
+        let name = &name;
+        self.deps
+            .runner()
+            .run(|mut tx| async move {
+                let result = remembered_in_tx::<B, C, R, P>(
+                    &mut tx,
+                    (central, clock, repositories),
+                    caller,
+                    name,
+                    BoardId::new(board),
+                    filter,
                 )
                 .await;
                 (tx, result)

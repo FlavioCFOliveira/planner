@@ -14,7 +14,7 @@ use planner_data::repositories::{BoardColumnFilter, IBoardColumnRepository};
 use planner_domain::entities::{BoardColumn, NewBoardColumn};
 use planner_domain::enums::BoardColumnKind;
 use planner_domain::ids::{BoardColumnId, BoardId, TagId};
-use planner_domain::values::ProjectName;
+use planner_domain::values::{ProjectName, WipLimit};
 use sqlx::AssertSqlSafe;
 
 use super::mapping::{self, Tx, run};
@@ -53,12 +53,24 @@ fn entity(row: &base::Row) -> Result<BoardColumn, DataError> {
             BoardId::new(row.board_id),
             kind,
             row.position,
+            wip_limit(row.wip_limit)?,
         )),
         _ => Err(mapping::inconsistent(
             TABLE,
             "kind and position (ck_board_columns_position)",
         )),
     }
+}
+
+/// The WIP limit of a stored `wip_limit` (D33): NULL is no limit; 0 breaks
+/// `ck_board_columns_wip` and is reported as inconsistent.
+pub(super) fn wip_limit(stored: Option<u16>) -> Result<Option<WipLimit>, DataError> {
+    stored
+        .map(|limit| {
+            WipLimit::new(limit)
+                .map_err(|_| mapping::inconsistent(TABLE, "wip_limit (ck_board_columns_wip)"))
+        })
+        .transpose()
 }
 
 const fn key(id: BoardColumnId) -> base::Key {
@@ -154,6 +166,8 @@ impl ICreateRepository<MariaDb> for BoardColumnRepository {
             kind: new.kind().as_db_str(),
             tag_id: new.kind().tag_id().map(TagId::get),
             position: new.position(),
+            // A new column has no WIP limit (FR-KBN-036; domain-model.md NewBoardColumn).
+            wip_limit: None,
         };
         let id = base::create(tx, &self.pool, scope, &row).await?;
         Ok(BoardColumnId::new(id))
@@ -173,6 +187,7 @@ impl IUpdateRepository<MariaDb> for BoardColumnRepository {
             kind: entity.kind.as_db_str(),
             tag_id: entity.kind.tag_id().map(TagId::get),
             position: entity.position(),
+            wip_limit: entity.wip_limit().map(WipLimit::get),
         };
         base::update(tx, &self.pool, scope, &row).await
     }

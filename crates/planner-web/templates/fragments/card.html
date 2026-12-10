@@ -1,13 +1,19 @@
 {%- import "macros.html" as m -%}
-<li class="col-12" data-wiid="{{ card.item.id.get() }}">
-<div class="card card-sm">
-<div class="card-body">
-<div class="d-flex align-items-center gap-2 mb-1"><a href="/projects/{{ project.name.as_str() }}/workitems/{{ card.item.id.get() }}">#{{ card.item.id.get() }}</a> <span class="badge">{{ card.item.kind().as_db_str() }}</span></div>
-<h3 class="card-title mb-0">{{ card.item.title.as_str() }}</h3>
-<div class="text-secondary small mt-1 card-assignee">{% if let Some(a) = card.assignee %}{% call m::user(a) %}{% endcall %}{% else %}No assignee{% endif %}</div>
-{%- if !card.tags.is_empty() %}
-<div class="badges-list mt-2">{% for t in card.tags %}{% call m::tag(t) %}{% endcall %}{% endfor %}</div>
+{#- One card (FR-KBN-040…044; board-dom-contract.md §6): focusable, its body the out-of-band target of
+    drawer writes; a click outside its links and buttons opens the drawer (`data-panel-url`).
+    The move menu sits outside the body, so an out-of-band swap keeps it. -#}
+{%- let w = card.item.id.get() %}
+<li class="card board-card" data-wiid="{{ w }}" tabindex="0" data-panel-url="/projects/{{ project.name.as_str() }}/workitems/{{ w }}/panel" aria-labelledby="card-{{ column_id }}-{{ w }}-title">
+{%- let body_column = Some(column_id) %}
+{%- let oob = false %}
+{% include "fragments/card_body.html" %}
+{%- if can_move %}
+<div class="dropdown board-card-menu">
+<button type="button" class="btn btn-action btn-sm" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Card actions">{% call m::icon("dots-vertical", "") %}{% endcall %}</button>
+<div class="dropdown-menu dropdown-menu-end">
+<button type="button" class="dropdown-item" data-card-move="start">Move to start</button>
+<button type="button" class="dropdown-item" data-card-move="end">Move to end</button>
+</div>
+</div>
 {%- endif %}
-</div>
-</div>
 </li>

@@ -17,7 +17,9 @@ use std::borrow::Cow;
 use axum::Json;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use planner_api_types::problem::{Problem, ProblemBulkFailure, ProblemFieldError};
+use planner_api_types::problem::{
+    Problem, ProblemBulkFailure, ProblemFieldError, ProblemFilterValue,
+};
 use planner_business_contracts::error::{
     BulkFailure, BusinessError, Code, ErrorExtension, ErrorKind,
 };
@@ -351,6 +353,7 @@ impl ApiError {
                         value: field.value.clone(),
                         work_items: field.work_items.clone(),
                         duplicates: field.duplicates.clone(),
+                        limit: field.limit,
                     })
                     .collect();
                 if let Some(extension) = error.extension() {
@@ -433,6 +436,8 @@ fn empty_problem(
         caller_role: None,
         required_role: None,
         user_id: None,
+        filter_value: None,
+        missing_tags: None,
     }
 }
 
@@ -506,6 +511,13 @@ fn extension_members(problem: &mut Problem, extension: &ErrorExtension) {
             problem.required_role = Some(required_role.as_db_str().to_owned());
         }
         ErrorExtension::UserId(id) => problem.user_id = Some(*id),
+        ErrorExtension::FilterValue { field, value } => {
+            problem.filter_value = Some(ProblemFilterValue {
+                field: (*field).to_owned(),
+                value: value.clone(),
+            });
+        }
+        ErrorExtension::MissingTags(ids) => problem.missing_tags = Some(ids.clone()),
     }
 }
 

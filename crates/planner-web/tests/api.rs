@@ -1387,7 +1387,7 @@ async fn w12_a_card_move_returns_the_moved_work_item_and_from_is_optional() {
 }
 
 #[tokio::test]
-async fn w10_a_repeated_kind_is_collected_and_a_repeated_scalar_is_refused() {
+async fn w21_filter_pairs_pass_as_given_and_a_repeated_page_parameter_is_refused() {
     let app = App::scripted();
     let response = app
         .send(
@@ -1400,21 +1400,52 @@ async fn w10_a_repeated_kind_is_collected_and_a_repeated_scalar_is_refused() {
     assert_eq!(response.status, StatusCode::OK, "{}", response.text());
     let calls = app.services.work_items().list_work_items.calls();
     let input = &calls[0].2;
-    assert_eq!(input.kinds, ["userstory", "defect"]);
+    let pairs: Vec<(&str, &str)> = input
+        .filter
+        .pairs
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect();
     assert_eq!(
-        input.title.as_deref(),
-        Some(" reset "),
-        "trimmed by the business layer"
+        pairs,
+        [
+            ("kind", "userstory"),
+            ("kind", "defect"),
+            ("title", " reset "),
+            ("state", "open"),
+            ("sprint", "3"),
+        ],
+        "passed to the business layer as given (W21)"
     );
-    assert_eq!(
-        (input.state.as_deref(), input.sprint),
-        (Some("open"), Some(3))
-    );
+    // W21 (superseding W10): a repeated filter key is passed as given, the business layer
+    // judging it (SINGLE_VALUE, UNKNOWN_FIELD); only a repeated or non-numeric page parameter
+    // is 400 `INVALID_REQUEST`, before any operation.
     for query in [
         "title=a&title=b",
         "state=open&state=closed",
         "sprint=1&sprint=2",
+    ] {
+        let app = App::scripted();
+        let response = app
+            .send(Req::get(&format!("/api/v1/projects/demo/workitems?{query}")).bearer())
+            .await;
+        assert_eq!(response.status, StatusCode::OK, "{query}");
+        let calls = app.services.work_items().list_work_items.calls();
+        let given: Vec<String> = calls[0]
+            .2
+            .filter
+            .pairs
+            .iter()
+            .map(|(k, v)| format!("{k}={v}"))
+            .collect();
+        assert_eq!(given.join("&"), query, "passed as given");
+    }
+    for query in [
         "limit=1&limit=2",
+        "after=1&after=2",
+        "order=asc&order=desc",
+        "after=x",
+        "limit=-1",
     ] {
         let app = App::scripted();
         let response = app
@@ -1703,11 +1734,15 @@ async fn the_failures_and_columns_extension_members_are_written() {
                     id: BoardColumnId::new(5),
                     kind: BoardColumnKind::Open,
                     tag: None,
+                    wip_limit: None,
+                    wip_exceeded: false,
                 },
                 BoardColumnSummary {
                     id: BoardColumnId::new(6),
                     kind: BoardColumnKind::Closed,
                     tag: None,
+                    wip_limit: None,
+                    wip_exceeded: false,
                 },
             ])),
     );
@@ -1719,11 +1754,12 @@ async fn the_failures_and_columns_extension_members_are_written() {
         )
         .await;
     assert_eq!(response.status, StatusCode::CONFLICT);
+    // Each column in the W13 form, `wip_limit` and `wip_exceeded` included since W22.
     assert_eq!(
         response.problem()["columns"],
         serde_json::json!([
-            {"id": 5, "kind": "open", "tag": null},
-            {"id": 6, "kind": "closed", "tag": null}
+            {"id": 5, "kind": "open", "tag": null, "wip_limit": null, "wip_exceeded": false},
+            {"id": 6, "kind": "closed", "tag": null, "wip_limit": null, "wip_exceeded": false}
         ])
     );
 }
@@ -1810,41 +1846,62 @@ async fn refusals_of_2026_12_09_reach_the_wire_with_their_members() {
 // rmp #217 (W20): the Work Item assignee of the bodies and the assignee filter
 // ---------------------------------------------------------------------------------------------
 
-/// W20 (web-api.md Work Item assignee, Filter; FR-VIEW-034, FR-KBN-032): `assignee` of digits
-/// is a user id, any other value an `email` resolved for the `Filter` purpose before the read,
-/// `no_assignee=true` the Work Items without assignee, on the list, the board read and a card
-/// page. An `assignee` empty after trimming is 400 `VALIDATION_FAILED` `MALFORMED` (FR-CLI-018);
-/// `assignee` with `no_assignee=true`, another `no_assignee` value, a repeated `assignee` and
-/// digits beyond 32 bits are 400 `INVALID_REQUEST`; the Gantt read takes no assignee. Every
-/// refusal calls no operation.
+/// W21, W20 (web-api.md Work Item filter, Values, steps 3 and 7; FR-VIEW-039, FR-VIEW-040,
+/// FR-VIEW-046, FR-CLI-018, FR-CLI-019): on the list, the board read and a card page, every
+/// filter pair reaches the business layer as given (digits, special values, the deprecated
+/// aliases, an empty or repeated `assignee`, which the business layer refuses), except an
+/// `email` value of `assignee`, `not[assignee]` or `or[assignee]`, which is resolved first
+/// (`UserEmailPurpose::Filter`) and passed as the user id; a failed resolution is the refusal,
+/// with no read. The Gantt read takes no assignee (400 `INVALID_REQUEST`, no operation).
 #[tokio::test]
 #[allow(
     clippy::too_many_lines,
-    reason = "one case per row of web-api.md Work Item assignee"
+    reason = "one case per row of web-api.md Work Item filter, Values"
 )]
-async fn w20_the_assignee_filter_parameters() {
-    use planner_business_contracts::dto::{AssigneeInput, UserEmailPurpose};
+async fn w21_the_assignee_tokens_reach_the_business_layer() {
+    use planner_business_contracts::dto::UserEmailPurpose;
     let lists = [
         "/api/v1/projects/demo/workitems",
         "/api/v1/projects/demo/boards/1",
         "/api/v1/projects/demo/boards/1/columns/2/cards",
     ];
     for (i, base) in lists.iter().enumerate() {
-        let filter_of = |app: &App| match i {
-            0 => {
-                app.services.work_items().list_work_items.calls()[0]
+        let pairs_of = |app: &App| -> Vec<(String, String)> {
+            match i {
+                0 => app.services.work_items().list_work_items.calls()[0]
                     .2
-                    .assignee
+                    .filter
+                    .pairs
+                    .clone(),
+                1 => app.services.boards().get_board.calls()[0]
+                    .3
+                    .filter
+                    .pairs
+                    .clone(),
+                _ => app.services.boards().column_cards.calls()[0]
+                    .4
+                    .filter
+                    .pairs
+                    .clone(),
             }
-            1 => app.services.boards().get_board.calls()[0].3.assignee,
-            _ => app.services.boards().column_cards.calls()[0].4.assignee,
         };
+        let pair = |k: &str, v: &str| (k.to_owned(), v.to_owned());
         for (query, want) in [
-            ("assignee=7", Some(AssigneeInput::User(7))),
-            ("assignee=0", Some(AssigneeInput::User(0))),
-            ("no_assignee=true", Some(AssigneeInput::Unassigned)),
-            ("no_assignee=false", None),
-            ("", None),
+            ("assignee=7", vec![pair("assignee", "7")]),
+            ("assignee=0", vec![pair("assignee", "0")]),
+            ("assignee=None", vec![pair("assignee", "None")]),
+            ("assignee=none", vec![pair("assignee", "none")]),
+            ("not%5Bassignee%5D=Me", vec![pair("not[assignee]", "Me")]),
+            ("no_assignee=true", vec![pair("no_assignee", "true")]),
+            ("no_assignee=yes", vec![pair("no_assignee", "yes")]),
+            ("assignee=", vec![pair("assignee", "")]),
+            ("assignee=%20%20", vec![pair("assignee", "  ")]),
+            (
+                "assignee=7&assignee=8",
+                vec![pair("assignee", "7"), pair("assignee", "8")],
+            ),
+            ("assignee=4294967296", vec![pair("assignee", "4294967296")]),
+            ("", vec![]),
         ] {
             let app = App::scripted();
             let response = app
@@ -1856,50 +1913,47 @@ async fn w20_the_assignee_filter_parameters() {
                 "{base}?{query}: {}",
                 response.text()
             );
-            assert_eq!(filter_of(&app), want, "{base}?{query}");
+            assert_eq!(pairs_of(&app), want, "{base}?{query}");
             assert!(
                 app.services.access().resolve_user_email.calls().is_empty(),
                 "{base}?{query}: no resolution"
             );
         }
-        // An e-mail address: resolved for the filter (level R), then passed as the user id.
-        let app = App::scripted();
-        let response = app
-            .send(Req::get(&format!("{base}?assignee=Ana%40Example.com")).bearer())
-            .await;
-        assert_eq!(response.status, StatusCode::OK, "{}", response.text());
-        let resolved = app.services.access().resolve_user_email.calls();
-        assert_eq!(
-            (resolved[0].2.as_str(), resolved[0].3),
-            ("Ana@Example.com", UserEmailPurpose::Filter)
-        );
-        assert_eq!(filter_of(&app), Some(AssigneeInput::User(3)), "{base}");
-        // Refusals, before any operation.
-        for (query, code) in [
-            ("assignee=", "VALIDATION_FAILED"),
-            ("assignee=%20%20", "VALIDATION_FAILED"),
-            ("assignee=7&no_assignee=true", "INVALID_REQUEST"),
-            ("no_assignee=yes", "INVALID_REQUEST"),
-            ("assignee=7&assignee=8", "INVALID_REQUEST"),
-            ("assignee=4294967296", "INVALID_REQUEST"),
-        ] {
+        // E-mail addresses: resolved for the filter, then passed as the user id.
+        for key in ["assignee", "not%5Bassignee%5D", "or%5Bassignee%5D"] {
             let app = App::scripted();
-            let what = format!("{base}?{query}");
-            let response = app.send(Req::get(&what).bearer()).await;
-            assert_eq!(response.status, StatusCode::BAD_REQUEST, "{what}");
-            let problem = response.problem();
-            assert_eq!(problem["code"], code, "{what}: {problem}");
-            if code == "VALIDATION_FAILED" {
-                assert_eq!(
-                    problem["errors"],
-                    serde_json::json!([
-                        {"field": "assignee", "code": "MALFORMED", "requirement": "FR-CLI-018"}
-                    ]),
-                    "{what}"
-                );
-            }
-            assert_no_operation(&app.services, &what);
+            let response = app
+                .send(Req::get(&format!("{base}?{key}=Ana%40Example.com&tag=x")).bearer())
+                .await;
+            assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+            let resolved = app.services.access().resolve_user_email.calls();
+            assert_eq!(
+                (resolved[0].2.as_str(), resolved[0].3),
+                ("Ana@Example.com", UserEmailPurpose::Filter)
+            );
+            let decoded = key.replace("%5B", "[").replace("%5D", "]");
+            assert_eq!(
+                pairs_of(&app),
+                [pair(&decoded, "3"), pair("tag", "x")],
+                "{base} {key}"
+            );
         }
+        // An e-mail of no user: the resolution's refusal, no read.
+        let app = App::scripted();
+        app.services.access().resolve_user_email.push_err(
+            BusinessError::new(ErrorKind::NotFound, Code::NotFound, "No active user.")
+                .with_requirement("FR-CLI-019"),
+        );
+        let what = format!("{base}?assignee=nobody%40example.com");
+        let response = app.send(Req::get(&what).bearer()).await;
+        assert_eq!(response.status, StatusCode::NOT_FOUND, "{what}");
+        assert_eq!(response.problem()["requirement"], "FR-CLI-019", "{what}");
+        assert!(
+            operations_called(&app.services)
+                .iter()
+                .all(|op| op.contains("resolve_user_email")),
+            "{what}"
+        );
     }
     let app = App::scripted();
     let response = app
@@ -2037,6 +2091,247 @@ async fn w20_the_assignee_of_the_create_and_patch_bodies() {
             assert_eq!(problem["errors"][0]["field"], "assignee", "{body}");
             assert_eq!(problem["errors"][0]["code"], "MALFORMED", "{body}");
         }
+        assert_no_operation(&app.services, body);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// rmp #223 (W21, W22, W23): the filter, the WIP limit and the reorder to an end on /api/v1
+// ---------------------------------------------------------------------------------------------
+
+/// W21 (web-api.md Work Item filter, Keys; TOQ-056): `axum_extra::extract::Query`
+/// (`serde_html_form` over `form_urlencoded`) decodes `+` in a value as a space and the
+/// bracket keys with hex digits in either case; `/api/v1` never redirects to a canonical
+/// address, whatever the order and aliases, and the board read takes no page parameter.
+#[tokio::test]
+async fn w21_plus_is_a_space_and_the_api_never_redirects() {
+    for (path, i) in [
+        ("/api/v1/projects/demo/workitems", 0),
+        ("/api/v1/projects/demo/boards/1", 1),
+        ("/api/v1/projects/demo/boards/1/columns/2/cards", 2),
+    ] {
+        let app = App::scripted();
+        let what = format!(
+            "{path}?sprint=3&assignee=none&search=a+b%2Bc&not%5btag%5D=x&or%5Bkind%5D=task"
+        );
+        let response = app.send(Req::get(&what).bearer()).await;
+        assert_eq!(
+            response.status,
+            StatusCode::OK,
+            "{what}: {}",
+            response.text()
+        );
+        assert_eq!(response.header("location"), None, "{what}");
+        let pairs = match i {
+            0 => app.services.work_items().list_work_items.calls()[0]
+                .2
+                .filter
+                .pairs
+                .clone(),
+            1 => app.services.boards().get_board.calls()[0]
+                .3
+                .filter
+                .pairs
+                .clone(),
+            _ => app.services.boards().column_cards.calls()[0]
+                .4
+                .filter
+                .pairs
+                .clone(),
+        };
+        let pair = |k: &str, v: &str| (k.to_owned(), v.to_owned());
+        assert_eq!(
+            pairs,
+            [
+                pair("sprint", "3"),
+                pair("assignee", "none"),
+                pair("search", "a b+c"),
+                pair("not[tag]", "x"),
+                pair("or[kind]", "task"),
+            ],
+            "{what}"
+        );
+    }
+    for query in ["after=1", "limit=5", "order=asc"] {
+        let app = App::scripted();
+        let what = format!("/api/v1/projects/demo/boards/1?{query}");
+        let response = app.send(Req::get(&what).bearer()).await;
+        assert_eq!(response.status, StatusCode::BAD_REQUEST, "{what}");
+        assert_eq!(response.problem()["code"], "INVALID_REQUEST", "{what}");
+        assert_no_operation(&app.services, &what);
+    }
+    let app = App::scripted();
+    let what = "/api/v1/projects/demo/boards/1/columns/2/cards?order=asc";
+    let response = app.send(Req::get(what).bearer()).await;
+    assert_eq!(response.status, StatusCode::BAD_REQUEST, "{what}");
+    assert_no_operation(&app.services, what);
+}
+
+/// FR-VIEW-044, FR-VIEW-045, FR-WI-039 (web-api.md Errors): `LIMIT_EXCEEDED` entries carry
+/// `limit`, a filter value of no entity carries `filter_value`, a creation naming tags of no
+/// tag carries `missing_tags`.
+#[tokio::test]
+async fn the_filter_value_missing_tags_and_limit_members_are_written() {
+    use planner_business_contracts::error::ErrorExtension;
+    let app = App::scripted();
+    app.services
+        .work_items()
+        .list_work_items
+        .push_err(BusinessError::validation(
+            "The filter is invalid.",
+            vec![FieldError::new("filter", FieldCode::LimitExceeded, "FR-VIEW-044").with_limit(20)],
+        ));
+    let response = app
+        .send(Req::get("/api/v1/projects/demo/workitems?tag=a").bearer())
+        .await;
+    assert_eq!(response.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        response.problem()["errors"],
+        serde_json::json!([
+            {"field": "filter", "code": "LIMIT_EXCEEDED", "requirement": "FR-VIEW-044", "limit": 20}
+        ])
+    );
+    let app = App::scripted();
+    app.services.boards().get_board.push_err(
+        BusinessError::new(
+            ErrorKind::NotFound,
+            Code::NotFound,
+            "No Sprint of this project has id 99.",
+        )
+        .with_requirement("FR-VIEW-045")
+        .with_extension(ErrorExtension::FilterValue {
+            field: "sprint",
+            value: "99".to_owned(),
+        }),
+    );
+    let response = app
+        .send(Req::get("/api/v1/projects/demo/boards/1?sprint=99").bearer())
+        .await;
+    assert_eq!(response.status, StatusCode::NOT_FOUND);
+    let problem = response.problem();
+    assert_eq!(problem["requirement"], "FR-VIEW-045");
+    assert_eq!(
+        problem["filter_value"],
+        serde_json::json!({"field": "sprint", "value": "99"})
+    );
+    assert!(problem.get("missing_tags").is_none());
+    let app = App::scripted();
+    app.services.work_items().create_work_item.push_err(
+        BusinessError::new(ErrorKind::NotFound, Code::NotFound, "No tag has these ids.")
+            .with_requirement("FR-WI-039")
+            .with_extension(ErrorExtension::MissingTags(vec![7, 9])),
+    );
+    let response = app
+        .send(
+            Req::new(Method::POST, "/api/v1/projects/demo/workitems")
+                .bearer()
+                .json(r#"{"kind": "task", "title": "T", "desc": "D", "tags": [3, 7, 9]}"#),
+        )
+        .await;
+    assert_eq!(
+        response.status,
+        StatusCode::NOT_FOUND,
+        "{}",
+        response.text()
+    );
+    let problem = response.problem();
+    assert_eq!(problem["missing_tags"], serde_json::json!([7, 9]));
+    assert!(problem.get("filter_value").is_none());
+    assert_eq!(
+        app.services.work_items().create_work_item.calls()[0].2.tags,
+        [3, 7, 9]
+    );
+}
+
+/// W22 (web-api.md Board column pages; FR-KBN-036): `PATCH …/columns/{column_id}` passes a JSON
+/// number as its text and `null` as a clear, answers the board as the board list gives it
+/// (`wip_limit`, `wip_exceeded` per column); absent reaches the business layer (its
+/// `REQUIRED`), a string or a boolean is 400 `INVALID_REQUEST` with no operation.
+#[tokio::test]
+async fn w22_the_wip_limit_patch() {
+    let path = "/api/v1/projects/demo/boards/1/columns/2";
+    for (body, want) in [
+        (r#"{"wip_limit": 5}"#, Some(Some("5"))),
+        (r#"{"wip_limit": 1.5}"#, Some(Some("1.5"))),
+        (r#"{"wip_limit": 0}"#, Some(Some("0"))),
+        (r#"{"wip_limit": 65536}"#, Some(Some("65536"))),
+        (r#"{"wip_limit": null}"#, Some(None)),
+        ("{}", None),
+    ] {
+        let app = App::scripted();
+        let response = app
+            .send(Req::new(Method::PATCH, path).bearer().json(body))
+            .await;
+        assert_eq!(
+            response.status,
+            StatusCode::OK,
+            "{body}: {}",
+            response.text()
+        );
+        let sent = app.services.boards().set_wip_limit.calls()[0]
+            .4
+            .wip_limit
+            .clone();
+        assert_eq!(sent.as_ref().map(|v| v.as_deref()), want, "{body}");
+        let columns = &response.json()["columns"];
+        for column in columns.as_array().expect("columns") {
+            assert!(column.get("wip_limit").is_some(), "{column}");
+            assert!(column["wip_exceeded"].is_boolean(), "{column}");
+        }
+    }
+    for body in [
+        r#"{"wip_limit": "5"}"#,
+        r#"{"wip_limit": true}"#,
+        r#"{"limit": 5}"#,
+    ] {
+        let app = App::scripted();
+        let response = app
+            .send(Req::new(Method::PATCH, path).bearer().json(body))
+            .await;
+        assert_eq!(response.status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(response.problem()["code"], "INVALID_REQUEST", "{body}");
+        assert_no_operation(&app.services, body);
+    }
+}
+
+/// W23 (web-api.md Board column pages; FR-KBN-043): `PUT …/order` takes `{"wiid", "place"}` or
+/// `{"wiids"}`, passed as given (the business layer judges `place`); both forms together are
+/// 400 `INVALID_REQUEST` with no operation.
+#[tokio::test]
+async fn w23_the_reorder_to_an_end() {
+    let path = "/api/v1/projects/demo/boards/1/columns/2/order";
+    for (body, wiid, place) in [
+        (r#"{"wiid": 4, "place": "end"}"#, Some(4), Some("end")),
+        (r#"{"wiid": 4, "place": "start"}"#, Some(4), Some("start")),
+        (r#"{"wiid": 4, "place": "top"}"#, Some(4), Some("top")),
+        (r#"{"place": "end"}"#, None, Some("end")),
+        (r#"{"wiid": 4}"#, Some(4), None),
+    ] {
+        let app = App::scripted();
+        let response = app
+            .send(Req::new(Method::PUT, path).bearer().json(body))
+            .await;
+        assert_eq!(
+            response.status,
+            StatusCode::NO_CONTENT,
+            "{body}: {}",
+            response.text()
+        );
+        let call = &app.services.boards().reorder_column.calls()[0].4;
+        assert_eq!((call.wiid, call.place.as_deref()), (wiid, place), "{body}");
+        assert!(call.wiids.is_empty(), "{body}");
+    }
+    for body in [
+        r#"{"wiids": [4, 5], "wiid": 4, "place": "end"}"#,
+        r#"{"wiids": [4], "place": "end"}"#,
+        r#"{"wiids": [4], "wiid": 4}"#,
+    ] {
+        let app = App::scripted();
+        let response = app
+            .send(Req::new(Method::PUT, path).bearer().json(body))
+            .await;
+        assert_eq!(response.status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(response.problem()["code"], "INVALID_REQUEST", "{body}");
         assert_no_operation(&app.services, body);
     }
 }
