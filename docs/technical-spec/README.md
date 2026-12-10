@@ -1,7 +1,7 @@
 ---
 title: planner technical specification
 status: draft
-last-reviewed: 2026-12-07
+last-reviewed: 2026-12-10
 related: [../functional-spec/README.md]
 ---
 
@@ -17,14 +17,14 @@ The scope covers architecture and stack, the layered architecture, the domain mo
 
 | File | Purpose |
 |------|---------|
-| [architecture.md](architecture.md) | Topology (single instance), technology stack, components, WEBSITE presentation (Tabler, dark mode, tag pills, Overview Work Item tree, project switcher, error display), database access and pool, code generation, startup sequence, photo storage. |
+| [architecture.md](architecture.md) | Topology (single instance), technology stack, components, WEBSITE presentation (Tabler, dark mode, tag pills, Overview Work Item tree, project switcher, board page, error display), database access and pool, code generation, startup sequence, photo storage. |
 | [layered-architecture.md](layered-architecture.md) | Data, business and presentation layers: responsibilities, crates, repository and service interfaces, data-layer validation, transactions, errors, HTTP protocol mechanisms, dependency-injection container, dependency rules and their enforcement. |
 | [domain-model.md](domain-model.md) | Rust domain types: identifiers, enums, value objects, entities, invariant placement; entity-relationship diagrams. |
 | [business-outputs.md](business-outputs.md) | Output types of the business contracts that the WEBSITE renders: pages, user references, project, Work Item, board, Gantt, Work Item tree, audit, token and administration outputs; rights and state flags. |
 | [database-schema.md](database-schema.md) | MariaDB conventions, server settings, DDL of the central and project databases, privileges, schema versioning, source register. |
 | [data-integrity-and-concurrency.md](data-integrity-and-concurrency.md) | Where each cross-row rule is enforced, the locking protocol, multi-step operations, project provisioning and crash recovery. |
-| [security.md](security.md) | OIDC login, first administrator, sessions, remembered-project cookie, CSRF, Content Security Policy, CLI login (OAuth 2.0 code with PKCE, consent, code exchange), credentials, refresh rotation, revocation, authorisation, rate limiting, reverse proxy. |
-| [web-api.md](web-api.md) | REST conventions, representation, pagination, problem details and codes, resource map, CLI login endpoints, WEBSITE route map, project switcher targets, index coverage. |
+| [security.md](security.md) | OIDC login, first administrator, sessions, remembered-project and remembered-board cookies, CSRF, Content Security Policy, CLI login (OAuth 2.0 code with PKCE, consent, code exchange), credentials, refresh rotation, revocation, authorisation, rate limiting, reverse proxy. |
+| [web-api.md](web-api.md) | REST conventions, representation, pagination, problem details and codes, resource map, Work Item filter, CLI login endpoints, WEBSITE route map, project switcher targets, index coverage. |
 | [cli.md](cli.md) | Command structure, help and `planner schema`, output, exit codes, configuration, login, credential storage and refresh. |
 | [operations.md](operations.md) | Packaging, deployment, configuration, observability, backup and restore. |
 | [testing.md](testing.md) | Unit, layer, WEBSITE render, integration, end-to-end and performance tests, all run locally through the Makefile. |

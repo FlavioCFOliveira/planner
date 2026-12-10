@@ -1,7 +1,7 @@
 ---
 title: Layered architecture
 status: draft
-last-reviewed: 2026-12-09
+last-reviewed: 2026-12-10
 related: [README.md, business-outputs.md, architecture.md, domain-model.md, database-schema.md, data-integrity-and-concurrency.md, security.md, web-api.md, cli.md, testing.md]
 ---
 
@@ -124,7 +124,7 @@ The complete list of checks and refusals the presentation layer performs (LA23).
 | P5 | Request limits: a body size limit per route, 1 MiB (1,048,576 bytes) by default and 2 MiB + 64 KiB (2,162,688 bytes) on the photo routes, which admits the 2 MiB file and its `multipart/form-data` overhead; one 30 s timer per request on every route, started when the request head arrives. A body over its limit is refused with 413 `PAYLOAD_TOO_LARGE` [S90 §15.5.14]. When the timer expires, a request whose body is still incomplete is refused with 408 `REQUEST_TIMEOUT` [S90 §15.5.9], any other with 503 `PROCESSING_TIMEOUT`, without `Retry-After` ([web-api.md](web-api.md#status-mapping)). (U, 2026-12-01) | [architecture.md](architecture.md#user-photo-storage) |
 | P6 | Parsing of the HTTP request: method, route, headers, `Authorization: Bearer` scheme, body format; a malformed request is refused (400, or 401 for a malformed `Authorization` header) without calling the business layer. | [web-api.md](web-api.md), [security.md](security.md#request-authentication) |
 | P7 | Request id: accept from a trusted proxy or generate; attach to the response and logs. | [operations.md](operations.md#observability) |
-| P8 | Cookie attributes (`__Host-` prefix, `HttpOnly`, `Secure`, `SameSite=Lax`, `Max-Age`), the encryption of the pre-login cookie with `PLANNER_COOKIE_KEY`, and the writing and raw reading of the remembered-project cookie. | [security.md](security.md#website-sessions), [security.md](security.md#pre-login-cookie), [security.md](security.md#remembered-project-cookie) |
+| P8 | Cookie attributes (`__Host-` and `__Secure-` prefixes, `Path`, `HttpOnly`, `Secure`, `SameSite=Lax`, `Max-Age`), the encryption of the pre-login cookie with `PLANNER_COOKIE_KEY`, the writing and raw reading of the remembered-project cookie, and the writing and envelope parsing of the remembered-board cookie (its content is validated by the business layer). | [security.md](security.md#website-sessions), [security.md](security.md#pre-login-cookie), [security.md](security.md#remembered-project-cookie), [security.md](security.md#remembered-board-cookie) |
 | P9 | `/health` and `/ready` responses (`/ready` calls `IMaintenanceService::readiness` (U, 2026-12-02), which reports whether startup completed and `IDataSource::ping` succeeds; U, 2026-12-01). | O3, [operations.md](operations.md#observability) |
 
 The pre-login cookie's content (PKCE verifier, `state`, `nonce`, expiry) is produced and checked by the business layer; P8 only seals and unseals it.
@@ -276,14 +276,14 @@ Capabilities: **R** read, **C** create, **U** update, **D** delete. The specific
 | `project_settings` | `IProjectSettingsRepository` | project | R U | (the X lock on id 1 is `get_locked`) |
 | `sprints` | `ISprintRepository` | project | R C U D | get the active Sprint |
 | `releases` | `IReleaseRepository` | project | R C U D | — |
-| `work_items` | `IWorkItemRepository` | project | R C U D | `WorkItemFilter { sprint, release, parent, kinds, title, state, assignee: Option<UserId>, no_assignee: bool }` (the list filters of [web-api.md](web-api.md#work-item-list-filters); `assignee` and `no_assignee`, FR-VIEW-034, P, rmp #217; `parent` alone gives all children, for `list_locked` in [Work Item deletion](data-integrity-and-concurrency.md#work-item-deletion)); lock open children; lock open WIs of a Sprint / Release; clear the parent of all children of a WI; `list_outline` ([below](#work-item-outline)); `list_assignees`: the distinct non-NULL `assignee_id` values, ascending, through `ix_work_items_assignee` (WEBSITE filter options, [business-outputs.md](business-outputs.md#sprints-and-releases); P, rmp #217) |
-| `blockings` | `IBlockingRepository` | project | R C D | `BlockingFilter { involving }` (links where the WI is blocker or blocked, for `list_locked` in Work Item deletion, and for the `before` sets of L8); lock open blocking Issues of a WI; reachability from one WI to another (`WITH RECURSIVE`, FR-WI-023) |
+| `work_items` | `IWorkItemRepository` | project | R C U D | `WorkItemFilter { sprint, release, parent }` (the conditions of the rule checks; `parent` alone gives all children, for `list_locked` in [Work Item deletion](data-integrity-and-concurrency.md#work-item-deletion)); `list_view(project, query: &WorkItemQuery, page)`: the filtered Work Item list ([below](#work-item-query); P, rmp #223); `child_progress(project, ids)`: per Work Item of the set, its children's total and closed count, one `GROUP BY parent_id` statement through `ix_work_items_parent` (FR-KBN-040; P, rmp #223); lock open children; lock open WIs of a Sprint / Release; clear the parent of all children of a WI; `list_outline` ([below](#work-item-outline)); `list_assignees`: the distinct non-NULL `assignee_id` values, ascending, through `ix_work_items_assignee` (WEBSITE filter options, [business-outputs.md](business-outputs.md#sprints-and-releases); P, rmp #217) |
+| `blockings` | `IBlockingRepository` | project | R C D | `BlockingFilter { involving }` (links where the WI is blocker or blocked, for `list_locked` in Work Item deletion, and for the `before` sets of L8); lock open blocking Issues of a WI; `open_blocker_counts(project, ids)`: per blocked Work Item of the set, the number of open Issues blocking it, one `GROUP BY blocked_id` statement through `ix_blockings_blocked` (FR-KBN-040; P, rmp #223); reachability from one WI to another (`WITH RECURSIVE`, FR-WI-023) |
 | `tags` | `ITagRepository` | project | R C U D | find by (`name`, `value`) |
 | `work_item_tags` | `IWorkItemTagRepository` | project | R C D | list WIs carrying a tag; list tags of a WI, also as a locking read of its key range (L8); list the tags of a set of WIs with their `Tag` rows in one statement (join on `tags`; card page read) |
 | `comments` | `ICommentRepository` | project | R C U D | `CommentFilter { work_item }` (for `list_locked` in Work Item deletion); no specific method |
 | `boards` | `IBoardRepository` | project | R C U D | none: the X lock on the board before a column change ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#rule-enforcement), FR-KBN-024) is `get_locked` with `LockMode::Exclusive` |
-| `board_columns` | `IBoardColumnRepository` | project | R C U D | list columns defined by a tag |
-| `board_cards` | `IBoardCardRepository` | project | R C U D | `BoardCardFilter { column, wiid, sprint, release, assignee: Option<UserId>, no_assignee: bool }` (FR-KBN-032; P, rmp #217); `MAX(position)` of a column; append; renumber a column `1…n` in a given order of `wiid`s (`renumber`, used by the reorder and by a positioned move, FR-KBN-015, FR-KBN-026; no new operation); page by `(position, work_item_id)` after a card (`ix_board_cards_order`), returning each card with its Work Item's columns in the same statement (join on `work_items`; [business-outputs.md](business-outputs.md#board-read), card page read); lock the cards of a WI in given columns (`ix_board_cards_work_item`; inferred source, FR-KBN-029) |
+| `board_columns` | `IBoardColumnRepository` | project | R C U D | list columns defined by a tag. `update` writes `position` and `wip_limit` (D33) |
+| `board_cards` | `IBoardCardRepository` | project | R C U D | `BoardCardFilter { column, wiid }`; `count_by_column(project, columns, query: Option<&WorkItemQuery>)`: the number of cards of each column, under the query when given, one `GROUP BY column_id` statement (FR-KBN-035, FR-KBN-037; P, rmp #223); `MAX(position)` of a column; append; renumber a column `1…n` in a given order of `wiid`s (`renumber`, used by the reorder and by a positioned move, FR-KBN-015, FR-KBN-026; no new operation); page by `(position, work_item_id)` after a card (`ix_board_cards_order`) under a `WorkItemQuery` ([below](#work-item-query)), returning each card with its Work Item's columns in the same statement (join on `work_items`; [business-outputs.md](business-outputs.md#board-read), card page read); lock the cards of a WI in given columns (`ix_board_cards_work_item`; inferred source, FR-KBN-029) |
 | `audit_log` (project) | `IProjectAuditLogRepository` | project | R C | create many with one `createddt` (L5): the business layer's audit writer supplies the single `createddt` (**S**, [domain-model.md](domain-model.md#auditentry)); the data layer writes the values it is given |
 
 `audit_log` has no update or delete on any trait, matching the privileges of FR-AUD-006.
@@ -319,6 +319,49 @@ ORDER BY id;
 | Rows | Every non-Issue Work Item, open and closed: closed rows carry the parent links and Task states the progress counts need (FR-VIEW-025). Issues have neither parent nor children (BR-WI-013, BR-WI-014, BR-WI-016), so they take no part. |
 | Title | Read for open rows only: closed rows are never shown (FR-VIEW-021). |
 | Access path | Primary-key scan, at most 10,000 rows at NFR-PERF-005 ([web-api.md](web-api.md#index-coverage)). |
+
+### Work Item query
+
+The filter of [web-api.md](web-api.md#work-item-filter) after the business layer has resolved it ([business-outputs.md](business-outputs.md#work-item-filter)): ids only, no text but the search pattern, no special value left unresolved. Declared in `planner-data` beside the filters; one hand-written builder in `planner-data-mariadb` renders it into the conditions of `IWorkItemRepository::list_view`, `IBoardCardRepository::page_after` and `count_by_column`, over the alias `w` of `work_items`. Not a generated `Filter` (R2, CG8): the generated `list` binds a fixed set of conditions, and these lists and repeated `EXISTS` vary in length. Project SQL is runtime-built (DA3), so the statement text varies with the query's shape; every value is a bound parameter, never spliced. (P, rmp #223)
+
+```rust
+// planner-data
+pub struct WorkItemQuery { pub conditions: Vec<Condition>, pub search: Option<Search> }
+pub enum Condition {
+    AssigneeIs(UserId), AssigneeNotIn(Vec<UserId>), AssigneeIn(Vec<UserId>), AssigneeNone, AssigneeAny,
+    TagHas(TagId), TagNoneOf(Vec<TagId>), TagAnyOf(Vec<TagId>), TagNone, TagAny,
+    SprintIs(SprintId), SprintNot(SprintId), SprintNone, SprintAny,
+    ReleaseIs(ReleaseId), ReleaseNot(ReleaseId), ReleaseNone, ReleaseAny,
+    ReleaseStateIs(ReleaseState), ReleaseStateNot(ReleaseState),   // Released, Unreleased
+    KindIn(Vec<WorkItemKind>), KindNotIn(Vec<WorkItemKind>),
+    ParentIs(WorkItemId), ParentNot(WorkItemId), ParentNone, ParentAny,
+    Open, Closed,                              // the list's `state`
+    Never,                                     // `sprint=Current` with no active Sprint
+}
+pub enum ReleaseState { Released, Unreleased }
+pub enum Search { Title(String /* escaped LIKE pattern */), Id(u32) }
+```
+
+| Condition | SQL (each `?` bound) |
+|-----------|----------------------|
+| `AssigneeIs`, `AssigneeIn` | ``w.`assignee_id` = ?``; ``w.`assignee_id` IN (?, …)`` |
+| `AssigneeNotIn` | ``(w.`assignee_id` IS NULL OR w.`assignee_id` NOT IN (?, …))`` |
+| `AssigneeNone`, `AssigneeAny` | ``w.`assignee_id` IS NULL``; ``IS NOT NULL`` |
+| `TagHas` (one per tag of `tag=`, so "all" is repeated `EXISTS`) | ``EXISTS (SELECT 1 FROM {db}.`work_item_tags` AS x WHERE x.`work_item_id` = w.`id` AND x.`tag_id` = ?)`` |
+| `TagAnyOf`, `TagNoneOf` | the same `EXISTS` / `NOT EXISTS` with ``x.`tag_id` IN (?, …)`` |
+| `TagAny`, `TagNone` | ``EXISTS`` / ``NOT EXISTS (SELECT 1 FROM {db}.`work_item_tags` AS x WHERE x.`work_item_id` = w.`id`)`` |
+| `SprintIs`, `ReleaseIs`, `ParentIs` | ``w.`sprint_id` = ?``, ``w.`release_id` = ?``, ``w.`parent_id` = ?`` |
+| `SprintNot`, `ReleaseNot`, `ParentNot` | ``(w.`sprint_id` IS NULL OR w.`sprint_id` <> ?)``, likewise |
+| `…None`, `…Any` | ``… IS NULL``, ``… IS NOT NULL`` |
+| `ReleaseStateIs` | ``EXISTS (SELECT 1 FROM {db}.`releases` AS r WHERE r.`id` = w.`release_id` AND r.`releaseddt` IS [NOT] NULL)``: `IS NOT NULL` for `Released`, `IS NULL` for `Unreleased` |
+| `ReleaseStateNot` | `NOT` of the same `EXISTS`, so a Work Item with no Release satisfies it (FR-VIEW-037) |
+| `KindIn`, `KindNotIn` | ``w.`kind` IN (?, …)``, ``NOT IN`` (`kind` is never NULL) |
+| `Open`, `Closed` | ``w.`closeddt` IS NULL``, ``IS NOT NULL`` |
+| `Never` | `FALSE` |
+| `Search::Title` | ``w.`title` COLLATE utf8mb4_uca1400_nopad_as_ci LIKE ? ESCAPE '!'`` |
+| `Search::Id` | ``w.`id` = ?`` |
+
+Conditions join with `AND`; an empty query adds none. Each list holds 1 to 50 values and a query at most 20 conditions plus the search (FR-VIEW-044), so a statement binds at most about 1,000 values. Validation (LA19, R7): every id within its column type and every list non-empty; a violation is `DataError::InvalidInput`. The search pattern has no length check: no requirement bounds the free text, and a text longer than any title matches none. `Current` and `Me` never reach this type: the business layer replaces them by `SprintIs`/`SprintNot` of the active Sprint (or `Never`, or no condition for `!=`) and by the caller's `UserId`.
 
 ### Other data-layer interfaces
 
@@ -401,13 +444,13 @@ pub trait IServices: Send + Sync + 'static {
 | Access | `IAccessService` | [actors-and-roles.md](../functional-spec/actors-and-roles.md): roles, administrators, user search, member list with `email` (FR-ACC-027), `email` resolution for membership, assignment and the assignee filter (`resolve_user_email`, [web-api.md](web-api.md#work-item-assignee)) | users, project_roles, projects, central audit log |
 | Identity | `IIdentityService` | [users-and-identity.md](../functional-spec/users-and-identity.md): profiles, OIDC login, first administrator, deactivation, photos; the administrator user list (`ResultPage<AdminUserView, UserId>`), `UserCard` and `ProfileView` ([business-outputs.md](business-outputs.md#administration); U, 2026-12-01) | users, project_roles, tokens, sessions, projects, central audit log; `IIdentityProvider`; `IPhotoStore` |
 | Authentication | `IAuthenticationService` | [cli-authentication.md](../functional-spec/cli-authentication.md) and WEBSITE sessions: authenticate a session (with CSRF token for state-changing requests) or a token; the CLI login: authorization request, consent, code exchange, refresh ([security.md](security.md#cli-login)); revoke tokens, logout, own user and token (`GET /api/v1/me`) | sessions, tokens, refresh_credentials, auth_codes, users, project_roles, central audit log |
-| WorkItems | `IWorkItemService` | [work-items.md](../functional-spec/work-items.md), [closing-rules.md](../functional-spec/closing-rules.md): CRUD, hierarchy, close and reopen, blocking links, tag application, assignee ([web-api.md](web-api.md#work-item-assignee)) | work_items, blockings, work_item_tags, sprints, releases, project_settings, board_columns, board_cards, comments, project audit log; users and project_roles for the assignee's eligibility and name to display |
+| WorkItems | `IWorkItemService` | [work-items.md](../functional-spec/work-items.md), [closing-rules.md](../functional-spec/closing-rules.md): CRUD, creation with tags (FR-WI-039), the filtered list (FR-VIEW-035…046), hierarchy, close and reopen, blocking links, tag application, assignee ([web-api.md](web-api.md#work-item-assignee)) | work_items, blockings, work_item_tags, sprints, releases, project_settings, board_columns, board_cards, comments, project audit log; users and project_roles for the assignee's eligibility and name to display |
 | Comments | `ICommentService` | [comments.md](../functional-spec/comments.md) | comments, work_items, project audit log |
 | Tags | `ITagService` | [tags.md](../functional-spec/tags.md) | tags, work_item_tags, board_columns, board_cards, project audit log |
 | Sprints | `ISprintService` | [sprints.md](../functional-spec/sprints.md), bulk assignment included ([business-outputs.md](business-outputs.md#sprints-and-releases)) | sprints, work_items, project audit log |
 | Releases | `IReleaseService` | [releases.md](../functional-spec/releases.md), bulk assignment included | releases, work_items, project audit log |
-| Boards | `IBoardService` | [kanban-boards.md](../functional-spec/kanban-boards.md): boards, columns, card pages (assignee filter and display, FR-KBN-032, FR-KBN-033), card move with its optional source column (inferred when absent, FR-KBN-029) and its result, the moved `WorkItemDetail` (FR-KBN-028), and with its optional position (input `anchor: Option<u32>`, `place: Option<String>`, validated by the unit, [web-api.md](web-api.md#board-column-pages); placed in the move's transaction, [data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#board-card-maintenance), FR-KBN-026), manual card order (a subset of a column's cards exchanges its own places in the column's order, FR-KBN-025, [web-api.md](web-api.md#board-column-pages)) | boards, board_columns, board_cards, work_items, work_item_tags, tags, users, project audit log |
-| Views | `IViewService` | [project-views.md](../functional-spec/project-views.md): Gantt and other views (view models only), the Work Item tree of the Overview page ([business-outputs.md](business-outputs.md#work-item-tree)); `FilterOptions` and `TagOptions` ([business-outputs.md](business-outputs.md#sprints-and-releases); U, 2026-12-01); `AssigneeOptions` (P, rmp #217) | sprints, releases, work_items, tags, users, project_roles |
+| Boards | `IBoardService` | [kanban-boards.md](../functional-spec/kanban-boards.md): boards, columns, card pages under the filter with counts and WIP state (FR-KBN-034…037, [business-outputs.md](business-outputs.md#board-read)), card contents (FR-KBN-040), WIP limits (`set_wip_limit`, FR-KBN-036, FR-KBN-039), the board switcher and the remembered board (`board_switcher`, `remembered_board`; FR-KBN-053…063), reorder to start or end (FR-KBN-043), card move with its optional source column (inferred when absent, FR-KBN-029) and its result, the moved `WorkItemDetail` (FR-KBN-028), and with its optional position (input `anchor: Option<u32>`, `place: Option<String>`, validated by the unit, [web-api.md](web-api.md#board-column-pages); placed in the move's transaction, [data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#board-card-maintenance), FR-KBN-026), manual card order (a subset of a column's cards exchanges its own places in the column's order, FR-KBN-025, [web-api.md](web-api.md#board-column-pages)) | boards, board_columns, board_cards, work_items, work_item_tags, tags, blockings, sprints, releases, users, project audit log |
+| Views | `IViewService` | [project-views.md](../functional-spec/project-views.md): Gantt and other views (view models only), the Work Item tree of the Overview page ([business-outputs.md](business-outputs.md#work-item-tree)); `FilterOptions` and `TagOptions` ([business-outputs.md](business-outputs.md#sprints-and-releases); U, 2026-12-01); `AssigneeOptions` (P, rmp #217); the filter's resolution and suggestions (`resolve_filter`, `filter_suggestions`, [business-outputs.md](business-outputs.md#work-item-filter); P, rmp #223) | sprints, releases, work_items, tags, users, project_roles |
 | Audit | `IAuditService` | [audit-log.md](../functional-spec/audit-log.md): reading the logs | both audit logs |
 | Maintenance | `IMaintenanceService` | startup sequence, recovery, periodic tasks ([architecture.md](architecture.md#startup-sequence)) | projects, sessions, users; `IInstanceGuard`, `ISchemaMigrator`, `IProjectProvisioner`, `IPhotoStore` |
 
