@@ -1,3 +1,10 @@
 # Builds never need a live database: compile-time checked queries read `.sqlx/` (DA3).
 [env]
 SQLX_OFFLINE = "true"
+
+# Link with LLVM lld (system `ld.lld`, Debian package `lld`) through the `cc` driver: far less
+# memory and time than GNU ld when linking the many test binaries, so local builds can run in
+# parallel. x86_64-unknown-linux-gnu needs no entry: rustc already links it with its bundled
+# rust-lld by default (Rust 1.90+). The builder stage of the Dockerfile installs `lld`.
+[target.aarch64-unknown-linux-gnu]
+rustflags = ["-C", "link-arg=-fuse-ld=lld"]

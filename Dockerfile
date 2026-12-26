@@ -4,7 +4,7 @@ FROM rust:1.100.0-slim-trixie AS builder
 # tpl v0.1.3 for the build-time code generation (architecture.md CG1, CG5), verified against the
 # SHA-256 pinned here (not read from the release) before it is put on PATH.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends curl \
+    && apt-get install -y --no-install-recommends curl lld \
     && rm -rf /var/lib/apt/lists/* \
     && case "$(uname -m)" in \
          x86_64) arch=x86_64; sum=8819fe74894e3bfa37e53c6e8ed90e9e39f4d67345c6e39729636a5d8db13e60 ;; \
