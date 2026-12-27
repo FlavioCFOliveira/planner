@@ -35,6 +35,7 @@ The solution has four layers. Each one uses **only the layer immediately below i
 | **Data** | `planner-data`, `planner-data-mariadb`, `planner-data-fs` | the storage | Read and write. It decides nothing. |
 
 - **Only the business layer uses the data layer.** An application never reads or writes data directly. The one place that names data implementations is the dependency-injection container of `planner-server`, only to build them.
+- The types of `planner-domain` are the shared vocabulary of the server: the data and application layers read and pass them, and only the business layer builds them from input or applies their rules.
 - **The WEBSITE and the WEB API follow exactly the same business rules.** The same operation calls the same business operation, with the same meaning of its input, and gives the same result and the same refusal. It must not be possible to do an operation through one in a way that the other does not allow. An application never drops, defaults, corrects or refuses a value on its own account: it passes it on, and the business layer decides.
 - **A rule found outside the business layer is a defect.** Move it; do not copy it, and do not add another beside it.
 - **Before writing code, name the layer it belongs to.** Every change to an operation covers both the WEBSITE and the WEB API, with a test that compares them. If a task seems to need a barrier crossed, stop and ask the user.
