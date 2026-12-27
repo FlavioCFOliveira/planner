@@ -27,7 +27,7 @@ use planner_business_contracts::error::{BusinessError, Code, ErrorKind};
 use planner_data::backend::IDataBackend;
 use planner_data::error::{DataError, ForeignKeyKind};
 use planner_data::source::IDataSource;
-use rand::Rng;
+use rand::RngExt;
 use tracing::Instrument;
 
 use crate::internal::constraints::{Mapped, Table};

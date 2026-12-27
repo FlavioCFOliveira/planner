@@ -15,8 +15,8 @@ use std::time::{Duration, Instant};
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use rand::TryRngCore;
-use rand::rngs::OsRng;
+use rand::TryRng;
+use rand::rngs::SysRng;
 use reqwest::Url;
 use sha2::{Digest, Sha256};
 
@@ -41,7 +41,7 @@ const OPENER_TIMEOUT: Duration = Duration::from_secs(10);
 /// Errors: the OS random source fails (exit 8, `IO_ERROR`).
 pub fn random_value() -> Result<String, CliError> {
     let mut bytes = [0_u8; 32];
-    OsRng.try_fill_bytes(&mut bytes).map_err(|e| {
+    SysRng.try_fill_bytes(&mut bytes).map_err(|e| {
         CliError::new(
             ErrorCode::IoError,
             format!("the operating system random source failed: {e}"),

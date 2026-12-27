@@ -16,8 +16,8 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use directories::ProjectDirs;
-use rand::TryRngCore;
-use rand::rngs::OsRng;
+use rand::TryRng;
+use rand::rngs::SysRng;
 use serde::{Deserialize, Serialize};
 
 use crate::output::{self, CliError, ErrorCode};
@@ -111,7 +111,7 @@ impl DeviceId {
         let mut id = String::with_capacity(Self::LEN);
         let mut buf = [0_u8; 32];
         while id.len() < Self::LEN {
-            OsRng.try_fill_bytes(&mut buf).map_err(|e| {
+            SysRng.try_fill_bytes(&mut buf).map_err(|e| {
                 CliError::new(
                     ErrorCode::IoError,
                     format!("the operating system random source failed: {e}"),
