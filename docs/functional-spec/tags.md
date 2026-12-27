@@ -1,8 +1,8 @@
 ---
 title: Tags
 status: draft
-last-reviewed: 2026-12-02
-related: [work-items.md, kanban-boards.md, actors-and-roles.md, overview.md]
+last-reviewed: 2026-12-27
+related: [work-items.md, kanban-boards.md, actors-and-roles.md, overview.md, project-views.md]
 ---
 
 # Tags
@@ -18,7 +18,7 @@ Tags classify Work Items. The model follows GitLab labels: simple tags and scope
 - FR-TAG-003: The system SHALL support simple tags, which have only a name and no categorisation (for example `frontend`, `backend`, `design`, `qa`).
 - FR-TAG-004: The system SHALL support scoped tags, which have a name and a sub-value and are written `name::value` (for example `prioridade::1-critica`, `prioridade::2-alta`, `prioridade::3-baixa`).
 - FR-TAG-005: The system SHALL allow a Work Item to have several tags, including several scoped tags with the same name (for example `prioridade::1-critica` and `prioridade::2-alta`).
-- FR-TAG-006: IF a tag is applied to a Work Item that already has it, THEN the system SHALL refuse the request.
+- FR-TAG-006: IF a tag is applied to a Work Item that already has it, THEN the system SHALL refuse the request, except in a bulk edit on the WEBSITE, where it SHALL be accepted and SHALL change nothing ([project-views.md](project-views.md#bulk-edit), FR-VIEW-100).
 - FR-TAG-007: IF a tag is created or edited so that its `name` and `value` equal those of another tag in the same project, THEN the system SHALL refuse the request.
 - FR-TAG-012: A tag's `name` and `value` SHALL consist only of lowercase ASCII letters `a`–`z`, digits `0`–`9`, hyphen (`-`) and underscore (`_`). As a consequence, neither can contain `::`.
 - FR-TAG-013: A tag's `color`, when set, SHALL have the form `#RRGGBB`, where each of `RR`, `GG` and `BB` is two hexadecimal digits.

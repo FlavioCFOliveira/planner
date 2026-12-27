@@ -43,7 +43,11 @@ The WEBSITE control at the top left of a board page that shows the board shown a
 
 ### Bulk assignment
 
-A single, all-or-nothing operation that assigns several Work Items to one Sprint or one Release, or unassigns them from it, offered through the WEB API and the CLI only. See [sprints.md](sprints.md#bulk-assignment) and [releases.md](releases.md#bulk-assignment).
+A single, all-or-nothing operation that assigns several Work Items to one Sprint or one Release, or unassigns them from it, offered through the WEB API and the CLI only. Distinct from a bulk edit. See [sprints.md](sprints.md#bulk-assignment) and [releases.md](releases.md#bulk-assignment).
+
+### Bulk edit
+
+The operation of the Work Item list on the WEBSITE that applies the same changes (state, assignee, tags, Sprint, Release or parent) to the Work Items selected on the page shown. Each Work Item is updated on its own, so some can be refused while the others are updated; a bulk assignment, in contrast, is all-or-nothing. See [project-views.md](project-views.md#bulk-edit).
 
 ### Card
 
