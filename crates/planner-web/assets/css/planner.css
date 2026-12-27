@@ -226,16 +226,6 @@
   align-items: center;
 }
 
-/* The create form of FR-KBN-042 opens here, above the cards. */
-.board-new-slot {
-  flex: 0 0 auto;
-  padding: 0 0.5rem 0.5rem;
-}
-
-.board-new-slot:empty {
-  display: none;
-}
-
 .board-cards {
   display: flex;
   flex: 1 1 auto;
@@ -370,7 +360,6 @@
 }
 
 .board-column.is-collapsed .board-column-actions,
-.board-column.is-collapsed > .board-new-slot,
 .board-column.is-collapsed > .board-cards {
   display: none;
 }

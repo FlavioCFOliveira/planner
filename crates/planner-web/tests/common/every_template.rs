@@ -73,7 +73,6 @@ macro_rules! every_template {
                 options: &w.options,
                 assignees: if w.edited.is_none() { Some(&w.assignee_options) } else { None },
                 csrf_token: $crate::common::CSRF,
-                column: None,
                 drawer: false,
             };
             wi_assign_form, true => |w| t::work_items::WorkItemAssignForm {
@@ -147,6 +146,11 @@ macro_rules! every_template {
                 query: &w.board_query,
             };
             column_new, false => |w| t::boards::ColumnNew { project: &w.project, board: &w.board, tags: &w.tag_options, csrf_token: $crate::common::CSRF };
+            column_item_new, false => |w| t::boards::ColumnItemNew {
+                project: &w.project,
+                column: w.board.columns.iter().find(|c| c.tag.is_some()).unwrap_or(&w.board.columns[0]),
+                csrf_token: $crate::common::CSRF,
+            };
             filter_values, false => |w| t::filter_bar::FilterValues {
                 field: w.suggestion_field,
                 op: w.suggestion_op,

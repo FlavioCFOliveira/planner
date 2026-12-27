@@ -112,15 +112,13 @@ expression: "html::normalise(&out)"
 <h2 class="board-column-title" id="col-1-title">Open</h2>
 <span class="board-column-count" data-column-count data-count="0"><span data-count-value>0</span><span class="visually-hidden" data-wip-exceeded hidden>WIP limit exceeded</span></span>
 <div class="board-column-actions"></div>
-</header><div class="board-new-slot" id="col-1-new" data-form-slot></div>
-<ul class="board-cards" id="col-1-cards" data-column-id="1"></ul>
+</header><ul class="board-cards" id="col-1-cards" data-column-id="1"></ul>
 </section><section class="board-column bg-surface-tertiary rounded-3" data-column-id="2" aria-labelledby="col-2-title"><header class="board-column-header" id="col-2-header">
 <button type="button" class="btn btn-action" data-column-collapse aria-expanded="true" aria-controls="col-2-cards" aria-label="Collapse list" data-label-on="Expand list" data-label-off="Collapse list"><span class="icon ti ti-chevron-down" aria-hidden="true"></span></button>
 <h2 class="board-column-title" id="col-2-title">Closed</h2>
 <span class="board-column-count" data-column-count data-count="0"><span data-count-value>0</span><span class="visually-hidden" data-wip-exceeded hidden>WIP limit exceeded</span></span>
 <div class="board-column-actions"></div>
-</header><div class="board-new-slot" id="col-2-new" data-form-slot></div>
-<ul class="board-cards" id="col-2-cards" data-column-id="2"></ul>
+</header><ul class="board-cards" id="col-2-cards" data-column-id="2"></ul>
 </section></div></div>
 </div>
 </main>

@@ -1,8 +1,8 @@
 {%- import "macros.html" as m -%}
 {#- The header of a board column (architecture.md, Board page, Column header; board-dom-contract.md
     §5): collapse button, title (`column_title`, FR-KBN-065), count `n` or `n/limit` (red and stated in text over the WIP
-    limit, FR-KBN-037), "+" for writers except on `closed` (FR-KBN-042), and for the owner the
-    list actions of a tag column (FR-KBN-036, FR-KBN-049), whose dialogs follow the header. -#}
+    limit, FR-KBN-037), "+" for writers except on `closed`, which opens a dialog (FR-KBN-042),
+    and for the owner the list actions of a tag column (FR-KBN-036, FR-KBN-049), whose dialogs follow the header. -#}
 {%- let cid = column.id.get() %}
 <header class="board-column-header" id="col-{{ cid }}-header">
 <button type="button" class="btn btn-action" data-column-collapse aria-expanded="true" aria-controls="col-{{ cid }}-cards" aria-label="Collapse list" data-label-on="Expand list" data-label-off="Collapse list">{% call m::icon("chevron-down", "") %}{% endcall %}</button>
@@ -10,7 +10,7 @@
 <span class="board-column-count{% if column.wip_exceeded +%} text-danger{% endif %}" data-column-count data-count="{{ column.count }}"{% if let Some(limit) = column.wip_limit +%} data-wip-limit="{{ limit.get() }}"{% endif %}><span data-count-value>{{ column.count }}{% if let Some(limit) = column.wip_limit %}/{{ limit.get() }}{% endif %}</span><span class="visually-hidden" data-wip-exceeded{% if !column.wip_exceeded +%} hidden{% endif %}>WIP limit exceeded</span></span>
 <div class="board-column-actions">
 {%- if project.can_write && column.kind.as_db_str() != "closed" %}
-<button type="button" class="btn btn-action" aria-label="New Work Item in {%+ if let Some(t) = column.tag %}{{ t.name.as_str() }}{% if let Some(value) = t.value %}::{{ value.as_str() }}{% endif %}{% else %}{{ column.kind.as_db_str() }}{% endif %}" hx-get="/projects/{{ project.name.as_str() }}/boards/{{ board_id }}/columns/{{ cid }}/new" hx-target="#col-{{ cid }}-new" hx-swap="innerHTML">{% call m::icon("plus", "") %}{% endcall %}</button>
+<button type="button" class="btn btn-action" aria-label="New Work Item in {%+ if let Some(t) = column.tag %}{{ t.name.as_str() }}{% if let Some(value) = t.value %}::{{ value.as_str() }}{% endif %}{% else %}{{ column.kind.as_db_str() }}{% endif %}" hx-get="/projects/{{ project.name.as_str() }}/boards/{{ board_id }}/columns/{{ cid }}/new" hx-target="#board-config-slot" hx-swap="innerHTML">{% call m::icon("plus", "") %}{% endcall %}</button>
 {%- endif %}
 {%- if project.can_manage_settings && column.tag.is_some() %}
 <div class="dropdown">

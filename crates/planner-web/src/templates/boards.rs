@@ -1,8 +1,8 @@
 //! The board list and its item fragments, the Kanban board page (GitLab-style: board switcher,
 //! filter bar, columns with counts and WIP limits, rich cards), its fragments (column pages,
-//! column header, switcher items, card body), and the board, column create and configuration
-//! forms (FR-KBN-001…064, UC-KBN-001…005; architecture.md, Board page; web-api.md Board column
-//! pages, W7; board-dom-contract.md).
+//! column header, switcher items, card body), and the board, column create, configuration
+//! and Work Item create forms (FR-KBN-001…064, UC-KBN-001…005; architecture.md, Board page;
+//! web-api.md Board column pages, W7; board-dom-contract.md).
 //!
 //! The structs borrow the business outputs as the services return them (LA28). Every address
 //! built from the filter is its canonical form ([`crate::filter`], FR-VIEW-048). The card lists
@@ -19,7 +19,7 @@ use planner_business_contracts::dto::{
     BoardView, FilterView, ProjectContext, ResultPage, TagOptions,
 };
 use planner_domain::entities::Tag;
-use planner_domain::enums::WorkItemKind;
+use planner_domain::enums::{BoardColumnKind, WorkItemKind};
 use planner_domain::ids::TagId;
 use planner_domain::values::ProjectName;
 
@@ -114,7 +114,12 @@ impl fmt::Display for Capitalised<'_> {
 /// `open` or `closed`, capitalised.
 #[must_use]
 pub fn column_title(column: &BoardColumnView) -> Capitalised<'_> {
-    Capitalised(column.tag.as_ref().map_or(column.kind.as_db_str(), |tag| {
+    title(column.kind, column.tag.as_ref())
+}
+
+/// [`column_title`] of the column of kind `kind` defined by `tag`.
+fn title(kind: BoardColumnKind, tag: Option<&Tag>) -> Capitalised<'_> {
+    Capitalised(tag.map_or(kind.as_db_str(), |tag| {
         tag.value
             .as_ref()
             .map_or(tag.name.as_str(), |value| value.as_str())
@@ -337,9 +342,9 @@ pub struct ColumnCards<'a> {
 }
 
 /// `fragments/column_header.html`: the header of a column: collapse button, title, count
-/// (`n` or `n/limit`, red and stated in text when the WIP limit is exceeded), "+" create from
-/// the column, and for the owner the list actions (FR-KBN-035…037, FR-KBN-042, FR-KBN-045,
-/// FR-KBN-049). Included by `board.html`; the response to `PATCH
+/// (`n` or `n/limit`, red and stated in text when the WIP limit is exceeded), "+", which opens
+/// the dialog of [`ColumnItemNew`], and for the owner the list actions (FR-KBN-035…037,
+/// FR-KBN-042, FR-KBN-045, FR-KBN-049). Included by `board.html`; the response to `PATCH
 /// …/columns/{column_id}` (W22).
 #[derive(Debug, Template)]
 #[template(path = "fragments/column_header.html")]
@@ -366,6 +371,29 @@ pub struct ColumnNew<'a> {
     pub tags: &'a TagOptions,
     /// The session's synchronizer token.
     pub csrf_token: &'a str,
+}
+
+/// `fragments/column_item_new.html`: the dialog of `GET …/boards/{id}/columns/{column_id}/new`,
+/// which creates a Work Item from a column with the mandatory fields only (`kind`, `title`,
+/// `desc`), posted to `/projects/{p}/workitems` with `context=board` and, in a tag column, the
+/// column's tag (FR-KBN-042, FR-KBN-066, FR-KBN-067, FR-WI-005, FR-WI-039).
+#[derive(Debug, Template)]
+#[template(path = "fragments/column_item_new.html")]
+pub struct ColumnItemNew<'a> {
+    /// The project and the caller's rights on it.
+    pub project: &'a ProjectContext,
+    /// The column, `open` or a tag column.
+    pub column: &'a BoardColumnSummary,
+    /// The session's synchronizer token.
+    pub csrf_token: &'a str,
+}
+
+impl ColumnItemNew<'_> {
+    /// The title of the column, as on the board (FR-KBN-065).
+    #[must_use]
+    pub fn column_title(&self) -> Capitalised<'_> {
+        title(self.column.kind, self.column.tag.as_ref())
+    }
 }
 
 /// `fragments/board_new.html`: the dialog with the create form of `/projects/{p}/boards/new`: the name and the
@@ -416,6 +444,7 @@ crate::render_size!(
     ColumnCards<'_>,
     ColumnHeader<'_>,
     ColumnNew<'_>,
+    ColumnItemNew<'_>,
     BoardNew<'_>,
     BoardConfig<'_>,
 );

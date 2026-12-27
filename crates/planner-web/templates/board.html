@@ -41,7 +41,9 @@
 <button type="button" class="btn btn-icon" data-board-focus aria-pressed="false" aria-label="Focus mode">{% call m::icon("maximize", "") %}{% endcall %}</button>
 </div>
 </div>
-{%- if project.can_manage_settings %}
+{#- The slot of the form dialogs: those of the owner, and the creation of a Work Item from a
+    column, for every writer (FR-KBN-042). -#}
+{%- if project.can_manage_settings || project.can_write %}
 <div id="board-config-slot" data-dialog-slot></div>
 {%- endif %}
 <div class="board d-flex gap-2 overflow-x-auto" data-project="{{ project.name.as_str() }}" data-board-id="{{ board_id }}">
@@ -64,7 +66,6 @@
 <template data-tag-link>{% call m::card_tag(t, crate::templates::boards::tag_link(project.name, board_id, board.filter, t), false) %}{% endcall %}</template>
 {%- endif %}
 {%- endif %}
-<div class="board-new-slot" id="col-{{ column_id }}-new" data-form-slot></div>
 <ul class="board-cards" id="col-{{ column_id }}-cards" data-column-id="{{ column_id }}"{% if board.can_move +%} data-move-url="/projects/{{ project.name.as_str() }}/boards/{{ board_id }}/moves" data-order-url="/projects/{{ project.name.as_str() }}/boards/{{ board_id }}/columns/{{ column_id }}/order"{% endif %}>
 {%- let page = column.cards %}
 {%- let filter = board.filter %}

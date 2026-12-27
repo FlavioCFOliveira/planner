@@ -63,36 +63,6 @@ pub const WORK_ITEM_KINDS: [(WorkItemKind, &str); 8] = [
     ),
 ];
 
-/// The prefix of the control ids of a Work Item form, as a [`fmt::Display`]: `wi-col-<column
-/// id>` in a board column, `wi-panel` in the drawer, `wi` otherwise.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct IdPrefix {
-    /// The board column of a create form.
-    pub column: Option<u16>,
-    /// The form is in the drawer.
-    pub drawer: bool,
-}
-
-impl fmt::Display for IdPrefix {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match (self.column, self.drawer) {
-            (Some(column), _) => write!(f, "wi-col-{column}"),
-            (None, true) => f.write_str("wi-panel"),
-            (None, false) => f.write_str("wi"),
-        }
-    }
-}
-
-/// The board column a create form belongs to (FR-KBN-042): the form posts with
-/// `context=board` and, in a tag column, the column's tag.
-#[derive(Debug, Clone, Copy)]
-pub struct ColumnTarget<'a> {
-    /// The column.
-    pub column_id: u16,
-    /// The column's tag; `None` for `open`.
-    pub tag: Option<&'a Tag>,
-}
-
 /// `wi_list.html`: the Work Item list of `/projects/{p}/workitems`, its filter bar and, when
 /// `can_write`, "New Work Item" loading `…/workitems/new` (FR-VIEW-002, FR-VIEW-035…048).
 #[derive(Debug, Template)]
@@ -271,8 +241,6 @@ pub struct WorkItemForm<'a> {
     /// The assignable members, the options of the create form's assignee select
     /// (business-outputs.md `AssigneeOptions`; FR-WI-038); `None` for the edit form.
     pub assignees: Option<&'a AssigneeOptions>,
-    /// The board column of a create form opened from a column (FR-KBN-042); `None` otherwise.
-    pub column: Option<ColumnTarget<'a>>,
     /// Rendered in the board drawer: the edit form carries `drawer=1` (FR-KBN-044).
     pub drawer: bool,
     /// The session's synchronizer token.
@@ -280,17 +248,10 @@ pub struct WorkItemForm<'a> {
 }
 
 impl WorkItemForm<'_> {
-    /// The prefix of the control ids, unique on the page: `wi`, `wi-panel` in the drawer,
-    /// `wi-col-<column id>` in a board column.
+    /// The prefix of the control ids, unique on the page: `wi`, or `wi-panel` in the drawer.
     #[must_use]
-    pub const fn ids(&self) -> IdPrefix {
-        IdPrefix {
-            column: match self.column {
-                Some(column) => Some(column.column_id),
-                None => None,
-            },
-            drawer: self.drawer,
-        }
+    pub const fn ids(&self) -> &'static str {
+        if self.drawer { "wi-panel" } else { "wi" }
     }
 
     /// True when the edited Work Item is assigned to the Sprint `id` (selected option).

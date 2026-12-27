@@ -133,6 +133,29 @@
 {%- for t in tags %}<template data-tag-tpl="{{ t.id.get() }}" data-tag-name="{% call tag_name(t) %}{% endcall %}">{% call tag_col_item(t) %}{% endcall %}</template>{% endfor -%}
 {%- endmacro -%}
 
+{#- The kind of a new Work Item, with the definitions of the kinds (FR-WI-001): the select
+    `<prefix>-kind`, which takes the focus of the dialog that holds it with `focus`. -#}
+{%- macro kind_field(prefix, focus) -%}
+<div class="mb-3">
+<label class="form-label" for="{{ prefix }}-kind">Kind</label>
+<select class="form-select" id="{{ prefix }}-kind" name="kind" required{% if focus +%} data-dialog-focus{% endif %}>
+<option value="">Choose a kind</option>
+{%- for (kind, _) in crate::templates::work_items::WORK_ITEM_KINDS %}
+<option value="{{ kind.as_db_str() }}">{{ kind.as_db_str() }}</option>
+{%- endfor %}
+</select>
+<details class="form-hint mt-2">
+<summary>Kinds</summary>
+<dl class="mb-0">
+{%- for (kind, definition) in crate::templates::work_items::WORK_ITEM_KINDS %}
+<dt>{{ kind.as_db_str() }}</dt>
+<dd>{{ definition }}</dd>
+{%- endfor %}
+</dl>
+</details>
+</div>
+{%- endmacro -%}
+
 {#- The alert a form dialog shows when its request got no answer (FR-KBN-067), in a `<template>`
     that `planner.js` clones into the error box of the dialog: the markup of
     `fragments/error.html`, which only the server can render. -#}

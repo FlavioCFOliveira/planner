@@ -13,7 +13,7 @@
 //! | `/projects/{p}/boards/{id}/columns/new` | GET | fragment: the `Create list` form |
 //! | `/projects/{p}/boards/{id}/columns/{column_id}` | PATCH (`wip_limit`, `context`), DELETE | fragment: the column header / 200 with `HX-Redirect` to the board as shown |
 //! | `/projects/{p}/boards/{id}/columns/{column_id}/place` | PUT (`anchor`, `place`) | 204 |
-//! | `/projects/{p}/boards/{id}/columns/{column_id}/new` | GET | fragment: the create form of the column |
+//! | `/projects/{p}/boards/{id}/columns/{column_id}/new` | GET | fragment: the dialog that creates a Work Item from the column |
 //! | `/projects/{p}/boards/{id}/columns/{column_id}/cards` | GET (the filter, `offset`) | fragment: the cards from `offset` |
 //! | `/projects/{p}/boards/{id}/moves` | POST (`wiid`, `from`, `to`; optional `anchor`, `place`) | 204 |
 //! | `/projects/{p}/boards/{id}/columns/{column_id}/order` | PUT (repeated `wiid`, or `wiid` and `place`) | 204 |
@@ -51,10 +51,9 @@ use crate::http::p4_origin::PublicOrigin;
 use crate::http::p8_cookies::{self, BoardCookie};
 use crate::templates::boards::{
     BoardConfig, BoardNew, BoardPage, BoardSwitcherItems, BoardsPage, ColumnCards, ColumnHeader,
-    ColumnNew, ColumnTag,
+    ColumnItemNew, ColumnNew, ColumnTag,
 };
 use crate::templates::pagination::PAGE_SIZE;
-use crate::templates::work_items::{ColumnTarget, WorkItemForm};
 
 /// The routes of this module.
 pub fn routes<S: IServices>() -> Router<WebState<S>> {
@@ -611,9 +610,9 @@ async fn set_wip_limit<S: IServices>(
     ))
 }
 
-/// `GET /projects/{p}/boards/{id}/columns/{column_id}/new`: the create form of FR-KBN-042 in
-/// the column, with the level of the `POST`: `wi_form.html` in create mode with the column's
-/// tag (none for `open`) and `context=board`; `closed`, or a column not on the board, is 404.
+/// `GET /projects/{p}/boards/{id}/columns/{column_id}/new`: the dialog that creates a
+/// Work Item from the column (FR-KBN-042), with the level of the `POST`; `closed`, or a column
+/// not on the board, is 404.
 async fn column_form<S: IServices>(
     web: Web<S>,
     WebPath((p, id, column_id)): WebPath<(String, u16, u16)>,
@@ -629,24 +628,11 @@ async fn column_form<S: IServices>(
         .iter()
         .find(|c| c.id.get() == column_id && !matches!(c.kind, BoardColumnKind::Closed))
         .ok_or_else(|| not_found(&web, "No column of this board takes new Work Items here."))?;
-    let options = web
-        .run(web.services.views().filter_options(&web.caller, &p))
-        .await?;
-    let assignees = web
-        .run(web.services.views().assignee_options(&web.caller, &p))
-        .await?;
     Ok(fragment(
         StatusCode::OK,
-        &WorkItemForm {
+        &ColumnItemNew {
             project: &project,
-            item: None,
-            options: &options,
-            assignees: Some(&assignees),
-            column: Some(ColumnTarget {
-                column_id,
-                tag: column.tag.as_ref(),
-            }),
-            drawer: false,
+            column,
             csrf_token: web.csrf(),
         },
     ))

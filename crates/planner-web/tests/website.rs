@@ -230,7 +230,7 @@ const GET_ROUTES: &[(&str, Shape, &str, bool)] = &[
     (
         "/projects/demo/boards/1/columns/2/new",
         Shape::Fragment,
-        "name=\"context\" value=\"board\"",
+        "New Work Item in Bug",
         false,
     ),
     (
@@ -5038,8 +5038,9 @@ async fn fr_kbn_044_the_drawer_panel_and_its_card_updates() {
     }
 }
 
-/// FR-KBN-042, FR-WI-039 (web-api.md WEBSITE routes, Board page context): the column create
-/// form posts the column's tag and `context=board`; the creation passes the tags and answers
+/// FR-KBN-042, FR-WI-039 (web-api.md WEBSITE routes, Board page context): the dialog of a
+/// column, read without the options of the other fields, posts the column's tag and
+/// `context=board`; the creation passes the tags and answers
 /// 200 with `HX-Redirect` to the board as shown (`HX-Current-URL`, same origin, the filter
 /// kept), or to the plain board address otherwise. `closed`, or a column of no board, gives no
 /// form (404).
@@ -5054,7 +5055,11 @@ async fn fr_kbn_042_create_from_a_column() {
         )
         .await;
     assert_html(&response, StatusCode::OK, "column form");
+    let views = app.services.views();
+    assert_eq!(views.filter_options.calls().len(), 0);
+    assert_eq!(views.assignee_options.calls().len(), 0);
     let text = response.text();
+    assert!(text.contains(r#"id="board-dialog""#), "a dialog: {text}");
     assert!(text.contains(r#"name="context" value="board""#), "{text}");
     assert!(
         text.contains(r#"name="tag" value="1""#),

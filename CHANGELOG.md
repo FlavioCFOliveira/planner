@@ -44,6 +44,10 @@ reported by `planner --version` and `planner-server --version`.
   buttons. Deleting the board is confirmed in the same dialog. After `Save` the board is shown as
   saved, with its filter and its horizontal position; after `Create list` the new column is in view
   (FR-KBN-066, FR-KBN-067, FR-KBN-069).
+- WEBSITE: the `+` at the top of a board column opens the form that creates a Work Item in a
+  dialog over the page, no longer inside the column, with the mandatory fields only: kind, title
+  and description. The other fields are set afterwards, by editing the Work Item. The dialog
+  closes and shows errors as the other board dialogs do (FR-KBN-042, FR-KBN-066, FR-KBN-067).
 - WEBSITE: dragging a column, `Create list` and `Remove list` change only that column, so a change
   made to the other columns in the meantime is kept (FR-KBN-070). `Save` in the configuration of
   a board that has changed since the form was opened is refused (FR-KBN-068).

@@ -1,0 +1,37 @@
+{%- import "macros.html" as m -%}
+{#- The dialog that creates a Work Item from a board column (FR-KBN-042, FR-KBN-066, FR-KBN-067;
+    architecture.md, Board page, Form dialogs), loaded into a `[data-dialog-slot]` and shown by
+    `planner.js`: the mandatory fields only (FR-WI-005). It posts the column's tag, none for
+    `open`, and `context=board`, answered with `HX-Redirect` to the board as shown. -#}
+<div class="modal modal-blur fade" id="board-dialog" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="board-dialog-title" aria-hidden="true" data-bs-backdrop="static">
+<div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+<form novalidate class="modal-content" data-dialog-step="form" hx-post="/projects/{{ project.name.as_str() }}/workitems" hx-swap="none">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<input type="hidden" name="context" value="board">
+{%- if let Some(t) = column.tag %}
+<input type="hidden" name="tag" value="{{ t.id.get() }}">
+{%- endif %}
+<div class="modal-header">
+<h2 class="modal-title text-break" id="board-dialog-title" data-dialog-title>New Work Item in {{+ self.column_title() }}</h2>
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+</div>
+<div class="modal-body">
+<div data-error-box tabindex="-1"></div>
+{% call m::kind_field("column-item", true) %}{% endcall %}
+<div class="mb-3">
+<label class="form-label" for="column-item-title">Title</label>
+<input type="text" class="form-control" id="column-item-title" name="title" required value="">
+</div>
+<div>
+<label class="form-label" for="column-item-desc">Description</label>
+<textarea class="form-control" id="column-item-desc" name="desc" rows="6" required></textarea>
+</div>
+</div>
+<div class="modal-footer">
+<button type="button" class="btn" data-bs-dismiss="modal">Cancel</button>
+<button type="submit" class="btn btn-primary">Create</button>
+</div>
+</form>
+</div>
+{% call m::no_answer() %}{% endcall %}
+</div>

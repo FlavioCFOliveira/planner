@@ -17,8 +17,8 @@ use askama::Template;
 use common::{CSRF, REQUEST_ID, Variant, World, XSS, at};
 use html::{Dom, attr, elements, strings, text, with_attr, with_class};
 use planner_business_contracts::dto::{
-    GanttRow, GanttView, PlanningItems, PlanningTarget, ProjectContext, ResultPage, UserCard,
-    WorkItemTree, WorkItemView,
+    BoardColumnSummary, GanttRow, GanttView, PlanningItems, PlanningTarget, ProjectContext,
+    ResultPage, UserCard, WorkItemTree, WorkItemView,
 };
 use planner_domain::enums::BoardColumnKind;
 use planner_web::templates as t;
@@ -913,7 +913,6 @@ fn dates_and_date_times_follow_fr_plt_008() {
             options: &w.options,
             assignees: None,
             csrf_token: CSRF,
-            column: None,
             drawer: false,
         },
     );
@@ -3105,7 +3104,6 @@ fn work_items_and_their_actions_resolve_their_fields() {
                     None
                 },
                 csrf_token: CSRF,
-                column: None,
                 drawer: false,
             },
         );
@@ -3376,6 +3374,25 @@ fn boards_resolve_name_and_the_tags_anchor() {
             &[("tags", Some("#column-new-tag-"))],
             &[("#column-new-tag-", &["required"])],
         );
+        for column in w.board.columns.iter().filter(|c| takes_items(c)) {
+            family(
+                "column_item_new",
+                &column_item_new_dom(w, column),
+                ("hx-post", "/workitems"),
+                &[
+                    ("kind", Some("#column-item-kind")),
+                    ("title", Some("#column-item-title")),
+                    ("desc", Some("#column-item-desc")),
+                    // A hidden field: its refusal stays in the alert.
+                    ("tag", None),
+                ],
+                &[
+                    ("#column-item-kind", &["required"]),
+                    ("#column-item-title", &["required"]),
+                    ("#column-item-desc", &["required"]),
+                ],
+            );
+        }
     }
 }
 
@@ -3815,7 +3832,6 @@ fn fr_wi_038_the_create_form_has_the_assignee_select_and_the_edit_form_none() {
             options: &empty.options,
             assignees: Some(&empty.assignee_options),
             csrf_token: CSRF,
-            column: None,
             drawer: false,
         },
     );
@@ -3832,7 +3848,6 @@ fn fr_wi_038_the_create_form_has_the_assignee_select_and_the_edit_form_none() {
             options: &typical.options,
             assignees: None,
             csrf_token: CSRF,
-            column: None,
             drawer: false,
         },
     );
@@ -3987,7 +4002,6 @@ fn fr_plt_014_015_edit_forms_restore_and_create_forms_close_their_slot() {
                 options: &w.options,
                 assignees: None,
                 csrf_token: CSRF,
-                column: None,
                 drawer: false,
             },
         );
@@ -4183,6 +4197,110 @@ fn column_new_dom(w: &World) -> Dom {
     )
 }
 
+/// True for a column that offers the create control: all but `closed` (FR-KBN-042).
+fn takes_items(column: &BoardColumnSummary) -> bool {
+    column.kind != BoardColumnKind::Closed
+}
+
+fn column_item_new_dom(w: &World, column: &BoardColumnSummary) -> Dom {
+    render(
+        "column_item_new",
+        &t::boards::ColumnItemNew {
+            project: &w.project,
+            column,
+            csrf_token: CSRF,
+        },
+    )
+}
+
+/// FR-KBN-042, FR-WI-005: the dialog of a column has the mandatory fields only, `kind`, `title`
+/// and `desc`, and names the column as the board does (FR-KBN-065); hidden, it sends
+/// `context=board` and the tag of a tag column, none for `open`.
+#[test]
+fn fr_kbn_042_the_dialog_of_a_column_has_the_mandatory_fields_only() {
+    for variant in Variant::ALL {
+        let w = world(variant);
+        for (column, shown) in w.board.columns.iter().zip(&w.board_view.columns) {
+            if !takes_items(column) {
+                continue;
+            }
+            assert_eq!(column.id, shown.id, "the same board in both fixtures");
+            let dom = column_item_new_dom(w, column);
+            let (mut visible, mut hidden) = (Vec::new(), Vec::new());
+            html::walk(&elements(&dom, "form")[0], &mut |n| {
+                let Some(name) = attr(n, "name") else { return };
+                if attr(n, "type").as_deref() == Some("hidden") {
+                    hidden.push((name, attr(n, "value").unwrap_or_default()));
+                } else {
+                    visible.push(name);
+                }
+            });
+            assert_eq!(visible, ["kind", "title", "desc"]);
+            let mut want = vec![
+                ("csrf_token".to_owned(), CSRF.to_owned()),
+                ("context".to_owned(), "board".to_owned()),
+            ];
+            want.extend(
+                column
+                    .tag
+                    .iter()
+                    .map(|t| ("tag".to_owned(), t.id.get().to_string())),
+            );
+            assert_eq!(hidden, want);
+            assert_eq!(
+                text(&by_id(&dom, "board-dialog-title")),
+                format!("New Work Item in {}", t::boards::column_title(shown))
+            );
+        }
+    }
+}
+
+/// FR-KBN-042, FR-KBN-066: the "+" of a column loads its form into the dialog slot of the page,
+/// which a `member`, who configures no board, has too; a `viewer` has neither, and no column
+/// holds a slot for a form.
+#[test]
+fn fr_kbn_042_the_create_control_of_a_column_opens_the_dialog_slot() {
+    let w = world(Variant::Typical);
+    for (role, can_manage_settings, can_write) in [
+        ("owner", true, true),
+        ("member", false, true),
+        ("viewer", false, false),
+    ] {
+        let mut project = w.project.clone();
+        project.can_manage_settings = can_manage_settings;
+        project.can_write = can_write;
+        let dom = render(
+            "board",
+            &BoardPage {
+                caller: &w.caller,
+                project: &project,
+                board: &w.board_view,
+            },
+        );
+        let slots = with_any_attr(&dom, "data-dialog-slot");
+        assert_eq!(slots.len(), usize::from(can_write), "{role}: the slot");
+        let create: Vec<Node> = with_any_attr(&dom, "hx-get")
+            .into_iter()
+            .filter(|n| {
+                attr(n, "aria-label").is_some_and(|label| label.starts_with("New Work Item in "))
+            })
+            .collect();
+        let takers = w.board.columns.iter().filter(|c| takes_items(c)).count();
+        assert_eq!(create.len(), if can_write { takers } else { 0 }, "{role}");
+        for control in &create {
+            assert_eq!(
+                attr(control, "hx-target").as_deref(),
+                Some("#board-config-slot"),
+                "{role}"
+            );
+        }
+        assert!(
+            with_any_attr(&dom, "data-form-slot").is_empty(),
+            "{role}: no slot in a column"
+        );
+    }
+}
+
 fn board_config_dom(w: &World) -> Dom {
     render(
         "board_config",
@@ -4195,8 +4313,8 @@ fn board_config_dom(w: &World) -> Dom {
     )
 }
 
-/// FR-KBN-066, FR-KBN-067: the forms that configure a board, create a list and create a board are
-/// each a dialog that a click outside does not close (`data-bs-backdrop="static"`) and Esc does
+/// FR-KBN-066, FR-KBN-067: the forms that configure a board, create a list, create a board and
+/// create a Work Item from a column are each a dialog that a click outside does not close (`data-bs-backdrop="static"`) and Esc does
 /// (no `data-bs-keyboard`), with a Cancel and a close button that dismiss it, a place for its
 /// errors and the alert of a request without an answer.
 #[test]
@@ -4215,6 +4333,11 @@ fn fr_kbn_066_067_the_board_forms_are_dialogs() {
             ("board_new", new, "hx-post"),
             ("board_config", board_config_dom(w), "hx-patch"),
             ("column_new", column_new_dom(w), "hx-post"),
+            (
+                "column_item_new",
+                column_item_new_dom(w, &w.board.columns[0]),
+                "hx-post",
+            ),
         ] {
             let modals = with_class(&dom, "modal");
             assert_eq!(modals.len(), 1, "{name}");
