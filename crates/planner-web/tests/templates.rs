@@ -2563,6 +2563,35 @@ crate::every_template!(form_rules);
 
 type Node = markup5ever_rcdom::Handle;
 
+/// Every dialog is rendered hidden, with `aria-hidden="true"`: Bootstrap removes the attribute
+/// while the dialog is shown, and by its absence `planner.css` and `planner.js` know that a
+/// dialog is open (FR-KBN-044, FR-PLT-018, FR-PLT-019: the drawer rises above the backdrop, and
+/// Esc closes the dialog, not the drawer).
+macro_rules! dialog_rules {
+    ($($test:ident, $text:literal => |$w:ident| $build:expr;)+) => {
+        #[test]
+        fn every_dialog_is_rendered_with_aria_hidden() {
+            let mut dialogs = 0;
+            $(
+                for variant in Variant::ALL {
+                    let $w = world(variant);
+                    let name = format!("{}_{}", stringify!($test), variant.name());
+                    let dom = render(&name, &$build);
+                    for node in with_any_attr(&dom, "class") {
+                        if attr(&node, "class").is_some_and(|c| c.split_ascii_whitespace().any(|c| c == "modal")) {
+                            dialogs += 1;
+                            assert_eq!(attr(&node, "aria-hidden").as_deref(), Some("true"), "{name}: #{:?}", attr(&node, "id"));
+                        }
+                    }
+                }
+            )+
+            assert!(dialogs > 0);
+        }
+    };
+}
+
+crate::every_template!(dialog_rules);
+
 /// Every element of `dom` carrying the attribute `name`.
 fn with_any_attr(dom: &Dom, name: &str) -> Vec<Node> {
     let mut out = Vec::new();

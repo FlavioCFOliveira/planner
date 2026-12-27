@@ -437,12 +437,17 @@
   b = p.querySelector("[data-panel-body]");
   if (b) b.replaceChildren();
  });
+ // The drawer stays while a dialog is shown (without aria-hidden, until the end of its fade): the
+ // Escape or the swipe that reaches the drawer from the dialog belongs to the dialog
+ d.addEventListener("hide.bs.offcanvas", function (e) {
+  if (e.target === panel() && d.querySelector(".modal:not([aria-hidden])")) e.preventDefault();
+ });
  // Bootstrap's own Escape handler listens on the drawer only: Esc anywhere closes it, unless a
- // drag is in progress, a dialog is open or another handler (a dropdown, the filter bar) took it
+ // drag is in progress, a dialog is open (above) or another handler (a dropdown, the filter bar)
+ // took it
  d.addEventListener("keydown", function (e) {
   var p = panel(), O = window.tabler && window.tabler.Offcanvas, i;
-  if (e.key !== "Escape" || e.defaultPrevented || drag || !p || !p.classList.contains("show") ||
-   d.querySelector(".modal.show")) return;
+  if (e.key !== "Escape" || e.defaultPrevented || drag || !p || !p.classList.contains("show")) return;
   i = O && O.getInstance(p);
   if (i) i.hide();
  });
@@ -749,25 +754,34 @@
  // response replaces its content, or the alert of a refusal takes over
  d.addEventListener("show.bs.modal", function (e) { own.delete(e.target); });
  d.addEventListener("hidden.bs.modal", function (e) {
-  var m = e.target;
+  var m = e.target, p, b;
   if (own.delete(m)) return;
   [].forEach.call(m.querySelectorAll("form"), function (f) { f.reset(); });
   [].forEach.call(m.querySelectorAll(".is-invalid"), unmark);
+  // A dialog of the drawer opened from a menu (the tags): Bootstrap returns the focus to the menu
+  // item, by then hidden, so the button of the menu takes it
+  p = panel();
+  b = p && p.contains(m) && p.querySelector('.dropdown-menu [data-bs-target="#' + CSS.escape(m.id) + '"]');
+  b = b && b.closest(".dropdown").querySelector('[data-bs-toggle="dropdown"]');
+  if (b) b.focus({ preventScroll: true });
  });
  // FR-PLT-014: an inline edit form (data-restore on its root) keeps the markup of the
  // read-only view it replaced, taken before the swap of the GET that opened it
  // cs: the swap replaces the comments section, asked for from inside it (a page link of the
  // drawer, a creation, a deletion)
- var stash = new WeakMap(), pend = null, cs = false;
+ // ds: the section of the drawer that the confirmed operation of one of its dialogs replaces
+ var stash = new WeakMap(), pend = null, cs = false, ds = null;
  d.addEventListener("htmx:before:swap", function (e) {
   var c = e.detail && e.detail.ctx, s = c && c.response && c.response.status, k, t, src;
-  pend = null; cs = false;
+  pend = null; cs = false; ds = null;
   if (!s || s >= 400) return;
   src = c.sourceElement;
   hide(modalOf(src)); // a confirm dialog closes as the response replaces its content
   k = [].find.call(e.detail.tasks || [], function (i) { return i.type === "main"; });
   t = k && (typeof k.target === "string" ? d.querySelector(k.target) : k.target);
   cs = !!t && t.id === "comments" && src !== t;
+  if (t && modalOf(src) && panel() && panel().contains(src))
+   ds = [".wi-summary", ".wi-tags"].find(function (q) { return t.matches(q); }) || null;
   if (t && k.swapSpec && k.swapSpec.style === "outerHTML" && c.request &&
    String(c.request.method).toUpperCase() === "GET")
    pend = { h: t.outerHTML, g: src && src.getAttribute && src.getAttribute("hx-get") };
@@ -790,6 +804,15 @@
   if (!t) { t = x; t.tabIndex = -1; }
   t.focus({ preventScroll: true });
   t.scrollIntoView({ block: "nearest", inline: "nearest" });
+ });
+ // A focus lost with the dialog and the section of the drawer it was in goes to the first control
+ // of the new section, else (a deleted Work Item) to the close button of the drawer
+ d.addEventListener("htmx:after:swap", function () {
+  var p = panel(), a = d.activeElement, t;
+  if (!ds || !p) return;
+  t = p.querySelector(ds + " .card-actions button") || p.querySelector('[data-bs-dismiss="offcanvas"]');
+  ds = null;
+  if (t && (!a || a === d.body)) t.focus({ preventScroll: true });
  });
  d.addEventListener("htmx:after:settle", function (e) {
   var r = e.target;

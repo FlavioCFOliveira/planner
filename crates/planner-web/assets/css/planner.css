@@ -418,6 +418,23 @@ body.is-drag-cancelled .sortable-fallback {
   }
 }
 
+/* A dialog of the drawer: Bootstrap puts its backdrop (z-index 1050) at the end of the body, above
+   the drawer (1045) and so above the dialog the drawer holds. While such a dialog is shown,
+   which is while Bootstrap leaves it without aria-hidden, the drawer rises above the backdrop
+   and dims its own content as the backdrop dims the board; the dialog (1055) covers the window. */
+.wi-panel:has(.modal:not([aria-hidden])) {
+  z-index: 1055;
+}
+
+.wi-panel:has(.modal:not([aria-hidden]))::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1050;
+  background-color: light-dark(var(--tblr-gray-800), var(--tblr-black));
+  opacity: 0.32;
+}
+
 /* Focus mode (FR-KBN-046): the navigation, the project menu ([data-focus-hide] in layout.html)
    and the page header hide; the board takes the whole width. */
 .board-focus [data-focus-hide],
