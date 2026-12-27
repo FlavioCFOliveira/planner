@@ -510,6 +510,30 @@ where
     }
 }
 
+/// `ITagRepository::lock_ids_of_name`: the ids of every tag with this name, S on the range of the
+/// name.
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn lock_ids_of_name<'a, B, R>(
+    repository: &'a R,
+    tx: &'a mut B::Tx<'_>,
+    project: &'a ProjectName,
+    name: &'a TagName,
+) -> impl Future<Output = Result<Vec<TagId>, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: ITagRepository<B> + Sync,
+{
+    async move {
+        repository
+            .lock_ids_of_name(tx, project, name)
+            .await
+            .on(tags::TABLE)
+    }
+}
+
 /// `IWorkItemTagRepository::lock_tags_of_work_items` of one Work Item: its exact tag set until
 /// the commit (L8).
 #[expect(

@@ -6,9 +6,9 @@
 
 use crate::caller::Caller;
 use crate::dto::{
-    ActivityInput, BulkEditInput, BulkEditResult, NewWorkItemInput, WorkItemActivityView,
-    WorkItemDetail, WorkItemListInput, WorkItemListView, WorkItemPageView, WorkItemPanelView,
-    WorkItemPatch, WorkItemRowView, WorkItemRowsView, WorkItemView,
+    ActivityInput, BulkEditInput, BulkEditResult, NewWorkItemInput, TagApplication,
+    WorkItemActivityView, WorkItemDetail, WorkItemListInput, WorkItemListView, WorkItemPageView,
+    WorkItemPanelView, WorkItemPatch, WorkItemRowView, WorkItemRowsView, WorkItemView,
 };
 use crate::error::BusinessError;
 
@@ -121,7 +121,8 @@ pub trait IWorkItemService: Send + Sync {
     /// Refused as a whole, with nothing changed: no Work Item, more than 100 or a repeated one,
     /// no change, an unknown state, a caller who may not write, an assignee who cannot be
     /// assigned, a tag, Sprint, Release or parent that does not exist
-    /// (`ErrorExtension::MissingReference`). A failure before the first accepted Work Item is
+    /// (`ErrorExtension::MissingReference`), two tags of one name among those to add and not to
+    /// remove (`TAG_NAME_CONFLICT`, FR-TAG-017). A failure before the first accepted Work Item is
     /// returned as the error, a later one in `BulkEditResult::failure`.
     fn bulk_update_work_items(
         &self,
@@ -158,7 +159,8 @@ pub trait IWorkItemService: Send + Sync {
         id: u32,
     ) -> impl Future<Output = Result<WorkItemDetail, BusinessError>> + Send;
 
-    /// Applies a tag to a Work Item (FR-TAG-005, FR-TAG-006, FR-TAG-011, FR-KBN-021).
+    /// Applies a tag to a Work Item (FR-TAG-005, FR-TAG-006, FR-TAG-011, FR-KBN-021), in the
+    /// place of the tags of the same name that it has (FR-TAG-016), which the outcome gives.
     /// `PUT /projects/{p}/workitems/{id}/tags/{tag_id}`.
     fn apply_tag(
         &self,
@@ -166,7 +168,7 @@ pub trait IWorkItemService: Send + Sync {
         project: &str,
         id: u32,
         tag_id: u16,
-    ) -> impl Future<Output = Result<WorkItemDetail, BusinessError>> + Send;
+    ) -> impl Future<Output = Result<TagApplication, BusinessError>> + Send;
 
     /// Removes a tag from a Work Item (FR-TAG-005, FR-TAG-011, FR-KBN-021).
     /// `DELETE /projects/{p}/workitems/{id}/tags/{tag_id}`.

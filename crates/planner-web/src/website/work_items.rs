@@ -1043,7 +1043,8 @@ async fn reopen<S: IServices>(
     section_saved(&web, &p, id, PanelSection::Main, place, &cards).await
 }
 
-/// `PUT /projects/{p}/workitems/{id}/tags/{tag_id}`: the tags shown.
+/// `PUT /projects/{p}/workitems/{id}/tags/{tag_id}`: the tags shown, without those that the tag
+/// applied replaced; `planner.js` clears these in the list of tags too (FR-KBN-076).
 async fn apply_tag<S: IServices>(
     WebPath((p, id, tag_id)): WebPath<(String, u32, u16)>,
     WebQuery(query): WebQuery,
@@ -1051,7 +1052,7 @@ async fn apply_tag<S: IServices>(
     headers: HeaderMap,
     Write { web, form }: Write<S>,
 ) -> WebResult {
-    let detail = web
+    let applied = web
         .run(
             web.services
                 .work_items()
@@ -1061,7 +1062,7 @@ async fn apply_tag<S: IServices>(
     let cards = Place::of(&form, &query)
         .cards(&web, &state, &headers, &p, id)
         .await;
-    Ok(tags(&detail, &cards))
+    Ok(tags(&applied.detail, &cards))
 }
 
 /// `DELETE /projects/{p}/workitems/{id}/tags/{tag_id}`: the tags shown.

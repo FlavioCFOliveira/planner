@@ -69,6 +69,7 @@ pub struct WorkItemView   { pub item: WorkItem, pub assignee: Option<UserRef> }
 pub struct WorkItemDetail { pub item: WorkItem, pub assignee: Option<UserRef>, pub tags: Vec<Tag>,
                             pub blocked_by: Vec<WorkItemId>, pub blocks: Vec<WorkItemId>,
                             pub can_close: bool, pub can_reopen: bool, pub can_block: bool }
+pub struct TagApplication { pub detail: WorkItemDetail, pub replaced: Vec<Tag> }
 pub struct WorkItemPanelView { pub detail: WorkItemDetail, pub parent: Option<ParentTitle>,
                                pub sprint: Option<SprintOption>, pub release: Option<ReleaseOption>,
                                pub open_blockers: u32, pub children: Option<(u32, u32)> }
@@ -99,6 +100,7 @@ pub struct ColumnName     { pub id: BoardColumnId, pub kind: BoardColumnKind, pu
 | Work Item list | `ResultPage<WorkItemView>` inside `WorkItemListView` ([Work Item filter](#work-item-filter)); `WorkItem::parent` is a `ParentRef` (id and kind). Children are the list filtered by `parent`. Read by `/api/v1`; the WEBSITE reads `WorkItemRowsView`, on the list page and for the children of the Work Item page. (P, rmp #223; supersedes the inputs of rmp #206 and #217) | FR-VIEW-002, FR-VIEW-035…046, FR-WI-015; DM7; [web-api.md](web-api.md#resource-map) |
 | `WorkItemView` | The Work Item and its assignee as `UserRef`, `None` without one. Item of the list; result of `create_work_item`, input `NewWorkItemInput` gaining `assignee: Option<u32>` (FR-WI-038) and `tags: Vec<u32>` (FR-WI-039, repeats applied once; P, rmp #223). `WorkItemPatch` gains `assignee: Option<Option<u32>>` (omitted unchanged, `None` unassigns). The `UserRef` of each distinct assignee is read once per response, by primary key, with a plain read; users are never deleted (FR-IDN-011), so the read always finds the row, whatever the user's role or state (FR-WI-033, FR-WI-037). (P, rmp #217) | FR-WI-027, FR-WI-037, FR-VIEW-002 |
 | `WorkItemDetail::item` | The Work Item. | FR-WI-002 |
+| `TagApplication` | Of `apply_tag`: `detail`, the Work Item read in the transaction after its writes, and `replaced`, the tags that it removed because they have the `name` of the one applied, ascending by id. The operation itself knows them, so no comparison with an earlier read is needed (P, rmp #291). | FR-TAG-016, FR-CLI-024 |
 | `assignee` | As `WorkItemView::assignee`; also in the card move result. (P, rmp #217) | FR-WI-037 |
 | `tags` | Every tag applied to it. | FR-TAG-005 |
 | `blocked_by`, `blocks` | The Issues that block it; the Work Items it blocks (only when it is an Issue). | FR-WI-009, FR-WI-017 |
@@ -150,6 +152,7 @@ pub struct BulkEditOptions { pub sprints: Vec<SprintOption>, pub releases: Vec<R
 | More than 100 Work Items; none; a repeated one | `VALIDATION_FAILED`, field `wiids`: `LIMIT_EXCEEDED` with `limit` 100 (FR-VIEW-098); `REQUIRED`; `REPEATED` (FR-VIEW-102) |
 | No change; a `state` other than `open` and `closed` | `VALIDATION_FAILED`, field `changes`, `REQUIRED`; field `state`, `MALFORMED` |
 | The caller may not write; an assignee who cannot be assigned | As the edit of one Work Item |
+| Two tags of one `name` among those in `add_tags` and not in `remove_tags` | `TAG_NAME_CONFLICT`, requirement FR-TAG-017, with the extension `ConflictingTags`, their written forms. The same error refuses one Work Item when a tag is renamed during the operation ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#one-tag-of-each-name); P, rmp #291) |
 | A tag, Sprint, Release or parent that does not exist | `REFERENCE_NOT_FOUND`, requirement FR-VIEW-102, with the extension `MissingReference { field }`, `field` being `add_tags`, `remove_tags`, `sprint`, `release` or `parent`; no problem member, since the WEB API has no such operation |
 
 `IViewService::bulk_edit_options(caller, project)`, level **R**: the Sprints that are not `closed` and the Releases that are not released, unpaged (FR-VIEW-095).

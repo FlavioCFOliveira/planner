@@ -30,6 +30,15 @@ reported by `planner --version` and `planner-server --version`.
 
 ### Changed
 
+- **Breaking (WEBSITE, WEB API and CLI):** a Work Item has at most one tag of each name, whatever
+  the value, a simple tag included. Applying `prioridade::2-alta`, adding it in a bulk edit or
+  moving a card to its column removes `prioridade` or `prioridade::1-critica` in the same
+  operation, and the lists of tags show it at once. A creation or a bulk edit that names two tags
+  of one name, and a new name of a tag that would give a Work Item two, are refused with
+  `TAG_NAME_CONFLICT`, which names the tags or the Work Items. The answer to a tag applied, and
+  `planner wi tag`, give the tags removed in `replaced_tags`. Tags already stored are not changed
+  until one of their name is applied (FR-TAG-005, FR-TAG-016 to FR-TAG-020, FR-KBN-019,
+  FR-VIEW-101, FR-VIEW-102, FR-CLI-024).
 - **Breaking (WEB API):** every paged list, the cards of a board column included, is read by
   `limit` (1 to 200, default 50) and `offset` (default 0), and answers
   `{"items", "total", "limit", "offset"}`. An `offset` at or beyond `total` gives no items and

@@ -32,7 +32,10 @@ pub enum WiCommand {
     /// Create a Work Item, optionally assigned to a user (--assignee) and tagged (--tag).
     ///
     /// The tags are applied in the same operation: a tag that does not exist refuses the whole
-    /// creation and nothing is created (FR-WI-039).
+    /// creation and nothing is created (FR-WI-039). A Work Item has at most one tag of each name,
+    /// simple or scoped: two different tags with the same name, such as prioridade and
+    /// `prioridade::2-alta`, are refused with `TAG_NAME_CONFLICT` (exit 6), whose
+    /// `conflicting_tags` lists them, and nothing is created (FR-TAG-017).
     Create(CreateArgs),
     /// Change a Work Item's fields; omitted fields are unchanged.
     ///
@@ -75,6 +78,12 @@ pub enum WiCommand {
     /// FR-CLS-006).
     Reopen(IdArgs),
     /// Apply a tag to a Work Item: `--tag` is the tag id or its name / `name::value`.
+    ///
+    /// A Work Item has at most one tag of each name, simple or scoped: applying
+    /// `prioridade::2-alta` removes prioridade or `prioridade::1-critica` from it, in the same
+    /// operation (FR-TAG-016). Prints the Work Item with its tags after the operation, and in
+    /// `replaced_tags` the tags removed, [] when there was none (FR-CLI-024). A tag that it
+    /// already has is refused with `TAG_ALREADY_APPLIED` (exit 6) and changes nothing.
     Tag(TagArgs),
     /// Remove a tag from a Work Item: `--tag` is the tag id or its name / `name::value`.
     Untag(TagArgs),
@@ -259,7 +268,7 @@ pub struct CreateArgs {
     #[arg(long, value_name = "USER", value_parser = designators::assignee_user)]
     assignee: Option<UserArg>,
     /// A tag to apply in the same operation: its id or its name / `name::value`; repeat for
-    /// several, each applied once (FR-WI-039).
+    /// several, each applied once (FR-WI-039) and no two with the same name (FR-TAG-017).
     #[arg(long = "tag", value_name = "TAG", value_parser = designators::tag)]
     tags: Vec<TagArg>,
 }
@@ -409,6 +418,7 @@ pub const META: &[Meta] = &[
             POSITION,
             "WI_ASSIGNEE_INELIGIBLE",
             "ACC_USER_AMBIGUOUS",
+            "TAG_NAME_CONFLICT",
             "VALIDATION_FAILED",
         ],
         field_codes: &["REQUIRED", "TOO_LONG", "MALFORMED"],
@@ -478,7 +488,7 @@ pub const META: &[Meta] = &[
     },
     Meta {
         verb: "tag",
-        output: "WorkItemDetail",
+        output: "TagApplication",
         sends: Sends::Write,
         codes: &["TAG_ALREADY_APPLIED", POSITION],
         field_codes: &[],

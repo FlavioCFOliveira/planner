@@ -9,9 +9,9 @@ use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
     ActivityInput, ActivityItem, ActivityShow, BulkEditInput, BulkEditResult, FilterMode,
     FilterView, NewWorkItemInput, ParentTitle, ReleaseOption, ResultPage, SprintOption,
-    WorkItemActivityView, WorkItemDetail, WorkItemListInput, WorkItemListView, WorkItemPageView,
-    WorkItemPanelView, WorkItemPatch, WorkItemRowView, WorkItemRowsView, WorkItemState,
-    WorkItemView,
+    TagApplication, WorkItemActivityView, WorkItemDetail, WorkItemListInput, WorkItemListView,
+    WorkItemPageView, WorkItemPanelView, WorkItemPatch, WorkItemRowView, WorkItemRowsView,
+    WorkItemState, WorkItemView,
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorExtension, FieldCode};
 use planner_business_contracts::services::work_items::IWorkItemService;
@@ -24,8 +24,8 @@ use planner_data::repositories::{
 };
 use planner_data::source::IDataSource;
 use planner_domain::entities::{
-    Blocking, BlockingKey, Board, EntityError, NewWorkItem, ParentRef, Release, Sprint, WorkItem,
-    WorkItemTag,
+    Blocking, BlockingKey, Board, EntityError, NewWorkItem, ParentRef, Release, Sprint, Tag,
+    WorkItem,
 };
 use planner_domain::enums::{AuditAction, ProjectAuditEntity, WorkItemKind};
 use planner_domain::ids::{ProjectId, ReleaseId, SprintId, TagId, UserId, WorkItemId};
@@ -45,13 +45,14 @@ use crate::internal::filter;
 use crate::internal::input::{Fields, page_request, project_path};
 use crate::internal::permission::{EffectivePermission, Need};
 use crate::internal::plumbing::project::{
-    blockings, comments, project_settings, releases, sprints, tags, work_item_tags, work_items,
+    blockings, comments, project_settings, releases, sprints, tags, work_items,
 };
 use crate::internal::refusal::{
     conflict, entity_refusal, from_op, internal, not_found, reference_not_found,
 };
 use crate::internal::repositories::{ICentralRepositories, IProjectRepositories};
 use crate::internal::rows::{self, RowContext};
+use crate::internal::tag_names::{self, NewItemTags};
 use crate::internal::tx_runner::OpError;
 use crate::internal::unit::{ProjectDeps, check_read_in, check_write, result_page, write_audit};
 
@@ -1515,10 +1516,12 @@ where
     }
 
     /// Applies the tag `tag_id` to the Work Item `id` (FR-TAG-005, FR-TAG-006) or removes it:
-    /// S on every board and X on every column (L3), X on the Work Item, then S on the tag; the assignment inserted (`TAG_ALREADY_APPLIED`
-    /// from the primary key of `work_item_tags`) or deleted (`NOT_FOUND` when absent); the
-    /// cards synced on every board (FR-KBN-004…006, FR-KBN-021); `modify` `workitem`
-    /// (FR-AUD-014).
+    /// S on every board and X on every column (L3), X on the Work Item, then S on the tag and, to
+    /// apply it, on the range of its name; the assignment inserted (`TAG_ALREADY_APPLIED` from
+    /// the primary key of `work_item_tags`) and every other tag of its name removed (FR-TAG-016),
+    /// or the assignment deleted (`NOT_FOUND` when absent); the cards synced on every board
+    /// (FR-KBN-004…006, FR-KBN-021); one `modify` `workitem` (FR-AUD-014). The Work Item returned
+    /// is read last, in the transaction, with the tags replaced (FR-CLI-024).
     async fn change_tag(
         &self,
         caller: &Caller,
@@ -1526,15 +1529,14 @@ where
         id: u32,
         tag_id: u16,
         apply: bool,
-    ) -> Result<WorkItemDetail, BusinessError> {
+    ) -> Result<TagApplication, BusinessError> {
         let name = project_path(project)?;
         let id = work_item_path(id)?;
         let tag = TagId::new(tag_id);
         let (central, clock, repositories) =
             (&*self.deps.central, &*self.deps.clock, &*self.deps.project);
         let name = &name;
-        let (item, permission) = self
-            .deps
+        self.deps
             .runner()
             .run(|mut tx| async move {
                 let result = async {
@@ -1551,45 +1553,12 @@ where
                     )
                     .await?
                     .ok_or_else(work_item_not_found)?;
-                    lock_tag::<B, P>(&mut tx, repositories, name, tag).await?;
-                    // L8: the Work Item's tag set, X: a removal deletes one of its rows.
-                    let before = calls::lock_tag_set::<B, P::WorkItemTags>(
-                        repositories.work_item_tags(),
-                        &mut tx,
-                        name,
-                        id,
-                        LockMode::Exclusive,
-                    )
-                    .await?;
-                    let assignment = WorkItemTag::new(id, tag);
-                    if apply {
-                        work_item_tags::create::<B, P::WorkItemTags>(
-                            repositories.work_item_tags(),
-                            &mut tx,
-                            name,
-                            &assignment,
-                        )
-                        .await?;
+                    let row = lock_tag::<B, P>(&mut tx, repositories, name, tag).await?;
+                    let (before, after) = if apply {
+                        tag_names::apply::<B, P>(&mut tx, repositories, name, id, row).await?
                     } else {
-                        let removed = work_item_tags::delete::<B, P::WorkItemTags>(
-                            repositories.work_item_tags(),
-                            &mut tx,
-                            name,
-                            &assignment.key(),
-                        )
-                        .await?;
-                        if !removed {
-                            return Err(
-                                not_found("The tag is not applied to the Work Item.").into()
-                            );
-                        }
-                    }
-                    let mut after = before.clone();
-                    if apply {
-                        after.insert(tag);
-                    } else {
-                        after.remove(&tag);
-                    }
+                        tag_names::remove::<B, P>(&mut tx, repositories, name, id, &row).await?
+                    };
                     write_changes::<B, P>(
                         &mut tx,
                         repositories,
@@ -1600,13 +1569,34 @@ where
                         clock.now(),
                     )
                     .await?;
-                    Ok((item, grant.permission))
+                    let mut replaced = Vec::new();
+                    if apply {
+                        for old in before.difference(&after) {
+                            replaced.extend(
+                                tags::get::<B, P::Tags>(
+                                    repositories.tags(),
+                                    Some(&mut tx),
+                                    name,
+                                    old,
+                                )
+                                .await?,
+                            );
+                        }
+                    }
+                    let detail = detail_in_tx::<B, R, P>(
+                        &mut tx,
+                        (central, repositories),
+                        name,
+                        item,
+                        &grant.permission,
+                    )
+                    .await?;
+                    Ok(TagApplication { detail, replaced })
                 }
                 .await;
                 (tx, result)
             })
-            .await?;
-        self.detail(name, item, &permission).await
+            .await
     }
 
     /// Edits a Work Item (FR-WI-022): `WI_KIND_IMMUTABLE` (FR-WI-010); a new parent locked S
@@ -1759,15 +1749,14 @@ pub(crate) async fn lock_tag<B, P>(
     repositories: &P,
     name: &ProjectName,
     tag: TagId,
-) -> Result<(), OpError>
+) -> Result<Tag, OpError>
 where
     B: IDataBackend,
     P: IProjectRepositories<B>,
 {
     tags::get_locked::<B, P::Tags>(repositories.tags(), tx, name, &tag, LockMode::Shared)
         .await?
-        .ok_or_else(|| not_found("The tag does not exist."))?;
-    Ok(())
+        .ok_or_else(|| not_found("The tag does not exist.").into())
 }
 
 /// The new assignee of a write that `assignee` asks for, checked after the permission check and
@@ -1902,14 +1891,15 @@ where
 /// The tags of a creation (FR-WI-039; data-integrity-and-concurrency.md, Rule enforcement): S
 /// on each named `tags` row, in the ascending order of `ids` (L3: Work Item rows, then `tags`);
 /// a tag id of no tag, beyond the `tags` id range included, refuses the creation with
-/// `NOT_FOUND`, requirement FR-WI-039, naming every such id in `missing_tags`, and the runner
-/// rolls it back.
+/// `NOT_FOUND`, requirement FR-WI-039, naming every such id in `missing_tags`, and two tags of
+/// one name refuse it with `TAG_NAME_CONFLICT` (FR-TAG-017); the runner rolls it back. The names
+/// compared are those of the locked rows, which no rename changes before the commit.
 async fn lock_tags_to_apply<B, P>(
     tx: &mut B::Tx<'_>,
     repositories: &P,
     name: &ProjectName,
     ids: &[u32],
-) -> Result<Vec<TagId>, OpError>
+) -> Result<NewItemTags, OpError>
 where
     B: IDataBackend,
     P: IProjectRepositories<B>,
@@ -1918,15 +1908,16 @@ where
     let mut missing = Vec::new();
     for raw in ids {
         let found = match u16::try_from(*raw) {
-            Ok(id) => tags::get_locked::<B, P::Tags>(
-                repositories.tags(),
-                &mut *tx,
-                name,
-                &TagId::new(id),
-                LockMode::Shared,
-            )
-            .await?
-            .map(|tag| tag.id),
+            Ok(id) => {
+                tags::get_locked::<B, P::Tags>(
+                    repositories.tags(),
+                    &mut *tx,
+                    name,
+                    &TagId::new(id),
+                    LockMode::Shared,
+                )
+                .await?
+            }
             Err(_) => None,
         };
         match found {
@@ -1935,7 +1926,7 @@ where
         }
     }
     if missing.is_empty() {
-        return Ok(applied);
+        return Ok(NewItemTags::new(&applied)?);
     }
     let ids = missing
         .iter()
@@ -2045,15 +2036,9 @@ where
         entity.release(),
         entity.assignee(),
     );
-    for tag in applied {
-        work_item_tags::create::<B, P::WorkItemTags>(
-            repositories.work_item_tags(),
-            &mut *tx,
-            name,
-            &WorkItemTag::new(id, tag),
-        )
+    applied
+        .write::<B, P>(&mut *tx, repositories, name, id)
         .await?;
-    }
     // The cards of every column whose tag the Work Item has, else `open` (FR-KBN-021).
     repositories
         .cards()
@@ -2556,7 +2541,7 @@ where
         project: &str,
         id: u32,
         tag_id: u16,
-    ) -> Result<WorkItemDetail, BusinessError> {
+    ) -> Result<TagApplication, BusinessError> {
         self.change_tag(caller, project, id, tag_id, true).await
     }
 
@@ -2567,7 +2552,9 @@ where
         id: u32,
         tag_id: u16,
     ) -> Result<WorkItemDetail, BusinessError> {
-        self.change_tag(caller, project, id, tag_id, false).await
+        self.change_tag(caller, project, id, tag_id, false)
+            .await
+            .map(|changed| changed.detail)
     }
 
     async fn add_blocking(

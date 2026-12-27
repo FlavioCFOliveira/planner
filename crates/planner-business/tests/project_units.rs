@@ -1493,12 +1493,25 @@ async fn fr_tag_006_tag_apply_remove_and_list_filters() {
         .apply_tag(&p.member_c(), p.name, task, tag)
         .await
         .expect("apply");
-    assert_eq!(d.tags.len(), 1);
+    assert_eq!((d.detail.tags.len(), d.replaced.len()), (1, 0));
     assert_rule(
         wi.apply_tag(&p.member_c(), p.name, task, tag).await,
         Code::TagAlreadyApplied,
         "FR-TAG-006",
     );
+    // FR-TAG-016: another tag of the name takes its place, and back, one entry each.
+    let simple = p.tag("area", None).await;
+    for (applied, replaced) in [(simple, tag), (tag, simple)] {
+        let d = wi
+            .apply_tag(&p.member_c(), p.name, task, applied)
+            .await
+            .expect("replace");
+        let ids = |tags: &[planner_domain::entities::Tag]| -> Vec<u16> {
+            tags.iter().map(|t| t.id.get()).collect()
+        };
+        assert_eq!(ids(&d.detail.tags), [applied]);
+        assert_eq!(ids(&d.replaced), [replaced]);
+    }
     let d = wi
         .remove_tag(&p.member_c(), p.name, task, tag)
         .await

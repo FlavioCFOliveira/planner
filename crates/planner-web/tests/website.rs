@@ -2083,6 +2083,12 @@ const FIELD_BOUND: &[(Code, Method, &str, &str)] = &[
         "name",
     ),
     (
+        Code::TagNameConflict,
+        Method::PATCH,
+        "/projects/demo/tags/2",
+        "name",
+    ),
+    (
         Code::SprNameTaken,
         Method::POST,
         "/projects/demo/sprints",
@@ -2280,6 +2286,12 @@ const FIELD_BOUND: &[(Code, Method, &str, &str)] = &[
         Method::POST,
         "/projects/demo/workitems/bulk",
         "assignee",
+    ),
+    (
+        Code::TagNameConflict,
+        Method::POST,
+        "/projects/demo/workitems/bulk",
+        "add_tags",
     ),
     (
         Code::WiAssigneeIneligible,
@@ -6688,6 +6700,146 @@ async fn fr_view_102_the_whole_refusals_at_their_field() {
         .push_err(error(ErrorKind::Forbidden, Code::Forbidden).with_requirement("FR-ACC-024"));
     let response = bulk_post(&app, "wiid=10&state=closed").await;
     assert_eq!(response.status, StatusCode::FORBIDDEN);
+}
+
+/// FR-TAG-017, FR-VIEW-102: two tags to add of one name refuse the whole bulk edit at the field
+/// `Add tags`, with the rule and both tags; the refusal of one Work Item, after a rename, names
+/// them in its line. FR-TAG-018: a refused new name of a tag is shown at `name` with the rule and
+/// every Work Item. A creation, whose forms have no list of tags, names them in the alert.
+#[tokio::test]
+async fn fr_tag_017_018_the_conflicts_of_names_state_the_rule_and_the_data() {
+    use planner_business_contracts::dto::{BulkEditItem, BulkEditRefusal, BulkEditResult};
+    use planner_business_contracts::error::ErrorExtension;
+    let tags = || {
+        error(ErrorKind::Conflict, Code::TagNameConflict)
+            .with_requirement("FR-TAG-017")
+            .with_extension(ErrorExtension::ConflictingTags(vec![
+                "prioridade::2-alta".to_owned(),
+                "prioridade::3-baixa".to_owned(),
+            ]))
+    };
+    let same = "A Work Item can have only one tag of each name, whatever the value. \
+                Choose one tag of each name. \
+                Tags with the same name: prioridade::2-alta, prioridade::3-baixa.";
+    let app = App::scripted();
+    app.services
+        .work_items()
+        .bulk_update_work_items
+        .push_err(tags());
+    let response = bulk_post(&app, "wiid=10&add_tags=1&add_tags=2").await;
+    assert_eq!(response.status, StatusCode::CONFLICT);
+    let text = response.text();
+    assert_eq!(
+        field_entries(text),
+        [(
+            "add_tags".to_owned(),
+            "TAG_NAME_CONFLICT".to_owned(),
+            "FR-TAG-017".to_owned()
+        )]
+    );
+    assert!(text.contains(same), "{text}");
+
+    let app = App::scripted();
+    app.services
+        .work_items()
+        .bulk_update_work_items
+        .push_ok(BulkEditResult {
+            refused: vec![BulkEditRefusal {
+                item: BulkEditItem {
+                    wiid: 10,
+                    title: None,
+                },
+                error: tags(),
+            }],
+            ..BulkEditResult::default()
+        });
+    let response = bulk_post(&app, "wiid=10&add_tags=1&add_tags=2").await;
+    assert_eq!(response.status, StatusCode::OK);
+    assert!(
+        response.text().contains(same.trim_end_matches('.')),
+        "{}",
+        response.text()
+    );
+
+    let app = App::scripted();
+    app.services.tags().update_tag.push_err(
+        error(ErrorKind::Conflict, Code::TagNameConflict)
+            .with_requirement("FR-TAG-018")
+            .with_extension(ErrorExtension::ConflictingItems(vec![7, 9])),
+    );
+    let response = app
+        .send(
+            Req::new(Method::PATCH, "/projects/demo/tags/2")
+                .session()
+                .origin()
+                .htmx()
+                .form(format!("csrf_token={CSRF}&name=prioridade")),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::CONFLICT);
+    let text = response.text();
+    assert_eq!(field_entries(text)[0].0, "name");
+    assert!(
+        text.contains("With this name, some Work Items would have two. Work Items: #7, #9.</span>"),
+        "{text}"
+    );
+
+    let app = App::scripted();
+    app.services.work_items().create_work_item.push_err(tags());
+    let response = app
+        .send(
+            Req::new(Method::POST, "/projects/demo/workitems")
+                .session()
+                .origin()
+                .htmx()
+                .form(format!(
+                    "csrf_token={CSRF}&kind=task&title=T&desc=D&tag=1&tag=2"
+                )),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::CONFLICT);
+    let text = response.text();
+    assert_eq!(field_entries(text).len(), 0);
+    assert!(text.contains(same), "{text}");
+}
+
+/// FR-KBN-076, FR-VIEW-073: the answer to a tag applied is the tags as they stand after it, each
+/// with its id, from which `planner.js` clears the tags replaced in the open list; the tag
+/// replaced is not among them.
+#[tokio::test]
+async fn fr_kbn_076_the_answer_to_a_tag_applied_has_no_replaced_tag() {
+    use planner_business_contracts::dto::TagApplication;
+    let app = App::scripted();
+    let mut detail = common::World::new(common::Variant::Typical).detail;
+    detail.tags = vec![common::tag(2, "prioridade", Some("2-alta"), None, None)];
+    let replaced = vec![common::tag(1, "prioridade", None, None, None)];
+    let (gone, kept) = (replaced[0].id.get(), detail.tags[0].id.get());
+    app.services
+        .work_items()
+        .apply_tag
+        .push_ok(TagApplication { detail, replaced });
+    let response = app
+        .send(
+            Req::new(
+                Method::PUT,
+                &format!("/projects/demo/workitems/10/tags/{kept}"),
+            )
+            .session()
+            .origin()
+            .htmx()
+            .form(format!("csrf_token={CSRF}&place=page")),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::OK);
+    let text = response.text();
+    assert!(
+        text.contains(&format!("data-panel-tag=\"{kept}\"")),
+        "{text}"
+    );
+    assert!(
+        !text.contains(&format!("data-panel-tag=\"{gone}\"")),
+        "{text}"
+    );
 }
 
 /// FR-VIEW-095, BR-WI-014: the search of the parent asks for the open Work Items of the kinds that

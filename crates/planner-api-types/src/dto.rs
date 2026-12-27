@@ -203,7 +203,7 @@ pub struct WorkItem {
 /// `GET /projects/{p}/workitems`.
 pub type WorkItemListResponse = Page<WorkItem>;
 
-/// `GET`, `PATCH /projects/{p}/workitems/{id}`, `POST …/close`, `…/reopen`, `PUT` and `DELETE
+/// `GET`, `PATCH /projects/{p}/workitems/{id}`, `POST …/close`, `…/reopen`, `DELETE
 /// …/tags/{tag_id}`: the Work Item with its tags and blocking links (FR-WI-009, FR-TAG-005).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkItemDetail {
@@ -216,6 +216,17 @@ pub struct WorkItemDetail {
     pub blocked_by: Vec<u32>,
     /// The ids of the Work Items it blocks; empty unless it is an Issue (FR-WI-009).
     pub blocks: Vec<u32>,
+}
+
+/// `PUT /projects/{p}/workitems/{id}/tags/{tag_id}`: the Work Item as it stands after the
+/// operation, and the tags that the one applied replaced (FR-TAG-016, FR-CLI-024).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TagApplication {
+    /// The members of the Work Item, its `tags` included.
+    #[serde(flatten)]
+    pub detail: WorkItemDetail,
+    /// The tags removed because they have the `name` of the tag applied; empty without one.
+    pub replaced_tags: Vec<Tag>,
 }
 
 /// `GET /projects/{p}/workitems` takes the filter of web-api.md Work Item filter (W21) as raw

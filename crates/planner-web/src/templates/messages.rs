@@ -8,6 +8,8 @@
 //! closed set of web-api.md Field-error codes has a generic entry; an unknown code reads
 //! [`UNKNOWN_CODE`] (A18).
 
+use planner_business_contracts::error::ErrorExtension;
+
 /// The message of a field error whose `code` is not in the closed set (A18).
 pub const UNKNOWN_CODE: &str = "This value was refused.";
 
@@ -555,6 +557,16 @@ const ERROR_MESSAGES: &[(&str, Option<&str>, &str)] = &[
         "A tag with this name and value already exists in this project.",
     ),
     (
+        "TAG_NAME_CONFLICT",
+        Some("FR-TAG-017"),
+        "A Work Item can have only one tag of each name, whatever the value. Choose one tag of each name.",
+    ),
+    (
+        "TAG_NAME_CONFLICT",
+        Some("FR-TAG-018"),
+        "A Work Item can have only one tag of each name, whatever the value. With this name, some Work Items would have two.",
+    ),
+    (
         "KBN_DUPLICATE_COLUMN",
         None,
         "A tag can be a column of a board only once.",
@@ -666,6 +678,14 @@ const FIELD_BOUND: &[(&str, &str, &str, &str, Option<&str>)] = &[
         "name",
         None,
     ),
+    (
+        "TAG_NAME_CONFLICT",
+        "PATCH",
+        "/projects/{p}/tags/{id}",
+        "name",
+        None,
+    ),
+    ("TAG_NAME_CONFLICT", "POST", BULK, "add_tags", None),
     (
         "SPR_NAME_TAKEN",
         "POST",
@@ -846,6 +866,24 @@ pub fn missing_reference(field: &'static str) -> Bound {
         },
     }
 }
+
+/// What `extension` names, as the sentence that follows the message of its refusal (FR-PLT-010):
+/// the tags of one name of FR-TAG-017 and the Work Items of FR-TAG-018. `None` for an extension
+/// that the messages do not name.
+#[must_use]
+pub fn names(extension: &ErrorExtension) -> Option<String> {
+    match extension {
+        ErrorExtension::ConflictingTags(tags) => Some(format!("{SAME_NAME}: {}.", tags.join(", "))),
+        ErrorExtension::ConflictingItems(ids) => {
+            let ids: Vec<String> = ids.iter().map(|id| format!("#{id}")).collect();
+            Some(format!("Work Items: {}.", ids.join(", ")))
+        }
+        _ => None,
+    }
+}
+
+/// What the tags that [`ErrorExtension::ConflictingTags`] names are.
+pub const SAME_NAME: &str = "Tags with the same name";
 
 /// The entry of a business-rule refusal with `code` and `requirement` on the WEBSITE route
 /// `method` `route` when the code is field-bound there (architecture.md Field-bound
@@ -1788,6 +1826,18 @@ mod tests {
             "A tag with this name and value already exists in this project.",
         ),
         (
+            "TAG_NAME_CONFLICT",
+            Some("FR-TAG-017"),
+            409,
+            "A Work Item can have only one tag of each name, whatever the value. Choose one tag of each name.",
+        ),
+        (
+            "TAG_NAME_CONFLICT",
+            Some("FR-TAG-018"),
+            409,
+            "A Work Item can have only one tag of each name, whatever the value. With this name, some Work Items would have two.",
+        ),
+        (
             "KBN_DUPLICATE_COLUMN",
             None,
             409,
@@ -1905,6 +1955,18 @@ mod tests {
     const BOUND: &[(&str, &str, &str, &str)] = &[
         ("TAG_DUPLICATE", "POST", "/projects/{p}/tags", "name"),
         ("TAG_DUPLICATE", "PATCH", "/projects/{p}/tags/{id}", "name"),
+        (
+            "TAG_NAME_CONFLICT",
+            "PATCH",
+            "/projects/{p}/tags/{id}",
+            "name",
+        ),
+        (
+            "TAG_NAME_CONFLICT",
+            "POST",
+            "/projects/{p}/workitems/bulk",
+            "add_tags",
+        ),
         ("SPR_NAME_TAKEN", "POST", "/projects/{p}/sprints", "name"),
         (
             "SPR_NAME_TAKEN",
@@ -2140,6 +2202,7 @@ mod tests {
                 "/projects/{p}/sprints/{id}/activate",
             ),
             ("DUPLICATE", "POST", "/projects/{p}/tags"),
+            ("TAG_NAME_CONFLICT", "POST", "/projects/{p}/workitems"),
             ("TAG_DUPLICATE", "PUT", "/api/v1/projects/{p}/tags"),
         ] {
             assert_eq!(

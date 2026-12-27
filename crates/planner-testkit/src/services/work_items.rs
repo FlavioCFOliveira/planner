@@ -3,9 +3,9 @@
 use super::fake_service;
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    ActivityInput, BulkEditInput, BulkEditResult, NewWorkItemInput, WorkItemActivityView,
-    WorkItemDetail, WorkItemListInput, WorkItemListView, WorkItemPageView, WorkItemPanelView,
-    WorkItemPatch, WorkItemRowView, WorkItemRowsView, WorkItemView,
+    ActivityInput, BulkEditInput, BulkEditResult, NewWorkItemInput, TagApplication,
+    WorkItemActivityView, WorkItemDetail, WorkItemListInput, WorkItemListView, WorkItemPageView,
+    WorkItemPanelView, WorkItemPatch, WorkItemRowView, WorkItemRowsView, WorkItemView,
 };
 use planner_business_contracts::error::BusinessError;
 use planner_business_contracts::services::work_items::IWorkItemService;
@@ -85,7 +85,7 @@ fake_service! {
             project: &str => String,
             id: u32 => u32,
             tag_id: u16 => u16,
-        ) -> WorkItemDetail;
+        ) -> TagApplication;
         fn remove_tag(
             caller: &Caller => Caller,
             project: &str => String,

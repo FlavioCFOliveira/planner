@@ -1167,6 +1167,25 @@ impl ITagRepository<FakeBackend> for FakeTagRepository {
                 .cloned())
         })
     }
+
+    async fn lock_ids_of_name(
+        &self,
+        tx: &mut Tx<'_>,
+        project: &ProjectName,
+        name: &TagName,
+    ) -> Result<Vec<TagId>, DataError> {
+        self.faults.check()?;
+        self.data.read(Some(tx), |state| {
+            Ok(state
+                .project(project)?
+                .tags
+                .rows
+                .values()
+                .filter(|t| t.name == *name)
+                .map(|t| t.id)
+                .collect())
+        })
+    }
 }
 
 // --- work_item_tags --------------------------------------------------------------------------

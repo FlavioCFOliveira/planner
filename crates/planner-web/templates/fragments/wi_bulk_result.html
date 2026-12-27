@@ -22,6 +22,7 @@
 {%- let names = crate::templates::work_items::RefusalNames::of(r.error) %}
 <li data-bulk-left="{{ r.item.wiid }}">{% call item(p, r.item) %}{% endcall %}: {{+ crate::templates::work_items::refusal_text(r.error) }}
 {%- if !names.items.is_empty() +%} {{+ names.label }}:{% for id in names.items +%} <a href="/projects/{{ p }}/workitems/{{ id }}">#{{ id }}</a>{% if !loop.last %},{% endif %}{% endfor %}{% endif %}
+{%- if !names.tags.is_empty() +%} {{+ names.label }}: {{+ names.tags|join(", ") }}{% endif %}
 {%- if let Some(id) = names.sprint +%} <a href="/projects/{{ p }}/sprints/{{ id }}">Open the Sprint</a>{% endif %}
 {%- if let Some(id) = names.release +%} <a href="/projects/{{ p }}/releases/{{ id }}">Open the Release</a>{% endif -%}
 </li>

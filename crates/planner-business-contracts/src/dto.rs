@@ -211,6 +211,16 @@ pub struct WorkItemDetail {
     pub can_block: bool,
 }
 
+/// The outcome of the application of a tag to a Work Item (FR-TAG-016, FR-CLI-024).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TagApplication {
+    /// The Work Item with its tags as they stand after the operation.
+    pub detail: WorkItemDetail,
+    /// The tags the operation removed because they have the `name` of the tag applied, in
+    /// ascending id; empty when it removed none.
+    pub replaced: Vec<Tag>,
+}
+
 /// What the board drawer shows of one Work Item besides its comments (FR-KBN-073 to
 /// FR-KBN-075): its detail, with the names of what it refers to.
 #[derive(Debug, Clone, PartialEq, Eq)]

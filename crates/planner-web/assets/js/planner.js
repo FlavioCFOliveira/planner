@@ -339,16 +339,27 @@
    g.hidden = !any;
   });
  }
+ // The name of the tag that n shows, a pill or the link of one, without its value
+ function tagName(n) { return n.textContent.trim().split("::")[0]; }
+ function tagLink(l) { return l.closest(".board-column").querySelector(":scope > template[data-tag-link]"); }
  // The Work Item w moved from the list f to the list t: every card of it on the board loses the
- // tag of f and gains the tag of t (FR-KBN-008 to FR-KBN-012), a copy of the link the server
- // rendered in t's column, at its place in the order of the tag ids
+ // tag of f and every other tag with the name of the tag of t, and gains the tag of t (FR-KBN-008
+ // to FR-KBN-012, FR-KBN-019), a copy of the link the server rendered in t's column, at its place
+ // in the order of the tag ids. A card of it in the column of a tag lost by its name goes
  function retag(w, f, t) {
-  var x = tagOf(f), y = tagOf(t), p = y && t.closest(".board-column").querySelector(":scope > template[data-tag-link]");
+  var x = tagOf(f), y = tagOf(t), p = y && tagLink(t), z = p && tagName(p.content);
+  if (z) cardsOf(w).forEach(function (c) {
+   var l = home(c).closest(".board-cards"), k = l && tagOf(l) !== y && tagLink(l);
+   if (!k || tagName(k.content) !== z || (drag && drag.item === c)) return;
+   c.remove();
+   count(l, -1);
+  });
+  follow();
   d.querySelectorAll(CARD + '[data-wiid="' + CSS.escape(w) + '"]').forEach(function (c) {
    var g = c.querySelector(".board-card-tags"), l;
    if (!g) return;
    l = [].slice.call(g.querySelectorAll("[data-card-tag]")).filter(function (a) {
-    if (a.dataset.cardTag !== x) return true;
+    if (a.dataset.cardTag === y || (a.dataset.cardTag !== x && tagName(a) !== z)) return true;
     a.remove();
     return false;
    });
@@ -951,15 +962,32 @@
   if (newest.get(s) !== c) return;
   newest.delete(s);
   if (!c.tag) s.value = s.dataset.saved;
-  else if (!ok) s.checked = !c.on;
+  else if (!ok) { s.checked = !c.on; tagsStored(); }
   if (!ok) reread(c.tag ? "tags" : s.name);
  }
+ // The list of tags follows the tags shown, which the last answer of the server gave (FR-KBN-076):
+ // a tag applied replaces the others of its name. While a choice waits for its answer the list
+ // stays as the user left it: that answer, the last of the queue, holds every choice before it
+ var tagTurn = 0;
+ function tagBoxes() { return [].slice.call(d.querySelectorAll("#wi-panel-tags [data-tag-url]")); }
+ function tagsWait() { return tagBoxes().some(function (i) { return newest.has(i); }); }
+ function tagsStored() {
+  var s = d.getElementById("wi-panel-tags-shown");
+  if (!s || tagsWait()) return;
+  tagBoxes().forEach(function (i) { i.checked = !!s.querySelector('[data-panel-tag="' + CSS.escape(i.value) + '"]'); });
+ }
+ d.addEventListener("htmx:after:swap", function (e) {
+  var c = e.detail && e.detail.ctx;
+  if (c && c.tag && c.response && c.response.status < 400) tagsStored();
+ });
  function reread(n) {
-  var r = d.getElementById("wi-panel-" + n), q = "[data-autosave], [data-tags-toggle]", u = cur();
+  var r = d.getElementById("wi-panel-" + n), q = "[data-autosave], [data-tags-toggle]", u = cur(), turn = tagTurn;
   if (!r || !u) return;
+  // A choice made before or during the read has a later answer, which this one must not undo
+  if (n === "tags" && tagsWait()) return;
   get(u.u + "/" + n + (page() ? "?place=page" : "")).then(function (a) { return good(a) ? a.text() : null; }).then(function (h) {
    var x = h && parse(h).getElementById(r.id), o = r.querySelector(q), z = x && x.querySelector(q);
-   if (!x || !r.isConnected) return;
+   if (!x || !r.isConnected || (n === "tags" && turn !== tagTurn)) return;
    if (!o || !z) { r.replaceWith(x); htmx.process(x); return; } // the user may no longer write
    if (n === "tags") {
     r.querySelector("#wi-panel-tags-shown").replaceChildren.apply(r.querySelector("#wi-panel-tags-shown"),
@@ -980,6 +1008,11 @@
  d.addEventListener("change", function (e) {
   var i = e.target, r = i.matches && i.matches("[data-tag-url]") ? i.closest("[data-panel-section]") : null;
   if (!r) return;
+  tagTurn++;
+  // The server removes the other tags of the same name (FR-TAG-016)
+  if (i.checked) tagBoxes().forEach(function (o) {
+   if (o !== i && tagName(o.closest("[data-tag-name]")) === tagName(i.closest("[data-tag-name]"))) o.checked = false;
+  });
   htmx.ajax(i.checked ? "PUT" : "DELETE", i.dataset.tagUrl, { source: r, target: r.querySelector("#wi-panel-tags-shown"),
    swap: "innerHTML", values: page() ? { place: "page" } : { drawer: "1" }, tag: i, on: i.checked });
  });

@@ -24,7 +24,6 @@ use planner_business_contracts::error::{
 use planner_data::backend::IDataBackend;
 use planner_data::page::LockMode;
 use planner_data::source::IDataSource;
-use planner_domain::entities::WorkItemTag;
 use planner_domain::ids::{ReleaseId, SprintId, TagId, WorkItemId};
 use planner_domain::values::{ProjectName, Title};
 
@@ -32,9 +31,10 @@ use crate::internal::calls;
 use crate::internal::clock::IClock;
 use crate::internal::input::{Fields, project_path};
 use crate::internal::permission::Need;
-use crate::internal::plumbing::project::{releases, sprints, tags, work_item_tags, work_items};
+use crate::internal::plumbing::project::{releases, sprints, tags, work_items};
 use crate::internal::refusal::reference_not_found;
 use crate::internal::repositories::{ICentralRepositories, IProjectRepositories};
+use crate::internal::tag_names::{self, TagSets};
 use crate::internal::tx_runner::OpError;
 use crate::internal::unit::{ProjectDeps, check_write};
 use crate::work_items::{
@@ -274,8 +274,8 @@ where
 }
 
 /// The checks that refuse the operation as a whole (FR-VIEW-098, FR-VIEW-102): the permission to
-/// write, the assignee, and that each value named exists; each Work Item is checked again in its
-/// own transaction. Returns the titles of those of `wiids` that exist, to name the refused ones.
+/// write, the assignee, that each value named exists, and that no two tags to apply have the same
+/// name (FR-TAG-017); each Work Item is checked again in its own transaction. Returns the titles of those of `wiids` that exist, to name the refused ones.
 async fn check_in_tx<B, C, R, P>(
     tx: &mut B::Tx<'_>,
     (central, clock, repositories): (&R, &C, &P),
@@ -292,13 +292,18 @@ where
     let grant = check_write::<B, R, C>(&mut *tx, central, clock, caller, name, Need::Write).await?;
     let edit = &changes.edit;
     assignee_change::<B, R>(&mut *tx, central, grant.project.id, edit.assignee).await?;
+    let mut to_apply = Vec::with_capacity(changes.add.len());
     for (field, ids) in [("add_tags", &changes.add), ("remove_tags", &changes.remove)] {
         for id in ids {
-            if !tags::exists::<B, P::Tags>(repositories.tags(), Some(&mut *tx), name, id).await? {
-                return Err(missing(field).into());
+            let tag = tags::get::<B, P::Tags>(repositories.tags(), Some(&mut *tx), name, id)
+                .await?
+                .ok_or_else(|| missing(field))?;
+            if !changes.remove.contains(id) {
+                to_apply.push(tag);
             }
         }
     }
+    tag_names::refuse_same_name(&to_apply)?;
     if let Some(Some(id)) = edit.sprint
         && !sprints::exists::<B, P::Sprints>(repositories.sprints(), Some(&mut *tx), name, &id)
             .await?
@@ -435,52 +440,29 @@ where
 }
 
 /// Applies the tags to add and removes those to remove, which win over the first (FR-VIEW-101):
-/// S on each tag named, ascending, X on the tag set of the Work Item (L3, L8), then the rows that
-/// differ. Returns the set before and after.
+/// S on each tag named, ascending, then on the range of the name of each one to apply, X on the
+/// tag set of the Work Item (L3, L8), then the rows that differ. Each tag applied ends as the only
+/// one of its name, also where the Work Item had it already (FR-TAG-016, FR-TAG-020). Two tags to
+/// apply that a rename gave the same name after the whole operation was checked refuse this Work
+/// Item (FR-TAG-017). Returns the set before and after.
 async fn change_tags<B, P>(
     tx: &mut B::Tx<'_>,
     repositories: &P,
     name: &ProjectName,
     id: WorkItemId,
     changes: &Changes,
-) -> Result<(BTreeSet<TagId>, BTreeSet<TagId>), OpError>
+) -> Result<TagSets, OpError>
 where
     B: IDataBackend,
     P: IProjectRepositories<B>,
 {
+    let mut to_apply = Vec::with_capacity(changes.add.len());
     for tag in changes.add.union(&changes.remove) {
-        lock_tag::<B, P>(&mut *tx, repositories, name, *tag).await?;
+        let row = lock_tag::<B, P>(&mut *tx, repositories, name, *tag).await?;
+        if !changes.remove.contains(tag) {
+            to_apply.push(row);
+        }
     }
-    let before = calls::lock_tag_set::<B, P::WorkItemTags>(
-        repositories.work_item_tags(),
-        &mut *tx,
-        name,
-        id,
-        LockMode::Exclusive,
-    )
-    .await?;
-    let after: BTreeSet<TagId> = before
-        .union(&changes.add)
-        .filter(|tag| !changes.remove.contains(tag))
-        .copied()
-        .collect();
-    for tag in after.difference(&before) {
-        work_item_tags::create::<B, P::WorkItemTags>(
-            repositories.work_item_tags(),
-            &mut *tx,
-            name,
-            &WorkItemTag::new(id, *tag),
-        )
-        .await?;
-    }
-    for tag in before.difference(&after) {
-        work_item_tags::delete::<B, P::WorkItemTags>(
-            repositories.work_item_tags(),
-            &mut *tx,
-            name,
-            &WorkItemTag::new(id, *tag).key(),
-        )
-        .await?;
-    }
-    Ok((before, after))
+    let applied = tag_names::lock_applied::<B, P>(&mut *tx, repositories, name, &to_apply).await?;
+    tag_names::change::<B, P>(tx, repositories, name, id, &applied, &changes.remove).await
 }

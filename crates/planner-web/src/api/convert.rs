@@ -9,7 +9,7 @@ use planner_api_types::pagination::Page;
 use planner_business_contracts::dto::{
     AuditEntryView, BoardCardView, BoardColumnSummary, BoardColumnView, BoardSummary, BoardView,
     BulkAssignmentResult, CommentView, GanttSpan, GanttView, ReleaseView, ResultPage, SprintView,
-    UserRef, WorkItemDetail, WorkItemView,
+    TagApplication, UserRef, WorkItemDetail, WorkItemView,
 };
 use planner_domain::entities::{AuditChange, AuditValue, ChangeDetail, Tag, WorkItem};
 use planner_domain::enums::ProjectAuditEntity;
@@ -120,6 +120,15 @@ pub fn work_item_detail(detail: &WorkItemDetail) -> api::WorkItemDetail {
         tags: detail.tags.iter().map(tag).collect(),
         blocked_by: detail.blocked_by.iter().map(|id| id.get()).collect(),
         blocks: detail.blocks.iter().map(|id| id.get()).collect(),
+    }
+}
+
+/// The outcome of the application of a tag, with the tags it replaced (FR-TAG-016).
+#[must_use]
+pub fn tag_application(application: &TagApplication) -> api::TagApplication {
+    api::TagApplication {
+        detail: work_item_detail(&application.detail),
+        replaced_tags: application.replaced.iter().map(tag).collect(),
     }
 }
 

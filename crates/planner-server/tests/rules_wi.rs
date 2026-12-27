@@ -743,7 +743,8 @@ async fn fr_wi_021_br_wi_017_fr_aud_014_deletion_effects_and_audit() {
 }
 
 /// FR-TAG-005, FR-TAG-006 / `TAG_ALREADY_APPLIED`, BR-TAG-001: a tag is applied once, a second
-/// application is refused; two scoped tags of one name apply together; removal works; apply and
+/// application is refused; tags of different names stay together, and of two with one name the
+/// last applied stays (the rest of that rule: `rules_tag_names.rs`); removal works; apply and
 /// remove are audited as `modify` `workitem`.
 #[tokio::test(flavor = "multi_thread")]
 async fn fr_tag_005_006_apply_and_remove_tags() {
@@ -780,7 +781,14 @@ async fn fr_tag_005_006_apply_and_remove_tags() {
             .await
             .expect("apply");
     }
-    assert_eq!(env.get(task).await.tags.len(), 3, "FR-TAG-005");
+    let held: Vec<u16> = env
+        .get(task)
+        .await
+        .tags
+        .iter()
+        .map(|t| t.id.get())
+        .collect();
+    assert_eq!(held, [tags[0], tags[2]], "FR-TAG-005, FR-TAG-016");
     assert_code(
         services
             .work_items()
@@ -793,7 +801,7 @@ async fn fr_tag_005_006_apply_and_remove_tags() {
         .remove_tag(caller, PROJECT, task, tags[0])
         .await
         .expect("remove");
-    assert_eq!(detail.tags.len(), 2);
+    assert_eq!(detail.tags.len(), 1);
     let entries = env.audit_after(since).await;
     assert_eq!(entries.len(), 4, "{entries:?}");
     assert!(

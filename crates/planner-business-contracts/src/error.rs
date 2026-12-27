@@ -213,6 +213,10 @@ codes! {
     TagAlreadyApplied => "TAG_ALREADY_APPLIED",
     /// FR-TAG-007.
     TagDuplicate => "TAG_DUPLICATE",
+    /// Two tags of one `name` on a Work Item (BR-TAG-003): named by a creation or a bulk edit,
+    /// FR-TAG-017, with `conflicting_tags`; or the result of a changed tag `name`, FR-TAG-018,
+    /// with `conflicting_items`.
+    TagNameConflict => "TAG_NAME_CONFLICT",
     /// FR-KBN-020.
     KbnDuplicateColumn => "KBN_DUPLICATE_COLUMN",
     /// FR-KBN-022.
@@ -548,6 +552,12 @@ pub enum ErrorExtension {
     /// `missing_tags` of `NOT_FOUND` with requirement FR-WI-039: the tag ids given that name no
     /// tag of the project, ascending, without repeats.
     MissingTags(Vec<u32>),
+    /// `conflicting_tags` of `TAG_NAME_CONFLICT` with requirement FR-TAG-017: the written form of
+    /// every tag to apply that has the `name` of another one, in byte order.
+    ConflictingTags(Vec<String>),
+    /// `conflicting_items` of `TAG_NAME_CONFLICT` with requirement FR-TAG-018: the ids of every
+    /// Work Item, open or closed, that would have two tags of the new `name`, ascending.
+    ConflictingItems(Vec<u32>),
 }
 
 /// The error of every business operation (LA13).

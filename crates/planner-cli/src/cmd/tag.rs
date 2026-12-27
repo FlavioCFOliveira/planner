@@ -21,6 +21,11 @@ pub enum TagCommand {
     /// Create a tag; name and value together are unique.
     Create(CreateArgs),
     /// Change a tag's fields; omitted fields are unchanged.
+    ///
+    /// A Work Item has at most one tag of each name, simple or scoped: a new --name that another
+    /// tag of a Work Item with this tag already has is refused with `TAG_NAME_CONFLICT` (exit 6),
+    /// whose `conflicting_items` lists every such Work Item, open and closed, and nothing changes
+    /// (FR-TAG-018). A change of the value alone is never refused for that.
     Update(UpdateArgs),
     /// Delete a tag: removes it from every Work Item and every board column it defines.
     Delete(IdArgs),
@@ -125,7 +130,7 @@ pub const META: &[Meta] = &[
         verb: "update",
         output: "Tag",
         sends: Sends::WriteBody,
-        codes: &["TAG_DUPLICATE", "VALIDATION_FAILED"],
+        codes: &["TAG_DUPLICATE", "TAG_NAME_CONFLICT", "VALIDATION_FAILED"],
         field_codes: &["REQUIRED", "TOO_LONG", "MALFORMED"],
     },
     Meta {

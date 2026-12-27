@@ -31,7 +31,7 @@ use http_body::{Frame, SizeHint};
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
     AuthorizeInput, AuthorizeOutcome, CallerContext, CodeExchangeInput, ConsentOutcome,
-    IssuedToken, MeView, PageInput, RefreshInput, ResultPage, TokenView,
+    IssuedToken, MeView, PageInput, RefreshInput, ResultPage, TagApplication, TokenView,
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorKind};
 use planner_business_contracts::services::authentication::IAuthenticationService;
@@ -573,7 +573,10 @@ pub fn script_all(s: &FakeServices, w: &World) {
     wi.delete_work_item.set_default(Ok(()));
     wi.close_work_item.set_default(Ok(w.detail.clone()));
     wi.reopen_work_item.set_default(Ok(w.detail.clone()));
-    wi.apply_tag.set_default(Ok(w.detail.clone()));
+    wi.apply_tag.set_default(Ok(TagApplication {
+        detail: w.detail.clone(),
+        replaced: Vec::new(),
+    }));
     wi.remove_tag.set_default(Ok(w.detail.clone()));
     wi.add_blocking.set_default(Ok(()));
     wi.remove_blocking.set_default(Ok(()));

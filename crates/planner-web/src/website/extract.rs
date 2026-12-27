@@ -25,6 +25,7 @@
 //!   [`FormNumbers`] (web-api.md WEBSITE form numbers); any other number, a query or path
 //!   value, with 400 `INVALID_REQUEST`. An empty number field is an absent value (FR-PLT-006).
 
+use std::borrow::Cow;
 use std::str::FromStr;
 use std::sync::Arc;
 
@@ -262,7 +263,12 @@ impl IntoResponse for WebError {
                 }
             };
         let heading = messages::error_heading(code, status.as_u16());
-        let mut message = messages::error_message(code, requirement, status.as_u16());
+        let message = messages::error_message(code, requirement, status.as_u16());
+        // FR-PLT-010: what the refusal names follows its message, in the entry or in the alert.
+        let names = match &self.source {
+            Source::Business(error) => error.extension().and_then(messages::names),
+            Source::Presentation(_) => None,
+        };
         // architecture.md Field-bound refusals: one entry, the VALIDATION_FAILED message;
         // status and `data-code` unchanged.
         let bound = match (&self.source, &self.route) {
@@ -281,6 +287,11 @@ impl IntoResponse for WebError {
             }
             _ => None,
         };
+        let text = bound.map_or(message, |bound| bound.message);
+        let shown = names.map_or(Cow::Borrowed(text), |names| {
+            Cow::Owned(format!("{text} {names}"))
+        });
+        let mut message: &str = &shown;
         if let Some(bound) = bound {
             message =
                 messages::error_message(Code::ValidationFailed.as_str(), None, status.as_u16());
@@ -288,7 +299,7 @@ impl IntoResponse for WebError {
                 field: bound.field,
                 code,
                 requirement,
-                message: bound.message,
+                message: &shown,
             });
         }
         let mut response = if self.htmx {

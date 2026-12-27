@@ -738,6 +738,19 @@ pub trait ITagRepository<B: IDataBackend>:
         name: &TagName,
         value: Option<&TagValue>,
     ) -> impl Future<Output = Result<Option<Tag>, DataError>> + Send;
+
+    /// The ids of every tag with this name, simple and scoped, ascending, by an S locking read of
+    /// the range of `name` in `uq_tags_name_value`, its gaps included: until the commit no other
+    /// transaction renames a tag into or out of `name`, creates one with it or deletes one of
+    /// them (data-integrity-and-concurrency.md, One tag of each name). Always S and never the
+    /// `tags` rows themselves, which a rename holds X while it waits for this range: a read that
+    /// also locked the rows would deadlock with it.
+    fn lock_ids_of_name(
+        &self,
+        tx: &mut B::Tx<'_>,
+        project: &ProjectName,
+        name: &TagName,
+    ) -> impl Future<Output = Result<Vec<TagId>, DataError>> + Send;
 }
 
 // --- work_item_tags --------------------------------------------------------------------------

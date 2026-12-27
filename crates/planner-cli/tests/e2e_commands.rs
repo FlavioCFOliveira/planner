@@ -359,6 +359,19 @@ mod e2e {
         assert!(detail["assignee"].is_null(), "{detail}");
         let detail = agent.ok_p(&["wi", "tag", &story_id, "--tag", &tag_id]);
         assert_eq!(detail["tags"][0]["name"], "area");
+        assert_eq!(detail["replaced_tags"], json!([]), "FR-CLI-024");
+        // FR-TAG-016, FR-CLI-024: another tag of the name replaces it, and the output names it.
+        let area = id(&agent.ok_p(&["tag", "create", "--name", "area"]));
+        let detail = agent.ok_p(&["wi", "tag", &story_id, "--tag", "area"]);
+        assert_eq!(detail["tags"][0]["id"].to_string(), area, "{detail}");
+        assert_eq!(detail["tags"].as_array().map(Vec::len), Some(1));
+        assert_eq!(detail["replaced_tags"][0]["value"], "cli", "{detail}");
+        assert_eq!(
+            agent.ok_p(&["wi", "tag", &story_id, "--tag", &tag_id])["replaced_tags"][0]["id"]
+                .to_string(),
+            area
+        );
+        assert_eq!(agent.ok_p(&["tag", "delete", &area]), json!({}));
         let detail = agent.ok_p(&["wi", "untag", &story_id, "--tag", &tag_id]);
         assert_eq!(detail["tags"], json!([]));
         assert_eq!(

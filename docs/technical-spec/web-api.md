@@ -148,6 +148,8 @@ Problem members: `type` omitted (it then means `about:blank` [S38 §3.1]), `titl
 | `user_id` | `NOT_FOUND` with requirement FR-ACC-023 or FR-WI-031; `WI_ASSIGNEE_INELIGIBLE` | Integer: the user `id` given, which designates no user ([Member designation](#member-designation), [Work Item assignee](#work-item-assignee)), or, on `WI_ASSIGNEE_INELIGIBLE`, the user who may not be assigned (P, rmp #217) | FR-ACC-023, FR-WI-030, FR-WI-031 |
 | `filter_value` | `NOT_FOUND` with requirement FR-VIEW-045 | Object `{"field", "value"}`: the filter field (`assignee`, `tag`, `sprint`, `release`, `parent`) and the value as given, a string ([Work Item filter](#work-item-filter); P, rmp #223) | FR-VIEW-045 |
 | `missing_tags` | `NOT_FOUND` with requirement FR-WI-039 | Array of the tag ids given that name no tag of the project, ascending, without repeats ([Resource map](#resource-map); P, rmp #223) | FR-WI-039 |
+| `conflicting_tags` | `TAG_NAME_CONFLICT` with requirement FR-TAG-017 | Array of the written forms (`name` or `name::value`) of every tag to apply that has the `name` of another one, in byte order, as read under the S locks of the check (P, rmp #291) | FR-TAG-017 |
+| `conflicting_items` | `TAG_NAME_CONFLICT` with requirement FR-TAG-018 | Array of the ids of every Work Item, open and closed, that would have two tags of the new `name`, ascending, as read under the S locks of the check (P, rmp #291) | FR-TAG-018 |
 
 The `CLS_*` extension members are the same when a card move raises the code (FR-KBN-013, FR-KBN-014). (Members of 2026-12-09: names, coordinator; content, P. `current_role`: name, coordinator, for the user's decision FR-ACC-025.)
 
@@ -291,6 +293,7 @@ A `BusinessError` takes the status this table gives its `code`, otherwise the st
 | FR-REL-020 | `REL_DELETE_RELEASED` | service |
 | FR-TAG-006 | `TAG_ALREADY_APPLIED` | PK of `work_item_tags` |
 | FR-TAG-007 | `TAG_DUPLICATE` | `uq_tags_name_value` |
+| FR-TAG-017 (a creation, or a bulk edit of the WEBSITE, that names two tags of one `name` to apply), FR-TAG-018 (a changed tag `name` that gives a Work Item two tags of one `name`) | `TAG_NAME_CONFLICT`, with `conflicting_tags` or `conflicting_items` | service, under the locks of [data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#one-tag-of-each-name). One code, since both keep BR-TAG-003; `requirement` tells them apart (P, rmp #291) |
 | FR-KBN-020 | `KBN_DUPLICATE_COLUMN` | `uq_board_columns_tag` |
 | FR-KBN-022 | `KBN_NAME_TAKEN` | `uq_boards_name` |
 | FR-KBN-024 | `KBN_TOO_MANY_COLUMNS` | service (type check) |
@@ -349,18 +352,18 @@ Prefix `/api/v1`; `{p}` = project name. Level: **R** = read, which every role gi
 | `/projects/{p}/members` | POST (`user`: user `id` or `email`, W17; `role`) | W | `owner` | FR-ACC-009, FR-ACC-018, FR-CLI-018…020 |
 | `/projects/{p}/members/{user}` | PATCH (`role`), DELETE; `{user}`: user `id` or `email` (W17) | W | `owner` | FR-ACC-009, FR-ACC-014, FR-CLI-018…020 |
 | `/projects/{p}/workitems` | GET (the filter, [Work Item filter](#work-item-filter); `limit`, `offset`, `order`) | R | — | FR-VIEW-002, FR-VIEW-035…046 |
-| `/projects/{p}/workitems` | POST (optional `assignee`, W20; optional `tags`, array of tag ids, W23: each applied once, a tag id of no tag refused 404 `NOT_FOUND` FR-WI-039 with `missing_tags`, nothing created; one `create` entry, `changes` `null`) | W | — | FR-WI-002…005, FR-WI-038, FR-WI-039 |
+| `/projects/{p}/workitems` | POST (optional `assignee`, W20; optional `tags`, array of tag ids, W23: each applied once, a tag id of no tag refused 404 `NOT_FOUND` FR-WI-039 with `missing_tags`, and two different tags of one `name` 409 `TAG_NAME_CONFLICT` FR-TAG-017 with `conflicting_tags`, nothing created; one `create` entry, `changes` `null`) | W | — | FR-WI-002…005, FR-WI-038, FR-WI-039, FR-TAG-017 |
 | `/projects/{p}/workitems/{id}` | GET | R | — | |
 | `/projects/{p}/workitems/{id}` | PATCH (`assignee` assigns or unassigns, W20), DELETE | W | — | FR-WI-022, FR-WI-020, FR-WI-028…036 |
 | `/projects/{p}/workitems/{id}/close`, `/reopen` | POST | W | — | FR-WI-007, FR-WI-008, closing rules |
-| `/projects/{p}/workitems/{id}/tags/{tag_id}` | PUT, DELETE | W | — | FR-TAG-005, FR-TAG-006 |
+| `/projects/{p}/workitems/{id}/tags/{tag_id}` | PUT: replaces every other tag of the same `name`; 200, the Work Item as `GET …/workitems/{id}` returns it, read in the transaction after its writes, with `replaced_tags`, the array of the tags removed, each in the form of the tag resource, `[]` without one (P, rmp #291). DELETE: 200, the Work Item, read in the same way | W | — | FR-TAG-005, FR-TAG-006, FR-TAG-016, FR-CLI-024 |
 | `/projects/{p}/workitems/{id}/blocks/{blocked_id}` | PUT, DELETE (`{id}` is the Issue) | W | — | FR-WI-009, FR-WI-017, FR-WI-023 |
 | `/projects/{p}/workitems/{id}/comments` | GET | R | — | FR-CMT-002 |
 | `/projects/{p}/workitems/{id}/comments` | POST | W | — | FR-CMT-004, FR-CMT-011 |
 | `/projects/{p}/comments/{id}` | GET | R | — | |
 | `/projects/{p}/comments/{id}` | PATCH, DELETE | W | author while `member`/`owner`, or `owner` | FR-CMT-006, FR-CMT-007, FR-CMT-010 |
 | `/projects/{p}/tags` | GET, POST | R / W | — | FR-TAG-001…011 |
-| `/projects/{p}/tags/{id}` | GET / PATCH, DELETE | R / W | — | FR-TAG-009, FR-TAG-010 |
+| `/projects/{p}/tags/{id}` | GET / PATCH (a changed `name` can be refused with `TAG_NAME_CONFLICT`), DELETE | R / W | — | FR-TAG-009, FR-TAG-010, FR-TAG-018 |
 | `/projects/{p}/sprints` | GET, POST | R / W | — | FR-SPR-002…006 |
 | `/projects/{p}/sprints/{id}` | GET / PATCH, DELETE | R / W | — | FR-SPR-021…023 |
 | `/projects/{p}/sprints/{id}/activate`, `/close` | POST | W | — | FR-SPR-007…009 |
@@ -710,7 +713,7 @@ A write to the Work Item carries `drawer=1`: a form field, or the query string f
 | `PATCH …/workitems/{id}` with `section` = `main`, `planend`, `planstart`, `starteddt` or `parent` | That section, no longer in edit; for `parent`, also the parent link at the top of the drawer, out of band. `work_item_panel` is read again after the write, for the title of the parent and the blocked notice. Another `section` is 400 `INVALID_REQUEST`, and nothing is written. |
 | `PATCH …/workitems/{id}` without `section` (`assignee`, `sprint`, `release`) | Nothing: the select already shows the choice. |
 | `POST …/close`, `/reopen` | The section `main`, read again in the same way |
-| `PUT`, `DELETE …/tags/{tag_id}` | The Work Item's tags, as pills |
+| `PUT`, `DELETE …/tags/{tag_id}` | The Work Item's tags as they stand after the write, as pills, each with its id in `data-panel-tag`: a tag replaced by the one applied is not among them (FR-TAG-016) |
 | `DELETE …/workitems/{id}?drawer=1` | Empty 200, without a card or row body and, on the list too, without `HX-Refresh`: `planner.js` removes the cards or the row |
 
 Each `PATCH` holds only the fields changed (FR-KBN-076, FR-KBN-077); an absent field stays as it is. The columns, the counts and the filter of the board follow when the drawer closes: `planner.js` fetches the board page with `HX-Request: true` ([architecture.md](architecture.md#board-refresh)). The list does the same with its own address, and follows the 303 of a page that no longer exists ([architecture.md](architecture.md#work-item-list)).
@@ -727,7 +730,7 @@ The bulk edit of the Work Item list ([architecture.md](architecture.md#bulk-edit
 
 Fields of the `POST`: `wiid`, `add_tags` and `remove_tags`, repeated; `state`, `assignee`, `sprint`, `release` and `parent`. A field that is absent or empty is no change; `none` clears `assignee`, `sprint`, `release` or `parent`. A number that does not parse follows [WEBSITE form numbers](#website-form-numbers).
 
-The outcome is `[data-bulk-done]` with the message when every Work Item was accepted. Otherwise it is an alert with how many were updated and one line `[data-bulk-left="<id>"]` for each that was not: the message of the refusal ([architecture.md](architecture.md#error-messages)) and links to what it names (FR-PLT-010), or, after a failure in the middle, that the server failed at it or did not reach it. A refusal of the whole operation is the error fragment, bound to its field ([architecture.md](architecture.md#field-bound-refusals)).
+The outcome is `[data-bulk-done]` with the message when every Work Item was accepted. Otherwise it is an alert with how many were updated and one line `[data-bulk-left="<id>"]` for each that was not: the message of the refusal ([architecture.md](architecture.md#error-messages)) and links to what it names, or the written forms of the tags of one name (FR-PLT-010, FR-TAG-017), or, after a failure in the middle, that the server failed at it or did not reach it. A refusal of the whole operation is the error fragment, bound to its field ([architecture.md](architecture.md#field-bound-refusals)).
 ### Work Item page requests
 
 The Work Item page ([architecture.md](architecture.md#work-item-page)) uses the sections, the routes and the `PATCH` rules of [Drawer requests](#drawer-requests). Its requests carry `place=page`: a form field, or the query string for `GET` and `DELETE`; a tag `PUT` may use either. FR-VIEW-065…088. (OQ-204 to OQ-215: coordinator defaults; P, rmp #284 to #287)
@@ -740,7 +743,7 @@ No response holds a card body, a row body or any other out-of-band element: afte
 | `PATCH …/workitems/{id}` with `section` | That section, no longer in edit, from `work_item_page` ([business-outputs.md](business-outputs.md#work-item-page-and-activity)) read after the write |
 | `PATCH …/workitems/{id}` without `section` | Empty 200 |
 | `POST …/close`, `/reopen` | The section `main` |
-| `PUT`, `DELETE …/tags/{tag_id}` | The Work Item's tags, as pills |
+| `PUT`, `DELETE …/tags/{tag_id}` | The Work Item's tags as they stand after the write, as pills, each with its id in `data-panel-tag`: a tag replaced by the one applied is not among them (FR-TAG-016) |
 | `DELETE …/workitems/{id}` | 200 with `HX-Redirect: /projects/{p}/workitems?state=open&order=desc`, the address of the navigation entry (FR-VIEW-055, FR-VIEW-068) |
 | `POST …/comments`, `DELETE …/comments/{id}` | The section `#activity` ([List pages](#list-pages), Writes: activity) |
 | `GET`, `PATCH …/comments/{id}`, `GET …/comments/{id}/edit` | The comment, or its form, in the markup of the page; the link of its date-time keeps the parameters of `HX-Current-URL` |

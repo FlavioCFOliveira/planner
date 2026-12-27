@@ -29,18 +29,20 @@ mod support;
 
 mod race_support;
 
+use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 use std::time::{Duration, Instant};
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::BoardSummary;
 use planner_business_contracts::dto::{
-    BoardBase, BoardPatch, CardMoveInput, MemberPatch, NewBoardInput, NewColumnInput,
-    NewMemberInput, NewReleaseInput, NewSprintInput, NewTagInput, NewWorkItemInput, PageInput,
-    WorkItemListInput, WorkItemPatch,
+    BoardBase, BoardPatch, BulkEditInput, CardMoveInput, MemberPatch, NewBoardInput,
+    NewColumnInput, NewMemberInput, NewReleaseInput, NewSprintInput, NewTagInput, NewWorkItemInput,
+    PageInput, TagApplication, TagPatch, WorkItemListInput, WorkItemPatch,
 };
 use planner_business_contracts::error::{BusinessError, ErrorExtension, ErrorKind};
 use planner_business_contracts::services::access::IAccessService;
+use planner_business_contracts::services::audit::IAuditService;
 use planner_business_contracts::services::boards::IBoardService;
 use planner_business_contracts::services::identity::IIdentityService;
 use planner_business_contracts::services::registry::IServices;
@@ -50,11 +52,14 @@ use planner_business_contracts::services::tags::ITagService;
 use planner_business_contracts::services::work_items::IWorkItemService;
 use planner_data::capabilities::{CentralScope, ICreateRepository, IReadRepository};
 use planner_data::page::LockMode;
+use planner_data::repositories::{TagFilter, WorkItemTagFilter};
 use planner_data_mariadb::repositories::central::{ProjectRepository, UserRepository};
-use planner_data_mariadb::repositories::project::TagRepository;
+use planner_data_mariadb::repositories::project::{
+    TagRepository, WorkItemRepository, WorkItemTagRepository,
+};
 use planner_domain::entities::{NewTag, WorkItem};
 use planner_domain::enums::{BoardColumnKind, Role, SprintState};
-use planner_domain::ids::{ProjectId, TagId, UserId};
+use planner_domain::ids::{ProjectId, TagId, UserId, WorkItemId};
 use planner_domain::values::{ProjectName, TagName};
 use race_support::{Counts, Direct, Tally, assert_no_failure, count_transactions, outcome, race};
 use support::{Method, StatusCode, TestServer, TokenFixture};
@@ -145,8 +150,43 @@ impl World {
     }
 
     async fn tag(&self, name: &str) -> u16 {
+        self.tag_of(name, None).await
+    }
+
+    /// Creates the tag `name::value`.
+    async fn scoped(&self, name: &str, value: &str) -> u16 {
+        self.tag_of(name, Some(value)).await
+    }
+
+    /// The number of entries of the project audit log.
+    async fn log_len(&self) -> u32 {
+        self.server
+            .services()
+            .audit()
+            .project_audit(&self.admin_caller, P, &PageInput::default())
+            .await
+            .unwrap_or_else(|e| panic!("read the audit log: {}", e.detail()))
+            .total
+    }
+
+    /// The ids of the tags of `wiid`, ascending.
+    async fn tags_of(&self, wiid: u32) -> Vec<u16> {
+        let detail = self
+            .server
+            .services()
+            .work_items()
+            .get_work_item(&self.owner_caller, P, wiid)
+            .await
+            .unwrap_or_else(|e| panic!("get #{wiid}: {}", e.detail()));
+        let mut tags: Vec<u16> = detail.tags.iter().map(|t| t.id.get()).collect();
+        tags.sort_unstable();
+        tags
+    }
+
+    async fn tag_of(&self, name: &str, value: Option<&str>) -> u16 {
         let input = NewTagInput {
             name: Some(name.to_owned()),
+            value: value.map(str::to_owned),
             ..NewTagInput::default()
         };
         self.server
@@ -1013,6 +1053,472 @@ async fn tag_apply_and_remove_race() {
         assert!(violations.is_empty(), "#{i} after remove: {violations:#?}");
     }
     tally.report("tag_apply_and_remove", counts.finish());
+    direct.close().await;
+    world.server.stop().await;
+}
+
+/// The Work Items of the project that have two tags or more of one `name`, with those tags
+/// (BR-TAG-003), read by locking reads, so as committed.
+async fn same_name_violations(direct: &Direct) -> Vec<(u32, Vec<String>)> {
+    let project = World::project();
+    let mut tx = direct.begin().await;
+    let tags = TagRepository::new(direct.pool())
+        .list_locked(&mut tx, &project, &TagFilter {}, LockMode::Shared)
+        .await
+        .expect("read the tags");
+    let assignments = WorkItemTagRepository::new(direct.pool())
+        .list_locked(
+            &mut tx,
+            &project,
+            &WorkItemTagFilter::default(),
+            LockMode::Shared,
+        )
+        .await
+        .expect("read the tag assignments");
+    direct.rollback(tx).await;
+    let mut held: BTreeMap<(u32, &str), Vec<String>> = BTreeMap::new();
+    for assignment in &assignments {
+        let tag = tags
+            .iter()
+            .find(|tag| tag.id == assignment.tag())
+            .expect("the tag of an assignment");
+        held.entry((assignment.wiid().get(), tag.name.as_str()))
+            .or_default()
+            .push(format!("{} {:?}", tag.id.get(), tag.value));
+    }
+    held.into_iter()
+        .filter(|(_, tags)| tags.len() > 1)
+        .map(|((wiid, _), tags)| (wiid, tags))
+        .collect()
+}
+
+/// Asserts the invariants after repetition `i`: one tag of each name, and the cards of the tags.
+async fn assert_one_of_each_name(world: &World, direct: &Direct, what: &str, i: u32) {
+    let violations = same_name_violations(direct).await;
+    assert!(violations.is_empty(), "{what} #{i}: {violations:?}");
+    let cards = world.card_violations(direct).await;
+    assert!(cards.contents.is_empty(), "{what} #{i}: {cards:#?}");
+}
+
+/// FR-TAG-019, FR-TAG-016: two tags of one name applied to a Work Item at once, by two
+/// applications or by an application and a card move: both succeed, the second replaces the
+/// first, and the Work Item ends with exactly one of the two.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_tags_of_one_name_applied_race() {
+    let world = World::start().await;
+    let direct = Direct::open(&world.server).await;
+    let first = world.scoped("prio", "a").await;
+    let second = world.scoped("prio", "b").await;
+    let board = world.board("prio", &[first, second]).await;
+    let open = column(&board, BoardColumnKind::Open);
+    let to = column(&board, BoardColumnKind::Tag(TagId::new(second)));
+    let items = world.server.services().work_items();
+    let boards = world.server.services().boards();
+    let owner = &world.owner_caller;
+    let counts = Counts::start();
+    let mut tally = Tally::default();
+    for i in 0..N {
+        let wiid = world.task(&format!("two{i}")).await;
+        let (a, b) = race(
+            i,
+            items.apply_tag(owner, P, wiid, first),
+            items.apply_tag(owner, P, wiid, second),
+        )
+        .await;
+        assert_no_failure("first application", &a);
+        assert_no_failure("second application", &b);
+        assert_one_of("two tags", i, (outcome(&a), outcome(&b)), &[("ok", "ok")]);
+        tally.add(outcome(&a), outcome(&b));
+        // Exactly one of them replaced the other.
+        let replaced = |r: &Result<TagApplication, BusinessError>| {
+            r.as_ref().map_or(0, |done| done.replaced.len())
+        };
+        assert_eq!(replaced(&a) + replaced(&b), 1, "#{i}");
+        assert_eq!(world.tags_of(wiid).await.len(), 1, "#{i}");
+        assert_one_of_each_name(&world, &direct, "two applications", i).await;
+
+        let wiid = world.task(&format!("move{i}")).await;
+        let mv = CardMoveInput {
+            wiid: Some(wiid),
+            from: Some(open),
+            to: Some(to),
+            ..CardMoveInput::default()
+        };
+        let (a, b) = race(
+            i,
+            items.apply_tag(owner, P, wiid, first),
+            boards.move_card(owner, P, board.id.get(), &mv),
+        )
+        .await;
+        assert_no_failure("application", &a);
+        assert_no_failure("move", &b);
+        // After the application the card is no longer in `open`, the source the move names.
+        assert_one_of(
+            "application and move",
+            i,
+            (outcome(&a), outcome(&b)),
+            &[("ok", "ok"), ("ok", "VALIDATION_FAILED")],
+        );
+        tally.add(outcome(&a), outcome(&b));
+        assert_eq!(world.tags_of(wiid).await, [first], "#{i}");
+        assert_one_of_each_name(&world, &direct, "application and move", i).await;
+    }
+    tally.report("two_tags_of_one_name", counts.finish());
+    direct.close().await;
+    world.server.stop().await;
+}
+
+/// How [`tag_against_rename`] puts the tag on the Work Item.
+#[derive(Debug, Clone, Copy)]
+enum Applies {
+    Application,
+    BulkEdit,
+    CardMove,
+}
+
+/// FR-TAG-019, FR-TAG-018: a tag of a name applied to a Work Item while another of its tags is
+/// renamed into that name. The rename came first and the application removed the renamed tag, or
+/// the application came first and the rename is refused with the Work Item; never both tags.
+/// The new name has one tag, the one applied, so the rename inserts beside it.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one race, its three ways to apply the tag and its outcomes, read top to bottom"
+)]
+async fn tag_against_rename(way: Applies) {
+    let world = World::start().await;
+    let direct = Direct::open(&world.server).await;
+    let services = world.server.services();
+    let owner = &world.owner_caller;
+    let applied = world.scoped("prio", "m").await;
+    let board = world.board("flow", &[applied]).await;
+    let open = column(&board, BoardColumnKind::Open);
+    let to = column(&board, BoardColumnKind::Tag(TagId::new(applied)));
+    let counts = Counts::start();
+    let mut tally = Tally::default();
+    for i in 0..N {
+        // Before and after the tag applied in the index, and without a value.
+        let value = match i % 3 {
+            0 => None,
+            1 => Some(format!("a{i}")),
+            _ => Some(format!("z{i}")),
+        };
+        let renamed = world.tag_of(&format!("other{i}"), value.as_deref()).await;
+        let wiid = world.task(&format!("rename{i}")).await;
+        services
+            .work_items()
+            .apply_tag(owner, P, wiid, renamed)
+            .await
+            .expect("apply the tag to rename");
+        let patch = TagPatch {
+            name: Some("prio".to_owned()),
+            ..TagPatch::default()
+        };
+        let bulk = BulkEditInput {
+            wiids: vec![wiid],
+            add_tags: vec![applied],
+            ..BulkEditInput::default()
+        };
+        let mv = CardMoveInput {
+            wiid: Some(wiid),
+            from: Some(open),
+            to: Some(to),
+            ..CardMoveInput::default()
+        };
+        let apply = async {
+            match way {
+                Applies::Application => services
+                    .work_items()
+                    .apply_tag(owner, P, wiid, applied)
+                    .await
+                    .map(|_| ()),
+                Applies::BulkEdit => services
+                    .work_items()
+                    .bulk_update_work_items(owner, P, &bulk)
+                    .await
+                    .and_then(|mut result| match result.refused.pop() {
+                        Some(refused) => Err(refused.error),
+                        None => Ok(()),
+                    }),
+                Applies::CardMove => services
+                    .boards()
+                    .move_card(owner, P, board.id.get(), &mv)
+                    .await
+                    .map(|_| ()),
+            }
+        };
+        let (a, b) = race(
+            i,
+            apply,
+            services.tags().update_tag(owner, P, renamed, &patch),
+        )
+        .await;
+        assert_no_failure("application", &a);
+        assert_no_failure("rename", &b);
+        let pair = (outcome(&a), outcome(&b));
+        assert_one_of(
+            "application and rename",
+            i,
+            pair,
+            &[("ok", "ok"), ("ok", "TAG_NAME_CONFLICT")],
+        );
+        tally.add(pair.0, pair.1);
+        let held = world.tags_of(wiid).await;
+        match &b {
+            // The rename came first: its tag was replaced.
+            Ok(_) => assert_eq!(held, [applied], "#{i}"),
+            Err(error) => {
+                assert_eq!(held, [applied, renamed], "#{i}");
+                assert_eq!(
+                    error.extension(),
+                    Some(&ErrorExtension::ConflictingItems(vec![wiid])),
+                    "#{i}"
+                );
+            }
+        }
+        assert_one_of_each_name(&world, &direct, "application and rename", i).await;
+        // Out of the way of the next repetition, whose name has only the tag applied.
+        services
+            .tags()
+            .delete_tag(owner, P, renamed)
+            .await
+            .expect("delete the renamed tag");
+    }
+    tally.report(&format!("tag_against_rename {way:?}"), counts.finish());
+    direct.close().await;
+    world.server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tag_application_vs_rename_into_its_name_race() {
+    Box::pin(tag_against_rename(Applies::Application)).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn bulk_edit_vs_rename_into_the_name_of_its_tag_race() {
+    Box::pin(tag_against_rename(Applies::BulkEdit)).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn card_move_vs_rename_into_the_name_of_its_column_race() {
+    Box::pin(tag_against_rename(Applies::CardMove)).await;
+}
+
+/// FR-TAG-019: a tag applied while that same tag is renamed into the name of a tag the Work Item
+/// has. The application came first and the rename is refused, or the rename came first and the
+/// application replaced the tag of the new name, which it knew only once the rename ended.
+#[tokio::test(flavor = "multi_thread")]
+async fn tag_application_vs_its_own_rename_race() {
+    let world = World::start().await;
+    let direct = Direct::open(&world.server).await;
+    let services = world.server.services();
+    let owner = &world.owner_caller;
+    let held = world.scoped("prio", "m").await;
+    let counts = Counts::start();
+    let mut tally = Tally::default();
+    for i in 0..N {
+        let renamed = world.scoped(&format!("own{i}"), &format!("v{i}")).await;
+        let wiid = world.task(&format!("own{i}")).await;
+        services
+            .work_items()
+            .apply_tag(owner, P, wiid, held)
+            .await
+            .expect("apply the tag it has");
+        let patch = TagPatch {
+            name: Some("prio".to_owned()),
+            ..TagPatch::default()
+        };
+        let (a, b) = race(
+            i,
+            services.work_items().apply_tag(owner, P, wiid, renamed),
+            services.tags().update_tag(owner, P, renamed, &patch),
+        )
+        .await;
+        assert_no_failure("application", &a);
+        assert_no_failure("rename", &b);
+        let pair = (outcome(&a), outcome(&b));
+        assert_one_of(
+            "application and its rename",
+            i,
+            pair,
+            &[("ok", "ok"), ("ok", "TAG_NAME_CONFLICT")],
+        );
+        tally.add(pair.0, pair.1);
+        let expected = if b.is_ok() {
+            vec![renamed]
+        } else {
+            vec![held, renamed]
+        };
+        assert_eq!(world.tags_of(wiid).await, expected, "#{i}");
+        assert_one_of_each_name(&world, &direct, "application and its rename", i).await;
+    }
+    tally.report("tag_against_its_rename", counts.finish());
+    direct.close().await;
+    world.server.stop().await;
+}
+
+/// FR-TAG-019: two tags of one Work Item renamed at once into one name that no tag has: one
+/// rename succeeds and the other is refused. Both insert the name before they read it, so they
+/// can deadlock, which L4 resolves.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_renames_into_one_new_name_race() {
+    let world = World::start().await;
+    let direct = Direct::open(&world.server).await;
+    let services = world.server.services();
+    let owner = &world.owner_caller;
+    let counts = Counts::start();
+    let mut tally = Tally::default();
+    for i in 0..N {
+        let one = world.scoped(&format!("one{i}"), "a").await;
+        let two = world.scoped(&format!("two{i}"), "b").await;
+        let wiid = world.task(&format!("both{i}")).await;
+        for tag in [one, two] {
+            services
+                .work_items()
+                .apply_tag(owner, P, wiid, tag)
+                .await
+                .expect("apply");
+        }
+        let patch = TagPatch {
+            name: Some(format!("new{i}")),
+            ..TagPatch::default()
+        };
+        let (a, b) = race(
+            i,
+            services.tags().update_tag(owner, P, one, &patch),
+            services.tags().update_tag(owner, P, two, &patch),
+        )
+        .await;
+        assert_no_failure("first rename", &a);
+        assert_no_failure("second rename", &b);
+        let pair = (outcome(&a), outcome(&b));
+        assert_one_of(
+            "two renames",
+            i,
+            pair,
+            &[("ok", "TAG_NAME_CONFLICT"), ("TAG_NAME_CONFLICT", "ok")],
+        );
+        tally.add(pair.0, pair.1);
+        assert_eq!(world.tags_of(wiid).await, [one, two], "#{i}");
+        assert_one_of_each_name(&world, &direct, "two renames", i).await;
+    }
+    tally.report("two_renames_into_one_new_name", counts.finish());
+    direct.close().await;
+    world.server.stop().await;
+}
+
+/// FR-TAG-017, FR-TAG-019: a creation with two tags while one of them is renamed into the name of
+/// the other: created first, the rename is refused with it; renamed first, the creation is.
+#[tokio::test(flavor = "multi_thread")]
+async fn creation_vs_rename_into_the_name_of_its_other_tag_race() {
+    let world = World::start().await;
+    let direct = Direct::open(&world.server).await;
+    let services = world.server.services();
+    let owner = &world.owner_caller;
+    let kept = world.scoped("prio", "m").await;
+    let counts = Counts::start();
+    let mut tally = Tally::default();
+    for i in 0..N {
+        let renamed = world.scoped(&format!("new{i}"), &format!("v{i}")).await;
+        let input = NewWorkItemInput {
+            kind: Some("task".to_owned()),
+            title: Some(format!("created{i}")),
+            desc: Some("Concurrency test item.".to_owned()),
+            tags: vec![kept.into(), renamed.into()],
+            ..NewWorkItemInput::default()
+        };
+        let patch = TagPatch {
+            name: Some("prio".to_owned()),
+            ..TagPatch::default()
+        };
+        let (a, b) = race(
+            i,
+            services.work_items().create_work_item(owner, P, &input),
+            services.tags().update_tag(owner, P, renamed, &patch),
+        )
+        .await;
+        assert_no_failure("creation", &a);
+        assert_no_failure("rename", &b);
+        let pair = (outcome(&a), outcome(&b));
+        assert_one_of(
+            "creation and rename",
+            i,
+            pair,
+            &[("ok", "TAG_NAME_CONFLICT"), ("TAG_NAME_CONFLICT", "ok")],
+        );
+        tally.add(pair.0, pair.1);
+        assert_one_of_each_name(&world, &direct, "creation and rename", i).await;
+    }
+    tally.report("creation_against_rename", counts.finish());
+    direct.close().await;
+    world.server.stop().await;
+}
+
+/// FR-TAG-017, FR-TAG-019: a tag of a bulk edit renamed into the name of another one after the
+/// whole operation was checked and before a Work Item is updated, which waits for a lock held
+/// here: that Work Item is refused with both tags named, and gets neither.
+#[tokio::test(flavor = "multi_thread")]
+async fn rename_between_the_check_of_a_bulk_edit_and_its_work_item() {
+    let world = World::start().await;
+    let direct = Direct::open(&world.server).await;
+    let services = world.server.services();
+    let owner = &world.owner_caller;
+    let kept = world.scoped("prio", "m").await;
+    let renamed = world.scoped("other", "v").await;
+    let wiid = world.task("waits").await;
+    let since = world.log_len().await;
+    let mut held = direct.begin().await;
+    WorkItemRepository::new(direct.pool())
+        .get_locked(
+            &mut held,
+            &World::project(),
+            &WorkItemId::new(wiid).expect("an id"),
+            LockMode::Exclusive,
+        )
+        .await
+        .expect("lock the Work Item");
+    let bulk = BulkEditInput {
+        wiids: vec![wiid],
+        add_tags: vec![kept, renamed],
+        ..BulkEditInput::default()
+    };
+    let patch = TagPatch {
+        name: Some("prio".to_owned()),
+        ..TagPatch::default()
+    };
+    let (result, ()) = tokio::join!(
+        Box::pin(
+            services
+                .work_items()
+                .bulk_update_work_items(owner, P, &bulk)
+        ),
+        async {
+            // The bulk edit has checked the names and waits for the Work Item.
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            services
+                .tags()
+                .update_tag(owner, P, renamed, &patch)
+                .await
+                .expect("no Work Item has the tags");
+            direct.rollback(held).await;
+        }
+    );
+    let result = result.expect("the operation itself is accepted");
+    assert_eq!(result.updated, []);
+    assert_eq!(result.refused.len(), 1);
+    let error = &result.refused[0].error;
+    assert_eq!(
+        (error.code().as_str(), error.requirement()),
+        ("TAG_NAME_CONFLICT", Some("FR-TAG-017"))
+    );
+    assert_eq!(
+        error.extension(),
+        Some(&ErrorExtension::ConflictingTags(vec![
+            "prio::m".to_owned(),
+            "prio::v".to_owned()
+        ]))
+    );
+    assert_eq!(world.tags_of(wiid).await, Vec::<u16>::new());
+    assert_eq!(world.log_len().await, since + 1, "the rename alone");
     direct.close().await;
     world.server.stop().await;
 }

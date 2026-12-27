@@ -28,7 +28,7 @@ use super::activity::{ACTIVITY, ACTIVITY_ORDER, ACTIVITY_PAGE, Activity, Activit
 use super::filter_bar::FilterBar;
 use super::filters;
 use super::layout::PageCaller;
-use super::messages::error_message;
+use super::messages::{SAME_NAME, error_message};
 use super::pagination::{ListAddress, ListAt, ListOrder, PageAddress, PageBlock, Separator};
 use super::urls::{ProjectUrl, project_url};
 use crate::error::status_of;
@@ -1037,6 +1037,8 @@ pub struct RefusalNames<'a> {
     pub label: &'static str,
     /// The Work Items that are the reason.
     pub items: &'a [u32],
+    /// The tags to apply that have the same name (FR-TAG-017), by their written form.
+    pub tags: &'a [String],
     /// The closed Sprint of the Work Item.
     pub sprint: Option<u32>,
     /// The released Release of the Work Item.
@@ -1057,6 +1059,11 @@ impl<'a> RefusalNames<'a> {
             Some(ErrorExtension::BlockingIssues(ids)) => items("Open Issues", ids),
             Some(ErrorExtension::ClosedItems(ids)) => items("Closed Work Items", ids),
             Some(ErrorExtension::Parent(id)) => items("Parent", std::slice::from_ref(id)),
+            Some(ErrorExtension::ConflictingTags(tags)) => Self {
+                label: SAME_NAME,
+                tags,
+                ..Self::default()
+            },
             Some(ErrorExtension::ClosedSprint(id)) => Self {
                 sprint: *id,
                 ..Self::default()

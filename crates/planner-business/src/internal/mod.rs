@@ -22,5 +22,6 @@ pub mod refusal;
 pub mod repositories;
 pub mod rows;
 pub mod secrets;
+pub mod tag_names;
 pub mod tx_runner;
 pub mod unit;
