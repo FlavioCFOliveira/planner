@@ -14,11 +14,12 @@ mod support;
 use std::time::Duration;
 
 use planner_business_contracts::dto::{
-    BoardBase, BoardPatch, BoardReadInput, CardMoveInput, CardPageInput, ColumnOrderInput,
-    ColumnPatch, ColumnPlaceInput, CommentPatch, FilterInput, GanttFilterInput, NewBoardInput,
-    NewColumnInput, NewCommentInput, NewReleaseInput, NewSprintInput, NewTagInput,
-    NewWorkItemInput, PageInput, PlanningItem, PlanningItems, PlanningTarget, ReleaseInput,
-    ReleasePatch, SprintPatch, TagPatch, WorkItemListInput, WorkItemPatch,
+    ActivityInput, ActivityItem, ActivityShow, BoardBase, BoardPatch, BoardReadInput,
+    CardMoveInput, CardPageInput, ColumnOrderInput, ColumnPatch, ColumnPlaceInput, CommentPatch,
+    FilterInput, GanttFilterInput, NewBoardInput, NewColumnInput, NewCommentInput, NewReleaseInput,
+    NewSprintInput, NewTagInput, NewWorkItemInput, PageInput, PlanningItem, PlanningItems,
+    PlanningTarget, ReleaseInput, ReleasePatch, SprintPatch, TagPatch, WorkItemListInput,
+    WorkItemPatch,
 };
 use planner_business_contracts::error::{Code, FieldCode};
 use planner_business_contracts::services::access::IAccessService as _;
@@ -734,6 +735,754 @@ async fn fr_kbn_073_work_item_panel_rights_and_unknown_item() {
     }
 }
 
+/// The input of the list under `filter`, `limit` rows from `offset`.
+fn rows_input(filter: &[(&str, &str)], limit: &str, offset: &str) -> WorkItemListInput {
+    WorkItemListInput {
+        filter: FilterInput {
+            pairs: filter
+                .iter()
+                .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+                .collect(),
+        },
+        page: PageInput {
+            limit: Some(limit.to_owned()),
+            offset: Some(offset.to_owned()),
+            order: None,
+        },
+    }
+}
+
+/// The ids, `total`, `open` and `closed` of the rows of `input`, read by the viewer.
+async fn rows_of(p: &Proj, input: &WorkItemListInput) -> (Vec<u32>, u32, u32, u32) {
+    let view =
+        p.w.work_items_unit()
+            .list_work_item_rows(&p.viewer_c(), p.name, input)
+            .await
+            .expect("rows");
+    let ids = view.page.items.iter().map(|r| r.item.id.get()).collect();
+    (ids, view.page.total, view.open, view.closed)
+}
+
+/// A row carries the assignee and whether they have a photo, every tag, the Sprint by name,
+/// `overdue` and the open blockers only; the row read alone is the row of the list.
+#[tokio::test]
+async fn fr_view_049_work_item_row_contents() {
+    let p = Proj::new().await;
+    let wi = p.w.work_items_unit();
+    let mut owner = p.w.get_user(p.owner).await;
+    owner.photo = Some(PhotoKey::new([1; 16]));
+    planner_data::capabilities::IUpdateRepository::update(&p.w.users, None, &CentralScope, &owner)
+        .await
+        .expect("photo");
+    let sprint = p.sprint("S2", "2026-06-01", "2026-06-14").await;
+    let area = p.tag("area", Some("ui")).await;
+    let label = p.tag("label", None).await;
+    // The clock is at 2026-06-15: a planned end the day before is overdue.
+    let full = p
+        .wi_with("task", "Full", |i| {
+            i.sprint = Some(sprint);
+            i.assignee = Some(p.owner.get());
+            i.planend = Some("2026-06-14".to_owned());
+            i.tags = vec![u32::from(area), u32::from(label)];
+        })
+        .await;
+    let closed = p
+        .wi_with("task", "Closed", |i| {
+            i.assignee = Some(p.member.get());
+            i.planend = Some("2026-06-14".to_owned());
+        })
+        .await;
+    p.close(closed).await;
+    let today = p
+        .wi_with("task", "Today", |i| {
+            i.planend = Some("2026-06-15".to_owned());
+        })
+        .await;
+    let mut issues = Vec::new();
+    for title in ["I1", "I2", "I3"] {
+        let issue = p.wi("issue", title).await;
+        p.block(issue, full).await;
+        issues.push(issue);
+    }
+    p.close(issues[2]).await;
+
+    let view = wi
+        .list_work_item_rows(&p.viewer_c(), p.name, &WorkItemListInput::default())
+        .await
+        .expect("rows");
+    let row = |id: u32| {
+        view.page
+            .items
+            .iter()
+            .find(|r| r.item.id.get() == id)
+            .expect("row")
+    };
+    let shown = row(full);
+    assert_eq!(shown.item.title.as_str(), "Full");
+    assert_eq!(shown.assignee.as_ref().map(|u| u.id), Some(p.owner));
+    assert!(shown.assignee_has_photo);
+    let mut tags: Vec<u16> = shown.tags.iter().map(|t| t.id.get()).collect();
+    tags.sort_unstable();
+    assert_eq!(tags, [area, label]);
+    let named = shown.sprint.as_ref().expect("sprint");
+    assert_eq!((named.id.get(), named.name.as_str()), (sprint, "S2"));
+    assert!(shown.overdue, "the day after planend, open");
+    assert_eq!(shown.open_blockers, 2, "the closed Issue does not count");
+
+    let shown = row(closed);
+    assert_eq!(shown.assignee.as_ref().map(|u| u.id), Some(p.member));
+    assert!(!shown.assignee_has_photo, "an assignee without a photo");
+    assert!(!shown.overdue, "closed");
+
+    let shown = row(today);
+    assert_eq!(shown.assignee, None);
+    assert!(!shown.assignee_has_photo);
+    assert_empty(&shown.tags);
+    assert_eq!(shown.sprint, None);
+    assert!(!shown.overdue, "planend today");
+    assert_eq!(shown.open_blockers, 0);
+
+    for listed in &view.page.items {
+        let alone = wi
+            .work_item_row(&p.viewer_c(), p.name, listed.item.id.get())
+            .await
+            .expect("row");
+        assert_eq!(&alone, listed);
+    }
+}
+
+/// `open` and `closed` are those of the filter without its `state` token, whatever state is
+/// applied; the page and the filter as applied keep the token.
+#[tokio::test]
+async fn fr_view_049_state_counts_ignore_the_state_token() {
+    let p = Proj::new().await;
+    let mut tasks = Vec::new();
+    for title in ["T1", "T2", "T3"] {
+        tasks.push(p.wi("task", title).await);
+    }
+    let spike = p.wi("spike", "S").await;
+    let epic = p.wi("epic", "E").await;
+    p.close(tasks[0]).await;
+    p.close(spike).await;
+
+    // No token: 3 open, 2 closed.
+    assert_eq!(
+        rows_of(&p, &rows_input(&[], "50", "0")).await,
+        (vec![tasks[0], tasks[1], tasks[2], spike, epic], 5, 3, 2)
+    );
+    assert_eq!(
+        rows_of(&p, &rows_input(&[("state", "open")], "50", "0")).await,
+        (vec![tasks[1], tasks[2], epic], 3, 3, 2)
+    );
+    assert_eq!(
+        rows_of(&p, &rows_input(&[("state", "closed")], "50", "0")).await,
+        (vec![tasks[0], spike], 2, 3, 2)
+    );
+    // With another token, the counts are under that token.
+    assert_eq!(
+        rows_of(&p, &rows_input(&[("kind", "task")], "50", "0")).await,
+        (tasks.clone(), 3, 2, 1)
+    );
+    for (state, ids) in [
+        ("open", vec![tasks[1], tasks[2]]),
+        ("closed", vec![tasks[0]]),
+    ] {
+        let total = u32::try_from(ids.len()).expect("total");
+        assert_eq!(
+            rows_of(
+                &p,
+                &rows_input(&[("kind", "task"), ("state", state)], "50", "0")
+            )
+            .await,
+            (ids, total, 2, 1),
+            "{state}"
+        );
+    }
+    // A state with no Work Item: an empty page, the other state still counted.
+    assert_eq!(
+        rows_of(
+            &p,
+            &rows_input(&[("kind", "epic"), ("state", "closed")], "50", "0")
+        )
+        .await,
+        (Vec::new(), 0, 1, 0)
+    );
+    let view =
+        p.w.work_items_unit()
+            .list_work_item_rows(
+                &p.viewer_c(),
+                p.name,
+                &rows_input(&[("kind", "task"), ("state", "open")], "50", "0"),
+            )
+            .await
+            .expect("rows");
+    let fields: Vec<&str> = view
+        .filter
+        .tokens
+        .iter()
+        .map(|t| t.field.as_str())
+        .collect();
+    assert_eq!(fields, ["kind", "state"]);
+}
+
+/// The page is that of the list, in its order; a page beyond the end is empty and keeps its
+/// total and the counts (FR-PLT-033).
+#[tokio::test]
+async fn fr_view_049_rows_pages_order_and_beyond_the_end() {
+    let p = Proj::new().await;
+    let mut ids = Vec::new();
+    for title in ["T1", "T2", "T3"] {
+        ids.push(p.wi("task", title).await);
+    }
+    p.close(ids[2]).await;
+    assert_eq!(
+        rows_of(&p, &rows_input(&[], "2", "2")).await,
+        (vec![ids[2]], 3, 2, 1)
+    );
+    assert_eq!(
+        rows_of(&p, &rows_input(&[], "2", "4")).await,
+        (Vec::new(), 3, 2, 1)
+    );
+    assert_eq!(
+        rows_of(&p, &rows_input(&[("state", "open")], "2", "4")).await,
+        (Vec::new(), 2, 2, 1)
+    );
+    let mut newest = rows_input(&[], "2", "0");
+    newest.page.order = Some("desc".to_owned());
+    assert_eq!(rows_of(&p, &newest).await, (vec![ids[2], ids[1]], 3, 2, 1));
+}
+
+/// The refusals are those of the list and of the item: a user without a role, before the
+/// filter is looked at; an invalid page or filter; an id that names no Work Item.
+#[tokio::test]
+async fn fr_view_049_rows_refusals() {
+    let p = Proj::new().await;
+    let wi = p.w.work_items_unit();
+    let task = p.wi("task", "T").await;
+    assert_role_refusal(
+        wi.list_work_item_rows(
+            &p.outsider_c(),
+            p.name,
+            &rows_input(&[("colour", "x")], "50", "0"),
+        )
+        .await,
+        None,
+        Role::Viewer,
+    );
+    assert_role_refusal(
+        wi.work_item_row(&p.outsider_c(), p.name, task).await,
+        None,
+        Role::Viewer,
+    );
+    for refused in [
+        rows_input(&[("colour", "x")], "50", "0"),
+        rows_input(&[("state", "done")], "50", "0"),
+        rows_input(&[], "0", "0"),
+    ] {
+        let rows = wi
+            .list_work_item_rows(&p.member_c(), p.name, &refused)
+            .await
+            .expect_err("refused");
+        let list = wi
+            .list_work_items(&p.member_c(), p.name, &refused)
+            .await
+            .expect_err("refused");
+        assert_eq!(rows.code(), list.code());
+        assert_eq!(rows.errors(), list.errors());
+    }
+    assert_rule(
+        wi.list_work_item_rows(
+            &p.member_c(),
+            p.name,
+            &rows_input(&[("sprint", "99")], "50", "0"),
+        )
+        .await,
+        Code::NotFound,
+        "FR-VIEW-045",
+    );
+    // 16 777 216 is beyond the id range of `work_items`.
+    for unknown in [999, 16_777_216] {
+        assert_code(
+            wi.work_item_row(&p.member_c(), p.name, unknown).await,
+            Code::NotFound,
+        );
+    }
+}
+
+impl Proj {
+    /// Gives `user` a photo.
+    async fn photo(&self, user: planner_domain::ids::UserId) {
+        let mut row = self.w.get_user(user).await;
+        row.photo = Some(PhotoKey::new([1; 16]));
+        planner_data::capabilities::IUpdateRepository::update(
+            &self.w.users,
+            None,
+            &CentralScope,
+            &row,
+        )
+        .await
+        .expect("photo");
+    }
+
+    /// A comment of the member on `wi`; its id.
+    async fn comment(&self, wi: u32, text: &str) -> u32 {
+        self.w
+            .comments_unit()
+            .create_comment(
+                &self.member_c(),
+                self.name,
+                wi,
+                &NewCommentInput {
+                    kind: Some("NOTE".into()),
+                    text: Some(text.to_owned()),
+                },
+            )
+            .await
+            .expect("comment")
+            .comment
+            .id
+            .get()
+    }
+
+    async fn patch(&self, wi: u32, patch: WorkItemPatch) {
+        self.w
+            .work_items_unit()
+            .update_work_item(&self.member_c(), self.name, wi, &patch)
+            .await
+            .expect("update");
+    }
+
+    /// The activity of `wi` as the member reads it.
+    async fn activity(
+        &self,
+        wi: u32,
+        input: &ActivityInput,
+    ) -> planner_business_contracts::dto::WorkItemActivityView {
+        self.w
+            .work_items_unit()
+            .work_item_activity(&self.member_c(), self.name, wi, input)
+            .await
+            .expect("activity")
+    }
+}
+
+fn activity_input(show: ActivityShow, limit: &str, offset: &str, order: &str) -> ActivityInput {
+    ActivityInput {
+        show,
+        page: PageInput {
+            limit: Some(limit.to_owned()),
+            offset: Some(offset.to_owned()),
+            order: Some(order.to_owned()),
+        },
+    }
+}
+
+/// Each item as `c<comment id>`, `create` or the names of the changed fields.
+fn labels(view: &planner_business_contracts::dto::WorkItemActivityView) -> Vec<String> {
+    view.page
+        .items
+        .iter()
+        .map(|item| match item {
+            ActivityItem::Comment(c) => format!("c{}", c.comment.id.get()),
+            ActivityItem::Change(c) => c.entry.changes().map_or_else(
+                || c.entry.action().as_db_str().to_owned(),
+                |changes| {
+                    let fields: Vec<&str> = changes
+                        .iter()
+                        .map(planner_domain::entities::AuditChange::field)
+                        .collect();
+                    fields.join("+")
+                },
+            ),
+        })
+        .collect()
+}
+
+/// The comments and the entries of the Work Item, merged by second, an entry before a comment of
+/// the same second; `show` selects, the counts do not change; pages and their end.
+#[tokio::test]
+async fn fr_cmt_002_fr_aud_010_work_item_activity_order_show_and_pages() {
+    let p = Proj::new().await;
+    let task = p.wi("task", "Task").await;
+    // The same second as the creation: after it.
+    let c1 = p.comment(task, "first").await;
+    p.w.clock.advance(Duration::from_secs(1));
+    let c2 = p.comment(task, "second").await;
+    p.w.clock.advance(Duration::from_millis(400));
+    p.patch(
+        task,
+        WorkItemPatch {
+            title: Some("Task 2".into()),
+            ..Default::default()
+        },
+    )
+    .await;
+    // The edit of a comment is not an entry of the Work Item; nor is another item's activity.
+    p.w.comments_unit()
+        .update_comment(
+            &p.member_c(),
+            p.name,
+            c1,
+            &CommentPatch {
+                text: Some("edited".into()),
+            },
+        )
+        .await
+        .expect("edit");
+    let other = p.wi("task", "Other").await;
+    p.comment(other, "other").await;
+
+    let (c1, c2) = (format!("c{c1}"), format!("c{c2}"));
+    let all = ["create", &c1, "title", &c2];
+    let view = p.activity(task, &ActivityInput::default()).await;
+    assert_eq!(labels(&view), all, "everything, oldest first by default");
+    assert_eq!((view.page.limit, view.page.offset), (50, 0));
+    assert_eq!((view.page.total, view.comments, view.changes), (4, 2, 2));
+    for (show, expected) in [
+        (ActivityShow::All, all.to_vec()),
+        (ActivityShow::Comments, vec![c1.as_str(), c2.as_str()]),
+        (ActivityShow::History, vec!["create", "title"]),
+    ] {
+        let total = u32::try_from(expected.len()).expect("total");
+        let asc = p
+            .activity(task, &activity_input(show, "50", "0", "asc"))
+            .await;
+        assert_eq!(labels(&asc), expected, "{show:?}");
+        let mut desc = p
+            .activity(task, &activity_input(show, "50", "0", "desc"))
+            .await;
+        assert_eq!(desc.names, asc.names, "names do not follow the order");
+        desc.page.items.reverse();
+        assert_eq!(desc.page.items, asc.page.items, "{show:?}");
+        let second = p
+            .activity(task, &activity_input(show, "1", "1", "asc"))
+            .await;
+        assert_eq!(labels(&second), expected[1..2]);
+        let beyond = p
+            .activity(task, &activity_input(show, "2", "9", "asc"))
+            .await;
+        assert_empty(&beyond.page.items);
+        for view in [&asc, &desc, &second, &beyond] {
+            assert_eq!(
+                (view.page.total, view.comments, view.changes),
+                (total, 2, 2)
+            );
+        }
+        assert_eq!(
+            beyond.names,
+            planner_business_contracts::dto::ActivityNames::default()
+        );
+    }
+}
+
+/// The names of what the entries of the page refer to, before and after each change, with the
+/// photo flags; a tag, Sprint, Release, Work Item or board deleted since is absent, its id still
+/// in the entry (FR-AUD-018, FR-AUD-021, FR-IDN-006).
+#[tokio::test]
+async fn fr_aud_018_work_item_activity_names_what_still_exists() {
+    let p = Proj::new().await;
+    let wi = p.w.work_items_unit();
+    p.photo(p.owner).await;
+    let (kept_sprint, gone_sprint) = (
+        p.sprint("Kept", "2026-06-01", "2026-06-14").await,
+        p.sprint("Gone", "2026-07-01", "2026-07-14").await,
+    );
+    let (kept_release, gone_release) = (p.release("R1", None).await, p.release("R2", None).await);
+    let (kept_tag, gone_tag) = (p.tag("area", Some("ui")).await, p.tag("old", None).await);
+    let (kept_parent, gone_parent) = (
+        p.wi("userstory", "Parent").await,
+        p.wi("userstory", "Gone").await,
+    );
+    let issue = p.wi("issue", "Blocker").await;
+    let task = p.wi("task", "Task").await;
+    // Exists, but nothing refers to it.
+    p.wi("task", "Unrelated").await;
+    p.sprint("Unrelated", "2026-08-01", "2026-08-14").await;
+
+    for (sprint, release, parent, assignee) in [
+        (gone_sprint, gone_release, gone_parent, p.owner),
+        (kept_sprint, kept_release, kept_parent, p.member),
+    ] {
+        p.patch(
+            task,
+            WorkItemPatch {
+                sprint: Some(Some(sprint)),
+                release: Some(Some(release)),
+                parent: Some(Some(parent)),
+                assignee: Some(Some(assignee.get())),
+                ..Default::default()
+            },
+        )
+        .await;
+    }
+    p.apply(task, gone_tag).await;
+    p.apply(task, kept_tag).await;
+    p.block(issue, task).await;
+    // A card moved from the tag column to `open` records the columns (FR-AUD-021).
+    let board = p.board("Main", vec![kept_tag]).await;
+    let source = col(
+        &board,
+        BoardColumnKind::Tag(planner_domain::ids::TagId::new(kept_tag)),
+    );
+    let target = col(&board, BoardColumnKind::Open);
+    p.w.boards_unit()
+        .move_card(
+            &p.member_c(),
+            p.name,
+            board.id.get(),
+            &CardMoveInput {
+                wiid: Some(task),
+                from: Some(source.get()),
+                to: Some(target.get()),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("move");
+    p.w.sprints_unit()
+        .delete_sprint(&p.member_c(), p.name, gone_sprint)
+        .await
+        .expect("delete sprint");
+    p.w.releases_unit()
+        .delete_release(&p.member_c(), p.name, gone_release)
+        .await
+        .expect("delete release");
+    p.w.tags_unit()
+        .delete_tag(&p.member_c(), p.name, gone_tag)
+        .await
+        .expect("delete tag");
+    wi.delete_work_item(&p.member_c(), p.name, gone_parent)
+        .await
+        .expect("delete parent");
+
+    let input = activity_input(ActivityShow::History, "50", "0", "asc");
+    let view = p.activity(task, &input).await;
+    let names = &view.names;
+    let users: Vec<_> = names.users.iter().map(|u| u.id).collect();
+    assert_eq!(users, [p.owner, p.member], "actors and assignees, once");
+    assert_eq!(names.with_photo, [p.owner]);
+    let sprints: Vec<_> = names
+        .sprints
+        .iter()
+        .map(|s| (s.id.get(), s.name.as_str()))
+        .collect();
+    assert_eq!(sprints, [(kept_sprint, "Kept")]);
+    let releases: Vec<_> = names
+        .releases
+        .iter()
+        .map(|r| (r.id.get(), r.name.as_str()))
+        .collect();
+    assert_eq!(releases, [(kept_release, "R1")]);
+    let tags: Vec<_> = names.tags.iter().map(|t| t.id.get()).collect();
+    assert_eq!(tags, [kept_tag]);
+    let items: Vec<_> = names
+        .work_items
+        .iter()
+        .map(|w| (w.id.get(), w.title.as_str()))
+        .collect();
+    assert_eq!(items, [(kept_parent, "Parent"), (issue, "Blocker")]);
+    let boards: Vec<_> = names
+        .boards
+        .iter()
+        .map(|b| (b.id, b.name.as_str()))
+        .collect();
+    assert_eq!(boards, [(board.id, "Main")]);
+    let mut columns: Vec<_> = names
+        .columns
+        .iter()
+        .map(|c| (c.id, c.kind, c.tag.as_ref().map(|t| t.id.get())))
+        .collect();
+    columns.sort_by_key(|c| c.0);
+    let mut expected = vec![
+        (
+            source,
+            BoardColumnKind::Tag(planner_domain::ids::TagId::new(kept_tag)),
+            Some(kept_tag),
+        ),
+        (target, BoardColumnKind::Open, None),
+    ];
+    expected.sort_by_key(|c| c.0);
+    assert_eq!(columns, expected);
+    // The entry still names the deleted Sprint by its id.
+    let changes: Vec<_> = view
+        .page
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            ActivityItem::Change(c) => c.entry.changes(),
+            ActivityItem::Comment(_) => None,
+        })
+        .flatten()
+        .collect();
+    assert!(
+        changes.contains(&&planner_domain::entities::AuditChange::values(
+            "sprint",
+            planner_domain::entities::AuditValue::Id(u32::from(gone_sprint)),
+            planner_domain::entities::AuditValue::Id(u32::from(kept_sprint)),
+        ))
+    );
+
+    // A page of comments names their authors only.
+    p.comment(task, "note").await;
+    let view = p
+        .activity(
+            task,
+            &activity_input(ActivityShow::Comments, "50", "0", "asc"),
+        )
+        .await;
+    let users: Vec<_> = view.names.users.iter().map(|u| u.id).collect();
+    assert_eq!(users, [p.member]);
+    assert_empty(&view.names.with_photo);
+    assert_empty(&view.names.sprints);
+    assert_empty(&view.names.columns);
+}
+
+/// A comment of the activity carries the rights of the reader; the refusals are those of the
+/// item and of the page.
+#[tokio::test]
+async fn fr_cmt_010_work_item_activity_rights_and_refusals() {
+    let p = Proj::new().await;
+    let wi = p.w.work_items_unit();
+    let task = p.wi("task", "Task").await;
+    p.comment(task, "note").await;
+    let comments = activity_input(ActivityShow::Comments, "50", "0", "asc");
+    for (caller, allowed) in [
+        (p.member_c(), true),
+        (p.owner_c(), true),
+        (p.viewer_c(), false),
+    ] {
+        let view = wi
+            .work_item_activity(&caller, p.name, task, &comments)
+            .await
+            .expect("activity");
+        let [ActivityItem::Comment(comment)] = view.page.items.as_slice() else {
+            panic!("one comment");
+        };
+        assert_eq!((comment.can_edit, comment.can_delete), (allowed, allowed));
+        assert_eq!(comment.author.id, p.member);
+    }
+    let input = ActivityInput::default();
+    assert_role_refusal(
+        wi.work_item_activity(&p.outsider_c(), p.name, task, &input)
+            .await,
+        None,
+        Role::Viewer,
+    );
+    // 16 777 216 is beyond the id range of `work_items`.
+    for unknown in [999, 16_777_216] {
+        assert_code(
+            wi.work_item_activity(&p.member_c(), p.name, unknown, &input)
+                .await,
+            Code::NotFound,
+        );
+    }
+    assert_code(
+        wi.work_item_activity(
+            &p.member_c(),
+            p.name,
+            task,
+            &activity_input(ActivityShow::All, "0", "0", "asc"),
+        )
+        .await,
+        Code::ValidationFailed,
+    );
+}
+
+/// The page of a Work Item: the drawer's part, the photo and `overdue` of its row, the linked
+/// Work Items with title and state, and the first and newest entries of its log.
+#[tokio::test]
+async fn fr_wi_009_fr_aud_010_work_item_page() {
+    let p = Proj::new().await;
+    let wi = p.w.work_items_unit();
+    p.photo(p.owner).await;
+    let issue = p
+        .wi_with("issue", "Issue", |i| {
+            i.assignee = Some(p.owner.get());
+            i.planend = Some("2026-06-14".to_owned());
+        })
+        .await;
+    let read = async |id| {
+        wi.work_item_page(&p.viewer_c(), p.name, id)
+            .await
+            .expect("page")
+    };
+    let page = read(issue).await;
+    assert!(page.assignee_has_photo);
+    assert!(page.overdue, "the day after planend, open");
+    assert_empty(&page.blocked_by);
+    assert_empty(&page.blocks);
+    let created = page.created.clone().expect("created");
+    assert_eq!(created.entry.action(), AuditAction::Create);
+    assert_eq!(created.user.id, p.member);
+    assert_eq!(page.updated, page.created, "nothing changed since");
+
+    let (first, second) = (p.wi("issue", "First").await, p.wi("issue", "Second").await);
+    let task = p.wi("task", "Blocked").await;
+    p.block(second, issue).await;
+    p.block(first, issue).await;
+    p.block(issue, task).await;
+    p.close(first).await;
+    p.w.clock.advance(Duration::from_secs(60));
+    wi.update_work_item(
+        &p.owner_c(),
+        p.name,
+        issue,
+        &WorkItemPatch {
+            planend: Some(Some("2026-06-15".to_owned())),
+            assignee: Some(None),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("update");
+    // A comment does not change the Work Item.
+    p.w.clock.advance(Duration::from_secs(60));
+    p.comment(issue, "note").await;
+
+    let page = read(issue).await;
+    assert_eq!(
+        page.panel,
+        wi.work_item_panel(&p.viewer_c(), p.name, issue)
+            .await
+            .expect("panel")
+    );
+    assert!(!page.assignee_has_photo, "no assignee");
+    assert!(!page.overdue, "planend today");
+    let shown = |rows: &[planner_business_contracts::dto::WorkItemRowView]| -> Vec<_> {
+        rows.iter()
+            .map(|r| {
+                let closed = r.item.closeddt().is_some();
+                (r.item.id.get(), r.item.title.as_str().to_owned(), closed)
+            })
+            .collect()
+    };
+    assert_eq!(
+        shown(&page.blocked_by),
+        [
+            (first, "First".to_owned(), true),
+            (second, "Second".to_owned(), false)
+        ]
+    );
+    assert_eq!(shown(&page.blocks), [(task, "Blocked".to_owned(), false)]);
+    assert_eq!(page.created, Some(created));
+    let updated = page.updated.expect("updated");
+    assert_eq!(updated.entry.action(), AuditAction::Modify);
+    assert_eq!(updated.user.id, p.owner);
+    assert_eq!(updated.entry.createddt(), at_ms("2026-06-15T10:01:00"));
+
+    assert_role_refusal(
+        wi.work_item_page(&p.outsider_c(), p.name, issue).await,
+        None,
+        Role::Viewer,
+    );
+    for unknown in [999, 16_777_216] {
+        assert_code(
+            wi.work_item_page(&p.member_c(), p.name, unknown).await,
+            Code::NotFound,
+        );
+    }
+}
+
 #[tokio::test]
 async fn fr_tag_006_tag_apply_remove_and_list_filters() {
     let p = Proj::new().await;
@@ -744,12 +1493,25 @@ async fn fr_tag_006_tag_apply_remove_and_list_filters() {
         .apply_tag(&p.member_c(), p.name, task, tag)
         .await
         .expect("apply");
-    assert_eq!(d.tags.len(), 1);
+    assert_eq!((d.detail.tags.len(), d.replaced.len()), (1, 0));
     assert_rule(
         wi.apply_tag(&p.member_c(), p.name, task, tag).await,
         Code::TagAlreadyApplied,
         "FR-TAG-006",
     );
+    // FR-TAG-016: another tag of the name takes its place, and back, one entry each.
+    let simple = p.tag("area", None).await;
+    for (applied, replaced) in [(simple, tag), (tag, simple)] {
+        let d = wi
+            .apply_tag(&p.member_c(), p.name, task, applied)
+            .await
+            .expect("replace");
+        let ids = |tags: &[planner_domain::entities::Tag]| -> Vec<u16> {
+            tags.iter().map(|t| t.id.get()).collect()
+        };
+        assert_eq!(ids(&d.detail.tags), [applied]);
+        assert_eq!(ids(&d.replaced), [replaced]);
+    }
     let d = wi
         .remove_tag(&p.member_c(), p.name, task, tag)
         .await

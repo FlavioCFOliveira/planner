@@ -3,8 +3,9 @@
 use super::fake_service;
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    NewWorkItemInput, WorkItemDetail, WorkItemListInput, WorkItemListView, WorkItemPanelView,
-    WorkItemPatch, WorkItemView,
+    ActivityInput, BulkEditInput, BulkEditResult, NewWorkItemInput, TagApplication,
+    WorkItemActivityView, WorkItemDetail, WorkItemListInput, WorkItemListView, WorkItemPageView,
+    WorkItemPanelView, WorkItemPatch, WorkItemRowView, WorkItemRowsView, WorkItemView,
 };
 use planner_business_contracts::error::BusinessError;
 use planner_business_contracts::services::work_items::IWorkItemService;
@@ -27,6 +28,27 @@ fake_service! {
             project: &str => String,
             id: u32 => u32,
         ) -> WorkItemPanelView;
+        fn list_work_item_rows(
+            caller: &Caller => Caller,
+            project: &str => String,
+            input: &WorkItemListInput => WorkItemListInput,
+        ) -> WorkItemRowsView;
+        fn work_item_row(
+            caller: &Caller => Caller,
+            project: &str => String,
+            id: u32 => u32,
+        ) -> WorkItemRowView;
+        fn work_item_page(
+            caller: &Caller => Caller,
+            project: &str => String,
+            id: u32 => u32,
+        ) -> WorkItemPageView;
+        fn work_item_activity(
+            caller: &Caller => Caller,
+            project: &str => String,
+            id: u32 => u32,
+            input: &ActivityInput => ActivityInput,
+        ) -> WorkItemActivityView;
         fn create_work_item(
             caller: &Caller => Caller,
             project: &str => String,
@@ -38,6 +60,11 @@ fake_service! {
             id: u32 => u32,
             patch: &WorkItemPatch => WorkItemPatch,
         ) -> WorkItemDetail;
+        fn bulk_update_work_items(
+            caller: &Caller => Caller,
+            project: &str => String,
+            input: &BulkEditInput => BulkEditInput,
+        ) -> BulkEditResult;
         fn delete_work_item(
             caller: &Caller => Caller,
             project: &str => String,
@@ -58,7 +85,7 @@ fake_service! {
             project: &str => String,
             id: u32 => u32,
             tag_id: u16 => u16,
-        ) -> WorkItemDetail;
+        ) -> TagApplication;
         fn remove_tag(
             caller: &Caller => Caller,
             project: &str => String,

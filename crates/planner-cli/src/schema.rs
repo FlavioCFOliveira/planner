@@ -828,6 +828,12 @@ const API_CODES: &[ApiCode] = &[
         "Another tag of the project has this name and value",
     ),
     api(
+        "TAG_NAME_CONFLICT",
+        409,
+        None,
+        "A Work Item has at most one tag of each name, simple or scoped, whatever the value. wi create: requirement FR-TAG-017, two tags to apply have the same name; conflicting_tags lists the written form of each; nothing is created. tag update: requirement FR-TAG-018, with the new name a Work Item would have two tags of that name; conflicting_items lists the ids of every such Work Item, open and closed, ascending; nothing changes: remove one of the two tags from each first",
+    ),
+    api(
         "KBN_DUPLICATE_COLUMN",
         409,
         Some("FR-KBN-020"),
@@ -1566,6 +1572,8 @@ const PROBLEM_EXTENSIONS: &[&str] = &[
     "user_id",
     "filter_value",
     "missing_tags",
+    "conflicting_tags",
+    "conflicting_items",
 ];
 
 /// The members an `errors[]` entry can carry besides `field`, `code` and `requirement`
@@ -1786,6 +1794,7 @@ fn local_codes() -> Vec<Value> {
 
 /// The output shapes: field name → type. `T|null` is nullable; `[T]` is an array; a
 /// capitalised type is another shape.
+#[expect(clippy::too_many_lines, reason = "one row per output shape")]
 fn shapes() -> Value {
     let mut shapes = json!({
         "User": { "id": "integer", "display": "string|null" },
@@ -1812,6 +1821,10 @@ fn shapes() -> Value {
             "tags": "[Tag]",
             "blocked_by": "[integer] (ids of the Issues blocking it)",
             "blocks": "[integer] (ids it blocks; empty unless an Issue)",
+        },
+        "TagApplication": {
+            "(WorkItemDetail)": "every member of WorkItemDetail, its tags as they stand after the operation",
+            "replaced_tags": "[Tag] (the tags removed because they have the name of the tag applied; empty without one)",
         },
         "Comment": {
             "id": "integer",
@@ -2476,6 +2489,8 @@ mod tests {
                 value: "99".into(),
             }),
             missing_tags: Some(vec![7]),
+            conflicting_tags: Some(vec!["a".into()]),
+            conflicting_items: Some(vec![7]),
         }
     }
 
@@ -2512,6 +2527,8 @@ mod tests {
         // rmp #223: a filter value of no entity (FR-VIEW-045), tag ids of no tag (FR-WI-039).
         ("filter_value", "NOT_FOUND"),
         ("missing_tags", "NOT_FOUND"),
+        ("conflicting_tags", "TAG_NAME_CONFLICT"),
+        ("conflicting_items", "TAG_NAME_CONFLICT"),
     ];
 
     /// web-api.md Errors, W16: the extension members the schema names are exactly those the

@@ -31,13 +31,14 @@
 //! | `/projects/{p}/workitems` | GET, POST | [`work_items`] |
 //! | `/projects/{p}/workitems/new` | GET | [`work_items`] |
 //! | `/projects/{p}/workitems/{id}` | GET, PATCH, DELETE | [`work_items`] |
-//! | `/projects/{p}/workitems/{id}/edit` | GET | [`work_items`] |
-//! | `/projects/{p}/workitems/{id}/assign` | GET | [`work_items`] |
 //! | `/projects/{p}/workitems/{id}/panel` | GET | [`work_items`] |
 //! | `/projects/{p}/workitems/{id}/panel/{section}` | GET | [`work_items`] |
 //! | `/projects/{p}/workitems/{id}/close` | POST | [`work_items`] |
 //! | `/projects/{p}/workitems/{id}/reopen` | POST | [`work_items`] |
 //! | `/projects/{p}/workitems/{id}/tags/{tag_id}` | PUT, DELETE | [`work_items`] |
+//! | `/projects/{p}/workitems/{id}/links/new` | GET | [`work_items`] |
+//! | `/projects/{p}/workitems/{id}/links/search` | GET | [`work_items`] |
+//! | `/projects/{p}/workitems/{id}/blocks/{blocked_id}` | PUT, DELETE | [`work_items`] |
 //! | `/projects/{p}/workitems/{id}/comments` | GET, POST | [`work_items`] |
 //! | `/projects/{p}/workitems/{id}/comments/new` | GET | [`work_items`] |
 //! | `/projects/{p}/comments/{id}` | GET, PATCH, DELETE | [`work_items`] |

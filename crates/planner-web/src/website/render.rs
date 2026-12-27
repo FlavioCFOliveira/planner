@@ -430,10 +430,10 @@ mod tests {
         let mut response = refresh();
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(header(&response, "hx-refresh"), Some("true"));
-        replace_url(&mut response, "/projects/demo/workitems/1?comments_page=2");
+        replace_url(&mut response, "/projects/demo/workitems/1?activity_page=2");
         assert_eq!(
             header(&response, "hx-replace-url"),
-            Some("/projects/demo/workitems/1?comments_page=2")
+            Some("/projects/demo/workitems/1?activity_page=2")
         );
         assert_eq!(body(response), Vec::<u8>::new());
     }

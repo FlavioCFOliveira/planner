@@ -550,6 +550,21 @@ impl IWorkItemRepository<MariaDb> for WorkItemRepository {
         ids.into_iter().map(user_id).collect()
     }
 
+    async fn list_by_ids(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        ids: &[WorkItemId],
+    ) -> Result<Vec<WorkItem>, DataError> {
+        let select = format!(
+            "SELECT {COLUMNS} FROM {}.`work_items` AS w",
+            project_database(project)
+        );
+        let ids = ids.iter().map(|id| id.get()).collect();
+        let rows: Vec<base::Row> = mapping::rows_by_ids(tx, &self.pool, &select, ids).await?;
+        rows.iter().map(entity).collect()
+    }
+
     async fn clear_parent_of_children(
         &self,
         tx: Option<&mut Tx<'_>>,

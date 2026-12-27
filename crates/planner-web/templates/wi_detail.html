@@ -1,40 +1,124 @@
 {%- extends "layout.html" -%}
 {%- import "macros.html" as m -%}
-{%- block title %}#{{ detail.item.id.get() +}} {{+ detail.item.title.as_str() +}} - {{+ project.name.as_str() +}} - planner{% endblock -%}
+{%- block title %}#{{ page.panel.detail.item.id.get() +}} {{+ page.panel.detail.item.title.as_str() +}} - {{+ project.name.as_str() +}} - planner{% endblock -%}
 {%- block nav %}{% let section = "workitems" %}{% include "nav_project.html" %}{% endblock -%}
+{%- block container %}container-fluid{% endblock -%}
 {%- block content %}
+{#- GitLab's work item page on Tabler (FR-VIEW-065 to FR-VIEW-088). The document holds the parts in
+    the order of one column, which the keyboard follows (FR-VIEW-066); `planner.css` places them in
+    two or three. A part with `data-item-part` is read again after a write and replaced by its id
+    (FR-VIEW-075); the sections of the drawer keep their ids, so the drawer is not on this page. -#}
 {%- let csrf_token = caller.csrf_token.as_str() %}
-{%- let wiid = detail.item.id %}
-{% include "fragments/wi_summary.html" %}
-<div class="row g-3">
-<div class="col-lg-6">
-{%- let tags = detail.tags.as_slice() %}
-{% include "fragments/wi_tags.html" %}
+{%- let view = page.panel %}
+{%- let detail = page.panel.detail %}
+{%- let p = project.name.as_str() %}
+{%- let w = page.panel.detail.item.id.get() %}
+{%- let place = self.place() %}
+{%- let edit = false %}
+{%- let oob_parent = false %}
+<div class="wi-page" id="wi-page" data-item-page data-wiid="{{ w }}" data-panel-url="/projects/{{ p }}/workitems/{{ w }}/panel">
+{#- The title in sight once the header has left the window (FR-VIEW-069). -#}
+<div class="wi-page-bar" data-item-bar aria-hidden="true" hidden>{% call m::state_badge(detail.item.closeddt().is_some()) %}{% endcall %}<span class="wi-page-bar-id text-secondary">#{{ w }}</span><span class="wi-page-bar-title">{{ detail.item.title.as_str() }}</span></div>
+<header class="wi-page-header" id="wi-page-header" data-item-part>
+{%- if let Some(parent) = view.parent %}
+<div class="wi-page-parent"><a href="/projects/{{ p }}/workitems/{{ parent.id.get() }}">{{ parent.title.as_str() +}} #{{ parent.id.get() }}</a></div>
+{%- endif %}
+<h1 id="wi-page-title">{{ detail.item.title.as_str() }}</h1>
+<div class="wi-page-info">
+{% call m::state_badge(detail.item.closeddt().is_some()) %}{% endcall +%}
+<span>{% call m::icon(crate::templates::boards::kind_icon(detail.item.kind()), "me-1") %}{% endcall %}{{ detail.item.kind().as_db_str() }}</span>
+<span>#{{ w }}</span>
+{%- if let Some(created) = page.created +%}
+<span>Created {{+ created.entry.createddt()|utc_datetime +}} by {%+ call m::user(created.user) %}{% endcall %}</span>
+{%- endif %}
 </div>
-<div class="col-lg-6">
-{%- let blocked_by = detail.blocked_by.as_slice() %}
-{%- let blocks = detail.blocks.as_slice() %}
-{%- let can_block = detail.can_block %}
-{% include "fragments/wi_blocks.html" %}
+{%- if project.can_write || detail.can_close || detail.can_reopen %}
+<div class="wi-page-actions btn-list">
+{%- if project.can_write %}
+<button type="button" class="btn" hx-get="/projects/{{ p }}/workitems/{{ w }}/panel/main?edit=1&amp;place=page" hx-target="#wi-panel-main" hx-swap="outerHTML">{% call m::icon("pencil", "") %}{% endcall %}Edit<span class="visually-hidden"> title and description</span></button>
+{%- endif %}
+{%- if detail.can_close %}
+<button type="button" class="btn" data-bs-toggle="modal" data-bs-target="#confirm-workitem-close-{{ w }}">{% call m::icon("check", "") %}{% endcall %}Close</button>
+{% call m::dialog("workitem-close", w, "Close this Work Item?", "The Work Item is closed.", "Close", "btn-success") %}<form novalidate id="confirm-workitem-close-{{ w }}-form" hx-post="/projects/{{ p }}/workitems/{{ w }}/close" hx-target="#wi-panel-main" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="place" value="page">
+</form>{% endcall %}
+{%- endif %}
+{%- if detail.can_reopen %}
+<button type="button" class="btn" data-bs-toggle="modal" data-bs-target="#confirm-workitem-reopen-{{ w }}">{% call m::icon("refresh", "") %}{% endcall %}Reopen</button>
+{% call m::dialog("workitem-reopen", w, "Reopen this Work Item?", "The Work Item is open again.", "Reopen", "btn-primary") %}<form novalidate id="confirm-workitem-reopen-{{ w }}-form" hx-post="/projects/{{ p }}/workitems/{{ w }}/reopen" hx-target="#wi-panel-main" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="place" value="page">
+</form>{% endcall %}
+{%- endif %}
+{%- if project.can_write %}
+<div class="dropdown">
+<button type="button" class="btn btn-icon" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Work Item actions">{% call m::icon("dots-vertical", "") %}{% endcall %}</button>
+<div class="dropdown-menu dropdown-menu-end">
+<button type="button" class="dropdown-item text-danger" data-bs-toggle="modal" data-bs-target="#confirm-workitem-delete-{{ w }}">Delete</button>
 </div>
 </div>
-<section class="card mb-3 wi-children" id="children">
+{% call m::dialog("workitem-delete", w, "Delete this Work Item?", "The Work Item is deleted.", "Delete", "btn-danger") %}<form novalidate id="confirm-workitem-delete-{{ w }}-form" hx-delete="/projects/{{ p }}/workitems/{{ w }}?place=page" hx-swap="none"></form>{% endcall %}
+{%- endif %}
+</div>
+{%- endif %}
+</header>
+<div class="wi-page-grid">
+<div class="wi-page-notice" id="wi-page-notice" data-item-part>
+{%- if view.open_blockers > 0 %}
+<div class="alert alert-warning">
+<div class="alert-icon">{% call m::icon("lock", "alert-icon") %}{% endcall %}</div>
+<div><a class="alert-link" href="#links">Blocked by {{+ view.open_blockers +}} open Issue{% if view.open_blockers != 1 %}s{% endif %}</a></div>
+</div>
+{%- endif %}
+</div>
+{% include "fragments/wi_panel_main.html" %}
+<aside class="wi-page-details" id="wi-page-details" aria-labelledby="wi-page-details-title">
+<h2 id="wi-page-details-title">Details</h2>
+{%- for section in PanelSection::PAGE %}
+{% include "fragments/wi_panel_field.html" %}
+{%- endfor %}
+<div id="wi-page-dates" data-item-part>
+<div class="wi-panel-field"><div class="wi-panel-label">Closed</div><div class="wi-panel-value">{% if detail.item.closeddt().is_some() %}{{ detail.item.closeddt()|utc_datetime }}{% else %}<span class="text-secondary">None</span>{% endif %}</div></div>
+<div class="wi-panel-field"><div class="wi-panel-label">Created</div><div class="wi-panel-value">{% if let Some(e) = page.created %}{{ e.entry.createddt()|utc_datetime +}} by {%+ call m::user(e.user) %}{% endcall %}{% else %}<span class="text-secondary">None</span>{% endif %}</div></div>
+<div class="wi-panel-field"><div class="wi-panel-label">Last change</div><div class="wi-panel-value">{% if let Some(e) = page.updated %}{{ e.entry.createddt()|utc_datetime +}} by {%+ call m::user(e.user) %}{% endcall %}{% else %}<span class="text-secondary">None</span>{% endif %}</div></div>
+</div>
+</aside>
+{%- if self.shows_children() %}
+<section class="card wi-page-children" id="children" data-item-part>
 <div class="card-header">
 <h2 class="card-title">Children</h2>
+{%- if let Some((closed, total)) = view.children %}
+<div class="wi-children-progress"><span>{{ closed }}/{{ total +}} closed</span>{% call m::progress_bar(self.children_percent()) %}{% endcall %}</div>
+{%- endif %}
+{%- if self.can_add_child() %}
+<div class="card-actions"><button type="button" class="btn btn-sm" hx-get="/projects/{{ p }}/workitems/new?parent={{ w }}" hx-target="#wi-dialog-slot" hx-swap="innerHTML">{% call m::icon("plus", "") %}{% endcall %}New child</button></div>
+{%- endif %}
 </div>
-<div class="table-responsive">
-<table class="table table-vcenter card-table">
-<thead><tr><th>Id</th><th>Kind</th><th>Title</th><th>Parent</th><th>Sprint</th><th>Release</th><th>Assignee</th><th>Planned start</th><th>Planned end</th><th>State</th><th>Closed</th></tr></thead>
-<tbody>
-{%- let page = children %}
-{% include "fragments/wi_rows.html" %}
-</tbody>
-</table>
-</div>
+{%- if children.total == 0 %}
+<p class="card-body text-secondary mb-0">No children yet</p>
+{%- else %}
+<ul class="wi-rows">
+{%- let filter = crate::templates::work_items::no_filter() %}
+{%- let order = crate::templates::work_items::NO_ORDER %}
+{%- let oob = false %}
+{%- let place = crate::templates::work_items::RowPlace::CHILD %}
+{%- for row in children.items %}
+<li class="wi-row" data-wiid="{{ row.item.id.get() }}">
+{% include "fragments/wi_row_body.html" %}
+</li>
+{%- endfor %}
+</ul>
 {%- let block = self.children_block() %}
 {% call m::pagination(block) %}{% endcall %}
+{%- endif %}
 </section>
-{%- let page = comments %}
-{%- let at = self.comments_at() %}
-{% include "fragments/comments.html" %}
+{%- endif %}
+{% include "fragments/wi_links.html" %}
+{%- let wiid = page.panel.detail.item.id %}
+{% include "fragments/wi_activity.html" %}
+</div>
+<div id="wi-dialog-slot" data-dialog-slot></div>
+<div class="visually-hidden" role="status" data-item-status></div>
+{% call m::no_answer("") %}{% endcall %}
+</div>
 {%- endblock %}
+{%- block drawer %}{% endblock %}

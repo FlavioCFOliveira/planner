@@ -1,0 +1,31 @@
+{%- import "macros.html" as m -%}
+{#- The form that adds a blocking link (FR-VIEW-078, FR-WI-040): what the link says, for an Issue;
+    the search, sent by itself; its results, which belong to the form through their `form`
+    attribute; and the form, whose confirmation `planner.js` sends to the address of the result
+    chosen. The search is outside the form, so that Enter in it sends nothing. -#}
+{%- let p = project.name.as_str() %}
+<div class="wi-links-new" data-error-scope>
+{%- if can_block %}
+<div class="mb-3">
+<label class="form-label" for="links-role">This Issue</label>
+<select class="form-select" id="links-role" name="role" hx-get="/projects/{{ p }}/workitems/{{ wiid.get() }}/links/search" hx-trigger="change" hx-include="#links-search" hx-target="#links-results">
+<option value="{{ LinkRole::BlockedBy.as_param() }}" selected>is blocked by</option>
+<option value="{{ LinkRole::Blocks.as_param() }}">blocks</option>
+</select>
+</div>
+{%- else %}
+<input type="hidden" id="links-role" name="role" value="{{ LinkRole::BlockedBy.as_param() }}">
+{%- endif %}
+<div class="mb-3">
+<label class="form-label" for="links-search">{% if can_block %}Find a Work Item{% else %}Blocked by the Issue{% endif %}</label>
+<input type="search" class="form-control" id="links-search" name="q" placeholder="Title or #id" autocomplete="off" data-error-for="wiid" data-edit-focus hx-get="/projects/{{ p }}/workitems/{{ wiid.get() }}/links/search" hx-trigger="input delay:300ms" hx-include="#links-role" hx-target="#links-results">
+</div>
+<div class="mb-3" id="links-results" aria-live="polite"></div>
+<form novalidate method="post" id="links-form" data-links-form data-wiid-message="Choose a Work Item from the list." hx-target="#links" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<div class="btn-list justify-content-end">
+<button type="button" class="btn" data-cancel="slot">Cancel</button>
+<button type="submit" class="btn btn-primary">Add</button>
+</div>
+</form>
+</div>

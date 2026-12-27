@@ -1,16 +1,31 @@
-<form novalidate class="comment-form{% if drawer +%} py-3{% endif %}" hx-post="/projects/{{ project.name.as_str() }}/workitems/{{ wiid.get() }}/comments" hx-target="#comments" hx-swap="outerHTML"{% if drawer +%} data-draft="{{ project.name.as_str() }}.{{ wiid.get() }}.comment"{% endif %}>
+{#- The form that adds a comment: in the drawer it opens into a slot; on the item page it is always
+    there, short, with the text first, and Cancel clears it (FR-VIEW-084, FR-PLT-016). -#}
+<form novalidate class="comment-form{% if drawer +%} py-3{% endif %}" hx-post="/projects/{{ project.name.as_str() }}/workitems/{{ wiid.get() }}/comments" hx-target="#{% if drawer %}comments{% else %}activity{% endif %}" hx-swap="outerHTML" data-draft="{{ project.name.as_str() }}.{{ wiid.get() }}.comment">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-{%- if drawer %}
-<input type="hidden" name="drawer" value="1">
+{#- Where the form is, which decides what its answer is. -#}
+<input type="hidden" name="{% if drawer %}drawer{% else %}place{% endif %}" value="{% if drawer %}1{% else %}page{% endif %}">
 <div class="alert alert-info" data-draft-note hidden><div>Unsaved draft<span data-draft-changed hidden>. The stored text has changed since you began to edit it.</span></div></div>
-{%- endif %}
+{%- if !drawer %}
+<label class="form-label" for="comment-text">New comment</label>
+<textarea class="form-control" id="comment-text" name="text" rows="3" required></textarea>
+<div class="d-flex flex-wrap align-items-center gap-2 mt-2">
+<label class="visually-hidden" for="comment-kind">Type</label>
+{%- else %}
 <div class="mb-3">
 <label class="form-label" for="comment-kind">Type</label>
-<select class="form-select" id="comment-kind" name="kind" required data-edit-focus>
+{%- endif +%}
+<select class="form-select{% if !drawer +%} w-auto{% endif %}" id="comment-kind" name="kind" required{% if drawer +%} data-edit-focus{% endif %}>
 {%- for (kind, _) in crate::templates::comments::COMMENT_KINDS %}
 <option value="{{ kind.as_db_str() }}"{% if kind == planner_domain::enums::CommentKind::Note +%} selected{% endif %}>{{ kind.as_db_str() }}</option>
 {%- endfor %}
 </select>
+{%- if !drawer %}
+<div class="btn-list ms-auto">
+<button type="reset" class="btn" data-cancel="clear">Cancel</button>
+<button type="submit" class="btn btn-primary">Comment</button>
+</div>
+</div>
+{%- endif +%}
 <details class="form-hint mt-2">
 <summary>Comment types</summary>
 <dl class="mb-0">
@@ -20,6 +35,7 @@
 {%- endfor %}
 </dl>
 </details>
+{%- if drawer +%}
 </div>
 <div class="mb-3">
 <label class="form-label" for="comment-text">Text</label>
@@ -29,4 +45,5 @@
 <button type="button" class="btn" data-cancel="slot">Cancel</button>
 <button type="submit" class="btn btn-primary">Add comment</button>
 </div>
+{%- endif +%}
 </form>

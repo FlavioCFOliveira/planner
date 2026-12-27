@@ -8,12 +8,14 @@
 //! carries the `IdP` subject (FR-IDN-027): a user appears as [`UserRef`].
 
 use planner_domain::entities::{AuditEntry, Comment, Release, Sprint, Tag, WorkItem};
-use planner_domain::enums::{BoardColumnKind, Role, TokenKind, WorkItemKind};
+use planner_domain::enums::{BoardColumnKind, ProjectAuditEntity, Role, TokenKind, WorkItemKind};
 use planner_domain::ids::{
     BoardColumnId, BoardId, ReleaseId, SprintId, TokenId, UserId, WorkItemId,
 };
 use planner_domain::time::{UtcDate, UtcDateTime};
 use planner_domain::values::{CliDeviceId, Name200, ProjectName, Title, WipLimit};
+
+use crate::error::BusinessError;
 
 // ---------------------------------------------------------------------------------------------
 // Common types
@@ -209,6 +211,16 @@ pub struct WorkItemDetail {
     pub can_block: bool,
 }
 
+/// The outcome of the application of a tag to a Work Item (FR-TAG-016, FR-CLI-024).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TagApplication {
+    /// The Work Item with its tags as they stand after the operation.
+    pub detail: WorkItemDetail,
+    /// The tags the operation removed because they have the `name` of the tag applied, in
+    /// ascending id; empty when it removed none.
+    pub replaced: Vec<Tag>,
+}
+
 /// What the board drawer shows of one Work Item besides its comments (FR-KBN-073 to
 /// FR-KBN-075): its detail, with the names of what it refers to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -236,6 +248,41 @@ pub struct ParentTitle {
     pub title: Title,
 }
 
+/// One row of the WEBSITE's Work Item list: the main fields of the Work Item only (FR-VIEW-049).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkItemRowView {
+    /// The Work Item (FR-WI-002).
+    pub item: WorkItem,
+    /// The assignee, whatever their current role or state; `None` without one (FR-WI-027,
+    /// FR-WI-033, FR-WI-037).
+    pub assignee: Option<UserRef>,
+    /// The assignee has a photo, shown from `/users/{id}/photo`; otherwise a placeholder
+    /// (FR-IDN-006). `false` without an assignee.
+    pub assignee_has_photo: bool,
+    /// Every tag applied to it (FR-TAG-005).
+    pub tags: Vec<Tag>,
+    /// The Sprint, by id and name; `None` without one.
+    pub sprint: Option<SprintOption>,
+    /// `planend` is earlier than the current UTC date and the Work Item is open (FR-PLT-005).
+    pub overdue: bool,
+    /// The number of open Issues that block the Work Item (FR-WI-009).
+    pub open_blockers: u32,
+}
+
+/// The WEBSITE's Work Item list: one page of rows under the filter, the filter as applied, and
+/// the counts of its state selector (FR-VIEW-035, FR-VIEW-048, FR-VIEW-049).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkItemRowsView {
+    /// The page of rows, in id order (web-api.md W3).
+    pub page: ResultPage<WorkItemRowView>,
+    /// The filter as applied (FR-VIEW-047, FR-VIEW-048).
+    pub filter: AppliedFilter,
+    /// The open Work Items under the applied filter without its `state` token.
+    pub open: u32,
+    /// The closed Work Items under the applied filter without its `state` token.
+    pub closed: u32,
+}
+
 /// Item of the comment list of one Work Item, `ResultPage<CommentView>`
 /// (FR-CMT-002).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -250,6 +297,87 @@ pub struct CommentView {
     /// The caller is the author and holds `member` or `owner`; or holds `owner`; or is an
     /// administrator (LA29; FR-CMT-006, FR-CMT-007, FR-CMT-010).
     pub can_delete: bool,
+}
+
+/// Everything the WEBSITE's Work Item page shows but its children, which are the list of
+/// [`WorkItemRowView`] filtered by `parent`, and its activity ([`WorkItemActivityView`])
+/// (FR-WI-002, FR-WI-009, FR-AUD-010).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkItemPageView {
+    /// The Work Item as the drawer shows it (FR-KBN-073 to FR-KBN-075).
+    pub panel: WorkItemPanelView,
+    /// The assignee has a photo, as [`WorkItemRowView::assignee_has_photo`] (FR-IDN-006).
+    pub assignee_has_photo: bool,
+    /// As [`WorkItemRowView::overdue`] (FR-PLT-005).
+    pub overdue: bool,
+    /// The Issues that block it, in ascending id (FR-WI-009, FR-WI-017).
+    pub blocked_by: Vec<WorkItemRowView>,
+    /// The Work Items it blocks, in ascending id (FR-WI-009, FR-WI-017).
+    pub blocks: Vec<WorkItemRowView>,
+    /// Its `create` entry; `None` when the audit log has none (FR-AUD-002).
+    pub created: Option<AuditEntryView<ProjectAuditEntity>>,
+    /// The newest `workitem` entry of the Work Item, the `create` entry when nothing changed
+    /// since; `None` when the audit log has none (FR-AUD-002).
+    pub updated: Option<AuditEntryView<ProjectAuditEntity>>,
+}
+
+/// One page of the activity of a Work Item: its comments and the audit entries of the Work Item
+/// itself, merged by date (FR-CMT-002, FR-AUD-010).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkItemActivityView {
+    /// The page, oldest first for `asc` and newest first for `desc` (web-api.md W3); `total`
+    /// counts what [`ActivityInput::show`] selects.
+    pub page: ResultPage<ActivityItem>,
+    /// The comments of the Work Item, whatever `show`.
+    pub comments: u32,
+    /// The audit entries of the Work Item, whatever `show`.
+    pub changes: u32,
+    /// The names of what the entries of the page refer to.
+    pub names: ActivityNames,
+}
+
+/// One item of the activity of a Work Item.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ActivityItem {
+    /// A comment, as the comment list has it (FR-CMT-002).
+    Comment(CommentView),
+    /// An audit entry of the Work Item, with its actor (FR-AUD-010).
+    Change(AuditEntryView<ProjectAuditEntity>),
+}
+
+/// What the items of an activity page refer to and still exists, each list in ascending id and
+/// without repetition. An id an entry names and no list has no longer exists; it is shown as
+/// `#<id>`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ActivityNames {
+    /// The actors, the comment authors and the assignees of the changes (FR-IDN-026).
+    pub users: Vec<UserRef>,
+    /// Those of `users` who have a photo (FR-IDN-006).
+    pub with_photo: Vec<UserId>,
+    /// The tags of the `tags` changes.
+    pub tags: Vec<Tag>,
+    /// The Sprints of the `sprint` changes.
+    pub sprints: Vec<SprintOption>,
+    /// The Releases of the `release` changes.
+    pub releases: Vec<ReleaseOption>,
+    /// The Work Items of the `parent`, `blocked_by` and `blocks` changes.
+    pub work_items: Vec<ParentTitle>,
+    /// The boards of the `board_column` changes (FR-AUD-021).
+    pub boards: Vec<BoardRef>,
+    /// The columns of the `board_column` changes (FR-AUD-021).
+    pub columns: Vec<ColumnName>,
+}
+
+/// A board column by what names it: its kind, and its tag when it is a tag column (FR-KBN-002,
+/// FR-KBN-003).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ColumnName {
+    /// The column id.
+    pub id: BoardColumnId,
+    /// The column kind.
+    pub kind: BoardColumnKind,
+    /// The whole tag of a tag column; `None` for `open` and `closed`.
+    pub tag: Option<Tag>,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -319,6 +447,15 @@ pub struct AssigneeOptions {
 pub struct TagOptions {
     /// Every tag of the project (FR-TAG-005, FR-KBN-003, FR-KBN-023).
     pub tags: Vec<Tag>,
+}
+
+/// The Sprints and Releases that a bulk edit offers (FR-VIEW-095).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BulkEditOptions {
+    /// Every Sprint of the project that is not closed (FR-SPR-020).
+    pub sprints: Vec<SprintOption>,
+    /// Every Release of the project that is not released (FR-REL-015).
+    pub releases: Vec<ReleaseOption>,
 }
 
 /// One Sprint option of a filter (FR-VIEW-006, FR-KBN-018).
@@ -1312,6 +1449,27 @@ pub struct WorkItemListInput {
     pub page: PageInput,
 }
 
+/// Which items the activity of a Work Item shows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum ActivityShow {
+    /// The comments and the changes.
+    #[default]
+    All,
+    /// The comments only.
+    Comments,
+    /// The changes only.
+    History,
+}
+
+/// The activity request of a Work Item: what to show, and the page (web-api.md Pagination).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ActivityInput {
+    /// What to show; everything by default.
+    pub show: ActivityShow,
+    /// The page: `asc` is oldest first, `desc` newest first.
+    pub page: PageInput,
+}
+
 /// The board read request: the filter and the recent boards of the switcher (FR-KBN-034,
 /// FR-KBN-058; business-outputs.md Board read).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -1657,6 +1815,76 @@ pub struct BulkAssignmentResult {
     pub changed: Vec<WorkItemId>,
     /// The Work Items accepted unchanged (already in the target of an assign).
     pub unchanged: Vec<WorkItemId>,
+}
+
+/// The bulk edit of the WEBSITE's Work Item list, `POST /projects/{p}/workitems/bulk`: the Work
+/// Items and the changes made to each of them (FR-VIEW-095…102). `None`, and an empty list of
+/// tags, change nothing.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[allow(
+    clippy::option_option,
+    reason = "as a PATCH: omitted is unchanged, null clears (web-api.md Representation)"
+)]
+pub struct BulkEditInput {
+    /// The Work Items, each once, at most 100 (FR-VIEW-098, FR-VIEW-102).
+    pub wiids: Vec<u32>,
+    /// `open` or `closed` (FR-WI-007, FR-WI-008).
+    pub state: Option<String>,
+    /// The assignee's user id, or cleared (FR-WI-028, FR-WI-030, FR-WI-031).
+    pub assignee: Option<Option<u32>>,
+    /// The tags to apply (FR-TAG-005).
+    pub add_tags: Vec<u16>,
+    /// The tags to remove; one that is also in `add_tags` ends removed (FR-VIEW-101).
+    pub remove_tags: Vec<u16>,
+    /// The Sprint id, or cleared (FR-WI-018, FR-SPR-020).
+    pub sprint: Option<Option<u16>>,
+    /// The Release id, or cleared (FR-WI-019, FR-REL-015).
+    pub release: Option<Option<u16>>,
+    /// The parent Work Item id, or cleared (FR-WI-016, FR-CLS-005).
+    pub parent: Option<Option<u32>>,
+}
+
+/// The outcome of a bulk edit that was not refused as a whole (FR-VIEW-099, FR-VIEW-103): each
+/// Work Item named is in exactly one place, each list in request order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BulkEditResult {
+    /// The Work Items accepted, those left unchanged included (FR-VIEW-100).
+    pub updated: Vec<WorkItemId>,
+    /// The Work Items refused, which are unchanged.
+    pub refused: Vec<BulkEditRefusal>,
+    /// The failure that ended the operation after at least one Work Item was accepted.
+    pub failure: Option<BulkEditFailure>,
+}
+
+/// A Work Item named in a bulk edit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BulkEditItem {
+    /// The id as given, which may name no Work Item.
+    pub wiid: u32,
+    /// The title when the operation began; `None` for a Work Item that did not exist.
+    pub title: Option<Title>,
+}
+
+/// A Work Item refused in a bulk edit, with the refusal the same change gives on it alone
+/// (FR-VIEW-101, FR-PLT-010).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BulkEditRefusal {
+    /// The Work Item.
+    pub item: BulkEditItem,
+    /// The refusal.
+    pub error: BusinessError,
+}
+
+/// A failure, not a refusal, that ended a bulk edit before its end: the Work Items accepted
+/// before it stay updated.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BulkEditFailure {
+    /// The failure.
+    pub error: BusinessError,
+    /// The Work Item being updated, whose state is not known when the commit itself failed.
+    pub at: BulkEditItem,
+    /// The Work Items not reached, which are unchanged.
+    pub not_reached: Vec<BulkEditItem>,
 }
 
 /// `PUT /projects/{p}/boards/{id}/columns/{column_id}/order`: an ordered `wiid` list

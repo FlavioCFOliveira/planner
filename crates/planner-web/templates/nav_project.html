@@ -1,11 +1,12 @@
 {%- import "macros.html" as m -%}
 {#- The project items of the layout menu (Tabler navbar items, `shared/components/navbar/NavbarMenu.astro`
-    at `@tabler/core@1.8.0`); the including page sets `section`, the item marked active. -#}
+    at `@tabler/core@1.8.0`); the including page sets `section`, the item marked active.
+    "Work Items" opens the list on the open Work Items, newest first (FR-VIEW-055). -#}
 <li class="nav-item{% if section == "overview" +%} active{% endif %}">
 <a class="nav-link" href="/projects/{{ project.name.as_str() }}"{% if section == "overview" +%} aria-current="page"{% endif %}><span class="nav-link-icon">{% call m::icon("home", "") %}{% endcall %}</span><span class="nav-link-title">Overview</span></a>
 </li>
 <li class="nav-item{% if section == "workitems" +%} active{% endif %}">
-<a class="nav-link" href="/projects/{{ project.name.as_str() }}/workitems"{% if section == "workitems" +%} aria-current="page"{% endif %}><span class="nav-link-icon">{% call m::icon("list-details", "") %}{% endcall %}</span><span class="nav-link-title">Work Items</span></a>
+<a class="nav-link" href="/projects/{{ project.name.as_str() }}/workitems?state=open&amp;order=desc"{% if section == "workitems" +%} aria-current="page"{% endif %}><span class="nav-link-icon">{% call m::icon("list-details", "") %}{% endcall %}</span><span class="nav-link-title">Work Items</span></a>
 </li>
 <li class="nav-item{% if section == "boards" +%} active{% endif %}">
 <a class="nav-link" href="/projects/{{ project.name.as_str() }}/boards"{% if section == "boards" +%} aria-current="page"{% endif %}><span class="nav-link-icon">{% call m::icon("layout-kanban", "") %}{% endcall %}</span><span class="nav-link-title">Boards</span></a>

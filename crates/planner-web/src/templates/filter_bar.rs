@@ -17,7 +17,8 @@ use planner_domain::values::ProjectName;
 
 use std::fmt;
 
-use crate::filter::{self, Address, ValueText};
+use super::pagination::{ListAddress, ListOrder};
+use crate::filter::{self, Canonical, ValueText};
 
 /// The label of a field in the bar and its suggestions.
 #[must_use]
@@ -170,6 +171,9 @@ pub struct FilterBar<'a> {
     view: FilterView,
     /// The filter as applied.
     pub filter: &'a AppliedFilter,
+    /// The order the address of the list carries, sent with the form and kept by every link;
+    /// `None` when it carries none, and for a board (FR-VIEW-054).
+    pub order: Option<ListOrder>,
 }
 
 impl<'a> FilterBar<'a> {
@@ -187,10 +191,17 @@ impl<'a> FilterBar<'a> {
             board,
             view,
             filter,
+            order: None,
         }
     }
 
-    /// The address of the page without filter: the form's `action` and the Clear link.
+    /// The bar of a list shown in the order `order` of its address.
+    #[must_use]
+    pub const fn with_order(self, order: Option<ListOrder>) -> Self {
+        Self { order, ..self }
+    }
+
+    /// The address of the page alone: the form's `action`.
     #[must_use]
     pub const fn path(&self) -> BarPath<'a> {
         BarPath {
@@ -208,12 +219,28 @@ impl<'a> FilterBar<'a> {
         }
     }
 
-    /// The canonical address without the value `value` of the token `token` (FR-VIEW-047).
+    /// The address of the page without filter, its order kept: the Clear link.
     #[must_use]
-    pub const fn remove(&self, token: &usize, value: &usize) -> Address<'a, BarPath<'a>> {
-        Address {
+    pub const fn clear(&self) -> ListAddress<BarPath<'a>, &'static str> {
+        ListAddress {
+            path: self.path(),
+            query: "",
+            order: self.order,
+        }
+    }
+
+    /// The canonical address without the value `value` of the token `token` (FR-VIEW-047), its
+    /// order kept.
+    #[must_use]
+    pub const fn remove(
+        &self,
+        token: &usize,
+        value: &usize,
+    ) -> ListAddress<BarPath<'a>, Canonical<'a>> {
+        ListAddress {
             path: self.path(),
             query: filter::canonical_without(self.filter, *token, *value),
+            order: self.order,
         }
     }
 

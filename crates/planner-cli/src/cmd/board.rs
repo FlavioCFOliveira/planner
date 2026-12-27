@@ -64,8 +64,10 @@ pub enum BoardCommand {
     /// FR-KBN-007 to FR-KBN-014, FR-KBN-019: the card gains the
     /// target column's tag and loses the source column's tag (open and closed have none);
     /// moving to closed closes the Work Item (sets closeddt) and moving out of closed reopens
-    /// it, each refused with a CLS_* code when the closing rules forbid it; every other tag
-    /// stays, and the open column lists the open Work Items that have none of the board's
+    /// it, each refused with a CLS_* code when the closing rules forbid it. A Work Item has
+    /// at most one tag of each name, simple or scoped, so a move to a tag column also removes
+    /// every other tag with the name of that column's tag; the tags with other names
+    /// stay, and the open column lists the open Work Items that have none of the board's
     /// column tags, so a reopened card that keeps another column's tag shows there, not in
     /// open (BR-KBN-003). With --anchor and --place the card goes before or after that card
     /// of the target column, else to its bottom, or keeps its place if already there

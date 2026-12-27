@@ -2,28 +2,32 @@
 //! whose database does not exist, or whose runtime grants are revoked, fails with
 //! `DataError::Other`, as the server refuses it.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use planner_data::capabilities::{
     ICreateRepository, IDeleteRepository, IReadRepository, IRepository, IUpdateRepository,
 };
 use planner_data::error::DataError;
-use planner_data::page::{LockMode, Page, PageRequest};
+use planner_data::page::{LockMode, Order, Page, PageRequest};
 use planner_data::query::{Condition, ReleaseState, Search, WorkItemQuery};
 use planner_data::repositories::{
-    AssignedTo, AssignedWorkItem, BlockingFilter, BoardCardFilter, BoardColumnFilter, BoardFilter,
-    ChildProgress, CommentFilter, IBlockingRepository, IBoardCardRepository,
-    IBoardColumnRepository, IBoardRepository, ICommentRepository, IProjectAuditLogRepository,
-    IProjectSettingsRepository, IReleaseRepository, ISprintRepository, ITagRepository,
-    IWorkItemRepository, IWorkItemTagRepository, ProjectAuditLogFilter, ProjectSettingsFilter,
-    ReleaseFilter, SprintFilter, TagFilter, WorkItemFilter, WorkItemOutline, WorkItemTagFilter,
+    ActivityFilter, ActivityKey, ActivityPage, AssignedTo, AssignedWorkItem, BlockingFilter,
+    BoardCardFilter, BoardColumnFilter, BoardFilter, ChildProgress, CommentFilter,
+    IBlockingRepository, IBoardCardRepository, IBoardColumnRepository, IBoardRepository,
+    ICommentRepository, IProjectAuditLogRepository, IProjectSettingsRepository, IReleaseRepository,
+    ISprintRepository, ITagRepository, IWorkItemRepository, IWorkItemTagRepository,
+    ProjectAuditLogFilter, ProjectSettingsFilter, ReleaseFilter, SprintFilter, TagFilter,
+    WorkItemEnds, WorkItemFilter, WorkItemOutline, WorkItemTagFilter,
 };
 use planner_domain::entities::{
     AuditEntry, Blocking, BlockingKey, Board, BoardCard, BoardCardKey, BoardColumn, Comment,
     NewAuditEntry, NewBoard, NewBoardColumn, NewComment, NewRelease, NewSprint, NewTag,
     NewWorkItem, ProjectSettings, Release, Sprint, Tag, WorkItem, WorkItemTag, WorkItemTagKey,
 };
-use planner_domain::enums::{BoardColumnKind, ProjectAuditEntity, SprintState, WorkItemKind};
+use planner_domain::enums::{
+    AuditAction, BoardColumnKind, ProjectAuditEntity, SprintState, WorkItemKind,
+};
 use planner_domain::ids::{
     AuditEntryId, BoardColumnId, BoardId, CommentId, ReleaseId, SprintId, TagId, UserId, WorkItemId,
 };
@@ -612,6 +616,12 @@ impl IDeleteRepository<FakeBackend> for FakeWorkItemRepository {
     }
 }
 
+/// The rows of `ids` that exist, each once, in ascending id.
+fn rows_by_ids<K: Ord + Copy, V: Clone>(rows: &BTreeMap<K, V>, ids: &[K]) -> Vec<V> {
+    let ids: BTreeSet<K> = ids.iter().copied().collect();
+    ids.iter().filter_map(|id| rows.get(id).cloned()).collect()
+}
+
 /// The ids of the open Work Items of `project` meeting `select`, in ascending id.
 fn open_work_items(
     state: &State,
@@ -795,6 +805,18 @@ impl IWorkItemRepository<FakeBackend> for FakeWorkItemRepository {
                 .filter_map(WorkItem::assignee)
                 .collect();
             Ok(ids.into_iter().collect())
+        })
+    }
+
+    async fn list_by_ids(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        ids: &[WorkItemId],
+    ) -> Result<Vec<WorkItem>, DataError> {
+        self.faults.check()?;
+        self.data.read(tx, |state| {
+            Ok(rows_by_ids(&state.project(project)?.work_items.rows, ids))
         })
     }
 
@@ -1145,6 +1167,25 @@ impl ITagRepository<FakeBackend> for FakeTagRepository {
                 .cloned())
         })
     }
+
+    async fn lock_ids_of_name(
+        &self,
+        tx: &mut Tx<'_>,
+        project: &ProjectName,
+        name: &TagName,
+    ) -> Result<Vec<TagId>, DataError> {
+        self.faults.check()?;
+        self.data.read(Some(tx), |state| {
+            Ok(state
+                .project(project)?
+                .tags
+                .rows
+                .values()
+                .filter(|t| t.name == *name)
+                .map(|t| t.id)
+                .collect())
+        })
+    }
 }
 
 // --- work_item_tags --------------------------------------------------------------------------
@@ -1420,7 +1461,19 @@ impl IDeleteRepository<FakeBackend> for FakeCommentRepository {
     }
 }
 
-impl ICommentRepository<FakeBackend> for FakeCommentRepository {}
+impl ICommentRepository<FakeBackend> for FakeCommentRepository {
+    async fn list_by_ids(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        ids: &[CommentId],
+    ) -> Result<Vec<Comment>, DataError> {
+        self.faults.check()?;
+        self.data.read(tx, |state| {
+            Ok(rows_by_ids(&state.project(project)?.comments.rows, ids))
+        })
+    }
+}
 
 // --- boards ----------------------------------------------------------------------------------
 
@@ -2059,6 +2112,17 @@ impl View for FakeProjectAuditLogRepository {
 
 impl_read!(FakeProjectAuditLogRepository);
 
+/// The entries with entity `workitem` of `wiid`, in ascending id.
+fn work_item_entries(
+    db: &ProjectDb,
+    wiid: WorkItemId,
+) -> impl Iterator<Item = &AuditEntry<ProjectAuditEntity>> {
+    db.audit_log
+        .rows
+        .values()
+        .filter(move |e| e.entity() == ProjectAuditEntity::WorkItem && e.entityid() == wiid.get())
+}
+
 impl ICreateRepository<FakeBackend> for FakeProjectAuditLogRepository {
     type New = NewAuditEntry<ProjectAuditEntity>;
 
@@ -2089,6 +2153,91 @@ impl IProjectAuditLogRepository<FakeBackend> for FakeProjectAuditLogRepository {
                 insert_audit(&mut db.audit_log, new)?;
             }
             Ok(())
+        })
+    }
+
+    async fn list_work_item_activity(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        wiid: WorkItemId,
+        filter: ActivityFilter,
+        page: &PageRequest,
+    ) -> Result<ActivityPage, DataError> {
+        self.faults.check()?;
+        check_limit(Self::TABLE, page.limit)?;
+        self.data.read(tx, |state| {
+            let db = state.project(project)?;
+            // The order of the data layer: second, entry before comment, id.
+            let entries: Vec<_> = work_item_entries(db, wiid)
+                .map(|e| {
+                    let second = e.createddt().to_whole_seconds().get();
+                    ((second, 0, e.id.get()), ActivityKey::Entry(e.id))
+                })
+                .collect();
+            let comments: Vec<_> = db
+                .comments
+                .rows
+                .values()
+                .filter(|c| c.wiid() == wiid)
+                .map(|c| {
+                    let second = c.createddt().get();
+                    ((second, 1, c.id.get()), ActivityKey::Comment(c.id))
+                })
+                .collect();
+            let (entry_count, comment_count) =
+                (fake_count(entries.len()), fake_count(comments.len()));
+            let mut items = match filter {
+                ActivityFilter::All => entries.into_iter().chain(comments).collect(),
+                ActivityFilter::Entries => entries,
+                ActivityFilter::Comments => comments,
+            };
+            match page.order {
+                Order::Asc => items.sort_by_key(|(key, _)| *key),
+                Order::Desc => items.sort_by_key(|(key, _)| Reverse(*key)),
+            }
+            Ok(ActivityPage {
+                items: items
+                    .into_iter()
+                    .map(|(_, item)| item)
+                    .skip(usize::try_from(page.offset).unwrap_or(usize::MAX))
+                    .take(usize::from(page.limit))
+                    .collect(),
+                comments: comment_count,
+                entries: entry_count,
+            })
+        })
+    }
+
+    async fn list_by_ids(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        ids: &[AuditEntryId],
+    ) -> Result<Vec<AuditEntry<ProjectAuditEntity>>, DataError> {
+        self.faults.check()?;
+        self.data.read(tx, |state| {
+            Ok(rows_by_ids(&state.project(project)?.audit_log.rows, ids))
+        })
+    }
+
+    async fn work_item_ends(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        wiid: WorkItemId,
+    ) -> Result<WorkItemEnds, DataError> {
+        self.faults.check()?;
+        self.data.read(tx, |state| {
+            let db = state.project(project)?;
+            Ok(WorkItemEnds {
+                created: work_item_entries(db, wiid)
+                    .find(|e| e.action() == AuditAction::Create)
+                    .cloned(),
+                newest: work_item_entries(db, wiid)
+                    .max_by_key(|e| (e.createddt().get(), e.id))
+                    .cloned(),
+            })
         })
     }
 }

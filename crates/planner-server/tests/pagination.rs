@@ -646,13 +646,17 @@ fn rows(html: &str) -> usize {
     between(html, "<tbody", "</tbody>").matches("<tr>").count()
 }
 
-/// The Work Item ids of the first cell of each row of the first table of `html`.
+/// The Work Item ids of the rows of the Work Item list page `html` (FR-VIEW-049).
+fn list_ids(html: &str) -> Vec<u32> {
+    row_ids(between(html, "id=\"wi-rows\"", "</section>"))
+}
+
+/// The Work Item ids of the rows of `html`, of the list or of an item page (FR-VIEW-076).
 fn row_ids(html: &str) -> Vec<u32> {
-    between(html, "<tbody", "</tbody>")
-        .split("<tr>")
+    html.split("<li class=\"wi-row\" data-wiid=\"")
         .skip(1)
         .map(|row| {
-            let id = between(row, "<td class=\"text-secondary\">#", "</td>");
+            let id = row.split_once('"').expect("the end of the id").0;
             id.parse().expect("a Work Item id")
         })
         .collect()
@@ -675,14 +679,14 @@ async fn fr_plt_027_032_the_work_item_list_in_pages() {
     let filtered = format!("{list}?state=open");
     let second = format!("{filtered}&page=2");
     let html = site.ok(&filtered).await;
-    assert_eq!(row_ids(&html), open[..50]);
+    assert_eq!(list_ids(&html), open[..50]);
     assert_summary(&html, "60 records, 2 pages");
     assert_link(&html, "Previous page", None);
     assert_link(&html, "Next page", Some(&second));
     assert!(html.contains("aria-label=\"Page 1\" aria-current=\"page\""));
 
     let html = site.ok(&second).await;
-    assert_eq!(row_ids(&html), open[50..]);
+    assert_eq!(list_ids(&html), open[50..]);
     assert_summary(&html, "60 records, 2 pages");
     assert_link(&html, "Previous page", Some(&filtered));
     assert_link(&html, "Page 1", Some(&filtered));
@@ -693,12 +697,12 @@ async fn fr_plt_027_032_the_work_item_list_in_pages() {
     let mut descending = open.clone();
     descending.reverse();
     let html = site.ok(&format!("{filtered}&order=desc&page=2")).await;
-    assert_eq!(row_ids(&html), descending[50..]);
+    assert_eq!(list_ids(&html), descending[50..]);
     assert_link(&html, "Page 1", Some(&format!("{filtered}&order=desc")));
 
     // Unfiltered: three pages.
     let html = site.ok(&format!("{list}?page=3")).await;
-    assert_eq!(row_ids(&html), all[100..]);
+    assert_eq!(list_ids(&html), all[100..]);
     assert_summary(&html, "120 records, 3 pages");
 
     // Beyond the last page, and the canonical address of page 1.
@@ -876,11 +880,32 @@ fn comment_ids(html: &str) -> Vec<u32> {
         .collect()
 }
 
-/// FR-PLT-030, FR-PLT-032, FR-KBN-044 (web-api.md List pages, Writes: comments, Drawer): the item
-/// page pages its children and its comments independently, one 303 corrects both, and a comment
-/// created or deleted answers the section at the page that holds it, or the last one left.
+/// The ids of the lines of history of `html`, in order.
+fn change_ids(html: &str) -> Vec<u32> {
+    html.split("id=\"change-")
+        .skip(1)
+        .map(|rest| {
+            let id = rest.split_once('"').expect("a closing quote").0;
+            id.parse().expect("an entry id")
+        })
+        .collect()
+}
+
+/// The children and the activity of the item page `html`.
+#[track_caller]
+fn item_parts(html: &str) -> (&str, &str) {
+    (
+        between(html, "id=\"children\"", "</section>"),
+        between(html, "id=\"activity\"", "</section>"),
+    )
+}
+
+/// FR-PLT-030, FR-PLT-032, FR-VIEW-079 to FR-VIEW-084 (web-api.md List pages, Writes: comments,
+/// Drawer): the item page pages its children and its activity independently, one 303 corrects
+/// both, and a comment created or deleted answers the activity at the page that holds it, or the
+/// last one left.
 #[tokio::test(flavor = "multi_thread")]
-async fn fr_plt_030_032_the_item_page_and_its_comments() {
+async fn fr_plt_030_032_the_item_page_and_its_activity() {
     let env = Env::start().await;
     let story = env.wi("userstory", None).await;
     let children = work_items(&env, "task", Some(story), 51).await;
@@ -890,46 +915,62 @@ async fn fr_plt_030_032_the_item_page_and_its_comments() {
     comments(&env, other, 2).await;
     let site = Site::new(&env, &env.member.session);
     let item = format!("/projects/{PROJECT}/workitems/{story}");
+    // The comments, oldest first: 100 of them, so that each page is known.
+    let asked = "activity=comments&activity_order=asc";
 
     let html = site
-        .ok(&format!("{item}?children_page=2&comments_page=2"))
+        .ok(&format!("{item}?children_page=2&{asked}&activity_page=2"))
         .await;
-    let (table, section) = html.split_once("id=\"comments\"").expect("the comments");
-    let table = table.split_once("id=\"children\"").expect("the children").1;
-    assert_eq!(row_ids(table), children[50..]);
+    let (rows, section) = item_parts(&html);
+    assert_eq!(row_ids(rows), children[50..]);
     assert_eq!(comment_ids(section), written[50..]);
-    assert_summary(table, "51 records, 2 pages");
+    assert_summary(rows, "51 records, 2 pages");
     assert_summary(section, "100 records, 2 pages");
-    // Each block's links keep the page of the other list.
+    // Each block's links keep what the other list shows.
     assert_link(
-        table,
+        rows,
         "Page 1",
-        Some(&format!("{item}?comments_page=2#children")),
+        Some(&format!("{item}?{asked}&activity_page=2#children")),
     );
-    assert_link(
-        section,
-        "Page 1",
-        Some(&format!("{item}?children_page=2#comments")),
+    assert!(
+        section.contains(&attribute(
+            "href",
+            &format!("{item}?children_page=2&{asked}#activity")
+        )),
+        "{section}"
     );
     site.redirects(
-        &format!("{item}?children_page=9&comments_page=9"),
-        &format!("{item}?children_page=2&comments_page=2"),
+        &format!("{item}?children_page=9&{asked}&activity_page=9"),
+        &format!("{item}?children_page=2&{asked}&activity_page=2"),
     )
     .await;
+    // By default, all the activity, newest first: the 100 comments and the creation, which is the
+    // last of them; the history holds it alone (FR-VIEW-080).
+    let first = site.ok(&item).await;
+    let newest: Vec<u32> = written[50..].iter().rev().copied().collect();
+    assert_eq!(comment_ids(item_parts(&first).1), newest);
+    assert_summary(item_parts(&first).1, "101 records, 3 pages");
+    let last = site.ok(&format!("{item}?activity_page=3")).await;
+    assert_eq!(comment_ids(item_parts(&last).1).len(), 0);
+    let created = change_ids(item_parts(&last).1);
+    assert_eq!(created.len(), 1);
+    let history = site.ok(&format!("{item}?activity=history")).await;
+    assert_eq!(change_ids(item_parts(&history).1), created);
+    assert!(item_parts(&history).1.contains(" created this Work Item"));
 
-    // The 101st comment, written from page 1 of the comments: the section at page 3 holds it.
+    // The 101st comment, written from page 1, oldest first: page 3 holds it.
     let post = format!("{item}/comments");
-    let form = [("kind", "NOTE"), ("text", "the 101st")];
+    let form = [("kind", "NOTE"), ("text", "the 101st"), ("place", "page")];
     let created = site
         .write(
             Method::POST,
             &post,
-            &format!("{item}?children_page=2"),
+            &format!("{item}?children_page=2&{asked}"),
             &form,
         )
         .await;
     assert_eq!(created.status, 200, "{}", created.body);
-    let address = format!("{item}?children_page=2&comments_page=3");
+    let address = format!("{item}?children_page=2&{asked}&activity_page=3");
     assert_eq!(created.replace_url.as_deref(), Some(address.as_str()));
     assert_eq!(created.refresh, None);
     assert_summary(&created.body, "101 records, 3 pages");
@@ -938,53 +979,61 @@ async fn fr_plt_030_032_the_item_page_and_its_comments() {
     assert!(created.body.contains("the 101st"));
     // The address it states shows the same comments and the same children.
     let html = site.ok(&address).await;
-    let (table, section) = html.split_once("id=\"comments\"").expect("the comments");
-    assert_eq!(
-        row_ids(table.split_once("id=\"children\"").expect("children").1),
-        children[50..]
-    );
+    let (rows, section) = item_parts(&html);
+    assert_eq!(row_ids(rows), children[50..]);
     assert_eq!(comment_ids(section), new);
 
     // Deleted by its own control, it empties page 3: the section at page 2.
     let delete = between(section, "hx-delete=\"", "\"").replace("&#38;", "&");
     assert_eq!(
         delete,
-        format!("/projects/{PROJECT}/comments/{}?page=3", new[0])
+        format!("/projects/{PROJECT}/comments/{}?place=page", new[0])
     );
     let deleted = site.write(Method::DELETE, &delete, &address, &[]).await;
     assert_eq!(deleted.status, 200, "{}", deleted.body);
-    let before = format!("{item}?children_page=2&comments_page=2");
+    let before = format!("{item}?children_page=2&{asked}&activity_page=2");
     assert_eq!(deleted.replace_url.as_deref(), Some(before.as_str()));
     assert_eq!(comment_ids(&deleted.body), written[50..]);
     assert_summary(&deleted.body, "100 records, 2 pages");
     site.redirects(&address, &before).await;
 
-    // A deletion on page 1 stays there and takes the first comment of page 2.
-    let delete = format!("/projects/{PROJECT}/comments/{}?page=1", written[0]);
+    // Newest first, from page 2: page 1 holds the new comment, first.
+    let created = site
+        .write(
+            Method::POST,
+            &post,
+            &format!("{item}?activity_page=2"),
+            &form,
+        )
+        .await;
+    assert_eq!(created.replace_url.as_deref(), Some(item.as_str()));
+    let shown = comment_ids(&created.body);
+    assert_eq!(shown.len(), 50);
+    assert!(shown[0] > written[99], "{shown:?}");
+    let delete = format!("/projects/{PROJECT}/comments/{}?place=page", shown[0]);
     let deleted = site.write(Method::DELETE, &delete, &item, &[]).await;
     assert_eq!(deleted.replace_url.as_deref(), Some(item.as_str()));
-    assert_eq!(comment_ids(&deleted.body), written[1..=50]);
+    assert_eq!(comment_ids(&deleted.body), newest);
 
-    // From the drawer of a board: the last page, links that swap the section, no address.
+    // From the drawer of a board: the comments alone, at the last page, links that swap the
+    // section, no address (FR-CMT-016).
     let form = [("kind", "NOTE"), ("text", "in the drawer"), ("drawer", "1")];
     let board = format!("/projects/{PROJECT}/boards/1");
     let created = site.write(Method::POST, &post, &board, &form).await;
     assert_eq!(created.status, 200, "{}", created.body);
     assert_eq!(created.replace_url, None, "the board keeps its address");
-    assert_summary(&created.body, "100 records, 2 pages");
+    assert_summary(&created.body, "101 records, 3 pages");
     assert!(created.body.contains("in the drawer"));
+    assert_eq!(change_ids(&created.body).len(), 0);
     assert!(
-        created
-            .body
-            .contains(&attribute("hx-get", &format!("{post}?page=1")))
-            || created.body.contains(&attribute("hx-get", &post)),
+        created.body.contains(&attribute("hx-get", &post)),
         "{}",
         created.body
     );
     // A page beyond the last is the last, without a redirect.
     let html = site.ok(&format!("{post}?page=9")).await;
-    assert_eq!(html, site.ok(&format!("{post}?page=2")).await);
-    assert_eq!(comment_ids(&html).len(), 50);
+    assert_eq!(html, site.ok(&format!("{post}?page=3")).await);
+    assert_eq!(comment_ids(&html).len(), 1);
     env.stop().await;
 }
 

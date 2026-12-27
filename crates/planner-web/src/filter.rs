@@ -10,7 +10,7 @@ use std::cmp::Ordering;
 use std::fmt::{self, Write as _};
 
 use planner_business_contracts::dto::{
-    AppliedFilter, FilterField, FilterInput, FilterOp, FilterValue,
+    AppliedFilter, FilterField, FilterInput, FilterOp, FilterValue, WorkItemState,
 };
 use planner_domain::entities::Tag;
 use planner_domain::values::TagValue;
@@ -292,6 +292,9 @@ enum Edit<'a> {
     WithoutSearch,
     /// The token `tag` `=` this tag added, unless the filter already holds it (FR-KBN-041).
     WithTag(&'a Tag),
+    /// The token `state` replaced by `state` `=` this state, or left out for `None`
+    /// (FR-VIEW-052).
+    WithState(Option<WorkItemState>),
 }
 
 /// One pair of a canonical query, before encoding.
@@ -301,6 +304,8 @@ enum PairValue<'a> {
     Value(&'a FilterValue),
     /// The tag of [`Edit::WithTag`].
     Tag(&'a Tag),
+    /// The state of [`Edit::WithState`].
+    State(WorkItemState),
     /// The free text.
     Search(&'a str),
 }
@@ -310,6 +315,7 @@ impl fmt::Display for PairValue<'_> {
         match self {
             Self::Value(value) => ValueText(value).fmt(f),
             Self::Tag(tag) => Written(tag).fmt(f),
+            Self::State(state) => f.write_str(state.as_str()),
             Self::Search(text) => f.write_str(text),
         }
     }
@@ -360,6 +366,9 @@ impl<'a> Canonical<'a> {
         };
         for (t, token) in self.filter.tokens.iter().enumerate() {
             let at = (token.field, token.op);
+            if matches!(self.edit, Edit::WithState(_)) && token.field == FilterField::State {
+                continue;
+            }
             if let Some(tag) = pending
                 && at > tag_is
             {
@@ -388,6 +397,13 @@ impl<'a> Canonical<'a> {
         }
         if let Some(tag) = pending {
             emit(key(FilterField::Tag, FilterOp::Is), PairValue::Tag(tag))?;
+        }
+        // `state` is the last field of the canonical order.
+        if let Edit::WithState(Some(state)) = self.edit {
+            emit(
+                key(FilterField::State, FilterOp::Is),
+                PairValue::State(state),
+            )?;
         }
         if !matches!(self.edit, Edit::WithoutSearch)
             && let Some(search) = &self.filter.search
@@ -452,6 +468,20 @@ pub const fn canonical_with_tag<'a>(filter: &'a AppliedFilter, tag: &'a Tag) -> 
     Canonical {
         filter,
         edit: Edit::WithTag(tag),
+    }
+}
+
+/// The canonical query of `filter` with its `state` token replaced by `state` `=` `state`, or
+/// left out for `None`, every other token and the free text kept (the state selector of the Work
+/// Item list, FR-VIEW-052).
+#[must_use]
+pub const fn canonical_with_state(
+    filter: &AppliedFilter,
+    state: Option<WorkItemState>,
+) -> Canonical<'_> {
+    Canonical {
+        filter,
+        edit: Edit::WithState(state),
     }
 }
 
@@ -723,6 +753,37 @@ mod tests {
             with_tag(&AppliedFilter::default(), &tag(9, "a", None)),
             "tag=a"
         );
+    }
+
+    /// FR-VIEW-052: the state selector replaces the `state` token, the last field before the free
+    /// text, or leaves it out; every other token and the free text are kept.
+    #[test]
+    fn fr_view_052_a_state_link_replaces_the_state_token() {
+        let with = |filter: &AppliedFilter, state| canonical_with_state(filter, state).to_string();
+        let open = Some(WorkItemState::Open);
+        let closed = Some(WorkItemState::Closed);
+        let filter = sample();
+        assert_eq!(
+            with(&filter, open),
+            SAMPLE.replace("&search=", "&state=open&search=")
+        );
+        assert_eq!(with(&filter, None), SAMPLE);
+        let mut stated = filter;
+        stated.tokens.push(token(
+            FilterField::State,
+            FilterOp::Is,
+            vec![FilterValue::State(WorkItemState::Open)],
+        ));
+        assert_eq!(
+            with(&stated, closed),
+            SAMPLE.replace("&search=", "&state=closed&search=")
+        );
+        assert_eq!(with(&stated, None), SAMPLE);
+        let none = AppliedFilter::default();
+        assert_eq!(with(&none, closed), "state=closed");
+        assert_eq!(with(&none, None), "");
+        assert!(canonical_with_state(&none, None).is_empty());
+        assert!(!canonical_with_state(&none, open).is_empty());
     }
 
     /// FR-VIEW-047: a pill's remove link drops its value, and the token with its last value.

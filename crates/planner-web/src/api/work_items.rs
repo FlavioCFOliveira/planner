@@ -11,7 +11,8 @@ use axum::response::IntoResponse;
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use planner_api_types::dto::{
-    WorkItem, WorkItemCreateRequest, WorkItemDetail, WorkItemListResponse, WorkItemPatchRequest,
+    TagApplication, WorkItem, WorkItemCreateRequest, WorkItemDetail, WorkItemListResponse,
+    WorkItemPatchRequest,
 };
 use planner_business_contracts::dto::{
     NewWorkItemInput, PageInput, WorkItemListInput, WorkItemPatch,
@@ -202,18 +203,18 @@ async fn reopen_work_item<S: IServices>(
     Ok(Json(convert::work_item_detail(&detail)))
 }
 
-/// `PUT /projects/{p}/workitems/{id}/tags/{tag_id}` (FR-TAG-005, FR-TAG-006).
+/// `PUT /projects/{p}/workitems/{id}/tags/{tag_id}` (FR-TAG-005, FR-TAG-006, FR-TAG-016).
 async fn apply_tag<S: IServices>(
     api: Api<S>,
     ApiPath((project, id, tag_id)): ApiPath<(String, u32, u16)>,
-) -> ApiResult<Json<WorkItemDetail>> {
-    let detail = api
+) -> ApiResult<Json<TagApplication>> {
+    let application = api
         .services
         .work_items()
         .apply_tag(&api.caller, &project, id, tag_id)
         .await
         .map_err(api.refused())?;
-    Ok(Json(convert::work_item_detail(&detail)))
+    Ok(Json(convert::tag_application(&application)))
 }
 
 /// `DELETE /projects/{p}/workitems/{id}/tags/{tag_id}` (FR-TAG-005).

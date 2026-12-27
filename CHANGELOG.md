@@ -11,6 +11,12 @@ reported by `planner --version` and `planner-server --version`.
 
 ### Added
 
+- WEBSITE: `Bulk edit` in the Work Item list changes several Work Items at once, as in GitLab:
+  state, assignee, tags to add and to remove, Sprint, Release and parent. Each Work Item follows
+  its own rules: one that is refused does not prevent the others, stays selected and is listed with
+  the reason. A parent and its children, or a blocked Work Item and the Issue that blocks it, close
+  together. At most 100 Work Items at a time. The WEB API and the CLI do not change (FR-VIEW-090 to
+  FR-VIEW-103).
 - WEBSITE: the pages of a Sprint and of a Release show every Work Item assigned to it, grouped as
   Unstarted, Ongoing and Completed with their counts, its progress, and links to its open and
   closed Work Items in the Work Item list (FR-SPR-030 to FR-SPR-037, FR-REL-027 to FR-REL-030).
@@ -24,6 +30,15 @@ reported by `planner --version` and `planner-server --version`.
 
 ### Changed
 
+- **Breaking (WEBSITE, WEB API and CLI):** a Work Item has at most one tag of each name, whatever
+  the value, a simple tag included. Applying `prioridade::2-alta`, adding it in a bulk edit or
+  moving a card to its column removes `prioridade` or `prioridade::1-critica` in the same
+  operation, and the lists of tags show it at once. A creation or a bulk edit that names two tags
+  of one name, and a new name of a tag that would give a Work Item two, are refused with
+  `TAG_NAME_CONFLICT`, which names the tags or the Work Items. The answer to a tag applied, and
+  `planner wi tag`, give the tags removed in `replaced_tags`. Tags already stored are not changed
+  until one of their name is applied (FR-TAG-005, FR-TAG-016 to FR-TAG-020, FR-KBN-019,
+  FR-VIEW-101, FR-VIEW-102, FR-CLI-024).
 - **Breaking (WEB API):** every paged list, the cards of a board column included, is read by
   `limit` (1 to 200, default 50) and `offset` (default 0), and answers
   `{"items", "total", "limit", "offset"}`. An `offset` at or beyond `total` gives no items and
@@ -76,6 +91,28 @@ reported by `planner --version` and `planner-server --version`.
 - WEBSITE: the board drawer can be used with the keyboard alone: the focus enters it when it opens,
   Shift+Tab goes back to the card with the drawer still open, and closing it returns the focus to
   the card (FR-KBN-082).
+- WEBSITE: the Work Item list takes the whole page, as the boards do. Each Work Item is a row with
+  its main fields only: kind, title, id, Sprint, planned end, tags, open blocking Issues and
+  assignee. `Open`, `Closed` and `All` show their counts and switch the list, one control switches
+  between the newest and the oldest first, and the order is kept when the filter changes. Choosing
+  a row opens the Work Item in the same drawer as on a board; the row follows each change at once,
+  and the list and its counts when the drawer closes. `New Work Item` opens in a dialog, and
+  `Work Items` in the navigation opens the list on the open Work Items, the newest first. The WEB
+  API and the CLI do not change (FR-VIEW-049 to FR-VIEW-064).
+- WEBSITE: the Work Item page takes the whole width of the window and shows everything about the
+  Work Item: description, details, children with their progress, blocking links and activity, in
+  up to three columns, with the details always in view. `Edit`, `Close`, `Reopen` and `Delete` are
+  in the header (FR-VIEW-065 to FR-VIEW-072).
+- WEBSITE: the new `Activity` of the Work Item page joins the comments and the history of changes:
+  who changed what, and when. It can show only the comments or only the history, starts with the
+  newest, and takes a new comment with no form to open (FR-VIEW-079 to FR-VIEW-088).
+- WEBSITE: the Work Item page is edited in place, as the drawer: the assignee, the Sprint, the
+  Release and the tags are saved as soon as they are chosen, and the other fields each have their
+  own `Save`. The rest of the page follows each change with no reload, and unsaved text is kept as
+  a draft, shared with the drawer (FR-VIEW-073 to FR-VIEW-075).
+- WEBSITE: on the Work Item page, a blocking link is added by searching for the other Work Item by
+  title or `#id`, and `New child` creates a Work Item with its parent filled in (FR-VIEW-076 to
+  FR-VIEW-078).
 - WEBSITE: the form that adds a comment opens with the type `NOTE` chosen, on the item page and in
   the board drawer, so a plain comment needs only its text (FR-CMT-015).
 - WEBSITE: dragging a column, `Create list` and `Remove list` change only that column, so a change
@@ -89,6 +126,8 @@ reported by `planner --version` and `planner-server --version`.
 
 - **Breaking (WEB API and CLI):** keyset pagination: the `after` parameter, the `next` member, the
   `--after` option and the error code `BOARD_CURSOR_STALE`.
+- WEBSITE: on the Work Item page, the form that edited all the fields together and the `Assign`
+  form, replaced by editing in place (FR-VIEW-073).
 
 ### Fixed
 

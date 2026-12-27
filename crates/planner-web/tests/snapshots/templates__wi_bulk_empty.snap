@@ -1,0 +1,60 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<fieldset data-bulk-fields disabled>
+<legend class="visually-hidden">Changes to the selected Work Items</legend><span hidden data-bulk-kind="epic" data-release data-parents=""></span><span hidden data-bulk-kind="feature" data-release data-parents="epic "></span><span hidden data-bulk-kind="userstory" data-sprint data-release data-parents="feature "></span><span hidden data-bulk-kind="task" data-sprint data-release data-parents="userstory defect refactoring spike "></span><span hidden data-bulk-kind="defect" data-sprint data-release data-parents=""></span><span hidden data-bulk-kind="refactoring" data-sprint data-release data-parents=""></span><span hidden data-bulk-kind="spike" data-sprint data-release data-parents=""></span><span hidden data-bulk-kind="issue" data-sprint data-parents=""></span><p class="text-secondary" data-bulk-hint>Select Work Items in the list to change them.</p>
+<div class="mb-3">
+<label class="form-label" for="wi-bulk-state">State</label>
+<select class="form-select" id="wi-bulk-state" name="state" autocomplete="off">
+<option value="" selected>No change</option>
+<option value="open">Open</option>
+<option value="closed">Closed</option>
+</select>
+</div>
+<div class="mb-3">
+<label class="form-label" for="wi-bulk-assignee">Assignee</label>
+<select class="form-select" id="wi-bulk-assignee" name="assignee" autocomplete="off">
+<option value="" selected>No change</option>
+<option value="none">Unassigned</option><option value="2">User #2</option></select>
+</div><div class="mb-3">
+<div class="form-label" id="wi-bulk-add_tags-label">Add tags</div>
+<button type="button" class="form-select wi-bulk-tags" id="wi-bulk-add_tags" data-tags-toggle aria-expanded="false" aria-controls="wi-bulk-add_tags-list" aria-labelledby="wi-bulk-add_tags-label wi-bulk-add_tags" data-error-for="add_tags">No change</button>
+<div class="wi-panel-tags-list mt-2" id="wi-bulk-add_tags-list" role="group" aria-labelledby="wi-bulk-add_tags-label" hidden data-bulk-tags="add_tags">
+<input type="search" class="form-control mb-2" placeholder="Search tags" aria-label="Search tags" autocomplete="off" data-tags-search><p class="text-secondary mb-0" data-tags-empty>No tags match</p>
+</div>
+</div><div class="mb-3">
+<div class="form-label" id="wi-bulk-remove_tags-label">Remove tags</div>
+<button type="button" class="form-select wi-bulk-tags" id="wi-bulk-remove_tags" data-tags-toggle aria-expanded="false" aria-controls="wi-bulk-remove_tags-list" aria-labelledby="wi-bulk-remove_tags-label wi-bulk-remove_tags" data-error-for="remove_tags">No change</button>
+<div class="wi-panel-tags-list mt-2" id="wi-bulk-remove_tags-list" role="group" aria-labelledby="wi-bulk-remove_tags-label" hidden data-bulk-tags="remove_tags">
+<input type="search" class="form-control mb-2" placeholder="Search tags" aria-label="Search tags" autocomplete="off" data-tags-search><p class="text-secondary mb-0" data-tags-empty>No tags match</p>
+</div>
+</div><div class="mb-3">
+<label class="form-label" for="wi-bulk-sprint">Sprint</label>
+<select class="form-select" id="wi-bulk-sprint" name="sprint" autocomplete="off" aria-describedby="wi-bulk-sprint-why">
+<option value="" selected>No change</option>
+<option value="none">No Sprint</option></select>
+<div class="form-hint" id="wi-bulk-sprint-why" hidden>Epics and Features cannot be assigned to a Sprint.</div>
+</div>
+<div class="mb-3">
+<label class="form-label" for="wi-bulk-release">Release</label>
+<select class="form-select" id="wi-bulk-release" name="release" autocomplete="off" aria-describedby="wi-bulk-release-why">
+<option value="" selected>No change</option>
+<option value="none">No Release</option></select>
+<div class="form-hint" id="wi-bulk-release-why" hidden>Issues cannot be assigned to a Release.</div>
+</div>
+<div>
+<label class="form-label" for="wi-bulk-parent">Parent</label>
+<select class="form-select" id="wi-bulk-parent" name="parent" autocomplete="off" aria-describedby="wi-bulk-parent-why wi-bulk-parent-mixed">
+<option value="" selected>No change</option>
+<option value="none">No parent</option>
+<option value="find">Find a Work Item…</option>
+</select>
+<div class="form-hint" id="wi-bulk-parent-why" hidden>Epics, Defects, Refactorings, Spikes and Issues have no parent.</div>
+<div class="form-hint" id="wi-bulk-parent-mixed" hidden>No kind of Work Item can be the parent of all the selected ones.</div>
+<div class="mt-2" data-bulk-find hidden>
+<input type="search" class="form-control" name="q" placeholder="Title or #id" aria-label="Find the parent" autocomplete="off" data-bulk-search hx-get="/projects/demo/workitems/bulk/parents" hx-trigger="input delay:300ms" hx-target="#wi-bulk-parents">
+<div class="mt-2" id="wi-bulk-parents" aria-live="polite"></div>
+</div>
+</div>
+</fieldset>

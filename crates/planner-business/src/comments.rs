@@ -73,7 +73,7 @@ fn absent_comment(permission: EffectivePermission) -> BusinessError {
 /// The comment view of `comment` by `author` for a caller with `permission` (LA29): edit and
 /// delete need `read+write` and the owner's rights, or the authorship while holding `member` or
 /// `owner` (FR-CMT-006, FR-CMT-007, FR-CMT-010).
-fn view(
+pub(crate) fn view(
     comment: Comment,
     author: UserRef,
     caller: &Caller,

@@ -31,7 +31,7 @@ use http_body::{Frame, SizeHint};
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
     AuthorizeInput, AuthorizeOutcome, CallerContext, CodeExchangeInput, ConsentOutcome,
-    IssuedToken, MeView, PageInput, RefreshInput, ResultPage, TokenView,
+    IssuedToken, MeView, PageInput, RefreshInput, ResultPage, TagApplication, TokenView,
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorKind};
 use planner_business_contracts::services::authentication::IAuthenticationService;
@@ -555,15 +555,28 @@ pub fn script_all(s: &FakeServices, w: &World) {
             page: w.work_items.clone(),
             filter: planner_business_contracts::dto::AppliedFilter::default(),
         }));
+    wi.list_work_item_rows
+        .set_default(Ok(planner_business_contracts::dto::WorkItemRowsView {
+            filter: planner_business_contracts::dto::AppliedFilter::default(),
+            ..w.wi_rows.clone()
+        }));
+    wi.work_item_row.set_default(Ok(w.wi_row.clone()));
     wi.get_work_item.set_default(Ok(w.detail.clone()));
     wi.work_item_panel.set_default(Ok(w.panel.clone()));
+    wi.work_item_page.set_default(Ok(w.page.clone()));
+    wi.work_item_activity.set_default(Ok(w.activity.clone()));
     wi.create_work_item
         .set_default(Ok(w.work_item_view.clone()));
     wi.update_work_item.set_default(Ok(w.detail.clone()));
+    wi.bulk_update_work_items
+        .set_default(Ok(w.bulk_result.clone()));
     wi.delete_work_item.set_default(Ok(()));
     wi.close_work_item.set_default(Ok(w.detail.clone()));
     wi.reopen_work_item.set_default(Ok(w.detail.clone()));
-    wi.apply_tag.set_default(Ok(w.detail.clone()));
+    wi.apply_tag.set_default(Ok(TagApplication {
+        detail: w.detail.clone(),
+        replaced: Vec::new(),
+    }));
     wi.remove_tag.set_default(Ok(w.detail.clone()));
     wi.add_blocking.set_default(Ok(()));
     wi.remove_blocking.set_default(Ok(()));
@@ -630,6 +643,7 @@ pub fn script_all(s: &FakeServices, w: &World) {
     v.gantt.set_default(Ok(w.gantt.clone()));
     v.filter_options.set_default(Ok(w.options.clone()));
     v.tag_options.set_default(Ok(w.tag_options.clone()));
+    v.bulk_edit_options.set_default(Ok(w.bulk_options.clone()));
     v.assignee_options
         .set_default(Ok(w.assignee_options.clone()));
     v.work_item_tree.set_default(Ok(w.tree.clone()));

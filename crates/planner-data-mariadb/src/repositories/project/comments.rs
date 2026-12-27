@@ -17,6 +17,7 @@ use super::work_items::work_item_id;
 use crate::backend::MariaDb;
 use crate::pool::RuntimePool;
 use crate::repositories::base::project::comments as base;
+use crate::repositories::base::project_database;
 
 const TABLE: &str = "comments";
 
@@ -199,4 +200,20 @@ impl IDeleteRepository<MariaDb> for CommentRepository {
     }
 }
 
-impl ICommentRepository<MariaDb> for CommentRepository {}
+impl ICommentRepository<MariaDb> for CommentRepository {
+    async fn list_by_ids(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        ids: &[CommentId],
+    ) -> Result<Vec<Comment>, DataError> {
+        let select = format!(
+            "SELECT `id`, `work_item_id`, `kind`, `text`, `author_id`, `createddt`, `editeddt` \
+             FROM {}.`comments`",
+            project_database(project)
+        );
+        let ids = ids.iter().map(|id| id.get()).collect();
+        let rows: Vec<base::Row> = mapping::rows_by_ids(tx, &self.pool, &select, ids).await?;
+        rows.iter().map(entity).collect()
+    }
+}

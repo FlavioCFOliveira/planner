@@ -2193,6 +2193,44 @@ async fn w21_plus_is_a_space_and_the_api_never_redirects() {
     assert_no_operation(&app.services, &what);
 }
 
+/// FR-CLI-024, FR-TAG-016 (web-api.md Resource map): the answer to a tag applied is the Work Item
+/// with `replaced_tags`, always present; the answer to a tag removed has no such member.
+#[tokio::test]
+async fn a_tag_applied_answers_the_tags_it_replaced() {
+    use planner_business_contracts::dto::TagApplication;
+    let app = App::scripted();
+    let mut detail = common::World::new(common::Variant::Typical).detail;
+    detail.tags = vec![common::tag(2, "prioridade", Some("2-alta"), None, None)];
+    let replaced = vec![common::tag(1, "prioridade", None, None, None)];
+    let gone = replaced[0].id.get();
+    app.services
+        .work_items()
+        .apply_tag
+        .push_ok(TagApplication { detail, replaced });
+    let send =
+        |method| app.send(Req::new(method, "/api/v1/projects/demo/workitems/10/tags/1").bearer());
+    let first = send(Method::PUT).await;
+    assert_eq!(first.status, StatusCode::OK);
+    let body = first.json();
+    assert_eq!(body["id"], 10);
+    assert_eq!(body["replaced_tags"][0]["id"], gone, "{body}");
+    assert_eq!(
+        body["replaced_tags"].as_array().map(Vec::len),
+        Some(1),
+        "{body}"
+    );
+    assert!(
+        body["tags"]
+            .as_array()
+            .is_some_and(|tags| tags.iter().all(|t| t["id"] != gone)),
+        "{body}"
+    );
+    let second = send(Method::PUT).await;
+    assert_eq!(second.json()["replaced_tags"], serde_json::json!([]));
+    let removed = send(Method::DELETE).await;
+    assert!(removed.json().get("replaced_tags").is_none());
+}
+
 /// FR-VIEW-044, FR-VIEW-045, FR-WI-039 (web-api.md Errors): `LIMIT_EXCEEDED` entries carry
 /// `limit`, a filter value of no entity carries `filter_value`, a creation naming tags of no
 /// tag carries `missing_tags`.

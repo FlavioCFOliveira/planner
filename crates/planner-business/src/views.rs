@@ -12,11 +12,11 @@ use std::sync::Arc;
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    AppliedFilter, AssigneeOptions, FilterField, FilterInput, FilterMode, FilterOp, FilterOptions,
-    FilterSuggestions, FilterValue, FilterView, GanttAxis, GanttFilterInput, GanttHistory,
-    GanttLabel, GanttRelease, GanttRow, GanttSpan, GanttSprint, GanttView, PlanningItem,
-    PlanningItems, PlanningTarget, ReleaseOption, SpecialValue, SprintOption, TagOptions,
-    TaskProgress, UserRef, WorkItemState, WorkItemTree, WorkItemTreeNode,
+    AppliedFilter, AssigneeOptions, BulkEditOptions, FilterField, FilterInput, FilterMode,
+    FilterOp, FilterOptions, FilterSuggestions, FilterValue, FilterView, GanttAxis,
+    GanttFilterInput, GanttHistory, GanttLabel, GanttRelease, GanttRow, GanttSpan, GanttSprint,
+    GanttView, PlanningItem, PlanningItems, PlanningTarget, ReleaseOption, SpecialValue,
+    SprintOption, TagOptions, TaskProgress, UserRef, WorkItemState, WorkItemTree, WorkItemTreeNode,
 };
 use planner_business_contracts::error::{BusinessError, FieldCode};
 use planner_business_contracts::services::views::IViewService;
@@ -46,6 +46,7 @@ use crate::internal::plumbing::project::{releases, sprints, tags, work_items};
 use crate::internal::refusal::{self, from_op};
 use crate::internal::repositories::{ICentralRepositories, IProjectRepositories};
 use crate::internal::unit::ProjectDeps;
+use crate::work_items::{release_released, sprint_closed};
 
 /// The `Views` unit (LA2 naming: `IViewService` / `ViewService`), over the data source `D`, the
 /// clock `C`, the central repositories `R` and the project repositories `P`
@@ -170,6 +171,50 @@ where
                 })
                 .collect(),
             assignees,
+        })
+    }
+
+    async fn bulk_edit_options(
+        &self,
+        caller: &Caller,
+        project: &str,
+    ) -> Result<BulkEditOptions, BusinessError> {
+        let grant = self.deps.check_read(caller, project, Need::Read).await?;
+        let name = grant.project.name();
+        let repositories = &*self.deps.project;
+        let sprints = sprints::list_all::<B, P::Sprints>(
+            repositories.sprints(),
+            None,
+            name,
+            &SprintFilter {},
+        )
+        .await
+        .map_err(from_op)?;
+        let releases = releases::list_all::<B, P::Releases>(
+            repositories.releases(),
+            None,
+            name,
+            &ReleaseFilter {},
+        )
+        .await
+        .map_err(from_op)?;
+        Ok(BulkEditOptions {
+            sprints: sprints
+                .iter()
+                .filter(|s| !sprint_closed(Some(s)))
+                .map(|s| SprintOption {
+                    id: s.id,
+                    name: s.name().clone(),
+                })
+                .collect(),
+            releases: releases
+                .iter()
+                .filter(|r| !release_released(Some(r)))
+                .map(|r| ReleaseOption {
+                    id: r.id,
+                    name: r.name().clone(),
+                })
+                .collect(),
         })
     }
 

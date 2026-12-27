@@ -493,6 +493,110 @@ fn implementation_types_are_named_only_in_their_crate_and_planner_server() {
     );
 }
 
+/// The one file of `planner-business` that writes the tags of a Work Item (BR-TAG-003).
+const TAG_DOOR: &str = "internal/tag_names.rs";
+
+/// The writes of `text` that only [`TAG_DOOR`] may make: `create` or `delete` of `work_item_tags`
+/// and `update` of `tags`, through the plumbing module (`tags::update`, imported by name, by a
+/// glob or with the module renamed) or the repository (`repositories.tags().update`).
+fn tag_writes(text: &str) -> BTreeSet<String> {
+    let toks = tokens(text);
+    let mut found = BTreeSet::new();
+    for (i, tok) in toks.iter().enumerate() {
+        let Token::Ident(table) = tok else { continue };
+        let writes: &[&str] = match table.as_str() {
+            "work_item_tags" => &["create", "delete", "*"],
+            "tags" => &["update", "*"],
+            _ => continue,
+        };
+        let mut names = BTreeSet::new();
+        match &toks[i + 1..] {
+            [Token::PathSep, ..] => {
+                path_tree(&toks, i + 2, &mut names);
+            }
+            [
+                Token::Punct('('),
+                Token::Punct(')'),
+                Token::Punct('.'),
+                Token::Ident(name),
+                ..,
+            ]
+            | [Token::Punct('.'), Token::Ident(name), ..] => {
+                names.insert(name.clone());
+            }
+            [Token::Ident(kw), Token::Ident(_), ..] if kw == "as" => {
+                names.insert("*".to_owned());
+            }
+            _ => {}
+        }
+        found.extend(
+            names
+                .iter()
+                .filter(|name| writes.contains(&name.as_str()))
+                .map(|name| format!("{table}::{name}")),
+        );
+    }
+    found
+}
+
+/// data-integrity-and-concurrency.md, One tag of each name: every write that can give a Work Item
+/// two tags of one name goes through one file, which checks the rule.
+#[test]
+fn the_tags_of_a_work_item_are_written_in_one_file() {
+    let src = workspace_root().join("crates/planner-business/src");
+    let mut files = Vec::new();
+    rust_files(&src, &mut files);
+    let mut door = BTreeSet::new();
+    let mut violations = Vec::new();
+    for file in files {
+        let writes = tag_writes(&fs::read_to_string(&file).expect("read source file"));
+        if file == src.join(TAG_DOOR) {
+            door = writes;
+        } else {
+            violations.extend(
+                writes
+                    .iter()
+                    .map(|write| format!("{write} in {}", file.display())),
+            );
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "tags written outside {TAG_DOOR} (BR-TAG-003):\n  {}",
+        violations.join("\n  ")
+    );
+    let all = [
+        "tags::update",
+        "work_item_tags::create",
+        "work_item_tags::delete",
+    ];
+    assert!(door.iter().eq(all), "{door:?}");
+}
+
+#[test]
+fn a_write_of_tags_is_found_however_it_is_written() {
+    for text in [
+        "work_item_tags::create::<B, P::WorkItemTags>(r, tx, name, &row)",
+        "work_item_tags :: delete(r)",
+        "use plumbing::project::work_item_tags::{list, create};",
+        "use plumbing::project::{tags as t, work_items};",
+        "use plumbing::project::tags::*;",
+        "repositories.work_item_tags().delete(tx, name, &key)",
+        "self.work_item_tags.create(tx, name, &row)",
+        "tags::update::<B, P::Tags>(r, tx, name, &tag)",
+    ] {
+        assert_eq!(tag_writes(text).len(), 1, "{text}");
+    }
+    for text in [
+        "work_item_tags::list_locked(r); tags::create(r); tags::delete(r); tags::get(r)",
+        "// work_item_tags::create\nlet s = \"tags::update\";",
+        "use plumbing::project::{tags, work_item_tags};",
+        "repositories.tags().get(tx); work_items::update(r)",
+    ] {
+        assert_eq!(tag_writes(text), BTreeSet::new(), "{text}");
+    }
+}
+
 #[test]
 fn only_paths_from_the_implementation_crate_are_uses() {
     let roots = BTreeSet::from(["planner_business".to_owned()]);

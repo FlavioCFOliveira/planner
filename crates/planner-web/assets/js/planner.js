@@ -11,12 +11,29 @@
  // Error display (architecture.md A18): field messages move next to their controls
  function errs() { return d.getElementById("errors"); }
  // The error area of a request: that of the step of the form dialog that holds its source
- // (FR-KBN-067), that of the open drawer that holds it, else #errors
+ // (FR-KBN-067), that of the bulk edit (FR-VIEW-102), that of the open drawer that holds it, that of its section of the item page
+ // (FR-VIEW-075), else #errors
  function box(n) {
-  var p = n && n.closest && n.closest("[data-dialog-step]"), w = panel();
+  var p = n && n.closest && n.closest("[data-dialog-step], [data-wi-bulk]"), w = panel();
   p = p && p.querySelector("[data-error-box]");
   if (p) return p;
+  if (page() && n && page().contains(n)) return near(n);
   return (w && n && !closing && w.contains(n) && w.querySelector(":scope > [data-error-box]")) || errs();
+ }
+ // The error area of the section, the comment or the form of the item page that holds n, made when it is
+ // first needed; that of the header is #errors, right above it
+ function near(n) {
+  var m = modalOf(n), b,
+   s = (m ? m.parentElement : n).closest("[data-form-slot], [data-panel-section], .wi-activity-new, .wi-activity-list > li, [data-item-part]");
+  if (!s || s.id === "wi-page-header") return errs();
+  b = s.querySelector(":scope > [data-error-box]");
+  if (!b) {
+   b = d.createElement("div");
+   b.setAttribute("data-error-box", "");
+   b.tabIndex = -1;
+   if (s.matches(".wi-panel-field")) s.append(b); else s.prepend(b);
+  }
+  return b;
  }
  function main(e) { return [].find.call((e.detail && e.detail.tasks) || [], function (i) { return i.type === "main"; }); }
  function formOf(s) { return s ? (s.tagName === "FORM" ? s : s.form || null) : null; }
@@ -55,8 +72,8 @@
   marks.set(c, { m: m, v: val(c) });
  }
  function clear(f, src) {
-  var s = scopeOf(f);
-  [errs(), box(f || src)].forEach(function (x) { if (x) x.replaceChildren(); });
+  var s = scopeOf(f), l = page() ? [].slice.call(page().querySelectorAll("[data-error-box]")) : [box(f || src)];
+  [errs()].concat(l).forEach(function (x) { if (x) x.replaceChildren(); });
   if (s) [].forEach.call(s.querySelectorAll(".is-invalid"), unmark);
   if (f) [].forEach.call(f.elements, unmark);
  }
@@ -103,8 +120,10 @@
  // A refusal of a form dialog goes to the error area of the dialog, which stays open with what
  // was entered in it (FR-KBN-067), and one of the drawer to that of the drawer (FR-KBN-076)
  d.addEventListener("htmx:before:swap", function (e) {
-  var c = e.detail && e.detail.ctx, x = c && box(c.sourceElement), k;
-  if (!x || x === errs() || !c.response || c.response.status < 400) return;
+  var c = e.detail && e.detail.ctx, x, k;
+  if (!c || !c.response || c.response.status < 400) return;
+  x = box(c.sourceElement);
+  if (!x || x === errs()) return;
   k = main(e);
   if (k) k.target = x;
  });
@@ -115,12 +134,13 @@
   m.addEventListener("hidden.bs.modal", function () { go(x); }, { once: true });
   hide(m);
  }
- // So does a request of a form dialog or of the drawer that got no answer: htmx then swaps nothing
+ // So does a request of a form dialog, of the drawer or of the item page that got no answer: htmx then
+ // swaps nothing
  d.addEventListener("htmx:error", function (e) {
   var c = e.detail && e.detail.ctx, src = c && c.sourceElement, x = src && box(src), m, t;
-  if (!x || c.card || c.text !== undefined || (x === errs() && !sent.has(c))) return;
+  if (!x || c.card || c.text !== undefined || (x === errs() && !sent.has(c) && !(page() && page().contains(src)))) return;
   m = modalOf(src);
-  t = (m && m.querySelector("[data-no-answer]")) || (panel() && panel().querySelector(":scope > [data-no-answer]"));
+  t = ((m || src.closest("[data-wi-bulk]") || src).querySelector("[data-no-answer]")) || (area() && area().querySelector(":scope > [data-no-answer]"));
   if (!t) return;
   t = t.content.cloneNode(true);
   if (c.request.method === "GET") t.querySelector(".alert-description").textContent = "Check your connection and try again.";
@@ -148,6 +168,7 @@
   // a write of the drawer can change the columns that hold its Work Item
   k = sent.get(c);
   if (k) live.add(c);
+  if (k && page()) say("");
   if (k && k.w) unsure(k.w);
   lock(c);
  });
@@ -202,7 +223,11 @@
  // header.board-column-header and ul.board-cards; a card is a direct child li[data-wiid] of
  // ul.board-cards (its inner .planner-card-body also carries data-wiid, the out-of-band target
  // of drawer edits, so every card query below is ":scope >" or CARD).
- var CARD = ".board-cards > [data-wiid]", FOCUS = "planner.board.focus", drag = null, dropAt = 0,
+ // The Work Item list (FR-VIEW-058 to FR-VIEW-061) has the same drawer: its rows, li[data-wiid] of ul.wi-rows in
+ // section[data-wi-list][data-project], are cards here, in the one group that the list is; "board"
+ // and "card" below stand for the list and its rows too, unless a comment says otherwise. host():
+ // the board or the list of the page; groupOf(): the column of a card, or the list
+ var CARD = ":is(.board-cards, .wi-rows) > [data-wiid]", FOCUS = "planner.board.focus", drag = null, dropAt = 0,
   mem = {}, act = null, closing = false;
  // Writes of the drawer (FR-KBN-079). sent: the Work Item w of each, by its htmx context; live:
  // those running; dirty: the Work Items changed since the board was last brought up to date; rev:
@@ -210,6 +235,8 @@
  var sent = new WeakMap(), live = new Set(), dirty = new Set(), rev = 0, moving = 0;
  // Storage failures: localStorage may throw (SecurityError) or refuse a write
  // (QuotaExceededError); the state is then kept for the page only (FR-KBN-045, FR-KBN-046)
+ function host() { return d.querySelector(".board, [data-wi-list]"); }
+ function groupOf(c) { return c.closest(".board-column, [data-wi-list]"); }
  function sget(k) {
   if (k in mem) return mem[k];
   try { return localStorage.getItem(k); } catch (x) { return null; }
@@ -312,16 +339,27 @@
    g.hidden = !any;
   });
  }
+ // The name of the tag that n shows, a pill or the link of one, without its value
+ function tagName(n) { return n.textContent.trim().split("::")[0]; }
+ function tagLink(l) { return l.closest(".board-column").querySelector(":scope > template[data-tag-link]"); }
  // The Work Item w moved from the list f to the list t: every card of it on the board loses the
- // tag of f and gains the tag of t (FR-KBN-008 to FR-KBN-012), a copy of the link the server
- // rendered in t's column, at its place in the order of the tag ids
+ // tag of f and every other tag with the name of the tag of t, and gains the tag of t (FR-KBN-008
+ // to FR-KBN-012, FR-KBN-019), a copy of the link the server rendered in t's column, at its place
+ // in the order of the tag ids. A card of it in the column of a tag lost by its name goes
  function retag(w, f, t) {
-  var x = tagOf(f), y = tagOf(t), p = y && t.closest(".board-column").querySelector(":scope > template[data-tag-link]");
+  var x = tagOf(f), y = tagOf(t), p = y && tagLink(t), z = p && tagName(p.content);
+  if (z) cardsOf(w).forEach(function (c) {
+   var l = home(c).closest(".board-cards"), k = l && tagOf(l) !== y && tagLink(l);
+   if (!k || tagName(k.content) !== z || (drag && drag.item === c)) return;
+   c.remove();
+   count(l, -1);
+  });
+  follow();
   d.querySelectorAll(CARD + '[data-wiid="' + CSS.escape(w) + '"]').forEach(function (c) {
    var g = c.querySelector(".board-card-tags"), l;
    if (!g) return;
    l = [].slice.call(g.querySelectorAll("[data-card-tag]")).filter(function (a) {
-    if (a.dataset.cardTag !== x) return true;
+    if (a.dataset.cardTag === y || (a.dataset.cardTag !== x && tagName(a) !== z)) return true;
     a.remove();
     return false;
    });
@@ -501,9 +539,10 @@
   if (i) { i.classList.toggle(a, on); i.classList.toggle(z, !on); }
   if (b.dataset.labelOn && b.dataset.labelOff) b.setAttribute("aria-label", on ? b.dataset.labelOn : b.dataset.labelOff);
  }
- // The board fills the window below its top: --board-top is its distance from the page top
+ // The board, or the list (FR-VIEW-051), fills the window below its top: --board-top is its distance
+ // from the page top
  function fit() {
-  var b = d.querySelector(".board"), v;
+  var b = host(), v;
   if (!b) return;
   v = Math.max(0, Math.round(b.getBoundingClientRect().top + window.scrollY)) + "px";
   if (b.style.getPropertyValue("--board-top") !== v) b.style.setProperty("--board-top", v);
@@ -568,7 +607,7 @@
   fit();
  }
  function boardInit() {
-  var b = d.querySelector(".board");
+  var b = host();
   d.querySelectorAll(".board > .board-column[data-column-id]").forEach(function (c) {
    var k = ckey(c);
    if (k && sget(k) === "1") collapse(c, true);
@@ -631,20 +670,30 @@
  var at = null, held = null, narrow = window.matchMedia("(max-width: 575.98px)");
  function panel() { return d.getElementById("wi-panel"); }
  function drawer() { var O = window.tabler && window.tabler.Offcanvas; return O && panel() ? O.getOrCreateInstance(panel()) : null; }
+ // The sections of a Work Item (its fields, title and description) are the same in the drawer and on
+ // the item page (FR-VIEW-073). page(): that page; area(): what holds the sections; cur(): the Work
+ // Item shown, w, the address u of its sections and their holder p, or null with no drawer open
+ function page() { return d.querySelector("[data-item-page]"); }
+ function area() { return page() || panel(); }
+ function cur() {
+  var p = page();
+  if (p) return { w: p.dataset.wiid, u: p.dataset.panelUrl, p: p };
+  return act && !closing ? { w: act.dataset.wiid, u: act.dataset.panelUrl, p: panel() } : null;
+ }
  function dialogOpen() { return !!d.querySelector(".modal:not([aria-hidden])"); }
  function cardsOf(w) { return [].slice.call(d.querySelectorAll(CARD + '[data-wiid="' + CSS.escape(w) + '"]')); }
  function inStrip(c) { return !!c.closest(".board-column.is-collapsed"); }
  function where(c) {
-  var l = c.closest(".board-column");
-  return { w: c.dataset.wiid, col: l.dataset.columnId, i: [].indexOf.call(l.querySelectorAll(CARD), c) };
+  var l = groupOf(c);
+  return { w: c.dataset.wiid, col: l.dataset.columnId || "", i: [].indexOf.call(l.querySelectorAll(CARD), c) };
  }
  // Where the focus goes for the place o of a card (FR-KBN-082): a card of the Work Item, first in
  // the same column; else the card at that place of the column; else the board
  function seat(o) {
-  var b = d.querySelector(".board"), l = cardsOf(o.w).filter(function (c) { return !inStrip(c); }), c, k;
+  var b = host(), l = cardsOf(o.w).filter(function (c) { return !inStrip(c); }), c, k;
   c = l.find(function (x) { return where(x).col === o.col; }) || l[0];
   if (c) return c;
-  k = b.querySelector(':scope > [data-column-id="' + CSS.escape(o.col) + '"]');
+  k = b.matches("[data-wi-list]") ? b : b.querySelector(':scope > [data-column-id="' + CSS.escape(o.col) + '"]');
   l = k ? shownCards(k) : [];
   if (l.length) return l[Math.min(o.i, l.length - 1)];
   b.tabIndex = -1;
@@ -676,7 +725,7 @@
   wall();
  }
  function loadPanel(c) {
-  var p = panel(), t = c.querySelector("[data-card-title]"), h = d.createElement("h2"), s = d.createElement("div"),
+  var p = panel(), t = c.querySelector("[data-card-title] a") || c.querySelector("[data-card-title]"), h = d.createElement("h2"), s = d.createElement("div"),
    l = p.querySelector("template[data-panel-loading]"), b = p.querySelector("[data-panel-body]");
   p.setAttribute("aria-label", "#" + c.dataset.wiid + (t ? " " + t.textContent.trim() : ""));
   h.className = "offcanvas-title";
@@ -734,20 +783,56 @@
   x.focus({ preventScroll: true });
   htmx.ajax("GET", x.getAttribute("hx-get"), { source: x, target: x, swap: "outerHTML", again: true });
  });
+ // The drawer narrows the list as it opens and widens it as it closes, so the rows and the bar above
+ // them wrap again: the row c stays in view. The cards of a board keep their width
+ function inView(c) {
+  if (!c || !c.isConnected || !c.closest("[data-wi-list]")) return;
+  fit();
+  c.scrollIntoView({ block: "nearest" });
+ }
+ // The end of a selection of text in a row of the list, which unlike a card is not dragged
+ function selecting(c) {
+  var s = window.getSelection();
+  return !!c.closest("[data-wi-list]") && !!s && !s.isCollapsed && s.containsNode(c, true);
+ }
+ // The card that the pointer event e chooses: none on its links, buttons, forms and menus
+ function chosenBy(e) {
+  var c = e.target.closest ? e.target.closest(CARD) : null, x;
+  if (!c) return null;
+  x = e.target.closest("a, button, input, select, textarea, label, summary, form, .dropdown-menu, [data-no-panel]");
+  return x && c.contains(x) ? null : c;
+ }
+ // The row of the list that e chooses with Ctrl, Cmd, Shift or the middle button: its item page opens
+ // in a new tab and the drawer stays as it is (FR-VIEW-058). A card of a board has no such gesture
+ function apart(e) {
+  var c = e.button === 1 || (e.button === 0 && (e.ctrlKey || e.metaKey || e.shiftKey)) ? chosenBy(e) : null;
+  return c && c.closest("[data-wi-list]") ? c : null;
+ }
+ function openTab(c) {
+  var a = c.querySelector("[data-card-title] a[href]");
+  if (a) window.open(a.href, "_blank", "noopener");
+ }
  // A click on the card outside its links, buttons, forms and menus opens or closes the drawer
  d.addEventListener("click", function (e) {
-  var c = e.target.closest ? e.target.closest(CARD) : null, x;
+  var c = chosenBy(e);
   if (!c || Date.now() - dropAt < 250) return;
-  x = e.target.closest("a, button, input, select, textarea, label, summary, form, .dropdown-menu, [data-no-panel]");
-  if (x && c.contains(x)) return;
-  togglePanel(c);
+  if (apart(e)) openTab(c);
+  else if (!selecting(c) && !bulk()) togglePanel(c);
  });
+ // The middle button gives no click
+ d.addEventListener("auxclick", function (e) {
+  var c = e.button === 1 && apart(e);
+  if (c) { e.preventDefault(); openTab(c); }
+ });
+ // Shift would extend a selection of text to the row, and the middle button scroll the page
+ d.addEventListener("mousedown", function (e) { if (apart(e)) e.preventDefault(); });
  d.addEventListener("shown.bs.offcanvas", function (e) {
   if (e.target !== panel()) return;
   d.body.classList.add("wi-panel-open");
   // The end of a hide that show() interrupted takes the role away
   e.target.setAttribute("role", "dialog");
   e.target.removeAttribute("aria-modal");
+  inView(act);
  });
  d.addEventListener("hidden.bs.offcanvas", function (e) {
   var p = panel(), a = d.activeElement, c = act;
@@ -761,12 +846,14 @@
   if (c && (!a || a === d.body || a === held || p.contains(a))) {
    if (c.isConnected && !inStrip(c)) c.focus({ preventScroll: true });
    else sit(seat(c.isConnected ? where(c) : at));
+   inView(c);
   }
   held = null;
   p.querySelector("[data-panel-body]").replaceChildren();
   p.querySelector("[data-panel-head]").replaceChildren();
   p.querySelector(":scope > [data-error-box]").replaceChildren();
   refresh();
+  if (bulkNext) { bulkNext = false; bulkOn(true); }
  });
  // The drawer stays while a dialog is shown (without aria-hidden, until the end of its fade): the
  // Escape or the swipe that reaches the drawer from the dialog belongs to the dialog
@@ -797,7 +884,7 @@
   sit(act.isConnected && !inStrip(act) ? act : seat(act.isConnected ? where(act) : at));
  });
 
- // Requests of the drawer. Marks on the htmx context: card, a load of the drawer; quiet, a request
+ // Requests of the drawer and of the item page. Marks on the htmx context: card, a load of the drawer; quiet, a request
  // the user did not ask for, which leaves the focus alone; tag, on: the checkbox of a tag and its
  // new state. newest: the last request of each control saved on its choice (FR-KBN-076)
  var auto = new WeakSet(), newest = new WeakMap();
@@ -807,7 +894,7 @@
   return m ? { w: m[2], u: m[1] + "/panel" } : { w: null };
  }
  d.addEventListener("htmx:config:request", function (e) {
-  var c = e.detail && e.detail.ctx, s = c && c.sourceElement, p = panel(), b, n, k;
+  var c = e.detail && e.detail.ctx, s = c && c.sourceElement, p = area(), b, n, k;
   if (!s || !p || !p.contains(s)) return;
   b = c.request.body;
   if (auto.delete(s)) c.quiet = true;
@@ -839,9 +926,17 @@
    if (s.matches("[data-panel-delete]")) deleted(k.w, s);
    // The section has gone (the drawer closed, or shows another card): htmx would drop the whole
    // response, and with it the bodies of the cards
-   if (c.target && c.target.nodeType && !c.target.isConnected) { c.target = panel(); c.swap = "none"; }
-  } else if (c.response.status === 404 && k.w) {
-   get(k.u).then(function (r) { if (r.status === 404) vanished(k.w); }, function () { /* the next load of the drawer tells */ });
+   if (c.target && c.target.nodeType && !c.target.isConnected) { c.target = area(); c.swap = "none"; }
+   if (page()) {
+    say("Saved");
+    stale = true;
+    // Close and Reopen, in the header, leave the open form of the title and the description as it is
+    if (c.target && c.target.matches && c.target.matches("[data-restore]") && !c.target.contains(s)) { c.target = page(); c.swap = "none"; }
+   }
+  } else {
+   // Refused because of what someone else changed meanwhile (closed, deleted): the page shows it
+   if (page() && (c.response.status === 404 || c.response.status === 409)) stale = true;
+   if (c.response.status === 404 && k.w) get(k.u).then(function (r) { if (r.status === 404) vanished(k.w); }, function () { /* the next load of the drawer tells */ });
   }
   chosen(c, ok);
  });
@@ -851,11 +946,12 @@
   if (c && c.quiet && c.text === undefined && c.sourceElement.id === "comments") comments(true);
   if (!k || c.text !== undefined) return;
   if (k.w) dirty.add(k.w);
+  stale = true;
   chosen(c, false);
  });
  d.addEventListener("htmx:finally:request", function (e) {
   // htmx sends the next request of a queue right after this event
-  if (e.detail && live.delete(e.detail.ctx)) setTimeout(refresh);
+  if (e.detail && live.delete(e.detail.ctx)) setTimeout(page() ? update : refresh);
  });
  // FR-KBN-076: the outcome of a choice. A later choice of the same control has the last word; a
  // choice refused gives way to the last value known to be stored, then to the one read again
@@ -866,15 +962,32 @@
   if (newest.get(s) !== c) return;
   newest.delete(s);
   if (!c.tag) s.value = s.dataset.saved;
-  else if (!ok) s.checked = !c.on;
+  else if (!ok) { s.checked = !c.on; tagsStored(); }
   if (!ok) reread(c.tag ? "tags" : s.name);
  }
+ // The list of tags follows the tags shown, which the last answer of the server gave (FR-KBN-076):
+ // a tag applied replaces the others of its name. While a choice waits for its answer the list
+ // stays as the user left it: that answer, the last of the queue, holds every choice before it
+ var tagTurn = 0;
+ function tagBoxes() { return [].slice.call(d.querySelectorAll("#wi-panel-tags [data-tag-url]")); }
+ function tagsWait() { return tagBoxes().some(function (i) { return newest.has(i); }); }
+ function tagsStored() {
+  var s = d.getElementById("wi-panel-tags-shown");
+  if (!s || tagsWait()) return;
+  tagBoxes().forEach(function (i) { i.checked = !!s.querySelector('[data-panel-tag="' + CSS.escape(i.value) + '"]'); });
+ }
+ d.addEventListener("htmx:after:swap", function (e) {
+  var c = e.detail && e.detail.ctx;
+  if (c && c.tag && c.response && c.response.status < 400) tagsStored();
+ });
  function reread(n) {
-  var r = d.getElementById("wi-panel-" + n), q = "[data-autosave], [data-tags-toggle]";
-  if (!r || !act || closing) return;
-  get(act.dataset.panelUrl + "/" + n).then(function (a) { return good(a) ? a.text() : null; }).then(function (h) {
+  var r = d.getElementById("wi-panel-" + n), q = "[data-autosave], [data-tags-toggle]", u = cur(), turn = tagTurn;
+  if (!r || !u) return;
+  // A choice made before or during the read has a later answer, which this one must not undo
+  if (n === "tags" && tagsWait()) return;
+  get(u.u + "/" + n + (page() ? "?place=page" : "")).then(function (a) { return good(a) ? a.text() : null; }).then(function (h) {
    var x = h && parse(h).getElementById(r.id), o = r.querySelector(q), z = x && x.querySelector(q);
-   if (!x || !r.isConnected) return;
+   if (!x || !r.isConnected || (n === "tags" && turn !== tagTurn)) return;
    if (!o || !z) { r.replaceWith(x); htmx.process(x); return; } // the user may no longer write
    if (n === "tags") {
     r.querySelector("#wi-panel-tags-shown").replaceChildren.apply(r.querySelector("#wi-panel-tags-shown"),
@@ -895,19 +1008,24 @@
  d.addEventListener("change", function (e) {
   var i = e.target, r = i.matches && i.matches("[data-tag-url]") ? i.closest("[data-panel-section]") : null;
   if (!r) return;
+  tagTurn++;
+  // The server removes the other tags of the same name (FR-TAG-016)
+  if (i.checked) tagBoxes().forEach(function (o) {
+   if (o !== i && tagName(o.closest("[data-tag-name]")) === tagName(i.closest("[data-tag-name]"))) o.checked = false;
+  });
   htmx.ajax(i.checked ? "PUT" : "DELETE", i.dataset.tagUrl, { source: r, target: r.querySelector("#wi-panel-tags-shown"),
-   swap: "innerHTML", values: { drawer: "1" }, tag: i, on: i.checked });
+   swap: "innerHTML", values: page() ? { place: "page" } : { drawer: "1" }, tag: i, on: i.checked });
  });
  function tagSearch(l) {
   var q = l.querySelector("[data-tags-search]").value.trim().toLowerCase(), any = false, z = l.querySelector("[data-tags-empty]");
   l.querySelectorAll("[data-tag-name]").forEach(function (t) {
-   t.hidden = t.dataset.tagName.toLowerCase().indexOf(q) < 0;
+   t.hidden = t.hasAttribute("data-tag-off") || t.dataset.tagName.toLowerCase().indexOf(q) < 0;
    if (!t.hidden) any = true;
   });
   if (z) z.hidden = any;
  }
  function tagList(l, on) {
-  var b = panel().querySelector("[data-tags-toggle]"), i = l.querySelector("[data-tags-search]"), a = l.contains(d.activeElement);
+  var b = d.querySelector('[data-tags-toggle][aria-controls="' + l.id + '"]'), i = l.querySelector("[data-tags-search]"), a = l.contains(d.activeElement);
   l.hidden = !on;
   b.setAttribute("aria-expanded", on ? "true" : "false");
   if (on) i.focus();
@@ -927,31 +1045,35 @@
  // Esc closes the list first, wherever the focus is; taken on its way down, before Bootstrap's
  // handler on the drawer. A dialog or a menu that is open comes before the list
  d.addEventListener("keydown", function (e) {
-  var l = e.key === "Escape" && !e.isComposing && !drag && act && !closing && panel().querySelector(".wi-panel-tags-list:not([hidden])");
+  var p = cur() ? cur().p : bulk(), l = e.key === "Escape" && !e.isComposing && !drag && p && p.querySelector(".wi-panel-tags-list:not([hidden])");
   if (!l || dialogOpen() || d.querySelector(".dropdown-menu.show")) return;
   e.preventDefault();
   e.stopPropagation();
   tagList(l, false);
  }, true);
 
- // After a swap in the drawer: its name follows the title, the forms that arrive get their draft,
- // and a form the user opened gets the focus on its first field (FR-KBN-082)
+ // After a swap in the drawer or on the item page: the name of the drawer follows the title, the forms
+ // that arrive get their draft, and a form the user opened gets the focus on its first field
+ // (FR-KBN-082, FR-VIEW-073)
  d.addEventListener("htmx:after:swap", function (e) {
-  var c = e.detail && e.detail.ctx, p = panel(), x, r, t;
-  if (!act || closing || !c || !c.response) return;
+  var c = e.detail && e.detail.ctx, u = cur(), p = u && u.p, x, r, t;
+  if (!u || !c || !c.response) return;
   if (c.response.status >= 400) {
    if (c.quiet && c.sourceElement.id === "comments") comments(true);
    return;
   }
-  t = p.querySelector("#wi-panel-name");
+  t = act && p.querySelector("#wi-panel-name");
   if (t) p.setAttribute("aria-label", "#" + act.dataset.wiid + " " + t.textContent.trim());
-  p.querySelectorAll("form[data-draft]").forEach(function (f) { if (!filled.has(f)) fill(f); });
+  fillAll(p);
   if (c.card) reopen(p.querySelector('#wi-panel-main [hx-get*="/panel/main?"]'), "main");
-  x = p.querySelector("#comments:not([hx-get])");
+  x = p.querySelector("#comments:not([hx-get]), #activity");
   if (x && !filled.has(x)) { filled.add(x); openComments(x); }
   if (c.again && x) { x.tabIndex = -1; x.focus({ preventScroll: true }); }
   if (c.quiet || c.card || c.request.method !== "GET") return;
   r = c.target && c.target.isConnected ? c.target : c.sourceElement;
+  // On the page the control that opens the form can be outside what it replaces
+  if (page()) r = c.target && c.target.id && d.getElementById(c.target.id);
+  if (page() && r && !r.matches("[data-restore], [data-form-slot]")) r = null;
   t = r && p.contains(r) && r.querySelector("[data-edit-focus]");
   if (t) t.focus();
  });
@@ -964,7 +1086,7 @@
  var lost = new Map(), mute = false, filled = new WeakSet(), asked = new Set(), SIGNOUT = "planner.signout";
  function mine() { return "planner.draft." + (d.body.dataset.user || "") + "."; }
  function dkey(f) { return f && f.dataset && f.dataset.draft && d.body.dataset.user ? mine() + f.dataset.draft : null; }
- function prefix(w) { return mine() + d.querySelector(".board").dataset.project + "." + w + "."; }
+ function prefix(w) { return mine() + (page() ? page().dataset.panelUrl.split("/")[2] : host().dataset.project) + "." + w + "."; }
  function dkeys(p) {
   var l = Array.from(lost.keys()), i;
   try { for (i = 0; i < localStorage.length; i++) l.push(localStorage.key(i)); } catch (x) { /* those of the page */ }
@@ -1018,14 +1140,15 @@
   if (!any) { ddrop(k); return; }
   if (/\.comment-\d+$/.test(k)) {
    l = d.querySelector('#comments .page-link[aria-current="page"]');
-   n.page = (l && Number(l.textContent)) || 1;
+   // The page of the comments in the drawer: the item page has another order, and keeps the one known
+   n.page = (l && Number(l.textContent)) || (page() && Number(o.page)) || 1;
   }
   dwrite(k, n, c);
  }
  // FR-KBN-078: the text k.t was saved. What the draft holds beyond it was typed after the submit, in
  // the same Work Item opened again, and stays a draft whose base is the text now stored
  function settle(c, k) {
-  var fresh = /\.comment$/.test(k.f), o = dread(k.f), p = panel(), rest, x, f, y, h;
+  var fresh = /\.comment$/.test(k.f), o = dread(k.f), u = cur(), p = u && u.p, rest, x, f, y, h;
   if (o && fresh) rest = !!o.text && o.text[0] !== k.t.text;
   else if (o) {
    Object.keys(k.t).forEach(function (n) {
@@ -1037,12 +1160,13 @@
   if (rest) dwrite(k.f, o, (lost.get(k.f) || {}).c); else ddrop(k.f);
   // The drawer opened again shows the text from before the save: the answer goes to what stands
   // there now, or, under text typed since, to what that form was rendered with
-  if (c.sourceElement.isConnected || !act || closing || k.f.indexOf(prefix(act.dataset.wiid)) !== 0) return;
-  x = d.getElementById(fresh ? "comments" : /\.main$/.test(k.f) ? "wi-panel-main" : /comment-\d+$/.exec(k.f)[0]);
+  if (c.sourceElement.isConnected || !u || k.f.indexOf(prefix(u.w)) !== 0) return;
+  x = d.getElementById(fresh ? (page() ? "activity" : "comments") : /\.main$/.test(k.f) ? "wi-panel-main" : /comment-\d+$/.exec(k.f)[0]);
   if (!x || !p.contains(x) || x.matches("[hx-get]")) return;
   f = rest && [].find.call(p.querySelectorAll("form[data-draft]"), function (g) { return dkey(g) === k.f; });
   if (!f) { c.target = x; return; }
   c.target = p; c.swap = "none";
+  if (fresh && page()) return; // update() brings the comment, around the form
   y = parse(c.text).getElementById(x.id);
   if (!y) return;
   if (fresh) {
@@ -1068,6 +1192,7 @@
  function edit(e) { if (e.target.form && dkey(e.target.form)) keep(e.target.form, e.target); }
  d.addEventListener("input", edit);
  d.addEventListener("change", edit);
+ function fillAll(p) { p.querySelectorAll("form[data-draft]").forEach(function (f) { if (!filled.has(f)) fill(f); }); }
  function fill(f) {
   var k = dkey(f), o = k && dread(k), any = null, changed = false, n;
   filled.add(f);
@@ -1090,12 +1215,12 @@
  // Opens the form of a draft through its own button b, which the server renders only for a user who
  // may make the change
  function reopen(b, form) {
-  if (!b || !dread(prefix(act.dataset.wiid) + form)) return;
+  if (!b || !dread(prefix(cur().w) + form)) return;
   auto.add(b);
   b.click();
  }
  function commentDrafts() {
-  var p = prefix(act.dataset.wiid) + "comment-";
+  var p = prefix(cur().w) + "comment-";
   return dkeys(p).map(function (k) { return { k: k, id: k.slice(p.length) }; });
  }
  function draftPage() {
@@ -1114,17 +1239,18 @@
    if (l) { reopen(l.querySelector('[hx-get*="/comments/' + CSS.escape(c.id) + '/edit"]'), "comment-" + c.id); return; }
    if (asked.has(c.id)) return;
    asked.add(c.id);
-   // On another page, or deleted: the drawer has just loaded, so 404 means the comment is gone
-   get(act.dataset.panelUrl.replace(/\/workitems\/.*$/, "/comments/" + c.id)).then(function (r) {
+   // On another page, or deleted: what holds the comments has just loaded, so 404 means the comment is gone
+   get(cur().u.replace(/\/workitems\/.*$/, "/comments/" + c.id)).then(function (r) {
     if (r.status === 404) ddrop(c.k);
    }, function () { /* the draft stays */ });
   });
  }
  // The Work Item w was answered 404. So is a project that is no longer active: the drafts go only
- // when the board, of the same project, still answers. Its cards go with the next refresh
+ // when the board, or for the item page the list, of the same project, still answers. Its cards go
+ // with the next refresh
  function vanished(w) {
   dirty.add(w);
-  if (dkeys(prefix(w)).length) get(location.href).then(function (r) {
+  if (dkeys(prefix(w)).length) get(page() ? page().dataset.panelUrl.replace(/\/\d+\/panel$/, "") : location.href).then(function (r) {
    if (good(r)) dkeys(prefix(w)).forEach(ddrop);
   }, function () { /* the drafts stay */ });
   refresh();
@@ -1191,26 +1317,42 @@
    hide(m);
   } else bye();
  }
+ // Back or Forward can show the list as the browser kept it, from before a change made on the item
+ // page: it is read again, at once or when its drawer closes, and so is the drawer, unless that
+ // would lose text the browser could not store
+ window.addEventListener("pageshow", function (e) {
+  var b = e.persisted && host();
+  if (e.persisted && page()) { stale = true; update(); }
+  if (!b || !b.matches("[data-wi-list]")) return;
+  if (bulk()) bulkOff(); // FR-VIEW-094: nothing is selected
+  dirty.add(""); // no Work Item in particular: the list is taken whole
+  if (act && !closing && !lost.size) loadPanel(act);
+  refresh();
+ });
  // Board refresh (FR-KBN-079; architecture.md, Board refresh): with the drawer closed and no write
  // or drag in progress, the page's own address, filter included, is read again, and the columns
- // that the Work Items of dirty entered or left take the server's markup
+ // that the Work Items of dirty entered or left take the server's markup; the list takes it whole
+ // (FR-VIEW-060)
  var reading = false;
  function refresh() {
-  var ids, n;
-  if (act || reading || !dirty.size || live.size || moving || drag || !d.querySelector(".board")) return;
+  var ids, n, to = null;
+  if (act || reading || !dirty.size || live.size || moving || drag || !host()) return;
   ids = dirty; dirty = new Set(); n = rev; reading = true;
   function again() { ids.forEach(function (w) { dirty.add(w); }); }
   get(location.href).then(function (r) {
    var u = r.headers.get("HX-Redirect");
    if (u) location.href = u;
+   if (r.redirected) to = r.url;
    return good(r) ? r.text() : null;
   }).then(function (h) {
+   var y = h === null ? null : parse(h);
    reading = false;
    if (h === null) again();
    else if (rev !== n || drag) { again(); refresh(); }
-   else if (!renew(ids, parse(h).querySelector(".board"))) again();
+   else if (!(host().matches(".board") ? renew(ids, y.querySelector(".board")) : renewList(y, to))) again();
    else refresh();
-  }, function () { reading = false; again(); });
+   if (!reading) bulkShow();
+  }, function () { reading = false; again(); bulkShow(); });
  }
  // False when the columns themselves changed and the page cannot be loaded again now, with the
  // drawer or a dialog open: the next closing tries again
@@ -1247,28 +1389,440 @@
    htmx.process(j);
    htmx.process(m); // bind() follows
   });
-  // Opened again meanwhile: the card shown is now another element
-  if (act && !act.isConnected) {
-   k = cardsOf(act.dataset.wiid);
-   k = k.find(function (c) { return where(c).col === at.col; }) || k[0];
-   if (k) { act = k; at = where(k); k.classList.add("is-active"); }
-  }
+  follow();
   k = key && key[0].querySelectorAll("button")[key[1]];
   if (spot) sit(seat(spot)); else if (k) k.focus({ preventScroll: true });
   return true;
  }
+ // Opened again during the refresh: the card shown is now another element
+ function follow() {
+  var k;
+  if (!act || act.isConnected) return;
+  k = cardsOf(act.dataset.wiid);
+  k = k.find(function (c) { return where(c).col === at.col; }) || k[0];
+  if (k) { act = k; at = where(k); k.classList.add("is-active"); }
+ }
+ // The list of the page y, read again, with the counts of its state selector (FR-VIEW-060). to: the
+ // address the server gave instead, when the page of the list shown no longer exists. The place in
+ // the rows and in the window stays, and a focus lost with the old markup goes to the same row, else
+ // to the one now at its place, else to the list; that of a link outside the rows, to the same link
+ function renewList(y, to) {
+  var b = host(), s = d.querySelector("[data-wi-states]"), z = y.querySelector("[data-wi-list]"), t = y.querySelector("[data-wi-states]"),
+   f = d.activeElement, r = f && f.closest(CARD), i = -1, spot = null, x = b.querySelector(".wi-rows"), top = x ? x.scrollTop : 0, page = window.scrollY, sel = picked().map(function (i) { return i.value; }), g, k;
+  function links(n) { return [].slice.call(n.querySelectorAll("a[href], button, input")); }
+  // By its name, since the pages listed can change
+  function name(n) { return n.getAttribute("aria-label") || (n.labels && n.labels[0] || n).textContent.trim(); }
+  if (!z || !s || !t) return false;
+  if (r) spot = where(r);
+  else if (f === b) spot = at; // its last row was deleted, and the page now has others
+  else if (s.contains(f)) { g = s; i = links(s).indexOf(f); }
+  else if (b !== f && b.contains(f)) { g = b; k = name(f); }
+  b.replaceChildren.apply(b, [].slice.call(z.childNodes));
+  s.replaceChildren.apply(s, [].slice.call(t.childNodes));
+  if (to) history.replaceState(history.state, "", to);
+  htmx.process(b);
+  htmx.process(s);
+  pick(sel);
+  x = b.querySelector(".wi-rows");
+  if (x) x.scrollTop = top;
+  window.scrollTo({ top: page, behavior: "instant" });
+  follow();
+  if (spot) {
+   k = seat(spot);
+   sit(f.matches("[data-bulk-item]") && k.querySelector("[data-bulk-item]") || k);
+  } else if (g) {
+   k = i < 0 ? links(b).find(function (n) { return !n.closest(CARD) && name(n) === k; }) : links(s)[i];
+   if (!k) { k = b; b.tabIndex = -1; }
+   k.focus({ preventScroll: true });
+  }
+  return true;
+ }
+ // Bulk edit of the list (FR-VIEW-090 to FR-VIEW-103; architecture.md, Bulk edit). DOM contract: the
+ // button [data-bulk-open]; the panel form[data-wi-bulk][data-fields-url], shown WHILE the bulk edit is
+ // on, with its fields [data-bulk-fields] in [data-bulk-body]; in the list, [data-bulk-all],
+ // [data-bulk-count] and in each row the checkbox [data-bulk-item="<kind>"], a control of that form.
+ // The checkboxes are the selection. bulkNext: it begins once the drawer is closed; bulkRun: it is
+ // being applied; bulkEnd: its outcome, shown once the list is read again
+ var BULK = "planner.list.bulk", bulkNext = false, bulkRun = false, bulkEnd = null;
+ function bulkForm() { return d.querySelector("[data-wi-bulk]"); }
+ function bulk() { var f = bulkForm(); return f && !f.hidden ? f : null; }
+ function picks() { return [].slice.call(d.querySelectorAll("[data-bulk-item]")); }
+ function picked() { return picks().filter(function (i) { return i.checked; }); }
+ function pick(l) {
+  picks().forEach(function (i) { i.checked = l.indexOf(i.value) >= 0; });
+  bulkSync();
+ }
+ function bulkStart() {
+  if (ask(bulkStart)) return;
+  if (!act) { bulkOn(true); return; }
+  bulkNext = true;
+  if (!closing) drawer().hide();
+ }
+ // focus: the user chose "Bulk edit"; not on a page of the list opened with the bulk edit on
+ function bulkOn(focus) {
+  var f = bulkForm(), s = d.createElement("div");
+  f.hidden = false;
+  host().classList.add("is-bulk");
+  // Its own element, as in loadPanel()
+  s.className = "text-secondary";
+  s.textContent = "Loading…";
+  f.querySelector("[data-bulk-body]").replaceChildren(s);
+  htmx.ajax("GET", f.dataset.fieldsUrl, { source: s, target: s, swap: "outerHTML", fields: true });
+  pick([]);
+  if (focus) host().querySelector("[data-bulk-all]").focus();
+ }
+ function bulkOff() {
+  var f = bulkForm();
+  clear(f);
+  f.hidden = true;
+  host().classList.remove("is-bulk");
+  f.querySelectorAll("[data-bulk-body], #wi-bulk-result").forEach(function (n) { n.replaceChildren(); });
+  pick([]);
+ }
+ // The controls follow the selection and the choices. Without a selection every field is disabled; a
+ // field that a selected kind does not admit is too, and says why (FR-VIEW-096)
+ function bulkSync() {
+  var f = bulkForm(), l = picks(), p = picked(), n = p.length, a, w, k, up, tags, any;
+  if (!f) return;
+  d.querySelector("[data-bulk-open]").hidden = !f.hidden || !l.length;
+  a = d.querySelector("[data-bulk-all]");
+  a.checked = !!n && n === l.length;
+  a.indeterminate = !!n && n < l.length;
+  a.disabled = !l.length;
+  d.querySelector("[data-bulk-count]").textContent = n;
+  w = f.querySelector("[data-bulk-fields]");
+  function id(x) { return d.getElementById("wi-bulk-" + x); }
+  function off(x, why) {
+   id(x).disabled = why;
+   id(x + "-why").hidden = !why;
+  }
+  if (w) {
+   w.disabled = !n;
+   w.querySelector("[data-bulk-hint]").hidden = !!n;
+   k = [].filter.call(w.querySelectorAll("[data-bulk-kind]"), function (x) {
+    return p.some(function (i) { return i.dataset.bulkItem === x.dataset.bulkKind; });
+   });
+   off("sprint", k.some(function (x) { return !x.hasAttribute("data-sprint"); }));
+   off("release", k.some(function (x) { return !x.hasAttribute("data-release"); }));
+   off("parent", k.some(function (x) { return !x.dataset.parents; }));
+   up = parents(k);
+   a = id("parent");
+   id("parent-mixed").hidden = a.disabled || !n || !!up.length;
+   a.disabled = a.disabled || !up.length;
+   // A parent found for other kinds is no choice for these
+   if (n && !a.disabled && a.selectedOptions[0].dataset.kind && up.indexOf(a.selectedOptions[0].dataset.kind) < 0) a.value = "";
+   w.querySelector("[data-bulk-find]").hidden = a.disabled || a.value !== "find";
+   tags = new Set();
+   p.forEach(function (i) {
+    i.closest(CARD).querySelectorAll("[data-card-tag]").forEach(function (t) { tags.add(t.dataset.cardTag); });
+   });
+   w.querySelectorAll("[data-bulk-tags]").forEach(function (g) {
+    var b = id(g.dataset.bulkTags), c = [];
+    g.querySelectorAll("[data-tag-name]").forEach(function (t) {
+     var i = t.querySelector("input");
+     i.disabled = g.dataset.bulkTags === "remove_tags" && !tags.has(i.value);
+     t.toggleAttribute("data-tag-off", i.disabled);
+     if (i.checked && !i.disabled) c.push(t.querySelector(".form-check-label").firstElementChild.cloneNode(true));
+    });
+    tagSearch(g);
+    if (c.length) b.replaceChildren.apply(b, c); else b.textContent = "No change";
+   });
+   any = [].some.call(w.querySelectorAll("select, [data-bulk-tags] input[type=checkbox]"), function (c) {
+    return !c.disabled && (c.options ? c.value && c.value !== "find" : c.checked);
+   });
+  }
+  f.querySelector("[type=submit]").disabled = bulkRun || !n || !any;
+  f.querySelector("[data-bulk-cancel]").disabled = bulkRun;
+ }
+ // The kinds that can be the parent of every kind of k (BR-WI-014)
+ function parents(k) {
+  return k.map(function (x) { return x.dataset.parents.trim().split(" "); }).reduce(function (a, b) {
+   return a ? a.filter(function (y) { return b.indexOf(y) >= 0; }) : b;
+  }, null) || [];
+ }
+ d.addEventListener("click", function (e) {
+  var b = e.target.closest ? e.target.closest("[data-bulk-open], [data-bulk-cancel], [data-bulk-parent]") : null, s, o;
+  if (!b) return;
+  if (b.hasAttribute("data-bulk-open")) bulkStart();
+  else if (b.hasAttribute("data-bulk-cancel")) {
+   bulkOff();
+   bulkFocus();
+  } else {
+   s = d.getElementById("wi-bulk-parent");
+   o = new Option("#" + b.dataset.bulkParent + " " + b.dataset.title, b.dataset.bulkParent);
+   o.dataset.kind = b.dataset.kind;
+   s.querySelectorAll("[data-kind]").forEach(function (x) { x.remove(); });
+   s.add(o);
+   s.value = o.value;
+   // The change is the user's: it also takes away the error of the field
+   s.dispatchEvent(new Event("change", { bubbles: true }));
+   s.focus();
+  }
+ });
+ // The focus after the bulk edit: its button, or the list when no row is left (FR-VIEW-103)
+ function bulkFocus() {
+  var b = d.querySelector("[data-bulk-open]");
+  if (b.hidden) { b = host(); b.tabIndex = -1; }
+  b.focus({ preventScroll: true });
+ }
+ d.addEventListener("change", function (e) {
+  var t = e.target, f = bulk(), s;
+  if (!f || t.form !== f && !t.matches("[data-bulk-all]")) return;
+  if (t.matches("[data-bulk-all]")) picks().forEach(function (i) { i.checked = t.checked; });
+  if (t.id === "wi-bulk-parent" && t.value === "find") {
+   s = f.querySelector("[data-bulk-search]");
+   s.value = "";
+   d.getElementById("wi-bulk-parents").replaceChildren();
+  }
+  bulkSync();
+  if (s) s.focus();
+ });
+ // Enter in a field, or on the checkbox of a row, would submit the form: only its button does
+ d.addEventListener("keydown", function (e) {
+  if (e.key === "Enter" && bulk() && e.target.matches("input") && e.target.form === bulk()) e.preventDefault();
+ });
+ d.addEventListener("htmx:config:request", function (e) {
+  var c = e.detail && e.detail.ctx, f = bulk(), s = c && c.sourceElement, b = c && c.request.body, q, k;
+  if (!f || !s) return;
+  if (s === f && b.get("parent") === "find") b.delete("parent"); // nothing was found yet
+  if (!s.matches("[data-bulk-search]")) return;
+  // The search asks for its text and the kinds selected, not for the rest of the form
+  q = s.value;
+  Array.from(b.keys()).forEach(function (n) { b.delete(n); });
+  b.set("q", q);
+  k = new Set(picked().map(function (i) { return i.dataset.bulkItem; }));
+  k.forEach(function (n) { b.append("child", n); });
+ });
+ function bulkBusy(on) {
+  bulkRun = on;
+  bulkForm().querySelector("[data-bulk-busy]").textContent = on ? "Updating…" : "";
+  bulkSync();
+ }
+ d.addEventListener("htmx:before:request", function (e) {
+  var c = e.detail && e.detail.ctx;
+  if (!c || !bulkForm() || c.sourceElement !== bulkForm()) return;
+  d.getElementById("wi-bulk-result").replaceChildren();
+  bulkBusy(true);
+ });
+ d.addEventListener("htmx:finally:request", function (e) {
+  var c = e.detail && e.detail.ctx;
+  if (!c || !bulkForm()) return;
+  // The fields could not be loaded: the error says so, not "Loading…"
+  if (c.fields && !bulkForm().querySelector("[data-bulk-fields]")) bulkForm().querySelector("[data-bulk-body]").replaceChildren();
+  if (c.sourceElement !== bulkForm()) return;
+  // Without an answer, or with a failure, the server may have made changes: the list is no longer sure
+  if (!c.response || c.response.status >= 500) dirty.add("");
+  bulkBusy(false);
+ });
+ d.addEventListener("htmx:after:swap", function (e) {
+  var c = e.detail && e.detail.ctx, f = bulk(), r, l, t;
+  if (!f || !c || !c.response || c.response.status >= 400) return;
+  if (c.sourceElement !== f) { bulkSync(); return; } // its fields, or a search
+  r = d.getElementById("wi-bulk-result");
+  // A Work Item deleted meanwhile: only its row still knows the title
+  r.querySelectorAll("[data-bulk-untitled]").forEach(function (n) {
+   var i = picks().find(function (x) { return x.value === n.dataset.bulkUntitled; });
+   if (i) n.textContent += " " + i.getAttribute("aria-label");
+  });
+  l = [].map.call(r.querySelectorAll("[data-bulk-left]"), function (n) { return n.dataset.bulkLeft; });
+  t = r.querySelector("[data-bulk-done]");
+  pick(l);
+  bulkEnd = function () {
+   if (!t) {
+    r.focus({ preventScroll: true });
+    r.parentElement.scrollTop = 0;
+    return;
+   }
+   bulkOff();
+   say(t.textContent);
+   bulkFocus();
+  };
+  dirty.add("");
+  refresh();
+ });
+ // The list was read again, or could not be: the outcome is shown either way
+ function bulkShow() {
+  var f = bulkEnd;
+  bulkEnd = null;
+  if (f && bulk()) f();
+ }
+ // The bulk edit stays on from one page, state, order or filter of the list to another, all of them
+ // links to its own path in the page, or its filter bar; a link of the navigation opens the list
+ // without it (FR-VIEW-094)
+ function bulkKeep() {
+  if (!bulk()) return;
+  try { sessionStorage.setItem(BULK, location.pathname); } catch (x) { /* the next page opens without it */ }
+ }
+ d.addEventListener("click", function (e) {
+  var a = e.target.closest ? e.target.closest("#content a[href]") : null;
+  if (a && a.pathname === location.pathname && !e.ctrlKey && !e.metaKey && !e.shiftKey) bulkKeep();
+ });
+ d.addEventListener("submit", function (e) { if (e.target.matches("[data-filter-bar]")) bulkKeep(); });
+ function bulkInit() {
+  var k = null;
+  try { k = sessionStorage.getItem(BULK); sessionStorage.removeItem(BULK); } catch (x) { /* as above */ }
+  if (k === location.pathname && bulkForm()) bulkOn(false); else bulkSync();
+ }
+ // Item page of a Work Item (FR-VIEW-065 to FR-VIEW-088). DOM contract: div[data-item-page][data-wiid]
+ // [data-panel-url] holding the fixed bar [data-item-bar], the parts [data-item-part], which only the
+ // server renders, the sections [data-panel-section] of the drawer and the status [data-item-status].
+ // stale: something was saved since the page was read; behind: a part kept its markup because of an
+ // open form; at0: the address whose content is shown; eye: the observer of the title
+ var stale = false, behind = false, pulling = false, soon = 0, hush = 0, at0 = "", eye = null;
+ function here() { return location.pathname + location.search; }
+ function itemInit() {
+  var p = page();
+  if (!p) return;
+  at0 = here();
+  watchTitle();
+  fillAll(p);
+  // htmx may process the page only after this event, and the forms of the drafts open through it
+  htmx.process(p);
+  reopen(p.querySelector('[hx-get*="/panel/main?"]'), "main");
+  if (d.getElementById("activity")) openComments(d.getElementById("activity"));
+ }
+ // FR-VIEW-069: the bar shows while the title is above the window
+ function watchTitle() {
+  var b = page().querySelector("[data-item-bar]"), t = d.getElementById("wi-page-title");
+  if (eye) eye.disconnect();
+  if (!b || !t) return;
+  eye = new IntersectionObserver(function (l) {
+   var i = l[l.length - 1];
+   b.hidden = i.isIntersecting || i.boundingClientRect.top > 0;
+  });
+  eye.observe(t);
+ }
+ // FR-VIEW-075, FR-VIEW-103: "Saved", or what a bulk edit did, seen for some seconds and announced; ""
+ // takes it away
+ function say(t) {
+  var s = d.querySelector("[data-item-status]");
+  clearTimeout(hush);
+  if (!s) return;
+  s.textContent = t;
+  s.classList.toggle("visually-hidden", !t);
+  s.classList.toggle("wi-page-saved", !!t);
+  if (t) hush = setTimeout(function () { say(""); }, 4000);
+ }
+ // Back and Forward between two states of the activity: the page of the address is loaded, instead of
+ // htmx's own restoration, which would leave the script without its page; the drafts keep the text
+ window.addEventListener("popstate", function () { if (page() && here() !== at0) location.reload(); });
+ d.addEventListener("htmx:before:history:restore", function (e) { if (page()) e.preventDefault(); });
+ // A refusal has none of the elements that hx-select looks for in the page asked for
+ d.addEventListener("htmx:after:request", function (e) {
+  var c = e.detail && e.detail.ctx;
+  if (c && c.select && c.response.status >= 400) c.select = null;
+ });
+ // "Edit" while its form is open would replace what is typed: it leads to the form instead
+ d.addEventListener("htmx:config:request", function (e) {
+  var c = e.detail && e.detail.ctx, t = c && c.target;
+  if (!page() || c.request.method !== "GET" || !t || !t.matches || !t.matches("form[data-restore]") || t.contains(c.sourceElement)) return;
+  e.preventDefault();
+  t = t.querySelector("[data-edit-focus]");
+  if (t) go(t);
+ });
+ // A control in markup that another replaces: found again by what it does, else by its place
+ function controls(r) {
+  return [].filter.call(r.querySelectorAll("a[href], button, input:not([type=hidden]), select, textarea, summary"), function (n) {
+   return !n.disabled && !n.closest(".modal, [hidden]");
+  });
+ }
+ // The order link asks for what the current filter asks for once it was used, so it has a name of its own
+ function does(n) { return n.id || (n.dataset.activityOrder && "order") || n.getAttribute("hx-get") || n.getAttribute("data-bs-target") || n.getAttribute("aria-label") || n.textContent.trim(); }
+ function trace(a, r) { return a && a !== r && r.contains(a) ? { k: does(a), i: controls(r).indexOf(a) } : null; }
+ function track(o, r) {
+  var l = controls(r);
+  return l.find(function (n) { return does(n) === o.k; }) || l[o.i] || null;
+ }
+ // FR-VIEW-075: after a write the page's own address is read again and every part that depends on it
+ // takes the server's markup. The reading waits for the writes that run and for an open dialog or
+ // menu, and starts again when a write or another address overtakes it; one that fails is silent
+ function waits() {
+  return live.size || d.body.classList.contains("modal-open") || page().querySelector(".dropdown-menu.show, .htmx-request");
+ }
+ function update() {
+  var n = rev, a = here(), to = null;
+  clearTimeout(soon);
+  if (!stale || pulling || !page()) return;
+  if (waits()) { soon = setTimeout(update, 200); return; }
+  stale = false; pulling = true;
+  get(location.href).then(function (r) {
+   if (r.redirected) to = r.url;
+   return good(r) ? r.text() : null;
+  }).then(function (h) {
+   pulling = false;
+   if (h === null) return;
+   if (stale || rev !== n || here() !== a || waits()) { stale = true; update(); }
+   else renewPage(parse(h), to);
+  }, function () { pulling = false; });
+ }
+ // An open form closed without a save: what it kept from being brought up to date can be now
+ function freed() { if (page() && behind) { stale = true; update(); } }
+ // All that surrounds the element o of r becomes what surrounds its counterpart z in x; o itself
+ // stays in place, with its focus, its text and its selection
+ function around(r, o, x, z) {
+  var l, i;
+  for (; o !== r && z !== x; o = o.parentElement, z = z.parentElement) {
+   [].slice.call(o.parentElement.childNodes).forEach(function (n) { if (n !== o) n.remove(); });
+   l = [].slice.call(z.parentElement.childNodes);
+   i = l.indexOf(z);
+   o.before.apply(o, l.slice(0, i));
+   o.after.apply(o, l.slice(i + 1));
+   l.forEach(function (n) { if (n !== z && n.nodeType === 1) htmx.process(n); });
+  }
+ }
+ // y: the page read again; to: the address the server gave instead, when a page of a list shown no
+ // longer exists. The form of a new comment, the comments being edited and a select that has the focus
+ // stay as they are, with the rest of their part renewed around them; a part with another open form, the
+ // open list of tags or an error is left alone, and so is an activity whose page read again no longer
+ // holds a comment being edited
+ function renewPage(y, to) {
+  var p = page(), q = y.querySelector("[data-item-page]"), f = d.activeElement, b = p.querySelector("[data-item-bar]"), t = null;
+  if (!q) return;
+  behind = false;
+  if (to) history.replaceState(history.state, "", to);
+  at0 = here();
+  p.querySelectorAll("[data-item-part], [data-panel-section]").forEach(function (r) {
+   var x = r.id && q.querySelector("#" + CSS.escape(r.id)), s = ".wi-activity-new:has(form)", o, z, k, l;
+   if (!x) return;
+   o = r.querySelector(s); z = x.querySelector(s);
+   if (!o && f.matches("[data-autosave]") && r.contains(f)) { o = f; z = x.querySelector("[data-autosave]"); }
+   l = o && z ? [[o, z]] : [];
+   r.querySelectorAll(".wi-activity-list > [data-restore]").forEach(function (n) {
+    var y = x.querySelector("#" + CSS.escape(n.id));
+    if (y) l.push([n, y]);
+   });
+   if (r.matches("[data-restore]") || [].some.call(r.querySelectorAll("[data-restore], [data-form-slot] > *, .wi-panel-tags-list:not([hidden]), [data-error-box] > *"),
+    function (n) { return !l.some(function (i) { return i[0].contains(n); }); })) { behind = true; return; }
+   // Only the one with the focus must not leave its place; the others go to theirs in the new markup
+   k = l.find(function (i) { return i[0].contains(f); }) || l[0];
+   l.forEach(function (i) { if (i !== k) i[1].replaceWith(i[0]); });
+   o = k && k[0]; z = k && k[1];
+   k = o && o.contains(f) ? null : trace(f, r);
+   if (o) { around(r, o, x, z); x = r; } else {
+    r.replaceWith(x);
+    htmx.process(x);
+    if (f === r) { x.tabIndex = -1; t = x; }
+   }
+   if (k) { t = track(k, x); if (!t) { t = x; x.tabIndex = -1; } }
+  });
+  if (b && q.querySelector("[data-item-bar]")) b.replaceChildren.apply(b, [].slice.call(q.querySelector("[data-item-bar]").childNodes));
+  d.title = y.title;
+  watchTitle();
+  fillAll(p);
+  if (t) t.focus({ preventScroll: true });
+ }
  // Keyboard (FR-KBN-052): Up/Down in the column; Left/Right to the nearest column showing cards,
  // same index or its last card; Enter does what a click on the card does. Only while a card itself
- // has the focus
+ // has the focus. In the list Left and Right do nothing (FR-VIEW-061)
  function shownCards(c) { return c.classList.contains("is-collapsed") ? [] : [].slice.call(c.querySelectorAll(CARD)); }
  d.addEventListener("keydown", function (e) {
   var c = e.target, k = e.key, l, i, cs, j, s, n, t;
   if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !c.matches || !c.matches(CARD)) return;
-  if (k === "Enter") { e.preventDefault(); togglePanel(c); return; }
-  l = shownCards(c.closest(".board-column")); i = l.indexOf(c);
+  if (k === "Enter") { e.preventDefault(); if (!bulk()) togglePanel(c); return; }
+  l = shownCards(groupOf(c)); i = l.indexOf(c);
   if (k === "ArrowUp") t = l[i - 1];
   else if (k === "ArrowDown") t = l[i + 1];
-  else if (k === "ArrowLeft" || k === "ArrowRight") {
+  else if ((k === "ArrowLeft" || k === "ArrowRight") && c.closest(".board")) {
    cs = [].slice.call(c.closest(".board").querySelectorAll(":scope > .board-column"));
    s = k === "ArrowLeft" ? -1 : 1;
    for (j = cs.indexOf(c.closest(".board-column")) + s; j >= 0 && j < cs.length && !t; j += s) {
@@ -1511,7 +2065,7 @@
   t.innerHTML = s.snap;
   fel(f, "tokens").replaceChildren(t.content);
  });
- d.addEventListener("DOMContentLoaded", function () { bind(d); boardInit(); });
+ d.addEventListener("DOMContentLoaded", function () { bind(d); boardInit(); itemInit(); bulkInit(); });
  d.addEventListener("htmx:after:process", function (e) { bind(e.target); });
  // Tag picker (FR-KBN-072; architecture.md, Board page, Tag picker; macro tag_picker): a select-only
  // combobox (WAI-ARIA APG). The button [data-tag-picker] keeps the focus and holds the value; its
@@ -1678,22 +2232,19 @@
    l.lastElementChild.scrollIntoView({ block: "nearest" });
   }
  });
- // Blocking link (W7): typed id -> {id} if shown item is blocked, else {blocked_id}; an id
- // that is not a positive whole number is marked on the box and sends nothing
+ // Blocking link (FR-VIEW-078): the result chosen carries the address of its link; with none chosen the
+ // search is marked and nothing is sent
  d.addEventListener("submit", function (e) {
-  var f = e.target, u = f.dataset && f.dataset.blockUrl, w, v;
-  if (!u) return;
+  var f = e.target, i, q;
+  if (!f.matches || !f.matches("[data-links-form]")) return;
   e.preventDefault();
-  w = f.elements.wiid; v = w.value.trim();
-  if (!/^[0-9]+$/.test(v) || !/[1-9]/.test(v)) {
-   clear(f);
-   mark(w, f.dataset.wiidMessage, "MALFORMED");
-   last = { s: scopeOf(f), b: e.submitter };
-   go(w);
-   return;
-  }
-  u = u.replace(f.dataset.blockRole === "blocked" ? "{id}" : "{blocked_id}", encodeURIComponent(v));
-  htmx.ajax("PUT", u, { source: f, headers: hdr() });
+  i = [].find.call(f.elements, function (n) { return n.dataset.blockUrl && n.checked; });
+  if (i) { htmx.ajax("PUT", i.dataset.blockUrl, { source: f, headers: hdr() }); return; }
+  q = scopeOf(f).querySelector('[data-error-for="wiid"]');
+  clear(f);
+  mark(q, f.dataset.wiidMessage, "MISSING");
+  last = { s: scopeOf(f), b: e.submitter };
+  go(q);
  });
  // WEBSITE forms (FR-PLT-013 to FR-PLT-018): no Cancel action sends a request.
  // The confirm dialog that holds the source of a request; hidden through Bootstrap (bundled by
@@ -1775,57 +2326,80 @@
  });
  // FR-PLT-014: an inline edit form (data-restore on its root) keeps the markup of the
  // read-only view it replaced, taken before the swap of the GET that opened it
- // cs: the swap replaces the comments section, asked for from inside it (a page link of the
- // drawer, a creation, a deletion)
- // ret: what takes the focus once a write of the drawer has replaced the section it came from
- // (FR-KBN-082): the control that opened the form saved, or the section of a confirmed operation
- var stash = new WeakMap(), pend = null, cs = false, ret = null;
+ // cs: the swap replaces the comments section of the drawer, asked for from inside it (a page link, a
+ // creation, a deletion)
+ // ret: what takes the focus once a write has replaced the section it came from (FR-KBN-082,
+ // FR-VIEW-073): the control that opened the form saved, or, in the drawer, the section of a
+ // confirmed operation
+ // went: the part of the item page that the swap replaces, by id, and the control that has the focus
+ var stash = new WeakMap(), pend = null, cs = false, ret = null, went = null;
  d.addEventListener("htmx:before:swap", function (e) {
   var c = e.detail && e.detail.ctx, s = c && c.response && c.response.status, k, t, src;
-  pend = null; cs = false; ret = null;
+  pend = null; cs = false; ret = null; went = null;
   if (!s || s >= 400) return;
   src = c.sourceElement;
   hide(modalOf(src)); // a confirm dialog closes as the response replaces its content
   k = main(e);
   t = k && (typeof k.target === "string" ? d.querySelector(k.target) : k.target);
   cs = !!t && t.id === "comments" && src !== t;
-  if (t && sent.has(c) && t !== panel() && panel().contains(t)) {
+  if (t && page() && page().contains(t)) went = { id: t.id, k: trace(d.activeElement, t), p: src.matches(".page-link") };
+  if (t && sent.has(c) && t !== area() && area().contains(t)) {
    s = stash.get(src.closest("[data-restore]"));
    if (s && s.g) ret = '[hx-get="' + CSS.escape(s.g) + '"]';
-   else if (modalOf(src) && t.id === "wi-panel-main") ret = "#wi-panel-main";
+   else if (panel() && modalOf(src) && t.id === "wi-panel-main") ret = "#wi-panel-main";
   }
   if (t && k.swapSpec && k.swapSpec.style === "outerHTML" && c.request &&
    String(c.request.method).toUpperCase() === "GET")
    pend = { h: t.outerHTML, g: src && src.getAttribute && src.getAttribute("hx-get") };
  });
- // The new comments section: the page links of the children follow the page of the comments that
- // the address now states (HX-Replace-Url, FR-PLT-030), and a focus lost with the old section
- // goes to the current page link, else to "New comment", else to the section
+ // The new comments section of the drawer: a focus lost with the old section goes to the current page
+ // link, else to "New comment", else to the section
  d.addEventListener("htmx:after:swap", function (e) {
   var x = d.getElementById("comments"), a = d.activeElement, c = e.detail && e.detail.ctx,
-   made = c && c.request && c.request.method === "POST", p, t;
+   made = c && c.request && c.request.method === "POST", t;
   if (!cs || !x) return;
   cs = false;
-  p = new URLSearchParams(location.search).get("comments_page");
-  d.querySelectorAll("#children .page-link[href]").forEach(function (l) {
-   var u = new URL(l.href);
-   if (p) u.searchParams.set("comments_page", p); else u.searchParams.delete("comments_page");
-   l.setAttribute("href", u.pathname + u.search + u.hash);
-  });
   if (a && a !== d.body) return;
   t = x.querySelector('.page-link[aria-current="page"]') || x.querySelector(".card-actions button");
-  // In the drawer, a comment created gives it back to "New comment" (FR-KBN-082)
-  if (made && panel() && panel().contains(x)) t = x.querySelector("[data-comment-new]") || t;
+  // A comment created gives it back to "New comment" (FR-KBN-082)
+  if (made) t = x.querySelector("[data-comment-new]") || t;
   if (!t) { t = x; t.tabIndex = -1; }
   t.focus({ preventScroll: true });
   t.scrollIntoView({ block: "nearest", inline: "nearest" });
  });
  d.addEventListener("htmx:after:swap", function () {
-  var p = panel(), a = d.activeElement, t = ret && p && p.querySelector(ret);
+  var p = area(), a = d.activeElement, t = ret && p && p.querySelector(ret);
   ret = null;
   if (!t || (a && a !== d.body)) return;
   if (t.id) t.tabIndex = -1;
   sit(t);
+ });
+ // The item page after a swap: the page links of the children follow the choice, the order and the page
+ // of the activity that the address now states (FR-PLT-030), and a focus lost with the old markup
+ // goes to the same control, else to where the work goes on: the text of a new comment, "Add" of the
+ // links, or the section. Another page of the activity is read from its start
+ d.addEventListener("htmx:after:swap", function (e) {
+  var o = went, c = e.detail && e.detail.ctx, a = d.activeElement, q, x, t;
+  went = null;
+  if (!o || !page()) return;
+  at0 = here();
+  q = new URLSearchParams(location.search);
+  if (o.id === "activity") page().querySelectorAll("#children .page-link[href]").forEach(function (l) {
+   var u = new URL(l.href);
+   ["activity", "activity_order", "activity_page"].forEach(function (n) {
+    if (q.has(n)) u.searchParams.set(n, q.get(n)); else u.searchParams.delete(n);
+   });
+   l.setAttribute("href", u.pathname + u.search + u.hash);
+  });
+  x = o.id && d.getElementById(o.id);
+  if (!x || c.quiet || (o.id !== "activity" && o.id !== "links") || (a && a !== d.body)) return;
+  if (o.p) t = null;
+  else if (c.request.method === "POST") t = x.querySelector(".wi-activity-new [name=text]");
+  else if (c.request.method === "GET") t = o.k && track(o.k, x);
+  else if (o.id === "links") t = x.querySelector('[hx-target="#links-form-slot"]');
+  if (!t) { t = x; t.tabIndex = -1; }
+  t.focus({ preventScroll: true });
+  t.scrollIntoView({ block: o.p ? "start" : "nearest" });
  });
  d.addEventListener("htmx:after:settle", function (e) {
   var r = e.target;
@@ -1854,6 +2428,7 @@
    s.replaceChildren();
    t = s.id && d.querySelector('[hx-target="#' + CSS.escape(s.id) + '"]');
    if (t) t.focus();
+   freed();
   } else if (a === "restore") {
    // FR-PLT-014: the read-only view comes back unchanged; with nothing kept (never expected:
    // every edit form arrives through such a GET) a reload shows it, a GET that changes nothing
@@ -1866,8 +2441,11 @@
    if (!n) return;
    r.replaceWith(fresh(n));
    htmx.process(n);
-   t = k.g && n.querySelector('[hx-get="' + CSS.escape(k.g) + '"]');
+   // On the item page the control of the title and the description is in the header
+   t = '[hx-get="' + CSS.escape(k.g || "") + '"]';
+   t = k.g && (n.querySelector(t) || (page() && page().querySelector(t)));
    if (t) t.focus();
+   freed();
   }
  });
  // FR-PLT-016, FR-PLT-020, FR-PLT-021: a Cancel of type reset gives back the rendered values;
@@ -1877,6 +2455,7 @@
   var f = e.target;
   if (!f.querySelector || !f.querySelector('[data-cancel="clear"]')) return;
   clear(f);
+  if (f.querySelector("[data-draft-note]")) f.querySelector("[data-draft-note]").hidden = true;
   [].forEach.call(scopeOf(f).querySelectorAll("[data-clear]"), function (c) {
    if (c.matches("input")) c.value = "";
    else c.replaceChildren();

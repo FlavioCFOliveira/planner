@@ -2,19 +2,30 @@
 source: crates/planner-web/tests/templates.rs
 expression: "html::normalise(&out)"
 ---
-<form novalidate class="card mb-3 wi-summary wi-form" data-restore hx-patch="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/102" hx-target="this" hx-swap="outerHTML">
-<div class="card-header">
-<h2 class="card-title">Edit #102 task</h2>
+<div class="modal modal-blur fade" id="wi-dialog" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="wi-dialog-title" aria-hidden="true" data-bs-backdrop="static">
+<div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+<form novalidate class="modal-content" data-dialog-step="form" hx-post="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems" hx-swap="none">
+<div class="modal-header">
+<h2 class="modal-title" id="wi-dialog-title" data-dialog-title>New Work Item</h2>
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 </div>
-<div class="card-body"><input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<div class="modal-body">
+<div data-error-box tabindex="-1"></div><div class="mb-3">
+<label class="form-label" for="wi-kind">Kind</label>
+<select class="form-select" id="wi-kind" name="kind" required><option value="task">task</option></select>
+<details class="form-hint mt-2">
+<summary>Kinds</summary>
+<dl class="mb-0"><dt>task</dt>
+<dd>The technical breakdown of a User Story, Defect, Refactoring or Spike. It represents the actual work that developers, testers or designers need to do.</dd></dl>
+</details>
+</div><input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <div class="mb-3">
 <label class="form-label" for="wi-title">Title</label>
-<input type="text" class="form-control" id="wi-title" name="title" required value="&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé">
+<input type="text" class="form-control" id="wi-title" name="title" required value="" data-dialog-focus>
 </div>
 <div class="mb-3">
 <label class="form-label" for="wi-desc">Description</label>
-<textarea class="form-control" id="wi-desc" name="desc" rows="6">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
-Second line of a long description.</textarea>
+<textarea class="form-control" id="wi-desc" name="desc" rows="6" required></textarea>
 </div>
 <div class="row g-3 mb-3">
 <div class="col-md-4">
@@ -31,23 +42,28 @@ Second line of a long description.</textarea>
 <select class="form-select" id="wi-release" name="release">
 <option value="">None</option><option value="2">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</option><option value="1">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</option></select>
 </div>
+</div><div class="mb-3">
+<label class="form-label" for="wi-assignee">Assignee</label>
+<select class="form-select" id="wi-assignee" name="assignee">
+<option value="" selected>No assignee</option><option value="1">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</option></select>
 </div><div class="row g-3">
 <div class="col-md-4">
 <label class="form-label" for="wi-planstart">Planned start (UTC date)</label>
-<input type="date" class="form-control" id="wi-planstart" name="planstart" value="2026-12-20">
+<input type="date" class="form-control" id="wi-planstart" name="planstart" value="">
 </div>
 <div class="col-md-4">
 <label class="form-label" for="wi-planend">Planned end (UTC date)</label>
-<input type="date" class="form-control" id="wi-planend" name="planend" value="2026-12-01">
+<input type="date" class="form-control" id="wi-planend" name="planend" value="">
 </div>
 <div class="col-md-4">
 <label class="form-label" for="wi-starteddt">Started (UTC)</label>
-<input type="datetime-local" step="1" class="form-control" id="wi-starteddt" name="starteddt" value="2026-12-31T23:59:59"><input type="hidden" name="starteddt_stored" value="2026-12-31T23:59:59.999Z">
+<input type="datetime-local" step="1" class="form-control" id="wi-starteddt" name="starteddt" value="">
 </div>
 </div>
 </div>
-<div class="card-footer">
-<div class="btn-list justify-content-end"><button type="button" class="btn" data-cancel="restore">Cancel</button><button type="submit" class="btn btn-primary">Save</button>
-</div>
+<div class="modal-footer">
+<button type="button" class="btn" data-bs-dismiss="modal">Cancel</button>
+<button type="submit" class="btn btn-primary">Save</button>
 </div>
 </form>
+</div><template data-no-answer><div class="alert alert-danger alert-dismissible" role="alert"><div class="alert-icon"><span class="icon ti ti-alert-circle alert-icon" aria-hidden="true"></span></div><div><h3 class="alert-heading">No answer from the server</h3><div class="alert-description">The change may not have been saved. Check your connection and try again.</div></div><button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="close"></button></div></template></div>

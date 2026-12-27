@@ -24,8 +24,9 @@ use planner_domain::enums::WorkItemKind;
 use planner_domain::ids::{ReleaseId, SprintId, UserId, WorkItemId};
 use planner_domain::values::{LongText, Title};
 use support_repo::{
-    Env, MEDIUMINT_MAX, assert_fk, assert_invalid, assert_other, create_release, create_sprint,
-    database, date, dt_ms, new_work_item, root_rows, set_auto_increment,
+    Env, MEDIUMINT_MAX, assert_empty, assert_fk, assert_invalid, assert_other, create_release,
+    create_sprint, create_work_item, database, date, dt_ms, new_work_item, root_rows,
+    set_auto_increment,
 };
 
 #[allow(
@@ -894,4 +895,25 @@ async fn list_assigned_reads_every_row_of_a_sprint_or_a_release() {
         assert_eq!(plan.len(), 1, "{plan:?}");
         assert_eq!(plan[0][5].as_deref(), Some(index), "{plan:?}");
     }
+}
+
+/// The Work Items of a set of ids: each existing one once, whole, in ascending id.
+#[tokio::test]
+async fn list_by_ids_gives_the_existing_rows_in_id_order() {
+    let (env, p) = Env::project().await;
+    let repo = WorkItemRepository::new(env.pool.clone());
+    let first = create_work_item(&env, &p, WorkItemKind::Issue).await;
+    let second = create_work_item(&env, &p, WorkItemKind::Task).await;
+    let gone = WorkItemId::new(second.get() + 1).expect("in range");
+    let found = repo
+        .list_by_ids(None, &p, &[second, gone, first, second])
+        .await
+        .expect("by ids");
+    let mut expected = Vec::new();
+    for id in [first, second] {
+        expected.push(repo.get(None, &p, &id).await.expect("get").expect("exists"));
+    }
+    assert_eq!(found, expected);
+    let none = repo.list_by_ids(None, &p, &[]).await.expect("no id");
+    assert_empty(&none);
 }

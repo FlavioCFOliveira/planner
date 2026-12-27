@@ -1,0 +1,17 @@
+{%- import "macros.html" as m -%}
+{#- The Work Items found for a new blocking link, as `user_search.html` shows the users (FR-VIEW-078):
+    each choice carries the address of its link. -#}
+{%- let w = wiid.get() %}
+{%- if items.is_empty() %}
+<p class="text-secondary mb-0">{% if role == LinkRole::BlockedBy %}No Issue found{% else %}No Work Item found{% endif %}</p>
+{%- else %}
+<div class="list-group">
+{%- for row in items %}
+{%- let other = row.item.id.get() %}
+<label class="list-group-item d-flex align-items-center gap-2"><input class="form-check-input m-0" type="radio" name="wiid" value="{{ other }}" form="links-form" data-block-url="{{ crate::templates::work_items::link_url(project.name, role, w, other) }}">{% call m::found_item(row) %}{% endcall %}</label>
+{%- endfor %}
+</div>
+{%- endif %}
+{%- if more %}
+<p class="text-secondary mt-2 mb-0">More match: refine the search</p>
+{%- endif %}

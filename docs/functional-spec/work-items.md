@@ -1,7 +1,7 @@
 ---
 title: Work Items
 status: draft
-last-reviewed: 2026-12-10
+last-reviewed: 2026-12-27
 related: [overview.md, closing-rules.md, tags.md, comments.md, sprints.md, releases.md, project-views.md, kanban-boards.md, actors-and-roles.md, users-and-identity.md, audit-log.md, cli.md]
 ---
 
@@ -34,9 +34,9 @@ The Work Item (WI) is the central entity of planner. Every Work Item has a type,
 - FR-WI-011: `planstart` and `planend` SHALL be calendar dates without a time of day, interpreted as UTC dates (FR-PLT-005) and persisted in UTC ([NFR-DATA-001](overview.md#non-functional-requirements)).
 - FR-WI-012: `starteddt` SHALL be a date and time entered by the user, in UTC and persisted in UTC ([NFR-DATA-001](overview.md#non-functional-requirements)); the user SHALL be able to set, change and clear it.
 - FR-WI-006: The `closeddt` of a Work Item SHALL be empty while the Work Item is open.
-- FR-WI-007: WHEN a Work Item is closed, the system SHALL set its `closeddt` to the UTC date and time of the close operation, persisted in UTC ([NFR-DATA-001](overview.md#non-functional-requirements)). Closing a Work Item that is already closed is refused (FR-CLS-007 in [closing-rules.md](closing-rules.md)).
+- FR-WI-007: WHEN a Work Item is closed, the system SHALL set its `closeddt` to the UTC date and time of the close operation, persisted in UTC ([NFR-DATA-001](overview.md#non-functional-requirements)). Closing a Work Item that is already closed is refused, except in a bulk edit (FR-CLS-007 in [closing-rules.md](closing-rules.md)).
 - FR-WI-013: The system SHALL NOT allow a user to enter or edit `closeddt`.
-- FR-WI-008: WHEN a Work Item is reopened, the system SHALL clear its `closeddt`. Reopening a Work Item that is open is refused (FR-CLS-008 in [closing-rules.md](closing-rules.md)).
+- FR-WI-008: WHEN a Work Item is reopened, the system SHALL clear its `closeddt`. Reopening a Work Item that is open is refused, except in a bulk edit (FR-CLS-008 in [closing-rules.md](closing-rules.md)).
 - FR-WI-026: The system SHALL record and return `starteddt` and `closeddt` with millisecond precision (FR-PLT-009). `closeddt` SHALL carry the milliseconds of the close operation, so that two Work Items closed within the same second keep the order of their closes. `planstart` and `planend` are unchanged. Decided by the user on 2026-12-07, from friction F4 of [cli-agent-run.md](../benchmarks/cli-agent-run.md).
 - FR-WI-014: The system SHALL NOT validate the relative order of a Work Item's dates. For example, `planstart` may be later than `planend`, and `starteddt` may be later than `closeddt`.
 
@@ -50,6 +50,7 @@ The Work Item (WI) is the central entity of planner. Every Work Item has a type,
 
 - FR-WI-009: The system SHALL allow an Issue to block an Epic, Feature, User Story, Defect, Refactoring, Spike, Task or another Issue.
 - FR-WI-017: Blocking SHALL be many-to-many: one Issue MAY block several Work Items, and one Work Item MAY be blocked by several Issues.
+- FR-WI-040: On the WEBSITE, blocking links SHALL be shown, added and removed on the item page of a Work Item, as FR-VIEW-077 and FR-VIEW-078 state ([project-views.md](project-views.md#children-and-blocking-links)): the Work Item at the other end is found by its `title` or its `id`, and removing a link asks for confirmation. The drawer offers neither operation (FR-KBN-074). The WEB API and the CLI SHALL NOT change. Coordinator default of 2026-12-27 (OQ-210).
 - FR-WI-023: IF a request would add a blocking link that creates a cycle, THEN the system SHALL refuse it. A cycle exists when an Issue would block itself, directly or through a chain of blocking links (for example, A blocks B and B blocks A, or A blocks B, B blocks C and C blocks A).
 
 ### Sprint and Release assignment
@@ -78,7 +79,7 @@ Decided by the user on 2026-12-09 (sprint "Assign users to Work Items"): every W
 
 Decided on 2026-12-10 by the user's directive of that date, so that a Work Item created from a board column gets the column's tag in the same operation (OQ-135; FR-KBN-042). Applying a named tag once only was taken under that directive as the option closest to GitLab (OQ-146).
 
-- FR-WI-039: The system SHALL allow a Work Item to be created with one or more tags, through the WEBSITE, the WEB API and the CLI, in one operation: either the Work Item is created with every tag given, or nothing is created. The creation SHALL require both the permission to create a Work Item and the permission to apply tags (FR-ACC-004, FR-TAG-011). IF a tag given does not exist in the project, THEN the system SHALL refuse the creation as not found, SHALL create nothing and SHALL append no audit entry, and the refusal SHALL name the tag given (FR-PLT-010); in the CLI, a tag is designated as FR-CLI-014 states, and a written form that matches no tag follows FR-CLI-015. A tag named more than once in the request SHALL be applied once. The creation SHALL append one `create` entry, which carries no `changes` (FR-AUD-017), as FR-WI-038 states for the `assignee`.
+- FR-WI-039: The system SHALL allow a Work Item to be created with one or more tags, through the WEBSITE, the WEB API and the CLI, in one operation: either the Work Item is created with every tag given, or nothing is created. The creation SHALL require both the permission to create a Work Item and the permission to apply tags (FR-ACC-004, FR-TAG-011). IF a tag given does not exist in the project, THEN the system SHALL refuse the creation as not found, SHALL create nothing and SHALL append no audit entry, and the refusal SHALL name the tag given (FR-PLT-010); in the CLI, a tag is designated as FR-CLI-014 states, and a written form that matches no tag follows FR-CLI-015. A tag named more than once in the request SHALL be applied once. IF the request names two different tags with the same `name`, THEN the system SHALL refuse the creation under FR-TAG-017, SHALL create nothing and SHALL append no audit entry; coordinator default (OQ-227). The creation SHALL append one `create` entry, which carries no `changes` (FR-AUD-017), as FR-WI-038 states for the `assignee`.
 
 ### Deletion
 
@@ -167,7 +168,7 @@ Base data structure, shared by every Work Item:
 - Closing, reopening and the constraints on closed Work Items: [closing-rules.md](closing-rules.md).
 - Classification: [tags.md](tags.md). Work log: [comments.md](comments.md).
 - Iterations and delivery: [sprints.md](sprints.md), [releases.md](releases.md).
-- Presentation: [project-views.md](project-views.md), [kanban-boards.md](kanban-boards.md).
+- Presentation: [project-views.md](project-views.md), in particular the item page, which shows all the information of a Work Item ([Work Item page](project-views.md#work-item-page), FR-VIEW-065 to FR-VIEW-089), and [kanban-boards.md](kanban-boards.md).
 - Assignee: roles and permissions in [actors-and-roles.md](actors-and-roles.md), user `id` and deactivation in [users-and-identity.md](users-and-identity.md), audit entries in [audit-log.md](audit-log.md), the CLI user argument in [cli.md](cli.md#arguments-that-designate-a-user), the `assignee` token of the filter in [project-views.md](project-views.md#work-item-filter) (FR-VIEW-035 to FR-VIEW-040).
 
 ## Glossary References
@@ -182,6 +183,7 @@ Base data structure, shared by every Work Item:
 - Given an open Epic, when a user creates a Task with that Epic as parent, then the refusal names the child `kind` `task` and the allowed parent kinds `userstory`, `defect`, `refactoring` and `spike`; given a Defect, when a user sets a parent on it, then the refusal states that a `defect` allows no parent (FR-WI-016).
 - Given a parentless open Task and an open User Story, when a user sets the User Story as the Task's parent, then the change is accepted.
 - Given Issue A blocking Issue B, when a user adds a link by which B blocks A, then the request is refused.
+- Given the item page of Task #20 and open Issue #54 titled `Broken build`, when a `member` chooses `Add` in the blocking links, searches for `broken`, chooses #54 and confirms, then #54 blocks #20 (FR-WI-040).
 - Given Issue A, when a user adds a link by which A blocks A, then the request is refused.
 - Given a User Story with two Tasks, three comments, one tag and one blocking Issue, when the User Story is deleted, then the Tasks become parentless, the comments are deleted, and the tag assignment and the blocking link are removed.
 - Given a Work Item with `planstart` later than `planend`, when it is saved, then it is accepted.
@@ -207,4 +209,5 @@ Base data structure, shared by every Work Item:
 - Given a user with user `id` 7 who holds the `member` role, when a `member` creates a Task with `assignee` 7, then the Task is created with `assignee` 7, and exactly one entry, a `create` entry with no `changes`, is appended for it (FR-WI-038).
 - Given a user with user `id` 9 who holds the `viewer` role and no user profile with user `id` 35, when a `member` creates a Task with `assignee` 9, then the creation is refused under FR-WI-030, naming user `id` 9; with `assignee` 35, it is refused as not found under FR-WI-031; in both cases no Work Item is created and no audit entry is appended (FR-WI-038).
 - Given tags `doing` and `frontend` in the project, when a `member` creates a Task with the tags `doing`, `frontend` and `doing`, then the Task is created with exactly the tags `doing` and `frontend`, and exactly one entry, a `create` entry with no `changes`, is appended for it; when a `member` creates a Task with the tags `doing` and `nosuchtag`, then the creation is refused as not found, naming `nosuchtag`, and no Work Item is created; when a `viewer` creates a Task with the tag `doing`, then the request is refused for lack of permission (FR-WI-039).
+- Given tags `prioridade`, `prioridade::1-critica` and `prioridade::2-alta` in the project, when a `member` creates a Task with two of them, then the creation is refused, the refusal names those two tags, no Work Item is created and no audit entry is appended; when a `member` creates a Task with `prioridade::1-critica` given twice, then it is created with that tag (FR-WI-039, FR-TAG-017).
 - Given Task #20 assigned to user `id` 7, when a `member` deletes #20, then #20 and its `assignee` are deleted and user `id` 7 is not changed (FR-WI-021).

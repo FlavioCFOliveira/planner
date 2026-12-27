@@ -13,6 +13,10 @@ Terms are listed alphabetically. Each term is used with this meaning throughout 
 
 The part of a token that the CLI presents with every request to the WEB API: valid for 8 hours in a login token, and for 365 days in a setup token, which has no other credential. See [cli-authentication.md](cli-authentication.md#tokens-and-credentials).
 
+### Activity
+
+On the item page of a Work Item, the list that holds its comments and the history of its changes, taken from the project audit log, in the order of their date-times. See [project-views.md](project-views.md#activity).
+
 ### AI agent
 
 An automated agent, such as Claude Code, that operates the CLI. AI agents are the primary user of the CLI. See [cli.md](cli.md).
@@ -39,7 +43,11 @@ The WEBSITE control at the top left of a board page that shows the board shown a
 
 ### Bulk assignment
 
-A single, all-or-nothing operation that assigns several Work Items to one Sprint or one Release, or unassigns them from it, offered through the WEB API and the CLI only. See [sprints.md](sprints.md#bulk-assignment) and [releases.md](releases.md#bulk-assignment).
+A single, all-or-nothing operation that assigns several Work Items to one Sprint or one Release, or unassigns them from it, offered through the WEB API and the CLI only. Distinct from a bulk edit. See [sprints.md](sprints.md#bulk-assignment) and [releases.md](releases.md#bulk-assignment).
+
+### Bulk edit
+
+The operation of the Work Item list on the WEBSITE that applies the same changes (state, assignee, tags, Sprint, Release or parent) to the Work Items selected on the page shown. Each Work Item is updated on its own, so some can be refused while the others are updated; a bulk assignment, in contrast, is all-or-nothing. See [project-views.md](project-views.md#bulk-edit).
 
 ### Card
 
@@ -103,11 +111,11 @@ The planner-only profile field `displayname`, distinct from the `name` copied fr
 
 ### Draft
 
-Text that a user entered in the drawer of a Work Item and did not save, kept by the browser and shown again to that user when the drawer next shows that Work Item. See [kanban-boards.md](kanban-boards.md#board-page-on-the-website) (FR-KBN-078).
+Text that a user entered in the drawer or on the item page of a Work Item and did not save, kept by the browser and shown again to that user when the drawer or the item page next shows that Work Item. See [kanban-boards.md](kanban-boards.md#board-page-on-the-website) (FR-KBN-078) and [project-views.md](project-views.md#details-and-editing) (FR-VIEW-074).
 
 ### Drawer
 
-On a WEBSITE board page, the panel that opens on the right side of the board when the user chooses a card, showing that card's Work Item while the board stays usable. It shows and edits the main fields and the comments of the Work Item; the item page holds the whole content. See [kanban-boards.md](kanban-boards.md#board-page-on-the-website).
+On a WEBSITE board page and on the Work Item list of the WEBSITE, the panel that opens on the right side when the user chooses a card or a row, showing its Work Item while the board or the list stays usable. It shows and edits the main fields and the comments of the Work Item; the item page holds all the information of the Work Item, the history of its changes included. See [kanban-boards.md](kanban-boards.md#board-page-on-the-website) and [project-views.md](project-views.md#drawer-and-keyboard).
 
 ### Epic
 
@@ -143,7 +151,7 @@ A Work Item type: an item that blocks the progress of the team's work. It is not
 
 ### Item page
 
-A project page that shows one entity of the project designated by its identifier, such as a Work Item, a board, a Sprint, a Release or a tag. See [multi-project.md](multi-project.md#project-list-current-project-and-switcher).
+A project page that shows one entity of the project designated by its identifier, such as a Work Item, a board, a Sprint, a Release or a tag. See [multi-project.md](multi-project.md#project-list-current-project-and-switcher); for the item page of a Work Item, also called the Work Item page, see [project-views.md](project-views.md#work-item-page).
 
 ### Kanban board
 
@@ -239,7 +247,7 @@ A fixed set of permissions a user holds in a project: `owner`, `member` or `view
 
 ### Scoped tag
 
-A tag with a name and a sub-value, written `name::value`.
+A tag with a name and a sub-value, written `name::value`. A Work Item has at most one tag of each name, scoped or simple. See [tags.md](tags.md#one-tag-of-each-name-on-a-work-item).
 
 ### Setup token
 
@@ -247,7 +255,7 @@ A token of kind `setup-token`, created by `planner auth setup-token` through the
 
 ### Simple tag
 
-A tag with a name only.
+A tag with a name only. On a Work Item, it cannot be together with a scoped tag of the same name. See [tags.md](tags.md#one-tag-of-each-name-on-a-work-item).
 
 ### Spike
 

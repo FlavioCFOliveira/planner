@@ -8,6 +8,8 @@
 //! closed set of web-api.md Field-error codes has a generic entry; an unknown code reads
 //! [`UNKNOWN_CODE`] (A18).
 
+use planner_business_contracts::error::ErrorExtension;
+
 /// The message of a field error whose `code` is not in the closed set (A18).
 pub const UNKNOWN_CODE: &str = "This value was refused.";
 
@@ -81,6 +83,8 @@ const FIELD_MESSAGES: &[FieldMessage] = &[
     on("REQUIRED", "user", "Choose a user."),
     on("REQUIRED", "owners", "Choose at least one owner."),
     on("REQUIRED", "tags", "Choose a tag."),
+    on("REQUIRED", "wiids", "Select at least one Work Item."),
+    on("REQUIRED", "changes", "Choose at least one change."),
     on("REQUIRED", "anchor", DROP_POSITION),
     on("REQUIRED", "place", DROP_POSITION),
     generic("TOO_LONG", "The value is too long."),
@@ -135,6 +139,9 @@ const FIELD_MESSAGES: &[FieldMessage] = &[
     on("MALFORMED", "owners", FROM_LIST),
     on("MALFORMED", "tags", FROM_LIST),
     on("MALFORMED", "assignee", FROM_LIST),
+    on("MALFORMED", "state", FROM_LIST),
+    on("MALFORMED", "add_tags", FROM_LIST),
+    on("MALFORMED", "remove_tags", FROM_LIST),
     on("MALFORMED", "parent", WORK_ITEM_ID),
     on("MALFORMED", "wiid", WORK_ITEM_ID),
     on("MALFORMED", "anchor", WORK_ITEM_ID),
@@ -158,6 +165,7 @@ const FIELD_MESSAGES: &[FieldMessage] = &[
     generic("REPEATED", "An entry is given more than once."),
     on("REPEATED", "owners", "An owner is chosen more than once."),
     on("REPEATED", "wiid", "A card is named more than once."),
+    on("REPEATED", "wiids", "A Work Item is given more than once."),
     generic(
         "NOT_A_PERMUTATION",
         "Name each tag column of the board exactly once.",
@@ -185,6 +193,11 @@ const FIELD_MESSAGES: &[FieldMessage] = &[
     generic(
         "LIMIT_EXCEEDED",
         "The filter has too many conditions or values.",
+    ),
+    on(
+        "LIMIT_EXCEEDED",
+        "wiids",
+        "A bulk edit takes at most 100 Work Items. Select fewer.",
     ),
 ];
 
@@ -544,6 +557,16 @@ const ERROR_MESSAGES: &[(&str, Option<&str>, &str)] = &[
         "A tag with this name and value already exists in this project.",
     ),
     (
+        "TAG_NAME_CONFLICT",
+        Some("FR-TAG-017"),
+        "A Work Item can have only one tag of each name, whatever the value. Choose one tag of each name.",
+    ),
+    (
+        "TAG_NAME_CONFLICT",
+        Some("FR-TAG-018"),
+        "A Work Item can have only one tag of each name, whatever the value. With this name, some Work Items would have two.",
+    ),
+    (
         "KBN_DUPLICATE_COLUMN",
         None,
         "A tag can be a column of a board only once.",
@@ -655,6 +678,14 @@ const FIELD_BOUND: &[(&str, &str, &str, &str, Option<&str>)] = &[
         "name",
         None,
     ),
+    (
+        "TAG_NAME_CONFLICT",
+        "PATCH",
+        "/projects/{p}/tags/{id}",
+        "name",
+        None,
+    ),
+    ("TAG_NAME_CONFLICT", "POST", BULK, "add_tags", None),
     (
         "SPR_NAME_TAKEN",
         "POST",
@@ -804,6 +835,7 @@ const FIELD_BOUND: &[(&str, &str, &str, &str, Option<&str>)] = &[
         "assignee",
         None,
     ),
+    ("WI_ASSIGNEE_INELIGIBLE", "POST", BULK, "assignee", None),
     (
         "REL_DATE_IN_FUTURE",
         "POST",
@@ -816,6 +848,42 @@ const FIELD_BOUND: &[(&str, &str, &str, &str, Option<&str>)] = &[
 const BLOCKS: &str = "/projects/{p}/workitems/{id}/blocks/{blocked_id}";
 const WORK_ITEMS: &str = "/projects/{p}/workitems";
 const WORK_ITEM: &str = "/projects/{p}/workitems/{id}";
+const BULK: &str = "/projects/{p}/workitems/bulk";
+
+/// The entry of a bulk edit refused because the value of `field` does not exist in the project
+/// (`ErrorExtension::MissingReference`, FR-VIEW-102; architecture.md Field-bound refusals).
+#[must_use]
+pub fn missing_reference(field: &'static str) -> Bound {
+    Bound {
+        field,
+        message: match field {
+            "sprint" => "This Sprint no longer exists. Choose another.",
+            "release" => "This Release no longer exists. Choose another.",
+            "parent" => "This Work Item no longer exists. Choose another.",
+            _ => {
+                "One of these tags no longer exists. Reload the page to see the tags as they are now."
+            }
+        },
+    }
+}
+
+/// What `extension` names, as the sentence that follows the message of its refusal (FR-PLT-010):
+/// the tags of one name of FR-TAG-017 and the Work Items of FR-TAG-018. `None` for an extension
+/// that the messages do not name.
+#[must_use]
+pub fn names(extension: &ErrorExtension) -> Option<String> {
+    match extension {
+        ErrorExtension::ConflictingTags(tags) => Some(format!("{SAME_NAME}: {}.", tags.join(", "))),
+        ErrorExtension::ConflictingItems(ids) => {
+            let ids: Vec<String> = ids.iter().map(|id| format!("#{id}")).collect();
+            Some(format!("Work Items: {}.", ids.join(", ")))
+        }
+        _ => None,
+    }
+}
+
+/// What the tags that [`ErrorExtension::ConflictingTags`] names are.
+pub const SAME_NAME: &str = "Tags with the same name";
 
 /// The entry of a business-rule refusal with `code` and `requirement` on the WEBSITE route
 /// `method` `route` when the code is field-bound there (architecture.md Field-bound
@@ -913,6 +981,48 @@ mod tests {
             "Choose at least one owner.",
         ),
         ("REQUIRED", "tags", Some("FR-KBN-048"), "Choose a tag."),
+        (
+            "REQUIRED",
+            "wiids",
+            Some("FR-VIEW-102"),
+            "Select at least one Work Item.",
+        ),
+        (
+            "REQUIRED",
+            "changes",
+            Some("FR-VIEW-102"),
+            "Choose at least one change.",
+        ),
+        (
+            "REPEATED",
+            "wiids",
+            Some("FR-VIEW-102"),
+            "A Work Item is given more than once.",
+        ),
+        (
+            "LIMIT_EXCEEDED",
+            "wiids",
+            Some("FR-VIEW-098"),
+            "A bulk edit takes at most 100 Work Items. Select fewer.",
+        ),
+        (
+            "MALFORMED",
+            "state",
+            Some("FR-VIEW-095"),
+            "Choose a value from the list.",
+        ),
+        (
+            "MALFORMED",
+            "add_tags",
+            Some("FR-TAG-005"),
+            "Choose a value from the list.",
+        ),
+        (
+            "MALFORMED",
+            "remove_tags",
+            Some("FR-TAG-005"),
+            "Choose a value from the list.",
+        ),
         (
             "MALFORMED",
             "anchor",
@@ -1716,6 +1826,18 @@ mod tests {
             "A tag with this name and value already exists in this project.",
         ),
         (
+            "TAG_NAME_CONFLICT",
+            Some("FR-TAG-017"),
+            409,
+            "A Work Item can have only one tag of each name, whatever the value. Choose one tag of each name.",
+        ),
+        (
+            "TAG_NAME_CONFLICT",
+            Some("FR-TAG-018"),
+            409,
+            "A Work Item can have only one tag of each name, whatever the value. With this name, some Work Items would have two.",
+        ),
+        (
             "KBN_DUPLICATE_COLUMN",
             None,
             409,
@@ -1833,6 +1955,18 @@ mod tests {
     const BOUND: &[(&str, &str, &str, &str)] = &[
         ("TAG_DUPLICATE", "POST", "/projects/{p}/tags", "name"),
         ("TAG_DUPLICATE", "PATCH", "/projects/{p}/tags/{id}", "name"),
+        (
+            "TAG_NAME_CONFLICT",
+            "PATCH",
+            "/projects/{p}/tags/{id}",
+            "name",
+        ),
+        (
+            "TAG_NAME_CONFLICT",
+            "POST",
+            "/projects/{p}/workitems/bulk",
+            "add_tags",
+        ),
         ("SPR_NAME_TAKEN", "POST", "/projects/{p}/sprints", "name"),
         (
             "SPR_NAME_TAKEN",
@@ -2019,6 +2153,12 @@ mod tests {
             "/projects/{p}/workitems/{id}",
             "assignee",
         ),
+        (
+            "WI_ASSIGNEE_INELIGIBLE",
+            "POST",
+            "/projects/{p}/workitems/bulk",
+            "assignee",
+        ),
     ];
 
     #[test]
@@ -2062,6 +2202,7 @@ mod tests {
                 "/projects/{p}/sprints/{id}/activate",
             ),
             ("DUPLICATE", "POST", "/projects/{p}/tags"),
+            ("TAG_NAME_CONFLICT", "POST", "/projects/{p}/workitems"),
             ("TAG_DUPLICATE", "PUT", "/api/v1/projects/{p}/tags"),
         ] {
             assert_eq!(

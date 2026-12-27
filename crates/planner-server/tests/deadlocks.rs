@@ -44,7 +44,7 @@ mod race_support;
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::BoardSummary;
 use planner_business_contracts::dto::{
-    BoardPatch, ColumnOrderInput, NewBoardInput, NewTagInput, NewWorkItemInput,
+    BoardPatch, ColumnOrderInput, NewBoardInput, NewTagInput, NewWorkItemInput, TagPatch,
 };
 use planner_business_contracts::error::BusinessError;
 use planner_business_contracts::services::boards::IBoardService;
@@ -346,5 +346,49 @@ async fn tag_apply_vs_tag_delete() {
     }
     let shared = world.check_cards("end").await;
     finish("tag_apply_vs_tag_delete", &tally, counts.finish(), shared);
+    world.stop().await;
+}
+
+/// A tag applied while another tag is renamed into its name, or out of it (FR-TAG-019;
+/// data-integrity-and-concurrency.md, One tag of each name): the application takes the row of its
+/// tag, then the range of the name; the rename holds its row X and waits for that range. An
+/// application that read the rows of the range would wait for the rename, and each for the other.
+/// No Work Item has the two tags, so both calls succeed.
+#[tokio::test(flavor = "multi_thread")]
+async fn tag_apply_vs_rename_into_and_out_of_its_name() {
+    let world = World::start().await;
+    let services = world.server.services();
+    let applied = world.tag("prio").await;
+    world.board("flow", &[applied]).await;
+    let renamed = world.tag("free").await;
+    world.apply(world.task("other").await, renamed).await;
+    let counts = Counts::start();
+    let mut tally = Tally::default();
+    for i in 0..N {
+        let wiid = world.task(&format!("renamed{i}")).await;
+        // Even repetitions rename it into the name, odd ones out of it.
+        let patch = TagPatch {
+            name: Some(if i % 2 == 0 { "prio" } else { "free" }.to_owned()),
+            value: Some(Some(format!("v{i}"))),
+            ..TagPatch::default()
+        };
+        let (a, b) = race(
+            i,
+            services
+                .work_items()
+                .apply_tag(&world.owner, P, wiid, applied),
+            services.tags().update_tag(&world.owner, P, renamed, &patch),
+        )
+        .await;
+        assert_both_ok("tag apply vs rename", i, &a, &b, &mut tally);
+        world.check_cards(&format!("#{i}")).await;
+    }
+    let shared = world.check_cards("end").await;
+    finish(
+        "tag_apply_vs_rename_into_and_out_of_its_name",
+        &tally,
+        counts.finish(),
+        shared,
+    );
     world.stop().await;
 }

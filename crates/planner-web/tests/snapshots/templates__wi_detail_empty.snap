@@ -51,7 +51,7 @@ expression: "html::normalise(&out)"
 <a class="nav-link" href="/projects/demo"><span class="nav-link-icon"><span class="icon ti ti-home" aria-hidden="true"></span></span><span class="nav-link-title">Overview</span></a>
 </li>
 <li class="nav-item active">
-<a class="nav-link" href="/projects/demo/workitems" aria-current="page"><span class="nav-link-icon"><span class="icon ti ti-list-details" aria-hidden="true"></span></span><span class="nav-link-title">Work Items</span></a>
+<a class="nav-link" href="/projects/demo/workitems?state=open&amp;order=desc" aria-current="page"><span class="nav-link-icon"><span class="icon ti ti-list-details" aria-hidden="true"></span></span><span class="nav-link-title">Work Items</span></a>
 </li>
 <li class="nav-item">
 <a class="nav-link" href="/projects/demo/boards"><span class="nav-link-icon"><span class="icon ti ti-layout-kanban" aria-hidden="true"></span></span><span class="nav-link-title">Boards</span></a>
@@ -82,72 +82,40 @@ expression: "html::normalise(&out)"
 </div>
 <div class="page-wrapper">
 <main id="content" class="d-flex flex-column flex-fill"><div class="page-body">
-<div class="container-xl">
-<div id="errors" tabindex="-1"></div><section class="card mb-3 wi-summary" id="wi-summary">
+<div class="container-fluid">
+<div id="errors" tabindex="-1"></div><div class="wi-page" id="wi-page" data-item-page data-wiid="1" data-panel-url="/projects/demo/workitems/1/panel"><div class="wi-page-bar" data-item-bar aria-hidden="true" hidden><span class="badge bg-green-lt">Open</span><span class="wi-page-bar-id text-secondary">#1</span><span class="wi-page-bar-title">A</span></div>
+<header class="wi-page-header" id="wi-page-header" data-item-part><h1 id="wi-page-title">A</h1>
+<div class="wi-page-info"><span class="badge bg-green-lt">Open</span>
+<span><span class="icon ti ti-checkbox me-1" aria-hidden="true"></span>task</span>
+<span>#1</span></div></header>
+<div class="wi-page-grid">
+<div class="wi-page-notice" id="wi-page-notice" data-item-part></div><section class="card wi-page-desc" id="wi-panel-main" data-panel-section="main">
 <div class="card-header">
-<div>
-<div class="card-subtitle">task</div>
-<h1 class="card-title">#1 A</h1>
-</div></div>
-<div class="card-body">
-<div class="datagrid">
-<div class="datagrid-item"><div class="datagrid-title">Kind</div><div class="datagrid-content">task</div></div>
-<div class="datagrid-item"><div class="datagrid-title">Parent</div><div class="datagrid-content"><span class="text-secondary">none</span></div></div>
-<div class="datagrid-item"><div class="datagrid-title">Planned start</div><div class="datagrid-content"></div></div>
-<div class="datagrid-item"><div class="datagrid-title">Planned end</div><div class="datagrid-content"></div></div>
-<div class="datagrid-item"><div class="datagrid-title">Started</div><div class="datagrid-content"></div></div>
-<div class="datagrid-item"><div class="datagrid-title">Closed</div><div class="datagrid-content"><span class="badge bg-green-lt">open</span></div></div>
-<div class="datagrid-item"><div class="datagrid-title">Sprint</div><div class="datagrid-content"><span class="text-secondary">none</span></div></div>
-<div class="datagrid-item"><div class="datagrid-title">Assignee</div><div class="datagrid-content"><span class="text-secondary">No assignee</span></div></div>
-<div class="datagrid-item"><div class="datagrid-title">Release</div><div class="datagrid-content"><span class="text-secondary">none</span></div></div>
+<h2 class="card-title">Description</h2>
 </div>
-<div class="datagrid mt-3">
-<div class="datagrid-item"><div class="datagrid-title">Description</div><div class="datagrid-content desc">To do.</div></div>
+<div class="card-body"><div class="desc">To do.</div></div></section><aside class="wi-page-details" id="wi-page-details" aria-labelledby="wi-page-details-title">
+<h2 id="wi-page-details-title">Details</h2><div class="wi-panel-field" id="wi-panel-assignee" data-panel-section="assignee"><div class="wi-panel-label">Assignee</div>
+<div class="wi-panel-value"><span class="text-secondary">None</span></div></div><div class="wi-panel-field" id="wi-panel-tags" data-panel-section="tags" hx-sync="queue all"><div class="wi-panel-label">Tags</div>
+<div class="wi-panel-value"><div class="badges-list" id="wi-panel-tags-shown"><span class="text-secondary">None</span></div></div></div><div class="wi-panel-field" id="wi-panel-parent" data-panel-section="parent"><div class="wi-panel-label">Parent</div>
+<div class="wi-panel-value"><span class="text-secondary">None</span></div></div><div class="wi-panel-field" id="wi-panel-sprint" data-panel-section="sprint"><div class="wi-panel-label">Sprint</div>
+<div class="wi-panel-value"><span class="text-secondary">None</span></div></div><div class="wi-panel-field" id="wi-panel-release" data-panel-section="release"><div class="wi-panel-label">Release</div>
+<div class="wi-panel-value"><span class="text-secondary">None</span></div></div><div class="wi-panel-field" id="wi-panel-planstart" data-panel-section="planstart"><div class="wi-panel-label">Planned start</div>
+<div class="wi-panel-value"><span class="text-secondary">None</span></div></div><div class="wi-panel-field" id="wi-panel-planend" data-panel-section="planend"><div class="wi-panel-label">Planned end</div>
+<div class="wi-panel-value"><span class="text-secondary">None</span></div></div><div class="wi-panel-field" id="wi-panel-starteddt" data-panel-section="starteddt"><div class="wi-panel-label">Started</div>
+<div class="wi-panel-value"><span class="text-secondary">None</span></div></div><div id="wi-page-dates" data-item-part>
+<div class="wi-panel-field"><div class="wi-panel-label">Closed</div><div class="wi-panel-value"><span class="text-secondary">None</span></div></div>
+<div class="wi-panel-field"><div class="wi-panel-label">Created</div><div class="wi-panel-value"><span class="text-secondary">None</span></div></div>
+<div class="wi-panel-field"><div class="wi-panel-label">Last change</div><div class="wi-panel-value"><span class="text-secondary">None</span></div></div>
 </div>
-</div>
-</section><div class="row g-3">
-<div class="col-lg-6"><section class="card mb-3 wi-tags">
+</aside><section class="card wi-page-links" id="links" data-item-part>
 <div class="card-header">
-<h2 class="card-title">Tags</h2></div>
-<div class="card-body"><p class="text-secondary mb-0">No tags.</p></div>
-</section></div>
-<div class="col-lg-6"><section class="card mb-3 wi-blocks">
+<h2 class="card-title">Blocking links</h2></div><p class="card-body text-secondary mb-0">No blocking links</p></section><section class="card wi-page-activity" id="activity" data-item-part>
 <div class="card-header">
-<h2 class="card-title">Blocking links</h2>
-</div>
-<div class="card-body">
-<div class="row g-3">
-<div class="col-md-6">
-<h3 class="card-title">Blocked by</h3><p class="text-secondary">None.</p></div>
-<div class="col-md-6">
-<h3 class="card-title">Blocks</h3><p class="text-secondary">None.</p></div>
-</div>
-</div>
-</section></div>
-</div>
-<section class="card mb-3 wi-children" id="children">
-<div class="card-header">
-<h2 class="card-title">Children</h2>
-</div>
-<div class="table-responsive">
-<table class="table table-vcenter card-table">
-<thead><tr><th>Id</th><th>Kind</th><th>Title</th><th>Parent</th><th>Sprint</th><th>Release</th><th>Assignee</th><th>Planned start</th><th>Planned end</th><th>State</th><th>Closed</th></tr></thead>
-<tbody></tbody>
-</table>
-</div><div class="card-footer d-flex flex-wrap align-items-center gap-2">
-<p class="m-0 text-secondary">0 records, 0 pages</p>
-<nav class="ms-auto" aria-label="Children pagination">
-<ul class="pagination flex-wrap justify-content-end"><li class="page-item disabled"><a class="page-link" role="link" tabindex="-1" aria-disabled="true" aria-label="Previous page"><span class="icon ti ti-chevron-left" aria-hidden="true"></span></a></li><li class="page-item disabled"><a class="page-link" role="link" tabindex="-1" aria-disabled="true" aria-label="Next page"><span class="icon ti ti-chevron-right" aria-hidden="true"></span></a></li></ul>
-</nav>
-</div></section><section class="card mb-3 comments" id="comments">
-<div class="card-header">
-<h2 class="card-title">Comments</h2></div>
-<ol class="list-group list-group-flush comments" id="comment-list"></ol><div class="card-footer d-flex flex-wrap align-items-center gap-2">
-<p class="m-0 text-secondary">0 records, 0 pages</p>
-<nav class="ms-auto" aria-label="Comments pagination">
-<ul class="pagination flex-wrap justify-content-end"><li class="page-item disabled"><a class="page-link" role="link" tabindex="-1" aria-disabled="true" aria-label="Previous page"><span class="icon ti ti-chevron-left" aria-hidden="true"></span></a></li><li class="page-item disabled"><a class="page-link" role="link" tabindex="-1" aria-disabled="true" aria-label="Next page"><span class="icon ti ti-chevron-right" aria-hidden="true"></span></a></li></ul>
-</nav>
-</div></section></div>
+<h2 class="card-title">Activity</h2>
+<nav class="wi-activity-filter" aria-label="Activity"><a class="btn btn-sm active" href="/projects/demo/workitems/1" hx-get="/projects/demo/workitems/1" hx-select="#activity" hx-target="#activity" hx-swap="outerHTML" hx-push-url="true" aria-current="page">All activity <span class="badge">0</span></a><a class="btn btn-sm" href="/projects/demo/workitems/1?activity=comments" hx-get="/projects/demo/workitems/1?activity=comments" hx-select="#activity" hx-target="#activity" hx-swap="outerHTML" hx-push-url="true">Comments <span class="badge">0</span></a><a class="btn btn-sm" href="/projects/demo/workitems/1?activity=history" hx-get="/projects/demo/workitems/1?activity=history" hx-select="#activity" hx-target="#activity" hx-swap="outerHTML" hx-push-url="true">History <span class="badge">0</span></a></nav><div class="card-actions"><a class="btn btn-sm" data-activity-order="desc" href="/projects/demo/workitems/1?activity_order=asc" hx-get="/projects/demo/workitems/1?activity_order=asc" hx-select="#activity" hx-target="#activity" hx-swap="outerHTML" hx-push-url="true" aria-label="Order: newest first. Show oldest first"><span class="icon ti ti-chevron-down" aria-hidden="true"></span>Newest first</a></div>
+</div><p class="card-body text-secondary mb-0">No activity yet</p></section></div>
+<div id="wi-dialog-slot" data-dialog-slot></div>
+<div class="visually-hidden" role="status" data-item-status></div><template data-no-answer><div class="alert alert-danger alert-dismissible" role="alert"><div class="alert-icon"><span class="icon ti ti-alert-circle alert-icon" aria-hidden="true"></span></div><div><h3 class="alert-heading">No answer from the server</h3><div class="alert-description">The change may not have been saved. Check your connection and try again.</div></div><button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="close"></button></div></template></div></div>
 </div>
 </main>
 </div>
@@ -172,15 +140,7 @@ expression: "html::normalise(&out)"
 </div>
 </div>
 </div>
-</div><div class="offcanvas offcanvas-end wi-panel" tabindex="-1" id="wi-panel" aria-label="Work Item" data-bs-scroll="true" data-bs-backdrop="false">
-<div class="offcanvas-header">
-<div class="d-flex flex-fill align-items-center gap-2 me-2" id="wi-panel-head" data-panel-head><h2 class="offcanvas-title">Work Item</h2></div>
-<button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close"></button>
-</div>
-<div class="mx-3" data-error-box tabindex="-1"></div>
-<div class="offcanvas-body" id="wi-panel-body" data-panel-body></div>
-<template data-panel-loading><div class="wi-panel-skeleton placeholder-glow" role="status"><span class="visually-hidden">Loading the Work Item…</span><span class="placeholder col-9"></span><span class="placeholder col-4"></span><span class="placeholder col-12"></span><span class="placeholder col-12"></span><span class="placeholder col-7"></span></div></template>
-<template data-panel-failed><div class="alert alert-danger" role="alert"><div class="alert-icon"><span class="icon ti ti-alert-circle alert-icon" aria-hidden="true"></span></div><div><h3 class="alert-heading">Could not show this Work Item</h3><div class="alert-description" data-panel-failed-text>No answer from the server. Check your connection and try again.</div><button type="button" class="btn btn-sm mt-2" data-panel-retry>Try again</button></div></div></template><template data-no-answer><div class="alert alert-danger alert-dismissible" role="alert"><div class="alert-icon"><span class="icon ti ti-alert-circle alert-icon" aria-hidden="true"></span></div><div><h3 class="alert-heading">No answer from the server</h3><div class="alert-description">The change may not have been saved. Check your connection and try again.</div></div><button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="close"></button></div></template></div><div class="modal modal-blur fade" id="confirm-panel-discard" data-panel-discard tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-panel-discard-title" aria-hidden="true">
+</div><div class="modal modal-blur fade" id="confirm-panel-discard" data-panel-discard tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-panel-discard-title" aria-hidden="true">
 <div class="modal-dialog modal-sm modal-dialog-centered">
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>

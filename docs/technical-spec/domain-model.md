@@ -392,7 +392,7 @@ pub struct BoardCardKey { pub column: BoardColumnId, pub wiid: WorkItemId }
 | Operation | Effect; **T** refusal | Source |
 |-----------|-----------------------|--------|
 | `Blocking::new(blocker, blocked)` | `blocker` is the blocking Work Item's id and kind. Refuses a blocker that is not an Issue, and `blocker` = `blocked`. | FR-WI-009, FR-WI-017 |
-| `WorkItemTag::new(wiid, tag)` | No rule beyond the types. | FR-TAG-005 |
+| `WorkItemTag::new(wiid, tag)` | No rule beyond the types. That a Work Item has one tag of each `name` spans rows, so the business layer keeps it ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#one-tag-of-each-name)). | FR-TAG-005 |
 | `BoardCard::new(column, wiid, position)` | `position` is computed by the business layer (`MAX(position) + 1`). | FR-KBN-021 |
 | `BoardCard::set_position(position)` | Manual reorder: the business layer renumbers the column `1…n`. | FR-KBN-015 |
 

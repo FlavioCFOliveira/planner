@@ -120,6 +120,14 @@ pub struct Problem {
     /// requirement FR-WI-039.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub missing_tags: Option<Vec<u32>>,
+    /// The written forms of the tags to apply that have the `name` of another one, in byte order,
+    /// of `TAG_NAME_CONFLICT` with requirement FR-TAG-017.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conflicting_tags: Option<Vec<String>>,
+    /// The ids of every Work Item that would have two tags of the new `name`, open and closed,
+    /// ascending, of `TAG_NAME_CONFLICT` with requirement FR-TAG-018.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conflicting_items: Option<Vec<u32>>,
 }
 
 /// `filter_value`: `{"field", "value"}` (web-api.md Errors, FR-VIEW-045).
@@ -217,6 +225,8 @@ mod tests {
         user_id: None,
         filter_value: None,
         missing_tags: None,
+        conflicting_tags: None,
+        conflicting_items: None,
     };
 
     /// web-api.md Errors (W16), members of 2026-12-09: `closed_sprint` and `released_release`
@@ -470,6 +480,8 @@ mod tests {
             user_id: Some(35),
             filter_value: None,
             missing_tags: None,
+            conflicting_tags: Some(vec!["prioridade".to_owned()]),
+            conflicting_items: Some(vec![7, 9]),
         };
         let json = serde_json::to_value(&problem).unwrap();
         assert_eq!(json["assigned_items"], serde_json::json!([4, 5]));

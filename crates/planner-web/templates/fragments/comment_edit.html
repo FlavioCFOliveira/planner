@@ -1,10 +1,11 @@
-<li class="list-group-item comment" id="comment-{{ comment.id.get() }}" data-restore>
-<form novalidate class="comment-form" hx-patch="{{ crate::templates::comments::comment_url(project.name, comment.id, "", at) }}" hx-target="closest li" hx-swap="outerHTML"{% if at.drawer +%} data-draft="{{ project.name.as_str() }}.{{ comment.wiid().get() }}.comment-{{ comment.id.get() }}"{% endif %}>
+{%- import "macros.html" as m -%}
+{%- let comment = view.comment %}
+<li class="{% if at.is_drawer() %}list-group-item{% else %}wi-activity-comment{% endif +%} comment" id="comment-{{ comment.id.get() }}" data-restore>
+<form novalidate class="comment-form" hx-patch="{{ crate::templates::comments::comment_url(project.name, comment.id, "", at) }}" hx-target="closest li" hx-swap="outerHTML" data-draft="{{ project.name.as_str() }}.{{ comment.wiid().get() }}.comment-{{ comment.id.get() }}">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-{%- if at.drawer %}
+{#- Shown when the browser holds a draft of this comment (FR-KBN-078, FR-VIEW-074). -#}
 <div class="alert alert-info" data-draft-note hidden><div>Unsaved draft<span data-draft-changed hidden>. The stored text has changed since you began to edit it.</span></div></div>
-{%- endif +%}
-<div class="mb-2 comment-meta"><span class="badge bg-blue-lt">{{ comment.kind().as_db_str() }}</span></div>
+<div class="mb-2 comment-meta">{% if !at.is_drawer() %}<strong>{% call m::user(view.author) %}{% endcall %}</strong> {%+ endif %}<span class="badge bg-blue-lt">{{ comment.kind().as_db_str() }}</span>{% if !at.is_drawer() +%} <span class="text-secondary">{{ comment.createddt()|utc_datetime }}</span>{% endif %}</div>
 <div class="mb-3">
 <label class="form-label" for="comment-edit-{{ comment.id.get() }}">Text</label>
 <textarea class="form-control" id="comment-edit-{{ comment.id.get() }}" name="text" rows="6" required data-edit-focus>{{ comment.text().as_str() }}</textarea>

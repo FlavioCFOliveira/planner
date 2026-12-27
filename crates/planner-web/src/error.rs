@@ -116,6 +116,7 @@ pub const fn status_of_code(code: Code) -> Option<StatusCode> {
         | Code::RelDeleteReleased
         | Code::TagAlreadyApplied
         | Code::TagDuplicate
+        | Code::TagNameConflict
         | Code::KbnDuplicateColumn
         | Code::KbnNameTaken
         | Code::KbnTooManyColumns
@@ -438,6 +439,8 @@ fn empty_problem(
         user_id: None,
         filter_value: None,
         missing_tags: None,
+        conflicting_tags: None,
+        conflicting_items: None,
     }
 }
 
@@ -518,6 +521,10 @@ fn extension_members(problem: &mut Problem, extension: &ErrorExtension) {
             });
         }
         ErrorExtension::MissingTags(ids) => problem.missing_tags = Some(ids.clone()),
+        ErrorExtension::ConflictingTags(names) => problem.conflicting_tags = Some(names.clone()),
+        ErrorExtension::ConflictingItems(ids) => problem.conflicting_items = Some(ids.clone()),
+        // The bulk edit is no operation of the WEB API (FR-VIEW-064).
+        ErrorExtension::MissingReference { .. } => {}
     }
 }
 
@@ -686,7 +693,7 @@ mod tests {
     }
 
     /// Every extension member of web-api.md Errors outside `errors`.
-    const EXTENSION_MEMBERS: [&str; 18] = [
+    const EXTENSION_MEMBERS: [&str; 20] = [
         "open_items",
         "active_sprint",
         "parent",
@@ -705,6 +712,8 @@ mod tests {
         "current_role",
         "failures",
         "columns",
+        "conflicting_tags",
+        "conflicting_items",
     ];
 
     /// Asserts the problem of a refusal carrying `extension` has exactly the members of
@@ -756,6 +765,14 @@ mod tests {
             (
                 ErrorExtension::CurrentRole(Role::Viewer),
                 serde_json::json!({"current_role": "viewer"}),
+            ),
+            (
+                ErrorExtension::ConflictingTags(vec!["a".to_owned(), "a::b".to_owned()]),
+                serde_json::json!({"conflicting_tags": ["a", "a::b"]}),
+            ),
+            (
+                ErrorExtension::ConflictingItems(vec![7, 9]),
+                serde_json::json!({"conflicting_items": [7, 9]}),
             ),
             (
                 ErrorExtension::Failures(Vec::new()),

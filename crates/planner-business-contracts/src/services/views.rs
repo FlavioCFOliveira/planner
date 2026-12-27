@@ -7,9 +7,9 @@
 
 use crate::caller::Caller;
 use crate::dto::{
-    AppliedFilter, AssigneeOptions, FilterInput, FilterMode, FilterOptions, FilterSuggestions,
-    FilterView, GanttFilterInput, GanttView, PlanningItems, PlanningTarget, TagOptions,
-    WorkItemTree,
+    AppliedFilter, AssigneeOptions, BulkEditOptions, FilterInput, FilterMode, FilterOptions,
+    FilterSuggestions, FilterView, GanttFilterInput, GanttView, PlanningItems, PlanningTarget,
+    TagOptions, WorkItemTree,
 };
 use crate::error::BusinessError;
 
@@ -51,6 +51,14 @@ pub trait IViewService: Send + Sync {
         caller: &Caller,
         project: &str,
     ) -> impl Future<Output = Result<TagOptions, BusinessError>> + Send;
+
+    /// The Sprints that are not closed and the Releases that are not released, unpaged, for the
+    /// bulk edit of the WEBSITE's Work Item list (FR-VIEW-095).
+    fn bulk_edit_options(
+        &self,
+        caller: &Caller,
+        project: &str,
+    ) -> impl Future<Output = Result<BulkEditOptions, BusinessError>> + Send;
 
     /// The filter `filter` of `view` resolved for the caller, in canonical order: refused at
     /// the first failing rule in mode `Request`, each failing token dropped in mode

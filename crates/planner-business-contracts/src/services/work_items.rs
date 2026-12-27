@@ -6,8 +6,9 @@
 
 use crate::caller::Caller;
 use crate::dto::{
-    NewWorkItemInput, WorkItemDetail, WorkItemListInput, WorkItemListView, WorkItemPanelView,
-    WorkItemPatch, WorkItemView,
+    ActivityInput, BulkEditInput, BulkEditResult, NewWorkItemInput, TagApplication,
+    WorkItemActivityView, WorkItemDetail, WorkItemListInput, WorkItemListView, WorkItemPageView,
+    WorkItemPanelView, WorkItemPatch, WorkItemRowView, WorkItemRowsView, WorkItemView,
 };
 use crate::error::BusinessError;
 
@@ -44,6 +45,51 @@ pub trait IWorkItemService: Send + Sync {
         id: u32,
     ) -> impl Future<Output = Result<WorkItemPanelView, BusinessError>> + Send;
 
+    /// The Work Item list as the WEBSITE shows it: one page of rows under the filter, with the
+    /// names a row shows, and the open and closed counts under the filter without its `state`
+    /// token (FR-VIEW-002, FR-VIEW-035…049). Refusals as [`IWorkItemService::list_work_items`].
+    /// `GET /projects/{p}/workitems` of the WEBSITE.
+    fn list_work_item_rows(
+        &self,
+        caller: &Caller,
+        project: &str,
+        input: &WorkItemListInput,
+    ) -> impl Future<Output = Result<WorkItemRowsView, BusinessError>> + Send;
+
+    /// One row of the WEBSITE's Work Item list, whatever filter the list has (FR-VIEW-049).
+    /// Refusals as [`IWorkItemService::get_work_item`].
+    fn work_item_row(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u32,
+    ) -> impl Future<Output = Result<WorkItemRowView, BusinessError>> + Send;
+
+    /// One Work Item as its page of the WEBSITE shows it, without its children and its activity:
+    /// what the drawer shows, the rows of the Work Items at the other end of its blocking links,
+    /// and its creation and newest change from the audit log (FR-WI-002, FR-WI-009, FR-AUD-010).
+    /// Refusals as [`IWorkItemService::get_work_item`].
+    /// `GET /projects/{p}/workitems/{id}` of the WEBSITE.
+    fn work_item_page(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u32,
+    ) -> impl Future<Output = Result<WorkItemPageView, BusinessError>> + Send;
+
+    /// One page of the activity of a Work Item: its comments and its own audit entries merged by
+    /// date, an entry before a comment of the same second, with the names of what the entries
+    /// refer to (FR-CMT-002, FR-AUD-010). The entries of its comments are not part of it.
+    /// Refusals as [`IWorkItemService::get_work_item`], and those of the page (web-api.md W3).
+    /// WEBSITE only.
+    fn work_item_activity(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u32,
+        input: &ActivityInput,
+    ) -> impl Future<Output = Result<WorkItemActivityView, BusinessError>> + Send;
+
     /// Creates a Work Item (FR-WI-002…005, FR-WI-016, FR-WI-025, FR-CLS-002, FR-CLS-003,
     /// FR-SPR-011, FR-SPR-020, FR-REL-007, FR-REL-015, FR-KBN-021), with its optional assignee
     /// (FR-WI-038) and tags, all in one operation (FR-WI-039, FR-KBN-042).
@@ -65,6 +111,25 @@ pub trait IWorkItemService: Send + Sync {
         id: u32,
         patch: &WorkItemPatch,
     ) -> impl Future<Output = Result<WorkItemDetail, BusinessError>> + Send;
+
+    /// Makes the same changes to each of several Work Items (FR-VIEW-098…103). Each is updated on
+    /// its own, all its changes or none, under the rules of the operations on one Work Item; one
+    /// that is refused does not prevent the others, and the order of the ids does not matter. A
+    /// change that sets what is already so is accepted and changes nothing. WEBSITE only:
+    /// `POST /projects/{p}/workitems/bulk`.
+    ///
+    /// Refused as a whole, with nothing changed: no Work Item, more than 100 or a repeated one,
+    /// no change, an unknown state, a caller who may not write, an assignee who cannot be
+    /// assigned, a tag, Sprint, Release or parent that does not exist
+    /// (`ErrorExtension::MissingReference`), two tags of one name among those to add and not to
+    /// remove (`TAG_NAME_CONFLICT`, FR-TAG-017). A failure before the first accepted Work Item is
+    /// returned as the error, a later one in `BulkEditResult::failure`.
+    fn bulk_update_work_items(
+        &self,
+        caller: &Caller,
+        project: &str,
+        input: &BulkEditInput,
+    ) -> impl Future<Output = Result<BulkEditResult, BusinessError>> + Send;
 
     /// Deletes a Work Item with its comments, links and tag assignments, clearing its
     /// children's parent (FR-WI-020, FR-WI-021, FR-WI-024, FR-AUD-014).
@@ -94,7 +159,8 @@ pub trait IWorkItemService: Send + Sync {
         id: u32,
     ) -> impl Future<Output = Result<WorkItemDetail, BusinessError>> + Send;
 
-    /// Applies a tag to a Work Item (FR-TAG-005, FR-TAG-006, FR-TAG-011, FR-KBN-021).
+    /// Applies a tag to a Work Item (FR-TAG-005, FR-TAG-006, FR-TAG-011, FR-KBN-021), in the
+    /// place of the tags of the same name that it has (FR-TAG-016), which the outcome gives.
     /// `PUT /projects/{p}/workitems/{id}/tags/{tag_id}`.
     fn apply_tag(
         &self,
@@ -102,7 +168,7 @@ pub trait IWorkItemService: Send + Sync {
         project: &str,
         id: u32,
         tag_id: u16,
-    ) -> impl Future<Output = Result<WorkItemDetail, BusinessError>> + Send;
+    ) -> impl Future<Output = Result<TagApplication, BusinessError>> + Send;
 
     /// Removes a tag from a Work Item (FR-TAG-005, FR-TAG-011, FR-KBN-021).
     /// `DELETE /projects/{p}/workitems/{id}/tags/{tag_id}`.

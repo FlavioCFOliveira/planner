@@ -28,7 +28,8 @@ mod support;
 use std::collections::BTreeSet;
 
 use planner_business_contracts::dto::{
-    BoardReadInput, BoardView, NewBoardInput, NewTagInput, NewWorkItemInput,
+    BoardReadInput, BoardView, NewBoardInput, NewTagInput, NewWorkItemInput, PageInput,
+    WorkItemListInput, WorkItemRowsView,
 };
 use planner_business_contracts::services::boards::IBoardService;
 use planner_business_contracts::services::registry::IServices;
@@ -276,6 +277,77 @@ async fn nfr_perf_003_the_board_read_costs_the_same_statements_for_1_or_50_cards
     assert_eq!((page.items.len(), page.total), (25, 50));
     assert_eq!(page.items[..], view.columns[0].cards.items[25..]);
     assert_eq!(connections(&statements).len(), 1, "{statements:?}");
+    env.stop().await;
+}
+
+/// The first page, of `limit` rows, of the WEBSITE's Work Item list by the member, with the
+/// statements it ran.
+async fn read_rows(env: &Env, limit: usize) -> (WorkItemRowsView, Vec<(String, String)>) {
+    let input = WorkItemListInput {
+        page: PageInput {
+            limit: Some(limit.to_string()),
+            ..PageInput::default()
+        },
+        ..WorkItemListInput::default()
+    };
+    logged(env, || async {
+        env.services()
+            .work_items()
+            .list_work_item_rows(&env.member.caller, PROJECT, &input)
+            .await
+            .expect("list rows")
+    })
+    .await
+}
+
+/// The Work Item list of the WEBSITE is set-based (NFR-PERF-003, FR-VIEW-049): a page of 50
+/// rows costs the statements of a page of 3, every row with one tag and the same assignee, on
+/// one pool connection. Both pages are full, so that both need the count of their total
+/// (layered-architecture.md R1), which a shorter page does not.
+#[tokio::test]
+async fn nfr_perf_003_the_list_rows_cost_the_same_statements_for_3_or_50_rows() {
+    let env = Env::start().await;
+    let label = tag(&env, "label").await;
+    let add = async |count: usize| {
+        for _ in 0..count {
+            env.create(
+                &env.member.caller,
+                &NewWorkItemInput {
+                    assignee: Some(env.member.id),
+                    tags: vec![u32::from(label)],
+                    ..new_wi("task", None)
+                },
+            )
+            .await
+            .expect("create an assigned task");
+        }
+    };
+    add(3).await;
+    let (few, small) = read_rows(&env, 3).await;
+    add(47).await;
+    let (full, large) = read_rows(&env, 50).await;
+    for (view, rows) in [(&few, 3), (&full, 50)] {
+        assert_eq!(view.page.items.len(), rows);
+        assert_eq!((view.open, view.closed), (view.page.total, 0));
+        for row in &view.page.items {
+            assert!(row.assignee.is_some(), "every row is assigned");
+            assert_eq!(row.tags.len(), 1, "every row has its tag");
+        }
+    }
+    assert_eq!(
+        executes(&large),
+        executes(&small),
+        "the statement count does not grow with the row count: {large:?}"
+    );
+    // The read permission of a session (3), the page and its total (2), the count of the open
+    // ones (2), the Sprints, the tags, the open blockers, and the one distinct assignee. No
+    // filter: no resolution read.
+    assert!(executes(&large) <= 3 + 2 + 2 + 3 + 1, "{large:?}");
+    assert_eq!(
+        connections(&large).len(),
+        1,
+        "one pool connection: {large:?}"
+    );
     env.stop().await;
 }
 

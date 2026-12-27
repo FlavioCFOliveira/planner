@@ -11,7 +11,7 @@ use planner_business_contracts::dto::{
     BoardRef, BoardSummary, BoardSwitcher, BoardView, CardMoveInput, CardPageInput,
     ColumnOrderInput, ColumnPatch, ColumnPlaceInput, FilterInput, FilterMode, FilterView,
     NewBoardInput, NewColumnInput, PageInput, ReleaseOption, RememberedBoard, ResultPage,
-    SprintOption, WorkItemDetail,
+    WorkItemDetail,
 };
 use planner_business_contracts::error::{
     BusinessError, Code, ErrorExtension, ErrorKind, FieldCode, FieldError,
@@ -20,18 +20,17 @@ use planner_business_contracts::services::boards::IBoardService;
 use planner_data::backend::IDataBackend;
 use planner_data::page::{LockMode, PageRequest};
 use planner_data::query::WorkItemQuery;
-use planner_data::repositories::{BoardCardFilter, BoardFilter, ReleaseFilter, SprintFilter};
+use planner_data::repositories::{BoardCardFilter, BoardFilter, ReleaseFilter};
 use planner_data::source::IDataSource;
 use planner_domain::entities::{
-    Board, BoardCard, BoardCardKey, BoardColumn, EntityError, MAX_TAG_COLUMNS, NewBoard, Place,
-    Tag, WorkItem, WorkItemTag,
+    Board, BoardCard, BoardCardKey, BoardColumn, EntityError, MAX_TAG_COLUMNS, NewBoard, Place, Tag,
 };
 use planner_domain::enums::{AuditAction, BoardColumnKind, ProjectAuditEntity};
-use planner_domain::ids::{BoardColumnId, BoardId, ReleaseId, SprintId, TagId, UserId, WorkItemId};
+use planner_domain::ids::{BoardColumnId, BoardId, ReleaseId, TagId, UserId, WorkItemId};
 use planner_domain::time::UtcDate;
 use planner_domain::values::{Name200, ProjectName, WipLimit};
 
-use crate::internal::assignee::{self, CardAssignee};
+use crate::internal::assignee::CardAssignee;
 use crate::internal::audit_writer::AuditWriter;
 use crate::internal::calls;
 use crate::internal::changes::{self, WorkItemChanges};
@@ -40,10 +39,12 @@ use crate::internal::filter;
 use crate::internal::input::{DEFAULT_LIMIT, Fields, invalid_field, page_request, project_path};
 use crate::internal::permission::{EffectivePermission, Need};
 use crate::internal::plumbing::project::{
-    board_cards, board_columns, boards, releases, sprints, tags, work_item_tags, work_items,
+    board_cards, board_columns, boards, releases, tags, work_items,
 };
 use crate::internal::refusal::{conflict, entity_refusal, from_op, internal, not_found};
 use crate::internal::repositories::{ICentralRepositories, IProjectRepositories};
+use crate::internal::rows::{self, RowContext};
+use crate::internal::tag_names::{self, AppliedTags};
 use crate::internal::tx_runner::OpError;
 use crate::internal::unit::{ProjectDeps, check_read_in, check_write, write_audit};
 use crate::work_items::{
@@ -384,12 +385,11 @@ where
     }
 }
 
-/// What a card shows besides its Work Item, for one request: the project's Sprints and
-/// Releases by id and the current UTC date (FR-KBN-040, FR-PLT-005).
+/// What a card shows besides its Work Item, for one request: what a list row shows, and the
+/// project's Releases by id (FR-KBN-040, FR-PLT-005).
 struct CardContext {
-    sprints: BTreeMap<SprintId, SprintOption>,
+    row: RowContext,
     releases: BTreeMap<ReleaseId, ReleaseOption>,
-    today: UtcDate,
 }
 
 impl CardContext {
@@ -405,24 +405,7 @@ impl CardContext {
         B: IDataBackend,
         P: IProjectRepositories<B>,
     {
-        let sprints = sprints::list_all::<B, P::Sprints>(
-            repositories.sprints(),
-            Some(&mut *tx),
-            name,
-            &SprintFilter {},
-        )
-        .await?
-        .into_iter()
-        .map(|s| {
-            (
-                s.id,
-                SprintOption {
-                    id: s.id,
-                    name: s.name().clone(),
-                },
-            )
-        })
-        .collect();
+        let row = RowContext::read::<B, P>(&mut *tx, repositories, name, today).await?;
         let releases = releases::list_all::<B, P::Releases>(
             repositories.releases(),
             Some(&mut *tx),
@@ -441,17 +424,7 @@ impl CardContext {
             )
         })
         .collect();
-        Ok(Self {
-            sprints,
-            releases,
-            today,
-        })
-    }
-
-    /// `overdue`: `planend` earlier than the current UTC date and the Work Item open
-    /// (FR-KBN-040).
-    fn overdue(&self, item: &WorkItem) -> bool {
-        item.closeddt().is_none() && item.planend.is_some_and(|end| end.get() < self.today.get())
+        Ok(Self { row, releases })
     }
 }
 
@@ -485,24 +458,6 @@ where
     )
     .await?;
     let wiids: Vec<WorkItemId> = page.iter().map(|(card, _)| card.wiid()).collect();
-    let mut by_item: BTreeMap<WorkItemId, Vec<Tag>> = BTreeMap::new();
-    for (wiid, tag) in calls::tags_with_rows::<B, P::WorkItemTags>(
-        repositories.work_item_tags(),
-        Some(&mut *tx),
-        name,
-        &wiids,
-    )
-    .await?
-    {
-        by_item.entry(wiid).or_default().push(tag);
-    }
-    let blockers = calls::open_blocker_counts::<B, P::Blockings>(
-        repositories.blockings(),
-        Some(&mut *tx),
-        name,
-        &wiids,
-    )
-    .await?;
     let children = calls::child_progress::<B, P::WorkItems>(
         repositories.work_items(),
         Some(&mut *tx),
@@ -510,29 +465,30 @@ where
         &wiids,
     )
     .await?;
-    let assigned: Vec<UserId> = page
-        .iter()
-        .filter_map(|(_, item)| item.assignee())
-        .collect();
-    assignee::add_card_assignees::<B, R>(Some(&mut *tx), central, users, assigned).await?;
+    let rows = rows::read::<B, R, P>(
+        &mut *tx,
+        (central, repositories),
+        (users, &context.row),
+        name,
+        page.into_iter().map(|(_, item)| item).collect(),
+    )
+    .await?;
     Ok(ResultPage {
-        items: page
+        items: rows
             .into_iter()
-            .map(|(_, item)| {
-                let assigned = item.assignee().and_then(|id| users.get(&id));
-                BoardCardView {
-                    tags: by_item.remove(&item.id).unwrap_or_default(),
-                    assignee: assigned.map(|(user, _)| user.clone()),
-                    assignee_has_photo: assigned.is_some_and(|(_, photo)| *photo),
-                    sprint: item.sprint().and_then(|s| context.sprints.get(&s).cloned()),
-                    release: item
-                        .release()
-                        .and_then(|r| context.releases.get(&r).cloned()),
-                    overdue: context.overdue(&item),
-                    open_blockers: blockers.get(&item.id).copied().unwrap_or(0),
-                    children: children.get(&item.id).copied(),
-                    item,
-                }
+            .map(|row| BoardCardView {
+                assignee: row.assignee,
+                assignee_has_photo: row.assignee_has_photo,
+                tags: row.tags,
+                sprint: row.sprint,
+                release: row
+                    .item
+                    .release()
+                    .and_then(|r| context.releases.get(&r).cloned()),
+                overdue: row.overdue,
+                open_blockers: row.open_blockers,
+                children: children.get(&row.item.id).copied(),
+                item: row.item,
             })
             .collect(),
         total,
@@ -1066,9 +1022,10 @@ where
 /// Work Item's Sprint and Release and X on the Work Item; the source column, when `from` is
 /// absent, inferred by an X locking read of the Work Item's cards on the board (FR-KBN-029,
 /// FR-KBN-030), otherwise the card must be in `from` (a locking read, L7); a close or reopen
-/// through the closing rules (FR-KBN-013, FR-KBN-014); S on the target column's tag; the Work
-/// Item's tag set locked X (L8); the clock read (L9); the tag changes of FR-KBN-008…012 (only
-/// those, FR-KBN-019); the cards synced, the Work Item entering `to` at its bottom
+/// through the closing rules (FR-KBN-013, FR-KBN-014); S on the target column's tag and on the
+/// range of its name; the Work Item's tag set locked X (L8); the clock read (L9); the tag changes
+/// of FR-KBN-008…012 and the removal of the other tags of the target tag's name (only those,
+/// FR-KBN-019); the cards synced, the Work Item entering `to` at its bottom
 /// (FR-KBN-021); with a position, the card then placed in `to` and that column renumbered
 /// `1…n` (FR-KBN-026); one `modify` `workitem` entry with `tags`, `closeddt` when it changed and
 /// `board_column` (FR-AUD-021). A move to the column the card is in changes nothing. Returns
@@ -1162,49 +1119,31 @@ where
     if from_kind == BoardColumnKind::Closed {
         reopen_locked::<B, P>(&mut *tx, repositories, name, &mut assigned).await?;
     }
-    if let BoardColumnKind::Tag(tag) = to_kind {
-        // S on the target column's tag (L3: `tags` before `work_item_tags`).
-        tags::get_locked::<B, P::Tags>(repositories.tags(), &mut *tx, name, &tag, LockMode::Shared)
+    // S on the target column's tag, then on the range of its name (L3: `tags` before
+    // `work_item_tags`).
+    let applied = match to_kind {
+        BoardColumnKind::Tag(tag) => {
+            let row = tags::get_locked::<B, P::Tags>(
+                repositories.tags(),
+                &mut *tx,
+                name,
+                &tag,
+                LockMode::Shared,
+            )
             .await?
             .ok_or_else(|| internal("a board column names a tag that does not exist"))?;
-    }
-    // L8: the Work Item's tag set, X: the source column's tag row may be deleted.
-    let tags_before = calls::lock_tag_set::<B, P::WorkItemTags>(
-        repositories.work_item_tags(),
-        &mut *tx,
-        name,
-        wiid,
-        LockMode::Exclusive,
-    )
-    .await?;
+            tag_names::lock_applied::<B, P>(&mut *tx, repositories, name, &[row]).await?
+        }
+        BoardColumnKind::Open | BoardColumnKind::Closed => AppliedTags::default(),
+    };
+    // FR-KBN-008…012, FR-KBN-019: the source column's tag is removed; the target column's is added,
+    // unless the Work Item already carries it, and every other tag of its name is removed in
+    // either case. L8: X on the Work Item's tag set.
+    let left = from_kind.tag_id().into_iter().collect();
+    let (tags_before, tags_after) =
+        tag_names::change::<B, P>(&mut *tx, repositories, name, wiid, &applied, &left).await?;
     // L9: the one instant after the deciding locks; a close read it after its checks.
     let now = closed_at.unwrap_or_else(|| clock.now());
-    let mut tags_after = tags_before.clone();
-    // FR-KBN-008, FR-KBN-010, FR-KBN-011: the source column's tag is removed.
-    if let BoardColumnKind::Tag(tag) = from_kind
-        && tags_after.remove(&tag)
-    {
-        work_item_tags::delete::<B, P::WorkItemTags>(
-            repositories.work_item_tags(),
-            &mut *tx,
-            name,
-            &WorkItemTag::new(wiid, tag).key(),
-        )
-        .await?;
-    }
-    // FR-KBN-008, FR-KBN-009, FR-KBN-012: the target column's tag is added, unless the Work
-    // Item already carries it.
-    if let BoardColumnKind::Tag(tag) = to_kind
-        && tags_after.insert(tag)
-    {
-        work_item_tags::create::<B, P::WorkItemTags>(
-            repositories.work_item_tags(),
-            &mut *tx,
-            name,
-            &WorkItemTag::new(wiid, tag),
-        )
-        .await?;
-    }
     let item = assigned.item;
     if matches!(to_kind, BoardColumnKind::Closed) || matches!(from_kind, BoardColumnKind::Closed) {
         work_items::update::<B, P::WorkItems>(repositories.work_items(), &mut *tx, name, &item)

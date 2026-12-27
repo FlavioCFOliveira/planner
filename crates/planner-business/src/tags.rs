@@ -28,6 +28,7 @@ use crate::internal::permission::Need;
 use crate::internal::plumbing::project::{tags, work_item_tags};
 use crate::internal::refusal::{entity_refusal, from_op, internal, not_found};
 use crate::internal::repositories::{ICentralRepositories, IProjectRepositories};
+use crate::internal::tag_names;
 use crate::internal::tx_runner::OpError;
 use crate::internal::unit::{ProjectDeps, check_write, result_page, write_audit};
 
@@ -156,7 +157,8 @@ where
     P: IProjectRepositories<B>,
 {
     /// Creates or edits a tag: `TAG_DUPLICATE` from `uq_tags_name_value` (FR-TAG-007);
-    /// `create` or `modify` `tag`.
+    /// `TAG_NAME_CONFLICT` when a new `name` would give a Work Item two tags of one name
+    /// (FR-TAG-018); `create` or `modify` `tag`.
     async fn save(
         &self,
         caller: &Caller,
@@ -205,10 +207,11 @@ where
                             let before = tag.clone();
                             edit.apply(&mut tag);
                             if tag != before {
-                                tags::update::<B, P::Tags>(
-                                    repositories.tags(),
+                                tag_names::update_tag::<B, P>(
                                     &mut tx,
+                                    repositories,
                                     name,
+                                    &before,
                                     &tag,
                                 )
                                 .await?;
