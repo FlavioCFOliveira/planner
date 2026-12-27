@@ -271,9 +271,9 @@ where
         caller: &Caller,
         project: &str,
         work_item_id: u32,
-        page: &PageInput<u32>,
-    ) -> Result<ResultPage<CommentView, CommentId>, BusinessError> {
-        let request = page_request(page, |after| Some(CommentId::new(after)))?;
+        page: &PageInput,
+    ) -> Result<ResultPage<CommentView>, BusinessError> {
+        let request = page_request(page)?;
         let grant = self.deps.check_read(caller, project, Need::Read).await?;
         let name = grant.project.name();
         let wiid = work_item_path(work_item_id)?;
@@ -313,7 +313,9 @@ where
         }
         Ok(ResultPage {
             items,
-            next: page.next,
+            total: page.total,
+            limit: request.limit,
+            offset: request.offset,
         })
     }
 

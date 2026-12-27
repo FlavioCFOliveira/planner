@@ -264,8 +264,8 @@ async fn nfr_perf_003_the_board_read_costs_the_same_statements_for_1_or_50_cards
                 board,
                 open,
                 &planner_business_contracts::dto::CardPageInput {
-                    after: Some(view.columns[0].cards.items[24].item.id.get()),
-                    limit: Some(25),
+                    offset: Some("25".to_owned()),
+                    limit: Some("25".to_owned()),
                     ..Default::default()
                 },
             )
@@ -273,7 +273,8 @@ async fn nfr_perf_003_the_board_read_costs_the_same_statements_for_1_or_50_cards
             .expect("card page")
     })
     .await;
-    assert_eq!(page.items.len(), 25);
+    assert_eq!((page.items.len(), page.total), (25, 50));
+    assert_eq!(page.items[..], view.columns[0].cards.items[25..]);
     assert_eq!(connections(&statements).len(), 1, "{statements:?}");
     env.stop().await;
 }

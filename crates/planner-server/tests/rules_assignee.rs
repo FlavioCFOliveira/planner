@@ -66,9 +66,8 @@ struct Logged {
 async fn log(env: &Env) -> Vec<Logged> {
     let mut entries = Vec::new();
     let mut page = PageInput {
-        after: None,
-        limit: Some(200),
-        order: None,
+        limit: Some("200".to_owned()),
+        ..PageInput::default()
     };
     loop {
         let result = env
@@ -83,10 +82,14 @@ async fn log(env: &Env) -> Vec<Logged> {
             entityid: v.entry.entityid(),
             changes: v.entry.changes().map(<[_]>::to_vec),
         }));
-        match result.next {
-            Some(next) => page.after = Some(next.get()),
-            None => return entries,
+        if entries.len() >= result.total as usize {
+            return entries;
         }
+        assert!(
+            !result.items.is_empty(),
+            "a page before the total has items"
+        );
+        page.offset = Some(entries.len().to_string());
     }
 }
 
@@ -381,10 +384,7 @@ async fn card_page(
     (board, column): (u16, u16),
     input: CardPageInput,
 ) -> Result<
-    planner_business_contracts::dto::ResultPage<
-        planner_business_contracts::dto::BoardCardView,
-        planner_domain::ids::WorkItemId,
-    >,
+    planner_business_contracts::dto::ResultPage<planner_business_contracts::dto::BoardCardView>,
     BusinessError,
 > {
     env.services()
@@ -1237,9 +1237,8 @@ async fn fr_view_039_045_046_fr_kbn_034_assignee_filters() {
             &WorkItemListInput {
                 filter: with_assignee(FilterInput::default(), user(member)),
                 page: PageInput {
-                    after: None,
-                    limit: Some(2),
-                    order: None,
+                    limit: Some("2".to_owned()),
+                    ..PageInput::default()
                 },
             },
         )
@@ -1254,7 +1253,7 @@ async fn fr_view_039_045_046_fr_kbn_034_assignee_filters() {
             .collect::<Vec<_>>(),
         [w1, w2]
     );
-    let after = first.page.next.expect("a next page").get();
+    assert_eq!((first.page.total, first.page.offset), (3, 0));
     let second = env
         .services()
         .work_items()
@@ -1264,8 +1263,8 @@ async fn fr_view_039_045_046_fr_kbn_034_assignee_filters() {
             &WorkItemListInput {
                 filter: with_assignee(FilterInput::default(), user(member)),
                 page: PageInput {
-                    after: Some(after),
-                    limit: Some(2),
+                    limit: Some("2".to_owned()),
+                    offset: Some("2".to_owned()),
                     order: None,
                 },
             },
@@ -1281,7 +1280,7 @@ async fn fr_view_039_045_046_fr_kbn_034_assignee_filters() {
             .collect::<Vec<_>>(),
         [w6]
     );
-    assert_eq!(second.page.next, None);
+    assert_eq!((second.page.total, second.page.offset), (3, 2));
     assert_no_filter_user(list(&env, user(35), none()).await, 35);
     assert_no_filter_user(list(&env, user(0), none()).await, 0);
 
@@ -1325,18 +1324,18 @@ async fn fr_view_039_045_046_fr_kbn_034_assignee_filters() {
     assert_no_filter_user(read(user(35), None).await, 35);
 
     // A card page under the filter, with pagination over the filtered cards.
-    let page = |after| {
+    let page = |offset: &str| {
         card_page(
             &env,
             (board, open),
             CardPageInput {
                 filter: with_assignee(FilterInput::default(), Some(AssigneeInput::User(former))),
-                after,
-                limit: Some(1),
+                offset: Some(offset.to_owned()),
+                limit: Some("1".to_owned()),
             },
         )
     };
-    let first = page(None).await.expect("card page");
+    let first = page("0").await.expect("card page");
     assert_eq!(
         first
             .items
@@ -1349,12 +1348,11 @@ async fn fr_view_039_045_046_fr_kbn_034_assignee_filters() {
         first.items[0].assignee,
         Some(user_ref(former, "Fred Former"))
     );
-    // A full page carries `next` (web-api.md Pagination); the page after it is empty.
-    let rest = page(first.next.map(planner_domain::ids::WorkItemId::get))
-        .await
-        .expect("next card page");
+    assert_eq!(first.total, 1, "the filtered cards only");
+    // At the end of the filtered cards: no card and the true total (FR-PLT-025).
+    let rest = page("1").await.expect("next card page");
     assert!(rest.items.is_empty(), "one card of the former member");
-    assert_eq!(rest.next, None);
+    assert_eq!(rest.total, 1);
     let closed_page = card_page(
         &env,
         (board, closed),

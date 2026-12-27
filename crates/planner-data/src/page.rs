@@ -1,4 +1,4 @@
-//! `PageRequest` and `Page`: cursor pagination (R1).
+//! `PageRequest` and `Page`: limit and offset pagination (R1).
 
 /// Lock mode of a locking read (L1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -9,35 +9,34 @@ pub enum LockMode {
     Exclusive,
 }
 
-/// Direction of a keyset page (web-api.md Pagination).
+/// Direction of a list (web-api.md Pagination).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Order {
-    /// Ascending keys; `after` returns keys greater than it.
+    /// Ascending keys.
     Asc,
-    /// Descending keys; `after` returns keys lower than it.
+    /// Descending keys.
     Desc,
 }
 
-/// A keyset page request (R1): at most `limit` items after `after`, in `order`.
+/// A page request (R1): at most `limit` items after skipping `offset`, in `order`.
 ///
-/// `limit` = 0 is refused by the data layer (LA19). The functional bounds (default 50, maximum
-/// 200) are business validation.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PageRequest<K> {
-    /// Exclusive cursor: the key of the last item of the previous page; `None` for the first page.
-    pub after: Option<K>,
+/// `limit` = 0 is refused by the data layer (LA19); every `offset` is valid. The functional
+/// bounds (default 50, maximum 200) are business validation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PageRequest {
+    /// Number of items skipped from the start of the list, after its filter and in its order.
+    pub offset: u64,
     /// Maximum number of items returned.
     pub limit: u16,
     /// Direction.
     pub order: Order,
 }
 
-/// One page of a keyset list (R1).
+/// One page of a list (R1). `items` and `total` come from one snapshot.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Page<T, K> {
-    /// The items, in the requested order.
+pub struct Page<T> {
+    /// The items, in the requested order; empty when `offset` is at or beyond `total`.
     pub items: Vec<T>,
-    /// The key of the last item of a full page; `None` on a shorter page (web-api.md
-    /// Pagination).
-    pub next: Option<K>,
+    /// Number of items of the whole list under its filter, whatever `offset` and `limit`.
+    pub total: u32,
 }

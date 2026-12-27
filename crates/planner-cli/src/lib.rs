@@ -71,13 +71,17 @@ const AFTER_HELP: &str = concat!(
      certificate store\n",
     "  HTTPS_PROXY, HTTP_PROXY, ALL_PROXY, NO_PROXY (or https_proxy, http_proxy, all_proxy, \
      no_proxy)  Proxy for the requests, and the hosts reached without it\n",
-    "  XDG_CONFIG_HOME, HOME  Where the configuration directory is (see Files)\n",
-    "  DISPLAY, WAYLAND_DISPLAY, SSH_CONNECTION, SSH_TTY  `planner auth login` opens a browser \
-     only when DISPLAY or WAYLAND_DISPLAY is set and neither SSH_CONNECTION nor SSH_TTY is set\n",
+    "  XDG_CONFIG_HOME, HOME  Where the configuration directory is (see Files); XDG_CONFIG_HOME \
+     is read on Linux only\n",
+    "  DISPLAY, WAYLAND_DISPLAY, SSH_CONNECTION, SSH_TTY  Read on Linux only: `planner auth \
+     login` opens a browser only when DISPLAY or WAYLAND_DISPLAY is set and neither \
+     SSH_CONNECTION nor SSH_TTY is set. On macOS it opens no browser for now: open the url of \
+     the login_url line (stderr) yourself, then paste the login code on standard input\n",
     "\n",
     "Files:\n",
-    "  $XDG_CONFIG_HOME/planner/config.toml, else $HOME/.config/planner/config.toml: the server \
-     URL, this device's DEVICE-ID and the login token, readable by its owner only; \
+    "  Linux: $XDG_CONFIG_HOME/planner/config.toml, else $HOME/.config/planner/config.toml\n",
+    "  macOS: $HOME/Library/Application Support/planner/config.toml\n",
+    "  The file holds the server URL, this device's DEVICE-ID and the login token, readable by its owner only; \
      config.lock beside it serialises writes\n",
     "\n",
     "Private CA:\n",
@@ -170,22 +174,21 @@ fn try_parse_from<'a>(args: impl IntoIterator<Item = &'a str>) -> Result<Cli, cl
         .and_then(|matches| Cli::from_arg_matches(&matches))
 }
 
-/// Whether `arg` takes a number (an id, a cursor, a page size) or is the paging cursor
-/// `--after`.
+/// Whether `arg` takes a number (an id, a page size, an offset).
 fn takes_a_number(arg: &clap::Arg) -> bool {
     let parser = arg.get_value_parser().type_id();
     [
         TypeId::of::<u16>(),
         TypeId::of::<u32>(),
         TypeId::of::<cmd::designators::PageLimit>(),
+        TypeId::of::<cmd::designators::PageOffset>(),
     ]
     .into_iter()
     .any(|t| parser == t)
-        || arg.get_long() == Some("after")
 }
 
 /// `command` and its subcommands with `allow_negative_numbers` on every argument that takes a
-/// number, positional or option (NFR-USE-003): `--after -1` or `wi show -1` then reaches the
+/// number, positional or option (NFR-USE-003): `--offset -1` or `wi show -1` then reaches the
 /// argument's own parser, whose usage failure names the range and the command that lists the
 /// valid values, as for `--limit -1`, instead of clap's "unexpected argument '-1'".
 fn negative_numbers_are_values(mut command: clap::Command) -> clap::Command {

@@ -1,5 +1,0 @@
-{%- import "macros.html" as m -%}
-{%- for view in page.items %}
-{% include "fragments/release.html" %}
-{%- endfor %}
-{% call m::pager(crate::templates::urls::project_url(project.name, "/releases"), page.next, 5) %}{% endcall %}

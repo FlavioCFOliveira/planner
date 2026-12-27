@@ -196,9 +196,8 @@ impl Env {
     pub async fn audit(&self) -> Vec<Entry> {
         let mut entries = Vec::new();
         let mut page = PageInput {
-            after: None,
-            limit: Some(200),
-            order: None,
+            limit: Some("200".to_owned()),
+            ..PageInput::default()
         };
         loop {
             let result = self
@@ -214,10 +213,14 @@ impl Env {
                 deviceid: view.entry.deviceid().as_str().to_owned(),
                 user: view.entry.user().get(),
             }));
-            match result.next {
-                Some(next) => page.after = Some(next.get()),
-                None => break,
+            if entries.len() >= result.total as usize {
+                break;
             }
+            assert!(
+                !result.items.is_empty(),
+                "a page before the total has items"
+            );
+            page.offset = Some(entries.len().to_string());
         }
         entries
     }
@@ -226,9 +229,8 @@ impl Env {
     pub async fn platform_audit(&self) -> Vec<Entry> {
         let mut entries = Vec::new();
         let mut page = PageInput {
-            after: None,
-            limit: Some(200),
-            order: None,
+            limit: Some("200".to_owned()),
+            ..PageInput::default()
         };
         loop {
             let result = self
@@ -244,10 +246,14 @@ impl Env {
                 deviceid: view.entry.deviceid().as_str().to_owned(),
                 user: view.entry.user().get(),
             }));
-            match result.next {
-                Some(next) => page.after = Some(next.get()),
-                None => break,
+            if entries.len() >= result.total as usize {
+                break;
             }
+            assert!(
+                !result.items.is_empty(),
+                "a page before the total has items"
+            );
+            page.offset = Some(entries.len().to_string());
         }
         entries
     }

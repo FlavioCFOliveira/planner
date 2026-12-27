@@ -15,6 +15,8 @@ use planner_domain::ids::{CommentId, WorkItemId};
 use planner_domain::values::ProjectName;
 
 use super::filters;
+use super::pagination::{PageAddress, PageBlock, write_pages};
+use super::work_items::ItemUrl;
 
 /// The fifteen comment types with their definitions, in the order of comments.md Comment types
 /// (BR-CMT-001): the options and the static help of the comment form.
@@ -81,36 +83,124 @@ pub const COMMENT_KINDS: [(CommentKind, &str); 15] = [
     ),
 ];
 
-/// `/projects/{p}/workitems/{id}/comments`: the comment page route, for the pager (W7).
+/// The place of a comments section: its page, and what its links and controls keep (web-api.md
+/// List pages, Writes: comments, Drawer).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CommentsAt {
+    /// The page of the comments shown, 1-based.
+    pub page: u32,
+    /// The page of the children on the same item page; 1 in the drawer, which shows none.
+    pub children_page: u32,
+    /// Rendered in the board drawer: the page links swap the section, the writes carry
+    /// `drawer=1`.
+    pub drawer: bool,
+}
+
+/// The addresses of the pages of the comments of a Work Item: its item page at
+/// `comments_page`, the page of the children kept, at `#comments`; or, in the drawer, the route
+/// of the section alone (web-api.md List pages).
 #[derive(Debug, Clone, Copy)]
-pub struct CommentsUrl<'a> {
+pub struct CommentsAddress<'a> {
     project: &'a ProjectName,
     wiid: WorkItemId,
+    children_page: u32,
+    section: bool,
 }
 
-/// The comment page route of the Work Item `wiid`.
+impl PageAddress for CommentsAddress<'_> {
+    fn write(&self, page: u32, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let item = ItemUrl {
+            project: self.project.as_str(),
+            wiid: self.wiid.get(),
+            children_page: self.children_page,
+            comments_page: page,
+        };
+        if self.section {
+            let path = ItemUrl {
+                children_page: 1,
+                comments_page: 1,
+                ..item
+            };
+            write_pages(f, format_args!("{path}/comments"), &[("page", page)])
+        } else {
+            write!(f, "{item}#comments")
+        }
+    }
+}
+
+/// The pagination block of the comments of the Work Item `wiid`, `total` in all.
 #[must_use]
-pub const fn comments_url<'a>(project: &'a ProjectName, wiid: &WorkItemId) -> CommentsUrl<'a> {
-    CommentsUrl {
+pub fn block<'a>(
+    project: &'a ProjectName,
+    wiid: &WorkItemId,
+    total: &u32,
+    at: &CommentsAt,
+) -> PageBlock<CommentsAddress<'a>> {
+    let address = |section| CommentsAddress {
         project,
         wiid: *wiid,
+        children_page: at.children_page,
+        section,
+    };
+    PageBlock {
+        label: "Comments pagination",
+        total: *total,
+        page: at.page,
+        address: address(false),
+        swap: at.drawer.then(|| address(true)),
     }
 }
 
-impl fmt::Display for CommentsUrl<'_> {
+/// `/projects/{p}/comments/{id}{suffix}` with the place of the section, `page` above 1 and
+/// `drawer=1`: a deletion answers the section at that page, and a comment replaced by its edit
+/// form and back keeps it (web-api.md List pages, Writes: comments).
+#[derive(Debug, Clone, Copy)]
+pub struct CommentUrl<'a> {
+    project: &'a ProjectName,
+    id: CommentId,
+    suffix: &'static str,
+    at: CommentsAt,
+}
+
+/// The route of the comment `id` (see [`CommentUrl`]).
+#[must_use]
+pub const fn comment_url<'a>(
+    project: &'a ProjectName,
+    id: &CommentId,
+    suffix: &'static str,
+    at: &CommentsAt,
+) -> CommentUrl<'a> {
+    CommentUrl {
+        project,
+        id: *id,
+        suffix,
+        at: *at,
+    }
+}
+
+impl fmt::Display for CommentUrl<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
+        write_pages(
             f,
-            "/projects/{}/workitems/{}/comments",
-            self.project.as_str(),
-            self.wiid.get()
-        )
+            format_args!(
+                "/projects/{}/comments/{}{}",
+                self.project.as_str(),
+                self.id.get(),
+                self.suffix
+            ),
+            &[("page", self.at.page)],
+        )?;
+        if self.at.drawer {
+            f.write_str(if self.at.page > 1 { "&" } else { "?" })?;
+            f.write_str("drawer=1")?;
+        }
+        Ok(())
     }
 }
 
-/// `fragments/comments.html`: the comments of one Work Item, the response to
-/// `GET /projects/{p}/workitems/{id}/comments` without `after` and the block of the detail page;
-/// "New comment" loading `…/comments/new` when `can_write` (FR-CMT-002, FR-CMT-004).
+/// `fragments/comments.html`: the comments section of one Work Item, with its pagination
+/// block: part of the item page, and the response to `GET` and `POST
+/// /projects/{p}/workitems/{id}/comments` and to `DELETE /projects/{p}/comments/{id}`; "New comment" loading `…/comments/new` when `can_write` (FR-CMT-002, FR-CMT-004).
 #[derive(Debug, Template)]
 #[template(path = "fragments/comments.html")]
 pub struct Comments<'a> {
@@ -118,24 +208,13 @@ pub struct Comments<'a> {
     pub project: &'a ProjectContext,
     /// The Work Item the comments belong to.
     pub wiid: WorkItemId,
-    /// The first page of comments.
-    pub page: &'a ResultPage<CommentView, CommentId>,
+    /// The page shown of the comments.
+    pub page: &'a ResultPage<CommentView>,
+    /// The place of the section.
+    pub at: CommentsAt,
 }
 
-/// `fragments/comment_items.html`: the comments of a following page, with the pager item
-/// (web-api.md W7 Pages); `fragments/comments.html` includes it for the first page.
-#[derive(Debug, Template)]
-#[template(path = "fragments/comment_items.html")]
-pub struct CommentItems<'a> {
-    /// The project and the caller's rights on it.
-    pub project: &'a ProjectContext,
-    /// The Work Item the comments belong to.
-    pub wiid: WorkItemId,
-    /// A page of comments.
-    pub page: &'a ResultPage<CommentView, CommentId>,
-}
-
-/// `fragments/comment.html`: one comment, the response to `POST …/comments`,
+/// `fragments/comment.html`: one comment, the response to
 /// `PATCH /projects/{p}/comments/{id}` and `GET /projects/{p}/comments/{id}`: type literal
 /// (BR-CMT-001), author (LA32), `createddt`, `editeddt` (LA31); edit when `can_edit`, delete
 /// when `can_delete` (LA29).
@@ -146,6 +225,8 @@ pub struct CommentFragment<'a> {
     pub project: &'a ProjectContext,
     /// The comment with its author and flags.
     pub view: &'a CommentView,
+    /// The place of its section.
+    pub at: CommentsAt,
 }
 
 /// `fragments/comment_form.html`: the create form of `…/workitems/{id}/comments/new`, with the
@@ -158,6 +239,8 @@ pub struct CommentForm<'a> {
     pub project: &'a ProjectContext,
     /// The Work Item the comment is for.
     pub wiid: WorkItemId,
+    /// Rendered in the board drawer: the form carries `drawer=1`.
+    pub drawer: bool,
     /// The session's synchronizer token.
     pub csrf_token: &'a str,
 }
@@ -171,13 +254,14 @@ pub struct CommentEdit<'a> {
     pub project: &'a ProjectContext,
     /// The comment to edit.
     pub comment: &'a Comment,
+    /// The place of its section.
+    pub at: CommentsAt,
     /// The session's synchronizer token.
     pub csrf_token: &'a str,
 }
 
 crate::render_size!(
     Comments<'_>,
-    CommentItems<'_>,
     CommentFragment<'_>,
     CommentForm<'_>,
     CommentEdit<'_>,

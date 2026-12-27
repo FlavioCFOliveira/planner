@@ -4,4 +4,4 @@
 {% include "fragments/card.html" %}
 {%- endfor %}
 {%- let end = following || !page.items.is_empty() %}
-{% call m::board_pager(crate::templates::boards::cards_url(project.name, board_id, column_id, query), page.next, end) %}{% endcall %}
+{% call m::board_pager(crate::templates::boards::cards_url(project.name, board_id, column_id, query), crate::templates::boards::next_offset(page), end) %}{% endcall %}

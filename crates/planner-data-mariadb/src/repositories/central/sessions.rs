@@ -110,11 +110,23 @@ impl IReadRepository<MariaDb> for SessionRepository {
         tx: Option<&mut Tx<'_>>,
         _scope: &CentralScope,
         filter: &SessionFilter,
-        page: &PageRequest<SessionIdHash>,
-    ) -> Result<Page<Session, SessionIdHash>, DataError> {
-        let request = mapping::request(page, key);
-        let rows = base::list(tx, &self.pool, &self::filter(filter), &request).await?;
-        mapping::page(rows, |row| entity(&row), |k| id_hash(&k.id_hash))
+        page: &PageRequest,
+    ) -> Result<Page<Session>, DataError> {
+        let rows = base::list(tx, &self.pool, &self::filter(filter), page).await?;
+        mapping::page(rows, |row| entity(&row))
+    }
+
+    async fn list_all(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        _scope: &CentralScope,
+        filter: &SessionFilter,
+    ) -> Result<Vec<Session>, DataError> {
+        base::list_all(tx, &self.pool, &self::filter(filter))
+            .await?
+            .iter()
+            .map(entity)
+            .collect()
     }
 
     async fn get_locked(

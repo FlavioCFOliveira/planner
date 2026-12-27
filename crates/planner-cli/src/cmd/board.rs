@@ -13,8 +13,8 @@ use planner_api_types::dto::{
 
 use crate::client::ApiRequest;
 use crate::cmd::Context;
-use crate::cmd::args::{self, PageArgs, ProjectArg, WorkItemFilterArgs};
-use crate::cmd::designators::{self, PageLimit, TagArg};
+use crate::cmd::args::{self, IntervalArgs, PageArgs, ProjectArg, WorkItemFilterArgs};
+use crate::cmd::designators::{self, TagArg};
 use crate::exit::Exit;
 use crate::output::{CliError, ErrorCode};
 use crate::schema::{Meta, Sends};
@@ -34,16 +34,18 @@ pub enum BoardCommand {
     /// The columns come in board order, each with its whole Tag (columns[].tag: id, name,
     /// value, color, desc; null for open and closed), count (its cards under the filter, every
     /// page counted, FR-KBN-035), `wip_limit` (null without one, always null for open and
-    /// closed), `wip_exceeded` (count > `wip_limit`, FR-KBN-037), its first page of up to 50 cards
-    /// in card order and its next; pass next as `planner board cards --after` for the
-    /// following page. Each card carries its Work Item's `assignee` ({id, display} or null) and
-    /// its tags. The filter options select the cards of every column, open and closed included
+    /// closed), `wip_exceeded` (count > `wip_limit`, FR-KBN-037), and its
+    /// cards: the first 50 in card order, as a page whose total is count. While total is above
+    /// 50, `planner board cards --column <ID> --offset 50` prints the following ones. Each card
+    /// carries its Work Item's `assignee` ({id, display} or null) and its tags. The filter options select the cards of every column, open and closed included
     /// (FR-KBN-034): see the `filter` convention of planner schema.
-    Show(ShowArgs),
-    /// List the next page of cards of one board column, in card order.
+    Show(Box<ShowArgs>),
+    /// List the cards of one board column (a page), in card order.
     ///
-    /// Pass the same filter options as the `board show` whose `next` is given as --after.
-    Cards(CardsArgs),
+    /// board show already prints the first 50 cards of each column: --offset 50 continues after
+    /// them. Pass the same filter options as that `board show`, since the offset counts the
+    /// cards that satisfy the filter.
+    Cards(Box<CardsArgs>),
     /// Set or clear the WIP limit of a tag column (role owner); prints the board as board list.
     ///
     /// The limit is advisory: a column may hold more cards than it, never refused (FR-KBN-038);
@@ -129,7 +131,8 @@ pub struct ShowArgs {
     search: Vec<String>,
 }
 
-/// `board cards`: cursor `after` is a card's Work Item id (web-api.md Board column pages).
+/// `board cards`: an interval of the column in card order, so no `--order` (web-api.md Board
+/// column pages).
 #[derive(Debug, Args)]
 pub struct CardsArgs {
     #[command(flatten)]
@@ -146,19 +149,8 @@ pub struct CardsArgs {
     /// `#<id>` selects only that Work Item (FR-VIEW-041).
     #[arg(long, value_name = "TEXT")]
     search: Vec<String>,
-    /// Start after this card (Work Item id), exclusive: the column's `next`; an empty page or
-    /// `next: null` ends the column.
-    #[arg(long, value_name = "ID", value_parser = designators::work_item_id)]
-    after: Option<u32>,
-    #[arg(
-        long,
-        value_name = "N",
-        default_value_t = PageLimit::DEFAULT,
-        value_parser = designators::page_limit,
-        allow_negative_numbers = true,
-        help = args::LIMIT_HELP
-    )]
-    limit: PageLimit,
+    #[command(flatten)]
+    interval: IntervalArgs,
 }
 
 /// `board wip-limit`: exactly one of --limit and --clear (C25).
@@ -356,20 +348,8 @@ pub const META: &[Meta] = &[
         verb: "cards",
         output: "Page<Card>",
         sends: Sends::Get,
-        // A --after cursor beyond 16777215, the range of a Work Item id, is refused (field
-        // after, W3; database-schema.md D2).
-        codes: &[
-            "BOARD_CURSOR_STALE",
-            "ACC_USER_AMBIGUOUS",
-            "VALIDATION_FAILED",
-        ],
-        field_codes: &[
-            "OUT_OF_RANGE",
-            "OPERATOR_NOT_ALLOWED",
-            "MALFORMED",
-            "SINGLE_VALUE",
-            "LIMIT_EXCEEDED",
-        ],
+        codes: FILTER_CODES,
+        field_codes: FILTER_FIELD_CODES,
     },
     Meta {
         verb: "wip-limit",
@@ -432,12 +412,8 @@ pub const META: &[Meta] = &[
 /// first (C17), and the tag ids of the filter options to their written forms (C24).
 pub fn run(command: BoardCommand, ctx: &Context) -> Result<Exit, CliError> {
     let filter = match &command {
-        BoardCommand::Show(ShowArgs {
-            project, filter, ..
-        })
-        | BoardCommand::Cards(CardsArgs {
-            project, filter, ..
-        }) => Some((project, filter)),
+        BoardCommand::Show(a) => Some((&a.project, &a.filter)),
+        BoardCommand::Cards(a) => Some((&a.project, &a.filter)),
         _ => None,
     };
     let mut written = BTreeMap::new();
@@ -501,11 +477,11 @@ fn request_with(
                 ApiRequest::get(&board(&a.project, a.id, &["columns", &column, "cards"])),
                 written,
             );
-            a.search
+            let request = a
+                .search
                 .iter()
-                .fold(request, |request, text| request.query("search", text))
-                .query_opt("after", a.after)
-                .query("limit", a.limit)
+                .fold(request, |request, text| request.query("search", text));
+            a.interval.apply(request)
         }
         BoardCommand::WipLimit(a) => {
             let column = a.column.to_string();

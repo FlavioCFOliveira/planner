@@ -2,4 +2,3 @@
 {%- for wv in page.items %}
 {% call m::wi_row(project.name, wv.item, wv.assignee) %}{% endcall %}
 {%- endfor %}
-{% call m::pager(crate::templates::work_items::list_url(project.name, query), page.next, 11) %}{% endcall %}

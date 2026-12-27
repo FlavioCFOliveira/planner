@@ -25,9 +25,19 @@
 <table class="table table-vcenter card-table">
 <thead><tr><th>Project</th><th>Your role</th><th class="w-1"><span class="visually-hidden">Actions</span></th></tr></thead>
 <tbody id="admin-project-rows">
-{% include "fragments/admin_project_rows.html" %}
+{%- for item in page.items %}
+<tr>
+<td><a href="/projects/{{ item.name.as_str() }}">{{ item.name.as_str() }}</a></td>
+<td class="text-secondary">{% if let Some(role) = item.role %}{{ role.as_db_str() }}{% else %}none{% endif %}</td>
+<td>
+{% call m::confirm("project", item.name.as_str(), "Delete", "Delete this project?", "Deleting the project drops its database and removes every role and token permission on it.") %}<button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/admin/projects/{{ item.name.as_str() }}" hx-target="closest tr" hx-swap="outerHTML">Delete {{+ item.name.as_str() }}</button>{% endcall %}
+</td>
+</tr>
+{%- endfor %}
 </tbody>
 </table>
 </div>
+{%- let block = self.block() %}
+{% call m::pagination(block) %}{% endcall %}
 </div>
 {%- endblock %}

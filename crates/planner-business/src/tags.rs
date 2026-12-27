@@ -383,9 +383,9 @@ where
         &self,
         caller: &Caller,
         project: &str,
-        page: &PageInput<u16>,
-    ) -> Result<ResultPage<Tag, TagId>, BusinessError> {
-        let request = page_request(page, |after| Some(TagId::new(after)))?;
+        page: &PageInput,
+    ) -> Result<ResultPage<Tag>, BusinessError> {
+        let request = page_request(page)?;
         let grant = self.deps.check_read(caller, project, Need::Read).await?;
         let page = tags::list::<B, P::Tags>(
             self.deps.project.tags(),
@@ -396,7 +396,7 @@ where
         )
         .await
         .map_err(from_op)?;
-        Ok(result_page(page, |tag| tag))
+        Ok(result_page(page, &request, |tag| tag))
     }
 
     async fn create_tag(

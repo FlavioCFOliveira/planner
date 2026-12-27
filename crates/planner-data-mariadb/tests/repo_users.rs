@@ -30,16 +30,16 @@ fn new_user(subject: &str, name: Option<&str>, email: Option<&str>, admin: bool)
     )
 }
 
-fn page(after: Option<UserId>, limit: u16, order: Order) -> PageRequest<UserId> {
+fn page(offset: u64, limit: u16, order: Order) -> PageRequest {
     PageRequest {
-        after,
+        offset,
         limit,
         order,
     }
 }
 
 #[tokio::test]
-async fn read_create_update_and_keyset_pages() {
+async fn read_create_update_and_pages() {
     let env = Env::central().await;
     let repo = UserRepository::new(env.pool.clone());
 
@@ -106,27 +106,27 @@ async fn read_create_update_and_keyset_pages() {
     );
     assert!(!repo.update(None, &S, &ghost).await.expect("update missing"));
 
-    // Keyset pages, both orders.
+    // Pages, both orders.
     let first = repo
-        .list(None, &S, &UserFilter {}, &page(None, 2, Order::Asc))
+        .list(None, &S, &UserFilter {}, &page(0, 2, Order::Asc))
         .await
         .expect("page 1");
     assert_eq!(ids(&first.items), [a, b]);
-    assert_eq!(first.next, Some(b));
+    assert_eq!(first.total, 3);
     let second = repo
-        .list(None, &S, &UserFilter {}, &page(first.next, 2, Order::Asc))
+        .list(None, &S, &UserFilter {}, &page(2, 2, Order::Asc))
         .await
         .expect("page 2");
     assert_eq!(ids(&second.items), [c]);
-    assert_eq!(second.next, None);
+    assert_eq!(second.total, 3);
     let desc = repo
-        .list(None, &S, &UserFilter {}, &page(Some(c), 5, Order::Desc))
+        .list(None, &S, &UserFilter {}, &page(1, 5, Order::Desc))
         .await
         .expect("desc page");
     assert_eq!(ids(&desc.items), [b, a]);
-    assert_eq!(desc.next, None);
+    assert_eq!(desc.total, 3);
     assert_invalid(
-        repo.list(None, &S, &UserFilter {}, &page(None, 0, Order::Asc))
+        repo.list(None, &S, &UserFilter {}, &page(0, 0, Order::Asc))
             .await,
         "users",
         "limit",
@@ -201,12 +201,7 @@ async fn transactions_and_locking_reads() {
         [admin, inner]
     );
     let page = repo
-        .list(
-            Some(&mut tx),
-            &S,
-            &UserFilter {},
-            &page(None, 10, Order::Asc),
-        )
+        .list(Some(&mut tx), &S, &UserFilter {}, &page(0, 10, Order::Asc))
         .await
         .expect("list in tx");
     assert_eq!(ids(&page.items), [admin, inner]);
@@ -288,7 +283,7 @@ async fn column_rules_are_checked_before_any_statement() {
     );
     assert_invalid(
         closed
-            .list(None, &S, &UserFilter {}, &page(None, 0, Order::Asc))
+            .list(None, &S, &UserFilter {}, &page(0, 0, Order::Asc))
             .await,
         "users",
         "limit",
@@ -516,7 +511,7 @@ async fn mediumint_ids_above_255_round_trip() {
     assert_eq!(got.id, b);
     assert!(repo.update(None, &S, &got).await.expect("update"));
     let page = repo
-        .list(None, &S, &UserFilter {}, &page(Some(a), 5, Order::Asc))
+        .list(None, &S, &UserFilter {}, &page(1, 5, Order::Asc))
         .await
         .expect("list");
     assert_eq!(ids(&page.items), [b]);

@@ -1,12 +1,11 @@
 ---
 source: crates/planner-web/tests/templates.rs
-assertion_line: 62
 expression: "html::normalise(&out)"
 ---
 <header class="board-column-header" id="col-101-header">
 <button type="button" class="btn btn-action" data-column-collapse aria-expanded="true" aria-controls="col-101-cards" aria-label="Collapse list" data-label-on="Expand list" data-label-off="Collapse list"><span class="icon ti ti-chevron-down" aria-hidden="true"></span></button>
 <h2 class="board-column-title" id="col-101-title"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFFE;border-color:#FFFFFE"><span class="planner-tag-name" style="background-color:#FFFFFE;color:#000000">tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFFE">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span></h2>
-<span class="board-column-count text-danger" data-column-count data-count="3"><span data-count-value>3</span><span class="visually-hidden" data-wip-exceeded>WIP limit exceeded</span></span>
+<span class="board-column-count text-danger" data-column-count data-count="1000"><span data-count-value>1000</span><span class="visually-hidden" data-wip-exceeded>WIP limit exceeded</span></span>
 <div class="board-column-actions"><button type="button" class="btn btn-action" aria-label="New Work Item in tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/boards/65534/columns/101/new" hx-target="#col-101-new" hx-swap="innerHTML"><span class="icon ti ti-plus" aria-hidden="true"></span></button><div class="dropdown">
 <button type="button" class="btn btn-action" data-bs-toggle="dropdown" aria-expanded="false" aria-label="List actions"><span class="icon ti ti-dots-vertical" aria-hidden="true"></span></button>
 <div class="dropdown-menu dropdown-menu-end">

@@ -59,9 +59,9 @@ fn keys(links: &[Blocking]) -> Vec<BlockingKey> {
     links.iter().map(Blocking::key).collect()
 }
 
-fn page(after: Option<BlockingKey>, limit: u16, order: Order) -> PageRequest<BlockingKey> {
+fn page(offset: u64, limit: u16, order: Order) -> PageRequest {
     PageRequest {
-        after,
+        offset,
         limit,
         order,
     }
@@ -134,23 +134,23 @@ async fn read_create_delete_and_reachability() {
     // Pages on the composite key, involving filter.
     let all = BlockingFilter::default();
     let first = repo
-        .list(None, &p, &all, &page(None, 2, Order::Asc))
+        .list(None, &p, &all, &page(0, 2, Order::Asc))
         .await
         .expect("page");
     assert_eq!(
-        (keys(&first.items), first.next),
-        (vec![key(wa, wb), key(wa, task)], Some(key(wa, task)))
+        (keys(&first.items), first.total),
+        (vec![key(wa, wb), key(wa, task)], 4)
     );
     let rest = repo
-        .list(None, &p, &all, &page(first.next, 5, Order::Asc))
+        .list(None, &p, &all, &page(2, 5, Order::Asc))
         .await
         .expect("page");
     assert_eq!(
-        (keys(&rest.items), rest.next),
-        (vec![key(wb, wc), key(wc, wa)], None)
+        (keys(&rest.items), rest.total),
+        (vec![key(wb, wc), key(wc, wa)], 4)
     );
     let desc = repo
-        .list(None, &p, &all, &page(Some(key(wb, wc)), 5, Order::Desc))
+        .list(None, &p, &all, &page(2, 5, Order::Desc))
         .await
         .expect("page");
     assert_eq!(keys(&desc.items), [key(wa, task), key(wa, wb)]);
@@ -161,13 +161,16 @@ async fn read_create_delete_and_reachability() {
             &BlockingFilter {
                 involving: Some(wb),
             },
-            &page(None, 5, Order::Asc),
+            &page(0, 5, Order::Asc),
         )
         .await
         .expect("page");
-    assert_eq!(keys(&involving_b.items), [key(wa, wb), key(wb, wc)]);
+    assert_eq!(
+        (keys(&involving_b.items), involving_b.total),
+        (vec![key(wa, wb), key(wb, wc)], 2)
+    );
     assert_invalid(
-        repo.list(None, &p, &all, &page(None, 0, Order::Asc)).await,
+        repo.list(None, &p, &all, &page(0, 0, Order::Asc)).await,
         "blockings",
         "limit",
         RULE_LIMIT,
@@ -183,7 +186,7 @@ async fn read_create_delete_and_reachability() {
             "ck_blockings_not_self",
         );
         assert_invalid(
-            r.list(None, &p, &all, &page(None, 0, Order::Asc)).await,
+            r.list(None, &p, &all, &page(0, 0, Order::Asc)).await,
             "blockings",
             "limit",
             RULE_LIMIT,

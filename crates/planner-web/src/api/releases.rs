@@ -20,7 +20,7 @@ use planner_business_contracts::services::registry::IServices;
 use planner_business_contracts::services::releases::IReleaseService;
 
 use super::convert;
-use super::extract::{Api, ApiJson, ApiPath, ApiQuery, ApiResult, Created, NO_CONTENT};
+use super::extract::{Api, ApiJson, ApiPath, ApiQuery, ApiResult, Created, NO_CONTENT, page_input};
 
 /// The routes of this module, relative to `/api/v1`.
 pub fn routes<S: IServices>() -> Router<Arc<S>> {
@@ -43,13 +43,13 @@ pub fn routes<S: IServices>() -> Router<Arc<S>> {
         )
 }
 
-/// `GET /projects/{p}/releases` (`after`, `limit`, `order`) (FR-REL-002).
+/// `GET /projects/{p}/releases` (`limit`, `offset`, `order`) (FR-REL-002).
 async fn list_releases<S: IServices>(
     api: Api<S>,
     ApiPath(project): ApiPath<String>,
     ApiQuery(query): ApiQuery<PageQuery>,
 ) -> ApiResult<Json<ReleaseListResponse>> {
-    let page = api.page_input::<u16>(query)?;
+    let page = page_input(query);
     let releases = api
         .services
         .releases()

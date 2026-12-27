@@ -1,6 +1,6 @@
 //! The builder of the Work Item query (layered-architecture.md, Work Item query; web-api.md
 //! W21): it renders a [`WorkItemQuery`] into SQL conditions over the alias `w` of
-//! `work_items`, for `IWorkItemRepository::list_view`, `IBoardCardRepository::page_after` and
+//! `work_items`, for `IWorkItemRepository::list_view`, `IBoardCardRepository::page` and
 //! `IBoardCardRepository::count_by_column`.
 //!
 //! Project SQL is runtime-built (DA3), so the statement text varies with the query's shape;

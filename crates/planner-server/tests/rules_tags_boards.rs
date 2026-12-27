@@ -1195,11 +1195,13 @@ async fn fr_kbn_015_021_025_card_order() {
     env.stop().await;
 }
 
-/// testing.md › Board pages, FR-KBN-015, web-api.md › Board column pages: cursor pages follow the
-/// card order `(position, work_item_id)`, not ids; `BOARD_CURSOR_STALE` once the cursor card has
-/// left the column. FR-KBN-018: the Sprint filter applies to the board and to every page.
+/// testing.md › Board pages, FR-KBN-015, FR-PLT-025, FR-PLT-026, FR-PLT-033, web-api.md › Board
+/// column pages: pages by `offset` follow the card order `(position, work_item_id)`, not ids, and
+/// `total` is the column's `count`; an offset counts the cards of the column as it is at the
+/// request, and one at or beyond the end gives no card and the true total. FR-KBN-018,
+/// FR-KBN-034: the Sprint filter applies to the board, to every page and to `total`.
 #[tokio::test(flavor = "multi_thread")]
-async fn fr_kbn_015_018_board_cursor_pages_and_filters() {
+async fn fr_kbn_015_018_board_offset_pages_and_filters() {
     let env = Env::start().await;
     let doing = tag(&env, "doing").await;
     let b = board(&env, "Delivery", &[doing]).await;
@@ -1232,51 +1234,45 @@ async fn fr_kbn_015_018_board_cursor_pages_and_filters() {
     let order = [ids[4], ids[2], ids[0], ids[3], ids[1]];
     reorder(&env, b, doing_col, &order).await.expect("reorder");
 
-    let page = |after: Option<u32>, sprint: Option<u16>| CardPageInput {
+    let page = |offset: usize, sprint: Option<u16>| CardPageInput {
         filter: FilterInput {
             pairs: sprint
                 .map(|s| ("sprint".to_owned(), s.to_string()))
                 .into_iter()
                 .collect(),
         },
-        after,
-        limit: Some(2),
+        offset: Some(offset.to_string()),
+        limit: Some("2".to_owned()),
     };
     let boards = env.services().boards();
     let caller = &env.member.caller;
     let mut seen = Vec::new();
-    let mut after = None;
-    loop {
+    for (offset, len) in [(0, 2), (2, 2), (4, 1), (5, 0), (500, 0)] {
         let result = boards
-            .column_cards(caller, PROJECT, b, doing_col, &page(after, None))
+            .column_cards(caller, PROJECT, b, doing_col, &page(offset, None))
             .await
             .expect("page");
+        assert_eq!((result.items.len(), result.total), (len, 5), "{offset}");
+        assert_eq!((result.limit, result.offset), (2, offset as u64));
         seen.extend(result.items.iter().map(|card| card.item.id.get()));
-        match result.next {
-            Some(next) => after = Some(next.get()),
-            None => break,
-        }
     }
     assert_eq!(seen, order, "pages follow the card order");
 
-    // The cursor card leaves the column.
-    let first = boards
-        .column_cards(caller, PROJECT, b, doing_col, &page(None, None))
-        .await
-        .expect("first page");
-    let cursor = first.next.expect("a full page").get();
+    // The second card (ids[2]) leaves the column: the offset counts the four cards left.
     env.services()
         .work_items()
-        .remove_tag(caller, PROJECT, cursor, doing)
+        .remove_tag(caller, PROJECT, order[1], doing)
         .await
         .expect("leave the column");
-    let error = assert_code(
-        boards
-            .column_cards(caller, PROJECT, b, doing_col, &page(Some(cursor), None))
-            .await,
-        Code::BoardCursorStale,
-    );
-    assert_eq!(error.requirement(), Some("FR-KBN-015"));
+    let second = boards
+        .column_cards(caller, PROJECT, b, doing_col, &page(2, None))
+        .await
+        .expect("a page after a card left");
+    let ids_of = |cards: &[planner_business_contracts::dto::BoardCardView]| -> Vec<u32> {
+        cards.iter().map(|card| card.item.id.get()).collect()
+    };
+    assert_eq!(ids_of(&second.items), order[3..]);
+    assert_eq!(second.total, 4);
 
     // FR-KBN-018: only the Work Items of the Sprint.
     for wi in [ids[0], ids[3]] {
@@ -1296,11 +1292,22 @@ async fn fr_kbn_015_018_board_cursor_pages_and_filters() {
     let filtered = contents(&env, b, &filter).await;
     assert_eq!(filtered[1], (tag_column(doing), vec![ids[0], ids[3]]));
     let only = boards
-        .column_cards(caller, PROJECT, b, doing_col, &page(None, Some(sprint)))
+        .column_cards(caller, PROJECT, b, doing_col, &page(1, Some(sprint)))
         .await
         .expect("filtered page");
-    let only: Vec<u32> = only.items.iter().map(|card| card.item.id.get()).collect();
-    assert_eq!(only, [ids[0], ids[3]]);
+    assert_eq!(
+        ids_of(&only.items),
+        [ids[3]],
+        "the offset skips a filtered card"
+    );
+    assert_eq!(only.total, 2);
+    let shown = view(&env, b, &filter).await;
+    let shown = shown
+        .columns
+        .iter()
+        .find(|c| c.id.get() == doing_col)
+        .expect("the column");
+    assert_eq!((shown.count, shown.cards.total), (2, 2), "FR-KBN-035");
 
     env.stop().await;
 }
@@ -1333,8 +1340,9 @@ async fn fr_kbn_021_position_exhausted() {
 /// and a column order answer 204; a card not in `from` is 400 `VALIDATION_FAILED`, one entry
 /// `NOT_IN_COLUMN` on `from` with `work_items` (FR-KBN-031, W19); a reorder naming a card of
 /// another column is 400 `VALIDATION_FAILED` with `NOT_IN_COLUMN` and `work_items`, and a card
-/// named twice `REPEATED` with `duplicates` (FR-KBN-025); a stale cursor is 409
-/// `BOARD_CURSOR_STALE`; a `member` token configuring a board is 403 (FR-KBN-016).
+/// named twice `REPEATED` with `duplicates` (FR-KBN-025); `after` on the cards of a column is
+/// 400 `VALIDATION_FAILED`, `UNKNOWN_FIELD` (FR-PLT-024); a `member` token configuring a board
+/// is 403 (FR-KBN-016).
 #[tokio::test(flavor = "multi_thread")]
 async fn fr_kbn_015_016_025_board_refusals_over_http() {
     let env = Env::start().await;
@@ -1437,7 +1445,12 @@ async fn fr_kbn_015_016_025_board_refusals_over_http() {
             .expect("page"),
     )
     .await;
-    assert_problem(status, &body, 409, "BOARD_CURSOR_STALE");
+    assert_problem(status, &body, 400, "VALIDATION_FAILED");
+    assert_eq!(
+        body["errors"],
+        json!([{"field": "after", "code": "UNKNOWN_FIELD", "requirement": "FR-VIEW-036"}]),
+        "{body}"
+    );
 
     let (status, body) = json(
         client
@@ -1692,7 +1705,7 @@ async fn fr_kbn_026_positioned_moves_place_the_card() {
         .find(|col| col.kind == tag_column(qa))
         .expect("qa column");
     assert!(
-        page.cards.next.is_some(),
+        page.cards.total as usize > page.cards.items.len(),
         "the column is longer than a page"
     );
     let last_loaded = page.cards.items.last().expect("a card").item.id.get();

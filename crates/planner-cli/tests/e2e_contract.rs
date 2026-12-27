@@ -3,8 +3,8 @@
 //!
 //! * `local`: needs no server and no database; runs on Linux, macOS and Windows (T8). A loopback
 //!   [`FakeServer`] answers canned statuses, so every exit code 0, 2–8 is produced here.
-//! * `e2e`: against the real `planner-server` (Linux only, T8); skipped on macOS and Windows by
-//!   the CI filter `--skip e2e::` and compiled on Linux only.
+//! * `e2e`: against the real `planner-server` (Linux and macOS, T8); skipped by the filter
+//!   `--skip e2e::`.
 
 mod support;
 
@@ -201,13 +201,26 @@ mod local {
         let doc = out.success();
         assert_eq!(doc["name"], "planner");
         assert_eq!(doc["version"], env!("CARGO_PKG_VERSION"));
-        let parsed = walk();
+        let mut parsed = walk();
         let described = schema_commands(&doc);
         assert_eq!(
             parsed.keys().collect::<Vec<_>>(),
             described.keys().collect::<Vec<_>>(),
             "command paths"
         );
+        // The CLI sends only the paging options given, so clap holds no default for them and the
+        // schema states the server's (cli.md, Command map; web-api.md W3).
+        for (path, args) in &mut parsed {
+            if !args.contains_key("--offset") {
+                continue;
+            }
+            for (name, default) in [("--limit", "50"), ("--offset", "0"), ("--order", "asc")] {
+                if let Some(arg) = args.get_mut(name) {
+                    assert_eq!(arg.default, None, "{path:?} {name}");
+                    arg.default = Some(default.to_owned());
+                }
+            }
+        }
         assert_eq!(parsed, described);
 
         // Every exit code and local code is described.
@@ -353,6 +366,12 @@ mod local {
                 "201",
             ],
             &["project", "list", "--limit", "201"],
+            // FR-CLI-022, FR-PLT-024: no cursor option; --offset is digits only.
+            &["project", "list", "--after", "1"],
+            &["wi", "list", "--project", "p", "--after", "1"],
+            &["wi", "list", "--project", "p", "--offset", "-1"],
+            &["wi", "list", "--project", "p", "--offset", "x"],
+            &["wi", "list", "--project", "p", "--offset", "1.5"],
             &[
                 "wi",
                 "create",
@@ -461,6 +480,20 @@ mod local {
              certificate authority, set SSL_CERT_FILE to a PEM file holding that authority's \
              certificate (or SSL_CERT_DIR to a directory of them); while either is set, the \
              system certificate store is not used.";
+        // The platform-dependent text, the same on every system, one output line each.
+        const PLATFORM_LINES: [&str; 5] = [
+            "  XDG_CONFIG_HOME, HOME  Where the configuration directory is (see Files); \
+             XDG_CONFIG_HOME is read on Linux only",
+            "  DISPLAY, WAYLAND_DISPLAY, SSH_CONNECTION, SSH_TTY  Read on Linux only: `planner \
+             auth login` opens a browser only when DISPLAY or WAYLAND_DISPLAY is set and neither \
+             SSH_CONNECTION nor SSH_TTY is set. On macOS it opens no browser for now: open the \
+             url of the login_url line (stderr) yourself, then paste the login code on standard \
+             input",
+            "  Linux: $XDG_CONFIG_HOME/planner/config.toml, else $HOME/.config/planner/config.toml",
+            "  macOS: $HOME/Library/Application Support/planner/config.toml",
+            "  The file holds the server URL, this device's DEVICE-ID and the login token, readable \
+             by its owner only; config.lock beside it serialises writes",
+        ];
         let top = bare(&["--help"]).stdout;
         for code in 2..=8 {
             assert!(top.contains(&format!("\n  {code}  ")), "exit {code}: {top}");
@@ -485,6 +518,9 @@ mod local {
             PRIVATE_CA,
         ] {
             assert!(top.contains(needle), "{needle}: {top}");
+        }
+        for line in PLATFORM_LINES {
+            assert!(top.lines().any(|l| l == line), "{line}: {top}");
         }
         for args in [
             &["config", "set-server", "--help"][..],
@@ -731,13 +767,13 @@ mod local {
     /// `DEVICE-ID` (FR-CLI-004, FR-AUTH-014) and asks `/api/v1`.
     #[test]
     fn success_prints_the_body_unchanged_and_sends_credentials() {
-        let body = r#"{"items":[{"name":"p","role":"owner"}],"next":null}"#;
+        let body = r#"{"items":[{"name":"p","role":"owner"}],"total":6,"limit":5,"offset":5}"#;
         let Some((sandbox, server)) = against(Canned::new("200 OK", "application/json", body))
         else {
             return;
         };
         let device = sandbox.device_id();
-        let out = sandbox.run(&["project", "list", "--limit", "5"]);
+        let out = sandbox.run(&["project", "list", "--limit", "5", "--offset", "5"]);
         out.success();
         assert_eq!(out.stdout, format!("{body}\n"));
         let received = server.received();
@@ -745,7 +781,7 @@ mod local {
         let request = &received[0];
         assert_eq!(
             request.request_line,
-            "GET /api/v1/projects?limit=5&order=asc HTTP/1.1"
+            "GET /api/v1/projects?limit=5&offset=5 HTTP/1.1"
         );
         assert_eq!(
             request.header("authorization"),
@@ -1036,7 +1072,7 @@ mod local {
     /// address and `--no-assignee=true` reach the list, board and card page queries.
     #[test]
     fn assignee_commands_send_their_requests() {
-        let body = r#"{"items":[],"next":null}"#;
+        let body = r#"{"items":[],"total":0,"limit":50,"offset":0}"#;
         let Some((sandbox, server)) = against(Canned::new("200 OK", "application/json", body))
         else {
             return;
@@ -1164,11 +1200,14 @@ mod local {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod e2e {
+    use std::path::Path;
+
     use super::*;
     use crate::support::UNKNOWN_SETUP;
     use crate::support::server::{PROJECT, TestServer};
+    use crate::support::tls::unrelated_ca;
 
     /// Stores a fixture `login` token of `user` bound to `sandbox`'s DEVICE-ID.
     fn logged_in(server: &mut TestServer, sandbox: &Sandbox, user: u32) -> (String, String) {
@@ -1177,6 +1216,78 @@ mod e2e {
         let refresh = token.refresh.expect("refresh credential");
         sandbox.store_login(&server.url(), &token.secret, FUTURE, &refresh, FUTURE);
         (token.secret, refresh)
+    }
+
+    /// FR-CLI-021, FR-CLI-016 (cli.md, Server certificate, Server certificate failures; TOQ-055):
+    /// a server certificate is accepted only when a trusted root signed it for the host of the
+    /// server URL. Untrusted: exit 7, `NETWORK`, no `status`, `detail` naming `planner --help`.
+    /// With `SSL_CERT_FILE` or `SSL_CERT_DIR` set the roots are those of the locations named, both
+    /// variables together, a certificate that cannot be used among them being skipped.
+    #[test]
+    fn fr_cli_021_only_the_trusted_roots_verify_the_server() {
+        #[track_caller]
+        fn refused(out: &Outcome) {
+            let problem = out.local(7, "NETWORK");
+            let detail = problem["detail"].as_str().expect("detail");
+            assert!(
+                detail.starts_with("The server certificate could not be verified;")
+                    && detail.ends_with("see Private CA in planner --help."),
+                "{detail}"
+            );
+        }
+        let mut server = TestServer::start();
+        let device = "SetupDeviceOfTheTlsCases";
+        let setup = server.insert_setup_token(server.owner_id, device);
+        let url = server.url();
+        // No variable set: the system trust, which does not hold the harness's CA.
+        let sandbox = Sandbox::new().expect("sandbox");
+        let run = |url: &str, trust: &[(&str, &Path)]| {
+            let mut env = setup_env(&setup.secret, device).to_vec();
+            env.push(("PLANNER_SERVER_URL", url));
+            env.extend(
+                trust
+                    .iter()
+                    .map(|(name, path)| (*name, path.to_str().expect("a UTF-8 path"))),
+            );
+            sandbox.run_with(&["project", "list"], &env, None)
+        };
+        refused(&run(&url, &[]));
+
+        let ca = server.ca_file();
+        let other = sandbox.scratch().join("other.pem");
+        std::fs::write(&other, unrelated_ca()).expect("write the other CA");
+        let dir_of = |name: &str, source: &Path| {
+            let dir = sandbox.scratch().join(name);
+            std::fs::create_dir(&dir).expect("create a certificate directory");
+            std::fs::copy(source, dir.join("root.pem")).expect("copy a CA");
+            dir
+        };
+        let (ca_dir, other_dir) = (dir_of("ca", ca), dir_of("other", &other));
+
+        // The locations hold the CA: accepted.
+        run(&url, &[("SSL_CERT_FILE", ca)]).success();
+        run(&url, &[("SSL_CERT_DIR", &ca_dir)]).success();
+        run(
+            &url,
+            &[("SSL_CERT_FILE", &other), ("SSL_CERT_DIR", &ca_dir)],
+        )
+        .success();
+        let mixed = sandbox.scratch().join("mixed.pem");
+        let pem = std::fs::read_to_string(ca).expect("read the CA");
+        std::fs::write(
+            &mixed,
+            format!("-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n{pem}"),
+        )
+        .expect("write the mixed bundle");
+        run(&url, &[("SSL_CERT_FILE", &mixed)]).success();
+
+        // The locations hold another CA only: refused.
+        refused(&run(&url, &[("SSL_CERT_FILE", &other)]));
+        refused(&run(&url, &[("SSL_CERT_DIR", &other_dir)]));
+        // The CA is trusted, but its certificate names 127.0.0.1 and no other host.
+        let localhost = url.replace("127.0.0.1", "localhost");
+        refused(&run(&localhost, &[("SSL_CERT_FILE", ca)]));
+        drop(server);
     }
 
     /// Against the real server: device binding (FR-AUTH-010), the setup-token and server URL

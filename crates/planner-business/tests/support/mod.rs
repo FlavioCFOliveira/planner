@@ -37,7 +37,6 @@ use planner_data::capabilities::{
 };
 use planner_data::error::DataError;
 use planner_data::migrator::{CatalogueDescription, MigrationChecksum, MigrationDescription};
-use planner_data::page::{Order, PageRequest};
 use planner_data::photo_store::{IPhotoStore, PhotoFile, PhotoFileName};
 use planner_data::provisioner::IProjectProvisioner;
 use planner_data::repositories::{CentralAuditLogFilter, ProjectAuditLogFilter};
@@ -698,55 +697,17 @@ impl World {
 
     pub async fn project_log(&self, name: &str) -> Vec<AuditEntry<ProjectAuditEntity>> {
         let pname = ProjectName::new(name).expect("valid project name");
-        let mut all = Vec::new();
-        let mut after = None;
-        loop {
-            let page = self
-                .project_audit
-                .list(
-                    None,
-                    &pname,
-                    &ProjectAuditLogFilter::default(),
-                    &PageRequest {
-                        after,
-                        limit: 200,
-                        order: Order::Asc,
-                    },
-                )
-                .await
-                .expect("list project log");
-            all.extend(page.items);
-            match page.next {
-                Some(n) => after = Some(n),
-                None => return all,
-            }
-        }
+        self.project_audit
+            .list_all(None, &pname, &ProjectAuditLogFilter::default())
+            .await
+            .expect("list project log")
     }
 
     pub async fn central_log(&self) -> Vec<AuditEntry<PlatformAuditEntity>> {
-        let mut all = Vec::new();
-        let mut after = None;
-        loop {
-            let page = self
-                .central_audit
-                .list(
-                    None,
-                    &CentralScope,
-                    &CentralAuditLogFilter::default(),
-                    &PageRequest {
-                        after,
-                        limit: 200,
-                        order: Order::Asc,
-                    },
-                )
-                .await
-                .expect("list central log");
-            all.extend(page.items);
-            match page.next {
-                Some(n) => after = Some(n),
-                None => return all,
-            }
-        }
+        self.central_audit
+            .list_all(None, &CentralScope, &CentralAuditLogFilter::default())
+            .await
+            .expect("list central log")
     }
 }
 

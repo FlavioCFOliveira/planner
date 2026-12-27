@@ -14,13 +14,13 @@ use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::ResultPage;
 use planner_business_contracts::error::BusinessError;
 use planner_data::backend::IDataBackend;
-use planner_data::page::{Order, Page, PageRequest};
+use planner_data::page::{Page, PageRequest};
 use planner_data::source::IDataSource;
 use planner_domain::values::ProjectName;
 
 use crate::internal::audit_writer::AuditWriter;
 use crate::internal::clock::IClock;
-use crate::internal::input::{MAX_LIMIT, project_path};
+use crate::internal::input::project_path;
 use crate::internal::permission::{LockModes, Need, PermissionGrant};
 use crate::internal::refusal::from_check;
 use crate::internal::repositories::{ICentralRepositories, IProjectRepositories};
@@ -168,35 +168,16 @@ where
     }
 }
 
-/// Every item of a keyset list read page by page with `fetch` (largest page, ascending), for
-/// a read that needs the whole list outside a transaction.
-pub async fn all_pages<T, K, F, Fut>(mut fetch: F) -> Result<Vec<T>, OpError>
-where
-    K: Copy,
-    F: FnMut(PageRequest<K>) -> Fut,
-    Fut: Future<Output = Result<Page<T, K>, OpError>>,
-{
-    let mut items = Vec::new();
-    let mut after = None;
-    loop {
-        let page = fetch(PageRequest {
-            after,
-            limit: MAX_LIMIT,
-            order: Order::Asc,
-        })
-        .await?;
-        items.extend(page.items);
-        match page.next {
-            Some(next) => after = Some(next),
-            None => return Ok(items),
-        }
-    }
-}
-
-/// The output page of a data-layer page, its items mapped by `map`.
-pub fn result_page<T, U, K>(page: Page<T, K>, map: impl FnMut(T) -> U) -> ResultPage<U, K> {
+/// The output page of a data-layer page read with `request`, its items mapped by `map`.
+pub fn result_page<T, U>(
+    page: Page<T>,
+    request: &PageRequest,
+    map: impl FnMut(T) -> U,
+) -> ResultPage<U> {
     ResultPage {
         items: page.items.into_iter().map(map).collect(),
-        next: page.next,
+        total: page.total,
+        limit: request.limit,
+        offset: request.offset,
     }
 }

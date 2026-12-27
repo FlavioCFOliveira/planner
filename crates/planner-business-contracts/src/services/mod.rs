@@ -153,6 +153,7 @@
 //! | `/projects/{p}/boards/{id}` | DELETE | [`boards::IBoardService::delete_board`] | |
 //! | `/projects/{p}/boards/{id}/edit` | GET | [`boards::IBoardService::board_configuration`] | `tag_options` |
 //! | `/projects/{p}/boards/{id}/columns/{column_id}/cards` | GET | [`boards::IBoardService::column_cards`] | |
+//! | `/projects/{p}/boards/{id}/columns/{column_id}/new` | GET | [`projects::IProjectService::write_context`] | `board_summary`, `filter_options`, `assignee_options` |
 //! | `/projects/{p}/boards/{id}/moves` | POST | [`boards::IBoardService::move_card`] | |
 //! | `/projects/{p}/boards/{id}/columns/{column_id}/order` | PUT | [`boards::IBoardService::reorder_column`] | |
 //! | `/projects/{p}/gantt` | GET | [`views::IViewService::gantt`] | `filter_options` |

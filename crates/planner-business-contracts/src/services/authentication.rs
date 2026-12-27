@@ -9,8 +9,6 @@
 //! value, `X-Device-Id`, CSRF field or header) and hands them over unchanged; every check on
 //! them is here (layered-architecture.md, Layer boundaries; LA23).
 
-use planner_domain::ids::TokenId;
-
 use crate::caller::Caller;
 use crate::dto::{
     AuthorizeInput, AuthorizeOutcome, CallerContext, CodeExchangeInput, ConsentOutcome,
@@ -69,8 +67,8 @@ pub trait IAuthenticationService: Send + Sync {
     fn list_tokens(
         &self,
         caller: &Caller,
-        page: &PageInput<u32>,
-    ) -> impl Future<Output = Result<ResultPage<TokenView, TokenId>, BusinessError>> + Send;
+        page: &PageInput,
+    ) -> impl Future<Output = Result<ResultPage<TokenView>, BusinessError>> + Send;
 
     /// Revokes one of the caller's tokens, audited `modify` `token` with the token's
     /// `DEVICE-ID`; session only (FR-AUTH-004, FR-AUTH-005, FR-AUTH-028, FR-AUD-016). Returns

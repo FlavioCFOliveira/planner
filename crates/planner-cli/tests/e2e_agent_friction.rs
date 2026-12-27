@@ -5,12 +5,12 @@
 //! `changes` (FR-AUD-017…021) and the millisecond date-times (FR-PLT-009, FR-WI-026,
 //! FR-AUD-020; web-api.md W10…W15).
 //!
-//! Linux only (T8): the whole file sits in the module `e2e`, skipped on macOS and Windows by
-//! the filter `--skip e2e::` and compiled on Linux only.
+//! Linux and macOS (T8): the whole file sits in the module `e2e`, skipped by the filter
+//! `--skip e2e::`.
 
 mod support;
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod e2e {
     use serde_json::{Value, json};
 
@@ -82,18 +82,14 @@ mod e2e {
                 .map_or(0, id)
         }
 
-        /// The audit entries after entry `after`, oldest first.
+        /// The audit entries after entry `after`, oldest first (at most 200, the largest page).
         #[track_caller]
         fn audit_after(&self, after: u32) -> Vec<Value> {
-            let page = self.ok(&[
-                "audit",
-                "list",
-                "--after",
-                &after.to_string(),
-                "--limit",
-                "200",
-            ]);
-            page["items"].as_array().expect("items").clone()
+            let page = self.ok(&["audit", "list", "--order", "desc", "--limit", "200"]);
+            let mut entries = page["items"].as_array().expect("items").clone();
+            entries.retain(|entry| id(entry) > after);
+            entries.reverse();
+            entries
         }
     }
 
@@ -264,10 +260,10 @@ mod e2e {
             agent.list(&["--release", &release, "--kind", "task", "--state", "open"]),
             [r_task]
         );
-        // Pagination runs over the filtered rows (web-api.md W10).
+        // Pagination runs over the filtered rows (web-api.md W3, FR-PLT-025).
         let first = agent.ok(&["wi", "list", "--title", "reset email", "--limit", "2"]);
         assert_eq!(ids_of(&first), [t7, t8]);
-        let next = first["next"].as_u64().expect("next").to_string();
+        assert_eq!(first["total"], 4, "{first}");
         let second = agent.ok(&[
             "wi",
             "list",
@@ -275,10 +271,11 @@ mod e2e {
             "reset email",
             "--limit",
             "2",
-            "--after",
-            &next,
+            "--offset",
+            "2",
         ]);
         assert_eq!(ids_of(&second), [d9, t10]);
+        assert_eq!(second["total"], 4, "{second}");
 
         // FR-WI-026, W15: `starteddt` with milliseconds, read back with three digits.
         let timed = agent.ok(&[

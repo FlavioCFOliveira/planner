@@ -4,7 +4,6 @@
 //! (layered-architecture.md, Business units).
 
 use planner_domain::entities::Tag;
-use planner_domain::ids::TagId;
 
 use crate::caller::Caller;
 use crate::dto::{NewTagInput, PageInput, ResultPage, TagPatch};
@@ -19,8 +18,8 @@ pub trait ITagService: Send + Sync {
         &self,
         caller: &Caller,
         project: &str,
-        page: &PageInput<u16>,
-    ) -> impl Future<Output = Result<ResultPage<Tag, TagId>, BusinessError>> + Send;
+        page: &PageInput,
+    ) -> impl Future<Output = Result<ResultPage<Tag>, BusinessError>> + Send;
 
     /// Creates a tag (FR-TAG-002…004, FR-TAG-007, FR-TAG-008, FR-TAG-012…015).
     /// `POST /projects/{p}/tags`.

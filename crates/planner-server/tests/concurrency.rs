@@ -560,9 +560,8 @@ async fn two_adds_of_one_user_race() {
                 &world.owner_caller,
                 P,
                 &PageInput {
-                    after: None,
-                    limit: Some(200),
-                    order: None,
+                    limit: Some("200".to_owned()),
+                    ..PageInput::default()
                 },
             )
             .await

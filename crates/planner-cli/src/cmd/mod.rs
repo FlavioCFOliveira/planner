@@ -4,7 +4,7 @@
 //! takes the parsed verb and a [`Context`], and returns the exit code of a printed outcome or
 //! a [`CliError`] (printed by `main` through `output`).
 
-mod args;
+pub mod args;
 pub mod audit;
 pub mod auth;
 pub mod board;
@@ -209,7 +209,7 @@ impl Context {
 
     /// The tag ids of `tags`, in order (cli.md, Tag arguments; C17, FR-CLI-014, FR-CLI-015): an
     /// id as it is; written forms resolved from `GET /projects/{project}/tags`, read by pages
-    /// of 200 until every written form matched or `next` is `null`. Without a written form no
+    /// of 200 until every written form matched or the listing ends. Without a written form no
     /// request is sent. A failed listing is printed and its exit code returned as `Err`.
     ///
     /// Errors: a written form that matches no tag of the project (exit 5, local `NOT_FOUND`,
@@ -232,11 +232,11 @@ impl Context {
         // The scoped forms `name::value` of a wanted text that is a scoped tag's name alone,
         // named by the failure when that text matches no tag.
         let mut scoped: Vec<String> = Vec::new();
-        let mut after: Option<String> = None;
+        let mut offset: Option<u64> = None;
         while !wanted.iter().all(|w| found.iter().any(|(f, _)| f == w)) {
             let request = ApiRequest::get(&["projects", project, "tags"])
                 .query("limit", TAG_PAGE)
-                .query_opt("after", after.as_deref());
+                .query_opt("offset", offset);
             let page = match self.authorised(|api, bearer| {
                 let response = api.send(&request, bearer)?;
                 Ok(if Exit::from_http(response.status) == Exit::Success {
@@ -259,11 +259,10 @@ impl Context {
                     scoped.push(written);
                 }
             }
-            after = match page.next {
-                Some(serde_json::Value::Null) | None => break,
-                Some(serde_json::Value::String(next)) => Some(next),
-                Some(next) => Some(next.to_string()),
-            };
+            offset = next_tag_offset(offset, page.total);
+            if offset.is_none() {
+                break;
+            }
         }
         let unmatched: Vec<&str> = wanted
             .iter()
@@ -301,11 +300,11 @@ impl Context {
         ids: &[u16],
     ) -> Result<Result<BTreeMap<u16, String>, Exit>, CliError> {
         let mut found: BTreeMap<u16, String> = BTreeMap::new();
-        let mut after: Option<String> = None;
+        let mut offset: Option<u64> = None;
         while !ids.iter().all(|id| found.contains_key(id)) {
             let request = ApiRequest::get(&["projects", project, "tags"])
                 .query("limit", TAG_PAGE)
-                .query_opt("after", after.as_deref());
+                .query_opt("offset", offset);
             let page = match self.authorised(|api, bearer| {
                 let response = api.send(&request, bearer)?;
                 Ok(if Exit::from_http(response.status) == Exit::Success {
@@ -326,11 +325,10 @@ impl Context {
                     found.insert(tag.id, written);
                 }
             }
-            after = match page.next {
-                Some(serde_json::Value::Null) | None => break,
-                Some(serde_json::Value::String(next)) => Some(next),
-                Some(next) => Some(next.to_string()),
-            };
+            offset = next_tag_offset(offset, page.total);
+            if offset.is_none() {
+                break;
+            }
         }
         let missing: Vec<String> = ids
             .iter()
@@ -533,8 +531,15 @@ impl Context {
 /// arguments).
 const TAG_PAGE: u32 = 200;
 
-/// A page of the tag listing: `next` kept as JSON, the CLI passing it back as `after`.
-fn tag_page(body: &[u8]) -> Result<Page<Tag, serde_json::Value>, CliError> {
+/// The offset of the page of the tag listing after the one at `offset` (`None`: the first), or
+/// `None` when that page reached `total` (cli.md, Tag arguments, Resolution).
+fn next_tag_offset(offset: Option<u64>, total: u32) -> Option<u64> {
+    let next = offset.unwrap_or(0) + u64::from(TAG_PAGE);
+    (next < u64::from(total)).then_some(next)
+}
+
+/// A page of the tag listing.
+fn tag_page(body: &[u8]) -> Result<Page<Tag>, CliError> {
     serde_json::from_slice(body).map_err(|e| {
         CliError::new(
             ErrorCode::Network,

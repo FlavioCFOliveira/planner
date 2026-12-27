@@ -25,6 +25,7 @@ use planner_business_contracts::services::registry::IServices;
 
 use super::auth::ApiCaller;
 use crate::error::{ApiError, PresentationCode, PresentationRefusal, request_id_in};
+use crate::filter::{self, PageParams};
 use crate::http::p7_request_id::RequestId;
 
 /// The result of an `/api/v1` handler.
@@ -56,25 +57,35 @@ impl<S> Api<S> {
         )
     }
 
-    /// The page parameters as the service's [`PageInput`]: `after` must fit the list's id
-    /// type, otherwise it does not parse (400 `INVALID_REQUEST`); `limit` and `order` are passed
-    /// as they are, their bounds being business validation (web-api.md W3, Pagination).
-    pub fn page_input<K: PageKey>(&self, query: PageQuery) -> ApiResult<PageInput<K>> {
-        Ok(PageInput {
-            after: self.after(query.after)?,
-            limit: query.limit,
-            order: query.order,
+    /// The filter and the page parameters `keys` of a filtered read (web-api.md Work Item
+    /// filter, Keys).
+    ///
+    /// # Errors
+    ///
+    /// 400 `INVALID_REQUEST` for a page parameter given more than once (P6).
+    pub fn split(
+        &self,
+        ApiFilterQuery(pairs): ApiFilterQuery,
+        keys: &[&'static str],
+    ) -> ApiResult<(FilterInput, PageParams)> {
+        filter::split(pairs, keys).map_err(|key| {
+            ApiError::presentation(
+                PresentationRefusal::new(PresentationCode::InvalidRequest)
+                    .with_detail(format!("The parameter `{key}` is given more than once.")),
+                self.request_id.clone(),
+            )
         })
     }
+}
 
-    /// An `after` id as the list's id type (see [`Api::page_input`]).
-    pub fn after<K: PageKey>(&self, after: Option<u32>) -> ApiResult<Option<K>> {
-        after
-            .map(|value| {
-                K::from_query(value)
-                    .ok_or_else(|| self.invalid("The parameter `after` is out of range."))
-            })
-            .transpose()
+/// The page parameters as the service's [`PageInput`], the text as given: parsing them and their
+/// bounds are business validation (web-api.md W3, Pagination; LA10).
+#[must_use]
+pub fn page_input(query: PageQuery) -> PageInput {
+    PageInput {
+        limit: query.limit,
+        offset: query.offset,
+        order: query.order,
     }
 }
 
@@ -90,24 +101,6 @@ impl<S: IServices> FromRequestParts<Arc<S>> for Api<S> {
             caller,
             request_id: request_id_in(&parts.extensions),
         })
-    }
-}
-
-/// The key type of a keyset list, parsed from the `after` parameter (a `u32` on the wire).
-pub trait PageKey: Sized {
-    /// The id, or `None` when it does not fit the type.
-    fn from_query(value: u32) -> Option<Self>;
-}
-
-impl PageKey for u32 {
-    fn from_query(value: u32) -> Option<Self> {
-        Some(value)
-    }
-}
-
-impl PageKey for u16 {
-    fn from_query(value: u32) -> Option<Self> {
-        Self::try_from(value).ok()
     }
 }
 
@@ -162,43 +155,9 @@ where
     }
 }
 
-/// The query string of a filtered read (web-api.md W21, Work Item filter): the filter pairs,
-/// decoded, in request order, passed to the business layer as they are (LA10), and the page
-/// parameters `after`, `limit` and `order`. A repeated page parameter, or an `after` or
-/// `limit` that is not an unsigned 32-bit integer, is 400 `INVALID_REQUEST` (P6).
-pub struct ApiFilterQuery {
-    /// Every pair other than `after`, `limit` and `order`.
-    pub filter: FilterInput,
-    /// `after`.
-    pub after: Option<u32>,
-    /// `limit`.
-    pub limit: Option<u32>,
-    /// `order`, as given.
-    pub order: Option<String>,
-}
-
-impl ApiFilterQuery {
-    /// The filter and page parameters of the decoded `pairs`; the `detail` of the refusal
-    /// otherwise.
-    fn of(pairs: Vec<(String, String)>) -> Result<Self, String> {
-        let (filter, page) = crate::filter::split(pairs)
-            .map_err(|key| format!("The parameter `{key}` is given more than once."))?;
-        let number = |name: &str, value: Option<String>| {
-            value
-                .map(|v| {
-                    v.parse::<u32>()
-                        .map_err(|_| format!("The parameter `{name}` is not an unsigned integer."))
-                })
-                .transpose()
-        };
-        Ok(Self {
-            after: number("after", page.after)?,
-            limit: number("limit", page.limit)?,
-            order: page.order,
-            filter,
-        })
-    }
-}
+/// The query string of a filtered read (web-api.md W21, Work Item filter): every pair, decoded,
+/// in request order; [`Api::split`] takes the page parameters of the route out of them.
+pub struct ApiFilterQuery(pub Vec<(String, String)>);
 
 impl<St: Send + Sync> FromRequestParts<St> for ApiFilterQuery {
     type Rejection = Response;
@@ -210,7 +169,7 @@ impl<St: Send + Sync> FromRequestParts<St> for ApiFilterQuery {
             axum_extra::extract::Query::<Vec<(String, String)>>::from_request_parts(parts, state)
                 .await
                 .map_err(|rejection| invalid_request(rejection.body_text(), &parts.extensions))?;
-        Self::of(pairs).map_err(|detail| invalid_request(detail, &parts.extensions))
+        Ok(Self(pairs))
     }
 }
 
@@ -305,13 +264,6 @@ mod tests {
         assert_eq!(&body[..], b"[1]");
     }
 
-    #[test]
-    fn page_keys_fit_their_id_type() {
-        assert_eq!(<u16 as PageKey>::from_query(65_535), Some(65_535));
-        assert_eq!(<u16 as PageKey>::from_query(65_536), None);
-        assert_eq!(<u32 as PageKey>::from_query(u32::MAX), Some(u32::MAX));
-    }
-
     fn app() -> Router {
         Router::new()
             .route(
@@ -375,15 +327,25 @@ mod tests {
         assert!(body.contains(&format!(r#""code":"{code}""#)), "{body}");
     }
 
+    /// LA10, FR-PLT-024: the text reaches the business layer as given; an unknown parameter,
+    /// `after` included, and a repeated one are refused here.
     #[test]
-    fn query_parameters_parse_as_integers_and_deny_unknown_names() {
-        assert_eq!(
-            get_uri("/q?limit=500").2,
-            "Some(500)",
-            "the bound is business"
-        );
-        assert_eq!(get_uri("/q").2, "None");
-        for uri in ["/q?limit=x", "/q?limit=-1", "/q?after=1.5", "/q?bogus=1"] {
+    fn page_parameters_pass_as_text_and_deny_unknown_or_repeated_names() {
+        for (uri, want) in [
+            ("/q?limit=500", r#"Some("500")"#),
+            ("/q?limit=x", r#"Some("x")"#),
+            ("/q?limit=-1", r#"Some("-1")"#),
+            ("/q?limit=", r#"Some("")"#),
+            ("/q", "None"),
+        ] {
+            assert_eq!(get_uri(uri).2, want, "{uri}");
+        }
+        for uri in [
+            "/q?after=1",
+            "/q?bogus=1",
+            "/q?offset=1&offset=2",
+            "/q?limit=1&limit=1",
+        ] {
             assert_refused(get_uri(uri), StatusCode::BAD_REQUEST, "INVALID_REQUEST");
         }
     }

@@ -1,7 +1,7 @@
 ---
 title: planner functional specification
 status: draft
-last-reviewed: 2026-12-10
+last-reviewed: 2026-12-27
 related: []
 ---
 
@@ -11,13 +11,13 @@ related: []
 
 This folder is the single source of truth for what planner does: its requirements, business rules, actors, use cases and vocabulary. It states *what* the system does, not *how* it is built. Technical design, architecture decisions and code are out of scope.
 
-The specification was bootstrapped on 2026-11-23 from the functional description then held in the repository's `README.md` and `CLAUDE.md`. Every requirement here traces either to that description or to a decision the user made in answer to the open questions raised during and after the bootstrap (decisions of 2026-11-23 and later, the latest dated 2026-12-10, which added the confirm and Cancel actions of every WEBSITE form and adapted the Kanban board interface from GitLab issue boards, with the filter shared by the Work Item list and the boards). Remaining gaps are recorded in [open-questions.md](open-questions.md), not resolved.
+The specification was bootstrapped on 2026-11-23 from the functional description then held in the repository's `README.md` and `CLAUDE.md`. Every requirement here traces either to that description or to a decision the user made in answer to the open questions raised during and after the bootstrap (decisions of 2026-11-23 and later, the latest dated 2026-12-27, which set the pagination of every list and the support of the CLI on macOS; those of 2026-12-10 added the confirm and Cancel actions of every WEBSITE form and adapted the Kanban board interface from GitLab issue boards, with the filter shared by the Work Item list and the boards). Remaining gaps are recorded in [open-questions.md](open-questions.md), not resolved.
 
 ## Index
 
 | File | Purpose |
 |------|---------|
-| [overview.md](overview.md) | Product goal, scope, interfaces and technology constraints, and the confirm and Cancel actions of every WEBSITE form. |
+| [overview.md](overview.md) | Product goal, scope, interfaces and technology constraints, the confirm and Cancel actions of every WEBSITE form, and paged lists (limit, offset, total and the WEBSITE pagination block). |
 | [glossary.md](glossary.md) | Definitions of every domain term used in the specification. |
 | [actors-and-roles.md](actors-and-roles.md) | Actors, per-project roles and the platform administrator. |
 | [users-and-identity.md](users-and-identity.md) | OIDC delegation and the planner user profile. |

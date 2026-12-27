@@ -26,52 +26,8 @@ use planner_domain::ids::{BoardColumnId, UserId, WorkItemId};
 use planner_domain::values::{Name200, ProjectName, WipLimit};
 use support_repo::{
     Env, assert_invalid, create_release, create_sprint, create_tag, create_work_item_with,
-    database, new_work_item,
+    database, new_work_item, root_rows,
 };
-
-/// Runs `sql` as root (test set-up and plans only).
-async fn root_rows(env: &Env, sql: &str) -> Vec<Vec<Option<String>>> {
-    use sqlx::{Connection as _, Row as _};
-    let url = format!(
-        "mysql://root:{}@{}:{}",
-        planner_testkit::mariadb::ROOT_PASSWORD,
-        env.set.host,
-        env.set.port
-    );
-    let mut conn = sqlx::MySqlConnection::connect(&url)
-        .await
-        .expect("connect as root");
-    let rows = sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_owned()))
-        .fetch_all(&mut conn)
-        .await
-        .unwrap_or_else(|e| panic!("{sql}: {e}"));
-    let out = rows
-        .iter()
-        .map(|row| {
-            (0..row.columns().len())
-                .map(|i| {
-                    row.try_get::<Option<String>, _>(i)
-                        .ok()
-                        .flatten()
-                        .or_else(|| {
-                            row.try_get::<Option<Vec<u8>>, _>(i)
-                                .ok()
-                                .flatten()
-                                .map(|b| String::from_utf8_lossy(&b).into_owned())
-                        })
-                        .or_else(|| {
-                            row.try_get::<Option<i64>, _>(i)
-                                .ok()
-                                .flatten()
-                                .map(|n| n.to_string())
-                        })
-                })
-                .collect()
-        })
-        .collect();
-    conn.close().await.expect("close");
-    out
-}
 
 /// The ids `query` keeps through `list_view`, one page of 200.
 async fn kept(repo: &WorkItemRepository, p: &ProjectName, query: WorkItemQuery) -> Vec<u32> {
@@ -80,7 +36,7 @@ async fn kept(repo: &WorkItemRepository, p: &ProjectName, query: WorkItemQuery) 
         p,
         &query,
         &PageRequest {
-            after: None,
+            offset: 0,
             limit: 200,
             order: Order::Asc,
         },
@@ -320,26 +276,26 @@ async fn fr_view_037_041_every_condition_of_the_query() {
         search: Some(Search::Id(WorkItemId::new(two).expect("id"))),
     };
     assert_eq!(kept(&repo, &f.p, by_id).await, [two]);
-    // Pagination over the filtered rows: `next` on a full page, the next page after it.
-    let page = |after: Option<u32>| PageRequest {
-        after: after.map(|a| WorkItemId::new(a).expect("id")),
+    // Pagination over the filtered rows, with their total.
+    let page = |offset: u64| PageRequest {
+        offset,
         limit: 1,
         order: Order::Asc,
     };
     let any = only(vec![Condition::AssigneeAny]);
     let first = repo
-        .list_view(None, &f.p, &any, &page(None))
+        .list_view(None, &f.p, &any, &page(0))
         .await
         .expect("page");
     assert_eq!(
         (
             first.items.iter().map(|w| w.id.get()).collect::<Vec<_>>(),
-            first.next.map(WorkItemId::get)
+            first.total
         ),
-        (vec![one], Some(one))
+        (vec![one], 2)
     );
     let second = repo
-        .list_view(None, &f.p, &any, &page(Some(one)))
+        .list_view(None, &f.p, &any, &page(1))
         .await
         .expect("page");
     assert_eq!(
@@ -412,21 +368,18 @@ async fn fr_kbn_034_035_column_counts_and_card_pages_under_a_query() {
         []
     );
     let page = cards
-        .page_after(
+        .page(
             None,
             &f.p,
             doing,
             &only(vec![Condition::AssigneeIs(UserId::new(8).expect("user"))]),
-            None,
+            0,
             50,
         )
         .await
         .expect("page");
     assert_eq!(
-        page.items
-            .iter()
-            .map(|(_, w)| w.id.get())
-            .collect::<Vec<_>>(),
+        page.iter().map(|(_, w)| w.id.get()).collect::<Vec<_>>(),
         [two]
     );
 
@@ -575,11 +528,10 @@ async fn fr_kbn_043_a_column_renumbered_for_a_card_moved_to_an_end() {
         .expect("append");
     let order = async || -> Vec<(u32, u32)> {
         let page = cards
-            .page_after(None, &f.p, open, &WorkItemQuery::default(), None, 50)
+            .page(None, &f.p, open, &WorkItemQuery::default(), 0, 50)
             .await
             .expect("page");
-        page.items
-            .iter()
+        page.iter()
             .map(|(c, w)| (w.id.get(), c.position()))
             .collect()
     };

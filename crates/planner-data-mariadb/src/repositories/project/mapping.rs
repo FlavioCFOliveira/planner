@@ -8,7 +8,7 @@
 use std::error::Error;
 
 use planner_data::error::DataError;
-use planner_data::page::{LockMode, Page, PageRequest};
+use planner_data::page::{LockMode, Page};
 use planner_domain::time::{UtcDate, UtcDateTime, UtcDateTimeMs};
 use sqlx::types::time::{Date, PrimitiveDateTime};
 
@@ -81,28 +81,18 @@ pub(super) const fn lock_clause(mode: LockMode) -> &'static str {
     }
 }
 
-/// `page` with its cursor converted by `key`.
-pub(super) fn page_request<I, K>(page: &PageRequest<I>, key: impl Fn(&I) -> K) -> PageRequest<K> {
-    PageRequest {
-        after: page.after.as_ref().map(key),
-        limit: page.limit,
-        order: page.order,
-    }
-}
-
-/// `page` with its items converted by `entity` and its cursor by `id`.
-pub(super) fn page<R, K, E, I>(
-    page: Page<R, K>,
+/// `page` with its items converted by `entity`, the total unchanged.
+pub(super) fn page<R, E>(
+    page: Page<R>,
     entity: impl Fn(R) -> Result<E, DataError>,
-    id: impl Fn(K) -> Result<I, DataError>,
-) -> Result<Page<E, I>, DataError> {
+) -> Result<Page<E>, DataError> {
     Ok(Page {
         items: page
             .items
             .into_iter()
             .map(entity)
             .collect::<Result<_, _>>()?,
-        next: page.next.map(id).transpose()?,
+        total: page.total,
     })
 }
 

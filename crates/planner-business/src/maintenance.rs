@@ -47,7 +47,6 @@ use crate::internal::plumbing::central::projects;
 use crate::internal::refusal::{from_op, internal};
 use crate::internal::repositories::ICentralRepositories;
 use crate::internal::tx_runner::{TxRunner, map_data_error};
-use crate::internal::unit::all_pages;
 
 /// The `tracing` target of the migration log (operations.md, Migration log).
 pub const MIGRATION_LOG: &str = "planner::migration";
@@ -851,12 +850,9 @@ where
     async fn projects_in(&self, state: ProjectState) -> Result<Vec<Project>, BusinessError> {
         let repository = self.central.projects();
         let filter = ProjectFilter { state: Some(state) };
-        all_pages(|request| {
-            let filter = &filter;
-            async move { projects::list::<B, R::Projects>(repository, None, filter, &request).await }
-        })
-        .await
-        .map_err(from_op)
+        projects::list_all::<B, R::Projects>(repository, None, &filter)
+            .await
+            .map_err(from_op)
     }
 
     /// Step 4: every project left in `provisioning` is rolled back and every project left in

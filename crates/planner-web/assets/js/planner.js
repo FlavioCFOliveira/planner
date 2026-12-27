@@ -95,7 +95,10 @@
  });
  d.addEventListener("htmx:before:request", function (e) {
   var c = e.detail && e.detail.ctx, m = c && c.request && c.request.method;
-  if (m && m.toUpperCase() !== "GET") clear(formOf(c.sourceElement));
+  if (!m || m.toUpperCase() === "GET") return;
+  clear(formOf(c.sourceElement));
+  // a write of the drawer can change the columns that hold its Work Item
+  if (act && panel().contains(c.sourceElement)) unsure(act.dataset.wiid);
  });
  function edited(e) {
   var c = e.target, k = marks.get(c);
@@ -172,6 +175,51 @@
   if (h) h.hidden = !o;
   c.classList.toggle("is-wip-exceeded", o);
  }
+ // Offset of a column load (architecture.md, Board page; FR-KBN-050, FR-PLT-033): the cards of a
+ // list change after its pager item was rendered, so the offset sent is the number of cards the
+ // server is known to have at the top of the column. A card marked data-unsure is not counted:
+ // the page cannot know that the server still has it at that place. Too low an offset only
+ // repeats cards, which merge() drops; too high a one would skip some
+ function unsure(w) {
+  d.querySelectorAll(CARD + '[data-wiid="' + CSS.escape(w) + '"]').forEach(function (c) { c.setAttribute("data-unsure", ""); });
+ }
+ function pagerOf(s) { return s && s.closest ? s.closest(".board-cards > .pager") : null; }
+ function counted(l) {
+  return [].filter.call(l.children, function (c) {
+   return c.matches("[data-wiid]:not([data-unsure], .sortable-fallback)") && !(drag && drag.item === c);
+  }).length;
+ }
+ // Leaves out of the loaded fragment r the cards that the list l already holds, which the server
+ // thereby confirms. A load that neither adds nor confirms a card marks its new pager item
+ // data-static: that one keeps the offset the server gave, so a column always advances
+ function merge(l, r) {
+  var has = new Map(), news = false, i = drag && drag.item, p;
+  [].forEach.call(l.children, function (c) {
+   if (c !== i && c.matches("[data-wiid]:not(.sortable-fallback)")) has.set(c.dataset.wiid, c);
+  });
+  // a card held in a drag belongs to the list it came from until it is dropped
+  if (i && drag.from === l) has.set(i.dataset.wiid, i);
+  [].slice.call(r.children).forEach(function (n) {
+   var c;
+   if (!n.matches("[data-wiid]")) return;
+   c = has.get(n.dataset.wiid);
+   if (!c) { news = true; return; }
+   n.remove();
+   if (c.hasAttribute("data-unsure")) { c.removeAttribute("data-unsure"); news = true; }
+  });
+  p = r.querySelector(".pager");
+  if (!news && p) p.setAttribute("data-static", "");
+ }
+ d.addEventListener("htmx:config:request", function (e) {
+  var c = e.detail && e.detail.ctx, p = pagerOf(c && c.sourceElement);
+  if (p && !p.hasAttribute("data-static")) c.request.body.set("offset", String(counted(p.parentElement)));
+ });
+ d.addEventListener("htmx:before:swap", function (e) {
+  var c = e.detail && e.detail.ctx, p = pagerOf(c && c.sourceElement), k;
+  if (!p || !c.response || c.response.status >= 400) return;
+  k = [].find.call(e.detail.tasks || [], function (i) { return i.type === "main"; });
+  if (k) merge(p.parentElement, k.fragment);
+ });
  function end(e) {
   var s = drag, f = e.from, t = e.to, b = new URLSearchParams(), u, m = "POST", w, l, i, had;
   if (dragDone() || !s) return; // FR-KBN-051: a drag cancelled by Esc sends nothing
@@ -195,6 +243,7 @@
    if (l[i + 1]) { b.append("anchor", l[i + 1].dataset.wiid); b.append("place", "before"); }
    else if (i > 0) { b.append("anchor", l[i - 1].dataset.wiid); b.append("place", "after"); }
    u = t.dataset.moveUrl;
+   unsure(w);
   }
   send(u, m, b).then(function (r) {
    if (r.status === 204) {
@@ -388,12 +437,17 @@
   b = p.querySelector("[data-panel-body]");
   if (b) b.replaceChildren();
  });
+ // The drawer stays while a dialog is shown (without aria-hidden, until the end of its fade): the
+ // Escape or the swipe that reaches the drawer from the dialog belongs to the dialog
+ d.addEventListener("hide.bs.offcanvas", function (e) {
+  if (e.target === panel() && d.querySelector(".modal:not([aria-hidden])")) e.preventDefault();
+ });
  // Bootstrap's own Escape handler listens on the drawer only: Esc anywhere closes it, unless a
- // drag is in progress, a dialog is open or another handler (a dropdown, the filter bar) took it
+ // drag is in progress, a dialog is open (above) or another handler (a dropdown, the filter bar)
+ // took it
  d.addEventListener("keydown", function (e) {
   var p = panel(), O = window.tabler && window.tabler.Offcanvas, i;
-  if (e.key !== "Escape" || e.defaultPrevented || drag || !p || !p.classList.contains("show") ||
-   d.querySelector(".modal.show")) return;
+  if (e.key !== "Escape" || e.defaultPrevented || drag || !p || !p.classList.contains("show")) return;
   i = O && O.getInstance(p);
   if (i) i.hide();
  });
@@ -700,25 +754,65 @@
  // response replaces its content, or the alert of a refusal takes over
  d.addEventListener("show.bs.modal", function (e) { own.delete(e.target); });
  d.addEventListener("hidden.bs.modal", function (e) {
-  var m = e.target;
+  var m = e.target, p, b;
   if (own.delete(m)) return;
   [].forEach.call(m.querySelectorAll("form"), function (f) { f.reset(); });
   [].forEach.call(m.querySelectorAll(".is-invalid"), unmark);
+  // A dialog of the drawer opened from a menu (the tags): Bootstrap returns the focus to the menu
+  // item, by then hidden, so the button of the menu takes it
+  p = panel();
+  b = p && p.contains(m) && p.querySelector('.dropdown-menu [data-bs-target="#' + CSS.escape(m.id) + '"]');
+  b = b && b.closest(".dropdown").querySelector('[data-bs-toggle="dropdown"]');
+  if (b) b.focus({ preventScroll: true });
  });
  // FR-PLT-014: an inline edit form (data-restore on its root) keeps the markup of the
  // read-only view it replaced, taken before the swap of the GET that opened it
- var stash = new WeakMap(), pend = null;
+ // cs: the swap replaces the comments section, asked for from inside it (a page link of the
+ // drawer, a creation, a deletion)
+ // ds: the section of the drawer that the confirmed operation of one of its dialogs replaces
+ var stash = new WeakMap(), pend = null, cs = false, ds = null;
  d.addEventListener("htmx:before:swap", function (e) {
   var c = e.detail && e.detail.ctx, s = c && c.response && c.response.status, k, t, src;
-  pend = null;
+  pend = null; cs = false; ds = null;
   if (!s || s >= 400) return;
   src = c.sourceElement;
   hide(modalOf(src)); // a confirm dialog closes as the response replaces its content
   k = [].find.call(e.detail.tasks || [], function (i) { return i.type === "main"; });
   t = k && (typeof k.target === "string" ? d.querySelector(k.target) : k.target);
+  cs = !!t && t.id === "comments" && src !== t;
+  if (t && modalOf(src) && panel() && panel().contains(src))
+   ds = [".wi-summary", ".wi-tags"].find(function (q) { return t.matches(q); }) || null;
   if (t && k.swapSpec && k.swapSpec.style === "outerHTML" && c.request &&
    String(c.request.method).toUpperCase() === "GET")
    pend = { h: t.outerHTML, g: src && src.getAttribute && src.getAttribute("hx-get") };
+ });
+ // The new comments section: the page links of the children follow the page of the comments that
+ // the address now states (HX-Replace-Url, FR-PLT-030), and a focus lost with the old section
+ // goes to the current page link, else to "New comment", else to the section
+ d.addEventListener("htmx:after:swap", function () {
+  var x = d.getElementById("comments"), a = d.activeElement, p, t;
+  if (!cs || !x) return;
+  cs = false;
+  p = new URLSearchParams(location.search).get("comments_page");
+  d.querySelectorAll("#children .page-link[href]").forEach(function (l) {
+   var u = new URL(l.href);
+   if (p) u.searchParams.set("comments_page", p); else u.searchParams.delete("comments_page");
+   l.setAttribute("href", u.pathname + u.search + u.hash);
+  });
+  if (a && a !== d.body) return;
+  t = x.querySelector('.page-link[aria-current="page"]') || x.querySelector(".card-actions button");
+  if (!t) { t = x; t.tabIndex = -1; }
+  t.focus({ preventScroll: true });
+  t.scrollIntoView({ block: "nearest", inline: "nearest" });
+ });
+ // A focus lost with the dialog and the section of the drawer it was in goes to the first control
+ // of the new section, else (a deleted Work Item) to the close button of the drawer
+ d.addEventListener("htmx:after:swap", function () {
+  var p = panel(), a = d.activeElement, t;
+  if (!ds || !p) return;
+  t = p.querySelector(ds + " .card-actions button") || p.querySelector('[data-bs-dismiss="offcanvas"]');
+  ds = null;
+  if (t && (!a || a === d.body)) t.focus({ preventScroll: true });
  });
  d.addEventListener("htmx:after:settle", function (e) {
   var r = e.target;

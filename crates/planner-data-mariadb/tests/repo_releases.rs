@@ -12,7 +12,7 @@ use planner_data::capabilities::{
 };
 use planner_data::error::ForeignKeyKind;
 use planner_data::page::{LockMode, Order, PageRequest};
-use planner_data::repositories::{IReleaseRepository, ReleaseFilter};
+use planner_data::repositories::ReleaseFilter;
 use planner_data_mariadb::repositories::project::ReleaseRepository;
 use planner_data_mariadb::validation::{RULE_DATE_RANGE, RULE_LIMIT};
 use planner_domain::entities::{NewRelease, Release};
@@ -37,9 +37,9 @@ fn ids(releases: &[Release]) -> Vec<ReleaseId> {
     releases.iter().map(|r| r.id).collect()
 }
 
-fn page(after: Option<ReleaseId>, limit: u16, order: Order) -> PageRequest<ReleaseId> {
+fn page(offset: u64, limit: u16, order: Order) -> PageRequest {
     PageRequest {
-        after,
+        offset,
         limit,
         order,
     }
@@ -111,21 +111,24 @@ async fn read_create_update_delete_and_list_all() {
 
     // list_all and pages.
     assert_eq!(
-        ids(&repo.list_all(None, &p).await.expect("all")),
+        ids(&repo
+            .list_all(None, &p, &ReleaseFilter {})
+            .await
+            .expect("all")),
         [r1, r2, r3]
     );
     let first = repo
-        .list(None, &p, &ReleaseFilter {}, &page(None, 2, Order::Desc))
+        .list(None, &p, &ReleaseFilter {}, &page(0, 2, Order::Desc))
         .await
         .expect("page");
-    assert_eq!((ids(&first.items), first.next), (vec![r3, r2], Some(r2)));
+    assert_eq!((ids(&first.items), first.total), (vec![r3, r2], 3));
     let rest = repo
-        .list(None, &p, &ReleaseFilter {}, &page(Some(r2), 2, Order::Desc))
+        .list(None, &p, &ReleaseFilter {}, &page(2, 2, Order::Desc))
         .await
         .expect("page");
-    assert_eq!((ids(&rest.items), rest.next), (vec![r1], None));
+    assert_eq!((ids(&rest.items), rest.total), (vec![r1], 3));
     assert_invalid(
-        repo.list(None, &p, &ReleaseFilter {}, &page(None, 0, Order::Asc))
+        repo.list(None, &p, &ReleaseFilter {}, &page(0, 0, Order::Asc))
             .await,
         "releases",
         "limit",
@@ -177,11 +180,20 @@ async fn transactions_locking_reads_and_column_rules() {
         [r1, r2]
     );
     assert_eq!(
-        ids(&repo.list_all(Some(&mut tx), &p).await.expect("all")),
+        ids(&repo
+            .list_all(Some(&mut tx), &p, &ReleaseFilter {})
+            .await
+            .expect("all")),
         [r1, r2]
     );
     env.rollback(tx).await;
-    assert_eq!(ids(&repo.list_all(None, &p).await.expect("all")), [r1]);
+    assert_eq!(
+        ids(&repo
+            .list_all(None, &p, &ReleaseFilter {})
+            .await
+            .expect("all")),
+        [r1]
+    );
 
     // DATE range: boundaries accepted, year 999 refused before any statement.
     repo.create(None, &p, &new_release("low", Some(date(1000, 1, 1))))

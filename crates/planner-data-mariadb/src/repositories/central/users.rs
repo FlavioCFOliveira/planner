@@ -112,11 +112,23 @@ impl IReadRepository<MariaDb> for UserRepository {
         tx: Option<&mut Tx<'_>>,
         _scope: &CentralScope,
         _filter: &UserFilter,
-        page: &PageRequest<UserId>,
-    ) -> Result<Page<User, UserId>, DataError> {
-        let request = mapping::request(page, |id| key(*id));
-        let rows = base::list(tx, &self.pool, &base::Filter, &request).await?;
-        mapping::page(rows, entity, |k| user_id(k.id))
+        page: &PageRequest,
+    ) -> Result<Page<User>, DataError> {
+        let rows = base::list(tx, &self.pool, &base::Filter, page).await?;
+        mapping::page(rows, entity)
+    }
+
+    async fn list_all(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        _scope: &CentralScope,
+        _filter: &UserFilter,
+    ) -> Result<Vec<User>, DataError> {
+        base::list_all(tx, &self.pool, &base::Filter)
+            .await?
+            .into_iter()
+            .map(entity)
+            .collect()
     }
 
     async fn get_locked(

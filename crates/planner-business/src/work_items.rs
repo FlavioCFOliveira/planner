@@ -43,7 +43,7 @@ use crate::internal::refusal::{
 };
 use crate::internal::repositories::{ICentralRepositories, IProjectRepositories};
 use crate::internal::tx_runner::OpError;
-use crate::internal::unit::{ProjectDeps, all_pages, check_write, result_page, write_audit};
+use crate::internal::unit::{ProjectDeps, check_write, result_page, write_audit};
 
 /// The `WorkItems` unit (LA2 naming: `IWorkItemService` / `WorkItemService`), over the data
 /// source `D`, the clock `C`, the central repositories `R` and the project repositories `P`
@@ -566,19 +566,12 @@ where
         let filter = BlockingFilter {
             involving: Some(item.id),
         };
-        let links = all_pages(|request| {
-            let filter = &filter;
-            async move {
-                blockings::list::<B, P::Blockings>(
-                    repositories.blockings(),
-                    None,
-                    project,
-                    filter,
-                    &request,
-                )
-                .await
-            }
-        })
+        let links = blockings::list_all::<B, P::Blockings>(
+            repositories.blockings(),
+            None,
+            project,
+            &filter,
+        )
         .await
         .map_err(from_op)?;
         let blocked_by = links
@@ -617,7 +610,7 @@ where
         project: &str,
         input: &WorkItemListInput,
     ) -> Result<WorkItemListView, BusinessError> {
-        let request = page_request(&input.page, |after| WorkItemId::new(after).ok())?;
+        let request = page_request(&input.page)?;
         let grant = self.deps.check_read(caller, project, Need::Read).await?;
         let parsed = filter::parse(&input.filter, FilterView::List, FilterMode::Request)?;
         let central = &*self.deps.central;
@@ -644,7 +637,7 @@ where
         .await
         .map_err(from_op)?;
         Ok(WorkItemListView {
-            page: result_page(page, |item| WorkItemView {
+            page: result_page(page, &request, |item| WorkItemView {
                 assignee: assignee::lookup(&refs, item.assignee()),
                 item,
             }),

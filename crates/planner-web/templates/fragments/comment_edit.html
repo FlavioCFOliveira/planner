@@ -1,5 +1,5 @@
 <li class="list-group-item comment" id="comment-{{ comment.id.get() }}" data-restore>
-<form novalidate class="comment-form" hx-patch="/projects/{{ project.name.as_str() }}/comments/{{ comment.id.get() }}" hx-target="closest li" hx-swap="outerHTML">
+<form novalidate class="comment-form" hx-patch="{{ crate::templates::comments::comment_url(project.name, comment.id, "", at) }}" hx-target="closest li" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 <div class="mb-2 comment-meta"><span class="badge bg-blue-lt">{{ comment.kind().as_db_str() }}</span></div>
 <div class="mb-3">

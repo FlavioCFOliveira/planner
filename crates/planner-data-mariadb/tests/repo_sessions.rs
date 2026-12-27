@@ -36,9 +36,9 @@ fn keys(sessions: &[Session]) -> Vec<SessionIdHash> {
     sessions.iter().map(|s| *s.id_hash()).collect()
 }
 
-fn page(after: Option<SessionIdHash>, limit: u16, order: Order) -> PageRequest<SessionIdHash> {
+fn page(offset: u64, limit: u16, order: Order) -> PageRequest {
     PageRequest {
-        after,
+        offset,
         limit,
         order,
     }
@@ -154,36 +154,26 @@ async fn read_create_update_delete_and_specific_methods() {
 
     // Pages on the BINARY(32) key, filter by user.
     let first = repo
-        .list(
-            None,
-            &S,
-            &SessionFilter::default(),
-            &page(None, 2, Order::Asc),
-        )
+        .list(None, &S, &SessionFilter::default(), &page(0, 2, Order::Asc))
         .await
         .expect("page");
     assert_eq!(
-        (keys(&first.items), first.next),
-        (vec![hash(1), hash(2)], Some(hash(2)))
+        (keys(&first.items), first.total),
+        (vec![hash(1), hash(2)], 3)
     );
     let desc = repo
         .list(
             None,
             &S,
             &SessionFilter { user: Some(u1) },
-            &page(Some(hash(3)), 2, Order::Desc),
+            &page(1, 2, Order::Desc),
         )
         .await
         .expect("page");
-    assert_eq!((keys(&desc.items), desc.next), (vec![hash(1)], None));
+    assert_eq!((keys(&desc.items), desc.total), (vec![hash(1)], 2));
     assert_invalid(
-        repo.list(
-            None,
-            &S,
-            &SessionFilter::default(),
-            &page(None, 0, Order::Asc),
-        )
-        .await,
+        repo.list(None, &S, &SessionFilter::default(), &page(0, 0, Order::Asc))
+            .await,
         "sessions",
         "limit",
         RULE_LIMIT,
@@ -252,7 +242,7 @@ async fn delete_expired_and_transactions() {
             None,
             &S,
             &SessionFilter::default(),
-            &page(None, 10, Order::Asc)
+            &page(0, 10, Order::Asc)
         )
         .await
         .expect("list")
@@ -380,7 +370,7 @@ async fn mediumint_user_ids_above_255_round_trip() {
             None,
             &S,
             &SessionFilter { user: Some(u) },
-            &page(None, 5, Order::Asc),
+            &page(0, 5, Order::Asc),
         )
         .await
         .expect("list");

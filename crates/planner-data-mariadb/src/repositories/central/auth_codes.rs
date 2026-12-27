@@ -128,11 +128,23 @@ impl IReadRepository<MariaDb> for AuthCodeRepository {
         tx: Option<&mut Tx<'_>>,
         _scope: &CentralScope,
         filter: &AuthCodeFilter,
-        page: &PageRequest<CredentialHash>,
-    ) -> Result<Page<AuthCode, CredentialHash>, DataError> {
-        let request = mapping::request(page, key);
-        let rows = base::list(tx, &self.pool, &self::filter(filter), &request).await?;
-        mapping::page(rows, |row| entity(&row), |k| code_hash(&k.code_hash))
+        page: &PageRequest,
+    ) -> Result<Page<AuthCode>, DataError> {
+        let rows = base::list(tx, &self.pool, &self::filter(filter), page).await?;
+        mapping::page(rows, |row| entity(&row))
+    }
+
+    async fn list_all(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        _scope: &CentralScope,
+        filter: &AuthCodeFilter,
+    ) -> Result<Vec<AuthCode>, DataError> {
+        base::list_all(tx, &self.pool, &self::filter(filter))
+            .await?
+            .iter()
+            .map(entity)
+            .collect()
     }
 
     async fn get_locked(

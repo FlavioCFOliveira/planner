@@ -2,7 +2,7 @@
 source: crates/planner-web/tests/templates.rs
 expression: "html::normalise(&out)"
 ---
-<form novalidate class="card mb-3 sprint-form" hx-post="/projects/demo/sprints" hx-target="#sprint-rows" hx-swap="afterbegin">
+<form novalidate class="card mb-3 sprint-form" hx-post="/projects/demo/sprints" hx-swap="none">
 <div class="card-header">
 <h2 class="card-title">New Sprint</h2>
 </div><input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">

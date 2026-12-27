@@ -126,11 +126,23 @@ impl IReadRepository<MariaDb> for TagRepository {
         tx: Option<&mut Tx<'_>>,
         scope: &ProjectName,
         _filter: &TagFilter,
-        page: &PageRequest<TagId>,
-    ) -> Result<Page<Tag, TagId>, DataError> {
-        let page = mapping::page_request(page, |id| key(*id));
-        let rows = base::list(tx, &self.pool, scope, &base::Filter, &page).await?;
-        mapping::page(rows, |row| entity(&row), |k| Ok(TagId::new(k.id)))
+        page: &PageRequest,
+    ) -> Result<Page<Tag>, DataError> {
+        let rows = base::list(tx, &self.pool, scope, &base::Filter, page).await?;
+        mapping::page(rows, |row| entity(&row))
+    }
+
+    async fn list_all(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        scope: &ProjectName,
+        _filter: &TagFilter,
+    ) -> Result<Vec<Tag>, DataError> {
+        base::list_all(tx, &self.pool, scope, &base::Filter)
+            .await?
+            .iter()
+            .map(entity)
+            .collect()
     }
 
     async fn get_locked(

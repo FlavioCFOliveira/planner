@@ -8,10 +8,11 @@
 use askama::Template;
 use planner_business_contracts::dto::{ProjectContext, ReleaseView, ResultPage, SprintView};
 use planner_domain::entities::{Release, Sprint};
-use planner_domain::ids::{ReleaseId, SprintId};
 
 use super::filters;
 use super::layout::PageCaller;
+use super::pagination::{ListAddress, ListAt, PageBlock};
+use super::urls::{ProjectUrl, project_url};
 
 /// `sprints.html`: the Sprints of `/projects/{p}/sprints`; "New Sprint" loading
 /// `…/sprints/new` when `can_write` (FR-SPR-002, FR-SPR-003).
@@ -22,21 +23,23 @@ pub struct SprintsPage<'a> {
     pub caller: &'a PageCaller,
     /// The project and the caller's rights on it.
     pub project: &'a ProjectContext,
-    /// The first page of Sprints.
-    pub page: &'a ResultPage<SprintView, SprintId>,
+    /// The page shown of Sprints.
+    pub page: &'a ResultPage<SprintView>,
+    /// The page shown and its order.
+    pub at: ListAt,
 }
 
-/// `fragments/sprint_rows.html`: the rows of a following page of Sprints, with the pager row
-/// (web-api.md W7 Pages); `sprints.html` includes it for the first page.
-#[derive(Debug, Template)]
-#[template(path = "fragments/sprint_rows.html")]
-pub struct SprintRows<'a> {
-    /// The project and the caller's rights on it.
-    pub project: &'a ProjectContext,
-    /// A page of Sprints.
-    pub page: &'a ResultPage<SprintView, SprintId>,
-    /// The session's synchronizer token.
-    pub csrf_token: &'a str,
+impl SprintsPage<'_> {
+    /// The pagination block of the list (FR-PLT-027).
+    #[must_use]
+    pub const fn block(&self) -> PageBlock<ListAddress<ProjectUrl<'_>, &'static str>> {
+        PageBlock::list(
+            project_url(&self.project.name, "/sprints"),
+            "",
+            self.at,
+            self.page.total,
+        )
+    }
 }
 
 /// `sprint.html`: the Sprint page of `/projects/{p}/sprints/{id}` (FR-SPR-021…023).
@@ -52,7 +55,7 @@ pub struct SprintPage<'a> {
 }
 
 /// `fragments/sprint.html`: one Sprint row (name, state literal, `startdt`, `enddt`, goal), the
-/// response to `POST …/sprints`, `PATCH`, `activate` and `close`; edit when `can_edit`, delete
+/// response to `PATCH`, `activate` and `close`; edit when `can_edit`, delete
 /// when `can_delete`, activate when `can_activate`, close when `can_close` (LA29;
 /// FR-SPR-007…009, FR-SPR-022, FR-SPR-023).
 #[derive(Debug, Template)]
@@ -89,21 +92,23 @@ pub struct ReleasesPage<'a> {
     pub caller: &'a PageCaller,
     /// The project and the caller's rights on it.
     pub project: &'a ProjectContext,
-    /// The first page of Releases.
-    pub page: &'a ResultPage<ReleaseView, ReleaseId>,
+    /// The page shown of Releases.
+    pub page: &'a ResultPage<ReleaseView>,
+    /// The page shown and its order.
+    pub at: ListAt,
 }
 
-/// `fragments/release_rows.html`: the rows of a following page of Releases, with the pager row
-/// (web-api.md W7 Pages); `releases.html` includes it for the first page.
-#[derive(Debug, Template)]
-#[template(path = "fragments/release_rows.html")]
-pub struct ReleaseRows<'a> {
-    /// The project and the caller's rights on it.
-    pub project: &'a ProjectContext,
-    /// A page of Releases.
-    pub page: &'a ResultPage<ReleaseView, ReleaseId>,
-    /// The session's synchronizer token.
-    pub csrf_token: &'a str,
+impl ReleasesPage<'_> {
+    /// The pagination block of the list (FR-PLT-027).
+    #[must_use]
+    pub const fn block(&self) -> PageBlock<ListAddress<ProjectUrl<'_>, &'static str>> {
+        PageBlock::list(
+            project_url(&self.project.name, "/releases"),
+            "",
+            self.at,
+            self.page.total,
+        )
+    }
 }
 
 /// `release.html`: the Release page of `/projects/{p}/releases/{id}` (FR-REL-016).
@@ -119,7 +124,7 @@ pub struct ReleasePage<'a> {
 }
 
 /// `fragments/release.html`: one Release row (name, desc, `plandt`, `releaseddt`), the response
-/// to `POST …/releases`, `PATCH` and `release`; edit when `can_edit`, delete when `can_delete`,
+/// to `PATCH` and `release`; edit when `can_edit`, delete when `can_delete`,
 /// the release action form (`releaseddt`) when `can_release` (LA29; FR-REL-004, FR-REL-005,
 /// FR-REL-013, FR-REL-019, FR-REL-020).
 #[derive(Debug, Template)]
@@ -149,12 +154,10 @@ pub struct ReleaseForm<'a> {
 
 crate::render_size!(
     SprintsPage<'_>,
-    SprintRows<'_>,
     SprintPage<'_>,
     SprintFragment<'_>,
     SprintForm<'_>,
     ReleasesPage<'_>,
-    ReleaseRows<'_>,
     ReleasePage<'_>,
     ReleaseFragment<'_>,
     ReleaseForm<'_>,

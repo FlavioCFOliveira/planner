@@ -3,7 +3,7 @@
 //!
 //! Ids only, no text but the search pattern, no special value left unresolved: `Me` and
 //! `Current` never reach this type. One hand-written builder of the MariaDB data layer renders
-//! it into the conditions of `IWorkItemRepository::list_view`, `IBoardCardRepository::page_after`
+//! it into the conditions of `IWorkItemRepository::list_view`, `IBoardCardRepository::page`
 //! and `IBoardCardRepository::count_by_column`. It is not a generated `Filter` (R2, CG8): its
 //! lists and repeated `EXISTS` vary in length.
 

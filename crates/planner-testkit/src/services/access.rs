@@ -7,7 +7,6 @@ use planner_business_contracts::dto::{
 };
 use planner_business_contracts::error::BusinessError;
 use planner_business_contracts::services::access::IAccessService;
-use planner_domain::ids::ProjectRoleId;
 
 use super::fake_service;
 
@@ -17,8 +16,8 @@ fake_service! {
         fn list_members(
             caller: &Caller => Caller,
             project: &str => String,
-            page: &PageInput<u32> => PageInput<u32>,
-        ) -> ResultPage<ProjectMember, ProjectRoleId>;
+            page: &PageInput => PageInput,
+        ) -> ResultPage<ProjectMember>;
         fn add_member(
             caller: &Caller => Caller,
             project: &str => String,

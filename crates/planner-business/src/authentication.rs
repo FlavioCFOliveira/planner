@@ -1000,11 +1000,11 @@ where
     async fn list_tokens(
         &self,
         caller: &Caller,
-        page: &PageInput<u32>,
-    ) -> Result<ResultPage<TokenView, TokenId>, BusinessError> {
+        page: &PageInput,
+    ) -> Result<ResultPage<TokenView>, BusinessError> {
         require_session(caller)?;
         actor::active_user::<B, R::Users>(self.central.users(), caller).await?;
-        let request = page_request(page, |after| TokenId::new(after).ok())?;
+        let request = page_request(page)?;
         let page = calls::active_tokens_of_user::<B, R::Tokens>(
             self.central.tokens(),
             caller.user(),
@@ -1015,7 +1015,9 @@ where
         .map_err(from_op)?;
         Ok(ResultPage {
             items: page.items.iter().map(|t| token_view(t, true)).collect(),
-            next: page.next,
+            total: page.total,
+            limit: request.limit,
+            offset: request.offset,
         })
     }
 

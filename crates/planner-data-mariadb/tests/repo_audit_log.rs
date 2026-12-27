@@ -74,9 +74,9 @@ fn ids(entries: &[AuditEntry<PlatformAuditEntity>]) -> Vec<AuditEntryId> {
     entries.iter().map(|e| e.id).collect()
 }
 
-fn page(after: Option<AuditEntryId>, limit: u16, order: Order) -> PageRequest<AuditEntryId> {
+fn page(offset: u64, limit: u16, order: Order) -> PageRequest {
     PageRequest {
-        after,
+        offset,
         limit,
         order,
     }
@@ -154,26 +154,20 @@ async fn create_create_many_read_and_pages() {
     // Pages.
     let filter = CentralAuditLogFilter {};
     let asc = repo
-        .list(None, &S, &filter, &page(Some(id(1)), 2, Order::Asc))
+        .list(None, &S, &filter, &page(1, 2, Order::Asc))
         .await
         .expect("page");
-    assert_eq!(
-        (ids(&asc.items), asc.next),
-        (vec![id(2), id(3)], Some(id(3)))
-    );
+    assert_eq!((ids(&asc.items), asc.total), (vec![id(2), id(3)], 4));
     let desc = repo
-        .list(None, &S, &filter, &page(None, 2, Order::Desc))
+        .list(None, &S, &filter, &page(0, 2, Order::Desc))
         .await
         .expect("page");
-    assert_eq!(
-        (ids(&desc.items), desc.next),
-        (vec![id(4), id(3)], Some(id(3)))
-    );
+    assert_eq!((ids(&desc.items), desc.total), (vec![id(4), id(3)], 4));
     let last = repo
-        .list(None, &S, &filter, &page(Some(id(2)), 2, Order::Desc))
+        .list(None, &S, &filter, &page(3, 2, Order::Desc))
         .await
         .expect("page");
-    assert_eq!((ids(&last.items), last.next), (vec![id(1)], None));
+    assert_eq!((ids(&last.items), last.total), (vec![id(1)], 4));
 
     // Locking reads.
     let mut tx = env.begin().await;
@@ -286,19 +280,7 @@ async fn column_rules_are_checked_before_any_statement() {
             RULE_RANGE,
         );
         assert_invalid(
-            r.list(
-                None,
-                &S,
-                &filter,
-                &page(Some(id(MEDIUMINT_MAX + 1)), 5, Order::Asc),
-            )
-            .await,
-            "audit_log",
-            "id",
-            RULE_RANGE,
-        );
-        assert_invalid(
-            r.list(None, &S, &filter, &page(None, 0, Order::Asc)).await,
+            r.list(None, &S, &filter, &page(0, 0, Order::Asc)).await,
             "audit_log",
             "limit",
             RULE_LIMIT,
@@ -315,7 +297,7 @@ async fn column_rules_are_checked_before_any_statement() {
     env.rollback(tx).await;
     assert_eq!(
         ids(&repo
-            .list(None, &S, &filter, &page(None, 10, Order::Asc))
+            .list(None, &S, &filter, &page(0, 10, Order::Asc))
             .await
             .expect("list")
             .items),

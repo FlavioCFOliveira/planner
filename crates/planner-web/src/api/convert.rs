@@ -13,48 +13,19 @@ use planner_business_contracts::dto::{
 };
 use planner_domain::entities::{AuditChange, AuditValue, ChangeDetail, Tag, WorkItem};
 use planner_domain::enums::ProjectAuditEntity;
-use planner_domain::ids::{
-    AuditEntryId, BoardId, CommentId, ProjectId, ProjectRoleId, ReleaseId, SprintId, TagId,
-    WorkItemId,
-};
+use planner_domain::ids::{ReleaseId, SprintId};
 use planner_domain::time::{UtcDate, UtcDateTime, UtcDateTimeMs};
 use planner_domain::values::WipLimit;
 
-/// An id that is the key of a keyset list: its value as the `next` cursor (web-api.md W3).
-pub trait PageCursor: Copy {
-    /// The id as a JSON number.
-    fn cursor(self) -> u32;
-}
-
-macro_rules! page_cursor {
-    ($($id:ty),+ $(,)?) => {
-        $(impl PageCursor for $id {
-            fn cursor(self) -> u32 {
-                u32::from(self.get())
-            }
-        })+
-    };
-}
-
-page_cursor!(
-    ProjectId,
-    ProjectRoleId,
-    WorkItemId,
-    CommentId,
-    TagId,
-    SprintId,
-    ReleaseId,
-    BoardId,
-    AuditEntryId,
-);
-
-/// `{"items", "next"}` of a service page, each item mapped with `item` (web-api.md
-/// Pagination).
+/// `{"items", "total", "limit", "offset"}` of a service page, each item mapped with `item`
+/// (web-api.md Pagination; FR-PLT-025).
 #[must_use]
-pub fn page<T, K: PageCursor, U>(page: ResultPage<T, K>, item: impl FnMut(T) -> U) -> Page<U> {
+pub fn page<T, U>(page: ResultPage<T>, item: impl FnMut(T) -> U) -> Page<U> {
     Page {
         items: page.items.into_iter().map(item).collect(),
-        next: page.next.map(PageCursor::cursor),
+        total: page.total,
+        limit: page.limit,
+        offset: page.offset,
     }
 }
 

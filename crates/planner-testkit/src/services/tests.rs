@@ -29,10 +29,10 @@ fn not_found() -> BusinessError {
     BusinessError::new(ErrorKind::NotFound, Code::NotFound, "Not found.")
 }
 
-fn page() -> PageInput<u16> {
+fn page() -> PageInput {
     PageInput {
-        after: Some(3),
-        limit: Some(20),
+        limit: Some("20".to_owned()),
+        offset: Some("40".to_owned()),
         order: Some("desc".to_owned()),
     }
 }

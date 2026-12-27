@@ -1,0 +1,26 @@
+{
+  "db_name": "MySQL",
+  "query": "SELECT CAST(COUNT(*) AS UNSIGNED) AS `total!: u64` FROM `planner`.`sessions` AS t WHERE (? IS NULL OR t.`user_id` = ?)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "total!: u64",
+        "type_info": {
+          "type": "LongLong",
+          "flags": "NOT_NULL | UNSIGNED | BINARY",
+          "collation": 63,
+          "max_size": 20
+        },
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "902211e0eab6d8cd31e075a1b215631cb93fe82ec7da71625aa34925deb80316"
+}

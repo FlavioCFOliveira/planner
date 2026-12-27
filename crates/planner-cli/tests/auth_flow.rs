@@ -3,13 +3,18 @@
 //! the authentication hints (cli.md, Login, Credential storage and refresh; rmp #203), and the
 //! wire format of the commands added for the agent runs' findings F1–F8 (rmp #208).
 //!
-//! Linux only (FR-CLI-007): `XDG_CONFIG_HOME` isolates the configuration and a fake `xdg-open`
-//! script records the browser URL.
-#![cfg(target_os = "linux")]
+//! Linux and macOS: `XDG_CONFIG_HOME` (macOS: `HOME`) isolates the configuration. On Linux a
+//! fake `xdg-open` script records the browser URL; on macOS, where the CLI opens no browser
+//! (cli.md, Browser opening: future scope), the URL is built from the port of the CLI's loopback
+//! listener (`support/loopback.rs`).
+#![cfg(any(target_os = "linux", target_os = "macos"))]
 #![allow(
     clippy::too_many_lines,
     reason = "each test is one end-to-end walk, read top to bottom"
 )]
+
+#[path = "support/loopback.rs"]
+mod loopback;
 
 use std::collections::{HashMap, VecDeque};
 use std::fs;
@@ -17,7 +22,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
-use std::process::{Command, Output, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -183,7 +188,29 @@ impl Sandbox {
     }
 
     fn config(&self) -> PathBuf {
-        self.root.join("config").join("planner").join("config.toml")
+        let dir = if cfg!(target_os = "macos") {
+            "Library/Application Support/planner"
+        } else {
+            "config/planner"
+        };
+        self.root.join(dir).join("config.toml")
+    }
+
+    /// The URL of the browser of the login `child`, whose `login_url` line is `event`: what the
+    /// fake `xdg-open` received.
+    #[cfg(target_os = "linux")]
+    fn browser_url(&self, _child: &Child, event: &Value) -> String {
+        assert_eq!(event["browser_opened"], true, "{event}");
+        fs::read_to_string(self.root.join("opened")).expect("the opener ran")
+    }
+
+    /// The URL of a browser on this device for the login `child`, whose `login_url` line is
+    /// `event`: the CLI opens none on macOS.
+    #[cfg(target_os = "macos")]
+    fn browser_url(&self, child: &Child, event: &Value) -> String {
+        assert_eq!(event["browser_opened"], false, "{event}");
+        assert!(!self.root.join("opened").exists(), "no opener is run");
+        loopback::browser_url(child.id(), event["url"].as_str().expect("url"))
     }
 
     fn command(&self, args: &[&str], env: &[(&str, &str)]) -> Command {
@@ -846,8 +873,7 @@ fn loopback_hand_back_with_a_browser() {
     let fake = Fake::start();
     let sandbox = Sandbox::new(fake.url());
     let (child, event, stderr) = start_login(&sandbox, &["auth", "login"], &[("DISPLAY", ":0")]);
-    assert_eq!(event["browser_opened"], true, "{event}");
-    let opened = fs::read_to_string(sandbox.root.join("opened")).expect("the opener ran");
+    let opened = sandbox.browser_url(&child, &event);
     let q = query(&opened);
     let redirect = Url::parse(&q["redirect_uri"]).expect("redirect");
     assert_eq!(redirect.host_str(), Some("127.0.0.1"));
@@ -880,8 +906,8 @@ fn loopback_hand_back_with_a_browser() {
     assert!(!form.contains_key("replaced_refresh_token"));
 
     // A second login sends the held refresh credential as replaced_refresh_token (FR-AUTH-048).
-    let (child, _event, stderr) = start_login(&sandbox, &["auth", "login"], &[("DISPLAY", ":0")]);
-    let q = query(&fs::read_to_string(sandbox.root.join("opened")).expect("opened"));
+    let (child, event, stderr) = start_login(&sandbox, &["auth", "login"], &[("DISPLAY", ":0")]);
+    let q = query(&sandbox.browser_url(&child, &event));
     let port = Url::parse(&q["redirect_uri"])
         .expect("redirect")
         .port()
@@ -895,8 +921,8 @@ fn loopback_hand_back_with_a_browser() {
 
     // A refused exchange: the browser is sent to outcome=failed, the problem is the token
     // endpoint's.
-    let (child, _event, stderr) = start_login(&sandbox, &["auth", "login"], &[("DISPLAY", ":0")]);
-    let q = query(&fs::read_to_string(sandbox.root.join("opened")).expect("opened"));
+    let (child, event, stderr) = start_login(&sandbox, &["auth", "login"], &[("DISPLAY", ":0")]);
+    let q = query(&sandbox.browser_url(&child, &event));
     let port = Url::parse(&q["redirect_uri"])
         .expect("redirect")
         .port()
@@ -917,8 +943,8 @@ fn loopback_hand_back_with_a_browser() {
     fake.take();
 
     // The user refuses on the consent page.
-    let (child, _event, stderr) = start_login(&sandbox, &["auth", "login"], &[("DISPLAY", ":0")]);
-    let q = query(&fs::read_to_string(sandbox.root.join("opened")).expect("opened"));
+    let (child, event, stderr) = start_login(&sandbox, &["auth", "login"], &[("DISPLAY", ":0")]);
+    let q = query(&sandbox.browser_url(&child, &event));
     let port = Url::parse(&q["redirect_uri"])
         .expect("redirect")
         .port()
@@ -1068,7 +1094,7 @@ fn f1_f8_commands_on_the_wire() {
         ("PLANNER_DEVICE_ID", SETUP_DEVICE),
     ];
 
-    let page = json!({"items": [], "next": null});
+    let page = json!({"items": [], "total": 0, "limit": 50, "offset": 0});
     fake.push(200, &page);
     let out = sandbox.run(
         &[
@@ -1094,8 +1120,7 @@ fn f1_f8_commands_on_the_wire() {
     assert_eq!(
         seen[0].target,
         // `--title` is sent as `search` (W21; cli.md Filter options).
-        "/api/v1/projects/p1/workitems?kind=task&kind=defect&state=closed&search=login+form\
-         &limit=50&order=asc"
+        "/api/v1/projects/p1/workitems?kind=task&kind=defect&state=closed&search=login+form"
     );
 
     let done = json!({"changed": [5], "unchanged": [4]});
@@ -1242,11 +1267,11 @@ fn fr_cli_014_015_tag_written_forms_are_resolved_from_the_listing() {
         ("PLANNER_DEVICE_ID", SETUP_DEVICE),
     ];
 
-    // One page holds the match: the listing stops there although `next` is not null.
+    // One page holds the match: the listing stops there although more follow.
     fake.push(
         200,
         &json!({"items": [tag(3, "bug", None), tag(12, "prioridade", Some("1-critica"))],
-                "next": 12}),
+                "total": 450, "limit": 200, "offset": 0}),
     );
     let detail = json!({"id": 5, "tags": []});
     fake.push(200, &detail);
@@ -1292,10 +1317,14 @@ fn fr_cli_014_015_tag_written_forms_are_resolved_from_the_listing() {
     assert_eq!(seen[0].target, "/api/v1/projects/p1/workitems/5/tags/12");
 
     // Two pages; ids and written forms mixed keep their order.
-    fake.push(200, &json!({"items": [tag(1, "bug", None)], "next": 200}));
     fake.push(
         200,
-        &json!({"items": [tag(9, "status", Some("doing"))], "next": null}),
+        &json!({"items": [tag(1, "bug", None)], "total": 201, "limit": 200, "offset": 0}),
+    );
+    fake.push(
+        200,
+        &json!({"items": [tag(9, "status", Some("doing"))], "total": 201, "limit": 200,
+                "offset": 200}),
     );
     let board = json!({"id": 2, "name": "Flow", "columns": []});
     fake.push(201, &board);
@@ -1327,15 +1356,19 @@ fn fr_cli_014_015_tag_written_forms_are_resolved_from_the_listing() {
     assert_eq!(seen[0].target, "/api/v1/projects/p1/tags?limit=200");
     assert_eq!(
         seen[1].target,
-        "/api/v1/projects/p1/tags?limit=200&after=200"
+        "/api/v1/projects/p1/tags?limit=200&offset=200"
     );
     assert_eq!(
         serde_json::from_str::<Value>(&seen[2].body).unwrap(),
         json!({"name": "Flow", "tags": [1, 4, 9]})
     );
 
-    // No match: local NOT_FOUND, exit 5, no status, the command not sent.
-    fake.push(200, &json!({"items": [tag(3, "bug", None)], "next": null}));
+    // No match: local NOT_FOUND, exit 5, no status, the command not sent. A total of exactly one
+    // page (`offset` + 200 ≥ `total`) ends the listing.
+    fake.push(
+        200,
+        &json!({"items": [tag(3, "bug", None)], "total": 200, "limit": 200, "offset": 0}),
+    );
     let out = sandbox.run(
         &[
             "wi",
@@ -1368,7 +1401,7 @@ fn fr_cli_014_015_tag_written_forms_are_resolved_from_the_listing() {
     fake.push(
         200,
         &json!({"items": [tag(4, "ht2prio", Some("low")), tag(5, "ht2prio", Some("high")),
-                          tag(6, "other", None)], "next": null}),
+                          tag(6, "other", None)], "total": 3, "limit": 200, "offset": 0}),
     );
     let out = sandbox.run(
         &["wi", "tag", "--project", "p1", "5", "--tag", "ht2prio"],

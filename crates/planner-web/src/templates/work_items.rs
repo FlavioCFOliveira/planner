@@ -3,8 +3,7 @@
 //! FR-WI-002…025, FR-CLS-007, FR-CLS-008, FR-TAG-005, FR-TAG-006; web-api.md W3, W7).
 //!
 //! The structs borrow the business outputs as the services return them (LA28). The row markup
-//! is the `wi_row` macro of `macros.html`, shared by the list page, the following-page fragment
-//! and the one-row fragment. Close and reopen render from `WorkItemDetail::can_close` /
+//! is the `wi_row` macro of `macros.html`, shared by the list page and the children table. Close and reopen render from `WorkItemDetail::can_close` /
 //! `can_reopen`; the other controls from `ProjectContext::can_write` (LA29).
 
 use std::fmt;
@@ -16,13 +15,16 @@ use planner_business_contracts::dto::{
 };
 use planner_domain::entities::{Tag, WorkItem};
 use planner_domain::enums::WorkItemKind;
-use planner_domain::ids::{CommentId, ReleaseId, SprintId, TagId, UserId, WorkItemId};
+use planner_domain::ids::{ReleaseId, SprintId, TagId, UserId, WorkItemId};
 use planner_domain::values::ProjectName;
 
+use super::comments::CommentsAt;
 use super::filter_bar::FilterBar;
 use super::filters;
 use super::layout::PageCaller;
-use crate::filter::QueryText;
+use super::pagination::{ListAddress, ListAt, PageAddress, PageBlock, write_pages};
+use super::urls::{ProjectUrl, project_url};
+use crate::filter::{Canonical, canonical};
 
 /// The eight Work Item kinds with their definitions (BR-WI-001…008, work-items.md Type
 /// definitions): the options and the static help of the create form (FR-WI-001).
@@ -60,36 +62,6 @@ pub const WORK_ITEM_KINDS: [(WorkItemKind, &str); 8] = [
         "A Work Item that blocks the progress of the team's work.",
     ),
 ];
-
-/// `/projects/{p}/workitems?<query>`: the list address under a canonical filter query, for the
-/// pager (W7 Pages; FR-VIEW-048); `after` is added by the pager.
-#[derive(Debug, Clone, Copy)]
-pub struct WorkItemListUrl<'a, Q> {
-    project: &'a ProjectName,
-    query: Q,
-}
-
-impl<Q: QueryText> fmt::Display for WorkItemListUrl<'_, Q> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "/projects/{}/workitems", self.project.as_str())?;
-        if !self.query.is_empty() {
-            write!(f, "?{}", self.query)?;
-        }
-        Ok(())
-    }
-}
-
-/// The list address of `project` under the canonical filter query `query`.
-#[must_use]
-pub const fn list_url<'a, Q: QueryText>(
-    project: &'a ProjectName,
-    query: &Q,
-) -> WorkItemListUrl<'a, Q> {
-    WorkItemListUrl {
-        project,
-        query: *query,
-    }
-}
 
 /// The prefix of the control ids of a Work Item form, as a [`fmt::Display`]: `wi-col-<column
 /// id>` in a board column, `wi-panel` in the drawer, `wi` otherwise.
@@ -130,17 +102,25 @@ pub struct WorkItemList<'a> {
     pub caller: &'a PageCaller,
     /// The project and the caller's rights on it.
     pub project: &'a ProjectContext,
-    /// The first page of Work Items, with their assignees, under `filter`.
-    pub page: &'a ResultPage<WorkItemView, WorkItemId>,
+    /// The page shown of the Work Items, with their assignees, under `filter`.
+    pub page: &'a ResultPage<WorkItemView>,
+    /// The page shown and its order.
+    pub at: ListAt,
     /// The filter as applied (FR-VIEW-047, FR-VIEW-048).
     pub filter: &'a AppliedFilter,
 }
 
 impl WorkItemList<'_> {
-    /// The canonical filter query of the page (FR-VIEW-048).
+    /// The pagination block of the list, whose links keep the canonical filter and the order
+    /// (FR-PLT-030, FR-VIEW-048).
     #[must_use]
-    pub const fn query(&self) -> crate::filter::Canonical<'_> {
-        crate::filter::canonical(self.filter)
+    pub const fn block(&self) -> PageBlock<ListAddress<ProjectUrl<'_>, Canonical<'_>>> {
+        PageBlock::list(
+            project_url(&self.project.name, "/workitems"),
+            canonical(self.filter),
+            self.at,
+            self.page.total,
+        )
     }
 
     /// The filter bar of the list.
@@ -148,29 +128,6 @@ impl WorkItemList<'_> {
     pub const fn bar(&self) -> FilterBar<'_> {
         FilterBar::new(&self.project.name, None, FilterView::List, self.filter)
     }
-}
-
-/// `fragments/wi_rows.html`: the rows of a following page, with the pager row carrying the
-/// canonical filter query (web-api.md W7 Pages; FR-VIEW-048).
-#[derive(Debug, Template)]
-#[template(path = "fragments/wi_rows.html")]
-pub struct WorkItemRows<'a> {
-    /// The project and the caller's rights on it.
-    pub project: &'a ProjectContext,
-    /// A page of Work Items, with their assignees, under the filter.
-    pub page: &'a ResultPage<WorkItemView, WorkItemId>,
-    /// The canonical filter query the pager keeps (with `order` when the page has one).
-    pub query: &'a str,
-}
-
-/// `fragments/wi_row.html`: one row, the response to `POST /projects/{p}/workitems`.
-#[derive(Debug, Template)]
-#[template(path = "fragments/wi_row.html")]
-pub struct WorkItemRow<'a> {
-    /// The project and the caller's rights on it.
-    pub project: &'a ProjectContext,
-    /// The created Work Item with its assignee.
-    pub item: &'a WorkItemView,
 }
 
 /// `wi_detail.html`: the Work Item page of `/projects/{p}/workitems/{id}`: the summary, the
@@ -184,40 +141,102 @@ pub struct WorkItemDetailPage<'a> {
     pub project: &'a ProjectContext,
     /// The Work Item with its tags, blocking links and flags.
     pub detail: &'a WorkItemDetail,
-    /// The first page of its children with their assignees: the list filtered by `parent`
+    /// The page shown of its children with their assignees: the list filtered by `parent`
     /// (FR-WI-015).
-    pub children: &'a ResultPage<WorkItemView, WorkItemId>,
-    /// The first page of its comments (FR-CMT-002).
-    pub comments: &'a ResultPage<CommentView, CommentId>,
+    pub children: &'a ResultPage<WorkItemView>,
+    /// The page number of `children`.
+    pub children_page: u32,
+    /// The page shown of its comments (FR-CMT-002).
+    pub comments: &'a ResultPage<CommentView>,
+    /// The page number of `comments`.
+    pub comments_page: u32,
     /// Every tag of the project, unpaged: the choices of "Apply a tag" (business-outputs.md
     /// `TagOptions`; FR-TAG-005).
     pub tag_options: &'a TagOptions,
 }
 
 impl WorkItemDetailPage<'_> {
-    /// The canonical filter query of the children list: `parent` = this Work Item (FR-WI-015).
+    /// The pagination block of the children, whose links keep the page of the comments
+    /// (FR-PLT-030).
     #[must_use]
-    pub const fn child_query(&self) -> ParentQuery {
-        ParentQuery(self.detail.item.id.get())
+    pub const fn children_block(&self) -> PageBlock<ChildrenAddress<'_>> {
+        PageBlock {
+            label: "Children pagination",
+            total: self.children.total,
+            page: self.children_page,
+            address: ChildrenAddress {
+                project: &self.project.name,
+                wiid: self.detail.item.id,
+                comments_page: self.comments_page,
+            },
+            swap: None,
+        }
+    }
+
+    /// The place of the comments section.
+    #[must_use]
+    pub const fn comments_at(&self) -> CommentsAt {
+        CommentsAt {
+            page: self.comments_page,
+            children_page: self.children_page,
+            drawer: false,
+        }
     }
 }
 
-/// The canonical filter query `parent=<id>`, as a [`fmt::Display`]: the children list of a
-/// Work Item (FR-WI-015).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ParentQuery(pub u32);
+/// The addresses of the pages of the children of a Work Item: its item page at
+/// `children_page`, the page of the comments kept, at `#children` (web-api.md List pages).
+#[derive(Debug, Clone, Copy)]
+pub struct ChildrenAddress<'a> {
+    project: &'a ProjectName,
+    wiid: WorkItemId,
+    comments_page: u32,
+}
 
-impl fmt::Display for ParentQuery {
+impl PageAddress for ChildrenAddress<'_> {
+    fn write(&self, page: u32, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let item = ItemUrl {
+            project: self.project.as_str(),
+            wiid: self.wiid.get(),
+            children_page: page,
+            comments_page: self.comments_page,
+        };
+        write!(f, "{item}#children")
+    }
+}
+
+/// The address of an item page, `/projects/{p}/workitems/{id}`, with `children_page` and
+/// `comments_page` when they are above 1 (FR-PLT-030; web-api.md List pages).
+#[derive(Debug, Clone, Copy)]
+pub struct ItemUrl<'a> {
+    /// The project's name.
+    pub project: &'a str,
+    /// The Work Item.
+    pub wiid: u32,
+    /// The page of the children.
+    pub children_page: u32,
+    /// The page of the comments.
+    pub comments_page: u32,
+}
+
+impl fmt::Display for ItemUrl<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "parent={}", self.0)
+        write_pages(
+            f,
+            format_args!("/projects/{}/workitems/{}", self.project, self.wiid),
+            &[
+                (CHILDREN_PAGE, self.children_page),
+                (COMMENTS_PAGE, self.comments_page),
+            ],
+        )
     }
 }
 
-impl QueryText for ParentQuery {
-    fn is_empty(&self) -> bool {
-        false
-    }
-}
+/// The parameter of the page of the children on an item page (web-api.md List pages).
+pub const CHILDREN_PAGE: &str = "children_page";
+
+/// The parameter of the page of the comments on an item page (web-api.md List pages).
+pub const COMMENTS_PAGE: &str = "comments_page";
 
 /// `fragments/wi_summary.html`: the Work Item block, the response to `PATCH`, `close` and
 /// `reopen`; edit and delete when `can_write`, close when `can_close`, reopen when
@@ -399,8 +418,6 @@ pub struct WorkItemPanel<'a> {
 
 crate::render_size!(
     WorkItemList<'_>,
-    WorkItemRows<'_>,
-    WorkItemRow<'_>,
     WorkItemDetailPage<'_>,
     WorkItemSummary<'_>,
     WorkItemForm<'_>,

@@ -26,13 +26,13 @@ use planner_business::internal::photo;
 use planner_business::internal::refusal::{entity_refusal, require_session};
 use planner_business::internal::tx_runner::{MAX_RETRIES, OpError, TxRunner, map_data_error};
 use planner_business_contracts::dto::{NewWorkItemInput, PageInput, WorkItemPatch};
-use planner_business_contracts::error::{Code, ErrorKind, FieldCode};
+use planner_business_contracts::error::{BusinessError, Code, ErrorKind, FieldCode, FieldError};
 use planner_business_contracts::services::releases::IReleaseService as _;
 use planner_business_contracts::services::sprints::ISprintService as _;
 use planner_business_contracts::services::work_items::IWorkItemService as _;
 use planner_data::capabilities::{CentralScope, ICreateRepository, IReadRepository};
 use planner_data::error::{DataError, ForeignKeyKind};
-use planner_data::page::Order;
+use planner_data::page::{Order, PageRequest};
 use planner_domain::entities::{Board, EntityError, NewUser, User};
 use planner_domain::enums::{
     AuditAction, PlatformAuditEntity, ProjectAuditEntity, Role, SprintState, WorkItemKind,
@@ -1178,50 +1178,79 @@ fn fr_kbn_004_to_006_target_columns() {
 // Input validation (web-api.md Pagination W3, Representation, Field-error codes; FR-PLT-006)
 // =============================================================================================
 
+/// The page request of `limit`, `offset` and `order` as text.
+fn page(
+    limit: Option<&str>,
+    offset: Option<&str>,
+    order: Option<&str>,
+) -> Result<PageRequest, BusinessError> {
+    page_request(&PageInput {
+        limit: limit.map(str::to_owned),
+        offset: offset.map(str::to_owned),
+        order: order.map(str::to_owned),
+    })
+}
+
 #[test]
-fn w3_page_request_defaults_limits_order_and_cursor() {
-    let req = page_request(&PageInput::<u32>::default(), Some).expect("defaults");
-    assert_eq!((req.limit, req.order, req.after), (50, Order::Asc, None));
-    let req = page_request(
-        &PageInput {
-            after: Some(5_u32),
-            limit: Some(200),
-            order: Some("desc".into()),
-        },
-        Some,
-    )
-    .expect("max");
+fn fr_plt_024_page_request_defaults_and_bounds() {
+    let accepted = |limit, offset, order| {
+        let request = page(limit, offset, order).expect("accepted");
+        (request.limit, request.offset, request.order)
+    };
+    assert_eq!(accepted(None, None, None), (50, 0, Order::Asc));
     assert_eq!(
-        (req.limit, req.order, req.after),
-        (200, Order::Desc, Some(5))
+        accepted(Some("1"), Some("0"), Some("asc")),
+        (1, 0, Order::Asc)
     );
-    for limit in [0, 201] {
-        assert_field(
-            page_request(
-                &PageInput::<u32> {
-                    limit: Some(limit),
-                    ..Default::default()
-                },
-                Some,
-            ),
-            "limit",
-            FieldCode::OutOfRange,
+    assert_eq!(
+        accepted(Some("200"), Some("7"), Some("desc")),
+        (200, 7, Order::Desc)
+    );
+    // No upper limit: beyond 2^64 - 1 reads as 2^64 - 1.
+    let max = u64::MAX.to_string();
+    for offset in [max.as_str(), "18446744073709551616", &"9".repeat(30)] {
+        assert_eq!(accepted(None, Some(offset), None).1, u64::MAX, "{offset}");
+    }
+}
+
+#[test]
+fn fr_plt_024_page_request_refusals_name_the_value() {
+    use FieldCode::{Malformed, OutOfRange};
+    for (field, text, code) in [
+        ("limit", "0", OutOfRange),
+        ("limit", "201", OutOfRange),
+        ("limit", "-1", OutOfRange),
+        ("limit", "x", Malformed),
+        ("limit", "1.5", Malformed),
+        ("limit", "", Malformed),
+        ("limit", "+5", Malformed),
+        ("limit", " 5", Malformed),
+        ("offset", "-1", OutOfRange),
+        ("offset", "x", Malformed),
+        ("offset", "", Malformed),
+        ("offset", "-", Malformed),
+    ] {
+        let result = if field == "limit" {
+            page(Some(text), None, None)
+        } else {
+            page(None, Some(text), None)
+        };
+        let error = assert_field(result, field, code);
+        assert_eq!(
+            error.errors(),
+            [FieldError::new(field, code, "FR-PLT-024").with_value(text)]
         );
     }
-    // Every bad member in one VALIDATION_FAILED.
-    let e = assert_field(
-        page_request(
-            &PageInput {
-                after: Some(0_u32),
-                limit: Some(1000),
-                order: Some("up".into()),
-            },
-            |_| None::<u32>,
-        ),
-        "order",
-        FieldCode::Malformed,
+    // Every refused parameter in one VALIDATION_FAILED.
+    let error = page(Some("1000"), Some("-3"), Some("up")).expect_err("refused");
+    assert_eq!(
+        error.errors(),
+        [
+            FieldError::new("limit", OutOfRange, "FR-PLT-024").with_value("1000"),
+            FieldError::new("offset", OutOfRange, "FR-PLT-024").with_value("-3"),
+            FieldError::new("order", Malformed, "W3"),
+        ]
     );
-    assert_eq!(e.errors().len(), 3);
 }
 
 #[test]

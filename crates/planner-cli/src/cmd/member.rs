@@ -129,10 +129,8 @@ pub const META: &[Meta] = &[
         verb: "list",
         output: "Page<Member>",
         sends: Sends::Get,
-        // A --after cursor beyond 16777215, the range of a membership id, is refused (field
-        // after, W3; database-schema.md D2).
-        codes: &["VALIDATION_FAILED"],
-        field_codes: &["OUT_OF_RANGE"],
+        codes: &[],
+        field_codes: &[],
     },
     Meta {
         verb: "search",

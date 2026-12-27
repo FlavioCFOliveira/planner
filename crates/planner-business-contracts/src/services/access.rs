@@ -3,8 +3,6 @@
 //! functional-spec/actors-and-roles.md: roles, administrators, user
 //! search.
 
-use planner_domain::ids::ProjectRoleId;
-
 use crate::caller::Caller;
 use crate::dto::{
     AdminUserView, MemberPatch, NewMemberInput, PageInput, ProjectMember, ResultPage,
@@ -20,8 +18,8 @@ pub trait IAccessService: Send + Sync {
         &self,
         caller: &Caller,
         project: &str,
-        page: &PageInput<u32>,
-    ) -> impl Future<Output = Result<ResultPage<ProjectMember, ProjectRoleId>, BusinessError>> + Send;
+        page: &PageInput,
+    ) -> impl Future<Output = Result<ResultPage<ProjectMember>, BusinessError>> + Send;
 
     /// Gives a user with a profile a role in the project; `owner` or administrator
     /// (FR-ACC-002, FR-ACC-009, FR-ACC-018). `POST /projects/{p}/members`.

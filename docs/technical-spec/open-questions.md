@@ -1,7 +1,7 @@
 ---
 title: Technical open questions
 status: draft
-last-reviewed: 2026-12-10
+last-reviewed: 2026-12-27
 related: [README.md, business-outputs.md, web-api.md, security.md, cli.md, database-schema.md, testing.md, layered-architecture.md, architecture.md, domain-model.md, ../functional-spec/open-questions.md]
 ---
 
@@ -9,7 +9,7 @@ related: [README.md, business-outputs.md, web-api.md, security.md, cli.md, datab
 
 ## Overview
 
-Nothing here is decided. When an item is decided, the decision goes into the affected file and the item is removed. Numbers are never reused: TOQ-001 to TOQ-027 were resolved on 2026-11-23 and removed; TOQ-028 to TOQ-031 were resolved on 2026-11-30 and removed; TOQ-032 to TOQ-040 were resolved on 2026-12-01 and removed; TOQ-041 and TOQ-042 were resolved on 2026-12-02 and removed; TOQ-043 to TOQ-045 were resolved on 2026-12-03 and removed; TOQ-046, TOQ-047 and TOQ-049 were resolved on 2026-12-04 and removed; TOQ-050 to TOQ-053 were resolved by the user on 2026-12-07 (option a of each) and removed: [web-api.md](web-api.md#website-routes) (Start date-time), [web-api.md](web-api.md#audit-entries), [domain-model.md](domain-model.md#change-capture), [web-api.md](web-api.md#work-item-filter).
+Nothing here is decided. When an item is decided, the decision goes into the affected file and the item is removed. Numbers are never reused: TOQ-001 to TOQ-027 were resolved on 2026-11-23 and removed; TOQ-028 to TOQ-031 were resolved on 2026-11-30 and removed; TOQ-032 to TOQ-040 were resolved on 2026-12-01 and removed; TOQ-041 and TOQ-042 were resolved on 2026-12-02 and removed; TOQ-043 to TOQ-045 were resolved on 2026-12-03 and removed; TOQ-046, TOQ-047 and TOQ-049 were resolved on 2026-12-04 and removed; TOQ-050 to TOQ-053 were resolved by the user on 2026-12-07 (option a of each) and removed: [web-api.md](web-api.md#website-routes) (Start date-time), [web-api.md](web-api.md#audit-entries), [domain-model.md](domain-model.md#change-capture), [web-api.md](web-api.md#work-item-filter); TOQ-058 was resolved by the user on 2026-12-27 (option a: the CLI honours `SSL_CERT_FILE` and `SSL_CERT_DIR` on macOS) and removed: [cli.md](cli.md#configuration-and-credentials) (Server certificate).
 
 ## Open
 
@@ -19,7 +19,7 @@ Claims this specification uses that are not confirmed in the official documentat
 
 | Claim | Where | Check |
 |-------|-------|-------|
-| macOS `/usr/bin/open <url>` opens the URL in the default browser and exits 0 on success | [cli.md](cli.md#browser-opening) (future scope) | Apple's documentation, or a test on macOS when macOS is supported |
+| macOS `/usr/bin/open <url>` opens the URL in the default browser and exits 0 on success | [cli.md](cli.md#browser-opening) (not implemented yet, backlog #240) | Apple's documentation, or a test on macOS |
 | Windows OpenSSH sets `SSH_CONNECTION` or `SSH_TTY` in a remote session | [cli.md](cli.md#browser-opening) (unsupported) | Microsoft's OpenSSH documentation, when Windows is supported |
 
 ### TOQ-054: Unverified claims of rmp #206
@@ -67,4 +67,35 @@ Verification (rmp #230, 2026-12-10). Each claim was checked by a local test; non
 | Unfiltered count from `ix_board_cards_order` | Confirmed on MariaDB 11.8.9: with 604 cards, `EXPLAIN` of the unfiltered `COUNT(*) … WHERE column_id IN (…) GROUP BY column_id` gives `type` `range`, `key` `ix_board_cards_order`, `Extra` `Using where; Using index` (index only) | `planner-data-mariadb/tests/repo_work_item_query.rs` `fr_kbn_034_035_column_counts_and_card_pages_under_a_query` |
 | Migration 4 and the runtime grant | Confirmed on MariaDB 11.8.9: both steps load, a resumption after each step is a no-op, the runtime account sets, reads and clears `wip_limit` (65,535 included) with no `columns_priv` row, and `ck_board_columns_wip` refuses `open`, `closed` and 0 | `planner-data-mariadb/tests/migration_wip_limit.rs`; `schema.rs` `ck_board_columns_wip` |
 | Esc under `forceFallback` | Confirmed in Chromium (Playwright 1.65.1): a card dragged into another column and a tag-column header dragged over others, then Esc, return to their places; the network log holds no write request | Browser check of rmp #230 (screenshot `esc-card-drag-in-progress.png`) |
-| `revealed` in a scrolling column | Confirmed in Chromium (Playwright 1.65.1): with the pager of a 60-card column below the column's own scroll area, scrolling that list (not the window) loads the next page once (`…/cards?after=…`, 50 → 60 cards). Not checked in Firefox or Safari | Browser check of rmp #230 (screenshot `revealed-column-page.png`) |
+| `revealed` in a scrolling column | Confirmed in Chromium (Playwright 1.65.1): with the pager of a 60-card column below the column's own scroll area, scrolling that list (not the window) loads the next page once (50 → 60 cards; the test predates the `offset` parameter). Not checked in Firefox or Safari | Browser check of rmp #230 (screenshot `revealed-column-page.png`) |
+
+### TOQ-057: Unverified claims of rmp #232
+
+Claims on pagination that are not confirmed in the official documentation; each needs a local test.
+
+| Claim | Where | Check |
+|-------|-------|-------|
+| The `COUNT(*)` of the project audit log at 500,000 entries, on every full page, leaves NFR-PERF-003 met for the simple operations running beside it | [web-api.md](web-api.md#cost-of-an-offset) | Performance test at full volume with the `audit_list` step; if it fails, the target or FR-PLT-025 for the audit log is a decision for the user |
+| MariaDB 11.8 counts an unfiltered `audit_log` or `work_items` from a secondary index, not from the whole rows | [web-api.md](web-api.md#index-coverage) | `EXPLAIN` in the repository test |
+| MariaDB 11.8 accepts an `OFFSET` of 2⁶⁴ − 1 bound as an unsigned 64-bit parameter ([S171] states no range) | [web-api.md](web-api.md#pagination) | Repository test ([testing.md](testing.md#pagination-tests), Data) |
+| The offset rule of a board column repeats and skips no card after drags, `Move to end` and drawer edits | [architecture.md](architecture.md#board-page) | Browser check ([testing.md](testing.md#pagination-tests)) |
+
+Verification (rmp #233, 2026-12-27), on the `mariadb:11.8` image; neither confirmed claim is in the official documentation, so both stand on these tests:
+
+| Claim | Result | Evidence |
+|-------|--------|----------|
+| `OFFSET` 2⁶⁴ − 1 | Confirmed: accepted as a bound unsigned 64-bit parameter; no items and the correct total, in both orders | `planner-data-mariadb/tests/repo_pagination.rs` `assert_intervals` |
+| Unfiltered counts from a secondary index | Confirmed at 5,000 rows per table: `EXPLAIN` reads only a secondary index, `uq_work_items_id_kind` for `work_items`, `ix_audit_log_entity` for the project and central `audit_log` | `planner-data-mariadb/tests/repo_pagination.rs` `toq_057_the_unfiltered_counts_read_a_secondary_index` |
+| Count of the audit log at 500,000 entries | Open: not measured | — |
+| Offset rule of a board column | Open: browser check not done | — |
+
+### TOQ-059: Random source of the server's secrets
+
+Which generator must the server draw its secrets from? For the user to decide (found in rmp #242).
+
+[architecture.md](architecture.md#decisions) A20 stated `OsRng` for every generated secret. The CLI does so (`SysRng`). The server does not, and did not before rmp #242: `random_32` (`planner-business` `internal/secrets.rs`: session ids, CSRF tokens, CLI credentials, `state`, `nonce`, PKCE verifier) and the photo keys (`identity.rs`) use `rand::fill`, the thread-local generator. [security.md](security.md) asks for "CSPRNG bytes" and names no source.
+
+| Option | Consequence |
+|--------|-------------|
+| a) `SysRng` for every secret | The code changes to match the earlier text; each secret costs a system call, and a failure of the source becomes an error to handle |
+| b) The thread-local generator on the server | The specification changes to match the code; `rand` describes it as cryptographic, not reseeded after a virtual machine snapshot is restored, and leaves its fitness to the user [S174] |

@@ -1,6 +1,5 @@
 ---
 source: crates/planner-web/tests/templates.rs
-assertion_line: 62
 expression: "html::normalise(&out)"
 ---
 <!DOCTYPE html>
@@ -116,7 +115,7 @@ expression: "html::normalise(&out)"
 <input type="search" class="form-control" id="member-search" name="q" data-error-for="user" data-clear autocomplete="off" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/user-search" hx-trigger="input delay:300ms" hx-target="#member-search-results">
 </div>
 <div id="member-search-results" class="mb-3" data-clear></div>
-<form novalidate id="member-add" hx-post="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/members" hx-target="#member-rows" hx-swap="afterbegin">
+<form novalidate id="member-add" hx-post="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/members" hx-swap="none">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <div class="row g-2 align-items-end">
 <div class="col-sm-auto">
@@ -208,10 +207,14 @@ expression: "html::normalise(&out)"
 </div>
 </div>
 </div>
-</div></td></tr><tr class="pager"><td colspan="4"><button type="button" class="btn btn-sm" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/members" hx-vals='{"after": "16777215"}' hx-target="closest tr" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator text-secondary ms-2"><span class="spinner-border spinner-border-sm" role="status"></span> Loading…</span></td></tr></tbody>
+</div></td></tr></tbody>
 </table>
-</div>
-</div></div>
+</div><div class="card-footer d-flex flex-wrap align-items-center gap-2">
+<p class="m-0 text-secondary">1000 records, 20 pages</p>
+<nav class="ms-auto" aria-label="Pagination">
+<ul class="pagination flex-wrap justify-content-end"><li class="page-item"><a class="page-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/members?order=desc&#38;page=9" aria-label="Previous page"><span class="icon ti ti-chevron-left" aria-hidden="true"></span></a></li><li class="page-item"><a class="page-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/members?order=desc" aria-label="Page 1">1</a></li><li class="page-item disabled"><span class="page-link disabled">&hellip;</span></li><li class="page-item"><a class="page-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/members?order=desc&#38;page=9" aria-label="Page 9">9</a></li><li class="page-item active"><a class="page-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/members?order=desc&#38;page=10" aria-label="Page 10" aria-current="page">10</a></li><li class="page-item"><a class="page-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/members?order=desc&#38;page=11" aria-label="Page 11">11</a></li><li class="page-item disabled"><span class="page-link disabled">&hellip;</span></li><li class="page-item"><a class="page-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/members?order=desc&#38;page=20" aria-label="Page 20">20</a></li><li class="page-item"><a class="page-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/members?order=desc&#38;page=11" aria-label="Next page"><span class="icon ti ti-chevron-right" aria-hidden="true"></span></a></li></ul>
+</nav>
+</div></div></div>
 </div>
 </main>
 </div>

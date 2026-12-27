@@ -1,4 +1,5 @@
 {%- extends "layout.html" -%}
+{%- import "macros.html" as m -%}
 {%- block title %}Members - {{+ project.name.as_str() +}} - planner{% endblock -%}
 {%- block nav %}{% let section = "members" %}{% include "nav_project.html" %}{% endblock -%}
 {%- block header %}
@@ -29,7 +30,7 @@
 <input type="search" class="form-control" id="member-search" name="q" data-error-for="user" data-clear autocomplete="off" hx-get="/projects/{{ project.name.as_str() }}/user-search" hx-trigger="input delay:300ms" hx-target="#member-search-results">
 </div>
 <div id="member-search-results" class="mb-3" data-clear></div>
-<form novalidate id="member-add" hx-post="/projects/{{ project.name.as_str() }}/members" hx-target="#member-rows" hx-swap="afterbegin">
+<form novalidate id="member-add" hx-post="/projects/{{ project.name.as_str() }}/members" hx-swap="none">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 <div class="row g-2 align-items-end">
 <div class="col-sm-auto">
@@ -56,9 +57,13 @@
 <table class="table table-vcenter card-table">
 <thead><tr><th>User</th><th>E-mail</th><th>Role</th>{% if project.can_manage_settings %}<th class="w-1"><span class="visually-hidden">Actions</span></th>{% endif %}</tr></thead>
 <tbody id="member-rows">
-{% include "fragments/member_rows.html" %}
+{%- for member in page.items %}
+{% include "fragments/member_row.html" %}
+{%- endfor %}
 </tbody>
 </table>
 </div>
+{%- let block = self.block() %}
+{% call m::pagination(block) %}{% endcall %}
 </div>
 {%- endblock %}

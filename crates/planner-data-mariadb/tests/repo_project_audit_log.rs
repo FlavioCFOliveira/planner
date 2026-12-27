@@ -60,9 +60,9 @@ fn ids(entries: &[AuditEntry<ProjectAuditEntity>]) -> Vec<AuditEntryId> {
     entries.iter().map(|e| e.id).collect()
 }
 
-fn page(after: Option<AuditEntryId>, limit: u16, order: Order) -> PageRequest<AuditEntryId> {
+fn page(offset: u64, limit: u16, order: Order) -> PageRequest {
     PageRequest {
-        after,
+        offset,
         limit,
         order,
     }
@@ -140,18 +140,15 @@ async fn create_create_many_read_and_pages() {
 
     // Pages.
     let asc = repo
-        .list(None, &p, &filter, &page(Some(id(1)), 2, Order::Asc))
+        .list(None, &p, &filter, &page(1, 2, Order::Asc))
         .await
         .expect("page");
-    assert_eq!(
-        (ids(&asc.items), asc.next),
-        (vec![id(2), id(3)], Some(id(3)))
-    );
+    assert_eq!((ids(&asc.items), asc.total), (vec![id(2), id(3)], 4));
     let desc = repo
-        .list(None, &p, &filter, &page(Some(id(2)), 2, Order::Desc))
+        .list(None, &p, &filter, &page(3, 2, Order::Desc))
         .await
         .expect("page");
-    assert_eq!((ids(&desc.items), desc.next), (vec![id(1)], None));
+    assert_eq!((ids(&desc.items), desc.total), (vec![id(1)], 4));
 
     // A 1,200-entry batch (two statements) in a transaction, then rolled back.
     let big: Vec<_> = (0..1_200)
@@ -239,7 +236,7 @@ async fn column_rules_and_full_range_ids() {
             RULE_DATE_RANGE,
         );
         assert_invalid(
-            r.list(None, &p, &filter, &page(None, 0, Order::Asc)).await,
+            r.list(None, &p, &filter, &page(0, 0, Order::Asc)).await,
             "audit_log",
             "limit",
             RULE_LIMIT,
@@ -248,7 +245,7 @@ async fn column_rules_and_full_range_ids() {
     assert_other(closed.get(None, &p, &id(1)).await);
     assert_eq!(
         ids(&repo
-            .list(None, &p, &filter, &page(None, 10, Order::Asc))
+            .list(None, &p, &filter, &page(0, 10, Order::Asc))
             .await
             .expect("list")
             .items),
@@ -274,8 +271,8 @@ async fn column_rules_and_full_range_ids() {
     assert_eq!(max, id(u32::MAX));
     assert!(repo.get(None, &p, &max).await.expect("get").is_some());
     let last = repo
-        .list(None, &p, &filter, &page(None, 1, Order::Desc))
+        .list(None, &p, &filter, &page(0, 1, Order::Desc))
         .await
         .expect("page");
-    assert_eq!((ids(&last.items), last.next), (vec![max], Some(max)));
+    assert_eq!(ids(&last.items), [max]);
 }

@@ -3,8 +3,6 @@
 //! functional-spec/kanban-boards.md: boards, columns, card pages, card
 //! move, manual card order.
 
-use planner_domain::ids::{BoardId, WorkItemId};
-
 use crate::caller::Caller;
 use crate::dto::{
     BoardCardView, BoardPatch, BoardReadInput, BoardSummary, BoardSwitcher, BoardView,
@@ -25,8 +23,8 @@ pub trait IBoardService: Send + Sync {
         &self,
         caller: &Caller,
         project: &str,
-        page: &PageInput<u16>,
-    ) -> impl Future<Output = Result<ResultPage<BoardSummary, BoardId>, BusinessError>> + Send;
+        page: &PageInput,
+    ) -> impl Future<Output = Result<ResultPage<BoardSummary>, BusinessError>> + Send;
 
     /// Creates a board with its ordered tag columns (FR-KBN-001…003, FR-KBN-016, FR-KBN-020,
     /// FR-KBN-022, FR-KBN-024). `POST /projects/{p}/boards`.
@@ -50,6 +48,18 @@ pub trait IBoardService: Send + Sync {
         input: &BoardReadInput,
     ) -> impl Future<Output = Result<BoardView, BusinessError>> + Send;
 
+    /// One board as the board list gives it: its columns, each tag column with its whole tag
+    /// (FR-KBN-001, FR-KBN-027; business-outputs.md Board read). Level **R**; a board absent from
+    /// the project is `NOT_FOUND`. Read by the create form of a column
+    /// (`GET /projects/{p}/boards/{id}/columns/{column_id}/new`, WEBSITE; FR-KBN-042), whose
+    /// level **W** comes from `IProjectService::write_context`.
+    fn board_summary(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u16,
+    ) -> impl Future<Output = Result<BoardSummary, BusinessError>> + Send;
+
     /// The board with its columns, for the configuration form, refused with `FORBIDDEN`
     /// unless the caller may configure it: the form has the level and role of the write
     /// (FR-KBN-016, FR-KBN-023; web-api.md WEBSITE routes, Forms).
@@ -61,8 +71,9 @@ pub trait IBoardService: Send + Sync {
         id: u16,
     ) -> impl Future<Output = Result<BoardSummary, BusinessError>> + Send;
 
-    /// The following card page of a column, after the card `after`, under the filter
-    /// (FR-KBN-015, FR-KBN-034, FR-KBN-040, FR-KBN-050; web-api.md Board column pages).
+    /// A card page of a column, by `limit` and `offset` in card order under the filter; `total`
+    /// is the column's count (FR-KBN-015, FR-KBN-034, FR-KBN-035, FR-KBN-040, FR-KBN-050,
+    /// FR-PLT-033; web-api.md Board column pages).
     /// `GET /projects/{p}/boards/{id}/columns/{column_id}/cards`.
     fn column_cards(
         &self,
@@ -71,7 +82,7 @@ pub trait IBoardService: Send + Sync {
         id: u16,
         column_id: u16,
         input: &CardPageInput,
-    ) -> impl Future<Output = Result<ResultPage<BoardCardView, WorkItemId>, BusinessError>> + Send;
+    ) -> impl Future<Output = Result<ResultPage<BoardCardView>, BusinessError>> + Send;
 
     /// Renames a board or sets its ordered tag columns (FR-KBN-003, FR-KBN-016, FR-KBN-020,
     /// FR-KBN-022…024). `PATCH /projects/{p}/boards/{id}`.

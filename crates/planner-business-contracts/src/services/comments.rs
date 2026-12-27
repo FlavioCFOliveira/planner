@@ -2,8 +2,6 @@
 //!
 //! functional-spec/comments.md.
 
-use planner_domain::ids::CommentId;
-
 use crate::caller::Caller;
 use crate::dto::{CommentPatch, CommentView, NewCommentInput, PageInput, ResultPage};
 use crate::error::BusinessError;
@@ -17,8 +15,8 @@ pub trait ICommentService: Send + Sync {
         caller: &Caller,
         project: &str,
         work_item_id: u32,
-        page: &PageInput<u32>,
-    ) -> impl Future<Output = Result<ResultPage<CommentView, CommentId>, BusinessError>> + Send;
+        page: &PageInput,
+    ) -> impl Future<Output = Result<ResultPage<CommentView>, BusinessError>> + Send;
 
     /// Creates a comment authored by the caller; needs `read+write` (FR-CMT-002…005,
     /// FR-CMT-011). `POST /projects/{p}/workitems/{id}/comments`.

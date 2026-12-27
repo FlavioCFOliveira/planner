@@ -4,7 +4,7 @@
 //!
 //! | Route | Methods | Response |
 //! |-------|---------|----------|
-//! | `/projects/{p}/boards` | GET (`all`, `after`, `limit`), POST (`name`, repeated `tag`) | page: boards (paged); a full-page `GET` with an empty query and a remembered board: 303 to it / 200 with `HX-Redirect: /projects/{p}/boards/{id}` |
+//! | `/projects/{p}/boards` | GET (`all`, `page`, `order`), POST (`name`, repeated `tag`) | page: boards (paged); a full-page `GET` with an empty query and a remembered board: 303 to it / 200 with `HX-Redirect: /projects/{p}/boards/{id}` |
 //! | `/projects/{p}/boards/new` | GET | fragment: create form |
 //! | `/projects/{p}/boards/switcher` | GET (`q`, `current`, the filter) | fragment: the switcher's board items |
 //! | `/projects/{p}/boards/{id}` | GET (the filter), PATCH (`name`, repeated `tag`, `context`), DELETE | page: `BoardView`, 303 to the canonical address, the remembered-board cookie on a 200 / fragment: configuration; with `context=board`, 204 (column drag) or `HX-Redirect` (Create list, Remove list) / 200 with `HX-Redirect: /projects/{p}/boards?all=1` |
@@ -12,12 +12,12 @@
 //! | `/projects/{p}/boards/{id}/columns/new` | GET | fragment: the `Create list` form |
 //! | `/projects/{p}/boards/{id}/columns/{column_id}` | PATCH (`wip_limit`, `context`) | fragment: the column header |
 //! | `/projects/{p}/boards/{id}/columns/{column_id}/new` | GET | fragment: the create form of the column |
-//! | `/projects/{p}/boards/{id}/columns/{column_id}/cards` | GET (the filter, `after`, `limit`) | fragment: next card page |
+//! | `/projects/{p}/boards/{id}/columns/{column_id}/cards` | GET (the filter, `offset`) | fragment: the cards from `offset` |
 //! | `/projects/{p}/boards/{id}/moves` | POST (`wiid`, `from`, `to`; optional `anchor`, `place`) | 204 |
 //! | `/projects/{p}/boards/{id}/columns/{column_id}/order` | PUT (repeated `wiid`, or `wiid` and `place`) | 204 |
 //!
-//! The filter is the query pairs other than `after`, `limit` and `order`, passed as they come
-//! to the business layer (W21, LA10); every address written back is the canonical form of the
+//! The filter is every query pair other than the `offset` of a column's cards, passed as it
+//! comes to the business layer (W21, LA10); every address written back is the canonical form of the
 //! applied filter ([`crate::filter`], FR-VIEW-048). The remembered-board cookie (P8,
 //! [`p8_cookies`]) is written only on a 200 full-page board `GET`, read on a full-page `GET
 //! /projects/{p}/boards` with an empty query (the redirect) and on full board pages (the
@@ -30,7 +30,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post, put};
 use planner_business_contracts::dto::{
     BoardPatch, BoardReadInput, CardMoveInput, CardPageInput, ColumnOrderInput, ColumnPatch,
-    FilterInput, FilterMode, FilterView, NewBoardInput, PageInput,
+    FilterInput, FilterMode, FilterView, NewBoardInput,
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorKind};
 use planner_business_contracts::services::boards::IBoardService;
@@ -41,16 +41,16 @@ use planner_domain::enums::BoardColumnKind;
 
 use super::extract::{
     FormNumbers, HX_CURRENT_URL, Web, WebError, WebPath, WebQuery, WebResult, WebState, Write,
-    paged,
 };
-use super::render::{fragment, no_content, page, redirect, see_other};
-use crate::filter::{self, PageParams};
+use super::render::{fragment, no_content, page, redirect, see_other_to};
+use crate::filter::{self, PageParams, WEB_CARD_KEYS};
 use crate::http::p4_origin::PublicOrigin;
 use crate::http::p8_cookies::{self, BoardCookie};
 use crate::templates::boards::{
-    BoardConfig, BoardItems, BoardNew, BoardPage, BoardSwitcherItems, BoardsPage, ColumnCards,
-    ColumnHeader, ColumnNew,
+    BoardConfig, BoardNew, BoardPage, BoardSwitcherItems, BoardsPage, ColumnCards, ColumnHeader,
+    ColumnNew,
 };
+use crate::templates::pagination::PAGE_SIZE;
 use crate::templates::work_items::{ColumnTarget, WorkItemForm};
 
 /// The routes of this module.
@@ -87,8 +87,8 @@ pub fn routes<S: IServices>() -> Router<WebState<S>> {
         )
 }
 
-/// The filter and the page parameters of a query string (web-api.md Work Item filter, Keys); a
-/// page parameter given twice is 400 `INVALID_REQUEST` (P6).
+/// The filter and the page parameters `keys` of a query string (web-api.md Work Item filter,
+/// Keys); a page parameter given twice is 400 `INVALID_REQUEST` (P6).
 ///
 /// # Errors
 ///
@@ -96,8 +96,9 @@ pub fn routes<S: IServices>() -> Router<WebState<S>> {
 pub fn split_query<S: IServices>(
     web: &Web<S>,
     pairs: Vec<(String, String)>,
+    keys: &[&'static str],
 ) -> Result<(FilterInput, PageParams), WebError> {
-    filter::split(pairs)
+    filter::split(pairs, keys)
         .map_err(|key| web.invalid(format!("The parameter `{key}` is given more than once.")))
 }
 
@@ -109,18 +110,6 @@ pub fn redirect_to(location: &str) -> Response {
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
         },
         redirect,
-    )
-}
-
-/// 303 See Other to `location` (RFC 9110 §15.4.4); a location that is not a header value is a
-/// defect (500).
-fn see_other_to(location: &str) -> Response {
-    HeaderValue::from_str(location).map_or_else(
-        |_| {
-            tracing::error!("a 303 location is not a valid header value");
-            StatusCode::INTERNAL_SERVER_ERROR.into_response()
-        },
-        see_other,
     )
 }
 
@@ -183,10 +172,10 @@ fn not_found<S: IServices>(web: &Web<S>, detail: &'static str) -> WebError {
     ))
 }
 
-/// `GET /projects/{p}/boards` (`all`, `after`, `limit`): the boards page; an htmx request with
-/// `after` gets the following items. A full-page request with an empty query string answers
-/// 303 to the remembered board of the project, with its filter resolved leniently, when the
-/// cookie names one the caller may open (FR-KBN-057, FR-KBN-061, FR-KBN-063; security.md SE13).
+/// `GET /projects/{p}/boards` (`all`, `page`, `order`): the boards page. A full-page request with
+/// an empty query string answers 303 to the remembered board of the project, with its filter
+/// resolved leniently, when the cookie names one the caller may open; `all=1`, which every page
+/// link carries, or `page` never does (FR-KBN-057, FR-KBN-061, FR-KBN-063; security.md SE13).
 async fn boards<S: IServices>(
     mut web: Web<S>,
     WebPath(p): WebPath<String>,
@@ -194,7 +183,7 @@ async fn boards<S: IServices>(
     uri: Uri,
     headers: HeaderMap,
 ) -> WebResult {
-    let input = web.page::<u16>(&query)?;
+    let request = web.list(&query)?;
     if !web.htmx
         && uri.query().is_none_or(str::is_empty)
         && let Some(cookie) = p8_cookies::remembered_board(&headers)
@@ -217,28 +206,26 @@ async fn boards<S: IServices>(
         }
     }
     let list = web
-        .run(web.services.boards().list_boards(&web.caller, &p, &input))
+        .run(
+            web.services
+                .boards()
+                .list_boards(&web.caller, &p, &request.input),
+        )
         .await?;
+    if let Some(last) = request.beyond(&format!("/projects/{p}/boards"), "all=1", list.total) {
+        return Ok(last);
+    }
     let project = web.project(&p).await?;
     web.load_switcher().await?;
-    Ok(paged(if web.htmx && input.after.is_some() {
-        fragment(
-            StatusCode::OK,
-            &BoardItems {
-                project: &project,
-                page: &list,
-            },
-        )
-    } else {
-        page(
-            StatusCode::OK,
-            &BoardsPage {
-                caller: &web.ctx,
-                project: &project,
-                page: &list,
-            },
-        )
-    }))
+    Ok(page(
+        StatusCode::OK,
+        &BoardsPage {
+            caller: &web.ctx,
+            project: &project,
+            page: &list,
+            at: request.at,
+        },
+    ))
 }
 
 /// `POST /projects/{p}/boards` (`name`, repeated `tag`): 200 with `HX-Redirect` to the new
@@ -296,7 +283,7 @@ async fn switcher<S: IServices>(
         .into_iter()
         .filter(|(key, _)| key != "q" && key != "current")
         .collect();
-    let (filter, _) = split_query(&web, pairs)?;
+    let filter = FilterInput { pairs };
     let applied = web
         .run(web.services.views().resolve_filter(
             &web.caller,
@@ -344,14 +331,13 @@ async fn board<S: IServices>(
     uri: Uri,
     headers: HeaderMap,
 ) -> WebResult {
-    let (filter, _) = split_query(&web, query.0)?;
     let cookie = if web.htmx {
         None
     } else {
         p8_cookies::remembered_board(&headers)
     };
     let input = BoardReadInput {
-        filter,
+        filter: FilterInput { pairs: query.0 },
         recent: cookie
             .as_ref()
             .map_or_else(Vec::new, BoardCookie::recent_section),
@@ -572,20 +558,12 @@ async fn column_form<S: IServices>(
     let project = web
         .run(web.services.projects().write_context(&web.caller, &p))
         .await?;
-    // The board list, from the board itself, one item: its columns at level R.
-    let input = PageInput {
-        after: id.checked_sub(1),
-        limit: Some(1),
-        order: None,
-    };
-    let boards = web
-        .run(web.services.boards().list_boards(&web.caller, &p, &input))
+    let board = web
+        .run(web.services.boards().board_summary(&web.caller, &p, id))
         .await?;
-    let column = boards
-        .items
+    let column = board
+        .columns
         .iter()
-        .filter(|b| b.id.get() == id)
-        .flat_map(|b| b.columns.iter())
         .find(|c| c.id.get() == column_id && !matches!(c.kind, BoardColumnKind::Closed))
         .ok_or_else(|| not_found(&web, "No column of this board takes new Work Items here."))?;
     let options = web
@@ -611,19 +589,19 @@ async fn column_form<S: IServices>(
     ))
 }
 
-/// `GET /projects/{p}/boards/{id}/columns/{column_id}/cards` (the filter, `after`, `limit`):
-/// the next card page of the column, its pager carrying the canonical filter (FR-KBN-015,
-/// FR-KBN-034, FR-KBN-050).
+/// `GET /projects/{p}/boards/{id}/columns/{column_id}/cards` (the filter, `offset`):
+/// up to 50 cards of the column from `offset`, their pager item carrying the canonical filter
+/// (FR-KBN-015, FR-KBN-034, FR-KBN-050, FR-PLT-033).
 async fn column_cards<S: IServices>(
     web: Web<S>,
     WebPath((p, id, column_id)): WebPath<(String, u16, u16)>,
     WebQuery(query): WebQuery,
 ) -> WebResult {
-    let (filter, params) = split_query(&web, query.0)?;
+    let (filter, params) = split_query(&web, query.0, WEB_CARD_KEYS)?;
     let input = CardPageInput {
         filter,
-        after: web.number("after", params.after.as_deref())?,
-        limit: web.number("limit", params.limit.as_deref())?,
+        limit: Some(PAGE_SIZE.to_string()),
+        offset: params.offset,
     };
     let cards = web
         .run(
@@ -650,7 +628,7 @@ async fn column_cards<S: IServices>(
             column_id,
             page: &cards,
             filter: &applied,
-            following: input.after.is_some(),
+            following: input.offset.is_some(),
             // The card page read carries no board view: the business layer grants `can_move`
             // by the write permission on the project (`Need::Write`, planner-business
             // `boards.rs`), which `ProjectContext::can_write` states.

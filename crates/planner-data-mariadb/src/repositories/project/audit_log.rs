@@ -119,11 +119,23 @@ impl IReadRepository<MariaDb> for ProjectAuditLogRepository {
         tx: Option<&mut Tx<'_>>,
         scope: &ProjectName,
         _filter: &ProjectAuditLogFilter,
-        page: &PageRequest<AuditEntryId>,
-    ) -> Result<Page<AuditEntry<ProjectAuditEntity>, AuditEntryId>, DataError> {
-        let page = mapping::page_request(page, |id| key(*id));
-        let rows = base::list(tx, &self.pool, scope, &base::Filter, &page).await?;
-        mapping::page(rows, |row| entity(&row), |k| Ok(AuditEntryId::new(k.id)))
+        page: &PageRequest,
+    ) -> Result<Page<AuditEntry<ProjectAuditEntity>>, DataError> {
+        let rows = base::list(tx, &self.pool, scope, &base::Filter, page).await?;
+        mapping::page(rows, |row| entity(&row))
+    }
+
+    async fn list_all(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        scope: &ProjectName,
+        _filter: &ProjectAuditLogFilter,
+    ) -> Result<Vec<AuditEntry<ProjectAuditEntity>>, DataError> {
+        base::list_all(tx, &self.pool, scope, &base::Filter)
+            .await?
+            .iter()
+            .map(entity)
+            .collect()
     }
 
     async fn get_locked(

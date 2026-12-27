@@ -40,7 +40,7 @@ async fn kept(
             project,
             &query,
             &PageRequest {
-                after: None,
+                offset: 0,
                 limit: 200,
                 order: Order::Asc,
             },
@@ -184,7 +184,7 @@ async fn fr_view_030_032_033_kinds_state_and_their_combination() {
             &p,
             &title("reset"),
             &PageRequest {
-                after: None,
+                offset: 0,
                 limit: 2,
                 order: Order::Asc,
             },
@@ -195,13 +195,14 @@ async fn fr_view_030_032_033_kinds_state_and_their_combination() {
         first.items.iter().map(|w| w.id).collect::<Vec<_>>(),
         [t7, t8]
     );
+    assert_eq!(first.total, 4);
     let rest = repo
         .list_view(
             None,
             &p,
             &title("reset"),
             &PageRequest {
-                after: first.next,
+                offset: 2,
                 limit: 2,
                 order: Order::Asc,
             },
@@ -315,7 +316,7 @@ async fn l8_tag_and_link_sets_are_read_whole_and_joined_tags_carry_their_rows() 
 }
 
 #[tokio::test]
-async fn card_page_joins_work_items_and_a_cursor_at_the_end_gives_an_empty_page() {
+async fn card_page_joins_work_items_and_an_offset_at_the_end_gives_an_empty_page() {
     let (env, p) = Env::project().await;
     let cards = BoardCardRepository::new(env.pool.clone());
     let w: Vec<WorkItemId> = {
@@ -340,13 +341,9 @@ async fn card_page_joins_work_items_and_a_cursor_at_the_end_gives_an_empty_page(
     let (open, closed) = (column_ids[0], column_ids[1]);
     cards.append(None, &p, open, 1, &w).await.expect("append");
     let all = WorkItemQuery::default();
-    let first = cards
-        .page_after(None, &p, open, &all, None, 3)
-        .await
-        .expect("page");
+    let first = cards.page(None, &p, open, &all, 0, 3).await.expect("page");
     assert_eq!(
         first
-            .items
             .iter()
             .map(|(c, item)| (c.wiid(), item.id, item.kind()))
             .collect::<Vec<_>>(),
@@ -354,14 +351,11 @@ async fn card_page_joins_work_items_and_a_cursor_at_the_end_gives_an_empty_page(
             .map(|id| (*id, *id, WorkItemKind::Task))
             .collect::<Vec<_>>()
     );
-    assert_eq!(first.next, Some(w[2]));
-    // The cursor card exists and has no following card: an empty page, not a stale cursor.
     let after_last = cards
-        .page_after(None, &p, open, &all, Some(w[2]), 3)
+        .page(None, &p, open, &all, 3, 3)
         .await
         .expect("page after the last card");
-    assert_eq!(after_last.items, []);
-    assert_eq!(after_last.next, None);
+    assert_eq!(after_last, []);
 
     // Inferred source (FR-KBN-029): the columns among the board's holding the card.
     let mut tx = env.begin().await;

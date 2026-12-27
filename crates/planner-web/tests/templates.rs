@@ -14,15 +14,17 @@ use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
 use askama::Template;
-use common::{CSRF, REQUEST_ID, Variant, World, XSS};
+use common::{CSRF, REQUEST_ID, Variant, World, XSS, at};
 use html::{Dom, attr, elements, strings, text, with_attr, with_class};
-use planner_business_contracts::dto::{GanttRow, GanttView, UserCard, WorkItemTree};
+use planner_business_contracts::dto::{
+    GanttRow, GanttView, ResultPage, UserCard, WorkItemTree, WorkItemView,
+};
 use planner_domain::enums::BoardColumnKind;
 use planner_web::templates as t;
 use planner_web::templates::admin::{AdminProjectForm, AdminUserRow};
 use planner_web::templates::audit::PlatformAuditPage;
-use planner_web::templates::boards::{BoardConfig, BoardItems, BoardNew, BoardPage, BoardsPage};
-use planner_web::templates::comments::{CommentFragment, Comments};
+use planner_web::templates::boards::{BoardConfig, BoardNew, BoardPage, BoardsPage};
+use planner_web::templates::comments::{CommentFragment, Comments, CommentsAt};
 use planner_web::templates::gantt::{GanttFilters, GanttPage, LABEL_WIDTH, PX_PER_DAY};
 use planner_web::templates::identity::{
     PhotoFragment, ProfileForm, ProfilePage, ProfilePath, UserCardFragment,
@@ -34,11 +36,10 @@ use planner_web::templates::planning::{
     ReleaseFragment, ReleasesPage, SprintFragment, SprintsPage,
 };
 use planner_web::templates::projects::{MemberRow, Members, ProjectDesc, ProjectPage, UserSearch};
-use planner_web::templates::tags::{TagForm, TagRows, TagsPage};
+use planner_web::templates::tags::{TagForm, TagsPage};
 use planner_web::templates::tokens::TokenRow;
 use planner_web::templates::work_items::{
-    WorkItemBlocks, WorkItemDetailPage, WorkItemForm, WorkItemList, WorkItemRow, WorkItemSummary,
-    WorkItemTags,
+    WorkItemBlocks, WorkItemDetailPage, WorkItemForm, WorkItemList, WorkItemSummary, WorkItemTags,
 };
 use planner_web::website::render::{RenderSize, render_buffer};
 
@@ -255,6 +256,11 @@ fn comment_flags_drive_the_controls() {
                 &CommentFragment {
                     project: &w.project,
                     view: &view,
+                    at: CommentsAt {
+                        page: 1,
+                        children_page: 1,
+                        drawer: false,
+                    },
                 },
             ))
         },
@@ -458,6 +464,7 @@ fn can_write_drives_the_project_controls() {
                     caller: &w.caller,
                     project: &with(on),
                     page: &w.work_items,
+                    at: at(&w.work_items, None),
                     filter: &w.wi_filter,
                 },
             ))
@@ -473,6 +480,11 @@ fn can_write_drives_the_project_controls() {
                     project: &with(on),
                     wiid: w.detail.item.id,
                     page: &w.comments,
+                    at: CommentsAt {
+                        page: 1,
+                        children_page: 1,
+                        drawer: false,
+                    },
                 },
             ))
         },
@@ -487,6 +499,7 @@ fn can_write_drives_the_project_controls() {
                     caller: &w.caller,
                     project: &with(on),
                     page: &w.sprints,
+                    at: at(&w.sprints, None),
                 },
             ))
         },
@@ -501,6 +514,7 @@ fn can_write_drives_the_project_controls() {
                     caller: &w.caller,
                     project: &with(on),
                     page: &w.releases,
+                    at: at(&w.releases, None),
                 },
             ))
         },
@@ -523,6 +537,7 @@ fn can_write_drives_the_project_controls() {
                     caller: &w.caller,
                     project: &with(on),
                     page: &w.tags,
+                    at: at(&w.tags, None),
                 },
             ))
         },
@@ -613,7 +628,9 @@ fn can_block_drives_the_blocks_form() {
                 project: &w.project,
                 detail: &detail,
                 children: &w.children,
+                children_page: 1,
                 comments: &w.comments,
+                comments_page: 1,
                 tag_options: &w.tag_options,
             },
         );
@@ -663,6 +680,7 @@ fn can_manage_settings_drives_the_settings_controls() {
                     caller: &w.caller,
                     project: &with(on),
                     page: &w.members,
+                    at: at(&w.members, None),
                 },
             ))
         },
@@ -674,6 +692,7 @@ fn can_manage_settings_drives_the_settings_controls() {
                 caller: &w.caller,
                 project: &with(on),
                 page: &w.boards,
+                at: at(&w.boards, None),
             },
         ))
     });
@@ -762,6 +781,11 @@ fn a_nameless_user_reads_user_hash_id() {
         user_texts(&render(
             "comment",
             &CommentFragment {
+                at: CommentsAt {
+                    page: 1,
+                    children_page: 1,
+                    drawer: false
+                },
                 project: &w.project,
                 view: &w.comment_view,
             }
@@ -815,7 +839,7 @@ fn a_nameless_user_reads_user_hash_id() {
             caller: &w.caller,
             project: None,
             page: &m.platform_audit,
-            order: m.audit_order,
+            at: at(&m.platform_audit, None),
         },
     );
     assert_eq!(
@@ -858,25 +882,20 @@ fn dates_and_date_times_follow_fr_plt_008() {
     let w = world(Variant::Typical);
     // Work Item 12 was closed at 14:05:09 UTC on 30 November 2026; Work Item 10 is planned
     // from 1 December 2026 (FR-PLT-008 acceptance criteria).
-    let closed = render(
-        "wi_row",
-        &WorkItemRow {
+    let rows = render(
+        "wi_list",
+        &WorkItemList {
+            caller: &w.caller,
             project: &w.project,
-            item: &w.work_items.items[2],
+            page: &w.work_items,
+            at: at(&w.work_items, None),
+            filter: &w.wi_filter,
         },
     );
-    let cells: Vec<String> = elements(&closed, "td").iter().map(text).collect();
+    let cells: Vec<String> = elements(&rows, "td").iter().map(text).collect();
     // Columns: id, kind, title, parent, Sprint, Release, assignee, planned start, planned end,
     // state, closed.
-    assert_eq!(cells[10], "2026-11-30 14:05:09 UTC");
-    let planned = render(
-        "wi_row",
-        &WorkItemRow {
-            project: &w.project,
-            item: &w.work_items.items[0],
-        },
-    );
-    let cells: Vec<String> = elements(&planned, "td").iter().map(text).collect();
+    assert_eq!(cells[2 * 11 + 10], "2026-11-30 14:05:09 UTC");
     assert_eq!(cells[7], "2026-12-01");
     assert_eq!(cells[10], "");
     // The edit form keeps the seconds of `starteddt` in its datetime-local value.
@@ -1567,10 +1586,12 @@ fn tag_options_feed_apply_a_tag_and_the_board_forms() {
 fn tag_pills_follow_a17() {
     let w = world(Variant::Typical);
     let dom = render(
-        "tag_rows",
-        &TagRows {
+        "tags",
+        &TagsPage {
+            caller: &w.caller,
             project: &w.project,
             page: &w.tags,
+            at: at(&w.tags, None),
         },
     );
     let pills = with_class(&dom, "planner-tag");
@@ -1658,73 +1679,412 @@ fn tag_pills_follow_a17() {
     );
 }
 
-/// The tag and board list pages are paged: a full page ends with "Load more", requesting the
-/// list route with `after` = the `next` key (web-api.md W3; N1).
-#[test]
-fn the_tag_and_board_lists_are_paged() {
-    let m = world(Variant::Maximal);
-    let w = world(Variant::Typical);
-    let pager = |dom: &Dom| -> Vec<(String, String)> {
-        with_class(dom, "pager")
+/// The links of the pagination blocks of `dom`, one block per element: its name, its summary,
+/// and per entry the label, the class list and the address.
+type BlockView = (String, String, Vec<(String, String, Option<String>)>);
+
+fn blocks(dom: &Dom) -> Vec<BlockView> {
+    blocks_in(dom.root())
+}
+
+/// The pagination blocks of `node`, itself included.
+fn blocks_in(node: &markup5ever_rcdom::Handle) -> Vec<BlockView> {
+    let mut out = Vec::new();
+    html::walk(node, &mut |n| {
+        let class = attr(n, "class").unwrap_or_default();
+        if class != "card-footer d-flex flex-wrap align-items-center gap-2" {
+            return;
+        }
+        let children = element_children(n);
+        let [summary, nav] = &children[..] else {
+            panic!("a block is a summary and a nav");
+        };
+        assert_eq!(attr(nav, "class").as_deref(), Some("ms-auto"));
+        let list = &element_children(nav)[0];
+        assert_eq!(
+            attr(list, "class").as_deref(),
+            Some("pagination flex-wrap justify-content-end")
+        );
+        let entries = element_children(list)
             .iter()
-            .flat_map(|p| {
-                let mut out = Vec::new();
-                html::walk(p, &mut |n| {
-                    if let (Some(url), Some(vals)) = (attr(n, "hx-get"), attr(n, "hx-vals")) {
-                        out.push((url, vals));
-                    }
-                });
-                out
+            .map(|item| {
+                let link = &element_children(item)[0];
+                assert_eq!(
+                    attr(item, "class").is_some_and(|c| c.contains("active")),
+                    attr(link, "aria-current").as_deref() == Some("page"),
+                    "active and aria-current go together"
+                );
+                (
+                    attr(link, "aria-label").unwrap_or_else(|| text(link)),
+                    attr(item, "class").unwrap_or_default(),
+                    attr(link, "href"),
+                )
             })
-            .collect()
-    };
-    let tags = render(
-        "tags",
+            .collect();
+        out.push((
+            attr(nav, "aria-label").expect("a named nav"),
+            text(summary),
+            entries,
+        ));
+    });
+    out
+}
+
+/// The tags page of a list of `total` tags at `page`.
+fn tags_page(total: u32, page: u32) -> Dom {
+    let w = world(Variant::Typical);
+    let list = common::paged(w.tags.items.clone(), total, page);
+    check(
+        &format!("pagination_{total}_records_page_{page}"),
         &TagsPage {
-            caller: &m.caller,
-            project: &m.project,
-            page: &m.tags,
+            caller: &w.caller,
+            project: &w.project,
+            page: &list,
+            at: at(&list, None),
+        },
+    )
+}
+
+/// FR-PLT-027 to FR-PLT-031 (testing.md Pagination tests, WEBSITE, block): the summary with its
+/// singular forms, the current page marked once, the controls disabled at the ends without an
+/// address, the ellipsis, for 0, 1, 50, 51 and 1,000 records.
+#[test]
+fn fr_plt_027_031_the_pagination_block() {
+    let entry = |label: &str, class: &str, href: Option<&str>| {
+        (
+            label.to_owned(),
+            format!("page-item{class}"),
+            href.map(str::to_owned),
+        )
+    };
+    let (first, second) = (
+        Some("/projects/demo/tags"),
+        Some("/projects/demo/tags?page=2"),
+    );
+    let one_page = |records: &str| {
+        vec![(
+            "Pagination".to_owned(),
+            records.to_owned(),
+            vec![
+                entry("Previous page", " disabled", None),
+                entry("Page 1", " active", first),
+                entry("Next page", " disabled", None),
+            ],
+        )]
+    };
+    assert_eq!(
+        blocks(&tags_page(0, 1)),
+        [(
+            "Pagination".to_owned(),
+            "0 records, 0 pages".to_owned(),
+            vec![
+                entry("Previous page", " disabled", None),
+                entry("Next page", " disabled", None),
+            ]
+        )]
+    );
+    assert_eq!(blocks(&tags_page(1, 1)), one_page("1 record, 1 page"));
+    assert_eq!(blocks(&tags_page(50, 1)), one_page("50 records, 1 page"));
+    assert_eq!(
+        blocks(&tags_page(51, 2)),
+        [(
+            "Pagination".to_owned(),
+            "51 records, 2 pages".to_owned(),
+            vec![
+                entry("Previous page", "", first),
+                entry("Page 1", "", first),
+                entry("Page 2", " active", second),
+                entry("Next page", " disabled", None),
+            ]
+        )]
+    );
+    let dom = tags_page(1_000, 10);
+    let block = &blocks(&dom)[0];
+    assert_eq!(block.1, "1000 records, 20 pages");
+    let labels: Vec<&str> = block.2.iter().map(|e| e.0.as_str()).collect();
+    assert_eq!(
+        labels,
+        [
+            "Previous page",
+            "Page 1",
+            "…",
+            "Page 9",
+            "Page 10",
+            "Page 11",
+            "…",
+            "Page 20",
+            "Next page"
+        ]
+    );
+    assert_eq!(block.2[0].2.as_deref(), Some("/projects/demo/tags?page=9"));
+    assert_eq!(block.2[8].2.as_deref(), Some("/projects/demo/tags?page=11"));
+    // A disabled control stays a link for assistive technology, outside the tab sequence.
+    let disabled = with_attr(&tags_page(0, 1), "aria-disabled", "true");
+    assert_eq!(disabled.len(), 2);
+    for link in disabled {
+        assert_eq!(attr(&link, "role").as_deref(), Some("link"));
+        assert_eq!(attr(&link, "tabindex").as_deref(), Some("-1"));
+    }
+}
+
+/// The cards whose last part is a pagination block, the form slot of the comments aside
+/// (architecture.md Pagination block, Place).
+fn closed_cards(dom: &Dom) -> usize {
+    let mut n = 0;
+    html::walk(dom.root(), &mut |node| {
+        let is_card =
+            attr(node, "class").is_some_and(|c| c.split_ascii_whitespace().any(|c| c == "card"));
+        let mut children = element_children(node);
+        if children
+            .last()
+            .is_some_and(|c| attr(c, "id").as_deref() == Some("comment-form-slot"))
+        {
+            children.pop();
+        }
+        if is_card
+            && children
+                .last()
+                .is_some_and(|c| !blocks_in(c).is_empty() && html::tag(c).as_deref() == Some("div"))
+        {
+            n += 1;
+        }
+    });
+    n
+}
+
+/// FR-PLT-027, FR-PLT-033: every template that shows a paged list ends it with exactly one
+/// block, whatever the fixture, and a board has none; "Load more" is left on the board column
+/// only.
+#[test]
+fn fr_plt_027_every_paged_list_has_one_block() {
+    let paged: BTreeSet<&str> = [
+        "members",
+        "wi_list",
+        "comments",
+        "comments_drawer",
+        "boards",
+        "sprints",
+        "releases",
+        "project_audit",
+        "platform_audit",
+        "tags",
+        "admin_projects",
+        "admin_users",
+        "tokens",
+    ]
+    .into();
+    let mut seen = BTreeSet::new();
+    macro_rules! count {
+        ($($name:ident, $text:literal => |$w:ident| $build:expr;)+) => {$(
+            for variant in Variant::ALL {
+                let $w = world(variant);
+                let name = stringify!($name);
+                let out = render_buffer(&$build).expect("render");
+                let dom = html::parse(name, &out);
+                let found = blocks(&dom);
+                let want = match name {
+                    "wi_detail" => 2,
+                    _ => usize::from(paged.contains(name)),
+                };
+                assert_eq!(found.len(), want, "{name} ({})", variant.name());
+                if want > 0 {
+                    seen.insert(name);
+                }
+                assert!(
+                    !out.contains("Load more") || matches!(name, "board" | "column_cards"),
+                    "{name}: a pager of its own"
+                );
+                assert_eq!(
+                    closed_cards(&dom),
+                    want,
+                    "{name}: the block ends the card of its list"
+                );
+            }
+        )+};
+    }
+    crate::every_template!(count);
+    assert_eq!(seen.len(), paged.len() + 1, "{seen:?}");
+}
+
+/// FR-PLT-030 (web-api.md List pages, Drawer): the two blocks of the item page are named, keep
+/// each other's page and end at their own section; the comment controls carry the place of the
+/// section.
+#[test]
+fn fr_plt_030_the_two_blocks_of_the_item_page() {
+    let w = world(Variant::Typical);
+    let children = common::paged(w.children.items.clone(), 120, 2);
+    let comments = common::paged(w.comments.items.clone(), 120, 3);
+    let dom = render(
+        "wi_detail",
+        &WorkItemDetailPage {
+            caller: &w.caller,
+            project: &w.project,
+            detail: &w.detail,
+            children: &children,
+            children_page: 2,
+            comments: &comments,
+            comments_page: 3,
+            tag_options: &w.tag_options,
+        },
+    );
+    let item = "/projects/demo/workitems/10";
+    let addresses = |block: &BlockView| -> Vec<Option<String>> {
+        block.2.iter().map(|e| e.2.clone()).collect()
+    };
+    let some = |tail: &str| Some(format!("{item}{tail}"));
+    let found = blocks(&dom);
+    assert_eq!(found[0].0, "Children pagination");
+    assert_eq!(
+        addresses(&found[0]),
+        [
+            some("?comments_page=3#children"),
+            some("?comments_page=3#children"),
+            some("?children_page=2&comments_page=3#children"),
+            some("?children_page=3&comments_page=3#children"),
+            some("?children_page=3&comments_page=3#children"),
+        ]
+    );
+    assert_eq!(found[1].0, "Comments pagination");
+    assert_eq!(
+        addresses(&found[1]),
+        [
+            some("?children_page=2&comments_page=2#comments"),
+            some("?children_page=2#comments"),
+            some("?children_page=2&comments_page=2#comments"),
+            some("?children_page=2&comments_page=3#comments"),
+            None,
+        ]
+    );
+    for id in ["children", "comments"] {
+        assert_eq!(with_attr(&dom, "id", id).len(), 1, "#{id}");
+    }
+    let urls = controls(&dom);
+    for url in [
+        "hx-get /projects/demo/comments/1/edit?page=3",
+        "hx-delete /projects/demo/comments/1?page=3",
+    ] {
+        assert!(urls.contains(url), "{url}: {urls:?}");
+    }
+    assert!(
+        !urls.iter().any(|u| u.contains("/comments?page")),
+        "plain links on the item page: {urls:?}"
+    );
+}
+
+/// web-api.md List pages, Drawer: in the board drawer the page links swap the section and keep,
+/// as `href`, the item page for a new tab; every comment control carries `drawer=1`.
+#[test]
+fn the_drawer_block_swaps_the_comments_section() {
+    let w = world(Variant::Typical);
+    let comments = common::paged(w.comments.items.clone(), 120, 2);
+    let item = "/projects/demo/workitems/10";
+    let dom = render(
+        "comments_drawer",
+        &Comments {
+            project: &w.project,
+            wiid: w.detail.item.id,
+            page: &comments,
+            at: CommentsAt {
+                page: 2,
+                children_page: 1,
+                drawer: true,
+            },
         },
     );
     assert_eq!(
-        pager(&tags),
-        [(
-            format!("/projects/{}/tags", m.project.name.as_str()),
-            r#"{"after": "50"}"#.to_owned()
-        )]
+        blocks(&dom)[0].2[..3]
+            .iter()
+            .map(|e| e.2.clone().expect("an address"))
+            .collect::<Vec<_>>(),
+        [
+            format!("{item}#comments"),
+            format!("{item}#comments"),
+            format!("{item}?comments_page=2#comments"),
+        ]
     );
-    let boards = render(
+    let mut swaps = Vec::new();
+    html::walk(dom.root(), &mut |n| {
+        if attr(n, "class").as_deref() == Some("page-link") {
+            swaps.push((
+                attr(n, "hx-get").expect("hx-get"),
+                attr(n, "hx-target").expect("hx-target"),
+                attr(n, "hx-swap").expect("hx-swap"),
+            ));
+        }
+    });
+    let swap = |tail: &str| {
+        (
+            format!("{item}/comments{tail}"),
+            "#comments".to_owned(),
+            "outerHTML".to_owned(),
+        )
+    };
+    assert_eq!(
+        swaps,
+        [
+            swap(""),
+            swap(""),
+            swap("?page=2"),
+            swap("?page=3"),
+            swap("?page=3")
+        ]
+    );
+    let urls = controls(&dom);
+    for url in [
+        "hx-get /projects/demo/workitems/10/comments/new?drawer=1",
+        "hx-get /projects/demo/comments/1/edit?page=2&drawer=1",
+        "hx-delete /projects/demo/comments/1?page=2&drawer=1",
+    ] {
+        assert!(urls.contains(url), "{url}: {urls:?}");
+    }
+}
+
+/// FR-PLT-030, FR-KBN-061 (web-api.md List pages): the links of the Work Item list keep the
+/// canonical filter, then the order; those of the board list always carry `all=1`.
+#[test]
+fn fr_plt_030_page_links_keep_the_parameters_of_the_list() {
+    let w = world(Variant::Typical);
+    let work_items = common::paged(w.work_items.items.clone(), 120, 2);
+    let desc = Some(t::pagination::ListOrder::Desc);
+    let dom = render(
+        "wi_list",
+        &WorkItemList {
+            caller: &w.caller,
+            project: &w.project,
+            page: &work_items,
+            at: at(&work_items, desc),
+            filter: &w.wi_filter,
+        },
+    );
+    let query = planner_web::filter::canonical_query(&w.wi_filter);
+    assert!(!query.is_empty(), "the fixture is filtered");
+    let entries = &blocks(&dom)[0].2;
+    let list = "/projects/demo/workitems";
+    assert_eq!(
+        entries[0].2,
+        Some(format!("{list}?{query}&order=desc")),
+        "page 1 carries no page"
+    );
+    assert_eq!(
+        entries[4].2,
+        Some(format!("{list}?{query}&order=desc&page=3"))
+    );
+    let boards = common::paged(w.boards.items.clone(), 51, 1);
+    let dom = render(
         "boards",
         &BoardsPage {
-            caller: &m.caller,
-            project: &m.project,
-            page: &m.boards,
+            caller: &w.caller,
+            project: &w.project,
+            page: &boards,
+            at: at(&boards, None),
         },
     );
+    let entries = &blocks(&dom)[0].2;
+    assert_eq!(entries[1].2.as_deref(), Some("/projects/demo/boards?all=1"));
     assert_eq!(
-        pager(&boards),
-        [(
-            format!("/projects/{}/boards", m.project.name.as_str()),
-            format!(r#"{{"after": "{}"}}"#, u16::MAX - 1)
-        )]
+        entries[2].2.as_deref(),
+        Some("/projects/demo/boards?all=1&page=2")
     );
-    // A last page has no pager.
-    let tags = render(
-        "tag_rows",
-        &TagRows {
-            project: &w.project,
-            page: &w.tags,
-        },
-    );
-    assert_eq!(pager(&tags), Vec::<(String, String)>::new());
-    let boards = render(
-        "board_items",
-        &BoardItems {
-            project: &w.project,
-            page: &w.boards,
-        },
-    );
-    assert_eq!(pager(&boards), Vec::<(String, String)>::new());
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2203,6 +2563,35 @@ crate::every_template!(form_rules);
 
 type Node = markup5ever_rcdom::Handle;
 
+/// Every dialog is rendered hidden, with `aria-hidden="true"`: Bootstrap removes the attribute
+/// while the dialog is shown, and by its absence `planner.css` and `planner.js` know that a
+/// dialog is open (FR-KBN-044, FR-PLT-018, FR-PLT-019: the drawer rises above the backdrop, and
+/// Esc closes the dialog, not the drawer).
+macro_rules! dialog_rules {
+    ($($test:ident, $text:literal => |$w:ident| $build:expr;)+) => {
+        #[test]
+        fn every_dialog_is_rendered_with_aria_hidden() {
+            let mut dialogs = 0;
+            $(
+                for variant in Variant::ALL {
+                    let $w = world(variant);
+                    let name = format!("{}_{}", stringify!($test), variant.name());
+                    let dom = render(&name, &$build);
+                    for node in with_any_attr(&dom, "class") {
+                        if attr(&node, "class").is_some_and(|c| c.split_ascii_whitespace().any(|c| c == "modal")) {
+                            dialogs += 1;
+                            assert_eq!(attr(&node, "aria-hidden").as_deref(), Some("true"), "{name}: #{:?}", attr(&node, "id"));
+                        }
+                    }
+                }
+            )+
+            assert!(dialogs > 0);
+        }
+    };
+}
+
+crate::every_template!(dialog_rules);
+
 /// Every element of `dom` carrying the attribute `name`.
 fn with_any_attr(dom: &Dom, name: &str) -> Vec<Node> {
     let mut out = Vec::new();
@@ -2438,6 +2827,7 @@ fn members_resolve_role_and_the_user_anchor() {
             caller: &w.caller,
             project: &w.project,
             page: &w.members,
+            at: at(&w.members, None),
         },
     );
     family(
@@ -2478,6 +2868,7 @@ fn dom_of_members(w: &World) -> Dom {
             caller: &w.caller,
             project: &w.project,
             page: &w.members,
+            at: at(&w.members, None),
         },
     )
 }
@@ -2566,6 +2957,7 @@ fn comments_and_tags_resolve_their_fields() {
     let dom = render(
         "comment_form",
         &t::comments::CommentForm {
+            drawer: false,
             project: &w.project,
             wiid: w.detail.item.id,
             csrf_token: CSRF,
@@ -2587,6 +2979,11 @@ fn comments_and_tags_resolve_their_fields() {
     let dom = render(
         "comment_edit",
         &t::comments::CommentEdit {
+            at: CommentsAt {
+                page: 1,
+                children_page: 1,
+                drawer: false,
+            },
             project: &w.project,
             comment: &w.comment_view.comment,
             csrf_token: CSRF,
@@ -2834,6 +3231,7 @@ fn wi_list_dom(w: &World) -> Dom {
             caller: &w.caller,
             project: &w.project,
             page: &w.work_items,
+            at: at(&w.work_items, None),
             filter: &w.wi_filter,
         },
     )
@@ -2894,7 +3292,7 @@ fn pills(dom: &Dom) -> Vec<(String, String, String, String, String, String)> {
 /// 2026-12-10): the filter bar of the list and the board shows one pill per applied value, the
 /// assignee by name to display (`User #<id>` without one), each with the hidden input of its
 /// canonical key and value and a remove link to the canonical address without it; the free
-/// text is the `search` input; the "Load more" URLs carry the canonical filter.
+/// text is the `search` input; the column load URLs carry the canonical filter.
 #[test]
 fn fr_view_047_048_fr_kbn_034_the_filter_bar_pills() {
     let typical = world(Variant::Typical);
@@ -2993,25 +3391,36 @@ fn fr_view_047_048_fr_kbn_034_the_filter_bar_pills() {
 )]
 fn fr_wi_037_fr_kbn_040_the_assignee_shows_on_rows_cards_and_the_item_page() {
     let w = world(Variant::Typical);
-    let rows = render(
-        "wi_rows",
-        &t::work_items::WorkItemRows {
-            project: &w.project,
-            page: &w.work_items,
-            query: "",
-        },
+    let list = |page: &ResultPage<WorkItemView>| {
+        render(
+            "wi_list",
+            &WorkItemList {
+                caller: &w.caller,
+                project: &w.project,
+                page,
+                at: at(page, None),
+                filter: &planner_business_contracts::dto::AppliedFilter::default(),
+            },
+        )
+    };
+    let assignees = |dom: &Dom| -> Vec<String> {
+        elements(dom, "tr")
+            .iter()
+            .skip(1)
+            .map(|row| {
+                let cells: Vec<String> = element_children(row).iter().map(text).collect();
+                cells[6].clone()
+            })
+            .collect()
+    };
+    assert_eq!(
+        assignees(&list(&w.work_items)),
+        ["Ana Silva", "Rui Costa", "No assignee"]
     );
-    assert_eq!(user_texts(&rows), ["Ana Silva", "Rui Costa"]);
-    let row_texts: Vec<String> = elements(&rows, "tr").iter().map(text).collect();
-    assert!(row_texts[2].contains("No assignee"), "{row_texts:?}");
-    let row = render(
-        "wi_row",
-        &WorkItemRow {
-            project: &w.project,
-            item: &w.work_item_view,
-        },
+    assert_eq!(
+        assignees(&list(&common::whole(vec![w.work_item_view.clone()]))),
+        ["User #4"]
     );
-    assert_eq!(user_texts(&row), ["User #4"]);
     let summary = render(
         "wi_summary",
         &WorkItemSummary {
@@ -3029,7 +3438,9 @@ fn fr_wi_037_fr_kbn_040_the_assignee_shows_on_rows_cards_and_the_item_page() {
             project: &w.project,
             detail: &w.detail,
             children: &w.children,
+            children_page: 1,
             comments: &w.comments,
+            comments_page: 1,
             tag_options: &w.tag_options,
         },
     );
@@ -3220,6 +3631,7 @@ fn fr_acc_027_the_member_list_shows_the_email() {
             caller: &w.caller,
             project: &w.project,
             page: &w.members,
+            at: at(&w.members, None),
         },
     );
     let headers: Vec<String> = elements(&dom, "th").iter().map(text).collect();
@@ -3359,6 +3771,11 @@ fn fr_plt_014_015_edit_forms_restore_and_create_forms_close_their_slot() {
             render(
                 "comment_edit",
                 &t::comments::CommentEdit {
+                    at: CommentsAt {
+                        page: 1,
+                        children_page: 1,
+                        drawer: false,
+                    },
                     project: &w.project,
                     comment: &w.comment_view.comment,
                     csrf_token: CSRF,
@@ -3408,6 +3825,7 @@ fn fr_plt_014_015_edit_forms_restore_and_create_forms_close_their_slot() {
             render(
                 "comment_form",
                 &t::comments::CommentForm {
+                    drawer: false,
                     project: &w.project,
                     wiid: w.detail.item.id,
                     csrf_token: CSRF,
@@ -3442,6 +3860,7 @@ fn fr_plt_015_every_form_slot_is_marked() {
                     caller: &w.caller,
                     project: &project,
                     page: &w.work_items,
+                    at: at(&w.work_items, None),
                     filter: &w.wi_filter,
                 },
             ),
@@ -3454,6 +3873,7 @@ fn fr_plt_015_every_form_slot_is_marked() {
                     caller: &w.caller,
                     project: &project,
                     page: &w.sprints,
+                    at: at(&w.sprints, None),
                 },
             ),
         ),
@@ -3465,6 +3885,7 @@ fn fr_plt_015_every_form_slot_is_marked() {
                     caller: &w.caller,
                     project: &project,
                     page: &w.releases,
+                    at: at(&w.releases, None),
                 },
             ),
         ),
@@ -3476,6 +3897,7 @@ fn fr_plt_015_every_form_slot_is_marked() {
                     caller: &w.caller,
                     project: &project,
                     page: &w.tags,
+                    at: at(&w.tags, None),
                 },
             ),
         ),
@@ -3487,6 +3909,7 @@ fn fr_plt_015_every_form_slot_is_marked() {
                     caller: &w.caller,
                     project: &project,
                     page: &w.boards,
+                    at: at(&w.boards, None),
                 },
             ),
         ),
@@ -3508,6 +3931,7 @@ fn fr_plt_015_every_form_slot_is_marked() {
                 &t::admin::AdminProjectsPage {
                     caller: &w.caller,
                     page: &w.projects,
+                    at: at(&w.projects, None),
                 },
             ),
         ),
@@ -3519,6 +3943,11 @@ fn fr_plt_015_every_form_slot_is_marked() {
                     project: &project,
                     wiid: w.detail.item.id,
                     page: &w.comments,
+                    at: CommentsAt {
+                        page: 1,
+                        children_page: 1,
+                        drawer: false,
+                    },
                 },
             ),
         ),
@@ -3560,6 +3989,7 @@ fn fr_plt_016_020_add_and_role_forms_reset() {
             caller: &w.caller,
             project: &project,
             page: &w.members,
+            at: at(&w.members, None),
         },
     );
     let add = by_id(&dom, "member-add");
@@ -3965,10 +4395,10 @@ fn fr_kbn_035_037_column_counts_and_wip_limits() {
     assert_eq!(
         shown,
         [
-            ("2".to_owned(), false, false),
-            ("2/1".to_owned(), true, true),
-            ("2/5".to_owned(), false, false),
-            ("2".to_owned(), false, false),
+            ("120".to_owned(), false, false),
+            ("120/1".to_owned(), true, true),
+            ("120/5".to_owned(), false, false),
+            ("120".to_owned(), false, false),
         ]
     );
 }
@@ -4050,14 +4480,15 @@ fn fr_kbn_040_card_contents() {
     assert_eq!(with_class(&card, "avatar").len(), 0);
 }
 
-/// FR-KBN-050 (architecture.md, Board page): a column page with `next` ends with a pager that
-/// loads on click and when revealed, its button kept; without `next` there is none. The drawer
+/// FR-KBN-050 (architecture.md, Board page): a column page that more cards follow ends with
+/// a pager that loads them, by offset, on click and when revealed, its button kept; the last page
+/// has none. The drawer
 /// container of the layout is an offcanvas without backdrop and with page scrolling
 /// (FR-KBN-044).
 #[test]
 fn fr_kbn_044_050_pager_and_drawer_container() {
     let w = world(Variant::Typical);
-    let pager = |page: &planner_business_contracts::dto::ResultPage<_, _>| {
+    let pager = |page: &planner_business_contracts::dto::ResultPage<_>| {
         render(
             "column_cards",
             &t::boards::ColumnCards {
@@ -4076,8 +4507,23 @@ fn fr_kbn_044_050_pager_and_drawer_container() {
     assert_eq!(buttons.len(), 1);
     assert_eq!(html::tag(&buttons[0]).as_deref(), Some("button"));
     assert!(text(&buttons[0]).contains("Load more"));
+    let shown = w.column_cards.items.len();
+    assert_eq!(
+        attr(&buttons[0], "hx-vals"),
+        Some(format!(r#"{{"offset": "{shown}"}}"#))
+    );
+    let mut next = w.column_cards.clone();
+    (next.offset, next.total) = (50, 200);
+    let next = pager(&next);
+    assert_eq!(
+        attr(
+            &with_attr(&next, "hx-trigger", "click, revealed")[0],
+            "hx-vals"
+        ),
+        Some(format!(r#"{{"offset": "{}"}}"#, 50 + shown))
+    );
     let mut last = w.column_cards.clone();
-    last.next = None;
+    last.total = u32::try_from(shown).expect("total");
     assert!(with_attr(&pager(&last), "hx-trigger", "click, revealed").is_empty());
     let layout = render("layout", &Layout { caller: &w.caller });
     let drawer = with_attr(&layout, "id", "wi-panel");

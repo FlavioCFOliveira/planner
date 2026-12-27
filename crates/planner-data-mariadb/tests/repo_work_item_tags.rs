@@ -29,9 +29,9 @@ fn keys(items: &[WorkItemTag]) -> Vec<WorkItemTagKey> {
     items.iter().map(WorkItemTag::key).collect()
 }
 
-fn page(after: Option<WorkItemTagKey>, limit: u16, order: Order) -> PageRequest<WorkItemTagKey> {
+fn page(offset: u64, limit: u16, order: Order) -> PageRequest {
     PageRequest {
-        after,
+        offset,
         limit,
         order,
     }
@@ -114,20 +114,20 @@ async fn read_create_delete_and_specific_methods() {
     // Pages on the composite key, filters.
     let all = WorkItemTagFilter::default();
     let first = repo
-        .list(None, &p, &all, &page(None, 2, Order::Asc))
+        .list(None, &p, &all, &page(0, 2, Order::Asc))
         .await
         .expect("page");
     assert_eq!(
-        (keys(&first.items), first.next),
-        (vec![key(w1, t1), key(w1, t2)], Some(key(w1, t2)))
+        (keys(&first.items), first.total),
+        (vec![key(w1, t1), key(w1, t2)], 3)
     );
     let rest = repo
-        .list(None, &p, &all, &page(first.next, 2, Order::Asc))
+        .list(None, &p, &all, &page(2, 2, Order::Asc))
         .await
         .expect("page");
-    assert_eq!((keys(&rest.items), rest.next), (vec![key(w2, t1)], None));
+    assert_eq!((keys(&rest.items), rest.total), (vec![key(w2, t1)], 3));
     let desc = repo
-        .list(None, &p, &all, &page(Some(key(w2, t1)), 5, Order::Desc))
+        .list(None, &p, &all, &page(1, 5, Order::Desc))
         .await
         .expect("page");
     assert_eq!(keys(&desc.items), [key(w1, t2), key(w1, t1)]);
@@ -139,7 +139,7 @@ async fn read_create_delete_and_specific_methods() {
                 wiid: None,
                 tag: Some(t1),
             },
-            &page(None, 5, Order::Asc),
+            &page(0, 5, Order::Asc),
         )
         .await
         .expect("page");
@@ -147,7 +147,7 @@ async fn read_create_delete_and_specific_methods() {
     let closed = WorkItemTagRepository::new(env.closed_pool().await);
     for r in [&repo, &closed] {
         assert_invalid(
-            r.list(None, &p, &all, &page(None, 0, Order::Asc)).await,
+            r.list(None, &p, &all, &page(0, 0, Order::Asc)).await,
             "work_item_tags",
             "limit",
             RULE_LIMIT,
@@ -245,9 +245,9 @@ async fn work_item_ids_above_255_round_trip() {
             None,
             &p,
             &WorkItemTagFilter::default(),
-            &page(None, 1, Order::Asc),
+            &page(0, 1, Order::Asc),
         )
         .await
         .expect("page");
-    assert_eq!(page.next, Some(key(w, t)));
+    assert_eq!(keys(&page.items), [key(w, t)]);
 }

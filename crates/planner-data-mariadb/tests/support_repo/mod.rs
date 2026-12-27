@@ -332,6 +332,50 @@ pub async fn set_auto_increment(env: &Env, database: &str, table: &str, next: u3
     conn.close().await.expect("close the root connection");
 }
 
+/// Runs `sql` as root (test set-up and plans only): each row as text, `None` for NULL.
+pub async fn root_rows(env: &Env, sql: &str) -> Vec<Vec<Option<String>>> {
+    use sqlx::{Connection as _, Row as _};
+    let url = format!(
+        "mysql://root:{}@{}:{}",
+        planner_testkit::mariadb::ROOT_PASSWORD,
+        env.set.host,
+        env.set.port
+    );
+    let mut conn = sqlx::MySqlConnection::connect(&url)
+        .await
+        .expect("connect as root");
+    let rows = sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_owned()))
+        .fetch_all(&mut conn)
+        .await
+        .unwrap_or_else(|e| panic!("{sql}: {e}"));
+    let out = rows
+        .iter()
+        .map(|row| {
+            (0..row.columns().len())
+                .map(|i| {
+                    row.try_get::<Option<String>, _>(i)
+                        .ok()
+                        .flatten()
+                        .or_else(|| {
+                            row.try_get::<Option<Vec<u8>>, _>(i)
+                                .ok()
+                                .flatten()
+                                .map(|b| String::from_utf8_lossy(&b).into_owned())
+                        })
+                        .or_else(|| {
+                            row.try_get::<Option<i64>, _>(i)
+                                .ok()
+                                .flatten()
+                                .map(|n| n.to_string())
+                        })
+                })
+                .collect()
+        })
+        .collect();
+    conn.close().await.expect("close");
+    out
+}
+
 /// The largest `MEDIUMINT UNSIGNED` value.
 pub const MEDIUMINT_MAX: u32 = 16_777_215;
 

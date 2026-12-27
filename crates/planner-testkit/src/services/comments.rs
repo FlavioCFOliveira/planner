@@ -6,7 +6,6 @@ use planner_business_contracts::dto::{
 };
 use planner_business_contracts::error::BusinessError;
 use planner_business_contracts::services::comments::ICommentService;
-use planner_domain::ids::CommentId;
 
 use super::fake_service;
 
@@ -17,8 +16,8 @@ fake_service! {
             caller: &Caller => Caller,
             project: &str => String,
             work_item_id: u32 => u32,
-            page: &PageInput<u32> => PageInput<u32>,
-        ) -> ResultPage<CommentView, CommentId>;
+            page: &PageInput => PageInput,
+        ) -> ResultPage<CommentView>;
         fn create_comment(
             caller: &Caller => Caller,
             project: &str => String,

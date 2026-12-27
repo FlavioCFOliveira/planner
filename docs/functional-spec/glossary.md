@@ -1,7 +1,7 @@
 ---
 title: Glossary
 status: draft
-last-reviewed: 2026-12-10
+last-reviewed: 2026-12-27
 related: [README.md]
 ---
 
@@ -153,6 +153,10 @@ The value the WEBSITE displays, with a means to copy it, after the user authoris
 
 A field whose value an audit log entry does not record, only its name, when it changes; the list is in FR-AUD-019. See [audit-log.md](audit-log.md#change-details).
 
+### Offset
+
+The number of elements that a request for a paged list skips from the start of the list, in the order of the list and after its filter. See [overview.md](overview.md#paged-lists).
+
 ### Open
 
 The state of a Work Item whose `closeddt` is empty.
@@ -160,6 +164,14 @@ The state of a Work Item whose `closeddt` is empty.
 ### Overview page
 
 The home page of a project on the WEBSITE, which shows the Work Item tree. It is distinct from the WEBSITE home. See [project-views.md](project-views.md#overview-page).
+
+### Paged list
+
+A list returned or shown in successive parts, each requested by a limit (the greatest number of elements to return) and an offset, with the total number of elements of the list. See [overview.md](overview.md#paged-lists).
+
+### Pagination block
+
+The block that the WEBSITE shows after the last element of a paged list: on the left, a summary with the total number of records and of pages; on the right, the page control, with the previous page, the page numbers and the next page. See [overview.md](overview.md#paged-lists).
 
 ### Parent
 

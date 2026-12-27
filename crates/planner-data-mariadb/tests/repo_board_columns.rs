@@ -32,9 +32,9 @@ fn ids(columns: &[BoardColumn]) -> Vec<BoardColumnId> {
     columns.iter().map(|c| c.id).collect()
 }
 
-fn page(after: Option<BoardColumnId>, limit: u16, order: Order) -> PageRequest<BoardColumnId> {
+fn page(offset: u64, limit: u16, order: Order) -> PageRequest {
     PageRequest {
-        after,
+        offset,
         limit,
         order,
     }
@@ -166,20 +166,23 @@ async fn read_create_update_delete_and_columns_of_tag() {
             None,
             &p,
             &BoardColumnFilter::default(),
-            &page(None, 3, Order::Asc),
+            &page(0, 3, Order::Asc),
         )
         .await
         .expect("page");
     assert_eq!(
-        (ids(&first.items), first.next),
-        (c1[..3].to_vec(), Some(c1[2]))
+        (ids(&first.items), first.total),
+        (
+            c1[..3].to_vec(),
+            u32::try_from(c1.len() + c2.len()).expect("few")
+        )
     );
     let of_b2 = repo
         .list(
             None,
             &p,
             &BoardColumnFilter { board: Some(b2) },
-            &page(None, 5, Order::Desc),
+            &page(0, 5, Order::Desc),
         )
         .await
         .expect("page");
@@ -207,7 +210,7 @@ async fn read_create_update_delete_and_columns_of_tag() {
                 None,
                 &p,
                 &BoardColumnFilter::default(),
-                &page(None, 0, Order::Asc),
+                &page(0, 0, Order::Asc),
             )
             .await,
             "board_columns",

@@ -1,6 +1,5 @@
 ---
 source: crates/planner-web/tests/templates.rs
-assertion_line: 62
 expression: "html::normalise(&out)"
 ---
 <!DOCTYPE html>
@@ -166,10 +165,14 @@ expression: "html::normalise(&out)"
 </div>
 </div></div>
 </td>
-</tr><tr class="pager"><td colspan="4"><button type="button" class="btn btn-sm" hx-get="/admin/users" hx-vals='{"after": "3"}' hx-target="closest tr" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator text-secondary ms-2"><span class="spinner-border spinner-border-sm" role="status"></span> Loading…</span></td></tr></tbody>
+</tr></tbody>
 </table>
-</div>
-</div></div>
+</div><div class="card-footer d-flex flex-wrap align-items-center gap-2">
+<p class="m-0 text-secondary">120 records, 3 pages</p>
+<nav class="ms-auto" aria-label="Pagination">
+<ul class="pagination flex-wrap justify-content-end"><li class="page-item disabled"><a class="page-link" role="link" tabindex="-1" aria-disabled="true" aria-label="Previous page"><span class="icon ti ti-chevron-left" aria-hidden="true"></span></a></li><li class="page-item active"><a class="page-link" href="/admin/users" aria-label="Page 1" aria-current="page">1</a></li><li class="page-item"><a class="page-link" href="/admin/users?page=2" aria-label="Page 2">2</a></li><li class="page-item"><a class="page-link" href="/admin/users?page=3" aria-label="Page 3">3</a></li><li class="page-item"><a class="page-link" href="/admin/users?page=2" aria-label="Next page"><span class="icon ti ti-chevron-right" aria-hidden="true"></span></a></li></ul>
+</nav>
+</div></div></div>
 </div>
 </main>
 </div>

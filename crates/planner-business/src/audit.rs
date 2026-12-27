@@ -2,7 +2,7 @@
 //! (layered-architecture.md, Business units; audit-log.md; business-outputs.md, Audit entries).
 //!
 //! Entries are written by the operations themselves through the audit writer (L5); this unit
-//! only reads them, in keyset pages in either order (web-api.md W3). Each entry carries its
+//! only reads them, in pages in either order (web-api.md W3). Each entry carries its
 //! actor as a [`UserRef`]; the readable description is presentation (LA30).
 
 use std::collections::BTreeMap;
@@ -17,7 +17,7 @@ use planner_data::repositories::{CentralAuditLogFilter, ProjectAuditLogFilter};
 use planner_data::source::IDataSource;
 use planner_domain::entities::AuditEntry;
 use planner_domain::enums::{PlatformAuditEntity, ProjectAuditEntity};
-use planner_domain::ids::{AuditEntryId, MEDIUMINT_UNSIGNED_MAX, UserId};
+use planner_domain::ids::UserId;
 
 use crate::internal::actor;
 use crate::internal::clock::IClock;
@@ -95,9 +95,9 @@ where
         &self,
         caller: &Caller,
         project: &str,
-        page: &PageInput<u32>,
-    ) -> Result<ResultPage<AuditEntryView<ProjectAuditEntity>, AuditEntryId>, BusinessError> {
-        let request = page_request(page, |after| Some(AuditEntryId::new(after)))?;
+        page: &PageInput,
+    ) -> Result<ResultPage<AuditEntryView<ProjectAuditEntity>>, BusinessError> {
+        let request = page_request(page)?;
         // Any role in the project or an administrator, through the WEBSITE or a token with
         // `read` (FR-AUD-010, FR-AUD-012).
         let grant = self.deps.check_read(caller, project, Need::Read).await?;
@@ -112,23 +112,21 @@ where
         .map_err(from_op)?;
         Ok(ResultPage {
             items: self.views(page.items).await?,
-            next: page.next,
+            total: page.total,
+            limit: request.limit,
+            offset: request.offset,
         })
     }
 
     async fn platform_audit(
         &self,
         caller: &Caller,
-        page: &PageInput<u32>,
-    ) -> Result<ResultPage<AuditEntryView<PlatformAuditEntity>, AuditEntryId>, BusinessError> {
+        page: &PageInput,
+    ) -> Result<ResultPage<AuditEntryView<PlatformAuditEntity>>, BusinessError> {
         // Administrator session only; a token caller is refused (FR-AUD-011, FR-AUD-012,
         // FR-AUTH-024, FR-AUTH-047).
         actor::admin_session::<B, R::Users>(self.deps.central.users(), caller).await?;
-        // The central log's ids are `MEDIUMINT UNSIGNED`: a cursor beyond that range names no
-        // entry, refused like any other cursor out of range (W3).
-        let request = page_request(page, |after| {
-            (after <= MEDIUMINT_UNSIGNED_MAX).then(|| AuditEntryId::new(after))
-        })?;
+        let request = page_request(page)?;
         let page = central::audit_log::list::<B, R::AuditLog>(
             self.deps.central.audit_log(),
             None,
@@ -139,7 +137,9 @@ where
         .map_err(from_op)?;
         Ok(ResultPage {
             items: self.views(page.items).await?,
-            next: page.next,
+            total: page.total,
+            limit: request.limit,
+            offset: request.offset,
         })
     }
 }

@@ -38,9 +38,9 @@ fn ids(items: &[WorkItem]) -> Vec<WorkItemId> {
     items.iter().map(|w| w.id).collect()
 }
 
-fn page(after: Option<WorkItemId>, limit: u16, order: Order) -> PageRequest<WorkItemId> {
+fn page(offset: u64, limit: u16, order: Order) -> PageRequest {
     PageRequest {
-        after,
+        offset,
         limit,
         order,
     }
@@ -234,7 +234,7 @@ async fn read_create_update_delete_filters_and_list_all() {
         let p = p.clone();
         async move {
             ids(&repo
-                .list(None, &p, &filter, &page(None, 50, Order::Asc))
+                .list(None, &p, &filter, &page(0, 50, Order::Asc))
                 .await
                 .expect("list")
                 .items)
@@ -250,7 +250,7 @@ async fn read_create_update_delete_filters_and_list_all() {
                 search: None,
             };
             ids(&repo
-                .list_view(None, &p, &query, &page(None, 50, Order::Asc))
+                .list_view(None, &p, &query, &page(0, 50, Order::Asc))
                 .await
                 .expect("list")
                 .items)
@@ -299,30 +299,27 @@ async fn read_create_update_delete_filters_and_list_all() {
             None,
             &p,
             &WorkItemFilter::default(),
-            &page(None, 2, Order::Asc),
+            &page(0, 2, Order::Asc),
         )
         .await
         .expect("page");
-    assert_eq!(
-        (ids(&first.items), first.next),
-        (vec![epic, feature], Some(feature))
-    );
+    assert_eq!((ids(&first.items), first.total), (vec![epic, feature], 5));
     let desc = repo
         .list(
             None,
             &p,
             &WorkItemFilter::default(),
-            &page(Some(story), 5, Order::Desc),
+            &page(3, 5, Order::Desc),
         )
         .await
         .expect("page");
-    assert_eq!((ids(&desc.items), desc.next), (vec![feature, epic], None));
+    assert_eq!((ids(&desc.items), desc.total), (vec![feature, epic], 5));
     assert_invalid(
         repo.list(
             None,
             &p,
             &WorkItemFilter::default(),
-            &page(None, 0, Order::Asc),
+            &page(0, 0, Order::Asc),
         )
         .await,
         "work_items",
@@ -643,11 +640,11 @@ async fn mediumint_ids_above_255_round_trip() {
             None,
             &p,
             &WorkItemFilter::default(),
-            &page(None, 1, Order::Asc),
+            &page(0, 1, Order::Asc),
         )
         .await
         .expect("list");
-    assert_eq!((ids(&page.items), page.next), (vec![story], Some(story)));
+    assert_eq!(ids(&page.items), [story]);
     let mut tx = env.begin().await;
     assert_eq!(
         repo.lock_open_children(&mut tx, &p, story, LockMode::Shared)

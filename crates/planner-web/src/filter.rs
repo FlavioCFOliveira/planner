@@ -2,7 +2,7 @@
 //! the split of decoded query pairs into the filter the business layer parses and the page
 //! parameters (LA10), the decoding of a stored query string (the `<Q>` of the remembered-board
 //! cookie, security.md), and the one canonical serialiser of an [`AppliedFilter`], shared by
-//! the WEBSITE addresses, the column page and "Load more" URLs, the switcher links and the
+//! the WEBSITE addresses, the page links, the column load URLs, the switcher links and the
 //! remembered-board cookie. Request query strings are decoded by
 //! `axum_extra::extract::Query` [S154].
 
@@ -15,9 +15,18 @@ use planner_business_contracts::dto::{
 use planner_domain::entities::Tag;
 use planner_domain::values::TagValue;
 
-/// The keys of a filtered read that are not filter elements (web-api.md Work Item filter,
-/// Keys).
-pub const PAGE_KEYS: [&str; 3] = ["after", "limit", "order"];
+/// The page parameters of the Work Item list on `/api/v1`: every other key of a filtered read is
+/// a filter element (web-api.md Work Item filter, Keys).
+pub const API_LIST_KEYS: &[&str] = &["limit", "offset", "order"];
+
+/// The page parameters of a column's cards on `/api/v1`, which have one order.
+pub const API_CARD_KEYS: &[&str] = &["limit", "offset"];
+
+/// The page parameters of the Work Item list of the WEBSITE.
+pub const WEB_LIST_KEYS: &[&str] = &["page", "order"];
+
+/// The page parameters of a column's cards on the WEBSITE.
+pub const WEB_CARD_KEYS: &[&str] = &["offset"];
 
 /// The value of an ASCII hexadecimal digit.
 const fn hex(byte: u8) -> Option<u8> {
@@ -73,40 +82,47 @@ pub fn query_pairs(query: Option<&str>) -> Vec<(String, String)> {
         .collect()
 }
 
-/// The page parameters of a filtered read, each given at most once.
+/// The page parameters of a filtered read, as given, each at most once; `None` when absent or
+/// not a page parameter of the route.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PageParams {
-    /// `after`, as given.
-    pub after: Option<String>,
-    /// `limit`, as given.
+    /// `limit`.
     pub limit: Option<String>,
-    /// `order`, as given.
+    /// `offset`.
+    pub offset: Option<String>,
+    /// `order`.
     pub order: Option<String>,
+    /// `page`.
+    pub page: Option<String>,
 }
 
-/// Splits `pairs` into the filter and the page parameters (web-api.md Work Item filter, Keys:
-/// every pair other than `after`, `limit` and `order` is a filter element).
+/// Splits `pairs` into the filter and the page parameters `keys` of the route (web-api.md Work
+/// Item filter, Keys): every other pair is a filter element, which the business layer refuses
+/// when it names no field.
 ///
 /// # Errors
 ///
 /// The name of a page parameter given more than once.
-pub fn split(pairs: Vec<(String, String)>) -> Result<(FilterInput, PageParams), &'static str> {
+pub fn split(
+    pairs: Vec<(String, String)>,
+    keys: &[&'static str],
+) -> Result<(FilterInput, PageParams), &'static str> {
     let mut page = PageParams::default();
     let mut filter = Vec::with_capacity(pairs.len());
-    for (key, value) in pairs {
-        let slot = match key.as_str() {
-            "after" => &mut page.after,
-            "limit" => &mut page.limit,
-            "order" => &mut page.order,
+    for (name, value) in pairs {
+        let slot = match keys.iter().find(|key| **key == name) {
+            Some(&"limit") => (&mut page.limit, "limit"),
+            Some(&"offset") => (&mut page.offset, "offset"),
+            Some(&"order") => (&mut page.order, "order"),
+            Some(&"page") => (&mut page.page, "page"),
             _ => {
-                filter.push((key, value));
+                filter.push((name, value));
                 continue;
             }
         };
-        if slot.is_some() {
-            return Err(PAGE_KEYS.into_iter().find(|k| *k == key).unwrap_or("after"));
+        if slot.0.replace(value).is_some() {
+            return Err(slot.1);
         }
-        *slot = Some(value);
     }
     Ok((FilterInput { pairs: filter }, page))
 }
@@ -445,18 +461,6 @@ pub fn canonical_query(filter: &AppliedFilter) -> String {
     canonical(filter).to_string()
 }
 
-/// `query` followed by the pair `key=value`, the value canonically encoded: the page
-/// parameters come after the filter in a canonical address (`after`, `limit`, `order`).
-#[must_use]
-pub fn with_param(query: &str, key: &str, value: &str) -> String {
-    let pair = format!("{key}={}", Encoded(value));
-    if query.is_empty() {
-        pair
-    } else {
-        format!("{query}&{pair}")
-    }
-}
-
 /// A WEBSITE address in canonical form (FR-VIEW-048), as a [`fmt::Display`]: `path` followed
 /// by `?query`, or `path` alone when `query` is empty.
 #[derive(Debug, Clone, Copy)]
@@ -615,8 +619,6 @@ mod tests {
         assert_eq!(encode_value("a b+c/é[]"), "a%20b%2Bc%2F%C3%A9%5B%5D");
         assert_eq!(address("/p", ""), "/p");
         assert_eq!(address("/p", "a=1"), "/p?a=1");
-        assert_eq!(with_param("", "after", "7"), "after=7");
-        assert_eq!(with_param("a=1", "order", "desc"), "a=1&order=desc");
     }
 
     /// parse ∘ serialise is the identity on canonical queries: the pairs decoded from a
@@ -654,24 +656,39 @@ mod tests {
 
     #[test]
     fn page_parameters_are_split_from_the_filter() {
-        let pairs = query_pairs(Some("tag=a&after=3&limit=5&order=desc&sprint=1"));
-        let (filter, page) = split(pairs).unwrap();
+        let pairs = query_pairs(Some("tag=a&offset=3&limit=5&order=desc&sprint=1&page=2"));
+        let (filter, page) = split(pairs.clone(), API_LIST_KEYS).unwrap();
+        let key = |k: &str, v: &str| (k.to_owned(), v.to_owned());
         assert_eq!(
             filter.pairs,
-            [
-                ("tag".to_owned(), "a".to_owned()),
-                ("sprint".to_owned(), "1".to_owned())
-            ]
+            [key("tag", "a"), key("sprint", "1"), key("page", "2")]
         );
         assert_eq!(
             page,
             PageParams {
-                after: Some("3".to_owned()),
                 limit: Some("5".to_owned()),
+                offset: Some("3".to_owned()),
                 order: Some("desc".to_owned()),
+                page: None,
             }
         );
-        assert_eq!(split(query_pairs(Some("after=1&after=2"))), Err("after"));
+        // Only the route's own page parameters leave the filter.
+        let (filter, page) = split(pairs, WEB_LIST_KEYS).unwrap();
+        assert_eq!(
+            filter.pairs,
+            [
+                key("tag", "a"),
+                key("offset", "3"),
+                key("limit", "5"),
+                key("sprint", "1")
+            ]
+        );
+        assert_eq!(page.page.as_deref(), Some("2"));
+        // Present but empty is kept, and still counts as given.
+        let twice = |query| split(query_pairs(Some(query)), API_CARD_KEYS);
+        assert_eq!(twice("offset=").unwrap().1.offset.as_deref(), Some(""));
+        assert_eq!(twice("offset=&offset=2"), Err("offset"));
+        assert_eq!(twice("limit=1&limit=1"), Err("limit"));
     }
 
     /// FR-KBN-041: a tag pill adds `tag=<written form>` in byte order after the special values

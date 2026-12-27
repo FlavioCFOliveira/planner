@@ -29,7 +29,7 @@ use testcontainers::runners::AsyncRunner;
 use testcontainers::{ContainerAsync, CopyTargetOptions, GenericImage, ImageExt};
 use tokio::sync::OnceCell;
 
-use crate::mariadb::{CONTAINER_LABEL, PID_LABEL};
+use crate::mariadb::{CONTAINER_LABEL, PID_LABEL, is_stale};
 
 /// The `IdP`'s schema (`dev/idp/schema.sql`, its release's `db/schema.sql`).
 pub const SCHEMA_SQL: &str = include_str!("../../../dev/idp/schema.sql");
@@ -377,38 +377,6 @@ async fn remove_stale_containers() {
             Err(e) => panic!("remove the stale IdP container {id}: {e}"),
         }
     }
-}
-
-/// Whether a container whose [`PID_LABEL`] is `owner` is a leftover: no label, a value that is
-/// not a process id, or a process that no longer exists. This process is never stale.
-fn is_stale(owner: Option<&str>) -> bool {
-    match owner.map(str::parse::<u32>) {
-        Some(Ok(pid)) => pid != std::process::id() && !process_exists(pid),
-        None | Some(Err(_)) => true,
-    }
-}
-
-/// Whether a process with id `pid` exists on this host.
-#[cfg(target_os = "linux")]
-fn process_exists(pid: u32) -> bool {
-    std::path::Path::new(&format!("/proc/{pid}")).exists()
-}
-
-/// Whether a process with id `pid` exists on this host (`ps -p` succeeds for any user's process).
-#[cfg(all(unix, not(target_os = "linux")))]
-fn process_exists(pid: u32) -> bool {
-    std::process::Command::new("ps")
-        .args(["-p", &pid.to_string()])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success())
-}
-
-/// Without a portable check, every owner is taken to exist: nothing is removed.
-#[cfg(not(unix))]
-fn process_exists(_pid: u32) -> bool {
-    true
 }
 
 #[cfg(test)]

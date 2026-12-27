@@ -12,6 +12,7 @@ pub mod layout;
 pub mod messages;
 pub mod oauth;
 pub mod overview;
+pub mod pagination;
 pub mod planning;
 pub mod projects;
 pub mod tags;

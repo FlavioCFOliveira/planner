@@ -21,7 +21,7 @@ use planner_api_types::dto::{
 use planner_api_types::pagination::PageQuery;
 use planner_business_contracts::dto::{
     BoardPatch, BoardReadInput, CardMoveInput, CardPageInput, ColumnOrderInput, ColumnPatch,
-    NewBoardInput,
+    FilterInput, NewBoardInput,
 };
 use planner_business_contracts::services::boards::IBoardService;
 use planner_business_contracts::services::registry::IServices;
@@ -29,8 +29,9 @@ use planner_business_contracts::services::registry::IServices;
 use super::assignee;
 use super::convert;
 use super::extract::{
-    Api, ApiFilterQuery, ApiJson, ApiPath, ApiQuery, ApiResult, Created, NO_CONTENT,
+    Api, ApiFilterQuery, ApiJson, ApiPath, ApiQuery, ApiResult, Created, NO_CONTENT, page_input,
 };
+use crate::filter::API_CARD_KEYS;
 
 /// The routes of this module, relative to `/api/v1`.
 pub fn routes<S: IServices>() -> Router<Arc<S>> {
@@ -60,13 +61,13 @@ pub fn routes<S: IServices>() -> Router<Arc<S>> {
         )
 }
 
-/// `GET /projects/{p}/boards` (`after`, `limit`, `order`) (FR-KBN-001).
+/// `GET /projects/{p}/boards` (`limit`, `offset`, `order`) (FR-KBN-001).
 async fn list_boards<S: IServices>(
     api: Api<S>,
     ApiPath(project): ApiPath<String>,
     ApiQuery(query): ApiQuery<PageQuery>,
 ) -> ApiResult<Json<BoardListResponse>> {
-    let page = api.page_input::<u16>(query)?;
+    let page = page_input(query);
     let boards = api
         .services
         .boards()
@@ -100,20 +101,14 @@ async fn create_board<S: IServices>(
 
 /// `GET /projects/{p}/boards/{id}` (the filter without `state`, W21): the columns, each with
 /// its count, its WIP state and its first page of cards (FR-KBN-004…006, FR-KBN-034,
-/// FR-KBN-035, FR-KBN-037; W22). The board read takes no page parameter: `after`, `limit` and
-/// `order` are 400 `INVALID_REQUEST` (P6). No remembered board on `/api/v1` (FR-KBN-059).
+/// FR-KBN-035, FR-KBN-037; W22). The board read takes no page parameter: `limit`, `offset` and
+/// `order` are filter elements that name no field, refused by the business layer. No remembered board on `/api/v1` (FR-KBN-059).
 async fn get_board<S: IServices>(
     api: Api<S>,
     ApiPath((project, id)): ApiPath<(String, u16)>,
     query: ApiFilterQuery,
 ) -> ApiResult<Json<BoardView>> {
-    if query.after.is_some() || query.limit.is_some() || query.order.is_some() {
-        return Err(api.invalid(
-            "The board read takes no `after`, `limit` or `order`; page a column with \
-             `…/columns/{column_id}/cards`.",
-        ));
-    }
-    let mut filter = query.filter;
+    let mut filter = FilterInput { pairs: query.0 };
     assignee::resolve_filter_emails(&api, &project, &mut filter).await?;
     let input = BoardReadInput {
         filter,
@@ -162,22 +157,20 @@ async fn delete_board<S: IServices>(
 }
 
 /// `GET /projects/{p}/boards/{id}/columns/{column_id}/cards` (the filter without `state`,
-/// `after`, `limit`): the cards after the `wiid` cursor, in card order (FR-KBN-015,
-/// FR-KBN-034). `order` is 400 `INVALID_REQUEST`: a column has its card order (P6).
+/// `limit`, `offset`): an interval of the column's cards, in card order (FR-KBN-015,
+/// FR-KBN-034, FR-PLT-033). A column has its card order: `order` is a filter element that names
+/// no field, refused by the business layer.
 async fn column_cards<S: IServices>(
     api: Api<S>,
     ApiPath((project, id, column_id)): ApiPath<(String, u16, u16)>,
     query: ApiFilterQuery,
 ) -> ApiResult<Json<CardPage>> {
-    if query.order.is_some() {
-        return Err(api.invalid("A column page takes no `order`: cards keep the column's order."));
-    }
-    let mut filter = query.filter;
+    let (mut filter, page) = api.split(query, API_CARD_KEYS)?;
     assignee::resolve_filter_emails(&api, &project, &mut filter).await?;
     let input = CardPageInput {
         filter,
-        after: query.after,
-        limit: query.limit,
+        limit: page.limit,
+        offset: page.offset,
     };
     let cards = api
         .services

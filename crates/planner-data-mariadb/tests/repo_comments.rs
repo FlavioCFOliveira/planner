@@ -39,9 +39,9 @@ fn ids(comments: &[Comment]) -> Vec<CommentId> {
     comments.iter().map(|c| c.id).collect()
 }
 
-fn page(after: Option<CommentId>, limit: u16, order: Order) -> PageRequest<CommentId> {
+fn page(offset: u64, limit: u16, order: Order) -> PageRequest {
     PageRequest {
-        after,
+        offset,
         limit,
         order,
     }
@@ -141,15 +141,15 @@ async fn read_create_update_delete_and_filter() {
     // Pages and the work-item filter.
     let all = CommentFilter::default();
     let first = repo
-        .list(None, &p, &all, &page(None, 2, Order::Asc))
+        .list(None, &p, &all, &page(0, 2, Order::Asc))
         .await
         .expect("page");
-    assert_eq!((ids(&first.items), first.next), (vec![c1, c2], Some(c2)));
+    assert_eq!((ids(&first.items), first.total), (vec![c1, c2], 3));
     let desc = repo
-        .list(None, &p, &all, &page(None, 5, Order::Desc))
+        .list(None, &p, &all, &page(0, 5, Order::Desc))
         .await
         .expect("page");
-    assert_eq!((ids(&desc.items), desc.next), (vec![c3, c2, c1], None));
+    assert_eq!((ids(&desc.items), desc.total), (vec![c3, c2, c1], 3));
     let of_w1 = repo
         .list(
             None,
@@ -157,13 +157,13 @@ async fn read_create_update_delete_and_filter() {
             &CommentFilter {
                 work_item: Some(w1),
             },
-            &page(Some(c1), 5, Order::Asc),
+            &page(1, 5, Order::Asc),
         )
         .await
         .expect("page");
-    assert_eq!(ids(&of_w1.items), [c3]);
+    assert_eq!((ids(&of_w1.items), of_w1.total), (vec![c3], 2));
     assert_invalid(
-        repo.list(None, &p, &all, &page(None, 0, Order::Asc)).await,
+        repo.list(None, &p, &all, &page(0, 0, Order::Asc)).await,
         "comments",
         "limit",
         RULE_LIMIT,
@@ -286,12 +286,7 @@ async fn column_rules_and_full_range_ids() {
         UserId::new(MEDIUMINT_MAX).expect("in range")
     );
     let last = repo
-        .list(
-            None,
-            &p,
-            &CommentFilter::default(),
-            &page(Some(low), 5, Order::Asc),
-        )
+        .list(None, &p, &CommentFilter::default(), &page(1, 5, Order::Asc))
         .await
         .expect("page");
     assert_eq!(ids(&last.items), [max]);

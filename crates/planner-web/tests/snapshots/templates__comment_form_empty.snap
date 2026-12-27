@@ -2,9 +2,8 @@
 source: crates/planner-web/tests/templates.rs
 expression: "html::normalise(&out)"
 ---
-<form novalidate class="comment-form" hx-post="/projects/demo/workitems/1/comments" hx-target="#comment-list" hx-swap="beforeend">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<div class="mb-3">
+<form novalidate class="comment-form" hx-post="/projects/demo/workitems/1/comments" hx-target="#comments" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM"><div class="mb-3">
 <label class="form-label" for="comment-kind">Type</label>
 <select class="form-select" id="comment-kind" name="kind" required>
 <option value="">Choose a type</option><option value="HYPOTHESIS">HYPOTHESIS</option><option value="TEST">TEST</option><option value="FINDING">FINDING</option><option value="DECISION">DECISION</option><option value="PROGRESS">PROGRESS</option><option value="UPDATE">UPDATE</option><option value="NOTE">NOTE</option><option value="QUESTION">QUESTION</option><option value="FOLLOW-UP">FOLLOW-UP</option><option value="BLOCKER">BLOCKER</option><option value="HANDOFF">HANDOFF</option><option value="ASSUMPTION">ASSUMPTION</option><option value="RISK">RISK</option><option value="REVIEW">REVIEW</option><option value="DEBT">DEBT</option></select>

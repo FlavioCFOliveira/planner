@@ -19,7 +19,8 @@ use harness::{
     photo_len_for_total, session_caller,
 };
 use planner_business_contracts::dto::{
-    LoginCallbackInput, LoginRedirect, LoginSession, NewTagInput, ProjectSwitcher, TagPatch,
+    LoginCallbackInput, LoginRedirect, LoginSession, NewTagInput, PageInput, ProjectSwitcher,
+    TagPatch,
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorKind, FieldCode, FieldError};
 use planner_business_contracts::services::registry::IServices;
@@ -63,7 +64,8 @@ enum Shape {
     Fragment,
 }
 
-/// Every W7 `GET` route: path, shape, a key text of its rendered fixture, paged (`Vary`).
+/// Every W7 `GET` route: path, shape, a key text of its rendered fixture, paged (it shows a
+/// pagination block).
 const GET_ROUTES: &[(&str, Shape, &str, bool)] = &[
     ("/projects", Shape::Page, "website", false),
     ("/projects/demo", Shape::Page, "The planner project.", false),
@@ -287,6 +289,21 @@ const GET_ROUTES: &[(&str, Shape, &str, bool)] = &[
     ("/admin/audit", Shape::Page, "Ana Silva", true),
 ];
 
+/// The pagination blocks of a response.
+fn block_count(html: &str) -> usize {
+    html.matches("<ul class=\"pagination flex-wrap justify-content-end\">")
+        .count()
+}
+
+/// The blocks of the page `path`: two on the item page, one on every other paged page.
+fn expected_blocks(path: &str, paged: bool) -> usize {
+    if path == "/projects/demo/workitems/10" {
+        2
+    } else {
+        usize::from(paged)
+    }
+}
+
 #[tokio::test]
 async fn every_get_route_renders_for_a_session() {
     for &(path, shape, key_text, paged) in GET_ROUTES {
@@ -299,10 +316,16 @@ async fn every_get_route_renders_for_a_session() {
             "{path}: `{key_text}` missing from {}",
             response.text()
         );
+        assert!(
+            shape == Shape::Fragment
+                || block_count(response.text()) == expected_blocks(path, paged),
+            "{path}: {} pagination blocks",
+            block_count(response.text())
+        );
+        // A list page is always a full page, so no response varies with `HX-Request`.
         let vary = response.headers_all("vary");
-        assert_eq!(
-            vary.iter().any(|v| v.contains("HX-Request")),
-            paged,
+        assert!(
+            !vary.iter().any(|v| v.contains("HX-Request")),
             "{path}: Vary {vary:?}"
         );
         // The session cookie reaches the Authentication unit as sent.
@@ -375,63 +398,654 @@ async fn a_flag_set_false_hides_its_control() {
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// List pages (web-api.md List pages; FR-PLT-027…032; testing.md Pagination tests)
+// ---------------------------------------------------------------------------------------------
+
+/// The list pages with a `page` parameter: path, the parameters every page link carries.
+const LIST_PAGES: [(&str, &str); 11] = [
+    ("/projects/demo/workitems", ""),
+    ("/projects/demo/tags", ""),
+    ("/projects/demo/sprints", ""),
+    ("/projects/demo/releases", ""),
+    ("/projects/demo/members", ""),
+    ("/projects/demo/boards", "all=1"),
+    ("/projects/demo/audit", ""),
+    ("/admin/audit", ""),
+    ("/tokens", ""),
+    ("/admin/users", ""),
+    ("/admin/projects", ""),
+];
+
+/// Scripts the list of `path` to answer once with `total` records in all.
+fn list_of(app: &App, path: &str, total: u32) {
+    let w = common::World::new(common::Variant::Typical);
+    let s = &app.services;
+    macro_rules! answer {
+        ($method:expr, $page:expr) => {{
+            let mut page = $page;
+            page.total = total;
+            $method.push_ok(page);
+        }};
+    }
+    match path {
+        "/projects/demo/workitems" => s.work_items().list_work_items.push_ok(
+            planner_business_contracts::dto::WorkItemListView {
+                page: common::paged(w.work_items.items, total, 1),
+                filter: planner_business_contracts::dto::AppliedFilter::default(),
+            },
+        ),
+        "/projects/demo/tags" => answer!(s.tags().list_tags, w.tags),
+        "/projects/demo/sprints" => answer!(s.sprints().list_sprints, w.sprints),
+        "/projects/demo/releases" => answer!(s.releases().list_releases, w.releases),
+        "/projects/demo/members" => answer!(s.access().list_members, w.members),
+        "/projects/demo/boards" => answer!(s.boards().list_boards, w.boards),
+        "/projects/demo/audit" => answer!(s.audit().project_audit, w.project_audit),
+        "/admin/audit" => answer!(s.audit().platform_audit, w.platform_audit),
+        "/tokens" => answer!(s.authentication().list_tokens, w.tokens),
+        "/admin/users" => answer!(s.identity().list_users, w.admin_users),
+        "/admin/projects" => answer!(s.projects().list_projects, w.projects),
+        other => panic!("{other} is not a list page"),
+    }
+}
+
+/// The page parameters the business layer got for the one read of the list of `path`.
+fn list_input(app: &App, path: &str) -> PageInput {
+    let s = &app.services;
+    match path {
+        "/projects/demo/workitems" => s.work_items().list_work_items.calls()[0].2.page.clone(),
+        "/projects/demo/tags" => s.tags().list_tags.calls()[0].2.clone(),
+        "/projects/demo/sprints" => s.sprints().list_sprints.calls()[0].2.clone(),
+        "/projects/demo/releases" => s.releases().list_releases.calls()[0].2.clone(),
+        "/projects/demo/members" => s.access().list_members.calls()[0].2.clone(),
+        "/projects/demo/boards" => s.boards().list_boards.calls()[0].2.clone(),
+        "/projects/demo/audit" => s.audit().project_audit.calls()[0].2.clone(),
+        "/admin/audit" => s.audit().platform_audit.calls()[0].1.clone(),
+        "/tokens" => s.authentication().list_tokens.calls()[0].1.clone(),
+        "/admin/users" => s.identity().list_users.calls()[0].1.clone(),
+        "/admin/projects" => s.projects().list_projects.calls()[0].1.clone(),
+        other => panic!("{other} is not a list page"),
+    }
+}
+
+/// `path` with the non-empty `parts` as its query string.
+fn with_query(path: &str, parts: &[&str]) -> String {
+    let query: Vec<&str> = parts.iter().copied().filter(|p| !p.is_empty()).collect();
+    if query.is_empty() {
+        path.to_owned()
+    } else {
+        format!("{path}?{}", query.join("&"))
+    }
+}
+
+/// `address` as an attribute value of a rendered page.
+fn attribute(name: &str, address: &str) -> String {
+    format!("{name}=\"{}\"", address.replace('&', "&#38;"))
+}
+
+/// FR-PLT-030: page 2 of every list reads the records from the 51st in the order of the
+/// address, and its links keep the parameters of the list, page 1 carrying no `page`; an htmx
+/// request gets the same full page.
 #[tokio::test]
-async fn paged_pages_answer_htmx_with_after_with_the_rows_fragment() {
-    for &(path, _, _, paged) in GET_ROUTES {
-        if !paged {
-            continue;
+async fn fr_plt_030_page_2_of_every_list() {
+    for (path, kept) in LIST_PAGES {
+        for (order, htmx) in [("", false), ("order=desc", false), ("order=desc", true)] {
+            let app = App::scripted();
+            list_of(&app, path, 120);
+            let uri = with_query(path, &[kept, order, "page=2"]);
+            let mut request = Req::get(&uri).session();
+            if htmx {
+                request = request.htmx();
+            }
+            let response = app.send(request).await;
+            assert_html(&response, StatusCode::OK, &uri);
+            assert!(response.is_page(), "{uri}");
+            assert_eq!(
+                list_input(&app, path),
+                PageInput {
+                    limit: Some("50".to_owned()),
+                    offset: Some("50".to_owned()),
+                    order: (!order.is_empty()).then(|| "desc".to_owned()),
+                },
+                "{uri}"
+            );
+            let text = response.text();
+            assert!(text.contains(">120 records, 3 pages</p>"), "{uri}");
+            for (label, page) in [
+                ("Previous page", ""),
+                ("Page 1", ""),
+                ("Page 2", "page=2"),
+                ("Page 3", "page=3"),
+                ("Next page", "page=3"),
+            ] {
+                let link = format!(
+                    "{} aria-label=\"{label}\"",
+                    attribute("href", &with_query(path, &[kept, order, page]))
+                );
+                assert!(text.contains(&link), "{uri}: {link}: {text}");
+            }
         }
+    }
+}
+
+/// web-api.md List pages, Malformed: a `page` that is not a whole number of at least 1, or a
+/// parameter given twice, is 400 `INVALID_REQUEST` with the error page, before any operation.
+#[tokio::test]
+async fn a_malformed_page_is_refused_before_any_operation() {
+    let bad = |name: &str| {
+        ["0", "-1", "x", "1.5"]
+            .map(|value| format!("{name}={value}"))
+            .into_iter()
+            .chain([format!("{name}=1&{name}=1"), format!("{name}=&{name}=2")])
+            .collect::<Vec<_>>()
+    };
+    let mut uris = Vec::new();
+    for (path, _) in LIST_PAGES {
+        uris.extend(bad("page").iter().map(|query| format!("{path}?{query}")));
+        uris.push(format!("{path}?order=asc&order=desc"));
+    }
+    for name in ["children_page", "comments_page"] {
+        let item = "/projects/demo/workitems/10";
+        uris.extend(bad(name).iter().map(|query| format!("{item}?{query}")));
+    }
+    uris.extend(
+        bad("page")
+            .iter()
+            .map(|query| format!("/projects/demo/workitems/10/comments?{query}")),
+    );
+    for uri in uris {
         let app = App::scripted();
-        let separator = if path.contains('?') { '&' } else { '?' };
+        let response = app.send(Req::get(&uri).session()).await;
+        assert_html(&response, StatusCode::BAD_REQUEST, &uri);
+        assert!(response.is_page(), "{uri}: the error page");
+        assert!(
+            response.text().contains("data-code=\"INVALID_REQUEST\""),
+            "{uri}"
+        );
+        assert_no_operation(&app.services, &uri);
+    }
+}
+
+/// FR-PLT-032: a page beyond the last, however large, is answered with 303 to the last page of
+/// the same list, or to its address without the parameter when the list is empty. An offset is
+/// computed in 64 bits.
+#[tokio::test]
+async fn fr_plt_032_a_page_beyond_the_last_redirects_to_the_last() {
+    for (path, kept) in LIST_PAGES {
+        for (page, total, last) in [
+            ("4", 120, "page=3"),
+            ("999999999999", 120, "page=3"),
+            ("2", 50, ""),
+            ("2", 0, ""),
+        ] {
+            let app = App::scripted();
+            list_of(&app, path, total);
+            let asked = format!("page={page}");
+            let uri = with_query(path, &[kept, "order=desc", &asked]);
+            let response = app.send(Req::get(&uri).session()).await;
+            assert_eq!(response.status, StatusCode::SEE_OTHER, "{uri} of {total}");
+            assert_eq!(
+                response.header("location"),
+                Some(with_query(path, &[kept, "order=desc", last]).as_str()),
+                "{uri} of {total}"
+            );
+            assert!(response.body.is_empty(), "{uri}");
+            if page.len() > 9 {
+                assert_eq!(
+                    list_input(&app, path).offset.as_deref(),
+                    Some("214748364700"),
+                    "{uri}"
+                );
+            }
+        }
+        // The first page of an empty list is a page.
+        let app = App::scripted();
+        list_of(&app, path, 0);
+        let uri = with_query(path, &[kept]);
+        let response = app.send(Req::get(&uri).session()).await;
+        assert_html(&response, StatusCode::OK, &uri);
+        assert!(response.text().contains(">0 records, 0 pages</p>"), "{uri}");
+    }
+}
+
+/// FR-VIEW-048, FR-PLT-030 (web-api.md Work Item filter, Canonical form): the canonical address
+/// of the list is the filter, then `order`, then `page` above 1; any other form, a page beyond
+/// the last included, is one 303 to it, and the filter bar carries no page.
+#[tokio::test]
+async fn the_work_item_list_has_one_canonical_address_per_page() {
+    let list = "/projects/demo/workitems";
+    let filtered = |total| planner_business_contracts::dto::WorkItemListView {
+        page: common::paged(Vec::new(), total, 1),
+        filter: sprint_filter(3),
+    };
+    for (query, location) in [
+        ("sprint=3&order=desc&page=2", None),
+        (
+            "page=2&order=desc&sprint=3",
+            Some("?sprint=3&order=desc&page=2"),
+        ),
+        ("sprint=3&page=1", Some("?sprint=3")),
+        ("sprint=3&page=", Some("?sprint=3")),
+        ("sprint=3&page=002", Some("?sprint=3&page=2")),
+        ("page=9&sprint=3", Some("?sprint=3&page=3")),
+    ] {
+        let app = App::scripted();
+        app.services
+            .work_items()
+            .list_work_items
+            .push_ok(filtered(120));
+        let response = app
+            .send(Req::get(&format!("{list}?{query}")).session())
+            .await;
+        if let Some(location) = location {
+            assert_eq!(response.status, StatusCode::SEE_OTHER, "{query}");
+            assert_eq!(
+                response.header("location"),
+                Some(format!("{list}{location}").as_str()),
+                "{query}"
+            );
+        } else {
+            assert_html(&response, StatusCode::OK, query);
+            let text = response.text();
+            let bar = text
+                .split("<form novalidate class=\"filter-bar\"")
+                .nth(1)
+                .and_then(|rest| rest.split("</form>").next())
+                .expect("the filter bar");
+            assert!(!bar.contains("page"), "{bar}");
+        }
+        assert_eq!(
+            app.services.work_items().list_work_items.calls()[0]
+                .2
+                .filter
+                .pairs,
+            [("sprint".to_owned(), "3".to_owned())],
+            "{query}: the page parameters are no filter elements"
+        );
+    }
+}
+
+/// Scripts the children and the comments of the item page to hold `children` and `comments`.
+fn item_lists(app: &App, children: u32, comments: u32) {
+    let w = common::World::new(common::Variant::Typical);
+    app.services.work_items().list_work_items.push_ok(
+        planner_business_contracts::dto::WorkItemListView {
+            page: common::paged(w.children.items, children, 1),
+            filter: planner_business_contracts::dto::AppliedFilter::default(),
+        },
+    );
+    app.services
+        .comments()
+        .list_comments
+        .push_ok(common::paged(w.comments.items, comments, 1));
+}
+
+/// FR-PLT-030, FR-PLT-032: the item page shows a page of the children and one of the comments,
+/// chosen independently; one 303 corrects both.
+#[tokio::test]
+async fn fr_plt_030_the_item_page_pages_children_and_comments_independently() {
+    let item = "/projects/demo/workitems/10";
+    let app = App::scripted();
+    item_lists(&app, 120, 150);
+    let uri = format!("{item}?children_page=2&comments_page=3");
+    let response = app.send(Req::get(&uri).session()).await;
+    assert_html(&response, StatusCode::OK, &uri);
+    let page = |offset: &str| PageInput {
+        limit: Some("50".to_owned()),
+        offset: Some(offset.to_owned()),
+        order: None,
+    };
+    let children = &app.services.work_items().list_work_items.calls()[0].2;
+    assert_eq!(children.page, page("50"));
+    assert_eq!(
+        children.filter.pairs,
+        [("parent".to_owned(), "10".to_owned())]
+    );
+    assert_eq!(
+        app.services.comments().list_comments.calls()[0].3,
+        page("100")
+    );
+    let text = response.text();
+    for address in [
+        format!("{item}?children_page=3&comments_page=3#children"),
+        format!("{item}?children_page=2&comments_page=2#comments"),
+    ] {
+        assert!(text.contains(&attribute("href", &address)), "{address}");
+    }
+    for (query, children, comments, location) in [
+        (
+            "children_page=9&comments_page=9",
+            120,
+            51,
+            "?children_page=3&comments_page=2",
+        ),
+        ("children_page=9&comments_page=2", 0, 51, "?comments_page=2"),
+        ("children_page=2&comments_page=2", 1, 0, ""),
+    ] {
+        let app = App::scripted();
+        item_lists(&app, children, comments);
+        let response = app
+            .send(Req::get(&format!("{item}?{query}")).session())
+            .await;
+        assert_eq!(response.status, StatusCode::SEE_OTHER, "{query}");
+        assert_eq!(
+            response.header("location"),
+            Some(format!("{item}{location}").as_str()),
+            "{query}"
+        );
+    }
+}
+
+/// web-api.md List pages, Writes: tables: a creation, and a deletion sent from the list, reload
+/// the page; a deletion sent from another page, as a Sprint on its own item page, does not.
+#[tokio::test]
+async fn a_write_in_a_list_reloads_the_page_shown() {
+    for (path, form) in [
+        ("/projects/demo/workitems", "kind=task&title=T"),
+        ("/projects/demo/tags", "name=t"),
+        (
+            "/projects/demo/sprints",
+            "name=S&startdt=2026-12-01&enddt=2026-12-14",
+        ),
+        ("/projects/demo/releases", "name=R"),
+        ("/projects/demo/members", "user=3&role=member"),
+        ("/admin/projects", "name=zzx&owner=1"),
+    ] {
+        let app = App::scripted();
+        let response = app
+            .send(Req::new(Method::POST, path).web_write().form(form))
+            .await;
+        assert_eq!(response.status, StatusCode::OK, "{path}");
+        assert_eq!(response.header("hx-refresh"), Some("true"), "{path}");
+        assert!(response.body.is_empty(), "{path}");
+    }
+    for (path, list) in [
+        ("/projects/demo/workitems/10", "/projects/demo/workitems"),
+        ("/projects/demo/tags/2", "/projects/demo/tags"),
+        ("/projects/demo/sprints/3", "/projects/demo/sprints"),
+        ("/projects/demo/releases/1", "/projects/demo/releases"),
+        ("/projects/demo/members/3", "/projects/demo/members"),
+        ("/admin/projects/demo", "/admin/projects"),
+    ] {
+        for (current, refreshed) in [
+            (format!("{ORIGIN}{list}?order=desc&page=2"), Some("true")),
+            (format!("{ORIGIN}{path}"), None),
+        ] {
+            let app = App::scripted();
+            let response = app
+                .send(
+                    Req::new(Method::DELETE, path)
+                        .web_write()
+                        .header("x-csrf-token", CSRF)
+                        .header("hx-current-url", &current),
+                )
+                .await;
+            let what = format!("{path} from {current}");
+            assert_eq!(response.status, StatusCode::OK, "{what}");
+            assert_eq!(response.header("hx-refresh"), refreshed, "{what}");
+            assert!(response.body.is_empty(), "{what}");
+        }
+    }
+}
+
+/// The offsets of the reads of the comments, in order.
+fn comment_offsets(app: &App) -> Vec<String> {
+    app.services
+        .comments()
+        .list_comments
+        .calls()
+        .iter()
+        .map(|call| call.3.offset.clone().expect("an offset"))
+        .collect()
+}
+
+/// web-api.md List pages, Writes: comments: a creation answers the section at the last page and
+/// a deletion the page shown, or the last one left, with the address of the item page, the page
+/// of its children kept.
+#[tokio::test]
+async fn a_comment_write_answers_the_section_and_the_address() {
+    let item = "/projects/demo/workitems/10";
+    let comments = |total| {
+        let w = common::World::new(common::Variant::Typical);
+        common::paged(w.comments.items, total, 1)
+    };
+    let create = |current: &str, form: &str| {
+        Req::new(Method::POST, "/projects/demo/workitems/10/comments")
+            .web_write()
+            .header("hx-current-url", current)
+            .form(form)
+    };
+    // The 51st comment: found on page 2.
+    let app = App::scripted();
+    app.services.comments().list_comments.push_ok(comments(51));
+    app.services.comments().list_comments.push_ok(comments(51));
+    let response = app
+        .send(create(
+            &format!("{ORIGIN}{item}?children_page=2&comments_page=1#comments"),
+            "kind=note&text=T",
+        ))
+        .await;
+    assert_html(&response, StatusCode::OK, "51st comment");
+    assert_eq!(comment_offsets(&app), ["0", "50"]);
+    assert_eq!(
+        response.header("hx-replace-url"),
+        Some("/projects/demo/workitems/10?children_page=2&comments_page=2")
+    );
+    let text = response.text();
+    assert!(text.contains("id=\"comments\""), "{text}");
+    assert!(text.contains(">51 records, 2 pages</p>"), "{text}");
+    assert!(
+        text.contains(&attribute(
+            "href",
+            &format!("{item}?children_page=2#comments")
+        )),
+        "{text}"
+    );
+    assert!(!text.contains("hx-target=\"#comments\" hx-swap=\"outerHTML\" aria-label"));
+    // An address of another origin or page states no page of the children.
+    for current in [
+        "https://evil.example/projects/demo/workitems/10?children_page=2".to_owned(),
+        format!("{ORIGIN}/projects/demo/workitems/11?children_page=2"),
+        format!("{ORIGIN}{item}?children_page=x"),
+    ] {
+        let app = App::scripted();
+        app.services.comments().list_comments.push_ok(comments(1));
+        let response = app.send(create(&current, "kind=note&text=T")).await;
+        assert_eq!(comment_offsets(&app), ["0"], "one page: one read");
+        assert_eq!(response.header("hx-replace-url"), Some(item), "{current}");
+    }
+    // From the drawer: links that swap the section, no address.
+    let app = App::scripted();
+    app.services.comments().list_comments.push_ok(comments(51));
+    app.services.comments().list_comments.push_ok(comments(51));
+    let response = app
+        .send(create(
+            &format!("{ORIGIN}/projects/demo/boards/1"),
+            "kind=note&text=T&drawer=1",
+        ))
+        .await;
+    assert_html(&response, StatusCode::OK, "drawer");
+    assert_eq!(response.header("hx-replace-url"), None);
+    assert!(
+        response
+            .text()
+            .contains(&attribute("hx-get", &format!("{item}/comments?page=2"))),
+        "{}",
+        response.text()
+    );
+    // The only comment of page 2 deleted: page 1.
+    let delete = |query: &str| {
+        Req::new(
+            Method::DELETE,
+            &format!("/projects/demo/comments/1?{query}"),
+        )
+        .web_write()
+        .header("x-csrf-token", CSRF)
+        .header("hx-current-url", &format!("{ORIGIN}{item}?comments_page=2"))
+    };
+    for (query, address) in [("page=2", Some(item)), ("page=2&drawer=1", None)] {
+        let app = App::scripted();
+        app.services.comments().list_comments.push_ok(comments(50));
+        app.services.comments().list_comments.push_ok(comments(50));
+        let response = app.send(delete(query)).await;
+        assert_html(&response, StatusCode::OK, query);
+        assert_eq!(comment_offsets(&app), ["50", "0"], "{query}");
+        assert_eq!(response.header("hx-replace-url"), address, "{query}");
+        assert!(
+            response.text().contains(">50 records, 1 page</p>"),
+            "{query}"
+        );
+    }
+    // A malformed page deletes nothing.
+    let app = App::scripted();
+    let response = app.send(delete("page=0")).await;
+    assert_eq!(response.status, StatusCode::BAD_REQUEST);
+    assert_no_operation(&app.services, "page=0");
+}
+
+/// web-api.md List pages, Drawer: the section route is rendered for the drawer, a page beyond
+/// the last gives the last without a redirect; a comment keeps its place through its edit.
+#[tokio::test]
+async fn the_drawer_pages_the_comments_in_place() {
+    let app = App::scripted();
+    let w = common::World::new(common::Variant::Typical);
+    for _ in 0..2 {
+        app.services.comments().list_comments.push_ok(common::paged(
+            w.comments.items.clone(),
+            120,
+            1,
+        ));
+    }
+    let response = app
+        .send(
+            Req::get("/projects/demo/workitems/10/comments?page=9")
+                .session()
+                .htmx(),
+        )
+        .await;
+    assert_html(&response, StatusCode::OK, "page 9 of 3");
+    assert_eq!(comment_offsets(&app), ["400", "100"]);
+    let text = response.text();
+    assert!(
+        text.contains("aria-label=\"Page 3\" aria-current=\"page\""),
+        "{text}"
+    );
+    let place = "/projects/demo/comments/1";
+    assert!(
+        text.contains(&attribute("hx-delete", &format!("{place}?page=3&drawer=1"))),
+        "{text}"
+    );
+    let app = App::scripted();
+    let edit = app
+        .send(
+            Req::get(&format!("{place}/edit?page=3&drawer=1"))
+                .session()
+                .htmx(),
+        )
+        .await;
+    assert!(
+        edit.text()
+            .contains(&attribute("hx-patch", &format!("{place}?page=3&drawer=1"))),
+        "{}",
+        edit.text()
+    );
+    let saved = app
+        .send(
+            Req::new(Method::PATCH, &format!("{place}?page=3&drawer=1"))
+                .web_write()
+                .form("text=T"),
+        )
+        .await;
+    assert!(
+        saved
+            .text()
+            .contains(&attribute("hx-delete", &format!("{place}?page=3&drawer=1"))),
+        "{}",
+        saved.text()
+    );
+    let form = app
+        .send(
+            Req::get("/projects/demo/workitems/10/comments/new?drawer=1")
+                .session()
+                .htmx(),
+        )
+        .await;
+    assert!(form.text().contains("name=\"drawer\" value=\"1\""));
+}
+
+/// FR-KBN-050, FR-PLT-033 (testing.md Pagination tests, WEBSITE, column): a load of a column of
+/// 120 cards passes its offset as given, and the pager item it ends with carries the offset of
+/// the following cards and the filter; the last load ends with the end line.
+#[tokio::test]
+async fn fr_plt_033_a_column_loads_by_offset() {
+    let cards = |from: usize, count: usize| {
+        let w = common::World::new(common::Variant::Typical);
+        let card = w.column_cards.items[0].clone();
+        planner_business_contracts::dto::ResultPage {
+            items: vec![card; count],
+            total: 120,
+            limit: 50,
+            offset: from as u64,
+        }
+    };
+    for (offset, count, next) in [
+        ("50", 50, Some(r#"hx-vals='{"offset": "100"}'"#)),
+        ("100", 20, None),
+        ("120", 0, None),
+    ] {
+        let app = App::scripted();
+        app.services
+            .boards()
+            .column_cards
+            .push_ok(cards(offset.parse().expect("offset"), count));
+        app.services
+            .views()
+            .resolve_filter
+            .push_ok(sprint_filter(3));
+        let base = "/projects/demo/boards/1/columns/1/cards?sprint=3";
         let response = app
             .send(
-                Req::get(&format!("{path}{separator}after=1"))
+                Req::get(&format!("{base}&offset={offset}"))
                     .session()
                     .htmx(),
             )
             .await;
-        assert_html(&response, StatusCode::OK, path);
-        assert!(
-            !response.is_page(),
-            "{path}: the rows fragment, not the page"
-        );
-        assert!(
-            response
-                .headers_all("vary")
-                .iter()
-                .any(|v| v.contains("HX-Request")),
-            "{path}"
-        );
-        // Without after, an htmx request still gets the page.
-        let response = app.send(Req::get(path).session().htmx()).await;
-        assert!(response.is_page(), "{path} without after");
+        assert_html(&response, StatusCode::OK, offset);
+        let input = &app.services.boards().column_cards.calls()[0].4;
+        assert_eq!(input.offset.as_deref(), Some(offset));
+        assert_eq!(input.limit.as_deref(), Some("50"));
+        assert_eq!(input.filter.pairs, [("sprint".to_owned(), "3".to_owned())]);
+        let text = response.text();
+        assert_eq!(text.matches("<li class=\"card ").count(), count, "{offset}");
+        assert_eq!(block_count(text), 0, "{offset}: no pagination block");
+        if let Some(next) = next {
+            assert!(text.contains(next), "{offset}: {text}");
+            assert!(text.contains(&attribute("hx-get", base)), "{offset}");
+        } else {
+            assert!(!text.contains("Load more"), "{offset}");
+            assert!(text.contains("Showing all Work Items"), "{offset}");
+        }
     }
+    let app = App::scripted();
+    let uri = "/projects/demo/boards/1/columns/1/cards?offset=1&offset=2";
+    let response = app.send(Req::get(uri).session().htmx()).await;
+    assert_eq!(response.status, StatusCode::BAD_REQUEST);
+    assert_no_operation(&app.services, uri);
 }
 
-/// web-api.md W7 Pages (#184): both audit logs page with htmx "Load more"; an htmx request
-/// carrying `after` gets the rows fragment, whose own "Load more" keeps `after` and `order`;
-/// the page keeps the order switch.
+/// FR-AUD-012: both audit logs keep their order switch, which opens page 1.
 #[tokio::test]
-async fn the_audit_pages_page_with_load_more_and_keep_the_order() {
+async fn the_audit_pages_keep_the_order_switch() {
     for (path, first_row) in [
         ("/projects/demo/audit", "created work item #123"),
         ("/admin/audit", "created project #1"),
     ] {
         let app = App::scripted();
-        let vary = |response: &harness::Resp| {
-            response
-                .headers_all("vary")
-                .iter()
-                .any(|v| v.contains("HX-Request"))
-        };
-
-        // The first page: the order switch and the rows in #audit-rows.
+        list_of(&app, path, 120);
         let response = app
-            .send(Req::get(&format!("{path}?order=desc")).session())
+            .send(Req::get(&format!("{path}?order=desc&page=2")).session())
             .await;
         assert_html(&response, StatusCode::OK, path);
-        assert!(response.is_page(), "{path}");
-        assert!(vary(&response), "{path}");
         let text = response.text();
         for part in [
             format!("href=\"{path}?order=asc\">Oldest first</a>"),
@@ -441,90 +1055,7 @@ async fn the_audit_pages_page_with_load_more_and_keep_the_order() {
         ] {
             assert!(text.contains(&part), "{path}: {part}: {text}");
         }
-        assert!(!text.contains("?after="), "{path}: no plain paging link");
-
-        // The following rows: the fragment, in the requested order.
-        let response = app
-            .send(
-                Req::get(&format!("{path}?after=2&order=desc"))
-                    .session()
-                    .htmx(),
-            )
-            .await;
-        assert_html(&response, StatusCode::OK, path);
-        assert!(!response.is_page(), "{path}: the rows fragment");
-        assert!(vary(&response), "{path}");
-        let text = response.text();
-        assert!(text.trim_start().starts_with("<tr>"), "{path}: {text}");
-        assert!(text.contains(first_row), "{path}: {text}");
-        assert!(!text.contains("Oldest first"), "{path}: no page parts");
-
-        // Without after, an htmx request still gets the page.
-        let response = app.send(Req::get(path).session().htmx()).await;
-        assert!(response.is_page(), "{path} without after");
     }
-}
-
-/// The "Load more" of the audit rows asks the same log for the following page with `after` and
-/// the current `order`, and replaces its own row (W7 Pages).
-#[tokio::test]
-async fn the_audit_load_more_carries_after_and_the_order() {
-    for (order, sent) in [
-        ("desc", "desc"),
-        ("asc", "asc"),
-        ("bogus", "asc"),
-        ("", "asc"),
-    ] {
-        let app = App::scripted();
-        let query = if order.is_empty() {
-            "after=1".to_owned()
-        } else {
-            format!("after=1&order={order}")
-        };
-        let response = app
-            .send(
-                Req::get(&format!("/projects/demo/audit?{query}"))
-                    .session()
-                    .htmx(),
-            )
-            .await;
-        assert_eq!(response.status, StatusCode::OK, "{order}");
-        let text = response.text();
-        // The typical project log has a following page after id 2.
-        let button = format!(
-            "hx-get=\"/projects/demo/audit\" hx-vals='{{\"after\": \"2\", \"order\": \"{sent}\"}}' hx-target=\"closest tr\" hx-swap=\"outerHTML\" hx-indicator=\"next .htmx-indicator\">Load more</button>"
-        );
-        assert!(text.contains(&button), "{order}: {text}");
-        assert!(
-            text.contains("<tr class=\"pager\"><td colspan=\"4\">"),
-            "{text}"
-        );
-        // The business layer gets after and the order as sent (W3).
-        let calls = app.services.audit().project_audit.calls();
-        let (_, project, input) = calls.last().expect("one call");
-        assert_eq!(project, "demo");
-        assert_eq!(input.after, Some(1));
-        assert_eq!(
-            input.order.as_deref(),
-            (!order.is_empty()).then_some(order),
-            "{order}"
-        );
-    }
-
-    // The last page has no "Load more" (the central fixture has no following page).
-    let app = App::scripted();
-    let response = app
-        .send(Req::get("/admin/audit?after=1").session().htmx())
-        .await;
-    assert_eq!(response.status, StatusCode::OK);
-    assert!(
-        !response.text().contains("Load more"),
-        "{}",
-        response.text()
-    );
-    let calls = app.services.audit().platform_audit.calls();
-    let (_, input) = calls.last().expect("one call");
-    assert_eq!(input.after, Some(1));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -539,8 +1070,9 @@ enum Expect {
     /// 200 with a full page containing the text: the consent decision, answered with its own
     /// page (security.md SE12).
     Page(&'static str),
-    /// 200 with an empty body.
-    Empty,
+    /// 200 with an empty body and `HX-Refresh: true`: the list shown is loaded again (web-api.md
+    /// List pages, Writes: tables).
+    Refresh,
     /// 204 without a body.
     NoContent,
     /// 200 with `HX-Redirect` to the path and an empty body.
@@ -564,7 +1096,7 @@ const PHOTO: &str = "<photo>";
 
 #[allow(clippy::too_many_lines, reason = "one entry per W7 write route")]
 fn write_routes() -> Vec<Write> {
-    use Expect::{Empty, Fragment, NoContent, Page, Redirect};
+    use Expect::{Fragment, NoContent, Page, Redirect, Refresh};
     let w = |method: Method, path, form, expect, fail: Fail| Write {
         method,
         path,
@@ -586,7 +1118,7 @@ fn write_routes() -> Vec<Write> {
             Method::POST,
             "/projects/demo/members",
             "user=3&role=member",
-            Fragment("Rui Costa"),
+            Refresh,
             |s, e| {
                 s.access().add_member.push_err(e);
             },
@@ -604,7 +1136,7 @@ fn write_routes() -> Vec<Write> {
             Method::DELETE,
             "/projects/demo/members/3",
             "",
-            Empty,
+            Refresh,
             |s, e| {
                 s.access().remove_member.push_err(e);
             },
@@ -613,7 +1145,7 @@ fn write_routes() -> Vec<Write> {
             Method::POST,
             "/projects/demo/workitems",
             "kind=defect&title=T",
-            Fragment("Logout keeps the session"),
+            Refresh,
             |s, e| {
                 s.work_items().create_work_item.push_err(e);
             },
@@ -631,7 +1163,7 @@ fn write_routes() -> Vec<Write> {
             Method::DELETE,
             "/projects/demo/workitems/10",
             "",
-            Empty,
+            Refresh,
             |s, e| {
                 s.work_items().delete_work_item.push_err(e);
             },
@@ -713,7 +1245,7 @@ fn write_routes() -> Vec<Write> {
             Method::DELETE,
             "/projects/demo/comments/1",
             "",
-            Empty,
+            Fragment("id=\"comments\""),
             |s, e| {
                 s.comments().delete_comment.push_err(e);
             },
@@ -722,7 +1254,7 @@ fn write_routes() -> Vec<Write> {
             Method::POST,
             "/projects/demo/tags",
             "name=priority&value=high",
-            Fragment("priority"),
+            Refresh,
             |s, e| {
                 s.tags().create_tag.push_err(e);
             },
@@ -740,7 +1272,7 @@ fn write_routes() -> Vec<Write> {
             Method::DELETE,
             "/projects/demo/tags/2",
             "",
-            Empty,
+            Refresh,
             |s, e| {
                 s.tags().delete_tag.push_err(e);
             },
@@ -749,7 +1281,7 @@ fn write_routes() -> Vec<Write> {
             Method::POST,
             "/projects/demo/sprints",
             "name=S&startdt=2026-12-01&enddt=2026-12-14",
-            Fragment("Sprint 3"),
+            Refresh,
             |s, e| {
                 s.sprints().create_sprint.push_err(e);
             },
@@ -767,7 +1299,7 @@ fn write_routes() -> Vec<Write> {
             Method::DELETE,
             "/projects/demo/sprints/3",
             "",
-            Empty,
+            Refresh,
             |s, e| {
                 s.sprints().delete_sprint.push_err(e);
             },
@@ -794,7 +1326,7 @@ fn write_routes() -> Vec<Write> {
             Method::POST,
             "/projects/demo/releases",
             "name=R",
-            Fragment("1.0.0"),
+            Refresh,
             |s, e| {
                 s.releases().create_release.push_err(e);
             },
@@ -812,7 +1344,7 @@ fn write_routes() -> Vec<Write> {
             Method::DELETE,
             "/projects/demo/releases/1",
             "",
-            Empty,
+            Refresh,
             |s, e| {
                 s.releases().delete_release.push_err(e);
             },
@@ -921,14 +1453,20 @@ fn write_routes() -> Vec<Write> {
             Method::POST,
             "/admin/projects",
             "name=website&owner=3&owner=4",
-            Fragment("website"),
+            Refresh,
             |s, e| {
                 s.projects().create_project.push_err(e);
             },
         ),
-        w(Method::DELETE, "/admin/projects/demo", "", Empty, |s, e| {
-            s.projects().delete_project.push_err(e);
-        }),
+        w(
+            Method::DELETE,
+            "/admin/projects/demo",
+            "",
+            Refresh,
+            |s, e| {
+                s.projects().delete_project.push_err(e);
+            },
+        ),
         w(
             Method::PATCH,
             "/admin/users/3",
@@ -1046,7 +1584,8 @@ async fn every_write_route_returns_its_w7_response() {
                 assert!(response.is_page(), "{what}: a page");
                 assert!(response.text().contains(text), "{what}: `{text}` missing");
             }
-            Expect::Empty => {
+            Expect::Refresh => {
+                assert_eq!(response.header("hx-refresh"), Some("true"), "{what}");
                 assert_eq!(
                     response.status,
                     StatusCode::OK,
@@ -1819,7 +2358,7 @@ async fn an_htmx_request_without_session_is_redirected_to_a_same_origin_path() {
             .authentication()
             .authenticate_session
             .push_ok(None);
-        let mut request = Req::get("/projects/demo/workitems?after=5").htmx();
+        let mut request = Req::get("/projects/demo/workitems?page=5").htmx();
         if let Some(current) = current {
             request = request.header("hx-current-url", current);
         }
@@ -2248,26 +2787,29 @@ async fn validation_errors_show_each_refused_field() {
 
 #[tokio::test]
 async fn a_number_field_that_does_not_parse_is_invalid_request() {
-    // P6: limit is a number; its bound is business (W3).
+    // P6: `page` is a number (web-api.md List pages, Malformed).
     for htmx in [false, true] {
         let app = App::scripted();
-        let mut request = Req::get("/admin/projects?limit=abc").session();
+        let mut request = Req::get("/admin/projects?page=abc").session();
         if htmx {
             request = request.htmx();
         }
         let response = app.send(request).await;
-        assert_html(&response, StatusCode::BAD_REQUEST, "limit=abc");
+        assert_html(&response, StatusCode::BAD_REQUEST, "page=abc");
         assert_eq!(response.is_page(), !htmx);
         assert!(response.text().contains("INVALID_REQUEST"));
         assert_no_operation(&app.services, "");
     }
-    // limit=201 is passed on.
+    // The page size is planner-web's: a list page takes no `limit`.
     let app = App::scripted();
     app.send(Req::get("/admin/projects?limit=201").session())
         .await;
     assert_eq!(
-        app.services.projects().list_projects.calls()[0].1.limit,
-        Some(201)
+        app.services.projects().list_projects.calls()[0]
+            .1
+            .limit
+            .as_deref(),
+        Some("50")
     );
     // A write's number field.
     let app = App::scripted();
@@ -2416,11 +2958,11 @@ async fn website_form_numbers_that_do_not_parse_are_field_errors() {
     // Other WEBSITE numbers (page parameters and path values) keep 400 INVALID_REQUEST.
     let app = App::scripted();
     let response = app
-        .send(Req::get("/projects/demo/workitems?after=x").session())
+        .send(Req::get("/projects/demo/workitems?page=x").session())
         .await;
-    assert_html(&response, StatusCode::BAD_REQUEST, "query after");
+    assert_html(&response, StatusCode::BAD_REQUEST, "query page");
     assert!(response.text().contains("INVALID_REQUEST"));
-    assert_no_operation(&app.services, "query after");
+    assert_no_operation(&app.services, "query page");
     // A filter value is the business layer's to judge (W21; `parent=x` is its MALFORMED,
     // FR-VIEW-036): passed as given.
     let app = App::scripted();
@@ -2913,7 +3455,7 @@ async fn uc_prj_001_each_entry_targets_its_page_in_the_chosen_project() {
         ("/projects/demo", "/projects/{q}", true),
         ("/projects/demo/members", "/projects/{q}/members", true),
         (
-            "/projects/demo/workitems?sprint=3&after=7",
+            "/projects/demo/workitems?sprint=3&page=2",
             "/projects/{q}/workitems",
             true,
         ),
@@ -3090,9 +3632,7 @@ async fn fr_prj_017_home_redirects_to_the_current_project() {
 #[tokio::test]
 async fn fr_prj_012_the_project_list_page_lists_the_switcher_projects() {
     let app = App::scripted();
-    let response = app
-        .send(Req::get("/projects?after=demo&limit=1").session())
-        .await;
+    let response = app.send(Req::get("/projects?page=2").session()).await;
     assert_html(&response, StatusCode::OK, "/projects");
     let text = response.text();
     for name in ["demo", "ops", "website"] {
@@ -3101,7 +3641,7 @@ async fn fr_prj_012_the_project_list_page_lists_the_switcher_projects() {
             "{name}"
         );
     }
-    assert!(!text.contains("Load more"));
+    assert_eq!(block_count(text), 0, "not a paged list (FR-PLT-023)");
     assert!(!text.contains("No projects"));
     assert_eq!(app.services.projects().list_projects.call_count(), 0);
     // No "Projects" entry in the menu row (A19).
@@ -3182,17 +3722,17 @@ async fn fr_prj_015_no_other_response_writes_the_remembered_project() {
             "{what}"
         );
     };
-    // An htmx "Load more" rows fragment and a form fragment.
-    let rows = app
+    // The comments section and a form fragment.
+    let section = app
         .send(
-            Req::get("/projects/demo/workitems?after=1")
+            Req::get("/projects/demo/workitems/10/comments?page=2")
                 .session()
                 .htmx(),
         )
         .await;
-    assert_eq!(rows.status, StatusCode::OK);
-    assert!(!rows.is_page());
-    none(&rows, "rows");
+    assert_eq!(section.status, StatusCode::OK);
+    assert!(!section.is_page());
+    none(&section, "section");
     none(
         &app.send(Req::get("/projects/demo/edit").session()).await,
         "fragment",
@@ -3254,7 +3794,7 @@ async fn fr_prj_018_the_error_page_carries_no_switcher() {
     // A P6 refusal calls no business operation, the switcher included.
     let app = App::scripted();
     let response = app
-        .send(Req::get("/admin/projects?limit=abc").session())
+        .send(Req::get("/admin/projects?page=abc").session())
         .await;
     assert_eq!(response.status, StatusCode::BAD_REQUEST);
     assert_eq!(app.services.projects().project_switcher.call_count(), 0);
@@ -3516,8 +4056,9 @@ async fn w21_the_website_passes_assignee_values_as_given() {
         let want = vec![("assignee".to_owned(), decoded.to_owned())];
         let app = App::scripted();
         let path = format!("/projects/demo/workitems?assignee={raw}");
-        let response = app.send(Req::get(&path).session().htmx()).await;
-        assert_html(&response, StatusCode::OK, &path);
+        // The fake applies no filter, so the canonical address of its answer has none.
+        let response = app.send(Req::get(&path).session()).await;
+        assert_eq!(response.status, StatusCode::SEE_OTHER, "{path}");
         assert_eq!(
             app.services.work_items().list_work_items.calls()[0]
                 .2
@@ -3536,7 +4077,7 @@ async fn w21_the_website_passes_assignee_values_as_given() {
             "{path}"
         );
         let app = App::scripted();
-        let path = format!("/projects/demo/boards/1/columns/2/cards?assignee={raw}&after=10");
+        let path = format!("/projects/demo/boards/1/columns/2/cards?assignee={raw}&offset=10");
         let response = app.send(Req::get(&path).session().htmx()).await;
         assert_eq!(
             response.status,
@@ -3900,7 +4441,7 @@ async fn fr_view_048_a_non_canonical_full_page_is_redirected_to_the_canonical_ad
                 pairs.contains(&("search".to_owned(), "a b".to_owned())),
                 "{what}: {pairs:?}"
             );
-            // The same request from htmx: no redirect.
+            // The same request from htmx: no redirect of the board; the list is always a page.
             let app = App::scripted();
             let applied = none_sprint_search(Some("a b"));
             if board {
@@ -3912,7 +4453,12 @@ async fn fr_view_048_a_non_canonical_full_page_is_redirected_to_the_canonical_ad
                     .push_ok(list_with(applied));
             }
             let response = app.send(Req::get(&what).session().htmx()).await;
-            assert_html(&response, StatusCode::OK, &what);
+            let status = if board {
+                StatusCode::OK
+            } else {
+                StatusCode::SEE_OTHER
+            };
+            assert_eq!(response.status, status, "{what}");
         }
     }
     // The canonical addresses: 200.
@@ -4083,7 +4629,7 @@ async fn fr_kbn_060_064_the_board_page_writes_the_remembered_board_cookie() {
     let app = App::scripted();
     let response = app
         .send(
-            Req::get("/projects/demo/boards/1/columns/1/cards?after=10")
+            Req::get("/projects/demo/boards/1/columns/1/cards?offset=10")
                 .session()
                 .htmx(),
         )
@@ -4115,7 +4661,7 @@ async fn fr_kbn_060_064_the_board_page_writes_the_remembered_board_cookie() {
 /// FR-KBN-057, FR-KBN-061, FR-KBN-063, BR-KBN-007 (security.md SE13, Read for the redirect): a
 /// full-page `GET /projects/{p}/boards` with an empty query string and a remembered board the
 /// business layer accepts answers 303 to that board with the canonical form of the filter it
-/// resolved leniently (stale tokens dropped); `all=1`, `after`, an htmx request, no cookie and
+/// resolved leniently (stale tokens dropped); `all=1`, `page`, an htmx request, no cookie and
 /// a malformed cookie read nothing and give the list (200); a board the business layer no
 /// longer gives (deleted, or not openable) gives the list.
 #[tokio::test]
@@ -4166,10 +4712,7 @@ async fn fr_kbn_061_063_the_board_list_redirects_to_the_remembered_board() {
     // No redirect: the list page.
     for (req, what) in [
         (with_cookie("/projects/demo/boards?all=1", "v1.2."), "all=1"),
-        (
-            with_cookie("/projects/demo/boards?after=1", "v1.2."),
-            "after",
-        ),
+        (with_cookie("/projects/demo/boards?page=1", "v1.2."), "page"),
         (with_cookie("/projects/demo/boards", "v1.2.").htmx(), "htmx"),
         (Req::get("/projects/demo/boards").session(), "no cookie"),
         (with_cookie("/projects/demo/boards", "v2.2."), "v2"),

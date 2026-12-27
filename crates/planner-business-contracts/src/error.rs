@@ -245,8 +245,6 @@ codes! {
     IdnNotDeactivated => "IDN_NOT_DEACTIVATED",
     /// FR-AUTH-028.
     AuthAlreadyRevoked => "AUTH_ALREADY_REVOKED",
-    /// FR-KBN-015 (board column page cursor).
-    BoardCursorStale => "BOARD_CURSOR_STALE",
     /// FR-KBN-030 (omitted source column, card in two or more columns), with `columns`.
     KbnSourceAmbiguous => "KBN_SOURCE_AMBIGUOUS",
     /// FR-KBN-030 (omitted source column, card in no column of the board).
@@ -284,7 +282,8 @@ pub enum FieldCode {
     /// Not of the form the type requires (character set, pattern, colour, e-mail, date or
     /// date-time format).
     Malformed,
-    /// A number or position outside the allowed range, including `limit` above 200 (W3).
+    /// A number or position outside the allowed range, including a `limit` outside 1–200 and a
+    /// negative `offset` (FR-PLT-024).
     OutOfRange,
     /// An end date earlier than its start date (FR-SPR-017).
     EndBeforeStart,
@@ -367,9 +366,9 @@ pub struct FieldError {
     /// The field-error code.
     pub code: FieldCode,
     /// Always set: the requirement of the field's rule, FR-PLT-006 for a value empty after
-    /// trimming, or W3 for `limit` (web-api.md Field-error codes).
+    /// trimming, or FR-PLT-024 for `limit` and `offset` (web-api.md Field-error codes).
     pub requirement: &'static str,
-    /// The refused input as given, where the requirement names it (FR-VIEW-030).
+    /// The refused input as given, where the requirement names it (FR-VIEW-030, FR-PLT-024).
     pub value: Option<String>,
     /// The Work Items a `NOT_IN_COLUMN` entry names, ascending, without repeats (FR-KBN-025,
     /// FR-KBN-031; web-api.md Errors, `work_items`).

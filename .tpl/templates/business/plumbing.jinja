@@ -61,18 +61,29 @@ where
     async move { repository.exists(tx, {{ scope_arg }}, id).await.on(TABLE) }
 }
 
-/// `{{ m.repository }}::list` on `{{ table.name }}` (keyset page, R1).
+/// `{{ m.repository }}::list` on `{{ table.name }}` (a page and its total, R1).
 pub fn list<B: IDataBackend, R: {{ m.repository }}<B> + Sync>(
     repository: &R,
     tx: Option<&mut B::Tx<'_>>,{{ scope_param }}
     filter: &<R as IRepository>::Filter,
-    page: &PageRequest<<R as IRepository>::Id>,
-) -> impl Future<Output = Result<Page<<R as IRepository>::Entity, <R as IRepository>::Id>, OpError>> + Send
+    page: &PageRequest,
+) -> impl Future<Output = Result<Page<<R as IRepository>::Entity>, OpError>> + Send
 where
-    <R as IRepository>::Id: Sync,
     <R as IRepository>::Filter: Sync,
 {
     async move { repository.list(tx, {{ scope_arg }}, filter, page).await.on(TABLE) }
+}
+
+/// `{{ m.repository }}::list_all` on `{{ table.name }}` (every row, unpaged, R8).
+pub fn list_all<B: IDataBackend, R: {{ m.repository }}<B> + Sync>(
+    repository: &R,
+    tx: Option<&mut B::Tx<'_>>,{{ scope_param }}
+    filter: &<R as IRepository>::Filter,
+) -> impl Future<Output = Result<Vec<<R as IRepository>::Entity>, OpError>> + Send
+where
+    <R as IRepository>::Filter: Sync,
+{
+    async move { repository.list_all(tx, {{ scope_arg }}, filter).await.on(TABLE) }
 }
 
 /// `{{ m.repository }}::get_locked` on `{{ table.name }}` (L1, R5).

@@ -56,10 +56,6 @@ impl View for FakeUserRepository {
         *id
     }
 
-    fn id(key: &UserId) -> UserId {
-        *key
-    }
-
     fn rows(state: &State, _: &CentralScope) -> Result<Vec<(UserId, User)>, DataError> {
         Ok(clone_rows(&state.central.users.rows))
     }
@@ -271,10 +267,6 @@ impl View for FakeProjectRepository {
         *id
     }
 
-    fn id(key: &ProjectId) -> ProjectId {
-        *key
-    }
-
     fn rows(state: &State, _: &CentralScope) -> Result<Vec<(ProjectId, Project)>, DataError> {
         Ok(clone_rows(&state.central.projects.rows))
     }
@@ -409,10 +401,6 @@ impl View for FakeProjectRoleRepository {
 
     fn key(id: &ProjectRoleId) -> ProjectRoleId {
         *id
-    }
-
-    fn id(key: &ProjectRoleId) -> ProjectRoleId {
-        *key
     }
 
     fn rows(
@@ -617,10 +605,6 @@ impl View for FakeTokenRepository {
         *id
     }
 
-    fn id(key: &TokenId) -> TokenId {
-        *key
-    }
-
     fn rows(state: &State, _: &CentralScope) -> Result<Vec<(TokenId, Token)>, DataError> {
         Ok(clone_rows(&state.central.tokens.rows))
     }
@@ -724,7 +708,7 @@ fn token_revoked(token: &Token) -> Token {
     revoked
 }
 
-/// The view of the active tokens of one user at one instant, for the keyset token list.
+/// The view of the active tokens of one user at one instant, for the token list.
 struct ActiveTokensOf {
     user: UserId,
     now: UtcDateTime,
@@ -743,10 +727,6 @@ impl View for ActiveTokensOf {
 
     fn key(id: &TokenId) -> TokenId {
         *id
-    }
-
-    fn id(key: &TokenId) -> TokenId {
-        *key
     }
 
     fn rows(state: &State, scope: &ActiveTokensOf) -> Result<Vec<(TokenId, Token)>, DataError> {
@@ -788,8 +768,8 @@ impl ITokenRepository<FakeBackend> for FakeTokenRepository {
         tx: Option<&mut Tx<'_>>,
         user: UserId,
         now: UtcDateTime,
-        page: &PageRequest<TokenId>,
-    ) -> Result<Page<Token, TokenId>, DataError> {
+        page: &PageRequest,
+    ) -> Result<Page<Token>, DataError> {
         self.faults.check()?;
         self.data.read(tx, |state| {
             super::view::list::<ActiveTokensOf>(state, &ActiveTokensOf { user, now }, &(), page)
@@ -865,10 +845,6 @@ impl View for FakeRefreshCredentialRepository {
 
     fn key(id: &RefreshCredentialId) -> RefreshCredentialId {
         *id
-    }
-
-    fn id(key: &RefreshCredentialId) -> RefreshCredentialId {
-        *key
     }
 
     fn rows(
@@ -1030,10 +1006,6 @@ impl View for FakeAuthCodeRepository {
         *id.as_bytes()
     }
 
-    fn id(key: &[u8; 32]) -> CredentialHash {
-        CredentialHash::new(*key)
-    }
-
     fn rows(state: &State, _: &CentralScope) -> Result<Vec<([u8; 32], AuthCode)>, DataError> {
         Ok(clone_rows(&state.central.auth_codes.rows))
     }
@@ -1183,10 +1155,6 @@ impl View for FakeSessionRepository {
 
     fn key(id: &SessionIdHash) -> [u8; 32] {
         *id.as_bytes()
-    }
-
-    fn id(key: &[u8; 32]) -> SessionIdHash {
-        SessionIdHash::new(*key)
     }
 
     fn rows(state: &State, _: &CentralScope) -> Result<Vec<([u8; 32], Session)>, DataError> {
@@ -1352,10 +1320,6 @@ impl View for FakeCentralAuditLogRepository {
 
     fn key(id: &AuditEntryId) -> AuditEntryId {
         *id
-    }
-
-    fn id(key: &AuditEntryId) -> AuditEntryId {
-        *key
     }
 
     fn rows(

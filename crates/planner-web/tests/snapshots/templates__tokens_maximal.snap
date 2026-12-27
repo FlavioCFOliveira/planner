@@ -1,6 +1,5 @@
 ---
 source: crates/planner-web/tests/templates.rs
-assertion_line: 62
 expression: "html::normalise(&out)"
 ---
 <!DOCTYPE html>
@@ -123,10 +122,14 @@ expression: "html::normalise(&out)"
 <td class="text-secondary"><span class="visually-hidden">none</span>&mdash;</td>
 <td class="text-secondary">2027-11-30 14:05:09 UTC</td>
 <td></td>
-</tr><tr class="pager"><td colspan="7"><button type="button" class="btn btn-sm" hx-get="/tokens" hx-vals='{"after": "2"}' hx-target="closest tr" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator text-secondary ms-2"><span class="spinner-border spinner-border-sm" role="status"></span> Loading…</span></td></tr></tbody>
+</tr></tbody>
 </table>
-</div>
-</div></div>
+</div><div class="card-footer d-flex flex-wrap align-items-center gap-2">
+<p class="m-0 text-secondary">1000 records, 20 pages</p>
+<nav class="ms-auto" aria-label="Pagination">
+<ul class="pagination flex-wrap justify-content-end"><li class="page-item"><a class="page-link" href="/tokens?order=desc&#38;page=9" aria-label="Previous page"><span class="icon ti ti-chevron-left" aria-hidden="true"></span></a></li><li class="page-item"><a class="page-link" href="/tokens?order=desc" aria-label="Page 1">1</a></li><li class="page-item disabled"><span class="page-link disabled">&hellip;</span></li><li class="page-item"><a class="page-link" href="/tokens?order=desc&#38;page=9" aria-label="Page 9">9</a></li><li class="page-item active"><a class="page-link" href="/tokens?order=desc&#38;page=10" aria-label="Page 10" aria-current="page">10</a></li><li class="page-item"><a class="page-link" href="/tokens?order=desc&#38;page=11" aria-label="Page 11">11</a></li><li class="page-item disabled"><span class="page-link disabled">&hellip;</span></li><li class="page-item"><a class="page-link" href="/tokens?order=desc&#38;page=20" aria-label="Page 20">20</a></li><li class="page-item"><a class="page-link" href="/tokens?order=desc&#38;page=11" aria-label="Next page"><span class="icon ti ti-chevron-right" aria-hidden="true"></span></a></li></ul>
+</nav>
+</div></div></div>
 </div>
 </main>
 </div>
