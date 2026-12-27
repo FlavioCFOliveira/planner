@@ -334,8 +334,8 @@ pub fn respond_redirect(mut stream: TcpStream, location: &Url) {
 
 /// Whether a browser can be opened on this machine, from the environment `get` (cli.md,
 /// Browser opening). Linux: `DISPLAY` or `WAYLAND_DISPLAY` set and non-empty, and neither
-/// `SSH_CONNECTION` nor `SSH_TTY` set. Other platforms: never (macOS is future scope and
-/// Windows unsupported, FR-CLI-007).
+/// `SSH_CONNECTION` nor `SSH_TTY` set. Other platforms: never (not implemented yet on
+/// macOS; Windows is future scope, FR-CLI-007).
 pub fn browser_usable(get: impl Fn(&str) -> Option<OsString>) -> bool {
     cfg!(target_os = "linux") && display_usable(get)
 }

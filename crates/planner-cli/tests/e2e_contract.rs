@@ -480,6 +480,20 @@ mod local {
              certificate authority, set SSL_CERT_FILE to a PEM file holding that authority's \
              certificate (or SSL_CERT_DIR to a directory of them); while either is set, the \
              system certificate store is not used.";
+        // The platform-dependent text, the same on every system, one output line each.
+        const PLATFORM_LINES: [&str; 5] = [
+            "  XDG_CONFIG_HOME, HOME  Where the configuration directory is (see Files); \
+             XDG_CONFIG_HOME is read on Linux only",
+            "  DISPLAY, WAYLAND_DISPLAY, SSH_CONNECTION, SSH_TTY  Read on Linux only: `planner \
+             auth login` opens a browser only when DISPLAY or WAYLAND_DISPLAY is set and neither \
+             SSH_CONNECTION nor SSH_TTY is set. On macOS it opens no browser for now: open the \
+             url of the login_url line (stderr) yourself, then paste the login code on standard \
+             input",
+            "  Linux: $XDG_CONFIG_HOME/planner/config.toml, else $HOME/.config/planner/config.toml",
+            "  macOS: $HOME/Library/Application Support/planner/config.toml",
+            "  The file holds the server URL, this device's DEVICE-ID and the login token, readable \
+             by its owner only; config.lock beside it serialises writes",
+        ];
         let top = bare(&["--help"]).stdout;
         for code in 2..=8 {
             assert!(top.contains(&format!("\n  {code}  ")), "exit {code}: {top}");
@@ -504,6 +518,9 @@ mod local {
             PRIVATE_CA,
         ] {
             assert!(top.contains(needle), "{needle}: {top}");
+        }
+        for line in PLATFORM_LINES {
+            assert!(top.lines().any(|l| l == line), "{line}: {top}");
         }
         for args in [
             &["config", "set-server", "--help"][..],

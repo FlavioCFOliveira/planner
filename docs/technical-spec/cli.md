@@ -323,7 +323,7 @@ C19, FR-CLI-016, FR-CLI-017. clap `after_help` text, plain, no colour (C7). (P, 
 
 Private CA sentence: `To trust a server certificate issued by a private certificate authority, set SSL_CERT_FILE to a PEM file holding that authority's certificate (or SSL_CERT_DIR to a directory of them); while either is set, the system certificate store is not used.` Source: [S150], [Configuration and credentials](#configuration-and-credentials) (Server certificate).
 
-Exact text of the two platform-dependent **Environment** lines and of the **Files** block (each line is one line of output, not wrapped; not implemented yet; P, 2026-12-27):
+Exact text of the two platform-dependent **Environment** lines and of the **Files** block (each line is one line of output, not wrapped; P, 2026-12-27):
 
 ```text
   XDG_CONFIG_HOME, HOME  Where the configuration directory is (see Files); XDG_CONFIG_HOME is read on Linux only
