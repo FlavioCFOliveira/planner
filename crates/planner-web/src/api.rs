@@ -10,7 +10,7 @@
 //! Success (web-api.md W8): a creating `POST` answers 201 with the JSON body of the new
 //! resource and `Location` = its `/api/v1` path ([`extract::Created`]); any other operation
 //! with an output 200 with its JSON body; an operation that returns nothing 204 without a
-//! body. Keyset lists answer `{"items", "next"}` (W3).
+//! body. Paged lists answer `{"items", "total", "limit", "offset"}` (W3).
 //!
 //! # Routes
 //!

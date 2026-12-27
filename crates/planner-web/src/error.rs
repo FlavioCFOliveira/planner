@@ -129,7 +129,6 @@ pub const fn status_of_code(code: Code) -> Option<StatusCode> {
         | Code::IdnAlreadyDeactivated
         | Code::IdnNotDeactivated
         | Code::AuthAlreadyRevoked
-        | Code::BoardCursorStale
         | Code::KbnSourceAmbiguous
         | Code::KbnCardNotOnBoard
         | Code::SprBulkRefused
@@ -563,7 +562,11 @@ mod tests {
     fn validation_problem_has_its_errors_and_no_retry_after() {
         let error = BusinessError::validation(
             "The page size is too large.",
-            vec![FieldError::new("limit", FieldCode::OutOfRange, "W3")],
+            vec![FieldError::new(
+                "limit",
+                FieldCode::OutOfRange,
+                "FR-PLT-024",
+            )],
         );
         let api = ApiError::business(error, id());
         let problem = api.problem();
@@ -573,7 +576,7 @@ mod tests {
         assert_eq!(problem.errors.len(), 1);
         assert_eq!(problem.errors[0].field, "limit");
         assert_eq!(problem.errors[0].code, "OUT_OF_RANGE");
-        assert_eq!(problem.errors[0].requirement, "W3");
+        assert_eq!(problem.errors[0].requirement, "FR-PLT-024");
         let response = api.into_response();
         assert_eq!(response.headers()[header::CONTENT_TYPE], PROBLEM_JSON);
         assert!(response.headers().get(header::RETRY_AFTER).is_none());

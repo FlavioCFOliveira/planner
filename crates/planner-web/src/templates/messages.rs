@@ -62,6 +62,8 @@ const fn cited(
 const DATE: &str = "Enter a date as YYYY-MM-DD.";
 const FROM_LIST: &str = "Choose a value from the list.";
 const WORK_ITEM_ID: &str = "Enter a Work Item id (a whole number above 0).";
+const PAGE_LIMIT: &str = "Enter a whole number from 1 to 200.";
+const PAGE_START: &str = "Enter a whole number of at least 0.";
 const COLUMN_ID: &str = "Enter a column id (a whole number above 0).";
 const AT_MOST_200: &str = "Use at most 200 characters.";
 const AT_MOST_64: &str = "Use at most 64 characters.";
@@ -137,13 +139,11 @@ const FIELD_MESSAGES: &[FieldMessage] = &[
     on("MALFORMED", "anchor", WORK_ITEM_ID),
     on("MALFORMED", "from", COLUMN_ID),
     on("MALFORMED", "to", COLUMN_ID),
+    on("MALFORMED", "limit", PAGE_LIMIT),
+    on("MALFORMED", "offset", PAGE_START),
     generic("OUT_OF_RANGE", "The value is outside the allowed range."),
-    on("OUT_OF_RANGE", "limit", "Use a page size of at most 200."),
-    on(
-        "OUT_OF_RANGE",
-        "after",
-        "This page position is out of range. Start again from the first page.",
-    ),
+    on("OUT_OF_RANGE", "limit", PAGE_LIMIT),
+    on("OUT_OF_RANGE", "offset", PAGE_START),
     on(
         "OUT_OF_RANGE",
         "tags",
@@ -545,11 +545,6 @@ const ERROR_MESSAGES: &[(&str, Option<&str>, &str)] = &[
         "KBN_POSITION_EXHAUSTED",
         None,
         "This column has no room for another card. Reorder its cards by hand, then try again.",
-    ),
-    (
-        "BOARD_CURSOR_STALE",
-        None,
-        "The board changed while it was loading. Reload the page.",
     ),
     (
         "ACC_ALREADY_MEMBER",
@@ -1129,14 +1124,26 @@ mod tests {
         (
             "OUT_OF_RANGE",
             "limit",
-            Some("W3"),
-            "Use a page size of at most 200.",
+            Some("FR-PLT-024"),
+            "Enter a whole number from 1 to 200.",
+        ),
+        (
+            "MALFORMED",
+            "limit",
+            Some("FR-PLT-024"),
+            "Enter a whole number from 1 to 200.",
         ),
         (
             "OUT_OF_RANGE",
-            "after",
-            Some("W3"),
-            "This page position is out of range. Start again from the first page.",
+            "offset",
+            Some("FR-PLT-024"),
+            "Enter a whole number of at least 0.",
+        ),
+        (
+            "MALFORMED",
+            "offset",
+            Some("FR-PLT-024"),
+            "Enter a whole number of at least 0.",
         ),
         (
             "OUT_OF_RANGE",
@@ -1670,12 +1677,6 @@ mod tests {
             None,
             409,
             "This column has no room for another card. Reorder its cards by hand, then try again.",
-        ),
-        (
-            "BOARD_CURSOR_STALE",
-            None,
-            409,
-            "The board changed while it was loading. Reload the page.",
         ),
         (
             "ACC_ALREADY_MEMBER",

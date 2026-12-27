@@ -13,9 +13,9 @@ use planner_api_types::dto::{
     Member, MemberCreateRequest, MemberListResponse, MemberPatchRequest, MemberUser, ProjectItem,
     ProjectListResponse, ProjectPatchRequest, ProjectResponse, UserSearchQuery, UserSearchResponse,
 };
-use planner_api_types::pagination::{NamePageQuery, Page, PageQuery};
+use planner_api_types::pagination::PageQuery;
 use planner_business_contracts::dto::{
-    MemberPatch, NewMemberInput, PageInput, ProjectMember, ProjectSettingsPatch, ReadableProject,
+    MemberPatch, NewMemberInput, ProjectMember, ProjectSettingsPatch, ReadableProject,
     UserEmailPurpose,
 };
 use planner_business_contracts::services::access::IAccessService;
@@ -24,7 +24,7 @@ use planner_business_contracts::services::registry::IServices;
 use planner_domain::entities::ProjectSettings;
 
 use super::convert;
-use super::extract::{Api, ApiJson, ApiPath, ApiQuery, ApiResult, Created, NO_CONTENT};
+use super::extract::{Api, ApiJson, ApiPath, ApiQuery, ApiResult, Created, NO_CONTENT, page_input};
 
 /// The routes of this module, relative to `/api/v1`.
 pub fn routes<S: IServices>() -> Router<Arc<S>> {
@@ -67,28 +67,22 @@ fn member(member: ProjectMember) -> Member {
     }
 }
 
-/// `GET /projects`: the projects the token can read, by name; `after` is a project name,
-/// passed through to the business layer, and `next` the last name of a full page (FR-PRJ-001,
-/// FR-PRJ-011; web-api.md Project listing).
+/// `GET /projects` (`limit`, `offset`, `order`): the projects the token can read, by name
+/// (FR-PRJ-001, FR-PRJ-011; web-api.md Project listing).
 async fn list_projects<S: IServices>(
     api: Api<S>,
-    ApiQuery(query): ApiQuery<NamePageQuery>,
+    ApiQuery(query): ApiQuery<PageQuery>,
 ) -> ApiResult<Json<ProjectListResponse>> {
-    let page = PageInput {
-        after: query.after,
-        limit: query.limit,
-        order: query.order,
-    };
+    let page = page_input(query);
     let projects = api
         .services
         .projects()
         .list_projects(&api.caller, &page)
         .await
         .map_err(api.refused())?;
-    Ok(Json(Page {
-        items: projects.items.iter().map(project_item).collect(),
-        next: projects.next.map(|name| name.as_str().to_owned()),
-    }))
+    Ok(Json(convert::page(projects, |project| {
+        project_item(&project)
+    })))
 }
 
 /// `GET /projects/{p}`: the project and its description (FR-PRJ-010).
@@ -127,7 +121,7 @@ async fn list_members<S: IServices>(
     ApiPath(project): ApiPath<String>,
     ApiQuery(query): ApiQuery<PageQuery>,
 ) -> ApiResult<Json<MemberListResponse>> {
-    let page = api.page_input::<u32>(query)?;
+    let page = page_input(query);
     let members = api
         .services
         .access()

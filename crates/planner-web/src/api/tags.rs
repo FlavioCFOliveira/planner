@@ -13,7 +13,7 @@ use planner_business_contracts::services::registry::IServices;
 use planner_business_contracts::services::tags::ITagService;
 
 use super::convert;
-use super::extract::{Api, ApiJson, ApiPath, ApiQuery, ApiResult, Created, NO_CONTENT};
+use super::extract::{Api, ApiJson, ApiPath, ApiQuery, ApiResult, Created, NO_CONTENT, page_input};
 
 /// The routes of this module, relative to `/api/v1`.
 pub fn routes<S: IServices>() -> Router<Arc<S>> {
@@ -30,13 +30,13 @@ pub fn routes<S: IServices>() -> Router<Arc<S>> {
         )
 }
 
-/// `GET /projects/{p}/tags` (`after`, `limit`, `order`) (FR-TAG-001).
+/// `GET /projects/{p}/tags` (`limit`, `offset`, `order`) (FR-TAG-001).
 async fn list_tags<S: IServices>(
     api: Api<S>,
     ApiPath(project): ApiPath<String>,
     ApiQuery(query): ApiQuery<PageQuery>,
 ) -> ApiResult<Json<TagListResponse>> {
-    let page = api.page_input::<u16>(query)?;
+    let page = page_input(query);
     let tags = api
         .services
         .tags()

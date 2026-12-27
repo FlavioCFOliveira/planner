@@ -16,7 +16,7 @@ use planner_business_contracts::services::registry::IServices;
 use planner_business_contracts::services::sprints::ISprintService;
 
 use super::convert;
-use super::extract::{Api, ApiJson, ApiPath, ApiQuery, ApiResult, Created, NO_CONTENT};
+use super::extract::{Api, ApiJson, ApiPath, ApiQuery, ApiResult, Created, NO_CONTENT, page_input};
 
 /// The routes of this module, relative to `/api/v1`.
 pub fn routes<S: IServices>() -> Router<Arc<S>> {
@@ -40,13 +40,13 @@ pub fn routes<S: IServices>() -> Router<Arc<S>> {
         .route("/projects/{p}/sprints/{id}/close", post(close_sprint::<S>))
 }
 
-/// `GET /projects/{p}/sprints` (`after`, `limit`, `order`) (FR-SPR-002).
+/// `GET /projects/{p}/sprints` (`limit`, `offset`, `order`) (FR-SPR-002).
 async fn list_sprints<S: IServices>(
     api: Api<S>,
     ApiPath(project): ApiPath<String>,
     ApiQuery(query): ApiQuery<PageQuery>,
 ) -> ApiResult<Json<SprintListResponse>> {
-    let page = api.page_input::<u16>(query)?;
+    let page = page_input(query);
     let sprints = api
         .services
         .sprints()
