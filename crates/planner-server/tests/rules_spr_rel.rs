@@ -26,20 +26,22 @@ mod support;
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    NewReleaseInput, NewSprintInput, ReleaseInput, ReleasePatch, ReleaseView, SprintPatch,
-    SprintView, WorkItemPatch,
+    NewReleaseInput, NewSprintInput, NewWorkItemInput, ReleaseInput, ReleasePatch, ReleaseView,
+    SprintPatch, SprintView, WorkItemPatch,
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorExtension, FieldCode};
+use planner_business_contracts::services::identity::IIdentityService;
 use planner_business_contracts::services::registry::IServices;
 use planner_business_contracts::services::releases::IReleaseService;
 use planner_business_contracts::services::sprints::ISprintService;
 use planner_business_contracts::services::work_items::IWorkItemService;
 use planner_domain::enums::SprintState;
 use rules_support::{
-    Env, PROJECT, assert_code, assert_field, assert_problem, days_from_today, json, keys, today,
+    Env, PROJECT, assert_code, assert_field, assert_problem, days_from_today, json, keys, named,
+    new_wi, today,
 };
 use serde_json::json;
-use support::Method;
+use support::{Method, SessionFixture};
 
 fn sprint_input(name: &str, startdt: &str, enddt: &str) -> NewSprintInput {
     NewSprintInput {
@@ -1101,5 +1103,192 @@ async fn fr_plt_010_refusal_members_over_http() {
             .contains_key("released_release"),
         "{body}"
     );
+    env.stop().await;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The item pages of the WEBSITE: Work Items in groups and progress
+// ---------------------------------------------------------------------------------------------
+
+/// The WEBSITE page `path` as `session` sees it.
+async fn page(env: &Env, session: &SessionFixture, path: &str) -> String {
+    let response = env
+        .server
+        .client()
+        .web(Method::GET, path, session)
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("GET {path}: {e}"));
+    let status = response.status().as_u16();
+    let body = response.text().await.expect("a body");
+    assert_eq!(status, 200, "{path}: {body}");
+    body
+}
+
+/// The groups of an item page, in order: the count shown and the Work Item ids listed.
+fn groups(html: &str) -> [(usize, Vec<u32>); 3] {
+    ["unstarted", "ongoing", "completed"].map(|id| {
+        let section = html
+            .split_once(&format!("id=\"{id}\""))
+            .unwrap_or_else(|| panic!("no #{id} in {html}"))
+            .1;
+        let section = section.split_once("</section>").expect("its end").0;
+        let count = section
+            .split_once("<span class=\"badge ms-auto\">")
+            .and_then(|(_, rest)| rest.split_once('<'))
+            .expect("the count")
+            .0
+            .parse()
+            .expect("a number");
+        let ids: Vec<u32> = section
+            .split("/workitems/")
+            .skip(1)
+            .map(|rest| rest.split_once('"').expect("a link").0.parse().expect("id"))
+            .collect();
+        assert_eq!(ids.is_empty(), section.contains("No Work Items"), "#{id}");
+        (count, ids)
+    })
+}
+
+/// FR-SPR-030 to FR-SPR-036, FR-REL-027 to FR-REL-029: the pages of a Sprint and of a Release
+/// group the Work Items stored in MariaDB, groups of 250 and 210 whole and without a pagination
+/// block; each link leads to the list under its two tokens; the progress is rounded down; a deactivated assignee keeps a Work Item in
+/// "Ongoing"; a `viewer` sees the same; a closed Sprint and a released Release keep theirs.
+#[tokio::test(flavor = "multi_thread")]
+async fn fr_spr_030_036_fr_rel_027_029_the_item_pages_show_every_work_item() {
+    let env = Env::start().await;
+    let sprint = sprint(&env, "S1").await;
+    let release = release(&env, "R1").await;
+    let empty = self::sprint(&env, "S2").await;
+    let paths = [
+        (
+            format!("/projects/{PROJECT}/sprints/{sprint}"),
+            format!("sprint={sprint}"),
+        ),
+        (
+            format!("/projects/{PROJECT}/releases/{release}"),
+            format!("release={release}"),
+        ),
+    ];
+    let gone = env.server.insert_user(&named("gone-1", "Gone User")).await;
+    env.add_member(gone, "member").await;
+    let create = async |kind: &str, change: &dyn Fn(&mut NewWorkItemInput)| {
+        let mut input = NewWorkItemInput {
+            sprint: Some(sprint),
+            release: Some(release),
+            ..new_wi(kind, None)
+        };
+        change(&mut input);
+        env.create(&env.member.caller, &input)
+            .await
+            .expect("create")
+    };
+    let started = create("task", &|i| {
+        i.starteddt = Some("2026-01-01T09:00:00Z".to_owned());
+    })
+    .await;
+    let ongoing = create("defect", &|i| i.assignee = Some(gone)).await;
+    let done = create("spike", &|i| i.assignee = Some(env.member.id)).await;
+    env.wi("task", None).await;
+    env.close(done).await.expect("close");
+    env.services()
+        .identity()
+        .deactivate_user(&env.admin.caller, gone)
+        .await
+        .expect("deactivate");
+
+    for (path, token) in &paths {
+        let html = page(&env, &env.member.session, path).await;
+        assert_eq!(
+            groups(&html),
+            [(1, vec![started]), (1, vec![ongoing]), (1, vec![done])],
+            "{path}"
+        );
+        assert!(html.contains("Gone User"), "{path}: FR-WI-033");
+        assert!(html.contains("<span>1/3</span>"), "{path}: {html}");
+        assert!(html.contains("width:33%"), "{path}");
+        for state in ["open", "closed"] {
+            let list = format!("/projects/{PROJECT}/workitems?{token}&state={state}");
+            let href = format!("href=\"{}\"", list.replace('&', "&#38;"));
+            assert!(html.contains(&href), "{path}: {href}");
+            // The canonical address: answered with the list, not a redirect, under both tokens.
+            let html = page(&env, &env.member.session, &list).await;
+            let (field, id) = token.split_once('=').expect("a token");
+            for (name, value) in [(field, id), ("state", state)] {
+                let input = format!("<input type=\"hidden\" name=\"{name}\" value=\"{value}\">");
+                assert!(html.contains(&input), "{list}: {input}");
+            }
+            assert_eq!(html.matches("data-filter-applied").count(), 2, "{list}");
+        }
+        let viewed = page(&env, &env.viewer.session, path).await;
+        let section = |html: &str| {
+            let (_, rest) = html.split_once("id=\"progress\"").expect("the progress");
+            rest.split_once("</main>").expect("the end").0.to_owned()
+        };
+        assert_eq!(section(&viewed), section(&html), "{path}: FR-SPR-036");
+    }
+
+    // The acceptance criteria of the large groups, above the 200 that one request of a list
+    // returns: 250 in "Unstarted" of the Sprint and in "Ongoing" of the Release, 210 in
+    // "Completed" of both.
+    let mut completed = vec![done];
+    for _ in 0..209 {
+        let id = create("task", &|_| {}).await;
+        env.close(id).await.expect("close");
+        completed.push(id);
+    }
+    let (mut of_sprint, mut of_release) = (vec![started], vec![ongoing]);
+    for _ in 0..249 {
+        of_sprint.push(create("task", &|i| i.release = None).await);
+        of_release.push(
+            create("task", &|i| {
+                i.sprint = None;
+                i.assignee = Some(env.member.id);
+            })
+            .await,
+        );
+    }
+    let large = [
+        [
+            (250, of_sprint.clone()),
+            (1, vec![ongoing]),
+            (210, completed.clone()),
+        ],
+        [
+            (1, vec![started]),
+            (250, of_release.clone()),
+            (210, completed),
+        ],
+    ];
+    for ((path, _), want) in paths.iter().zip(large) {
+        let html = page(&env, &env.member.session, path).await;
+        assert_eq!(groups(&html), want, "{path}");
+        assert!(html.contains("<span>210/461</span>"), "{path}");
+        assert!(html.contains("width:45%"), "{path}");
+        assert!(!html.contains("class=\"pagination"), "{path}: FR-SPR-033");
+    }
+
+    // Closed and released: the groups and the progress stay.
+    for id in of_sprint.iter().chain(&of_release) {
+        env.close(*id).await.expect("close");
+    }
+    activate(&env, sprint).await.expect("activate");
+    close_sprint(&env, sprint).await.expect("close the Sprint");
+    release_on(&env, release, &today()).await.expect("release");
+    for (path, _) in &paths {
+        let html = page(&env, &env.member.session, path).await;
+        let [unstarted, ongoing, completed] = groups(&html);
+        assert_eq!((unstarted.0, ongoing.0, completed.0), (0, 0, 461), "{path}");
+        assert_eq!(completed.1.len(), 461, "{path}");
+        assert!(html.contains("<span>461/461</span>"), "{path}");
+        assert!(html.contains("width:100%"), "{path}");
+    }
+
+    // No Work Item: neither a percentage nor a bar.
+    let path = format!("/projects/{PROJECT}/sprints/{empty}");
+    let html = page(&env, &env.member.session, &path).await;
+    assert_eq!(groups(&html), [(0, vec![]), (0, vec![]), (0, vec![])]);
+    assert!(html.contains("<span>0/0</span>"));
+    assert!(!html.contains("role=\"progressbar\""));
     env.stop().await;
 }

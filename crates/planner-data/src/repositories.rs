@@ -518,6 +518,32 @@ pub struct WorkItemOutline {
     pub title: Option<Title>,
 }
 
+/// What Work Items are assigned to, for [`IWorkItemRepository::list_assigned`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssignedTo {
+    /// A Sprint (`sprint_id`).
+    Sprint(SprintId),
+    /// A Release (`release_id`).
+    Release(ReleaseId),
+}
+
+/// One Work Item assigned to a Sprint or a Release (layered-architecture.md Assigned Work Items;
+/// FR-SPR-030…032, FR-REL-027): a fact row (R4), not an entity, read by
+/// [`IWorkItemRepository::list_assigned`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AssignedWorkItem {
+    /// The Work Item id.
+    pub id: WorkItemId,
+    /// The kind.
+    pub kind: WorkItemKind,
+    /// The title.
+    pub title: Title,
+    /// Whether the Work Item is closed (`closeddt` set).
+    pub closed: bool,
+    /// The assignee, as stored.
+    pub assignee: Option<UserId>,
+}
+
 /// Repository of `planner_<project>`.`work_items` (R C U D).
 pub trait IWorkItemRepository<B: IDataBackend>:
     IRepository<Scope = ProjectName, Id = WorkItemId, Entity = WorkItem, Filter = WorkItemFilter>
@@ -564,6 +590,17 @@ pub trait IWorkItemRepository<B: IDataBackend>:
         tx: Option<&mut B::Tx<'_>>,
         project: &ProjectName,
     ) -> impl Future<Output = Result<Vec<WorkItemOutline>, DataError>> + Send;
+
+    /// Every Work Item assigned to `to`, open and closed, in ascending id, unpaginated, in one
+    /// statement through `ix_work_items_sprint` or `ix_work_items_release`
+    /// (layered-architecture.md Assigned Work Items; FR-SPR-030…034, FR-REL-027, FR-REL-028).
+    /// Empty for an unknown Sprint or Release. Plain read.
+    fn list_assigned(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        project: &ProjectName,
+        to: AssignedTo,
+    ) -> impl Future<Output = Result<Vec<AssignedWorkItem>, DataError>> + Send;
 
     /// A page of the Work Items matching `query`, in id order (`page.order`), and their total,
     /// as `list` (R1; the filtered Work Item list, layered-architecture.md Work Item query;

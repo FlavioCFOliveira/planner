@@ -1,8 +1,8 @@
 ---
 title: Sprints
 status: draft
-last-reviewed: 2026-12-10
-related: [work-items.md, releases.md, closing-rules.md, project-views.md, actors-and-roles.md, audit-log.md, overview.md]
+last-reviewed: 2026-12-27
+related: [work-items.md, releases.md, closing-rules.md, project-views.md, actors-and-roles.md, audit-log.md, overview.md, multi-project.md]
 ---
 
 # Sprints
@@ -57,6 +57,24 @@ Decided by the user on 2026-12-07, from friction F3 of the AI-agent runs recorde
 - FR-SPR-021: IF a request would delete a Sprint to which any Work Item is assigned, THEN the system SHALL refuse it. The refusal SHALL state this rule and name the `id` of every Work Item assigned to the Sprint (FR-PLT-010). The content of the refusal was added on 2026-12-09 under the user-approved FR-PLT-010 principle.
 - FR-SPR-023: IF a request would delete a closed Sprint, THEN the system SHALL refuse it, whether or not any Work Item is assigned to it.
 
+### Sprint page
+
+The user directed on 2026-12-27 that the page of a Sprint and the page of a Release show which Work Items belong to each, by studying the milestone page of the Free tier of GitLab and adapting it to planner. The requirements of this subsection are derived from that directive; the user did not decide each detail individually, except FR-SPR-033, which is an explicit decision of the user. The following elements of the GitLab milestone page are not adopted: weight, time tracking, the burndown chart, and the tabs for merge requests, participants and labels. The groups do not show the tags of the Work Items in this version. The page of a Release follows the same requirements ([releases.md](releases.md#release-page)).
+
+- FR-SPR-030: On the WEBSITE, the item page of a Sprint (FR-PRJ-013) SHALL show every Work Item assigned to the Sprint, in three groups, in this order:
+  1. "Unstarted": the open Work Items that have no assignee;
+  2. "Ongoing": the open Work Items that have an assignee;
+  3. "Completed": the closed Work Items, with or without an assignee.
+
+  Each assigned Work Item SHALL be in exactly one group. The grouping SHALL depend only on whether the Work Item is open or closed and on whether its `assignee` is set, including when the assignee no longer holds a role in the project or is deactivated (FR-WI-033). It SHALL NOT depend on `starteddt`.
+- FR-SPR-031: Each group SHALL show its name, the condition that its Work Items satisfy (FR-SPR-030) and its count, which is the number of Work Items of the group. The three groups SHALL be shown even when they are empty. WHERE a group has no Work Item, it SHALL show the message "No Work Items" in place of its Work Items.
+- FR-SPR-032: For each Work Item, a group SHALL show its `kind`, its `id` written as `#<id>`, its `title` as a link to the Work Item's item page, and its assignee, or that it has none, as FR-WI-037 states. Each group SHALL be ordered by Work Item `id`, ascending.
+- FR-SPR-033: Each group SHALL be shown whole: the page SHALL show every Work Item of the group, whatever their number, with no pagination block, no limit and no truncation. The groups are not paged lists (FR-PLT-023), so FR-PLT-027 does not apply to them. Decided by the user on 2026-12-27, for the page of a Sprint and the page of a Release.
+- FR-SPR-034: The item page of a Sprint SHALL show the progress of the Sprint as `<closed>/<total>`, where `<total>` is the number of Work Items assigned to the Sprint and `<closed>` is the number of those that are closed. WHERE at least one Work Item is assigned to the Sprint, the page SHALL also show the percentage that `<closed>` is of `<total>`, rounded down to a whole number, so that 100 % is shown only when every assigned Work Item is closed, and a progress bar filled in the proportion `<closed>` divided by `<total>`. WHERE no Work Item is assigned, the page SHALL show neither the percentage nor the progress bar. This progress counts the assigned Work Items of every `kind`, and only them; it differs from the progress of FR-VIEW-025, which counts descendant Tasks.
+- FR-SPR-035: The item page of a Sprint SHALL offer two links to the Work Item list: one filtered to the open Work Items of the Sprint (the tokens `sprint` `=` the Sprint's `id` and `state` `=` `open`), and one filtered to its closed Work Items (the tokens `sprint` `=` the Sprint's `id` and `state` `=` `closed`) ([project-views.md](project-views.md#work-item-filter), FR-VIEW-035, FR-VIEW-042).
+- FR-SPR-036: The groups, the progress and the links of FR-SPR-030 to FR-SPR-035 SHALL be shown to every user who can consult the project (FR-ACC-005, FR-ACC-006), and in every `state` of the Sprint, `closed` included. The groups SHALL be read-only: they SHALL NOT offer to assign, unassign or move a Work Item. The rules on assignment, including FR-SPR-029, are unchanged.
+- FR-SPR-037: The groups, the progress and the links of FR-SPR-030 to FR-SPR-035 are a presentation of the WEBSITE only; the WEB API and the CLI are not required to offer them. Through the WEB API and the CLI, the same Work Items are obtained with the filter of FR-VIEW-035: the token `sprint` with the tokens `state` and `assignee`.
+
 ### Permissions and audit
 
 - FR-SPR-013: Users with the `owner` or `member` role SHALL be able to create, modify and delete Sprints, change their state, and assign Work Items to them. Users with the `viewer` role SHALL NOT. Sprint management is not a project setting.
@@ -110,6 +128,21 @@ Acceptance criteria:
 - Given Tasks #4 and #5 assigned to the active Sprint `S2` and Task #9 assigned to no Sprint, when a `member` bulk-unassigns #4, #5 and #9 from `S2`, then the operation is refused, the refusal names #9, and #4 and #5 stay assigned to `S2`; when the `member` bulk-unassigns #4 and #5 only, then both are unassigned (FR-SPR-026, FR-SPR-027).
 - Given an active Sprint `S2`, when a user with the `viewer` role bulk-assigns any Work Items to it, then the request is refused (FR-SPR-029).
 
+## Acceptance Criteria
+
+Sprint page:
+
+- Given a Sprint to which are assigned open Task #4 with no assignee, open Defect #5 assigned to `ana`, closed Task #6 with no assignee and closed Spike #7 assigned to `ana`, when a user opens the Sprint's page, then "Unstarted" shows #4 with the count 1, "Ongoing" shows #5 with the count 1, and "Completed" shows #6 and #7, in this order, with the count 2; and each Work Item shows its `kind`, its `title` as a link, and its assignee or that it has none (FR-SPR-030 to FR-SPR-032).
+- Given an open Task with a `starteddt` and no assignee, and an open Task with an assignee and no `starteddt`, both assigned to a Sprint, when a user opens the Sprint's page, then the first is in "Unstarted" and the second in "Ongoing" (FR-SPR-030).
+- Given an open Task assigned to a Sprint and to a user who has since been deactivated, when a user opens the Sprint's page, then the Task is in "Ongoing" (FR-SPR-030, FR-WI-033).
+- Given a Sprint with 250 Work Items in "Unstarted" and 210 in "Completed", when a user opens the Sprint's page, then "Unstarted" shows all its 250 Work Items with the count 250, "Completed" shows all its 210 with the count 210, and no group has a pagination block (FR-SPR-031, FR-SPR-033).
+- Given a Sprint with 3 assigned Work Items of which 2 are closed, when a user opens the Sprint's page, then the progress shows `2/3`, 66 % and a progress bar two thirds filled; given 200 assigned Work Items of which 199 are closed, then it shows `199/200` and 99 %; given 200 of which all are closed, then it shows `200/200`, 100 % and a full progress bar (FR-SPR-034).
+- Given a Sprint whose only assigned Work Item is an open User Story with two closed Tasks that are not assigned to the Sprint, when a user opens the Sprint's page, then the progress shows `0/1` and 0 % (FR-SPR-034).
+- Given a Sprint with no assigned Work Item, when a user opens the Sprint's page, then each group shows the count 0 and the message "No Work Items", and the progress shows `0/0`, with neither a percentage nor a progress bar (FR-SPR-031, FR-SPR-034).
+- Given the page of the Sprint with `id` 3, when a user follows the link to its open Work Items, then the Work Item list is shown with the tokens `sprint` `=` 3 and `state` `=` `open`; when the user follows the link to its closed Work Items, then it is shown with the tokens `sprint` `=` 3 and `state` `=` `closed` (FR-SPR-035).
+- Given a closed Sprint with 4 assigned Work Items, when a user opens the Sprint's page, then "Unstarted" and "Ongoing" are empty, "Completed" shows the 4 Work Items, and the progress shows `4/4` and 100 % (FR-SPR-034, FR-SPR-036, BR-SPR-002).
+- Given a user with the `viewer` role in the project, when they open the page of a Sprint, then they see the same groups, progress and links as a `member`, and no group offers to assign, unassign or move a Work Item, to either of them (FR-SPR-036).
+
 ## Inputs / Outputs
 
 | Field | Description | Required |
@@ -123,8 +156,8 @@ Acceptance criteria:
 
 ## Dependencies
 
-[work-items.md](work-items.md), [closing-rules.md](closing-rules.md), [project-views.md](project-views.md) (filters and Gantt), [audit-log.md](audit-log.md). Refusals that identify their rule and carry the data named: [overview.md](overview.md) (FR-PLT-010).
+[work-items.md](work-items.md), [closing-rules.md](closing-rules.md), [project-views.md](project-views.md) (filters and Gantt), [audit-log.md](audit-log.md). Views shown whole, which are not paged lists: [overview.md](overview.md#paged-lists) (FR-PLT-023). Item pages: [multi-project.md](multi-project.md) (FR-PRJ-013). Assignee: [work-items.md](work-items.md#assignee) (FR-WI-033, FR-WI-037). Refusals that identify their rule and carry the data named: [overview.md](overview.md) (FR-PLT-010).
 
 ## Glossary References
 
-[Sprint](glossary.md#sprint), [Release](glossary.md#release), [Work Item](glossary.md#work-item-wi).
+[Sprint](glossary.md#sprint), [Release](glossary.md#release), [Work Item](glossary.md#work-item-wi), [Assignee](glossary.md#assignee), [Open](glossary.md#open), [Closed](glossary.md#closed), [Item page](glossary.md#item-page).

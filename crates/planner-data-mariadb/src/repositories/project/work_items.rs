@@ -9,7 +9,8 @@ use planner_data::error::DataError;
 use planner_data::page::{LockMode, Order, Page, PageRequest};
 use planner_data::query::WorkItemQuery;
 use planner_data::repositories::{
-    ChildProgress, IWorkItemRepository, WorkItemFilter, WorkItemOutline,
+    AssignedTo, AssignedWorkItem, ChildProgress, IWorkItemRepository, WorkItemFilter,
+    WorkItemOutline,
 };
 use planner_domain::entities::{NewWorkItem, ParentRef, WorkItem};
 use planner_domain::enums::WorkItemKind;
@@ -113,6 +114,20 @@ fn outline(row: &OutlineRow) -> Result<WorkItemOutline, DataError> {
         parent: parent.map(work_item_id).transpose()?,
         closed: *closed,
         title,
+    })
+}
+
+/// A row of the assigned Work Items query: `id`, `kind`, `title`, `closed`, `assignee_id`.
+type AssignedRow = (u32, String, String, bool, Option<u32>);
+
+fn assigned(row: &AssignedRow) -> Result<AssignedWorkItem, DataError> {
+    let (id, kind_literal, title, closed, assignee) = row;
+    Ok(AssignedWorkItem {
+        id: work_item_id(*id)?,
+        kind: kind("kind", kind_literal)?,
+        title: Title::new(title).map_err(mapping::corrupt)?,
+        closed: *closed,
+        assignee: assignee.map(user_id).transpose()?,
     })
 }
 
@@ -398,6 +413,32 @@ impl IWorkItemRepository<MariaDb> for WorkItemRepository {
             self.pool
         )?;
         rows.iter().map(outline).collect()
+    }
+
+    async fn list_assigned(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        to: AssignedTo,
+    ) -> Result<Vec<AssignedWorkItem>, DataError> {
+        // `ix_work_items_sprint` (sprint_id, closeddt) or `ix_work_items_release` (release_id,
+        // closeddt): the rows of one id, without `description`, then the order by id.
+        let (column, id) = match to {
+            AssignedTo::Sprint(id) => ("sprint_id", id.get()),
+            AssignedTo::Release(id) => ("release_id", id.get()),
+        };
+        let db = project_database(project);
+        let rows: Vec<AssignedRow> = run!(
+            sqlx::query_as(AssertSqlSafe(format!(
+                "SELECT `id`, `kind`, `title`, `closeddt` IS NOT NULL AS `closed`, `assignee_id` \
+                 FROM {db}.`work_items` WHERE `{column}` = ? ORDER BY `id`"
+            )))
+            .bind(id),
+            fetch_all,
+            tx,
+            self.pool
+        )?;
+        rows.iter().map(assigned).collect()
     }
 
     async fn list_view(

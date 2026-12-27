@@ -2,12 +2,14 @@
 //!
 //! functional-spec/project-views.md: the Gantt view model, and the
 //! unpaged `FilterOptions` and `TagOptions` (business-outputs.md, Sprints and Releases), and the
-//! Work Item tree of the Overview page (business-outputs.md, Work Item tree).
+//! Work Item tree of the Overview page (business-outputs.md, Work Item tree) and the Work Items
+//! of a Sprint or a Release (business-outputs.md, Planning items).
 
 use crate::caller::Caller;
 use crate::dto::{
     AppliedFilter, AssigneeOptions, FilterInput, FilterMode, FilterOptions, FilterSuggestions,
-    FilterView, GanttFilterInput, GanttView, TagOptions, WorkItemTree,
+    FilterView, GanttFilterInput, GanttView, PlanningItems, PlanningTarget, TagOptions,
+    WorkItemTree,
 };
 use crate::error::BusinessError;
 
@@ -85,4 +87,15 @@ pub trait IViewService: Send + Sync {
         caller: &Caller,
         project: &str,
     ) -> impl Future<Output = Result<WorkItemTree, BusinessError>> + Send;
+
+    /// Every Work Item assigned to the Sprint or the Release `target`, unpaged, with its
+    /// assignee, in the groups Unstarted, Ongoing and Completed; `NOT_FOUND` when `target` does
+    /// not exist (FR-SPR-030…037, FR-REL-027…030; business-outputs.md, Planning items). WEBSITE
+    /// only: `GET /projects/{p}/sprints/{id}`, `GET /projects/{p}/releases/{id}`.
+    fn planning_items(
+        &self,
+        caller: &Caller,
+        project: &str,
+        target: PlanningTarget,
+    ) -> impl Future<Output = Result<PlanningItems, BusinessError>> + Send;
 }

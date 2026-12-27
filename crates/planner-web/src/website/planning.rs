@@ -9,13 +9,13 @@
 //! | `/projects/{p}/tags/{id}/edit` | GET | fragment: edit form |
 //! | `/projects/{p}/sprints` | GET (`page`, `order`), POST | page: Sprints (paged) / `HX-Refresh` |
 //! | `/projects/{p}/sprints/new` | GET | fragment: create form |
-//! | `/projects/{p}/sprints/{id}` | GET, PATCH, DELETE | page / fragment: Sprint / `HX-Refresh` from the list page |
+//! | `/projects/{p}/sprints/{id}` | GET, PATCH, DELETE | page: Sprint, its progress and its Work Items (whole) / fragment: Sprint / `HX-Refresh` from the list page |
 //! | `/projects/{p}/sprints/{id}/edit` | GET | fragment: edit form |
 //! | `/projects/{p}/sprints/{id}/activate` | POST | fragment: Sprint |
 //! | `/projects/{p}/sprints/{id}/close` | POST | fragment: Sprint |
 //! | `/projects/{p}/releases` | GET (`page`, `order`), POST | page: Releases (paged) / `HX-Refresh` |
 //! | `/projects/{p}/releases/new` | GET | fragment: create form |
-//! | `/projects/{p}/releases/{id}` | GET, PATCH, DELETE | page / fragment: Release / `HX-Refresh` from the list page |
+//! | `/projects/{p}/releases/{id}` | GET, PATCH, DELETE | page: Release, its progress and its Work Items (whole) / fragment: Release / `HX-Refresh` from the list page |
 //! | `/projects/{p}/releases/{id}/edit` | GET | fragment: edit form |
 //! | `/projects/{p}/releases/{id}/release` | POST (`releaseddt`) | fragment: Release |
 
@@ -24,14 +24,15 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post};
 use planner_business_contracts::dto::{
-    NewReleaseInput, NewSprintInput, NewTagInput, ReleaseInput, ReleasePatch, ReleaseView,
-    SprintPatch, SprintView, TagPatch,
+    NewReleaseInput, NewSprintInput, NewTagInput, PlanningTarget, ReleaseInput, ReleasePatch,
+    ReleaseView, SprintPatch, SprintView, TagPatch,
 };
 use planner_business_contracts::services::projects::IProjectService;
 use planner_business_contracts::services::registry::IServices;
 use planner_business_contracts::services::releases::IReleaseService;
 use planner_business_contracts::services::sprints::ISprintService;
 use planner_business_contracts::services::tags::ITagService;
+use planner_business_contracts::services::views::IViewService;
 use planner_domain::entities::Tag;
 
 use super::extract::{Web, WebPath, WebQuery, WebResult, WebState, Write, deleted_from};
@@ -40,6 +41,7 @@ use crate::templates::planning::{
     ReleaseForm, ReleaseFragment, ReleasePage, ReleasesPage, SprintForm, SprintFragment,
     SprintPage, SprintsPage,
 };
+use crate::templates::planning_items::PlanningSection;
 use crate::templates::tags::{TagForm, TagRow, TagsPage};
 
 /// The routes of this module.
@@ -322,13 +324,18 @@ async fn new_sprint<S: IServices>(web: Web<S>, WebPath(p): WebPath<String>) -> W
     ))
 }
 
-/// `GET /projects/{p}/sprints/{id}`: the Sprint page.
+/// `GET /projects/{p}/sprints/{id}`: the Sprint page, with every Work Item assigned to the
+/// Sprint (FR-SPR-030…036).
 async fn sprint<S: IServices>(
     mut web: Web<S>,
     WebPath((p, id)): WebPath<(String, u16)>,
 ) -> WebResult {
     let view = web
         .run(web.services.sprints().get_sprint(&web.caller, &p, id))
+        .await?;
+    let target = PlanningTarget::Sprint(view.sprint.id);
+    let items = web
+        .run(web.services.views().planning_items(&web.caller, &p, target))
         .await?;
     let project = web.project(&p).await?;
     web.load_switcher().await?;
@@ -338,6 +345,11 @@ async fn sprint<S: IServices>(
             caller: &web.ctx,
             project: &project,
             view: &view,
+            section: PlanningSection {
+                project: &project.name,
+                target,
+                items: &items,
+            },
         },
     ))
 }
@@ -505,13 +517,18 @@ async fn new_release<S: IServices>(web: Web<S>, WebPath(p): WebPath<String>) -> 
     ))
 }
 
-/// `GET /projects/{p}/releases/{id}`: the Release page.
+/// `GET /projects/{p}/releases/{id}`: the Release page, with every Work Item assigned to the
+/// Release (FR-REL-027…029).
 async fn release<S: IServices>(
     mut web: Web<S>,
     WebPath((p, id)): WebPath<(String, u16)>,
 ) -> WebResult {
     let view = web
         .run(web.services.releases().get_release(&web.caller, &p, id))
+        .await?;
+    let target = PlanningTarget::Release(view.release.id);
+    let items = web
+        .run(web.services.views().planning_items(&web.caller, &p, target))
         .await?;
     let project = web.project(&p).await?;
     web.load_switcher().await?;
@@ -521,6 +538,11 @@ async fn release<S: IServices>(
             caller: &web.ctx,
             project: &project,
             view: &view,
+            section: PlanningSection {
+                project: &project.name,
+                target,
+                items: &items,
+            },
         },
     ))
 }

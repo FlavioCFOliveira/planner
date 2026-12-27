@@ -14,16 +14,18 @@ use planner_data::capabilities::{
 use planner_data::error::ForeignKeyKind;
 use planner_data::page::{LockMode, Order, PageRequest};
 use planner_data::query::{Condition, WorkItemQuery};
-use planner_data::repositories::{IWorkItemRepository, WorkItemFilter, WorkItemOutline};
+use planner_data::repositories::{
+    AssignedTo, AssignedWorkItem, IWorkItemRepository, WorkItemFilter, WorkItemOutline,
+};
 use planner_data_mariadb::repositories::project::WorkItemRepository;
 use planner_data_mariadb::validation::{RULE_DATE_RANGE, RULE_LIMIT};
 use planner_domain::entities::{NewWorkItem, ParentRef, WorkItem};
 use planner_domain::enums::WorkItemKind;
-use planner_domain::ids::{ReleaseId, SprintId, WorkItemId};
+use planner_domain::ids::{ReleaseId, SprintId, UserId, WorkItemId};
 use planner_domain::values::{LongText, Title};
 use support_repo::{
     Env, MEDIUMINT_MAX, assert_fk, assert_invalid, assert_other, create_release, create_sprint,
-    database, date, dt_ms, new_work_item, set_auto_increment,
+    database, date, dt_ms, new_work_item, root_rows, set_auto_increment,
 };
 
 #[allow(
@@ -751,4 +753,145 @@ async fn list_outline_reads_every_non_issue_row_with_open_titles_only() {
         expected
     );
     env.rollback(tx).await;
+}
+
+/// `list_assigned` (layered-architecture.md Assigned Work Items; FR-SPR-030…033, FR-REL-027):
+/// every Work Item of the Sprint or the Release, open and closed, in ascending id, more than any
+/// page holds, with the assignee as stored; none of another target; empty for an unknown one.
+#[tokio::test]
+async fn list_assigned_reads_every_row_of_a_sprint_or_a_release() {
+    let (env, p) = Env::project().await;
+    let repo = WorkItemRepository::new(env.pool.clone());
+    let sprint = create_sprint(&env, &p, "S").await;
+    let release = create_release(&env, &p, "R").await;
+    let targets = [AssignedTo::Sprint(sprint), AssignedTo::Release(release)];
+    for to in targets {
+        assert_eq!(
+            repo.list_assigned(None, &p, to).await.expect("empty"),
+            Vec::<AssignedWorkItem>::new()
+        );
+    }
+    let user = UserId::new(MEDIUMINT_MAX).expect("user id");
+    let create = |kind, title: &str, to: Option<AssignedTo>, assignee: Option<UserId>| {
+        let new = NewWorkItem::new(
+            kind,
+            Title::new(title).expect("title"),
+            LongText::new("d").expect("text"),
+            None,
+            None,
+            None,
+            None,
+            to.and_then(|to| match to {
+                AssignedTo::Sprint(id) => Some(id),
+                AssignedTo::Release(_) => None,
+            }),
+            to.and_then(|to| match to {
+                AssignedTo::Sprint(_) => None,
+                AssignedTo::Release(id) => Some(id),
+            }),
+            assignee,
+        )
+        .expect("valid");
+        let (repo, p) = (repo.clone(), p.clone());
+        async move { repo.create(None, &p, &new).await.expect("create") }
+    };
+    create(WorkItemKind::Task, "none", None, None).await;
+    let mut expected = Vec::new();
+    for to in targets {
+        let open = create(WorkItemKind::UserStory, "open", Some(to), Some(user)).await;
+        let closed = create(WorkItemKind::Defect, "closed", Some(to), None).await;
+        let mut item = repo
+            .get(None, &p, &closed)
+            .await
+            .expect("get")
+            .expect("exists");
+        item.close(dt_ms(2026, 12, 3, (10, 0, 0), 0))
+            .expect("close");
+        assert!(repo.update(None, &p, &item).await.expect("update"));
+        let last = create(WorkItemKind::Task, "last", Some(to), None).await;
+        let row = |id, kind, title: &str, closed, assignee| AssignedWorkItem {
+            id,
+            kind,
+            title: Title::new(title).expect("title"),
+            closed,
+            assignee,
+        };
+        expected.push([
+            row(open, WorkItemKind::UserStory, "open", false, Some(user)),
+            row(closed, WorkItemKind::Defect, "closed", true, None),
+            row(last, WorkItemKind::Task, "last", false, None),
+        ]);
+    }
+    for (to, want) in targets.into_iter().zip(&expected) {
+        assert_eq!(
+            repo.list_assigned(None, &p, to).await.expect("assigned"),
+            *want
+        );
+        // Inside a transaction, the same rows.
+        let mut tx = env.begin().await;
+        assert_eq!(
+            repo.list_assigned(Some(&mut tx), &p, to)
+                .await
+                .expect("in tx"),
+            *want
+        );
+        env.rollback(tx).await;
+    }
+    for unknown in [
+        AssignedTo::Sprint(SprintId::new(u16::MAX)),
+        AssignedTo::Release(ReleaseId::new(u16::MAX)),
+    ] {
+        assert_eq!(
+            repo.list_assigned(None, &p, unknown)
+                .await
+                .expect("unknown"),
+            Vec::<AssignedWorkItem>::new()
+        );
+    }
+
+    // 300 of 5,000 more rows in each target: read whole, through the target's index.
+    let db = database(&p);
+    root_rows(
+        &env,
+        &format!(
+            "INSERT INTO {db}.work_items (kind, title, description, sprint_id, release_id) \
+             SELECT 'task', CONCAT('bulk ', seq), 'd', IF(seq <= 300, {}, NULL), \
+             IF(seq > 4700, {}, NULL) FROM {db}.seq_1_to_5000",
+            sprint.get(),
+            release.get()
+        ),
+    )
+    .await;
+    root_rows(&env, &format!("ANALYZE TABLE {db}.work_items")).await;
+    for (to, column, index, id) in [
+        (
+            targets[0],
+            "sprint_id",
+            "ix_work_items_sprint",
+            sprint.get(),
+        ),
+        (
+            targets[1],
+            "release_id",
+            "ix_work_items_release",
+            release.get(),
+        ),
+    ] {
+        let rows = repo.list_assigned(None, &p, to).await.expect("bulk");
+        assert_eq!(rows.len(), 303, "{column}");
+        assert!(rows.is_sorted_by_key(|row| row.id), "{column}");
+        // EXPLAIN columns: id, select_type, table, type, possible_keys, key, key_len, ref, rows,
+        // Extra.
+        let plan = root_rows(
+            &env,
+            &format!(
+                "EXPLAIN SELECT `id`, `kind`, `title`, `closeddt` IS NOT NULL AS `closed`, \
+                 `assignee_id` FROM {db}.`work_items` WHERE `{column}` = {id} ORDER BY `id`"
+            ),
+        )
+        .await;
+        println!("list_assigned by {column}: {plan:?}");
+        assert_eq!(plan.len(), 1, "{plan:?}");
+        assert_eq!(plan[0][5].as_deref(), Some(index), "{plan:?}");
+    }
 }

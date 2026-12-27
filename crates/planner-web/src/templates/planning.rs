@@ -1,4 +1,5 @@
-//! The Sprint and Release pages, rows and forms (FR-SPR-002…024, FR-REL-002…021; web-api.md
+//! The Sprint and Release pages, rows and forms (FR-SPR-002…024, FR-SPR-030…036,
+//! FR-REL-002…021, FR-REL-027…029; web-api.md
 //! W7).
 //!
 //! The structs borrow the business outputs as the services return them (LA28). Edit, delete and
@@ -12,6 +13,7 @@ use planner_domain::entities::{Release, Sprint};
 use super::filters;
 use super::layout::PageCaller;
 use super::pagination::{ListAddress, ListAt, PageBlock};
+use super::planning_items::PlanningSection;
 use super::urls::{ProjectUrl, project_url};
 
 /// `sprints.html`: the Sprints of `/projects/{p}/sprints`; "New Sprint" loading
@@ -42,7 +44,8 @@ impl SprintsPage<'_> {
     }
 }
 
-/// `sprint.html`: the Sprint page of `/projects/{p}/sprints/{id}` (FR-SPR-021…023).
+/// `sprint.html`: the Sprint page of `/projects/{p}/sprints/{id}`: the Sprint, then its Work
+/// Items (FR-SPR-021…023, FR-SPR-030…036).
 #[derive(Debug, Template)]
 #[template(path = "sprint.html")]
 pub struct SprintPage<'a> {
@@ -52,6 +55,8 @@ pub struct SprintPage<'a> {
     pub project: &'a ProjectContext,
     /// The Sprint with its flags.
     pub view: &'a SprintView,
+    /// The Work Items assigned to it.
+    pub section: PlanningSection<'a>,
 }
 
 /// `fragments/sprint.html`: one Sprint row (name, state literal, `startdt`, `enddt`, goal), the
@@ -111,7 +116,8 @@ impl ReleasesPage<'_> {
     }
 }
 
-/// `release.html`: the Release page of `/projects/{p}/releases/{id}` (FR-REL-016).
+/// `release.html`: the Release page of `/projects/{p}/releases/{id}`: the Release, then its Work
+/// Items (FR-REL-016, FR-REL-027…029).
 #[derive(Debug, Template)]
 #[template(path = "release.html")]
 pub struct ReleasePage<'a> {
@@ -121,6 +127,8 @@ pub struct ReleasePage<'a> {
     pub project: &'a ProjectContext,
     /// The Release with its flags.
     pub view: &'a ReleaseView,
+    /// The Work Items assigned to it.
+    pub section: PlanningSection<'a>,
 }
 
 /// `fragments/release.html`: one Release row (name, desc, `plandt`, `releaseddt`), the response

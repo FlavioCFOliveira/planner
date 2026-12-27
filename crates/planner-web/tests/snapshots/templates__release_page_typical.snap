@@ -1,6 +1,5 @@
 ---
 source: crates/planner-web/tests/templates.rs
-assertion_line: 62
 expression: "html::normalise(&out)"
 ---
 <!DOCTYPE html>
@@ -86,16 +85,16 @@ expression: "html::normalise(&out)"
 <div class="container-xl">
 <div class="row g-2 align-items-center">
 <div class="col">
-<div class="page-pretitle">demo</div>
-<h1 class="page-title">Release 1.0.0</h1>
+<div class="page-pretitle text-break">demo</div>
+<h1 class="page-title text-break">Release 1.0.0</h1>
 </div>
 
 </div>
 </div>
 </div><div class="page-body">
 <div class="container-xl">
-<div id="errors" tabindex="-1"></div><div class="card">
-<div class="table-responsive">
+<div id="errors" tabindex="-1"></div><div class="card mb-3">
+<div class="table-responsive position-relative">
 <table class="table table-vcenter card-table">
 <thead><tr><th>Name</th><th>Description</th><th>Planned</th><th>Released</th><th class="w-1"><span class="visually-hidden">Actions</span></th></tr></thead>
 <tbody><tr>
@@ -148,7 +147,56 @@ expression: "html::normalise(&out)"
 </tr></tbody>
 </table>
 </div>
-</div></div>
+</div><section class="card mb-3" id="progress">
+<div class="card-body">
+<div class="d-flex flex-wrap align-items-center gap-2">
+<h2 class="card-title mb-0">Progress</h2>
+<span>2/4</span> <span class="text-secondary">50%</span><div class="btn-list ms-auto">
+<a class="btn btn-sm" href="/projects/demo/workitems?release=1&#38;state=open">Open Work Items <span class="badge ms-2">2</span></a>
+<a class="btn btn-sm" href="/projects/demo/workitems?release=1&#38;state=closed">Closed Work Items <span class="badge ms-2">2</span></a>
+</div>
+</div><div class="mt-3"><span class="progress progress-sm"><span class="progress-bar" style="width:50%" role="progressbar" aria-valuenow="50" aria-valuemin="0" aria-valuemax="100" aria-label="50% Complete"><span class="visually-hidden">50% Complete</span></span></span></div></div>
+</section>
+<div class="row g-3"><div class="col-md-4">
+<section class="card" id="unstarted">
+<div class="card-header">
+<div>
+<h2 class="card-title">Unstarted</h2>
+<p class="card-subtitle">open and unassigned</p>
+</div>
+<span class="badge ms-auto">1</span>
+</div><ul class="list-group list-group-flush"><li class="list-group-item">
+<div class="text-break"><span class="badge">task</span> <span class="text-secondary">#4</span> <a href="/projects/demo/workitems/4">Write the login page</a></div>
+<div class="text-secondary small text-break mt-1">No assignee</div>
+</li></ul></section>
+</div><div class="col-md-4">
+<section class="card" id="ongoing">
+<div class="card-header">
+<div>
+<h2 class="card-title">Ongoing</h2>
+<p class="card-subtitle">open and assigned</p>
+</div>
+<span class="badge ms-auto">1</span>
+</div><ul class="list-group list-group-flush"><li class="list-group-item">
+<div class="text-break"><span class="badge">defect</span> <span class="text-secondary">#5</span> <a href="/projects/demo/workitems/5">Logout keeps the session</a></div>
+<div class="text-secondary small text-break mt-1"><span class="user">Ana Silva</span></div>
+</li></ul></section>
+</div><div class="col-md-4">
+<section class="card" id="completed">
+<div class="card-header">
+<div>
+<h2 class="card-title">Completed</h2>
+<p class="card-subtitle">closed</p>
+</div>
+<span class="badge ms-auto">2</span>
+</div><ul class="list-group list-group-flush"><li class="list-group-item">
+<div class="text-break"><span class="badge">task</span> <span class="text-secondary">#6</span> <a href="/projects/demo/workitems/6">Register the client</a></div>
+<div class="text-secondary small text-break mt-1">No assignee</div>
+</li><li class="list-group-item">
+<div class="text-break"><span class="badge">spike</span> <span class="text-secondary">#7</span> <a href="/projects/demo/workitems/7">Compare the libraries</a></div>
+<div class="text-secondary small text-break mt-1"><span class="user">Ana Silva</span></div>
+</li></ul></section>
+</div></div></div>
 </div>
 </main>
 </div>

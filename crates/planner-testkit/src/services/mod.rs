@@ -312,6 +312,14 @@ impl Own<planner_business_contracts::dto::FilterMode>
     }
 }
 
+impl Own<planner_business_contracts::dto::PlanningTarget>
+    for planner_business_contracts::dto::PlanningTarget
+{
+    fn own(self) -> Self {
+        self
+    }
+}
+
 impl Own<planner_business_contracts::dto::UserEmailPurpose>
     for planner_business_contracts::dto::UserEmailPurpose
 {

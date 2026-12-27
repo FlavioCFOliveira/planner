@@ -11,12 +11,12 @@ use planner_data::error::DataError;
 use planner_data::page::{LockMode, Page, PageRequest};
 use planner_data::query::{Condition, ReleaseState, Search, WorkItemQuery};
 use planner_data::repositories::{
-    BlockingFilter, BoardCardFilter, BoardColumnFilter, BoardFilter, ChildProgress, CommentFilter,
-    IBlockingRepository, IBoardCardRepository, IBoardColumnRepository, IBoardRepository,
-    ICommentRepository, IProjectAuditLogRepository, IProjectSettingsRepository, IReleaseRepository,
-    ISprintRepository, ITagRepository, IWorkItemRepository, IWorkItemTagRepository,
-    ProjectAuditLogFilter, ProjectSettingsFilter, ReleaseFilter, SprintFilter, TagFilter,
-    WorkItemFilter, WorkItemOutline, WorkItemTagFilter,
+    AssignedTo, AssignedWorkItem, BlockingFilter, BoardCardFilter, BoardColumnFilter, BoardFilter,
+    ChildProgress, CommentFilter, IBlockingRepository, IBoardCardRepository,
+    IBoardColumnRepository, IBoardRepository, ICommentRepository, IProjectAuditLogRepository,
+    IProjectSettingsRepository, IReleaseRepository, ISprintRepository, ITagRepository,
+    IWorkItemRepository, IWorkItemTagRepository, ProjectAuditLogFilter, ProjectSettingsFilter,
+    ReleaseFilter, SprintFilter, TagFilter, WorkItemFilter, WorkItemOutline, WorkItemTagFilter,
 };
 use planner_domain::entities::{
     AuditEntry, Blocking, BlockingKey, Board, BoardCard, BoardCardKey, BoardColumn, Comment,
@@ -692,6 +692,34 @@ impl IWorkItemRepository<FakeBackend> for FakeWorkItemRepository {
                         closed,
                         title: (!closed).then(|| w.title.clone()),
                     }
+                })
+                .collect())
+        })
+    }
+
+    async fn list_assigned(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        to: AssignedTo,
+    ) -> Result<Vec<AssignedWorkItem>, DataError> {
+        self.faults.check()?;
+        self.data.read(tx, |state| {
+            Ok(state
+                .project(project)?
+                .work_items
+                .rows
+                .values()
+                .filter(|w| match to {
+                    AssignedTo::Sprint(id) => w.sprint() == Some(id),
+                    AssignedTo::Release(id) => w.release() == Some(id),
+                })
+                .map(|w| AssignedWorkItem {
+                    id: w.id,
+                    kind: w.kind(),
+                    title: w.title.clone(),
+                    closed: w.closeddt().is_some(),
+                    assignee: w.assignee(),
                 })
                 .collect())
         })

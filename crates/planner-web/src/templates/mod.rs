@@ -14,6 +14,7 @@ pub mod oauth;
 pub mod overview;
 pub mod pagination;
 pub mod planning;
+pub mod planning_items;
 pub mod projects;
 pub mod tags;
 pub mod tokens;

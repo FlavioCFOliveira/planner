@@ -1,7 +1,7 @@
-//! The `Views` unit: the Gantt view model, the unpaged `FilterOptions` and `TagOptions`, and the
-//! Work Item tree of the Overview page (layered-architecture.md, Business units;
-//! project-views.md; business-outputs.md, Gantt view model, Sprints and Releases, Work Item
-//! tree).
+//! The `Views` unit: the Gantt view model, the unpaged `FilterOptions` and `TagOptions`, the
+//! Work Item tree of the Overview page, and the Work Items of a Sprint or a Release
+//! (layered-architecture.md, Business units; project-views.md; business-outputs.md, Gantt view
+//! model, Sprints and Releases, Work Item tree, Planning items).
 //!
 //! Every operation is a read that decides nothing, so it runs with plain reads after the plain
 //! permission check (layered-architecture.md, Transactions). The Gantt geometry is computed
@@ -14,9 +14,9 @@ use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
     AppliedFilter, AssigneeOptions, FilterField, FilterInput, FilterMode, FilterOp, FilterOptions,
     FilterSuggestions, FilterValue, FilterView, GanttAxis, GanttFilterInput, GanttHistory,
-    GanttLabel, GanttRelease, GanttRow, GanttSpan, GanttSprint, GanttView, ReleaseOption,
-    SpecialValue, SprintOption, TagOptions, TaskProgress, UserRef, WorkItemState, WorkItemTree,
-    WorkItemTreeNode,
+    GanttLabel, GanttRelease, GanttRow, GanttSpan, GanttSprint, GanttView, PlanningItem,
+    PlanningItems, PlanningTarget, ReleaseOption, SpecialValue, SprintOption, TagOptions,
+    TaskProgress, UserRef, WorkItemState, WorkItemTree, WorkItemTreeNode,
 };
 use planner_business_contracts::error::{BusinessError, FieldCode};
 use planner_business_contracts::services::views::IViewService;
@@ -24,7 +24,8 @@ use planner_data::backend::IDataBackend;
 use planner_data::page::{Order, PageRequest};
 use planner_data::query::{Search, WorkItemQuery};
 use planner_data::repositories::{
-    ProjectRoleFilter, ReleaseFilter, SprintFilter, TagFilter, WorkItemFilter, WorkItemOutline,
+    AssignedTo, ProjectRoleFilter, ReleaseFilter, SprintFilter, TagFilter, WorkItemFilter,
+    WorkItemOutline,
 };
 use planner_data::source::IDataSource;
 use planner_domain::entities::{Release, Sprint, WorkItem};
@@ -325,6 +326,65 @@ where
         .await
         .map_err(from_op)?;
         work_item_tree(&rows).map_err(refusal::internal)
+    }
+
+    async fn planning_items(
+        &self,
+        caller: &Caller,
+        project: &str,
+        target: PlanningTarget,
+    ) -> Result<PlanningItems, BusinessError> {
+        let grant = self.deps.check_read(caller, project, Need::Read).await?;
+        let name = grant.project.name();
+        let repositories = &*self.deps.project;
+        let to = match target {
+            PlanningTarget::Sprint(id) => AssignedTo::Sprint(id),
+            PlanningTarget::Release(id) => AssignedTo::Release(id),
+        };
+        // One statement, so the groups, their counts and the progress agree (FR-SPR-031,
+        // FR-SPR-034).
+        let rows = calls::list_assigned::<B, P::WorkItems>(repositories.work_items(), name, to)
+            .await
+            .map_err(from_op)?;
+        // A row proves that its Sprint or Release exists (foreign keys).
+        if rows.is_empty() {
+            let (exists, missing) = match target {
+                PlanningTarget::Sprint(id) => (
+                    sprints::exists::<B, P::Sprints>(repositories.sprints(), None, name, &id).await,
+                    "The Sprint does not exist.",
+                ),
+                PlanningTarget::Release(id) => (
+                    releases::exists::<B, P::Releases>(repositories.releases(), None, name, &id)
+                        .await,
+                    "The Release does not exist.",
+                ),
+            };
+            if !exists.map_err(from_op)? {
+                return Err(refusal::not_found(missing));
+            }
+        }
+        // Collected first: a closure over `&AssignedWorkItem` held across the await makes the
+        // future not provably `Send`.
+        let assigned: Vec<UserId> = rows.iter().filter_map(|row| row.assignee).collect();
+        let users = assignee::user_refs::<B, R>(None, &*self.deps.central, assigned)
+            .await
+            .map_err(from_op)?;
+        let mut items = PlanningItems::default();
+        for row in rows {
+            // FR-SPR-030: the state and the presence of an assignee, nothing else.
+            let group = match (row.closed, row.assignee) {
+                (true, _) => &mut items.completed,
+                (false, Some(_)) => &mut items.ongoing,
+                (false, None) => &mut items.unstarted,
+            };
+            group.push(PlanningItem {
+                id: row.id,
+                kind: row.kind,
+                title: row.title,
+                assignee: assignee::lookup(&users, row.assignee),
+            });
+        }
+        Ok(items)
     }
 }
 
