@@ -211,13 +211,18 @@ async fn list(env: &Env, input: WorkItemListInput) -> Result<Vec<u32>, BusinessE
         .map(|view| view.page.items.iter().map(|w| w.item.id.get()).collect())
 }
 
-/// Waits until a transaction of the server waits for a row lock (a lock-waiting entry in
-/// `information_schema.INNODB_TRX`), 10 s at most.
+/// Waits until a transaction of the server waits for a row lock (`Innodb_row_lock_current_waits`),
+/// 10 s at most. Not read from `information_schema.INNODB_TRX`: the engine serves that table from a
+/// cache it renews only after 100 ms without a read, so a poll this frequent that starts before
+/// the wait never sees it.
 async fn wait_for_lock_wait(env: &Env) {
     let mut root = env.server.root().await;
     let deadline = Instant::now() + Duration::from_secs(10);
     while root
-        .count("SELECT COUNT(*) FROM information_schema.INNODB_TRX WHERE trx_state = 'LOCK WAIT'")
+        .count(
+            "SELECT CAST(VARIABLE_VALUE AS SIGNED) FROM information_schema.GLOBAL_STATUS \
+             WHERE VARIABLE_NAME = 'INNODB_ROW_LOCK_CURRENT_WAITS'",
+        )
         .await
         == 0
     {
@@ -1015,7 +1020,8 @@ async fn l9_a_close_that_waited_for_its_childs_close_records_a_later_instant() {
     // A concurrent Task close holds the Task's entry of `ix_work_items_parent` X (the entry
     // its `closeddt` update changes); the Story's close reads its open children through that
     // covering index with S locks (BR-CLS-001), so it waits. The Task's close instant is taken
-    // only after the Story's operation started.
+    // only after the Story's operation started, from the clock the Story's instant comes from,
+    // this host's: the database server's may differ (a container in a virtual machine).
     let mut root = env.server.root().await;
     root.execute("START TRANSACTION").await;
     root.execute(&format!(
@@ -1030,9 +1036,10 @@ async fn l9_a_close_that_waited_for_its_childs_close_records_a_later_instant() {
     let close_task = async {
         wait_for_lock_wait(&env).await;
         // The Task is closed now, after the Story's operation started, and committed.
+        let now = planner_domain::time::UtcDateTimeMs::now().format();
+        let now = now.trim_end_matches('Z');
         root.execute(&format!(
-            "UPDATE planner_{PROJECT}.work_items SET closeddt = UTC_TIMESTAMP(3) \
-             WHERE id = {task}"
+            "UPDATE planner_{PROJECT}.work_items SET closeddt = '{now}' WHERE id = {task}"
         ))
         .await;
         root.execute("COMMIT").await;
