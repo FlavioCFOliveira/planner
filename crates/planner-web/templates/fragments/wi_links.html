@@ -1,0 +1,56 @@
+{%- import "macros.html" as m -%}
+{#- The blocking links of the item page (FR-VIEW-077): the Issues that block the Work Item and, for
+    an Issue, the Work Items it blocks, as rows of the Work Item list; `Add` loads its form into
+    the slot (FR-VIEW-078). -#}
+{%- let detail = page.panel.detail %}
+{%- let w = page.panel.detail.item.id.get() %}
+<section class="card wi-page-links" id="links" data-item-part>
+<div class="card-header">
+<h2 class="card-title">Blocking links</h2>
+{%- if project.can_write %}
+<div class="card-actions"><button type="button" class="btn btn-sm" hx-get="/projects/{{ project.name.as_str() }}/workitems/{{ w }}/links/new" hx-target="#links-form-slot" hx-swap="innerHTML">{% call m::icon("plus", "") %}{% endcall %}Add<span class="visually-hidden"> blocking link</span></button></div>
+{%- endif %}
+</div>
+{%- if project.can_write %}
+<div data-form-slot id="links-form-slot"></div>
+{%- endif %}
+{%- let filter = crate::templates::work_items::no_filter() %}
+{%- let order = crate::templates::work_items::NO_ORDER %}
+{%- let oob = false %}
+{%- if page.blocked_by.is_empty() && page.blocks.is_empty() %}
+<p class="card-body text-secondary mb-0">No blocking links</p>
+{%- else %}
+<div class="wi-links-group">
+<div class="wi-links-group-title" id="links-blocked_by">Blocked by{% if page.blocked_by.is_empty() %}: none{% endif %}</div>
+{%- if !page.blocked_by.is_empty() %}
+<ul class="wi-rows" aria-labelledby="links-blocked_by">
+{%- let place = crate::templates::work_items::RowPlace::BLOCKER %}
+{%- let role = crate::templates::work_items::LinkRole::BlockedBy %}
+{%- for row in page.blocked_by %}
+<li class="wi-row" data-wiid="{{ row.item.id.get() }}">
+{% include "fragments/wi_row_body.html" %}
+{% include "fragments/wi_link_remove.html" %}
+</li>
+{%- endfor %}
+</ul>
+{%- endif %}
+</div>
+{%- if !page.blocks.is_empty() || detail.item.kind() == planner_domain::enums::WorkItemKind::Issue %}
+<div class="wi-links-group">
+<div class="wi-links-group-title" id="links-blocks">Blocks{% if page.blocks.is_empty() %}: none{% endif %}</div>
+{%- if !page.blocks.is_empty() %}
+<ul class="wi-rows" aria-labelledby="links-blocks">
+{%- let place = crate::templates::work_items::RowPlace::BLOCKED %}
+{%- let role = crate::templates::work_items::LinkRole::Blocks %}
+{%- for row in page.blocks %}
+<li class="wi-row" data-wiid="{{ row.item.id.get() }}">
+{% include "fragments/wi_row_body.html" %}
+{% include "fragments/wi_link_remove.html" %}
+</li>
+{%- endfor %}
+</ul>
+{%- endif %}
+</div>
+{%- endif %}
+{%- endif %}
+</section>

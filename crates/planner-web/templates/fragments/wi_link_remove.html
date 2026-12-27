@@ -1,0 +1,8 @@
+{#- The control that removes the link with the Work Item of `row`, and its question (FR-VIEW-077,
+    FR-PLT-019). -#}
+{%- if project.can_write %}
+{%- let other = row.item.id.get() %}
+<button type="button" class="btn btn-action" data-link-remove data-bs-toggle="modal" data-bs-target="#confirm-link-{{ role.as_param() }}-{{ other }}" aria-label="Remove the link with #{{ other +}} {{+ row.item.title.as_str() }}">{% call m::icon("x", "") %}{% endcall %}</button>
+{%- let kind = role.dialog_kind() %}
+{% call m::dialog(kind, other, "Remove this blocking link?", "Both Work Items stay as they are.", "Remove", "btn-danger") %}<form novalidate id="confirm-{{ kind }}-{{ other }}-form" hx-delete="{{ crate::templates::work_items::link_url(project.name, role, w, other) }}" hx-target="#links" hx-swap="outerHTML"></form>{% endcall %}
+{%- endif %}

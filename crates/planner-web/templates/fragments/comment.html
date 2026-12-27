@@ -1,4 +1,7 @@
 {%- import "macros.html" as m -%}
+{#- One comment: in the drawer, or in the activity of the item page, where its date-time links to it
+    and its controls name its author and date-time (FR-VIEW-084, FR-VIEW-087). -#}
+{%- if at.is_drawer() %}
 <li class="list-group-item comment" id="comment-{{ view.comment.id.get() }}">
 <div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="badge bg-blue-lt">{{ view.comment.kind().as_db_str() }}</span> <strong>{% call m::user(view.author) %}{% endcall %}</strong> <span class="text-secondary">{{ view.comment.createddt()|utc_datetime }}</span>
 {%- if let Some(edited) = view.comment.editeddt() +%} <span class="text-secondary">(edited {{+ edited|utc_datetime }})</span>{% endif %}
@@ -15,3 +18,23 @@
 </div>
 <div class="comment-text">{{ view.comment.text().as_str() }}</div>
 </li>
+{%- else %}
+{%- let id = view.comment.id.get() %}
+<li class="wi-activity-comment comment" id="comment-{{ id }}">
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta">{% call m::avatar(view.author.id, photo, "avatar-sm") %}{% endcall %}<strong>{% call m::user(view.author) %}{% endcall %}</strong> <span class="badge bg-blue-lt">{{ view.comment.kind().as_db_str() }}</span> <a class="wi-activity-time" href="{{ crate::templates::comments::comment_link(project.name, view.comment, at) }}">{{ view.comment.createddt()|utc_datetime }}</a>
+{%- if let Some(edited) = view.comment.editeddt() +%} <span class="text-secondary">(edited {{+ edited|utc_datetime }})</span>{% endif %}
+{%- if view.can_edit || view.can_delete %}
+<span class="btn-list ms-auto">
+{%- if view.can_edit %}
+<button type="button" class="btn btn-action btn-sm" aria-label="Edit comment by {%+ call m::user_name(view.author) %}{% endcall %}, {{+ view.comment.createddt()|utc_datetime }}" hx-get="{{ crate::templates::comments::comment_url(project.name, view.comment.id, "/edit", at) }}" hx-target="closest li" hx-swap="outerHTML">{% call m::icon("pencil", "") %}{% endcall %}</button>
+{%- endif %}
+{%- if view.can_delete %}
+<button type="button" class="btn btn-action btn-sm" aria-label="Delete comment by {%+ call m::user_name(view.author) %}{% endcall %}, {{+ view.comment.createddt()|utc_datetime }}" data-bs-toggle="modal" data-bs-target="#confirm-comment-delete-{{ id }}">{% call m::icon("x", "") %}{% endcall %}</button>
+{% call m::dialog("comment-delete", id, "Delete this comment?", "The comment is deleted.", "Delete", "btn-danger") %}<form novalidate id="confirm-comment-delete-{{ id }}-form" hx-delete="{{ crate::templates::comments::comment_url(project.name, view.comment.id, "", at) }}" hx-target="#activity" hx-swap="outerHTML"></form>{% endcall %}
+{%- endif %}
+</span>
+{%- endif %}
+</div>
+<div class="comment-text">{{ view.comment.text().as_str() }}</div>
+</li>
+{%- endif %}

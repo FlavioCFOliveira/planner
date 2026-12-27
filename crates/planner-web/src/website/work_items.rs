@@ -4,21 +4,20 @@
 //! | Route | Methods | Response |
 //! |-------|---------|----------|
 //! | `/projects/{p}/workitems` | GET (the filter, `order`, `page`), POST (`context`) | page: list and filter bar (paged), 303 to the canonical address / `HX-Refresh`; with `context=board`, `HX-Redirect` to the board as shown |
-//! | `/projects/{p}/workitems/new` | GET | fragment: create dialog |
-//! | `/projects/{p}/workitems/{id}` | GET (`children_page`, `comments_page`), PATCH, DELETE | page: `WorkItemDetail` with tags, links, children and comments / fragment: summary / empty |
-//! | `/projects/{p}/workitems/{id}/edit` | GET | fragment: edit form |
-//! | `/projects/{p}/workitems/{id}/assign` | GET | fragment: assignee form |
+//! | `/projects/{p}/workitems/new` | GET (`parent`) | fragment: create dialog |
+//! | `/projects/{p}/workitems/{id}` | GET (`children_page`, `activity`, `activity_order`, `activity_page`), PATCH, DELETE | page: the Work Item page / fragment: a section / empty, or `HX-Redirect` to the list from the page |
 //! | `/projects/{p}/workitems/{id}/panel` | GET | fragment: the content of the board drawer |
-//! | `/projects/{p}/workitems/{id}/panel/{section}` | GET (`edit`) | fragment: one section of the drawer, or its edit form |
-//! | `/projects/{p}/workitems/{id}/close` | POST | fragment: summary |
-//! | `/projects/{p}/workitems/{id}/reopen` | POST | fragment: summary |
-//! | `/projects/{p}/workitems/{id}/tags/{tag_id}` | PUT, DELETE | fragment: the Work Item's tags |
-//! | `/projects/{p}/workitems/{id}/comments` | GET (`page`), POST (`drawer`) | fragment: the comments section |
-//! | `/projects/{p}/workitems/{id}/comments/new` | GET | fragment: comment form |
-//! | `/projects/{p}/comments/{id}` | GET, PATCH (`text`), DELETE (`page`, `drawer`) | fragment: comment; after `DELETE`, the comments section |
+//! | `/projects/{p}/workitems/{id}/panel/{section}` | GET (`edit`, `place`) | fragment: one section of the drawer or of the page, or its edit form |
+//! | `/projects/{p}/workitems/{id}/close` | POST | fragment: the section `main` |
+//! | `/projects/{p}/workitems/{id}/reopen` | POST | fragment: the section `main` |
+//! | `/projects/{p}/workitems/{id}/tags/{tag_id}` | PUT, DELETE | fragment: the tags shown |
+//! | `/projects/{p}/workitems/{id}/links/new` | GET | fragment: the form that adds a blocking link |
+//! | `/projects/{p}/workitems/{id}/links/search` | GET (`q`, `role`) | fragment: the Work Items a new link may name |
+//! | `/projects/{p}/workitems/{id}/comments` | GET (`page`), POST | fragment: the comments of the drawer, or the activity of the page |
+//! | `/projects/{p}/workitems/{id}/comments/new` | GET | fragment: comment form of the drawer |
+//! | `/projects/{p}/comments/{id}` | GET, PATCH (`text`), DELETE (`page`) | fragment: comment; after `DELETE`, as after a creation |
 //! | `/projects/{p}/comments/{id}/edit` | GET | fragment: text form |
-//!
-//! | `/projects/{p}/workitems/{id}/blocks/{blocked_id}` | PUT, DELETE (`shown`) | fragment: the blocking links of the Work Item named by `shown` |
+//! | `/projects/{p}/workitems/{id}/blocks/{blocked_id}` | PUT, DELETE (`shown`) | fragment: the section of the blocking links of the Work Item named by `shown` |
 //!
 //! A blocking-link request carries `shown`, the Work Item displayed on the page: in the query
 //! string for `DELETE`, as a form field or in the query string for `PUT`. A `shown` that is
@@ -26,13 +25,14 @@
 //! (P6) before the business operation runs (web-api.md WEBSITE routes, Blocking-link
 //! requests).
 //!
-//! A Work Item write sent from the board drawer carries `drawer=1` (form field, or query string
-//! for `hx-delete`). Its success response is what the drawer re-renders, instead of the fragment
-//! of the item page: after `PATCH`, the section named by `section`, or nothing without one; after
-//! `close` and `reopen`, the section `main`; after a tag write, the tags shown. The body of each
-//! card of the Work Item on the board shown, or of its row in the Work Item list shown, follows,
-//! out of band (FR-KBN-076, FR-KBN-077, FR-KBN-079, FR-VIEW-060; web-api.md WEBSITE routes, Write
-//! responses). `HX-Current-URL` tells the board or the list.
+//! A write states where it comes from (`Place`): `place=page` on the item page, `drawer=1` in
+//! the drawer (form field, or query string). The success response is the same section in both:
+//! after `PATCH`, the one named by `section`, or nothing without one; after `close` and
+//! `reopen`, the section `main`; after a tag write, the tags shown. From the drawer, the body of
+//! each card of the Work Item on the board shown, or of its row in the Work Item list shown,
+//! follows, out of band (FR-KBN-076, FR-KBN-077, FR-KBN-079, FR-VIEW-060; web-api.md WEBSITE
+//! routes, Write responses); `HX-Current-URL` tells the board or the list. The item page reads
+//! itself again instead (FR-VIEW-075).
 //!
 //! The comments section and the comment form need the Work Item id as a business output: the
 //! `GET` routes read the Work Item (`get_work_item`), a comment write takes the id of the
@@ -44,12 +44,14 @@ use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::Response;
 use axum::routing::{get, post, put};
 use planner_business_contracts::dto::{
-    AssigneeOptions, BoardReadInput, CommentPatch, FilterInput, FilterMode, FilterOptions,
-    FilterView, NewCommentInput, NewWorkItemInput, ProjectContext, TagOptions, WorkItemDetail,
-    WorkItemListInput, WorkItemPatch,
+    ActivityInput, ActivityShow, AssigneeOptions, BoardReadInput, CommentPatch, CommentView,
+    FilterInput, FilterMode, FilterOptions, FilterView, NewCommentInput, NewWorkItemInput,
+    ProjectContext, TagOptions, WorkItemActivityView, WorkItemDetail, WorkItemListInput,
+    WorkItemPageView, WorkItemPanelView, WorkItemPatch, WorkItemRowView,
 };
 use planner_business_contracts::services::boards::IBoardService;
 use planner_business_contracts::services::comments::ICommentService;
+use planner_business_contracts::services::identity::IIdentityService;
 use planner_business_contracts::services::projects::IProjectService;
 use planner_business_contracts::services::registry::IServices;
 use planner_business_contracts::services::views::IViewService;
@@ -62,7 +64,7 @@ use super::boards::{
 };
 use super::extract::{
     Fields, FormNumbers, HX_CURRENT_URL, ListRequest, Web, WebError, WebPath, WebQuery, WebResult,
-    WebState, Write, deleted_from, page_input, parse_page,
+    WebState, Write, page_input, parse_page,
 };
 use super::render::{
     empty, fragment, fragment_with, page, refresh, render_buffer, rendered, replace_url,
@@ -70,14 +72,17 @@ use super::render::{
 };
 use crate::filter::{self, WEB_LIST_KEYS};
 use crate::http::p4_origin::PublicOrigin;
+use crate::templates::activity::{
+    ACTIVITY, ACTIVITY_ORDER, ACTIVITY_PAGE, Activity, ActivityAt, ActivitySection, show_param,
+};
 use crate::templates::boards::{CardBody, ColumnTag};
 use crate::templates::comments::{CommentEdit, CommentForm, CommentFragment, Comments, CommentsAt};
 use crate::templates::pagination::{self, ListAddress, ListOrder, page_count};
 use crate::templates::work_items::{
-    CHILDREN_PAGE, COMMENTS_PAGE, ItemUrl, PanelChoices, PanelSection, WorkItemAssignForm,
-    WorkItemBlocks, WorkItemDetailPage, WorkItemForm, WorkItemList, WorkItemPanel,
-    WorkItemPanelField, WorkItemPanelMain, WorkItemPanelTags, WorkItemRowBody, WorkItemSummary,
-    WorkItemTags,
+    CHILDREN_PAGE, ItemUrl, LinkRole, PanelChoices, PanelPlace, PanelSection, RowPlace,
+    WorkItemDetailPage, WorkItemForm, WorkItemLinks, WorkItemLinksForm, WorkItemLinksResults,
+    WorkItemList, WorkItemPanel, WorkItemPanelField, WorkItemPanelMain, WorkItemPanelTags,
+    WorkItemRowBody, has_children,
 };
 
 /// The routes of this module.
@@ -89,8 +94,6 @@ pub fn routes<S: IServices>() -> Router<WebState<S>> {
             "/projects/{p}/workitems/{id}",
             get(detail::<S>).patch(update::<S>).delete(delete::<S>),
         )
-        .route("/projects/{p}/workitems/{id}/edit", get(edit_form::<S>))
-        .route("/projects/{p}/workitems/{id}/assign", get(assign_form::<S>))
         .route("/projects/{p}/workitems/{id}/panel", get(panel::<S>))
         .route(
             "/projects/{p}/workitems/{id}/panel/{section}",
@@ -105,6 +108,14 @@ pub fn routes<S: IServices>() -> Router<WebState<S>> {
         .route(
             "/projects/{p}/workitems/{id}/blocks/{blocked_id}",
             put(add_blocking::<S>).delete(remove_blocking::<S>),
+        )
+        .route(
+            "/projects/{p}/workitems/{id}/links/new",
+            get(link_form::<S>),
+        )
+        .route(
+            "/projects/{p}/workitems/{id}/links/search",
+            get(link_search::<S>),
         )
         .route(
             "/projects/{p}/workitems/{id}/comments",
@@ -214,11 +225,33 @@ async fn create<S: IServices>(
     Ok(refresh())
 }
 
-/// `GET /projects/{p}/workitems/new`: the create dialog, with the level of the `POST`.
-async fn new_form<S: IServices>(web: Web<S>, WebPath(p): WebPath<String>) -> WebResult {
+/// `GET /projects/{p}/workitems/new` (`parent`): the create dialog, with the level of the `POST`;
+/// with `parent`, that Work Item is filled in and only the kinds it admits are offered
+/// (FR-VIEW-063, FR-VIEW-076). A parent whose kind admits no child is 400 `INVALID_REQUEST`.
+async fn new_form<S: IServices>(
+    web: Web<S>,
+    WebPath(p): WebPath<String>,
+    WebQuery(query): WebQuery,
+) -> WebResult {
+    let parent = web.number::<u32>("parent", web.once(&query, "parent")?)?;
     let project = web
         .run(web.services.projects().write_context(&web.caller, &p))
         .await?;
+    let parent = match parent {
+        None => None,
+        Some(id) => {
+            let item = web
+                .run(web.services.work_items().get_work_item(&web.caller, &p, id))
+                .await?
+                .item;
+            if !has_children(item.kind()) {
+                return Err(web.invalid(format!(
+                    "The Work Item #{id} is of a kind that admits no child."
+                )));
+            }
+            Some((item.id, item.kind()))
+        }
+    };
     let options = web
         .run(web.services.views().filter_options(&web.caller, &p))
         .await?;
@@ -229,27 +262,87 @@ async fn new_form<S: IServices>(web: Web<S>, WebPath(p): WebPath<String>) -> Web
         StatusCode::OK,
         &WorkItemForm {
             project: &project,
-            item: None,
+            parent,
             options: &options,
-            assignees: Some(&assignees),
+            assignees: &assignees,
             csrf_token: web.csrf(),
         },
     ))
 }
 
-/// `GET /projects/{p}/workitems/{id}` (`children_page`, `comments_page`): the detail page with
-/// its tags, blocking links, and a page of its children and of its comments, chosen
-/// independently (FR-PLT-030). A page beyond the last of either list is answered with one 303
-/// to the address with both pages corrected (FR-PLT-032).
+/// The activity that the address `query` of an item page asks for: absent or empty is the
+/// default, any other value than those of [`show_param`] and `asc` is 400 `INVALID_REQUEST`
+/// (FR-VIEW-083).
+fn activity_at<S: IServices>(web: &Web<S>, query: &Fields) -> Result<ActivityAt, WebError> {
+    let show = parse_show(web.once(query, ACTIVITY)?.unwrap_or_default()).ok_or_else(|| {
+        web.invalid(format!(
+            "The parameter `{ACTIVITY}` is neither `comments` nor `history`."
+        ))
+    })?;
+    let order = parse_order(web.once(query, ACTIVITY_ORDER)?.unwrap_or_default())
+        .ok_or_else(|| web.invalid(format!("The parameter `{ACTIVITY_ORDER}` is not `asc`.")))?;
+    Ok(ActivityAt {
+        show,
+        order,
+        page: web.page_of(query, ACTIVITY_PAGE)?,
+    })
+}
+
+/// The value `text` of the parameter `activity`.
+fn parse_show(text: &str) -> Option<ActivityShow> {
+    if text.is_empty() {
+        return Some(ActivityShow::All);
+    }
+    [ActivityShow::Comments, ActivityShow::History]
+        .into_iter()
+        .find(|show| show_param(*show) == Some(text))
+}
+
+/// The value `text` of the parameter `activity_order`.
+fn parse_order(text: &str) -> Option<ListOrder> {
+    match text {
+        "" => Some(ListOrder::Desc),
+        "asc" => Some(ListOrder::Asc),
+        _ => None,
+    }
+}
+
+/// The page `at` of the activity of the Work Item `id`.
+async fn read_activity<S: IServices>(
+    web: &Web<S>,
+    p: &str,
+    id: u32,
+    at: ActivityAt,
+) -> Result<WorkItemActivityView, WebError> {
+    let input = ActivityInput {
+        show: at.show,
+        page: page_input(at.page, Some(at.order.as_param().to_owned())),
+    };
+    web.run(
+        web.services
+            .work_items()
+            .work_item_activity(&web.caller, p, id, &input),
+    )
+    .await
+}
+
+/// `GET /projects/{p}/workitems/{id}` (`children_page`, `activity`, `activity_order`,
+/// `activity_page`): the Work Item page, with a page of its children and one of its activity,
+/// chosen independently (FR-VIEW-065, FR-PLT-030). A page beyond the last of either list is
+/// answered with one 303 to the address with both pages corrected (FR-PLT-032).
 async fn detail<S: IServices>(
     mut web: Web<S>,
     WebPath((p, id)): WebPath<(String, u32)>,
     WebQuery(query): WebQuery,
 ) -> WebResult {
     let children_page = web.page_of(&query, CHILDREN_PAGE)?;
-    let comments_page = web.page_of(&query, COMMENTS_PAGE)?;
-    let detail = web
-        .run(web.services.work_items().get_work_item(&web.caller, &p, id))
+    let at = activity_at(&web, &query)?;
+    let item = web
+        .run(
+            web.services
+                .work_items()
+                .work_item_page(&web.caller, &p, id),
+        )
         .await?;
     let children_input = WorkItemListInput {
         filter: FilterInput {
@@ -261,65 +354,57 @@ async fn detail<S: IServices>(
         .run(
             web.services
                 .work_items()
-                .list_work_items(&web.caller, &p, &children_input),
+                .list_work_item_rows(&web.caller, &p, &children_input),
         )
         .await?
         .page;
-    let comments = web
-        .run(web.services.comments().list_comments(
-            &web.caller,
-            &p,
-            id,
-            &page_input(comments_page, None),
-        ))
-        .await?;
+    let activity = read_activity(&web, &p, id, at).await?;
     let last = (
         pagination::beyond(children_page, children.total),
-        pagination::beyond(comments_page, comments.total),
+        pagination::beyond(at.page, activity.page.total),
     );
     if last != (None, None) {
         let item = ItemUrl {
             project: &p,
             wiid: id,
             children_page: last.0.unwrap_or(children_page),
-            comments_page: last.1.unwrap_or(comments_page),
+            activity: at.at_page(last.1.unwrap_or(at.page)),
         };
         return Ok(see_other_to(&item.to_string()));
     }
-    let tag_options = web
-        .run(web.services.views().tag_options(&web.caller, &p))
-        .await?;
     let project = web.project(&p).await?;
+    let choices = Choices::read(&web, &project).await?;
     web.load_switcher().await?;
     Ok(page(
         StatusCode::OK,
         &WorkItemDetailPage {
             caller: &web.ctx,
             project: &project,
-            detail: &detail,
+            page: &item,
             children: &children,
             children_page,
-            comments: &comments,
-            comments_page,
-            tag_options: &tag_options,
+            activity: Activity::new(
+                &project.name,
+                item.panel.detail.item.id,
+                &activity,
+                children_page,
+                at,
+            ),
+            choices: choices.as_ref().map(Choices::as_choices),
         },
     ))
 }
 
-/// `PATCH /projects/{p}/workitems/{id}`: the summary fragment; from the drawer, the section named
-/// by `section`, if any, with the out-of-band card bodies.
+/// `PATCH /projects/{p}/workitems/{id}`: the section named by `section`, if any; from the drawer,
+/// with the out-of-band card bodies.
 async fn update<S: IServices>(
     WebPath((p, id)): WebPath<(String, u32)>,
     State(state): State<WebState<S>>,
     headers: HeaderMap,
     Write { web, form }: Write<S>,
 ) -> WebResult {
-    let drawer = Drawer::of(&form, &Fields::default());
-    let section = if drawer.on {
-        saved_section(&web, &form)?
-    } else {
-        None
-    };
+    let place = Place::of(&form, &Fields::default());
+    let section = saved_section(&web, &form)?;
     let mut numbers = FormNumbers::new();
     let patch = WorkItemPatch {
         kind: form.text("kind"),
@@ -331,32 +416,28 @@ async fn update<S: IServices>(
         starteddt: started(&web, &form)?,
         sprint: numbers.number_patch("sprint", "FR-SPR-010", form.get("sprint")),
         release: numbers.number_patch("release", "FR-REL-006", form.get("release")),
-        // The assignee form: empty unassigns, a number assigns; absent (the edit form) leaves
+        // The assignee select: empty unassigns, a number assigns; absent (any other field) leaves
         // the assignee unchanged (web-api.md WEBSITE routes, Assignee controls).
         assignee: numbers.number_patch("assignee", "FR-WI-028", form.get("assignee")),
     };
     web.form_numbers(numbers)?;
-    let detail = web
-        .run(
-            web.services
-                .work_items()
-                .update_work_item(&web.caller, &p, id, &patch),
-        )
-        .await?;
-    if !drawer.on {
-        return summary(&web, &p, &detail).await;
-    }
-    let cards = drawer.cards(&web, &state, &headers, &p, id).await;
+    web.run(
+        web.services
+            .work_items()
+            .update_work_item(&web.caller, &p, id, &patch),
+    )
+    .await?;
+    let cards = place.cards(&web, &state, &headers, &p, id).await;
     match section {
-        Some(section) => section_saved(&web, &p, id, section, &cards).await,
+        Some(section) => section_saved(&web, &p, id, section, place, &cards).await,
         None => Ok(rendered(StatusCode::OK, cards)),
     }
 }
 
-/// The parameter naming the section of the drawer that a write re-renders.
+/// The parameter naming the section that a write re-renders.
 const SECTION: &str = "section";
 
-/// The `section` of a write from the drawer: absent for a value saved as soon as it is chosen,
+/// The `section` of a write: absent for a value saved as soon as it is chosen,
 /// whose control stays as it is; a section edited by a form (FR-KBN-077); any other value is
 /// 400 `INVALID_REQUEST` (P6).
 fn saved_section<S: IServices>(
@@ -371,27 +452,43 @@ fn saved_section<S: IServices>(
         .map(Some)
         .ok_or_else(|| {
             web.invalid(format!(
-                "The parameter `{SECTION}` does not name a section of the drawer with a form."
+                "The parameter `{SECTION}` does not name a section with a form."
             ))
         })
 }
 
-/// The answer to a form saved in the drawer: the section `section` of the Work Item `id` as now
-/// stored, followed by `cards`.
+/// The Work Item `id` as the sections of `place` show it, and their place.
+async fn read_sections<S: IServices>(
+    web: &Web<S>,
+    p: &str,
+    id: u32,
+    place: Place,
+) -> Result<(WorkItemPanelView, PanelPlace), WebError> {
+    let items = web.services.work_items();
+    match place {
+        Place::Drawer => {
+            let view = web.run(items.work_item_panel(&web.caller, p, id)).await?;
+            Ok((view, PanelPlace::Drawer))
+        }
+        Place::Page => {
+            let page: WorkItemPageView = web.run(items.work_item_page(&web.caller, p, id)).await?;
+            let at = PanelPlace::of_page(&page);
+            Ok((page.panel, at))
+        }
+    }
+}
+
+/// The answer to a form saved in the drawer or on the item page: the section `section` of the
+/// Work Item `id` as now stored, followed by `cards`.
 async fn section_saved<S: IServices>(
     web: &Web<S>,
     p: &str,
     id: u32,
     section: PanelSection,
+    place: Place,
     cards: &str,
 ) -> WebResult {
-    let view = web
-        .run(
-            web.services
-                .work_items()
-                .work_item_panel(&web.caller, p, id),
-        )
-        .await?;
+    let (view, at) = read_sections(web, p, id, place).await?;
     let project = web.project(p).await?;
     if section == PanelSection::Main {
         return Ok(fragment_with(
@@ -400,6 +497,7 @@ async fn section_saved<S: IServices>(
                 project: &project,
                 view: &view,
                 edit: false,
+                place: at,
                 csrf_token: web.csrf(),
             },
             cards,
@@ -412,7 +510,9 @@ async fn section_saved<S: IServices>(
             view: &view,
             section,
             edit: false,
-            oob_parent: section == PanelSection::Parent,
+            // The page has the link in its header, which it reads again.
+            oob_parent: section == PanelSection::Parent && place == Place::Drawer,
+            place: at,
             choices: None,
             csrf_token: web.csrf(),
         },
@@ -460,37 +560,32 @@ fn started<S: IServices>(web: &Web<S>, form: &Fields) -> Result<Option<Option<St
     })
 }
 
-/// The summary fragment of `detail`.
-async fn summary<S: IServices>(web: &Web<S>, p: &str, detail: &WorkItemDetail) -> WebResult {
-    let project = web.project(p).await?;
-    Ok(fragment(
-        StatusCode::OK,
-        &WorkItemSummary {
-            project: &project,
-            detail,
-            csrf_token: web.csrf(),
-        },
-    ))
-}
-
-/// The drawer context of a Work Item request: `drawer=1` in the form or the query string
-/// (web-api.md WEBSITE routes, Write responses; FR-KBN-044).
+/// Where a request of a Work Item comes from (web-api.md WEBSITE routes, Write responses;
+/// FR-KBN-044, FR-VIEW-073): the item page says `place=page`, in the form or the query string;
+/// the drawer, which says `drawer=1`, is any other request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Drawer {
-    /// The request comes from the drawer.
-    on: bool,
+enum Place {
+    /// The drawer of a board or of the Work Item list.
+    Drawer,
+    /// The item page.
+    Page,
 }
 
-impl Drawer {
-    /// The drawer context of `form` and `query`.
+/// The parameter of [`Place`].
+const PLACE: &str = "place";
+
+impl Place {
+    /// The place that `form` or `query` states.
     fn of(form: &Fields, query: &Fields) -> Self {
-        Self {
-            on: form.get(DRAWER) == Some("1") || query.get(DRAWER) == Some("1"),
+        if [form, query].iter().any(|f| f.get(PLACE) == Some("page")) {
+            Self::Page
+        } else {
+            Self::Drawer
         }
     }
 
     /// The out-of-band body of the cards of `id` on the board shown, or of its row in the Work
-    /// Item list shown (`HX-Current-URL`): empty outside the drawer and on any other page.
+    /// Item list shown (`HX-Current-URL`): empty on the item page and on any other page.
     async fn cards<S: IServices>(
         self,
         web: &Web<S>,
@@ -499,7 +594,7 @@ impl Drawer {
         p: &str,
         id: u32,
     ) -> String {
-        if !self.on {
+        if self == Self::Page {
             return String::new();
         }
         let public = &state.site.public_origin;
@@ -624,6 +719,7 @@ impl Drawer {
             filter: &applied,
             order: params.order.as_deref().and_then(ListOrder::from_param),
             oob: true,
+            place: RowPlace::LIST,
         };
         render_buffer(&body).unwrap_or_else(|error| {
             tracing::error!(%error, "row body render failed");
@@ -632,16 +728,12 @@ impl Drawer {
     }
 }
 
-/// The parameter of the drawer context.
-const DRAWER: &str = "drawer";
-
 /// `DELETE /projects/{p}/workitems/{id}`: empty from the drawer, whose page `planner.js` updates
-/// (FR-VIEW-060); otherwise `HX-Refresh` from the list page, else empty.
+/// (FR-VIEW-060); from the item page, `HX-Redirect` to the Work Item list as its navigation entry
+/// opens it (FR-VIEW-055, FR-VIEW-068).
 async fn delete<S: IServices>(
     WebPath((p, id)): WebPath<(String, u32)>,
     WebQuery(query): WebQuery,
-    State(state): State<WebState<S>>,
-    headers: HeaderMap,
     Write { web, form }: Write<S>,
 ) -> WebResult {
     web.run(
@@ -650,69 +742,13 @@ async fn delete<S: IServices>(
             .delete_work_item(&web.caller, &p, id),
     )
     .await?;
-    if Drawer::of(&form, &query).on {
-        return Ok(empty());
-    }
-    Ok(deleted_from(
-        &state.site.public_origin,
-        &headers,
-        &format!("/projects/{p}/workitems"),
-    ))
+    Ok(match Place::of(&form, &query) {
+        Place::Drawer => empty(),
+        Place::Page => redirect_to(&format!("/projects/{p}/workitems?state=open&order=desc")),
+    })
 }
 
-/// `GET /projects/{p}/workitems/{id}/edit`: the edit form, with the level of the `PATCH`.
-async fn edit_form<S: IServices>(
-    web: Web<S>,
-    WebPath((p, id)): WebPath<(String, u32)>,
-) -> WebResult {
-    let project = web
-        .run(web.services.projects().write_context(&web.caller, &p))
-        .await?;
-    let detail = web
-        .run(web.services.work_items().get_work_item(&web.caller, &p, id))
-        .await?;
-    let options = web
-        .run(web.services.views().filter_options(&web.caller, &p))
-        .await?;
-    Ok(fragment(
-        StatusCode::OK,
-        &WorkItemForm {
-            project: &project,
-            item: Some(&detail.item),
-            options: &options,
-            assignees: None,
-            csrf_token: web.csrf(),
-        },
-    ))
-}
-
-/// `GET /projects/{p}/workitems/{id}/assign`: the assignee form, with the level of the `PATCH`
-/// (FR-WI-028, FR-WI-029).
-async fn assign_form<S: IServices>(
-    web: Web<S>,
-    WebPath((p, id)): WebPath<(String, u32)>,
-) -> WebResult {
-    let project = web
-        .run(web.services.projects().write_context(&web.caller, &p))
-        .await?;
-    let detail = web
-        .run(web.services.work_items().get_work_item(&web.caller, &p, id))
-        .await?;
-    let options = web
-        .run(web.services.views().assignee_options(&web.caller, &p))
-        .await?;
-    Ok(fragment(
-        StatusCode::OK,
-        &WorkItemAssignForm {
-            project: &project,
-            detail: &detail,
-            options: &options,
-            csrf_token: web.csrf(),
-        },
-    ))
-}
-
-/// What the drawer offers for the fields saved as soon as a value is chosen ([`PanelChoices`]).
+/// What the drawer and the item page offer for the fields saved as soon as a value is chosen ([`PanelChoices`]).
 struct Choices {
     assignees: AssigneeOptions,
     options: FilterOptions,
@@ -721,7 +757,7 @@ struct Choices {
 
 impl Choices {
     /// The choices of `project`; `None`, with no read, for a caller who may not write, whom the
-    /// drawer offers no control (FR-KBN-073).
+    /// drawer and the item page offer no control (FR-KBN-073, FR-VIEW-072).
     async fn read<S: IServices>(
         web: &Web<S>,
         project: &ProjectContext,
@@ -770,8 +806,8 @@ async fn panel<S: IServices>(web: Web<S>, WebPath((p, id)): WebPath<(String, u32
     ))
 }
 
-/// `GET /projects/{p}/workitems/{id}/panel/{section}` (`edit`): one section of the drawer as now
-/// stored; with `edit=1`, its form, with the level of the `PATCH` (FR-KBN-076, FR-KBN-077). An
+/// `GET /projects/{p}/workitems/{id}/panel/{section}` (`edit`, `place`): one section of the drawer,
+/// or with `place=page` of the item page, as now stored; with `edit=1`, its form, with the level of the `PATCH` (FR-KBN-076, FR-KBN-077). An
 /// unknown section, or `edit=1` on a section without a form, is 404.
 async fn panel_section<S: IServices>(
     web: Web<S>,
@@ -788,13 +824,8 @@ async fn panel_section<S: IServices>(
     } else {
         web.project(&p).await?
     };
-    let view = web
-        .run(
-            web.services
-                .work_items()
-                .work_item_panel(&web.caller, &p, id),
-        )
-        .await?;
+    let place = Place::of(&Fields::default(), &query);
+    let (view, at) = read_sections(&web, &p, id, place).await?;
     if section == PanelSection::Main {
         return Ok(fragment(
             StatusCode::OK,
@@ -802,6 +833,7 @@ async fn panel_section<S: IServices>(
                 project: &project,
                 view: &view,
                 edit,
+                place: at,
                 csrf_token: web.csrf(),
             },
         ));
@@ -819,59 +851,52 @@ async fn panel_section<S: IServices>(
             section,
             edit,
             oob_parent: false,
+            place: at,
             choices: choices.as_ref().map(Choices::as_choices),
             csrf_token: web.csrf(),
         },
     ))
 }
 
-/// `POST /projects/{p}/workitems/{id}/close`: the summary fragment; from the drawer, its section
-/// `main` with the out-of-band card bodies.
+/// `POST /projects/{p}/workitems/{id}/close`: the section `main`; from the drawer, with the
+/// out-of-band card bodies.
 async fn close<S: IServices>(
     WebPath((p, id)): WebPath<(String, u32)>,
     State(state): State<WebState<S>>,
     headers: HeaderMap,
     Write { web, form }: Write<S>,
 ) -> WebResult {
-    let detail = web
-        .run(
-            web.services
-                .work_items()
-                .close_work_item(&web.caller, &p, id),
-        )
-        .await?;
-    let drawer = Drawer::of(&form, &Fields::default());
-    if !drawer.on {
-        return summary(&web, &p, &detail).await;
-    }
-    let cards = drawer.cards(&web, &state, &headers, &p, id).await;
-    section_saved(&web, &p, id, PanelSection::Main, &cards).await
+    web.run(
+        web.services
+            .work_items()
+            .close_work_item(&web.caller, &p, id),
+    )
+    .await?;
+    let place = Place::of(&form, &Fields::default());
+    let cards = place.cards(&web, &state, &headers, &p, id).await;
+    section_saved(&web, &p, id, PanelSection::Main, place, &cards).await
 }
 
-/// `POST /projects/{p}/workitems/{id}/reopen`: the summary fragment; from the drawer, its section
-/// `main` with the out-of-band card bodies.
+/// `POST /projects/{p}/workitems/{id}/reopen`: the section `main`; from the drawer, with the
+/// out-of-band card bodies.
 async fn reopen<S: IServices>(
     WebPath((p, id)): WebPath<(String, u32)>,
     State(state): State<WebState<S>>,
     headers: HeaderMap,
     Write { web, form }: Write<S>,
 ) -> WebResult {
-    let detail = web
-        .run(
-            web.services
-                .work_items()
-                .reopen_work_item(&web.caller, &p, id),
-        )
-        .await?;
-    let drawer = Drawer::of(&form, &Fields::default());
-    if !drawer.on {
-        return summary(&web, &p, &detail).await;
-    }
-    let cards = drawer.cards(&web, &state, &headers, &p, id).await;
-    section_saved(&web, &p, id, PanelSection::Main, &cards).await
+    web.run(
+        web.services
+            .work_items()
+            .reopen_work_item(&web.caller, &p, id),
+    )
+    .await?;
+    let place = Place::of(&form, &Fields::default());
+    let cards = place.cards(&web, &state, &headers, &p, id).await;
+    section_saved(&web, &p, id, PanelSection::Main, place, &cards).await
 }
 
-/// `PUT /projects/{p}/workitems/{id}/tags/{tag_id}`: the Work Item's tags.
+/// `PUT /projects/{p}/workitems/{id}/tags/{tag_id}`: the tags shown.
 async fn apply_tag<S: IServices>(
     WebPath((p, id, tag_id)): WebPath<(String, u32, u16)>,
     WebQuery(query): WebQuery,
@@ -886,12 +911,13 @@ async fn apply_tag<S: IServices>(
                 .apply_tag(&web.caller, &p, id, tag_id),
         )
         .await?;
-    let drawer = Drawer::of(&form, &query);
-    let cards = drawer.cards(&web, &state, &headers, &p, id).await;
-    tags(&web, &p, &detail, drawer, &cards).await
+    let cards = Place::of(&form, &query)
+        .cards(&web, &state, &headers, &p, id)
+        .await;
+    Ok(tags(&detail, &cards))
 }
 
-/// `DELETE /projects/{p}/workitems/{id}/tags/{tag_id}`: the Work Item's tags.
+/// `DELETE /projects/{p}/workitems/{id}/tags/{tag_id}`: the tags shown.
 async fn remove_tag<S: IServices>(
     WebPath((p, id, tag_id)): WebPath<(String, u32, u16)>,
     WebQuery(query): WebQuery,
@@ -906,38 +932,136 @@ async fn remove_tag<S: IServices>(
                 .remove_tag(&web.caller, &p, id, tag_id),
         )
         .await?;
-    let drawer = Drawer::of(&form, &query);
-    let cards = drawer.cards(&web, &state, &headers, &p, id).await;
-    tags(&web, &p, &detail, drawer, &cards).await
+    let cards = Place::of(&form, &query)
+        .cards(&web, &state, &headers, &p, id)
+        .await;
+    Ok(tags(&detail, &cards))
 }
 
-/// The tags fragment of `detail`, with one apply button per project tag not applied; from the
-/// drawer, the tags it shows, followed by `cards`.
-async fn tags<S: IServices>(
-    web: &Web<S>,
-    p: &str,
-    detail: &WorkItemDetail,
-    drawer: Drawer,
-    cards: &str,
+/// The tags of `detail` as the drawer and the item page show them, followed by `cards`.
+fn tags(detail: &WorkItemDetail, cards: &str) -> Response {
+    fragment_with(
+        StatusCode::OK,
+        &WorkItemPanelTags { tags: &detail.tags },
+        cards,
+    )
+}
+
+/// `GET /projects/{p}/workitems/{id}/links/new`: the form that adds a blocking link, with the
+/// level of the `PUT` (FR-VIEW-078).
+async fn link_form<S: IServices>(
+    web: Web<S>,
+    WebPath((p, id)): WebPath<(String, u32)>,
 ) -> WebResult {
-    if drawer.on {
-        let shown = WorkItemPanelTags { tags: &detail.tags };
-        return Ok(fragment_with(StatusCode::OK, &shown, cards));
-    }
-    let tag_options = web
-        .run(web.services.views().tag_options(&web.caller, p))
+    let project = web
+        .run(web.services.projects().write_context(&web.caller, &p))
         .await?;
-    let project = web.project(p).await?;
+    let detail = web
+        .run(web.services.work_items().get_work_item(&web.caller, &p, id))
+        .await?;
     Ok(fragment(
         StatusCode::OK,
-        &WorkItemTags {
+        &WorkItemLinksForm {
             project: &project,
             wiid: detail.item.id,
-            tags: &detail.tags,
-            tag_options: &tag_options,
+            can_block: detail.can_block,
             csrf_token: web.csrf(),
         },
     ))
+}
+
+/// The results the search of a blocking link shows (FR-VIEW-078).
+const LINK_RESULTS: usize = 20;
+
+/// `GET /projects/{p}/workitems/{id}/links/search` (`q`, `role`): the Work Items that a new
+/// blocking link may name, by `title` or `#<id>` (FR-VIEW-041), with the level of the `PUT`: only
+/// Issues for `role=blocked_by`, never the Work Item itself nor one already linked in that
+/// direction (FR-VIEW-078). Without a text it answers nothing. A `role` that is missing, unknown,
+/// or `blocks` on a Work Item that is no Issue is 400 `INVALID_REQUEST`.
+async fn link_search<S: IServices>(
+    web: Web<S>,
+    WebPath((p, id)): WebPath<(String, u32)>,
+    WebQuery(query): WebQuery,
+) -> WebResult {
+    let role = web
+        .once(&query, "role")?
+        .and_then(LinkRole::from_param)
+        .ok_or_else(|| {
+            web.invalid("The parameter `role` is neither `blocked_by` nor `blocks`.".to_owned())
+        })?;
+    let text = web.once(&query, "q")?.unwrap_or_default().trim().to_owned();
+    let project = web
+        .run(web.services.projects().write_context(&web.caller, &p))
+        .await?;
+    let detail = web
+        .run(web.services.work_items().get_work_item(&web.caller, &p, id))
+        .await?;
+    if role == LinkRole::Blocks && !detail.can_block {
+        return Err(web.invalid("Only an Issue blocks another Work Item.".to_owned()));
+    }
+    if text.is_empty() {
+        return Ok(empty());
+    }
+    let (mut items, more) = linkable(&web, &p, &detail, role, text).await?;
+    items.truncate(LINK_RESULTS);
+    Ok(fragment(
+        StatusCode::OK,
+        &WorkItemLinksResults {
+            project: &project,
+            wiid: detail.item.id,
+            role,
+            items: &items,
+            more,
+        },
+    ))
+}
+
+/// The first Work Items that `text` finds and a new link of `detail` may name, at least
+/// [`LINK_RESULTS`] when there are as many, and whether there are more. The ones left out are few,
+/// so nearly always one page of the list is read.
+async fn linkable<S: IServices>(
+    web: &Web<S>,
+    p: &str,
+    detail: &WorkItemDetail,
+    role: LinkRole,
+    text: String,
+) -> Result<(Vec<WorkItemRowView>, bool), WebError> {
+    let mut pairs = vec![("search".to_owned(), text)];
+    let linked = match role {
+        LinkRole::BlockedBy => {
+            pairs.push(("kind".to_owned(), "issue".to_owned()));
+            &detail.blocked_by
+        }
+        LinkRole::Blocks => &detail.blocks,
+    };
+    let mut input = WorkItemListInput {
+        filter: FilterInput { pairs },
+        page: page_input(1, None),
+    };
+    let mut items: Vec<WorkItemRowView> = Vec::new();
+    let mut number = 1;
+    loop {
+        let found = web
+            .run(
+                web.services
+                    .work_items()
+                    .list_work_item_rows(&web.caller, p, &input),
+            )
+            .await?
+            .page;
+        items.extend(
+            found
+                .items
+                .into_iter()
+                .filter(|row| row.item.id != detail.item.id && !linked.contains(&row.item.id)),
+        );
+        if items.len() > LINK_RESULTS || number >= page_count(found.total) {
+            let more = items.len() > LINK_RESULTS;
+            return Ok((items, more));
+        }
+        number += 1;
+        input.page = page_input(number, None);
+    }
 }
 
 /// `PUT /projects/{p}/workitems/{id}/blocks/{blocked_id}` (`shown`, form field or query): the
@@ -999,51 +1123,78 @@ fn shown<S: IServices>(
     }
 }
 
-/// The blocking-links fragment of the Work Item `shown`, read after the change.
+/// The section of the blocking links of the Work Item `shown`, read after the change.
 async fn blocks<S: IServices>(web: &Web<S>, p: &str, shown: u32) -> WebResult {
-    let detail = web
+    let item = web
         .run(
             web.services
                 .work_items()
-                .get_work_item(&web.caller, p, shown),
+                .work_item_page(&web.caller, p, shown),
         )
         .await?;
     let project = web.project(p).await?;
     Ok(fragment(
         StatusCode::OK,
-        &WorkItemBlocks {
+        &WorkItemLinks {
             project: &project,
-            wiid: detail.item.id,
-            blocked_by: &detail.blocked_by,
-            blocks: &detail.blocks,
-            can_block: detail.can_block,
-            csrf_token: web.csrf(),
+            page: &item,
         },
     ))
 }
 
-/// The page of the comments that a section answers with (web-api.md List pages, Writes:
+/// The page of the comments, or of the activity, that a section answers with (web-api.md List pages, Writes:
 /// comments).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Wanted {
     /// This page, or the last one when it no longer exists.
     Page(u32),
-    /// The last page, which holds a comment just created.
-    Last,
+    /// The page that holds a comment just created: the last one, or the first when the newest
+    /// come first.
+    New,
 }
 
-/// The comments section of the Work Item `wiid` at the page `wanted`, and that page's number.
+/// The search for the page of a list that a write answers with, one read at a time.
+#[derive(Debug, Clone, Copy)]
+struct PageSeek {
+    /// The page to read.
+    number: u32,
+    /// The last page is wanted, whatever `number` is.
+    last: bool,
+}
+
+impl PageSeek {
+    /// True when the page just read, of a list of `total` records, is the one wanted; otherwise
+    /// `number` is the page to read next: the last one. Each further read goes to a lower page,
+    /// but the one read that looks for the last.
+    const fn found(&mut self, total: u32) -> bool {
+        let count = page_count(total);
+        let count = if count == 0 { 1 } else { count };
+        if self.number > count || (self.last && self.number < count) {
+            self.number = count;
+            self.last = false;
+            false
+        } else {
+            true
+        }
+    }
+}
+
+/// The comments section of the drawer for the Work Item `wiid`, at the page `wanted`.
 async fn comments_section<S: IServices>(
     web: &Web<S>,
     p: &str,
     wiid: WorkItemId,
     wanted: Wanted,
-    children_page: u32,
-    drawer: bool,
-) -> Result<(Response, u32), WebError> {
-    let (mut number, mut seek) = match wanted {
-        Wanted::Page(number) => (number, false),
-        Wanted::Last => (1, true),
+) -> WebResult {
+    let mut seek = match wanted {
+        Wanted::Page(number) => PageSeek {
+            number,
+            last: false,
+        },
+        Wanted::New => PageSeek {
+            number: 1,
+            last: true,
+        },
     };
     let list = loop {
         let list = web
@@ -1051,91 +1202,116 @@ async fn comments_section<S: IServices>(
                 &web.caller,
                 p,
                 wiid.get(),
-                &page_input(number, None),
+                &page_input(seek.number, None),
             ))
             .await?;
-        let count = page_count(list.total).max(1);
-        // Each further read goes to a lower page, but the one read that looks for the last.
-        if number > count || (seek && number < count) {
-            (number, seek) = (count, false);
-        } else {
+        if seek.found(list.total) {
             break list;
         }
     };
     let project = web.project(p).await?;
-    let section = fragment(
+    Ok(fragment(
         StatusCode::OK,
         &Comments {
             project: &project,
             wiid,
             page: &list,
-            at: CommentsAt {
-                page: number,
-                children_page,
-                drawer,
-            },
+            number: seek.number,
         },
-    );
-    Ok((section, number))
+    ))
 }
 
-/// The answer to a comment write: the comments section at the page `wanted`; outside the drawer
-/// with `HX-Replace-Url`, the address of the item page showing that page and the page of the
-/// children of `HX-Current-URL` (web-api.md List pages, Writes: comments).
-async fn comments_written<S: IServices>(
+/// The section `#activity` of the Work Item `wiid` after a comment write on its page, with
+/// `HX-Replace-Url`, the address showing it (FR-VIEW-084): what the address shown asks for, at
+/// the page `wanted`.
+async fn activity_section<S: IServices>(
     web: &Web<S>,
-    public: &PublicOrigin,
-    headers: &HeaderMap,
     p: &str,
     wiid: WorkItemId,
+    shown: ItemShown,
     wanted: Wanted,
-    drawer: bool,
 ) -> WebResult {
-    let children_page = if drawer {
-        1
-    } else {
-        shown_children_page(public, headers, p, wiid)
+    let mut at = shown.activity;
+    let last = match wanted {
+        Wanted::Page(number) => {
+            at.page = number;
+            false
+        }
+        Wanted::New => {
+            at.page = 1;
+            // The history holds no comment.
+            if at.show == ActivityShow::History {
+                at.show = ActivityShow::All;
+            }
+            !at.newest_first()
+        }
     };
-    let (mut response, comments_page) =
-        comments_section(web, p, wiid, wanted, children_page, drawer).await?;
-    if !drawer {
-        let item = ItemUrl {
-            project: p,
-            wiid: wiid.get(),
-            children_page,
-            comments_page,
-        };
-        replace_url(&mut response, &item.to_string());
-    }
+    let mut seek = PageSeek {
+        number: at.page,
+        last,
+    };
+    let view = loop {
+        at.page = seek.number;
+        let view = read_activity(web, p, wiid.get(), at).await?;
+        if seek.found(view.page.total) {
+            break view;
+        }
+    };
+    let project = web.project(p).await?;
+    let mut response = fragment(
+        StatusCode::OK,
+        &ActivitySection {
+            project: &project,
+            wiid,
+            activity: Activity::new(&project.name, wiid, &view, shown.children_page, at),
+            csrf_token: web.csrf(),
+        },
+    );
+    let address = ItemUrl {
+        project: p,
+        wiid: wiid.get(),
+        children_page: shown.children_page,
+        activity: at,
+    };
+    replace_url(&mut response, &address.to_string());
     Ok(response)
 }
 
-/// The page of the children shown on the item page of `wiid`, from `HX-Current-URL`; 1 when the
-/// request was sent from another page or the address states none.
-fn shown_children_page(
-    public: &PublicOrigin,
-    headers: &HeaderMap,
-    p: &str,
-    wiid: WorkItemId,
-) -> u32 {
-    let item = ItemUrl {
-        project: p,
-        wiid: wiid.get(),
-        children_page: 1,
-        comments_page: 1,
-    };
-    headers
-        .get(&HX_CURRENT_URL)
-        .and_then(|url| public.same_origin_path(url.to_str().ok()?))
-        .and_then(|address| address.split_once('?'))
-        .filter(|(path, _)| *path == item.to_string())
-        .and_then(|(_, query)| {
-            filter::query_pairs(Some(query))
-                .into_iter()
-                .find(|(name, _)| name == CHILDREN_PAGE)
-        })
-        .and_then(|(_, page)| parse_page(&page))
-        .unwrap_or(1)
+/// What an item page shows of its two lists, from its address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ItemShown {
+    /// The page of the children.
+    children_page: u32,
+    /// The part of the activity.
+    activity: ActivityAt,
+}
+
+impl ItemShown {
+    /// What the item page of `wiid` shows, from `HX-Current-URL`; the default for each parameter
+    /// that is absent or malformed, and for a request sent from another page.
+    fn of(public: &PublicOrigin, headers: &HeaderMap, p: &str, wiid: WorkItemId) -> Self {
+        let item = ItemUrl::new(p, wiid.get()).to_string();
+        let query = Fields(
+            headers
+                .get(&HX_CURRENT_URL)
+                .and_then(|url| public.same_origin_path(url.to_str().ok()?))
+                .and_then(|address| address.split_once('?'))
+                .filter(|(path, _)| *path == item)
+                .map_or_else(Vec::new, |(_, query)| filter::query_pairs(Some(query))),
+        );
+        let page = |name| query.get(name).and_then(parse_page).unwrap_or(1);
+        Self {
+            children_page: page(CHILDREN_PAGE),
+            activity: ActivityAt {
+                show: query.get(ACTIVITY).and_then(parse_show).unwrap_or_default(),
+                order: query
+                    .get(ACTIVITY_ORDER)
+                    .and_then(parse_order)
+                    .unwrap_or(ListOrder::Desc),
+                page: page(ACTIVITY_PAGE),
+            },
+        }
+    }
 }
 
 /// `GET /projects/{p}/workitems/{id}/comments` (`page`): the comments section rendered for the
@@ -1149,12 +1325,11 @@ async fn comments<S: IServices>(
     let detail = web
         .run(web.services.work_items().get_work_item(&web.caller, &p, id))
         .await?;
-    let (section, _) = comments_section(&web, &p, detail.item.id, wanted, 1, true).await?;
-    Ok(section)
+    comments_section(&web, &p, detail.item.id, wanted).await
 }
 
-/// `POST /projects/{p}/workitems/{id}/comments` (`kind`, `text`, `drawer`): the comments section
-/// at its last page, which holds the new comment.
+/// `POST /projects/{p}/workitems/{id}/comments` (`kind`, `text`): the comments section of the
+/// drawer, or the activity of the item page, at the page that holds the new comment.
 async fn create_comment<S: IServices>(
     WebPath((p, id)): WebPath<(String, u32)>,
     State(state): State<WebState<S>>,
@@ -1172,24 +1347,21 @@ async fn create_comment<S: IServices>(
                 .create_comment(&web.caller, &p, id, &input),
         )
         .await?;
-    comments_written(
-        &web,
-        &state.site.public_origin,
-        &headers,
-        &p,
-        view.comment.wiid(),
-        Wanted::Last,
-        Drawer::of(&form, &Fields::default()).on,
-    )
-    .await
+    let wiid = view.comment.wiid();
+    match Place::of(&form, &Fields::default()) {
+        Place::Drawer => comments_section(&web, &p, wiid, Wanted::New).await,
+        Place::Page => {
+            let shown = ItemShown::of(&state.site.public_origin, &headers, &p, wiid);
+            activity_section(&web, &p, wiid, shown, Wanted::New).await
+        }
+    }
 }
 
-/// `GET /projects/{p}/workitems/{id}/comments/new`: the comment form, with the level of the
-/// `POST`.
+/// `GET /projects/{p}/workitems/{id}/comments/new`: the comment form of the drawer, with the level
+/// of the `POST`.
 async fn comment_form<S: IServices>(
     web: Web<S>,
     WebPath((p, id)): WebPath<(String, u32)>,
-    WebQuery(query): WebQuery,
 ) -> WebResult {
     let project = web
         .run(web.services.projects().write_context(&web.caller, &p))
@@ -1202,36 +1374,82 @@ async fn comment_form<S: IServices>(
         &CommentForm {
             project: &project,
             wiid: detail.item.id,
-            drawer: Drawer::of(&Fields::default(), &query).on,
+            drawer: true,
             csrf_token: web.csrf(),
         },
     ))
 }
 
-/// The place of the section of a comment, `page` and `drawer` of its address (web-api.md List
-/// pages, Writes: comments).
-fn comment_at<S: IServices>(web: &Web<S>, query: &Fields) -> Result<CommentsAt, WebError> {
-    Ok(CommentsAt {
-        page: web.page_of(query, "page")?,
-        children_page: 1,
-        drawer: Drawer::of(&Fields::default(), query).on,
-    })
+/// The place of a comment that its request states: in the drawer, the page of the section, in the
+/// `page` of the address; on the item page, what the page shows (web-api.md List pages, Writes:
+/// comments).
+#[derive(Debug, Clone, Copy)]
+enum CommentPlace {
+    /// The drawer, at this page of the comments.
+    Drawer(u32),
+    /// The item page.
+    Page,
 }
 
-/// The fragment of one comment.
+impl CommentPlace {
+    /// The place that `query` states; a malformed `page` is 400 `INVALID_REQUEST`.
+    fn of<S: IServices>(web: &Web<S>, query: &Fields) -> Result<Self, WebError> {
+        Ok(match Place::of(&Fields::default(), query) {
+            Place::Drawer => Self::Drawer(web.page_of(query, "page")?),
+            Place::Page => Self::Page,
+        })
+    }
+
+    /// The place as the templates take it, for a comment of `wiid`.
+    fn at(
+        self,
+        public: &PublicOrigin,
+        headers: &HeaderMap,
+        p: &str,
+        wiid: WorkItemId,
+    ) -> CommentsAt {
+        match self {
+            Self::Drawer(page) => CommentsAt::Drawer { page },
+            Self::Page => {
+                let shown = ItemShown::of(public, headers, p, wiid);
+                CommentsAt::Page {
+                    children_page: shown.children_page,
+                    activity: shown.activity,
+                }
+            }
+        }
+    }
+}
+
+/// The fragment of one comment; the item page shows the photo of its author too.
 async fn comment_fragment<S: IServices>(
     web: &Web<S>,
+    state: &WebState<S>,
+    headers: &HeaderMap,
     p: &str,
-    view: &planner_business_contracts::dto::CommentView,
-    at: CommentsAt,
+    view: &CommentView,
+    place: CommentPlace,
 ) -> WebResult {
     let project = web.project(p).await?;
+    let photo = match place {
+        CommentPlace::Drawer(_) => false,
+        CommentPlace::Page => {
+            web.run(
+                web.services
+                    .identity()
+                    .user_card(&web.caller, view.author.id.get()),
+            )
+            .await?
+            .has_photo
+        }
+    };
     Ok(fragment(
         StatusCode::OK,
         &CommentFragment {
             project: &project,
             view,
-            at,
+            at: place.at(&state.site.public_origin, headers, p, view.comment.wiid()),
+            photo,
         },
     ))
 }
@@ -1241,21 +1459,25 @@ async fn comment<S: IServices>(
     web: Web<S>,
     WebPath((p, id)): WebPath<(String, u32)>,
     WebQuery(query): WebQuery,
+    State(state): State<WebState<S>>,
+    headers: HeaderMap,
 ) -> WebResult {
-    let at = comment_at(&web, &query)?;
+    let place = CommentPlace::of(&web, &query)?;
     let view = web
         .run(web.services.comments().get_comment(&web.caller, &p, id))
         .await?;
-    comment_fragment(&web, &p, &view, at).await
+    comment_fragment(&web, &state, &headers, &p, &view, place).await
 }
 
 /// `PATCH /projects/{p}/comments/{id}` (`text`): the comment.
 async fn update_comment<S: IServices>(
     WebPath((p, id)): WebPath<(String, u32)>,
     WebQuery(query): WebQuery,
+    State(state): State<WebState<S>>,
+    headers: HeaderMap,
     Write { web, form }: Write<S>,
 ) -> WebResult {
-    let at = comment_at(&web, &query)?;
+    let place = CommentPlace::of(&web, &query)?;
     let patch = CommentPatch {
         text: form.text("text"),
     };
@@ -1266,11 +1488,11 @@ async fn update_comment<S: IServices>(
                 .update_comment(&web.caller, &p, id, &patch),
         )
         .await?;
-    comment_fragment(&web, &p, &view, at).await
+    comment_fragment(&web, &state, &headers, &p, &view, place).await
 }
 
-/// `DELETE /projects/{p}/comments/{id}` (`page`, `drawer`): the comments section at the page
-/// shown, or the last one when the deletion emptied it.
+/// `DELETE /projects/{p}/comments/{id}` (`page`): the comments section of the drawer, or the
+/// activity of the item page, at the page shown, or the last one when the deletion emptied it.
 async fn delete_comment<S: IServices>(
     WebPath((p, id)): WebPath<(String, u32)>,
     WebQuery(query): WebQuery,
@@ -1278,23 +1500,23 @@ async fn delete_comment<S: IServices>(
     headers: HeaderMap,
     Write { web, .. }: Write<S>,
 ) -> WebResult {
-    let at = comment_at(&web, &query)?;
+    let place = CommentPlace::of(&web, &query)?;
     // The Work Item of the comment, which only the comment names.
-    let view = web
+    let wiid = web
         .run(web.services.comments().get_comment(&web.caller, &p, id))
-        .await?;
+        .await?
+        .comment
+        .wiid();
     web.run(web.services.comments().delete_comment(&web.caller, &p, id))
         .await?;
-    comments_written(
-        &web,
-        &state.site.public_origin,
-        &headers,
-        &p,
-        view.comment.wiid(),
-        Wanted::Page(at.page),
-        at.drawer,
-    )
-    .await
+    match place {
+        CommentPlace::Drawer(page) => comments_section(&web, &p, wiid, Wanted::Page(page)).await,
+        CommentPlace::Page => {
+            let shown = ItemShown::of(&state.site.public_origin, &headers, &p, wiid);
+            let wanted = Wanted::Page(shown.activity.page);
+            activity_section(&web, &p, wiid, shown, wanted).await
+        }
+    }
 }
 
 /// `GET /projects/{p}/comments/{id}/edit`: the text form, with the rights of the `PATCH`.
@@ -1302,8 +1524,10 @@ async fn comment_edit<S: IServices>(
     web: Web<S>,
     WebPath((p, id)): WebPath<(String, u32)>,
     WebQuery(query): WebQuery,
+    State(state): State<WebState<S>>,
+    headers: HeaderMap,
 ) -> WebResult {
-    let at = comment_at(&web, &query)?;
+    let place = CommentPlace::of(&web, &query)?;
     let view = web
         .run(
             web.services
@@ -1316,8 +1540,8 @@ async fn comment_edit<S: IServices>(
         StatusCode::OK,
         &CommentEdit {
             project: &project,
-            comment: &view.comment,
-            at,
+            view: &view,
+            at: place.at(&state.site.public_origin, &headers, &p, view.comment.wiid()),
             csrf_token: web.csrf(),
         },
     ))

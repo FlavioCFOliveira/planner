@@ -3,11 +3,12 @@
     kind icon and the title linking to the item page; `#id`, Sprint, `planend` (red and with the
     visible word "overdue", so that colour is never alone) and tags, each a link adding its `tag` token to the filter (FR-VIEW-057); on the right the
     state, the open blockers and the assignee. An absent field is not shown, except the assignee.
-    With `oob`, the out-of-band swap of a drawer write. -#}
+    With `oob`, the out-of-band swap of a drawer write. `place` sets the level and the id of the
+    title: the children and the blocking links of an item page are such rows too. -#}
 {%- let wid = row.item.id.get() %}
 <div class="wi-row-body{% if row.item.closeddt().is_some() +%} is-closed{% endif %}" data-wiid="{{ wid }}"{% if oob +%} hx-swap-oob="outerHTML:.wi-row-body[data-wiid='{{ wid }}']"{% endif %}>
 <div class="wi-row-main">
-<h2 class="wi-row-title" id="wi-row-{{ wid }}-title" data-card-title>{% call m::icon(crate::templates::boards::kind_icon(row.item.kind()), "") %}{% endcall %}<span class="visually-hidden">{{ row.item.kind().as_db_str() }}</span> <a href="/projects/{{ project.name.as_str() }}/workitems/{{ wid }}">{{ row.item.title.as_str() }}</a></h2>
+<h{{ place.heading +}} class="wi-row-title" id="{{ place.ids }}-{{ wid }}-title" data-card-title>{% call m::icon(crate::templates::boards::kind_icon(row.item.kind()), "") %}{% endcall %}<span class="visually-hidden">{{ row.item.kind().as_db_str() }}</span> <a href="/projects/{{ project.name.as_str() }}/workitems/{{ wid }}">{{ row.item.title.as_str() }}</a></h{{ place.heading }}>
 <div class="wi-row-info">
 <span class="wi-row-item">#{{ wid }}</span>
 {%- if let Some(s) = row.sprint %}

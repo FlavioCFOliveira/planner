@@ -5,6 +5,7 @@
     outside the menu that opens it. -#}
 {%- let edit = false %}
 {%- let oob_parent = false %}
+{%- let place = crate::templates::work_items::PanelPlace::Drawer %}
 {%- let p = project.name.as_str() %}
 {%- let w = view.detail.item.id.get() %}
 <div id="wi-panel-head" hx-swap-oob="innerHTML">

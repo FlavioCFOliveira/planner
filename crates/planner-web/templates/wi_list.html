@@ -35,6 +35,7 @@
 {%- let filter = rows.filter %}
 {%- let order = at.order %}
 {%- let oob = false %}
+{%- let place = crate::templates::work_items::RowPlace::LIST %}
 {%- for row in rows.page.items %}
 {%- let w = row.item.id.get() %}
 <li class="wi-row" data-wiid="{{ w }}" tabindex="0" data-panel-url="/projects/{{ project.name.as_str() }}/workitems/{{ w }}/panel" aria-labelledby="wi-row-{{ w }}-title">

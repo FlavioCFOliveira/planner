@@ -3,7 +3,9 @@
     selects saved on the choice, and the tags a list of checkboxes, WHERE the caller may write
     (`choices`); the dates, the start and the parent are read rows whose Edit button loads the
     form rendered with `edit`. A field without a value reads `None`. With `oob_parent`, the
-    link to the parent at the top of the drawer follows, out of band. -#}
+    link to the parent at the top of the drawer follows, out of band. On the item page
+    (FR-VIEW-071 to FR-VIEW-073) the Edit buttons are icons, the assignee has a picture, a link with
+    the whole name of the Sprint or the Release chosen stands under its select, and a planned end that has passed is marked. -#}
 {%- let p = project.name.as_str() %}
 {%- let item = view.detail.item %}
 {%- let w = item.id.get() %}
@@ -11,7 +13,7 @@
 {%- if edit %}
 <form novalidate class="wi-panel-field" id="wi-panel-{{ s }}" data-panel-section="{{ s }}" data-restore hx-patch="/projects/{{ p }}/workitems/{{ w }}" hx-target="this" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-<input type="hidden" name="drawer" value="1">
+<input type="hidden" name="{% if place.is_page() %}place{% else %}drawer{% endif %}" value="{% if place.is_page() %}page{% else %}1{% endif %}">
 <input type="hidden" name="section" value="{{ s }}">
 <label class="wi-panel-label" for="wi-panel-{{ s }}-value">{{ section.input_label() }}</label>
 <div class="wi-panel-value">
@@ -42,7 +44,11 @@
 {% include "fragments/wi_panel_tags.html" %}
 </div>
 {%- if let Some(c) = choices %}
+{%- if place.is_page() %}
+<button type="button" class="btn btn-action btn-sm mt-2" data-tags-toggle aria-expanded="false" aria-controls="wi-panel-tags-list" aria-label="Edit tags">{% call m::icon("pencil", "") %}{% endcall %}</button>
+{%- else %}
 <button type="button" class="btn btn-sm mt-2" data-tags-toggle aria-expanded="false" aria-controls="wi-panel-tags-list">Edit tags</button>
+{%- endif +%}
 <div class="wi-panel-tags-list mt-2" id="wi-panel-tags-list" role="group" aria-label="Tags of the project" hidden>
 <input type="search" class="form-control mb-2" placeholder="Search tags" aria-label="Search tags" autocomplete="off" data-tags-search>
 {%- for t in c.tags.tags %}
@@ -57,7 +63,17 @@
 {%- let saved = section.saved(view) %}
 <label class="wi-panel-label" for="wi-panel-{{ s }}-value">{{ section.label() }}</label>
 <div class="wi-panel-value">
-<select class="form-select" id="wi-panel-{{ s }}-value" name="{{ s }}" data-autosave data-saved="{% if let Some(id) = saved %}{{ id }}{% endif %}" hx-patch="/projects/{{ p }}/workitems/{{ w }}" hx-swap="none" hx-sync="queue last" hx-vals='{"drawer":"1"}'>
+{%- if place.is_page() %}
+<div class="wi-panel-control">
+{%- match section %}
+{%- when PanelSection::Assignee %}
+{%- if let Some(a) = view.detail.assignee %}
+{% call m::avatar(a.id, place.photo(), "avatar-xs") %}{% endcall %}
+{%- endif %}
+{%- else %}
+{%- endmatch %}
+{%- endif +%}
+<select class="form-select" id="wi-panel-{{ s }}-value" name="{{ s }}" data-autosave data-saved="{% if let Some(id) = saved %}{{ id }}{% endif %}" hx-patch="/projects/{{ p }}/workitems/{{ w }}" hx-swap="none" hx-sync="queue last" hx-vals='{% if place.is_page() %}{"place":"page"}{% else %}{"drawer":"1"}{% endif %}'>
 <option value=""{% if saved.is_none() +%} selected{% endif %}>None</option>
 {%- match section %}
 {%- when PanelSection::Assignee %}
@@ -78,6 +94,20 @@
 {%- else %}
 {%- endmatch %}
 </select>
+{%- if place.is_page() %}
+{%- match section %}
+{%- when PanelSection::Sprint %}
+{%- if let Some(o) = view.sprint %}
+<a data-item-link href="/projects/{{ p }}/sprints/{{ o.id.get() }}" aria-label="Open the Sprint {{+ o.name.as_str() }}">{% call m::icon("run", "") %}{% endcall %}<span>{{ o.name.as_str() }}</span></a>
+{%- endif %}
+{%- when PanelSection::Release %}
+{%- if let Some(o) = view.release %}
+<a data-item-link href="/projects/{{ p }}/releases/{{ o.id.get() }}" aria-label="Open the Release {{+ o.name.as_str() }}">{% call m::icon("package", "") %}{% endcall %}<span>{{ o.name.as_str() }}</span></a>
+{%- endif %}
+{%- else %}
+{%- endmatch %}
+</div>
+{%- endif +%}
 </div>
 {%- endif %}
 {%- else %}
@@ -89,18 +119,29 @@
 {%- match section %}
 {%- when PanelSection::Assignee %}
 {%- if let Some(a) = view.detail.assignee %}
+{%- if place.is_page() %}
+{% call m::avatar(a.id, place.photo(), "avatar-xs me-1") %}{% endcall %}
+{%- endif %}
 {% call m::user(a) %}{% endcall %}
 {%- endif %}
 {%- when PanelSection::Sprint %}
 {%- if let Some(o) = view.sprint %}
+{%- if place.is_page() %}
+<a href="/projects/{{ p }}/sprints/{{ o.id.get() }}">{{ o.name.as_str() }}</a>
+{%- else %}
 <span>{{ o.name.as_str() }}</span>
+{%- endif %}
 {%- endif %}
 {%- when PanelSection::Release %}
 {%- if let Some(o) = view.release %}
+{%- if place.is_page() %}
+<a href="/projects/{{ p }}/releases/{{ o.id.get() }}">{{ o.name.as_str() }}</a>
+{%- else %}
 <span>{{ o.name.as_str() }}</span>
 {%- endif %}
+{%- endif %}
 {%- when PanelSection::PlanEnd %}
-<span>{{ item.planend|utc_date }}</span>
+<span{% if place.overdue() +%} class="text-danger"{% endif %}>{% if place.overdue() %}{% call m::icon("calendar", "me-1") %}{% endcall %}{% endif %}{{ item.planend|utc_date }}{% if place.overdue() +%} overdue{% endif %}</span>
 {%- when PanelSection::PlanStart %}
 <span>{{ item.planstart|utc_date }}</span>
 {%- when PanelSection::Started %}
@@ -112,7 +153,9 @@
 {%- else %}
 {%- endmatch %}
 {%- endif %}
-{%- if project.can_write && section.has_form() %}
+{%- if project.can_write && section.has_form() && place.is_page() %}
+<button type="button" class="btn btn-action btn-sm" aria-label="Edit {{+ section.label() }}" hx-get="/projects/{{ p }}/workitems/{{ w }}/panel/{{ s }}?edit=1&amp;place=page" hx-target="#wi-panel-{{ s }}" hx-swap="outerHTML">{% call m::icon("pencil", "") %}{% endcall %}</button>
+{%- else if project.can_write && section.has_form() %}
 <button type="button" class="btn btn-sm" hx-get="/projects/{{ p }}/workitems/{{ w }}/panel/{{ s }}?edit=1" hx-target="#wi-panel-{{ s }}" hx-swap="outerHTML">Edit<span class="visually-hidden"> {{+ section.label() }}</span></button>
 {%- endif %}
 </div>

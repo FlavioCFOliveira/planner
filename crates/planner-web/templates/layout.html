@@ -2,7 +2,8 @@
 {#- Tabler horizontal layout (preview `layout-horizontal.html`, `shared/layouts/DefaultLayout.astro`
     and `shared/components/navbar/Navbar.astro` at `@tabler/core@1.8.0`), dark colour mode only
     (architecture.md A15, A16). Blocks: `title`; `nav`, the project items of the menu; `header`,
-    the page header; `content`, the page body. -#}
+    the page header; `content`, the page body; `drawer`, the Work Item drawer, which the item page
+    leaves out, since it holds the sections of the drawer itself. -#}
 <!DOCTYPE html>
 <html lang="en" data-bs-theme="dark">
 <head>
@@ -168,6 +169,7 @@
     `#wi-panel-head` out of band. The templates are what the drawer shows while the panel loads,
     and when it cannot be loaded (FR-KBN-081). `data-focus-hide` above marks what focus mode hides
     (FR-KBN-046). -#}
+{%- block drawer %}
 <div class="offcanvas offcanvas-end wi-panel" tabindex="-1" id="wi-panel" aria-label="Work Item" data-bs-scroll="true" data-bs-backdrop="false">
 <div class="offcanvas-header">
 <div class="d-flex flex-fill align-items-center gap-2 me-2" id="wi-panel-head" data-panel-head><h2 class="offcanvas-title">Work Item</h2></div>
@@ -179,6 +181,7 @@
 <template data-panel-failed><div class="alert alert-danger" role="alert"><div class="alert-icon">{% call m::icon("alert-circle", "alert-icon") %}{% endcall %}</div><div><h3 class="alert-heading">Could not show this Work Item</h3><div class="alert-description" data-panel-failed-text>No answer from the server. Check your connection and try again.</div><button type="button" class="btn btn-sm mt-2" data-panel-retry>Try again</button></div></div></template>
 {% call m::no_answer() %}{% endcall %}
 </div>
+{%- endblock %}
 {#- Asked before unsaved text is lost, only when the browser cannot keep it as a draft
     (FR-KBN-078). It holds no form: `planner.js` goes on with what the user had asked for. -#}
 <div class="modal modal-blur fade" id="confirm-panel-discard" data-panel-discard tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-panel-discard-title" aria-hidden="true">

@@ -2,10 +2,10 @@
 source: crates/planner-web/tests/templates.rs
 expression: "html::normalise(&out)"
 ---
-<li class="list-group-item comment" id="comment-2" data-restore>
-<form novalidate class="comment-form" hx-patch="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/2?page=10" hx-target="closest li" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<div class="mb-2 comment-meta"><span class="badge bg-blue-lt">TEST</span></div>
+<li class="wi-activity-comment comment" id="comment-2" data-restore>
+<form novalidate class="comment-form" hx-patch="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/2?place=page" hx-target="closest li" hx-swap="outerHTML" data-draft="px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z.101.comment-2">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM"><div class="alert alert-info" data-draft-note hidden><div>Unsaved draft<span data-draft-changed hidden>. The stored text has changed since you began to edit it.</span></div></div>
+<div class="mb-2 comment-meta"><strong><span class="user">User #9</span></strong> <span class="badge bg-blue-lt">TEST</span> <span class="text-secondary">2026-11-30 14:05:09 UTC</span></div>
 <div class="mb-3">
 <label class="form-label" for="comment-edit-2">Text</label>
 <textarea class="form-control" id="comment-edit-2" name="text" rows="6" required data-edit-focus>&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;

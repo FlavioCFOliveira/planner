@@ -18,7 +18,7 @@
 </div>
 <div class="modal-body">
 <div data-error-box tabindex="-1"></div>
-{% call m::kind_field("column-item", true) %}{% endcall %}
+{% call m::kind_field("column-item", true, None::<planner_domain::enums::WorkItemKind>) %}{% endcall %}
 <div class="mb-3">
 <label class="form-label" for="column-item-title">Title</label>
 <input type="text" class="form-control" id="column-item-title" name="title" required value="">

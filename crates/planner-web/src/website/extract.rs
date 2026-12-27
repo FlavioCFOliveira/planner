@@ -478,7 +478,11 @@ impl<S: IServices> Web<S> {
     /// # Errors
     ///
     /// 400 `INVALID_REQUEST` when it is given more than once (P6).
-    fn once<'q>(&self, query: &'q Fields, name: &'q str) -> Result<Option<&'q str>, WebError> {
+    pub(super) fn once<'q>(
+        &self,
+        query: &'q Fields,
+        name: &'q str,
+    ) -> Result<Option<&'q str>, WebError> {
         let mut values = query.all(name);
         let value = values.next();
         if values.next().is_some() {

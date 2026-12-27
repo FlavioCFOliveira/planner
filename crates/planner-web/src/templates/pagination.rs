@@ -100,11 +100,16 @@ pub trait PageAddress {
 }
 
 /// The separator of the next pair of a query string: `?`, then `&`.
-struct Separator(bool);
+pub(super) struct Separator(bool);
 
 impl Separator {
+    /// The separator of a query string that has no pair yet.
+    pub(super) const fn new() -> Self {
+        Self(false)
+    }
+
     /// Writes the separator of one more pair.
-    fn write(&mut self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    pub(super) fn write(&mut self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_char(if self.0 { '&' } else { '?' })?;
         self.0 = true;
         Ok(())
@@ -122,7 +127,7 @@ pub fn write_pages(
     pages: &[(&str, u32)],
 ) -> fmt::Result {
     write!(f, "{path}")?;
-    let mut separator = Separator(false);
+    let mut separator = Separator::new();
     for (name, page) in pages {
         if *page > 1 {
             separator.write(f)?;
@@ -148,7 +153,7 @@ pub struct ListAddress<P, Q> {
 impl<P: fmt::Display, Q: QueryText> PageAddress for ListAddress<P, Q> {
     fn write(&self, page: u32, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.path)?;
-        let mut separator = Separator(false);
+        let mut separator = Separator::new();
         if !self.query.is_empty() {
             separator.write(f)?;
             write!(f, "{}", self.query)?;
@@ -211,9 +216,21 @@ pub struct PageBlock<A> {
     pub page: u32,
     /// The addresses of the pages.
     pub address: A,
-    /// In the board drawer, the addresses of the comments section that the links swap in; `None`
-    /// for plain links (web-api.md List pages, Drawer).
-    pub swap: Option<A>,
+    /// The section the links replace in place; `None` for plain links.
+    pub swap: Option<Swap<A>>,
+}
+
+/// How the page links of a block replace the section that holds the list, instead of loading the
+/// page (web-api.md List pages, Drawer; FR-VIEW-083).
+#[derive(Debug, Clone, Copy)]
+pub struct Swap<A> {
+    /// The addresses requested, without a fragment.
+    pub address: A,
+    /// The id of the section replaced.
+    pub target: &'static str,
+    /// The address answers with the whole page, from which the section is taken, and becomes the
+    /// address of the page shown; otherwise it answers with the section alone.
+    pub from_page: bool,
 }
 
 impl<P: fmt::Display, Q: QueryText> PageBlock<ListAddress<P, Q>> {
@@ -314,10 +331,14 @@ impl<A: PageAddress> PageBlock<A> {
         href(&self.address, *page)
     }
 
-    /// The address of the section with the page `page`, which a link of the drawer swaps in.
+    /// What a link to the page `page` requests to replace the section in place.
     #[must_use]
-    pub fn swap_href(&self, page: &u32) -> Option<Href<'_, A>> {
-        self.swap.as_ref().map(|address| href(address, *page))
+    pub fn swap_href(&self, page: &u32) -> Option<Swap<Href<'_, A>>> {
+        self.swap.as_ref().map(|swap| Swap {
+            address: href(&swap.address, *page),
+            target: swap.target,
+            from_page: swap.from_page,
+        })
     }
 }
 

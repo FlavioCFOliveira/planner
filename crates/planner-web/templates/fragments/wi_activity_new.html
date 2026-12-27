@@ -1,0 +1,12 @@
+{#- The place of the comment form, for a user who may comment (FR-VIEW-084). -#}
+{%- if project.can_write %}
+<div class="wi-activity-new">
+{%- if activity.is_history() %}
+{%- let all = activity.all() %}
+<a href="{{ all }}"{% call m::activity_swap(all) %}{% endcall %}>Show all activity to comment</a>
+{%- else %}
+{%- let drawer = false %}
+{% include "fragments/comment_form.html" %}
+{%- endif %}
+</div>
+{%- endif %}

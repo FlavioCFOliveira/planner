@@ -17,18 +17,20 @@ pub mod every_template;
 pub mod volume;
 
 use planner_business_contracts::dto::{
-    AdminUserView, AppliedFilter, AppliedToken, AssigneeOptions, AuditEntryView, AuthorizeRequest,
-    BoardCardView, BoardColumnSummary, BoardColumnView, BoardRef, BoardSummary, BoardSwitcher,
-    BoardView, CallerContext, CommentView, ConsentView, FilterField, FilterOp, FilterOptions,
-    FilterSuggestions, FilterValue, GanttAxis, GanttHistory, GanttLabel, GanttRelease, GanttRow,
-    GanttSpan, GanttSprint, GanttView, ParentTitle, PlanningItem, PlanningItems, PlanningTarget,
-    ProfileView, ProjectContext, ProjectMember, ProjectSwitcher, ReadableProject, ReleaseOption,
-    ReleaseView, ResultPage, SpecialValue, SprintOption, SprintView, TagOptions, TaskProgress,
-    TokenView, UserCard, UserRef, UserSearchResult, WorkItemDetail, WorkItemPanelView,
+    ActivityItem, ActivityNames, AdminUserView, AppliedFilter, AppliedToken, AssigneeOptions,
+    AuditEntryView, AuthorizeRequest, BoardCardView, BoardColumnSummary, BoardColumnView, BoardRef,
+    BoardSummary, BoardSwitcher, BoardView, CallerContext, ColumnName, CommentView, ConsentView,
+    FilterField, FilterOp, FilterOptions, FilterSuggestions, FilterValue, GanttAxis, GanttHistory,
+    GanttLabel, GanttRelease, GanttRow, GanttSpan, GanttSprint, GanttView, ParentTitle,
+    PlanningItem, PlanningItems, PlanningTarget, ProfileView, ProjectContext, ProjectMember,
+    ProjectSwitcher, ReadableProject, ReleaseOption, ReleaseView, ResultPage, SpecialValue,
+    SprintOption, SprintView, TagOptions, TaskProgress, TokenView, UserCard, UserRef,
+    UserSearchResult, WorkItemActivityView, WorkItemDetail, WorkItemPageView, WorkItemPanelView,
     WorkItemRowView, WorkItemRowsView, WorkItemTree, WorkItemTreeNode, WorkItemView,
 };
 use planner_domain::entities::{
-    AuditEntry, Board, Comment, ParentRef, ProjectSettings, Release, Sprint, Tag, WorkItem,
+    AuditChange, AuditEntry, AuditValue, Board, Comment, ParentRef, ProjectSettings, Release,
+    Sprint, Tag, WorkItem,
 };
 use planner_domain::enums::{
     AuditAction, BoardColumnKind, CommentKind, PlatformAuditEntity, ProjectAuditEntity, Role,
@@ -43,6 +45,7 @@ use planner_domain::values::{
     CliDeviceId, Color, DeviceId, LongText, Name200, ProjectName, TagName, TagValue, Title,
     WipLimit,
 };
+use planner_web::templates::activity::{Activity, ActivityAt};
 use planner_web::templates::gantt::GanttFilters;
 use planner_web::templates::identity::ProfilePath;
 use planner_web::templates::layout::{FieldError, PageCaller, SwitcherView};
@@ -657,8 +660,8 @@ pub struct World {
     pub work_item_view: WorkItemView,
     /// The assignable members of the create form (`WorkItemForm::assignees`).
     pub assignee_options: AssigneeOptions,
-    /// The edited Work Item of the form: `None` (create form) for the empty variant.
-    pub edited: Option<WorkItem>,
+    /// The parent the create form is opened with: `None` for the empty variant.
+    pub form_parent: Option<(WorkItemId, WorkItemKind)>,
     pub options: FilterOptions,
     /// The filter of the Work Item list, as applied.
     pub wi_filter: AppliedFilter,
@@ -671,7 +674,12 @@ pub struct World {
     pub detail: WorkItemDetail,
     /// `detail` as the board drawer shows it.
     pub panel: WorkItemPanelView,
-    pub children: ResultPage<WorkItemView>,
+    /// The rest of the item page of `panel`, set by [`World::new`].
+    pub page: WorkItemPageView,
+    /// Its activity, set by [`World::new`], and the part of it shown.
+    pub activity: WorkItemActivityView,
+    pub activity_at: ActivityAt,
+    pub children: ResultPage<WorkItemRowView>,
     pub comments: ResultPage<CommentView>,
     pub comment_view: CommentView,
     pub tags: ResultPage<Tag>,
@@ -731,7 +739,308 @@ impl World {
         if variant == Variant::Maximal {
             w.wi_row.tags.clone_from(&w.tag_options.tags);
         }
+        w.page = item_page(&w);
+        (w.activity, w.activity_at) = item_activity(&w);
         w
+    }
+}
+
+/// The activity of `w` as its item page shows it.
+#[must_use]
+pub fn activity(w: &World) -> Activity<'_> {
+    Activity::new(
+        &w.project.name,
+        w.panel.detail.item.id,
+        &w.activity,
+        number(&w.children),
+        w.activity_at,
+    )
+}
+
+/// The Issue `id`, open or closed, as a row of the blocking links.
+#[must_use]
+pub fn issue_row(id: u32, title: &str, open: bool) -> WorkItemRowView {
+    row(Wi {
+        kind: WorkItemKind::Issue,
+        closeddt: (!open).then(|| datetime_ms((2026, 12, 1), (10, 0, 0), 0)),
+        ..Wi::minimal(id, title)
+    }
+    .build())
+}
+
+/// The item page of `panel` without entries in the audit log and without links.
+#[must_use]
+pub const fn bare_page(panel: WorkItemPanelView) -> WorkItemPageView {
+    WorkItemPageView {
+        panel,
+        assignee_has_photo: false,
+        overdue: false,
+        blocked_by: Vec::new(),
+        blocks: Vec::new(),
+        created: None,
+        updated: None,
+    }
+}
+
+/// The item page of `w`: bare (empty); with a photo, a blocking Issue and its creation and last
+/// change (typical); overdue too, with links in both directions and payload titles (maximal).
+fn item_page(w: &World) -> WorkItemPageView {
+    let detail = &w.panel.detail;
+    let title = match w.variant {
+        Variant::Empty => return bare_page(w.panel.clone()),
+        Variant::Typical => "Test server unreachable".to_owned(),
+        Variant::Maximal => payload(200),
+    };
+    let maximal = w.variant == Variant::Maximal;
+    let rows = |ids: &[WorkItemId]| {
+        ids.iter()
+            .zip(0..)
+            .map(|(id, i): (_, u32)| WorkItemRowView {
+                tags: w.tag_options.tags.iter().take(1).cloned().collect(),
+                ..issue_row(id.get(), &title, i == 0)
+            })
+            .collect()
+    };
+    let wiid = detail.item.id.get();
+    let actor = || user(2, (!maximal).then_some("Ana Silva"));
+    WorkItemPageView {
+        assignee_has_photo: true,
+        overdue: maximal,
+        blocked_by: rows(&detail.blocked_by),
+        blocks: rows(&detail.blocks),
+        created: Some(change_view(1, wiid, actor(), DeviceId::Gui, None)),
+        updated: Some(change_view(
+            9,
+            wiid,
+            actor(),
+            DeviceId::Gui,
+            Some(vec![AuditChange::name_only("desc")]),
+        )),
+        ..bare_page(w.panel.clone())
+    }
+}
+
+/// An audit entry of the Work Item `wiid` with its actor: a `create` entry without `changes`,
+/// otherwise a `modify` entry with them; an empty list stands for an entry older than the change
+/// details.
+#[must_use]
+pub fn change_view(
+    id: u32,
+    wiid: u32,
+    actor: UserRef,
+    deviceid: DeviceId,
+    changes: Option<Vec<AuditChange>>,
+) -> AuditEntryView<ProjectAuditEntity> {
+    AuditEntryView {
+        entry: AuditEntry::restore(
+            AuditEntryId::new(id),
+            datetime_ms((2026, 11, 30), (14, 5, 9), 456),
+            actor.id,
+            deviceid,
+            if changes.is_some() {
+                AuditAction::Modify
+            } else {
+                AuditAction::Create
+            },
+            ProjectAuditEntity::WorkItem,
+            wiid,
+            changes.filter(|list| !list.is_empty()),
+        ),
+        user: actor,
+    }
+}
+
+/// One change of every kind of the table Lines of history (FR-VIEW-085), in the order of the
+/// fields of the log, over the names of [`every_name`].
+#[must_use]
+pub fn every_change() -> Vec<AuditChange> {
+    use AuditValue::{Absent, Date, DateTimeMs, Id, Ids, Text};
+    let at = |second| DateTimeMs(datetime_ms((2026, 12, 21), (10, 30, second), 0));
+    vec![
+        AuditChange::values("title", Text("Old title".to_owned()), Text(payload(200))),
+        AuditChange::name_only("desc"),
+        AuditChange::values("parent", Id(33), Id(34)),
+        AuditChange::values("planstart", Absent, Date(date(2026, 12, 21))),
+        AuditChange::values(
+            "planend",
+            Date(date(2026, 12, 30)),
+            Date(date(2026, 12, 31)),
+        ),
+        AuditChange::values("starteddt", at(0), at(5)),
+        AuditChange::values("closeddt", Absent, at(9)),
+        AuditChange::values("sprint", Id(3), Id(2)),
+        AuditChange::values("release", Id(1), Absent),
+        AuditChange::values("assignee", Id(1), Id(9)),
+        AuditChange::values("tags", Ids(vec![1, 2]), Ids(vec![2, 3])),
+        AuditChange::values("blocked_by", Ids(vec![]), Ids(vec![33])),
+        AuditChange::values("blocks", Ids(vec![34]), Ids(vec![])),
+        AuditChange::board_column(
+            BoardId::new(1),
+            BoardColumnId::new(1),
+            BoardColumnId::new(2),
+        ),
+    ]
+}
+
+/// Changes that name only what no longer exists (FR-VIEW-086).
+#[must_use]
+pub fn deleted_changes() -> Vec<AuditChange> {
+    use AuditValue::{Absent, Id, Ids};
+    vec![
+        AuditChange::values("parent", Absent, Id(72)),
+        AuditChange::values("sprint", Absent, Id(73)),
+        AuditChange::values("release", Id(74), Absent),
+        AuditChange::values("tags", Ids(vec![]), Ids(vec![905])),
+        AuditChange::values("blocked_by", Ids(vec![76]), Ids(vec![])),
+        AuditChange::board_column(
+            BoardId::new(907),
+            BoardColumnId::new(965),
+            BoardColumnId::new(966),
+        ),
+    ]
+}
+
+/// The names [`every_change`] refers to: users 1 and 9 (nameless), three tags, Sprints 2 and 3,
+/// Release 1, Work Items 33 and 34 titled `title`, and board 1 with its columns `Open`, tag 1 and
+/// `Closed`.
+#[must_use]
+pub fn every_name(title_text: &str) -> ActivityNames {
+    let tags = vec![
+        tag(1, "bug", None, Some(0x00d6_3a2f), None),
+        tag(2, "priority", Some("high"), Some(0x0000_7acc), None),
+        tag(3, "frontend", None, None, None),
+    ];
+    ActivityNames {
+        users: vec![
+            user(1, Some(XSS)),
+            user(2, Some("Ana Silva")),
+            user(9, None),
+        ],
+        with_photo: vec![uid(2)],
+        sprints: [2, 3]
+            .map(|id| SprintOption {
+                id: SprintId::new(id),
+                name: name200(&format!("Sprint {id}")),
+            })
+            .into(),
+        releases: vec![ReleaseOption {
+            id: ReleaseId::new(1),
+            name: name200("1.0.0"),
+        }],
+        work_items: [33, 34]
+            .map(|id| ParentTitle {
+                id: wid(id),
+                title: title(title_text),
+            })
+            .into(),
+        boards: vec![board_ref(1, "Delivery")],
+        columns: vec![
+            ColumnName {
+                id: BoardColumnId::new(1),
+                kind: BoardColumnKind::Open,
+                tag: None,
+            },
+            ColumnName {
+                id: BoardColumnId::new(2),
+                kind: BoardColumnKind::Tag(tags[0].id),
+                tag: Some(tags[0].clone()),
+            },
+            ColumnName {
+                id: BoardColumnId::new(3),
+                kind: BoardColumnKind::Closed,
+                tag: None,
+            },
+        ],
+        tags,
+    }
+}
+
+/// The activity of `w` and the part shown: none, by default (empty); comments and changes, one
+/// made by the CLI, newest first (typical); every comment type and every change, deleted objects
+/// included, oldest first at page 10 (maximal).
+fn item_activity(w: &World) -> (WorkItemActivityView, ActivityAt) {
+    let wiid = w.panel.detail.item.id.get();
+    let comments = w.comments.items.iter().cloned().map(ActivityItem::Comment);
+    match w.variant {
+        Variant::Empty => (
+            WorkItemActivityView {
+                page: whole(Vec::new()),
+                comments: 0,
+                changes: 0,
+                names: ActivityNames::default(),
+            },
+            ActivityAt::FIRST,
+        ),
+        Variant::Typical => {
+            let ana = || user(2, Some("Ana Silva"));
+            let change = |id, device, changes| {
+                ActivityItem::Change(change_view(id, wiid, ana(), device, changes))
+            };
+            let items = comments
+                .rev()
+                .chain([
+                    change(
+                        7,
+                        DeviceId::Device(device()),
+                        Some(vec![AuditChange::values(
+                            "tags",
+                            AuditValue::Ids(vec![1, 2]),
+                            AuditValue::Ids(vec![1, 3]),
+                        )]),
+                    ),
+                    change(
+                        6,
+                        DeviceId::Gui,
+                        Some(vec![
+                            AuditChange::name_only("desc"),
+                            AuditChange::values(
+                                "closeddt",
+                                AuditValue::DateTimeMs(datetime_ms((2026, 11, 30), (9, 0, 0), 0)),
+                                AuditValue::Absent,
+                            ),
+                        ]),
+                    ),
+                    change(1, DeviceId::Gui, None),
+                ])
+                .collect();
+            (
+                WorkItemActivityView {
+                    page: paged(items, 120, 1),
+                    comments: 40,
+                    changes: 80,
+                    names: every_name("Identity and access"),
+                },
+                ActivityAt::FIRST,
+            )
+        }
+        Variant::Maximal => {
+            let payload_user = || user(1, Some(XSS));
+            let change = |id, device, changes| {
+                ActivityItem::Change(change_view(id, wiid, payload_user(), device, changes))
+            };
+            let items = [
+                change(1, DeviceId::Gui, None),
+                change(2, DeviceId::Gui, Some(every_change())),
+                change(3, DeviceId::Device(device()), Some(deleted_changes())),
+                change(4, DeviceId::Gui, Some(Vec::new())),
+            ]
+            .into_iter()
+            .chain(comments)
+            .collect();
+            (
+                WorkItemActivityView {
+                    page: paged(items, 1_000, 10),
+                    comments: 600,
+                    changes: 400,
+                    names: every_name(&payload(200)),
+                },
+                ActivityAt {
+                    order: ListOrder::Asc,
+                    page: 10,
+                    ..ActivityAt::FIRST
+                },
+            )
+        }
     }
 }
 
@@ -800,6 +1109,16 @@ fn no_rows() -> WorkItemRowsView {
         filter: AppliedFilter::default(),
         open: 0,
         closed: 0,
+    }
+}
+
+/// The activity of an item page before [`World::new`] sets it.
+fn no_activity() -> WorkItemActivityView {
+    WorkItemActivityView {
+        page: whole(Vec::new()),
+        comments: 0,
+        changes: 0,
+        names: ActivityNames::default(),
     }
 }
 
@@ -1035,12 +1354,12 @@ fn empty() -> World {
         wi_row: row(work_item.clone()),
         work_item: work_item.clone(),
         work_item_view: view(work_item.clone()),
-        // The create form (the empty variant's `edited` is `None`) offers one nameless member
+        // The create form offers one nameless member
         // (FR-WI-038, `User #<id>`).
         assignee_options: AssigneeOptions {
             members: vec![user(2, None)],
         },
-        edited: None,
+        form_parent: None,
         options: FilterOptions {
             sprints: Vec::new(),
             releases: Vec::new(),
@@ -1055,6 +1374,9 @@ fn empty() -> World {
         suggestion_field: None,
         suggestion_op: None,
         detail,
+        page: bare_page(panel.clone()),
+        activity: no_activity(),
+        activity_at: ActivityAt::FIRST,
         panel,
         children: whole(Vec::new()),
         comments: whole(Vec::new()),
@@ -1377,7 +1699,7 @@ fn typical() -> World {
         assignee_options: AssigneeOptions {
             members: vec![user(2, Some("Ana Silva")), user(3, Some("Rui Costa"))],
         },
-        edited: Some(work_items[1].clone()),
+        form_parent: Some((work_items[0].id, work_items[0].kind())),
         options: FilterOptions {
             sprints: sprints
                 .iter()
@@ -1429,11 +1751,20 @@ fn typical() -> World {
         suggestion_field: Some(FilterField::Assignee),
         suggestion_op: Some(FilterOp::IsNot),
         detail,
+        page: bare_page(panel.clone()),
+        activity: no_activity(),
+        activity_at: ActivityAt::FIRST,
         panel,
-        children: whole(vec![assigned(
-            work_items[1].clone(),
-            Some(user(3, Some("Rui Costa"))),
-        )]),
+        children: whole(vec![WorkItemRowView {
+            assignee: Some(user(3, Some("Rui Costa"))),
+            assignee_has_photo: true,
+            tags: vec![tags[0].clone()],
+            sprint: Some(SprintOption {
+                id: sprints[1].id,
+                name: sprints[1].name().clone(),
+            }),
+            ..row(work_items[1].clone())
+        }]),
         comments: paged(comment_views.clone(), 120, 1),
         comment_view: comment_views[0].clone(),
         work_items: paged(
@@ -1922,7 +2253,7 @@ fn maximal() -> World {
         assignee_options: AssigneeOptions {
             members: vec![user(1, Some(XSS))],
         },
-        edited: Some(work_items[1].clone()),
+        form_parent: Some((wid(99), WorkItemKind::UserStory)),
         options: FilterOptions {
             sprints: sprints
                 .iter()
@@ -2000,13 +2331,19 @@ fn maximal() -> World {
         suggestion_field: Some(FilterField::Tag),
         suggestion_op: Some(FilterOp::Is),
         detail,
+        page: bare_page(panel.clone()),
+        activity: no_activity(),
+        activity_at: ActivityAt::FIRST,
         panel,
         children: paged(
             work_items
                 .iter()
                 .cloned()
                 .zip((1..).map(maximal_assignee))
-                .map(|(item, assignee)| assigned(item, assignee))
+                .map(|(item, assignee)| WorkItemRowView {
+                    assignee,
+                    ..row(item)
+                })
                 .collect(),
             1_000,
             10,

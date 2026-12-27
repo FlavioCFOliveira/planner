@@ -9,10 +9,11 @@
 //! Work Items.
 
 use planner_business_contracts::dto::{
-    AuditEntryView, BoardCardView, BoardView, CallerContext, CommentView, FilterOptions, GanttRow,
-    GanttView, ProjectContext, ProjectSwitcher, ReadableProject, ReleaseOption, ResultPage,
-    SprintOption, TagOptions, WorkItemDetail, WorkItemRowView, WorkItemRowsView, WorkItemTree,
-    WorkItemView,
+    ActivityItem, ActivityNames, AssigneeOptions, AuditEntryView, BoardCardView, BoardView,
+    CallerContext, CommentView, FilterOptions, GanttRow, GanttView, ProjectContext,
+    ProjectSwitcher, ReadableProject, ReleaseOption, ResultPage, SprintOption, TagOptions,
+    WorkItemActivityView, WorkItemDetail, WorkItemPageView, WorkItemPanelView, WorkItemRowView,
+    WorkItemRowsView, WorkItemTree,
 };
 use planner_domain::entities::{Board, ProjectSettings, Tag, WorkItem};
 use planner_domain::enums::{AuditAction, ProjectAuditEntity, Role, WorkItemKind};
@@ -38,10 +39,11 @@ pub struct Volume {
     pub options: FilterOptions,
     /// 200 Work Items.
     pub wi_rows: WorkItemRowsView,
-    pub detail: WorkItemDetail,
-    pub children: ResultPage<WorkItemView>,
+    pub assignees: AssigneeOptions,
+    pub page: WorkItemPageView,
+    pub children: ResultPage<WorkItemRowView>,
     /// 100 comments.
-    pub comments: ResultPage<CommentView>,
+    pub activity: WorkItemActivityView,
     pub tags: TagOptions,
     /// 6 columns × 50 cards.
     pub board: BoardView,
@@ -173,21 +175,30 @@ impl Volume {
                 open: 700,
                 closed: 300,
             },
-            detail: WorkItemDetail {
-                item: work_item(1),
-                assignee: None,
-                tags: tags.clone(),
-                blocked_by: vec![wid(7)],
-                blocks: Vec::new(),
-                can_close: true,
-                can_reopen: false,
-                can_block: false,
+            assignees: AssigneeOptions {
+                members: (2..=6).map(|i| user(i, Some("Rui Costa"))).collect(),
             },
-            children: whole(
-                (2..=11)
-                    .map(|i| crate::common::view(work_item(i)))
-                    .collect(),
-            ),
+            page: WorkItemPageView {
+                blocked_by: vec![crate::common::row(work_item(7))],
+                ..crate::common::bare_page(WorkItemPanelView {
+                    detail: WorkItemDetail {
+                        item: work_item(1),
+                        assignee: None,
+                        tags: tags.clone(),
+                        blocked_by: vec![wid(7)],
+                        blocks: Vec::new(),
+                        can_close: true,
+                        can_reopen: false,
+                        can_block: false,
+                    },
+                    parent: None,
+                    sprint: None,
+                    release: None,
+                    open_blockers: 1,
+                    children: Some((3, 10)),
+                })
+            },
+            children: whole((2..=11).map(|i| crate::common::row(work_item(i))).collect()),
             settings: ProjectSettings {
                 desc: Some(
                     planner_domain::values::LongText::new(
@@ -197,25 +208,35 @@ impl Volume {
                 ),
             },
             tree: tree(),
-            comments: paged(
-                (1..=100_u32)
-                    .map(|i| CommentView {
-                        comment: comment(
-                            i,
-                            1,
-                            kinds[usize::try_from(i).expect("index") % kinds.len()].0,
-                            text,
-                            2 + i % 5,
-                            (i.is_multiple_of(4)).then(|| datetime(2026, 12, 1, 8, 0, 0)),
-                        ),
-                        author: user(2 + i % 5, (!i.is_multiple_of(7)).then_some("Rui Costa")),
-                        can_edit: i.is_multiple_of(5),
-                        can_delete: i.is_multiple_of(5),
-                    })
-                    .collect(),
-                1_000,
-                1,
-            ),
+            activity: WorkItemActivityView {
+                page: paged(
+                    (1..=100_u32)
+                        .map(|i| {
+                            ActivityItem::Comment(CommentView {
+                                comment: comment(
+                                    i,
+                                    1,
+                                    kinds[usize::try_from(i).expect("index") % kinds.len()].0,
+                                    text,
+                                    2 + i % 5,
+                                    (i.is_multiple_of(4)).then(|| datetime(2026, 12, 1, 8, 0, 0)),
+                                ),
+                                author: user(
+                                    2 + i % 5,
+                                    (!i.is_multiple_of(7)).then_some("Rui Costa"),
+                                ),
+                                can_edit: i.is_multiple_of(5),
+                                can_delete: i.is_multiple_of(5),
+                            })
+                        })
+                        .collect(),
+                    1_000,
+                    1,
+                ),
+                comments: 1_000,
+                changes: 0,
+                names: ActivityNames::default(),
+            },
             board: board_view(&board_entity, &tags, &card_page, true),
             tags: TagOptions { tags },
             gantt: gantt(),
@@ -371,12 +392,21 @@ macro_rules! for_each_page {
             &planner_web::templates::work_items::WorkItemDetailPage {
                 caller: &v.caller,
                 project: &v.project,
-                detail: &v.detail,
+                page: &v.page,
                 children: &v.children,
                 children_page: 1,
-                comments: &v.comments,
-                comments_page: 1,
-                tag_options: &v.tags,
+                activity: planner_web::templates::activity::Activity::new(
+                    &v.project.name,
+                    v.page.panel.detail.item.id,
+                    &v.activity,
+                    1,
+                    planner_web::templates::activity::ActivityAt::FIRST,
+                ),
+                choices: Some(planner_web::templates::work_items::PanelChoices {
+                    assignees: &v.assignees,
+                    options: &v.options,
+                    tags: &v.tags,
+                }),
             }
         );
         $visit!(

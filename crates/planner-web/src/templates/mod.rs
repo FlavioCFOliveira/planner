@@ -1,5 +1,6 @@
 //! askama templates and their view models (A4).
 
+pub mod activity;
 pub mod admin;
 pub mod audit;
 pub mod boards;

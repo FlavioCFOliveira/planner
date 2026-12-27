@@ -19,8 +19,8 @@ use harness::{
     photo_len_for_total, session_caller,
 };
 use planner_business_contracts::dto::{
-    LoginCallbackInput, LoginRedirect, LoginSession, NewTagInput, PageInput, PlanningItems,
-    PlanningTarget, ProjectSwitcher, TagPatch,
+    ActivityShow, LoginCallbackInput, LoginRedirect, LoginSession, NewTagInput, PageInput,
+    PlanningItems, PlanningTarget, ProjectSwitcher, TagPatch,
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorKind, FieldCode, FieldError};
 use planner_business_contracts::services::registry::IServices;
@@ -103,13 +103,19 @@ const GET_ROUTES: &[(&str, Shape, &str, bool)] = &[
     (
         "/projects/demo/workitems/10",
         Shape::Page,
-        "id=\"wi-summary\"",
+        "id=\"wi-page\"",
         false,
     ),
     (
-        "/projects/demo/workitems/10/edit",
+        "/projects/demo/workitems/10/links/new",
         Shape::Fragment,
-        "id=\"wi-title\"",
+        "id=\"links-search\"",
+        false,
+    ),
+    (
+        "/projects/demo/workitems/10/links/search?role=blocked_by&q=sign",
+        Shape::Fragment,
+        "form=\"links-form\"",
         false,
     ),
     (
@@ -394,9 +400,9 @@ async fn a_flag_set_false_hides_its_control() {
     // WorkItemDetail.can_close drives the close control.
     for can_close in [true, false] {
         let app = App::scripted();
-        let mut detail = common::World::new(common::Variant::Typical).detail;
-        detail.can_close = can_close;
-        app.services.work_items().get_work_item.push_ok(detail);
+        let mut page = common::World::new(common::Variant::Typical).page;
+        page.panel.detail.can_close = can_close;
+        app.services.work_items().work_item_page.push_ok(page);
         let response = app
             .send(Req::get("/projects/demo/workitems/10").session())
             .await;
@@ -559,10 +565,22 @@ async fn a_malformed_page_is_refused_before_any_operation() {
         uris.extend(bad("page").iter().map(|query| format!("{path}?{query}")));
         uris.push(format!("{path}?order=asc&order=desc"));
     }
-    for name in ["children_page", "comments_page"] {
+    for name in ["children_page", "activity_page"] {
         let item = "/projects/demo/workitems/10";
         uris.extend(bad(name).iter().map(|query| format!("{item}?{query}")));
     }
+    // FR-VIEW-083: no other choice and no other order, the defaults included.
+    uris.extend(
+        [
+            "activity=other",
+            "activity=all",
+            "activity=comments&activity=history",
+            "activity_order=desc",
+            "activity_order=newest",
+            "activity_order=asc&activity_order=asc",
+        ]
+        .map(|query| format!("/projects/demo/workitems/10?{query}")),
+    );
     uris.extend(
         bad("page")
             .iter()
@@ -687,65 +705,108 @@ async fn the_work_item_list_has_one_canonical_address_per_page() {
     }
 }
 
-/// Scripts the children and the comments of the item page to hold `children` and `comments`.
-fn item_lists(app: &App, children: u32, comments: u32) {
+/// Scripts the children and the activity of the item page to hold `children` and `activity`.
+fn item_lists(app: &App, children: u32, activity: u32) {
     let w = common::World::new(common::Variant::Typical);
-    app.services.work_items().list_work_items.push_ok(
-        planner_business_contracts::dto::WorkItemListView {
+    let items = app.services.work_items();
+    items
+        .list_work_item_rows
+        .push_ok(planner_business_contracts::dto::WorkItemRowsView {
             page: common::paged(w.children.items, children, 1),
             filter: planner_business_contracts::dto::AppliedFilter::default(),
-        },
-    );
-    app.services
-        .comments()
-        .list_comments
-        .push_ok(common::paged(w.comments.items, comments, 1));
+            open: children,
+            closed: 0,
+        });
+    items.work_item_activity.push_ok(activity_of(activity));
 }
 
-/// FR-PLT-030, FR-PLT-032: the item page shows a page of the children and one of the comments,
-/// chosen independently; one 303 corrects both.
+/// The typical activity, of `total` items in all.
+fn activity_of(total: u32) -> planner_business_contracts::dto::WorkItemActivityView {
+    let mut view = common::World::new(common::Variant::Typical).activity;
+    view.page.total = total;
+    view
+}
+
+/// What each read of the activity asked for: the choice, the order and the offset.
+fn activity_reads(app: &App) -> Vec<(ActivityShow, String, String)> {
+    app.services
+        .work_items()
+        .work_item_activity
+        .calls()
+        .iter()
+        .map(|call| {
+            let input = &call.3;
+            (
+                input.show,
+                input.page.order.clone().expect("an order"),
+                input.page.offset.clone().expect("an offset"),
+            )
+        })
+        .collect()
+}
+
+/// One read of [`activity_reads`].
+fn read(show: ActivityShow, order: &str, offset: &str) -> (ActivityShow, String, String) {
+    (show, order.to_owned(), offset.to_owned())
+}
+
+/// FR-PLT-030, FR-PLT-032, FR-VIEW-083: the item page shows a page of the children and one of the
+/// activity, chosen independently; one 303 corrects both and keeps the choice and the order.
 #[tokio::test]
-async fn fr_plt_030_the_item_page_pages_children_and_comments_independently() {
+async fn fr_plt_030_the_item_page_pages_children_and_activity_independently() {
     let item = "/projects/demo/workitems/10";
     let app = App::scripted();
     item_lists(&app, 120, 150);
-    let uri = format!("{item}?children_page=2&comments_page=3");
+    let uri =
+        format!("{item}?children_page=2&activity=comments&activity_order=asc&activity_page=3");
     let response = app.send(Req::get(&uri).session()).await;
     assert_html(&response, StatusCode::OK, &uri);
-    let page = |offset: &str| PageInput {
-        limit: Some("50".to_owned()),
-        offset: Some(offset.to_owned()),
-        order: None,
-    };
-    let children = &app.services.work_items().list_work_items.calls()[0].2;
-    assert_eq!(children.page, page("50"));
+    let children = &app.services.work_items().list_work_item_rows.calls()[0].2;
+    assert_eq!(
+        children.page,
+        PageInput {
+            limit: Some("50".to_owned()),
+            offset: Some("50".to_owned()),
+            order: None,
+        }
+    );
     assert_eq!(
         children.filter.pairs,
         [("parent".to_owned(), "10".to_owned())]
     );
     assert_eq!(
-        app.services.comments().list_comments.calls()[0].3,
-        page("100")
+        activity_reads(&app),
+        [read(ActivityShow::Comments, "asc", "100")]
     );
     let text = response.text();
     for address in [
-        format!("{item}?children_page=3&comments_page=3#children"),
-        format!("{item}?children_page=2&comments_page=2#comments"),
+        format!(
+            "{item}?children_page=3&activity=comments&activity_order=asc&activity_page=3#children"
+        ),
+        format!(
+            "{item}?children_page=2&activity=comments&activity_order=asc&activity_page=2#activity"
+        ),
     ] {
         assert!(text.contains(&attribute("href", &address)), "{address}");
     }
-    for (query, children, comments, location) in [
+    for (query, children, activity, location) in [
         (
-            "children_page=9&comments_page=9",
+            "children_page=9&activity_page=9",
             120,
             51,
-            "?children_page=3&comments_page=2",
+            "?children_page=3&activity_page=2",
         ),
-        ("children_page=9&comments_page=2", 0, 51, "?comments_page=2"),
-        ("children_page=2&comments_page=2", 1, 0, ""),
+        ("children_page=9&activity_page=2", 0, 51, "?activity_page=2"),
+        ("children_page=2&activity_page=2", 1, 0, ""),
+        (
+            "children_page=2&activity=history&activity_order=asc&activity_page=8",
+            120,
+            120,
+            "?children_page=2&activity=history&activity_order=asc&activity_page=3",
+        ),
     ] {
         let app = App::scripted();
-        item_lists(&app, children, comments);
+        item_lists(&app, children, activity);
         let response = app
             .send(Req::get(&format!("{item}?{query}")).session())
             .await;
@@ -756,6 +817,61 @@ async fn fr_plt_030_the_item_page_pages_children_and_comments_independently() {
             "{query}"
         );
     }
+}
+
+/// FR-VIEW-081 to FR-VIEW-083: what each address reads; without parameters, all the activity,
+/// newest first.
+#[tokio::test]
+async fn fr_view_083_the_address_of_the_activity() {
+    for (query, want) in [
+        ("", read(ActivityShow::All, "desc", "0")),
+        (
+            "activity=&activity_order=",
+            read(ActivityShow::All, "desc", "0"),
+        ),
+        (
+            "activity=comments",
+            read(ActivityShow::Comments, "desc", "0"),
+        ),
+        (
+            "activity=history&activity_order=asc",
+            read(ActivityShow::History, "asc", "0"),
+        ),
+        ("activity_page=2", read(ActivityShow::All, "desc", "50")),
+    ] {
+        let app = App::scripted();
+        let uri = format!("/projects/demo/workitems/10?{query}");
+        let response = app.send(Req::get(&uri).session()).await;
+        assert_html(&response, StatusCode::OK, &uri);
+        assert_eq!(activity_reads(&app), [want], "{query}");
+        // The item, with its links and dates, comes from one read.
+        assert_eq!(app.services.work_items().work_item_page.call_count(), 1);
+        assert_eq!(app.services.work_items().get_work_item.call_count(), 0);
+        assert_eq!(app.services.comments().list_comments.call_count(), 0);
+    }
+}
+
+/// FR-VIEW-072: a viewer gets the page without the reads of the choices.
+#[tokio::test]
+async fn fr_view_072_the_page_of_a_viewer() {
+    let app = App::scripted();
+    viewer(&app);
+    let response = app
+        .send(Req::get("/projects/demo/workitems/10").session())
+        .await;
+    assert_html(&response, StatusCode::OK, "viewer");
+    assert!(!response.text().contains("data-autosave"));
+    assert_eq!(app.services.views().tag_options.call_count(), 0);
+    // An unknown Work Item is the refusal of the read.
+    let app = App::scripted();
+    app.services
+        .work_items()
+        .work_item_page
+        .push_err(error(ErrorKind::NotFound, Code::NotFound));
+    let response = app
+        .send(Req::get("/projects/demo/workitems/10").session())
+        .await;
+    assert_eq!(response.status, StatusCode::NOT_FOUND);
 }
 
 /// The item pages of a Sprint and of a Release, with the subject of their Work Items.
@@ -847,7 +963,6 @@ async fn a_write_in_a_list_reloads_the_page_shown() {
         assert!(response.body.is_empty(), "{path}");
     }
     for (path, list) in [
-        ("/projects/demo/workitems/10", "/projects/demo/workitems"),
         ("/projects/demo/tags/2", "/projects/demo/tags"),
         ("/projects/demo/sprints/3", "/projects/demo/sprints"),
         ("/projects/demo/releases/1", "/projects/demo/releases"),
@@ -886,80 +1001,221 @@ fn comment_offsets(app: &App) -> Vec<String> {
         .collect()
 }
 
-/// web-api.md List pages, Writes: comments: a creation answers the section at the last page and
-/// a deletion the page shown, or the last one left, with the address of the item page, the page
-/// of its children kept.
+/// FR-VIEW-084 (web-api.md List pages, Writes: comments): a comment created on the item page
+/// answers the activity at the page that holds it, the first when the newest come first and the
+/// last when the oldest do, with the address that shows it, the page of the children kept.
 #[tokio::test]
-async fn a_comment_write_answers_the_section_and_the_address() {
+async fn a_comment_created_on_the_page_answers_the_activity_and_the_address() {
+    let item = "/projects/demo/workitems/10";
+    let create = |current: &str| {
+        Req::new(Method::POST, "/projects/demo/workitems/10/comments")
+            .web_write()
+            .header("hx-current-url", current)
+            .form("kind=note&text=T&place=page")
+    };
+    // (the query of the page, the reads, the address stated)
+    for (query, reads, address) in [
+        (
+            "?children_page=2&activity_page=2",
+            vec![read(ActivityShow::All, "desc", "0")],
+            "?children_page=2",
+        ),
+        (
+            "?children_page=2&activity=comments&activity_order=asc#activity",
+            vec![
+                read(ActivityShow::Comments, "asc", "0"),
+                read(ActivityShow::Comments, "asc", "50"),
+            ],
+            "?children_page=2&activity=comments&activity_order=asc&activity_page=2",
+        ),
+        // The history holds no comment.
+        (
+            "?activity=history",
+            vec![read(ActivityShow::All, "desc", "0")],
+            "",
+        ),
+        // A malformed parameter of the address is its default.
+        (
+            "?children_page=x&activity=other",
+            vec![read(ActivityShow::All, "desc", "0")],
+            "",
+        ),
+    ] {
+        let app = App::scripted();
+        for _ in 0..2 {
+            app.services
+                .work_items()
+                .work_item_activity
+                .push_ok(activity_of(51));
+        }
+        let response = app.send(create(&format!("{ORIGIN}{item}{query}"))).await;
+        assert_html(&response, StatusCode::OK, query);
+        assert_eq!(activity_reads(&app), reads, "{query}");
+        assert_eq!(
+            response.header("hx-replace-url"),
+            Some(format!("{item}{address}").as_str()),
+            "{query}"
+        );
+        let text = response.text();
+        assert!(text.trim_start().starts_with("<section"), "{text}");
+        assert!(text.contains("id=\"activity\""), "{text}");
+        assert!(text.contains(">51 records, 2 pages</p>"), "{text}");
+    }
+    // An address of another origin or page states nothing.
+    for current in [
+        "https://evil.example/projects/demo/workitems/10?children_page=2".to_owned(),
+        format!("{ORIGIN}/projects/demo/workitems/11?children_page=2&activity_order=asc"),
+    ] {
+        let app = App::scripted();
+        let response = app.send(create(&current)).await;
+        assert_eq!(
+            activity_reads(&app),
+            [read(ActivityShow::All, "desc", "0")],
+            "one page: one read"
+        );
+        assert_eq!(response.header("hx-replace-url"), Some(item), "{current}");
+    }
+}
+
+/// FR-VIEW-079 (web-api.md List pages, Writes: comments): a comment deleted on the item page
+/// answers the activity at the page shown, or at the last one left, in both orders.
+#[tokio::test]
+async fn a_comment_deleted_on_the_page_answers_the_page_shown() {
+    let item = "/projects/demo/workitems/10";
+    for (order, param) in [("desc", ""), ("asc", "activity_order=asc&")] {
+        for (total, offsets, address) in [
+            (120, &["50"][..], format!("{item}?{param}activity_page=2")),
+            (
+                50,
+                &["50", "0"],
+                format!("{item}?{param}")
+                    .trim_end_matches(['?', '&'])
+                    .to_owned(),
+            ),
+        ] {
+            let app = App::scripted();
+            for _ in 0..2 {
+                app.services
+                    .work_items()
+                    .work_item_activity
+                    .push_ok(activity_of(total));
+            }
+            let response = app
+                .send(
+                    Req::new(Method::DELETE, "/projects/demo/comments/1?place=page")
+                        .web_write()
+                        .header("x-csrf-token", CSRF)
+                        .header(
+                            "hx-current-url",
+                            &format!("{ORIGIN}{item}?{param}activity_page=2"),
+                        ),
+                )
+                .await;
+            let what = format!("{order} of {total}");
+            assert_html(&response, StatusCode::OK, &what);
+            assert_eq!(
+                activity_reads(&app),
+                offsets
+                    .iter()
+                    .map(|offset| read(ActivityShow::All, order, offset))
+                    .collect::<Vec<_>>(),
+                "{what}"
+            );
+            assert_eq!(
+                response.header("hx-replace-url"),
+                Some(address.as_str()),
+                "{what}"
+            );
+            assert_eq!(app.services.comments().delete_comment.call_count(), 1);
+        }
+    }
+}
+
+/// FR-VIEW-084, FR-VIEW-087: a comment read, saved or edited on the item page keeps its place: its
+/// controls carry `place=page`, its date-time the address of the page shown.
+#[tokio::test]
+async fn a_comment_of_the_page_keeps_its_place() {
+    let item = "/projects/demo/workitems/10";
+    let place = "/projects/demo/comments/1";
+    let current = format!("{ORIGIN}{item}?activity_order=asc&activity_page=2");
+    for request in [
+        Req::get(&format!("{place}?place=page")).session().htmx(),
+        Req::new(Method::PATCH, &format!("{place}?place=page"))
+            .web_write()
+            .form("text=T"),
+    ] {
+        let app = App::scripted();
+        let response = app.send(request.header("hx-current-url", &current)).await;
+        assert_html(&response, StatusCode::OK, "comment");
+        let text = response.text();
+        for (name, address) in [
+            ("hx-get", format!("{place}/edit?place=page")),
+            ("hx-delete", format!("{place}?place=page")),
+            (
+                "href",
+                format!("{item}?activity_order=asc&activity_page=2#comment-1"),
+            ),
+        ] {
+            assert!(
+                text.contains(&attribute(name, &address)),
+                "{address}: {text}"
+            );
+        }
+        assert!(text.contains("wi-activity-comment"), "{text}");
+        // The photo of the author, which the comment does not state (FR-IDN-006).
+        assert_eq!(app.services.identity().user_card.call_count(), 1);
+    }
+    let app = App::scripted();
+    let edit = app
+        .send(
+            Req::get(&format!("{place}/edit?place=page"))
+                .session()
+                .htmx()
+                .header("hx-current-url", &current),
+        )
+        .await;
+    assert!(
+        edit.text()
+            .contains(&attribute("hx-patch", &format!("{place}?place=page"))),
+        "{}",
+        edit.text()
+    );
+}
+
+/// web-api.md List pages, Writes: comments, Drawer: a creation in the drawer answers its comments
+/// at the last page and a deletion the page shown, or the last one left, with links that swap the
+/// section and no address.
+#[tokio::test]
+async fn a_comment_write_in_the_drawer_answers_its_comments() {
     let item = "/projects/demo/workitems/10";
     let comments = |total| {
         let w = common::World::new(common::Variant::Typical);
         common::paged(w.comments.items, total, 1)
     };
-    let create = |current: &str, form: &str| {
-        Req::new(Method::POST, "/projects/demo/workitems/10/comments")
-            .web_write()
-            .header("hx-current-url", current)
-            .form(form)
-    };
-    // The 51st comment: found on page 2.
     let app = App::scripted();
     app.services.comments().list_comments.push_ok(comments(51));
     app.services.comments().list_comments.push_ok(comments(51));
     let response = app
-        .send(create(
-            &format!("{ORIGIN}{item}?children_page=2&comments_page=1#comments"),
-            "kind=note&text=T",
-        ))
-        .await;
-    assert_html(&response, StatusCode::OK, "51st comment");
-    assert_eq!(comment_offsets(&app), ["0", "50"]);
-    assert_eq!(
-        response.header("hx-replace-url"),
-        Some("/projects/demo/workitems/10?children_page=2&comments_page=2")
-    );
-    let text = response.text();
-    assert!(text.contains("id=\"comments\""), "{text}");
-    assert!(text.contains(">51 records, 2 pages</p>"), "{text}");
-    assert!(
-        text.contains(&attribute(
-            "href",
-            &format!("{item}?children_page=2#comments")
-        )),
-        "{text}"
-    );
-    assert!(!text.contains("hx-target=\"#comments\" hx-swap=\"outerHTML\" aria-label"));
-    // An address of another origin or page states no page of the children.
-    for current in [
-        "https://evil.example/projects/demo/workitems/10?children_page=2".to_owned(),
-        format!("{ORIGIN}/projects/demo/workitems/11?children_page=2"),
-        format!("{ORIGIN}{item}?children_page=x"),
-    ] {
-        let app = App::scripted();
-        app.services.comments().list_comments.push_ok(comments(1));
-        let response = app.send(create(&current, "kind=note&text=T")).await;
-        assert_eq!(comment_offsets(&app), ["0"], "one page: one read");
-        assert_eq!(response.header("hx-replace-url"), Some(item), "{current}");
-    }
-    // From the drawer: links that swap the section, no address.
-    let app = App::scripted();
-    app.services.comments().list_comments.push_ok(comments(51));
-    app.services.comments().list_comments.push_ok(comments(51));
-    let response = app
-        .send(create(
-            &format!("{ORIGIN}/projects/demo/boards/1"),
-            "kind=note&text=T&drawer=1",
-        ))
+        .send(
+            Req::new(Method::POST, "/projects/demo/workitems/10/comments")
+                .web_write()
+                .header(
+                    "hx-current-url",
+                    &format!("{ORIGIN}/projects/demo/boards/1"),
+                )
+                .form("kind=note&text=T&drawer=1"),
+        )
         .await;
     assert_html(&response, StatusCode::OK, "drawer");
+    assert_eq!(comment_offsets(&app), ["0", "50"]);
     assert_eq!(response.header("hx-replace-url"), None);
+    let text = response.text();
+    assert!(text.contains("id=\"comments\""), "{text}");
     assert!(
-        response
-            .text()
-            .contains(&attribute("hx-get", &format!("{item}/comments?page=2"))),
-        "{}",
-        response.text()
+        text.contains(&attribute("hx-get", &format!("{item}/comments?page=2"))),
+        "{text}"
     );
+    assert_eq!(app.services.work_items().work_item_activity.call_count(), 0);
     // The only comment of page 2 deleted: page 1.
     let delete = |query: &str| {
         Req::new(
@@ -968,24 +1224,18 @@ async fn a_comment_write_answers_the_section_and_the_address() {
         )
         .web_write()
         .header("x-csrf-token", CSRF)
-        .header("hx-current-url", &format!("{ORIGIN}{item}?comments_page=2"))
     };
-    for (query, address) in [("page=2", Some(item)), ("page=2&drawer=1", None)] {
-        let app = App::scripted();
-        app.services.comments().list_comments.push_ok(comments(50));
-        app.services.comments().list_comments.push_ok(comments(50));
-        let response = app.send(delete(query)).await;
-        assert_html(&response, StatusCode::OK, query);
-        assert_eq!(comment_offsets(&app), ["50", "0"], "{query}");
-        assert_eq!(response.header("hx-replace-url"), address, "{query}");
-        assert!(
-            response.text().contains(">50 records, 1 page</p>"),
-            "{query}"
-        );
-    }
+    let app = App::scripted();
+    app.services.comments().list_comments.push_ok(comments(50));
+    app.services.comments().list_comments.push_ok(comments(50));
+    let response = app.send(delete("page=2&drawer=1")).await;
+    assert_html(&response, StatusCode::OK, "delete");
+    assert_eq!(comment_offsets(&app), ["50", "0"]);
+    assert_eq!(response.header("hx-replace-url"), None);
+    assert!(response.text().contains(">50 records, 1 page</p>"));
     // A malformed page deletes nothing.
     let app = App::scripted();
-    let response = app.send(delete("page=0")).await;
+    let response = app.send(delete("page=0&drawer=1")).await;
     assert_eq!(response.status, StatusCode::BAD_REQUEST);
     assert_no_operation(&app.services, "page=0");
 }
@@ -1256,17 +1506,17 @@ fn write_routes() -> Vec<Write> {
         w(
             Method::PATCH,
             "/projects/demo/workitems/10",
-            "title=T&sprint=",
-            Fragment("id=\"wi-summary\""),
+            "title=T&sprint=&section=main&place=page",
+            Fragment("id=\"wi-panel-main\""),
             |s, e| {
                 s.work_items().update_work_item.push_err(e);
             },
         ),
         w(
             Method::DELETE,
-            "/projects/demo/workitems/10",
+            "/projects/demo/workitems/10?place=page",
             "",
-            Refresh,
+            Redirect("/projects/demo/workitems?state=open&order=desc"),
             |s, e| {
                 s.work_items().delete_work_item.push_err(e);
             },
@@ -1274,8 +1524,8 @@ fn write_routes() -> Vec<Write> {
         w(
             Method::POST,
             "/projects/demo/workitems/10/close",
-            "",
-            Fragment("id=\"wi-summary\""),
+            "place=page",
+            Fragment("id=\"wi-panel-main\""),
             |s, e| {
                 s.work_items().close_work_item.push_err(e);
             },
@@ -1283,8 +1533,8 @@ fn write_routes() -> Vec<Write> {
         w(
             Method::POST,
             "/projects/demo/workitems/10/reopen",
-            "",
-            Fragment("id=\"wi-summary\""),
+            "place=page",
+            Fragment("id=\"wi-panel-main\""),
             |s, e| {
                 s.work_items().reopen_work_item.push_err(e);
             },
@@ -1312,7 +1562,7 @@ fn write_routes() -> Vec<Write> {
             Method::PUT,
             "/projects/demo/workitems/12/blocks/10",
             "shown=10",
-            Fragment("class=\"card mb-3 wi-blocks\""),
+            Fragment("id=\"links\""),
             |s, e| {
                 s.work_items().add_blocking.push_err(e);
             },
@@ -1321,7 +1571,7 @@ fn write_routes() -> Vec<Write> {
             Method::DELETE,
             "/projects/demo/workitems/12/blocks/10?shown=10",
             "",
-            Fragment("class=\"card mb-3 wi-blocks\""),
+            Fragment("id=\"links\""),
             |s, e| {
                 s.work_items().remove_blocking.push_err(e);
             },
@@ -1329,8 +1579,8 @@ fn write_routes() -> Vec<Write> {
         w(
             Method::POST,
             "/projects/demo/workitems/10/comments",
-            "kind=decision&text=T",
-            Fragment("Use the authorization code flow."),
+            "kind=decision&text=T&place=page",
+            Fragment("id=\"activity\""),
             |s, e| {
                 s.comments().create_comment.push_err(e);
             },
@@ -2230,7 +2480,7 @@ async fn blocking_link_answers_the_links_of_the_work_item_shown() {
         };
         assert_eq!(link_calls.len(), 1, "{what}");
         assert_eq!((link_calls[0].2, link_calls[0].3), (12, 10), "{what}");
-        let reads: Vec<u32> = wi.get_work_item.calls().iter().map(|c| c.2).collect();
+        let reads: Vec<u32> = wi.work_item_page.calls().iter().map(|c| c.2).collect();
         assert_eq!(
             reads,
             vec![*shown],
@@ -3451,8 +3701,8 @@ const NOT_PAGE_ROUTES: &[&str] = &[
     "/projects/{p}/edit",
     "/projects/{p}/user-search",
     "/projects/{p}/workitems/new",
-    "/projects/{p}/workitems/{id}/edit",
-    "/projects/{p}/workitems/{id}/assign",
+    "/projects/{p}/workitems/{id}/links/new",
+    "/projects/{p}/workitems/{id}/links/search",
     "/projects/{p}/workitems/{id}/comments",
     "/projects/{p}/workitems/{id}/comments/new",
     "/projects/{p}/comments/{id}",
@@ -4432,47 +4682,15 @@ async fn fr_wi_030_the_ineligible_refusal_shows_next_to_the_assignee_select() {
     }
 }
 
-/// FR-WI-028, FR-WI-029: the assignee form route renders the fragment from the Work Item and
-/// the assignable members, with the level of the `PATCH` (a write context).
+/// FR-VIEW-073: the forms of eight fields and of the assignee are gone.
 #[tokio::test]
-async fn fr_wi_028_029_the_assign_route_renders_the_assignee_form() {
-    let app = App::scripted();
-    let response = app
-        .send(
-            Req::get("/projects/demo/workitems/10/assign")
-                .session()
-                .htmx(),
-        )
-        .await;
-    assert_html(&response, StatusCode::OK, "assign form");
-    let text = response.text();
-    assert!(text.contains("id=\"wi-assign-assignee\""), "{text}");
-    assert!(
-        text.contains("hx-patch=\"/projects/demo/workitems/10\""),
-        "{text}"
-    );
-    assert_eq!(app.services.views().assignee_options.calls().len(), 1);
-    assert_eq!(app.services.projects().write_context.calls().len(), 1);
-    // A refused write context (a viewer) is a 403 without the form.
-    let app = App::scripted();
-    app.services
-        .projects()
-        .write_context
-        .push_err(error(ErrorKind::Forbidden, Code::Forbidden).with_requirement("FR-ACC-024"));
-    let response = app
-        .send(
-            Req::get("/projects/demo/workitems/10/assign")
-                .session()
-                .htmx(),
-        )
-        .await;
-    assert_eq!(
-        response.status,
-        StatusCode::FORBIDDEN,
-        "{}",
-        response.text()
-    );
-    assert!(!response.text().contains("wi-assign-assignee"));
+async fn fr_view_073_the_former_forms_have_no_route() {
+    for form in ["edit", "assign"] {
+        let app = App::scripted();
+        let uri = format!("/projects/demo/workitems/10/{form}");
+        let response = app.send(Req::get(&uri).session().htmx()).await;
+        assert_eq!(response.status, StatusCode::NOT_FOUND, "{uri}");
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -5087,7 +5305,10 @@ async fn fr_kbn_044_the_drawer_panel_and_its_card_updates() {
         [("search".to_owned(), "#10".to_owned())]
     );
     for (current, form) in [
-        (format!("{ORIGIN}/projects/demo/boards/1"), "title=T"),
+        (
+            format!("{ORIGIN}/projects/demo/boards/1"),
+            "title=T&place=page",
+        ),
         (
             format!("{ORIGIN}/projects/demo/workitems/10"),
             "title=T&drawer=1",
@@ -5269,7 +5490,6 @@ async fn fr_kbn_076_077_a_save_changes_its_field_only() {
         );
         let text = response.text();
         assert!(text.contains(CARD_OOB), "{field}: {text}");
-        assert!(!text.contains("wi-summary"), "{field}: {text}");
         match section {
             Some(section) => assert!(
                 text.contains(&format!("id=\"wi-panel-{section}\""))
@@ -5322,7 +5542,6 @@ async fn fr_kbn_076_079_the_other_writes_of_the_drawer() {
             "{text}"
         );
         assert!(text.contains(CARD_OOB), "{text}");
-        assert!(!text.contains("wi-tags"), "{text}");
         assert_eq!(app.services.views().tag_options.call_count(), 0);
     }
     for action in ["close", "reopen"] {
@@ -5863,7 +6082,7 @@ async fn fr_view_060_a_write_from_the_list_updates_the_row() {
 async fn fr_view_060_no_row_from_elsewhere() {
     let list = format!("{ORIGIN}{NAV_LIST}");
     for (current, form) in [
-        (list.clone(), "title=T"),
+        (list.clone(), "title=T&place=page"),
         (
             format!("{ORIGIN}/projects/demo/workitems/10"),
             "title=T&drawer=1",
@@ -5917,4 +6136,352 @@ async fn fr_view_060_a_deletion_from_the_drawer_does_not_reload_the_list() {
     assert_eq!(response.header("hx-refresh"), None);
     assert!(response.body.is_empty());
     assert_eq!(app.services.work_items().delete_work_item.call_count(), 1);
+}
+
+// ---------------------------------------------------------------------------------------------
+// The Work Item page (FR-VIEW-065 to FR-VIEW-088)
+// ---------------------------------------------------------------------------------------------
+
+/// A write from the page of Work Item 10.
+fn page_write(method: Method, path: &str) -> Req {
+    write_from(
+        method,
+        path,
+        &format!("{ORIGIN}/projects/demo/workitems/10"),
+    )
+}
+
+/// FR-VIEW-073, FR-VIEW-075: a save on the item page answers the section named, with the markup of
+/// the page, or nothing for a value saved on the choice; no card, no row and no link out of band.
+#[tokio::test]
+async fn fr_view_073_the_writes_of_the_page() {
+    for section in ["main", "planend", "planstart", "starteddt", "parent"] {
+        let app = App::scripted();
+        let field = match section {
+            "main" => "title=T",
+            "parent" => "parent=2",
+            "starteddt" => "starteddt=&starteddt_stored=",
+            _ => "planend=2026-12-31",
+        };
+        let response = app
+            .send(
+                page_write(Method::PATCH, "").form(format!("{field}&place=page&section={section}")),
+            )
+            .await;
+        assert_html(&response, StatusCode::OK, section);
+        let text = response.text();
+        assert!(
+            text.contains(&format!("id=\"wi-panel-{section}\"")),
+            "{section}: {text}"
+        );
+        assert!(!text.contains("hx-swap-oob"), "{section}: {text}");
+        assert!(!text.contains("wi-panel-section"), "{section}: {text}");
+        assert_eq!(app.services.work_items().work_item_page.call_count(), 1);
+        assert_eq!(app.services.work_items().work_item_panel.call_count(), 0);
+    }
+    let app = App::scripted();
+    let response = app
+        .send(page_write(Method::PATCH, "").form("assignee=3&place=page"))
+        .await;
+    assert_eq!(response.status, StatusCode::OK);
+    assert_eq!(response.text(), "");
+    for action in ["close", "reopen"] {
+        let app = App::scripted();
+        let response = app
+            .send(page_write(Method::POST, &format!("/{action}")).form("place=page"))
+            .await;
+        assert_html(&response, StatusCode::OK, action);
+        let text = response.text();
+        assert!(text.contains("wi-page-desc"), "{action}: {text}");
+        assert!(!text.contains("hx-swap-oob"), "{action}: {text}");
+    }
+    for method in [Method::PUT, Method::DELETE] {
+        let app = App::scripted();
+        let mut request = page_write(method.clone(), "/tags/1?place=page");
+        if method == Method::PUT {
+            request = request.form("");
+        }
+        let response = app.send(request).await;
+        assert_html(&response, StatusCode::OK, method.as_str());
+        let text = response.text();
+        assert!(
+            text.trim_start()
+                .starts_with(r#"<span data-panel-tag="1">"#),
+            "{text}"
+        );
+        assert!(!text.contains("hx-swap-oob"), "{text}");
+    }
+    // FR-VIEW-068: after a deletion, the list as the navigation opens it.
+    let app = App::scripted();
+    let response = app.send(page_write(Method::DELETE, "?place=page")).await;
+    assert_eq!(response.status, StatusCode::OK);
+    assert_eq!(
+        response.header("hx-redirect"),
+        Some("/projects/demo/workitems?state=open&order=desc")
+    );
+}
+
+/// FR-VIEW-073: each section is read with the markup of the page.
+#[tokio::test]
+async fn fr_view_073_each_section_of_the_page() {
+    let path = "/projects/demo/workitems/10/panel";
+    for (section, mark) in [
+        ("main", "wi-page-desc"),
+        ("assignee", "wi-panel-control"),
+        ("release", "data-item-link"),
+        ("planend", "aria-label=\"Edit Planned end\""),
+        ("tags", "aria-label=\"Edit tags\""),
+    ] {
+        for (query, shown) in [("?place=page", true), ("", false)] {
+            let app = App::scripted();
+            let uri = format!("{path}/{section}{query}");
+            let response = app.send(Req::get(&uri).session().htmx()).await;
+            assert_html(&response, StatusCode::OK, &uri);
+            assert_eq!(response.text().contains(mark), shown, "{uri}");
+        }
+    }
+    let app = App::scripted();
+    let response = app
+        .send(
+            Req::get(&format!("{path}/main?edit=1&place=page"))
+                .session()
+                .htmx(),
+        )
+        .await;
+    let text = response.text();
+    assert!(
+        text.contains(r#"<input type="hidden" name="place" value="page">"#),
+        "{text}"
+    );
+    assert!(!text.contains("name=\"drawer\""), "{text}");
+}
+
+/// FR-VIEW-076, FR-VIEW-063: the create dialog opened from an item page has the parent filled in
+/// and only the kinds it admits; a parent that admits none, is unknown or is no number is refused.
+#[tokio::test]
+async fn fr_view_076_the_dialog_of_a_new_child() {
+    let new = "/projects/demo/workitems/new";
+    let app = App::scripted();
+    let response = app
+        .send(Req::get(&format!("{new}?parent=10")).session().htmx())
+        .await;
+    assert_html(&response, StatusCode::OK, "a feature");
+    let text = response.text();
+    assert!(text.contains("name=\"parent\" inputmode=\"numeric\" value=\"10\""));
+    assert!(text.contains("<option value=\"userstory\">"));
+    assert!(!text.contains("<option value=\"task\">"), "{text}");
+    assert_eq!(app.services.work_items().get_work_item.calls()[0].2, 10);
+
+    let app = App::scripted();
+    let mut detail = common::World::new(common::Variant::Typical).detail;
+    detail.item = common::Wi::minimal(10, "A task").build();
+    app.services.work_items().get_work_item.push_ok(detail);
+    let response = app
+        .send(Req::get(&format!("{new}?parent=10")).session().htmx())
+        .await;
+    assert_eq!(response.status, StatusCode::BAD_REQUEST);
+    assert!(response.text().contains("INVALID_REQUEST"));
+    let app = App::scripted();
+    app.services
+        .work_items()
+        .get_work_item
+        .push_err(error(ErrorKind::NotFound, Code::NotFound));
+    let response = app
+        .send(Req::get(&format!("{new}?parent=999")).session().htmx())
+        .await;
+    assert_eq!(response.status, StatusCode::NOT_FOUND);
+    for bad in ["parent=x", "parent=1&parent=2"] {
+        let app = App::scripted();
+        let response = app
+            .send(Req::get(&format!("{new}?{bad}")).session().htmx())
+            .await;
+        assert_eq!(response.status, StatusCode::BAD_REQUEST, "{bad}");
+        assert_no_operation(&app.services, bad);
+    }
+}
+
+/// The rows of Issues `ids`, as one page of a list of `total`.
+fn issues(
+    ids: std::ops::RangeInclusive<u32>,
+    total: u32,
+) -> planner_business_contracts::dto::WorkItemRowsView {
+    let rows = ids
+        .map(|id| common::issue_row(id, &format!("Issue {id}"), true))
+        .collect();
+    planner_business_contracts::dto::WorkItemRowsView {
+        page: common::paged(rows, total, 1),
+        filter: planner_business_contracts::dto::AppliedFilter::default(),
+        open: total,
+        closed: 0,
+    }
+}
+
+/// The ids offered by the search of a blocking link.
+fn offered(html: &str) -> Vec<u32> {
+    html.split("name=\"wiid\" value=\"")
+        .skip(1)
+        .map(|rest| {
+            rest.split('"')
+                .next()
+                .expect("a closing quote")
+                .parse()
+                .expect("an id")
+        })
+        .collect()
+}
+
+/// FR-VIEW-078, FR-VIEW-041: the search passes the text, by title or `#<id>`, as the list reads it,
+/// with `kind=issue` for what blocks the Work Item; it leaves out the Work Item itself and those
+/// already linked, and shows the first 20.
+#[tokio::test]
+async fn fr_view_078_the_search_of_a_blocking_link() {
+    let search = "/projects/demo/workitems/10/links/search";
+    let pair = |name: &str, value: &str| (name.to_owned(), value.to_owned());
+    // Work Item 10 is blocked by 12.
+    let app = App::scripted();
+    app.services
+        .work_items()
+        .list_work_item_rows
+        .push_ok(issues(10..=14, 5));
+    let response = app
+        .send(
+            Req::get(&format!("{search}?role=blocked_by&q=%20issue%20"))
+                .session()
+                .htmx(),
+        )
+        .await;
+    assert_html(&response, StatusCode::OK, "title");
+    assert_eq!(offered(response.text()), [11, 13, 14]);
+    assert!(!response.text().contains("More match"));
+    let calls = app.services.work_items().list_work_item_rows.calls();
+    assert_eq!(
+        calls[0].2.filter.pairs,
+        [pair("search", "issue"), pair("kind", "issue")]
+    );
+    assert_eq!(app.services.projects().write_context.call_count(), 1);
+    // By id; an Issue, blocking, may name any kind.
+    let app = App::scripted();
+    let mut detail = common::World::new(common::Variant::Typical).detail;
+    detail.can_block = true;
+    detail.blocks = vec![common::wid(54)];
+    app.services.work_items().get_work_item.push_ok(detail);
+    app.services
+        .work_items()
+        .list_work_item_rows
+        .push_ok(issues(54..=54, 1));
+    let response = app
+        .send(
+            Req::get(&format!("{search}?role=blocks&q=%2354"))
+                .session()
+                .htmx(),
+        )
+        .await;
+    assert_html(&response, StatusCode::OK, "id");
+    assert!(
+        response.text().contains("No Work Item found"),
+        "already linked: {}",
+        response.text()
+    );
+    let calls = app.services.work_items().list_work_item_rows.calls();
+    assert_eq!(calls[0].2.filter.pairs, [pair("search", "#54")]);
+    // The first 20 of 21 others; exactly 20 is whole.
+    for (last, more) in [(121, true), (120, false)] {
+        let app = App::scripted();
+        app.services
+            .work_items()
+            .list_work_item_rows
+            .push_ok(issues(101..=last, last - 100));
+        let response = app
+            .send(
+                Req::get(&format!("{search}?role=blocked_by&q=i"))
+                    .session()
+                    .htmx(),
+            )
+            .await;
+        assert_eq!(offered(response.text()), (101..=120).collect::<Vec<_>>());
+        assert_eq!(response.text().contains("More match"), more, "{last}");
+    }
+    // A page of the list holding too few that are not linked is followed by the next.
+    let app = App::scripted();
+    let mut detail = common::World::new(common::Variant::Typical).detail;
+    detail.blocked_by = (101..=150).map(common::wid).collect();
+    app.services.work_items().get_work_item.push_ok(detail);
+    app.services
+        .work_items()
+        .list_work_item_rows
+        .push_ok(issues(101..=150, 51));
+    app.services
+        .work_items()
+        .list_work_item_rows
+        .push_ok(issues(151..=151, 51));
+    let response = app
+        .send(
+            Req::get(&format!("{search}?role=blocked_by&q=i"))
+                .session()
+                .htmx(),
+        )
+        .await;
+    assert_eq!(offered(response.text()), [151]);
+    // Without a text there is nothing to show.
+    let app = App::scripted();
+    let response = app
+        .send(
+            Req::get(&format!("{search}?role=blocked_by&q=%20"))
+                .session()
+                .htmx(),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::OK);
+    assert_eq!(response.text(), "");
+    assert_eq!(
+        app.services.work_items().list_work_item_rows.call_count(),
+        0
+    );
+}
+
+/// FR-VIEW-078, FR-WI-009: the search refuses a role that is missing, unknown, or `blocks` on a
+/// Work Item that is no Issue; the form and the search have the level of the write.
+#[tokio::test]
+async fn fr_view_078_the_refusals_of_the_search() {
+    let links = "/projects/demo/workitems/10/links";
+    for query in ["q=a", "q=a&role=parent", "q=a&role=blocks&role=blocks"] {
+        let app = App::scripted();
+        let response = app
+            .send(
+                Req::get(&format!("{links}/search?{query}"))
+                    .session()
+                    .htmx(),
+            )
+            .await;
+        assert_eq!(response.status, StatusCode::BAD_REQUEST, "{query}");
+        assert!(response.text().contains("INVALID_REQUEST"), "{query}");
+        assert_no_operation(&app.services, query);
+    }
+    // Work Item 10 is a feature.
+    let app = App::scripted();
+    let response = app
+        .send(
+            Req::get(&format!("{links}/search?q=a&role=blocks"))
+                .session()
+                .htmx(),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        app.services.work_items().list_work_item_rows.call_count(),
+        0
+    );
+    for uri in [
+        format!("{links}/new"),
+        format!("{links}/search?q=a&role=blocked_by"),
+    ] {
+        let app = App::scripted();
+        app.services
+            .projects()
+            .write_context
+            .push_err(error(ErrorKind::Forbidden, Code::Forbidden).with_requirement("FR-ACC-024"));
+        let response = app.send(Req::get(&uri).session().htmx()).await;
+        assert_eq!(response.status, StatusCode::FORBIDDEN, "{uri}");
+        assert_eq!(app.services.work_items().get_work_item.call_count(), 0);
+    }
 }

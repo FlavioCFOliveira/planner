@@ -1,24 +1,38 @@
 {%- import "macros.html" as m -%}
 {#- The section `main` of the drawer (FR-KBN-073, items 3 to 6): title, state with its controls,
     notice of blocking and description; with `edit`, the one form of the title and the
-    description, which keeps the state and the notice (FR-KBN-077). -#}
+    description, which keeps the state and the notice (FR-KBN-077). On the item page, whose header
+    holds the rest, it is the card of the description, or of the same form (FR-VIEW-073). -#}
 {%- let item = view.detail.item %}
 {%- let w = item.id.get() %}
-{%- let url = crate::templates::work_items::ItemUrl { project: project.name.as_str(), wiid: item.id.get(), children_page: 1, comments_page: 1 } %}
+{%- let url = crate::templates::work_items::ItemUrl::new(project.name.as_str(), item.id.get()) %}
 {%- if edit %}
-<form novalidate class="wi-panel-section" id="wi-panel-main" data-panel-section="main" data-restore data-changed-only data-draft="{{ project.name.as_str() }}.{{ w }}.main" hx-patch="{{ url }}" hx-target="this" hx-swap="outerHTML">
+<form novalidate class="{% if place.is_page() %}card wi-page-desc{% else %}wi-panel-section{% endif %}" id="wi-panel-main" data-panel-section="main" data-restore data-changed-only data-draft="{{ project.name.as_str() }}.{{ w }}.main" hx-patch="{{ url }}" hx-target="this" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-<input type="hidden" name="drawer" value="1">
+<input type="hidden" name="{% if place.is_page() %}place{% else %}drawer{% endif %}" value="{% if place.is_page() %}page{% else %}1{% endif %}">
 <input type="hidden" name="section" value="main">
+{%- if place.is_page() %}
+<div class="card-header">
+<h2 class="card-title">Title and description</h2>
+</div>
+<div class="card-body">
+{%- endif +%}
 <div class="alert alert-info" data-draft-note hidden><div>Unsaved draft<span data-draft-changed hidden>. The stored text has changed since you began to edit it.</span></div></div>
 <div class="mb-3">
 <label class="form-label" for="wi-panel-edit-title">Title</label>
 <input type="text" class="form-control" id="wi-panel-edit-title" name="title" required value="{{ item.title.as_str() }}" data-edit-focus>
 </div>
+{%- else if place.is_page() %}
+<section class="card wi-page-desc" id="wi-panel-main" data-panel-section="main">
+<div class="card-header">
+<h2 class="card-title">Description</h2>
+</div>
+<div class="card-body">
 {%- else %}
 <section class="wi-panel-section" id="wi-panel-main" data-panel-section="main">
 <h3 id="wi-panel-name">{{ item.title.as_str() }}</h3>
 {%- endif %}
+{%- if !place.is_page() %}
 <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
 {%- if item.closeddt().is_some() %}
 <span class="badge bg-secondary-lt">Closed</span>
@@ -49,21 +63,28 @@
 <div><a class="alert-link" href="{{ url }}">Blocked by {{+ view.open_blockers +}} open Issue{% if view.open_blockers != 1 %}s{% endif %}</a></div>
 </div>
 {%- endif %}
+{%- endif %}
 {%- if edit %}
 <div class="mb-3">
 <label class="form-label" for="wi-panel-edit-desc">Description</label>
-<textarea class="form-control" id="wi-panel-edit-desc" name="desc" rows="8">{{ item.desc.as_str() }}</textarea>
+<textarea class="form-control" id="wi-panel-edit-desc" name="desc" rows="{% if place.is_page() %}12{% else %}8{% endif %}">{{ item.desc.as_str() }}</textarea>
 </div>
 <div class="btn-list justify-content-end">
 <button type="button" class="btn" data-cancel="restore">Cancel</button>
 <button type="submit" class="btn btn-primary">Save</button>
 </div>
+{%- if place.is_page() %}
+</div>
+{%- endif +%}
 </form>
 {%- else %}
 {%- if item.desc.as_str().is_empty() %}
 <div class="text-secondary"><span class="visually-hidden">Description: </span>None</div>
 {%- else %}
 <div class="desc">{{ item.desc.as_str() }}</div>
+{%- endif %}
+{%- if place.is_page() %}
+</div>
 {%- endif %}
 </section>
 {%- endif %}

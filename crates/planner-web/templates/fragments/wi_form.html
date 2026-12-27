@@ -1,14 +1,9 @@
 {%- import "macros.html" as m -%}
 {%- let ids = "wi" %}
-{%- if let Some(wi) = item %}
-<form novalidate class="card mb-3 wi-summary wi-form" data-restore hx-patch="/projects/{{ project.name.as_str() }}/workitems/{{ wi.id.get() }}" hx-target="this" hx-swap="outerHTML">
-<div class="card-header">
-<h2 class="card-title">Edit #{{ wi.id.get() +}} {{+ wi.kind().as_db_str() }}</h2>
-</div>
-<div class="card-body">
-{%- else %}
 {#- The create form is a dialog, loaded into a `[data-dialog-slot]` and shown by `planner.js`
-    (FR-VIEW-063, FR-KBN-066, FR-KBN-067), as `column_item_new.html`. -#}
+    (FR-VIEW-063, FR-KBN-066, FR-KBN-067), as `column_item_new.html`. From an item page, the parent
+    is filled in, only the kinds it admits are offered and the title takes the focus
+    (FR-VIEW-076). -#}
 <div class="modal modal-blur fade" id="wi-dialog" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="wi-dialog-title" aria-hidden="true" data-bs-backdrop="static">
 <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
 <form novalidate class="modal-content" data-dialog-step="form" hx-post="/projects/{{ project.name.as_str() }}/workitems" hx-swap="none">
@@ -18,28 +13,28 @@
 </div>
 <div class="modal-body">
 <div data-error-box tabindex="-1"></div>
-{% call m::kind_field(ids, true) %}{% endcall %}
-{%- endif %}
+{%- let parent_kind = self.parent_kind() %}
+{% call m::kind_field(ids, parent.is_none(), parent_kind) %}{% endcall %}
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 <div class="mb-3">
 <label class="form-label" for="{{ ids }}-title">Title</label>
-<input type="text" class="form-control" id="{{ ids }}-title" name="title" required value="{% if let Some(wi) = item %}{{ wi.title.as_str() }}{% endif %}">
+<input type="text" class="form-control" id="{{ ids }}-title" name="title" required value=""{% if parent.is_some() +%} data-dialog-focus{% endif %}>
 </div>
 <div class="mb-3">
 <label class="form-label" for="{{ ids }}-desc">Description</label>
-<textarea class="form-control" id="{{ ids }}-desc" name="desc" rows="6"{% if item.is_none() +%} required{% endif %}>{% if let Some(wi) = item %}{{ wi.desc.as_str() }}{% endif %}</textarea>
+<textarea class="form-control" id="{{ ids }}-desc" name="desc" rows="6" required></textarea>
 </div>
 <div class="row g-3 mb-3">
 <div class="col-md-4">
 <label class="form-label" for="{{ ids }}-parent">Parent id</label>
-<input type="text" class="form-control" id="{{ ids }}-parent" name="parent" inputmode="numeric" value="{% if let Some(wi) = item %}{% if let Some(parent) = wi.parent() %}{{ parent.id.get() }}{% endif %}{% endif %}">
+<input type="text" class="form-control" id="{{ ids }}-parent" name="parent" inputmode="numeric" value="{% if let Some((id, _)) = parent %}{{ id.get() }}{% endif %}">
 </div>
 <div class="col-md-4">
 <label class="form-label" for="{{ ids }}-sprint">Sprint</label>
 <select class="form-select" id="{{ ids }}-sprint" name="sprint">
 <option value="">None</option>
 {%- for s in options.sprints %}
-<option value="{{ s.id.get() }}"{% if self.is_sprint(s.id) +%} selected{% endif %}>{{ s.name.as_str() }}</option>
+<option value="{{ s.id.get() }}">{{ s.name.as_str() }}</option>
 {%- endfor %}
 </select>
 </div>
@@ -48,12 +43,12 @@
 <select class="form-select" id="{{ ids }}-release" name="release">
 <option value="">None</option>
 {%- for r in options.releases %}
-<option value="{{ r.id.get() }}"{% if self.is_release(r.id) +%} selected{% endif %}>{{ r.name.as_str() }}</option>
+<option value="{{ r.id.get() }}">{{ r.name.as_str() }}</option>
 {%- endfor %}
 </select>
 </div>
 </div>
-{%- if let Some(assignees) = assignees %}
+{#- The assignable members (FR-WI-038). -#}
 <div class="mb-3">
 <label class="form-label" for="{{ ids }}-assignee">Assignee</label>
 <select class="form-select" id="{{ ids }}-assignee" name="assignee">
@@ -63,28 +58,22 @@
 {%- endfor %}
 </select>
 </div>
-{%- endif %}
+{#- The dates, in UTC (FR-PLT-007). -#}
 <div class="row g-3">
 <div class="col-md-4">
 <label class="form-label" for="{{ ids }}-planstart">Planned start (UTC date)</label>
-<input type="date" class="form-control" id="{{ ids }}-planstart" name="planstart" value="{% if let Some(wi) = item %}{{ wi.planstart|utc_date }}{% endif %}">
+<input type="date" class="form-control" id="{{ ids }}-planstart" name="planstart" value="">
 </div>
 <div class="col-md-4">
 <label class="form-label" for="{{ ids }}-planend">Planned end (UTC date)</label>
-<input type="date" class="form-control" id="{{ ids }}-planend" name="planend" value="{% if let Some(wi) = item %}{{ wi.planend|utc_date }}{% endif %}">
+<input type="date" class="form-control" id="{{ ids }}-planend" name="planend" value="">
 </div>
 <div class="col-md-4">
 <label class="form-label" for="{{ ids }}-starteddt">Started (UTC)</label>
-<input type="datetime-local" step="1" class="form-control" id="{{ ids }}-starteddt" name="starteddt" value="{% if let Some(wi) = item %}{{ wi.starteddt|utc_datetime_input }}{% endif %}">{% if let Some(wi) = item %}<input type="hidden" name="starteddt_stored" value="{{ wi.starteddt|utc_datetime_stored }}">{% endif +%}
+<input type="datetime-local" step="1" class="form-control" id="{{ ids }}-starteddt" name="starteddt" value="">
 </div>
 </div>
 </div>
-{%+ if item.is_some() %}<div class="card-footer">
-<div class="btn-list justify-content-end"><button type="button" class="btn" data-cancel="restore">Cancel</button><button type="submit" class="btn btn-primary">Save</button>
-</div>
-</div>
-</form>
-{%- else %}
 <div class="modal-footer">
 <button type="button" class="btn" data-bs-dismiss="modal">Cancel</button>
 <button type="submit" class="btn btn-primary">Save</button>
@@ -93,4 +82,3 @@
 </div>
 {% call m::no_answer() %}{% endcall %}
 </div>
-{%- endif %}

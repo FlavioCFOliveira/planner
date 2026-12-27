@@ -84,6 +84,20 @@ reported by `planner --version` and `planner-server --version`.
   and the list and its counts when the drawer closes. `New Work Item` opens in a dialog, and
   `Work Items` in the navigation opens the list on the open Work Items, the newest first. The WEB
   API and the CLI do not change (FR-VIEW-049 to FR-VIEW-064).
+- WEBSITE: the Work Item page takes the whole width of the window and shows everything about the
+  Work Item: description, details, children with their progress, blocking links and activity, in
+  up to three columns, with the details always in view. `Edit`, `Close`, `Reopen` and `Delete` are
+  in the header (FR-VIEW-065 to FR-VIEW-072).
+- WEBSITE: the new `Activity` of the Work Item page joins the comments and the history of changes:
+  who changed what, and when. It can show only the comments or only the history, starts with the
+  newest, and takes a new comment with no form to open (FR-VIEW-079 to FR-VIEW-088).
+- WEBSITE: the Work Item page is edited in place, as the drawer: the assignee, the Sprint, the
+  Release and the tags are saved as soon as they are chosen, and the other fields each have their
+  own `Save`. The rest of the page follows each change with no reload, and unsaved text is kept as
+  a draft, shared with the drawer (FR-VIEW-073 to FR-VIEW-075).
+- WEBSITE: on the Work Item page, a blocking link is added by searching for the other Work Item by
+  title or `#id`, and `New child` creates a Work Item with its parent filled in (FR-VIEW-076 to
+  FR-VIEW-078).
 - WEBSITE: the form that adds a comment opens with the type `NOTE` chosen, on the item page and in
   the board drawer, so a plain comment needs only its text (FR-CMT-015).
 - WEBSITE: dragging a column, `Create list` and `Remove list` change only that column, so a change
@@ -97,6 +111,8 @@ reported by `planner --version` and `planner-server --version`.
 
 - **Breaking (WEB API and CLI):** keyset pagination: the `after` parameter, the `next` member, the
   `--after` option and the error code `BOARD_CURSOR_STALE`.
+- WEBSITE: on the Work Item page, the form that edited all the fields together and the `Assign`
+  form, replaced by editing in place (FR-VIEW-073).
 
 ### Fixed
 
