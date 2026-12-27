@@ -28,7 +28,7 @@ axum = "=0.8.9"
 tokio = "=1.54.2"
 sqlx = { version = "=0.9.1", default-features = false, features = ["mysql", "runtime-tokio", "tls-rustls", "time", "macros"] }
 askama = "=0.16.1"
-clap = { version = "=4.6.9", features = ["derive"] }
+clap = { version = "=4.6.10", features = ["derive"] }
 tracing = "=0.1.45"
 tracing-subscriber = { version = "=0.3.24", default-features = false, features = ["fmt", "json", "std", "env-filter"] }
 time = "=0.3.55"
