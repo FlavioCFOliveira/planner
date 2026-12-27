@@ -621,6 +621,119 @@ async fn business_outputs_work_item_flags_and_rights() {
     );
 }
 
+/// The drawer's read names the parent, the Sprint and the Release, counts the open Issues that
+/// block the Work Item and the closed ones among its children, and carries its detail.
+#[tokio::test]
+async fn fr_kbn_073_074_work_item_panel_with_every_value() {
+    let p = Proj::new().await;
+    let wi = p.w.work_items_unit();
+    let sprint = p.sprint("S2", "2026-06-01", "2026-06-14").await;
+    let release = p.release("R1", None).await;
+    let tag = p.tag("area", None).await;
+    let feature = p.wi("feature", "Checkout").await;
+    let story = p
+        .wi_with("userstory", "Pay by card", |i| {
+            i.parent = Some(feature);
+            i.sprint = Some(sprint);
+            i.release = Some(release);
+            i.assignee = Some(p.member.get());
+            i.tags = vec![u32::from(tag)];
+        })
+        .await;
+    let mut tasks = Vec::new();
+    for title in ["T1", "T2", "T3"] {
+        tasks.push(p.wi_with("task", title, |i| i.parent = Some(story)).await);
+    }
+    p.close(tasks[0]).await;
+    let mut issues = Vec::new();
+    for title in ["I1", "I2", "I3"] {
+        let issue = p.wi("issue", title).await;
+        p.block(issue, story).await;
+        issues.push(issue);
+    }
+    p.close(issues[2]).await;
+
+    let panel = wi
+        .work_item_panel(&p.member_c(), p.name, story)
+        .await
+        .expect("panel");
+    let parent = panel.parent.as_ref().expect("parent");
+    assert_eq!(
+        (parent.id.get(), parent.title.as_str()),
+        (feature, "Checkout")
+    );
+    let shown = panel.sprint.as_ref().expect("sprint");
+    assert_eq!((shown.id.get(), shown.name.as_str()), (sprint, "S2"));
+    let shown = panel.release.as_ref().expect("release");
+    assert_eq!((shown.id.get(), shown.name.as_str()), (release, "R1"));
+    assert_eq!(panel.open_blockers, 2, "the closed Issue does not count");
+    assert_eq!(panel.children, Some((1, 3)));
+    assert_eq!(
+        panel.detail.assignee.as_ref().map(|user| user.id),
+        Some(p.member)
+    );
+    assert_eq!(panel.detail.tags.len(), 1);
+    // The detail is the one of the item page, with the closed blocker still linked.
+    assert_eq!(panel.detail.blocked_by.len(), 3);
+    assert_eq!(
+        panel.detail,
+        wi.get_work_item(&p.member_c(), p.name, story)
+            .await
+            .expect("detail")
+    );
+}
+
+/// A Work Item that refers to nothing has no parent, Sprint, Release, blocker or progress, even
+/// when others in the project do.
+#[tokio::test]
+async fn fr_kbn_074_work_item_panel_without_values() {
+    let p = Proj::new().await;
+    let story = p.wi("userstory", "Story").await;
+    p.wi_with("task", "Child", |i| i.parent = Some(story)).await;
+    let issue = p.wi("issue", "Issue").await;
+    p.block(issue, story).await;
+    let task = p.wi("task", "Alone").await;
+    let panel =
+        p.w.work_items_unit()
+            .work_item_panel(&p.member_c(), p.name, task)
+            .await
+            .expect("panel");
+    assert_eq!(panel.detail.item.id.get(), task);
+    assert_eq!(panel.parent, None);
+    assert_eq!(panel.sprint, None);
+    assert_eq!(panel.release, None);
+    assert_eq!(panel.open_blockers, 0);
+    assert_eq!(panel.children, None);
+    assert_eq!(panel.detail.assignee, None);
+    assert_empty(&panel.detail.tags);
+}
+
+/// A viewer reads the panel, with no write flag; a user without a role is refused; an id that
+/// names no Work Item is `NOT_FOUND`.
+#[tokio::test]
+async fn fr_kbn_073_work_item_panel_rights_and_unknown_item() {
+    let p = Proj::new().await;
+    let wi = p.w.work_items_unit();
+    let issue = p.wi("issue", "Issue").await;
+    let panel = wi
+        .work_item_panel(&p.viewer_c(), p.name, issue)
+        .await
+        .expect("viewer");
+    assert!(!panel.detail.can_close && !panel.detail.can_reopen && !panel.detail.can_block);
+    assert_role_refusal(
+        wi.work_item_panel(&p.outsider_c(), p.name, issue).await,
+        None,
+        Role::Viewer,
+    );
+    // 16 777 216 is beyond the id range of `work_items`.
+    for unknown in [999, 16_777_216] {
+        assert_code(
+            wi.work_item_panel(&p.member_c(), p.name, unknown).await,
+            Code::NotFound,
+        );
+    }
+}
+
 #[tokio::test]
 async fn fr_tag_006_tag_apply_remove_and_list_filters() {
     let p = Proj::new().await;

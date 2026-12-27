@@ -53,6 +53,31 @@ reported by `planner --version` and `planner-server --version`.
   of the column in the title of the dialog that creates a Work Item (FR-KBN-072).
 - WEBSITE: on a Kanban board, choosing the card whose Work Item is shown in the drawer, by click or
   with Enter, closes the drawer. Another card still replaces its content (FR-KBN-044, FR-KBN-052).
+- WEBSITE: the board drawer shows what is needed to follow a Work Item from the board, in a fixed
+  order and with names in the place of ids: its parent, title, state, description, progress,
+  assignee, tags, planned end, Sprint, Release and comments, and a notice when an open Issue blocks
+  it. The planned start, the start date-time and the choice of the parent are under `More details`.
+  Blocking links and the list of children stay on the item page, one click away (FR-KBN-073 to
+  FR-KBN-075).
+- WEBSITE: in the board drawer, the assignee, the Sprint, the Release and the tags are saved as soon
+  as they are chosen, and several tags can be chosen in a row from a list with a search. The title
+  and description, the dates and the parent are edited in place, with `Save` and `Cancel`. Only what
+  you changed is saved, so a new title does not undo a description that someone else saved in the
+  meantime (FR-KBN-076, FR-KBN-077).
+- WEBSITE: text typed in the board drawer and not saved is no longer lost when the drawer closes,
+  shows another card or the page is left: it is kept as a draft in the browser and shown again with
+  the Work Item. Signing out removes your drafts from that browser. If the browser cannot keep a
+  draft, planner asks before it discards the text (FR-KBN-078).
+- WEBSITE: when the board drawer closes, the cards move to the columns that match the changes made
+  in it, and the counts follow, with no need to reload the board. The filter is kept (FR-KBN-079).
+- WEBSITE: the board drawer grows with the window, from 400 to 560 pixels, and fills it on a phone.
+  It opens at once and says that it is loading; a load that fails can be tried again in place
+  (FR-KBN-080, FR-KBN-081).
+- WEBSITE: the board drawer can be used with the keyboard alone: the focus enters it when it opens,
+  Shift+Tab goes back to the card with the drawer still open, and closing it returns the focus to
+  the card (FR-KBN-082).
+- WEBSITE: the form that adds a comment opens with the type `NOTE` chosen, on the item page and in
+  the board drawer, so a plain comment needs only its text (FR-CMT-015).
 - WEBSITE: dragging a column, `Create list` and `Remove list` change only that column, so a change
   made to the other columns in the meantime is kept (FR-KBN-070). `Save` in the configuration of
   a board that has changed since the form was opened is refused (FR-KBN-068).
@@ -69,6 +94,16 @@ reported by `planner --version` and `planner-server --version`.
 
 - WEBSITE: confirmation dialogs opened in the board drawer can be used by mouse and touch, and Esc
   closes only the dialog.
+- WEBSITE: an error of a change made in the board drawer is shown in the drawer, no longer at the
+  top of the page, where it could go unseen.
+- WEBSITE: a double click on `Add comment`, on the item page or in the board drawer, no longer stores
+  the comment twice. The confirm button of every form that saves without a page load now waits for
+  the answer.
+- WEBSITE: a start date-time on the exact minute, such as 09:15, is accepted. It was refused, and
+  blocked every later save in the edit form of that Work Item.
+- WEBSITE: a Kanban board no longer makes the page scroll sideways on a phone.
+- WEBSITE: icons are visible on every page when the system uses a high-contrast (forced colours)
+  theme.
 - WEBSITE: on the pages of a Sprint and of a Release, the table no longer makes the page scroll
   sideways on a phone, and a long name without spaces wraps in the heading.
 - WEBSITE: on a Kanban board, the lists keep filling the window when an alert above them opens or

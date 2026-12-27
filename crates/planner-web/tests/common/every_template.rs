@@ -66,21 +66,19 @@ macro_rules! every_template {
                 comments_page: $crate::common::number(&w.comments),
                 tag_options: &w.tag_options,
             };
-            wi_summary, true => |w| t::work_items::WorkItemSummary { project: &w.project, detail: &w.detail, csrf_token: $crate::common::CSRF, drawer: false };
+            wi_summary, true => |w| t::work_items::WorkItemSummary { project: &w.project, detail: &w.detail, csrf_token: $crate::common::CSRF };
             wi_form, true => |w| t::work_items::WorkItemForm {
                 project: &w.project,
                 item: w.edited.as_ref(),
                 options: &w.options,
                 assignees: if w.edited.is_none() { Some(&w.assignee_options) } else { None },
                 csrf_token: $crate::common::CSRF,
-                drawer: false,
             };
             wi_assign_form, true => |w| t::work_items::WorkItemAssignForm {
                 project: &w.project,
                 detail: &w.detail,
                 options: &w.assignee_options,
                 csrf_token: $crate::common::CSRF,
-                drawer: false,
             };
             wi_tags, false => |w| t::work_items::WorkItemTags {
                 project: &w.project,
@@ -88,7 +86,6 @@ macro_rules! every_template {
                 tags: &w.detail.tags,
                 tag_options: &w.tag_options,
                 csrf_token: $crate::common::CSRF,
-                drawer: false,
             };
             wi_blocks, false => |w| t::work_items::WorkItemBlocks {
                 project: &w.project,
@@ -97,18 +94,40 @@ macro_rules! every_template {
                 blocks: &w.detail.blocks,
                 can_block: w.detail.can_block,
                 csrf_token: $crate::common::CSRF,
-                drawer: false,
             };
             wi_panel, true => |w| t::work_items::WorkItemPanel {
                 project: &w.project,
-                detail: &w.detail,
-                tag_options: &w.tag_options,
+                view: &w.panel,
+                choices: $crate::common::panel_choices(w),
                 csrf_token: $crate::common::CSRF,
             };
+            wi_panel_main, true => |w| t::work_items::WorkItemPanelMain { project: &w.project, view: &w.panel, edit: false, csrf_token: $crate::common::CSRF };
+            wi_panel_main_edit, true => |w| t::work_items::WorkItemPanelMain { project: &w.project, view: &w.panel, edit: true, csrf_token: $crate::common::CSRF };
+            wi_panel_field, true => |w| t::work_items::WorkItemPanelField {
+                project: &w.project,
+                view: &w.panel,
+                section: t::work_items::PanelSection::Parent,
+                edit: false,
+                oob_parent: true,
+                choices: None,
+                csrf_token: $crate::common::CSRF,
+            };
+            wi_panel_field_edit, false => |w| t::work_items::WorkItemPanelField {
+                project: &w.project,
+                view: &w.panel,
+                section: t::work_items::PanelSection::PlanEnd,
+                edit: true,
+                oob_parent: false,
+                choices: None,
+                csrf_token: $crate::common::CSRF,
+            };
+            wi_panel_tags, false => |w| t::work_items::WorkItemPanelTags { tags: &w.panel.detail.tags };
             comments, true => |w| t::comments::Comments { project: &w.project, wiid: w.detail.item.id, page: &w.comments, at: t::comments::CommentsAt { page: $crate::common::number(&w.comments), children_page: 1, drawer: false } };
             comments_drawer, true => |w| t::comments::Comments { project: &w.project, wiid: w.detail.item.id, page: &w.comments, at: t::comments::CommentsAt { page: $crate::common::number(&w.comments), children_page: 1, drawer: true } };
             comment, true => |w| t::comments::CommentFragment { project: &w.project, view: &w.comment_view, at: t::comments::CommentsAt { page: $crate::common::number(&w.comments), children_page: 1, drawer: false } };
             comment_form, false => |w| t::comments::CommentForm { project: &w.project, wiid: w.detail.item.id, drawer: false, csrf_token: $crate::common::CSRF };
+            comment_form_drawer, false => |w| t::comments::CommentForm { project: &w.project, wiid: w.detail.item.id, drawer: true, csrf_token: $crate::common::CSRF };
+            comment_edit_drawer, true => |w| t::comments::CommentEdit { project: &w.project, comment: &w.comment_view.comment, at: t::comments::CommentsAt { page: $crate::common::number(&w.comments), children_page: 1, drawer: true }, csrf_token: $crate::common::CSRF };
             comment_edit, true => |w| t::comments::CommentEdit { project: &w.project, comment: &w.comment_view.comment, at: t::comments::CommentsAt { page: $crate::common::number(&w.comments), children_page: 1, drawer: false }, csrf_token: $crate::common::CSRF };
             boards, true => |w| t::boards::BoardsPage { caller: &w.caller, project: &w.project, page: &w.boards, at: $crate::common::at(&w.boards, w.order) };
             board, true => |w| t::boards::BoardPage {

@@ -21,11 +21,11 @@ use planner_business_contracts::dto::{
     BoardCardView, BoardColumnSummary, BoardColumnView, BoardRef, BoardSummary, BoardSwitcher,
     BoardView, CallerContext, CommentView, ConsentView, FilterField, FilterOp, FilterOptions,
     FilterSuggestions, FilterValue, GanttAxis, GanttHistory, GanttLabel, GanttRelease, GanttRow,
-    GanttSpan, GanttSprint, GanttView, PlanningItem, PlanningItems, PlanningTarget, ProfileView,
-    ProjectContext, ProjectMember, ProjectSwitcher, ReadableProject, ReleaseOption, ReleaseView,
-    ResultPage, SpecialValue, SprintOption, SprintView, TagOptions, TaskProgress, TokenView,
-    UserCard, UserRef, UserSearchResult, WorkItemDetail, WorkItemTree, WorkItemTreeNode,
-    WorkItemView,
+    GanttSpan, GanttSprint, GanttView, ParentTitle, PlanningItem, PlanningItems, PlanningTarget,
+    ProfileView, ProjectContext, ProjectMember, ProjectSwitcher, ReadableProject, ReleaseOption,
+    ReleaseView, ResultPage, SpecialValue, SprintOption, SprintView, TagOptions, TaskProgress,
+    TokenView, UserCard, UserRef, UserSearchResult, WorkItemDetail, WorkItemPanelView,
+    WorkItemTree, WorkItemTreeNode, WorkItemView,
 };
 use planner_domain::entities::{
     AuditEntry, Board, Comment, ParentRef, ProjectSettings, Release, Sprint, Tag, WorkItem,
@@ -48,6 +48,7 @@ use planner_web::templates::identity::ProfilePath;
 use planner_web::templates::layout::{FieldError, PageCaller, SwitcherView};
 use planner_web::templates::pagination::{self, ListAt, ListOrder};
 use planner_web::templates::planning_items::PlanningSection;
+use planner_web::templates::work_items::PanelChoices;
 use time::{Date, Month, PrimitiveDateTime, Time};
 
 /// The assignee token of a filter as the former assignee filter read it: a user id, or no
@@ -663,6 +664,8 @@ pub struct World {
     pub suggestion_field: Option<FilterField>,
     pub suggestion_op: Option<FilterOp>,
     pub detail: WorkItemDetail,
+    /// `detail` as the board drawer shows it.
+    pub panel: WorkItemPanelView,
     pub children: ResultPage<WorkItemView>,
     pub comments: ResultPage<CommentView>,
     pub comment_view: CommentView,
@@ -754,6 +757,16 @@ fn switcher(w: &World) -> SwitcherView {
 fn current_first(projects: Vec<ReadableProject>) -> ProjectSwitcher {
     let current = projects.first().map(|p| p.name.clone());
     ProjectSwitcher { projects, current }
+}
+
+/// The choices of the drawer of `w`: `None` for a caller who may not write (FR-KBN-073).
+#[must_use]
+pub fn panel_choices(w: &World) -> Option<PanelChoices<'_>> {
+    w.project.can_write.then_some(PanelChoices {
+        assignees: &w.assignee_options,
+        options: &w.options,
+        tags: &w.tag_options,
+    })
 }
 
 /// `item` with no assignee, as a list item.
@@ -889,6 +902,24 @@ fn empty() -> World {
     let tag0 = tag(1, "t", None, None, None);
     let board0 = board(1, "B", &[], 1);
     let cards = whole(Vec::new());
+    let detail = WorkItemDetail {
+        item: work_item.clone(),
+        assignee: None,
+        tags: Vec::new(),
+        blocked_by: Vec::new(),
+        blocks: Vec::new(),
+        can_close: false,
+        can_reopen: false,
+        can_block: false,
+    };
+    let panel = WorkItemPanelView {
+        detail: detail.clone(),
+        parent: None,
+        sprint: None,
+        release: None,
+        open_blockers: 0,
+        children: None,
+    };
     World {
         variant: Variant::Empty,
         caller: PageCaller::new(CallerContext {
@@ -941,16 +972,8 @@ fn empty() -> World {
         },
         suggestion_field: None,
         suggestion_op: None,
-        detail: WorkItemDetail {
-            item: work_item,
-            assignee: None,
-            tags: Vec::new(),
-            blocked_by: Vec::new(),
-            blocks: Vec::new(),
-            can_close: false,
-            can_reopen: false,
-            can_block: false,
-        },
+        detail,
+        panel,
         children: whole(Vec::new()),
         comments: whole(Vec::new()),
         comment_view: CommentView {
@@ -1181,6 +1204,31 @@ fn typical() -> World {
             can_delete: false,
         },
     ];
+    let detail = WorkItemDetail {
+        item: detail_item,
+        assignee: Some(user(2, Some("Ana Silva"))),
+        tags: vec![tags[0].clone()],
+        blocked_by: vec![wid(12)],
+        blocks: Vec::new(),
+        can_close: true,
+        can_reopen: false,
+        // A feature: it cannot block (FR-WI-009).
+        can_block: false,
+    };
+    let panel = WorkItemPanelView {
+        detail: detail.clone(),
+        parent: Some(ParentTitle {
+            id: wid(2),
+            title: title("Identity and access"),
+        }),
+        sprint: None,
+        release: Some(ReleaseOption {
+            id: releases[0].id,
+            name: releases[0].name().clone(),
+        }),
+        open_blockers: 2,
+        children: Some((1, 3)),
+    };
     World {
         variant: Variant::Typical,
         caller: PageCaller::new(CallerContext {
@@ -1296,17 +1344,8 @@ fn typical() -> World {
         },
         suggestion_field: Some(FilterField::Assignee),
         suggestion_op: Some(FilterOp::IsNot),
-        detail: WorkItemDetail {
-            item: detail_item,
-            assignee: Some(user(2, Some("Ana Silva"))),
-            tags: vec![tags[0].clone()],
-            blocked_by: vec![wid(12)],
-            blocks: Vec::new(),
-            can_close: true,
-            can_reopen: false,
-            // A feature: it cannot block (FR-WI-009).
-            can_block: false,
-        },
+        detail,
+        panel,
         children: whole(vec![assigned(
             work_items[1].clone(),
             Some(user(3, Some("Rui Costa"))),
@@ -1696,6 +1735,33 @@ fn maximal() -> World {
         can_grant_admin: true,
         can_remove_admin: true,
     };
+    let detail = WorkItemDetail {
+        item: work_items[9].clone(),
+        assignee: Some(user(9, None)),
+        tags: tags[..25].to_vec(),
+        blocked_by: vec![wid(1), wid(2)],
+        blocks: vec![wid(3), wid(16_777_215)],
+        can_close: true,
+        can_reopen: true,
+        can_block: true,
+    };
+    let panel = WorkItemPanelView {
+        detail: detail.clone(),
+        parent: Some(ParentTitle {
+            id: wid(99),
+            title: title(&t200),
+        }),
+        sprint: Some(SprintOption {
+            id: sprints[0].id,
+            name: sprints[0].name().clone(),
+        }),
+        release: Some(ReleaseOption {
+            id: releases[0].id,
+            name: releases[0].name().clone(),
+        }),
+        open_blockers: 1,
+        children: Some((0, 1_000)),
+    };
     World {
         variant: Variant::Maximal,
         caller: PageCaller::new(CallerContext {
@@ -1847,16 +1913,8 @@ fn maximal() -> World {
         },
         suggestion_field: Some(FilterField::Tag),
         suggestion_op: Some(FilterOp::Is),
-        detail: WorkItemDetail {
-            item: work_items[9].clone(),
-            assignee: Some(user(9, None)),
-            tags: tags[..25].to_vec(),
-            blocked_by: vec![wid(1), wid(2)],
-            blocks: vec![wid(3), wid(16_777_215)],
-            can_close: true,
-            can_reopen: true,
-            can_block: true,
-        },
+        detail,
+        panel,
         children: paged(
             work_items
                 .iter()

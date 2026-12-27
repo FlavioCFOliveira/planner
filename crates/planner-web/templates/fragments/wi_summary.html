@@ -8,23 +8,21 @@
 {%- if project.can_write || detail.can_close || detail.can_reopen %}
 <div class="card-actions btn-list">
 {%- if project.can_write %}
-<button type="button" class="btn btn-sm" hx-get="/projects/{{ project.name.as_str() }}/workitems/{{ detail.item.id.get() }}/edit{% if drawer %}?drawer=1{% endif %}" hx-target="closest .wi-summary" hx-swap="outerHTML">{% call m::icon("pencil", "") %}{% endcall %}Edit</button>
-<button type="button" class="btn btn-sm" hx-get="/projects/{{ project.name.as_str() }}/workitems/{{ detail.item.id.get() }}/assign{% if drawer %}?drawer=1{% endif %}" hx-target="closest .wi-summary" hx-swap="outerHTML">{% call m::icon("user", "") %}{% endcall %}Assign</button>
+<button type="button" class="btn btn-sm" hx-get="/projects/{{ project.name.as_str() }}/workitems/{{ detail.item.id.get() }}/edit" hx-target="closest .wi-summary" hx-swap="outerHTML">{% call m::icon("pencil", "") %}{% endcall %}Edit</button>
+<button type="button" class="btn btn-sm" hx-get="/projects/{{ project.name.as_str() }}/workitems/{{ detail.item.id.get() }}/assign" hx-target="closest .wi-summary" hx-swap="outerHTML">{% call m::icon("user", "") %}{% endcall %}Assign</button>
 {%- endif %}
 {%- if detail.can_close %}
 <button type="button" class="btn btn-sm btn-success" data-bs-toggle="modal" data-bs-target="#confirm-workitem-close-{{ detail.item.id.get() }}">{% call m::icon("check", "") %}{% endcall %}Close</button>
 {% call m::dialog("workitem-close", detail.item.id.get(), "Close this Work Item?", "The Work Item is closed.", "Close", "btn-success") %}<form novalidate id="confirm-workitem-close-{{ detail.item.id.get() }}-form" hx-post="/projects/{{ project.name.as_str() }}/workitems/{{ detail.item.id.get() }}/close" hx-target="closest .wi-summary" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="{{ csrf_token }}">{% if drawer %}<input type="hidden" name="drawer" value="1">{% endif %}
-</form>{% endcall %}
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}"></form>{% endcall %}
 {%- endif %}
 {%- if detail.can_reopen %}
 <button type="button" class="btn btn-sm" data-bs-toggle="modal" data-bs-target="#confirm-workitem-reopen-{{ detail.item.id.get() }}">{% call m::icon("refresh", "") %}{% endcall %}Reopen</button>
 {% call m::dialog("workitem-reopen", detail.item.id.get(), "Reopen this Work Item?", "The Work Item is open again.", "Reopen", "btn-primary") %}<form novalidate id="confirm-workitem-reopen-{{ detail.item.id.get() }}-form" hx-post="/projects/{{ project.name.as_str() }}/workitems/{{ detail.item.id.get() }}/reopen" hx-target="closest .wi-summary" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="{{ csrf_token }}">{% if drawer %}<input type="hidden" name="drawer" value="1">{% endif %}
-</form>{% endcall %}
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}"></form>{% endcall %}
 {%- endif %}
 {%- if project.can_write %}
-{% call m::confirm("workitem", detail.item.id.get(), "Delete", "Delete this Work Item?", "The Work Item is deleted.") %}<button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/projects/{{ project.name.as_str() }}/workitems/{{ detail.item.id.get() }}{% if drawer %}?drawer=1{% endif %}" hx-target="closest .wi-summary" hx-swap="outerHTML">Delete this Work Item</button>{% endcall %}
+{% call m::confirm("workitem", detail.item.id.get(), "Delete", "Delete this Work Item?", "The Work Item is deleted.") %}<button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/projects/{{ project.name.as_str() }}/workitems/{{ detail.item.id.get() }}" hx-target="closest .wi-summary" hx-swap="outerHTML">Delete this Work Item</button>{% endcall %}
 {%- endif %}
 </div>
 {%- endif %}

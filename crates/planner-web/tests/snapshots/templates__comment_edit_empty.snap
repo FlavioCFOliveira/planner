@@ -8,7 +8,7 @@ expression: "html::normalise(&out)"
 <div class="mb-2 comment-meta"><span class="badge bg-blue-lt">NOTE</span></div>
 <div class="mb-3">
 <label class="form-label" for="comment-edit-1">Text</label>
-<textarea class="form-control" id="comment-edit-1" name="text" rows="6" required>N</textarea>
+<textarea class="form-control" id="comment-edit-1" name="text" rows="6" required data-edit-focus>N</textarea>
 </div>
 <div class="btn-list justify-content-end">
 <button type="button" class="btn" data-cancel="restore">Cancel</button>

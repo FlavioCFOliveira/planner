@@ -10,7 +10,7 @@ expression: "html::normalise(&out)"
 <meta name="csrf-token" content="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <meta name="htmx-config" content="includeIndicatorCSS:false,defaultSettleDelay:0">
 <title>Users (administration) - planner</title><link rel="stylesheet" href="/static/tabler-1.8.0.min.HASH.css"><link rel="stylesheet" href="/static/planner.HASH.css"><script src="/static/htmx-4.0.2.min.HASH.js" defer></script><script src="/static/Sortable-1.15.7.min.HASH.js" defer></script><script src="/static/tabler-1.8.0.min.HASH.js" defer></script><script src="/static/planner.HASH.js" defer></script></head>
-<body hx-headers:inherited='{"X-CSRF-Token": "dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM"}'>
+<body hx-headers:inherited='{"X-CSRF-Token": "dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM"}' data-user="2">
 <a href="#content" class="visually-hidden-focusable skip-link">Skip to main content</a>
 <div class="page">
 <header class="navbar navbar-expand-md d-print-none" data-focus-hide>
@@ -197,12 +197,32 @@ expression: "html::normalise(&out)"
 </div>
 </div>
 </div>
-</div><div class="offcanvas offcanvas-end wi-panel" tabindex="-1" id="wi-panel" aria-labelledby="wi-panel-title" data-bs-scroll="true" data-bs-backdrop="false">
+</div><div class="offcanvas offcanvas-end wi-panel" tabindex="-1" id="wi-panel" aria-label="Work Item" data-bs-scroll="true" data-bs-backdrop="false">
 <div class="offcanvas-header">
-<h2 class="offcanvas-title text-truncate" id="wi-panel-title" data-panel-title>Work Item</h2>
+<div class="d-flex flex-fill align-items-center gap-2 me-2" id="wi-panel-head" data-panel-head><h2 class="offcanvas-title">Work Item</h2></div>
 <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close"></button>
 </div>
+<div class="mx-3" data-error-box tabindex="-1"></div>
 <div class="offcanvas-body" id="wi-panel-body" data-panel-body></div>
+<template data-panel-loading><div class="wi-panel-skeleton placeholder-glow" role="status"><span class="visually-hidden">Loading the Work Item…</span><span class="placeholder col-9"></span><span class="placeholder col-4"></span><span class="placeholder col-12"></span><span class="placeholder col-12"></span><span class="placeholder col-7"></span></div></template>
+<template data-panel-failed><div class="alert alert-danger" role="alert"><div class="alert-icon"><span class="icon ti ti-alert-circle alert-icon" aria-hidden="true"></span></div><div><h3 class="alert-heading">Could not show this Work Item</h3><div class="alert-description" data-panel-failed-text>No answer from the server. Check your connection and try again.</div><button type="button" class="btn btn-sm mt-2" data-panel-retry>Try again</button></div></div></template><template data-no-answer><div class="alert alert-danger alert-dismissible" role="alert"><div class="alert-icon"><span class="icon ti ti-alert-circle alert-icon" aria-hidden="true"></span></div><div><h3 class="alert-heading">No answer from the server</h3><div class="alert-description">The change may not have been saved. Check your connection and try again.</div></div><button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="close"></button></div></template></div><div class="modal modal-blur fade" id="confirm-panel-discard" data-panel-discard tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-panel-discard-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-body text-center py-4">
+<h3 id="confirm-panel-discard-title">Discard unsaved text?</h3>
+<div class="text-secondary">This browser could not keep a draft. The text you did not save will be lost.</div>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Keep editing</button></div>
+<div class="col"><button type="button" class="btn btn-danger w-100" data-panel-discard-confirm>Discard</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
 </div>
 </body>
 </html>

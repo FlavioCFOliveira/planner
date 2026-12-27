@@ -556,6 +556,7 @@ pub fn script_all(s: &FakeServices, w: &World) {
             filter: planner_business_contracts::dto::AppliedFilter::default(),
         }));
     wi.get_work_item.set_default(Ok(w.detail.clone()));
+    wi.work_item_panel.set_default(Ok(w.panel.clone()));
     wi.create_work_item
         .set_default(Ok(w.work_item_view.clone()));
     wi.update_work_item.set_default(Ok(w.detail.clone()));

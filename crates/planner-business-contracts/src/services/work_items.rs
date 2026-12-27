@@ -6,8 +6,8 @@
 
 use crate::caller::Caller;
 use crate::dto::{
-    NewWorkItemInput, WorkItemDetail, WorkItemListInput, WorkItemListView, WorkItemPatch,
-    WorkItemView,
+    NewWorkItemInput, WorkItemDetail, WorkItemListInput, WorkItemListView, WorkItemPanelView,
+    WorkItemPatch, WorkItemView,
 };
 use crate::error::BusinessError;
 
@@ -33,6 +33,16 @@ pub trait IWorkItemService: Send + Sync {
         project: &str,
         id: u32,
     ) -> impl Future<Output = Result<WorkItemDetail, BusinessError>> + Send;
+
+    /// One Work Item as the board drawer shows it: its detail, its parent, Sprint and Release
+    /// by title or name, its open blockers and its child progress (FR-KBN-073 to FR-KBN-075).
+    /// `GET /projects/{p}/workitems/{id}/panel` of the WEBSITE.
+    fn work_item_panel(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u32,
+    ) -> impl Future<Output = Result<WorkItemPanelView, BusinessError>> + Send;
 
     /// Creates a Work Item (FR-WI-002…005, FR-WI-016, FR-WI-025, FR-CLS-002, FR-CLS-003,
     /// FR-SPR-011, FR-SPR-020, FR-REL-007, FR-REL-015, FR-KBN-021), with its optional assignee

@@ -11,7 +11,7 @@ use std::fmt;
 use askama::Template;
 use planner_business_contracts::dto::{
     AppliedFilter, AssigneeOptions, CommentView, FilterOptions, FilterView, ProjectContext,
-    ResultPage, TagOptions, UserRef, WorkItemDetail, WorkItemView,
+    ResultPage, TagOptions, UserRef, WorkItemDetail, WorkItemPanelView, WorkItemView,
 };
 use planner_domain::entities::{Tag, WorkItem};
 use planner_domain::enums::WorkItemKind;
@@ -218,8 +218,6 @@ pub struct WorkItemSummary<'a> {
     pub project: &'a ProjectContext,
     /// The Work Item with its flags.
     pub detail: &'a WorkItemDetail,
-    /// Rendered in the board drawer: every control carries `drawer=1` (FR-KBN-044).
-    pub drawer: bool,
     /// The session's synchronizer token.
     pub csrf_token: &'a str,
 }
@@ -241,19 +239,11 @@ pub struct WorkItemForm<'a> {
     /// The assignable members, the options of the create form's assignee select
     /// (business-outputs.md `AssigneeOptions`; FR-WI-038); `None` for the edit form.
     pub assignees: Option<&'a AssigneeOptions>,
-    /// Rendered in the board drawer: the edit form carries `drawer=1` (FR-KBN-044).
-    pub drawer: bool,
     /// The session's synchronizer token.
     pub csrf_token: &'a str,
 }
 
 impl WorkItemForm<'_> {
-    /// The prefix of the control ids, unique on the page: `wi`, or `wi-panel` in the drawer.
-    #[must_use]
-    pub const fn ids(&self) -> &'static str {
-        if self.drawer { "wi-panel" } else { "wi" }
-    }
-
     /// True when the edited Work Item is assigned to the Sprint `id` (selected option).
     #[must_use]
     pub fn is_sprint(&self, id: &SprintId) -> bool {
@@ -281,8 +271,6 @@ pub struct WorkItemAssignForm<'a> {
     pub detail: &'a WorkItemDetail,
     /// The assignable members (business-outputs.md `AssigneeOptions`).
     pub options: &'a AssigneeOptions,
-    /// Rendered in the board drawer: the form carries `drawer=1` (FR-KBN-044).
-    pub drawer: bool,
     /// The session's synchronizer token.
     pub csrf_token: &'a str,
 }
@@ -327,8 +315,6 @@ pub struct WorkItemTags<'a> {
     /// Every tag of the project, unpaged: the choices of "Apply a tag" (business-outputs.md
     /// `TagOptions`; FR-TAG-005).
     pub tag_options: &'a TagOptions,
-    /// Rendered in the board drawer: every control carries `drawer=1` (FR-KBN-044).
-    pub drawer: bool,
     /// The session's synchronizer token.
     pub csrf_token: &'a str,
 }
@@ -354,27 +340,242 @@ pub struct WorkItemBlocks<'a> {
     /// `WorkItemDetail::can_block`: `can_write`, and the Work Item is an Issue; shows the
     /// "Blocks" add form (LA29; FR-WI-009).
     pub can_block: bool,
-    /// Rendered in the board drawer: every control carries `drawer=1` (FR-KBN-044).
-    pub drawer: bool,
     /// The session's synchronizer token.
     pub csrf_token: &'a str,
 }
 
-/// `fragments/wi_panel.html`: the body of the board drawer, the response to `GET
-/// /projects/{p}/workitems/{id}/panel`: the item page's summary, tags and blocking links with
-/// their controls, each rendered with `drawer=1`, and the comments, loaded by their own
-/// request (FR-KBN-044; web-api.md WEBSITE routes).
+/// A section of the board drawer that is rendered on its own: `GET …/panel/{section}`, and the
+/// `section` of a write from the drawer (FR-KBN-073 to FR-KBN-077; web-api.md WEBSITE routes).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PanelSection {
+    /// Title, state, notice of blocking and description.
+    Main,
+    /// The assignee.
+    Assignee,
+    /// The tags.
+    Tags,
+    /// `planend`.
+    PlanEnd,
+    /// The Sprint.
+    Sprint,
+    /// The Release.
+    Release,
+    /// `planstart`.
+    PlanStart,
+    /// `starteddt`.
+    Started,
+    /// The parent.
+    Parent,
+}
+
+impl PanelSection {
+    /// The fields always shown, in the order of FR-KBN-073.
+    pub const FIELDS: [Self; 5] = [
+        Self::Assignee,
+        Self::Tags,
+        Self::PlanEnd,
+        Self::Sprint,
+        Self::Release,
+    ];
+
+    /// The fields of "More details" (FR-KBN-075).
+    pub const DETAILS: [Self; 3] = [Self::PlanStart, Self::Started, Self::Parent];
+
+    /// The name of the section in paths, forms and ids; for a field of the Work Item, the name of
+    /// its form field too.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Main => "main",
+            Self::Assignee => "assignee",
+            Self::Tags => "tags",
+            Self::PlanEnd => "planend",
+            Self::Sprint => "sprint",
+            Self::Release => "release",
+            Self::PlanStart => "planstart",
+            Self::Started => "starteddt",
+            Self::Parent => "parent",
+        }
+    }
+
+    /// The section named `name` ([`PanelSection::as_str`]).
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        std::iter::once(Self::Main)
+            .chain(Self::FIELDS)
+            .chain(Self::DETAILS)
+            .find(|section| section.as_str() == name)
+    }
+
+    /// The label of the field.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Main => "Title and description",
+            Self::Assignee => "Assignee",
+            Self::Tags => "Tags",
+            Self::PlanEnd => "Planned end",
+            Self::Sprint => "Sprint",
+            Self::Release => "Release",
+            Self::PlanStart => "Planned start",
+            Self::Started => "Started",
+            Self::Parent => "Parent",
+        }
+    }
+
+    /// The label of the field's control in its edit form, which states the UTC time zone
+    /// (FR-PLT-007) and that a parent is entered by id.
+    #[must_use]
+    pub const fn input_label(self) -> &'static str {
+        match self {
+            Self::PlanEnd => "Planned end (UTC date)",
+            Self::PlanStart => "Planned start (UTC date)",
+            Self::Started => "Started (UTC)",
+            Self::Parent => "Parent id",
+            _ => self.label(),
+        }
+    }
+
+    /// True for the section edited in place by a form with `Save` and `Cancel` (FR-KBN-077).
+    #[must_use]
+    pub const fn has_form(self) -> bool {
+        !self.has_choices()
+    }
+
+    /// True for the section saved as soon as a value is chosen (FR-KBN-076), which needs
+    /// [`PanelChoices`].
+    #[must_use]
+    pub const fn has_choices(self) -> bool {
+        matches!(
+            self,
+            Self::Assignee | Self::Tags | Self::Sprint | Self::Release
+        )
+    }
+
+    /// True for the tags, whose control is a list and not a select.
+    #[must_use]
+    pub const fn is_tags(self) -> bool {
+        matches!(self, Self::Tags)
+    }
+
+    /// The id stored for the assignee, the Sprint or the Release; `None` without one, and for any
+    /// other section.
+    #[must_use]
+    pub fn saved(self, view: &WorkItemPanelView) -> Option<u32> {
+        match self {
+            Self::Assignee => view.detail.assignee.as_ref().map(|a| a.id.get()),
+            Self::Sprint => view.sprint.as_ref().map(|s| s.id.get().into()),
+            Self::Release => view.release.as_ref().map(|r| r.id.get().into()),
+            _ => None,
+        }
+    }
+
+    /// True when `id` is the one stored ([`PanelSection::saved`]; selected option).
+    #[must_use]
+    pub fn is_saved(self, view: &WorkItemPanelView, id: u32) -> bool {
+        self.saved(view) == Some(id)
+    }
+
+    /// False when the field has no value and reads `None` (FR-KBN-074).
+    #[must_use]
+    pub fn has_value(self, view: &WorkItemPanelView) -> bool {
+        match self {
+            Self::Main => true,
+            Self::Assignee | Self::Sprint | Self::Release => self.saved(view).is_some(),
+            Self::Tags => !view.detail.tags.is_empty(),
+            Self::PlanEnd => view.detail.item.planend.is_some(),
+            Self::PlanStart => view.detail.item.planstart.is_some(),
+            Self::Started => view.detail.item.starteddt.is_some(),
+            Self::Parent => view.parent.is_some(),
+        }
+    }
+}
+
+/// What the drawer offers for the fields saved as soon as a value is chosen (FR-KBN-076); read
+/// only for a caller who may write.
+#[derive(Debug, Clone, Copy)]
+pub struct PanelChoices<'a> {
+    /// The assignable members (FR-WI-030).
+    pub assignees: &'a AssigneeOptions,
+    /// Every Sprint and Release of the project.
+    pub options: &'a FilterOptions,
+    /// Every tag of the project, unpaged.
+    pub tags: &'a TagOptions,
+}
+
+impl PanelChoices<'_> {
+    /// The current assignee when they are not among the assignable members (FR-WI-033), as in
+    /// [`WorkItemAssignForm::not_assignable`].
+    #[must_use]
+    pub fn not_assignable<'v>(&self, view: &'v WorkItemPanelView) -> Option<&'v UserRef> {
+        view.detail
+            .assignee
+            .as_ref()
+            .filter(|a| !self.assignees.members.iter().any(|m| m.id == a.id))
+    }
+}
+
+/// `fragments/wi_panel.html`: the content of the board drawer, the response to `GET
+/// /projects/{p}/workitems/{id}/panel`: its header, out of band, the fields used most, "More
+/// details", and the comments, loaded by their own request (FR-KBN-073 to FR-KBN-075;
+/// web-api.md WEBSITE routes).
 #[derive(Debug, Template)]
 #[template(path = "fragments/wi_panel.html")]
 pub struct WorkItemPanel<'a> {
     /// The project and the caller's rights on it.
     pub project: &'a ProjectContext,
-    /// The Work Item with its tags, blocking links and flags.
-    pub detail: &'a WorkItemDetail,
-    /// Every tag of the project, unpaged: the choices of "Apply a tag".
-    pub tag_options: &'a TagOptions,
+    /// The Work Item with the names of what it refers to.
+    pub view: &'a WorkItemPanelView,
+    /// The choices of the fields saved at once; `None` for a caller who may not write, who gets
+    /// text only.
+    pub choices: Option<PanelChoices<'a>>,
     /// The session's synchronizer token.
     pub csrf_token: &'a str,
+}
+
+/// `fragments/wi_panel_main.html`: the section `main` of the drawer, or the edit form of the
+/// title and the description (FR-KBN-073, FR-KBN-074, FR-KBN-077).
+#[derive(Debug, Template)]
+#[template(path = "fragments/wi_panel_main.html")]
+pub struct WorkItemPanelMain<'a> {
+    /// The project and the caller's rights on it.
+    pub project: &'a ProjectContext,
+    /// The Work Item with the names of what it refers to.
+    pub view: &'a WorkItemPanelView,
+    /// Render the edit form.
+    pub edit: bool,
+    /// The session's synchronizer token.
+    pub csrf_token: &'a str,
+}
+
+/// `fragments/wi_panel_field.html`: one field of the drawer, any [`PanelSection`] but
+/// [`PanelSection::Main`], or its edit form (FR-KBN-073 to FR-KBN-077).
+#[derive(Debug, Template)]
+#[template(path = "fragments/wi_panel_field.html")]
+pub struct WorkItemPanelField<'a> {
+    /// The project and the caller's rights on it.
+    pub project: &'a ProjectContext,
+    /// The Work Item with the names of what it refers to.
+    pub view: &'a WorkItemPanelView,
+    /// The field.
+    pub section: PanelSection,
+    /// Render the edit form, for a section with one ([`PanelSection::has_form`]).
+    pub edit: bool,
+    /// Append the link to the parent, out of band: the answer to a saved parent.
+    pub oob_parent: bool,
+    /// The choices of a section saved at once; `None` renders text.
+    pub choices: Option<PanelChoices<'a>>,
+    /// The session's synchronizer token.
+    pub csrf_token: &'a str,
+}
+
+/// `fragments/wi_panel_tags.html`: the tags shown in the drawer, the response to `PUT` and
+/// `DELETE …/tags/{tag_id}` from it (FR-KBN-076).
+#[derive(Debug, Template)]
+#[template(path = "fragments/wi_panel_tags.html")]
+pub struct WorkItemPanelTags<'a> {
+    /// The tags applied to the Work Item (`WorkItemDetail::tags`).
+    pub tags: &'a [Tag],
 }
 
 crate::render_size!(
@@ -386,4 +587,7 @@ crate::render_size!(
     WorkItemTags<'_>,
     WorkItemBlocks<'_>,
     WorkItemPanel<'_>,
+    WorkItemPanelMain<'_>,
+    WorkItemPanelField<'_>,
+    WorkItemPanelTags<'_>,
 );

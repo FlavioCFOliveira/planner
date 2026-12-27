@@ -7,8 +7,9 @@ use std::sync::Arc;
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    FilterMode, FilterView, NewWorkItemInput, WorkItemDetail, WorkItemListInput, WorkItemListView,
-    WorkItemPatch, WorkItemView,
+    FilterMode, FilterView, NewWorkItemInput, ParentTitle, ReleaseOption, SprintOption,
+    WorkItemDetail, WorkItemListInput, WorkItemListView, WorkItemPanelView, WorkItemPatch,
+    WorkItemView,
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorExtension, FieldCode};
 use planner_business_contracts::services::work_items::IWorkItemService;
@@ -661,6 +662,91 @@ where
                 .map_err(from_op)?
                 .ok_or_else(work_item_not_found)?;
         self.detail(name, item, &grant.permission).await
+    }
+
+    /// One Work Item as the board drawer shows it (FR-KBN-073 to FR-KBN-075), with plain reads
+    /// (reads that decide nothing, layered-architecture.md Transactions): its detail, its
+    /// parent, Sprint and Release, its open blockers and its child progress. A parent, Sprint
+    /// or Release deleted since the Work Item was read is `None`.
+    pub(crate) async fn panel(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u32,
+    ) -> Result<WorkItemPanelView, BusinessError> {
+        let grant = self.deps.check_read(caller, project, Need::Read).await?;
+        let id = work_item_path(id)?;
+        let name = grant.project.name();
+        let repositories = &*self.deps.project;
+        let item = work_items::get::<B, P::WorkItems>(repositories.work_items(), None, name, &id)
+            .await
+            .map_err(from_op)?
+            .ok_or_else(work_item_not_found)?;
+        let detail = self.detail(name, item, &grant.permission).await?;
+        let parent = match detail.item.parent() {
+            Some(parent) => work_items::get::<B, P::WorkItems>(
+                repositories.work_items(),
+                None,
+                name,
+                &parent.id,
+            )
+            .await
+            .map_err(from_op)?
+            .map(|parent| ParentTitle {
+                id: parent.id,
+                title: parent.title,
+            }),
+            None => None,
+        };
+        let sprint = match detail.item.sprint() {
+            Some(sprint) => {
+                sprints::get::<B, P::Sprints>(repositories.sprints(), None, name, &sprint)
+                    .await
+                    .map_err(from_op)?
+                    .map(|sprint| SprintOption {
+                        id: sprint.id,
+                        name: sprint.name().clone(),
+                    })
+            }
+            None => None,
+        };
+        let release = match detail.item.release() {
+            Some(release) => {
+                releases::get::<B, P::Releases>(repositories.releases(), None, name, &release)
+                    .await
+                    .map_err(from_op)?
+                    .map(|release| ReleaseOption {
+                        id: release.id,
+                        name: release.name().clone(),
+                    })
+            }
+            None => None,
+        };
+        let open_blockers = calls::open_blocker_counts::<B, P::Blockings>(
+            repositories.blockings(),
+            None,
+            name,
+            &[id],
+        )
+        .await
+        .map_err(from_op)?
+        .get(&id)
+        .copied()
+        .unwrap_or(0);
+        let children =
+            calls::child_progress::<B, P::WorkItems>(repositories.work_items(), None, name, &[id])
+                .await
+                .map_err(from_op)?
+                .get(&id)
+                .copied();
+        Ok(WorkItemPanelView {
+            detail,
+            parent,
+            sprint,
+            release,
+            open_blockers,
+            children,
+        })
     }
 
     /// Creates a Work Item (data-integrity-and-concurrency.md, Rule enforcement): S on the
@@ -1805,6 +1891,15 @@ where
         id: u32,
     ) -> Result<WorkItemDetail, BusinessError> {
         self.get(caller, project, id).await
+    }
+
+    async fn work_item_panel(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u32,
+    ) -> Result<WorkItemPanelView, BusinessError> {
+        self.panel(caller, project, id).await
     }
 
     async fn create_work_item(

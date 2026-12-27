@@ -1,14 +1,11 @@
 {%- import "macros.html" as m -%}
-{%- let ids = self.ids() %}
+{%- let ids = "wi" %}
 {%- if let Some(wi) = item %}
 <form novalidate class="card mb-3 wi-summary wi-form" data-restore hx-patch="/projects/{{ project.name.as_str() }}/workitems/{{ wi.id.get() }}" hx-target="this" hx-swap="outerHTML">
 <div class="card-header">
 <h2 class="card-title">Edit #{{ wi.id.get() +}} {{+ wi.kind().as_db_str() }}</h2>
 </div>
 <div class="card-body">
-{%- if drawer %}
-<input type="hidden" name="drawer" value="1">
-{%- endif %}
 {%- else %}
 <form novalidate class="card mb-3 wi-form" hx-post="/projects/{{ project.name.as_str() }}/workitems" hx-swap="none">
 <div class="card-header">

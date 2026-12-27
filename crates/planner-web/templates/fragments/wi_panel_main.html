@@ -1,0 +1,69 @@
+{%- import "macros.html" as m -%}
+{#- The section `main` of the drawer (FR-KBN-073, items 3 to 6): title, state with its controls,
+    notice of blocking and description; with `edit`, the one form of the title and the
+    description, which keeps the state and the notice (FR-KBN-077). -#}
+{%- let item = view.detail.item %}
+{%- let w = item.id.get() %}
+{%- let url = crate::templates::work_items::ItemUrl { project: project.name.as_str(), wiid: item.id.get(), children_page: 1, comments_page: 1 } %}
+{%- if edit %}
+<form novalidate class="wi-panel-section" id="wi-panel-main" data-panel-section="main" data-restore data-changed-only data-draft="{{ project.name.as_str() }}.{{ w }}.main" hx-patch="{{ url }}" hx-target="this" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<input type="hidden" name="drawer" value="1">
+<input type="hidden" name="section" value="main">
+<div class="alert alert-info" data-draft-note hidden><div>Unsaved draft<span data-draft-changed hidden>. The stored text has changed since you began to edit it.</span></div></div>
+<div class="mb-3">
+<label class="form-label" for="wi-panel-edit-title">Title</label>
+<input type="text" class="form-control" id="wi-panel-edit-title" name="title" required value="{{ item.title.as_str() }}" data-edit-focus>
+</div>
+{%- else %}
+<section class="wi-panel-section" id="wi-panel-main" data-panel-section="main">
+<h3 id="wi-panel-name">{{ item.title.as_str() }}</h3>
+{%- endif %}
+<div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+{%- if item.closeddt().is_some() %}
+<span class="badge bg-secondary-lt">Closed</span>
+{%- else %}
+<span class="badge bg-green-lt">Open</span>
+{%- endif %}
+{%- if !edit %}
+{%- if view.detail.can_close %}
+<button type="button" class="btn btn-sm" data-bs-toggle="modal" data-bs-target="#confirm-workitem-close-{{ w }}">{% call m::icon("check", "") %}{% endcall %}Close</button>
+{% call m::dialog("workitem-close", w, "Close this Work Item?", "The Work Item is closed.", "Close", "btn-success") %}<form novalidate id="confirm-workitem-close-{{ w }}-form" hx-post="{{ url }}/close" hx-target="#wi-panel-main" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="drawer" value="1">
+</form>{% endcall %}
+{%- endif %}
+{%- if view.detail.can_reopen %}
+<button type="button" class="btn btn-sm" data-bs-toggle="modal" data-bs-target="#confirm-workitem-reopen-{{ w }}">{% call m::icon("refresh", "") %}{% endcall %}Reopen</button>
+{% call m::dialog("workitem-reopen", w, "Reopen this Work Item?", "The Work Item is open again.", "Reopen", "btn-primary") %}<form novalidate id="confirm-workitem-reopen-{{ w }}-form" hx-post="{{ url }}/reopen" hx-target="#wi-panel-main" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="drawer" value="1">
+</form>{% endcall %}
+{%- endif %}
+{%- if project.can_write %}
+<button type="button" class="btn btn-sm" hx-get="{{ url }}/panel/main?edit=1" hx-target="#wi-panel-main" hx-swap="outerHTML">{% call m::icon("pencil", "") %}{% endcall %}Edit<span class="visually-hidden"> title and description</span></button>
+{%- endif %}
+{%- endif %}
+</div>
+{%- if view.open_blockers > 0 %}
+<div class="alert alert-warning">
+<div class="alert-icon">{% call m::icon("lock", "alert-icon") %}{% endcall %}</div>
+<div><a class="alert-link" href="{{ url }}">Blocked by {{+ view.open_blockers +}} open Issue{% if view.open_blockers != 1 %}s{% endif %}</a></div>
+</div>
+{%- endif %}
+{%- if edit %}
+<div class="mb-3">
+<label class="form-label" for="wi-panel-edit-desc">Description</label>
+<textarea class="form-control" id="wi-panel-edit-desc" name="desc" rows="8">{{ item.desc.as_str() }}</textarea>
+</div>
+<div class="btn-list justify-content-end">
+<button type="button" class="btn" data-cancel="restore">Cancel</button>
+<button type="submit" class="btn btn-primary">Save</button>
+</div>
+</form>
+{%- else %}
+{%- if item.desc.as_str().is_empty() %}
+<div class="text-secondary"><span class="visually-hidden">Description: </span>None</div>
+{%- else %}
+<div class="desc">{{ item.desc.as_str() }}</div>
+{%- endif %}
+</section>
+{%- endif %}

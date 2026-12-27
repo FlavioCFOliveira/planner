@@ -1,14 +1,14 @@
-<form novalidate class="comment-form" hx-post="/projects/{{ project.name.as_str() }}/workitems/{{ wiid.get() }}/comments" hx-target="#comments" hx-swap="outerHTML">
+<form novalidate class="comment-form{% if drawer +%} py-3{% endif %}" hx-post="/projects/{{ project.name.as_str() }}/workitems/{{ wiid.get() }}/comments" hx-target="#comments" hx-swap="outerHTML"{% if drawer +%} data-draft="{{ project.name.as_str() }}.{{ wiid.get() }}.comment"{% endif %}>
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 {%- if drawer %}
 <input type="hidden" name="drawer" value="1">
+<div class="alert alert-info" data-draft-note hidden><div>Unsaved draft<span data-draft-changed hidden>. The stored text has changed since you began to edit it.</span></div></div>
 {%- endif %}
 <div class="mb-3">
 <label class="form-label" for="comment-kind">Type</label>
-<select class="form-select" id="comment-kind" name="kind" required>
-<option value="">Choose a type</option>
+<select class="form-select" id="comment-kind" name="kind" required data-edit-focus>
 {%- for (kind, _) in crate::templates::comments::COMMENT_KINDS %}
-<option value="{{ kind.as_db_str() }}">{{ kind.as_db_str() }}</option>
+<option value="{{ kind.as_db_str() }}"{% if kind == planner_domain::enums::CommentKind::Note +%} selected{% endif %}>{{ kind.as_db_str() }}</option>
 {%- endfor %}
 </select>
 <details class="form-hint mt-2">

@@ -209,6 +209,33 @@ pub struct WorkItemDetail {
     pub can_block: bool,
 }
 
+/// What the board drawer shows of one Work Item besides its comments (FR-KBN-073 to
+/// FR-KBN-075): its detail, with the names of what it refers to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkItemPanelView {
+    /// The Work Item with its assignee, tags, blocking links and flags.
+    pub detail: WorkItemDetail,
+    /// The parent; `None` without one (FR-KBN-074).
+    pub parent: Option<ParentTitle>,
+    /// The Sprint; `None` without one (FR-KBN-074).
+    pub sprint: Option<SprintOption>,
+    /// The Release; `None` without one (FR-KBN-074).
+    pub release: Option<ReleaseOption>,
+    /// The number of open Issues that block it (FR-KBN-074, FR-WI-009).
+    pub open_blockers: u32,
+    /// The child progress `(closed, total)`; `None` without children (FR-KBN-073, FR-KBN-040).
+    pub children: Option<(u32, u32)>,
+}
+
+/// The parent of a Work Item, by its `title` together with its `id` (FR-KBN-074).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParentTitle {
+    /// The parent's id.
+    pub id: WorkItemId,
+    /// The parent's title.
+    pub title: Title,
+}
+
 /// Item of the comment list of one Work Item, `ResultPage<CommentView>`
 /// (FR-CMT-002).
 #[derive(Debug, Clone, PartialEq, Eq)]

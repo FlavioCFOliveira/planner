@@ -171,7 +171,7 @@ pub fn board_return(
 }
 
 /// A 404 `NOT_FOUND` refusal with `detail`.
-fn not_found<S: IServices>(web: &Web<S>, detail: &'static str) -> WebError {
+pub(super) fn not_found<S: IServices>(web: &Web<S>, detail: &'static str) -> WebError {
     web.refused()(BusinessError::new(
         ErrorKind::NotFound,
         Code::NotFound,
