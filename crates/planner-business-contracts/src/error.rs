@@ -538,6 +538,13 @@ pub enum ErrorExtension {
         /// The value as given.
         value: String,
     },
+    /// The field of a bulk edit whose value names no tag, Sprint, Release or Work Item of the
+    /// project, on `REFERENCE_NOT_FOUND` with requirement FR-VIEW-102. WEBSITE only: no problem
+    /// member.
+    MissingReference {
+        /// The field: `add_tags`, `remove_tags`, `sprint`, `release` or `parent`.
+        field: &'static str,
+    },
     /// `missing_tags` of `NOT_FOUND` with requirement FR-WI-039: the tag ids given that name no
     /// tag of the project, ascending, without repeats.
     MissingTags(Vec<u32>),

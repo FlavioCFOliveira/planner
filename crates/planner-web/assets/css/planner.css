@@ -1030,6 +1030,184 @@ body.is-drag-cancelled .sortable-fallback {
   display: none;
 }
 
+/* Bulk edit (FR-VIEW-090 to FR-VIEW-103): the checkboxes show WHILE it is on, with the panel at the
+   right of the list and as high as it. */
+.wi-list-area {
+  display: flex;
+  gap: var(--tblr-page-padding);
+}
+
+.wi-list-area > .wi-list {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.wi-list:not(.is-bulk) :is(.wi-bulk-bar, .wi-row-check) {
+  display: none;
+}
+
+.wi-bulk-bar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  align-items: center;
+  padding: 0.5rem 0.75rem;
+  line-height: 1.5rem;
+  border-bottom: var(--tblr-border-width) solid var(--tblr-border-color);
+}
+
+.wi-bulk-bar > .form-check {
+  min-height: 1.5rem;
+  margin: 0;
+}
+
+.wi-bulk-bar > .form-check > .form-check-input {
+  margin-top: 0.125rem;
+}
+
+.wi-bulk-bar > .form-check > .form-check-label {
+  display: block;
+  line-height: inherit;
+}
+
+.wi-list.is-bulk .wi-row {
+  display: flex;
+  cursor: auto;
+}
+
+.wi-list.is-bulk .wi-row-body {
+  flex: 1 1 0;
+  min-width: 0;
+  padding-inline-start: 0.25rem;
+}
+
+/* The target is the whole height of the row. */
+.wi-row-check {
+  flex: none;
+  padding: 0.5rem 0.5rem 0.5rem 0.75rem;
+  cursor: pointer;
+}
+
+.wi-row-check > .form-check-input {
+  display: block;
+  margin: 0;
+}
+
+.wi-list.is-bulk .wi-row:has([data-bulk-item]:checked) {
+  background-color: var(--tblr-active-bg);
+}
+
+.wi-bulk {
+  flex: none;
+  width: clamp(18rem, 26vw, 24rem);
+}
+
+.wi-bulk-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 1rem var(--tblr-card-cap-padding-x);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+
+.wi-bulk-body > :is([data-error-box], #wi-bulk-result):not(:empty) {
+  margin-bottom: 1rem;
+}
+
+.wi-bulk-body .alert {
+  margin: 0;
+}
+
+.wi-bulk-actions {
+  display: flex;
+  flex: none;
+  gap: 0.5rem;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.wi-bulk-actions > [role="status"] {
+  margin-inline-end: auto;
+}
+
+/* The tags chosen, as pills, in a control that looks like the selects around it. */
+.wi-bulk-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  text-align: start;
+}
+
+.wi-bulk-refused {
+  padding-inline-start: 1rem;
+  margin-bottom: 0;
+}
+
+/* In a text, a link is told by more than its colour. */
+.wi-bulk-refused a {
+  text-decoration: underline;
+}
+
+.wi-bulk-refused > li + li {
+  margin-top: 0.5rem;
+}
+
+#wi-bulk-parents {
+  max-height: 16rem;
+  overflow-y: auto;
+}
+
+/* The list sets the height, and the fields scroll. */
+@media screen and (min-width: 768px) and (min-height: 500px) {
+  .wi-bulk {
+    contain: size;
+  }
+}
+
+/* In a low window the page scrolls: the panel stays in view, with its actions. */
+@media screen and (min-width: 768px) and (max-height: 499.98px) {
+  .wi-bulk {
+    position: sticky;
+    top: 0;
+    align-self: flex-start;
+    max-height: 100vh;
+  }
+}
+
+/* A narrow window has no room beside the list: the panel is a sheet at the bottom, as wide as the
+   window, with its actions always in view, and the rows scroll above it so that they can be selected. */
+@media (max-width: 767.98px) {
+  .wi-bulk {
+    position: fixed;
+    inset-inline: 0;
+    inset-block-end: 0;
+    z-index: 1030;
+    width: auto;
+    max-height: 50vh;
+    border-radius: var(--tblr-border-radius-lg) var(--tblr-border-radius-lg) 0 0;
+    box-shadow: var(--tblr-shadow-dropdown);
+  }
+
+  .wi-list-area:has(> .wi-bulk:not([hidden])) {
+    padding-bottom: 50vh;
+  }
+
+  /* A row that takes the focus is not left under the sheet. */
+  html:has(.wi-bulk:not([hidden])) {
+    scroll-padding-bottom: 50vh;
+  }
+
+  .wi-bulk > .card-header {
+    padding-block: 0.5rem;
+  }
+
+  .wi-bulk-actions {
+    padding-block: 0.5rem;
+    padding-bottom: calc(0.5rem + env(safe-area-inset-bottom));
+  }
+}
+
 /* ---- Work Item page (FR-VIEW-065 to FR-VIEW-088) ---------------------------------------------
    GitLab's work item page on Tabler 1.8.0 (written from scratch, no GitLab code): a header over
    the whole width, then the content, the details and the activity. Below 992 px they are one

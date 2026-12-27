@@ -19,7 +19,8 @@ pub mod volume;
 use planner_business_contracts::dto::{
     ActivityItem, ActivityNames, AdminUserView, AppliedFilter, AppliedToken, AssigneeOptions,
     AuditEntryView, AuthorizeRequest, BoardCardView, BoardColumnSummary, BoardColumnView, BoardRef,
-    BoardSummary, BoardSwitcher, BoardView, CallerContext, ColumnName, CommentView, ConsentView,
+    BoardSummary, BoardSwitcher, BoardView, BulkEditFailure, BulkEditItem, BulkEditOptions,
+    BulkEditRefusal, BulkEditResult, CallerContext, ColumnName, CommentView, ConsentView,
     FilterField, FilterOp, FilterOptions, FilterSuggestions, FilterValue, GanttAxis, GanttHistory,
     GanttLabel, GanttRelease, GanttRow, GanttSpan, GanttSprint, GanttView, ParentTitle,
     PlanningItem, PlanningItems, PlanningTarget, ProfileView, ProjectContext, ProjectMember,
@@ -28,6 +29,7 @@ use planner_business_contracts::dto::{
     UserSearchResult, WorkItemActivityView, WorkItemDetail, WorkItemPageView, WorkItemPanelView,
     WorkItemRowView, WorkItemRowsView, WorkItemTree, WorkItemTreeNode, WorkItemView,
 };
+use planner_business_contracts::error::{BusinessError, Code, ErrorExtension, ErrorKind};
 use planner_domain::entities::{
     AuditChange, AuditEntry, AuditValue, Board, Comment, ParentRef, ProjectSettings, Release,
     Sprint, Tag, WorkItem,
@@ -662,6 +664,10 @@ pub struct World {
     pub assignee_options: AssigneeOptions,
     /// The parent the create form is opened with: `None` for the empty variant.
     pub form_parent: Option<(WorkItemId, WorkItemKind)>,
+    /// The Sprints and Releases of the bulk edit, those of `options`, and an outcome of it, set by
+    /// [`World::new`].
+    pub bulk_options: BulkEditOptions,
+    pub bulk_result: BulkEditResult,
     pub options: FilterOptions,
     /// The filter of the Work Item list, as applied.
     pub wi_filter: AppliedFilter,
@@ -741,7 +747,103 @@ impl World {
         }
         w.page = item_page(&w);
         (w.activity, w.activity_at) = item_activity(&w);
+        w.bulk_options = BulkEditOptions {
+            sprints: w.options.sprints.clone(),
+            releases: w.options.releases.clone(),
+        };
+        w.bulk_result = bulk_result(variant);
         w
+    }
+}
+
+/// The Work Item `wiid` of a bulk edit.
+#[must_use]
+pub fn bulk_item(wiid: u32, title_text: Option<&str>) -> BulkEditItem {
+    BulkEditItem {
+        wiid,
+        title: title_text.map(title),
+    }
+}
+
+/// A refusal of `code` that names `extension`.
+#[must_use]
+pub fn bulk_refusal(
+    item: BulkEditItem,
+    code: Code,
+    extension: Option<ErrorExtension>,
+) -> BulkEditRefusal {
+    let error = BusinessError::new(ErrorKind::Conflict, code, "Refused.");
+    BulkEditRefusal {
+        item,
+        error: match extension {
+            Some(extension) => error.with_extension(extension),
+            None => error,
+        },
+    }
+}
+
+/// The outcome of a bulk edit: every Work Item accepted; two refused; or, with every kind of
+/// reason, one that ended in a failure.
+fn bulk_result(variant: Variant) -> BulkEditResult {
+    match variant {
+        Variant::Empty => BulkEditResult {
+            updated: vec![wid(10)],
+            ..BulkEditResult::default()
+        },
+        Variant::Typical => BulkEditResult {
+            updated: vec![wid(10), wid(20)],
+            refused: vec![
+                bulk_refusal(
+                    bulk_item(24, Some("Pay by card")),
+                    Code::ClsBlockedByOpenIssue,
+                    Some(ErrorExtension::BlockingIssues(vec![25, 26])),
+                ),
+                BulkEditRefusal {
+                    item: bulk_item(27, None),
+                    error: BusinessError::new(ErrorKind::NotFound, Code::NotFound, "Gone."),
+                },
+            ],
+            failure: None,
+        },
+        Variant::Maximal => BulkEditResult {
+            updated: vec![wid(10), wid(20)],
+            refused: [
+                (
+                    Code::ClsOpenChildren,
+                    Some(ErrorExtension::OpenChildren(vec![42])),
+                ),
+                (
+                    Code::ClsBlocksClosedItem,
+                    Some(ErrorExtension::ClosedItems(vec![43, 44])),
+                ),
+                (Code::ClsNewParentClosed, Some(ErrorExtension::Parent(45))),
+                (
+                    Code::SprAssignmentFrozen,
+                    Some(ErrorExtension::ClosedSprint(Some(3))),
+                ),
+                (
+                    Code::RelAssignmentFrozen,
+                    Some(ErrorExtension::ReleasedRelease(Some(4))),
+                ),
+                (
+                    Code::ClsReopenFrozen,
+                    Some(ErrorExtension::Frozen {
+                        closed_sprint: Some(3),
+                        released_release: Some(4),
+                    }),
+                ),
+                (Code::SprKindNotAllowed, None),
+            ]
+            .into_iter()
+            .zip(30..)
+            .map(|((code, extension), id)| bulk_refusal(bulk_item(id, Some(XSS)), code, extension))
+            .collect(),
+            failure: Some(BulkEditFailure {
+                error: BusinessError::new(ErrorKind::Internal, Code::Internal, "Internal error."),
+                at: bulk_item(50, Some(XSS)),
+                not_reached: vec![bulk_item(51, Some(XSS)), bulk_item(52, None)],
+            }),
+        },
     }
 }
 
@@ -1360,6 +1462,8 @@ fn empty() -> World {
             members: vec![user(2, None)],
         },
         form_parent: None,
+        bulk_options: BulkEditOptions::default(),
+        bulk_result: BulkEditResult::default(),
         options: FilterOptions {
             sprints: Vec::new(),
             releases: Vec::new(),
@@ -1700,6 +1804,8 @@ fn typical() -> World {
             members: vec![user(2, Some("Ana Silva")), user(3, Some("Rui Costa"))],
         },
         form_parent: Some((work_items[0].id, work_items[0].kind())),
+        bulk_options: BulkEditOptions::default(),
+        bulk_result: BulkEditResult::default(),
         options: FilterOptions {
             sprints: sprints
                 .iter()
@@ -2254,6 +2360,8 @@ fn maximal() -> World {
             members: vec![user(1, Some(XSS))],
         },
         form_parent: Some((wid(99), WorkItemKind::UserStory)),
+        bulk_options: BulkEditOptions::default(),
+        bulk_result: BulkEditResult::default(),
         options: FilterOptions {
             sprints: sprints
                 .iter()

@@ -11,10 +11,10 @@
  // Error display (architecture.md A18): field messages move next to their controls
  function errs() { return d.getElementById("errors"); }
  // The error area of a request: that of the step of the form dialog that holds its source
- // (FR-KBN-067), that of the open drawer that holds it, that of its section of the item page
+ // (FR-KBN-067), that of the bulk edit (FR-VIEW-102), that of the open drawer that holds it, that of its section of the item page
  // (FR-VIEW-075), else #errors
  function box(n) {
-  var p = n && n.closest && n.closest("[data-dialog-step]"), w = panel();
+  var p = n && n.closest && n.closest("[data-dialog-step], [data-wi-bulk]"), w = panel();
   p = p && p.querySelector("[data-error-box]");
   if (p) return p;
   if (page() && n && page().contains(n)) return near(n);
@@ -140,7 +140,7 @@
   var c = e.detail && e.detail.ctx, src = c && c.sourceElement, x = src && box(src), m, t;
   if (!x || c.card || c.text !== undefined || (x === errs() && !sent.has(c) && !(page() && page().contains(src)))) return;
   m = modalOf(src);
-  t = (m && m.querySelector("[data-no-answer]")) || (area() && area().querySelector(":scope > [data-no-answer]"));
+  t = ((m || src.closest("[data-wi-bulk]") || src).querySelector("[data-no-answer]")) || (area() && area().querySelector(":scope > [data-no-answer]"));
   if (!t) return;
   t = t.content.cloneNode(true);
   if (c.request.method === "GET") t.querySelector(".alert-description").textContent = "Check your connection and try again.";
@@ -806,7 +806,7 @@
   var c = chosenBy(e);
   if (!c || Date.now() - dropAt < 250) return;
   if (apart(e)) openTab(c);
-  else if (!selecting(c)) togglePanel(c);
+  else if (!selecting(c) && !bulk()) togglePanel(c);
  });
  // The middle button gives no click
  d.addEventListener("auxclick", function (e) {
@@ -842,6 +842,7 @@
   p.querySelector("[data-panel-head]").replaceChildren();
   p.querySelector(":scope > [data-error-box]").replaceChildren();
   refresh();
+  if (bulkNext) { bulkNext = false; bulkOn(true); }
  });
  // The drawer stays while a dialog is shown (without aria-hidden, until the end of its fade): the
  // Escape or the swipe that reaches the drawer from the dialog belongs to the dialog
@@ -985,13 +986,13 @@
  function tagSearch(l) {
   var q = l.querySelector("[data-tags-search]").value.trim().toLowerCase(), any = false, z = l.querySelector("[data-tags-empty]");
   l.querySelectorAll("[data-tag-name]").forEach(function (t) {
-   t.hidden = t.dataset.tagName.toLowerCase().indexOf(q) < 0;
+   t.hidden = t.hasAttribute("data-tag-off") || t.dataset.tagName.toLowerCase().indexOf(q) < 0;
    if (!t.hidden) any = true;
   });
   if (z) z.hidden = any;
  }
  function tagList(l, on) {
-  var b = area().querySelector("[data-tags-toggle]"), i = l.querySelector("[data-tags-search]"), a = l.contains(d.activeElement);
+  var b = d.querySelector('[data-tags-toggle][aria-controls="' + l.id + '"]'), i = l.querySelector("[data-tags-search]"), a = l.contains(d.activeElement);
   l.hidden = !on;
   b.setAttribute("aria-expanded", on ? "true" : "false");
   if (on) i.focus();
@@ -1011,7 +1012,7 @@
  // Esc closes the list first, wherever the focus is; taken on its way down, before Bootstrap's
  // handler on the drawer. A dialog or a menu that is open comes before the list
  d.addEventListener("keydown", function (e) {
-  var l = e.key === "Escape" && !e.isComposing && !drag && cur() && cur().p.querySelector(".wi-panel-tags-list:not([hidden])");
+  var p = cur() ? cur().p : bulk(), l = e.key === "Escape" && !e.isComposing && !drag && p && p.querySelector(".wi-panel-tags-list:not([hidden])");
   if (!l || dialogOpen() || d.querySelector(".dropdown-menu.show")) return;
   e.preventDefault();
   e.stopPropagation();
@@ -1290,6 +1291,7 @@
   var b = e.persisted && host();
   if (e.persisted && page()) { stale = true; update(); }
   if (!b || !b.matches("[data-wi-list]")) return;
+  if (bulk()) bulkOff(); // FR-VIEW-094: nothing is selected
   dirty.add(""); // no Work Item in particular: the list is taken whole
   if (act && !closing && !lost.size) loadPanel(act);
   refresh();
@@ -1316,7 +1318,8 @@
    else if (rev !== n || drag) { again(); refresh(); }
    else if (!(host().matches(".board") ? renew(ids, y.querySelector(".board")) : renewList(y, to))) again();
    else refresh();
-  }, function () { reading = false; again(); });
+   if (!reading) bulkShow();
+  }, function () { reading = false; again(); bulkShow(); });
  }
  // False when the columns themselves changed and the page cannot be loaded again now, with the
  // drawer or a dialog open: the next closing tries again
@@ -1372,10 +1375,10 @@
  // to the one now at its place, else to the list; that of a link outside the rows, to the same link
  function renewList(y, to) {
   var b = host(), s = d.querySelector("[data-wi-states]"), z = y.querySelector("[data-wi-list]"), t = y.querySelector("[data-wi-states]"),
-   f = d.activeElement, r = f && f.closest(CARD), i = -1, spot = null, x = b.querySelector(".wi-rows"), top = x ? x.scrollTop : 0, page = window.scrollY, g, k;
-  function links(n) { return [].slice.call(n.querySelectorAll("a[href], button")); }
+   f = d.activeElement, r = f && f.closest(CARD), i = -1, spot = null, x = b.querySelector(".wi-rows"), top = x ? x.scrollTop : 0, page = window.scrollY, sel = picked().map(function (i) { return i.value; }), g, k;
+  function links(n) { return [].slice.call(n.querySelectorAll("a[href], button, input")); }
   // By its name, since the pages listed can change
-  function name(n) { return n.getAttribute("aria-label") || n.textContent.trim(); }
+  function name(n) { return n.getAttribute("aria-label") || (n.labels && n.labels[0] || n).textContent.trim(); }
   if (!z || !s || !t) return false;
   if (r) spot = where(r);
   else if (f === b) spot = at; // its last row was deleted, and the page now has others
@@ -1386,17 +1389,246 @@
   if (to) history.replaceState(history.state, "", to);
   htmx.process(b);
   htmx.process(s);
+  pick(sel);
   x = b.querySelector(".wi-rows");
   if (x) x.scrollTop = top;
   window.scrollTo({ top: page, behavior: "instant" });
   follow();
-  if (spot) sit(seat(spot));
-  else if (g) {
+  if (spot) {
+   k = seat(spot);
+   sit(f.matches("[data-bulk-item]") && k.querySelector("[data-bulk-item]") || k);
+  } else if (g) {
    k = i < 0 ? links(b).find(function (n) { return !n.closest(CARD) && name(n) === k; }) : links(s)[i];
    if (!k) { k = b; b.tabIndex = -1; }
    k.focus({ preventScroll: true });
   }
   return true;
+ }
+ // Bulk edit of the list (FR-VIEW-090 to FR-VIEW-103; architecture.md, Bulk edit). DOM contract: the
+ // button [data-bulk-open]; the panel form[data-wi-bulk][data-fields-url], shown WHILE the bulk edit is
+ // on, with its fields [data-bulk-fields] in [data-bulk-body]; in the list, [data-bulk-all],
+ // [data-bulk-count] and in each row the checkbox [data-bulk-item="<kind>"], a control of that form.
+ // The checkboxes are the selection. bulkNext: it begins once the drawer is closed; bulkRun: it is
+ // being applied; bulkEnd: its outcome, shown once the list is read again
+ var BULK = "planner.list.bulk", bulkNext = false, bulkRun = false, bulkEnd = null;
+ function bulkForm() { return d.querySelector("[data-wi-bulk]"); }
+ function bulk() { var f = bulkForm(); return f && !f.hidden ? f : null; }
+ function picks() { return [].slice.call(d.querySelectorAll("[data-bulk-item]")); }
+ function picked() { return picks().filter(function (i) { return i.checked; }); }
+ function pick(l) {
+  picks().forEach(function (i) { i.checked = l.indexOf(i.value) >= 0; });
+  bulkSync();
+ }
+ function bulkStart() {
+  if (ask(bulkStart)) return;
+  if (!act) { bulkOn(true); return; }
+  bulkNext = true;
+  if (!closing) drawer().hide();
+ }
+ // focus: the user chose "Bulk edit"; not on a page of the list opened with the bulk edit on
+ function bulkOn(focus) {
+  var f = bulkForm(), s = d.createElement("div");
+  f.hidden = false;
+  host().classList.add("is-bulk");
+  // Its own element, as in loadPanel()
+  s.className = "text-secondary";
+  s.textContent = "Loading…";
+  f.querySelector("[data-bulk-body]").replaceChildren(s);
+  htmx.ajax("GET", f.dataset.fieldsUrl, { source: s, target: s, swap: "outerHTML", fields: true });
+  pick([]);
+  if (focus) host().querySelector("[data-bulk-all]").focus();
+ }
+ function bulkOff() {
+  var f = bulkForm();
+  clear(f);
+  f.hidden = true;
+  host().classList.remove("is-bulk");
+  f.querySelectorAll("[data-bulk-body], #wi-bulk-result").forEach(function (n) { n.replaceChildren(); });
+  pick([]);
+ }
+ // The controls follow the selection and the choices. Without a selection every field is disabled; a
+ // field that a selected kind does not admit is too, and says why (FR-VIEW-096)
+ function bulkSync() {
+  var f = bulkForm(), l = picks(), p = picked(), n = p.length, a, w, k, up, tags, any;
+  if (!f) return;
+  d.querySelector("[data-bulk-open]").hidden = !f.hidden || !l.length;
+  a = d.querySelector("[data-bulk-all]");
+  a.checked = !!n && n === l.length;
+  a.indeterminate = !!n && n < l.length;
+  a.disabled = !l.length;
+  d.querySelector("[data-bulk-count]").textContent = n;
+  w = f.querySelector("[data-bulk-fields]");
+  function id(x) { return d.getElementById("wi-bulk-" + x); }
+  function off(x, why) {
+   id(x).disabled = why;
+   id(x + "-why").hidden = !why;
+  }
+  if (w) {
+   w.disabled = !n;
+   w.querySelector("[data-bulk-hint]").hidden = !!n;
+   k = [].filter.call(w.querySelectorAll("[data-bulk-kind]"), function (x) {
+    return p.some(function (i) { return i.dataset.bulkItem === x.dataset.bulkKind; });
+   });
+   off("sprint", k.some(function (x) { return !x.hasAttribute("data-sprint"); }));
+   off("release", k.some(function (x) { return !x.hasAttribute("data-release"); }));
+   off("parent", k.some(function (x) { return !x.dataset.parents; }));
+   up = parents(k);
+   a = id("parent");
+   id("parent-mixed").hidden = a.disabled || !n || !!up.length;
+   a.disabled = a.disabled || !up.length;
+   // A parent found for other kinds is no choice for these
+   if (n && !a.disabled && a.selectedOptions[0].dataset.kind && up.indexOf(a.selectedOptions[0].dataset.kind) < 0) a.value = "";
+   w.querySelector("[data-bulk-find]").hidden = a.disabled || a.value !== "find";
+   tags = new Set();
+   p.forEach(function (i) {
+    i.closest(CARD).querySelectorAll("[data-card-tag]").forEach(function (t) { tags.add(t.dataset.cardTag); });
+   });
+   w.querySelectorAll("[data-bulk-tags]").forEach(function (g) {
+    var b = id(g.dataset.bulkTags), c = [];
+    g.querySelectorAll("[data-tag-name]").forEach(function (t) {
+     var i = t.querySelector("input");
+     i.disabled = g.dataset.bulkTags === "remove_tags" && !tags.has(i.value);
+     t.toggleAttribute("data-tag-off", i.disabled);
+     if (i.checked && !i.disabled) c.push(t.querySelector(".form-check-label").firstElementChild.cloneNode(true));
+    });
+    tagSearch(g);
+    if (c.length) b.replaceChildren.apply(b, c); else b.textContent = "No change";
+   });
+   any = [].some.call(w.querySelectorAll("select, [data-bulk-tags] input[type=checkbox]"), function (c) {
+    return !c.disabled && (c.options ? c.value && c.value !== "find" : c.checked);
+   });
+  }
+  f.querySelector("[type=submit]").disabled = bulkRun || !n || !any;
+  f.querySelector("[data-bulk-cancel]").disabled = bulkRun;
+ }
+ // The kinds that can be the parent of every kind of k (BR-WI-014)
+ function parents(k) {
+  return k.map(function (x) { return x.dataset.parents.trim().split(" "); }).reduce(function (a, b) {
+   return a ? a.filter(function (y) { return b.indexOf(y) >= 0; }) : b;
+  }, null) || [];
+ }
+ d.addEventListener("click", function (e) {
+  var b = e.target.closest ? e.target.closest("[data-bulk-open], [data-bulk-cancel], [data-bulk-parent]") : null, s, o;
+  if (!b) return;
+  if (b.hasAttribute("data-bulk-open")) bulkStart();
+  else if (b.hasAttribute("data-bulk-cancel")) {
+   bulkOff();
+   bulkFocus();
+  } else {
+   s = d.getElementById("wi-bulk-parent");
+   o = new Option("#" + b.dataset.bulkParent + " " + b.dataset.title, b.dataset.bulkParent);
+   o.dataset.kind = b.dataset.kind;
+   s.querySelectorAll("[data-kind]").forEach(function (x) { x.remove(); });
+   s.add(o);
+   s.value = o.value;
+   // The change is the user's: it also takes away the error of the field
+   s.dispatchEvent(new Event("change", { bubbles: true }));
+   s.focus();
+  }
+ });
+ // The focus after the bulk edit: its button, or the list when no row is left (FR-VIEW-103)
+ function bulkFocus() {
+  var b = d.querySelector("[data-bulk-open]");
+  if (b.hidden) { b = host(); b.tabIndex = -1; }
+  b.focus({ preventScroll: true });
+ }
+ d.addEventListener("change", function (e) {
+  var t = e.target, f = bulk(), s;
+  if (!f || t.form !== f && !t.matches("[data-bulk-all]")) return;
+  if (t.matches("[data-bulk-all]")) picks().forEach(function (i) { i.checked = t.checked; });
+  if (t.id === "wi-bulk-parent" && t.value === "find") {
+   s = f.querySelector("[data-bulk-search]");
+   s.value = "";
+   d.getElementById("wi-bulk-parents").replaceChildren();
+  }
+  bulkSync();
+  if (s) s.focus();
+ });
+ // Enter in a field, or on the checkbox of a row, would submit the form: only its button does
+ d.addEventListener("keydown", function (e) {
+  if (e.key === "Enter" && bulk() && e.target.matches("input") && e.target.form === bulk()) e.preventDefault();
+ });
+ d.addEventListener("htmx:config:request", function (e) {
+  var c = e.detail && e.detail.ctx, f = bulk(), s = c && c.sourceElement, b = c && c.request.body, q, k;
+  if (!f || !s) return;
+  if (s === f && b.get("parent") === "find") b.delete("parent"); // nothing was found yet
+  if (!s.matches("[data-bulk-search]")) return;
+  // The search asks for its text and the kinds selected, not for the rest of the form
+  q = s.value;
+  Array.from(b.keys()).forEach(function (n) { b.delete(n); });
+  b.set("q", q);
+  k = new Set(picked().map(function (i) { return i.dataset.bulkItem; }));
+  k.forEach(function (n) { b.append("child", n); });
+ });
+ function bulkBusy(on) {
+  bulkRun = on;
+  bulkForm().querySelector("[data-bulk-busy]").textContent = on ? "Updating…" : "";
+  bulkSync();
+ }
+ d.addEventListener("htmx:before:request", function (e) {
+  var c = e.detail && e.detail.ctx;
+  if (!c || !bulkForm() || c.sourceElement !== bulkForm()) return;
+  d.getElementById("wi-bulk-result").replaceChildren();
+  bulkBusy(true);
+ });
+ d.addEventListener("htmx:finally:request", function (e) {
+  var c = e.detail && e.detail.ctx;
+  if (!c || !bulkForm()) return;
+  // The fields could not be loaded: the error says so, not "Loading…"
+  if (c.fields && !bulkForm().querySelector("[data-bulk-fields]")) bulkForm().querySelector("[data-bulk-body]").replaceChildren();
+  if (c.sourceElement !== bulkForm()) return;
+  // Without an answer, or with a failure, the server may have made changes: the list is no longer sure
+  if (!c.response || c.response.status >= 500) dirty.add("");
+  bulkBusy(false);
+ });
+ d.addEventListener("htmx:after:swap", function (e) {
+  var c = e.detail && e.detail.ctx, f = bulk(), r, l, t;
+  if (!f || !c || !c.response || c.response.status >= 400) return;
+  if (c.sourceElement !== f) { bulkSync(); return; } // its fields, or a search
+  r = d.getElementById("wi-bulk-result");
+  // A Work Item deleted meanwhile: only its row still knows the title
+  r.querySelectorAll("[data-bulk-untitled]").forEach(function (n) {
+   var i = picks().find(function (x) { return x.value === n.dataset.bulkUntitled; });
+   if (i) n.textContent += " " + i.getAttribute("aria-label");
+  });
+  l = [].map.call(r.querySelectorAll("[data-bulk-left]"), function (n) { return n.dataset.bulkLeft; });
+  t = r.querySelector("[data-bulk-done]");
+  pick(l);
+  bulkEnd = function () {
+   if (!t) {
+    r.focus({ preventScroll: true });
+    r.parentElement.scrollTop = 0;
+    return;
+   }
+   bulkOff();
+   say(t.textContent);
+   bulkFocus();
+  };
+  dirty.add("");
+  refresh();
+ });
+ // The list was read again, or could not be: the outcome is shown either way
+ function bulkShow() {
+  var f = bulkEnd;
+  bulkEnd = null;
+  if (f && bulk()) f();
+ }
+ // The bulk edit stays on from one page, state, order or filter of the list to another, all of them
+ // links to its own path in the page, or its filter bar; a link of the navigation opens the list
+ // without it (FR-VIEW-094)
+ function bulkKeep() {
+  if (!bulk()) return;
+  try { sessionStorage.setItem(BULK, location.pathname); } catch (x) { /* the next page opens without it */ }
+ }
+ d.addEventListener("click", function (e) {
+  var a = e.target.closest ? e.target.closest("#content a[href]") : null;
+  if (a && a.pathname === location.pathname && !e.ctrlKey && !e.metaKey && !e.shiftKey) bulkKeep();
+ });
+ d.addEventListener("submit", function (e) { if (e.target.matches("[data-filter-bar]")) bulkKeep(); });
+ function bulkInit() {
+  var k = null;
+  try { k = sessionStorage.getItem(BULK); sessionStorage.removeItem(BULK); } catch (x) { /* as above */ }
+  if (k === location.pathname && bulkForm()) bulkOn(false); else bulkSync();
  }
  // Item page of a Work Item (FR-VIEW-065 to FR-VIEW-088). DOM contract: div[data-item-page][data-wiid]
  // [data-panel-url] holding the fixed bar [data-item-bar], the parts [data-item-part], which only the
@@ -1427,9 +1659,10 @@
   });
   eye.observe(t);
  }
- // FR-VIEW-075: "Saved", seen for some seconds and announced; "" takes it away
+ // FR-VIEW-075, FR-VIEW-103: "Saved", or what a bulk edit did, seen for some seconds and announced; ""
+ // takes it away
  function say(t) {
-  var s = page().querySelector("[data-item-status]");
+  var s = d.querySelector("[data-item-status]");
   clearTimeout(hush);
   if (!s) return;
   s.textContent = t;
@@ -1552,7 +1785,7 @@
  d.addEventListener("keydown", function (e) {
   var c = e.target, k = e.key, l, i, cs, j, s, n, t;
   if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !c.matches || !c.matches(CARD)) return;
-  if (k === "Enter") { e.preventDefault(); togglePanel(c); return; }
+  if (k === "Enter") { e.preventDefault(); if (!bulk()) togglePanel(c); return; }
   l = shownCards(groupOf(c)); i = l.indexOf(c);
   if (k === "ArrowUp") t = l[i - 1];
   else if (k === "ArrowDown") t = l[i + 1];
@@ -1799,7 +2032,7 @@
   t.innerHTML = s.snap;
   fel(f, "tokens").replaceChildren(t.content);
  });
- d.addEventListener("DOMContentLoaded", function () { bind(d); boardInit(); itemInit(); });
+ d.addEventListener("DOMContentLoaded", function () { bind(d); boardInit(); itemInit(); bulkInit(); });
  d.addEventListener("htmx:after:process", function (e) { bind(e.target); });
  // Tag picker (FR-KBN-072; architecture.md, Board page, Tag picker; macro tag_picker): a select-only
  // combobox (WAI-ARIA APG). The button [data-tag-picker] keeps the focus and holds the value; its

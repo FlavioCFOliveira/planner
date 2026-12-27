@@ -179,7 +179,7 @@
 <div class="offcanvas-body" id="wi-panel-body" data-panel-body></div>
 <template data-panel-loading><div class="wi-panel-skeleton placeholder-glow" role="status"><span class="visually-hidden">Loading the Work Item…</span><span class="placeholder col-9"></span><span class="placeholder col-4"></span><span class="placeholder col-12"></span><span class="placeholder col-12"></span><span class="placeholder col-7"></span></div></template>
 <template data-panel-failed><div class="alert alert-danger" role="alert"><div class="alert-icon">{% call m::icon("alert-circle", "alert-icon") %}{% endcall %}</div><div><h3 class="alert-heading">Could not show this Work Item</h3><div class="alert-description" data-panel-failed-text>No answer from the server. Check your connection and try again.</div><button type="button" class="btn btn-sm mt-2" data-panel-retry>Try again</button></div></div></template>
-{% call m::no_answer() %}{% endcall %}
+{% call m::no_answer("") %}{% endcall %}
 </div>
 {%- endblock %}
 {#- Asked before unsaved text is lost, only when the browser cannot keep it as a draft

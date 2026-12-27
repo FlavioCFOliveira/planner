@@ -45,9 +45,10 @@ use planner_web::templates::projects::{MemberRow, Members, ProjectDesc, ProjectP
 use planner_web::templates::tags::{TagForm, TagsPage};
 use planner_web::templates::tokens::TokenRow;
 use planner_web::templates::work_items::{
-    LinkRole, PanelPlace, PanelSection, RowPlace, WorkItemDetailPage, WorkItemForm, WorkItemLinks,
-    WorkItemLinksForm, WorkItemLinksResults, WorkItemList, WorkItemPanel, WorkItemPanelField,
-    WorkItemPanelMain, WorkItemPanelTags, WorkItemRowBody,
+    LinkRole, PanelPlace, PanelSection, RowPlace, WorkItemBulk, WorkItemBulkResult,
+    WorkItemDetailPage, WorkItemForm, WorkItemLinks, WorkItemLinksForm, WorkItemLinksResults,
+    WorkItemList, WorkItemPanel, WorkItemPanelField, WorkItemPanelMain, WorkItemPanelTags,
+    WorkItemRowBody,
 };
 use planner_web::website::render::{RenderSize, render_buffer};
 
@@ -505,7 +506,10 @@ fn can_write_drives_the_project_controls() {
     };
     flags(
         "wi_list",
-        [&["hx-get /projects/demo/workitems/new"]],
+        [&[
+            "hx-get /projects/demo/workitems/new",
+            "hx-post /projects/demo/workitems/bulk",
+        ]],
         |[on]| {
             controls(&render(
                 "wi_list",
@@ -6454,6 +6458,257 @@ fn fr_view_063_the_create_dialog_has_every_field() {
     );
     let focus = with_any_attr(&dom, "data-dialog-focus");
     assert_eq!(attr(&focus[0], "name").as_deref(), Some("kind"));
+}
+
+// ---------------------------------------------------------------------------------------------
+// The bulk edit of the list (FR-VIEW-090 to FR-VIEW-103)
+// ---------------------------------------------------------------------------------------------
+
+/// FR-VIEW-050, FR-VIEW-090: `Bulk edit` stands before `New Work Item` for a writer, hidden while
+/// the list has no row; a viewer has neither it, nor the panel, nor a checkbox.
+#[test]
+fn fr_view_090_who_is_offered_the_bulk_edit() {
+    for (variant, rows) in [(Variant::Typical, true), (Variant::Empty, false)] {
+        let w = world(variant);
+        for can_write in [true, false] {
+            let mut project = w.project.clone();
+            project.can_write = can_write;
+            let dom = wi_rows_dom(w, &project, &w.wi_rows, None);
+            let open = with_any_attr(&dom, "data-bulk-open");
+            let count = usize::from(can_write);
+            assert_eq!(open.len(), count);
+            assert_eq!(with_any_attr(&dom, "data-wi-bulk").len(), count);
+            assert_eq!(with_any_attr(&dom, "data-bulk-all").len(), count);
+            assert_eq!(
+                with_any_attr(&dom, "data-bulk-item").len(),
+                count * w.wi_rows.page.items.len()
+            );
+            if can_write {
+                assert_eq!(attr(&open[0], "hidden").is_none(), rows);
+                let bar: Vec<String> =
+                    element_children(&parent_of(&open[0]).expect("the buttons of the bar"))
+                        .iter()
+                        .map(words)
+                        .collect();
+                assert_eq!(bar[1..], ["Bulk edit", "New Work Item"]);
+            }
+        }
+    }
+}
+
+/// FR-VIEW-091, FR-VIEW-092: each checkbox is named by the title, holds the id for the form of the
+/// panel, and is outside the body of the row, which the rows of an item page share; the bar states
+/// the total of the list and no selection; the panel starts hidden, with nothing to confirm.
+#[test]
+fn fr_view_091_the_checkboxes_and_the_panel() {
+    let w = world(Variant::Maximal);
+    let dom = wi_list_dom(w);
+    let boxes = with_any_attr(&dom, "data-bulk-item");
+    for (input, row) in boxes.iter().zip(&w.wi_rows.page.items) {
+        assert_eq!(
+            attr(input, "aria-label").as_deref(),
+            Some(row.item.title.as_str())
+        );
+        assert_eq!(attr(input, "value"), Some(row.item.id.get().to_string()));
+        assert_eq!(
+            attr(input, "data-bulk-item").as_deref(),
+            Some(row.item.kind().as_db_str())
+        );
+        assert_eq!(attr(input, "form").as_deref(), Some("wi-bulk-form"));
+        assert_eq!(attr(input, "name").as_deref(), Some("wiid"));
+        // The browser does not check it again on Back (FR-VIEW-094).
+        assert_eq!(attr(input, "autocomplete").as_deref(), Some("off"));
+        assert!(attr(input, "checked").is_none());
+        assert!(
+            !self_and_ancestors(input)
+                .iter()
+                .any(|n| attr(n, "class").is_some_and(|c| c.contains("wi-row-body")))
+        );
+    }
+    let bar = &with_class(&dom, "wi-bulk-bar")[0];
+    assert_eq!(
+        words(bar),
+        format!("Select all {} total · 0 selected", w.wi_rows.page.total)
+    );
+    let form = by_id(&dom, "wi-bulk-form");
+    assert!(attr(&form, "hidden").is_some());
+    assert_eq!(attr(&form, "aria-label").as_deref(), Some("Bulk edit"));
+    assert_eq!(
+        attr(&form, "hx-post"),
+        Some(format!(
+            "/projects/{}/workitems/bulk",
+            w.project.name.as_str()
+        ))
+    );
+    let cancel = &with_any_attr(&dom, "data-bulk-cancel")[0];
+    assert!(inside(cancel, &form));
+    for request in CONTROL_ATTRS {
+        assert!(attr(cancel, request).is_none(), "{request}");
+    }
+    assert!(text(&form).contains("It is not known whether the changes were applied."));
+    let mut project = w.project.clone();
+    project.can_write = true;
+    let page = item_dom(w, &project, &w.page);
+    assert!(with_any_attr(&page, "data-bulk-item").is_empty());
+}
+
+/// FR-VIEW-095, FR-VIEW-096: the fields in their order, each starting on no change, which sends
+/// nothing, with a choice that clears it where there is one; every one disabled at first; the kinds
+/// state what they admit; each field that a refusal can name has its control.
+#[test]
+fn fr_view_095_096_the_fields_of_the_panel() {
+    let w = world(Variant::Typical);
+    let dom = render(
+        "wi_bulk",
+        &WorkItemBulk {
+            project: &w.project,
+            assignees: &w.assignee_options,
+            options: &w.bulk_options,
+            tags: &w.tag_options,
+        },
+    );
+    let labels: Vec<String> = with_class(&dom, "form-label").iter().map(words).collect();
+    assert_eq!(
+        labels,
+        [
+            "State",
+            "Assignee",
+            "Add tags",
+            "Remove tags",
+            "Sprint",
+            "Release",
+            "Parent"
+        ]
+    );
+    for (field, second) in [
+        ("state", ("open", "Open")),
+        ("assignee", ("none", "Unassigned")),
+        ("sprint", ("none", "No Sprint")),
+        ("release", ("none", "No Release")),
+        ("parent", ("none", "No parent")),
+    ] {
+        let options = select_options(&dom, &format!("wi-bulk-{field}"));
+        assert_eq!(options[0], opt("", "No change", true), "{field}");
+        assert_eq!(options[1], opt(second.0, second.1, false), "{field}");
+        assert_eq!(with_attr(&dom, "name", field).len(), 1, "{field}");
+    }
+    let count = |id: &str| select_options(&dom, id).len();
+    assert_eq!(
+        count("wi-bulk-assignee"),
+        2 + w.assignee_options.members.len()
+    );
+    assert_eq!(count("wi-bulk-sprint"), 2 + w.bulk_options.sprints.len());
+    assert_eq!(count("wi-bulk-release"), 2 + w.bulk_options.releases.len());
+    for list in ["add_tags", "remove_tags"] {
+        assert_eq!(
+            with_attr(&dom, "name", list).len(),
+            w.tag_options.tags.len()
+        );
+        let toggle = &with_attr(&dom, "data-error-for", list)[0];
+        assert_eq!(words(toggle), "No change");
+        by_id(&dom, &attr(toggle, "aria-controls").expect("its list"));
+    }
+    let fields = &elements(&dom, "fieldset")[0];
+    assert!(attr(fields, "disabled").is_some());
+    let kinds: Vec<(String, bool, bool, String)> = with_any_attr(&dom, "data-bulk-kind")
+        .iter()
+        .map(|n| {
+            (
+                attr(n, "data-bulk-kind").unwrap_or_default(),
+                attr(n, "data-sprint").is_some(),
+                attr(n, "data-release").is_some(),
+                attr(n, "data-parents")
+                    .unwrap_or_default()
+                    .trim()
+                    .to_owned(),
+            )
+        })
+        .collect();
+    let kind = |name: &str, sprint, release, parents: &str| {
+        (name.to_owned(), sprint, release, parents.to_owned())
+    };
+    assert_eq!(
+        kinds,
+        [
+            kind("epic", false, true, ""),
+            kind("feature", false, true, "epic"),
+            kind("userstory", true, true, "feature"),
+            kind("task", true, true, "userstory defect refactoring spike"),
+            kind("defect", true, true, ""),
+            kind("refactoring", true, true, ""),
+            kind("spike", true, true, ""),
+            kind("issue", true, false, ""),
+        ]
+    );
+    for why in ["sprint-why", "release-why", "parent-why", "parent-mixed"] {
+        assert!(attr(&by_id(&dom, &format!("wi-bulk-{why}")), "hidden").is_some());
+    }
+}
+
+/// FR-VIEW-103, FR-PLT-010: the lines of an outcome: the reason as the operation on one Work Item
+/// shows it, with links to what it names; what a failure left undone is told apart from a refusal.
+#[test]
+fn fr_view_103_the_lines_of_the_outcome() {
+    let lines = |variant| {
+        let w = world(variant);
+        let dom = render(
+            "wi_bulk_result",
+            &WorkItemBulkResult {
+                project: &w.project,
+                result: &w.bulk_result,
+                request_id: REQUEST_ID,
+            },
+        );
+        let heading: Vec<String> = elements(&dom, "h3").iter().map(words).collect();
+        let lines: Vec<(String, String)> = with_any_attr(&dom, "data-bulk-left")
+            .iter()
+            .map(|n| (attr(n, "data-bulk-left").unwrap_or_default(), words(n)))
+            .collect();
+        (heading, lines, words(dom.root()))
+    };
+    let (heading, left, all) = lines(Variant::Empty);
+    assert_eq!((heading.len(), left.len()), (0, 0));
+    assert_eq!(all, "1 Work Item updated");
+    let (heading, left, _) = lines(Variant::Typical);
+    assert_eq!(heading, ["2 Work Items updated, 2 refused"]);
+    assert_eq!(
+        left,
+        [
+            (
+                "24".to_owned(),
+                "#24 Pay by card: This Work Item is blocked by an open Issue. Close the Issue or \
+                 remove the blocking link first. Open Issues: #25, #26"
+                    .to_owned()
+            ),
+            (
+                "27".to_owned(),
+                "#27: This item was not found. It may have been deleted, or you may not have \
+                 access to it."
+                    .to_owned()
+            ),
+        ]
+    );
+    let (heading, left, all) = lines(Variant::Maximal);
+    assert_eq!(heading, ["2 Work Items updated, 7 refused"]);
+    assert!(all.contains("The server failed before the end."), "{all}");
+    assert!(all.contains(&format!("Request id: {REQUEST_ID}")), "{all}");
+    for (at, end) in [
+        (0, "Open children: #42"),
+        (1, "Closed Work Items: #43, #44"),
+        (2, "Parent: #45"),
+        (3, "Open the Sprint"),
+        (4, "Open the Release"),
+        (5, "Open the Sprint Open the Release"),
+        (6, "Epics and Features cannot be assigned to a Sprint."),
+        (
+            7,
+            "the server failed while updating it. Look at it before you try again.",
+        ),
+        (8, "not updated."),
+        (9, "#52: not updated."),
+    ] {
+        assert!(left[at].1.ends_with(end), "{at}: {}", left[at].1);
+    }
 }
 
 // ---------------------------------------------------------------------------------------------

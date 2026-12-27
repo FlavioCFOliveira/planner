@@ -268,12 +268,12 @@ FR-KBN-079. A write of the drawer updates the cards of its Work Item at once, ou
 
 ### Work Item list
 
-Requirements: FR-VIEW-049…063. Data: `WorkItemRowsView` ([business-outputs.md](business-outputs.md#work-item-rows)); addresses and writes: [web-api.md](web-api.md#list-pages). Reference: the Work Item list of GitLab 19.7 adapted to Tabler 1.8.0 components (A15), written from scratch: no GitLab code is copied. Behaviour lives in `planner.js`, as on the [Board page](#board-page). (Audit against GitLab and main fields only in a row: U, 2026-12-27, OQ-190, OQ-191; the rest: coordinator defaults, OQ-192 to OQ-201; P, rmp #282, #283)
+Requirements: FR-VIEW-049…063; the bulk edit is [below](#bulk-edit). Data: `WorkItemRowsView` ([business-outputs.md](business-outputs.md#work-item-rows)); addresses and writes: [web-api.md](web-api.md#list-pages). Reference: the Work Item list of GitLab 19.7 adapted to Tabler 1.8.0 components (A15), written from scratch: no GitLab code is copied. Behaviour lives in `planner.js`, as on the [Board page](#board-page). (Audit against GitLab and main fields only in a row: U, 2026-12-27, OQ-190, OQ-191; the rest: coordinator defaults, OQ-192 to OQ-201; P, rmp #282, #283)
 
 | Aspect | Rule |
 |--------|------|
 | Page | `wi_list.html`, `container-fluid`, no page header; the `h1` is `visually-hidden`. In order: the top bar, the dialog slot `#wi-dialog-slot[data-dialog-slot]` (`can_write` only), and `section.card.wi-list[data-wi-list][data-project]`, which holds `ul.wi-rows#wi-rows`, the empty state `[data-wi-empty]` when there is no row, and the [Pagination block](#pagination-block). |
-| Top bar | `div.board-topbar.wi-list-topbar`, which wraps: `nav[data-wi-states]`, the filter bar, then the order control and `New Work Item` (`can_write`; opens a form dialog, [Board page](#board-page), Form dialogs). |
+| Top bar | `div.board-topbar.wi-list-topbar`, which wraps: `nav[data-wi-states]`, the filter bar, then the order control, `Bulk edit` (`can_write`, [below](#bulk-edit)) and `New Work Item` (`can_write`; opens a form dialog, [Board page](#board-page), Form dialogs). |
 | State selector | Three links, `Open`, `Closed`, `All`, each with its count in a `.badge`, `All` being the sum. Each address is the canonical filter with the `state` token replaced or left out. The one that matches the filter has `.active` and `aria-current="page"`. |
 | Order control | `a[data-wi-order]` to the same filter in the other order; the text is the current order, the `aria-label` also what the link does. An address without `order` shows `Oldest first`. |
 | Order kept | `FilterBar::with_order` gives the filter bar the order of the address: a hidden input `order`, and the same `order` on the remove links and on Clear. Without an order in the address, and on a board, there is none. |
@@ -287,6 +287,23 @@ Requirements: FR-VIEW-049…063. Data: `WorkItemRowsView` ([business-outputs.md]
 | Back and Forward | On `pageshow` with `persisted`, when the browser shows the page from its back/forward cache, `planner.js` reads the list and the counts again as in Refresh, at once or, with the drawer open, when it closes. An open drawer is loaded again at once, unless it holds text that the browser could not store as a draft ([Board drawer](#board-drawer)). Only the list page does this. |
 | Deletion | The row leaves at once; the drawer closes and the refresh runs as above. |
 
+#### Bulk edit
+
+Requirements: FR-VIEW-090…103. Requests: [web-api.md](web-api.md#bulk-edit-requests). Reference: the bulk edit of the work item list of GitLab 19.7 on Tabler 1.8.0 components (A15). (The feature, with GitLab's rules: U, 2026-12-27, OQ-216; differences: coordinator defaults, OQ-217 to OQ-224; P, rmp #288)
+
+| Aspect | Rule |
+|--------|------|
+| Markup | `wi_list.html` renders it for `can_write` only: the button `[data-bulk-open]`, `hidden` while the list has no row; in the list, `.wi-bulk-bar` with `[data-bulk-all]` and `[data-bulk-count]`, and in each `li.wi-row`, beside `.wi-row-body`, a checkbox `[data-bulk-item="<kind>"]` named by the title; beside the list, in `.wi-list-area`, the panel `form#wi-bulk-form[data-wi-bulk]`, `hidden`. `planner.css` shows the bar and the checkboxes while `.wi-list` has `.is-bulk`. The checkbox is outside `wi_row_body.html`, so a drawer write keeps it and the rows of the Work Item page have none. |
+| Selection | The checkboxes themselves, controls of the panel's form through their `form` attribute, `name="wiid"`. A refresh of the list checks again those whose Work Item is still on the page. `autocomplete="off"`: no browser restores them. |
+| Start | With the drawer open, it closes first, with the question about text that could not be stored (FR-KBN-078). The panel shows at once and `GET …/workitems/bulk` loads its fields each time, so no choice survives Cancel. |
+| Fields | One function brings every control in line with the selection and the choices after each change. Each kind states what it admits in `[data-bulk-kind]`, rendered from the domain rules; the script holds no rule of its own. A disabled field is not sent by the browser, and gets its choice back when it is enabled again; a parent whose kind the selection no longer admits is dropped. "Remove tags" offers the tags of the rows selected. |
+| Parent | "Find a Work Item…" in the select shows the search; the result chosen becomes an option of the select. |
+| Sending | Only the button `Update selected`: Enter in an input of the form, a row's checkbox included, does nothing. While it runs, both buttons are disabled and `[data-bulk-busy]` says so. |
+| Outcome | On 200 the list is read again as in Refresh, then, also when it could not be read: with every Work Item accepted, the panel closes, the message shows and is announced in `[data-item-status]`, as "Saved" on the Work Item page, and the focus goes to `[data-bulk-open]`, or to the list; otherwise the Work Items not updated stay selected and the focus goes to the message. A line without a title, of a Work Item deleted meanwhile, takes it from its row before the list is read. |
+| Errors | In the panel's own `[data-error-box]`, by the routine of [Error display](#error-display); without an answer, that it is not known whether the changes were applied. The selection and the choices stay. |
+| Another page, state, order or filter | Each is a page load. A click on a link of the page to its own path, or the filter bar, leaves `planner.list.bulk` = the path in `sessionStorage`; the next page of planner removes it and, on that path, opens with the panel, nothing selected. The link of the navigation leaves nothing. |
+| Back and Forward | The list shows without the panel. From the back/forward cache, `pageshow` ends the bulk edit. |
+| Layout | From `768px`, the panel stands at the right of the list, as high as it (`contain: size`), and its fields scroll; in a window lower than `500px`, where the page scrolls, it stays in view (`position: sticky`). Below `768px`, it is a sheet at the bottom of the window, as wide as it and at most half as high, its actions always in view, and the rows scroll above it, since they must stay in reach to be selected. |
 ### Work Item page
 
 Requirements: FR-VIEW-065…088, FR-WI-040, FR-CMT-016, FR-AUD-022. Data: `WorkItemPageView`, `WorkItemActivityView` ([business-outputs.md](business-outputs.md#work-item-page-and-activity)); addresses and writes: [web-api.md](web-api.md#work-item-page-requests), [web-api.md](web-api.md#list-pages). Reference: the work item page of GitLab 19.7 adapted to Tabler 1.8.0 components (A15). (Whole width, history, all the information: U, 2026-12-27, OQ-203; the rest: coordinator defaults, OQ-204 to OQ-215; P, rmp #284 to #287)
@@ -379,6 +396,7 @@ More than one candidate in step 2 (repeated fields), or none, leaves the entry i
 | Work Items | `fragments/wi_form.html` | `kind`, `title`, `desc`, `parent`, `sprint`, `release`, `planstart`, `planend`, `starteddt`, `assignee` | — | — |
 | Blocking link | `fragments/wi_links_form.html`, `wi_links_results.html` | — | `wiid` on the search input, which is outside the form; `.wi-links-new` carries `data-error-scope` (client check: [Blocking-link check](#blocking-link-check)) | — |
 | Drawer, Work Item page | `fragments/wi_panel_main.html`, `wi_panel_field.html` | `title`, `desc`; `planstart`, `planend`, `starteddt`, `parent`; `assignee`, `sprint`, `release` (step 3: a select without a form) | — | every entry of a tag request: its checkbox has no name |
+| Bulk edit | `fragments/wi_bulk.html` in the form of `wi_list.html` | `state`, `assignee`, `sprint`, `release`, `parent` | `add_tags` and `remove_tags` on the buttons that open their lists | `wiids`, `changes` |
 | Comments | `fragments/comment_form.html`, `comment_edit.html` | `kind`, `text` | — | — |
 | Tags | `fragments/tag_form.html` | `name`, `value`, `color` (colour well), `desc` | — | — |
 | Sprints | `fragments/sprint_form.html` | `name`, `goal`, `startdt`, `enddt` | — | — |
@@ -411,6 +429,8 @@ A business-rule refusal that, on a given route, names exactly one control of the
 | `SPR_ASSIGNMENT_FROZEN` | `POST /projects/{p}/workitems`, `PATCH /projects/{p}/workitems/{id}` | `sprint` | Work Item `sprint` |
 | `REL_ASSIGNMENT_FROZEN` | same | `release` | Work Item `release` |
 | `WI_ASSIGNEE_INELIGIBLE` | `POST /projects/{p}/workitems`, `PATCH /projects/{p}/workitems/{id}` (drawer, Work Item page) | `assignee` | the `assignee` select (P, rmp #217) |
+| `WI_ASSIGNEE_INELIGIBLE` | `POST /projects/{p}/workitems/bulk` | `assignee` | the `assignee` select of the bulk edit |
+| `REFERENCE_NOT_FOUND` with the extension `MissingReference` | `POST /projects/{p}/workitems/bulk` | the `field` of the extension | that field of the bulk edit. Messages: "This Sprint no longer exists. Choose another.", the same for a Release and, as "Work Item", for the parent; "One of these tags no longer exists. Reload the page to see the tags as they are now." (P, rmp #288) |
 | `WI_SELF_BLOCK`, `WI_BLOCKING_CYCLE`, `CLS_LINK_TO_CLOSED_ITEM`, `WI_BLOCKER_NOT_ISSUE` | `PUT /projects/{p}/workitems/{id}/blocks/{blocked_id}` | `wiid` | anchor `wiid`, the search of the blocking-link form. The search offers only Issues as blockers, so `WI_BLOCKER_NOT_ISSUE` is not expected from it. |
 | `REL_DATE_IN_FUTURE` | `POST /projects/{p}/releases/{id}/release` | `releaseddt` | release action `releaseddt` |
 | `KBN_TOO_MANY_COLUMNS` | `POST /projects/{p}/boards`, `PATCH /projects/{p}/boards/{id}`, `POST /projects/{p}/boards/{id}/columns` | `tags` | anchor `tags`, the tag picker |
@@ -471,6 +491,10 @@ The catalogue `crate::templates::messages` of `planner-web` maps an entry to its
 | `OPERATOR_NOT_ALLOWED` | — | This filter does not take that operator or value. |
 | `SINGLE_VALUE` | — | This filter takes one value only. |
 | `LIMIT_EXCEEDED` | — | The filter has too many conditions or values. |
+| `LIMIT_EXCEEDED` | `wiids` | A bulk edit takes at most 100 Work Items. Select fewer. |
+| `REQUIRED` | `wiids`, `changes` | Select at least one Work Item. / Choose at least one change. |
+| `REPEATED` | `wiids` | A Work Item is given more than once. |
+| `MALFORMED` | `state`, `add_tags`, `remove_tags` | Choose a value from the list. |
 
 #### Error messages
 

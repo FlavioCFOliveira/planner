@@ -101,6 +101,18 @@ const GET_ROUTES: &[(&str, Shape, &str, bool)] = &[
         false,
     ),
     (
+        "/projects/demo/workitems/bulk",
+        Shape::Fragment,
+        "id=\"wi-bulk-state\"",
+        false,
+    ),
+    (
+        "/projects/demo/workitems/bulk/parents?child=task&q=sign",
+        Shape::Fragment,
+        "data-bulk-parent=\"10\"",
+        false,
+    ),
+    (
         "/projects/demo/workitems/10",
         Shape::Page,
         "id=\"wi-page\"",
@@ -1504,6 +1516,15 @@ fn write_routes() -> Vec<Write> {
             },
         ),
         w(
+            Method::POST,
+            "/projects/demo/workitems/bulk",
+            "wiid=10&state=closed",
+            Fragment("data-bulk-left=\"24\""),
+            |s, e| {
+                s.work_items().bulk_update_work_items.push_err(e);
+            },
+        ),
+        w(
             Method::PATCH,
             "/projects/demo/workitems/10",
             "title=T&sprint=&section=main&place=page",
@@ -2253,6 +2274,24 @@ const FIELD_BOUND: &[(Code, Method, &str, &str)] = &[
         Method::PATCH,
         "/projects/demo/workitems/10",
         "release",
+    ),
+    (
+        Code::WiAssigneeIneligible,
+        Method::POST,
+        "/projects/demo/workitems/bulk",
+        "assignee",
+    ),
+    (
+        Code::WiAssigneeIneligible,
+        Method::POST,
+        "/projects/demo/workitems",
+        "assignee",
+    ),
+    (
+        Code::WiAssigneeIneligible,
+        Method::PATCH,
+        "/projects/demo/workitems/10",
+        "assignee",
     ),
     (
         Code::RelDateInFuture,
@@ -3701,6 +3740,8 @@ const NOT_PAGE_ROUTES: &[&str] = &[
     "/projects/{p}/edit",
     "/projects/{p}/user-search",
     "/projects/{p}/workitems/new",
+    "/projects/{p}/workitems/bulk",
+    "/projects/{p}/workitems/bulk/parents",
     "/projects/{p}/workitems/{id}/links/new",
     "/projects/{p}/workitems/{id}/links/search",
     "/projects/{p}/workitems/{id}/comments",
@@ -6483,5 +6524,274 @@ async fn fr_view_078_the_refusals_of_the_search() {
         let response = app.send(Req::get(&uri).session().htmx()).await;
         assert_eq!(response.status, StatusCode::FORBIDDEN, "{uri}");
         assert_eq!(app.services.work_items().get_work_item.call_count(), 0);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Bulk edit of the Work Item list (FR-VIEW-090 to FR-VIEW-103; web-api.md, Bulk edit)
+// ---------------------------------------------------------------------------------------------
+
+const BULK: &str = "/projects/demo/workitems/bulk";
+
+/// The answer to a bulk edit with the body `form`.
+async fn bulk_post(app: &App, form: &str) -> harness::Resp {
+    app.send(
+        Req::new(Method::POST, BULK)
+            .web_write()
+            .header("x-csrf-token", CSRF)
+            .form(form),
+    )
+    .await
+}
+
+/// FR-VIEW-095, FR-VIEW-096: an empty field is no change, `none` clears it, and the repeated
+/// fields keep their order; a field left out, as a disabled one is, is no change either.
+#[tokio::test]
+async fn fr_view_095_the_changes_of_a_bulk_edit() {
+    use planner_business_contracts::dto::BulkEditInput;
+    let app = App::scripted();
+    let response = bulk_post(
+        &app,
+        "wiid=20&wiid=10&state=closed&assignee=3&add_tags=2&add_tags=1&remove_tags=3&sprint=2&release=1&parent=7&q=x",
+    )
+    .await;
+    assert_html(&response, StatusCode::OK, "every field");
+    bulk_post(
+        &app,
+        "wiid=10&state=&assignee=none&sprint=none&release=none&parent=none",
+    )
+    .await;
+    bulk_post(&app, "wiid=10&state=open&assignee=&sprint=&release=").await;
+    let inputs: Vec<BulkEditInput> = app
+        .services
+        .work_items()
+        .bulk_update_work_items
+        .calls()
+        .into_iter()
+        .map(|(_, project, input)| {
+            assert_eq!(project, "demo");
+            input
+        })
+        .collect();
+    assert_eq!(
+        inputs,
+        [
+            BulkEditInput {
+                wiids: vec![20, 10],
+                state: Some("closed".to_owned()),
+                assignee: Some(Some(3)),
+                add_tags: vec![2, 1],
+                remove_tags: vec![3],
+                sprint: Some(Some(2)),
+                release: Some(Some(1)),
+                parent: Some(Some(7)),
+            },
+            BulkEditInput {
+                wiids: vec![10],
+                assignee: Some(None),
+                sprint: Some(None),
+                release: Some(None),
+                parent: Some(None),
+                ..BulkEditInput::default()
+            },
+            BulkEditInput {
+                wiids: vec![10],
+                state: Some("open".to_owned()),
+                ..BulkEditInput::default()
+            },
+        ]
+    );
+    // A number that is none is refused on its field, with no operation.
+    let app = App::scripted();
+    let response = bulk_post(&app, "wiid=10&sprint=x&parent=find").await;
+    assert_eq!(response.status, StatusCode::BAD_REQUEST);
+    for field in ["sprint", "parent"] {
+        assert!(
+            response.text().contains(&format!("data-field=\"{field}\"")),
+            "{field}: {}",
+            response.text()
+        );
+    }
+    assert_no_operation(&app.services, "malformed numbers");
+}
+
+/// FR-VIEW-099, FR-VIEW-103: the outcome is 200 whether or not some Work Items were refused: the
+/// message alone, or those refused with their reason and what it names.
+#[tokio::test]
+async fn fr_view_103_the_outcome_of_a_bulk_edit() {
+    let app = App::scripted();
+    let response = bulk_post(&app, "wiid=10&wiid=20&wiid=24&wiid=27&state=closed").await;
+    assert_html(&response, StatusCode::OK, "partial");
+    let text = response.text();
+    assert!(text.contains("2 Work Items updated, 2 refused"), "{text}");
+    assert!(text.contains("#24 Pay by card</a>: This Work Item is blocked"));
+    assert!(text.contains("/projects/demo/workitems/25\">#25</a>"));
+    assert!(!text.contains("data-bulk-done"));
+    let app = App::scripted();
+    app.services
+        .work_items()
+        .bulk_update_work_items
+        .push_ok(common::World::new(common::Variant::Empty).bulk_result);
+    let response = bulk_post(&app, "wiid=10&state=closed").await;
+    assert!(
+        response
+            .text()
+            .contains("<p data-bulk-done>1 Work Item updated</p>"),
+        "{}",
+        response.text()
+    );
+}
+
+/// FR-VIEW-102: a value that no longer exists is shown at its field; too many Work Items state the
+/// limit; a viewer is refused.
+#[tokio::test]
+async fn fr_view_102_the_whole_refusals_at_their_field() {
+    use planner_business_contracts::error::{ErrorExtension, FieldCode, FieldError};
+    for (field, message) in [
+        ("sprint", "This Sprint no longer exists. Choose another."),
+        ("release", "This Release no longer exists. Choose another."),
+        ("parent", "This Work Item no longer exists. Choose another."),
+        ("add_tags", "One of these tags no longer exists."),
+        ("remove_tags", "One of these tags no longer exists."),
+    ] {
+        let app = App::scripted();
+        app.services.work_items().bulk_update_work_items.push_err(
+            error(ErrorKind::Conflict, Code::ReferenceNotFound)
+                .with_requirement("FR-VIEW-102")
+                .with_extension(ErrorExtension::MissingReference { field }),
+        );
+        let response = bulk_post(&app, "wiid=10&state=closed").await;
+        assert_eq!(response.status, StatusCode::UNPROCESSABLE_ENTITY);
+        let text = response.text();
+        assert!(text.contains(&format!("data-field=\"{field}\"")), "{text}");
+        assert!(text.contains(message), "{text}");
+    }
+    let app = App::scripted();
+    app.services
+        .work_items()
+        .bulk_update_work_items
+        .push_err(BusinessError::validation(
+            "Too many.",
+            vec![FieldError::new(
+                "wiids",
+                FieldCode::LimitExceeded,
+                "FR-VIEW-098",
+            )],
+        ));
+    let response = bulk_post(&app, "wiid=10&state=closed").await;
+    assert_eq!(response.status, StatusCode::BAD_REQUEST);
+    assert!(response.text().contains("at most 100 Work Items"));
+    let app = App::scripted();
+    app.services
+        .work_items()
+        .bulk_update_work_items
+        .push_err(error(ErrorKind::Forbidden, Code::Forbidden).with_requirement("FR-ACC-024"));
+    let response = bulk_post(&app, "wiid=10&state=closed").await;
+    assert_eq!(response.status, StatusCode::FORBIDDEN);
+}
+
+/// FR-VIEW-095, BR-WI-014: the search of the parent asks for the open Work Items of the kinds that
+/// every kind selected admits as parent, and shows the first 20; no kind in common, or no text,
+/// finds nothing without a read.
+#[tokio::test]
+async fn fr_view_095_the_search_of_the_parent() {
+    let pair = |name: &str, value: &str| (name.to_owned(), value.to_owned());
+    for (query, kinds) in [
+        (
+            "child=task&q=%20pay%20",
+            &["userstory", "defect", "refactoring", "spike"][..],
+        ),
+        ("child=feature&child=feature&q=pay", &["epic"]),
+    ] {
+        let app = App::scripted();
+        let response = app
+            .send(
+                Req::get(&format!("{BULK}/parents?{query}"))
+                    .session()
+                    .htmx(),
+            )
+            .await;
+        assert_html(&response, StatusCode::OK, query);
+        let mut want = vec![pair("search", "pay"), pair("state", "open")];
+        want.extend(kinds.iter().map(|kind| pair("or[kind]", kind)));
+        assert_eq!(
+            app.services.work_items().list_work_item_rows.calls()[0]
+                .2
+                .filter
+                .pairs,
+            want
+        );
+    }
+    for (last, more) in [(121, true), (120, false)] {
+        let app = App::scripted();
+        app.services
+            .work_items()
+            .list_work_item_rows
+            .push_ok(issues(101..=last, last - 100));
+        let response = app
+            .send(
+                Req::get(&format!("{BULK}/parents?child=task&q=i"))
+                    .session()
+                    .htmx(),
+            )
+            .await;
+        let text = response.text();
+        assert_eq!(text.matches("data-bulk-parent=").count(), 20);
+        assert_eq!(text.contains("More match"), more, "{last}");
+    }
+    for (query, found) in [
+        ("child=task&child=userstory&q=a", "No Work Item found"),
+        ("child=epic&q=a", "No Work Item found"),
+        ("child=task&q=%20", ""),
+    ] {
+        let app = App::scripted();
+        let response = app
+            .send(
+                Req::get(&format!("{BULK}/parents?{query}"))
+                    .session()
+                    .htmx(),
+            )
+            .await;
+        assert_eq!(response.status, StatusCode::OK, "{query}");
+        assert!(response.text().contains(found), "{query}");
+        assert_eq!(
+            app.services.work_items().list_work_item_rows.call_count(),
+            0,
+            "{query}"
+        );
+    }
+    for query in ["q=a", "child=story&q=a", "child=task&q=a&q=b"] {
+        let app = App::scripted();
+        let response = app
+            .send(
+                Req::get(&format!("{BULK}/parents?{query}"))
+                    .session()
+                    .htmx(),
+            )
+            .await;
+        assert_eq!(response.status, StatusCode::BAD_REQUEST, "{query}");
+        assert_no_operation(&app.services, query);
+    }
+}
+
+/// FR-VIEW-098: the fields and the search have the level of the write.
+#[tokio::test]
+async fn fr_view_098_a_viewer_gets_no_bulk_edit() {
+    for uri in [BULK.to_owned(), format!("{BULK}/parents?child=task&q=a")] {
+        let app = App::scripted();
+        app.services
+            .projects()
+            .write_context
+            .push_err(error(ErrorKind::Forbidden, Code::Forbidden).with_requirement("FR-ACC-024"));
+        let response = app.send(Req::get(&uri).session().htmx()).await;
+        assert_eq!(response.status, StatusCode::FORBIDDEN, "{uri}");
+    }
+    let app = App::scripted();
+    viewer(&app);
+    let response = app
+        .send(Req::get("/projects/demo/workitems").session())
+        .await;
+    for control in ["data-bulk-open", "data-wi-bulk", "data-bulk-item"] {
+        assert!(!response.text().contains(control), "{control}");
     }
 }

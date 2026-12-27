@@ -1,0 +1,15 @@
+{%- import "macros.html" as m -%}
+{#- The Work Items found for the parent of a bulk edit (FR-VIEW-095): each is a button, which
+    `planner.js` turns into the choice of the select. -#}
+{%- if items.is_empty() %}
+<p class="text-secondary mb-0">No Work Item found</p>
+{%- else %}
+<div class="list-group">
+{%- for row in items %}
+<button type="button" class="list-group-item list-group-item-action d-flex align-items-center gap-2" data-bulk-parent="{{ row.item.id.get() }}" data-kind="{{ row.item.kind().as_db_str() }}" data-title="{{ row.item.title.as_str() }}">{% call m::found_item(row) %}{% endcall %}</button>
+{%- endfor %}
+</div>
+{%- endif %}
+{%- if more %}
+<p class="text-secondary mt-2 mb-0">More match: refine the search</p>
+{%- endif %}

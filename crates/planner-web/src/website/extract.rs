@@ -40,7 +40,7 @@ use planner_business_contracts::dto::{
     CallerContext, PageInput, PhotoInput, ProjectContext, ProjectSwitcher,
 };
 use planner_business_contracts::error::{
-    BusinessError, Code, ErrorKind, FieldCode, FieldError as Refused,
+    BusinessError, Code, ErrorExtension, ErrorKind, FieldCode, FieldError as Refused,
 };
 use planner_business_contracts::services::authentication::IAuthenticationService;
 use planner_business_contracts::services::projects::IProjectService;
@@ -266,6 +266,11 @@ impl IntoResponse for WebError {
         // architecture.md Field-bound refusals: one entry, the VALIDATION_FAILED message;
         // status and `data-code` unchanged.
         let bound = match (&self.source, &self.route) {
+            (Source::Business(error), _)
+                if let Some(ErrorExtension::MissingReference { field }) = error.extension() =>
+            {
+                Some(messages::missing_reference(field))
+            }
             (Source::Business(error), Some(route)) if error.errors().is_empty() => {
                 messages::field_bound(
                     code,

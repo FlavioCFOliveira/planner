@@ -5,6 +5,8 @@
 //! |-------|---------|----------|
 //! | `/projects/{p}/workitems` | GET (the filter, `order`, `page`), POST (`context`) | page: list and filter bar (paged), 303 to the canonical address / `HX-Refresh`; with `context=board`, `HX-Redirect` to the board as shown |
 //! | `/projects/{p}/workitems/new` | GET (`parent`) | fragment: create dialog |
+//! | `/projects/{p}/workitems/bulk` | GET, POST (repeated `wiid`, `add_tags` and `remove_tags`; `state`, `assignee`, `sprint`, `release`, `parent`) | fragment: the fields of the bulk edit / its outcome |
+//! | `/projects/{p}/workitems/bulk/parents` | GET (`q`, repeated `child`) | fragment: the Work Items that can be the parent of a bulk edit |
 //! | `/projects/{p}/workitems/{id}` | GET (`children_page`, `activity`, `activity_order`, `activity_page`), PATCH, DELETE | page: the Work Item page / fragment: a section / empty, or `HX-Redirect` to the list from the page |
 //! | `/projects/{p}/workitems/{id}/panel` | GET | fragment: the content of the board drawer |
 //! | `/projects/{p}/workitems/{id}/panel/{section}` | GET (`edit`, `place`) | fragment: one section of the drawer or of the page, or its edit form |
@@ -38,16 +40,18 @@
 //! `GET` routes read the Work Item (`get_work_item`), a comment write takes the id of the
 //! comment, instead of building one from the path (LA10).
 
+use std::str::FromStr;
+
 use axum::Router;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::Response;
 use axum::routing::{get, post, put};
 use planner_business_contracts::dto::{
-    ActivityInput, ActivityShow, AssigneeOptions, BoardReadInput, CommentPatch, CommentView,
-    FilterInput, FilterMode, FilterOptions, FilterView, NewCommentInput, NewWorkItemInput,
-    ProjectContext, TagOptions, WorkItemActivityView, WorkItemDetail, WorkItemListInput,
-    WorkItemPageView, WorkItemPanelView, WorkItemPatch, WorkItemRowView,
+    ActivityInput, ActivityShow, AssigneeOptions, BoardReadInput, BulkEditInput, CommentPatch,
+    CommentView, FilterInput, FilterMode, FilterOptions, FilterView, NewCommentInput,
+    NewWorkItemInput, ProjectContext, TagOptions, WorkItemActivityView, WorkItemDetail,
+    WorkItemListInput, WorkItemPageView, WorkItemPanelView, WorkItemPatch, WorkItemRowView,
 };
 use planner_business_contracts::services::boards::IBoardService;
 use planner_business_contracts::services::comments::ICommentService;
@@ -56,6 +60,7 @@ use planner_business_contracts::services::projects::IProjectService;
 use planner_business_contracts::services::registry::IServices;
 use planner_business_contracts::services::views::IViewService;
 use planner_business_contracts::services::work_items::IWorkItemService;
+use planner_domain::enums::WorkItemKind;
 use planner_domain::ids::WorkItemId;
 use planner_domain::time::UtcDateTimeMs;
 
@@ -80,9 +85,9 @@ use crate::templates::comments::{CommentEdit, CommentForm, CommentFragment, Comm
 use crate::templates::pagination::{self, ListAddress, ListOrder, page_count};
 use crate::templates::work_items::{
     CHILDREN_PAGE, ItemUrl, LinkRole, PanelChoices, PanelPlace, PanelSection, RowPlace,
-    WorkItemDetailPage, WorkItemForm, WorkItemLinks, WorkItemLinksForm, WorkItemLinksResults,
-    WorkItemList, WorkItemPanel, WorkItemPanelField, WorkItemPanelMain, WorkItemPanelTags,
-    WorkItemRowBody, has_children,
+    WorkItemBulk, WorkItemBulkParents, WorkItemBulkResult, WorkItemDetailPage, WorkItemForm,
+    WorkItemLinks, WorkItemLinksForm, WorkItemLinksResults, WorkItemList, WorkItemPanel,
+    WorkItemPanelField, WorkItemPanelMain, WorkItemPanelTags, WorkItemRowBody, has_children,
 };
 
 /// The routes of this module.
@@ -90,6 +95,14 @@ pub fn routes<S: IServices>() -> Router<WebState<S>> {
     Router::new()
         .route("/projects/{p}/workitems", get(list::<S>).post(create::<S>))
         .route("/projects/{p}/workitems/new", get(new_form::<S>))
+        .route(
+            "/projects/{p}/workitems/bulk",
+            get(bulk_form::<S>).post(bulk_edit::<S>),
+        )
+        .route(
+            "/projects/{p}/workitems/bulk/parents",
+            get(bulk_parents::<S>),
+        )
         .route(
             "/projects/{p}/workitems/{id}",
             get(detail::<S>).patch(update::<S>).delete(delete::<S>),
@@ -266,6 +279,140 @@ async fn new_form<S: IServices>(
             options: &options,
             assignees: &assignees,
             csrf_token: web.csrf(),
+        },
+    ))
+}
+
+/// `GET /projects/{p}/workitems/bulk`: the fields of the bulk edit, with the level of the `POST`
+/// (FR-VIEW-095).
+async fn bulk_form<S: IServices>(web: Web<S>, WebPath(p): WebPath<String>) -> WebResult {
+    let project = web
+        .run(web.services.projects().write_context(&web.caller, &p))
+        .await?;
+    let views = web.services.views();
+    let assignees = web.run(views.assignee_options(&web.caller, &p)).await?;
+    let options = web.run(views.bulk_edit_options(&web.caller, &p)).await?;
+    let tags = web.run(views.tag_options(&web.caller, &p)).await?;
+    Ok(fragment(
+        StatusCode::OK,
+        &WorkItemBulk {
+            project: &project,
+            assignees: &assignees,
+            options: &options,
+            tags: &tags,
+        },
+    ))
+}
+
+/// The change of the field `name` of a bulk edit: absent or empty is no change, `none` clears it,
+/// otherwise a number (FR-VIEW-095).
+#[allow(
+    clippy::option_option,
+    reason = "as a PATCH: omitted is unchanged, `none` clears (web-api.md Representation)"
+)]
+fn bulk_change<T: FromStr>(
+    numbers: &mut FormNumbers,
+    form: &Fields,
+    name: &'static str,
+    requirement: &'static str,
+) -> Option<Option<T>> {
+    match form.get(name) {
+        Some("none") => Some(None),
+        value => numbers.number(name, requirement, value).map(Some),
+    }
+}
+
+/// `POST /projects/{p}/workitems/bulk`: the outcome of the bulk edit, 200 also when some Work Items
+/// were refused; a refusal of the whole operation is the error fragment (FR-VIEW-098…103).
+async fn bulk_edit<S: IServices>(
+    WebPath(p): WebPath<String>,
+    Write { web, form }: Write<S>,
+) -> WebResult {
+    let mut numbers = FormNumbers::new();
+    let input = BulkEditInput {
+        wiids: numbers.numbers("wiids", "FR-VIEW-102", form.all("wiid")),
+        state: form.text("state").filter(|state| !state.is_empty()),
+        assignee: bulk_change(&mut numbers, &form, "assignee", "FR-WI-028"),
+        add_tags: numbers.numbers("add_tags", "FR-TAG-005", form.all("add_tags")),
+        remove_tags: numbers.numbers("remove_tags", "FR-TAG-005", form.all("remove_tags")),
+        sprint: bulk_change(&mut numbers, &form, "sprint", "FR-SPR-010"),
+        release: bulk_change(&mut numbers, &form, "release", "FR-REL-006"),
+        parent: bulk_change(&mut numbers, &form, "parent", "FR-WI-015"),
+    };
+    web.form_numbers(numbers)?;
+    // Read first: nothing can hide the outcome of the changes once they are made.
+    let project = web.project(&p).await?;
+    let result = web
+        .run(
+            web.services
+                .work_items()
+                .bulk_update_work_items(&web.caller, &p, &input),
+        )
+        .await?;
+    Ok(fragment(
+        StatusCode::OK,
+        &WorkItemBulkResult {
+            project: &project,
+            result: &result,
+            request_id: web.request_id.as_str(),
+        },
+    ))
+}
+
+/// `GET /projects/{p}/workitems/bulk/parents` (`q`, repeated `child`): the first open Work Items
+/// found by `title` or `#<id>` whose kind is allowed as the parent of every kind `child`, with the
+/// level of the `POST` (FR-VIEW-095, BR-WI-014). Nothing without a text. A `child` that is
+/// missing or names no kind is 400 `INVALID_REQUEST`; the `POST` decides on the parent chosen.
+async fn bulk_parents<S: IServices>(
+    web: Web<S>,
+    WebPath(p): WebPath<String>,
+    WebQuery(query): WebQuery,
+) -> WebResult {
+    let text = web.once(&query, "q")?.unwrap_or_default().trim().to_owned();
+    let children: Option<Vec<WorkItemKind>> =
+        query.all("child").map(WorkItemKind::from_db_str).collect();
+    let children = children
+        .filter(|kinds| !kinds.is_empty())
+        .ok_or_else(|| web.invalid("The parameter `child` names no kind.".to_owned()))?;
+    web.run(web.services.projects().write_context(&web.caller, &p))
+        .await?;
+    if text.is_empty() {
+        return Ok(empty());
+    }
+    let mut pairs = vec![
+        ("search".to_owned(), text),
+        ("state".to_owned(), "open".to_owned()),
+    ];
+    pairs.extend(
+        WorkItemKind::ALL
+            .into_iter()
+            .filter(|parent| children.iter().all(|kind| kind.may_have_parent_of(*parent)))
+            .map(|parent| ("or[kind]".to_owned(), parent.as_db_str().to_owned())),
+    );
+    let (mut items, mut more) = (Vec::new(), false);
+    // Without a kind in common, the filter would admit every kind.
+    if pairs.len() > 2 {
+        let input = WorkItemListInput {
+            filter: FilterInput { pairs },
+            page: page_input(1, None),
+        };
+        items = web
+            .run(
+                web.services
+                    .work_items()
+                    .list_work_item_rows(&web.caller, &p, &input),
+            )
+            .await?
+            .page
+            .items;
+        more = items.len() > SEARCH_RESULTS;
+        items.truncate(SEARCH_RESULTS);
+    }
+    Ok(fragment(
+        StatusCode::OK,
+        &WorkItemBulkParents {
+            items: &items,
+            more,
         },
     ))
 }
@@ -970,8 +1117,9 @@ async fn link_form<S: IServices>(
     ))
 }
 
-/// The results the search of a blocking link shows (FR-VIEW-078).
-const LINK_RESULTS: usize = 20;
+/// The results a search of Work Items shows, for a blocking link (FR-VIEW-078) or for the parent of
+/// a bulk edit (FR-VIEW-095).
+const SEARCH_RESULTS: usize = 20;
 
 /// `GET /projects/{p}/workitems/{id}/links/search` (`q`, `role`): the Work Items that a new
 /// blocking link may name, by `title` or `#<id>` (FR-VIEW-041), with the level of the `PUT`: only
@@ -1003,7 +1151,7 @@ async fn link_search<S: IServices>(
         return Ok(empty());
     }
     let (mut items, more) = linkable(&web, &p, &detail, role, text).await?;
-    items.truncate(LINK_RESULTS);
+    items.truncate(SEARCH_RESULTS);
     Ok(fragment(
         StatusCode::OK,
         &WorkItemLinksResults {
@@ -1017,7 +1165,7 @@ async fn link_search<S: IServices>(
 }
 
 /// The first Work Items that `text` finds and a new link of `detail` may name, at least
-/// [`LINK_RESULTS`] when there are as many, and whether there are more. The ones left out are few,
+/// [`SEARCH_RESULTS`] when there are as many, and whether there are more. The ones left out are few,
 /// so nearly always one page of the list is read.
 async fn linkable<S: IServices>(
     web: &Web<S>,
@@ -1055,8 +1203,8 @@ async fn linkable<S: IServices>(
                 .into_iter()
                 .filter(|row| row.item.id != detail.item.id && !linked.contains(&row.item.id)),
         );
-        if items.len() > LINK_RESULTS || number >= page_count(found.total) {
-            let more = items.len() > LINK_RESULTS;
+        if items.len() > SEARCH_RESULTS || number >= page_count(found.total) {
+            let more = items.len() > SEARCH_RESULTS;
             return Ok((items, more));
         }
         number += 1;

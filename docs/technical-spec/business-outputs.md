@@ -129,6 +129,30 @@ pub struct ColumnName     { pub id: BoardColumnId, pub kind: BoardColumnKind, pu
 | Counts | `page.total` gives the count of the state applied, or, without a `state` token, of both. One more `list_view` of `limit` 1, under the same filter with the other state (`open` without a `state` token), gives the missing count; only its `total` is used. |
 | Statements of a list | 8 to 10 for a page with rows: permission check 3 (project, user, role), page 1 or 2, other count 1 or 2, Sprints of the project 1, tags 1, open blockers 1. The second statement of the page and of the count is the `COUNT(*)` that R1 omits when the items prove the total ([layered-architecture.md](layered-architecture.md#capability-traits)). To these add one primary-key read of `users` per distinct assignee of the page, and the reads that resolve the filter. Independent of the number of rows. A page without rows skips the last three. Counted by reading the code, not measured. |
 
+### Bulk edit
+
+```rust
+pub struct BulkEditInput   { pub wiids: Vec<u32>, pub state: Option<String>, pub assignee: Option<Option<u32>>,
+                             pub add_tags: Vec<u16>, pub remove_tags: Vec<u16>, pub sprint: Option<Option<u16>>,
+                             pub release: Option<Option<u16>>, pub parent: Option<Option<u32>> }
+pub struct BulkEditResult  { pub updated: Vec<WorkItemId>, pub refused: Vec<BulkEditRefusal>,
+                             pub failure: Option<BulkEditFailure> }
+pub struct BulkEditItem    { pub wiid: u32, pub title: Option<Title> }
+pub struct BulkEditRefusal { pub item: BulkEditItem, pub error: BusinessError }
+pub struct BulkEditFailure { pub error: BusinessError, pub at: BulkEditItem, pub not_reached: Vec<BulkEditItem> }
+pub struct BulkEditOptions { pub sprints: Vec<SprintOption>, pub releases: Vec<ReleaseOption> }
+```
+
+`IWorkItemService::bulk_update_work_items(caller, project, &BulkEditInput)`, level **W**, WEBSITE only (FR-VIEW-064, FR-VIEW-098…103). In the input, `None` and an empty list change nothing, and `Some(None)` clears. Each Work Item named is in exactly one of `updated` (unchanged ones included), `refused`, `failure.at` and `failure.not_reached`, each in request order; `title` is `None` for one that did not exist when the operation began. `BulkEditRefusal::error` is the refusal of the same change on that Work Item alone. The transactions: [data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#other-composite-operations), Bulk edit. (P, rmp #288)
+
+| Refusal of the whole operation | Error |
+|--------------------------------|-------|
+| More than 100 Work Items; none; a repeated one | `VALIDATION_FAILED`, field `wiids`: `LIMIT_EXCEEDED` with `limit` 100 (FR-VIEW-098); `REQUIRED`; `REPEATED` (FR-VIEW-102) |
+| No change; a `state` other than `open` and `closed` | `VALIDATION_FAILED`, field `changes`, `REQUIRED`; field `state`, `MALFORMED` |
+| The caller may not write; an assignee who cannot be assigned | As the edit of one Work Item |
+| A tag, Sprint, Release or parent that does not exist | `REFERENCE_NOT_FOUND`, requirement FR-VIEW-102, with the extension `MissingReference { field }`, `field` being `add_tags`, `remove_tags`, `sprint`, `release` or `parent`; no problem member, since the WEB API has no such operation |
+
+`IViewService::bulk_edit_options(caller, project)`, level **R**: the Sprints that are not `closed` and the Releases that are not released, unpaged (FR-VIEW-095).
 ### Work Item page and activity
 
 `IWorkItemService`, level **R**, WEBSITE only; `/api/v1` and the CLI do not use them. The children of the page are `list_work_item_rows` with the filter `parent=<id>`. (P, rmp #284 to #287)

@@ -104,6 +104,9 @@
 //! | `/projects/{p}/workitems` | GET | [`work_items::IWorkItemService::list_work_item_rows`] | `filter_options` |
 //! | `/projects/{p}/workitems` | POST | [`work_items::IWorkItemService::create_work_item`] | |
 //! | `/projects/{p}/workitems/new` | GET | [`projects::IProjectService::write_context`] | `filter_options` |
+//! | `/projects/{p}/workitems/bulk` | GET | [`views::IViewService::bulk_edit_options`] | `write_context`, `assignee_options`, `tag_options` |
+//! | `/projects/{p}/workitems/bulk` | POST | [`work_items::IWorkItemService::bulk_update_work_items`] | `project_context` |
+//! | `/projects/{p}/workitems/bulk/parents` | GET | [`work_items::IWorkItemService::list_work_item_rows`] | `write_context` |
 //! | `/projects/{p}/workitems/{id}` | GET | [`work_items::IWorkItemService::work_item_page`] | `list_work_item_rows` (children), `work_item_activity`, `tag_options` |
 //! | `/projects/{p}/workitems/{id}` | PATCH | [`work_items::IWorkItemService::update_work_item`] | |
 //! | `/projects/{p}/workitems/{id}` | DELETE | [`work_items::IWorkItemService::delete_work_item`] | |

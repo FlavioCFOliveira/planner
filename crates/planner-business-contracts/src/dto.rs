@@ -15,6 +15,8 @@ use planner_domain::ids::{
 use planner_domain::time::{UtcDate, UtcDateTime};
 use planner_domain::values::{CliDeviceId, Name200, ProjectName, Title, WipLimit};
 
+use crate::error::BusinessError;
+
 // ---------------------------------------------------------------------------------------------
 // Common types
 // ---------------------------------------------------------------------------------------------
@@ -435,6 +437,15 @@ pub struct AssigneeOptions {
 pub struct TagOptions {
     /// Every tag of the project (FR-TAG-005, FR-KBN-003, FR-KBN-023).
     pub tags: Vec<Tag>,
+}
+
+/// The Sprints and Releases that a bulk edit offers (FR-VIEW-095).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BulkEditOptions {
+    /// Every Sprint of the project that is not closed (FR-SPR-020).
+    pub sprints: Vec<SprintOption>,
+    /// Every Release of the project that is not released (FR-REL-015).
+    pub releases: Vec<ReleaseOption>,
 }
 
 /// One Sprint option of a filter (FR-VIEW-006, FR-KBN-018).
@@ -1794,6 +1805,76 @@ pub struct BulkAssignmentResult {
     pub changed: Vec<WorkItemId>,
     /// The Work Items accepted unchanged (already in the target of an assign).
     pub unchanged: Vec<WorkItemId>,
+}
+
+/// The bulk edit of the WEBSITE's Work Item list, `POST /projects/{p}/workitems/bulk`: the Work
+/// Items and the changes made to each of them (FR-VIEW-095…102). `None`, and an empty list of
+/// tags, change nothing.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[allow(
+    clippy::option_option,
+    reason = "as a PATCH: omitted is unchanged, null clears (web-api.md Representation)"
+)]
+pub struct BulkEditInput {
+    /// The Work Items, each once, at most 100 (FR-VIEW-098, FR-VIEW-102).
+    pub wiids: Vec<u32>,
+    /// `open` or `closed` (FR-WI-007, FR-WI-008).
+    pub state: Option<String>,
+    /// The assignee's user id, or cleared (FR-WI-028, FR-WI-030, FR-WI-031).
+    pub assignee: Option<Option<u32>>,
+    /// The tags to apply (FR-TAG-005).
+    pub add_tags: Vec<u16>,
+    /// The tags to remove; one that is also in `add_tags` ends removed (FR-VIEW-101).
+    pub remove_tags: Vec<u16>,
+    /// The Sprint id, or cleared (FR-WI-018, FR-SPR-020).
+    pub sprint: Option<Option<u16>>,
+    /// The Release id, or cleared (FR-WI-019, FR-REL-015).
+    pub release: Option<Option<u16>>,
+    /// The parent Work Item id, or cleared (FR-WI-016, FR-CLS-005).
+    pub parent: Option<Option<u32>>,
+}
+
+/// The outcome of a bulk edit that was not refused as a whole (FR-VIEW-099, FR-VIEW-103): each
+/// Work Item named is in exactly one place, each list in request order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BulkEditResult {
+    /// The Work Items accepted, those left unchanged included (FR-VIEW-100).
+    pub updated: Vec<WorkItemId>,
+    /// The Work Items refused, which are unchanged.
+    pub refused: Vec<BulkEditRefusal>,
+    /// The failure that ended the operation after at least one Work Item was accepted.
+    pub failure: Option<BulkEditFailure>,
+}
+
+/// A Work Item named in a bulk edit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BulkEditItem {
+    /// The id as given, which may name no Work Item.
+    pub wiid: u32,
+    /// The title when the operation began; `None` for a Work Item that did not exist.
+    pub title: Option<Title>,
+}
+
+/// A Work Item refused in a bulk edit, with the refusal the same change gives on it alone
+/// (FR-VIEW-101, FR-PLT-010).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BulkEditRefusal {
+    /// The Work Item.
+    pub item: BulkEditItem,
+    /// The refusal.
+    pub error: BusinessError,
+}
+
+/// A failure, not a refusal, that ended a bulk edit before its end: the Work Items accepted
+/// before it stay updated.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BulkEditFailure {
+    /// The failure.
+    pub error: BusinessError,
+    /// The Work Item being updated, whose state is not known when the commit itself failed.
+    pub at: BulkEditItem,
+    /// The Work Items not reached, which are unchanged.
+    pub not_reached: Vec<BulkEditItem>,
 }
 
 /// `PUT /projects/{p}/boards/{id}/columns/{column_id}/order`: an ordered `wiid` list

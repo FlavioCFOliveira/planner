@@ -518,6 +518,8 @@ fn extension_members(problem: &mut Problem, extension: &ErrorExtension) {
             });
         }
         ErrorExtension::MissingTags(ids) => problem.missing_tags = Some(ids.clone()),
+        // The bulk edit is no operation of the WEB API (FR-VIEW-064).
+        ErrorExtension::MissingReference { .. } => {}
     }
 }
 

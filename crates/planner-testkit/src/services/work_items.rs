@@ -3,9 +3,9 @@
 use super::fake_service;
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    ActivityInput, NewWorkItemInput, WorkItemActivityView, WorkItemDetail, WorkItemListInput,
-    WorkItemListView, WorkItemPageView, WorkItemPanelView, WorkItemPatch, WorkItemRowView,
-    WorkItemRowsView, WorkItemView,
+    ActivityInput, BulkEditInput, BulkEditResult, NewWorkItemInput, WorkItemActivityView,
+    WorkItemDetail, WorkItemListInput, WorkItemListView, WorkItemPageView, WorkItemPanelView,
+    WorkItemPatch, WorkItemRowView, WorkItemRowsView, WorkItemView,
 };
 use planner_business_contracts::error::BusinessError;
 use planner_business_contracts::services::work_items::IWorkItemService;
@@ -60,6 +60,11 @@ fake_service! {
             id: u32 => u32,
             patch: &WorkItemPatch => WorkItemPatch,
         ) -> WorkItemDetail;
+        fn bulk_update_work_items(
+            caller: &Caller => Caller,
+            project: &str => String,
+            input: &BulkEditInput => BulkEditInput,
+        ) -> BulkEditResult;
         fn delete_work_item(
             caller: &Caller => Caller,
             project: &str => String,

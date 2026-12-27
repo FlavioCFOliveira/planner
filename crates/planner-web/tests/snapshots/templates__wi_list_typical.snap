@@ -94,9 +94,13 @@ expression: "html::normalise(&out)"
 <a class="btn btn-icon" href="/projects/demo/workitems" aria-label="Clear filter"><span class="icon ti ti-x" aria-hidden="true"></span></a>
 <button type="submit" class="btn"><span class="icon ti ti-filter" aria-hidden="true"></span>Filter</button>
 <button type="reset" class="btn">Cancel</button>
-</form><div class="btn-list"><a class="btn" data-wi-order="asc" href="/projects/demo/workitems?assignee=3&#38;sprint=2&#38;search=sign%20in&#38;order=desc" aria-label="Order: oldest first. Show newest first"><span class="icon ti ti-chevron-down" aria-hidden="true"></span>Oldest first</a><button type="button" class="btn btn-primary" hx-get="/projects/demo/workitems/new" hx-target="#wi-dialog-slot" hx-swap="innerHTML"><span class="icon ti ti-plus" aria-hidden="true"></span>New Work Item</button></div>
-</div><div id="wi-dialog-slot" data-dialog-slot></div><section class="card wi-list" data-wi-list data-project="demo" aria-label="Work Items">
-<ul class="wi-rows" id="wi-rows"><li class="wi-row" data-wiid="10" tabindex="0" data-panel-url="/projects/demo/workitems/10/panel" aria-labelledby="wi-row-10-title"><div class="wi-row-body" data-wiid="10">
+</form><div class="btn-list"><a class="btn" data-wi-order="asc" href="/projects/demo/workitems?assignee=3&#38;sprint=2&#38;search=sign%20in&#38;order=desc" aria-label="Order: oldest first. Show newest first"><span class="icon ti ti-chevron-down" aria-hidden="true"></span>Oldest first</a><button type="button" class="btn" data-bulk-open><span class="icon ti ti-pencil" aria-hidden="true"></span>Bulk edit</button>
+<button type="button" class="btn btn-primary" hx-get="/projects/demo/workitems/new" hx-target="#wi-dialog-slot" hx-swap="innerHTML"><span class="icon ti ti-plus" aria-hidden="true"></span>New Work Item</button></div>
+</div><div id="wi-dialog-slot" data-dialog-slot></div><div class="wi-list-area">
+<section class="card wi-list" data-wi-list data-project="demo" aria-label="Work Items"><div class="wi-bulk-bar">
+<label class="form-check"><input type="checkbox" class="form-check-input" autocomplete="off" data-bulk-all><span class="form-check-label">Select all</span></label>
+<span class="text-secondary" role="status">120 total · <span data-bulk-count>0</span> selected</span>
+</div><ul class="wi-rows" id="wi-rows"><li class="wi-row" data-wiid="10" tabindex="0" data-panel-url="/projects/demo/workitems/10/panel" aria-labelledby="wi-row-10-title"><label class="wi-row-check"><input type="checkbox" class="form-check-input" form="wi-bulk-form" name="wiid" value="10" aria-label="Sign-in with the identity provider" autocomplete="off" data-bulk-item="feature"></label><div class="wi-row-body" data-wiid="10">
 <div class="wi-row-main">
 <h2 class="wi-row-title" id="wi-row-10-title" data-card-title><span class="icon ti ti-bulb" aria-hidden="true"></span><span class="visually-hidden">feature</span> <a href="/projects/demo/workitems/10">Sign-in with the identity provider</a></h2>
 <div class="wi-row-info">
@@ -104,7 +108,7 @@ expression: "html::normalise(&out)"
 </div>
 <div class="wi-row-meta"><span class="visually-hidden">Open</span><span class="wi-row-item text-danger"><span class="icon ti ti-lock" aria-hidden="true"></span><span class="visually-hidden">Open Issues that block it: </span>2</span><span class="wi-row-item wi-row-assignee"><span class="avatar avatar-xs" style="background-image:url(/users/2/photo)"></span><span class="visually-hidden">Assignee </span><span class="user">Ana Silva</span></span>
 </div>
-</div></li><li class="wi-row" data-wiid="11" tabindex="0" data-panel-url="/projects/demo/workitems/11/panel" aria-labelledby="wi-row-11-title"><div class="wi-row-body" data-wiid="11">
+</div></li><li class="wi-row" data-wiid="11" tabindex="0" data-panel-url="/projects/demo/workitems/11/panel" aria-labelledby="wi-row-11-title"><label class="wi-row-check"><input type="checkbox" class="form-check-input" form="wi-bulk-form" name="wiid" value="11" aria-label="As a user I can see my projects" autocomplete="off" data-bulk-item="userstory"></label><div class="wi-row-body" data-wiid="11">
 <div class="wi-row-main">
 <h2 class="wi-row-title" id="wi-row-11-title" data-card-title><span class="icon ti ti-book" aria-hidden="true"></span><span class="visually-hidden">userstory</span> <a href="/projects/demo/workitems/11">As a user I can see my projects</a></h2>
 <div class="wi-row-info">
@@ -112,7 +116,7 @@ expression: "html::normalise(&out)"
 </div>
 <div class="wi-row-meta"><span class="visually-hidden">Open</span><span class="wi-row-item wi-row-assignee"><span class="icon ti ti-user" aria-hidden="true"></span><span class="visually-hidden">Assignee </span><span class="user">Rui Costa</span></span>
 </div>
-</div></li><li class="wi-row" data-wiid="12" tabindex="0" data-panel-url="/projects/demo/workitems/12/panel" aria-labelledby="wi-row-12-title"><div class="wi-row-body is-closed" data-wiid="12">
+</div></li><li class="wi-row" data-wiid="12" tabindex="0" data-panel-url="/projects/demo/workitems/12/panel" aria-labelledby="wi-row-12-title"><label class="wi-row-check"><input type="checkbox" class="form-check-input" form="wi-bulk-form" name="wiid" value="12" aria-label="Logout keeps the session" autocomplete="off" data-bulk-item="defect"></label><div class="wi-row-body is-closed" data-wiid="12">
 <div class="wi-row-main">
 <h2 class="wi-row-title" id="wi-row-12-title" data-card-title><span class="icon ti ti-bug" aria-hidden="true"></span><span class="visually-hidden">defect</span> <a href="/projects/demo/workitems/12">Logout keeps the session</a></h2>
 <div class="wi-row-info">
@@ -125,7 +129,19 @@ expression: "html::normalise(&out)"
 <nav class="ms-auto" aria-label="Pagination">
 <ul class="pagination flex-wrap justify-content-end"><li class="page-item disabled"><a class="page-link" role="link" tabindex="-1" aria-disabled="true" aria-label="Previous page"><span class="icon ti ti-chevron-left" aria-hidden="true"></span></a></li><li class="page-item active"><a class="page-link" href="/projects/demo/workitems?assignee=3&#38;sprint=2&#38;search=sign%20in" aria-label="Page 1" aria-current="page">1</a></li><li class="page-item"><a class="page-link" href="/projects/demo/workitems?assignee=3&#38;sprint=2&#38;search=sign%20in&#38;page=2" aria-label="Page 2">2</a></li><li class="page-item"><a class="page-link" href="/projects/demo/workitems?assignee=3&#38;sprint=2&#38;search=sign%20in&#38;page=3" aria-label="Page 3">3</a></li><li class="page-item"><a class="page-link" href="/projects/demo/workitems?assignee=3&#38;sprint=2&#38;search=sign%20in&#38;page=2" aria-label="Next page"><span class="icon ti ti-chevron-right" aria-hidden="true"></span></a></li></ul>
 </nav>
-</div></section></div>
+</div></section><form novalidate class="card wi-bulk" id="wi-bulk-form" aria-label="Bulk edit" data-wi-bulk data-fields-url="/projects/demo/workitems/bulk" hx-post="/projects/demo/workitems/bulk" hx-target="#wi-bulk-result" hidden>
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<div class="card-header"><h2 class="card-title">Bulk edit</h2></div>
+<div class="wi-bulk-body">
+<div data-error-box tabindex="-1"></div>
+<div id="wi-bulk-result" tabindex="-1"></div>
+<div data-bulk-body></div>
+</div>
+<div class="card-footer wi-bulk-actions">
+<span class="text-secondary" role="status" data-bulk-busy></span>
+<button type="button" class="btn" data-bulk-cancel>Cancel</button>
+<button type="submit" class="btn btn-primary" disabled>Update selected</button>
+</div><template data-no-answer><div class="alert alert-danger alert-dismissible" role="alert"><div class="alert-icon"><span class="icon ti ti-alert-circle alert-icon" aria-hidden="true"></span></div><div><h3 class="alert-heading">No answer from the server</h3><div class="alert-description">It is not known whether the changes were applied. Check your connection, then look at the list before you try again.</div></div><button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="close"></button></div></template></form></div><div class="visually-hidden" role="status" data-item-status></div></div>
 </div>
 </main>
 </div>

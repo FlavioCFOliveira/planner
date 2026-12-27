@@ -14,10 +14,11 @@ use std::fmt;
 
 use askama::Template;
 use planner_business_contracts::dto::{
-    AppliedFilter, AssigneeOptions, FilterField, FilterOptions, FilterValue, FilterView,
-    ProjectContext, ResultPage, TagOptions, TaskProgress, UserRef, WorkItemPageView,
-    WorkItemPanelView, WorkItemRowView, WorkItemRowsView, WorkItemState,
+    AppliedFilter, AssigneeOptions, BulkEditOptions, BulkEditResult, FilterField, FilterOptions,
+    FilterValue, FilterView, ProjectContext, ResultPage, TagOptions, TaskProgress, UserRef,
+    WorkItemPageView, WorkItemPanelView, WorkItemRowView, WorkItemRowsView, WorkItemState,
 };
+use planner_business_contracts::error::{BusinessError, ErrorExtension};
 use planner_domain::entities::Tag;
 use planner_domain::enums::WorkItemKind;
 use planner_domain::ids::{TagId, WorkItemId};
@@ -27,8 +28,10 @@ use super::activity::{ACTIVITY, ACTIVITY_ORDER, ACTIVITY_PAGE, Activity, Activit
 use super::filter_bar::FilterBar;
 use super::filters;
 use super::layout::PageCaller;
+use super::messages::error_message;
 use super::pagination::{ListAddress, ListAt, ListOrder, PageAddress, PageBlock, Separator};
 use super::urls::{ProjectUrl, project_url};
+use crate::error::status_of;
 use crate::filter::{Canonical, canonical, canonical_with_state, canonical_with_tag};
 
 /// The eight Work Item kinds with their definitions (BR-WI-001…008, work-items.md Type
@@ -73,6 +76,13 @@ pub const WORK_ITEM_KINDS: [(WorkItemKind, &str); 8] = [
 #[must_use]
 pub fn admits(parent: &Option<WorkItemKind>, kind: &WorkItemKind) -> bool {
     parent.is_none_or(|parent| kind.may_have_parent_of(parent))
+}
+
+/// True when a Work Item of the kind `kind` may have a parent of the kind `parent` (BR-WI-014): the
+/// parents that the bulk edit offers.
+#[must_use]
+pub const fn admits_parent(kind: &WorkItemKind, parent: &WorkItemKind) -> bool {
+    kind.may_have_parent_of(*parent)
 }
 
 /// True when a Work Item of the kind `kind` may have children (BR-WI-014).
@@ -140,9 +150,10 @@ pub const fn row_tag_link<'a>(
 }
 
 /// `wi_list.html`: the Work Item list of `/projects/{p}/workitems`, the whole window wide: the
-/// top bar (state selector, filter bar, order and, when `can_write`, "New Work Item", which loads
-/// the dialog of `…/workitems/new`), then one row per Work Item, which opens the drawer
-/// (FR-VIEW-002, FR-VIEW-035…063).
+/// top bar (state selector, filter bar, order and, when `can_write`, "Bulk edit" and "New Work
+/// Item", which loads the dialog of `…/workitems/new`), then one row per Work Item, which opens
+/// the drawer, and the panel of the bulk edit, hidden (FR-VIEW-002, FR-VIEW-035…063,
+/// FR-VIEW-090…103).
 #[derive(Debug, Template)]
 #[template(path = "wi_list.html")]
 pub struct WorkItemList<'a> {
@@ -929,8 +940,149 @@ pub struct WorkItemPanelTags<'a> {
     pub tags: &'a [Tag],
 }
 
+/// A list of tags of the bulk edit (FR-VIEW-095).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BulkTags {
+    /// `Add tags`.
+    Add,
+    /// `Remove tags`.
+    Remove,
+}
+
+impl BulkTags {
+    /// Both, in the order of the panel.
+    pub const ALL: [Self; 2] = [Self::Add, Self::Remove];
+
+    /// The name of its form field, repeated for each tag, and of the field of a refusal.
+    #[must_use]
+    pub const fn field(self) -> &'static str {
+        match self {
+            Self::Add => "add_tags",
+            Self::Remove => "remove_tags",
+        }
+    }
+
+    /// The label of the field.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Add => "Add tags",
+            Self::Remove => "Remove tags",
+        }
+    }
+}
+
+/// `fragments/wi_bulk.html`: the fields of the bulk edit of the Work Item list, the response to
+/// `GET /projects/{p}/workitems/bulk` (FR-VIEW-095, FR-VIEW-096).
+#[derive(Debug, Template)]
+#[template(path = "fragments/wi_bulk.html")]
+pub struct WorkItemBulk<'a> {
+    /// The project and the caller's rights on it.
+    pub project: &'a ProjectContext,
+    /// The assignable members (FR-WI-030).
+    pub assignees: &'a AssigneeOptions,
+    /// The Sprints that are not closed and the Releases that are not released.
+    pub options: &'a BulkEditOptions,
+    /// Every tag of the project, unpaged.
+    pub tags: &'a TagOptions,
+}
+
+/// `fragments/wi_bulk_parents.html`: the answer of `…/workitems/bulk/parents`: the Work Items
+/// that can be the parent of the selected ones (FR-VIEW-095).
+#[derive(Debug, Template)]
+#[template(path = "fragments/wi_bulk_parents.html")]
+pub struct WorkItemBulkParents<'a> {
+    /// The first results.
+    pub items: &'a [WorkItemRowView],
+    /// More Work Items match.
+    pub more: bool,
+}
+
+/// `fragments/wi_bulk_result.html`: the outcome of a bulk edit, the response to `POST
+/// /projects/{p}/workitems/bulk` (FR-VIEW-103).
+#[derive(Debug, Template)]
+#[template(path = "fragments/wi_bulk_result.html")]
+pub struct WorkItemBulkResult<'a> {
+    /// The project and the caller's rights on it.
+    pub project: &'a ProjectContext,
+    /// The outcome.
+    pub result: &'a BulkEditResult,
+    /// The id of the request, which the message of a failure asks for (P7).
+    pub request_id: &'a str,
+}
+
+impl WorkItemBulkResult<'_> {
+    /// True when every Work Item was accepted, which closes the panel.
+    #[must_use]
+    pub const fn complete(&self) -> bool {
+        self.result.refused.is_empty() && self.result.failure.is_none()
+    }
+}
+
+/// The message of `error`, as the operation on one Work Item shows it (architecture.md Error
+/// messages).
+#[must_use]
+pub fn refusal_text(error: &BusinessError) -> &'static str {
+    error_message(
+        error.code().as_str(),
+        error.requirement(),
+        status_of(error).as_u16(),
+    )
+}
+
+/// What a refusal names besides its message (FR-PLT-010).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RefusalNames<'a> {
+    /// What `items` are.
+    pub label: &'static str,
+    /// The Work Items that are the reason.
+    pub items: &'a [u32],
+    /// The closed Sprint of the Work Item.
+    pub sprint: Option<u32>,
+    /// The released Release of the Work Item.
+    pub release: Option<u32>,
+}
+
+impl<'a> RefusalNames<'a> {
+    /// What `error` names.
+    #[must_use]
+    pub fn of(error: &'a BusinessError) -> Self {
+        let items = |label, items| Self {
+            label,
+            items,
+            ..Self::default()
+        };
+        match error.extension() {
+            Some(ErrorExtension::OpenChildren(ids)) => items("Open children", ids.as_slice()),
+            Some(ErrorExtension::BlockingIssues(ids)) => items("Open Issues", ids),
+            Some(ErrorExtension::ClosedItems(ids)) => items("Closed Work Items", ids),
+            Some(ErrorExtension::Parent(id)) => items("Parent", std::slice::from_ref(id)),
+            Some(ErrorExtension::ClosedSprint(id)) => Self {
+                sprint: *id,
+                ..Self::default()
+            },
+            Some(ErrorExtension::ReleasedRelease(id)) => Self {
+                release: *id,
+                ..Self::default()
+            },
+            Some(ErrorExtension::Frozen {
+                closed_sprint,
+                released_release,
+            }) => Self {
+                sprint: *closed_sprint,
+                release: *released_release,
+                ..Self::default()
+            },
+            _ => Self::default(),
+        }
+    }
+}
+
 crate::render_size!(
     WorkItemList<'_>,
+    WorkItemBulk<'_>,
+    WorkItemBulkParents<'_>,
+    WorkItemBulkResult<'_>,
     WorkItemRowBody<'_>,
     WorkItemDetailPage<'_>,
     WorkItemForm<'_>,

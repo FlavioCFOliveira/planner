@@ -7,10 +7,11 @@ use std::sync::Arc;
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    ActivityInput, ActivityItem, ActivityShow, FilterMode, FilterView, NewWorkItemInput,
-    ParentTitle, ReleaseOption, ResultPage, SprintOption, WorkItemActivityView, WorkItemDetail,
-    WorkItemListInput, WorkItemListView, WorkItemPageView, WorkItemPanelView, WorkItemPatch,
-    WorkItemRowView, WorkItemRowsView, WorkItemState, WorkItemView,
+    ActivityInput, ActivityItem, ActivityShow, BulkEditInput, BulkEditResult, FilterMode,
+    FilterView, NewWorkItemInput, ParentTitle, ReleaseOption, ResultPage, SprintOption,
+    WorkItemActivityView, WorkItemDetail, WorkItemListInput, WorkItemListView, WorkItemPageView,
+    WorkItemPanelView, WorkItemPatch, WorkItemRowView, WorkItemRowsView, WorkItemState,
+    WorkItemView,
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorExtension, FieldCode};
 use planner_business_contracts::services::work_items::IWorkItemService;
@@ -27,10 +28,11 @@ use planner_domain::entities::{
     WorkItemTag,
 };
 use planner_domain::enums::{AuditAction, ProjectAuditEntity, WorkItemKind};
-use planner_domain::ids::{ReleaseId, SprintId, TagId, UserId, WorkItemId};
+use planner_domain::ids::{ProjectId, ReleaseId, SprintId, TagId, UserId, WorkItemId};
 use planner_domain::time::{UtcDate, UtcDateTimeMs};
 use planner_domain::values::{LongText, ProjectName, Title};
 
+use crate::bulk_edit;
 use crate::comments::view as comment_view;
 use crate::internal::activity::{self, References};
 use crate::internal::assignee;
@@ -353,17 +355,18 @@ impl NewItem {
     clippy::option_option,
     reason = "PATCH: omitted is unchanged, null clears (web-api.md Representation)"
 )]
-struct Edit {
-    kind: Option<WorkItemKind>,
-    title: Option<Title>,
-    desc: Option<LongText>,
-    parent: Option<Option<u32>>,
-    planstart: Option<Option<UtcDate>>,
-    planend: Option<Option<UtcDate>>,
-    starteddt: Option<Option<UtcDateTimeMs>>,
-    sprint: Option<Option<SprintId>>,
-    release: Option<Option<ReleaseId>>,
-    assignee: Option<Option<u32>>,
+pub(crate) struct Edit {
+    pub kind: Option<WorkItemKind>,
+    pub title: Option<Title>,
+    pub desc: Option<LongText>,
+    pub parent: Option<Option<WorkItemId>>,
+    pub planstart: Option<Option<UtcDate>>,
+    pub planend: Option<Option<UtcDate>>,
+    pub starteddt: Option<Option<UtcDateTimeMs>>,
+    pub sprint: Option<Option<SprintId>>,
+    pub release: Option<Option<ReleaseId>>,
+    /// The user id as given; [`assignee_change`] checks it.
+    pub assignee: Option<Option<u32>>,
 }
 
 impl Edit {
@@ -387,11 +390,16 @@ impl Edit {
         let starteddt =
             fields.patch_date_time_ms("starteddt", patch.starteddt.as_ref(), "FR-WI-012");
         fields.finish()?;
+        let parent = match patch.parent {
+            Some(Some(parent)) => Some(Some(parent_id(parent)?)),
+            Some(None) => Some(None),
+            None => None,
+        };
         Ok(Self {
             kind,
             title,
             desc,
-            parent: patch.parent,
+            parent,
             planstart,
             planend,
             starteddt,
@@ -1336,12 +1344,13 @@ where
                             (before, assigned.item, clock.now())
                         }
                     };
-                    write_state_change::<B, P>(
+                    write_changes::<B, P>(
                         &mut tx,
                         repositories,
                         caller,
                         (name, &boards),
                         (&before, &item),
+                        (&BTreeSet::new(), &BTreeSet::new()),
                         now,
                     )
                     .await?;
@@ -1542,15 +1551,7 @@ where
                     )
                     .await?
                     .ok_or_else(work_item_not_found)?;
-                    tags::get_locked::<B, P::Tags>(
-                        repositories.tags(),
-                        &mut tx,
-                        name,
-                        &tag,
-                        LockMode::Shared,
-                    )
-                    .await?
-                    .ok_or_else(|| not_found("The tag does not exist."))?;
+                    lock_tag::<B, P>(&mut tx, repositories, name, tag).await?;
                     // L8: the Work Item's tag set, X: a removal deletes one of its rows.
                     let before = calls::lock_tag_set::<B, P::WorkItemTags>(
                         repositories.work_item_tags(),
@@ -1583,23 +1584,22 @@ where
                             );
                         }
                     }
-                    repositories
-                        .cards()
-                        .sync_work_item::<B>(&mut tx, name, &boards, &item)
-                        .await?;
                     let mut after = before.clone();
                     if apply {
                         after.insert(tag);
                     } else {
                         after.remove(&tag);
                     }
-                    let mut audit = AuditWriter::for_caller(caller);
-                    audit.project_modify(
-                        ProjectAuditEntity::WorkItem,
-                        item.id.get(),
-                        WorkItemChanges::new().tags(&before, &after).finish(),
-                    );
-                    write_audit::<B, P, C>(&mut tx, repositories, clock, name, audit).await?;
+                    write_changes::<B, P>(
+                        &mut tx,
+                        repositories,
+                        caller,
+                        (name, &boards),
+                        (&item, &item),
+                        (&before, &after),
+                        clock.now(),
+                    )
+                    .await?;
                     Ok((item, grant.permission))
                 }
                 .await;
@@ -1624,11 +1624,6 @@ where
         let name = project_path(project)?;
         let id = work_item_path(id)?;
         let edit = Edit::parse(patch)?;
-        let new_parent = match edit.parent {
-            Some(Some(parent)) => Some(Some(parent_id(parent)?)),
-            Some(None) => Some(None),
-            None => None,
-        };
         let (central, clock, repositories) =
             (&*self.deps.central, &*self.deps.clock, &*self.deps.project);
         let (name, edit) = (&name, &edit);
@@ -1643,7 +1638,6 @@ where
                     name,
                     id,
                     edit,
-                    new_parent,
                 )
                 .await;
                 (tx, result)
@@ -1712,36 +1706,158 @@ where
     Ok(())
 }
 
-/// Writes the state change of `item` (from `before`), syncs its cards on `boards` (as
-/// `CardMaintenance::lock_boards` returned them; FR-KBN-004…006, FR-KBN-021) and records one
-/// `modify` `workitem` entry with `closeddt`, stamped `now` (L5).
-pub(crate) async fn write_state_change<B, P>(
+/// Writes what an operation changed in `item`, held X, from `before`, and in its tags, from
+/// `tags_before` to `tags_after`, whose rows the caller has written: the Work Item when a field
+/// of its own changed; its cards on `boards` (as `CardMaintenance::lock_boards` returned them)
+/// when its state or its tags did (FR-KBN-004…006, FR-KBN-021); and one `modify` `workitem` entry
+/// with every change, stamped `now` (L5, FR-AUD-014). Nothing when nothing changed.
+pub(crate) async fn write_changes<B, P>(
     tx: &mut B::Tx<'_>,
     repositories: &P,
     caller: &Caller,
     (name, boards): (&ProjectName, &[Board]),
     (before, item): (&WorkItem, &WorkItem),
+    (tags_before, tags_after): (&BTreeSet<TagId>, &BTreeSet<TagId>),
     now: UtcDateTimeMs,
 ) -> Result<(), OpError>
 where
     B: IDataBackend,
     P: IProjectRepositories<B>,
 {
-    work_items::update::<B, P::WorkItems>(repositories.work_items(), tx, name, item).await?;
-    repositories
-        .cards()
-        .sync_work_item::<B>(tx, name, boards, item)
-        .await?;
+    let retagged = tags_before != tags_after;
+    if item == before && !retagged {
+        return Ok(());
+    }
+    if item != before {
+        work_items::update::<B, P::WorkItems>(repositories.work_items(), tx, name, item).await?;
+    }
+    if retagged || item.closeddt() != before.closeddt() {
+        repositories
+            .cards()
+            .sync_work_item::<B>(tx, name, boards, item)
+            .await?;
+    }
     let mut audit = AuditWriter::for_caller(caller);
     audit.project_modify(
         ProjectAuditEntity::WorkItem,
         item.id.get(),
-        changes::work_item(before, item),
+        WorkItemChanges::new()
+            .fields(before, item)
+            .tags(tags_before, tags_after)
+            .finish(),
     );
     audit
         .finish_at(now)?
         .write_project::<B, P::AuditLog>(tx, repositories.audit_log(), name)
         .await
+}
+
+/// S on the `tags` row of `tag`, applied to or removed from a Work Item already locked (L3);
+/// `NOT_FOUND` when there is none.
+pub(crate) async fn lock_tag<B, P>(
+    tx: &mut B::Tx<'_>,
+    repositories: &P,
+    name: &ProjectName,
+    tag: TagId,
+) -> Result<(), OpError>
+where
+    B: IDataBackend,
+    P: IProjectRepositories<B>,
+{
+    tags::get_locked::<B, P::Tags>(repositories.tags(), tx, name, &tag, LockMode::Shared)
+        .await?
+        .ok_or_else(|| not_found("The tag does not exist."))?;
+    Ok(())
+}
+
+/// The new assignee of a write that `assignee` asks for, checked after the permission check and
+/// before any project row, even when it is the current one (FR-WI-030, FR-WI-031, FR-WI-034); an
+/// unassignment examines nothing.
+#[allow(
+    clippy::option_option,
+    reason = "PATCH: omitted is unchanged, null clears (web-api.md Representation)"
+)]
+pub(crate) async fn assignee_change<B, R>(
+    tx: &mut B::Tx<'_>,
+    central: &R,
+    project: ProjectId,
+    assignee: Option<Option<u32>>,
+) -> Result<Option<Option<UserId>>, OpError>
+where
+    B: IDataBackend,
+    R: ICentralRepositories<B>,
+{
+    Ok(match assignee {
+        None => None,
+        Some(None) => Some(None),
+        Some(Some(user)) => Some(Some(
+            assignee::check_eligible::<B, R>(tx, central, project, user).await?,
+        )),
+    })
+}
+
+/// Applies `edit` to the Work Item of `assigned`, as [`lock_assigned`] locked it with the target
+/// Sprint and Release of `edit`, under the rules of FR-WI-010, FR-WI-016, FR-CLS-005, FR-SPR-011,
+/// FR-SPR-020, FR-REL-007 and FR-REL-015; `new_assignee` comes from [`assignee_change`]. Changes
+/// the Work Item only; the caller writes it with [`write_changes`].
+#[allow(
+    clippy::option_option,
+    reason = "PATCH: omitted is unchanged, null clears (web-api.md Representation)"
+)]
+pub(crate) async fn edit_locked<B, P>(
+    tx: &mut B::Tx<'_>,
+    repositories: &P,
+    name: &ProjectName,
+    assigned: &mut Assigned,
+    edit: &Edit,
+    new_assignee: Option<Option<UserId>>,
+) -> Result<(), OpError>
+where
+    B: IDataBackend,
+    P: IProjectRepositories<B>,
+{
+    let item = &mut assigned.item;
+    if edit.kind.is_some_and(|k| k != item.kind()) {
+        return Err(conflict(
+            Code::WiKindImmutable,
+            "FR-WI-010",
+            "The kind of a Work Item cannot change.",
+        )
+        .into());
+    }
+    edit.apply_fields(item);
+    if let Some(parent) = edit.parent {
+        let parent_ref = parent_change::<B, P>(&mut *tx, repositories, name, item, parent).await?;
+        item.set_parent(parent_ref).map_err(entity_refusal)?;
+    }
+    if let Some(sprint) = edit.sprint
+        && sprint != item.sprint()
+    {
+        if sprint_closed(assigned.sprint.as_ref()) {
+            // A removal or a move out of the closed Sprint names it.
+            return Err(sprint_frozen(item.sprint()).into());
+        }
+        if sprint_closed(assigned.target_sprint.as_ref()) {
+            return Err(sprint_frozen(None).into());
+        }
+        item.set_sprint(sprint).map_err(entity_refusal)?;
+    }
+    if let Some(release) = edit.release
+        && release != item.release()
+    {
+        if release_released(assigned.release.as_ref()) {
+            return Err(release_frozen(item.release()).into());
+        }
+        if release_released(assigned.target_release.as_ref()) {
+            return Err(release_frozen(None).into());
+        }
+        item.set_release(release).map_err(entity_refusal)?;
+    }
+    // FR-WI-035: no freeze or state check applies to the assignee.
+    if let Some(assignee) = new_assignee {
+        item.set_assignee(assignee);
+    }
+    Ok(())
 }
 
 /// Which state change [`WorkItemService::change_state`] makes.
@@ -1950,10 +2066,6 @@ where
 }
 
 /// The transaction of [`WorkItemService::update`].
-#[allow(
-    clippy::option_option,
-    reason = "PATCH: omitted is unchanged, null clears (web-api.md Representation)"
-)]
 async fn update_in_tx<B, C, R, P>(
     tx: &mut B::Tx<'_>,
     (central, clock, repositories): (&R, &C, &P),
@@ -1961,7 +2073,6 @@ async fn update_in_tx<B, C, R, P>(
     name: &ProjectName,
     id: WorkItemId,
     edit: &Edit,
-    new_parent: Option<Option<WorkItemId>>,
 ) -> Result<(WorkItem, EffectivePermission), OpError>
 where
     B: IDataBackend,
@@ -1970,17 +2081,9 @@ where
     P: IProjectRepositories<B>,
 {
     let grant = check_write::<B, R, C>(&mut *tx, central, clock, caller, name, Need::Write).await?;
-    // FR-WI-030, FR-WI-031: a user given as assignee is checked after the permission check and
-    // before any project row, even when it is the current assignee (FR-WI-034); an
-    // unassignment examines nothing.
-    let new_assignee: Option<Option<UserId>> = match edit.assignee {
-        None => None,
-        Some(None) => Some(None),
-        Some(Some(user)) => Some(Some(
-            assignee::check_eligible::<B, R>(&mut *tx, central, grant.project.id, user).await?,
-        )),
-    };
-    let assigned = lock_assigned::<B, P>(
+    let new_assignee =
+        assignee_change::<B, R>(&mut *tx, central, grant.project.id, edit.assignee).await?;
+    let mut assigned = lock_assigned::<B, P>(
         &mut *tx,
         repositories,
         name,
@@ -1990,59 +2093,27 @@ where
     )
     .await?;
     let before = assigned.item.clone();
-    let mut item = assigned.item;
-    if edit.kind.is_some_and(|k| k != item.kind()) {
-        return Err(conflict(
-            Code::WiKindImmutable,
-            "FR-WI-010",
-            "The kind of a Work Item cannot change.",
-        )
-        .into());
-    }
-    edit.apply_fields(&mut item);
-    if let Some(parent) = new_parent {
-        let parent_ref = parent_change::<B, P>(&mut *tx, repositories, name, &item, parent).await?;
-        item.set_parent(parent_ref).map_err(entity_refusal)?;
-    }
-    if let Some(sprint) = edit.sprint
-        && sprint != item.sprint()
-    {
-        if sprint_closed(assigned.sprint.as_ref()) {
-            // A removal or a move out of the closed Sprint names it.
-            return Err(sprint_frozen(before.sprint()).into());
-        }
-        if sprint_closed(assigned.target_sprint.as_ref()) {
-            return Err(sprint_frozen(None).into());
-        }
-        item.set_sprint(sprint).map_err(entity_refusal)?;
-    }
-    if let Some(release) = edit.release
-        && release != item.release()
-    {
-        if release_released(assigned.release.as_ref()) {
-            return Err(release_frozen(before.release()).into());
-        }
-        if release_released(assigned.target_release.as_ref()) {
-            return Err(release_frozen(None).into());
-        }
-        item.set_release(release).map_err(entity_refusal)?;
-    }
-    // FR-WI-035: no freeze or state check applies to the assignee.
-    if let Some(assignee) = new_assignee {
-        item.set_assignee(assignee);
-    }
-    if item != before {
-        work_items::update::<B, P::WorkItems>(repositories.work_items(), &mut *tx, name, &item)
-            .await?;
-        let mut audit = AuditWriter::for_caller(caller);
-        audit.project_modify(
-            ProjectAuditEntity::WorkItem,
-            item.id.get(),
-            changes::work_item(&before, &item),
-        );
-        write_audit::<B, P, C>(&mut *tx, repositories, clock, name, audit).await?;
-    }
-    Ok((item, grant.permission))
+    edit_locked::<B, P>(
+        &mut *tx,
+        repositories,
+        name,
+        &mut assigned,
+        edit,
+        new_assignee,
+    )
+    .await?;
+    // Neither the state nor the tags change, so no card does.
+    write_changes::<B, P>(
+        &mut *tx,
+        repositories,
+        caller,
+        (name, &[]),
+        (&before, &assigned.item),
+        (&BTreeSet::new(), &BTreeSet::new()),
+        clock.now(),
+    )
+    .await?;
+    Ok((assigned.item, grant.permission))
 }
 
 /// The transaction of [`WorkItemService::delete`], the five steps of
@@ -2441,6 +2512,15 @@ where
         patch: &WorkItemPatch,
     ) -> Result<WorkItemDetail, BusinessError> {
         self.update(caller, project, id, patch).await
+    }
+
+    async fn bulk_update_work_items(
+        &self,
+        caller: &Caller,
+        project: &str,
+        input: &BulkEditInput,
+    ) -> Result<BulkEditResult, BusinessError> {
+        bulk_edit::bulk_edit(&self.deps, caller, project, input).await
     }
 
     async fn delete_work_item(

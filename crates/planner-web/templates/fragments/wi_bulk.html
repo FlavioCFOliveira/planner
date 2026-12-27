@@ -1,0 +1,81 @@
+{%- import "macros.html" as m -%}
+{#- The fields of the bulk edit (FR-VIEW-095, FR-VIEW-096), loaded into its panel in `wi_list.html`.
+    "No change" sends nothing, and `none` clears the field. `planner.js` enables the fields that the
+    kinds of the selected Work Items admit, which the first elements state for each kind; it offers
+    in "Remove tags" only the tags of those Work Items, and puts the parent found into the select. -#}
+{%- let p = project.name.as_str() %}
+<fieldset data-bulk-fields disabled>
+<legend class="visually-hidden">Changes to the selected Work Items</legend>
+{%- for (kind, _) in crate::templates::work_items::WORK_ITEM_KINDS %}
+<span hidden data-bulk-kind="{{ kind.as_db_str() }}"{% if kind.may_join_sprint() +%} data-sprint{% endif %}{% if kind.may_join_release() +%} data-release{% endif +%} data-parents="{% for (parent, _) in crate::templates::work_items::WORK_ITEM_KINDS if crate::templates::work_items::admits_parent(kind, parent) %}{{ parent.as_db_str() +}} {%+ endfor %}"></span>
+{%- endfor %}
+<p class="text-secondary" data-bulk-hint>Select Work Items in the list to change them.</p>
+<div class="mb-3">
+<label class="form-label" for="wi-bulk-state">State</label>
+<select class="form-select" id="wi-bulk-state" name="state" autocomplete="off">
+<option value="" selected>No change</option>
+<option value="open">Open</option>
+<option value="closed">Closed</option>
+</select>
+</div>
+<div class="mb-3">
+<label class="form-label" for="wi-bulk-assignee">Assignee</label>
+<select class="form-select" id="wi-bulk-assignee" name="assignee" autocomplete="off">
+<option value="" selected>No change</option>
+<option value="none">Unassigned</option>
+{%- for u in assignees.members %}
+<option value="{{ u.id.get() }}">{% call m::user_name(u) %}{% endcall %}</option>
+{%- endfor %}
+</select>
+</div>
+{%- for list in crate::templates::work_items::BulkTags::ALL %}
+{%- let n = list.field() %}
+<div class="mb-3">
+<div class="form-label" id="wi-bulk-{{ n }}-label">{{ list.label() }}</div>
+<button type="button" class="form-select wi-bulk-tags" id="wi-bulk-{{ n }}" data-tags-toggle aria-expanded="false" aria-controls="wi-bulk-{{ n }}-list" aria-labelledby="wi-bulk-{{ n }}-label wi-bulk-{{ n }}" data-error-for="{{ n }}">No change</button>
+<div class="wi-panel-tags-list mt-2" id="wi-bulk-{{ n }}-list" role="group" aria-labelledby="wi-bulk-{{ n }}-label" hidden data-bulk-tags="{{ n }}">
+<input type="search" class="form-control mb-2" placeholder="Search tags" aria-label="Search tags" autocomplete="off" data-tags-search>
+{%- for t in tags.tags %}
+<label class="form-check" data-tag-name="{% call m::tag_name(t) %}{% endcall %}"><input type="checkbox" class="form-check-input" name="{{ n }}" value="{{ t.id.get() }}" autocomplete="off"><span class="form-check-label">{% call m::tag(t) %}{% endcall %}</span></label>
+{%- endfor %}
+<p class="text-secondary mb-0" data-tags-empty{% if !tags.tags.is_empty() +%} hidden{% endif %}>No tags match</p>
+</div>
+</div>
+{%- endfor %}
+<div class="mb-3">
+<label class="form-label" for="wi-bulk-sprint">Sprint</label>
+<select class="form-select" id="wi-bulk-sprint" name="sprint" autocomplete="off" aria-describedby="wi-bulk-sprint-why">
+<option value="" selected>No change</option>
+<option value="none">No Sprint</option>
+{%- for o in options.sprints %}
+<option value="{{ o.id.get() }}">{{ o.name.as_str() }}</option>
+{%- endfor %}
+</select>
+<div class="form-hint" id="wi-bulk-sprint-why" hidden>Epics and Features cannot be assigned to a Sprint.</div>
+</div>
+<div class="mb-3">
+<label class="form-label" for="wi-bulk-release">Release</label>
+<select class="form-select" id="wi-bulk-release" name="release" autocomplete="off" aria-describedby="wi-bulk-release-why">
+<option value="" selected>No change</option>
+<option value="none">No Release</option>
+{%- for o in options.releases %}
+<option value="{{ o.id.get() }}">{{ o.name.as_str() }}</option>
+{%- endfor %}
+</select>
+<div class="form-hint" id="wi-bulk-release-why" hidden>Issues cannot be assigned to a Release.</div>
+</div>
+<div>
+<label class="form-label" for="wi-bulk-parent">Parent</label>
+<select class="form-select" id="wi-bulk-parent" name="parent" autocomplete="off" aria-describedby="wi-bulk-parent-why wi-bulk-parent-mixed">
+<option value="" selected>No change</option>
+<option value="none">No parent</option>
+<option value="find">Find a Work Item…</option>
+</select>
+<div class="form-hint" id="wi-bulk-parent-why" hidden>Epics, Defects, Refactorings, Spikes and Issues have no parent.</div>
+<div class="form-hint" id="wi-bulk-parent-mixed" hidden>No kind of Work Item can be the parent of all the selected ones.</div>
+<div class="mt-2" data-bulk-find hidden>
+<input type="search" class="form-control" name="q" placeholder="Title or #id" aria-label="Find the parent" autocomplete="off" data-bulk-search hx-get="/projects/{{ p }}/workitems/bulk/parents" hx-trigger="input delay:300ms" hx-target="#wi-bulk-parents">
+<div class="mt-2" id="wi-bulk-parents" aria-live="polite"></div>
+</div>
+</div>
+</fieldset>

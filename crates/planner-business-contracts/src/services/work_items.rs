@@ -6,9 +6,9 @@
 
 use crate::caller::Caller;
 use crate::dto::{
-    ActivityInput, NewWorkItemInput, WorkItemActivityView, WorkItemDetail, WorkItemListInput,
-    WorkItemListView, WorkItemPageView, WorkItemPanelView, WorkItemPatch, WorkItemRowView,
-    WorkItemRowsView, WorkItemView,
+    ActivityInput, BulkEditInput, BulkEditResult, NewWorkItemInput, WorkItemActivityView,
+    WorkItemDetail, WorkItemListInput, WorkItemListView, WorkItemPageView, WorkItemPanelView,
+    WorkItemPatch, WorkItemRowView, WorkItemRowsView, WorkItemView,
 };
 use crate::error::BusinessError;
 
@@ -111,6 +111,24 @@ pub trait IWorkItemService: Send + Sync {
         id: u32,
         patch: &WorkItemPatch,
     ) -> impl Future<Output = Result<WorkItemDetail, BusinessError>> + Send;
+
+    /// Makes the same changes to each of several Work Items (FR-VIEW-098…103). Each is updated on
+    /// its own, all its changes or none, under the rules of the operations on one Work Item; one
+    /// that is refused does not prevent the others, and the order of the ids does not matter. A
+    /// change that sets what is already so is accepted and changes nothing. WEBSITE only:
+    /// `POST /projects/{p}/workitems/bulk`.
+    ///
+    /// Refused as a whole, with nothing changed: no Work Item, more than 100 or a repeated one,
+    /// no change, an unknown state, a caller who may not write, an assignee who cannot be
+    /// assigned, a tag, Sprint, Release or parent that does not exist
+    /// (`ErrorExtension::MissingReference`). A failure before the first accepted Work Item is
+    /// returned as the error, a later one in `BulkEditResult::failure`.
+    fn bulk_update_work_items(
+        &self,
+        caller: &Caller,
+        project: &str,
+        input: &BulkEditInput,
+    ) -> impl Future<Output = Result<BulkEditResult, BusinessError>> + Send;
 
     /// Deletes a Work Item with its comments, links and tag assignments, clearing its
     /// children's parent (FR-WI-020, FR-WI-021, FR-WI-024, FR-AUD-014).

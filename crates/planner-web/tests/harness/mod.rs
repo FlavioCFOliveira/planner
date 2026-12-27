@@ -568,6 +568,8 @@ pub fn script_all(s: &FakeServices, w: &World) {
     wi.create_work_item
         .set_default(Ok(w.work_item_view.clone()));
     wi.update_work_item.set_default(Ok(w.detail.clone()));
+    wi.bulk_update_work_items
+        .set_default(Ok(w.bulk_result.clone()));
     wi.delete_work_item.set_default(Ok(()));
     wi.close_work_item.set_default(Ok(w.detail.clone()));
     wi.reopen_work_item.set_default(Ok(w.detail.clone()));
@@ -638,6 +640,7 @@ pub fn script_all(s: &FakeServices, w: &World) {
     v.gantt.set_default(Ok(w.gantt.clone()));
     v.filter_options.set_default(Ok(w.options.clone()));
     v.tag_options.set_default(Ok(w.tag_options.clone()));
+    v.bulk_edit_options.set_default(Ok(w.bulk_options.clone()));
     v.assignee_options
         .set_default(Ok(w.assignee_options.clone()));
     v.work_item_tree.set_default(Ok(w.tree.clone()));

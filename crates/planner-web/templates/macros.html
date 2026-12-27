@@ -126,6 +126,12 @@
 {{ t.name.as_str() }}{% if let Some(value) = t.value %}::{{ value.as_str() }}{% endif %}
 {%- endmacro -%}
 
+{#- What a search of Work Items shows of one it found: kind, title, `#id`, and the state when it is
+    closed. -#}
+{%- macro found_item(row) -%}
+{% call icon(crate::templates::boards::kind_icon(row.item.kind()), "") %}{% endcall %}<span class="visually-hidden">{{ row.item.kind().as_db_str() +}} </span><span class="text-break">{{ row.item.title.as_str() }}</span> <span class="text-secondary">#{{ row.item.id.get() }}</span>{% if row.item.closeddt().is_some() +%} {% call state_badge(true) %}{% endcall %}{% endif %}
+{%- endmacro -%}
+
 {#- One tag column in the list of a board form: the hidden `tag` field, a handle, the pill and
     `Remove`. `planner.js` reorders the rows by drag, from anywhere but `Remove`, and by the Up and
     Down arrow keys on the handle, which `#board-columns-hint` describes; the order of the fields
@@ -203,9 +209,10 @@
 
 {#- The alert a form dialog shows when its request got no answer (FR-KBN-067), in a `<template>`
     that `planner.js` clones into the error box of the dialog: the markup of
-    `fragments/error.html`, which only the server can render. -#}
-{%- macro no_answer() -%}
-<template data-no-answer><div class="alert alert-danger alert-dismissible" role="alert"><div class="alert-icon">{% call icon("alert-circle", "alert-icon") %}{% endcall %}</div><div><h3 class="alert-heading">No answer from the server</h3><div class="alert-description">The change may not have been saved. Check your connection and try again.</div></div><button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="close"></button></div></template>
+    `fragments/error.html`, which only the server can render. `text` says what became of the
+    change, empty for the usual one. -#}
+{%- macro no_answer(text) -%}
+<template data-no-answer><div class="alert alert-danger alert-dismissible" role="alert"><div class="alert-icon">{% call icon("alert-circle", "alert-icon") %}{% endcall %}</div><div><h3 class="alert-heading">No answer from the server</h3><div class="alert-description">{% if text.is_empty() %}The change may not have been saved. Check your connection and try again.{% else %}{{ text }}{% endif %}</div></div><button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="close"></button></div></template>
 {%- endmacro -%}
 
 {#- A confirmation of a destructive action (Tabler danger modal, preview `modals.html`

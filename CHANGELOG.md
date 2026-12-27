@@ -11,6 +11,12 @@ reported by `planner --version` and `planner-server --version`.
 
 ### Added
 
+- WEBSITE: `Bulk edit` in the Work Item list changes several Work Items at once, as in GitLab:
+  state, assignee, tags to add and to remove, Sprint, Release and parent. Each Work Item follows
+  its own rules: one that is refused does not prevent the others, stays selected and is listed with
+  the reason. A parent and its children, or a blocked Work Item and the Issue that blocks it, close
+  together. At most 100 Work Items at a time. The WEB API and the CLI do not change (FR-VIEW-090 to
+  FR-VIEW-103).
 - WEBSITE: the pages of a Sprint and of a Release show every Work Item assigned to it, grouped as
   Unstarted, Ongoing and Completed with their counts, its progress, and links to its open and
   closed Work Items in the Work Item list (FR-SPR-030 to FR-SPR-037, FR-REL-027 to FR-REL-030).

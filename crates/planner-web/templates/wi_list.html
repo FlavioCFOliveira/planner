@@ -6,7 +6,9 @@
 {%- block content %}
 {#- GitLab's Work Item list on Tabler (FR-VIEW-049 to FR-VIEW-063): no page header, as the board page; the top bar
     with the state selector, the filter bar, the order and the create control; one row per Work
-    Item, which `planner.js` opens in the drawer of the layout; the pagination block last. -#}
+    Item, which `planner.js` opens in the drawer of the layout; the pagination block last. For a
+    writer, the checkboxes of the bulk edit, which the stylesheet shows WHILE it is on, and its
+    panel, whose fields `planner.js` loads (FR-VIEW-090 to FR-VIEW-103). -#}
 <h1 class="visually-hidden">Work Items</h1>
 <div class="board-topbar wi-list-topbar">
 <nav class="wi-list-states" aria-label="State" data-wi-states>
@@ -23,6 +25,7 @@
 <a class="btn" data-wi-order="asc" href="{{ self.other_order() }}" aria-label="Order: oldest first. Show newest first">{% call m::icon("chevron-down", "") %}{% endcall %}Oldest first</a>
 {%- endif %}
 {%- if project.can_write %}
+<button type="button" class="btn" data-bulk-open{% if rows.page.items.is_empty() +%} hidden{% endif %}>{% call m::icon("pencil", "") %}{% endcall %}Bulk edit</button>
 <button type="button" class="btn btn-primary" hx-get="/projects/{{ project.name.as_str() }}/workitems/new" hx-target="#wi-dialog-slot" hx-swap="innerHTML">{% call m::icon("plus", "") %}{% endcall %}New Work Item</button>
 {%- endif %}
 </div>
@@ -30,7 +33,14 @@
 {%- if project.can_write %}
 <div id="wi-dialog-slot" data-dialog-slot></div>
 {%- endif %}
+<div class="wi-list-area">
 <section class="card wi-list" data-wi-list data-project="{{ project.name.as_str() }}" aria-label="Work Items">
+{%- if project.can_write %}
+<div class="wi-bulk-bar">
+<label class="form-check"><input type="checkbox" class="form-check-input" autocomplete="off" data-bulk-all><span class="form-check-label">Select all</span></label>
+<span class="text-secondary" role="status">{{ rows.page.total +}} total · <span data-bulk-count>0</span> selected</span>
+</div>
+{%- endif %}
 <ul class="wi-rows" id="wi-rows">
 {%- let filter = rows.filter %}
 {%- let order = at.order %}
@@ -39,6 +49,9 @@
 {%- for row in rows.page.items %}
 {%- let w = row.item.id.get() %}
 <li class="wi-row" data-wiid="{{ w }}" tabindex="0" data-panel-url="/projects/{{ project.name.as_str() }}/workitems/{{ w }}/panel" aria-labelledby="wi-row-{{ w }}-title">
+{%- if project.can_write %}
+<label class="wi-row-check"><input type="checkbox" class="form-check-input" form="wi-bulk-form" name="wiid" value="{{ w }}" aria-label="{{ row.item.title.as_str() }}" autocomplete="off" data-bulk-item="{{ row.item.kind().as_db_str() }}"></label>
+{%- endif %}
 {% include "fragments/wi_row_body.html" %}
 </li>
 {%- endfor %}
@@ -63,4 +76,25 @@
 {%- let block = self.block() %}
 {% call m::pagination(block) %}{% endcall %}
 </section>
+{%- if project.can_write %}
+<form novalidate class="card wi-bulk" id="wi-bulk-form" aria-label="Bulk edit" data-wi-bulk data-fields-url="/projects/{{ project.name.as_str() }}/workitems/bulk" hx-post="/projects/{{ project.name.as_str() }}/workitems/bulk" hx-target="#wi-bulk-result" hidden>
+<input type="hidden" name="csrf_token" value="{{ caller.csrf_token }}">
+<div class="card-header"><h2 class="card-title">Bulk edit</h2></div>
+<div class="wi-bulk-body">
+<div data-error-box tabindex="-1"></div>
+<div id="wi-bulk-result" tabindex="-1"></div>
+<div data-bulk-body></div>
+</div>
+<div class="card-footer wi-bulk-actions">
+<span class="text-secondary" role="status" data-bulk-busy></span>
+<button type="button" class="btn" data-bulk-cancel>Cancel</button>
+<button type="submit" class="btn btn-primary" disabled>Update selected</button>
+</div>
+{% call m::no_answer("It is not known whether the changes were applied. Check your connection, then look at the list before you try again.") %}{% endcall %}
+</form>
+{%- endif %}
+</div>
+{%- if project.can_write %}
+<div class="visually-hidden" role="status" data-item-status></div>
+{%- endif %}
 {%- endblock %}

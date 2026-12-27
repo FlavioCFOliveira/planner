@@ -55,6 +55,17 @@ macro_rules! every_template {
                 project: &w.project,
                 rows: &w.wi_rows, at: $crate::common::at(&w.wi_rows.page, w.order),
             };
+            wi_bulk, true => |w| t::work_items::WorkItemBulk {
+                project: &w.project,
+                assignees: &w.assignee_options,
+                options: &w.bulk_options,
+                tags: &w.tag_options,
+            };
+            wi_bulk_parents, true => |w| t::work_items::WorkItemBulkParents {
+                items: &w.wi_rows.page.items,
+                more: w.variant == $crate::common::Variant::Maximal,
+            };
+            wi_bulk_result, true => |w| t::work_items::WorkItemBulkResult { project: &w.project, result: &w.bulk_result, request_id: $crate::common::REQUEST_ID };
             wi_row_body, true => |w| t::work_items::WorkItemRowBody { project: &w.project, row: &w.wi_row, filter: &w.wi_filter, order: w.order, oob: true, place: t::work_items::RowPlace::LIST };
             wi_detail, true => |w| t::work_items::WorkItemDetailPage {
                 caller: &w.caller,
