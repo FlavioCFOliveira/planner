@@ -1,5 +1,5 @@
 # Developer gate commands of planner (see CONTRIBUTING.md). Every gate runs locally on this
-# machine; the project uses no hosted CI. Linux only for now.
+# machine, Linux or macOS; the project uses no hosted CI.
 
 .PHONY: fmt clippy deny tools server-bin test cli-e2e cli-no-server sqlx-schema sqlx-prepare \
 	sqlx-check tpl-context tpl-context-check gates
@@ -25,10 +25,11 @@ tools:
 	@cargo sqlx --version | grep -q ' $(SQLX_CLI_VERSION)$$' || { echo "tools: sqlx-cli $(SQLX_CLI_VERSION) required" >&2; exit 1; }
 	@echo "tools: tpl $(TPL_VERSION), cargo-deny $(CARGO_DENY_VERSION), sqlx-cli $(SQLX_CLI_VERSION)"
 
-# End-to-end CLI tests (testing.md T3, T8: Linux only) start the already-built server binary
+# End-to-end CLI tests (testing.md T3, T8; Linux and macOS) start the already-built server binary
 # named by PLANNER_E2E_SERVER_BIN; a test fails when the variable is absent. Docker required
-# (testcontainers MariaDB).
-E2E_SERVER_BIN := $(CURDIR)/target/debug/planner-server
+# (testcontainers MariaDB). The binary is where `server-bin` puts it: in CARGO_TARGET_DIR when
+# it is set (a relative one starts at this directory), else in target/.
+E2E_SERVER_BIN := $(abspath $(or $(CARGO_TARGET_DIR),target))/debug/planner-server
 E2E_ENV := PLANNER_E2E_SERVER_BIN=$(E2E_SERVER_BIN)
 
 server-bin:
