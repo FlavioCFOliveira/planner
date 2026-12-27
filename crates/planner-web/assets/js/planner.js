@@ -174,7 +174,7 @@
  // ul.board-cards (its inner .planner-card-body also carries data-wiid, the out-of-band target
  // of drawer edits, so every card query below is ":scope >" or CARD).
  var CARD = ".board-cards > [data-wiid]", FOCUS = "planner.board.focus", drag = null, dropAt = 0,
-  mem = {}, act = null;
+  mem = {}, act = null, closing = false;
  // Storage failures: localStorage may throw (SecurityError) or refuse a write
  // (QuotaExceededError); the state is then kept for the page only (FR-KBN-045, FR-KBN-046)
  function sget(k) {
@@ -574,35 +574,43 @@
  });
 
  // Drawer (FR-KBN-044): #wi-panel, Bootstrap offcanvas without backdrop or focus trap; the card's
- // data-panel-url is loaded into [data-panel-body]
+ // data-panel-url is loaded into [data-panel-body]. act is the card shown, until the end of the
+ // closing transition; the card shown, chosen again, closes the drawer, and one chosen while it
+ // closes opens it again
  function panel() { return d.getElementById("wi-panel"); }
- function openPanel(c) {
-  var p = panel(), O = window.tabler && window.tabler.Offcanvas, u = c.dataset.panelUrl, b, t, h;
+ function togglePanel(c) {
+  var p = panel(), O = window.tabler && window.tabler.Offcanvas, u = c.dataset.panelUrl, b, t, h, s;
   if (!p || !O || !u || !window.htmx) return;
+  if (c === act && !closing) { O.getOrCreateInstance(p).hide(); return; }
+  closing = false;
   b = p.querySelector("[data-panel-body]"); t = p.querySelector("[data-panel-title]");
   h = c.querySelector("[data-card-title]");
   if (act) act.classList.remove("is-active");
   act = c;
   c.classList.add("is-active");
   if (t) t.textContent = "#" + c.dataset.wiid + (h ? " " + h.textContent.trim() : "");
-  b.replaceChildren();
-  htmx.ajax("GET", u, { target: b, swap: "innerHTML" });
+  // Each request replaces its own element: htmx neither queues it behind the previous one nor swaps
+  // its response once another card or the closing has removed that element
+  s = d.createElement("div");
+  b.replaceChildren(s);
+  htmx.ajax("GET", u, { source: s, target: s, swap: "outerHTML" });
   O.getOrCreateInstance(p).show();
  }
- // A click on the card outside its links, buttons, forms and menus opens the drawer
+ // A click on the card outside its links, buttons, forms and menus opens or closes the drawer
  d.addEventListener("click", function (e) {
   var c = e.target.closest ? e.target.closest(CARD) : null, x;
   if (!c || Date.now() - dropAt < 250) return;
   x = e.target.closest("a, button, input, select, textarea, label, summary, form, .dropdown-menu, [data-no-panel]");
   if (x && c.contains(x)) return;
-  openPanel(c);
+  togglePanel(c);
  });
  d.addEventListener("shown.bs.offcanvas", function (e) {
   if (e.target === panel()) d.body.classList.add("wi-panel-open");
  });
  d.addEventListener("hidden.bs.offcanvas", function (e) {
   var p = panel(), a = d.activeElement, c = act, b;
-  if (e.target !== p) return;
+  // Bootstrap fires it at the end of the transition even when the drawer was opened again meanwhile
+  if (e.target !== p || !closing) return;
   d.body.classList.remove("wi-panel-open");
   act = null;
   if (c) c.classList.remove("is-active");
@@ -613,7 +621,9 @@
  // The drawer stays while a dialog is shown (without aria-hidden, until the end of its fade): the
  // Escape or the swipe that reaches the drawer from the dialog belongs to the dialog
  d.addEventListener("hide.bs.offcanvas", function (e) {
-  if (e.target === panel() && d.querySelector(".modal:not([aria-hidden])")) e.preventDefault();
+  if (e.target !== panel()) return;
+  if (d.querySelector(".modal:not([aria-hidden])")) e.preventDefault();
+  else closing = true;
  });
  // Bootstrap's own Escape handler listens on the drawer only: Esc anywhere closes it, unless a
  // drag is in progress, a dialog is open (above) or another handler (a dropdown, the filter bar)
@@ -625,12 +635,13 @@
   if (i) i.hide();
  });
  // Keyboard (FR-KBN-052): Up/Down in the column; Left/Right to the nearest column showing cards,
- // same index or its last card; Enter opens the drawer. Only while a card itself has the focus
+ // same index or its last card; Enter does what a click on the card does. Only while a card itself
+ // has the focus
  function shownCards(c) { return c.classList.contains("is-collapsed") ? [] : [].slice.call(c.querySelectorAll(CARD)); }
  d.addEventListener("keydown", function (e) {
   var c = e.target, k = e.key, l, i, cs, j, s, n, t;
   if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !c.matches || !c.matches(CARD)) return;
-  if (k === "Enter") { e.preventDefault(); openPanel(c); return; }
+  if (k === "Enter") { e.preventDefault(); togglePanel(c); return; }
   l = shownCards(c.closest(".board-column")); i = l.indexOf(c);
   if (k === "ArrowUp") t = l[i - 1];
   else if (k === "ArrowDown") t = l[i + 1];

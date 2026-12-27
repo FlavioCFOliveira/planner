@@ -51,6 +51,8 @@ reported by `planner --version` and `planner-server --version`.
 - WEBSITE: the board dialogs show every tag as a coloured label, as on the cards: the tags offered
   and the tag chosen in `Create list`, `Configure` and the form that creates a board, and the tag
   of the column in the title of the dialog that creates a Work Item (FR-KBN-072).
+- WEBSITE: on a Kanban board, choosing the card whose Work Item is shown in the drawer, by click or
+  with Enter, closes the drawer. Another card still replaces its content (FR-KBN-044, FR-KBN-052).
 - WEBSITE: dragging a column, `Create list` and `Remove list` change only that column, so a change
   made to the other columns in the meantime is kept (FR-KBN-070). `Save` in the configuration of
   a board that has changed since the form was opened is refused (FR-KBN-068).
