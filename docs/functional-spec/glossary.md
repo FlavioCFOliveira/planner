@@ -13,6 +13,10 @@ Terms are listed alphabetically. Each term is used with this meaning throughout 
 
 The part of a token that the CLI presents with every request to the WEB API: valid for 8 hours in a login token, and for 365 days in a setup token, which has no other credential. See [cli-authentication.md](cli-authentication.md#tokens-and-credentials).
 
+### Activity
+
+On the item page of a Work Item, the list that holds its comments and the history of its changes, taken from the project audit log, in the order of their date-times. See [project-views.md](project-views.md#activity).
+
 ### AI agent
 
 An automated agent, such as Claude Code, that operates the CLI. AI agents are the primary user of the CLI. See [cli.md](cli.md).
@@ -103,11 +107,11 @@ The planner-only profile field `displayname`, distinct from the `name` copied fr
 
 ### Draft
 
-Text that a user entered in the drawer of a Work Item and did not save, kept by the browser and shown again to that user when the drawer next shows that Work Item. See [kanban-boards.md](kanban-boards.md#board-page-on-the-website) (FR-KBN-078).
+Text that a user entered in the drawer or on the item page of a Work Item and did not save, kept by the browser and shown again to that user when the drawer or the item page next shows that Work Item. See [kanban-boards.md](kanban-boards.md#board-page-on-the-website) (FR-KBN-078) and [project-views.md](project-views.md#details-and-editing) (FR-VIEW-074).
 
 ### Drawer
 
-On a WEBSITE board page and on the Work Item list of the WEBSITE, the panel that opens on the right side when the user chooses a card or a row, showing its Work Item while the board or the list stays usable. It shows and edits the main fields and the comments of the Work Item; the item page holds the whole content. See [kanban-boards.md](kanban-boards.md#board-page-on-the-website) and [project-views.md](project-views.md#drawer-and-keyboard).
+On a WEBSITE board page and on the Work Item list of the WEBSITE, the panel that opens on the right side when the user chooses a card or a row, showing its Work Item while the board or the list stays usable. It shows and edits the main fields and the comments of the Work Item; the item page holds all the information of the Work Item, the history of its changes included. See [kanban-boards.md](kanban-boards.md#board-page-on-the-website) and [project-views.md](project-views.md#drawer-and-keyboard).
 
 ### Epic
 
@@ -143,7 +147,7 @@ A Work Item type: an item that blocks the progress of the team's work. It is not
 
 ### Item page
 
-A project page that shows one entity of the project designated by its identifier, such as a Work Item, a board, a Sprint, a Release or a tag. See [multi-project.md](multi-project.md#project-list-current-project-and-switcher).
+A project page that shows one entity of the project designated by its identifier, such as a Work Item, a board, a Sprint, a Release or a tag. See [multi-project.md](multi-project.md#project-list-current-project-and-switcher); for the item page of a Work Item, also called the Work Item page, see [project-views.md](project-views.md#work-item-page).
 
 ### Kanban board
 

@@ -1,7 +1,7 @@
 ---
 title: Work Items
 status: draft
-last-reviewed: 2026-12-10
+last-reviewed: 2026-12-27
 related: [overview.md, closing-rules.md, tags.md, comments.md, sprints.md, releases.md, project-views.md, kanban-boards.md, actors-and-roles.md, users-and-identity.md, audit-log.md, cli.md]
 ---
 
@@ -50,6 +50,7 @@ The Work Item (WI) is the central entity of planner. Every Work Item has a type,
 
 - FR-WI-009: The system SHALL allow an Issue to block an Epic, Feature, User Story, Defect, Refactoring, Spike, Task or another Issue.
 - FR-WI-017: Blocking SHALL be many-to-many: one Issue MAY block several Work Items, and one Work Item MAY be blocked by several Issues.
+- FR-WI-040: On the WEBSITE, blocking links SHALL be shown, added and removed on the item page of a Work Item, as FR-VIEW-077 and FR-VIEW-078 state ([project-views.md](project-views.md#children-and-blocking-links)): the Work Item at the other end is found by its `title` or its `id`, and removing a link asks for confirmation. The drawer offers neither operation (FR-KBN-074). The WEB API and the CLI SHALL NOT change. Coordinator default of 2026-12-27 (OQ-210).
 - FR-WI-023: IF a request would add a blocking link that creates a cycle, THEN the system SHALL refuse it. A cycle exists when an Issue would block itself, directly or through a chain of blocking links (for example, A blocks B and B blocks A, or A blocks B, B blocks C and C blocks A).
 
 ### Sprint and Release assignment
@@ -167,7 +168,7 @@ Base data structure, shared by every Work Item:
 - Closing, reopening and the constraints on closed Work Items: [closing-rules.md](closing-rules.md).
 - Classification: [tags.md](tags.md). Work log: [comments.md](comments.md).
 - Iterations and delivery: [sprints.md](sprints.md), [releases.md](releases.md).
-- Presentation: [project-views.md](project-views.md), [kanban-boards.md](kanban-boards.md).
+- Presentation: [project-views.md](project-views.md), in particular the item page, which shows all the information of a Work Item ([Work Item page](project-views.md#work-item-page), FR-VIEW-065 to FR-VIEW-089), and [kanban-boards.md](kanban-boards.md).
 - Assignee: roles and permissions in [actors-and-roles.md](actors-and-roles.md), user `id` and deactivation in [users-and-identity.md](users-and-identity.md), audit entries in [audit-log.md](audit-log.md), the CLI user argument in [cli.md](cli.md#arguments-that-designate-a-user), the `assignee` token of the filter in [project-views.md](project-views.md#work-item-filter) (FR-VIEW-035 to FR-VIEW-040).
 
 ## Glossary References
@@ -182,6 +183,7 @@ Base data structure, shared by every Work Item:
 - Given an open Epic, when a user creates a Task with that Epic as parent, then the refusal names the child `kind` `task` and the allowed parent kinds `userstory`, `defect`, `refactoring` and `spike`; given a Defect, when a user sets a parent on it, then the refusal states that a `defect` allows no parent (FR-WI-016).
 - Given a parentless open Task and an open User Story, when a user sets the User Story as the Task's parent, then the change is accepted.
 - Given Issue A blocking Issue B, when a user adds a link by which B blocks A, then the request is refused.
+- Given the item page of Task #20 and open Issue #54 titled `Broken build`, when a `member` chooses `Add` in the blocking links, searches for `broken`, chooses #54 and confirms, then #54 blocks #20 (FR-WI-040).
 - Given Issue A, when a user adds a link by which A blocks A, then the request is refused.
 - Given a User Story with two Tasks, three comments, one tag and one blocking Issue, when the User Story is deleted, then the Tasks become parentless, the comments are deleted, and the tag assignment and the blocking link are removed.
 - Given a Work Item with `planstart` later than `planend`, when it is saved, then it is accepted.

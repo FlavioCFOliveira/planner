@@ -1,8 +1,8 @@
 ---
 title: Audit log
 status: draft
-last-reviewed: 2026-12-10
-related: [cli-authentication.md, multi-project.md, actors-and-roles.md, work-items.md, sprints.md, releases.md, kanban-boards.md, overview.md]
+last-reviewed: 2026-12-27
+related: [cli-authentication.md, multi-project.md, actors-and-roles.md, work-items.md, sprints.md, releases.md, kanban-boards.md, overview.md, project-views.md]
 ---
 
 # Audit log
@@ -24,6 +24,7 @@ The audit log records which state changes users make, through the WEBSITE or the
 - FR-AUD-010: A project's audit log SHALL be readable by every user who holds a role in that project (`owner`, `member` or `viewer`) and by platform administrators.
 - FR-AUD-011: The central audit log SHALL be readable only by platform administrators.
 - FR-AUD-012: A project's audit log SHALL be readable through the WEBSITE and through the CLI. The central audit log SHALL be readable only through the WEBSITE, because platform operations are excluded from the CLI (FR-CLI-006).
+- FR-AUD-022: On the WEBSITE, the item page of a Work Item SHALL show the entries of the project's audit log with `entity` `workitem` whose `entityid` is that Work Item, as the history of its changes ([project-views.md](project-views.md#activity), FR-VIEW-079 to FR-VIEW-088). They SHALL be readable there by the users who may read the project's audit log (FR-AUD-010), and by no other. Reading them SHALL NOT be recorded (FR-AUD-003). The words of the history are those of FR-VIEW-085 and FR-VIEW-086; the descriptions of FR-AUD-008 and the project audit log page SHALL NOT change. This requirement SHALL apply to the WEBSITE only and SHALL change neither the WEB API nor the CLI. That the page includes the history was decided by the user on 2026-12-27 (OQ-203); the rest is a coordinator default (OQ-211, OQ-214).
 - FR-AUD-014: The system SHALL record one entry for each object that an operation creates, modifies or deletes, including objects affected as a consequence of another object's change. This rule SHALL apply to project audit logs and to the central audit log alike. In particular:
   - deleting a Work Item records a `delete` entry for the Work Item, a `delete` entry for each of its comments, and a `modify` entry for each child whose `parent` is cleared and for each Work Item at the other end of a removed blocking link;
   - deleting a tag records a `delete` entry for the tag, a `modify` entry with `entity` `workitem` for each Work Item it is removed from, and a `modify` entry with `entity` `board` for each board that loses a column;
@@ -86,8 +87,9 @@ Decided by the user on 2026-12-07, from friction F7 of the AI-agent runs recorde
 - Given an active user, when an administrator deactivates the user, then the `modify` entry for the user in the central audit log lists the user's deactivation, with previous value active and new value deactivated (FR-AUD-014, FR-AUD-018).
 - Given an existing audit entry, when any user tries to edit or delete it, then the request is refused.
 - Given a user with the `viewer` role, when they read the project audit log, then it is shown.
+- Given a Work Item #44 with a `create` entry and two `modify` entries, and a comment on it with a `create` entry, when a `viewer` opens the item page of #44, then its history shows the three entries of #44 and not that of the comment, and no audit entry is written (FR-AUD-022, FR-AUD-003).
 - Given a user who is not an administrator, when they try to read the central audit log, then the request is refused.
 
 ## Glossary References
 
-[Audit log](glossary.md#audit-log), [`DEVICE-ID`](glossary.md#device-id), [Central database](glossary.md#central-database).
+[Audit log](glossary.md#audit-log), [`DEVICE-ID`](glossary.md#device-id), [Central database](glossary.md#central-database), [Activity](glossary.md#activity).
