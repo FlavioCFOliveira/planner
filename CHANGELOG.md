@@ -33,6 +33,11 @@ reported by `planner --version` and `planner-server --version`.
 - **Breaking (WEB API and CLI):** keyset pagination: the `after` parameter, the `next` member, the
   `--after` option and the error code `BOARD_CURSOR_STALE`.
 
+### Fixed
+
+- WEBSITE: confirmation dialogs opened in the board drawer can be used by mouse and touch, and Esc
+  closes only the dialog.
+
 ## [0.1.0] - 2026-12-09
 
 First release of planner: a server (WEB API and WEBSITE) and an AI-agent-oriented CLI for agile
