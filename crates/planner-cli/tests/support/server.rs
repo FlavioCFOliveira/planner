@@ -1,5 +1,5 @@
 //! The real `planner-server` binary over a fresh `planner-testkit` database set (testing.md,
-//! End-to-end CLI tests; T3, T8: Linux only).
+//! End-to-end CLI tests; T3, T8).
 //!
 //! The binary is built before the tests (`cargo build -p planner-server`) and named by
 //! `PLANNER_E2E_SERVER_BIN`; a test fails when the variable is absent. The server listens on
@@ -379,8 +379,7 @@ impl TestServer {
         decision: &str,
     ) -> (Outcome, String, String) {
         let run = LoginRun::start(sandbox, args, &[], true, false);
-        assert_eq!(run.event["browser_opened"], true, "{}", run.event);
-        let opened = sandbox.opened_url().expect("the browser received the URL");
+        let opened = run.browser_url(sandbox);
         let page = self.consent(session, &opened, decision);
         let target = hand_back_target(&page);
         let (status, location) = follow(&target);

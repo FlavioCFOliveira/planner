@@ -5,12 +5,12 @@
 //! `changes` (FR-AUD-017…021) and the millisecond date-times (FR-PLT-009, FR-WI-026,
 //! FR-AUD-020; web-api.md W10…W15).
 //!
-//! Linux only (T8): the whole file sits in the module `e2e`, skipped on macOS and Windows by
-//! the filter `--skip e2e::` and compiled on Linux only.
+//! Linux and macOS (T8): the whole file sits in the module `e2e`, skipped by the filter
+//! `--skip e2e::`.
 
 mod support;
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod e2e {
     use serde_json::{Value, json};
 

@@ -3,13 +3,18 @@
 //! the authentication hints (cli.md, Login, Credential storage and refresh; rmp #203), and the
 //! wire format of the commands added for the agent runs' findings F1–F8 (rmp #208).
 //!
-//! Linux only (FR-CLI-007): `XDG_CONFIG_HOME` isolates the configuration and a fake `xdg-open`
-//! script records the browser URL.
-#![cfg(target_os = "linux")]
+//! Linux and macOS: `XDG_CONFIG_HOME` (macOS: `HOME`) isolates the configuration. On Linux a
+//! fake `xdg-open` script records the browser URL; on macOS, where the CLI opens no browser
+//! (cli.md, Browser opening: future scope), the URL is built from the port of the CLI's loopback
+//! listener (`support/loopback.rs`).
+#![cfg(any(target_os = "linux", target_os = "macos"))]
 #![allow(
     clippy::too_many_lines,
     reason = "each test is one end-to-end walk, read top to bottom"
 )]
+
+#[path = "support/loopback.rs"]
+mod loopback;
 
 use std::collections::{HashMap, VecDeque};
 use std::fs;
@@ -17,7 +22,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
-use std::process::{Command, Output, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -183,7 +188,29 @@ impl Sandbox {
     }
 
     fn config(&self) -> PathBuf {
-        self.root.join("config").join("planner").join("config.toml")
+        let dir = if cfg!(target_os = "macos") {
+            "Library/Application Support/planner"
+        } else {
+            "config/planner"
+        };
+        self.root.join(dir).join("config.toml")
+    }
+
+    /// The URL of the browser of the login `child`, whose `login_url` line is `event`: what the
+    /// fake `xdg-open` received.
+    #[cfg(target_os = "linux")]
+    fn browser_url(&self, _child: &Child, event: &Value) -> String {
+        assert_eq!(event["browser_opened"], true, "{event}");
+        fs::read_to_string(self.root.join("opened")).expect("the opener ran")
+    }
+
+    /// The URL of a browser on this device for the login `child`, whose `login_url` line is
+    /// `event`: the CLI opens none on macOS.
+    #[cfg(target_os = "macos")]
+    fn browser_url(&self, child: &Child, event: &Value) -> String {
+        assert_eq!(event["browser_opened"], false, "{event}");
+        assert!(!self.root.join("opened").exists(), "no opener is run");
+        loopback::browser_url(child.id(), event["url"].as_str().expect("url"))
     }
 
     fn command(&self, args: &[&str], env: &[(&str, &str)]) -> Command {
@@ -846,8 +873,7 @@ fn loopback_hand_back_with_a_browser() {
     let fake = Fake::start();
     let sandbox = Sandbox::new(fake.url());
     let (child, event, stderr) = start_login(&sandbox, &["auth", "login"], &[("DISPLAY", ":0")]);
-    assert_eq!(event["browser_opened"], true, "{event}");
-    let opened = fs::read_to_string(sandbox.root.join("opened")).expect("the opener ran");
+    let opened = sandbox.browser_url(&child, &event);
     let q = query(&opened);
     let redirect = Url::parse(&q["redirect_uri"]).expect("redirect");
     assert_eq!(redirect.host_str(), Some("127.0.0.1"));
@@ -880,8 +906,8 @@ fn loopback_hand_back_with_a_browser() {
     assert!(!form.contains_key("replaced_refresh_token"));
 
     // A second login sends the held refresh credential as replaced_refresh_token (FR-AUTH-048).
-    let (child, _event, stderr) = start_login(&sandbox, &["auth", "login"], &[("DISPLAY", ":0")]);
-    let q = query(&fs::read_to_string(sandbox.root.join("opened")).expect("opened"));
+    let (child, event, stderr) = start_login(&sandbox, &["auth", "login"], &[("DISPLAY", ":0")]);
+    let q = query(&sandbox.browser_url(&child, &event));
     let port = Url::parse(&q["redirect_uri"])
         .expect("redirect")
         .port()
@@ -895,8 +921,8 @@ fn loopback_hand_back_with_a_browser() {
 
     // A refused exchange: the browser is sent to outcome=failed, the problem is the token
     // endpoint's.
-    let (child, _event, stderr) = start_login(&sandbox, &["auth", "login"], &[("DISPLAY", ":0")]);
-    let q = query(&fs::read_to_string(sandbox.root.join("opened")).expect("opened"));
+    let (child, event, stderr) = start_login(&sandbox, &["auth", "login"], &[("DISPLAY", ":0")]);
+    let q = query(&sandbox.browser_url(&child, &event));
     let port = Url::parse(&q["redirect_uri"])
         .expect("redirect")
         .port()
@@ -917,8 +943,8 @@ fn loopback_hand_back_with_a_browser() {
     fake.take();
 
     // The user refuses on the consent page.
-    let (child, _event, stderr) = start_login(&sandbox, &["auth", "login"], &[("DISPLAY", ":0")]);
-    let q = query(&fs::read_to_string(sandbox.root.join("opened")).expect("opened"));
+    let (child, event, stderr) = start_login(&sandbox, &["auth", "login"], &[("DISPLAY", ":0")]);
+    let q = query(&sandbox.browser_url(&child, &event));
     let port = Url::parse(&q["redirect_uri"])
         .expect("redirect")
         .port()

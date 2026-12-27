@@ -98,7 +98,7 @@ make tpl-context-check   # the dump check: the committed dumps match the catalog
 
 ## Gate commands
 
-Every gate runs locally on this machine; there is no hosted CI. `make gates` runs `tools`, `fmt`, `clippy`, `deny`, `test`, `sqlx-check` and `tpl-context-check`, in that order, and stops at the first failure.
+Every gate runs locally on this machine, Linux or macOS; there is no hosted CI. `make gates` runs `tools`, `fmt`, `clippy`, `deny`, `test`, `sqlx-check` and `tpl-context-check`, in that order, and stops at the first failure.
 
 | Gate | Command | Make target |
 |------|---------|-------------|
@@ -115,6 +115,10 @@ Every gate runs locally on this machine; there is no hosted CI. `make gates` run
 | Committed schema dumps are current | — | `make tpl-context-check` |
 | Regenerate `.tpl/context/` | — | `make tpl-context` |
 | OCI image | `docker build -t planner:dev .` | — |
+
+The test binaries and the server run natively on both systems; Docker runs only the containers the tests start (MariaDB and the identity provider). On macOS, with an engine that does not listen on `/var/run/docker.sock`, set `DOCKER_HOST`, for example `unix://$HOME/.colima/default/docker.sock`. With `CARGO_TARGET_DIR` set, the Make targets take the server binary from there; the commands of the table assume `target/`.
+
+On macOS the CLI tests differ from Linux in one point: the CLI opens no browser there, so the browser of a login is played without an opener.
 
 Builds never need a database: [`.cargo/config.toml`](.cargo/config.toml) sets `SQLX_OFFLINE=true`. The two `sqlx` targets and the two `tpl-context` targets need a running MariaDB and `DATABASE_URL`, for example `export DATABASE_URL=mysql://root:dev-root@127.0.0.1:3307/planner`.
 

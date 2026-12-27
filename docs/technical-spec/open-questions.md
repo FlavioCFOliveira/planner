@@ -88,3 +88,15 @@ Verification (rmp #233, 2026-12-27), on the `mariadb:11.8` image; neither confir
 | Unfiltered counts from a secondary index | Confirmed at 5,000 rows per table: `EXPLAIN` reads only a secondary index, `uq_work_items_id_kind` for `work_items`, `ix_audit_log_entity` for the project and central `audit_log` | `planner-data-mariadb/tests/repo_pagination.rs` `toq_057_the_unfiltered_counts_read_a_secondary_index` |
 | Count of the audit log at 500,000 entries | Open: not measured | — |
 | Offset rule of a board column | Open: browser check not done | — |
+
+### TOQ-058: Private CA of the CLI on macOS
+
+Should the CLI honour `SSL_CERT_FILE` and `SSL_CERT_DIR` on macOS? For the user to decide (rmp #238).
+
+Today neither has an effect there: `rustls-platform-verifier` 0.7.1 evaluates the server certificate with Apple's Security framework (`SecTrust`) and does not use `rustls-native-certs`, which reads the variables on Linux (<https://docs.rs/crate/rustls-platform-verifier/0.7.1/source/src/verification/apple.rs>, [S150]). `planner --help` prints the [Private CA sentence](cli.md#help-content) on macOS too, where it is not true.
+
+| Option | Consequence |
+|--------|-------------|
+| a) Honour them | The CLI reads the variables itself on macOS and passes the roots to `reqwest`; the help holds on both systems |
+| b) Do not honour them | A private CA is trusted through the macOS trust settings; the help needs a macOS text |
+| c) Decide when macOS is supported (FR-CLI-007) | The help stays untrue on macOS until then |

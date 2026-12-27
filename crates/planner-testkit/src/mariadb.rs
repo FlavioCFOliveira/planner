@@ -409,7 +409,7 @@ async fn remove_stale_containers() {
 
 /// Whether a container whose [`PID_LABEL`] is `owner` is a leftover: no label, a value that is
 /// not a process id, or a process that no longer exists. This process is never stale.
-fn is_stale(owner: Option<&str>) -> bool {
+pub(crate) fn is_stale(owner: Option<&str>) -> bool {
     match owner.map(str::parse::<u32>) {
         Some(Ok(pid)) => pid != std::process::id() && !process_exists(pid),
         None | Some(Err(_)) => true,
@@ -422,11 +422,22 @@ fn process_exists(pid: u32) -> bool {
     std::path::Path::new(&format!("/proc/{pid}")).exists()
 }
 
-/// Whether a process with id `pid` exists on this host (`ps -p` succeeds for any user's process).
+/// Whether a process with id `pid` may exist on this host. There is no `/proc` here: `ps -p`
+/// lists any user's process and fails when none has the id. Its failure counts as "no such
+/// process" only when the same command sees this very process: a `ps` that cannot be run, or
+/// that may not see other processes, proves nothing, and the container of a live owner must not
+/// be removed.
 #[cfg(all(unix, not(target_os = "linux")))]
 fn process_exists(pid: u32) -> bool {
-    std::process::Command::new("ps")
+    ps_sees(pid) || !ps_sees(std::process::id())
+}
+
+/// Whether `ps -p <pid>` runs and finds the process.
+#[cfg(all(unix, not(target_os = "linux")))]
+fn ps_sees(pid: u32) -> bool {
+    std::process::Command::new("/bin/ps")
         .args(["-p", &pid.to_string()])
+        .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status()
@@ -451,6 +462,22 @@ mod tests {
         // Above the Linux pid_max limit (2^22): no such process.
         #[cfg(unix)]
         assert!(is_stale(Some("4294967295")));
+    }
+
+    /// The owner is another process: kept while it runs, a leftover once it has ended.
+    #[cfg(unix)]
+    #[test]
+    fn a_running_owner_is_not_stale_and_an_ended_one_is() {
+        let mut owner = std::process::Command::new("sleep")
+            .arg("600")
+            .spawn()
+            .expect("spawn the owner");
+        let pid = owner.id().to_string();
+        let while_running = is_stale(Some(&pid));
+        owner.kill().expect("end the owner");
+        owner.wait().expect("reap the owner");
+        assert!(!while_running, "a running owner keeps its container");
+        assert!(is_stale(Some(&pid)), "an ended owner's container is stale");
     }
 
     #[test]

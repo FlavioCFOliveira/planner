@@ -3,7 +3,7 @@
 //! this server, and the run is recorded in `docs/benchmarks/cli-agent-run.md`.
 //!
 //! Not a test: an environment started by hand, ignored by every normal run, inside the module
-//! `e2e` (skipped by the CI filter `--skip e2e::`, compiled on Linux only):
+//! `e2e` (skipped by the filter `--skip e2e::`; Linux and macOS):
 //!
 //! ```text
 //! PLANNER_E2E_SERVER_BIN=$PWD/target/debug/planner-server \
@@ -31,7 +31,7 @@
 
 mod support;
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod e2e {
     use std::path::{Path, PathBuf};
     use std::process::{Command, Stdio};
