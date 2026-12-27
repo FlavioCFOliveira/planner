@@ -142,7 +142,7 @@ Requirements: FR-PLT-027…033. Every paged list of the WEBSITE, present or futu
 <div class="card-footer d-flex flex-wrap align-items-center gap-2">
   <p class="m-0 text-secondary">120 records, 3 pages</p>
   <nav class="ms-auto" aria-label="Pagination">
-    <ul class="pagination flex-wrap">
+    <ul class="pagination flex-wrap justify-content-end">
       <li class="page-item"><a class="page-link" href="…" aria-label="Previous page">{icon chevron-left}</a></li>
       <li class="page-item"><a class="page-link" href="…" aria-label="Page 1">1</a></li>
       <li class="page-item active"><a class="page-link" href="…?page=2" aria-label="Page 2" aria-current="page">2</a></li>
@@ -161,7 +161,7 @@ Requirements: FR-PLT-027…033. Every paged list of the WEBSITE, present or futu
 | Ellipsis | `<li class="page-item disabled"><span class="page-link disabled">&hellip;</span></li>` |
 | Previous, next | To *p* − 1 and *p* + 1. Disabled on the first and on the last page, both with 0 records: `<li class="page-item disabled"><a class="page-link" role="link" tabindex="-1" aria-disabled="true" aria-label="Previous page">`, without `href`. Tabler's example keeps `href="#"` [S169]; without it there is no address to follow, and `role="link"` keeps the element a link for assistive technology. |
 | Label of the `nav` | `Pagination`; on the item page and in the drawer, which can hold two blocks, `Children pagination` and `Comments pagination`, so that each landmark has its own name. |
-| Narrow screens | `flex-wrap` on the container puts the control on its own line, still at the right (`ms-auto`); `flex-wrap` on the `ul` lets the entries wrap instead of overflowing the card. No breakpoint, no second markup. |
+| Narrow screens | `flex-wrap` on the container puts the control on its own line, still at the right (`ms-auto`); `flex-wrap` and `justify-content-end` on the `ul` let the entries wrap instead of overflowing the card, with every row at the right. No breakpoint, no second markup. |
 | Print | Tabler hides `.pagination` inside `@media print` only [S172]; the summary is printed. |
 | Macro | `pagination(block)` in `crates/planner-web/templates/macros.html`. It replaces `pager`, `name_pager`, `list_pager` and the inline pager of `audit_rows.html`. |
 | Type | `planner_web::templates::pagination::PageBlock<A>`: `label: &'static str`, `total: u32`, `page: u32`, `address: A`, `swap: Option<A>` (the fragment address of the drawer, else `None`). `A` writes the address of a page number to a formatter. `entries()` returns an array of 7 `Option<PageEntry>` (`Number(u32)`, `Ellipsis`) on the stack. |
