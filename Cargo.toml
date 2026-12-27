@@ -65,7 +65,7 @@ base64 = "=0.22.1"
 assert_cmd = "2"
 # TLS of the CLI end-to-end harness: a CA and a server certificate generated at run time, and
 # the TLS-terminating proxy in front of the test server (testing.md, End-to-end CLI tests).
-rcgen = { version = "=0.14.11", default-features = false, features = ["aws_lc_rs", "pem"] }
+rcgen = { version = "=0.14.12", default-features = false, features = ["aws_lc_rs", "pem"] }
 tokio-rustls = { version = "=0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
 # Workspace crates.
 planner-domain = { path = "crates/planner-domain" }
