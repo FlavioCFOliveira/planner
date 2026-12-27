@@ -1,55 +1,44 @@
-//! Keyset pagination: the page parameters and the `{"items", "next"}` envelope (web-api.md W3,
-//! Pagination).
+//! Pagination by limit and offset, the one standard form of every paged list: the page
+//! parameters and the `{"items", "total", "limit", "offset"}` envelope (web-api.md W3,
+//! Pagination; FR-PLT-023 to FR-PLT-026).
 //!
-//! The parameters are parsed as integers and strings only. Their functional bounds (`limit`
-//! default 50, maximum 200, `order` `asc` or `desc`) are business validation: a `limit` above
-//! 200 is refused by the business layer with `VALIDATION_FAILED`, field `limit`, code
-//! `OUT_OF_RANGE`, requirement W3, not here (LA10; layered-architecture.md R1). A value that does
-//! not parse as an integer is refused by planner-web with 400 `INVALID_REQUEST`.
+//! The parameters are carried as the text given. Parsing them and applying their bounds
+//! (`limit` 1 to 200, default 50; `offset` at least 0, default 0; `order` `asc` or `desc`) is
+//! business validation: a refused value is `VALIDATION_FAILED` with the value as given, not a
+//! deserialisation failure (LA10). An unknown parameter, `after` included, or a repeated one
+//! does not deserialise, and planner-web refuses it with 400 `INVALID_REQUEST`.
 
 use serde::{Deserialize, Serialize};
 
-/// The page parameters of a keyset list: `?after=<id>&limit=N&order=asc|desc`
-/// (web-api.md W3, Pagination).
+/// The page parameters of a paged list: `?limit=N&offset=N&order=asc|desc` (web-api.md W3,
+/// Pagination). The reads that take the Work Item filter have open-ended keys and take
+/// `limit` and `offset` as raw query pairs instead.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PageQuery {
-    /// The id after which the page starts, exclusive; with `desc`, the page holds lower ids.
+    /// The greatest number of items to return, as given; absent means the default, 50.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub after: Option<u32>,
-    /// The number of items asked for; absent means the default, 50.
+    pub limit: Option<String>,
+    /// The number of items to skip from the start of the list, as given; absent means 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub limit: Option<u32>,
+    pub offset: Option<String>,
     /// `asc` (default) or `desc`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub order: Option<String>,
 }
 
-/// The page parameters of the project listing: `?after=<name>&limit=N&order=asc|desc`, the
-/// cursor being a project name (web-api.md Project listing). The name is passed through as
-/// text; the business layer refuses one that is not a valid project name.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct NamePageQuery {
-    /// The project name after which the page starts, exclusive; with `desc`, the page holds
-    /// the names before it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub after: Option<String>,
-    /// See [`PageQuery::limit`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub limit: Option<u32>,
-    /// See [`PageQuery::order`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub order: Option<String>,
-}
-
-/// One keyset page: `{"items": [...], "next": <key or null>}` (web-api.md Pagination). The key
-/// `N` is an id, except for the project listing, whose key is the project name (web-api.md
-/// Project listing).
+/// One interval of a paged list: `{"items": [...], "total": n, "limit": n, "offset": n}`
+/// (web-api.md Pagination; FR-PLT-025). The list has `total` / `limit` pages, rounded up; more
+/// items follow while `offset` + `limit` < `total`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Page<T, N = u32> {
-    /// The items of the page, in list order.
+pub struct Page<T> {
+    /// The items of the interval, in list order; empty when `offset` is at or beyond `total`.
     pub items: Vec<T>,
-    /// The last key of a full page; `null` on a shorter page.
-    pub next: Option<N>,
+    /// The number of elements of the whole list, under its filter and as far as the caller may
+    /// consult them, whatever the interval.
+    pub total: u32,
+    /// The limit applied, the default included.
+    pub limit: u16,
+    /// The offset applied, the default included.
+    pub offset: u64,
 }
