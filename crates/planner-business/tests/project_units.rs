@@ -88,8 +88,8 @@ impl Proj {
                 column.get(),
                 &CardPageInput {
                     filter: FilterInput::default(),
-                    after: None,
-                    limit: Some(200),
+                    limit: Some("200".to_owned()),
+                    offset: None,
                 },
             )
             .await
@@ -112,7 +112,7 @@ impl Proj {
                     wiid: None,
                 },
                 &PageRequest {
-                    after: None,
+                    offset: 0,
                     limit: 200,
                     order: Order::Asc,
                 },
@@ -1363,6 +1363,95 @@ async fn fr_kbn_board_configuration_refusals_and_rights() {
     assert!(v.can_move);
 }
 
+/// The board as the board list gives it, for any reader (business-outputs.md Board read).
+#[tokio::test]
+async fn fr_kbn_027_board_summary_is_the_item_of_the_board_list() {
+    let p = Proj::new().await;
+    let unit = p.w.boards_unit();
+    let tag = p.tag("a", None).await;
+    p.board("First", vec![]).await;
+    let board = p.board("Main", vec![tag]).await;
+    let id = board.id.get();
+    let summary = unit
+        .board_summary(&p.viewer_c(), p.name, id)
+        .await
+        .expect("viewer reads");
+    let list = unit
+        .list_boards(&p.viewer_c(), p.name, &PageInput::default())
+        .await
+        .expect("list");
+    assert_eq!(list.total, 2);
+    assert_eq!(list.items[1], summary);
+    assert_eq!(summary, board);
+    assert_code(
+        unit.board_summary(&p.viewer_c(), p.name, 99).await,
+        Code::NotFound,
+    );
+    assert_role_refusal(
+        unit.board_summary(&p.outsider_c(), p.name, id).await,
+        None,
+        Role::Viewer,
+    );
+}
+
+/// Card pages by offset in card order, `total` the column's count, with and without a filter
+/// (FR-PLT-033, FR-KBN-034, FR-KBN-035).
+#[tokio::test]
+async fn fr_plt_033_card_pages_by_offset_and_their_total() {
+    let p = Proj::new().await;
+    let unit = p.w.boards_unit();
+    let board = p.board("Main", vec![]).await;
+    let open = col(&board, BoardColumnKind::Open);
+    let mut wiids = Vec::new();
+    for title in ["x1", "y1", "x2", "y2", "x3"] {
+        wiids.push(p.wi("task", title).await);
+    }
+    let search = FilterInput {
+        pairs: vec![("search".to_owned(), "x".to_owned())],
+    };
+    let filtered = vec![wiids[0], wiids[2], wiids[4]];
+    for (filter, all) in [(FilterInput::default(), wiids), (search, filtered)] {
+        let total = u32::try_from(all.len()).expect("few cards");
+        for offset in [0, 2, 4, 5, 500] {
+            let page = unit
+                .column_cards(
+                    &p.viewer_c(),
+                    p.name,
+                    board.id.get(),
+                    open.get(),
+                    &CardPageInput {
+                        filter: filter.clone(),
+                        limit: Some("2".to_owned()),
+                        offset: Some(offset.to_string()),
+                    },
+                )
+                .await
+                .expect("cards");
+            let expected: Vec<u32> = all.iter().copied().skip(offset).take(2).collect();
+            let got: Vec<u32> = page.items.iter().map(|c| c.item.id.get()).collect();
+            assert_eq!(got, expected, "offset {offset}");
+            assert_eq!((page.total, page.limit), (total, 2), "offset {offset}");
+        }
+        let read = unit
+            .get_board(
+                &p.viewer_c(),
+                p.name,
+                board.id.get(),
+                &BoardReadInput {
+                    filter,
+                    ..BoardReadInput::default()
+                },
+            )
+            .await
+            .expect("board");
+        for column in &read.columns {
+            assert_eq!(column.cards.total, column.count);
+            assert_eq!((column.cards.limit, column.cards.offset), (50, 0));
+        }
+        assert_eq!(read.columns[0].count, total);
+    }
+}
+
 #[tokio::test]
 async fn fr_kbn_021_entering_cards_at_the_bottom_and_board_entries() {
     let p = Proj::new().await;
@@ -2140,33 +2229,34 @@ async fn fr_aud_010_project_log_both_orders_with_actor() {
         .expect("desc");
     let ids: Vec<_> = desc.items.iter().map(|v| v.entry.entityid()).collect();
     assert_eq!(ids, vec![b, a]);
-    // Paging with a cursor.
+    // Paging: the total whatever the interval.
     let first = unit
         .project_audit(
             &p.viewer_c(),
             p.name,
             &PageInput {
-                limit: Some(1),
+                limit: Some("1".to_owned()),
                 ..Default::default()
             },
         )
         .await
         .expect("page 1");
     assert_eq!(first.items.len(), 1);
-    let next = first.next.expect("next").get();
+    assert_eq!((first.total, first.limit, first.offset), (2, 1, 0));
     let second = unit
         .project_audit(
             &p.viewer_c(),
             p.name,
             &PageInput {
-                after: Some(next),
-                limit: Some(1),
+                offset: Some("1".to_owned()),
+                limit: Some("1".to_owned()),
                 ..Default::default()
             },
         )
         .await
         .expect("page 2");
     assert_eq!(second.items[0].entry.entityid(), b);
+    assert_eq!((second.total, second.offset), (2, 1));
     // A read token reads the project log (FR-AUD-012).
     let token = p.token_c(p.viewer).await;
     unit.project_audit(&token, p.name, &PageInput::default())
@@ -2204,19 +2294,18 @@ async fn fr_aud_011_012_central_log_admin_session_only() {
         unit.platform_audit(&token, &PageInput::default()).await,
         Code::Forbidden,
     );
-    // A cursor beyond the central id range (MEDIUMINT UNSIGNED) is out of range (W3).
-    assert_field(
-        unit.platform_audit(
+    // An offset beyond the end is an empty page with the true total (FR-PLT-025).
+    let beyond = unit
+        .platform_audit(
             &p.admin_c(),
             &PageInput {
-                after: Some(16_777_216),
+                offset: Some("16777216".to_owned()),
                 ..Default::default()
             },
         )
-        .await,
-        "after",
-        FieldCode::OutOfRange,
-    );
+        .await
+        .expect("beyond the end");
+    assert_eq!((beyond.items.len(), beyond.total), (0, 1));
 }
 
 // =============================================================================================

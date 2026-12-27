@@ -23,7 +23,9 @@ use planner_business_contracts::services::views::IViewService;
 use planner_data::backend::IDataBackend;
 use planner_data::page::{Order, PageRequest};
 use planner_data::query::{Search, WorkItemQuery};
-use planner_data::repositories::{ProjectRoleFilter, TagFilter, WorkItemFilter, WorkItemOutline};
+use planner_data::repositories::{
+    ProjectRoleFilter, ReleaseFilter, SprintFilter, TagFilter, WorkItemFilter, WorkItemOutline,
+};
 use planner_data::source::IDataSource;
 use planner_domain::entities::{Release, Sprint, WorkItem};
 use planner_domain::enums::{Role, WorkItemKind};
@@ -39,10 +41,10 @@ use crate::internal::input::invalid_field;
 use crate::internal::outputs::user_ref;
 use crate::internal::permission::Need;
 use crate::internal::plumbing::central::{project_roles, users};
-use crate::internal::plumbing::project::{tags, work_items};
+use crate::internal::plumbing::project::{releases, sprints, tags, work_items};
 use crate::internal::refusal::{self, from_op};
 use crate::internal::repositories::{ICentralRepositories, IProjectRepositories};
-use crate::internal::unit::{ProjectDeps, all_pages};
+use crate::internal::unit::ProjectDeps;
 
 /// The `Views` unit (LA2 naming: `IViewService` / `ViewService`), over the data source `D`, the
 /// clock `C`, the central repositories `R` and the project repositories `P`
@@ -87,15 +89,25 @@ where
             ..WorkItemFilter::default()
         };
         let items =
-            calls::all_work_items::<B, P::WorkItems>(repositories.work_items(), name, &filter)
+            work_items::list_all::<B, P::WorkItems>(repositories.work_items(), None, name, &filter)
                 .await
                 .map_err(from_op)?;
-        let sprints = calls::all_sprints::<B, P::Sprints>(repositories.sprints(), None, name)
-            .await
-            .map_err(from_op)?;
-        let releases = calls::all_releases::<B, P::Releases>(repositories.releases(), None, name)
-            .await
-            .map_err(from_op)?;
+        let sprints = sprints::list_all::<B, P::Sprints>(
+            repositories.sprints(),
+            None,
+            name,
+            &SprintFilter {},
+        )
+        .await
+        .map_err(from_op)?;
+        let releases = releases::list_all::<B, P::Releases>(
+            repositories.releases(),
+            None,
+            name,
+            &ReleaseFilter {},
+        )
+        .await
+        .map_err(from_op)?;
         Ok(gantt_view(
             items,
             sprints,
@@ -112,12 +124,22 @@ where
         let grant = self.deps.check_read(caller, project, Need::Read).await?;
         let name = grant.project.name();
         let repositories = &*self.deps.project;
-        let sprints = calls::all_sprints::<B, P::Sprints>(repositories.sprints(), None, name)
-            .await
-            .map_err(from_op)?;
-        let releases = calls::all_releases::<B, P::Releases>(repositories.releases(), None, name)
-            .await
-            .map_err(from_op)?;
+        let sprints = sprints::list_all::<B, P::Sprints>(
+            repositories.sprints(),
+            None,
+            name,
+            &SprintFilter {},
+        )
+        .await
+        .map_err(from_op)?;
+        let releases = releases::list_all::<B, P::Releases>(
+            repositories.releases(),
+            None,
+            name,
+            &ReleaseFilter {},
+        )
+        .await
+        .map_err(from_op)?;
         // FR-VIEW-034: every user assigned to a Work Item of the project, whatever their role
         // or state, former members included.
         let assigned =
@@ -161,22 +183,12 @@ where
             project: Some(grant.project.id),
             user: None,
         };
-        // Every role of the project, page by page as the member list reads them, kept when
-        // `owner` or `member` (FR-WI-030); a deactivated user holds no role (FR-IDN-012).
-        let roles = all_pages(|request| {
-            let filter = &filter;
-            async move {
-                project_roles::list::<B, R::ProjectRoles>(
-                    central.project_roles(),
-                    None,
-                    filter,
-                    &request,
-                )
+        // Every role of the project, kept when `owner` or `member` (FR-WI-030); a deactivated
+        // user holds no role (FR-IDN-012).
+        let roles =
+            project_roles::list_all::<B, R::ProjectRoles>(central.project_roles(), None, &filter)
                 .await
-            }
-        })
-        .await
-        .map_err(from_op)?;
+                .map_err(from_op)?;
         let mut members = Vec::new();
         for role in roles
             .iter()
@@ -203,12 +215,9 @@ where
         let name = grant.project.name();
         let repository = self.deps.project.tags();
         let filter = TagFilter {};
-        let tags = all_pages(|request| {
-            let filter = &filter;
-            async move { tags::list::<B, P::Tags>(repository, None, name, filter, &request).await }
-        })
-        .await
-        .map_err(from_op)?;
+        let tags = tags::list_all::<B, P::Tags>(repository, None, name, &filter)
+            .await
+            .map_err(from_op)?;
         Ok(TagOptions { tags })
     }
 
@@ -352,20 +361,10 @@ where
             project: Some(project),
             user: None,
         };
-        let roles = all_pages(|request| {
-            let filter = &filter;
-            async move {
-                project_roles::list::<B, R::ProjectRoles>(
-                    central.project_roles(),
-                    None,
-                    filter,
-                    &request,
-                )
+        let roles =
+            project_roles::list_all::<B, R::ProjectRoles>(central.project_roles(), None, &filter)
                 .await
-            }
-        })
-        .await
-        .map_err(from_op)?;
+                .map_err(from_op)?;
         Ok(roles
             .iter()
             .map(planner_domain::entities::ProjectRole::user)
@@ -403,44 +402,45 @@ where
             }
             FilterField::Tag => {
                 let filter = TagFilter {};
-                let mut tags = all_pages(|request| {
-                    let filter = &filter;
-                    async move {
-                        tags::list::<B, P::Tags>(repositories.tags(), None, name, filter, &request)
-                            .await
-                    }
-                })
-                .await
-                .map_err(from_op)?;
+                let mut tags =
+                    tags::list_all::<B, P::Tags>(repositories.tags(), None, name, &filter)
+                        .await
+                        .map_err(from_op)?;
                 tags.sort_by_cached_key(filter::tag_written);
                 tags.into_iter().map(FilterValue::Tag).collect()
             }
-            FilterField::Sprint => {
-                calls::all_sprints::<B, P::Sprints>(repositories.sprints(), None, name)
-                    .await
-                    .map_err(from_op)?
-                    .iter()
-                    .map(|s| {
-                        FilterValue::Sprint(SprintOption {
-                            id: s.id,
-                            name: s.name().clone(),
-                        })
-                    })
-                    .collect()
-            }
-            FilterField::Release => {
-                calls::all_releases::<B, P::Releases>(repositories.releases(), None, name)
-                    .await
-                    .map_err(from_op)?
-                    .iter()
-                    .map(|r| {
-                        FilterValue::Release(ReleaseOption {
-                            id: r.id,
-                            name: r.name().clone(),
-                        })
-                    })
-                    .collect()
-            }
+            FilterField::Sprint => sprints::list_all::<B, P::Sprints>(
+                repositories.sprints(),
+                None,
+                name,
+                &SprintFilter {},
+            )
+            .await
+            .map_err(from_op)?
+            .iter()
+            .map(|s| {
+                FilterValue::Sprint(SprintOption {
+                    id: s.id,
+                    name: s.name().clone(),
+                })
+            })
+            .collect(),
+            FilterField::Release => releases::list_all::<B, P::Releases>(
+                repositories.releases(),
+                None,
+                name,
+                &ReleaseFilter {},
+            )
+            .await
+            .map_err(from_op)?
+            .iter()
+            .map(|r| {
+                FilterValue::Release(ReleaseOption {
+                    id: r.id,
+                    name: r.name().clone(),
+                })
+            })
+            .collect(),
             FilterField::Kind => WorkItemKind::ALL
                 .into_iter()
                 .map(FilterValue::Kind)
@@ -491,7 +491,7 @@ where
             search: Some(Search::Title(text.to_owned())),
         };
         let request = PageRequest {
-            after: None,
+            offset: 0,
             limit: u16::try_from(SUGGESTIONS + 1).unwrap_or(u16::MAX),
             order: Order::Asc,
         };

@@ -17,7 +17,7 @@ use planner_data::repositories::ProjectRoleFilter;
 use planner_data::source::IDataSource;
 use planner_domain::entities::{NewProjectRole, User};
 use planner_domain::enums::{AuditAction, PlatformAuditEntity, Role};
-use planner_domain::ids::{ProjectId, ProjectRoleId, UserId};
+use planner_domain::ids::{ProjectId, UserId};
 use planner_domain::values::ProjectName;
 
 use crate::internal::actor;
@@ -456,9 +456,9 @@ where
         &self,
         caller: &Caller,
         project: &str,
-        page: &PageInput<u32>,
-    ) -> Result<ResultPage<ProjectMember, ProjectRoleId>, BusinessError> {
-        let request = page_request(page, |after| ProjectRoleId::new(after).ok())?;
+        page: &PageInput,
+    ) -> Result<ResultPage<ProjectMember>, BusinessError> {
+        let request = page_request(page)?;
         let grant = self.check_read(caller, project, Need::Read).await?;
         let central = &*self.central;
         let roles = project_roles::list::<B, R::ProjectRoles>(
@@ -486,7 +486,9 @@ where
         }
         Ok(ResultPage {
             items,
-            next: roles.next,
+            total: roles.total,
+            limit: request.limit,
+            offset: request.offset,
         })
     }
 

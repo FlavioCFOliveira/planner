@@ -6,6 +6,7 @@
 //! refuses them together with one `VALIDATION_FAILED` ([`Fields::finish`]).
 
 use std::borrow::Cow;
+use std::ops::RangeInclusive;
 
 use planner_business_contracts::dto::PageInput;
 use planner_business_contracts::error::{BusinessError, FieldCode, FieldError};
@@ -350,92 +351,69 @@ pub fn invalid_field(
     BusinessError::validation("One or more fields are invalid.", fields.errors)
 }
 
-/// The page request of `page` with its cursor converted by `key` (web-api.md Pagination, W3):
-/// `limit` defaults to 50 and above 200 is refused (`limit`, `OUT_OF_RANGE`, W3); 0 is refused
-/// the same way, as a number outside the allowed range; `order` is `asc` (default) or `desc`,
-/// anything else `MALFORMED` (W3). A cursor that `key` refuses is `OUT_OF_RANGE` on `after`.
-pub fn page_request<A: Copy, K>(
-    page: &PageInput<A>,
-    key: impl FnOnce(A) -> Option<K>,
-) -> Result<PageRequest<K>, BusinessError> {
-    let after = match page.after.map(key) {
-        None => Ok(None),
-        Some(Some(after)) => Ok(Some(after)),
-        Some(None) => Err(()),
-    };
-    checked_page(
-        page.limit,
-        page.order.as_deref(),
-        after,
-        FieldCode::OutOfRange,
-    )
-}
-
-/// The page request of the project listing, whose cursor is a project name (web-api.md
-/// Project listing): `limit` and `order` as [`page_request`]; an `after` that is not a valid
-/// project name (FR-PRJ-005) is refused with `VALIDATION_FAILED`, field `after`, `MALFORMED`,
-/// requirement W3. It need not name an existing project.
-pub fn name_page_request(
-    page: &PageInput<String>,
-) -> Result<PageRequest<ProjectName>, BusinessError> {
-    let after = page
-        .after
-        .as_deref()
-        .map(ProjectName::new)
-        .transpose()
-        .map_err(|_| ());
-    checked_page(
-        page.limit,
-        page.order.as_deref(),
-        after,
-        FieldCode::Malformed,
-    )
-}
-
-/// The page request of the parsed parts of a page input, or the `VALIDATION_FAILED` refusal
-/// of every part that failed: `limit` (`OUT_OF_RANGE`), `order` (`MALFORMED`) and `after`
-/// (`after_code`), each with requirement W3.
-fn checked_page<K>(
-    limit: Option<u32>,
-    order: Option<&str>,
-    after: Result<Option<K>, ()>,
-    after_code: FieldCode,
-) -> Result<PageRequest<K>, BusinessError> {
-    let limit = match limit {
-        None => Ok(DEFAULT_LIMIT),
-        Some(limit) => u16::try_from(limit)
-            .ok()
-            .filter(|l| (1..=MAX_LIMIT).contains(l))
-            .ok_or(()),
-    };
-    let order = match order.map(str::trim) {
-        None | Some("asc") => Ok(Order::Asc),
-        Some("desc") => Ok(Order::Desc),
-        Some(_) => Err(()),
-    };
-    match (limit, order, after) {
-        (Ok(limit), Ok(order), Ok(after)) => Ok(PageRequest {
-            after,
-            limit,
-            order,
-        }),
-        (limit, order, after) => {
-            let mut fields = Fields::new();
-            if limit.is_err() {
-                fields.refuse("limit", FieldCode::OutOfRange, "W3");
+/// The page request of `page`, for every list (web-api.md Pagination): `limit` a whole number
+/// from 1 to 200, 50 when absent; `offset` a whole number of at least 0, 0 when absent, read as
+/// 2⁶⁴ − 1 beyond it, so that it gives the empty page of FR-PLT-025; `order` `asc` (default) or
+/// `desc`.
+///
+/// # Errors
+///
+/// One `VALIDATION_FAILED` with every refused parameter: `limit` and `offset` as `MALFORMED` or
+/// `OUT_OF_RANGE` with their `value` (FR-PLT-024), `order` as `MALFORMED` (W3).
+pub fn page_request(page: &PageInput) -> Result<PageRequest, BusinessError> {
+    let mut fields = Fields::new();
+    let mut number = |field, text: Option<&str>, default, range: RangeInclusive<u64>| {
+        let Some(text) = text else { return default };
+        match whole_number(text)
+            .and_then(|n| range.contains(&n).then_some(n).ok_or(FieldCode::OutOfRange))
+        {
+            Ok(number) => number,
+            Err(code) => {
+                fields.refuse_value(field, code, "FR-PLT-024", text);
+                default
             }
-            if order.is_err() {
-                fields.refuse("order", FieldCode::Malformed, "W3");
-            }
-            if after.is_err() {
-                fields.refuse("after", after_code, "W3");
-            }
-            Err(BusinessError::validation(
-                "One or more fields are invalid.",
-                fields.errors,
-            ))
         }
+    };
+    let limit = number(
+        "limit",
+        page.limit.as_deref(),
+        u64::from(DEFAULT_LIMIT),
+        1..=u64::from(MAX_LIMIT),
+    );
+    let offset = number("offset", page.offset.as_deref(), 0, 0..=u64::MAX);
+    let order = match page.order.as_deref().map(str::trim) {
+        None | Some("asc") => Order::Asc,
+        Some("desc") => Order::Desc,
+        Some(_) => {
+            fields.refuse("order", FieldCode::Malformed, "W3");
+            Order::Asc
+        }
+    };
+    fields.finish()?;
+    Ok(PageRequest {
+        offset,
+        // Within 1..=MAX_LIMIT by the range above.
+        limit: u16::try_from(limit).unwrap_or(MAX_LIMIT),
+        order,
+    })
+}
+
+/// The whole number `text` holds, an optional `-` and ASCII digits, saturated at `u64::MAX`;
+/// otherwise `MALFORMED`, or `OUT_OF_RANGE` when it is negative.
+fn whole_number(text: &str) -> Result<u64, FieldCode> {
+    let (negative, digits) = match text.strip_prefix('-') {
+        Some(digits) => (true, digits),
+        None => (false, text),
+    };
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(FieldCode::Malformed);
     }
+    // Digits only, so parsing fails on overflow alone.
+    let number = digits.parse().unwrap_or(u64::MAX);
+    if negative && number != 0 {
+        return Err(FieldCode::OutOfRange);
+    }
+    Ok(number)
 }
 
 /// The trimmed text of an optional input member, `None` when absent or empty after trimming

@@ -53,7 +53,7 @@ async fn roles_of_project(w: &World, project: ProjectId) -> Vec<(UserId, Role)> 
                 user: None,
             },
             &PageRequest {
-                after: None,
+                offset: 0,
                 limit: 200,
                 order: Order::Asc,
             },
@@ -73,7 +73,7 @@ async fn roles_of_user(w: &World, user: UserId) -> usize {
                 user: Some(user),
             },
             &PageRequest {
-                after: None,
+                offset: 0,
                 limit: 200,
                 order: Order::Asc,
             },
@@ -91,7 +91,7 @@ async fn sessions_of(w: &World, user: UserId) -> usize {
             &CentralScope,
             &SessionFilter { user: Some(user) },
             &PageRequest {
-                after: None,
+                offset: 0,
                 limit: 200,
                 order: Order::Asc,
             },
@@ -109,7 +109,7 @@ async fn tokens_of(w: &World, user: UserId) -> Vec<planner_domain::entities::Tok
             &CentralScope,
             &TokenFilter { user: Some(user) },
             &PageRequest {
-                after: None,
+                offset: 0,
                 limit: 200,
                 order: Order::Asc,
             },
@@ -493,7 +493,7 @@ async fn fr_prj_001_project_list_is_filtered_by_effective_permission() {
     let other = p.w.project("gamma").await;
     p.w.role(other, p.member, Role::Viewer).await;
     let unit = p.w.projects_unit();
-    let names = |r: planner_business_contracts::dto::ResultPage<_, _>| {
+    let names = |r: planner_business_contracts::dto::ResultPage<_>| {
         r.items
             .into_iter()
             .map(|i: planner_business_contracts::dto::ReadableProject| i.name.as_str().to_owned())
@@ -530,9 +530,7 @@ async fn fr_prj_001_project_list_is_filtered_by_effective_permission() {
     ));
 }
 
-fn project_names<K>(
-    page: &planner_business_contracts::dto::ResultPage<ReadableProject, K>,
-) -> Vec<&str> {
+fn project_names(page: &planner_business_contracts::dto::ResultPage<ReadableProject>) -> Vec<&str> {
     page.items.iter().map(|p| p.name.as_str()).collect()
 }
 
@@ -540,10 +538,10 @@ fn switcher_names(switcher: &ProjectSwitcher) -> Vec<&str> {
     switcher.projects.iter().map(|p| p.name.as_str()).collect()
 }
 
-fn name_page(after: Option<&str>, limit: Option<u32>, order: Option<&str>) -> PageInput<String> {
+fn page_input(offset: Option<&str>, limit: Option<&str>, order: Option<&str>) -> PageInput {
     PageInput {
-        after: after.map(str::to_owned),
-        limit,
+        limit: limit.map(str::to_owned),
+        offset: offset.map(str::to_owned),
         order: order.map(str::to_owned),
     }
 }
@@ -665,7 +663,7 @@ async fn fr_prj_011_list_projects_pages_by_name() {
     four_projects(&p).await;
     let unit = p.w.projects_unit();
     let admin = p.admin_c();
-    let list = |page: PageInput<String>| {
+    let list = |page: PageInput| {
         let unit = &unit;
         let admin = admin.clone();
         async move { unit.list_projects(&admin, &page).await }
@@ -675,41 +673,28 @@ async fn fr_prj_011_list_projects_pages_by_name() {
         project_names(&all),
         ["alpha", "api", "web", "web2", "web_app"]
     );
-    assert_eq!(all.next, None);
-    // `next` is the last name of a full page; `after` gives the names after it.
-    let first = list(name_page(None, Some(2), None)).await.expect("list");
-    assert_eq!(project_names(&first), ["alpha", "api"]);
-    assert_eq!(first.next.as_ref().map(ProjectName::as_str), Some("api"));
-    let second = list(name_page(Some("api"), Some(2), None))
-        .await
-        .expect("list");
-    assert_eq!(project_names(&second), ["web", "web2"]);
-    let third = list(name_page(Some("web2"), Some(2), None))
-        .await
-        .expect("list");
-    assert_eq!(project_names(&third), ["web_app"]);
-    assert_eq!(third.next, None);
-    // With `desc`, the names before it, in reverse.
-    let desc = list(name_page(Some("web"), None, Some("desc")))
-        .await
-        .expect("list");
-    assert_eq!(project_names(&desc), ["api", "alpha"]);
-    let desc_all = list(name_page(None, Some(3), Some("desc")))
-        .await
-        .expect("list");
-    assert_eq!(project_names(&desc_all), ["web_app", "web2", "web"]);
-    assert_eq!(desc_all.next.as_ref().map(ProjectName::as_str), Some("web"));
-    // An `after` naming no project still pages.
-    let gap = list(name_page(Some("b"), None, None)).await.expect("list");
-    assert_eq!(project_names(&gap), ["web", "web2", "web_app"]);
-    // A malformed `after` is refused (W3).
-    for after in ["9x", "A", &"a".repeat(51)] {
-        assert_field(
-            list(name_page(Some(after), None, None)).await,
-            "after",
-            FieldCode::Malformed,
-        );
+    assert_eq!((all.total, all.limit, all.offset), (5, 50, 0));
+    // Each interval of the list by name, the total whatever the interval (FR-PLT-025).
+    for (offset, order, expected) in [
+        ("0", None, vec!["alpha", "api"]),
+        ("2", None, vec!["web", "web2"]),
+        ("4", None, vec!["web_app"]),
+        ("5", None, vec![]),
+        ("99999999999999999999", None, vec![]),
+        ("0", Some("desc"), vec!["web_app", "web2"]),
+        ("4", Some("desc"), vec!["alpha"]),
+    ] {
+        let page = list(page_input(Some(offset), Some("2"), order))
+            .await
+            .expect("list");
+        assert_eq!(project_names(&page), expected, "{offset} {order:?}");
+        assert_eq!((page.total, page.limit), (5, 2), "{offset} {order:?}");
     }
+    assert_field(
+        list(page_input(Some("-1"), None, None)).await,
+        "offset",
+        FieldCode::OutOfRange,
+    );
 }
 
 #[tokio::test]
@@ -727,6 +712,12 @@ async fn fr_auth_008_a_token_lists_the_projects_of_its_users_roles_by_name() {
         .await
         .expect("list");
     assert_eq!(project_names(&page), ["alpha", "api", "web"]);
+    // The total counts only what the caller may consult (FR-PLT-025).
+    let page = unit
+        .list_projects(&token, &page_input(Some("2"), Some("2"), None))
+        .await
+        .expect("list");
+    assert_eq!((project_names(&page), page.total), (vec!["web"], 3));
 }
 
 // =============================================================================================
@@ -2559,7 +2550,7 @@ async fn fr_auth_004_028_044_token_list_and_website_revocation() {
         .list_tokens(&p.member_c(), &PageInput::default())
         .await
         .expect("list");
-    assert_eq!(page.items.len(), 1);
+    assert_eq!((page.items.len(), page.total), (1, 1));
     auth.authenticate_token(Some(&login_token.access_token), Some(DEV))
         .await
         .expect("the other token still works");
@@ -2718,7 +2709,7 @@ async fn codes_count(w: &World) -> usize {
             &CentralScope,
             &AuthCodeFilter::default(),
             &PageRequest {
-                after: None,
+                offset: 0,
                 limit: 200,
                 order: Order::Asc,
             },

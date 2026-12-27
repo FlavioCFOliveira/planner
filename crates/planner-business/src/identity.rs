@@ -927,16 +927,18 @@ where
     async fn list_users(
         &self,
         caller: &Caller,
-        page: &PageInput<u32>,
-    ) -> Result<ResultPage<AdminUserView, UserId>, BusinessError> {
+        page: &PageInput,
+    ) -> Result<ResultPage<AdminUserView>, BusinessError> {
         actor::admin_session::<B, R::Users>(self.central.users(), caller).await?;
-        let request = page_request(page, |after| UserId::new(after).ok())?;
+        let request = page_request(page)?;
         let page = users::list::<B, R::Users>(self.central.users(), None, &UserFilter {}, &request)
             .await
             .map_err(from_op)?;
         Ok(ResultPage {
             items: page.items.iter().map(admin_user_view).collect(),
-            next: page.next,
+            total: page.total,
+            limit: request.limit,
+            offset: request.offset,
         })
     }
 

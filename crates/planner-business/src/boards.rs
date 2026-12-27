@@ -17,10 +17,9 @@ use planner_business_contracts::error::{
 };
 use planner_business_contracts::services::boards::IBoardService;
 use planner_data::backend::IDataBackend;
-use planner_data::error::DataError;
 use planner_data::page::{LockMode, PageRequest};
 use planner_data::query::WorkItemQuery;
-use planner_data::repositories::{BoardCardFilter, BoardFilter};
+use planner_data::repositories::{BoardCardFilter, BoardFilter, ReleaseFilter, SprintFilter};
 use planner_data::source::IDataSource;
 use planner_domain::entities::{
     Board, BoardCard, BoardCardKey, BoardColumn, EntityError, MAX_TAG_COLUMNS, NewBoard, Tag,
@@ -40,7 +39,7 @@ use crate::internal::filter;
 use crate::internal::input::{DEFAULT_LIMIT, Fields, invalid_field, page_request, project_path};
 use crate::internal::permission::{EffectivePermission, Need};
 use crate::internal::plumbing::project::{
-    board_cards, board_columns, boards, tags, work_item_tags, work_items,
+    board_cards, board_columns, boards, releases, sprints, tags, work_item_tags, work_items,
 };
 use crate::internal::refusal::{entity_refusal, from_op, internal, not_found};
 use crate::internal::repositories::{ICentralRepositories, IProjectRepositories};
@@ -298,42 +297,15 @@ fn switcher(boards: Vec<BoardRef>, recent: &[u16], q: Option<&str>) -> BoardSwit
     }
 }
 
-/// Every board of the project as the switcher lists it, by id and name, with plain reads in
-/// `tx` when given: the board scan, one page of the largest `limit` at a time (at most 65,535
-/// boards, D2).
-async fn board_refs<B, P>(
-    mut tx: Option<&mut B::Tx<'_>>,
-    repositories: &P,
-    name: &ProjectName,
-) -> Result<Vec<BoardRef>, OpError>
-where
-    B: IDataBackend,
-    P: IProjectRepositories<B>,
-{
-    let mut refs = Vec::new();
-    let mut request = PageRequest {
-        after: None,
-        limit: u16::MAX,
-        order: planner_data::page::Order::Asc,
-    };
-    loop {
-        let page = boards::list::<B, P::Boards>(
-            repositories.boards(),
-            tx.as_deref_mut(),
-            name,
-            &BoardFilter {},
-            &request,
-        )
-        .await?;
-        refs.extend(page.items.into_iter().map(|b| BoardRef {
+/// `boards`, every board of the project, as the switcher lists them, by id and name.
+fn board_refs(boards: Vec<Board>) -> Vec<BoardRef> {
+    boards
+        .into_iter()
+        .map(|b| BoardRef {
             id: b.id,
             name: b.name,
-        }));
-        match page.next {
-            Some(next) => request.after = Some(next),
-            None => return Ok(refs),
-        }
-    }
+        })
+        .collect()
 }
 
 impl<B, D, C, R, P> BoardService<B, D, C, R, P>
@@ -360,6 +332,21 @@ where
                 .map_err(from_op)?
                 .ok_or_else(board_not_found)?;
         Ok((name, board, grant.permission))
+    }
+
+    /// The [`BoardSummary`] of the board `id`, after the check of `need`.
+    async fn summary(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u16,
+        need: Need,
+    ) -> Result<BoardSummary, BusinessError> {
+        let (name, board, _) = self.read(caller, project, id, need).await?;
+        self.summaries(&name, vec![board])
+            .await?
+            .pop()
+            .ok_or_else(|| internal("a board summary is missing"))
     }
 
     /// The [`BoardSummary`] of each of `boards`: the tag of each tag column read by id, each
@@ -421,34 +408,42 @@ impl CardContext {
         B: IDataBackend,
         P: IProjectRepositories<B>,
     {
-        let sprints =
-            calls::all_sprints::<B, P::Sprints>(repositories.sprints(), Some(&mut *tx), name)
-                .await?
-                .into_iter()
-                .map(|s| {
-                    (
-                        s.id,
-                        SprintOption {
-                            id: s.id,
-                            name: s.name().clone(),
-                        },
-                    )
-                })
-                .collect();
-        let releases =
-            calls::all_releases::<B, P::Releases>(repositories.releases(), Some(&mut *tx), name)
-                .await?
-                .into_iter()
-                .map(|r| {
-                    (
-                        r.id,
-                        ReleaseOption {
-                            id: r.id,
-                            name: r.name().clone(),
-                        },
-                    )
-                })
-                .collect();
+        let sprints = sprints::list_all::<B, P::Sprints>(
+            repositories.sprints(),
+            Some(&mut *tx),
+            name,
+            &SprintFilter {},
+        )
+        .await?
+        .into_iter()
+        .map(|s| {
+            (
+                s.id,
+                SprintOption {
+                    id: s.id,
+                    name: s.name().clone(),
+                },
+            )
+        })
+        .collect();
+        let releases = releases::list_all::<B, P::Releases>(
+            repositories.releases(),
+            Some(&mut *tx),
+            name,
+            &ReleaseFilter {},
+        )
+        .await?
+        .into_iter()
+        .map(|r| {
+            (
+                r.id,
+                ReleaseOption {
+                    id: r.id,
+                    name: r.name().clone(),
+                },
+            )
+        })
+        .collect();
         Ok(Self {
             sprints,
             releases,
@@ -463,49 +458,36 @@ impl CardContext {
     }
 }
 
-/// One card page of `column` after `after`, at most `limit` cards, under `query`, read in `tx`
+/// The card page `request` of `column` under `query`, whose cards number `total`, read in `tx`
 /// with four statements whatever its length (business-outputs.md Board read, card page read):
 /// the cards with their Work Items, the tags of all the page's Work Items, their open blocker
 /// counts and their child progress, grouped here in the page's order; then one primary-key read
 /// of `users` per assignee not yet in `users`, the names already read for the request
-/// (FR-KBN-040). `BOARD_CURSOR_STALE` when the card of `after` is no longer in the column
-/// (FR-KBN-015).
+/// (FR-KBN-040).
 async fn card_page<B, R, P>(
     tx: &mut B::Tx<'_>,
     (central, repositories): (&R, &P),
     (users, context): (&mut BTreeMap<UserId, CardAssignee>, &CardContext),
     name: &ProjectName,
     (column, query): (BoardColumnId, &WorkItemQuery),
-    request: &PageRequest<WorkItemId>,
-) -> Result<ResultPage<BoardCardView, WorkItemId>, OpError>
+    request: &PageRequest,
+    total: u32,
+) -> Result<ResultPage<BoardCardView>, OpError>
 where
     B: IDataBackend,
     R: ICentralRepositories<B>,
     P: IProjectRepositories<B>,
 {
-    let page = calls::page_after::<B, P::BoardCards>(
+    let page = calls::card_page::<B, P::BoardCards>(
         repositories.board_cards(),
         Some(&mut *tx),
         name,
         (column, query),
-        request.after,
+        request.offset,
         request.limit,
     )
-    .await;
-    let page = match page {
-        Ok(page) => page,
-        Err(DataError::NotFound) => {
-            return Err(BusinessError::new(
-                ErrorKind::Conflict,
-                Code::BoardCursorStale,
-                "The card of the cursor is no longer in the column; restart from the first page.",
-            )
-            .with_requirement("FR-KBN-015")
-            .into());
-        }
-        Err(error) => return Err(OpError::data(error, board_cards::TABLE)),
-    };
-    let wiids: Vec<WorkItemId> = page.items.iter().map(|(card, _)| card.wiid()).collect();
+    .await?;
+    let wiids: Vec<WorkItemId> = page.iter().map(|(card, _)| card.wiid()).collect();
     let mut by_item: BTreeMap<WorkItemId, Vec<Tag>> = BTreeMap::new();
     for (wiid, tag) in calls::tags_with_rows::<B, P::WorkItemTags>(
         repositories.work_item_tags(),
@@ -532,14 +514,12 @@ where
     )
     .await?;
     let assigned: Vec<UserId> = page
-        .items
         .iter()
         .filter_map(|(_, item)| item.assignee())
         .collect();
     assignee::add_card_assignees::<B, R>(Some(&mut *tx), central, users, assigned).await?;
     Ok(ResultPage {
         items: page
-            .items
             .into_iter()
             .map(|(_, item)| {
                 let assigned = item.assignee().and_then(|id| users.get(&id));
@@ -558,7 +538,9 @@ where
                 }
             })
             .collect(),
-        next: page.next,
+        total,
+        limit: request.limit,
+        offset: request.offset,
     })
 }
 
@@ -610,7 +592,7 @@ where
     .await?;
     let mut users = BTreeMap::new();
     let request = PageRequest {
-        after: None,
+        offset: 0,
         limit: DEFAULT_LIMIT,
         order: planner_data::page::Order::Asc,
     };
@@ -622,6 +604,7 @@ where
             }
             None => None,
         };
+        let count = counts.get(&column.id).copied().unwrap_or(0);
         let cards = card_page::<B, R, P>(
             &mut *tx,
             (central, repositories),
@@ -629,9 +612,9 @@ where
             name,
             (column.id, &resolved.query),
             &request,
+            count,
         )
         .await?;
-        let count = counts.get(&column.id).copied().unwrap_or(0);
         columns.push(BoardColumnView {
             id: column.id,
             kind: column.kind,
@@ -642,7 +625,15 @@ where
             cards,
         });
     }
-    let refs = board_refs::<B, P>(Some(&mut *tx), repositories, name).await?;
+    let refs = board_refs(
+        boards::list_all::<B, P::Boards>(
+            repositories.boards(),
+            Some(&mut *tx),
+            name,
+            &BoardFilter {},
+        )
+        .await?,
+    );
     Ok(BoardView {
         id: board.id,
         name: board.name,
@@ -653,16 +644,17 @@ where
     })
 }
 
-/// A following card page of `column` of board `id` in `tx`, every statement on its one
-/// connection (business-outputs.md Board read), under the filter (FR-KBN-034, FR-KBN-050).
+/// The card page `request` of `column` of board `id` in `tx`, every statement on its one
+/// connection (business-outputs.md Board read), under the filter, with the column's count as its
+/// total (FR-KBN-034, FR-KBN-035, FR-KBN-050).
 async fn column_cards_in_tx<B, C, R, P>(
     tx: &mut B::Tx<'_>,
     (central, clock, repositories): (&R, &C, &P),
     caller: &Caller,
     name: &ProjectName,
     (id, column): (BoardId, BoardColumnId),
-    (input, request): (&CardPageInput, &PageRequest<WorkItemId>),
-) -> Result<ResultPage<BoardCardView, WorkItemId>, OpError>
+    (input, request): (&CardPageInput, &PageRequest),
+) -> Result<ResultPage<BoardCardView>, OpError>
 where
     B: IDataBackend,
     C: IClock,
@@ -684,6 +676,14 @@ where
     )
     .await?;
     let context = CardContext::read::<B, P>(&mut *tx, repositories, name, clock.today()).await?;
+    let counts = calls::count_by_column::<B, P::BoardCards>(
+        repositories.board_cards(),
+        Some(&mut *tx),
+        name,
+        &[column],
+        (!resolved.query.is_empty()).then_some(&resolved.query),
+    )
+    .await?;
     card_page::<B, R, P>(
         &mut *tx,
         (central, repositories),
@@ -691,6 +691,7 @@ where
         name,
         (column, &resolved.query),
         request,
+        counts.get(&column).copied().unwrap_or(0),
     )
     .await
 }
@@ -1595,9 +1596,9 @@ where
         &self,
         caller: &Caller,
         project: &str,
-        page: &PageInput<u16>,
-    ) -> Result<ResultPage<BoardSummary, BoardId>, BusinessError> {
-        let request = page_request(page, |after| Some(BoardId::new(after)))?;
+        page: &PageInput,
+    ) -> Result<ResultPage<BoardSummary>, BusinessError> {
+        let request = page_request(page)?;
         let grant = self.deps.check_read(caller, project, Need::Read).await?;
         let name = grant.project.name();
         let page = boards::list::<B, P::Boards>(
@@ -1611,7 +1612,9 @@ where
         .map_err(from_op)?;
         Ok(ResultPage {
             items: self.summaries(name, page.items).await?,
-            next: page.next,
+            total: page.total,
+            limit: request.limit,
+            offset: request.offset,
         })
     }
 
@@ -1671,17 +1674,22 @@ where
             .await
     }
 
+    async fn board_summary(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u16,
+    ) -> Result<BoardSummary, BusinessError> {
+        self.summary(caller, project, id, Need::Read).await
+    }
+
     async fn board_configuration(
         &self,
         caller: &Caller,
         project: &str,
         id: u16,
     ) -> Result<BoardSummary, BusinessError> {
-        let (name, board, _) = self.read(caller, project, id, Need::OwnerWrite).await?;
-        self.summaries(&name, vec![board])
-            .await?
-            .pop()
-            .ok_or_else(|| internal("a board summary is missing"))
+        self.summary(caller, project, id, Need::OwnerWrite).await
     }
 
     async fn column_cards(
@@ -1691,15 +1699,12 @@ where
         id: u16,
         column_id: u16,
         input: &CardPageInput,
-    ) -> Result<ResultPage<BoardCardView, WorkItemId>, BusinessError> {
-        let request = page_request(
-            &PageInput {
-                after: input.after,
-                limit: input.limit,
-                order: None,
-            },
-            |after| WorkItemId::new(after).ok(),
-        )?;
+    ) -> Result<ResultPage<BoardCardView>, BusinessError> {
+        let request = page_request(&PageInput {
+            limit: input.limit.clone(),
+            offset: input.offset.clone(),
+            order: None,
+        })?;
         let name = project_path(project)?;
         let (central, clock, repositories) =
             (&*self.deps.central, &*self.deps.clock, &*self.deps.project);
@@ -1877,9 +1882,16 @@ where
         q: Option<&str>,
     ) -> Result<BoardSwitcher, BusinessError> {
         let grant = self.deps.check_read(caller, project, Need::Read).await?;
-        let refs = board_refs::<B, P>(None, &*self.deps.project, grant.project.name())
+        let refs = board_refs(
+            boards::list_all::<B, P::Boards>(
+                self.deps.project.boards(),
+                None,
+                grant.project.name(),
+                &BoardFilter {},
+            )
             .await
-            .map_err(from_op)?;
+            .map_err(from_op)?,
+        );
         Ok(switcher(refs, recent, q))
     }
 

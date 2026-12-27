@@ -387,9 +387,9 @@ where
         &self,
         caller: &Caller,
         project: &str,
-        page: &PageInput<u16>,
-    ) -> Result<ResultPage<ReleaseView, ReleaseId>, BusinessError> {
-        let request = page_request(page, |after| Some(ReleaseId::new(after)))?;
+        page: &PageInput,
+    ) -> Result<ResultPage<ReleaseView>, BusinessError> {
+        let request = page_request(page)?;
         let grant = self.deps.check_read(caller, project, Need::Read).await?;
         let can_write = grant.permission.allows(Need::Write);
         let page = releases::list::<B, P::Releases>(
@@ -401,7 +401,7 @@ where
         )
         .await
         .map_err(from_op)?;
-        Ok(result_page(page, |r| view(r, can_write)))
+        Ok(result_page(page, &request, |r| view(r, can_write)))
     }
 
     async fn create_release(

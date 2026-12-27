@@ -381,9 +381,9 @@ where
         &self,
         caller: &Caller,
         project: &str,
-        page: &PageInput<u16>,
-    ) -> Result<ResultPage<SprintView, SprintId>, BusinessError> {
-        let request = page_request(page, |after| Some(SprintId::new(after)))?;
+        page: &PageInput,
+    ) -> Result<ResultPage<SprintView>, BusinessError> {
+        let request = page_request(page)?;
         let grant = self.deps.check_read(caller, project, Need::Read).await?;
         let can_write = grant.permission.allows(Need::Write);
         let page = sprints::list::<B, P::Sprints>(
@@ -395,7 +395,7 @@ where
         )
         .await
         .map_err(from_op)?;
-        Ok(result_page(page, |s| view(s, can_write)))
+        Ok(result_page(page, &request, |s| view(s, can_write)))
     }
 
     async fn create_sprint(
