@@ -1,31 +1,33 @@
 {%- import "macros.html" as m -%}
-{#- The `Create list` form (FR-KBN-048; web-api.md WEBSITE routes): the board's tag columns as
-    hidden `tag` fields in `[data-board-tags]` (kept in the board order by `planner.js`), then the
-    new column's tag, among the project's tags that define no column; `context=board`, so the
-    server answers with `HX-Redirect` to the board as shown. -#}
-<form novalidate class="card mb-3 column-new" hx-patch="/projects/{{ project.name.as_str() }}/boards/{{ board.id.get() }}" hx-swap="none">
+{#- The `Create list` dialog (FR-KBN-048, FR-KBN-066, FR-KBN-067; architecture.md, Board page,
+    Form dialogs): the tag of the new column, among the project's tags that define no column of
+    the board. The server adds that column only (FR-KBN-070). -#}
+<div class="modal modal-blur fade" id="board-dialog" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="board-dialog-title" aria-hidden="true" data-bs-backdrop="static">
+<div class="modal-dialog modal-sm modal-dialog-centered modal-dialog-scrollable">
+<form novalidate class="modal-content column-new" data-dialog-step="form" data-board-reload="end" hx-post="/projects/{{ project.name.as_str() }}/boards/{{ board.id.get() }}/columns" hx-swap="none">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-<input type="hidden" name="context" value="board">
-<div class="card-header">
-<h2 class="card-title">Create list</h2>
+<div class="modal-header">
+<h2 class="modal-title" id="board-dialog-title" data-dialog-title>Create list</h2>
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 </div>
-<div class="card-body">
-<span data-board-tags hidden>{% for column in board.columns %}{% if let Some(tag_id) = column.kind.tag_id() %}<input type="hidden" name="tag" value="{{ tag_id.get() }}">{% endif %}{% endfor %}</span>
+<div class="modal-body">
+<div data-error-box tabindex="-1"></div>
 <label class="form-label" for="column-new-tag-{{ board.id.get() }}">Tag of the new list</label>
-<select class="form-select" id="column-new-tag-{{ board.id.get() }}" name="tag" required data-error-for="tags">
+<select class="form-select" id="column-new-tag-{{ board.id.get() }}" name="tag" required data-error-for="tags" data-dialog-focus>
 <option value="">Choose a tag</option>
 {%- for t in tags.tags %}
-{%- if !self.on_board(t) %}
-<option value="{{ t.id.get() }}">{{ t.name.as_str() }}{% if let Some(value) = t.value %}::{{ value.as_str() }}{% endif %}</option>
+{%- if !crate::templates::boards::on_board(board.columns, t) %}
+<option value="{{ t.id.get() }}">{% call m::tag_name(t) %}{% endcall %}</option>
 {%- endif %}
 {%- endfor %}
 </select>
 <div class="form-hint">The list is added after the last list of the board.</div>
 </div>
-<div class="card-footer">
-<div class="btn-list justify-content-end">
-<button type="button" class="btn" data-cancel="slot">Cancel</button>
+<div class="modal-footer">
+<button type="button" class="btn" data-bs-dismiss="modal">Cancel</button>
 <button type="submit" class="btn btn-primary">Create list</button>
 </div>
-</div>
 </form>
+</div>
+{% call m::no_answer() %}{% endcall %}
+</div>

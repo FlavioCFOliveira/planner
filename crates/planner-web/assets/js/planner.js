@@ -10,6 +10,13 @@
 
  // Error display (architecture.md A18): field messages move next to their controls
  function errs() { return d.getElementById("errors"); }
+ // The error area of a request: that of the step of the form dialog that holds its source
+ // (FR-KBN-067), else #errors
+ function box(n) {
+  var p = n && n.closest && n.closest("[data-dialog-step]");
+  return (p && p.querySelector("[data-error-box]")) || errs();
+ }
+ function main(e) { return [].find.call((e.detail && e.detail.tasks) || [], function (i) { return i.type === "main"; }); }
  function formOf(s) { return s ? (s.tagName === "FORM" ? s : s.form || null) : null; }
  function scopeOf(e) { return e ? e.closest("[data-error-scope]") || e : null; }
  function val(c) { return c.type === "checkbox" || c.type === "radio" ? c.checked : c.value; }
@@ -45,9 +52,9 @@
   else c.after(m);
   marks.set(c, { m: m, v: val(c) });
  }
- function clear(f) {
-  var x = errs(), s = scopeOf(f);
-  if (x) x.replaceChildren();
+ function clear(f, src) {
+  var s = scopeOf(f);
+  [errs(), box(f || src)].forEach(function (x) { if (x) x.replaceChildren(); });
   if (s) [].forEach.call(s.querySelectorAll(".is-invalid"), unmark);
   if (f) [].forEach.call(f.elements, unmark);
  }
@@ -62,7 +69,7 @@
   return src && src.name === n && src.matches("input, select, textarea") ? src : null;
  }
  function place(f, src, back) {
-  var x = errs(), a = x && x.querySelector(".alert"), s = scopeOf(f || src), l, t;
+  var x = box(f || src), a = x && x.querySelector(".alert"), s = scopeOf(f || src), l, t;
   if (!x) return;
   if (a && s) {
    l = a.querySelectorAll("li[data-field]");
@@ -78,6 +85,23 @@
   t = x.firstElementChild || x.textContent.trim() ? x : s && s.querySelector(".is-invalid");
   go(t || x);
  }
+ // A refusal of a form dialog goes to the error area of the dialog, which stays open with what
+ // was entered in it (FR-KBN-067)
+ d.addEventListener("htmx:before:swap", function (e) {
+  var c = e.detail && e.detail.ctx, x = c && box(c.sourceElement), k;
+  if (!x || x === errs() || !c.response || c.response.status < 400) return;
+  k = main(e);
+  if (k) k.target = x;
+ });
+ // So does a request of a form dialog that got no answer: htmx then swaps nothing
+ d.addEventListener("htmx:error", function (e) {
+  var c = e.detail && e.detail.ctx, src = c && c.sourceElement, x = src && box(src), t;
+  if (!x || x === errs() || c.response) return;
+  t = src.closest(".modal").querySelector("[data-no-answer]");
+  if (!t) return;
+  x.replaceChildren(t.content.cloneNode(true));
+  place(formOf(src), src, c.sourceEvent && c.sourceEvent.submitter);
+ });
  d.addEventListener("htmx:after:swap", function (e) {
   var c = e.detail && e.detail.ctx, t, src, m, x;
   if (!c || !c.response || c.response.status < 400) return;
@@ -86,9 +110,9 @@
   src = c.sourceElement;
   place(formOf(src), src, c.sourceEvent && c.sourceEvent.submitter);
   // FR-PLT-018: a field message stays in the open confirm dialog; an alert the dialog would
-  // cover closes it, then takes the focus
+  // cover closes it, then takes the focus. A form dialog holds its own alert and stays
   m = modalOf(src); x = errs();
-  if (m && m.classList.contains("show") && (x.firstElementChild || x.textContent.trim())) {
+  if (m && box(src) === x && m.classList.contains("show") && (x.firstElementChild || x.textContent.trim())) {
    m.addEventListener("hidden.bs.modal", function () { go(errs()); }, { once: true });
    hide(m);
   }
@@ -96,29 +120,56 @@
  d.addEventListener("htmx:before:request", function (e) {
   var c = e.detail && e.detail.ctx, m = c && c.request && c.request.method;
   if (!m || m.toUpperCase() === "GET") return;
-  clear(formOf(c.sourceElement));
+  clear(formOf(c.sourceElement), c.sourceElement);
   // a write of the drawer can change the columns that hold its Work Item
   if (act && panel().contains(c.sourceElement)) unsure(act.dataset.wiid);
+  lock(c);
  });
+ // The confirm control of a dialog is disabled while its write runs, so a double click or Enter
+ // sends one request, and enabled again when the write is refused or gets no answer; it stays
+ // disabled while the page of an HX-Redirect loads. hx-disable would need a selector per form,
+ // since the button can sit outside its form (form="..."), which form.elements covers
+ var busy = new Map();
+ function lock(c) {
+  var s = c.sourceElement, l;
+  if (!modalOf(s)) return;
+  l = s.matches("form") ? [].filter.call(s.elements, function (b) { return b.type === "submit" && !b.disabled; }) : [s];
+  busy.set(c, l);
+  l.forEach(function (b) {
+   // Bootstrap closes the dialog later in this same click, and not for a disabled button
+   if (b.hasAttribute("data-bs-dismiss")) setTimeout(function () { b.disabled = busy.has(c); });
+   else b.disabled = true;
+  });
+ }
+ function unlock(c) {
+  (busy.get(c) || []).forEach(function (b) { b.disabled = false; });
+  busy.delete(c);
+ }
+ d.addEventListener("htmx:finally:request", function (e) {
+  var c = e.detail && e.detail.ctx;
+  if (c && !c.keepIndicators) unlock(c);
+ });
+ // A page that the browser keeps to come back to does not keep the button disabled
+ window.addEventListener("pagehide", function () { Array.from(busy.keys()).forEach(unlock); });
  function edited(e) {
   var c = e.target, k = marks.get(c);
   if (k && val(c) !== k.v && c.validity.valid) unmark(c);
  }
  d.addEventListener("input", edited);
  d.addEventListener("change", edited);
- // Closing the alert: back to the first invalid control, else the sender, else #errors
+ // Closing the alert: back to the first invalid control, else the sender, else its error area
  d.addEventListener("close.bs.alert", function (e) {
-  var x = errs(), t = last && last.s && last.s.isConnected && last.s.querySelector(".is-invalid"),
+  var x = e.target.closest("#errors, [data-error-box]"), t = last && last.s && last.s.isConnected && last.s.querySelector(".is-invalid"),
    b = last && last.b;
-  if (!x || !x.contains(e.target)) return;
+  if (!x) return;
   if (t) return go(t);
   if (b && b.isConnected && !b.disabled) { b.focus(); if (d.activeElement === b) return; }
   x.focus();
  });
 
  // ---- Board page (architecture.md, Board page; FR-KBN-040…058). DOM contract:
- // board-dom-contract.md. div.board[data-project][data-board-id] (data-columns-url: owner);
- // section.board-column[data-column-id] (data-tag-id on tag columns) holding
+ // board-dom-contract.md. div.board[data-project][data-board-id];
+ // section.board-column[data-column-id] (data-tag-id on tag columns, data-place-url: owner) holding
  // header.board-column-header and ul.board-cards; a card is a direct child li[data-wiid] of
  // ul.board-cards (its inner .planner-card-body also carries data-wiid, the out-of-band target
  // of drawer edits, so every card query below is ":scope >" or CARD).
@@ -137,18 +188,26 @@
    delete mem[k];
   } catch (x) { /* kept in mem */ }
  }
+ // The headers htmx sends: a refusal is then the error fragment, not a page, and a session that
+ // ended is answered with HX-Redirect to the address shown (web-api.md W7)
  function send(u, m, b) {
+  var h = hdr();
+  h["HX-Request"] = "true";
+  h["HX-Current-URL"] = location.href;
   clear(null);
-  return fetch(u, { method: m, body: b, headers: hdr(), credentials: "same-origin" });
+  return fetch(u, { method: m, body: b, headers: h, credentials: "same-origin" });
  }
- // W7 Refusals; every entry stays in the alert (no form)
- function refused(r) {
+ // W7 Refusals; every entry stays in the alert (no form). b: the control that takes the focus when
+ // the alert is closed
+ function refused(r, b) {
+  var u = r.headers.get("HX-Redirect");
+  if (u) { location.href = u; return; }
   return r.text().then(function (h) {
    var x = errs();
-   if (x) { x.innerHTML = h; place(null, null, null); }
+   if (x) { x.innerHTML = h; place(null, null, b); }
   });
  }
- // One drag at a time, card or column: {item, from, next, x: cancelled by Esc}
+ // One drag at a time, card, column or row of a board form: {item, from, next, x: cancelled by Esc}
  function dragStart(e) {
   drag = { item: e.item, from: e.from, next: e.item.nextElementSibling, x: false };
   d.body.classList.add("is-dragging");
@@ -189,6 +248,49 @@
    return c.matches("[data-wiid]:not([data-unsure], .sortable-fallback)") && !(drag && drag.item === c);
   }).length;
  }
+ // Tags of a card (FR-KBN-040; architecture.md, Board page, Card tags): a card in a tag column
+ // hides the tag of that column. A column load and the out-of-band body of a drawer write come
+ // with every tag shown, and are completed here before their swap
+ function tagOf(n) {
+  var c = n && n.closest(".board-column");
+  return (c && c.dataset.tagId) || "";
+ }
+ // The list a card belongs to: the one it came from while it is held in a drag
+ function home(c) { return drag && drag.item === c ? drag.from : c; }
+ function showTags(r, own) {
+  r.querySelectorAll(".board-card-tags").forEach(function (g) {
+   var any = false;
+   g.querySelectorAll("[data-card-tag]").forEach(function (a) {
+    a.hidden = a.dataset.cardTag === own;
+    if (!a.hidden) any = true;
+   });
+   g.hidden = !any;
+  });
+ }
+ // The Work Item w moved from the list f to the list t: every card of it on the board loses the
+ // tag of f and gains the tag of t (FR-KBN-008 to FR-KBN-012), a copy of the link the server
+ // rendered in t's column, at its place in the order of the tag ids
+ function retag(w, f, t) {
+  var x = tagOf(f), y = tagOf(t), p = y && t.closest(".board-column").querySelector(":scope > template[data-tag-link]");
+  d.querySelectorAll(CARD + '[data-wiid="' + CSS.escape(w) + '"]').forEach(function (c) {
+   var g = c.querySelector(".board-card-tags"), l;
+   if (!g) return;
+   l = [].slice.call(g.querySelectorAll("[data-card-tag]")).filter(function (a) {
+    if (a.dataset.cardTag !== x) return true;
+    a.remove();
+    return false;
+   });
+   if (p && !l.some(function (a) { return a.dataset.cardTag === y; }))
+    g.insertBefore(p.content.cloneNode(true), l.find(function (a) { return Number(a.dataset.cardTag) > Number(y); }) || null);
+   showTags(c, tagOf(home(c)));
+  });
+ }
+ d.addEventListener("htmx:before:swap", function (e) {
+  (e.detail && e.detail.tasks || []).forEach(function (k) {
+   var c = k.type === "oob" && k.target.closest ? k.target.closest(CARD) : null;
+   if (c) showTags(k.fragment, tagOf(home(c)));
+  });
+ });
  // Leaves out of the loaded fragment r the cards that the list l already holds, which the server
  // thereby confirms. A load that neither adds nor confirms a card marks its new pager item
  // data-static: that one keeps the offset the server gave, so a column always advances
@@ -217,11 +319,15 @@
  d.addEventListener("htmx:before:swap", function (e) {
   var c = e.detail && e.detail.ctx, p = pagerOf(c && c.sourceElement), k;
   if (!p || !c.response || c.response.status >= 400) return;
-  k = [].find.call(e.detail.tasks || [], function (i) { return i.type === "main"; });
-  if (k) merge(p.parentElement, k.fragment);
+  k = main(e);
+  if (!k) return;
+  merge(p.parentElement, k.fragment);
+  showTags(k.fragment, tagOf(p));
  });
  function end(e) {
   var s = drag, f = e.from, t = e.to, b = new URLSearchParams(), u, m = "POST", w, l, i, had;
+  // Not moved: the card is back in f, with the tags of f if a drawer write changed it meanwhile
+  function undo() { back(s); showTags(s.item, tagOf(s.item)); }
   if (dragDone() || !s) return; // FR-KBN-051: a drag cancelled by Esc sends nothing
   if (f === t) {
    if (e.oldIndex === e.newIndex) return;
@@ -254,41 +360,28 @@
     });
     count(f, -1);
     if (!had) count(t, 1);
+    retag(w, f, t);
     return;
    }
-   back(s);
-   return refused(r);
-  }, function () { back(s); });
+   undo();
+   return refused(r, s.item);
+  }, undo);
  }
- // Column reorder (FR-KBN-047): the owner's PATCH of the tag ids in their new DOM order
+ // Column drag (FR-KBN-047, FR-KBN-070): the owner's PUT of the place of the dragged column alone,
+ // immediately before the tag column on its right, else after the one on its left
  function colEnd(e) {
-  var s = drag, b = e.to, f = new URLSearchParams(), ids;
+  var s = drag, c = e.item, n = c.nextElementSibling, p = c.previousElementSibling, f = new URLSearchParams();
   if (dragDone() || !s || e.oldIndex === e.newIndex) return;
-  ids = [].map.call(b.querySelectorAll(":scope > .board-column[data-tag-id]"), function (c) { return c.dataset.tagId; });
-  ids.forEach(function (i) { f.append("tag", i); });
-  f.append("context", "board");
-  send(b.dataset.columnsUrl, "PATCH", f).then(function (r) {
-   if (r.status === 204) return tags(ids);
+  if (n && n.matches("[data-place-url]")) { f.append("anchor", n.dataset.columnId); f.append("place", "before"); }
+  else if (p && p.matches("[data-place-url]")) { f.append("anchor", p.dataset.columnId); f.append("place", "after"); }
+  else return back(s);
+  send(c.dataset.placeUrl, "PUT", f).then(function (r) {
+   if (r.status === 204) return;
    back(s);
-   return refused(r);
+   return refused(r, c.querySelector('.board-column-header [data-bs-toggle="dropdown"]'));
   }, function () { back(s); });
  }
- // The hidden tag fields of the forms that send the board's columns (Remove list, Create list)
- // follow the new order; data-exclude-tag leaves out the column the form removes
- function tags(ids) {
-  d.querySelectorAll("[data-board-tags]").forEach(function (c) {
-   var x = c.dataset.excludeTag;
-   c.querySelectorAll('input[name="tag"]').forEach(function (i) { i.remove(); });
-   ids.forEach(function (id) {
-    var i;
-    if (id === x) return;
-    i = d.createElement("input");
-    i.type = "hidden"; i.name = "tag"; i.value = id;
-    c.appendChild(i);
-   });
-  });
- }
- // data-move-url only when can_move (LA29); data-columns-url only for the owner (FR-KBN-047)
+ // data-move-url only when can_move (LA29); data-place-url only for the owner (FR-KBN-047)
  function bind(r) {
   var l, b;
   if (!r.querySelectorAll || !window.Sortable) return;
@@ -300,24 +393,58 @@
     fallbackTolerance: 3, delay: 100, delayOnTouchOnly: true, animation: 200, ghostClass: "is-ghost",
     onStart: dragStart, onMove: moved, onEnd: end });
   });
-  b = r.matches && r.matches(".board[data-columns-url]") ? r : r.querySelector(".board[data-columns-url]");
-  if (b && !Sortable.get(b)) Sortable.create(b, { draggable: ".board-column[data-tag-id]",
+  b = r.matches && r.matches(".board") ? r : r.querySelector(".board");
+  if (b && b.querySelector(":scope > [data-place-url]") && !Sortable.get(b)) Sortable.create(b, { draggable: ".board-column[data-place-url]",
    handle: ".board-column-header", filter: "button, a, input", preventOnFilter: false,
    forceFallback: true, delay: 100, delayOnTouchOnly: true, animation: 200, ghostClass: "is-ghost",
    onStart: dragStart,
    // open and closed never move, and nothing is placed before open or after closed
    onMove: function (e) {
-    return moved() && (!e.related || e.related === e.to || e.related.matches(".board-column[data-tag-id]"));
+    return moved() && (!e.related || e.related === e.to || e.related.matches(".board-column[data-place-url]"));
    },
    onEnd: colEnd });
+  // The column list of a board form: it changes the order of the fields and sends nothing. The
+  // whole row is the handle, but for Remove; Sortable scrolls the dialog near its edges
+  r.querySelectorAll("[data-tag-cols]").forEach(function (l) {
+   if (!Sortable.get(l)) Sortable.create(l, { draggable: "li", filter: '[data-col="del"]',
+    preventOnFilter: false, forceFallback: true, fallbackTolerance: 3, delay: 100,
+    delayOnTouchOnly: true, animation: 200, ghostClass: "is-ghost",
+    onStart: rowStart, onMove: moved, onEnd: rowEnd });
+  });
  }
+ // The drag image is a copy of the row inside the list: its field is not one of the form
+ function rowStart(e) {
+  var i = e.from.querySelector(":scope > .sortable-fallback input");
+  if (i) i.disabled = true;
+  dragStart(e);
+ }
+ // A row that moves loses the focus, and without it in the dialog Esc would not close it
+ function rowEnd(e) {
+  dragDone();
+  e.item.querySelector("[data-col-handle]").focus({ preventScroll: true });
+ }
+ // The same order with the keyboard: Up and Down on the handle of a row, its new place announced
+ d.addEventListener("keydown", function (e) {
+  var h = e.target.closest && e.target.closest("[data-col-handle]"), up = e.key === "ArrowUp", i, l, n;
+  if (!h || (!up && e.key !== "ArrowDown") || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  e.preventDefault();
+  i = h.closest("li"); l = i.parentElement; n = up ? i.previousElementSibling : i.nextElementSibling;
+  if (drag || !n) return;
+  if (up) n.before(i); else n.after(i);
+  h.focus({ preventScroll: true });
+  i.scrollIntoView({ block: "nearest" });
+  h.form.querySelector("[data-col-status]").textContent =
+   i.dataset.tagName + ", position " + ([].indexOf.call(l.children, i) + 1) + " of " + l.children.length;
+ });
  // Esc during a drag (FR-KBN-051): forceFallback drags with pointer events, so keydown reaches
  // the page; the element goes back, the drag image hides, onMove refuses every place until the
- // drag ends, and onEnd sends nothing
+ // drag ends, and onEnd sends nothing. Taken on its way down, so that neither the drawer nor the
+ // dialog that holds the list closes, also when Esc is pressed again before the button is released
  d.addEventListener("keydown", function (e) {
-  if (e.key !== "Escape" || !drag || drag.x) return;
+  if (e.key !== "Escape" || !drag) return;
   e.preventDefault();
   e.stopPropagation();
+  if (drag.x) return;
   drag.x = true;
   back(drag);
   d.body.classList.add("is-drag-cancelled");
@@ -331,8 +458,45 @@
  }
  // The board fills the window below its top: --board-top is its distance from the page top
  function fit() {
-  var b = d.querySelector(".board");
-  if (b) b.style.setProperty("--board-top", Math.max(0, Math.round(b.getBoundingClientRect().top + window.scrollY)) + "px");
+  var b = d.querySelector(".board"), v;
+  if (!b) return;
+  v = Math.max(0, Math.round(b.getBoundingClientRect().top + window.scrollY)) + "px";
+  if (b.style.getPropertyValue("--board-top") !== v) b.style.setProperty("--board-top", v);
+ }
+ // That distance follows every element above the board: an alert that opens or closes, the filter
+ // bar that wraps, the navigation that focus mode hides. Only the elements before the board and
+ // before its ancestors are observed: their size does not depend on the board's, so no loop
+ function watchTop(b) {
+  var o = new ResizeObserver(fit), n, p;
+  for (n = b; n && n !== d.body; n = n.parentElement)
+   for (p = n.previousElementSibling; p; p = p.previousElementSibling) o.observe(p);
+ }
+ // The horizontal place of the board across the reload that follows a change of its columns, in
+ // sessionStorage, read once: planner.board.<project>.<board id>.scroll = the offset, or "end"
+ // for the last tag column, which Create list has just added. The focus, lost with the page,
+ // goes to Configure, or to the menu of the new column
+ function rkey(b) {
+  return b && b.dataset.project && b.dataset.boardId ?
+   "planner.board." + b.dataset.project + "." + b.dataset.boardId + ".scroll" : null;
+ }
+ d.addEventListener("htmx:after:request", function (e) {
+  var c = e.detail && e.detail.ctx, s = c && c.sourceElement, w = s && s.dataset && s.dataset.boardReload,
+   b = d.querySelector(".board"), k = rkey(b);
+  if (!w || !k || !c.hx || !c.hx.redirect) return;
+  try { sessionStorage.setItem(k, w === "end" ? w : String(Math.round(b.scrollLeft))); } catch (x) { /* the board starts at its first column */ }
+ });
+ function rescroll(b) {
+  var k = rkey(b), v = null, l, x, t;
+  if (!k) return;
+  try { v = sessionStorage.getItem(k); sessionStorage.removeItem(k); } catch (y) { /* as above */ }
+  if (v === null) return;
+  l = v === "end" ? [].slice.call(b.querySelectorAll(":scope > [data-tag-id]")).pop() : null;
+  if (l) {
+   x = l.getBoundingClientRect().right - b.getBoundingClientRect().right;
+   if (x > 0) b.scrollLeft += Math.ceil(x);
+  } else if (Number(v) > 0) b.scrollLeft = Number(v);
+  t = l ? l.querySelector('.board-column-header [data-bs-toggle="dropdown"]') : d.querySelector("[data-board-configure]");
+  if (t) t.focus({ preventScroll: true });
  }
  // Collapse (FR-KBN-045): planner.board.<project>.<board id>.<column id>.collapsed = "1"
  function ckey(c) {
@@ -355,6 +519,7 @@
   fit();
  }
  function boardInit() {
+  var b = d.querySelector(".board");
   d.querySelectorAll(".board > .board-column[data-column-id]").forEach(function (c) {
    var k = ckey(c);
    if (k && sget(k) === "1") collapse(c, true);
@@ -362,9 +527,17 @@
   if (d.querySelector("[data-board-focus]")) focusMode(sget(FOCUS) === "1");
   d.querySelectorAll("[data-filter-bar]").forEach(fs);
   fit();
+  if (b) { watchTop(b); rescroll(b); }
  }
  window.addEventListener("resize", fit);
- d.addEventListener("htmx:after:settle", fit);
+ // FR-KBN-037: the colour of the column follows the header that a WIP limit change swaps in
+ d.addEventListener("htmx:after:swap", function (e) {
+  var c = e.detail && e.detail.ctx, s = c && c.sourceElement, l = s && s.closest && s.closest(".board-column");
+  if (!l || !c.response || c.response.status >= 400) return;
+  l.classList.toggle("is-wip-exceeded", !!l.querySelector("[data-column-count].text-danger"));
+  // The form stays in its dialog: the value just saved is the one its Cancel gives back
+  if (s.matches("form")) l.querySelectorAll('[name="wip_limit"]').forEach(function (i) { i.defaultValue = i.value; });
+ });
 
  // Move to start / Move to end (FR-KBN-043): on 204 the card goes to the top of the loaded list,
  // after its last loaded card when the column has no next page, else out of the loaded cards
@@ -377,7 +550,7 @@
   f.append("place", p);
   send(l.dataset.orderUrl, "PUT", f).then(function (r) {
    var a;
-   if (r.status !== 204) return refused(r);
+   if (r.status !== 204) return refused(r, c);
    if (p === "start") l.insertBefore(c, l.querySelector(":scope > [data-wiid]"));
    else if (l.querySelector(":scope > .pager")) c.remove();
    else { a = l.querySelectorAll(":scope > [data-wiid]"); if (a[a.length - 1] !== c) a[a.length - 1].after(c); }
@@ -706,20 +879,36 @@
  });
  d.addEventListener("DOMContentLoaded", function () { bind(d); boardInit(); });
  d.addEventListener("htmx:after:process", function (e) { bind(e.target); });
- // Board tag columns (W7): reorder, add, remove; submitted as repeated "tag"
+ // Board tag columns (W7): add, remove; submitted as repeated "tag", in the order of the rows. The select offers
+ // the tags with no column in the list, in the order of the templates (FR-KBN-066)
+ function offer(f) {
+  var s = f.querySelector("[data-tag-add]"), v = s.value, used = new Set();
+  f.querySelectorAll('[data-tag-cols] input[name="tag"]').forEach(function (i) { used.add(i.value); });
+  while (s.options.length > 1) s.remove(1);
+  f.querySelectorAll("[data-tag-tpl]").forEach(function (t) {
+   if (!used.has(t.dataset.tagTpl)) s.add(new Option(t.dataset.tagName, t.dataset.tagTpl));
+  });
+  s.value = used.has(v) ? "" : v;
+ }
  d.addEventListener("click", function (e) {
-  var b = e.target.closest && e.target.closest("[data-col]"), a, f, l, i, s, o, n;
+  var b = e.target.closest && e.target.closest("[data-col]"), a, f, l, i, s, n;
   if (!b || !b.form) return;
   a = b.dataset.col; f = b.form; l = f.querySelector("[data-tag-cols]"); i = b.closest("li");
-  if (a === "up" && i.previousElementSibling) l.insertBefore(i, i.previousElementSibling);
-  else if (a === "down" && i.nextElementSibling) l.insertBefore(i.nextElementSibling, i);
-  else if (a === "del") i.remove();
-  else if (a === "add") {
-   s = f.querySelector("[data-tag-add]"); o = s.options[s.selectedIndex];
-   if (!o || !o.value) return;
+  s = f.querySelector("[data-tag-add]");
+  if (a === "del") {
+   n = i.nextElementSibling || i.previousElementSibling;
+   i.remove();
+   offer(f);
+   (n ? n.querySelector('[data-col="del"]') : s).focus();
+  } else if (a === "add") {
+   if (!s.value) { mark(s, s.dataset.addMessage, "REQUIRED"); s.focus(); return; }
    // The column item of the chosen tag, pill included, as the server rendered it (A17)
-   n = f.querySelector('[data-tag-tpl="' + CSS.escape(o.value) + '"]');
-   if (n) l.appendChild(n.content.firstElementChild.cloneNode(true));
+   n = f.querySelector('[data-tag-tpl="' + CSS.escape(s.value) + '"]');
+   if (!n) return;
+   l.appendChild(n.content.firstElementChild.cloneNode(true));
+   unmark(s);
+   offer(f);
+   l.lastElementChild.scrollIntoView({ block: "nearest" });
   }
  });
  // Blocking link (W7): typed id -> {id} if shown item is blocked, else {blocked_id}; an id
@@ -753,17 +942,69 @@
  // values (the empty release date) and its field messages go. Not when hide() closed it: the
  // response replaces its content, or the alert of a refusal takes over
  d.addEventListener("show.bs.modal", function (e) { own.delete(e.target); });
+ // The control that opened a dialog, or the button of the menu that holds it: a menu item is
+ // hidden again by the time the dialog closes
+ function opener(n) {
+  var g = n && n.closest(".dropdown-menu") && n.closest(".dropdown");
+  return (g && g.querySelector('[data-bs-toggle="dropdown"]')) || n;
+ }
  d.addEventListener("hidden.bs.modal", function (e) {
-  var m = e.target, p, b;
-  if (own.delete(m)) return;
-  [].forEach.call(m.querySelectorAll("form"), function (f) { f.reset(); });
-  [].forEach.call(m.querySelectorAll(".is-invalid"), unmark);
-  // A dialog of the drawer opened from a menu (the tags): Bootstrap returns the focus to the menu
-  // item, by then hidden, so the button of the menu takes it
-  p = panel();
-  b = p && p.contains(m) && p.querySelector('.dropdown-menu [data-bs-target="#' + CSS.escape(m.id) + '"]');
-  b = b && b.closest(".dropdown").querySelector('[data-bs-toggle="dropdown"]');
-  if (b) b.focus({ preventScroll: true });
+  var m = e.target, mine = own.delete(m), a = d.activeElement, b;
+  if (!mine) {
+   [].forEach.call(m.querySelectorAll("form"), function (f) { f.reset(); });
+   [].forEach.call(m.querySelectorAll(".is-invalid"), unmark);
+  }
+  // A dialog opened from a menu (the user's, a column's, the tags of the drawer): Bootstrap
+  // returns the focus to no hidden item, so the button of the menu takes it. For a column also
+  // after the operation, unless the alert of a refusal has the focus
+  if (mine && (!m.closest(".board-column") || (a && a !== d.body && !m.contains(a)))) return;
+  b = d.querySelector('.dropdown-menu [data-bs-target="#' + CSS.escape(m.id) + '"]');
+  if (b) opener(b).focus({ preventScroll: true });
+ });
+ // Form dialogs (FR-KBN-066 to FR-KBN-069; architecture.md, Board page): the response to the GET
+ // of a [data-dialog-slot] is a dialog, shown once swapped in and taken out of the page when it
+ // closes, so each opening starts from the server's state. by: the control that takes the focus
+ var by = null;
+ function slotOf(m) { return m && m.parentElement && m.parentElement.matches("[data-dialog-slot]") ? m.parentElement : null; }
+ // A second answer (a double click) does not replace the dialog already open
+ d.addEventListener("htmx:before:swap", function (e) {
+  var k = main(e), t = k && (typeof k.target === "string" ? d.querySelector(k.target) : k.target);
+  if (t && t.matches("[data-dialog-slot]") && t.firstElementChild) e.preventDefault();
+ });
+ d.addEventListener("htmx:after:swap", function (e) {
+  var c = e.detail && e.detail.ctx, M = window.tabler && window.tabler.Modal, t, m;
+  if (!M || !c || !c.response || c.response.status >= 400) return;
+  t = typeof c.target === "string" ? d.querySelector(c.target) : c.target;
+  m = t && t.matches && t.matches("[data-dialog-slot]") && t.querySelector(":scope > .modal");
+  if (!m) return;
+  by = opener(c.sourceElement);
+  M.getOrCreateInstance(m).show();
+ });
+ d.addEventListener("shown.bs.modal", function (e) {
+  var t = slotOf(e.target) && e.target.querySelector("[data-dialog-focus]");
+  if (t) t.focus();
+ });
+ d.addEventListener("hidden.bs.modal", function (e) {
+  var s = slotOf(e.target), b = by, l = s && window.Sortable && s.querySelector("[data-tag-cols]");
+  if (!s) return;
+  if (l && Sortable.get(l)) Sortable.get(l).destroy();
+  window.tabler.Modal.getInstance(e.target).dispose();
+  s.replaceChildren();
+  by = null;
+  if (b && b.isConnected) b.focus({ preventScroll: true });
+ });
+ // The steps of a form dialog, one shown at a time (FR-KBN-069: the confirmation of a deletion,
+ // whose Cancel comes back to the form as it was left); the focus goes to the control that leads
+ // back, never to the one that deletes
+ d.addEventListener("click", function (e) {
+  var b = e.target.closest ? e.target.closest("[data-dialog-show]") : null, m = modalOf(b);
+  if (!m) return;
+  m.querySelectorAll("[data-dialog-step]").forEach(function (s) {
+   s.hidden = s.dataset.dialogStep !== b.dataset.dialogShow;
+   if (s.hidden) return;
+   m.setAttribute("aria-labelledby", s.querySelector("[data-dialog-title]").id);
+   s.querySelector("[data-dialog-show]").focus();
+  });
  });
  // FR-PLT-014: an inline edit form (data-restore on its root) keeps the markup of the
  // read-only view it replaced, taken before the swap of the GET that opened it
@@ -777,7 +1018,7 @@
   if (!s || s >= 400) return;
   src = c.sourceElement;
   hide(modalOf(src)); // a confirm dialog closes as the response replaces its content
-  k = [].find.call(e.detail.tasks || [], function (i) { return i.type === "main"; });
+  k = main(e);
   t = k && (typeof k.target === "string" ? d.querySelector(k.target) : k.target);
   cs = !!t && t.id === "comments" && src !== t;
   if (t && modalOf(src) && panel() && panel().contains(src))

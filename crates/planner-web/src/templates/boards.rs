@@ -15,11 +15,12 @@ use std::fmt;
 
 use askama::Template;
 use planner_business_contracts::dto::{
-    AppliedFilter, BoardCardView, BoardColumnView, BoardSummary, BoardSwitcher, BoardView,
-    FilterView, ProjectContext, ResultPage, TagOptions,
+    AppliedFilter, BoardCardView, BoardColumnSummary, BoardColumnView, BoardSummary, BoardSwitcher,
+    BoardView, FilterView, ProjectContext, ResultPage, TagOptions,
 };
 use planner_domain::entities::Tag;
 use planner_domain::enums::WorkItemKind;
+use planner_domain::ids::TagId;
 use planner_domain::values::ProjectName;
 
 use super::filter_bar::{BarPath, FilterBar};
@@ -63,13 +64,71 @@ pub const fn tag_link<'a>(
     }
 }
 
-/// The ids of the tag columns of `columns` other than the tag `exclude`, in board order: the
-/// hidden `tag` fields of the `Remove list` form (FR-KBN-049; board-dom-contract.md §5).
-pub fn other_tags(columns: &[BoardColumnView], exclude: u16) -> impl Iterator<Item = u16> + '_ {
-    columns
-        .iter()
-        .filter_map(|c| c.kind.tag_id().map(planner_domain::ids::TagId::get))
-        .filter(move |t| *t != exclude)
+/// The tag that defines the column a card is rendered in, which the card does not show
+/// (FR-KBN-040). The default, no tag, hides none: the cards of `open` and `closed`, and the
+/// markup `planner.js` completes for the column it lands in.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ColumnTag(Option<TagId>);
+
+impl ColumnTag {
+    /// The tag of `column`.
+    #[must_use]
+    pub const fn of(column: &BoardColumnView) -> Self {
+        Self(column.kind.tag_id())
+    }
+
+    /// True when `tag` defines the column.
+    #[must_use]
+    pub fn is(self, tag: &Tag) -> bool {
+        self.0 == Some(tag.id)
+    }
+
+    /// True when a card with `tags` shows no tag in the column.
+    #[must_use]
+    pub fn hides_all(self, tags: &[Tag]) -> bool {
+        tags.iter().all(|tag| self.is(tag))
+    }
+}
+
+/// A text shown with its first character in upper case and the rest as given. A first character
+/// without a single upper-case character (a digit, `ß`) stays as it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Capitalised<'a>(&'a str);
+
+impl fmt::Display for Capitalised<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut rest = self.0.chars();
+        let Some(first) = rest.next() else {
+            return Ok(());
+        };
+        let mut upper = first.to_uppercase();
+        let capital = match (upper.next(), upper.next()) {
+            (Some(capital), None) => capital,
+            _ => first,
+        };
+        write!(f, "{capital}{}", rest.as_str())
+    }
+}
+
+/// The title of `column` (FR-KBN-065): the `value` of its tag, else the tag's `name`, else
+/// `open` or `closed`, capitalised.
+#[must_use]
+pub fn column_title(column: &BoardColumnView) -> Capitalised<'_> {
+    Capitalised(column.tag.as_ref().map_or(column.kind.as_db_str(), |tag| {
+        tag.value
+            .as_ref()
+            .map_or(tag.name.as_str(), |value| value.as_str())
+    }))
+}
+
+/// The columns of a board not created yet.
+pub const NO_COLUMNS: &[BoardColumnSummary] = &[];
+
+/// True when `tag` defines one of `columns`, so a board form does not offer it (FR-KBN-020,
+/// FR-KBN-066).
+#[must_use]
+pub fn on_board(columns: &[BoardColumnSummary], tag: &Tag) -> bool {
+    columns.iter().any(|c| c.kind.tag_id() == Some(tag.id))
 }
 
 /// `/projects/{p}/boards/{id}/columns/{column_id}/cards?<canonical filter>`: the URL of a
@@ -215,6 +274,8 @@ pub struct CardFragment<'a> {
     pub board_id: u16,
     /// The column of the card.
     pub column_id: u16,
+    /// The tag of that column, hidden on the card (FR-KBN-040).
+    pub column_tag: ColumnTag,
     /// The card.
     pub card: &'a BoardCardView,
     /// The applied filter, for the tag links (FR-KBN-041).
@@ -237,6 +298,9 @@ pub struct CardBody<'a> {
     pub board_id: u16,
     /// The column of the card; `None` for an out-of-band body, which serves every column.
     pub body_column: Option<u16>,
+    /// The tag of that column, hidden on the card (FR-KBN-040); none for an out-of-band body,
+    /// in which `planner.js` hides the tag of each column it is swapped into.
+    pub column_tag: ColumnTag,
     /// The card.
     pub card: &'a BoardCardView,
     /// The applied filter, for the tag links (FR-KBN-041).
@@ -258,6 +322,9 @@ pub struct ColumnCards<'a> {
     pub board_id: u16,
     /// The column.
     pub column_id: u16,
+    /// The tag of the column, hidden on its cards (FR-KBN-040); none in the response to a
+    /// column load, in which `planner.js` hides it before the swap.
+    pub column_tag: ColumnTag,
     /// A page of the column's cards.
     pub page: &'a ResultPage<BoardCardView>,
     /// The applied filter (canonical pager URL, tag links).
@@ -285,9 +352,9 @@ pub struct ColumnHeader<'a> {
     pub column: &'a BoardColumnView,
 }
 
-/// `fragments/column_new.html`: the `Create list` form of `GET …/boards/{id}/columns/new`: the
-/// board's tag ids as hidden `tag` fields, then a select of the project's tags that define no
-/// column of the board, and `context=board` (FR-KBN-048; web-api.md WEBSITE routes).
+/// `fragments/column_new.html`: the `Create list` dialog of `GET …/boards/{id}/columns/new`: a
+/// select of the project's tags that define no column of the board, posted to
+/// `…/boards/{id}/columns` (FR-KBN-048, FR-KBN-066, FR-KBN-070; web-api.md WEBSITE routes).
 #[derive(Debug, Template)]
 #[template(path = "fragments/column_new.html")]
 pub struct ColumnNew<'a> {
@@ -301,22 +368,12 @@ pub struct ColumnNew<'a> {
     pub csrf_token: &'a str,
 }
 
-impl ColumnNew<'_> {
-    /// True when the tag `tag` defines a column of the board.
-    #[must_use]
-    pub fn on_board(&self, tag: &Tag) -> bool {
-        self.board
-            .columns
-            .iter()
-            .any(|c| c.kind.tag_id() == Some(tag.id))
-    }
-}
-
-/// `fragments/board_new.html`: the create form of `/projects/{p}/boards/new`: the name and the
+/// `fragments/board_new.html`: the dialog with the create form of `/projects/{p}/boards/new`: the name and the
 /// ordered tag columns, sent as the repeated field `tag` in column order (`planner.js` adds,
-/// moves and removes them), posted to `/projects/{p}/boards`, whose success is a 200 with
+/// reorders and removes them), posted to `/projects/{p}/boards`, whose success is a 200 with
 /// `HX-Redirect` to the new board ([`redirect`](crate::website::render::redirect)). Offered only
-/// when `can_manage_settings` (FR-KBN-003, FR-KBN-016, FR-KBN-022, FR-KBN-023; W7).
+/// when `can_manage_settings` (FR-KBN-003, FR-KBN-016, FR-KBN-022, FR-KBN-023,
+/// FR-KBN-066; W7).
 #[derive(Debug, Template)]
 #[template(path = "fragments/board_new.html")]
 pub struct BoardNew<'a> {
@@ -329,13 +386,14 @@ pub struct BoardNew<'a> {
     pub csrf_token: &'a str,
 }
 
-/// `fragments/board_config.html`: the configuration form of `/projects/{p}/boards/{id}/edit`
-/// and the response to `PATCH /projects/{p}/boards/{id}`: the name and the tag columns in
-/// order, sent as the repeated field `tag` (`planner.js` adds, moves and removes them), between
-/// the fixed `open` and `closed` (FR-KBN-002); delete with a confirmation, whose success is a
-/// 200 with `HX-Redirect: /projects/{p}/boards?all=1`
-/// ([`redirect`](crate::website::render::redirect)). Offered only when `can_manage_settings`
-/// (FR-KBN-003, FR-KBN-016, FR-KBN-020, FR-KBN-022…024; W7).
+/// `fragments/board_config.html`: the configuration dialog of `/projects/{p}/boards/{id}/edit`:
+/// the name and the tag columns in order, sent as the repeated field `tag` (`planner.js` adds,
+/// reorders and removes them), between the fixed `open` and `closed` (FR-KBN-002), with the board
+/// the form was opened with in `base`, `base_name` and `base_tag` (FR-KBN-068); a second step
+/// confirms the deletion, whose success is a 200 with `HX-Redirect: /projects/{p}/boards?all=1`
+/// ([`redirect`](crate::website::render::redirect); FR-KBN-069). Offered only when
+/// `can_manage_settings` (FR-KBN-003, FR-KBN-016, FR-KBN-020, FR-KBN-022…024, FR-KBN-066,
+/// FR-KBN-067; W7).
 #[derive(Debug, Template)]
 #[template(path = "fragments/board_config.html")]
 pub struct BoardConfig<'a> {
@@ -343,8 +401,7 @@ pub struct BoardConfig<'a> {
     pub project: &'a ProjectContext,
     /// The board with its columns.
     pub board: &'a BoardSummary,
-    /// Every tag of the project, unpaged: they name the tag columns and are the choices of a
-    /// new one (business-outputs.md `TagOptions`; FR-KBN-003, FR-KBN-023).
+    /// Every tag of the project, unpaged: the choices of a new tag column (business-outputs.md `TagOptions`; FR-KBN-003, FR-KBN-023).
     pub tags: &'a TagOptions,
     /// The session's synchronizer token.
     pub csrf_token: &'a str,
@@ -362,3 +419,26 @@ crate::render_size!(
     BoardNew<'_>,
     BoardConfig<'_>,
 );
+
+#[cfg(test)]
+mod tests {
+    use super::Capitalised;
+
+    /// FR-KBN-065: only the first character changes, and only when it has a capital form.
+    #[test]
+    fn capitalised_changes_the_first_character_only() {
+        for (text, want) in [
+            ("doing", "Doing"),
+            ("in-review_QA", "In-review_QA"),
+            ("x", "X"),
+            ("équipe", "Équipe"),
+            ("Done", "Done"),
+            ("1-critical", "1-critical"),
+            ("_later", "_later"),
+            ("ßa", "ßa"),
+            ("", ""),
+        ] {
+            assert_eq!(Capitalised(text).to_string(), want);
+        }
+    }
+}

@@ -7,10 +7,12 @@
 //! | `/projects/{p}/boards` | GET (`all`, `page`, `order`), POST (`name`, repeated `tag`) | page: boards (paged); a full-page `GET` with an empty query and a remembered board: 303 to it / 200 with `HX-Redirect: /projects/{p}/boards/{id}` |
 //! | `/projects/{p}/boards/new` | GET | fragment: create form |
 //! | `/projects/{p}/boards/switcher` | GET (`q`, `current`, the filter) | fragment: the switcher's board items |
-//! | `/projects/{p}/boards/{id}` | GET (the filter), PATCH (`name`, repeated `tag`, `context`), DELETE | page: `BoardView`, 303 to the canonical address, the remembered-board cookie on a 200 / fragment: configuration; with `context=board`, 204 (column drag) or `HX-Redirect` (Create list, Remove list) / 200 with `HX-Redirect: /projects/{p}/boards?all=1` |
+//! | `/projects/{p}/boards/{id}` | GET (the filter), PATCH (`name`, repeated `tag`, `base`, `base_name`, repeated `base_tag`), DELETE | page: `BoardView`, 303 to the canonical address, the remembered-board cookie on a 200 / 200 with `HX-Redirect` to the board as shown / 200 with `HX-Redirect: /projects/{p}/boards?all=1` |
 //! | `/projects/{p}/boards/{id}/edit` | GET | fragment: configuration form |
+//! | `/projects/{p}/boards/{id}/columns` | POST (`tag`) | 200 with `HX-Redirect` to the board as shown |
 //! | `/projects/{p}/boards/{id}/columns/new` | GET | fragment: the `Create list` form |
-//! | `/projects/{p}/boards/{id}/columns/{column_id}` | PATCH (`wip_limit`, `context`) | fragment: the column header |
+//! | `/projects/{p}/boards/{id}/columns/{column_id}` | PATCH (`wip_limit`, `context`), DELETE | fragment: the column header / 200 with `HX-Redirect` to the board as shown |
+//! | `/projects/{p}/boards/{id}/columns/{column_id}/place` | PUT (`anchor`, `place`) | 204 |
 //! | `/projects/{p}/boards/{id}/columns/{column_id}/new` | GET | fragment: the create form of the column |
 //! | `/projects/{p}/boards/{id}/columns/{column_id}/cards` | GET (the filter, `offset`) | fragment: the cards from `offset` |
 //! | `/projects/{p}/boards/{id}/moves` | POST (`wiid`, `from`, `to`; optional `anchor`, `place`) | 204 |
@@ -29,8 +31,9 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post, put};
 use planner_business_contracts::dto::{
-    BoardPatch, BoardReadInput, CardMoveInput, CardPageInput, ColumnOrderInput, ColumnPatch,
-    FilterInput, FilterMode, FilterView, NewBoardInput,
+    BoardBase, BoardPatch, BoardReadInput, CardMoveInput, CardPageInput, ColumnOrderInput,
+    ColumnPatch, ColumnPlaceInput, FilterInput, FilterMode, FilterView, NewBoardInput,
+    NewColumnInput,
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorKind};
 use planner_business_contracts::services::boards::IBoardService;
@@ -48,7 +51,7 @@ use crate::http::p4_origin::PublicOrigin;
 use crate::http::p8_cookies::{self, BoardCookie};
 use crate::templates::boards::{
     BoardConfig, BoardNew, BoardPage, BoardSwitcherItems, BoardsPage, ColumnCards, ColumnHeader,
-    ColumnNew,
+    ColumnNew, ColumnTag,
 };
 use crate::templates::pagination::PAGE_SIZE;
 use crate::templates::work_items::{ColumnTarget, WorkItemForm};
@@ -64,13 +67,18 @@ pub fn routes<S: IServices>() -> Router<WebState<S>> {
             get(board::<S>).patch(update::<S>).delete(delete::<S>),
         )
         .route("/projects/{p}/boards/{id}/edit", get(edit_form::<S>))
+        .route("/projects/{p}/boards/{id}/columns", post(add_column::<S>))
         .route(
             "/projects/{p}/boards/{id}/columns/new",
             get(column_new::<S>),
         )
         .route(
             "/projects/{p}/boards/{id}/columns/{column_id}",
-            patch(set_wip_limit::<S>),
+            patch(set_wip_limit::<S>).delete(remove_column::<S>),
+        )
+        .route(
+            "/projects/{p}/boards/{id}/columns/{column_id}/place",
+            put(place_column::<S>),
         )
         .route(
             "/projects/{p}/boards/{id}/columns/{column_id}/new",
@@ -373,10 +381,21 @@ async fn board<S: IServices>(
     Ok(response)
 }
 
-/// `PATCH /projects/{p}/boards/{id}` (`name`, repeated `tag`, `context`): the configuration
-/// fragment; with `context=board`, 204 for the column drag of `planner.js` (no `HX-Request`)
-/// and 200 with `HX-Redirect` to the board as shown for `Create list` and `Remove list`
-/// (FR-KBN-047…049; web-api.md WEBSITE routes, Write responses).
+/// 200 with `HX-Redirect` to the board `id` as shown, filter included ([`board_return`]).
+fn redirect_to_board<S>(state: &WebState<S>, headers: &HeaderMap, p: &str, id: u16) -> Response {
+    redirect_to(&board_return(
+        &state.site.public_origin,
+        headers,
+        p,
+        Some(id),
+    ))
+}
+
+/// `PATCH /projects/{p}/boards/{id}` (`name`, repeated `tag`; with `base=1`, `base_name` and
+/// repeated `base_tag`): `Save` of the configuration form, answered 200 with `HX-Redirect` to
+/// the board as shown (FR-KBN-066). `base` marks a form that states the configuration it was
+/// opened with, which the board must still have (FR-KBN-068); the marker tells a board without
+/// tag columns from a form that states none.
 async fn update<S: IServices>(
     WebPath((p, id)): WebPath<(String, u16)>,
     State(state): State<WebState<S>>,
@@ -384,52 +403,84 @@ async fn update<S: IServices>(
     Write { web, form }: Write<S>,
 ) -> WebResult {
     let mut numbers = FormNumbers::new();
+    let tags = numbers.numbers("tags", "FR-KBN-003", form.all("tag"));
+    let base = (form.get("base") == Some("1")).then(|| BoardBase {
+        name: form.text("base_name").unwrap_or_default(),
+        tags: numbers.numbers("tags", "FR-KBN-068", form.all("base_tag")),
+    });
     let patch = BoardPatch {
         name: form.text("name"),
-        tags: Some(numbers.numbers("tags", "FR-KBN-003", form.all("tag"))),
+        tags: Some(tags),
+        base,
     };
     web.form_numbers(numbers)?;
-    let board = web
-        .run(
-            web.services
-                .boards()
-                .update_board(&web.caller, &p, id, &patch),
-        )
-        .await?;
-    if form.get("context") == Some("board") {
-        return Ok(if web.htmx {
-            redirect_to(&board_return(
-                &state.site.public_origin,
-                &headers,
-                &p,
-                Some(id),
-            ))
-        } else {
-            no_content()
-        });
-    }
-    configuration(&web, &p, &board).await
+    web.run(
+        web.services
+            .boards()
+            .update_board(&web.caller, &p, id, &patch),
+    )
+    .await?;
+    Ok(redirect_to_board(&state, &headers, &p, id))
 }
 
-/// The configuration fragment of `board`.
-async fn configuration<S: IServices>(
-    web: &Web<S>,
-    p: &str,
-    board: &planner_business_contracts::dto::BoardSummary,
+/// `POST /projects/{p}/boards/{id}/columns` (`tag`): `Create list`, one tag column after the
+/// last one (FR-KBN-048, FR-KBN-070): 200 with `HX-Redirect` to the board as shown.
+async fn add_column<S: IServices>(
+    WebPath((p, id)): WebPath<(String, u16)>,
+    State(state): State<WebState<S>>,
+    headers: HeaderMap,
+    Write { web, form }: Write<S>,
 ) -> WebResult {
-    let tags = web
-        .run(web.services.views().tag_options(&web.caller, p))
-        .await?;
-    let project = web.project(p).await?;
-    Ok(fragment(
-        StatusCode::OK,
-        &BoardConfig {
-            project: &project,
-            board,
-            tags: &tags,
-            csrf_token: web.csrf(),
-        },
-    ))
+    let mut numbers = FormNumbers::new();
+    let input = NewColumnInput {
+        tag: numbers.number("tags", "FR-KBN-048", form.get("tag")),
+    };
+    web.form_numbers(numbers)?;
+    web.run(
+        web.services
+            .boards()
+            .add_column(&web.caller, &p, id, &input),
+    )
+    .await?;
+    Ok(redirect_to_board(&state, &headers, &p, id))
+}
+
+/// `DELETE /projects/{p}/boards/{id}/columns/{column_id}`: `Remove list`, that tag column only
+/// (FR-KBN-049, FR-KBN-070): 200 with `HX-Redirect` to the board as shown.
+async fn remove_column<S: IServices>(
+    WebPath((p, id, column_id)): WebPath<(String, u16, u16)>,
+    State(state): State<WebState<S>>,
+    headers: HeaderMap,
+    Write { web, .. }: Write<S>,
+) -> WebResult {
+    web.run(
+        web.services
+            .boards()
+            .remove_column(&web.caller, &p, id, column_id),
+    )
+    .await?;
+    Ok(redirect_to_board(&state, &headers, &p, id))
+}
+
+/// `PUT /projects/{p}/boards/{id}/columns/{column_id}/place` (`anchor`, `place` `before` /
+/// `after`): the drag of that tag column beside its neighbour (FR-KBN-047, FR-KBN-070): 204.
+async fn place_column<S: IServices>(
+    WebPath((p, id, column_id)): WebPath<(String, u16, u16)>,
+    Write { web, form }: Write<S>,
+) -> WebResult {
+    let mut numbers = FormNumbers::new();
+    let input = ColumnPlaceInput {
+        anchor: numbers.number("anchor", "FR-KBN-070", form.get("anchor")),
+        place: form.text("place"),
+    };
+    web.form_numbers(numbers)?;
+    web.run(
+        web.services
+            .boards()
+            .place_column(&web.caller, &p, id, column_id, &input),
+    )
+    .await?;
+    Ok(no_content())
 }
 
 /// `DELETE /projects/{p}/boards/{id}`: 200 with `HX-Redirect` to the board list, never the
@@ -456,11 +507,23 @@ async fn edit_form<S: IServices>(
                 .board_configuration(&web.caller, &p, id),
         )
         .await?;
-    configuration(&web, &p, &board).await
+    let tags = web
+        .run(web.services.views().tag_options(&web.caller, &p))
+        .await?;
+    let project = web.project(&p).await?;
+    Ok(fragment(
+        StatusCode::OK,
+        &BoardConfig {
+            project: &project,
+            board: &board,
+            tags: &tags,
+            csrf_token: web.csrf(),
+        },
+    ))
 }
 
 /// `GET /projects/{p}/boards/{id}/columns/new`: the `Create list` form, with the role of the
-/// `PATCH` (FR-KBN-048).
+/// `POST` (FR-KBN-048).
 async fn column_new<S: IServices>(
     web: Web<S>,
     WebPath((p, id)): WebPath<(String, u16)>,
@@ -626,6 +689,10 @@ async fn column_cards<S: IServices>(
             project: &project,
             board_id: id,
             column_id,
+            // The card page read does not give the column's tag, and reading the board for it
+            // would cost a statement per tag column on every load: `planner.js`, which alone
+            // loads a page, hides that tag before the swap (FR-KBN-040).
+            column_tag: ColumnTag::default(),
             page: &cards,
             filter: &applied,
             following: input.offset.is_some(),

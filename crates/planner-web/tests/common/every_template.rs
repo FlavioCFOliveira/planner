@@ -117,11 +117,12 @@ macro_rules! every_template {
                 project: &w.project,
                 board: &w.board_view,
             };
-            card, true => |w| t::boards::CardFragment { project: &w.project, card: &w.card, board_id: w.board_view.id.get(), column_id: w.board_view.columns[0].id.get(), filter: &w.board_view.filter, can_move: w.board_view.can_move };
+            card, true => |w| t::boards::CardFragment { project: &w.project, card: &w.card, board_id: w.board_view.id.get(), column_id: w.board_view.columns[0].id.get(), column_tag: t::boards::ColumnTag::of(&w.board_view.columns[0]), filter: &w.board_view.filter, can_move: w.board_view.can_move };
             column_cards, true => |w| t::boards::ColumnCards {
                 project: &w.project,
                 board_id: w.board_view.id.get(),
                 column_id: w.board_view.columns[0].id.get(),
+                column_tag: t::boards::ColumnTag::of(&w.board_view.columns[0]),
                 page: &w.column_cards,
                 filter: &w.board_view.filter, following: false, can_move: w.board_view.can_move,
             };
@@ -134,6 +135,7 @@ macro_rules! every_template {
                 project: &w.project,
                 board_id: w.board_view.id.get(),
                 body_column: None,
+                column_tag: t::boards::ColumnTag::default(),
                 card: &w.card,
                 filter: &w.board_view.filter,
                 oob: true,

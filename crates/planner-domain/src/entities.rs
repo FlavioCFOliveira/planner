@@ -1392,6 +1392,16 @@ impl NewBoardColumn {
     }
 }
 
+/// The side of its neighbour on which a moved element is placed: a card (FR-KBN-026) or a tag
+/// column (FR-KBN-070).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    /// Immediately before the neighbour.
+    Before,
+    /// Immediately after the neighbour.
+    After,
+}
+
 /// A Kanban board with its columns (kanban-boards.md).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Board {
@@ -1456,6 +1466,31 @@ impl Board {
         self.columns
             .get(1..self.columns.len().saturating_sub(1))
             .unwrap_or_default()
+    }
+
+    /// The tags that define the tag columns, in column order (FR-KBN-023).
+    #[must_use]
+    pub fn tags(&self) -> Vec<TagId> {
+        self.tag_columns()
+            .iter()
+            .filter_map(|c| c.kind.tag_id())
+            .collect()
+    }
+
+    /// The index of the tag column `column` among the tag columns. Refuses `open` and `closed`
+    /// (FR-KBN-002) and a column not on the board
+    /// ([`EntityError::BoardColumnNotOnBoard`], no requirement).
+    fn tag_column_index(&self, column: BoardColumnId) -> Result<usize, EntityError> {
+        self.tag_columns()
+            .iter()
+            .position(|c| c.id == column)
+            .ok_or_else(|| {
+                if self.columns.iter().any(|c| c.id == column) {
+                    EntityError::BoardFixedColumn(column)
+                } else {
+                    EntityError::BoardColumnNotOnBoard(column)
+                }
+            })
     }
 
     /// `tags` with the tag columns from `from` (0-based) on at position `index + 1 + shift`,
@@ -1537,16 +1572,39 @@ impl Board {
         &mut self,
         column: BoardColumnId,
     ) -> Result<Vec<BoardColumn>, EntityError> {
-        let Some(at) = self.tag_columns().iter().position(|c| c.id == column) else {
-            return Err(if self.columns.iter().any(|c| c.id == column) {
-                EntityError::BoardFixedColumn(column)
-            } else {
-                EntityError::BoardColumnNotOnBoard(column)
-            });
-        };
+        let at = self.tag_column_index(column)?;
         let mut tags = self.tag_columns().to_vec();
         tags.remove(at);
         let tags = Self::renumbered(&tags, at, 0)?;
+        Ok(self.replace_tag_columns(tags))
+    }
+
+    /// Moves the tag column `column` immediately before or after the tag column `anchor`, or
+    /// after the last tag column when `anchor` is not a tag column of the board; beside itself
+    /// it keeps its place (FR-KBN-047, FR-KBN-070). The other tag columns keep their order.
+    /// Returns the columns whose position changed, for the business layer to update. Refuses
+    /// `column` as [`Self::remove_tag_column`] does.
+    pub fn move_tag_column(
+        &mut self,
+        column: BoardColumnId,
+        anchor: BoardColumnId,
+        place: Place,
+    ) -> Result<Vec<BoardColumn>, EntityError> {
+        let at = self.tag_column_index(column)?;
+        if anchor == column {
+            return Ok(Vec::new());
+        }
+        let mut tags = self.tag_columns().to_vec();
+        let moved = tags.remove(at);
+        let to = tags
+            .iter()
+            .position(|c| c.id == anchor)
+            .map_or(tags.len(), |index| match place {
+                Place::Before => index,
+                Place::After => index + 1,
+            });
+        tags.insert(to, moved);
+        let tags = Self::renumbered(&tags, 0, 0)?;
         Ok(self.replace_tag_columns(tags))
     }
 

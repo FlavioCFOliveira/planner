@@ -14,10 +14,11 @@ mod support;
 use std::time::Duration;
 
 use planner_business_contracts::dto::{
-    BoardPatch, BoardReadInput, CardMoveInput, CardPageInput, ColumnOrderInput, CommentPatch,
-    FilterInput, GanttFilterInput, NewBoardInput, NewCommentInput, NewReleaseInput, NewSprintInput,
-    NewTagInput, NewWorkItemInput, PageInput, PlanningItem, PlanningItems, PlanningTarget,
-    ReleaseInput, ReleasePatch, SprintPatch, TagPatch, WorkItemListInput, WorkItemPatch,
+    BoardBase, BoardPatch, BoardReadInput, CardMoveInput, CardPageInput, ColumnOrderInput,
+    ColumnPatch, ColumnPlaceInput, CommentPatch, FilterInput, GanttFilterInput, NewBoardInput,
+    NewColumnInput, NewCommentInput, NewReleaseInput, NewSprintInput, NewTagInput,
+    NewWorkItemInput, PageInput, PlanningItem, PlanningItems, PlanningTarget, ReleaseInput,
+    ReleasePatch, SprintPatch, TagPatch, WorkItemListInput, WorkItemPatch,
 };
 use planner_business_contracts::error::{Code, FieldCode};
 use planner_business_contracts::services::access::IAccessService as _;
@@ -1363,6 +1364,258 @@ async fn fr_kbn_board_configuration_refusals_and_rights() {
     assert!(v.can_move);
 }
 
+/// The tag ids of the tag columns of `board`, in order.
+fn column_tags(board: &planner_business_contracts::dto::BoardSummary) -> Vec<u16> {
+    board
+        .columns
+        .iter()
+        .filter_map(|c| c.kind.tag_id().map(planner_domain::ids::TagId::get))
+        .collect()
+}
+
+/// FR-KBN-068: a change that states another name, other tags or another order than the board has
+/// is `KBN_BOARD_CHANGED` and changes nothing; a WIP limit is no change of the board; without
+/// `base` there is no check (FR-KBN-071).
+#[tokio::test]
+async fn fr_kbn_068_a_stale_configuration_is_refused() {
+    let p = Proj::new().await;
+    let unit = p.w.boards_unit();
+    let (a, b, c) = (
+        p.tag("a", None).await,
+        p.tag("b", None).await,
+        p.tag("c", None).await,
+    );
+    let board = p.board("Main", vec![a, b]).await;
+    let id = board.id.get();
+    let patch = |name: &str, tags: Vec<u16>| BoardPatch {
+        name: Some("Saved".into()),
+        tags: Some(vec![c]),
+        base: Some(BoardBase {
+            name: name.to_owned(),
+            tags,
+        }),
+    };
+    let start = p.log().await.len();
+    for stale in [
+        patch("main", vec![a, b]),
+        patch("Main", vec![b, a]),
+        patch("Main", vec![a]),
+        patch("Main", vec![a, b, c]),
+        patch("Main", vec![]),
+        patch("", vec![]),
+    ] {
+        assert_rule(
+            unit.update_board(&p.owner_c(), p.name, id, &stale).await,
+            Code::KbnBoardChanged,
+            "FR-KBN-068",
+        );
+    }
+    let now = unit
+        .board_summary(&p.owner_c(), p.name, id)
+        .await
+        .expect("read");
+    assert_eq!(now, board);
+    assert_eq!(p.log().await.len(), start);
+    // The right is checked first.
+    assert_code(
+        unit.update_board(&p.member_c(), p.name, id, &patch("x", vec![]))
+            .await,
+        Code::Forbidden,
+    );
+    let column = col(
+        &board,
+        BoardColumnKind::Tag(planner_domain::ids::TagId::new(a)),
+    );
+    unit.set_wip_limit(
+        &p.owner_c(),
+        p.name,
+        id,
+        column.get(),
+        &ColumnPatch {
+            wip_limit: Some(Some("3".to_owned())),
+        },
+    )
+    .await
+    .expect("limit");
+    let saved = unit
+        .update_board(&p.owner_c(), p.name, id, &patch("Main", vec![a, b]))
+        .await
+        .expect("current");
+    assert_eq!(
+        (saved.name.as_str(), column_tags(&saved)),
+        ("Saved", vec![c])
+    );
+    let unchecked = BoardPatch {
+        tags: Some(vec![a]),
+        ..BoardPatch::default()
+    };
+    let saved = unit
+        .update_board(&p.owner_c(), p.name, id, &unchecked)
+        .await
+        .expect("no base");
+    assert_eq!(column_tags(&saved), vec![a]);
+}
+
+/// FR-KBN-068: a browser rewrites the line breaks of the name it submits, which is no change;
+/// a board without tag columns has an empty list.
+#[tokio::test]
+async fn fr_kbn_068_line_breaks_of_the_name_are_no_change() {
+    let p = Proj::new().await;
+    let board = p.board("Two\nlines", vec![]).await;
+    let patch = BoardPatch {
+        name: Some("One".into()),
+        tags: Some(vec![]),
+        base: Some(BoardBase {
+            name: "Two\r\nlines".into(),
+            tags: vec![],
+        }),
+    };
+    let saved =
+        p.w.boards_unit()
+            .update_board(&p.owner_c(), p.name, board.id.get(), &patch)
+            .await
+            .expect("unchanged");
+    assert_eq!(saved.name.as_str(), "One");
+}
+
+/// FR-KBN-070, FR-KBN-047…049: each change touches its own column only; one `modify` `board`
+/// entry each, none when nothing changes; the refusals and the rights.
+#[tokio::test]
+async fn fr_kbn_070_one_column_changes_at_a_time() {
+    let p = Proj::new().await;
+    let unit = p.w.boards_unit();
+    let owner = p.owner_c();
+    let (a, b, c) = (
+        p.tag("a", None).await,
+        p.tag("b", None).await,
+        p.tag("c", None).await,
+    );
+    let board = p.board("Main", vec![a, b]).await;
+    let id = board.id.get();
+    let read = async || {
+        unit.board_summary(&owner, p.name, id)
+            .await
+            .expect("read board")
+    };
+    let of = |board: &planner_business_contracts::dto::BoardSummary, tag: u16| {
+        col(
+            board,
+            BoardColumnKind::Tag(planner_domain::ids::TagId::new(tag)),
+        )
+        .get()
+    };
+    let (col_a, col_b) = (of(&board, a), of(&board, b));
+    let add = |tag| NewColumnInput { tag };
+    let place = |anchor: u16, place: &str| ColumnPlaceInput {
+        anchor: Some(anchor),
+        place: Some(place.to_owned()),
+    };
+    let start = p.log().await.len();
+
+    unit.add_column(&owner, p.name, id, &add(Some(c)))
+        .await
+        .expect("add");
+    let now = read().await;
+    assert_eq!(column_tags(&now), vec![a, b, c]);
+    assert_eq!((of(&now, a), of(&now, b)), (col_a, col_b));
+    unit.place_column(&owner, p.name, id, of(&now, c), &place(col_a, "before"))
+        .await
+        .expect("before");
+    assert_eq!(column_tags(&read().await), vec![c, a, b]);
+    // A neighbour that is gone: last.
+    unit.place_column(&owner, p.name, id, col_a, &place(9_999, "before"))
+        .await
+        .expect("last");
+    assert_eq!(column_tags(&read().await), vec![c, b, a]);
+    unit.remove_column(&owner, p.name, id, col_b)
+        .await
+        .expect("remove");
+    assert_eq!(column_tags(&read().await), vec![c, a]);
+    let entry = (
+        AuditAction::Modify,
+        ProjectAuditEntity::Board,
+        u32::from(id),
+    );
+    assert_eq!(
+        Proj::entries_since(&p.log().await, start),
+        vec![entry; 4],
+        "one entry per change"
+    );
+
+    // From here on nothing changes and nothing is recorded.
+    let before = read().await;
+    let recorded = p.log().await.len();
+    unit.place_column(&owner, p.name, id, col_a, &place(col_a, "before"))
+        .await
+        .expect("beside itself");
+    unit.place_column(&owner, p.name, id, col_a, &place(of(&before, c), "after"))
+        .await
+        .expect("already there");
+    for gone in [
+        unit.remove_column(&owner, p.name, id, col_b).await,
+        unit.place_column(&owner, p.name, id, col_b, &place(col_a, "after"))
+            .await,
+    ] {
+        let error = assert_code(gone, Code::NotFound);
+        assert_eq!(error.requirement(), Some("FR-KBN-070"));
+        assert_eq!(error.detail(), "The column is no longer on the board.");
+    }
+    for kind in [BoardColumnKind::Open, BoardColumnKind::Closed] {
+        let fixed = col(&before, kind).get();
+        for refused in [
+            unit.remove_column(&owner, p.name, id, fixed).await,
+            unit.place_column(&owner, p.name, id, fixed, &place(col_a, "after"))
+                .await,
+        ] {
+            let error = assert_code(refused, Code::ValidationFailed);
+            assert_eq!(error.errors()[0].requirement, "FR-KBN-002");
+        }
+    }
+    assert_rule(
+        unit.add_column(&owner, p.name, id, &add(Some(a))).await,
+        Code::KbnDuplicateColumn,
+        "FR-KBN-020",
+    );
+    assert_code(
+        unit.add_column(&owner, p.name, id, &add(Some(999))).await,
+        Code::ReferenceNotFound,
+    );
+    let missing = assert_code(
+        unit.add_column(&owner, p.name, id, &add(None)).await,
+        Code::ValidationFailed,
+    );
+    assert_eq!(
+        (&*missing.errors()[0].field, missing.errors()[0].requirement),
+        ("tags", "FR-KBN-048")
+    );
+    for (input, fields) in [
+        (ColumnPlaceInput::default(), vec!["anchor", "place"]),
+        (place(col_a, "beside"), vec!["place"]),
+    ] {
+        let error = assert_code(
+            unit.place_column(&owner, p.name, id, col_a, &input).await,
+            Code::ValidationFailed,
+        );
+        let got: Vec<&str> = error.errors().iter().map(|e| &*e.field).collect();
+        assert_eq!(got, fields);
+    }
+    let member = p.member_c();
+    for refused in [
+        unit.add_column(&member, p.name, id, &add(Some(b))).await,
+        unit.remove_column(&member, p.name, id, col_a).await,
+        unit.place_column(&member, p.name, id, col_a, &place(col_a, "after"))
+            .await,
+    ] {
+        assert_role_refusal(refused, Some(Role::Member), Role::Owner);
+    }
+    assert_code(
+        unit.add_column(&owner, p.name, 99, &add(Some(b))).await,
+        Code::NotFound,
+    );
+    assert_eq!(read().await, before);
+    assert_eq!(p.log().await.len(), recorded);
+}
+
 /// The board as the board list gives it, for any reader (business-outputs.md Board read).
 #[tokio::test]
 async fn fr_kbn_027_board_summary_is_the_item_of_the_board_list() {
@@ -1498,6 +1751,7 @@ async fn fr_kbn_021_entering_cards_at_the_bottom_and_board_entries() {
                 &BoardPatch {
                     name: Some("Main 2".into()),
                     tags: Some(vec![t2, t1]),
+                    base: None,
                 },
             )
             .await
@@ -1591,15 +1845,34 @@ async fn uc_kbn_001_card_move_changes_tags_closes_and_reopens() {
     assert_eq!(e.errors().len(), 1);
     assert_eq!(e.errors()[0].requirement, "FR-KBN-031");
     assert_eq!(e.errors()[0].work_items, Some(vec![a]));
-    assert_code(
-        unit.move_card(
-            &p.member_c(),
-            p.name,
-            bid,
-            &mv(open, BoardColumnId::new(999)),
-        )
-        .await,
-        Code::NotFound,
+    // A column that is not on the board is told from a missing Work Item and a missing board by
+    // the requirement (web-api.md Card move).
+    let gone = BoardColumnId::new(999);
+    for input in [mv(open, gone), mv(gone, open)] {
+        let refused = unit.move_card(&p.member_c(), p.name, bid, &input).await;
+        let error = assert_code(refused, Code::NotFound);
+        assert_eq!(error.requirement(), Some("UC-KBN-001"));
+    }
+    let input = CardMoveInput {
+        wiid: Some(999_999),
+        ..mv(open, closed)
+    };
+    let refused = unit.move_card(&p.member_c(), p.name, bid, &input).await;
+    assert_eq!(assert_code(refused, Code::NotFound).requirement(), None);
+    let refused = unit
+        .move_card(&p.member_c(), p.name, 999, &mv(open, closed))
+        .await;
+    assert_eq!(assert_code(refused, Code::NotFound).requirement(), None);
+    let order = ColumnOrderInput {
+        wiids: vec![a],
+        ..ColumnOrderInput::default()
+    };
+    let refused = unit
+        .reorder_column(&p.member_c(), p.name, bid, gone.get(), &order)
+        .await;
+    assert_eq!(
+        assert_code(refused, Code::NotFound).requirement(),
+        Some("FR-KBN-025")
     );
     let story = p.wi("userstory", "S").await;
     let child = p.wi_with("task", "child", |i| i.parent = Some(story)).await;
@@ -3230,7 +3503,7 @@ async fn fr_acc_024_role_refusals_name_the_role_and_the_least_role() {
                 board.id.get(),
                 &BoardPatch {
                     name: Some("Renamed".into()),
-                    tags: None,
+                    ..BoardPatch::default()
                 },
             )
             .await,

@@ -189,16 +189,20 @@
   border-start-end-radius: inherit;
 }
 
-.board[data-columns-url] > .board-column[data-tag-id] > .board-column-header {
+.board-column[data-place-url] > .board-column-header {
   cursor: grab;
 }
 
+/* Above the card titles (0.875rem, bold too) in the hierarchy by size: Tabler's h3 size, 1rem. */
 .board-column-title {
   flex: 1 1 auto;
   min-width: 0;
   margin: 0;
   overflow: hidden;
-  font-size: var(--tblr-font-size-h4, 0.875rem);
+  font-size: var(--tblr-font-size-h3);
+  font-weight: var(--tblr-font-weight-bold);
+  line-height: var(--tblr-line-height-h3);
+  color: var(--tblr-body-color);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -282,7 +286,7 @@
   margin: 0;
   padding-inline-end: 1.75rem;
   font-size: 0.875rem;
-  font-weight: var(--tblr-font-weight-medium);
+  font-weight: var(--tblr-font-weight-bold);
   line-height: 1.25rem;
   overflow-wrap: anywhere;
 }
@@ -433,6 +437,38 @@ body.is-drag-cancelled .sortable-fallback {
   z-index: 1050;
   background-color: light-dark(var(--tblr-gray-800), var(--tblr-black));
   opacity: 0.32;
+}
+
+/* The column list of a board form dialog: a row is dragged from anywhere but its Remove button.
+   A tag of up to 102 characters stays in its row. */
+.board-config-columns > li,
+.board-config-columns [data-col-handle] {
+  cursor: grab;
+}
+
+.board-config-columns > li {
+  background-color: var(--tblr-modal-bg);
+  user-select: none;
+}
+
+.board-config-columns > li:hover {
+  background-image: linear-gradient(var(--tblr-bg-surface-tertiary), var(--tblr-bg-surface-tertiary));
+}
+
+.board-config-columns .planner-tag {
+  max-width: 100%;
+}
+
+/* The deletion step of the board dialog, which is full screen on phones for its column list: a
+   question and two buttons, so as high as its content, like the other confirm dialogs. The
+   breakpoint is that of .modal-fullscreen-sm-down. */
+@media (max-width: 575.98px) {
+  .modal-fullscreen-sm-down > .modal-content[data-dialog-step="delete"] {
+    height: auto;
+    margin-inline: var(--tblr-modal-margin);
+    border: var(--tblr-modal-border-width) solid var(--tblr-modal-border-color);
+    border-radius: var(--tblr-modal-border-radius);
+  }
 }
 
 /* Focus mode (FR-KBN-046): the navigation, the project menu ([data-focus-hide] in layout.html)
@@ -745,6 +781,10 @@ body.is-drag-cancelled .sortable-fallback {
 
 .ti-folders {
   mask-image: url("vendor/tabler-icons/icon-folders.svg");
+}
+
+.ti-grip-vertical {
+  mask-image: url("vendor/tabler-icons/icon-grip-vertical.svg");
 }
 
 .ti-history {

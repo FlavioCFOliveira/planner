@@ -888,6 +888,7 @@ async fn fr_kbn_035_039_br_kbn_005_wip_limits() {
             &BoardPatch {
                 name: None,
                 tags: Some(vec![frontend, doing]),
+                base: None,
             },
         )
         .await

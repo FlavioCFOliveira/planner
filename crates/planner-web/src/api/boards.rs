@@ -133,6 +133,9 @@ async fn update_board<S: IServices>(
     let patch = BoardPatch {
         name: body.name,
         tags: body.tags,
+        // The WEB API replaces the columns whatever changed since the caller read them
+        // (FR-KBN-071).
+        base: None,
     };
     let board = api
         .services

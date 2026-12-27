@@ -1432,10 +1432,37 @@ fn write_routes() -> Vec<Write> {
         w(
             Method::PATCH,
             "/projects/demo/boards/1",
-            "name=Delivery&tag=2&tag=1",
-            Fragment("Delivery"),
+            "name=Delivery&tag=2&tag=1&context=board&base=1&base_name=Delivery&base_tag=1&base_tag=2",
+            Redirect("/projects/demo/boards/1"),
             |s, e| {
                 s.boards().update_board.push_err(e);
+            },
+        ),
+        w(
+            Method::POST,
+            "/projects/demo/boards/1/columns",
+            "tag=3",
+            Redirect("/projects/demo/boards/1"),
+            |s, e| {
+                s.boards().add_column.push_err(e);
+            },
+        ),
+        w(
+            Method::DELETE,
+            "/projects/demo/boards/1/columns/2",
+            "",
+            Redirect("/projects/demo/boards/1"),
+            |s, e| {
+                s.boards().remove_column.push_err(e);
+            },
+        ),
+        w(
+            Method::PUT,
+            "/projects/demo/boards/1/columns/2/place",
+            "anchor=3&place=after",
+            NoContent,
+            |s, e| {
+                s.boards().place_column.push_err(e);
             },
         ),
         w(
@@ -1789,6 +1816,18 @@ const FIELD_BOUND: &[(Code, Method, &str, &str)] = &[
         Code::KbnDuplicateColumn,
         Method::PATCH,
         "/projects/demo/boards/1",
+        "tags",
+    ),
+    (
+        Code::KbnDuplicateColumn,
+        Method::POST,
+        "/projects/demo/boards/1/columns",
+        "tags",
+    ),
+    (
+        Code::KbnTooManyColumns,
+        Method::POST,
+        "/projects/demo/boards/1/columns",
         "tags",
     ),
     (
@@ -2966,6 +3005,24 @@ async fn website_form_numbers_that_do_not_parse_are_field_errors() {
             "/projects/demo/boards/1",
             "name=B&tag=x",
             vec![malformed("tags", "FR-KBN-003")],
+        ),
+        (
+            Method::PATCH,
+            "/projects/demo/boards/1",
+            "name=B&tag=1&base=1&base_name=B&base_tag=x",
+            vec![malformed("tags", "FR-KBN-068")],
+        ),
+        (
+            Method::POST,
+            "/projects/demo/boards/1/columns",
+            "tag=x",
+            vec![malformed("tags", "FR-KBN-048")],
+        ),
+        (
+            Method::PUT,
+            "/projects/demo/boards/1/columns/2/place",
+            "anchor=x&place=after",
+            vec![malformed("anchor", "FR-KBN-070")],
         ),
         (
             Method::POST,
@@ -4942,6 +4999,14 @@ async fn fr_kbn_044_the_drawer_panel_and_its_card_updates() {
         .await;
     assert_eq!(response.status, StatusCode::OK, "{}", response.text());
     assert!(response.text().contains(oob), "{}", response.text());
+    // One body for the cards of every column, so it shows every tag (FR-KBN-040).
+    let body = &response.text()[response.text().find(oob).expect("the card body")..];
+    for link in [
+        r#"class="text-reset" data-card-tag="1"><"#,
+        r#"class="text-reset" data-card-tag="2"><"#,
+    ] {
+        assert!(body.contains(link), "{link}: {body}");
+    }
     let read = app.services.boards().get_board.calls();
     assert_eq!(read[0].2, 1);
     assert_eq!(
@@ -5052,11 +5117,9 @@ async fn fr_kbn_042_create_from_a_column() {
 
 /// FR-KBN-036, FR-KBN-037 (W22; web-api.md WEBSITE routes): the WIP limit form passes the
 /// value as given, empty clearing it, and answers the column header, read under the filter of
-/// the board shown; `Move to start` / `Move to end` pass `wiid` and `place` (FR-KBN-043); the
-/// column drag (`context=board`, no htmx) is 204 and `Create list` / `Remove list` redirect to
-/// the board as shown (FR-KBN-047…049).
+/// the board shown; `Move to start` / `Move to end` pass `wiid` and `place` (FR-KBN-043).
 #[tokio::test]
-async fn fr_kbn_036_043_047_the_column_controls() {
+async fn fr_kbn_036_043_the_column_controls() {
     for (form, want) in [
         ("wip_limit=5&context=board", Some(Some("5".to_owned()))),
         (
@@ -5086,6 +5149,10 @@ async fn fr_kbn_036_043_047_the_column_controls() {
             response.text()
         );
         assert!(response.text().contains(r#"id="col-2-header""#), "{form}");
+        assert!(
+            response.text().contains(r#"id="col-2-title">Bug</h2>"#),
+            "{form}: the capitalised name of the tag (FR-KBN-065)"
+        );
         assert_eq!(
             app.services.boards().set_wip_limit.calls()[0].4.wip_limit,
             want,
@@ -5114,38 +5181,85 @@ async fn fr_kbn_036_043_047_the_column_controls() {
         assert_eq!((call.wiid, call.place.as_deref()), (wiid, place), "{form}");
         assert_eq!(call.wiids, Vec::<u32>::new());
     }
-    // The column drag of `planner.js`: no htmx, 204.
+}
+
+/// FR-KBN-066, FR-KBN-068 (web-api.md WEBSITE routes): `Save` of the configuration form passes
+/// the new configuration and, with `base=1`, the one the form was opened with, a board without
+/// tag columns included; it answers 200 with `HX-Redirect` to the board as shown. A stale form
+/// is the 409 error fragment asking to reload.
+#[tokio::test]
+async fn fr_kbn_068_the_configuration_form_states_its_base() {
+    use planner_business_contracts::dto::BoardBase;
+    let base = |name: &str, tags: &[u16]| {
+        Some(BoardBase {
+            name: name.to_owned(),
+            tags: tags.to_vec(),
+        })
+    };
+    let save = |form: &str| {
+        Req::new(Method::PATCH, "/projects/demo/boards/1")
+            .web_write()
+            .header(
+                "hx-current-url",
+                &format!("{ORIGIN}/projects/demo/boards/1?sprint=3"),
+            )
+            .form(form)
+    };
+    for (form, tags, want) in [
+        (
+            "name=B&tag=2&tag=1&context=board&base=1&base_name=A&base_tag=1&base_tag=2",
+            vec![2, 1],
+            base("A", &[1, 2]),
+        ),
+        (
+            "name=B&context=board&base=1&base_name=A",
+            vec![],
+            base("A", &[]),
+        ),
+        ("name=B&tag=1&context=board", vec![1], None),
+    ] {
+        let app = App::scripted();
+        let response = app.send(save(form)).await;
+        assert_eq!(response.status, StatusCode::OK, "{form}");
+        assert_eq!(
+            response.header("hx-redirect"),
+            Some("/projects/demo/boards/1?sprint=3"),
+            "{form}"
+        );
+        let calls = app.services.boards().update_board.calls();
+        let patch = &calls[0].3;
+        assert_eq!(patch.name.as_deref(), Some("B"), "{form}");
+        assert_eq!(patch.tags, Some(tags), "{form}");
+        assert_eq!(patch.base, want, "{form}");
+    }
     let app = App::scripted();
+    app.services
+        .boards()
+        .update_board
+        .push_err(error(ErrorKind::Conflict, Code::KbnBoardChanged).with_requirement("FR-KBN-068"));
     let response = app
-        .send(
-            Req::new(Method::PATCH, "/projects/demo/boards/1")
-                .session()
-                .origin()
-                .header("x-csrf-token", CSRF)
-                .form("tag=2&tag=1&context=board"),
-        )
+        .send(save("name=B&context=board&base=1&base_name=A"))
         .await;
-    assert_eq!(
-        response.status,
-        StatusCode::NO_CONTENT,
-        "{}",
-        response.text()
-    );
-    assert_eq!(
-        app.services.boards().update_board.calls()[0].3.tags,
-        Some(vec![2, 1])
-    );
-    // `Create list` from htmx: back to the board as shown.
+    assert_html(&response, StatusCode::CONFLICT, "stale");
+    assert_eq!(response.header("hx-retarget"), Some("#errors"));
+    let text = response.text();
+    assert!(text.contains("KBN_BOARD_CHANGED"), "{text}");
+    assert!(text.contains("Reload the page"), "{text}");
+}
+
+/// FR-KBN-047…049, FR-KBN-070 (web-api.md WEBSITE routes): `Create list` and `Remove list` name
+/// their own column and answer 200 with `HX-Redirect` to the board as shown; the drag names the
+/// column and its neighbour and answers 204, with and without `HX-Request`.
+#[tokio::test]
+async fn fr_kbn_070_each_column_write_names_its_own_column() {
+    let shown = format!("{ORIGIN}/projects/demo/boards/1?sprint=3");
     let app = App::scripted();
     let response = app
         .send(
-            Req::new(Method::PATCH, "/projects/demo/boards/1")
+            Req::new(Method::POST, "/projects/demo/boards/1/columns")
                 .web_write()
-                .header(
-                    "hx-current-url",
-                    &format!("{ORIGIN}/projects/demo/boards/1?sprint=3"),
-                )
-                .form("tag=1&tag=2&tag=3&context=board"),
+                .header("hx-current-url", &shown)
+                .form("tag=3"),
         )
         .await;
     assert_eq!(response.status, StatusCode::OK);
@@ -5153,4 +5267,129 @@ async fn fr_kbn_036_043_047_the_column_controls() {
         response.header("hx-redirect"),
         Some("/projects/demo/boards/1?sprint=3")
     );
+    let calls = app.services.boards().add_column.calls();
+    assert_eq!((calls[0].2, calls[0].3.tag), (1, Some(3)));
+    // An empty choice reaches the business layer as absent: its `REQUIRED` on `tags`.
+    for form in ["", "tag="] {
+        let app = App::scripted();
+        app.services
+            .boards()
+            .add_column
+            .push_err(BusinessError::validation(
+                "One or more fields are invalid.",
+                vec![FieldError::new("tags", FieldCode::Required, "FR-KBN-048")],
+            ));
+        let response = app
+            .send(
+                Req::new(Method::POST, "/projects/demo/boards/1/columns")
+                    .web_write()
+                    .form(form),
+            )
+            .await;
+        assert_html(&response, StatusCode::BAD_REQUEST, form);
+        assert_eq!(app.services.boards().add_column.calls()[0].3.tag, None);
+        assert_eq!(
+            field_entries(response.text()),
+            [(
+                "tags".to_owned(),
+                "REQUIRED".to_owned(),
+                "FR-KBN-048".to_owned()
+            )]
+        );
+    }
+
+    let app = App::scripted();
+    let response = app
+        .send(
+            Req::new(Method::DELETE, "/projects/demo/boards/1/columns/2")
+                .web_write()
+                .header("x-csrf-token", CSRF)
+                .header("hx-current-url", &shown),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::OK);
+    assert_eq!(
+        response.header("hx-redirect"),
+        Some("/projects/demo/boards/1?sprint=3")
+    );
+    let calls = app.services.boards().remove_column.calls();
+    assert_eq!((calls[0].2, calls[0].3), (1, 2));
+
+    for htmx in [false, true] {
+        let app = App::scripted();
+        let mut request = Req::new(Method::PUT, "/projects/demo/boards/1/columns/2/place")
+            .session()
+            .origin()
+            .header("x-csrf-token", CSRF)
+            .form("anchor=3&place=before");
+        if htmx {
+            request = request.htmx();
+        }
+        let response = app.send(request).await;
+        assert_eq!(response.status, StatusCode::NO_CONTENT, "htmx {htmx}");
+        let calls = app.services.boards().place_column.calls();
+        let (_, _, board, column, input) = &calls[0];
+        assert_eq!((*board, *column), (1, 2));
+        assert_eq!(
+            (input.anchor, input.place.as_deref()),
+            (Some(3), Some("before"))
+        );
+    }
+}
+
+/// FR-KBN-070, FR-PLT-010: the refusal of a drag or a removal whose column is gone says so.
+#[tokio::test]
+async fn fr_kbn_070_a_missing_column_is_named_in_the_refusal() {
+    let gone = || error(ErrorKind::NotFound, Code::NotFound).with_requirement("FR-KBN-070");
+    let app = App::scripted();
+    app.services.boards().remove_column.push_err(gone());
+    app.services.boards().place_column.push_err(gone());
+    for request in [
+        Req::new(Method::DELETE, "/projects/demo/boards/1/columns/9"),
+        Req::new(Method::PUT, "/projects/demo/boards/1/columns/9/place")
+            .form("anchor=3&place=before"),
+    ] {
+        let response = app
+            .send(request.web_write().header("x-csrf-token", CSRF))
+            .await;
+        assert_html(&response, StatusCode::NOT_FOUND, "gone");
+        assert!(!response.is_page());
+        assert!(
+            response.text().contains("no longer on the board"),
+            "{}",
+            response.text()
+        );
+    }
+}
+
+/// The card move and the card order answer 204 with `HX-Request` and without it, so
+/// `planner.js` may send the header to get the error fragment of a refusal.
+#[tokio::test]
+async fn card_writes_answer_204_with_and_without_htmx() {
+    for (method, path, form) in [
+        (
+            Method::POST,
+            "/projects/demo/boards/1/moves",
+            "wiid=10&from=1&to=2",
+        ),
+        (
+            Method::PUT,
+            "/projects/demo/boards/1/columns/1/order",
+            "wiid=11&wiid=10",
+        ),
+    ] {
+        for htmx in [false, true] {
+            let app = App::scripted();
+            let mut request = Req::new(method.clone(), path)
+                .session()
+                .origin()
+                .header("x-csrf-token", CSRF)
+                .form(form);
+            if htmx {
+                request = request.htmx();
+            }
+            let response = app.send(request).await;
+            assert_eq!(response.status, StatusCode::NO_CONTENT, "{path} {htmx}");
+        }
+    }
 }

@@ -4,7 +4,7 @@ expression: "html::normalise(&out)"
 ---
 <header class="board-column-header" id="col-2-header">
 <button type="button" class="btn btn-action" data-column-collapse aria-expanded="true" aria-controls="col-2-cards" aria-label="Collapse list" data-label-on="Expand list" data-label-off="Collapse list"><span class="icon ti ti-chevron-down" aria-hidden="true"></span></button>
-<h2 class="board-column-title" id="col-2-title"><span class="badge badge-pill planner-tag" style="background-color:#D63A2F;border-color:#D63A2F;color:#ffffff">bug</span></h2>
+<h2 class="board-column-title" id="col-2-title">Bug</h2>
 <span class="board-column-count text-danger" data-column-count data-count="120" data-wip-limit="1"><span data-count-value>120/1</span><span class="visually-hidden" data-wip-exceeded>WIP limit exceeded</span></span>
 <div class="board-column-actions"><button type="button" class="btn btn-action" aria-label="New Work Item in bug" hx-get="/projects/demo/boards/1/columns/2/new" hx-target="#col-2-new" hx-swap="innerHTML"><span class="icon ti ti-plus" aria-hidden="true"></span></button></div>
 </header>

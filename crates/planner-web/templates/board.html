@@ -35,20 +35,21 @@
 {% include "fragments/filter_bar.html" %}
 <div class="btn-list">
 {%- if project.can_manage_settings %}
-<button type="button" class="btn" hx-get="/projects/{{ project.name.as_str() }}/boards/{{ board_id }}/edit" hx-target="#board-config-slot" hx-swap="innerHTML">{% call m::icon("settings", "") %}{% endcall %}Configure</button>
+<button type="button" class="btn" data-board-configure hx-get="/projects/{{ project.name.as_str() }}/boards/{{ board_id }}/edit" hx-target="#board-config-slot" hx-swap="innerHTML">{% call m::icon("settings", "") %}{% endcall %}Configure</button>
 <button type="button" class="btn" hx-get="/projects/{{ project.name.as_str() }}/boards/{{ board_id }}/columns/new" hx-target="#board-config-slot" hx-swap="innerHTML">{% call m::icon("plus", "") %}{% endcall %}Create list</button>
 {%- endif %}
 <button type="button" class="btn btn-icon" data-board-focus aria-pressed="false" aria-label="Focus mode">{% call m::icon("maximize", "") %}{% endcall %}</button>
 </div>
 </div>
 {%- if project.can_manage_settings %}
-<div id="board-config-slot" data-form-slot></div>
+<div id="board-config-slot" data-dialog-slot></div>
 {%- endif %}
-<div class="board d-flex gap-2 overflow-x-auto" data-project="{{ project.name.as_str() }}" data-board-id="{{ board_id }}"{% if project.can_manage_settings +%} data-columns-url="/projects/{{ project.name.as_str() }}/boards/{{ board_id }}"{% endif %}>
+<div class="board d-flex gap-2 overflow-x-auto" data-project="{{ project.name.as_str() }}" data-board-id="{{ board_id }}">
 {%- for column in board.columns %}
 {%- let column_id = column.id.get() %}
+{%- let column_tag = crate::templates::boards::ColumnTag::of(column) %}
 {%- if let Some(t) = column.tag %}
-<section class="board-column bg-surface-tertiary rounded-3{% if column.wip_exceeded +%} is-wip-exceeded{% endif %}" data-column-id="{{ column_id }}" aria-labelledby="col-{{ column_id }}-title" data-tag-id="{{ t.id.get() }}" style="border-top:4px solid {{+ crate::templates::tags::tag_colors(t.color).bg }}">
+<section class="board-column bg-surface-tertiary rounded-3{% if column.wip_exceeded +%} is-wip-exceeded{% endif %}" data-column-id="{{ column_id }}" aria-labelledby="col-{{ column_id }}-title" data-tag-id="{{ t.id.get() }}"{% if project.can_manage_settings +%} data-place-url="/projects/{{ project.name.as_str() }}/boards/{{ board_id }}/columns/{{ column_id }}/place"{% endif +%} style="border-top:4px solid {{+ crate::templates::tags::tag_colors(t.color).bg }}">
 {%- else %}
 <section class="board-column bg-surface-tertiary rounded-3" data-column-id="{{ column_id }}" aria-labelledby="col-{{ column_id }}-title">
 {%- endif %}
@@ -56,6 +57,11 @@
 {%- if project.can_manage_settings %}
 {%- if let Some(t) = column.tag %}
 {% include "fragments/column_dialogs.html" %}
+{%- endif %}
+{%- endif %}
+{%- if board.can_move %}
+{%- if let Some(t) = column.tag %}
+<template data-tag-link>{% call m::card_tag(t, crate::templates::boards::tag_link(project.name, board_id, board.filter, t), false) %}{% endcall %}</template>
 {%- endif %}
 {%- endif %}
 <div class="board-new-slot" id="col-{{ column_id }}-new" data-form-slot></div>

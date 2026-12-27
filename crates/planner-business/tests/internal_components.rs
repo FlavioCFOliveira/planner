@@ -914,6 +914,15 @@ fn entity_refusal_maps_each_rule_to_its_code_and_requirement() {
         entity_refusal(EntityError::BoardColumnNotOnBoard(BoardColumnId::new(3))).code(),
         Code::NotFound
     );
+    let e = entity_refusal(EntityError::BoardFixedColumn(BoardColumnId::new(1)));
+    assert_eq!(
+        (
+            &*e.errors()[0].field,
+            e.errors()[0].code,
+            e.errors()[0].requirement
+        ),
+        ("column", FieldCode::NotSettable, "FR-KBN-002")
+    );
     // Variants only system code paths raise are defects.
     assert_eq!(
         entity_refusal(EntityError::TokenExpiryOutOfRange).code(),

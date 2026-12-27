@@ -144,6 +144,7 @@ impl World {
         let patch = BoardPatch {
             name: None,
             tags: Some(tags.to_vec()),
+            base: None,
         };
         self.server
             .services()
@@ -219,6 +220,7 @@ async fn board_update_vs_close() {
         let patch = BoardPatch {
             name: None,
             tags: Some(columns),
+            base: None,
         };
         let (a, b) = race(
             i,

@@ -149,6 +149,9 @@ pub fn entity_refusal(error: EntityError) -> BusinessError {
         EntityError::BoardColumnNotOnBoard(_) => {
             return not_found("The column is not on the board.");
         }
+        EntityError::BoardFixedColumn(_) => {
+            return invalid_field("column", FieldCode::NotSettable, "FR-KBN-002");
+        }
         EntityError::BoardWipLimitNotSettable(_) => {
             return invalid_field("wip_limit", FieldCode::NotSettable, "FR-KBN-036");
         }

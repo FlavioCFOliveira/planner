@@ -3,8 +3,8 @@
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
     BoardCardView, BoardPatch, BoardReadInput, BoardSummary, BoardSwitcher, BoardView,
-    CardMoveInput, CardPageInput, ColumnOrderInput, ColumnPatch, FilterInput, NewBoardInput,
-    PageInput, RememberedBoard, ResultPage, WorkItemDetail,
+    CardMoveInput, CardPageInput, ColumnOrderInput, ColumnPatch, ColumnPlaceInput, FilterInput,
+    NewBoardInput, NewColumnInput, PageInput, RememberedBoard, ResultPage, WorkItemDetail,
 };
 use planner_business_contracts::error::BusinessError;
 use planner_business_contracts::services::boards::IBoardService;
@@ -53,6 +53,25 @@ fake_service! {
             id: u16 => u16,
             patch: &BoardPatch => BoardPatch,
         ) -> BoardSummary;
+        fn add_column(
+            caller: &Caller => Caller,
+            project: &str => String,
+            id: u16 => u16,
+            input: &NewColumnInput => NewColumnInput,
+        ) -> ();
+        fn remove_column(
+            caller: &Caller => Caller,
+            project: &str => String,
+            id: u16 => u16,
+            column_id: u16 => u16,
+        ) -> ();
+        fn place_column(
+            caller: &Caller => Caller,
+            project: &str => String,
+            id: u16 => u16,
+            column_id: u16 => u16,
+            input: &ColumnPlaceInput => ColumnPlaceInput,
+        ) -> ();
         fn delete_board(caller: &Caller => Caller, project: &str => String, id: u16 => u16) -> ();
         fn move_card(
             caller: &Caller => Caller,

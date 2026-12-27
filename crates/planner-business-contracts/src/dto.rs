@@ -1538,7 +1538,7 @@ pub struct NewBoardInput {
 }
 
 /// `PATCH /projects/{p}/boards/{id}` (`name`, ordered column tags) (FR-KBN-003, FR-KBN-016,
-/// FR-KBN-022, FR-KBN-023).
+/// FR-KBN-022, FR-KBN-023, FR-KBN-068).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BoardPatch {
     /// The name (FR-KBN-022).
@@ -1546,6 +1546,38 @@ pub struct BoardPatch {
     /// The tag ids of the intermediate columns, in the new column order (FR-KBN-003,
     /// FR-KBN-020, FR-KBN-023, FR-KBN-024).
     pub tags: Option<Vec<u16>>,
+    /// The board as the WEBSITE's configuration form was opened with it: the change is refused
+    /// with `KBN_BOARD_CHANGED` when the board differs (FR-KBN-068). `None`, always so from the
+    /// WEB API: no check (FR-KBN-071).
+    pub base: Option<BoardBase>,
+}
+
+/// The configuration of a board that a change starts from (FR-KBN-068).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BoardBase {
+    /// The name.
+    pub name: String,
+    /// The tag ids of the tag columns, in column order.
+    pub tags: Vec<u16>,
+}
+
+/// `POST /projects/{p}/boards/{id}/columns` (`tag`; WEBSITE): the tag column that `Create list`
+/// adds (FR-KBN-048, FR-KBN-070).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NewColumnInput {
+    /// The tag id; absent is refused with `REQUIRED` on `tags`.
+    pub tag: Option<u16>,
+}
+
+/// `PUT /projects/{p}/boards/{id}/columns/{column_id}/place` (`anchor`, `place`; WEBSITE): the
+/// new place of a tag column (FR-KBN-047, FR-KBN-070). Both members are required.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ColumnPlaceInput {
+    /// The neighbour, by column id; one that is no tag column of the board sends the column
+    /// after the last one.
+    pub anchor: Option<u16>,
+    /// `before` or `after` the `anchor`.
+    pub place: Option<String>,
 }
 
 /// `POST /projects/{p}/boards/{id}/moves` (`wiid`, `to` column id; optional `from` column id,

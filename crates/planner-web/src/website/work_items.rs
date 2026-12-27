@@ -62,7 +62,7 @@ use super::render::{
 };
 use crate::filter::{self, WEB_LIST_KEYS};
 use crate::http::p4_origin::PublicOrigin;
-use crate::templates::boards::CardBody;
+use crate::templates::boards::{CardBody, ColumnTag};
 use crate::templates::comments::{CommentEdit, CommentForm, CommentFragment, Comments, CommentsAt};
 use crate::templates::pagination::{self, ListAddress, page_count};
 use crate::templates::work_items::{
@@ -478,6 +478,7 @@ impl Drawer {
                 project: &project,
                 board_id: board,
                 body_column: None,
+                column_tag: ColumnTag::default(),
                 card,
                 filter: &applied,
                 oob: true,
