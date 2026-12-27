@@ -1,7 +1,7 @@
 ---
 title: Command-line interface
 status: draft
-last-reviewed: 2026-12-10
+last-reviewed: 2026-12-27
 related: [cli-authentication.md, project-views.md, kanban-boards.md, overview.md, multi-project.md, tags.md, users-and-identity.md, actors-and-roles.md, closing-rules.md, sprints.md, work-items.md]
 ---
 
@@ -25,6 +25,7 @@ AI agents (primary), operating on behalf of the user who logged the CLI in (UC-A
 - FR-CLI-006: The CLI SHALL NOT offer: listing tokens, or revoking any token other than its own current token (the CLI obtains its tokens only through the browser login of `planner auth login` and `planner auth setup-token`, FR-AUTH-030, FR-AUTH-058, and revokes its current token by `planner auth logout`, FR-AUTH-042); entering a token or a credential by hand, except a setup token supplied through the environment variable of FR-AUTH-061 (FR-AUTH-045); creating or deleting projects; deactivating or reactivating users; granting or removing platform administrator status; editing user profiles; reading the central audit log; the administrator user search outside any project (FR-ACC-021); the Overview page and its Work Item tree (FR-VIEW-019); the remembered project, the current project, the project switcher and the WEBSITE home (FR-PRJ-023); the board switcher and the remembered board (FR-KBN-053 to FR-KBN-064), and the presentation of a board on the WEBSITE that changes nothing on the server: the drawer, collapsed columns, focus mode, loading further cards on scroll, cancelling a drag and keyboard operation (FR-KBN-044 to FR-KBN-046, FR-KBN-050 to FR-KBN-052). The user search for project membership (FR-ACC-019) is a project-membership operation, not user management, and is not excluded.
 - FR-CLI-008: WHEN the CLI lists projects, it SHALL list them in the order of the project list, by project name, ascending (FR-PRJ-011).
 - FR-CLI-007: The CLI SHALL run on Linux. Support for macOS and Windows is future scope: it is not required now, and it is not withdrawn. Validating the CLI on macOS and Windows now was considered and rejected by the user on 2026-12-04.
+- FR-CLI-022: Every CLI command that returns a paged list (FR-PLT-023), including the cards of a board column, SHALL accept a limit and an offset, SHALL give in its JSON output the total number of elements of the list with the elements returned (FR-PLT-024, FR-PLT-025), and SHALL neither accept nor return a cursor. The names of the options and of the members of the output are left to the technical specification. The pagination block and the page control (FR-PLT-027 to FR-PLT-032) are WEBSITE-only. Decided by the user on 2026-12-27 (OQ-153).
 
 ### Machine-readable command description
 
@@ -85,10 +86,11 @@ In this section, a command group is the first word after `planner` (for example 
 - Given the CLI, when an AI agent runs `planner wi create` without a required argument, then the usage failure names `planner wi create --help`; when it runs `planner wi nosuchverb`, then the usage failure names `planner wi --help` and lists the subcommands of `wi` (NFR-USE-003).
 - Given a command that takes the user `id` as its positional argument `<user>` (for example `planner user show <user>`), when an AI agent runs it with `--user 35`, then the usage failure states that `<user>` is positional, shows the correct form `planner user show 35`, and does not suggest `-- --user` (NFR-USE-003).
 - Given a server whose certificate is issued by a private certificate authority that the CLI does not trust, when an AI agent runs any command that calls the WEB API, then the command fails, the failure states that the server certificate could not be verified, names `planner --help`, and states no HTTP status (FR-CLI-021).
+- Given a project with 120 Work Items, when an AI agent lists them with limit 50 and offset 100, then the output holds the last 20 and the total 120; with offset 200, then the command succeeds and the output holds no Work Item and the total 120 (FR-CLI-022, FR-PLT-025).
 
 ## Dependencies
 
-Tag uniqueness: [tags.md](tags.md) (BR-TAG-002). Refusals that identify their rule and carry the data named: [overview.md](overview.md) (FR-PLT-010). Not-found refusal of a membership operation for an unknown user `id`: [actors-and-roles.md](actors-and-roles.md) (FR-ACC-023). User designation and the exception for the `email`: [users-and-identity.md](users-and-identity.md) (FR-IDN-025, FR-IDN-026). Membership operations, the user search and the member list: [actors-and-roles.md](actors-and-roles.md) (FR-ACC-009, FR-ACC-019, FR-ACC-027). Assigning a Work Item: [work-items.md](work-items.md#assignee) (FR-WI-028 to FR-WI-032). Filter of the Work Item list and Kanban boards: [project-views.md](project-views.md#work-item-filter) (FR-VIEW-035 to FR-VIEW-046). Board switcher, remembered board and board presentation: [kanban-boards.md](kanban-boards.md).
+Tag uniqueness: [tags.md](tags.md) (BR-TAG-002). Refusals that identify their rule and carry the data named: [overview.md](overview.md) (FR-PLT-010). Not-found refusal of a membership operation for an unknown user `id`: [actors-and-roles.md](actors-and-roles.md) (FR-ACC-023). User designation and the exception for the `email`: [users-and-identity.md](users-and-identity.md) (FR-IDN-025, FR-IDN-026). Membership operations, the user search and the member list: [actors-and-roles.md](actors-and-roles.md) (FR-ACC-009, FR-ACC-019, FR-ACC-027). Assigning a Work Item: [work-items.md](work-items.md#assignee) (FR-WI-028 to FR-WI-032). Filter of the Work Item list and Kanban boards: [project-views.md](project-views.md#work-item-filter) (FR-VIEW-035 to FR-VIEW-046). Paged lists: [overview.md](overview.md#paged-lists) (FR-PLT-023 to FR-PLT-026, FR-PLT-033). Board switcher, remembered board and board presentation: [kanban-boards.md](kanban-boards.md).
 
 ## Glossary References
 
