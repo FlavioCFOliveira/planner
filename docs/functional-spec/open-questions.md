@@ -9,7 +9,7 @@ related: [README.md]
 
 ## Overview
 
-Each item is a gap or ambiguity that is not resolved; nothing here is a decision. When the user decides an item, the decision is written into the affected file and the item is removed from this list. Identifiers are never reused: OQ-001 to OQ-091 were all resolved on 2026-11-23 and removed; OQ-092 was resolved on 2026-12-01 and removed; OQ-093, OQ-094 and OQ-095 were resolved on 2026-12-03 and removed; OQ-096 to OQ-113 were resolved on 2026-12-04 and removed (see [Resolved on 2026-12-04](#resolved-on-2026-12-04)); OQ-114 was resolved on 2026-12-07 and removed (see [Resolved on 2026-12-07](#resolved-on-2026-12-07)); OQ-115 was resolved on 2026-12-08 and removed (see [Resolved on 2026-12-08](#resolved-on-2026-12-08)); OQ-116 to OQ-121 were resolved on 2026-12-09 and removed (see [Resolved on 2026-12-09](#resolved-on-2026-12-09)); OQ-122 to OQ-149 were raised and resolved on 2026-12-10 (see [Resolved on 2026-12-10](#resolved-on-2026-12-10)); OQ-150 to OQ-158 were raised and resolved on 2026-12-27 (see [Resolved on 2026-12-27](#resolved-on-2026-12-27)).
+Each item is a gap or ambiguity that is not resolved; nothing here is a decision. When the user decides an item, the decision is written into the affected file and the item is removed from this list. Identifiers are never reused: OQ-001 to OQ-091 were all resolved on 2026-11-23 and removed; OQ-092 was resolved on 2026-12-01 and removed; OQ-093, OQ-094 and OQ-095 were resolved on 2026-12-03 and removed; OQ-096 to OQ-113 were resolved on 2026-12-04 and removed (see [Resolved on 2026-12-04](#resolved-on-2026-12-04)); OQ-114 was resolved on 2026-12-07 and removed (see [Resolved on 2026-12-07](#resolved-on-2026-12-07)); OQ-115 was resolved on 2026-12-08 and removed (see [Resolved on 2026-12-08](#resolved-on-2026-12-08)); OQ-116 to OQ-121 were resolved on 2026-12-09 and removed (see [Resolved on 2026-12-09](#resolved-on-2026-12-09)); OQ-122 to OQ-149 were raised and resolved on 2026-12-10 (see [Resolved on 2026-12-10](#resolved-on-2026-12-10)); OQ-150 to OQ-159 were raised and resolved on 2026-12-27 (see [Resolved on 2026-12-27](#resolved-on-2026-12-27)).
 
 ## Open items
 
@@ -17,7 +17,7 @@ None.
 
 ## Resolved on 2026-12-27
 
-OQ-150 to OQ-153 and OQ-158 were raised and decided by the user on 2026-12-27. OQ-154 to OQ-157 are points that those decisions did not settle; each was settled the same day by the coordinator as a default and was not decided by the user individually.
+OQ-150 to OQ-153 and OQ-158 were raised and decided by the user on 2026-12-27. OQ-154 to OQ-157 and OQ-159 are points that those decisions did not settle; each was settled the same day by the coordinator as a default and was not decided by the user individually.
 
 - OQ-150: where the WEBSITE paginates, it uses the presentation of Tabler's "Numbered" pagination example: previous, page numbers, next, the current page marked, and an ellipsis for skipped pages ([overview.md](overview.md#paged-lists), FR-PLT-028).
 - OQ-151: pagination always appears in a block at the end of the list or of the paged elements, with the page control on the right and, on the left, a summary with the total number of records and of pages ([overview.md](overview.md#paged-lists), FR-PLT-027, FR-PLT-029, FR-PLT-030; [kanban-boards.md](kanban-boards.md), FR-KBN-061, amended as a consequence).
@@ -27,6 +27,7 @@ OQ-150 to OQ-153 and OQ-158 were raised and decided by the user on 2026-12-27. O
 - OQ-155 (coordinator default): a page beyond the last, requested on the WEBSITE, shows the last page ([overview.md](overview.md#paged-lists), FR-PLT-032).
 - OQ-156 (coordinator default): the default and the maximum limit are unchanged and stay in the technical specification ([overview.md](overview.md#paged-lists), FR-PLT-024).
 - OQ-157 (coordinator default): the address of a WEBSITE page that shows a paged list carries the page shown, so that it can be bookmarked, shared and reached with the browser's Back control; on the item page of a Work Item, it carries the page of the children and the page of the comments independently ([overview.md](overview.md#paged-lists), FR-PLT-030; [kanban-boards.md](kanban-boards.md), FR-KBN-061, amended as a consequence). Rejected: an address that always opens the first page.
+- OQ-159 (coordinator default): the comments shown in the drawer of a Kanban board have the pagination block, but choosing a page of them changes neither the address nor the board shown, because the address belongs to the board ([overview.md](overview.md#paged-lists), FR-PLT-030, amended; [kanban-boards.md](kanban-boards.md), FR-KBN-044).
 - OQ-158: the pagination of OQ-150 and OQ-151 is the standard form of pagination in planner and applies generally, to every paged list of the WEBSITE, present and future; the user named the Work Item, Sprint and Release lists and the audit log as examples, not as a closed set. The columns of a Kanban board stay the only exception (OQ-152) ([overview.md](overview.md#paged-lists), FR-PLT-027, amended).
 
 ## Resolved on 2026-12-10
