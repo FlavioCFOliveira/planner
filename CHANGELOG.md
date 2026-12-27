@@ -70,7 +70,7 @@ reported by `planner --version` and `planner-server --version`.
   draft, planner asks before it discards the text (FR-KBN-078).
 - WEBSITE: when the board drawer closes, the cards move to the columns that match the changes made
   in it, and the counts follow, with no need to reload the board. The filter is kept (FR-KBN-079).
-- WEBSITE: the board drawer grows with the window, from 400 to 560 pixels, and fills it on a phone.
+- WEBSITE: the board drawer grows with the window, from 400 to 672 pixels, and fills it on a phone.
   It opens at once and says that it is loading; a load that fails can be tried again in place
   (FR-KBN-080, FR-KBN-081).
 - WEBSITE: the board drawer can be used with the keyboard alone: the focus enters it when it opens,

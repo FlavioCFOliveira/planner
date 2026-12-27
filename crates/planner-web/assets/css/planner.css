@@ -389,9 +389,10 @@ body.is-drag-cancelled .sortable-fallback {
 /* Drawer (FR-KBN-044, FR-KBN-073 to FR-KBN-082): Tabler's offcanvas, whose width follows the
    window (FR-KBN-080). While it is open the whole page narrows by that width, as GitLab narrows
    its board area, so no list, filter control or menu sits under the drawer; the board keeps its
-   own horizontal scrolling. Below 576 px the drawer covers the window. */
+   own horizontal scrolling. Below 576 px the drawer covers the window.
+   The upper limit leaves three whole columns beside it in a window of 1920 px. */
 :root {
-  --wi-panel-width: clamp(400px, 33vw, 560px);
+  --wi-panel-width: clamp(400px, calc(33vw + 120px), 672px);
 }
 
 .wi-panel {
