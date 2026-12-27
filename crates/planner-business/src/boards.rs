@@ -11,7 +11,7 @@ use planner_business_contracts::dto::{
     BoardRef, BoardSummary, BoardSwitcher, BoardView, CardMoveInput, CardPageInput,
     ColumnOrderInput, ColumnPatch, ColumnPlaceInput, FilterInput, FilterMode, FilterView,
     NewBoardInput, NewColumnInput, PageInput, ReleaseOption, RememberedBoard, ResultPage,
-    SprintOption, WorkItemDetail,
+    WorkItemDetail,
 };
 use planner_business_contracts::error::{
     BusinessError, Code, ErrorExtension, ErrorKind, FieldCode, FieldError,
@@ -20,18 +20,18 @@ use planner_business_contracts::services::boards::IBoardService;
 use planner_data::backend::IDataBackend;
 use planner_data::page::{LockMode, PageRequest};
 use planner_data::query::WorkItemQuery;
-use planner_data::repositories::{BoardCardFilter, BoardFilter, ReleaseFilter, SprintFilter};
+use planner_data::repositories::{BoardCardFilter, BoardFilter, ReleaseFilter};
 use planner_data::source::IDataSource;
 use planner_domain::entities::{
     Board, BoardCard, BoardCardKey, BoardColumn, EntityError, MAX_TAG_COLUMNS, NewBoard, Place,
-    Tag, WorkItem, WorkItemTag,
+    Tag, WorkItemTag,
 };
 use planner_domain::enums::{AuditAction, BoardColumnKind, ProjectAuditEntity};
-use planner_domain::ids::{BoardColumnId, BoardId, ReleaseId, SprintId, TagId, UserId, WorkItemId};
+use planner_domain::ids::{BoardColumnId, BoardId, ReleaseId, TagId, UserId, WorkItemId};
 use planner_domain::time::UtcDate;
 use planner_domain::values::{Name200, ProjectName, WipLimit};
 
-use crate::internal::assignee::{self, CardAssignee};
+use crate::internal::assignee::CardAssignee;
 use crate::internal::audit_writer::AuditWriter;
 use crate::internal::calls;
 use crate::internal::changes::{self, WorkItemChanges};
@@ -40,10 +40,11 @@ use crate::internal::filter;
 use crate::internal::input::{DEFAULT_LIMIT, Fields, invalid_field, page_request, project_path};
 use crate::internal::permission::{EffectivePermission, Need};
 use crate::internal::plumbing::project::{
-    board_cards, board_columns, boards, releases, sprints, tags, work_item_tags, work_items,
+    board_cards, board_columns, boards, releases, tags, work_item_tags, work_items,
 };
 use crate::internal::refusal::{conflict, entity_refusal, from_op, internal, not_found};
 use crate::internal::repositories::{ICentralRepositories, IProjectRepositories};
+use crate::internal::rows::{self, RowContext};
 use crate::internal::tx_runner::OpError;
 use crate::internal::unit::{ProjectDeps, check_read_in, check_write, write_audit};
 use crate::work_items::{
@@ -384,12 +385,11 @@ where
     }
 }
 
-/// What a card shows besides its Work Item, for one request: the project's Sprints and
-/// Releases by id and the current UTC date (FR-KBN-040, FR-PLT-005).
+/// What a card shows besides its Work Item, for one request: what a list row shows, and the
+/// project's Releases by id (FR-KBN-040, FR-PLT-005).
 struct CardContext {
-    sprints: BTreeMap<SprintId, SprintOption>,
+    row: RowContext,
     releases: BTreeMap<ReleaseId, ReleaseOption>,
-    today: UtcDate,
 }
 
 impl CardContext {
@@ -405,24 +405,7 @@ impl CardContext {
         B: IDataBackend,
         P: IProjectRepositories<B>,
     {
-        let sprints = sprints::list_all::<B, P::Sprints>(
-            repositories.sprints(),
-            Some(&mut *tx),
-            name,
-            &SprintFilter {},
-        )
-        .await?
-        .into_iter()
-        .map(|s| {
-            (
-                s.id,
-                SprintOption {
-                    id: s.id,
-                    name: s.name().clone(),
-                },
-            )
-        })
-        .collect();
+        let row = RowContext::read::<B, P>(&mut *tx, repositories, name, today).await?;
         let releases = releases::list_all::<B, P::Releases>(
             repositories.releases(),
             Some(&mut *tx),
@@ -441,17 +424,7 @@ impl CardContext {
             )
         })
         .collect();
-        Ok(Self {
-            sprints,
-            releases,
-            today,
-        })
-    }
-
-    /// `overdue`: `planend` earlier than the current UTC date and the Work Item open
-    /// (FR-KBN-040).
-    fn overdue(&self, item: &WorkItem) -> bool {
-        item.closeddt().is_none() && item.planend.is_some_and(|end| end.get() < self.today.get())
+        Ok(Self { row, releases })
     }
 }
 
@@ -485,24 +458,6 @@ where
     )
     .await?;
     let wiids: Vec<WorkItemId> = page.iter().map(|(card, _)| card.wiid()).collect();
-    let mut by_item: BTreeMap<WorkItemId, Vec<Tag>> = BTreeMap::new();
-    for (wiid, tag) in calls::tags_with_rows::<B, P::WorkItemTags>(
-        repositories.work_item_tags(),
-        Some(&mut *tx),
-        name,
-        &wiids,
-    )
-    .await?
-    {
-        by_item.entry(wiid).or_default().push(tag);
-    }
-    let blockers = calls::open_blocker_counts::<B, P::Blockings>(
-        repositories.blockings(),
-        Some(&mut *tx),
-        name,
-        &wiids,
-    )
-    .await?;
     let children = calls::child_progress::<B, P::WorkItems>(
         repositories.work_items(),
         Some(&mut *tx),
@@ -510,29 +465,30 @@ where
         &wiids,
     )
     .await?;
-    let assigned: Vec<UserId> = page
-        .iter()
-        .filter_map(|(_, item)| item.assignee())
-        .collect();
-    assignee::add_card_assignees::<B, R>(Some(&mut *tx), central, users, assigned).await?;
+    let rows = rows::read::<B, R, P>(
+        &mut *tx,
+        (central, repositories),
+        (users, &context.row),
+        name,
+        page.into_iter().map(|(_, item)| item).collect(),
+    )
+    .await?;
     Ok(ResultPage {
-        items: page
+        items: rows
             .into_iter()
-            .map(|(_, item)| {
-                let assigned = item.assignee().and_then(|id| users.get(&id));
-                BoardCardView {
-                    tags: by_item.remove(&item.id).unwrap_or_default(),
-                    assignee: assigned.map(|(user, _)| user.clone()),
-                    assignee_has_photo: assigned.is_some_and(|(_, photo)| *photo),
-                    sprint: item.sprint().and_then(|s| context.sprints.get(&s).cloned()),
-                    release: item
-                        .release()
-                        .and_then(|r| context.releases.get(&r).cloned()),
-                    overdue: context.overdue(&item),
-                    open_blockers: blockers.get(&item.id).copied().unwrap_or(0),
-                    children: children.get(&item.id).copied(),
-                    item,
-                }
+            .map(|row| BoardCardView {
+                assignee: row.assignee,
+                assignee_has_photo: row.assignee_has_photo,
+                tags: row.tags,
+                sprint: row.sprint,
+                release: row
+                    .item
+                    .release()
+                    .and_then(|r| context.releases.get(&r).cloned()),
+                overdue: row.overdue,
+                open_blockers: row.open_blockers,
+                children: children.get(&row.item.id).copied(),
+                item: row.item,
             })
             .collect(),
         total,

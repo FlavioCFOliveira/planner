@@ -236,6 +236,41 @@ pub struct ParentTitle {
     pub title: Title,
 }
 
+/// One row of the WEBSITE's Work Item list: the main fields of the Work Item only (FR-VIEW-049).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkItemRowView {
+    /// The Work Item (FR-WI-002).
+    pub item: WorkItem,
+    /// The assignee, whatever their current role or state; `None` without one (FR-WI-027,
+    /// FR-WI-033, FR-WI-037).
+    pub assignee: Option<UserRef>,
+    /// The assignee has a photo, shown from `/users/{id}/photo`; otherwise a placeholder
+    /// (FR-IDN-006). `false` without an assignee.
+    pub assignee_has_photo: bool,
+    /// Every tag applied to it (FR-TAG-005).
+    pub tags: Vec<Tag>,
+    /// The Sprint, by id and name; `None` without one.
+    pub sprint: Option<SprintOption>,
+    /// `planend` is earlier than the current UTC date and the Work Item is open (FR-PLT-005).
+    pub overdue: bool,
+    /// The number of open Issues that block the Work Item (FR-WI-009).
+    pub open_blockers: u32,
+}
+
+/// The WEBSITE's Work Item list: one page of rows under the filter, the filter as applied, and
+/// the counts of its state selector (FR-VIEW-035, FR-VIEW-048, FR-VIEW-049).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkItemRowsView {
+    /// The page of rows, in id order (web-api.md W3).
+    pub page: ResultPage<WorkItemRowView>,
+    /// The filter as applied (FR-VIEW-047, FR-VIEW-048).
+    pub filter: AppliedFilter,
+    /// The open Work Items under the applied filter without its `state` token.
+    pub open: u32,
+    /// The closed Work Items under the applied filter without its `state` token.
+    pub closed: u32,
+}
+
 /// Item of the comment list of one Work Item, `ResultPage<CommentView>`
 /// (FR-CMT-002).
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -1198,6 +1198,120 @@ async fn fr_kbn_040_card_contents() {
     env.stop().await;
 }
 
+// ---- rows of the WEBSITE's Work Item list -------------------------------------------------------
+
+/// FR-VIEW-049: the contents of a row; the open and closed counts under the filter without its
+/// `state` token, for each state, with another token, and on a page beyond the end; the row
+/// read alone equals the row of the list.
+#[tokio::test(flavor = "multi_thread")]
+async fn fr_view_049_list_rows_and_state_counts() {
+    let env = Env::start().await;
+    let work_items = env.services().work_items();
+    let area = tag(&env, "area").await;
+    let s = sprint(&env, "Sprint A").await;
+    let full = env.wi("task", None).await;
+    let done = env.wi("task", None).await;
+    let plain = env.wi("spike", None).await;
+    apply(&env, full, area).await;
+    apply(&env, done, area).await;
+    patch(
+        &env,
+        full,
+        WorkItemPatch {
+            sprint: Some(Some(s)),
+            assignee: Some(Some(env.member.id)),
+            planend: Some(Some(rules_support::days_from_today(-1))),
+            ..WorkItemPatch::default()
+        },
+    )
+    .await;
+    let i1 = env.wi("issue", None).await;
+    let i2 = env.wi("issue", None).await;
+    env.block(i1, full).await.expect("block");
+    env.block(i2, full).await.expect("block");
+    env.close(i2).await.expect("close the second Issue");
+    env.close(done).await.expect("close");
+
+    let rows = async |filter: &[(&str, &str)], limit: &str, offset: &str| {
+        work_items
+            .list_work_item_rows(
+                &env.viewer.caller,
+                PROJECT,
+                &WorkItemListInput {
+                    filter: pairs(filter),
+                    page: PageInput {
+                        limit: Some(limit.to_owned()),
+                        offset: Some(offset.to_owned()),
+                        order: None,
+                    },
+                },
+            )
+            .await
+            .unwrap_or_else(|e| panic!("rows {filter:?}: {e}"))
+    };
+    let view = rows(&[], "50", "0").await;
+    let row = &view.page.items[0];
+    assert_eq!(row.item.id.get(), full);
+    assert_eq!(
+        row.assignee.as_ref().map(|u| u.id.get()),
+        Some(env.member.id)
+    );
+    assert!(!row.assignee_has_photo);
+    assert_eq!(
+        row.tags.iter().map(|t| t.id.get()).collect::<Vec<_>>(),
+        [area]
+    );
+    assert_eq!(
+        row.sprint.as_ref().map(|s| s.name.as_str()),
+        Some("Sprint A")
+    );
+    assert!(row.overdue, "the day after planend, open");
+    assert_eq!(row.open_blockers, 1, "open Issues only");
+    for listed in &view.page.items {
+        let alone = work_items
+            .work_item_row(&env.viewer.caller, PROJECT, listed.item.id.get())
+            .await
+            .expect("row");
+        assert_eq!(&alone, listed);
+    }
+
+    // Open: full, plain, i1. Closed: done, i2.
+    let none: &[(&str, &str)] = &[];
+    for (filter, limit, offset, ids, counts) in [
+        (none, "50", "0", vec![full, done, plain, i1, i2], (5, 3, 2)),
+        (
+            &[("state", "open")],
+            "50",
+            "0",
+            vec![full, plain, i1],
+            (3, 3, 2),
+        ),
+        (&[("state", "closed")], "50", "0", vec![done, i2], (2, 3, 2)),
+        (&[("tag", "area")], "50", "0", vec![full, done], (2, 1, 1)),
+        (
+            &[("tag", "area"), ("state", "closed")],
+            "50",
+            "0",
+            vec![done],
+            (1, 1, 1),
+        ),
+        // A full page, whose total needs its own count, and one beyond the end.
+        (&[("state", "open")], "2", "0", vec![full, plain], (3, 3, 2)),
+        (&[("state", "open")], "2", "10", vec![], (3, 3, 2)),
+        (none, "2", "10", vec![], (5, 3, 2)),
+    ] {
+        let view = rows(filter, limit, offset).await;
+        let got: Vec<u32> = view.page.items.iter().map(|r| r.item.id.get()).collect();
+        assert_eq!(got, ids, "{filter:?} {limit} {offset}");
+        assert_eq!(
+            (view.page.total, view.open, view.closed),
+            counts,
+            "{filter:?} {limit} {offset}"
+        );
+    }
+    env.stop().await;
+}
+
 // ---- switcher and remembered board ------------------------------------------------------------
 
 /// FR-KBN-053…058, FR-KBN-061…063: the switcher's order by lowered name with ties by id, its

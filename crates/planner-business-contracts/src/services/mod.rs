@@ -101,7 +101,7 @@
 //! | `/projects/{p}/members/{user_id}` | PATCH | [`access::IAccessService::update_member`] | |
 //! | `/projects/{p}/members/{user_id}` | DELETE | [`access::IAccessService::remove_member`] | |
 //! | `/projects/{p}/user-search` | GET | [`access::IAccessService::search_project_users`] | |
-//! | `/projects/{p}/workitems` | GET | [`work_items::IWorkItemService::list_work_items`] | `filter_options` |
+//! | `/projects/{p}/workitems` | GET | [`work_items::IWorkItemService::list_work_item_rows`] | `filter_options` |
 //! | `/projects/{p}/workitems` | POST | [`work_items::IWorkItemService::create_work_item`] | |
 //! | `/projects/{p}/workitems/new` | GET | [`projects::IProjectService::write_context`] | `filter_options` |
 //! | `/projects/{p}/workitems/{id}` | GET | [`work_items::IWorkItemService::get_work_item`] | `list_work_items` (children), `list_comments`, `tag_options` |

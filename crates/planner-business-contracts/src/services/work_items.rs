@@ -7,7 +7,7 @@
 use crate::caller::Caller;
 use crate::dto::{
     NewWorkItemInput, WorkItemDetail, WorkItemListInput, WorkItemListView, WorkItemPanelView,
-    WorkItemPatch, WorkItemView,
+    WorkItemPatch, WorkItemRowView, WorkItemRowsView, WorkItemView,
 };
 use crate::error::BusinessError;
 
@@ -43,6 +43,26 @@ pub trait IWorkItemService: Send + Sync {
         project: &str,
         id: u32,
     ) -> impl Future<Output = Result<WorkItemPanelView, BusinessError>> + Send;
+
+    /// The Work Item list as the WEBSITE shows it: one page of rows under the filter, with the
+    /// names a row shows, and the open and closed counts under the filter without its `state`
+    /// token (FR-VIEW-002, FR-VIEW-035…049). Refusals as [`IWorkItemService::list_work_items`].
+    /// `GET /projects/{p}/workitems` of the WEBSITE.
+    fn list_work_item_rows(
+        &self,
+        caller: &Caller,
+        project: &str,
+        input: &WorkItemListInput,
+    ) -> impl Future<Output = Result<WorkItemRowsView, BusinessError>> + Send;
+
+    /// One row of the WEBSITE's Work Item list, whatever filter the list has (FR-VIEW-049).
+    /// Refusals as [`IWorkItemService::get_work_item`].
+    fn work_item_row(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u32,
+    ) -> impl Future<Output = Result<WorkItemRowView, BusinessError>> + Send;
 
     /// Creates a Work Item (FR-WI-002…005, FR-WI-016, FR-WI-025, FR-CLS-002, FR-CLS-003,
     /// FR-SPR-011, FR-SPR-020, FR-REL-007, FR-REL-015, FR-KBN-021), with its optional assignee

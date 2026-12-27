@@ -734,6 +734,280 @@ async fn fr_kbn_073_work_item_panel_rights_and_unknown_item() {
     }
 }
 
+/// The input of the list under `filter`, `limit` rows from `offset`.
+fn rows_input(filter: &[(&str, &str)], limit: &str, offset: &str) -> WorkItemListInput {
+    WorkItemListInput {
+        filter: FilterInput {
+            pairs: filter
+                .iter()
+                .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+                .collect(),
+        },
+        page: PageInput {
+            limit: Some(limit.to_owned()),
+            offset: Some(offset.to_owned()),
+            order: None,
+        },
+    }
+}
+
+/// The ids, `total`, `open` and `closed` of the rows of `input`, read by the viewer.
+async fn rows_of(p: &Proj, input: &WorkItemListInput) -> (Vec<u32>, u32, u32, u32) {
+    let view =
+        p.w.work_items_unit()
+            .list_work_item_rows(&p.viewer_c(), p.name, input)
+            .await
+            .expect("rows");
+    let ids = view.page.items.iter().map(|r| r.item.id.get()).collect();
+    (ids, view.page.total, view.open, view.closed)
+}
+
+/// A row carries the assignee and whether they have a photo, every tag, the Sprint by name,
+/// `overdue` and the open blockers only; the row read alone is the row of the list.
+#[tokio::test]
+async fn fr_view_049_work_item_row_contents() {
+    let p = Proj::new().await;
+    let wi = p.w.work_items_unit();
+    let mut owner = p.w.get_user(p.owner).await;
+    owner.photo = Some(PhotoKey::new([1; 16]));
+    planner_data::capabilities::IUpdateRepository::update(&p.w.users, None, &CentralScope, &owner)
+        .await
+        .expect("photo");
+    let sprint = p.sprint("S2", "2026-06-01", "2026-06-14").await;
+    let area = p.tag("area", Some("ui")).await;
+    let label = p.tag("label", None).await;
+    // The clock is at 2026-06-15: a planned end the day before is overdue.
+    let full = p
+        .wi_with("task", "Full", |i| {
+            i.sprint = Some(sprint);
+            i.assignee = Some(p.owner.get());
+            i.planend = Some("2026-06-14".to_owned());
+            i.tags = vec![u32::from(area), u32::from(label)];
+        })
+        .await;
+    let closed = p
+        .wi_with("task", "Closed", |i| {
+            i.assignee = Some(p.member.get());
+            i.planend = Some("2026-06-14".to_owned());
+        })
+        .await;
+    p.close(closed).await;
+    let today = p
+        .wi_with("task", "Today", |i| {
+            i.planend = Some("2026-06-15".to_owned());
+        })
+        .await;
+    let mut issues = Vec::new();
+    for title in ["I1", "I2", "I3"] {
+        let issue = p.wi("issue", title).await;
+        p.block(issue, full).await;
+        issues.push(issue);
+    }
+    p.close(issues[2]).await;
+
+    let view = wi
+        .list_work_item_rows(&p.viewer_c(), p.name, &WorkItemListInput::default())
+        .await
+        .expect("rows");
+    let row = |id: u32| {
+        view.page
+            .items
+            .iter()
+            .find(|r| r.item.id.get() == id)
+            .expect("row")
+    };
+    let shown = row(full);
+    assert_eq!(shown.item.title.as_str(), "Full");
+    assert_eq!(shown.assignee.as_ref().map(|u| u.id), Some(p.owner));
+    assert!(shown.assignee_has_photo);
+    let mut tags: Vec<u16> = shown.tags.iter().map(|t| t.id.get()).collect();
+    tags.sort_unstable();
+    assert_eq!(tags, [area, label]);
+    let named = shown.sprint.as_ref().expect("sprint");
+    assert_eq!((named.id.get(), named.name.as_str()), (sprint, "S2"));
+    assert!(shown.overdue, "the day after planend, open");
+    assert_eq!(shown.open_blockers, 2, "the closed Issue does not count");
+
+    let shown = row(closed);
+    assert_eq!(shown.assignee.as_ref().map(|u| u.id), Some(p.member));
+    assert!(!shown.assignee_has_photo, "an assignee without a photo");
+    assert!(!shown.overdue, "closed");
+
+    let shown = row(today);
+    assert_eq!(shown.assignee, None);
+    assert!(!shown.assignee_has_photo);
+    assert_empty(&shown.tags);
+    assert_eq!(shown.sprint, None);
+    assert!(!shown.overdue, "planend today");
+    assert_eq!(shown.open_blockers, 0);
+
+    for listed in &view.page.items {
+        let alone = wi
+            .work_item_row(&p.viewer_c(), p.name, listed.item.id.get())
+            .await
+            .expect("row");
+        assert_eq!(&alone, listed);
+    }
+}
+
+/// `open` and `closed` are those of the filter without its `state` token, whatever state is
+/// applied; the page and the filter as applied keep the token.
+#[tokio::test]
+async fn fr_view_049_state_counts_ignore_the_state_token() {
+    let p = Proj::new().await;
+    let mut tasks = Vec::new();
+    for title in ["T1", "T2", "T3"] {
+        tasks.push(p.wi("task", title).await);
+    }
+    let spike = p.wi("spike", "S").await;
+    let epic = p.wi("epic", "E").await;
+    p.close(tasks[0]).await;
+    p.close(spike).await;
+
+    // No token: 3 open, 2 closed.
+    assert_eq!(
+        rows_of(&p, &rows_input(&[], "50", "0")).await,
+        (vec![tasks[0], tasks[1], tasks[2], spike, epic], 5, 3, 2)
+    );
+    assert_eq!(
+        rows_of(&p, &rows_input(&[("state", "open")], "50", "0")).await,
+        (vec![tasks[1], tasks[2], epic], 3, 3, 2)
+    );
+    assert_eq!(
+        rows_of(&p, &rows_input(&[("state", "closed")], "50", "0")).await,
+        (vec![tasks[0], spike], 2, 3, 2)
+    );
+    // With another token, the counts are under that token.
+    assert_eq!(
+        rows_of(&p, &rows_input(&[("kind", "task")], "50", "0")).await,
+        (tasks.clone(), 3, 2, 1)
+    );
+    for (state, ids) in [
+        ("open", vec![tasks[1], tasks[2]]),
+        ("closed", vec![tasks[0]]),
+    ] {
+        let total = u32::try_from(ids.len()).expect("total");
+        assert_eq!(
+            rows_of(
+                &p,
+                &rows_input(&[("kind", "task"), ("state", state)], "50", "0")
+            )
+            .await,
+            (ids, total, 2, 1),
+            "{state}"
+        );
+    }
+    // A state with no Work Item: an empty page, the other state still counted.
+    assert_eq!(
+        rows_of(
+            &p,
+            &rows_input(&[("kind", "epic"), ("state", "closed")], "50", "0")
+        )
+        .await,
+        (Vec::new(), 0, 1, 0)
+    );
+    let view =
+        p.w.work_items_unit()
+            .list_work_item_rows(
+                &p.viewer_c(),
+                p.name,
+                &rows_input(&[("kind", "task"), ("state", "open")], "50", "0"),
+            )
+            .await
+            .expect("rows");
+    let fields: Vec<&str> = view
+        .filter
+        .tokens
+        .iter()
+        .map(|t| t.field.as_str())
+        .collect();
+    assert_eq!(fields, ["kind", "state"]);
+}
+
+/// The page is that of the list, in its order; a page beyond the end is empty and keeps its
+/// total and the counts (FR-PLT-033).
+#[tokio::test]
+async fn fr_view_049_rows_pages_order_and_beyond_the_end() {
+    let p = Proj::new().await;
+    let mut ids = Vec::new();
+    for title in ["T1", "T2", "T3"] {
+        ids.push(p.wi("task", title).await);
+    }
+    p.close(ids[2]).await;
+    assert_eq!(
+        rows_of(&p, &rows_input(&[], "2", "2")).await,
+        (vec![ids[2]], 3, 2, 1)
+    );
+    assert_eq!(
+        rows_of(&p, &rows_input(&[], "2", "4")).await,
+        (Vec::new(), 3, 2, 1)
+    );
+    assert_eq!(
+        rows_of(&p, &rows_input(&[("state", "open")], "2", "4")).await,
+        (Vec::new(), 2, 2, 1)
+    );
+    let mut newest = rows_input(&[], "2", "0");
+    newest.page.order = Some("desc".to_owned());
+    assert_eq!(rows_of(&p, &newest).await, (vec![ids[2], ids[1]], 3, 2, 1));
+}
+
+/// The refusals are those of the list and of the item: a user without a role, before the
+/// filter is looked at; an invalid page or filter; an id that names no Work Item.
+#[tokio::test]
+async fn fr_view_049_rows_refusals() {
+    let p = Proj::new().await;
+    let wi = p.w.work_items_unit();
+    let task = p.wi("task", "T").await;
+    assert_role_refusal(
+        wi.list_work_item_rows(
+            &p.outsider_c(),
+            p.name,
+            &rows_input(&[("colour", "x")], "50", "0"),
+        )
+        .await,
+        None,
+        Role::Viewer,
+    );
+    assert_role_refusal(
+        wi.work_item_row(&p.outsider_c(), p.name, task).await,
+        None,
+        Role::Viewer,
+    );
+    for refused in [
+        rows_input(&[("colour", "x")], "50", "0"),
+        rows_input(&[("state", "done")], "50", "0"),
+        rows_input(&[], "0", "0"),
+    ] {
+        let rows = wi
+            .list_work_item_rows(&p.member_c(), p.name, &refused)
+            .await
+            .expect_err("refused");
+        let list = wi
+            .list_work_items(&p.member_c(), p.name, &refused)
+            .await
+            .expect_err("refused");
+        assert_eq!(rows.code(), list.code());
+        assert_eq!(rows.errors(), list.errors());
+    }
+    assert_rule(
+        wi.list_work_item_rows(
+            &p.member_c(),
+            p.name,
+            &rows_input(&[("sprint", "99")], "50", "0"),
+        )
+        .await,
+        Code::NotFound,
+        "FR-VIEW-045",
+    );
+    // 16 777 216 is beyond the id range of `work_items`.
+    for unknown in [999, 16_777_216] {
+        assert_code(
+            wi.work_item_row(&p.member_c(), p.name, unknown).await,
+            Code::NotFound,
+        );
+    }
+}
+
 #[tokio::test]
 async fn fr_tag_006_tag_apply_remove_and_list_filters() {
     let p = Proj::new().await;

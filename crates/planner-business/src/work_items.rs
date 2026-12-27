@@ -7,15 +7,16 @@ use std::sync::Arc;
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    FilterMode, FilterView, NewWorkItemInput, ParentTitle, ReleaseOption, SprintOption,
+    FilterMode, FilterView, NewWorkItemInput, ParentTitle, ReleaseOption, ResultPage, SprintOption,
     WorkItemDetail, WorkItemListInput, WorkItemListView, WorkItemPanelView, WorkItemPatch,
-    WorkItemView,
+    WorkItemRowView, WorkItemRowsView, WorkItemState, WorkItemView,
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorExtension, FieldCode};
 use planner_business_contracts::services::work_items::IWorkItemService;
 use planner_data::backend::IDataBackend;
 use planner_data::error::DataError;
-use planner_data::page::LockMode;
+use planner_data::page::{LockMode, Order, PageRequest};
+use planner_data::query::{Condition, WorkItemQuery};
 use planner_data::repositories::{BlockingFilter, CommentFilter, WorkItemFilter};
 use planner_data::source::IDataSource;
 use planner_domain::entities::{
@@ -43,8 +44,9 @@ use crate::internal::refusal::{
     conflict, entity_refusal, from_op, internal, not_found, reference_not_found,
 };
 use crate::internal::repositories::{ICentralRepositories, IProjectRepositories};
+use crate::internal::rows::{self, RowContext};
 use crate::internal::tx_runner::OpError;
-use crate::internal::unit::{ProjectDeps, check_write, result_page, write_audit};
+use crate::internal::unit::{ProjectDeps, check_read_in, check_write, result_page, write_audit};
 
 /// The `WorkItems` unit (LA2 naming: `IWorkItemService` / `WorkItemService`), over the data
 /// source `D`, the clock `C`, the central repositories `R` and the project repositories `P`
@@ -536,6 +538,172 @@ where
 // Operations
 // ---------------------------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------------------------
+// Rows of the WEBSITE's Work Item list
+// ---------------------------------------------------------------------------------------------
+
+/// The state `query` selects, and the query of the one state still to count: `query` without
+/// its `state` condition and with the other state, `open` when it has none (FR-VIEW-042,
+/// FR-VIEW-049). The total of `query` and the total of the returned query give both counts.
+fn state_to_count(query: &WorkItemQuery) -> (Option<WorkItemState>, WorkItemQuery) {
+    let mut other = query.clone();
+    let mut applied = None;
+    other.conditions.retain(|condition| match condition {
+        Condition::Open => {
+            applied = Some(WorkItemState::Open);
+            false
+        }
+        Condition::Closed => {
+            applied = Some(WorkItemState::Closed);
+            false
+        }
+        _ => true,
+    });
+    other.conditions.push(match applied {
+        Some(WorkItemState::Open) => Condition::Closed,
+        Some(WorkItemState::Closed) | None => Condition::Open,
+    });
+    (applied, other)
+}
+
+/// The rows of `items`, in their order, read in `tx`: the project's Sprints in one statement,
+/// then [`rows::read`]; nothing for no item (FR-VIEW-049).
+async fn row_views<B, R, P>(
+    tx: &mut B::Tx<'_>,
+    (central, repositories): (&R, &P),
+    name: &ProjectName,
+    today: UtcDate,
+    items: Vec<WorkItem>,
+) -> Result<Vec<WorkItemRowView>, OpError>
+where
+    B: IDataBackend,
+    R: ICentralRepositories<B>,
+    P: IProjectRepositories<B>,
+{
+    if items.is_empty() {
+        return Ok(Vec::new());
+    }
+    let context = RowContext::read::<B, P>(&mut *tx, repositories, name, today).await?;
+    rows::read::<B, R, P>(
+        &mut *tx,
+        (central, repositories),
+        (&mut BTreeMap::new(), &context),
+        name,
+        items,
+    )
+    .await
+}
+
+/// The Work Item list of the WEBSITE in `tx`, every statement on its one connection and
+/// snapshot: the permission check, the filter (refusal steps 1–6, view `List`), the page, the
+/// count its total does not give, and the rows. The statement count does not depend on the
+/// number of rows, but for one primary-key read per distinct assignee (FR-VIEW-049).
+async fn rows_in_tx<B, C, R, P>(
+    tx: &mut B::Tx<'_>,
+    (central, clock, repositories): (&R, &C, &P),
+    caller: &Caller,
+    name: &ProjectName,
+    (input, request): (&WorkItemListInput, &PageRequest),
+) -> Result<WorkItemRowsView, OpError>
+where
+    B: IDataBackend,
+    C: IClock,
+    R: ICentralRepositories<B>,
+    P: IProjectRepositories<B>,
+{
+    check_read_in::<B, R, C>(&mut *tx, central, clock, caller, name, Need::Read).await?;
+    let parsed = filter::parse(&input.filter, FilterView::List, FilterMode::Request)?;
+    let resolved = filter::resolve::<B, R, P>(
+        Some(&mut *tx),
+        (central, repositories),
+        name,
+        caller.user(),
+        parsed,
+    )
+    .await?;
+    let page = calls::list_view::<B, P::WorkItems>(
+        repositories.work_items(),
+        Some(&mut *tx),
+        name,
+        &resolved.query,
+        request,
+    )
+    .await?;
+    let (applied, other) = state_to_count(&resolved.query);
+    // Only the total is wanted: the smallest page the data layer accepts.
+    let counted = calls::list_view::<B, P::WorkItems>(
+        repositories.work_items(),
+        Some(&mut *tx),
+        name,
+        &other,
+        &PageRequest {
+            offset: 0,
+            limit: 1,
+            order: Order::Asc,
+        },
+    )
+    .await?
+    .total;
+    let (open, closed) = match applied {
+        Some(WorkItemState::Open) => (page.total, counted),
+        Some(WorkItemState::Closed) => (counted, page.total),
+        // Both totals come from one snapshot, so the open ones are among all of them.
+        None => (counted, page.total.saturating_sub(counted)),
+    };
+    let items = row_views::<B, R, P>(
+        &mut *tx,
+        (central, repositories),
+        name,
+        clock.today(),
+        page.items,
+    )
+    .await?;
+    Ok(WorkItemRowsView {
+        page: ResultPage {
+            items,
+            total: page.total,
+            limit: request.limit,
+            offset: request.offset,
+        },
+        filter: resolved.applied,
+        open,
+        closed,
+    })
+}
+
+/// The row of the Work Item `id` in `tx`: the permission check, the Work Item (`NOT_FOUND` when
+/// absent) and its row (FR-VIEW-049).
+async fn row_in_tx<B, C, R, P>(
+    tx: &mut B::Tx<'_>,
+    (central, clock, repositories): (&R, &C, &P),
+    caller: &Caller,
+    name: &ProjectName,
+    id: u32,
+) -> Result<WorkItemRowView, OpError>
+where
+    B: IDataBackend,
+    C: IClock,
+    R: ICentralRepositories<B>,
+    P: IProjectRepositories<B>,
+{
+    check_read_in::<B, R, C>(&mut *tx, central, clock, caller, name, Need::Read).await?;
+    let id = work_item_path(id)?;
+    let item =
+        work_items::get::<B, P::WorkItems>(repositories.work_items(), Some(&mut *tx), name, &id)
+            .await?
+            .ok_or_else(work_item_not_found)?;
+    row_views::<B, R, P>(
+        &mut *tx,
+        (central, repositories),
+        name,
+        clock.today(),
+        vec![item],
+    )
+    .await?
+    .pop()
+    .ok_or_else(|| internal("a Work Item row is missing").into())
+}
+
 impl<B, D, C, R, P> WorkItemService<B, D, C, R, P>
 where
     B: IDataBackend,
@@ -747,6 +915,65 @@ where
             open_blockers,
             children,
         })
+    }
+
+    /// The Work Item list as the WEBSITE shows it (FR-VIEW-049): the checks and refusals of
+    /// [`Self::list`] in the same order, then the page, the counts and the rows. One
+    /// transaction, plain reads only, so that they agree with each other
+    /// (layered-architecture.md R1; as the board read).
+    pub(crate) async fn rows(
+        &self,
+        caller: &Caller,
+        project: &str,
+        input: &WorkItemListInput,
+    ) -> Result<WorkItemRowsView, BusinessError> {
+        let request = page_request(&input.page)?;
+        let name = project_path(project)?;
+        let (central, clock, repositories) =
+            (&*self.deps.central, &*self.deps.clock, &*self.deps.project);
+        let (name, request) = (&name, &request);
+        self.deps
+            .runner()
+            .run(|mut tx| async move {
+                let result = rows_in_tx::<B, C, R, P>(
+                    &mut tx,
+                    (central, clock, repositories),
+                    caller,
+                    name,
+                    (input, request),
+                )
+                .await;
+                (tx, result)
+            })
+            .await
+    }
+
+    /// One row of the WEBSITE's Work Item list (FR-VIEW-049), in one transaction of plain
+    /// reads as [`Self::rows`], with the refusals of [`Self::get`].
+    pub(crate) async fn row(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u32,
+    ) -> Result<WorkItemRowView, BusinessError> {
+        let name = project_path(project)?;
+        let (central, clock, repositories) =
+            (&*self.deps.central, &*self.deps.clock, &*self.deps.project);
+        let name = &name;
+        self.deps
+            .runner()
+            .run(|mut tx| async move {
+                let result = row_in_tx::<B, C, R, P>(
+                    &mut tx,
+                    (central, clock, repositories),
+                    caller,
+                    name,
+                    id,
+                )
+                .await;
+                (tx, result)
+            })
+            .await
     }
 
     /// Creates a Work Item (data-integrity-and-concurrency.md, Rule enforcement): S on the
@@ -1900,6 +2127,24 @@ where
         id: u32,
     ) -> Result<WorkItemPanelView, BusinessError> {
         self.panel(caller, project, id).await
+    }
+
+    async fn list_work_item_rows(
+        &self,
+        caller: &Caller,
+        project: &str,
+        input: &WorkItemListInput,
+    ) -> Result<WorkItemRowsView, BusinessError> {
+        self.rows(caller, project, input).await
+    }
+
+    async fn work_item_row(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u32,
+    ) -> Result<WorkItemRowView, BusinessError> {
+        self.row(caller, project, id).await
     }
 
     async fn create_work_item(
