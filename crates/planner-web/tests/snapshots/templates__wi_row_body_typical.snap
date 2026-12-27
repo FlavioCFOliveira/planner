@@ -1,0 +1,13 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<div class="wi-row-body" data-wiid="10" hx-swap-oob="outerHTML:.wi-row-body[data-wiid='10']">
+<div class="wi-row-main">
+<h2 class="wi-row-title" id="wi-row-10-title" data-card-title><span class="icon ti ti-bulb" aria-hidden="true"></span><span class="visually-hidden">feature</span> <a href="/projects/demo/workitems/10">Sign-in with the identity provider</a></h2>
+<div class="wi-row-info">
+<span class="wi-row-item">#10</span><span class="wi-row-item text-danger"><span class="icon ti ti-calendar" aria-hidden="true"></span><span class="visually-hidden">Planned end </span>2026-12-12 overdue</span><span class="wi-row-tags"><a href="/projects/demo/workitems?assignee=3&#38;tag=bug&#38;sprint=2&#38;search=sign%20in" class="text-reset" data-card-tag="1"><span class="badge badge-pill planner-tag" style="background-color:#D63A2F;border-color:#D63A2F;color:#ffffff">bug</span></a><a href="/projects/demo/workitems?assignee=3&#38;tag=priority::high&#38;sprint=2&#38;search=sign%20in" class="text-reset" data-card-tag="2"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#007ACC;border-color:#007ACC"><span class="planner-tag-name" style="background-color:#007ACC;color:#000000">priority</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#e5e5e5">high</span></span></a></span></div>
+</div>
+<div class="wi-row-meta"><span class="visually-hidden">Open</span><span class="wi-row-item text-danger"><span class="icon ti ti-lock" aria-hidden="true"></span><span class="visually-hidden">Open Issues that block it: </span>2</span><span class="wi-row-item wi-row-assignee"><span class="avatar avatar-xs" style="background-image:url(/users/2/photo)"></span><span class="visually-hidden">Assignee </span><span class="user">Ana Silva</span></span>
+</div>
+</div>

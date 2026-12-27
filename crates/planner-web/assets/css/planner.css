@@ -2,7 +2,7 @@
    presentation). It holds only what Tabler 1.8.0 does not provide: the htmx indicator rules
    (htmx includeIndicatorCSS:false, security.md SE7), text that keeps its line breaks, the board
    page (lists, cards, drawer, focus mode, filter bar, board switcher) and SortableJS states,
-   the Gantt chart SVG, the template icons, and the overrides of Tabler's data: icons.
+   the Work Item list, the Gantt chart SVG, the template icons, and the overrides of Tabler's data: icons.
    Colours come from Tabler's custom properties, so the dark colour mode applies (A16). */
 
 /* ---- htmx indicators (SE7: htmx's injected stylesheet is disabled) -------------------- */
@@ -150,6 +150,16 @@
 
 .filter-token-pending {
   border-style: dashed;
+}
+
+/* Its cross is 16 px with thin strokes: at Tabler's opacity of 0.4 it is hardly seen (WCAG 2.2, 1.4.11). */
+.filter-token > .btn-close {
+  opacity: 0.75;
+}
+
+.filter-token > .btn-close:hover,
+.filter-token > .btn-close:focus-visible {
+  opacity: 1;
 }
 
 .filter-bar-menu {
@@ -662,10 +672,11 @@ body.is-drag-cancelled .sortable-fallback {
   outline-offset: -2px;
 }
 
-/* In the board dialogs and the drawer a tag of up to 102 characters is read whole: it wraps inside its pill, whose
+/* In the board dialogs, the drawer and the list a tag of up to 102 characters is read whole: it wraps inside its pill, whose
    radius is half the height of one line, so that the corners cut no text of the others. */
 .board-config-columns .planner-tag,
 .wi-panel-value .planner-tag,
+.wi-row-tags .planner-tag,
 .tag-picker .planner-tag,
 .tag-picker-list .planner-tag,
 .modal-title .planner-tag {
@@ -701,6 +712,321 @@ body.is-drag-cancelled .sortable-fallback {
 
 .board-focus .page-body {
   margin-top: 0.75rem;
+}
+
+/* ---- Work Item list (FR-VIEW-049 to FR-VIEW-062) -----------------------------------------
+   GitLab's issue list on Tabler 1.8.0 (written from scratch, no GitLab code): a top bar, rows of
+   two lines with the state, the blockers and the assignee at the right, and the pagination block.
+   It shares the top bar, the drawer and --board-top with the board. The layout of a row follows the
+   width of the list, not of the window, since the open drawer narrows the list. */
+
+/* The filter bar keeps room for its text: with less, the group of buttons after it goes to the
+   next line; when it is narrow itself, its own buttons go below its box. Some browsers make a
+   stacking context of a container: its menu stays above the list. */
+.wi-list-topbar > .filter-bar {
+  position: relative;
+  z-index: 2;
+  flex-basis: 30rem;
+  flex-wrap: wrap;
+  container: wi-filter / inline-size;
+}
+
+.wi-list-topbar .filter-bar-box {
+  flex-basis: 0;
+}
+
+@container wi-filter (max-width: 28rem) {
+  .wi-list-topbar .filter-bar-box {
+    flex-basis: 100%;
+  }
+}
+
+/* State selector (FR-VIEW-052): one group of links, each with its count; it wraps rather than hide one. */
+.wi-list-states {
+  display: flex;
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
+.wi-list-states > .btn {
+  position: relative;
+  gap: 0.375rem;
+  border-radius: 0;
+}
+
+.wi-list-states > .btn + .btn {
+  margin-inline-start: calc(-1 * var(--tblr-border-width));
+}
+
+.wi-list-states > .btn:first-child {
+  border-start-start-radius: var(--tblr-border-radius);
+  border-end-start-radius: var(--tblr-border-radius);
+}
+
+.wi-list-states > .btn:last-child {
+  border-start-end-radius: var(--tblr-border-radius);
+  border-end-end-radius: var(--tblr-border-radius);
+}
+
+/* At 320 px the three states stay on one line. */
+@media (max-width: 359.98px) {
+  .wi-list-states > .btn {
+    padding-inline: 0.625rem;
+  }
+}
+
+/* The current state is told by its border and weight too, not by its background alone. */
+.wi-list-states > .btn[aria-current] {
+  z-index: 1;
+  font-weight: var(--tblr-font-weight-bold);
+  border-color: var(--tblr-primary);
+}
+
+.wi-list-states > .btn:focus-visible {
+  z-index: 2;
+}
+
+.wi-list-states .badge {
+  margin: 0;
+  color: var(--tblr-body-color);
+}
+
+/* Order control (FR-VIEW-053): the arrow points up while the oldest come first. */
+.wi-list-topbar [data-wi-order="asc"] > .icon {
+  transform: rotate(180deg);
+}
+
+.wi-list {
+  container: wi-list / inline-size;
+  overflow: clip;
+}
+
+/* The list takes the focus when no row is left. Its ring and that of a row have the link colour:
+   Tabler's focus colour is half transparent, below 3:1 on the surface of the list. */
+.wi-list:focus-visible {
+  outline: var(--tblr-focus-ring-width) solid var(--tblr-link-color);
+  outline-offset: 1px;
+}
+
+/* Positioned: it clips the visually hidden texts of its rows. */
+.wi-rows {
+  position: relative;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wi-row {
+  cursor: pointer;
+}
+
+.wi-row + .wi-row {
+  border-top: var(--tblr-border-width) solid var(--tblr-border-color);
+}
+
+.wi-row:hover {
+  background-image: linear-gradient(var(--tblr-bg-surface-tertiary), var(--tblr-bg-surface-tertiary));
+}
+
+/* Inside the row: the edges of the list would cut a ring around it. */
+.wi-row:focus-visible {
+  outline: var(--tblr-focus-ring-width) solid var(--tblr-link-color);
+  outline-offset: calc(-1 * var(--tblr-focus-ring-width));
+}
+
+/* The row whose Work Item the drawer shows, as .board-card.is-active. */
+.wi-row.is-active {
+  box-shadow: inset 0 0 0 2px var(--tblr-primary);
+}
+
+.wi-row.is-active:focus-visible {
+  outline-offset: calc(-2px - var(--tblr-focus-ring-width));
+}
+
+/* Narrow list: the state and the blockers follow the information below the title, and the assignee
+   ends the last line, as on a card, so a row with little to show takes no third line. Every line
+   is 1.5rem high, and so is every link in it: a target of 24 px (WCAG 2.2, 2.5.8). */
+.wi-row-body {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 0.75rem;
+  align-items: center;
+  padding: 0.375rem 0.75rem;
+  font-size: 0.75rem;
+  line-height: 1.5rem;
+  color: var(--tblr-secondary);
+}
+
+.wi-row-main,
+.wi-row-info,
+.wi-row-meta {
+  display: contents;
+}
+
+.wi-row-title {
+  display: flex;
+  gap: 0.5rem;
+  align-items: flex-start;
+  width: 100%;
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: var(--tblr-font-weight-bold);
+  line-height: inherit;
+  color: var(--tblr-body-color);
+}
+
+.wi-row-title > .icon {
+  flex: none;
+  margin-top: 0.125rem;
+  color: var(--tblr-secondary);
+}
+
+.wi-row-title > a {
+  min-width: 1.5rem;
+  color: inherit;
+  overflow-wrap: anywhere;
+}
+
+.wi-row-body.is-closed .wi-row-title {
+  color: var(--tblr-secondary);
+}
+
+.wi-row-item {
+  display: inline-flex;
+  gap: 0.25rem;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 1.5rem;
+  white-space: nowrap;
+}
+
+.wi-row-assignee {
+  margin-inline-start: auto;
+}
+
+.wi-row-item .icon,
+.wi-row-item .avatar {
+  flex: none;
+}
+
+/* A long name of a Sprint or of a user is cut: the drawer and the item page show it whole. */
+.wi-row-item > a,
+.wi-row-item > .user {
+  min-width: 0;
+  max-width: 20rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wi-row-item > a {
+  display: block;
+  min-width: 1.5rem;
+}
+
+.wi-row-item > a > .icon {
+  margin-inline-end: 0.25rem;
+  vertical-align: -0.375rem;
+}
+
+/* The tags flow with the other items of the line, closer to each other. */
+.wi-row-tags {
+  display: contents;
+}
+
+.wi-row-tags > a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.5rem;
+  max-width: 100%;
+  min-height: 1.5rem;
+}
+
+.wi-row-tags > a:not(:last-child) {
+  margin-inline-end: -0.5rem;
+}
+
+@container wi-list (min-width: 44rem) {
+  .wi-row-body {
+    flex-wrap: nowrap;
+    column-gap: 1rem;
+    padding-inline: var(--tblr-card-cap-padding-x);
+  }
+
+  .wi-row-main {
+    display: block;
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .wi-row-info,
+  .wi-row-meta {
+    display: flex;
+    column-gap: 0.75rem;
+    align-items: center;
+  }
+
+  .wi-row-info {
+    flex-wrap: wrap;
+  }
+
+  .wi-row-meta {
+    flex: none;
+    max-width: 40%;
+  }
+
+  /* Only the name of the assignee gives way. */
+  .wi-row-meta > .wi-row-item:not(.wi-row-assignee) {
+    flex: none;
+  }
+}
+
+@container wi-list (max-width: 43.99rem) {
+  .wi-list > .card-footer {
+    padding-inline: 0.75rem;
+  }
+}
+
+/* FR-VIEW-051: the list ends at the bottom of the window, as the board does: its rows scroll and the pagination
+   block stays. In a smaller window, and on paper, the page itself scrolls. */
+@media screen and (min-width: 768px) and (min-height: 500px) {
+  .wi-list {
+    height: max(9rem, calc(100vh - var(--board-top, 14rem) - 1.5rem));
+  }
+
+  .wi-rows {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+  }
+
+  .wi-list > .empty {
+    flex: 1 1 auto;
+    height: auto;
+    min-height: 0;
+    overflow-y: auto;
+  }
+
+  .wi-list > .card-footer {
+    flex: none;
+  }
+}
+
+/* A low window, or one enlarged to 200 %: the pagination block gives its height to the rows. */
+@media screen and (min-width: 768px) and (min-height: 500px) and (max-height: 699.98px) {
+  .wi-list > .card-footer {
+    padding-block: 0.25rem;
+  }
+
+  .wi-list > .empty {
+    padding-block: 0.5rem;
+  }
+}
+
+.wi-list:has(> [data-wi-empty]) > .wi-rows {
+  display: none;
 }
 
 /* ---- Gantt chart ---------------------------------------------------------------------- */
@@ -951,6 +1277,30 @@ body.is-drag-cancelled .sortable-fallback {
   .board-card.is-active {
     outline: 3px solid Highlight;
     outline-offset: -3px;
+  }
+
+  .wi-row.is-active {
+    outline: 3px solid Highlight;
+    outline-offset: -3px;
+  }
+
+  .wi-row.is-active:focus-visible {
+    outline-style: double;
+    outline-width: 6px;
+    outline-offset: -6px;
+  }
+
+  .wi-list-states > .btn[aria-current] {
+    forced-color-adjust: none;
+    color: SelectedItemText;
+    background-color: SelectedItem;
+    border-color: SelectedItem;
+  }
+
+  .wi-list-states > .btn[aria-current] > .badge {
+    color: inherit;
+    background: none;
+    border-color: currentColor;
   }
 }
 

@@ -73,27 +73,49 @@ pub struct WorkItemPanelView { pub detail: WorkItemDetail, pub parent: Option<Pa
                                pub sprint: Option<SprintOption>, pub release: Option<ReleaseOption>,
                                pub open_blockers: u32, pub children: Option<(u32, u32)> }
 pub struct ParentTitle    { pub id: WorkItemId, pub title: Title }
+pub struct WorkItemRowView  { pub item: WorkItem, pub assignee: Option<UserRef>, pub assignee_has_photo: bool,
+                              pub tags: Vec<Tag>, pub sprint: Option<SprintOption>, pub overdue: bool,
+                              pub open_blockers: u32 }
+pub struct WorkItemRowsView { pub page: ResultPage<WorkItemRowView>, pub filter: AppliedFilter,
+                              pub open: u32, pub closed: u32 }
 pub struct CommentView    { pub comment: Comment, pub author: UserRef,
                             pub can_edit: bool, pub can_delete: bool }
 ```
 
 | Output | Content | Source |
 |--------|---------|--------|
-| Work Item list | `ResultPage<WorkItemView>` inside `WorkItemListView` ([Work Item filter](#work-item-filter)); `WorkItem::parent` is a `ParentRef` (id and kind). Children are the list filtered by `parent`. (P, rmp #223; supersedes the inputs of rmp #206 and #217) | FR-VIEW-002, FR-VIEW-035…046, FR-WI-015; DM7; [web-api.md](web-api.md#resource-map) |
+| Work Item list | `ResultPage<WorkItemView>` inside `WorkItemListView` ([Work Item filter](#work-item-filter)); `WorkItem::parent` is a `ParentRef` (id and kind). Children are the list filtered by `parent`. Read by `/api/v1` and by the children table of the item page; the list page of the WEBSITE reads `WorkItemRowsView`. (P, rmp #223; supersedes the inputs of rmp #206 and #217) | FR-VIEW-002, FR-VIEW-035…046, FR-WI-015; DM7; [web-api.md](web-api.md#resource-map) |
 | `WorkItemView` | The Work Item and its assignee as `UserRef`, `None` without one. Item of the list; result of `create_work_item`, input `NewWorkItemInput` gaining `assignee: Option<u32>` (FR-WI-038) and `tags: Vec<u32>` (FR-WI-039, repeats applied once; P, rmp #223). `WorkItemPatch` gains `assignee: Option<Option<u32>>` (omitted unchanged, `None` unassigns). The `UserRef` of each distinct assignee is read once per response, by primary key, with a plain read; users are never deleted (FR-IDN-011), so the read always finds the row, whatever the user's role or state (FR-WI-033, FR-WI-037). (P, rmp #217) | FR-WI-027, FR-WI-037, FR-VIEW-002 |
 | `WorkItemDetail::item` | The Work Item. | FR-WI-002 |
 | `assignee` | As `WorkItemView::assignee`; also in the card move result. (P, rmp #217) | FR-WI-037 |
 | `tags` | Every tag applied to it. | FR-TAG-005 |
 | `blocked_by`, `blocks` | The Issues that block it; the Work Items it blocks (only when it is an Issue). | FR-WI-009, FR-WI-017 |
 | `can_close`, `can_reopen`, `can_block` | Flags ([below](#rights-and-state-flags)); the Blocks form appears only with `can_block`. | LA29 |
-| `WorkItemPanelView` | The Work Item as the board drawer shows it: `IWorkItemService::work_item_panel(caller, project, id)`, level **R**, WEBSITE only. Plain reads, no new repository method. (P, rmp #278) | FR-KBN-073…075 |
+| `WorkItemPanelView` | The Work Item as the drawer of the boards and of the Work Item list shows it: `IWorkItemService::work_item_panel(caller, project, id)`, level **R**, WEBSITE only. Plain reads, no new repository method. (P, rmp #278) | FR-KBN-073…075 |
 | `WorkItemPanelView::detail` | As `get_work_item` returns it. | FR-KBN-073 |
 | `parent`, `sprint`, `release` | The `title` or `name` with the `id`; `None` without one, or when it was deleted between two of the reads. | FR-KBN-074 |
 | `open_blockers` | The number of open Issues that block it, as on its card; 0 without one. | FR-KBN-074, FR-WI-009 |
 | `children` | (closed children, children), as on its card; `None` without children. | FR-KBN-073, FR-KBN-040 |
+| `WorkItemRowView` | One row of the Work Item list of the WEBSITE: only what the row shows. `assignee`, `assignee_has_photo`, `tags`, `sprint`, `overdue` and `open_blockers` as in `BoardCardView` ([Board read](#board-read)), read by the same code, `planner-business` `internal/rows.rs`. (P, rmp #282) | FR-VIEW-056 |
+| `WorkItemRowsView` | `page`: the rows under the filter, in the order asked; `filter`: the applied filter; `open`, `closed`: the Work Items in each state under the filter without its `state` token, whatever state is applied. Reads: [below](#work-item-rows). (P, rmp #282) | FR-VIEW-052 |
 | Comment list | `ResultPage<CommentView>` of one Work Item. | FR-CMT-002 |
 | `CommentView::author` | The author as `UserRef`. | FR-CMT-011, FR-CMT-013, FR-IDN-026 |
 | `can_edit`, `can_delete` | Flags ([below](#rights-and-state-flags)). | LA29 |
+
+### Work Item rows
+
+`IWorkItemService`, level **R**, WEBSITE only; `/api/v1` and the CLI do not use them (FR-VIEW-064). (P, rmp #282)
+
+| Operation | Returns | Refusals |
+|-----------|---------|----------|
+| `list_work_item_rows(caller, project, &WorkItemListInput)` | `WorkItemRowsView`, mode `Request`, view `List` | those of `list_work_items`, in the same order |
+| `work_item_row(caller, project, id)` | `WorkItemRowView` of one Work Item, whatever the filter of the list | those of `get_work_item` |
+
+| Aspect | Rule |
+|--------|------|
+| Transaction | Each operation runs the permission check and every read in one transaction, on one connection, with plain reads, so the page, its `total` and the two counts come from one snapshot. |
+| Counts | `page.total` gives the count of the state applied, or, without a `state` token, of both. One more `list_view` of `limit` 1, under the same filter with the other state (`open` without a `state` token), gives the missing count; only its `total` is used. |
+| Statements of a list | 8 to 10 for a page with rows: permission check 3 (project, user, role), page 1 or 2, other count 1 or 2, Sprints of the project 1, tags 1, open blockers 1. The second statement of the page and of the count is the `COUNT(*)` that R1 omits when the items prove the total ([layered-architecture.md](layered-architecture.md#capability-traits)). To these add one primary-key read of `users` per distinct assignee of the page, and the reads that resolve the filter. Independent of the number of rows. A page without rows skips the last three. Counted by reading the code, not measured. |
 
 ## Sprints and Releases
 
@@ -213,6 +235,7 @@ Operations, level **R**:
 | Operation | Returns | Source |
 |-----------|---------|--------|
 | `IWorkItemService::list_work_items(caller, project, WorkItemListInput { filter: FilterInput, page })` | `WorkItemListView { page: ResultPage<WorkItemView>, filter: AppliedFilter }`, mode `Request`, view `List`; `/api/v1` returns `page` only | FR-VIEW-002, FR-VIEW-035…046 |
+| `IWorkItemService::list_work_item_rows(caller, project, WorkItemListInput)` | `WorkItemRowsView` ([Work Item rows](#work-item-rows)), mode `Request`, view `List` | FR-VIEW-035…046, FR-VIEW-052 |
 | `IViewService::filter_suggestions(caller, project, view, field: Option<&str>, op: Option<&str>, q: Option<&str>)` | Without `field`: the fields of the view, in table order. With `field`: its operators. With both: its values, special values first (as FR-VIEW-047 orders them: `assignee` `Me`, `None`, `Any`; `sprint` `None`, `Any`, `Current`; `release` `None`, `Any`, `Unreleased`, `Released`; `tag`, `parent` `None`, `Any`; only those the operator takes), then the entities: users = the members ∪ `FilterOptions::assignees`, tags = `TagOptions`, Sprints and Releases = `FilterOptions`, kinds in FR-WI-001 order, `state` `open`, `closed`, Work Items (`parent`) only when `q` is given, by `#<id>` or title as the free text matches; entities whose label contains `q` ignoring letter case (`str::to_lowercase` [S158]), first 20, `more` when a 21st exists | FR-VIEW-047 |
 
 ## Gantt view model

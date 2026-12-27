@@ -76,6 +76,14 @@ reported by `planner --version` and `planner-server --version`.
 - WEBSITE: the board drawer can be used with the keyboard alone: the focus enters it when it opens,
   Shift+Tab goes back to the card with the drawer still open, and closing it returns the focus to
   the card (FR-KBN-082).
+- WEBSITE: the Work Item list takes the whole page, as the boards do. Each Work Item is a row with
+  its main fields only: kind, title, id, Sprint, planned end, tags, open blocking Issues and
+  assignee. `Open`, `Closed` and `All` show their counts and switch the list, one control switches
+  between the newest and the oldest first, and the order is kept when the filter changes. Choosing
+  a row opens the Work Item in the same drawer as on a board; the row follows each change at once,
+  and the list and its counts when the drawer closes. `New Work Item` opens in a dialog, and
+  `Work Items` in the navigation opens the list on the open Work Items, the newest first. The WEB
+  API and the CLI do not change (FR-VIEW-049 to FR-VIEW-064).
 - WEBSITE: the form that adds a comment opens with the type `NOTE` chosen, on the item page and in
   the board drawer, so a plain comment needs only its text (FR-CMT-015).
 - WEBSITE: dragging a column, `Create list` and `Remove list` change only that column, so a change

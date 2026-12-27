@@ -2,16 +2,19 @@
 //! form, and the tag and blocking-link fragments (FR-VIEW-001, FR-VIEW-002, FR-VIEW-006,
 //! FR-WI-002…025, FR-CLS-007, FR-CLS-008, FR-TAG-005, FR-TAG-006; web-api.md W3, W7).
 //!
-//! The structs borrow the business outputs as the services return them (LA28). The row markup
-//! is the `wi_row` macro of `macros.html`, shared by the list page and the children table. Close and reopen render from `WorkItemDetail::can_close` /
-//! `can_reopen`; the other controls from `ProjectContext::can_write` (LA29).
+//! The structs borrow the business outputs as the services return them (LA28). A row of the list
+//! is `fragments/wi_row_body.html`, rendered in the page and out of band after a write from the
+//! drawer; the children table keeps the `wi_row` macro of `macros.html`. Close and reopen render
+//! from `WorkItemDetail::can_close` / `can_reopen`; the other controls from
+//! `ProjectContext::can_write` (LA29).
 
 use std::fmt;
 
 use askama::Template;
 use planner_business_contracts::dto::{
-    AppliedFilter, AssigneeOptions, CommentView, FilterOptions, FilterView, ProjectContext,
-    ResultPage, TagOptions, UserRef, WorkItemDetail, WorkItemPanelView, WorkItemView,
+    AppliedFilter, AssigneeOptions, CommentView, FilterField, FilterOptions, FilterValue,
+    FilterView, ProjectContext, ResultPage, TagOptions, UserRef, WorkItemDetail, WorkItemPanelView,
+    WorkItemRowView, WorkItemRowsView, WorkItemState, WorkItemView,
 };
 use planner_domain::entities::{Tag, WorkItem};
 use planner_domain::enums::WorkItemKind;
@@ -22,9 +25,9 @@ use super::comments::CommentsAt;
 use super::filter_bar::FilterBar;
 use super::filters;
 use super::layout::PageCaller;
-use super::pagination::{ListAddress, ListAt, PageAddress, PageBlock, write_pages};
+use super::pagination::{ListAddress, ListAt, ListOrder, PageAddress, PageBlock, write_pages};
 use super::urls::{ProjectUrl, project_url};
-use crate::filter::{Canonical, canonical};
+use crate::filter::{Canonical, canonical, canonical_with_state, canonical_with_tag};
 
 /// The eight Work Item kinds with their definitions (BR-WI-001…008, work-items.md Type
 /// definitions): the options and the static help of the create form (FR-WI-001).
@@ -63,8 +66,66 @@ pub const WORK_ITEM_KINDS: [(WorkItemKind, &str); 8] = [
     ),
 ];
 
-/// `wi_list.html`: the Work Item list of `/projects/{p}/workitems`, its filter bar and, when
-/// `can_write`, "New Work Item" loading `…/workitems/new` (FR-VIEW-002, FR-VIEW-035…048).
+/// The address of a page of the Work Item list: the canonical filter, then the order.
+pub type WorkItemListUrl<'a> = ListAddress<ProjectUrl<'a>, Canonical<'a>>;
+
+/// One link of the state selector of the Work Item list (FR-VIEW-052).
+#[derive(Debug, Clone, Copy)]
+pub struct StateLink<'a> {
+    /// `Open`, `Closed` or `All`.
+    pub label: &'static str,
+    /// The Work Items it shows under the other tokens of the filter.
+    pub count: u64,
+    /// The list shown is this one.
+    pub current: bool,
+    /// The list with the `state` token replaced, at its first page.
+    pub href: WorkItemListUrl<'a>,
+}
+
+/// Why the Work Item list shows no row, which its empty state says (FR-VIEW-062).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EmptyList {
+    /// The project has no Work Item.
+    Project,
+    /// Every Work Item is closed and the filter asks for the open ones only.
+    Open,
+    /// No Work Item satisfies the filter.
+    Filter,
+}
+
+/// The state that the `state` token of `filter` asks for; `None` without one.
+fn filter_state(filter: &AppliedFilter) -> Option<WorkItemState> {
+    filter
+        .tokens
+        .iter()
+        .filter(|token| token.field == FilterField::State)
+        .flat_map(|token| &token.values)
+        .find_map(|value| match value {
+            FilterValue::State(state) => Some(*state),
+            _ => None,
+        })
+}
+
+/// The address of the Work Item list under `filter` with the tag `tag` added, its order kept:
+/// the link of a tag pill of a row (FR-VIEW-057).
+#[must_use]
+pub const fn row_tag_link<'a>(
+    project: &'a ProjectName,
+    filter: &'a AppliedFilter,
+    order: &Option<ListOrder>,
+    tag: &'a Tag,
+) -> WorkItemListUrl<'a> {
+    ListAddress {
+        path: project_url(project, "/workitems"),
+        query: canonical_with_tag(filter, tag),
+        order: *order,
+    }
+}
+
+/// `wi_list.html`: the Work Item list of `/projects/{p}/workitems`, the whole window wide: the
+/// top bar (state selector, filter bar, order and, when `can_write`, "New Work Item", which loads
+/// the dialog of `…/workitems/new`), then one row per Work Item, which opens the drawer
+/// (FR-VIEW-002, FR-VIEW-035…063).
 #[derive(Debug, Template)]
 #[template(path = "wi_list.html")]
 pub struct WorkItemList<'a> {
@@ -72,12 +133,10 @@ pub struct WorkItemList<'a> {
     pub caller: &'a PageCaller,
     /// The project and the caller's rights on it.
     pub project: &'a ProjectContext,
-    /// The page shown of the Work Items, with their assignees, under `filter`.
-    pub page: &'a ResultPage<WorkItemView>,
+    /// The page of rows, the filter as applied and the counts of the state selector.
+    pub rows: &'a WorkItemRowsView,
     /// The page shown and its order.
     pub at: ListAt,
-    /// The filter as applied (FR-VIEW-047, FR-VIEW-048).
-    pub filter: &'a AppliedFilter,
 }
 
 impl WorkItemList<'_> {
@@ -87,17 +146,121 @@ impl WorkItemList<'_> {
     pub const fn block(&self) -> PageBlock<ListAddress<ProjectUrl<'_>, Canonical<'_>>> {
         PageBlock::list(
             project_url(&self.project.name, "/workitems"),
-            canonical(self.filter),
+            canonical(&self.rows.filter),
             self.at,
-            self.page.total,
+            self.rows.page.total,
         )
     }
 
-    /// The filter bar of the list.
+    /// The filter bar of the list, which keeps its order (FR-VIEW-054).
     #[must_use]
     pub const fn bar(&self) -> FilterBar<'_> {
-        FilterBar::new(&self.project.name, None, FilterView::List, self.filter)
+        FilterBar::new(
+            &self.project.name,
+            None,
+            FilterView::List,
+            &self.rows.filter,
+        )
+        .with_order(self.at.order)
     }
+
+    /// The first page of the list under `query` in the order `order`.
+    const fn url<'a>(
+        &'a self,
+        query: Canonical<'a>,
+        order: Option<ListOrder>,
+    ) -> WorkItemListUrl<'a> {
+        ListAddress {
+            path: project_url(&self.project.name, "/workitems"),
+            query,
+            order,
+        }
+    }
+
+    /// The state selector: `Open`, `Closed` and `All`, which counts both (FR-VIEW-052).
+    #[must_use]
+    pub fn states(&self) -> [StateLink<'_>; 3] {
+        let shown = filter_state(&self.rows.filter);
+        let (open, closed) = (u64::from(self.rows.open), u64::from(self.rows.closed));
+        [
+            ("Open", open, Some(WorkItemState::Open)),
+            ("Closed", closed, Some(WorkItemState::Closed)),
+            ("All", open + closed, None),
+        ]
+        .map(|(label, count, state)| StateLink {
+            label,
+            count,
+            current: shown == state,
+            href: self.url(
+                canonical_with_state(&self.rows.filter, state),
+                self.at.order,
+            ),
+        })
+    }
+
+    /// True when the newest Work Items come first (`order=desc`).
+    #[must_use]
+    pub const fn newest_first(&self) -> bool {
+        matches!(self.at.order, Some(ListOrder::Desc))
+    }
+
+    /// The first page of the list in the other order, under the same filter (FR-VIEW-053).
+    #[must_use]
+    pub const fn other_order(&self) -> WorkItemListUrl<'_> {
+        let order = if self.newest_first() {
+            ListOrder::Asc
+        } else {
+            ListOrder::Desc
+        };
+        self.url(canonical(&self.rows.filter), Some(order))
+    }
+
+    /// The list with the `state` token left out: `Show all` of the empty state.
+    #[must_use]
+    pub const fn all_states(&self) -> WorkItemListUrl<'_> {
+        self.url(canonical_with_state(&self.rows.filter, None), self.at.order)
+    }
+
+    /// Why the page has no row; `None` when it has rows. A project without Work Items says so
+    /// without a filter and under the token `state` `=` `open` alone, which its navigation entry
+    /// carries (FR-VIEW-055, FR-VIEW-062).
+    #[must_use]
+    pub fn empty(&self) -> Option<EmptyList> {
+        if !self.rows.page.items.is_empty() {
+            return None;
+        }
+        let filter = &self.rows.filter;
+        let open_only = filter.search.is_none()
+            && filter.tokens.len() == 1
+            && filter_state(filter) == Some(WorkItemState::Open);
+        let none = self.rows.open == 0 && self.rows.closed == 0;
+        Some(if none && (open_only || filter.is_empty()) {
+            EmptyList::Project
+        } else if open_only && self.rows.closed > 0 {
+            EmptyList::Open
+        } else {
+            EmptyList::Filter
+        })
+    }
+}
+
+/// `fragments/wi_row_body.html`: the body of a row of the Work Item list
+/// (`.wi-row-body[data-wiid]`), with the main fields of the Work Item: kind, title, `#id`,
+/// Sprint, `planend`, tags, state, open blockers and assignee (FR-VIEW-056). With `oob`, the
+/// out-of-band swap appended to a drawer write, which replaces the body of the row (FR-VIEW-060).
+#[derive(Debug, Template)]
+#[template(path = "fragments/wi_row_body.html")]
+pub struct WorkItemRowBody<'a> {
+    /// The project and the caller's rights on it.
+    pub project: &'a ProjectContext,
+    /// The row.
+    pub row: &'a WorkItemRowView,
+    /// The applied filter of the list, for the tag links.
+    pub filter: &'a AppliedFilter,
+    /// The order the address of the list carries, which the tag links keep.
+    pub order: Option<ListOrder>,
+    /// Rendered with `hx-swap-oob`.
+    pub oob: bool,
 }
 
 /// `wi_detail.html`: the Work Item page of `/projects/{p}/workitems/{id}`: the summary, the
@@ -222,8 +385,9 @@ pub struct WorkItemSummary<'a> {
     pub csrf_token: &'a str,
 }
 
-/// `fragments/wi_form.html`: the create form of `…/workitems/new` (`item` = `None`: kind,
-/// title, desc, parent, `planstart`, `planend`, `starteddt`, Sprint, Release, assignee) and the
+/// `fragments/wi_form.html`: the create dialog of `…/workitems/new` (`item` = `None`: kind,
+/// title, desc, parent, `planstart`, `planend`, `starteddt`, Sprint, Release, assignee), loaded
+/// into the dialog slot of the list (FR-VIEW-063; rules of FR-KBN-066 and FR-KBN-067), and the
 /// edit form of `…/workitems/{id}/edit` (the same fields without the kind, FR-WI-010, and
 /// without the assignee, which the assignee form changes; never `closeddt`, FR-WI-013).
 #[derive(Debug, Template)]
@@ -580,6 +744,7 @@ pub struct WorkItemPanelTags<'a> {
 
 crate::render_size!(
     WorkItemList<'_>,
+    WorkItemRowBody<'_>,
     WorkItemDetailPage<'_>,
     WorkItemSummary<'_>,
     WorkItemForm<'_>,

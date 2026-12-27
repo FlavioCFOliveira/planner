@@ -202,7 +202,11 @@
  // header.board-column-header and ul.board-cards; a card is a direct child li[data-wiid] of
  // ul.board-cards (its inner .planner-card-body also carries data-wiid, the out-of-band target
  // of drawer edits, so every card query below is ":scope >" or CARD).
- var CARD = ".board-cards > [data-wiid]", FOCUS = "planner.board.focus", drag = null, dropAt = 0,
+ // The Work Item list (FR-VIEW-058 to FR-VIEW-061) has the same drawer: its rows, li[data-wiid] of ul.wi-rows in
+ // section[data-wi-list][data-project], are cards here, in the one group that the list is; "board"
+ // and "card" below stand for the list and its rows too, unless a comment says otherwise. host():
+ // the board or the list of the page; groupOf(): the column of a card, or the list
+ var CARD = ":is(.board-cards, .wi-rows) > [data-wiid]", FOCUS = "planner.board.focus", drag = null, dropAt = 0,
   mem = {}, act = null, closing = false;
  // Writes of the drawer (FR-KBN-079). sent: the Work Item w of each, by its htmx context; live:
  // those running; dirty: the Work Items changed since the board was last brought up to date; rev:
@@ -210,6 +214,8 @@
  var sent = new WeakMap(), live = new Set(), dirty = new Set(), rev = 0, moving = 0;
  // Storage failures: localStorage may throw (SecurityError) or refuse a write
  // (QuotaExceededError); the state is then kept for the page only (FR-KBN-045, FR-KBN-046)
+ function host() { return d.querySelector(".board, [data-wi-list]"); }
+ function groupOf(c) { return c.closest(".board-column, [data-wi-list]"); }
  function sget(k) {
   if (k in mem) return mem[k];
   try { return localStorage.getItem(k); } catch (x) { return null; }
@@ -501,9 +507,10 @@
   if (i) { i.classList.toggle(a, on); i.classList.toggle(z, !on); }
   if (b.dataset.labelOn && b.dataset.labelOff) b.setAttribute("aria-label", on ? b.dataset.labelOn : b.dataset.labelOff);
  }
- // The board fills the window below its top: --board-top is its distance from the page top
+ // The board, or the list (FR-VIEW-051), fills the window below its top: --board-top is its distance
+ // from the page top
  function fit() {
-  var b = d.querySelector(".board"), v;
+  var b = host(), v;
   if (!b) return;
   v = Math.max(0, Math.round(b.getBoundingClientRect().top + window.scrollY)) + "px";
   if (b.style.getPropertyValue("--board-top") !== v) b.style.setProperty("--board-top", v);
@@ -568,7 +575,7 @@
   fit();
  }
  function boardInit() {
-  var b = d.querySelector(".board");
+  var b = host();
   d.querySelectorAll(".board > .board-column[data-column-id]").forEach(function (c) {
    var k = ckey(c);
    if (k && sget(k) === "1") collapse(c, true);
@@ -635,16 +642,16 @@
  function cardsOf(w) { return [].slice.call(d.querySelectorAll(CARD + '[data-wiid="' + CSS.escape(w) + '"]')); }
  function inStrip(c) { return !!c.closest(".board-column.is-collapsed"); }
  function where(c) {
-  var l = c.closest(".board-column");
-  return { w: c.dataset.wiid, col: l.dataset.columnId, i: [].indexOf.call(l.querySelectorAll(CARD), c) };
+  var l = groupOf(c);
+  return { w: c.dataset.wiid, col: l.dataset.columnId || "", i: [].indexOf.call(l.querySelectorAll(CARD), c) };
  }
  // Where the focus goes for the place o of a card (FR-KBN-082): a card of the Work Item, first in
  // the same column; else the card at that place of the column; else the board
  function seat(o) {
-  var b = d.querySelector(".board"), l = cardsOf(o.w).filter(function (c) { return !inStrip(c); }), c, k;
+  var b = host(), l = cardsOf(o.w).filter(function (c) { return !inStrip(c); }), c, k;
   c = l.find(function (x) { return where(x).col === o.col; }) || l[0];
   if (c) return c;
-  k = b.querySelector(':scope > [data-column-id="' + CSS.escape(o.col) + '"]');
+  k = b.matches("[data-wi-list]") ? b : b.querySelector(':scope > [data-column-id="' + CSS.escape(o.col) + '"]');
   l = k ? shownCards(k) : [];
   if (l.length) return l[Math.min(o.i, l.length - 1)];
   b.tabIndex = -1;
@@ -676,7 +683,7 @@
   wall();
  }
  function loadPanel(c) {
-  var p = panel(), t = c.querySelector("[data-card-title]"), h = d.createElement("h2"), s = d.createElement("div"),
+  var p = panel(), t = c.querySelector("[data-card-title] a") || c.querySelector("[data-card-title]"), h = d.createElement("h2"), s = d.createElement("div"),
    l = p.querySelector("template[data-panel-loading]"), b = p.querySelector("[data-panel-body]");
   p.setAttribute("aria-label", "#" + c.dataset.wiid + (t ? " " + t.textContent.trim() : ""));
   h.className = "offcanvas-title";
@@ -734,20 +741,56 @@
   x.focus({ preventScroll: true });
   htmx.ajax("GET", x.getAttribute("hx-get"), { source: x, target: x, swap: "outerHTML", again: true });
  });
+ // The drawer narrows the list as it opens and widens it as it closes, so the rows and the bar above
+ // them wrap again: the row c stays in view. The cards of a board keep their width
+ function inView(c) {
+  if (!c || !c.isConnected || !c.closest("[data-wi-list]")) return;
+  fit();
+  c.scrollIntoView({ block: "nearest" });
+ }
+ // The end of a selection of text in a row of the list, which unlike a card is not dragged
+ function selecting(c) {
+  var s = window.getSelection();
+  return !!c.closest("[data-wi-list]") && !!s && !s.isCollapsed && s.containsNode(c, true);
+ }
+ // The card that the pointer event e chooses: none on its links, buttons, forms and menus
+ function chosenBy(e) {
+  var c = e.target.closest ? e.target.closest(CARD) : null, x;
+  if (!c) return null;
+  x = e.target.closest("a, button, input, select, textarea, label, summary, form, .dropdown-menu, [data-no-panel]");
+  return x && c.contains(x) ? null : c;
+ }
+ // The row of the list that e chooses with Ctrl, Cmd, Shift or the middle button: its item page opens
+ // in a new tab and the drawer stays as it is (FR-VIEW-058). A card of a board has no such gesture
+ function apart(e) {
+  var c = e.button === 1 || (e.button === 0 && (e.ctrlKey || e.metaKey || e.shiftKey)) ? chosenBy(e) : null;
+  return c && c.closest("[data-wi-list]") ? c : null;
+ }
+ function openTab(c) {
+  var a = c.querySelector("[data-card-title] a[href]");
+  if (a) window.open(a.href, "_blank", "noopener");
+ }
  // A click on the card outside its links, buttons, forms and menus opens or closes the drawer
  d.addEventListener("click", function (e) {
-  var c = e.target.closest ? e.target.closest(CARD) : null, x;
+  var c = chosenBy(e);
   if (!c || Date.now() - dropAt < 250) return;
-  x = e.target.closest("a, button, input, select, textarea, label, summary, form, .dropdown-menu, [data-no-panel]");
-  if (x && c.contains(x)) return;
-  togglePanel(c);
+  if (apart(e)) openTab(c);
+  else if (!selecting(c)) togglePanel(c);
  });
+ // The middle button gives no click
+ d.addEventListener("auxclick", function (e) {
+  var c = e.button === 1 && apart(e);
+  if (c) { e.preventDefault(); openTab(c); }
+ });
+ // Shift would extend a selection of text to the row, and the middle button scroll the page
+ d.addEventListener("mousedown", function (e) { if (apart(e)) e.preventDefault(); });
  d.addEventListener("shown.bs.offcanvas", function (e) {
   if (e.target !== panel()) return;
   d.body.classList.add("wi-panel-open");
   // The end of a hide that show() interrupted takes the role away
   e.target.setAttribute("role", "dialog");
   e.target.removeAttribute("aria-modal");
+  inView(act);
  });
  d.addEventListener("hidden.bs.offcanvas", function (e) {
   var p = panel(), a = d.activeElement, c = act;
@@ -761,6 +804,7 @@
   if (c && (!a || a === d.body || a === held || p.contains(a))) {
    if (c.isConnected && !inStrip(c)) c.focus({ preventScroll: true });
    else sit(seat(c.isConnected ? where(c) : at));
+   inView(c);
   }
   held = null;
   p.querySelector("[data-panel-body]").replaceChildren();
@@ -964,7 +1008,7 @@
  var lost = new Map(), mute = false, filled = new WeakSet(), asked = new Set(), SIGNOUT = "planner.signout";
  function mine() { return "planner.draft." + (d.body.dataset.user || "") + "."; }
  function dkey(f) { return f && f.dataset && f.dataset.draft && d.body.dataset.user ? mine() + f.dataset.draft : null; }
- function prefix(w) { return mine() + d.querySelector(".board").dataset.project + "." + w + "."; }
+ function prefix(w) { return mine() + host().dataset.project + "." + w + "."; }
  function dkeys(p) {
   var l = Array.from(lost.keys()), i;
   try { for (i = 0; i < localStorage.length; i++) l.push(localStorage.key(i)); } catch (x) { /* those of the page */ }
@@ -1191,24 +1235,37 @@
    hide(m);
   } else bye();
  }
+ // Back or Forward can show the list as the browser kept it, from before a change made on the item
+ // page: it is read again, at once or when its drawer closes, and so is the drawer, unless that
+ // would lose text the browser could not store
+ window.addEventListener("pageshow", function (e) {
+  var b = e.persisted && host();
+  if (!b || !b.matches("[data-wi-list]")) return;
+  dirty.add(""); // no Work Item in particular: the list is taken whole
+  if (act && !closing && !lost.size) loadPanel(act);
+  refresh();
+ });
  // Board refresh (FR-KBN-079; architecture.md, Board refresh): with the drawer closed and no write
  // or drag in progress, the page's own address, filter included, is read again, and the columns
- // that the Work Items of dirty entered or left take the server's markup
+ // that the Work Items of dirty entered or left take the server's markup; the list takes it whole
+ // (FR-VIEW-060)
  var reading = false;
  function refresh() {
-  var ids, n;
-  if (act || reading || !dirty.size || live.size || moving || drag || !d.querySelector(".board")) return;
+  var ids, n, to = null;
+  if (act || reading || !dirty.size || live.size || moving || drag || !host()) return;
   ids = dirty; dirty = new Set(); n = rev; reading = true;
   function again() { ids.forEach(function (w) { dirty.add(w); }); }
   get(location.href).then(function (r) {
    var u = r.headers.get("HX-Redirect");
    if (u) location.href = u;
+   if (r.redirected) to = r.url;
    return good(r) ? r.text() : null;
   }).then(function (h) {
+   var y = h === null ? null : parse(h);
    reading = false;
    if (h === null) again();
    else if (rev !== n || drag) { again(); refresh(); }
-   else if (!renew(ids, parse(h).querySelector(".board"))) again();
+   else if (!(host().matches(".board") ? renew(ids, y.querySelector(".board")) : renewList(y, to))) again();
    else refresh();
   }, function () { reading = false; again(); });
  }
@@ -1247,28 +1304,63 @@
    htmx.process(j);
    htmx.process(m); // bind() follows
   });
-  // Opened again meanwhile: the card shown is now another element
-  if (act && !act.isConnected) {
-   k = cardsOf(act.dataset.wiid);
-   k = k.find(function (c) { return where(c).col === at.col; }) || k[0];
-   if (k) { act = k; at = where(k); k.classList.add("is-active"); }
-  }
+  follow();
   k = key && key[0].querySelectorAll("button")[key[1]];
   if (spot) sit(seat(spot)); else if (k) k.focus({ preventScroll: true });
   return true;
  }
+ // Opened again during the refresh: the card shown is now another element
+ function follow() {
+  var k;
+  if (!act || act.isConnected) return;
+  k = cardsOf(act.dataset.wiid);
+  k = k.find(function (c) { return where(c).col === at.col; }) || k[0];
+  if (k) { act = k; at = where(k); k.classList.add("is-active"); }
+ }
+ // The list of the page y, read again, with the counts of its state selector (FR-VIEW-060). to: the
+ // address the server gave instead, when the page of the list shown no longer exists. The place in
+ // the rows and in the window stays, and a focus lost with the old markup goes to the same row, else
+ // to the one now at its place, else to the list; that of a link outside the rows, to the same link
+ function renewList(y, to) {
+  var b = host(), s = d.querySelector("[data-wi-states]"), z = y.querySelector("[data-wi-list]"), t = y.querySelector("[data-wi-states]"),
+   f = d.activeElement, r = f && f.closest(CARD), i = -1, spot = null, x = b.querySelector(".wi-rows"), top = x ? x.scrollTop : 0, page = window.scrollY, g, k;
+  function links(n) { return [].slice.call(n.querySelectorAll("a[href], button")); }
+  // By its name, since the pages listed can change
+  function name(n) { return n.getAttribute("aria-label") || n.textContent.trim(); }
+  if (!z || !s || !t) return false;
+  if (r) spot = where(r);
+  else if (f === b) spot = at; // its last row was deleted, and the page now has others
+  else if (s.contains(f)) { g = s; i = links(s).indexOf(f); }
+  else if (b !== f && b.contains(f)) { g = b; k = name(f); }
+  b.replaceChildren.apply(b, [].slice.call(z.childNodes));
+  s.replaceChildren.apply(s, [].slice.call(t.childNodes));
+  if (to) history.replaceState(history.state, "", to);
+  htmx.process(b);
+  htmx.process(s);
+  x = b.querySelector(".wi-rows");
+  if (x) x.scrollTop = top;
+  window.scrollTo({ top: page, behavior: "instant" });
+  follow();
+  if (spot) sit(seat(spot));
+  else if (g) {
+   k = i < 0 ? links(b).find(function (n) { return !n.closest(CARD) && name(n) === k; }) : links(s)[i];
+   if (!k) { k = b; b.tabIndex = -1; }
+   k.focus({ preventScroll: true });
+  }
+  return true;
+ }
  // Keyboard (FR-KBN-052): Up/Down in the column; Left/Right to the nearest column showing cards,
  // same index or its last card; Enter does what a click on the card does. Only while a card itself
- // has the focus
+ // has the focus. In the list Left and Right do nothing (FR-VIEW-061)
  function shownCards(c) { return c.classList.contains("is-collapsed") ? [] : [].slice.call(c.querySelectorAll(CARD)); }
  d.addEventListener("keydown", function (e) {
   var c = e.target, k = e.key, l, i, cs, j, s, n, t;
   if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !c.matches || !c.matches(CARD)) return;
   if (k === "Enter") { e.preventDefault(); togglePanel(c); return; }
-  l = shownCards(c.closest(".board-column")); i = l.indexOf(c);
+  l = shownCards(groupOf(c)); i = l.indexOf(c);
   if (k === "ArrowUp") t = l[i - 1];
   else if (k === "ArrowDown") t = l[i + 1];
-  else if (k === "ArrowLeft" || k === "ArrowRight") {
+  else if ((k === "ArrowLeft" || k === "ArrowRight") && c.closest(".board")) {
    cs = [].slice.call(c.closest(".board").querySelectorAll(":scope > .board-column"));
    s = k === "ArrowLeft" ? -1 : 1;
    for (j = cs.indexOf(c.closest(".board-column")) + s; j >= 0 && j < cs.length && !t; j += s) {

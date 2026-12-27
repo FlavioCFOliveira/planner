@@ -17,8 +17,9 @@ use askama::Template;
 use common::{CSRF, REQUEST_ID, Variant, World, XSS, at};
 use html::{Dom, attr, elements, strings, text, with_attr, with_class};
 use planner_business_contracts::dto::{
-    BoardColumnSummary, GanttRow, GanttView, PlanningItems, PlanningTarget, ProjectContext,
-    ResultPage, UserCard, WorkItemTree, WorkItemView,
+    AppliedFilter, BoardColumnSummary, FilterField, FilterOp, FilterValue, GanttRow, GanttView,
+    PlanningItems, PlanningTarget, ProjectContext, UserCard, WorkItemRowView, WorkItemRowsView,
+    WorkItemState, WorkItemTree,
 };
 use planner_domain::entities::Tag;
 use planner_domain::enums::BoardColumnKind;
@@ -34,6 +35,7 @@ use planner_web::templates::identity::{
 use planner_web::templates::layout::{ErrorFragment, ErrorPage, FieldError, Layout, Login};
 use planner_web::templates::messages;
 use planner_web::templates::oauth::RefusedPage;
+use planner_web::templates::pagination::ListOrder;
 use planner_web::templates::planning::{
     ReleaseFragment, ReleasePage, ReleasesPage, SprintFragment, SprintPage, SprintsPage,
 };
@@ -42,7 +44,8 @@ use planner_web::templates::tags::{TagForm, TagsPage};
 use planner_web::templates::tokens::TokenRow;
 use planner_web::templates::work_items::{
     PanelSection, WorkItemBlocks, WorkItemDetailPage, WorkItemForm, WorkItemList, WorkItemPanel,
-    WorkItemPanelField, WorkItemPanelMain, WorkItemPanelTags, WorkItemSummary, WorkItemTags,
+    WorkItemPanelField, WorkItemPanelMain, WorkItemPanelTags, WorkItemRowBody, WorkItemSummary,
+    WorkItemTags,
 };
 use planner_web::website::render::{RenderSize, render_buffer};
 
@@ -470,9 +473,8 @@ fn can_write_drives_the_project_controls() {
                 &WorkItemList {
                     caller: &w.caller,
                     project: &with(on),
-                    page: &w.work_items,
-                    at: at(&w.work_items, None),
-                    filter: &w.wi_filter,
+                    rows: &w.wi_rows,
+                    at: at(&w.wi_rows.page, None),
                 },
             ))
         },
@@ -886,17 +888,25 @@ fn dates_and_date_times_follow_fr_plt_008() {
     let w = world(Variant::Typical);
     // Work Item 12 was closed at 14:05:09 UTC on 30 November 2026; Work Item 10 is planned
     // from 1 December 2026 (FR-PLT-008 acceptance criteria).
-    let rows = render(
-        "wi_list",
-        &WorkItemList {
+    let page = render(
+        "wi_detail",
+        &WorkItemDetailPage {
             caller: &w.caller,
             project: &w.project,
-            page: &w.work_items,
-            at: at(&w.work_items, None),
-            filter: &w.wi_filter,
+            detail: &w.detail,
+            children: &w.work_items,
+            children_page: 1,
+            comments: &w.comments,
+            comments_page: 1,
+            tag_options: &w.tag_options,
         },
     );
-    let cells: Vec<String> = elements(&rows, "td").iter().map(text).collect();
+    let children = by_id(&page, "children");
+    let cells: Vec<String> = elements(&page, "td")
+        .iter()
+        .filter(|cell| inside(cell, &children))
+        .map(text)
+        .collect();
     // Columns: id, kind, title, parent, Sprint, Release, assignee, planned start, planned end,
     // state, closed.
     assert_eq!(cells[2 * 11 + 10], "2026-11-30 14:05:09 UTC");
@@ -2254,16 +2264,16 @@ fn the_drawer_block_swaps_the_comments_section() {
 #[test]
 fn fr_plt_030_page_links_keep_the_parameters_of_the_list() {
     let w = world(Variant::Typical);
-    let work_items = common::paged(w.work_items.items.clone(), 120, 2);
+    let mut rows = w.wi_rows.clone();
+    rows.page = common::paged(rows.page.items, 120, 2);
     let desc = Some(t::pagination::ListOrder::Desc);
     let dom = render(
         "wi_list",
         &WorkItemList {
             caller: &w.caller,
             project: &w.project,
-            page: &work_items,
-            at: at(&work_items, desc),
-            filter: &w.wi_filter,
+            rows: &rows,
+            at: at(&rows.page, desc),
         },
     );
     let query = planner_web::filter::canonical_query(&w.wi_filter);
@@ -3124,6 +3134,8 @@ fn work_items_and_their_actions_resolve_their_fields() {
         if create {
             cases.push(("kind", Some("#wi-kind")));
             constrained.push(("#wi-kind", &["required"]));
+            // FR-WI-005: the server refuses an empty `desc`.
+            constrained.push(("#wi-desc", &["required"]));
             // FR-WI-038: `WI_ASSIGNEE_INELIGIBLE` and `MALFORMED` on the create form's select.
             cases.push(("assignee", Some("#wi-assignee")));
         } else {
@@ -3470,14 +3482,23 @@ fn opt(value: &str, label: &str, selected: bool) -> (String, String, bool) {
 }
 
 fn wi_list_dom(w: &World) -> Dom {
+    wi_rows_dom(w, &w.project, &w.wi_rows, None)
+}
+
+/// The list page of `rows` for the rights of `project`, in the order of the address `order`.
+fn wi_rows_dom(
+    w: &World,
+    project: &ProjectContext,
+    rows: &WorkItemRowsView,
+    order: Option<ListOrder>,
+) -> Dom {
     render(
         "wi_list",
         &WorkItemList {
             caller: &w.caller,
-            project: &w.project,
-            page: &w.work_items,
-            at: at(&w.work_items, None),
-            filter: &w.wi_filter,
+            project,
+            rows,
+            at: at(&rows.page, order),
         },
     )
 }
@@ -3636,35 +3657,24 @@ fn fr_view_047_048_fr_kbn_034_the_filter_bar_pills() {
 )]
 fn fr_wi_037_fr_kbn_040_the_assignee_shows_on_rows_cards_and_the_item_page() {
     let w = world(Variant::Typical);
-    let list = |page: &ResultPage<WorkItemView>| {
-        render(
-            "wi_list",
-            &WorkItemList {
-                caller: &w.caller,
-                project: &w.project,
-                page,
-                at: at(page, None),
-                filter: &planner_business_contracts::dto::AppliedFilter::default(),
-            },
-        )
-    };
-    let assignees = |dom: &Dom| -> Vec<String> {
-        elements(dom, "tr")
-            .iter()
-            .skip(1)
-            .map(|row| {
-                let cells: Vec<String> = element_children(row).iter().map(text).collect();
-                cells[6].clone()
-            })
-            .collect()
-    };
+    let mut rows = w.wi_rows.clone();
+    rows.page.items.push(WorkItemRowView {
+        assignee: w.work_item_view.assignee.clone(),
+        ..common::row(common::Wi::minimal(13, "Nameless").build())
+    });
+    let list = wi_rows_dom(w, &w.project, &rows, None);
+    let assignees: Vec<String> = with_class(&list, "wi-row-assignee")
+        .iter()
+        .map(text)
+        .collect();
     assert_eq!(
-        assignees(&list(&w.work_items)),
-        ["Ana Silva", "Rui Costa", "No assignee"]
-    );
-    assert_eq!(
-        assignees(&list(&common::whole(vec![w.work_item_view.clone()]))),
-        ["User #4"]
+        assignees,
+        [
+            "Assignee Ana Silva",
+            "Assignee Rui Costa",
+            "No assignee",
+            "Assignee User #4"
+        ]
     );
     let summary = render(
         "wi_summary",
@@ -3681,18 +3691,23 @@ fn fr_wi_037_fr_kbn_040_the_assignee_shows_on_rows_cards_and_the_item_page() {
             caller: &w.caller,
             project: &w.project,
             detail: &w.detail,
-            children: &w.children,
+            children: &common::whole(vec![
+                w.children.items[0].clone(),
+                w.work_item_view.clone(),
+                w.work_items.items[2].clone(),
+            ]),
             children_page: 1,
             comments: &w.comments,
             comments_page: 1,
             tag_options: &w.tag_options,
         },
     );
-    let texts = user_texts(&detail);
-    assert!(
-        texts.contains(&"Rui Costa".to_owned()),
-        "the child's assignee: {texts:?}"
-    );
+    let children: Vec<String> = elements(&detail, "tr")
+        .iter()
+        .skip(1)
+        .map(|row| text(&element_children(row)[6]))
+        .collect();
+    assert_eq!(children, ["Rui Costa", "User #4", "No assignee"]);
     let cards = render(
         "column_cards",
         &t::boards::ColumnCards {
@@ -4003,7 +4018,11 @@ fn fr_plt_014_015_edit_forms_restore_and_create_forms_close_their_slot() {
                 csrf_token: CSRF,
             },
         );
-        assert_form_cancel(&name("wi_form"), &dom, w.edited.is_some());
+        // The create form is a dialog, whose Cancel dismisses it (FR-VIEW-063): see
+        // `fr_kbn_066_067_the_board_forms_are_dialogs`.
+        if w.edited.is_some() {
+            assert_form_cancel(&name("wi_form"), &dom, true);
+        }
         let edits = [
             render(
                 "comment_edit",
@@ -4072,15 +4091,14 @@ fn fr_plt_015_every_form_slot_is_marked() {
     project.can_manage_settings = true;
     let pages = [
         (
-            "wi-form-slot",
+            "wi-dialog-slot",
             render(
                 "wi_list",
                 &WorkItemList {
                     caller: &w.caller,
                     project: &project,
-                    page: &w.work_items,
-                    at: at(&w.work_items, None),
-                    filter: &w.wi_filter,
+                    rows: &w.wi_rows,
+                    at: at(&w.wi_rows.page, None),
                 },
             ),
         ),
@@ -4173,7 +4191,10 @@ fn fr_plt_015_every_form_slot_is_marked() {
     ];
     for (slot, dom) in &pages {
         let node = by_id(dom, slot);
-        let dialog = matches!(*slot, "board-form-slot" | "board-config-slot");
+        let dialog = matches!(
+            *slot,
+            "wi-dialog-slot" | "board-form-slot" | "board-config-slot"
+        );
         assert_eq!(attr(&node, "data-dialog-slot").is_some(), dialog, "{slot}");
         assert_eq!(attr(&node, "data-form-slot").is_some(), !dialog, "{slot}");
         assert!(
@@ -4181,6 +4202,20 @@ fn fr_plt_015_every_form_slot_is_marked() {
             "{slot}: opened by a control"
         );
     }
+}
+
+/// The create dialog of the Work Item list (FR-VIEW-063).
+fn wi_new_dom(w: &World) -> Dom {
+    render(
+        "wi_form",
+        &WorkItemForm {
+            project: &w.project,
+            item: None,
+            options: &w.options,
+            assignees: Some(&w.assignee_options),
+            csrf_token: CSRF,
+        },
+    )
 }
 
 fn column_new_dom(w: &World) -> Dom {
@@ -4505,6 +4540,7 @@ fn fr_kbn_066_067_the_board_forms_are_dialogs() {
                 column_item_new_dom(w, &w.board.columns[0]),
                 "hx-post",
             ),
+            ("wi_new", wi_new_dom(w), "hx-post"),
         ] {
             let modals = with_class(&dom, "modal");
             assert_eq!(modals.len(), 1, "{name}");
@@ -6130,4 +6166,544 @@ fn fr_plt_031_the_comments_of_the_drawer() {
         };
         assert_eq!(order, want);
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The Work Item list (FR-VIEW-049 to FR-VIEW-063)
+// ---------------------------------------------------------------------------------------------
+
+/// The filter of the tokens `tokens`, without free text.
+fn filter_of(tokens: &[(FilterField, FilterValue)]) -> AppliedFilter {
+    AppliedFilter {
+        tokens: tokens
+            .iter()
+            .map(|(field, value)| common::token(*field, FilterOp::Is, vec![value.clone()]))
+            .collect(),
+        search: None,
+    }
+}
+
+/// The token `state` `=` `state`.
+const fn state_token(state: WorkItemState) -> (FilterField, FilterValue) {
+    (FilterField::State, FilterValue::State(state))
+}
+
+/// The typical list under `filter`, with 12 open and 5 closed Work Items.
+fn rows_under(filter: AppliedFilter) -> WorkItemRowsView {
+    WorkItemRowsView {
+        filter,
+        open: 12,
+        closed: 5,
+        ..world(Variant::Typical).wi_rows.clone()
+    }
+}
+
+/// The row `row` as the list renders it, out of band with `oob`.
+fn row_dom(row: &WorkItemRowView, oob: bool) -> Dom {
+    let w = world(Variant::Typical);
+    render(
+        "wi_row_body",
+        &WorkItemRowBody {
+            project: &w.project,
+            row,
+            filter: &AppliedFilter::default(),
+            order: None,
+            oob,
+        },
+    )
+}
+
+/// FR-VIEW-049, FR-VIEW-050: the page takes the whole window and has no page header; its heading
+/// is there for assistive technology; the bar holds the state selector, the filter bar and the
+/// order, in this order.
+#[test]
+fn fr_view_049_050_the_list_page() {
+    for variant in Variant::ALL {
+        let dom = wi_list_dom(world(variant));
+        assert!(with_class(&dom, "page-header").is_empty());
+        let headings = elements(&dom, "h1");
+        assert_eq!(headings.len(), 1);
+        assert_eq!(text(&headings[0]), "Work Items");
+        assert_eq!(
+            attr(&headings[0], "class").as_deref(),
+            Some("visually-hidden")
+        );
+        let main = by_id(&dom, "content");
+        assert!(
+            with_class(&dom, "container-fluid")
+                .iter()
+                .any(|n| inside(n, &main))
+        );
+        let bar = &with_class(&dom, "wi-list-topbar")[0];
+        let parts: Vec<Option<String>> = element_children(bar)
+            .iter()
+            .map(|n| attr(n, "class"))
+            .collect();
+        assert_eq!(
+            parts,
+            ["wi-list-states", "filter-bar", "btn-list"].map(|c| Some(c.to_owned()))
+        );
+        // Every id is unique on the page.
+        let mut ids: Vec<String> = with_any_attr(&dom, "id")
+            .iter()
+            .filter_map(|n| attr(n, "id"))
+            .collect();
+        let all = ids.len();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), all, "{}", variant.name());
+    }
+}
+
+/// FR-VIEW-052, FR-VIEW-054: each state link has its count and replaces the `state` token, the
+/// other tokens and the order kept, the page dropped; the one of the filter applied is current.
+#[test]
+fn fr_view_052_the_state_selector() {
+    let w = world(Variant::Typical);
+    let list = "/projects/demo/workitems";
+    let kind = (
+        FilterField::Kind,
+        FilterValue::Kind(planner_domain::enums::WorkItemKind::Task),
+    );
+    for (filter, order, current, hrefs) in [
+        (
+            filter_of(&[]),
+            None,
+            "All 17",
+            ["?state=open", "?state=closed", ""],
+        ),
+        (
+            filter_of(&[state_token(WorkItemState::Open)]),
+            Some(ListOrder::Desc),
+            "Open 12",
+            [
+                "?state=open&order=desc",
+                "?state=closed&order=desc",
+                "?order=desc",
+            ],
+        ),
+        (
+            filter_of(&[kind, state_token(WorkItemState::Closed)]),
+            Some(ListOrder::Asc),
+            "Closed 5",
+            [
+                "?kind=task&state=open&order=asc",
+                "?kind=task&state=closed&order=asc",
+                "?kind=task&order=asc",
+            ],
+        ),
+    ] {
+        let mut rows = rows_under(filter);
+        rows.page = common::paged(rows.page.items, 120, 2);
+        let dom = wi_rows_dom(w, &w.project, &rows, order);
+        let nav = &with_any_attr(&dom, "data-wi-states")[0];
+        assert_eq!(attr(nav, "aria-label").as_deref(), Some("State"));
+        let links = element_children(nav);
+        let texts: Vec<String> = links.iter().map(text).collect();
+        assert_eq!(texts, ["Open 12", "Closed 5", "All 17"]);
+        for (link, href) in links.iter().zip(hrefs) {
+            assert_eq!(attr(link, "href"), Some(format!("{list}{href}")));
+            let shown = text(link) == current;
+            assert_eq!(
+                attr(link, "aria-current").as_deref(),
+                shown.then_some("page"),
+                "{current}"
+            );
+            assert_eq!(
+                attr(link, "class").as_deref(),
+                Some(if shown { "btn active" } else { "btn" })
+            );
+        }
+    }
+}
+
+/// FR-VIEW-053: the order control shows the order of the list and links to the other one, under
+/// the same filter and at the first page; its name states both.
+#[test]
+fn fr_view_053_the_order_control() {
+    let w = world(Variant::Typical);
+    for (order, shown, name, href) in [
+        (
+            None,
+            "Oldest first",
+            "Order: oldest first. Show newest first",
+            "?state=open&order=desc",
+        ),
+        (
+            Some(ListOrder::Asc),
+            "Oldest first",
+            "Order: oldest first. Show newest first",
+            "?state=open&order=desc",
+        ),
+        (
+            Some(ListOrder::Desc),
+            "Newest first",
+            "Order: newest first. Show oldest first",
+            "?state=open&order=asc",
+        ),
+    ] {
+        let mut rows = rows_under(filter_of(&[state_token(WorkItemState::Open)]));
+        rows.page = common::paged(rows.page.items, 120, 2);
+        let dom = wi_rows_dom(w, &w.project, &rows, order);
+        let control = &with_any_attr(&dom, "data-wi-order")[0];
+        assert_eq!(text(control), shown);
+        assert_eq!(attr(control, "aria-label").as_deref(), Some(name));
+        assert_eq!(
+            attr(control, "href"),
+            Some(format!("/projects/demo/workitems{href}"))
+        );
+    }
+}
+
+/// FR-VIEW-054, FR-VIEW-057: the filter form, the remove links, Clear, the tag links of the rows
+/// and the page links keep the order the address carries, and add none when it carries none; the
+/// filter bar of a board has no order.
+#[test]
+fn fr_view_054_every_address_of_the_list_keeps_the_order() {
+    let w = world(Variant::Typical);
+    let mut rows = rows_under(filter_of(&[state_token(WorkItemState::Open)]));
+    rows.page = common::paged(rows.page.items, 120, 1);
+    let list = "/projects/demo/workitems";
+    for (order, suffix) in [
+        (None, ""),
+        (Some(ListOrder::Asc), "order=asc"),
+        (Some(ListOrder::Desc), "order=desc"),
+    ] {
+        let dom = wi_rows_dom(w, &w.project, &rows, order);
+        let (first, more) = if suffix.is_empty() {
+            (String::new(), String::new())
+        } else {
+            (format!("?{suffix}"), format!("&{suffix}"))
+        };
+        let form = with_any_attr(&dom, "data-filter-bar");
+        assert_eq!(attr(&form[0], "action").as_deref(), Some(list));
+        let hidden: Vec<Option<String>> = with_attr(&dom, "name", "order")
+            .iter()
+            .map(|n| {
+                assert!(inside(n, &form[0]));
+                attr(n, "value")
+            })
+            .collect();
+        assert_eq!(
+            hidden,
+            Vec::from_iter(order.map(|o| Some(o.as_param().to_owned())))
+        );
+        let clear = with_attr(&dom, "aria-label", "Clear filter");
+        assert_eq!(attr(&clear[0], "href"), Some(format!("{list}{first}")));
+        assert_eq!(pills(&dom)[0].5, format!("{list}{first}"));
+        let tags: Vec<Option<String>> = with_any_attr(&dom, "data-card-tag")
+            .iter()
+            .map(|n| attr(n, "href"))
+            .collect();
+        assert_eq!(
+            tags,
+            ["bug", "priority::high"].map(|tag| Some(format!("{list}?tag={tag}&state=open{more}")))
+        );
+        assert_eq!(
+            blocks(&dom)[0].2[2].2,
+            Some(format!("{list}?state=open{more}&page=2"))
+        );
+    }
+    assert!(with_attr(&board_dom(w), "name", "order").is_empty());
+}
+
+/// FR-VIEW-056, FR-VIEW-058: a row shows the kind, the title linking to the item page, `#id`, the
+/// Sprint, the overdue `planend`, the tags, the open blockers and the assignee with their photo;
+/// it is focusable, named by its title, and gives the address of its drawer.
+#[test]
+fn fr_view_056_a_row_shows_the_main_fields() {
+    let w = world(Variant::Typical);
+    let dom = wi_list_dom(w);
+    let list = by_id(&dom, "wi-rows");
+    let rows = element_children(&list);
+    assert_eq!(rows.len(), 3);
+    for (row, id) in rows.iter().zip(["10", "11", "12"]) {
+        assert_eq!(html::tag(row).as_deref(), Some("li"));
+        assert_eq!(attr(row, "data-wiid").as_deref(), Some(id));
+        assert_eq!(attr(row, "tabindex").as_deref(), Some("0"));
+        assert_eq!(
+            attr(row, "data-panel-url"),
+            Some(format!("/projects/demo/workitems/{id}/panel"))
+        );
+        let label = attr(row, "aria-labelledby").expect("a label");
+        let title = by_id(&dom, &label);
+        assert!(inside(&title, row));
+        let links: Vec<Option<String>> = element_children(&title)
+            .iter()
+            .filter(|n| html::tag(n).as_deref() == Some("a"))
+            .map(|n| attr(n, "href"))
+            .collect();
+        assert_eq!(links, [Some(format!("/projects/demo/workitems/{id}"))]);
+    }
+    let row = WorkItemRowView {
+        sprint: w.wi_rows.page.items[1].sprint.clone(),
+        ..w.wi_row.clone()
+    };
+    let dom = row_dom(&row, false);
+    assert_eq!(
+        text(&with_class(&dom, "wi-row-title")[0]),
+        "feature Sign-in with the identity provider"
+    );
+    let items: Vec<String> = with_class(&dom, "wi-row-item").iter().map(text).collect();
+    assert_eq!(
+        items,
+        [
+            "#10",
+            "Sprint Sprint 2",
+            "Planned end 2026-12-12 overdue",
+            "Open Issues that block it: 2",
+            "Assignee Ana Silva",
+        ]
+    );
+    // The word is visible: colour alone does not tell an overdue date (WCAG 2.2, 1.4.1).
+    let planend = &with_class(&dom, "wi-row-item")[2];
+    assert_eq!(shown_text(planend), "2026-12-12 overdue");
+    let mut on_time = row.clone();
+    on_time.overdue = false;
+    let on_time = row_dom(&on_time, false);
+    assert_eq!(
+        shown_text(&with_class(&on_time, "wi-row-item")[2]),
+        "2026-12-12"
+    );
+    assert_eq!(with_attr(&dom, "href", "/projects/demo/sprints/2").len(), 1);
+    assert_eq!(
+        with_class(&dom, "text-danger").len(),
+        2,
+        "overdue and blocked"
+    );
+    let avatar = with_class(&dom, "avatar");
+    assert_eq!(
+        attr(&avatar[0], "style").as_deref(),
+        Some("background-image:url(/users/2/photo)")
+    );
+    let tags: Vec<String> = with_any_attr(&dom, "data-card-tag")
+        .iter()
+        .map(text)
+        .collect();
+    assert_eq!(tags, ["bug", "priority::high"]);
+    assert!(with_any_attr(&dom, "hx-swap-oob").is_empty());
+}
+
+/// FR-VIEW-056: an absent field is not shown, except the assignee, whose placeholder has a text;
+/// a closed Work Item says so, and an open one does for assistive technology.
+#[test]
+fn fr_view_056_absent_fields_and_the_state() {
+    let minimal = row_dom(&world(Variant::Empty).wi_row, false);
+    let items: Vec<String> = with_class(&minimal, "wi-row-item")
+        .iter()
+        .map(text)
+        .collect();
+    assert_eq!(items, ["#1", "No assignee"]);
+    for class in ["wi-row-tags", "text-danger", "avatar", "is-closed", "badge"] {
+        assert!(with_class(&minimal, class).is_empty(), "{class}");
+    }
+    let placeholder = &with_class(&minimal, "wi-row-assignee")[0];
+    let hidden = element_children(placeholder)
+        .into_iter()
+        .find(|n| text(n) == "No assignee")
+        .expect("the text of the placeholder");
+    assert_eq!(attr(&hidden, "class").as_deref(), Some("visually-hidden"));
+    let state = |dom: &Dom| text(&element_children(&with_class(dom, "wi-row-meta")[0])[0]);
+    assert_eq!(state(&minimal), "Open");
+    let closed = row_dom(&world(Variant::Typical).wi_rows.page.items[2], false);
+    assert_eq!(state(&closed), "Closed");
+    assert_eq!(with_class(&closed, "is-closed").len(), 1);
+    assert_eq!(with_class(&closed, "badge").len(), 1);
+}
+
+/// FR-VIEW-056 (decided by the user on 2026-12-27): the parent, the Release, `planstart`,
+/// `starteddt`, `closeddt` and the child progress are not in a row.
+#[test]
+fn fr_view_056_a_row_leaves_the_other_fields_to_the_drawer() {
+    let w = world(Variant::Typical);
+    let item = common::Wi {
+        parent: Some((7, planner_domain::enums::WorkItemKind::Epic)),
+        planstart: Some(common::date(2026, 10, 1)),
+        planend: Some(common::date(2026, 12, 12)),
+        starteddt: Some(common::datetime_ms((2026, 10, 2), (9, 0, 0), 0)),
+        closeddt: Some(common::datetime_ms((2026, 10, 3), (9, 0, 0), 0)),
+        release: Some(8),
+        ..common::Wi::minimal(20, "T")
+    }
+    .build();
+    let row = WorkItemRowView {
+        item,
+        ..w.wi_row.clone()
+    };
+    let dom = row_dom(&row, false);
+    let all = strings(&dom).join(" ");
+    for absent in [
+        "/workitems/7",
+        "/releases/",
+        "Release",
+        "Parent",
+        "Children",
+        "2026-10-01",
+        "2026-10-02",
+        "2026-10-03",
+        "ti-rocket",
+        "ti-subtask",
+    ] {
+        assert!(!all.contains(absent), "{absent}: {all}");
+    }
+    assert!(all.contains("2026-12-12"), "{all}");
+}
+
+/// FR-VIEW-060: out of band, the body replaces that of the row, whose label it keeps.
+#[test]
+fn fr_view_060_the_body_of_a_row_out_of_band() {
+    let w = world(Variant::Typical);
+    let dom = row_dom(&w.wi_row, true);
+    let body = &with_any_attr(&dom, "hx-swap-oob")[0];
+    assert_eq!(
+        attr(body, "hx-swap-oob").as_deref(),
+        Some("outerHTML:.wi-row-body[data-wiid='10']")
+    );
+    assert_eq!(attr(body, "class").as_deref(), Some("wi-row-body"));
+    assert!(inside(&by_id(&dom, "wi-row-10-title"), body));
+}
+
+/// FR-VIEW-062: what the list says without a row, by the filter and the counts; the pagination
+/// block stays (FR-PLT-031). A new project says it has no Work Item at the address of the
+/// navigation too (FR-VIEW-055).
+#[test]
+fn fr_view_062_the_empty_states() {
+    let w = world(Variant::Typical);
+    let open = || filter_of(&[state_token(WorkItemState::Open)]);
+    let mut searched = open();
+    searched.search = Some("x".to_owned());
+    let (none, clear) = ("No Work Items match this filter", "Clear filter");
+    let (yet, create) = ("No Work Items yet", "New Work Item");
+    let cases = [
+        (filter_of(&[]), (0, 0), yet, create, None),
+        (open(), (0, 0), yet, create, None),
+        (
+            open(),
+            (0, 5),
+            "No open Work Items",
+            "Show all",
+            Some("?order=desc"),
+        ),
+        (
+            filter_of(&[state_token(WorkItemState::Closed)]),
+            (0, 0),
+            none,
+            clear,
+            Some("?order=desc"),
+        ),
+        (
+            filter_of(&[state_token(WorkItemState::Closed)]),
+            (5, 0),
+            none,
+            clear,
+            Some("?order=desc"),
+        ),
+        (searched, (0, 5), none, clear, Some("?order=desc")),
+        (
+            filter_of(&[(
+                FilterField::Kind,
+                FilterValue::Kind(planner_domain::enums::WorkItemKind::Spike),
+            )]),
+            (0, 0),
+            none,
+            clear,
+            Some("?order=desc"),
+        ),
+    ];
+    for (filter, (open, closed), title, action, href) in cases {
+        for can_write in [true, false] {
+            let mut project = w.project.clone();
+            project.can_write = can_write;
+            let rows = WorkItemRowsView {
+                page: common::whole(Vec::new()),
+                filter: filter.clone(),
+                open,
+                closed,
+            };
+            let dom = wi_rows_dom(w, &project, &rows, Some(ListOrder::Desc));
+            let what = format!("{filter:?} {open} {closed} {can_write}");
+            assert!(
+                element_children(&by_id(&dom, "wi-rows")).is_empty(),
+                "{what}"
+            );
+            let empty = with_any_attr(&dom, "data-wi-empty");
+            assert_eq!(empty.len(), 1, "{what}");
+            assert_eq!(text(&with_class(&dom, "empty-title")[0]), title, "{what}");
+            let actions: Vec<Node> = with_class(&dom, "empty-action")
+                .iter()
+                .flat_map(element_children)
+                .collect();
+            if href.is_none() && !can_write {
+                assert!(actions.is_empty(), "{what}: a viewer creates nothing");
+            } else {
+                assert_eq!(text(&actions[0]), action, "{what}");
+                assert_eq!(
+                    attr(&actions[0], "href"),
+                    href.map(|q| format!("/projects/demo/workitems{q}")),
+                    "{what}"
+                );
+            }
+            assert_eq!(blocks(&dom).len(), 1, "{what}");
+        }
+    }
+    assert!(with_any_attr(&wi_list_dom(w), "data-wi-empty").is_empty());
+}
+
+/// FR-VIEW-050, FR-VIEW-063: `New Work Item` opens the dialog slot of the page; a `viewer` has
+/// neither.
+#[test]
+fn fr_view_063_only_a_writer_creates_from_the_list() {
+    let w = world(Variant::Typical);
+    for can_write in [true, false] {
+        let mut project = w.project.clone();
+        project.can_write = can_write;
+        let dom = wi_rows_dom(w, &project, &w.wi_rows, None);
+        let count = usize::from(can_write);
+        assert_eq!(with_any_attr(&dom, "data-dialog-slot").len(), count);
+        let create = with_attr(&dom, "hx-get", "/projects/demo/workitems/new");
+        assert_eq!(create.len(), count);
+        assert_eq!(text(dom.root()).contains("New Work Item"), can_write);
+        for control in &create {
+            assert_eq!(text(control), "New Work Item");
+            assert_eq!(
+                attr(control, "hx-target").as_deref(),
+                Some("#wi-dialog-slot")
+            );
+        }
+    }
+}
+
+/// FR-VIEW-063: the dialog offers every field of the create form and starts on the kind.
+#[test]
+fn fr_view_063_the_create_dialog_has_every_field() {
+    let dom = wi_new_dom(world(Variant::Typical));
+    let form = &elements(&dom, "form")[0];
+    assert_eq!(
+        attr(form, "hx-post").as_deref(),
+        Some("/projects/demo/workitems")
+    );
+    let mut names: Vec<String> = with_any_attr(&dom, "name")
+        .iter()
+        .filter(|n| inside(n, form))
+        .filter_map(|n| attr(n, "name"))
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        [
+            "assignee",
+            "csrf_token",
+            "desc",
+            "kind",
+            "parent",
+            "planend",
+            "planstart",
+            "release",
+            "sprint",
+            "starteddt",
+            "title",
+        ]
+    );
+    let focus = with_any_attr(&dom, "data-dialog-focus");
+    assert_eq!(attr(&focus[0], "name").as_deref(), Some("kind"));
 }

@@ -442,10 +442,12 @@ fn list_of(app: &App, path: &str, total: u32) {
         }};
     }
     match path {
-        "/projects/demo/workitems" => s.work_items().list_work_items.push_ok(
-            planner_business_contracts::dto::WorkItemListView {
-                page: common::paged(w.work_items.items, total, 1),
+        "/projects/demo/workitems" => s.work_items().list_work_item_rows.push_ok(
+            planner_business_contracts::dto::WorkItemRowsView {
+                page: common::paged(w.wi_rows.page.items, total, 1),
                 filter: planner_business_contracts::dto::AppliedFilter::default(),
+                open: total,
+                closed: 0,
             },
         ),
         "/projects/demo/tags" => answer!(s.tags().list_tags, w.tags),
@@ -466,7 +468,7 @@ fn list_of(app: &App, path: &str, total: u32) {
 fn list_input(app: &App, path: &str) -> PageInput {
     let s = &app.services;
     match path {
-        "/projects/demo/workitems" => s.work_items().list_work_items.calls()[0].2.page.clone(),
+        "/projects/demo/workitems" => s.work_items().list_work_item_rows.calls()[0].2.page.clone(),
         "/projects/demo/tags" => s.tags().list_tags.calls()[0].2.clone(),
         "/projects/demo/sprints" => s.sprints().list_sprints.calls()[0].2.clone(),
         "/projects/demo/releases" => s.releases().list_releases.calls()[0].2.clone(),
@@ -627,9 +629,11 @@ async fn fr_plt_032_a_page_beyond_the_last_redirects_to_the_last() {
 #[tokio::test]
 async fn the_work_item_list_has_one_canonical_address_per_page() {
     let list = "/projects/demo/workitems";
-    let filtered = |total| planner_business_contracts::dto::WorkItemListView {
+    let filtered = |total| planner_business_contracts::dto::WorkItemRowsView {
         page: common::paged(Vec::new(), total, 1),
         filter: sprint_filter(3),
+        open: total,
+        closed: 0,
     };
     for (query, location) in [
         ("sprint=3&order=desc&page=2", None),
@@ -641,11 +645,13 @@ async fn the_work_item_list_has_one_canonical_address_per_page() {
         ("sprint=3&page=", Some("?sprint=3")),
         ("sprint=3&page=002", Some("?sprint=3&page=2")),
         ("page=9&sprint=3", Some("?sprint=3&page=3")),
+        // The filter form sends the order with the tokens and an empty text (FR-VIEW-054).
+        ("order=desc&sprint=3&search=", Some("?sprint=3&order=desc")),
     ] {
         let app = App::scripted();
         app.services
             .work_items()
-            .list_work_items
+            .list_work_item_rows
             .push_ok(filtered(120));
         let response = app
             .send(Req::get(&format!("{list}?{query}")).session())
@@ -667,11 +673,14 @@ async fn the_work_item_list_has_one_canonical_address_per_page() {
                 .expect("the filter bar");
             assert!(!bar.contains("page"), "{bar}");
         }
+        let mut pairs = app.services.work_items().list_work_item_rows.calls()[0]
+            .2
+            .filter
+            .pairs
+            .clone();
+        pairs.retain(|(name, _)| name != "search");
         assert_eq!(
-            app.services.work_items().list_work_items.calls()[0]
-                .2
-                .filter
-                .pairs,
+            pairs,
             [("sprint".to_owned(), "3".to_owned())],
             "{query}: the page parameters are no filter elements"
         );
@@ -779,6 +788,10 @@ async fn fr_spr_033_fr_rel_027_an_item_page_shows_every_work_item() {
             assert_eq!(calls.len(), 1, "{uri}");
             assert_eq!((calls[0].1.as_str(), calls[0].2), ("demo", target), "{uri}");
             assert_eq!(app.services.work_items().list_work_items.call_count(), 0);
+            assert_eq!(
+                app.services.work_items().list_work_item_rows.call_count(),
+                0
+            );
             let text = response.text();
             assert_eq!(text.matches("<li class=\"list-group-item\">").count(), 201);
             assert!(text.contains(">201/201</span>"), "{uri}: the progress");
@@ -3115,7 +3128,7 @@ async fn website_form_numbers_that_do_not_parse_are_field_errors() {
     let app = App::scripted();
     app.services
         .work_items()
-        .list_work_items
+        .list_work_item_rows
         .push_err(BusinessError::validation(
             "The filter is invalid.",
             vec![FieldError::new("parent", FieldCode::Malformed, "FR-VIEW-036").with_value("x")],
@@ -3125,7 +3138,7 @@ async fn website_form_numbers_that_do_not_parse_are_field_errors() {
         .await;
     assert_html(&response, StatusCode::BAD_REQUEST, "query parent");
     assert!(response.text().contains("data-code=\"VALIDATION_FAILED\""));
-    let calls = app.services.work_items().list_work_items.calls();
+    let calls = app.services.work_items().list_work_item_rows.calls();
     assert_eq!(
         calls[0].2.filter.pairs,
         [("parent".to_owned(), "x".to_owned())]
@@ -3632,14 +3645,10 @@ async fn uc_prj_001_each_entry_targets_its_page_in_the_chosen_project() {
         let app = App::scripted();
         if path.starts_with("/projects/demo/workitems?") {
             // The list read applies `sprint=3`, so the address is canonical (FR-VIEW-048).
-            app.services.work_items().list_work_items.push_ok(
-                planner_business_contracts::dto::WorkItemListView {
-                    page: common::World::new(common::Variant::Typical)
-                        .work_items
-                        .clone(),
-                    filter: sprint_filter(3),
-                },
-            );
+            app.services
+                .work_items()
+                .list_work_item_rows
+                .push_ok(list_with(sprint_filter(3)));
         }
         let response = app.send(Req::get(path).session()).await;
         assert_html(&response, StatusCode::OK, path);
@@ -4208,7 +4217,7 @@ async fn w21_the_website_passes_assignee_values_as_given() {
         let response = app.send(Req::get(&path).session()).await;
         assert_eq!(response.status, StatusCode::SEE_OTHER, "{path}");
         assert_eq!(
-            app.services.work_items().list_work_items.calls()[0]
+            app.services.work_items().list_work_item_rows.calls()[0]
                 .2
                 .filter
                 .pairs,
@@ -4248,7 +4257,7 @@ async fn w21_the_website_passes_assignee_values_as_given() {
     let app = App::scripted();
     app.services
         .work_items()
-        .list_work_items
+        .list_work_item_rows
         .push_err(BusinessError::validation(
             "The filter is invalid.",
             vec![
@@ -4519,10 +4528,10 @@ fn board_with(
 /// The typical list read, with `filter` as applied.
 fn list_with(
     filter: planner_business_contracts::dto::AppliedFilter,
-) -> planner_business_contracts::dto::WorkItemListView {
-    planner_business_contracts::dto::WorkItemListView {
-        page: common::World::new(common::Variant::Typical).work_items,
+) -> planner_business_contracts::dto::WorkItemRowsView {
+    planner_business_contracts::dto::WorkItemRowsView {
         filter,
+        ..common::World::new(common::Variant::Typical).wi_rows
     }
 }
 
@@ -4555,7 +4564,7 @@ async fn fr_view_048_a_non_canonical_full_page_is_redirected_to_the_canonical_ad
             } else {
                 app.services
                     .work_items()
-                    .list_work_items
+                    .list_work_item_rows
                     .push_ok(list_with(applied));
             }
             let what = format!("{base}?{query}");
@@ -4579,7 +4588,7 @@ async fn fr_view_048_a_non_canonical_full_page_is_redirected_to_the_canonical_ad
                     .pairs
                     .clone()
             } else {
-                app.services.work_items().list_work_items.calls()[0]
+                app.services.work_items().list_work_item_rows.calls()[0]
                     .2
                     .filter
                     .pairs
@@ -4597,7 +4606,7 @@ async fn fr_view_048_a_non_canonical_full_page_is_redirected_to_the_canonical_ad
             } else {
                 app.services
                     .work_items()
-                    .list_work_items
+                    .list_work_item_rows
                     .push_ok(list_with(applied));
             }
             let response = app.send(Req::get(&what).session().htmx()).await;
@@ -4613,7 +4622,7 @@ async fn fr_view_048_a_non_canonical_full_page_is_redirected_to_the_canonical_ad
     let app = App::scripted();
     app.services
         .work_items()
-        .list_work_items
+        .list_work_item_rows
         .push_ok(list_with(none_sprint_search(Some("a b"))));
     let what = format!("/projects/demo/workitems?{canonical}");
     let response = app.send(Req::get(&what).session()).await;
@@ -4635,7 +4644,7 @@ async fn fr_view_048_a_non_canonical_full_page_is_redirected_to_the_canonical_ad
     )
     .await;
     assert_eq!(
-        app.services.work_items().list_work_items.calls()[0]
+        app.services.work_items().list_work_item_rows.calls()[0]
             .2
             .filter
             .pairs,
@@ -5692,4 +5701,220 @@ async fn card_writes_answer_204_with_and_without_htmx() {
             assert_eq!(response.status, StatusCode::NO_CONTENT, "{path} {htmx}");
         }
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The Work Item list (FR-VIEW-049 to FR-VIEW-063)
+// ---------------------------------------------------------------------------------------------
+
+/// The filter `state` `=` `open`.
+fn open_filter() -> planner_business_contracts::dto::AppliedFilter {
+    use planner_business_contracts::dto::{
+        AppliedFilter, FilterField, FilterOp, FilterValue, WorkItemState,
+    };
+    AppliedFilter {
+        tokens: vec![common::token(
+            FilterField::State,
+            FilterOp::Is,
+            vec![FilterValue::State(WorkItemState::Open)],
+        )],
+        search: None,
+    }
+}
+
+/// The address of the list that the navigation opens (FR-VIEW-055).
+const NAV_LIST: &str = "/projects/demo/workitems?state=open&order=desc";
+
+/// FR-VIEW-055: the navigation of every project page opens the list on the open Work Items,
+/// newest first; that address is canonical, and the entry is the current one there.
+#[tokio::test]
+async fn fr_view_055_the_navigation_opens_the_open_work_items() {
+    let entry = |text: &str| -> String {
+        let at = text
+            .find("<span class=\"nav-link-title\">Work Items</span>")
+            .expect("the entry");
+        let link = text[..at].rfind("<a ").expect("its link");
+        text[link..at].to_owned()
+    };
+    let app = App::scripted();
+    let response = app.send(Req::get("/projects/demo").session()).await;
+    assert_html(&response, StatusCode::OK, "overview");
+    let link = entry(response.text());
+    assert!(
+        link.contains("href=\"/projects/demo/workitems?state=open&amp;order=desc\""),
+        "{link}"
+    );
+    assert!(!link.contains("aria-current"), "{link}");
+    let app = App::scripted();
+    app.services
+        .work_items()
+        .list_work_item_rows
+        .push_ok(list_with(open_filter()));
+    let response = app.send(Req::get(NAV_LIST).session()).await;
+    assert_html(&response, StatusCode::OK, NAV_LIST);
+    assert!(entry(response.text()).contains("aria-current=\"page\""));
+    let input = &app.services.work_items().list_work_item_rows.calls()[0].2;
+    assert_eq!(
+        input.filter.pairs,
+        [("state".to_owned(), "open".to_owned())]
+    );
+    assert_eq!(input.page.order.as_deref(), Some("desc"));
+}
+
+/// FR-VIEW-055, FR-VIEW-062: a project without Work Items says so at the address of the
+/// navigation, and not that the filter has no result.
+#[tokio::test]
+async fn fr_view_062_a_new_project_at_the_navigation_address() {
+    let app = App::scripted();
+    app.services.work_items().list_work_item_rows.push_ok(
+        planner_business_contracts::dto::WorkItemRowsView {
+            page: common::whole(Vec::new()),
+            filter: open_filter(),
+            open: 0,
+            closed: 0,
+        },
+    );
+    let response = app.send(Req::get(NAV_LIST).session()).await;
+    assert_html(&response, StatusCode::OK, NAV_LIST);
+    let text = response.text();
+    assert!(text.contains("No Work Items yet"), "{text}");
+    assert!(!text.contains("No Work Items match this filter"), "{text}");
+    assert!(text.contains(">0 records, 0 pages</p>"), "{text}");
+}
+
+/// FR-VIEW-063: the create form is answered as a dialog.
+#[tokio::test]
+async fn fr_view_063_the_create_form_is_a_dialog() {
+    let app = App::scripted();
+    let response = app
+        .send(Req::get("/projects/demo/workitems/new").session().htmx())
+        .await;
+    assert_html(&response, StatusCode::OK, "create");
+    let text = response.text();
+    assert!(text.starts_with("<div class=\"modal "), "{text}");
+    assert!(text.contains("id=\"wi-dialog\""), "{text}");
+}
+
+/// The start of the out-of-band row body of Work Item 10.
+const ROW_OOB: &str = r#"hx-swap-oob="outerHTML:.wi-row-body[data-wiid='10']""#;
+
+/// A write on Work Item 10 from the drawer, sent from the page `current`.
+fn write_from(method: Method, path: &str, current: &str) -> Req {
+    Req::new(method, &format!("/projects/demo/workitems/10{path}"))
+        .web_write()
+        .header("x-csrf-token", CSRF)
+        .header("hx-current-url", current)
+}
+
+/// FR-VIEW-060, FR-VIEW-057: every write from the drawer opened on the list appends the body of
+/// the row, whose tag links keep the filter and the order of the list; no board is read.
+#[tokio::test]
+async fn fr_view_060_a_write_from_the_list_updates_the_row() {
+    use planner_business_contracts::dto::{FilterMode, FilterView};
+    let current = format!("{ORIGIN}{NAV_LIST}&page=2");
+    for (method, path, form) in [
+        (Method::PATCH, "", Some("title=T&section=main&drawer=1")),
+        (Method::PATCH, "", Some("sprint=2&drawer=1")),
+        (Method::POST, "/close", Some("drawer=1")),
+        (Method::POST, "/reopen", Some("drawer=1")),
+        (Method::PUT, "/tags/1", Some("drawer=1")),
+        (Method::DELETE, "/tags/1?drawer=1", None),
+    ] {
+        let what = format!("{method} {path} {form:?}");
+        let app = App::scripted();
+        app.services.views().resolve_filter.push_ok(open_filter());
+        let mut request = write_from(method, path, &current);
+        if let Some(form) = form {
+            request = request.form(form);
+        }
+        let response = app.send(request).await;
+        assert_eq!(response.status, StatusCode::OK, "{what}");
+        let text = response.text();
+        assert_eq!(text.matches(ROW_OOB).count(), 1, "{what}: {text}");
+        assert!(!text.contains("planner-card-body"), "{what}: {text}");
+        assert!(
+            text.contains(&attribute(
+                "href",
+                "/projects/demo/workitems?tag=bug&state=open&order=desc"
+            )),
+            "{what}: {text}"
+        );
+        let rows = app.services.work_items().work_item_row.calls();
+        assert_eq!(rows.len(), 1, "{what}");
+        assert_eq!((rows[0].1.as_str(), rows[0].2), ("demo", 10), "{what}");
+        assert_eq!(app.services.boards().get_board.call_count(), 0, "{what}");
+        let resolved = app.services.views().resolve_filter.calls();
+        assert_eq!(
+            (resolved[0].2, resolved[0].4),
+            (FilterView::List, FilterMode::Remembered),
+            "{what}"
+        );
+        assert_eq!(
+            resolved[0].3.pairs,
+            [("state".to_owned(), "open".to_owned())],
+            "{what}: the order and the page are no filter elements"
+        );
+    }
+}
+
+/// FR-VIEW-060: a write appends no row from another page or another origin, nor outside the
+/// drawer; a row that cannot be read leaves the saved write as it is.
+#[tokio::test]
+async fn fr_view_060_no_row_from_elsewhere() {
+    let list = format!("{ORIGIN}{NAV_LIST}");
+    for (current, form) in [
+        (list.clone(), "title=T"),
+        (
+            format!("{ORIGIN}/projects/demo/workitems/10"),
+            "title=T&drawer=1",
+        ),
+        (
+            format!("{ORIGIN}/projects/demo/workitems/"),
+            "title=T&drawer=1",
+        ),
+        (
+            format!("{ORIGIN}/projects/other/workitems"),
+            "title=T&drawer=1",
+        ),
+        (
+            "https://evil.example/projects/demo/workitems".to_owned(),
+            "title=T&drawer=1",
+        ),
+    ] {
+        let app = App::scripted();
+        let response = app
+            .send(write_from(Method::PATCH, "", &current).form(form))
+            .await;
+        assert_eq!(response.status, StatusCode::OK, "{current}");
+        assert!(!response.text().contains("hx-swap-oob"), "{current} {form}");
+        assert_eq!(app.services.work_items().work_item_row.call_count(), 0);
+    }
+    let app = App::scripted();
+    app.services
+        .work_items()
+        .work_item_row
+        .push_err(error(ErrorKind::NotFound, Code::NotFound));
+    let response = app
+        .send(write_from(Method::PATCH, "", &list).form("title=T&drawer=1"))
+        .await;
+    assert_eq!(response.status, StatusCode::OK);
+    assert!(response.body.is_empty(), "{}", response.text());
+}
+
+/// FR-VIEW-060: a deletion from the drawer does not reload the list, whose row `planner.js`
+/// removes.
+#[tokio::test]
+async fn fr_view_060_a_deletion_from_the_drawer_does_not_reload_the_list() {
+    let app = App::scripted();
+    let response = app
+        .send(write_from(
+            Method::DELETE,
+            "?drawer=1",
+            &format!("{ORIGIN}{NAV_LIST}"),
+        ))
+        .await;
+    assert_eq!(response.status, StatusCode::OK);
+    assert_eq!(response.header("hx-refresh"), None);
+    assert!(response.body.is_empty());
+    assert_eq!(app.services.work_items().delete_work_item.call_count(), 1);
 }

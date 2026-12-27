@@ -11,7 +11,8 @@
 use planner_business_contracts::dto::{
     AuditEntryView, BoardCardView, BoardView, CallerContext, CommentView, FilterOptions, GanttRow,
     GanttView, ProjectContext, ProjectSwitcher, ReadableProject, ReleaseOption, ResultPage,
-    SprintOption, TagOptions, WorkItemDetail, WorkItemTree, WorkItemView,
+    SprintOption, TagOptions, WorkItemDetail, WorkItemRowView, WorkItemRowsView, WorkItemTree,
+    WorkItemView,
 };
 use planner_domain::entities::{Board, ProjectSettings, Tag, WorkItem};
 use planner_domain::enums::{AuditAction, ProjectAuditEntity, Role, WorkItemKind};
@@ -36,8 +37,7 @@ pub struct Volume {
     pub project: ProjectContext,
     pub options: FilterOptions,
     /// 200 Work Items.
-    pub work_items: ResultPage<WorkItemView>,
-    pub wi_filter: planner_business_contracts::dto::AppliedFilter,
+    pub wi_rows: WorkItemRowsView,
     pub detail: WorkItemDetail,
     pub children: ResultPage<WorkItemView>,
     /// 100 comments.
@@ -153,14 +153,26 @@ impl Volume {
                     .collect(),
                 assignees: Vec::new(),
             },
-            work_items: paged(
-                (1..=200)
-                    .map(|i| crate::common::view(work_item(i)))
-                    .collect(),
-                1_000,
-                1,
-            ),
-            wi_filter: planner_business_contracts::dto::AppliedFilter::default(),
+            wi_rows: WorkItemRowsView {
+                page: paged(
+                    (1..=200_u32)
+                        .map(|i| WorkItemRowView {
+                            assignee: Some(user(2 + i % 5, Some("Rui Costa"))),
+                            tags: vec![tags[usize::try_from(i % 4).expect("index")].clone()],
+                            sprint: Some(SprintOption {
+                                id: SprintId::new(u16::try_from(i % 50 + 1).expect("sprint")),
+                                name: name200(&format!("Sprint {}", i % 50 + 1)),
+                            }),
+                            ..crate::common::row(work_item(i))
+                        })
+                        .collect(),
+                    1_000,
+                    1,
+                ),
+                filter: planner_business_contracts::dto::AppliedFilter::default(),
+                open: 700,
+                closed: 300,
+            },
             detail: WorkItemDetail {
                 item: work_item(1),
                 assignee: None,
@@ -350,9 +362,8 @@ macro_rules! for_each_page {
             &planner_web::templates::work_items::WorkItemList {
                 caller: &v.caller,
                 project: &v.project,
-                page: &v.work_items,
+                rows: &v.wi_rows,
                 at: planner_web::templates::pagination::ListAt::FIRST,
-                filter: &v.wi_filter,
             }
         );
         $visit!(

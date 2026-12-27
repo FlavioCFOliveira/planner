@@ -165,6 +165,13 @@ impl<P: fmt::Display, Q: QueryText> PageAddress for ListAddress<P, Q> {
     }
 }
 
+/// The address of the first page of the list.
+impl<P: fmt::Display, Q: QueryText> fmt::Display for ListAddress<P, Q> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.write(1, f)
+    }
+}
+
 /// The address of one page of a list, as a [`fmt::Display`].
 #[derive(Debug, Clone, Copy)]
 pub struct Href<'a, A> {

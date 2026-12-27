@@ -4,7 +4,7 @@
 //! | Route | Methods | Response |
 //! |-------|---------|----------|
 //! | `/projects/{p}/workitems` | GET (the filter, `order`, `page`), POST (`context`) | page: list and filter bar (paged), 303 to the canonical address / `HX-Refresh`; with `context=board`, `HX-Redirect` to the board as shown |
-//! | `/projects/{p}/workitems/new` | GET | fragment: create form |
+//! | `/projects/{p}/workitems/new` | GET | fragment: create dialog |
 //! | `/projects/{p}/workitems/{id}` | GET (`children_page`, `comments_page`), PATCH, DELETE | page: `WorkItemDetail` with tags, links, children and comments / fragment: summary / empty |
 //! | `/projects/{p}/workitems/{id}/edit` | GET | fragment: edit form |
 //! | `/projects/{p}/workitems/{id}/assign` | GET | fragment: assignee form |
@@ -30,9 +30,9 @@
 //! for `hx-delete`). Its success response is what the drawer re-renders, instead of the fragment
 //! of the item page: after `PATCH`, the section named by `section`, or nothing without one; after
 //! `close` and `reopen`, the section `main`; after a tag write, the tags shown. The body of each
-//! card of the Work Item on the board shown follows, out of band (FR-KBN-076, FR-KBN-077,
-//! FR-KBN-079; web-api.md WEBSITE routes, Write responses). The card is read from the board of
-//! `HX-Current-URL`.
+//! card of the Work Item on the board shown, or of its row in the Work Item list shown, follows,
+//! out of band (FR-KBN-076, FR-KBN-077, FR-KBN-079, FR-VIEW-060; web-api.md WEBSITE routes, Write
+//! responses). `HX-Current-URL` tells the board or the list.
 //!
 //! The comments section and the comment form need the Work Item id as a business output: the
 //! `GET` routes read the Work Item (`get_work_item`), a comment write takes the id of the
@@ -57,23 +57,27 @@ use planner_business_contracts::services::work_items::IWorkItemService;
 use planner_domain::ids::WorkItemId;
 use planner_domain::time::UtcDateTimeMs;
 
-use super::boards::{board_return, current_board, not_found, redirect_to, split_query};
+use super::boards::{
+    board_return, current_board, current_list, not_found, redirect_to, split_query,
+};
 use super::extract::{
     Fields, FormNumbers, HX_CURRENT_URL, ListRequest, Web, WebError, WebPath, WebQuery, WebResult,
     WebState, Write, deleted_from, page_input, parse_page,
 };
 use super::render::{
-    fragment, fragment_with, page, refresh, render_buffer, rendered, replace_url, see_other_to,
+    empty, fragment, fragment_with, page, refresh, render_buffer, rendered, replace_url,
+    see_other_to,
 };
 use crate::filter::{self, WEB_LIST_KEYS};
 use crate::http::p4_origin::PublicOrigin;
 use crate::templates::boards::{CardBody, ColumnTag};
 use crate::templates::comments::{CommentEdit, CommentForm, CommentFragment, Comments, CommentsAt};
-use crate::templates::pagination::{self, ListAddress, page_count};
+use crate::templates::pagination::{self, ListAddress, ListOrder, page_count};
 use crate::templates::work_items::{
     CHILDREN_PAGE, COMMENTS_PAGE, ItemUrl, PanelChoices, PanelSection, WorkItemAssignForm,
     WorkItemBlocks, WorkItemDetailPage, WorkItemForm, WorkItemList, WorkItemPanel,
-    WorkItemPanelField, WorkItemPanelMain, WorkItemPanelTags, WorkItemSummary, WorkItemTags,
+    WorkItemPanelField, WorkItemPanelMain, WorkItemPanelTags, WorkItemRowBody, WorkItemSummary,
+    WorkItemTags,
 };
 
 /// The routes of this module.
@@ -122,7 +126,7 @@ pub fn routes<S: IServices>() -> Router<WebState<S>> {
 /// `GET /projects/{p}/workitems` (the filter, `order`, `page`): the list with its filter bar. A
 /// request whose query string is not the canonical form of its filter, `order` and `page`, or
 /// whose page is beyond the last, is answered with one 303 to the canonical address of the page
-/// to show (FR-VIEW-035…048, FR-PLT-030, FR-PLT-032; web-api.md Work Item filter, List pages).
+/// to show (FR-VIEW-035…055, FR-PLT-030, FR-PLT-032; web-api.md Work Item filter, List pages).
 async fn list<S: IServices>(
     mut web: Web<S>,
     WebPath(p): WebPath<String>,
@@ -140,7 +144,7 @@ async fn list<S: IServices>(
         .run(
             web.services
                 .work_items()
-                .list_work_items(&web.caller, &p, &input),
+                .list_work_item_rows(&web.caller, &p, &input),
         )
         .await?;
     let path = format!("/projects/{p}/workitems");
@@ -162,9 +166,8 @@ async fn list<S: IServices>(
         &WorkItemList {
             caller: &web.ctx,
             project: &project,
-            page: &view.page,
+            rows: &view,
             at: request.at,
-            filter: &view.filter,
         },
     ))
 }
@@ -211,7 +214,7 @@ async fn create<S: IServices>(
     Ok(refresh())
 }
 
-/// `GET /projects/{p}/workitems/new`: the create form, with the level of the `POST`.
+/// `GET /projects/{p}/workitems/new`: the create dialog, with the level of the `POST`.
 async fn new_form<S: IServices>(web: Web<S>, WebPath(p): WebPath<String>) -> WebResult {
     let project = web
         .run(web.services.projects().write_context(&web.caller, &p))
@@ -486,10 +489,8 @@ impl Drawer {
         }
     }
 
-    /// The out-of-band body of the cards of `id` on the board shown (`HX-Current-URL`),
-    /// read under `search=#<id>` and linking its tags with the board's filter: empty outside
-    /// the drawer, off a board page, or for a Work Item the board does not show. A failed read
-    /// leaves the cards as they are: the write itself succeeded.
+    /// The out-of-band body of the cards of `id` on the board shown, or of its row in the Work
+    /// Item list shown (`HX-Current-URL`): empty outside the drawer and on any other page.
     async fn cards<S: IServices>(
         self,
         web: &Web<S>,
@@ -501,9 +502,26 @@ impl Drawer {
         if !self.on {
             return String::new();
         }
-        let Some((board, _, query)) = current_board(&state.site.public_origin, headers, p) else {
-            return String::new();
-        };
+        let public = &state.site.public_origin;
+        if let Some((board, _, query)) = current_board(public, headers, p) {
+            Self::board_cards(web, p, id, board, query).await
+        } else if let Some(query) = current_list(public, headers, p) {
+            Self::list_row(web, p, id, query).await
+        } else {
+            String::new()
+        }
+    }
+
+    /// The body of the cards of `id` on the board `board`, read under `search=#<id>` and linking
+    /// its tags with the filter `query` of the board: empty for a Work Item the board does not
+    /// show. A failed read leaves the cards as they are: the write itself succeeded.
+    async fn board_cards<S: IServices>(
+        web: &Web<S>,
+        p: &str,
+        id: u32,
+        board: u16,
+        query: &str,
+    ) -> String {
         let Ok(project) = web
             .services
             .projects()
@@ -563,17 +581,68 @@ impl Drawer {
             String::new()
         })
     }
+
+    /// The body of the row of `id` in the Work Item list, linking its tags with the filter and
+    /// the order of `query`, whether or not the Work Item still satisfies the filter: the list is
+    /// read again when the drawer closes (FR-VIEW-060). A failed read leaves the row as it is.
+    async fn list_row<S: IServices>(web: &Web<S>, p: &str, id: u32, query: &str) -> String {
+        let Ok((shown, params)) = filter::split(filter::query_pairs(Some(query)), WEB_LIST_KEYS)
+        else {
+            return String::new();
+        };
+        let Ok(project) = web
+            .services
+            .projects()
+            .project_context(&web.caller, p)
+            .await
+        else {
+            return String::new();
+        };
+        let applied = web
+            .services
+            .views()
+            .resolve_filter(
+                &web.caller,
+                p,
+                FilterView::List,
+                &shown,
+                FilterMode::Remembered,
+            )
+            .await
+            .unwrap_or_default();
+        let Ok(row) = web
+            .services
+            .work_items()
+            .work_item_row(&web.caller, p, id)
+            .await
+        else {
+            return String::new();
+        };
+        let body = WorkItemRowBody {
+            project: &project,
+            row: &row,
+            filter: &applied,
+            order: params.order.as_deref().and_then(ListOrder::from_param),
+            oob: true,
+        };
+        render_buffer(&body).unwrap_or_else(|error| {
+            tracing::error!(%error, "row body render failed");
+            String::new()
+        })
+    }
 }
 
 /// The parameter of the drawer context.
 const DRAWER: &str = "drawer";
 
-/// `DELETE /projects/{p}/workitems/{id}`: `HX-Refresh` from the list page, else empty.
+/// `DELETE /projects/{p}/workitems/{id}`: empty from the drawer, whose page `planner.js` updates
+/// (FR-VIEW-060); otherwise `HX-Refresh` from the list page, else empty.
 async fn delete<S: IServices>(
     WebPath((p, id)): WebPath<(String, u32)>,
+    WebQuery(query): WebQuery,
     State(state): State<WebState<S>>,
     headers: HeaderMap,
-    Write { web, .. }: Write<S>,
+    Write { web, form }: Write<S>,
 ) -> WebResult {
     web.run(
         web.services
@@ -581,6 +650,9 @@ async fn delete<S: IServices>(
             .delete_work_item(&web.caller, &p, id),
     )
     .await?;
+    if Drawer::of(&form, &query).on {
+        return Ok(empty());
+    }
     Ok(deleted_from(
         &state.site.public_origin,
         &headers,

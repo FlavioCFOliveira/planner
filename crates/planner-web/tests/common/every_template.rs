@@ -53,9 +53,9 @@ macro_rules! every_template {
             wi_list, true => |w| t::work_items::WorkItemList {
                 caller: &w.caller,
                 project: &w.project,
-                page: &w.work_items, at: $crate::common::at(&w.work_items, w.order),
-                filter: &w.wi_filter,
+                rows: &w.wi_rows, at: $crate::common::at(&w.wi_rows.page, w.order),
             };
+            wi_row_body, true => |w| t::work_items::WorkItemRowBody { project: &w.project, row: &w.wi_row, filter: &w.wi_filter, order: w.order, oob: true };
             wi_detail, true => |w| t::work_items::WorkItemDetailPage {
                 caller: &w.caller,
                 project: &w.project,

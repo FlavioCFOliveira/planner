@@ -646,6 +646,18 @@ fn rows(html: &str) -> usize {
     between(html, "<tbody", "</tbody>").matches("<tr>").count()
 }
 
+/// The Work Item ids of the rows of the Work Item list page `html` (FR-VIEW-049).
+fn list_ids(html: &str) -> Vec<u32> {
+    between(html, "id=\"wi-rows\"", "</section>")
+        .split("<li class=\"wi-row\" data-wiid=\"")
+        .skip(1)
+        .map(|row| {
+            let id = row.split_once('"').expect("the end of the id").0;
+            id.parse().expect("a Work Item id")
+        })
+        .collect()
+}
+
 /// The Work Item ids of the first cell of each row of the first table of `html`.
 fn row_ids(html: &str) -> Vec<u32> {
     between(html, "<tbody", "</tbody>")
@@ -675,14 +687,14 @@ async fn fr_plt_027_032_the_work_item_list_in_pages() {
     let filtered = format!("{list}?state=open");
     let second = format!("{filtered}&page=2");
     let html = site.ok(&filtered).await;
-    assert_eq!(row_ids(&html), open[..50]);
+    assert_eq!(list_ids(&html), open[..50]);
     assert_summary(&html, "60 records, 2 pages");
     assert_link(&html, "Previous page", None);
     assert_link(&html, "Next page", Some(&second));
     assert!(html.contains("aria-label=\"Page 1\" aria-current=\"page\""));
 
     let html = site.ok(&second).await;
-    assert_eq!(row_ids(&html), open[50..]);
+    assert_eq!(list_ids(&html), open[50..]);
     assert_summary(&html, "60 records, 2 pages");
     assert_link(&html, "Previous page", Some(&filtered));
     assert_link(&html, "Page 1", Some(&filtered));
@@ -693,12 +705,12 @@ async fn fr_plt_027_032_the_work_item_list_in_pages() {
     let mut descending = open.clone();
     descending.reverse();
     let html = site.ok(&format!("{filtered}&order=desc&page=2")).await;
-    assert_eq!(row_ids(&html), descending[50..]);
+    assert_eq!(list_ids(&html), descending[50..]);
     assert_link(&html, "Page 1", Some(&format!("{filtered}&order=desc")));
 
     // Unfiltered: three pages.
     let html = site.ok(&format!("{list}?page=3")).await;
-    assert_eq!(row_ids(&html), all[100..]);
+    assert_eq!(list_ids(&html), all[100..]);
     assert_summary(&html, "120 records, 3 pages");
 
     // Beyond the last page, and the canonical address of page 1.

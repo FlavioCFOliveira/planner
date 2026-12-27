@@ -25,7 +25,7 @@ use planner_business_contracts::dto::{
     ProfileView, ProjectContext, ProjectMember, ProjectSwitcher, ReadableProject, ReleaseOption,
     ReleaseView, ResultPage, SpecialValue, SprintOption, SprintView, TagOptions, TaskProgress,
     TokenView, UserCard, UserRef, UserSearchResult, WorkItemDetail, WorkItemPanelView,
-    WorkItemTree, WorkItemTreeNode, WorkItemView,
+    WorkItemRowView, WorkItemRowsView, WorkItemTree, WorkItemTreeNode, WorkItemView,
 };
 use planner_domain::entities::{
     AuditEntry, Board, Comment, ParentRef, ProjectSettings, Release, Sprint, Tag, WorkItem,
@@ -648,7 +648,12 @@ pub struct World {
     pub search_multiple: bool,
     pub work_items: ResultPage<WorkItemView>,
     pub work_item: WorkItem,
-    /// `work_item` with its assignee: the created row of `wi_row`.
+    /// The Work Item list as its page reads it: `work_items` as rows under `wi_filter`, set by
+    /// [`World::new`].
+    pub wi_rows: WorkItemRowsView,
+    /// One row of the list, set by [`World::new`]: for the maximal variant, with every tag.
+    pub wi_row: WorkItemRowView,
+    /// `work_item` with its assignee, as a list item.
     pub work_item_view: WorkItemView,
     /// The assignable members of the create form (`WorkItemForm::assignees`).
     pub assignee_options: AssigneeOptions,
@@ -719,7 +724,82 @@ impl World {
         };
         w.caller.switcher = Some(switcher(&w));
         w.board_query = planner_web::filter::canonical_query(&w.board_view.filter);
+        w.wi_rows = work_item_rows(&w);
+        if let Some(first) = w.wi_rows.page.items.first() {
+            w.wi_row = first.clone();
+        }
+        if variant == Variant::Maximal {
+            w.wi_row.tags.clone_from(&w.tag_options.tags);
+        }
         w
+    }
+}
+
+/// `item` as a row of the list with nothing but its mandatory fields (FR-VIEW-056).
+#[must_use]
+pub const fn row(item: WorkItem) -> WorkItemRowView {
+    WorkItemRowView {
+        item,
+        assignee: None,
+        assignee_has_photo: false,
+        tags: Vec::new(),
+        sprint: None,
+        overdue: false,
+        open_blockers: 0,
+    }
+}
+
+/// The Work Item list of `w`: `work_items` as rows. The first row has every field of FR-VIEW-056:
+/// two tags, an overdue `planend`, open blockers and the photo of its assignee.
+fn work_item_rows(w: &World) -> WorkItemRowsView {
+    let mut items: Vec<WorkItemRowView> = w
+        .work_items
+        .items
+        .iter()
+        .map(|view| WorkItemRowView {
+            assignee: view.assignee.clone(),
+            sprint: view.item.sprint().and_then(|id| {
+                let sprints = &w.options.sprints;
+                let named = sprints.iter().find(|s| s.id == id).or(sprints.first())?;
+                Some(SprintOption {
+                    id,
+                    name: named.name.clone(),
+                })
+            }),
+            ..row(view.item.clone())
+        })
+        .collect();
+    if let Some(first) = items.first_mut() {
+        first.assignee_has_photo = true;
+        first.tags = w.tag_options.tags.iter().take(2).cloned().collect();
+        first.overdue = true;
+        first.open_blockers = 2;
+    }
+    let (open, closed) = match w.variant {
+        Variant::Empty => (0, 0),
+        Variant::Typical => (100, 20),
+        Variant::Maximal => (1_000, 200),
+    };
+    WorkItemRowsView {
+        page: ResultPage {
+            items,
+            total: w.work_items.total,
+            limit: w.work_items.limit,
+            offset: w.work_items.offset,
+        },
+        filter: w.wi_filter.clone(),
+        open,
+        closed,
+    }
+}
+
+/// The rows of a list before [`World::new`] sets them.
+fn no_rows() -> WorkItemRowsView {
+    WorkItemRowsView {
+        page: whole(Vec::new()),
+        filter: AppliedFilter::default(),
+        open: 0,
+        closed: 0,
     }
 }
 
@@ -951,6 +1031,8 @@ fn empty() -> World {
         },
         search_multiple: false,
         work_items: whole(Vec::new()),
+        wi_rows: no_rows(),
+        wi_row: row(work_item.clone()),
         work_item: work_item.clone(),
         work_item_view: view(work_item.clone()),
         // The create form (the empty variant's `edited` is `None`) offers one nameless member
@@ -1287,6 +1369,8 @@ fn typical() -> World {
             more: false,
         },
         search_multiple: false,
+        wi_rows: no_rows(),
+        wi_row: row(work_items[0].clone()),
         work_item: work_items[2].clone(),
         // A nameless assignee reads `User #4` (FR-IDN-031).
         work_item_view: assigned(work_items[2].clone(), Some(user(4, None))),
@@ -1830,6 +1914,8 @@ fn maximal() -> World {
             more: true,
         },
         search_multiple: true,
+        wi_rows: no_rows(),
+        wi_row: row(work_items[0].clone()),
         work_item: work_items[1].clone(),
         work_item_view: assigned(work_items[1].clone(), Some(user(9, None))),
         // The detail's assignee (user 9) is not among them: "(not assignable)" (FR-WI-034).

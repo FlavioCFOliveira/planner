@@ -150,6 +150,20 @@ pub fn current_board<'h>(
     Some((id, path, query))
 }
 
+/// The query string of the Work Item list the request was sent from: that of `HX-Current-URL`,
+/// when its origin is the public origin and its path is `/projects/{p}/workitems` (FR-VIEW-060;
+/// the rule of [`current_board`]).
+#[must_use]
+pub fn current_list<'h>(public: &PublicOrigin, headers: &'h HeaderMap, p: &str) -> Option<&'h str> {
+    let url = headers.get(&HX_CURRENT_URL)?.to_str().ok()?;
+    let address = public.same_origin_path(url)?;
+    let (path, query) = address.split_once('?').unwrap_or((address, ""));
+    let project = path
+        .strip_prefix("/projects/")?
+        .strip_suffix("/workitems")?;
+    (project == p).then_some(query)
+}
+
 /// The board page as shown, filter included, for the `HX-Redirect` of a board-context write:
 /// the same-origin path and query of `HX-Current-URL` on `/projects/{p}/boards/{id}` (of board
 /// `id` when given), otherwise `/projects/{p}/boards/{id}`, or `/projects/{p}/boards` without
