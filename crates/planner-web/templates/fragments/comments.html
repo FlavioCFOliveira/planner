@@ -4,13 +4,17 @@
 <h2 class="card-title">Comments</h2>
 {%- if project.can_write %}
 <div class="card-actions">
-<button type="button" class="btn btn-sm btn-primary" hx-get="/projects/{{ project.name.as_str() }}/workitems/{{ wiid.get() }}/comments/new" hx-target="#comment-form-slot" hx-swap="innerHTML">{% call m::icon("message-plus", "") %}{% endcall %}New comment</button>
+<button type="button" class="btn btn-sm btn-primary" hx-get="/projects/{{ project.name.as_str() }}/workitems/{{ wiid.get() }}/comments/new{% if at.drawer %}?drawer=1{% endif %}" hx-target="#comment-form-slot" hx-swap="innerHTML">{% call m::icon("message-plus", "") %}{% endcall %}New comment</button>
 </div>
 {%- endif %}
 </div>
 <ol class="list-group list-group-flush comments" id="comment-list">
-{% include "fragments/comment_items.html" %}
+{%- for view in page.items %}
+{% include "fragments/comment.html" %}
+{%- endfor %}
 </ol>
+{%- let block = crate::templates::comments::block(project.name, wiid, page.total, at) %}
+{% call m::pagination(block) %}{% endcall %}
 {%- if project.can_write %}
 <div class="card-body" id="comment-form-slot" data-form-slot></div>
 {%- endif %}

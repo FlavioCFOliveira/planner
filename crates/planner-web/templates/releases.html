@@ -31,9 +31,13 @@
 <table class="table table-vcenter card-table">
 <thead><tr><th>Name</th><th>Description</th><th>Planned</th><th>Released</th><th class="w-1"><span class="visually-hidden">Actions</span></th></tr></thead>
 <tbody id="release-rows">
-{% include "fragments/release_rows.html" %}
+{%- for view in page.items %}
+{% include "fragments/release.html" %}
+{%- endfor %}
 </tbody>
 </table>
 </div>
+{%- let block = self.block() %}
+{% call m::pagination(block) %}{% endcall %}
 </div>
 {%- endblock %}

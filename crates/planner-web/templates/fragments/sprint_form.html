@@ -5,7 +5,7 @@
 <h2 class="card-title">Edit Sprint</h2>
 </div>
 {%- else %}
-<form novalidate class="card mb-3 sprint-form" hx-post="/projects/{{ project.name.as_str() }}/sprints" hx-target="#sprint-rows" hx-swap="afterbegin">
+<form novalidate class="card mb-3 sprint-form" hx-post="/projects/{{ project.name.as_str() }}/sprints" hx-swap="none">
 <div class="card-header">
 <h2 class="card-title">New Sprint</h2>
 </div>

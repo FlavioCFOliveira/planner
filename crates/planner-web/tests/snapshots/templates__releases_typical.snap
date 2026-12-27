@@ -1,6 +1,5 @@
 ---
 source: crates/planner-web/tests/templates.rs
-assertion_line: 62
 expression: "html::normalise(&out)"
 ---
 <!DOCTYPE html>
@@ -157,8 +156,12 @@ expression: "html::normalise(&out)"
 </td>
 </tr></tbody>
 </table>
-</div>
-</div></div>
+</div><div class="card-footer d-flex flex-wrap align-items-center gap-2">
+<p class="m-0 text-secondary">2 records, 1 page</p>
+<nav class="ms-auto" aria-label="Pagination">
+<ul class="pagination flex-wrap"><li class="page-item disabled"><a class="page-link" role="link" tabindex="-1" aria-disabled="true" aria-label="Previous page"><span class="icon ti ti-chevron-left" aria-hidden="true"></span></a></li><li class="page-item active"><a class="page-link" href="/projects/demo/releases" aria-label="Page 1" aria-current="page">1</a></li><li class="page-item disabled"><a class="page-link" role="link" tabindex="-1" aria-disabled="true" aria-label="Next page"><span class="icon ti ti-chevron-right" aria-hidden="true"></span></a></li></ul>
+</nav>
+</div></div></div>
 </div>
 </main>
 </div>

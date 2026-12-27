@@ -7,10 +7,10 @@
 
 use askama::Template;
 use planner_business_contracts::dto::{ResultPage, TokenView};
-use planner_domain::ids::TokenId;
 
 use super::filters;
 use super::layout::PageCaller;
+use super::pagination::{ListAddress, ListAt, PageBlock};
 
 /// `tokens.html`: the caller's active tokens of `/tokens`: id, kind, `DEVICE-ID`, `issueddt`,
 /// last use (none for a setup token) and `expiresdt` (FR-AUTH-044).
@@ -19,19 +19,18 @@ use super::layout::PageCaller;
 pub struct TokensPage<'a> {
     /// The session caller (layout).
     pub caller: &'a PageCaller,
-    /// The first page of the caller's tokens.
-    pub page: &'a ResultPage<TokenView, TokenId>,
+    /// The page shown of the caller's tokens.
+    pub page: &'a ResultPage<TokenView>,
+    /// The page shown and its order.
+    pub at: ListAt,
 }
 
-/// `fragments/token_rows.html`: the rows of a following page, with the pager row
-/// (web-api.md W7 Pages); `tokens.html` includes it for the first page.
-#[derive(Debug, Template)]
-#[template(path = "fragments/token_rows.html")]
-pub struct TokenRows<'a> {
-    /// A page of the caller's tokens.
-    pub page: &'a ResultPage<TokenView, TokenId>,
-    /// The session's synchronizer token.
-    pub csrf_token: &'a str,
+impl TokensPage<'_> {
+    /// The pagination block of the list (FR-PLT-027).
+    #[must_use]
+    pub const fn block(&self) -> PageBlock<ListAddress<&'static str, &'static str>> {
+        PageBlock::list("/tokens", "", self.at, self.page.total)
+    }
 }
 
 /// `fragments/token_row.html`: one token, also the response to `POST /tokens/{id}/revoke`,
@@ -45,4 +44,4 @@ pub struct TokenRow<'a> {
     pub csrf_token: &'a str,
 }
 
-crate::render_size!(TokensPage<'_>, TokenRows<'_>, TokenRow<'_>);
+crate::render_size!(TokensPage<'_>, TokenRow<'_>);

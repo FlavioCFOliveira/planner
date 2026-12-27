@@ -5,7 +5,7 @@
 <h2 class="card-title">Edit Release</h2>
 </div>
 {%- else %}
-<form novalidate class="card mb-3 release-form" hx-post="/projects/{{ project.name.as_str() }}/releases" hx-target="#release-rows" hx-swap="afterbegin">
+<form novalidate class="card mb-3 release-form" hx-post="/projects/{{ project.name.as_str() }}/releases" hx-swap="none">
 <div class="card-header">
 <h2 class="card-title">New Release</h2>
 </div>

@@ -21,9 +21,13 @@
 <table class="table table-vcenter card-table">
 <thead><tr><th>Id</th><th>Kind</th><th>DEVICE-ID</th><th>Issued (UTC)</th><th>Last use (UTC)</th><th>Expires (UTC)</th><th class="w-1"><span class="visually-hidden">Actions</span></th></tr></thead>
 <tbody id="token-rows">
-{% include "fragments/token_rows.html" %}
+{%- for token in page.items %}
+{% include "fragments/token_row.html" %}
+{%- endfor %}
 </tbody>
 </table>
 </div>
+{%- let block = self.block() %}
+{% call m::pagination(block) %}{% endcall %}
 </div>
 {%- endblock %}

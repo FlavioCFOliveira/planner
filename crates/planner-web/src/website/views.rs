@@ -4,15 +4,12 @@
 //! | Route | Methods | Response |
 //! |-------|---------|----------|
 //! | `/projects/{p}/gantt` | GET (`sprint`, `release`) | page: `GanttView` |
-//! | `/projects/{p}/audit` | GET (`after`, `limit`, `order`) | page (paged) |
+//! | `/projects/{p}/audit` | GET (`page`, `order`) | page (paged) |
 //! | `/projects/{p}/filter-values` | GET (`view`, `field`, `op`, `q`) | fragment: the filter bar's suggestions |
 //!
 //! The Gantt template only scales the day offsets of the business view model to pixels; the
-//! audit description is built by the template from the structured entry (LA30). The audit
-//! `order` is passed to the business layer as sent; the "Load more" request of the following
-//! rows echoes `desc`, any other value as the default ascending order. Both audit pages page as
-//! W7 Pages: an htmx request carrying `after` gets the rows fragment, and the response sends
-//! `Vary: HX-Request`.
+//! audit description is built by the template from the structured entry (LA30). Both audit pages
+//! page as every list (web-api.md List pages); `order` is passed to the business layer as sent.
 
 use axum::Router;
 use axum::http::StatusCode;
@@ -22,9 +19,9 @@ use planner_business_contracts::services::audit::IAuditService;
 use planner_business_contracts::services::registry::IServices;
 use planner_business_contracts::services::views::IViewService;
 
-use super::extract::{Fields, Web, WebPath, WebQuery, WebResult, WebState, paged};
+use super::extract::{Web, WebPath, WebQuery, WebResult, WebState};
 use super::render::{fragment, page};
-use crate::templates::audit::{AuditOrder, ProjectAuditPage, ProjectAuditRows};
+use crate::templates::audit::ProjectAuditPage;
 use crate::templates::filter_bar::FilterValues;
 use crate::templates::gantt::{GanttFilters, GanttPage};
 
@@ -34,16 +31,6 @@ pub fn routes<S: IServices>() -> Router<WebState<S>> {
         .route("/projects/{p}/gantt", get(gantt::<S>))
         .route("/projects/{p}/audit", get(audit::<S>))
         .route("/projects/{p}/filter-values", get(filter_values::<S>))
-}
-
-/// The `order` that an audit page's "Load more" keeps: `desc` when the request asked for it.
-#[must_use]
-pub fn audit_order(query: &Fields) -> AuditOrder {
-    if query.get("order") == Some(AuditOrder::Desc.as_param()) {
-        AuditOrder::Desc
-    } else {
-        AuditOrder::Asc
-    }
 }
 
 /// `GET /projects/{p}/gantt` (`sprint`, `release`): the Gantt chart page.
@@ -80,40 +67,34 @@ async fn gantt<S: IServices>(
     ))
 }
 
-/// `GET /projects/{p}/audit` (`after`, `limit`, `order`): a page of the project audit log; an
-/// htmx request with `after` gets the following rows, in the requested order.
+/// `GET /projects/{p}/audit` (`page`, `order`): a page of the project audit log.
 async fn audit<S: IServices>(
     mut web: Web<S>,
     WebPath(p): WebPath<String>,
     WebQuery(query): WebQuery,
 ) -> WebResult {
-    let input = web.page::<u32>(&query)?;
+    let request = web.list(&query)?;
     let entries = web
-        .run(web.services.audit().project_audit(&web.caller, &p, &input))
+        .run(
+            web.services
+                .audit()
+                .project_audit(&web.caller, &p, &request.input),
+        )
         .await?;
+    if let Some(last) = request.beyond(&format!("/projects/{p}/audit"), "", entries.total) {
+        return Ok(last);
+    }
     let project = web.project(&p).await?;
-    let order = audit_order(&query);
     web.load_switcher().await?;
-    Ok(paged(if web.htmx && input.after.is_some() {
-        fragment(
-            StatusCode::OK,
-            &ProjectAuditRows {
-                project: Some(&project),
-                page: &entries,
-                order,
-            },
-        )
-    } else {
-        page(
-            StatusCode::OK,
-            &ProjectAuditPage {
-                caller: &web.ctx,
-                project: Some(&project),
-                page: &entries,
-                order,
-            },
-        )
-    }))
+    Ok(page(
+        StatusCode::OK,
+        &ProjectAuditPage {
+            caller: &web.ctx,
+            project: Some(&project),
+            page: &entries,
+            at: request.at,
+        },
+    ))
 }
 
 /// `GET /projects/{p}/filter-values` (`view` `list` or `board`; optional `field`, `op` `eq`,

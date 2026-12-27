@@ -13,21 +13,45 @@
 <span class="user">{% if let Some(name) = u.display %}{{ name }}{% else %}User #{{ u.id.get() }}{% endif %}</span>
 {%- endmacro -%}
 
-{#- The "load more" row of a paged table: requests `url` with `after` = the `next` key of the
-    page and replaces itself with the following rows (web-api.md W3, W7 Pages). Renders nothing
-    on the last page (`next` is `None`). -#}
-{%- macro pager(url, next, cols) -%}
-{%- if let Some(key) = next -%}
-<tr class="pager"><td colspan="{{ cols }}"><button type="button" class="btn btn-sm" hx-get="{{ url }}" hx-vals='{"after": "{{ key.get() }}"}' hx-target="closest tr" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator text-secondary ms-2"><span class="spinner-border spinner-border-sm" role="status"></span> Loading…</span></td></tr>
+{#- The previous (`rel` "Previous") or next (`rel` "Next") control of the page control: a link to
+    the page `to`, disabled and without an address when it is `None` (FR-PLT-031). -#}
+{%- macro page_step(block, to, rel, name) -%}
+{%- if let Some(n) = to -%}
+<li class="page-item"><a class="page-link" href="{{ block.href(n) }}"{% call page_swap(block, n) %}{% endcall +%} aria-label="{{ rel +}} page">{% call icon(name, "") %}{% endcall %}</a></li>
+{%- else -%}
+<li class="page-item disabled"><a class="page-link" role="link" tabindex="-1" aria-disabled="true" aria-label="{{ rel +}} page">{% call icon(name, "") %}{% endcall %}</a></li>
 {%- endif -%}
 {%- endmacro -%}
 
-{#- The pager row of a list paged by project name (web-api.md Project listing): `next` is the
-    last project name of a full page. A project name needs no escaping in JSON (FR-PRJ-005). -#}
-{%- macro name_pager(url, next, cols) -%}
-{%- if let Some(key) = next -%}
-<tr class="pager"><td colspan="{{ cols }}"><button type="button" class="btn btn-sm" hx-get="{{ url }}" hx-vals='{"after": "{{ key.as_str() }}"}' hx-target="closest tr" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator text-secondary ms-2"><span class="spinner-border spinner-border-sm" role="status"></span> Loading…</span></td></tr>
-{%- endif -%}
+{#- The htmx attributes of a page link in the board drawer, which swaps the comments section
+    (web-api.md List pages, Drawer); none for a plain link. -#}
+{%- macro page_swap(block, n) -%}
+{%- if let Some(url) = block.swap_href(n) +%} hx-get="{{ url }}" hx-target="#comments" hx-swap="outerHTML"{% endif -%}
+{%- endmacro -%}
+
+{#- The pagination block, the last part of every paged list (FR-PLT-027 to FR-PLT-031;
+    architecture.md, Pagination block; Tabler's "Numbered" pagination): on the left the
+    records and pages of the whole list, on the right the page control. `block` is a
+    `pagination::PageBlock`. A new list calls this macro and has no pager of its own; the only
+    exception is a board column (`board_pager`, FR-PLT-033). -#}
+{%- macro pagination(block) -%}
+<div class="card-footer d-flex flex-wrap align-items-center gap-2">
+<p class="m-0 text-secondary">{{ block.summary() }}</p>
+<nav class="ms-auto" aria-label="{{ block.label }}">
+<ul class="pagination flex-wrap">
+{% call page_step(block, block.previous(), "Previous", "chevron-left") %}{% endcall %}
+{%- for entry in block.entries().into_iter().flatten() %}
+{%- match entry %}
+{%- when crate::templates::pagination::PageEntry::Number(n) %}
+<li class="page-item{% if *n == block.page +%} active{% endif %}"><a class="page-link" href="{{ block.href(n) }}"{% call page_swap(block, n) %}{% endcall +%} aria-label="Page {{+ n }}"{% if *n == block.page +%} aria-current="page"{% endif %}>{{ n }}</a></li>
+{%- when crate::templates::pagination::PageEntry::Ellipsis %}
+<li class="page-item disabled"><span class="page-link disabled">&hellip;</span></li>
+{%- endmatch %}
+{%- endfor %}
+{% call page_step(block, block.next(), "Next", "chevron-right") %}{% endcall %}
+</ul>
+</nav>
+</div>
 {%- endmacro -%}
 
 {#- One row of the Work Item list (FR-VIEW-002, FR-VIEW-006): id, kind, title linking to the
@@ -47,15 +71,6 @@
 <td>{% if wi.closeddt().is_some() %}<span class="badge bg-secondary-lt">closed</span>{% else %}<span class="badge bg-green-lt">open</span>{% endif %}</td>
 <td class="text-secondary">{{ wi.closeddt()|utc_datetime }}</td>
 </tr>
-{%- endmacro -%}
-
-{#- The "load more" item of a paged list (`<ul>`/`<ol>`): as `pager`, but an `<li>` that
-    replaces itself with the following items (web-api.md W3, W7 Pages); `class` holds the
-    classes the list's items carry. -#}
-{%- macro list_pager(url, next, class) -%}
-{%- if let Some(key) = next -%}
-<li class="{{ class +}} pager"><button type="button" class="btn btn-sm" hx-get="{{ url }}" hx-vals='{"after": "{{ key.get() }}"}' hx-target="closest li" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator text-secondary ms-2"><span class="spinner-border spinner-border-sm" role="status"></span> Loading…</span></li>
-{%- endif -%}
 {%- endmacro -%}
 
 {#- The status dot of a tag colour (Tabler "Tags with status"); the colour is the typed
@@ -201,13 +216,15 @@
 {%- endmatch -%}
 {%- endmacro -%}
 
-{#- The pager item of a board column (FR-KBN-050; architecture.md, Board page, Load more): the
-    button requests `url` with `after` = the `next` key and replaces the item with the following
-    cards; it fires when clicked and once when the item scrolls into the column's view
-    (`revealed`). On the last page, "Showing all Work Items" when `end` is true. -#}
+{#- The pager item of a board column (FR-KBN-050, FR-PLT-033; architecture.md, Board page, Load
+    more): the button requests `url` with `offset` = `next`, the offset of the following cards,
+    and replaces the item with them; it fires when clicked and once when the item scrolls into
+    the column's view (`revealed`). `planner.js` replaces the offset by the number of cards the
+    column really holds at the moment of the request. On the last page (`next` is `None`),
+    "Showing all Work Items" when `end` is true. -#}
 {%- macro board_pager(url, next, end) -%}
-{%- if let Some(key) = next -%}
-<li class="pager"><button type="button" class="btn btn-sm w-100" hx-get="{{ url }}" hx-vals='{"after": "{{ key.get() }}"}' hx-trigger="click, revealed" hx-target="closest li" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator text-secondary ms-2"><span class="spinner-border spinner-border-sm" role="status"></span> Loading…</span></li>
+{%- if let Some(offset) = next -%}
+<li class="pager"><button type="button" class="btn btn-sm w-100" hx-get="{{ url }}" hx-vals='{"offset": "{{ offset }}"}' hx-trigger="click, revealed" hx-target="closest li" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator text-secondary ms-2"><span class="spinner-border spinner-border-sm" role="status"></span> Loading…</span></li>
 {%- else if end -%}
 <li class="board-cards-end">Showing all Work Items</li>
 {%- endif -%}

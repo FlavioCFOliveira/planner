@@ -1,6 +1,5 @@
 ---
 source: crates/planner-web/tests/templates.rs
-assertion_line: 62
 expression: "html::normalise(&out)"
 ---
 <!DOCTYPE html>
@@ -94,8 +93,12 @@ expression: "html::normalise(&out)"
 <div class="container-xl">
 <div id="errors" tabindex="-1"></div><div class="card"><div class="card-body">
 <p class="text-secondary mb-0">No boards.</p>
-</div><ul class="list-group list-group-flush boards" id="board-list"></ul>
-</div></div>
+</div><ul class="list-group list-group-flush boards" id="board-list"></ul><div class="card-footer d-flex flex-wrap align-items-center gap-2">
+<p class="m-0 text-secondary">0 records, 0 pages</p>
+<nav class="ms-auto" aria-label="Pagination">
+<ul class="pagination flex-wrap"><li class="page-item disabled"><a class="page-link" role="link" tabindex="-1" aria-disabled="true" aria-label="Previous page"><span class="icon ti ti-chevron-left" aria-hidden="true"></span></a></li><li class="page-item disabled"><a class="page-link" role="link" tabindex="-1" aria-disabled="true" aria-label="Next page"><span class="icon ti ti-chevron-right" aria-hidden="true"></span></a></li></ul>
+</nav>
+</div></div></div>
 </div>
 </main>
 </div>

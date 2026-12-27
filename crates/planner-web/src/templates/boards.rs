@@ -20,12 +20,13 @@ use planner_business_contracts::dto::{
 };
 use planner_domain::entities::Tag;
 use planner_domain::enums::WorkItemKind;
-use planner_domain::ids::{BoardId, WorkItemId};
 use planner_domain::values::ProjectName;
 
 use super::filter_bar::{BarPath, FilterBar};
 use super::filters;
 use super::layout::PageCaller;
+use super::pagination::{ListAddress, ListAt, PageBlock};
+use super::urls::{ProjectUrl, project_url};
 use crate::filter;
 use crate::filter::QueryText;
 
@@ -72,7 +73,7 @@ pub fn other_tags(columns: &[BoardColumnView], exclude: u16) -> impl Iterator<It
 }
 
 /// `/projects/{p}/boards/{id}/columns/{column_id}/cards?<canonical filter>`: the URL of a
-/// column's following pages (web-api.md Board column pages); `after` is added by the pager.
+/// column's following pages (web-api.md Board column pages); `offset` is added by the pager.
 #[derive(Debug, Clone, Copy)]
 pub struct ColumnCardsUrl<'a, Q> {
     project: &'a ProjectName,
@@ -113,7 +114,16 @@ pub const fn cards_url<'a, Q: QueryText>(
     }
 }
 
-/// `boards.html`: the boards of `/projects/{p}/boards`, paged with "Load more"; "New board"
+/// The offset of the cards that follow `page` in its column, `None` on the last page (FR-KBN-050,
+/// FR-PLT-033; web-api.md Board column pages).
+#[must_use]
+pub fn next_offset(page: &ResultPage<BoardCardView>) -> Option<u64> {
+    let shown = u64::try_from(page.items.len()).ok()?;
+    let next = page.offset.checked_add(shown)?;
+    (shown > 0 && next < u64::from(page.total)).then_some(next)
+}
+
+/// `boards.html`: the boards of `/projects/{p}/boards`, with the pagination block; "New board"
 /// loading `…/boards/new` when `can_manage_settings` (FR-KBN-001, FR-KBN-016; web-api.md W3).
 #[derive(Debug, Template)]
 #[template(path = "boards.html")]
@@ -122,19 +132,24 @@ pub struct BoardsPage<'a> {
     pub caller: &'a PageCaller,
     /// The project and the caller's rights on it.
     pub project: &'a ProjectContext,
-    /// The first page of the project's boards.
-    pub page: &'a ResultPage<BoardSummary, BoardId>,
+    /// The page shown of the project's boards.
+    pub page: &'a ResultPage<BoardSummary>,
+    /// The page shown and its order.
+    pub at: ListAt,
 }
 
-/// `fragments/board_items.html`: the items of a following page of boards, with the pager item
-/// (web-api.md W7 Pages); `boards.html` includes it for the first page.
-#[derive(Debug, Template)]
-#[template(path = "fragments/board_items.html")]
-pub struct BoardItems<'a> {
-    /// The project and the caller's rights on it.
-    pub project: &'a ProjectContext,
-    /// A page of boards.
-    pub page: &'a ResultPage<BoardSummary, BoardId>,
+impl BoardsPage<'_> {
+    /// The pagination block of the list (FR-PLT-027). Every link carries `all=1`: an empty query
+    /// opens the remembered board (FR-KBN-061).
+    #[must_use]
+    pub const fn block(&self) -> PageBlock<ListAddress<ProjectUrl<'_>, &'static str>> {
+        PageBlock::list(
+            project_url(&self.project.name, "/boards"),
+            "all=1",
+            self.at,
+            self.page.total,
+        )
+    }
 }
 
 /// `board.html`: the board of `/projects/{p}/boards/{id}`, the whole window wide: the top bar
@@ -244,7 +259,7 @@ pub struct ColumnCards<'a> {
     /// The column.
     pub column_id: u16,
     /// A page of the column's cards.
-    pub page: &'a ResultPage<BoardCardView, WorkItemId>,
+    pub page: &'a ResultPage<BoardCardView>,
     /// The applied filter (canonical pager URL, tag links).
     pub filter: &'a AppliedFilter,
     /// A following page (always ends with the end marker when it is the last).
@@ -337,7 +352,6 @@ pub struct BoardConfig<'a> {
 
 crate::render_size!(
     BoardsPage<'_>,
-    BoardItems<'_>,
     BoardPage<'_>,
     BoardSwitcherItems<'_>,
     CardFragment<'_>,
