@@ -3110,7 +3110,7 @@ dependencies = [
 name = "planner-business"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "dhat",
  "image",
  "openidconnect",
@@ -3141,7 +3141,7 @@ name = "planner-cli"
 version = "0.1.0"
 dependencies = [
  "assert_cmd",
- "base64 0.22.1",
+ "base64 0.23.1",
  "clap",
  "directories",
  "planner-api-types",
@@ -3204,7 +3204,7 @@ version = "0.1.0"
 dependencies = [
  "assert_cmd",
  "axum",
- "base64 0.22.1",
+ "base64 0.23.1",
  "clap",
  "cookie",
  "planner-api-types",
