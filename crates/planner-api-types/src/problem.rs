@@ -170,7 +170,7 @@ pub struct ProblemFieldError {
     /// The requirement of the field's rule; always set.
     pub requirement: String,
     /// The refused input as given, where the requirement says the refusal names it
-    /// (FR-VIEW-030).
+    /// (FR-VIEW-036, FR-PLT-024).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub value: Option<String>,
     /// The Work Items a `NOT_IN_COLUMN` entry names, ascending (FR-KBN-025, FR-KBN-031).
@@ -356,8 +356,8 @@ mod tests {
             errors: vec![ProblemFieldError {
                 field: "limit".to_owned(),
                 code: "OUT_OF_RANGE".to_owned(),
-                requirement: "W3".to_owned(),
-                value: None,
+                requirement: "FR-PLT-024".to_owned(),
+                value: Some("201".to_owned()),
                 work_items: None,
                 duplicates: None,
                 limit: None,
@@ -373,7 +373,7 @@ mod tests {
         };
         let json = serde_json::to_string(&problem).unwrap();
         assert!(json.ends_with(
-            r#""errors":[{"field":"limit","code":"OUT_OF_RANGE","requirement":"W3"}]}"#
+            r#""errors":[{"field":"limit","code":"OUT_OF_RANGE","requirement":"FR-PLT-024","value":"201"}]}"#
         ));
         assert_eq!(serde_json::from_str::<Problem>(&json).unwrap(), problem);
     }

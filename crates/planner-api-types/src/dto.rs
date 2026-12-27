@@ -87,9 +87,8 @@ pub struct ProjectItem {
     pub role: Option<String>,
 }
 
-/// `GET /projects`: paged by project name, `next` the last name of a full page (web-api.md
-/// Project listing).
-pub type ProjectListResponse = Page<ProjectItem, String>;
+/// `GET /projects`: paged in project name order (web-api.md Project listing).
+pub type ProjectListResponse = Page<ProjectItem>;
 
 /// `GET` and `PATCH /projects/{p}`: the project and its settings (FR-PRJ-010).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -220,7 +219,7 @@ pub struct WorkItemDetail {
 }
 
 /// `GET /projects/{p}/workitems` takes the filter of web-api.md Work Item filter (W21) as raw
-/// query pairs (`<field>`, `not[<field>]`, `or[<field>]`, `search`), besides `after`, `limit`
+/// query pairs (`<field>`, `not[<field>]`, `or[<field>]`, `search`), besides `limit`, `offset`
 /// and `order`; it has no typed query struct, since its keys are open-ended and repeatable.
 ///
 /// `POST /projects/{p}/workitems` (FR-WI-002…005, FR-WI-025, FR-WI-038, FR-WI-039). Response:
@@ -659,8 +658,8 @@ pub struct Card {
     pub tags: Vec<Tag>,
 }
 
-/// One page of a column's cards, in card order; `next` is the `wiid` cursor
-/// (web-api.md Board column pages). The response of
+/// One page of a column's cards, in card order; `total` equals the column's `count`
+/// (web-api.md Board column pages, FR-PLT-033). The response of
 /// `GET /projects/{p}/boards/{id}/columns/{column_id}/cards`.
 pub type CardPage = Page<Card>;
 
@@ -673,21 +672,22 @@ pub struct BoardViewColumn {
     pub kind: String,
     /// The tag of a tag column; `null` for `open` and `closed`.
     pub tag: Option<Tag>,
-    /// The column's cards under the filter, every page counted (FR-KBN-035; W22).
+    /// The column's cards under the filter, every page counted: equal to `cards.total`
+    /// (FR-KBN-035; W22).
     pub count: u32,
     /// The tag column's WIP limit; `null` without one and for `open` and `closed`
     /// (FR-KBN-037; W22).
     pub wip_limit: Option<u16>,
     /// `count` > `wip_limit`; `false` without a limit (FR-KBN-037; W22).
     pub wip_exceeded: bool,
-    /// The first page of cards under the filter.
+    /// The first page of cards under the filter: `offset` 0, `limit` 50.
     pub cards: CardPage,
 }
 
 /// `GET /projects/{p}/boards/{id}` (the filter of web-api.md Work Item filter, without
 /// `state`): the board read (FR-KBN-004…006, FR-KBN-034, FR-KBN-035, FR-KBN-037). The
-/// following card pages, `GET …/columns/{column_id}/cards`, take the same filter with `after`
-/// and `limit` as raw query pairs.
+/// following card pages, `GET …/columns/{column_id}/cards`, take the same filter with `limit`
+/// and `offset` as raw query pairs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BoardView {
     /// Id, unique within the project.
@@ -1204,23 +1204,30 @@ mod tests {
         );
     }
 
+    /// FR-PLT-025: exactly the four members, and an offset of any 64-bit size.
     #[test]
-    fn a_page_carries_items_and_next() {
+    fn a_page_carries_items_total_limit_and_offset() {
         let page = Page::<u8> {
             items: vec![1],
-            next: None,
+            total: 120,
+            limit: 50,
+            offset: u64::MAX,
         };
-        assert_eq!(
-            serde_json::to_string(&page).unwrap(),
-            r#"{"items":[1],"next":null}"#
-        );
+        let text = r#"{"items":[1],"total":120,"limit":50,"offset":18446744073709551615}"#;
+        assert_eq!(serde_json::to_string(&page).unwrap(), text);
+        assert_eq!(serde_json::from_str::<Page<u8>>(text).unwrap(), page);
     }
 
+    /// LA10, FR-PLT-024: the bounds and the number form are business validation, so the text
+    /// is kept as given; no cursor parameter exists.
     #[test]
-    fn page_parameters_are_integers_only() {
-        assert!(serde_json::from_str::<crate::pagination::PageQuery>(r#"{"limit":"x"}"#).is_err());
-        let query: crate::pagination::PageQuery = serde_json::from_str(r#"{"limit":500}"#).unwrap();
-        assert_eq!(query.limit, Some(500), "the bound is business validation");
+    fn page_parameters_are_kept_as_text_and_after_is_unknown() {
+        use crate::pagination::PageQuery;
+        let query: PageQuery = serde_json::from_str(r#"{"limit":"x","offset":"-1"}"#).unwrap();
+        assert_eq!(query.limit.as_deref(), Some("x"));
+        assert_eq!(query.offset.as_deref(), Some("-1"));
+        assert_eq!(query.order, None);
+        assert!(serde_json::from_str::<PageQuery>(r#"{"after":"1"}"#).is_err());
     }
 }
 
