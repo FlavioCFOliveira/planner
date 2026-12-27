@@ -291,7 +291,8 @@ const GET_ROUTES: &[(&str, Shape, &str, bool)] = &[
 
 /// The pagination blocks of a response.
 fn block_count(html: &str) -> usize {
-    html.matches("<ul class=\"pagination flex-wrap\">").count()
+    html.matches("<ul class=\"pagination flex-wrap justify-content-end\">")
+        .count()
 }
 
 /// The blocks of the page `path`: two on the item page, one on every other paged page.
