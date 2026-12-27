@@ -377,8 +377,8 @@ async fn fr_acc_007_011_013_016_fr_idn_020_administrators() {
         .platform_audit(
             &env.owner.caller,
             &PageInput {
-                after: None,
-                limit: Some(200),
+                limit: Some("200".to_owned()),
+                offset: None,
                 order: Some("desc".to_owned()),
             },
         )

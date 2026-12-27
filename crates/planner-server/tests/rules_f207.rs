@@ -64,9 +64,8 @@ struct Logged {
 async fn log(env: &Env) -> Vec<Logged> {
     let mut entries = Vec::new();
     let mut page = PageInput {
-        after: None,
-        limit: Some(200),
-        order: None,
+        limit: Some("200".to_owned()),
+        ..PageInput::default()
     };
     loop {
         let result = env
@@ -82,10 +81,14 @@ async fn log(env: &Env) -> Vec<Logged> {
             createddt: v.entry.createddt(),
             changes: v.entry.changes().map(<[_]>::to_vec),
         }));
-        match result.next {
-            Some(next) => page.after = Some(next.get()),
-            None => return entries,
+        if entries.len() >= result.total as usize {
+            return entries;
         }
+        assert!(
+            !result.items.is_empty(),
+            "a page before the total has items"
+        );
+        page.offset = Some(entries.len().to_string());
     }
 }
 

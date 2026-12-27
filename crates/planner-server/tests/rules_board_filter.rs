@@ -173,9 +173,8 @@ async fn listed(
             &WorkItemListInput {
                 filter: filter.clone(),
                 page: PageInput {
-                    after: None,
-                    limit: Some(200),
-                    order: None,
+                    limit: Some("200".to_owned()),
+                    ..PageInput::default()
                 },
             },
         )
@@ -289,12 +288,11 @@ fn assert_no_value<T: std::fmt::Debug>(result: Result<T, BusinessError>, field: 
 
 /// The `changes` of the last project audit entry.
 async fn last_changes(env: &Env) -> Option<Vec<AuditChange>> {
-    let mut page = PageInput {
-        after: None,
-        limit: Some(200),
+    let page = PageInput {
+        limit: Some("1".to_owned()),
+        offset: None,
         order: Some("desc".to_owned()),
     };
-    page.limit = Some(1);
     let result = env
         .services()
         .audit()
@@ -717,8 +715,8 @@ async fn fr_view_037_041_fr_kbn_034_br_kbn_006_filtered_board_and_list() {
             closed_col,
             &CardPageInput {
                 filter: pairs(&[("assignee", &member)]),
-                after: None,
-                limit: Some(1),
+                limit: Some("1".to_owned()),
+                offset: None,
             },
         )
         .await
@@ -730,6 +728,7 @@ async fn fr_view_037_041_fr_kbn_034_br_kbn_006_filtered_board_and_list() {
             .collect::<Vec<_>>(),
         [w1]
     );
+    assert_eq!(page.total, 1, "the filtered count of the column");
     env.stop().await;
 }
 
@@ -867,15 +866,7 @@ async fn fr_kbn_035_039_br_kbn_005_wip_limits() {
     let list = env
         .services()
         .boards()
-        .list_boards(
-            &env.member.caller,
-            PROJECT,
-            &PageInput {
-                after: None,
-                limit: None,
-                order: None,
-            },
-        )
+        .list_boards(&env.member.caller, PROJECT, &PageInput::default())
         .await
         .expect("list");
     let col = list.items[0]
