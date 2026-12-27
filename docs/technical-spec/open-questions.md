@@ -9,7 +9,7 @@ related: [README.md, business-outputs.md, web-api.md, security.md, cli.md, datab
 
 ## Overview
 
-Nothing here is decided. When an item is decided, the decision goes into the affected file and the item is removed. Numbers are never reused: TOQ-001 to TOQ-027 were resolved on 2026-11-23 and removed; TOQ-028 to TOQ-031 were resolved on 2026-11-30 and removed; TOQ-032 to TOQ-040 were resolved on 2026-12-01 and removed; TOQ-041 and TOQ-042 were resolved on 2026-12-02 and removed; TOQ-043 to TOQ-045 were resolved on 2026-12-03 and removed; TOQ-046, TOQ-047 and TOQ-049 were resolved on 2026-12-04 and removed; TOQ-050 to TOQ-053 were resolved by the user on 2026-12-07 (option a of each) and removed: [web-api.md](web-api.md#website-routes) (Start date-time), [web-api.md](web-api.md#audit-entries), [domain-model.md](domain-model.md#change-capture), [web-api.md](web-api.md#work-item-filter).
+Nothing here is decided. When an item is decided, the decision goes into the affected file and the item is removed. Numbers are never reused: TOQ-001 to TOQ-027 were resolved on 2026-11-23 and removed; TOQ-028 to TOQ-031 were resolved on 2026-11-30 and removed; TOQ-032 to TOQ-040 were resolved on 2026-12-01 and removed; TOQ-041 and TOQ-042 were resolved on 2026-12-02 and removed; TOQ-043 to TOQ-045 were resolved on 2026-12-03 and removed; TOQ-046, TOQ-047 and TOQ-049 were resolved on 2026-12-04 and removed; TOQ-050 to TOQ-053 were resolved by the user on 2026-12-07 (option a of each) and removed: [web-api.md](web-api.md#website-routes) (Start date-time), [web-api.md](web-api.md#audit-entries), [domain-model.md](domain-model.md#change-capture), [web-api.md](web-api.md#work-item-filter); TOQ-058 was resolved by the user on 2026-12-27 (option a: the CLI honours `SSL_CERT_FILE` and `SSL_CERT_DIR` on macOS) and removed: [cli.md](cli.md#configuration-and-credentials) (Server certificate).
 
 ## Open
 
@@ -19,7 +19,7 @@ Claims this specification uses that are not confirmed in the official documentat
 
 | Claim | Where | Check |
 |-------|-------|-------|
-| macOS `/usr/bin/open <url>` opens the URL in the default browser and exits 0 on success | [cli.md](cli.md#browser-opening) (future scope) | Apple's documentation, or a test on macOS when macOS is supported |
+| macOS `/usr/bin/open <url>` opens the URL in the default browser and exits 0 on success | [cli.md](cli.md#browser-opening) (not implemented yet, backlog #240) | Apple's documentation, or a test on macOS |
 | Windows OpenSSH sets `SSH_CONNECTION` or `SSH_TTY` in a remote session | [cli.md](cli.md#browser-opening) (unsupported) | Microsoft's OpenSSH documentation, when Windows is supported |
 
 ### TOQ-054: Unverified claims of rmp #206
@@ -88,15 +88,3 @@ Verification (rmp #233, 2026-12-27), on the `mariadb:11.8` image; neither confir
 | Unfiltered counts from a secondary index | Confirmed at 5,000 rows per table: `EXPLAIN` reads only a secondary index, `uq_work_items_id_kind` for `work_items`, `ix_audit_log_entity` for the project and central `audit_log` | `planner-data-mariadb/tests/repo_pagination.rs` `toq_057_the_unfiltered_counts_read_a_secondary_index` |
 | Count of the audit log at 500,000 entries | Open: not measured | — |
 | Offset rule of a board column | Open: browser check not done | — |
-
-### TOQ-058: Private CA of the CLI on macOS
-
-Should the CLI honour `SSL_CERT_FILE` and `SSL_CERT_DIR` on macOS? For the user to decide (rmp #238).
-
-Today neither has an effect there: `rustls-platform-verifier` 0.7.1 evaluates the server certificate with Apple's Security framework (`SecTrust`) and does not use `rustls-native-certs`, which reads the variables on Linux (<https://docs.rs/crate/rustls-platform-verifier/0.7.1/source/src/verification/apple.rs>, [S150]). `planner --help` prints the [Private CA sentence](cli.md#help-content) on macOS too, where it is not true.
-
-| Option | Consequence |
-|--------|-------------|
-| a) Honour them | The CLI reads the variables itself on macOS and passes the roots to `reqwest`; the help holds on both systems |
-| b) Do not honour them | A private CA is trusted through the macOS trust settings; the help needs a macOS text |
-| c) Decide when macOS is supported (FR-CLI-007) | The help stays untrue on macOS until then |

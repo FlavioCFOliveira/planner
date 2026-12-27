@@ -15,6 +15,9 @@ reported by `planner --version` and `planner-server --version`.
   records and of pages, the page numbers and the previous and next controls. The page shown is
   part of the list's address, with its filter. Kanban board columns have no block and keep
   loading cards on scroll (FR-PLT-027 to FR-PLT-033).
+- CLI: macOS is officially supported, as Linux is (FR-CLI-007). `SSL_CERT_FILE` and `SSL_CERT_DIR`
+  name the trusted server certificate roots on macOS as on Linux (FR-CLI-023). On macOS the CLI
+  does not open the browser at login yet, and keeps its credentials in the configuration file.
 
 ### Changed
 
