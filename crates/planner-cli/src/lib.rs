@@ -170,22 +170,21 @@ fn try_parse_from<'a>(args: impl IntoIterator<Item = &'a str>) -> Result<Cli, cl
         .and_then(|matches| Cli::from_arg_matches(&matches))
 }
 
-/// Whether `arg` takes a number (an id, a cursor, a page size) or is the paging cursor
-/// `--after`.
+/// Whether `arg` takes a number (an id, a page size, an offset).
 fn takes_a_number(arg: &clap::Arg) -> bool {
     let parser = arg.get_value_parser().type_id();
     [
         TypeId::of::<u16>(),
         TypeId::of::<u32>(),
         TypeId::of::<cmd::designators::PageLimit>(),
+        TypeId::of::<cmd::designators::PageOffset>(),
     ]
     .into_iter()
     .any(|t| parser == t)
-        || arg.get_long() == Some("after")
 }
 
 /// `command` and its subcommands with `allow_negative_numbers` on every argument that takes a
-/// number, positional or option (NFR-USE-003): `--after -1` or `wi show -1` then reaches the
+/// number, positional or option (NFR-USE-003): `--offset -1` or `wi show -1` then reaches the
 /// argument's own parser, whose usage failure names the range and the command that lists the
 /// valid values, as for `--limit -1`, instead of clap's "unexpected argument '-1'".
 fn negative_numbers_are_values(mut command: clap::Command) -> clap::Command {

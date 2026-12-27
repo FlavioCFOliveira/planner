@@ -115,8 +115,13 @@ mod e2e {
 
         // project
         let page = agent.ok(&["project", "list"]);
-        assert_eq!(page["items"], json!([{ "name": PROJECT, "role": "owner" }]));
-        assert!(page["next"].is_null());
+        assert_eq!(
+            page,
+            json!({
+                "items": [{ "name": PROJECT, "role": "owner" }],
+                "total": 1, "limit": 50, "offset": 0
+            })
+        );
         let project = agent.ok_p(&["project", "show"]);
         assert_eq!(project["name"], PROJECT);
         let project = agent.ok_p(&["project", "update", "--desc", "Driven by the CLI"]);
@@ -726,5 +731,74 @@ mod e2e {
             .refused(2, "VALIDATION_FAILED");
         assert_eq!(problem["errors"][0]["field"], "color", "{problem}");
         drop(server);
+    }
+
+    /// FR-CLI-022, FR-PLT-024, FR-PLT-025, FR-PLT-033 (testing.md, Pagination tests, CLI): with
+    /// 120 Work Items, `wi list --limit 50 --offset 100` prints the last 20 and the total 120, an
+    /// offset beyond the total succeeds with no item, and `board cards --offset` continues
+    /// `board show`; a tag of the second page of 200 is resolved by its written form (C17).
+    #[test]
+    fn fr_cli_022_lists_are_read_by_limit_and_offset() {
+        let mut server = TestServer::start();
+        let sandbox = server.sandbox();
+        let token = server.insert_login_token(server.owner_id, &sandbox.device_id());
+        let refresh = token.refresh.as_deref().expect("refresh credential");
+        sandbox.store_login(&server.url(), &token.secret, FUTURE, refresh, FUTURE);
+        let mut agent = Agent {
+            sandbox: &sandbox,
+            covered: BTreeSet::new(),
+        };
+        let interval = |page: &Value| {
+            (
+                page["total"].as_u64(),
+                page["limit"].as_u64(),
+                page["offset"].as_u64(),
+            )
+        };
+
+        let ids: Vec<u64> = (1..=120)
+            .map(|n| {
+                let title = format!("Item {n}");
+                let item = agent.ok_p(&[
+                    "wi", "create", "--kind", "task", "--title", &title, "--desc", "d",
+                ]);
+                item["id"].as_u64().expect("id")
+            })
+            .collect();
+        let page = agent.ok_p(&["wi", "list"]);
+        assert_eq!(page_ids(&page), ids[..50]);
+        assert_eq!(interval(&page), (Some(120), Some(50), Some(0)));
+        let page = agent.ok_p(&["wi", "list", "--limit", "50", "--offset", "100"]);
+        assert_eq!(page_ids(&page), ids[100..]);
+        assert_eq!(interval(&page), (Some(120), Some(50), Some(100)));
+        let page = agent.ok_p(&["wi", "list", "--offset", "200"]);
+        assert_eq!(page_ids(&page), [0_u64; 0]);
+        assert_eq!(interval(&page), (Some(120), Some(50), Some(200)));
+
+        // The pages of the open column hold every card once, in the order of `board show`.
+        let board = agent.ok_p(&["board", "create", "--name", "Flow"]);
+        let (board_id, open) = (id(&board), id(&board["columns"][0]));
+        let view = agent.ok_p(&["board", "show", &board_id]);
+        let first = &view["columns"][0];
+        assert_eq!(first["count"], 120, "{first}");
+        assert_eq!(interval(&first["cards"]), (Some(120), Some(50), Some(0)));
+        let mut cards = page_ids(&first["cards"]);
+        for offset in ["50", "100"] {
+            let page = agent.ok_p(&[
+                "board", "cards", &board_id, "--column", &open, "--offset", offset,
+            ]);
+            assert_eq!(page["total"], 120, "{offset}");
+            cards.extend(page_ids(&page));
+        }
+        assert_eq!(cards.len(), 120);
+        cards.sort_unstable();
+        assert_eq!(cards, ids);
+
+        // 201 tags: the last one is alone on the second page of the listing.
+        for n in 1..=201 {
+            agent.ok_p(&["tag", "create", "--name", &format!("t{n}")]);
+        }
+        let item = agent.ok_p(&["wi", "tag", &ids[0].to_string(), "--tag", "t201"]);
+        assert_eq!(item["tags"][0]["name"], "t201", "{item}");
     }
 }

@@ -326,7 +326,7 @@ mod e2e {
             "1",
         ]);
         assert_eq!(ids_of(&cards), [task], "{cards}");
-        assert_eq!(cards["next"], task, "{cards}");
+        assert_eq!(cards["total"], 2, "{cards}");
         let cards = agent.ok(&[
             "board",
             "cards",
@@ -335,8 +335,8 @@ mod e2e {
             &open_col,
             "--assignee",
             &ana_s,
-            "--after",
-            &task_s,
+            "--offset",
+            "1",
         ]);
         assert_eq!(ids_of(&cards), [defect], "{cards}");
         let cards = agent.ok(&[

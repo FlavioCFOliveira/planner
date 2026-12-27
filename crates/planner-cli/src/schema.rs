@@ -14,8 +14,10 @@ use serde_json::{Map, Value, json};
 
 use crate::Cli;
 use crate::cmd;
+use crate::cmd::args::Order;
 use crate::cmd::designators::{
-    FilterParent, FilterRelease, FilterSprint, FilterTag, FilterUser, PageLimit, TagArg, UserArg,
+    FilterParent, FilterRelease, FilterSprint, FilterTag, FilterUser, PageLimit, PageOffset,
+    TagArg, UserArg,
 };
 use crate::exit::Exit;
 use crate::output::{self, CliError, ErrorCode};
@@ -26,7 +28,7 @@ pub struct Meta {
     /// The verb (last element of the command path).
     pub verb: &'static str,
     /// The output shape on success: a name of the schema's `shapes` table, `Page<Shape>` for
-    /// `{"items": [Shape], "next": …}`, or `{}`.
+    /// `{"items": [Shape], "total", "limit", "offset"}` (the shape `Page<T>`), or `{}`.
     pub output: &'static str,
     /// What the command sends, which gives it the traits `api`, `body` and `write` (cli.md,
     /// Command codes).
@@ -156,11 +158,8 @@ const TAG_CODES: &[&str] = &["NOT_FOUND"];
 /// clap definition; `api`, `body` and `write` from `meta`.
 ///
 /// The paging arguments add no code (FR-CLI-011: only codes the command can produce): `--limit`
-/// (1 to 200) and `--order` (a value enum) are checked before sending, so the server's
-/// `OUT_OF_RANGE` and `MALFORMED` for them cannot happen; the refusals of a `--after` the CLI
-/// lets through depend on the list's cursor, and the commands whose cursor the server can
-/// refuse declare them in their `Meta` (`project list`, `member list`, `wi list`, `board
-/// cards`).
+/// (1 to 200), `--offset` (digits only) and `--order` (a value enum) are checked before
+/// sending, so the server's `OUT_OF_RANGE` and `MALFORMED` for them cannot happen.
 fn traits(
     command: &Command,
     path: &[&str],
@@ -419,11 +418,7 @@ const FIELD_CODES: &[(&str, &str)] = &[
     ),
     (
         "MALFORMED",
-        "Not of the form the type requires: character set, pattern, colour, e-mail, date or date-time format (a starteddt with more than 3 fractional second digits included), or a project list --after that is not a valid project name; for a filter option, a value of no form of its field, such as --sprint current (special values are exact), with value: the value given",
-    ),
-    (
-        "OUT_OF_RANGE",
-        "A number or position outside the allowed range",
+        "Not of the form the type requires: character set, pattern, colour, e-mail, date or date-time format (a starteddt with more than 3 fractional second digits included); for a filter option, a value of no form of its field, such as --sprint current (special values are exact), with value: the value given",
     ),
     (
         "END_BEFORE_START",
@@ -869,12 +864,6 @@ const API_CODES: &[ApiCode] = &[
         "board move without --from: the card is in no column of the board; nothing changed",
     ),
     api(
-        "BOARD_CURSOR_STALE",
-        409,
-        Some("FR-KBN-015"),
-        "The card given as --after is no longer in the column; restart from the first page",
-    ),
-    api(
         "ACC_ALREADY_MEMBER",
         409,
         Some("FR-ACC-025"),
@@ -1136,12 +1125,15 @@ fn command_at<'a>(root: &'a Command, path: &[&str]) -> Option<&'a Command> {
         .try_fold(root, |command, name| command.find_subcommand(name))
 }
 
-/// The shape names `text` mentions: a whole key such as `Page<ProjectItem>`, and every word
-/// that is a key.
+/// The key of the one shape of every paged list, in the `shapes` table (FR-CLI-022).
+const PAGE_SHAPE: &str = "Page<T>";
+
+/// The shape names `text` mentions: every word that is a key, and `Page<T>` for a page of any
+/// shape (`Page<Card>`).
 fn shape_names_in(text: &str, shapes: &Map<String, Value>) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
-    if shapes.contains_key(text) {
-        names.push(text.to_owned());
+    if text.contains("Page<") && shapes.contains_key(PAGE_SHAPE) {
+        names.push(PAGE_SHAPE.to_owned());
     }
     for word in text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')) {
         if !word.is_empty() && shapes.contains_key(word) && !names.iter().any(|n| n == word) {
@@ -1189,7 +1181,7 @@ fn kept_conventions(
                 commands
                     .iter()
                     .any(|c| c["output"].as_str().is_some_and(|o| o.starts_with("Page<")))
-                    || arguments().any(|a| a["name"] == "--after")
+                    || arguments().any(|a| a["name"] == "--offset")
             }
             "patch" => commands
                 .iter()
@@ -1299,7 +1291,9 @@ fn argument(command: &Command, arg: &Arg) -> Value {
     out.insert("type".into(), json!(kind));
     if let Some((min, max)) = range {
         out.insert("minimum".into(), json!(min));
-        out.insert("maximum".into(), json!(max));
+        if let Some(max) = max {
+            out.insert("maximum".into(), json!(max));
+        }
     }
     if let Some(name) = arg.get_value_names().and_then(<[_]>::first)
         && kind != "flag"
@@ -1420,10 +1414,21 @@ fn format_of(value_name: &str) -> Option<&'static str> {
 }
 
 /// The default value: a number for an integer, `null` for a flag (absent means off) or when
-/// there is none.
+/// there is none. The paging options have the server's defaults, since the CLI sends only those
+/// given (cli.md, Command map).
 fn default_of(arg: &Arg, kind: &str) -> Value {
     if kind == "flag" {
         return Value::Null;
+    }
+    let id = arg.get_value_parser().type_id();
+    if id == TypeId::of::<PageLimit>() {
+        return json!(PageLimit::DEFAULT.0);
+    }
+    if id == TypeId::of::<PageOffset>() {
+        return json!(PageOffset::DEFAULT);
+    }
+    if id == TypeId::of::<Order>() {
+        return json!(Order::DEFAULT.as_str());
     }
     let Some(default) = arg.get_default_values().first() else {
         return Value::Null;
@@ -1437,8 +1442,9 @@ fn default_of(arg: &Arg, kind: &str) -> Value {
     }
 }
 
-/// The schema type of an argument's value, and the range of an integer.
-fn value_type(arg: &Arg) -> (&'static str, Option<(u64, u64)>) {
+/// The schema type of an argument's value, and the range of an integer: its minimum and, when it
+/// has one, its maximum.
+fn value_type(arg: &Arg) -> (&'static str, Option<(u64, Option<u64>)>) {
     if matches!(arg.get_action(), ArgAction::SetTrue) {
         return ("flag", None);
     }
@@ -1449,11 +1455,11 @@ fn value_type(arg: &Arg) -> (&'static str, Option<(u64, u64)>) {
     if id == TypeId::of::<u16>() && arg.get_id() == "limit" {
         // `board wip-limit --limit`: a WIP limit, 1 to 65,535 (`designators::wip_limit`,
         // cli.md Local validation; FR-KBN-036, D33). Every page `--limit` is a `PageLimit`.
-        ("integer", Some((1, u64::from(u16::MAX))))
+        ("integer", Some((1, Some(u64::from(u16::MAX)))))
     } else if id == TypeId::of::<u16>() {
-        ("integer", Some((0, u64::from(u16::MAX))))
+        ("integer", Some((0, Some(u64::from(u16::MAX)))))
     } else if id == TypeId::of::<u32>() {
-        ("integer", Some((0, u64::from(u32::MAX))))
+        ("integer", Some((0, Some(u64::from(u32::MAX)))))
     } else if id == TypeId::of::<String>() {
         ("string", None)
     } else if id == TypeId::of::<PathBuf>() {
@@ -1462,8 +1468,11 @@ fn value_type(arg: &Arg) -> (&'static str, Option<(u64, u64)>) {
         // web-api.md W3: `--limit` is 1 to 200, enforced by the parser.
         (
             "integer",
-            Some((u64::from(PageLimit::MIN), u64::from(PageLimit::MAX))),
+            Some((u64::from(PageLimit::MIN), Some(u64::from(PageLimit::MAX)))),
         )
+    } else if id == TypeId::of::<PageOffset>() {
+        // web-api.md W3: `--offset` has no upper limit.
+        ("integer", Some((PageOffset::MIN, None)))
     } else if id == TypeId::of::<TagArg>() {
         // cli.md, Help and schema: a tag id or its written form (C17).
         ("TAG", None)
@@ -1631,7 +1640,7 @@ fn conventions() -> Value {
         "stderr": stderr_convention(),
         "codes": "a command's codes lists every problem code it can produce, and its field_codes every errors[].code its VALIDATION_FAILED can carry; api_codes, token_codes and local_codes give each code's meaning, status and exit code (a code with several meanings, such as NOT_FOUND, TOKEN_INVALID, TOKEN_REVOKED, DEVICE_MISMATCH or INVALID_REQUEST, is in each catalogue that has one of them; planner schema <group> [<subcommand>] keeps in each catalogue only the meanings its commands can produce), and field_codes each field code's meaning",
         "groups": "a command's groups constrain its arguments: exactly_one means exactly one argument of the group must be given, at_most_one that at most one may be; each argument of an exactly_one group also carries required_one_of, the arguments of its group",
-        "pagination": "a Page<T> is {items: [T], next}; pass next as --after for the following page; an empty page or next: null ends the listing; --limit is 1 to 200 (default 50)",
+        "pagination": "a Page<T> is {items: [T], total, limit, offset}; total counts every element of the list under its filter, whatever the page; limit and offset are the values applied; the number of pages is total / limit rounded up; for the next page pass --offset = offset + limit while that is below total; an --offset at or beyond total gives no items and is not an error; --limit is 1 to 200 (default 50), --offset at least 0 (default 0); an element created or deleted between two calls can appear twice or not at all; board show prints the first 50 cards of each column, board cards --column <ID> --offset 50 the following ones",
         "patch": "on update commands an omitted option leaves the field unchanged; --clear-<field> sets it to null",
         "text_files": "--<field>-file <PATH> reads the text from a file; - reads stdin",
         "dates": "dates YYYY-MM-DD and date-times YYYY-MM-DDTHH:MM:SSZ, UTC; the Work Item starteddt and closeddt and the audit createddt are printed with milliseconds, YYYY-MM-DDTHH:MM:SS.sssZ (always 3 digits), and a DATETIME_MS argument takes the trailing Z and 0 to 3 fractional digits (YYYY-MM-DDTHH:MM:SS[.sss]Z)",
@@ -1848,10 +1857,10 @@ fn shapes() -> Value {
             "id": "integer",
             "kind": "open|tag|closed",
             "tag": "Tag|null",
-            "count": "integer (the column's cards under the filter, every page counted)",
+            "count": "integer (the column's cards under the filter, every page counted; equal to cards.total)",
             "wip_limit": "integer|null (null without one and for open and closed)",
             "wip_exceeded": "boolean (count > wip_limit; false without one)",
-            "cards": "Page<Card> (next: the Work Item id to pass to board cards --after)",
+            "cards": "Page<Card> (the first 50 cards; board cards --column <ID> --offset 50 prints the following ones)",
         },
         "BoardView": { "id": "integer", "name": "string", "columns": "[BoardViewColumn]" },
         "Gantt": {
@@ -1865,7 +1874,7 @@ fn shapes() -> Value {
         "DeviceId": { "device_id": "string" },
         "ServerUrl": { "server_url": "string" },
         "Schema": { "(this document)": "object" },
-        "Page<ProjectItem>": { "items": "[ProjectItem]", "next": "string|null (a project name)" },
+        "Page<T>": { "items": "[T]", "total": "integer", "limit": "integer", "offset": "integer" },
     });
     if let Value::Object(all) = &mut shapes {
         for more in [change_shapes(), auth_shapes()] {
@@ -2191,7 +2200,7 @@ mod tests {
             conventions["pagination"]
                 .as_str()
                 .unwrap()
-                .contains("an empty page or next: null ends the listing")
+                .contains("pass --offset = offset + limit while that is below total")
         );
         let stderr = conventions["stderr"].as_str().unwrap();
         assert!(
@@ -2229,7 +2238,7 @@ mod tests {
             doc.get("common_codes").is_none(),
             "no class-wide code lists (C21)"
         );
-        assert!(!api.contains(&"SPR_OPEN_ITEMS") && !api.contains(&"BOARD_CURSOR_STALE"));
+        assert!(!api.contains(&"SPR_OPEN_ITEMS") && !api.contains(&"KBN_SOURCE_AMBIGUOUS"));
         // Exactly the union of the codes of the group's commands (FR-CLI-010).
         let mut union: Vec<&str> = doc["commands"]
             .as_array()
@@ -2846,7 +2855,7 @@ mod tests {
         for other in [
             "SPR_OPEN_ITEMS",
             "REL_OPEN_ITEMS",
-            "BOARD_CURSOR_STALE",
+            "KBN_SOURCE_AMBIGUOUS",
             "ACC_LAST_OWNER",
         ] {
             assert!(!create.iter().any(|c| c == other), "{other}");
@@ -3007,11 +3016,10 @@ mod tests {
         }
     }
 
-    /// FR-CLI-011: the paging arguments checked before sending (`--limit`, `--order`) add no
-    /// code; only a `--after` the server can refuse adds `VALIDATION_FAILED`, with the field code
-    /// of its cursor; `wi list --kind` and `--state` are value enums, so no `MALFORMED`.
+    /// FR-CLI-011: `--limit`, `--offset` and `--order`, checked before sending, add no code; only
+    /// the filter options do (rmp #223). FR-CLI-022: this is every command that returns a page.
     #[test]
-    fn fr_cli_011_paging_codes_only_where_the_server_can_refuse_the_cursor() {
+    fn fr_cli_011_the_paging_arguments_add_no_code() {
         let doc = document();
         let mut paged: Vec<(String, Value, Value)> = Vec::new();
         for command in doc["commands"].as_array().unwrap() {
@@ -3019,7 +3027,7 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|a| a["name"] == "--after")
+                .any(|a| a["name"] == "--offset")
             {
                 let path: Vec<&str> = command["path"]
                     .as_array()
@@ -3039,8 +3047,8 @@ mod tests {
             }
         }
         let expected = [
-            ("project list", true, json!(["MALFORMED"])),
-            ("member list", true, json!(["OUT_OF_RANGE"])),
+            ("project list", false, json!([])),
+            ("member list", false, json!([])),
             // rmp #223 (cli.md Command codes): the filter's field codes, no UNKNOWN_FIELD.
             (
                 "wi list",
@@ -3049,7 +3057,6 @@ mod tests {
                     "LIMIT_EXCEEDED",
                     "MALFORMED",
                     "OPERATOR_NOT_ALLOWED",
-                    "OUT_OF_RANGE",
                     "SINGLE_VALUE"
                 ]),
             ),
@@ -3065,7 +3072,6 @@ mod tests {
                     "LIMIT_EXCEEDED",
                     "MALFORMED",
                     "OPERATOR_NOT_ALLOWED",
-                    "OUT_OF_RANGE",
                     "SINGLE_VALUE"
                 ]),
             ),
@@ -3595,6 +3601,73 @@ mod tests {
             }
         }
         assert!(seen >= 10, "{seen}");
+    }
+
+    /// FR-CLI-022 (testing.md, Pagination tests, CLI): every command that returns a page takes
+    /// `--limit` and `--offset`, all but `board cards` `--order`; one shape `Page<T>` describes
+    /// every page; the document names no cursor.
+    #[test]
+    fn fr_cli_022_every_page_is_read_by_limit_and_offset() {
+        let doc = document();
+        let mut pages = 0;
+        for command in doc["commands"].as_array().unwrap() {
+            let has = |name: &str| {
+                command["arguments"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|a| a["name"] == name)
+            };
+            assert!(!has("--after"), "{}", command["path"]);
+            let page = command["output"].as_str().unwrap().starts_with("Page<");
+            assert_eq!(has("--offset"), page, "{}", command["path"]);
+            assert_eq!(
+                has("--order"),
+                page && command["path"] != json!(["board", "cards"]),
+                "{}",
+                command["path"]
+            );
+            if !page {
+                continue;
+            }
+            pages += 1;
+            let path = command["path"].as_array().unwrap();
+            let (group, verb) = (path[0].as_str().unwrap(), path[1].as_str().unwrap());
+            assert!(has("--limit"), "{group} {verb}");
+            let offset = argument_doc(command, "--offset");
+            assert_eq!(
+                (&offset["type"], &offset["minimum"], &offset["default"]),
+                (&json!("integer"), &json!(0), &json!(0)),
+                "{group} {verb}"
+            );
+            assert!(offset.get("maximum").is_none(), "{group} {verb}");
+            if has("--order") {
+                assert_eq!(argument_doc(command, "--order")["default"], "asc");
+            }
+            let part = select(Some(group), Some(verb)).expect("selected");
+            assert!(part["conventions"]["pagination"].is_string());
+            assert_eq!(
+                part["shapes"]["Page<T>"],
+                json!({"items": "[T]", "total": "integer", "limit": "integer", "offset": "integer"}),
+                "{group} {verb}"
+            );
+        }
+        assert_eq!(pages, 10);
+        let board_show = select(Some("board"), Some("show")).expect("board show");
+        assert!(
+            board_show["shapes"]["Page<T>"].is_object(),
+            "columns[].cards"
+        );
+        let text = doc.to_string();
+        for gone in [
+            "--after",
+            "\"next\"",
+            "cursor",
+            "BOARD_CURSOR_STALE",
+            "OUT_OF_RANGE",
+        ] {
+            assert!(!text.contains(gone), "{gone}");
+        }
     }
 
     #[test]

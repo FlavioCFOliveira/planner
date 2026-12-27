@@ -1,7 +1,8 @@
 //! Arguments and helpers shared by the noun modules (cli.md, Command map).
 //!
-//! Every project-scoped command takes `--project <name>`; every list command takes `--after`,
-//! `--limit` and `--order` and prints the API's `{"items", "next"}` unchanged (web-api.md
+//! Every project-scoped command takes `--project <name>`; every command that returns a
+//! paged list takes `--limit` and `--offset` (FR-CLI-022) and, except `board cards`, `--order`,
+//! and prints the API's `{"items", "total", "limit", "offset"}` unchanged (web-api.md
 //! Pagination).
 
 use std::fs;
@@ -15,7 +16,8 @@ use serde::Serialize;
 
 use crate::client::ApiRequest;
 use crate::cmd::designators::{
-    self, FilterParent, FilterRelease, FilterSprint, FilterTag, FilterUser, PageLimit, TagArg,
+    self, FilterParent, FilterRelease, FilterSprint, FilterTag, FilterUser, PageLimit, PageOffset,
+    TagArg,
 };
 use crate::cmd::wi::Kind;
 use crate::output::{CliError, DetailRewrite, DetailText, ErrorCode};
@@ -28,39 +30,48 @@ pub struct ProjectArg {
     pub project: String,
 }
 
-/// The help of every `--limit` (web-api.md W3, Pagination).
-pub const LIMIT_HELP: &str = "Page size: a whole number from 1 to 200 (default 50); any other \
-                              value is refused before sending (USAGE).";
-
-/// The keyset page of a list ordered by id (web-api.md Pagination).
+/// The interval of a paged list (FR-CLI-022; web-api.md W3, Pagination). An omitted option is
+/// not sent: the default is the server's.
 #[derive(Debug, Args)]
-pub struct PageArgs {
-    /// Start after this id, exclusive: the `next` of the previous page; an empty page or
-    /// `next: null` ends the listing.
-    #[arg(long, value_name = "ID", value_parser = designators::page_cursor)]
-    pub after: Option<u32>,
-    #[arg(
-        long,
-        value_name = "N",
-        default_value_t = PageLimit::DEFAULT,
-        value_parser = designators::page_limit,
-        allow_negative_numbers = true,
-        help = LIMIT_HELP
-    )]
-    pub limit: PageLimit,
-    /// Order by id.
-    #[arg(long, value_enum, default_value_t = Order::Asc)]
-    pub order: Order,
+pub struct IntervalArgs {
+    /// Page size: a whole number from 1 to 200 (default 50); any other value is refused before
+    /// sending (USAGE).
+    #[arg(long, value_name = "N", value_parser = designators::page_limit)]
+    limit: Option<PageLimit>,
+    /// Elements to skip from the start of the list: a whole number of at least 0 (default 0).
+    /// Next page: offset + limit of this one, while below total; at or beyond total the page
+    /// is empty (exit 0).
+    #[arg(long, value_name = "N", value_parser = designators::page_offset)]
+    offset: Option<PageOffset>,
 }
 
-impl PageArgs {
-    /// Adds `after`, `limit` and `order` to `request`.
+impl IntervalArgs {
+    /// Adds `limit` and `offset` to `request` when given.
     #[must_use]
     pub fn apply(&self, request: ApiRequest) -> ApiRequest {
         request
-            .query_opt("after", self.after)
-            .query("limit", self.limit)
-            .query("order", self.order.as_str())
+            .query_opt("limit", self.limit)
+            .query_opt("offset", self.offset.as_ref())
+    }
+}
+
+/// The page of a list ordered by id (web-api.md Pagination).
+#[derive(Debug, Args)]
+pub struct PageArgs {
+    #[command(flatten)]
+    interval: IntervalArgs,
+    /// Order by id (default asc).
+    #[arg(long, value_enum)]
+    order: Option<Order>,
+}
+
+impl PageArgs {
+    /// Adds `limit`, `offset` and `order` to `request` when given.
+    #[must_use]
+    pub fn apply(&self, request: ApiRequest) -> ApiRequest {
+        self.interval
+            .apply(request)
+            .query_opt("order", self.order.map(Order::as_str))
     }
 }
 
@@ -69,11 +80,14 @@ impl PageArgs {
 pub enum Order {
     /// Ascending.
     Asc,
-    /// Descending; `--after` then pages backwards.
+    /// Descending; `--offset` then counts from the end of the ascending list.
     Desc,
 }
 
 impl Order {
+    /// The order the server applies when `--order` is not given.
+    pub const DEFAULT: Self = Self::Asc;
+
     /// The query value.
     #[must_use]
     pub const fn as_str(self) -> &'static str {

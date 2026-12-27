@@ -890,7 +890,7 @@ mod tests {
     fn request_urls_are_under_api_v1_with_encoded_segments() {
         let request = ApiRequest::get(&["projects", "a b/c", "workitems"])
             .query("limit", 50)
-            .query_opt("after", None::<u32>)
+            .query_opt("offset", None::<u32>)
             .query_opt("sprint", Some(3));
         for base in ["https://p.example.org", "https://p.example.org/"] {
             assert_eq!(
