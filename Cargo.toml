@@ -39,7 +39,7 @@ governor = "=0.10.4"
 axum-extra = { version = "=0.12.7", features = ["cookie", "cookie-private"] }
 cookie = "=0.18.4"
 directories = "=6.0.0"
-windows-sys = "=0.61.2"
+windows-sys = "=0.101.0"
 # CLI configuration file format (cli.md, Configuration and credentials: format B).
 toml = "=1.2.3"
 testcontainers = "=0.28.0"
