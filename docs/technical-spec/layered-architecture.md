@@ -1,7 +1,7 @@
 ---
 title: Layered architecture
 status: draft
-last-reviewed: 2026-12-10
+last-reviewed: 2026-12-27
 related: [README.md, business-outputs.md, architecture.md, domain-model.md, database-schema.md, data-integrity-and-concurrency.md, security.md, web-api.md, cli.md, testing.md]
 ---
 
@@ -173,8 +173,8 @@ Every repository is built from these traits, in `planner-data`. `Scope` is `Cent
 ```rust
 pub enum LockMode { Shared, Exclusive }       // LOCK IN SHARE MODE / FOR UPDATE (L1)
 pub enum Order { Asc, Desc }
-pub struct PageRequest<K> { pub after: Option<K>, pub limit: u16, pub order: Order }
-pub struct Page<T, K> { pub items: Vec<T>, pub next: Option<K> }
+pub struct PageRequest { pub offset: u64, pub limit: u16, pub order: Order }
+pub struct Page<T> { pub items: Vec<T>, pub total: u32 }
 
 pub trait IRepository {
     type Scope; type Id; type Entity; type Filter;
@@ -186,8 +186,10 @@ pub trait IReadRepository<B: IDataBackend>: IRepository {
     fn exists(&self, tx: Option<&mut B::Tx<'_>>, scope: &Self::Scope, id: &Self::Id)
         -> impl Future<Output = Result<bool, DataError>> + Send;
     fn list(&self, tx: Option<&mut B::Tx<'_>>, scope: &Self::Scope,
-            filter: &Self::Filter, page: &PageRequest<Self::Id>)
-        -> impl Future<Output = Result<Page<Self::Entity, Self::Id>, DataError>> + Send;
+            filter: &Self::Filter, page: &PageRequest)
+        -> impl Future<Output = Result<Page<Self::Entity>, DataError>> + Send;
+    fn list_all(&self, tx: Option<&mut B::Tx<'_>>, scope: &Self::Scope, filter: &Self::Filter)
+        -> impl Future<Output = Result<Vec<Self::Entity>, DataError>> + Send;
     fn get_locked(&self, tx: &mut B::Tx<'_>, scope: &Self::Scope, id: &Self::Id, mode: LockMode)
         -> impl Future<Output = Result<Option<Self::Entity>, DataError>> + Send;
     fn list_locked(&self, tx: &mut B::Tx<'_>, scope: &Self::Scope,
@@ -231,13 +233,14 @@ Rules:
 
 | # | Rule |
 |---|------|
-| R1 | `list` implements the keyset pagination of [web-api.md](web-api.md#pagination): it returns at most `limit` items after `after` in `order`, and `next` as defined there. It refuses `limit` = 0 (LA19). The functional bounds (default 50, maximum 200) are business validation. |
+| R1 | `list` implements [web-api.md](web-api.md#pagination) Pagination: the rows matching `filter` in primary-key order, `LIMIT ? OFFSET ?` [S171], and their `total`. It refuses `limit` = 0 (LA19); the functional bounds are business validation. **One snapshot:** both reads run in the caller's transaction, or, with `None`, in one `START TRANSACTION READ ONLY` transaction (`RuntimePool::begin_read_only`, as the board aggregate read); under REPEATABLE READ, InnoDB's default, all consistent reads of a transaction read one snapshot [S97]. **Order of the reads:** the items first; when they are fewer than `limit` and either not empty or at offset 0, `total` = `offset` + their number and no count is issued; otherwise `SELECT COUNT(*)` under the same conditions. `COUNT(*) OVER ()` is rejected: an interval beyond the end has no row to carry it. The specific paged methods (`list_view`, `list_active_of_user`) follow the same rule. (U, 2026-12-27: limit and offset; mechanism: P, rmp #232) |
 | R2 | `Filter` is a per-table struct of the conditions the business layer needs (e.g. by Sprint, by kind, open only). A search (e.g. user search, FR-ACC-019) is a specific method, because its order and result shape differ from `list`. |
 | R3 | Composite keys use a key struct as `Id` (e.g. `BlockingKey { blocker, blocked }`). |
 | R4 | A specific method exists only when a business operation needs it. It returns facts (rows, ids, counts, a boolean such as reachability); it never decides whether an operation is allowed. |
 | R5 | Locks are taken only when the business layer asks for them, through `get_locked`, `list_locked` or a specific locking method. Rows are returned in ascending primary key so that the business layer can respect L3. |
 | R6 | `create` takes the `New<Entity>` built by the domain constructor and returns the new id ([domain-model.md](domain-model.md#decisions) DM3). `update` takes the entity already changed by its domain methods and writes its mutable columns; there is no free-form patch type, so every change goes through the domain methods (DM2, LA27). Columns that no domain method changes (for example `work_items.kind`, `comments.author_id`) are not written by `update`. Columns set by the system (`createddt`, `editeddt`, `closeddt`) are values in the `New` value or the entity, computed by the business layer, so the clock is a business concern and the repository writes what it is given, after validating it. |
 | R7 | Every `create`, `update`, specific write method and `list` validates its input before issuing SQL ([Data validation](#data-validation)). `create` and `update` validate the whole row they write, so rules between columns of the same row are always checked with every column present. |
+| R8 | `list_all` returns every row matching `filter` in ascending primary key, in one statement without `LIMIT`. It serves the server's own whole-table reads (roles, tags, blocking links, projects, boards, and the Gantt chart's Work Items, Sprints and Releases), which are no interface and are not paged. It replaces the keyset loops `all_pages`, `roles_of_user`, `board_refs` and the three specific `list_all`, all of which already gathered every row in memory; one statement also reads one snapshot, which a loop of pages did not. No keyset read remains. (P, rmp #232) |
 
 ### Data validation
 
@@ -252,7 +255,7 @@ LA19, LA22. Each `<Table>Repository` of an implementation crate checks, before a
 | `ENUM` membership | `work_items.kind`, `projects.state` |
 | Format of row-local `CHECK` constraints, matched against the whole value, with no trailing newline (D28) | `ck_tokens_deviceid` (`[A-Za-z0-9]{24}`); tag name patterns; boolean `IN (0,1)` (D12) |
 | Rules between columns of the same row | `ck_sprints_dates` (`enddt` ≥ `startdt`); `ck_work_items_parent_pair` (`parent_kind` set exactly when `parent_id` is set); `ck_work_items_hierarchy`; `ck_work_items_sprint_kind`, `ck_work_items_release_kind` |
-| Pagination | `limit` ≥ 1 |
+| Pagination | `limit` ≥ 1; every `offset` is valid |
 | Photo files (`PhotoStore`) | key is 32 lowercase hex characters; in list and delete, a file name is a key or a key followed by `.tmp`; content not empty |
 
 A failure returns `DataError::InvalidInput { table, column, rule }` and issues no statement. Uniqueness, foreign keys and multi-row rules are not pre-checked: the database enforces them and the driver error is mapped ([Errors](#errors)).
@@ -283,7 +286,7 @@ Capabilities: **R** read, **C** create, **U** update, **D** delete. The specific
 | `comments` | `ICommentRepository` | project | R C U D | `CommentFilter { work_item }` (for `list_locked` in Work Item deletion); no specific method |
 | `boards` | `IBoardRepository` | project | R C U D | none: the X lock on the board before a column change ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#rule-enforcement), FR-KBN-024) is `get_locked` with `LockMode::Exclusive` |
 | `board_columns` | `IBoardColumnRepository` | project | R C U D | list columns defined by a tag. `update` writes `position` and `wip_limit` (D33) |
-| `board_cards` | `IBoardCardRepository` | project | R C U D | `BoardCardFilter { column, wiid }`; `count_by_column(project, columns, query: Option<&WorkItemQuery>)`: the number of cards of each column, under the query when given, one `GROUP BY column_id` statement (FR-KBN-035, FR-KBN-037; P, rmp #223); `MAX(position)` of a column; append; renumber a column `1…n` in a given order of `wiid`s (`renumber`, used by the reorder and by a positioned move, FR-KBN-015, FR-KBN-026; no new operation); page by `(position, work_item_id)` after a card (`ix_board_cards_order`) under a `WorkItemQuery` ([below](#work-item-query)), returning each card with its Work Item's columns in the same statement (join on `work_items`; [business-outputs.md](business-outputs.md#board-read), card page read); lock the cards of a WI in given columns (`ix_board_cards_work_item`; inferred source, FR-KBN-029) |
+| `board_cards` | `IBoardCardRepository` | project | R C U D | `BoardCardFilter { column, wiid }`; `count_by_column(project, columns, query: Option<&WorkItemQuery>)`: the number of cards of each column, under the query when given, one `GROUP BY column_id` statement (FR-KBN-035, FR-KBN-037; P, rmp #223); `MAX(position)` of a column; append; renumber a column `1…n` in a given order of `wiid`s (`renumber`, used by the reorder and by a positioned move, FR-KBN-015, FR-KBN-026; no new operation); `page(project, column, query, offset, limit)`: an interval of the cards in `(position, work_item_id)` order (`ix_board_cards_order`) under a `WorkItemQuery` ([below](#work-item-query)), without a total, which the business layer takes from `count_by_column` in the same transaction (P, rmp #232), returning each card with its Work Item's columns in the same statement (join on `work_items`; [business-outputs.md](business-outputs.md#board-read), card page read); lock the cards of a WI in given columns (`ix_board_cards_work_item`; inferred source, FR-KBN-029) |
 | `audit_log` (project) | `IProjectAuditLogRepository` | project | R C | create many with one `createddt` (L5): the business layer's audit writer supplies the single `createddt` (**S**, [domain-model.md](domain-model.md#auditentry)); the data layer writes the values it is given |
 
 `audit_log` has no update or delete on any trait, matching the privileges of FR-AUD-006.
@@ -297,7 +300,7 @@ Aggregates are read whole and written per table (U, 2026-11-30):
 
 ### Work Item outline
 
-`IWorkItemRepository::list_outline(tx: Option<&mut B::Tx>, project: &ProjectName) -> Vec<WorkItemOutline>`, the only read of the [Work Item tree](business-outputs.md#work-item-tree) (FR-VIEW-021…025). (U, 2026-12-03; rmp #196) Hand-written (R4, CG6), unpaginated like `list_all`.
+`IWorkItemRepository::list_outline(tx: Option<&mut B::Tx>, project: &ProjectName) -> Vec<WorkItemOutline>`, the only read of the [Work Item tree](business-outputs.md#work-item-tree) (FR-VIEW-021…025). (U, 2026-12-03; rmp #196) Hand-written (R4, CG6), unpaginated like `list_all` (R8).
 
 ```rust
 // planner-data
@@ -440,9 +443,9 @@ pub trait IServices: Send + Sync + 'static {
 
 | Unit | Interface | Functional area | Repositories and resources |
 |------|-----------|-----------------|----------------------------|
-| Projects | `IProjectService` | [multi-project.md](../functional-spec/multi-project.md): create, delete, settings; the readable projects by name (`ResultPage<ReadableProject, ProjectName>`, [web-api.md](web-api.md#project-listing)), the project switcher (`ProjectSwitcher`: project list by name, current project; B, coordinator, 2026-12-03) and `ProjectContext` ([business-outputs.md](business-outputs.md#caller-and-projects); U, 2026-12-01) | projects, project_roles, project_settings, both audit logs; `IProjectProvisioner` |
+| Projects | `IProjectService` | [multi-project.md](../functional-spec/multi-project.md): create, delete, settings; the readable projects by name (`ResultPage<ReadableProject>`, [web-api.md](web-api.md#project-listing)), the project switcher (`ProjectSwitcher`: project list by name, current project; B, coordinator, 2026-12-03) and `ProjectContext` ([business-outputs.md](business-outputs.md#caller-and-projects); U, 2026-12-01) | projects, project_roles, project_settings, both audit logs; `IProjectProvisioner` |
 | Access | `IAccessService` | [actors-and-roles.md](../functional-spec/actors-and-roles.md): roles, administrators, user search, member list with `email` (FR-ACC-027), `email` resolution for membership, assignment and the assignee filter (`resolve_user_email`, [web-api.md](web-api.md#work-item-assignee)) | users, project_roles, projects, central audit log |
-| Identity | `IIdentityService` | [users-and-identity.md](../functional-spec/users-and-identity.md): profiles, OIDC login, first administrator, deactivation, photos; the administrator user list (`ResultPage<AdminUserView, UserId>`), `UserCard` and `ProfileView` ([business-outputs.md](business-outputs.md#administration); U, 2026-12-01) | users, project_roles, tokens, sessions, projects, central audit log; `IIdentityProvider`; `IPhotoStore` |
+| Identity | `IIdentityService` | [users-and-identity.md](../functional-spec/users-and-identity.md): profiles, OIDC login, first administrator, deactivation, photos; the administrator user list (`ResultPage<AdminUserView>`), `UserCard` and `ProfileView` ([business-outputs.md](business-outputs.md#administration); U, 2026-12-01) | users, project_roles, tokens, sessions, projects, central audit log; `IIdentityProvider`; `IPhotoStore` |
 | Authentication | `IAuthenticationService` | [cli-authentication.md](../functional-spec/cli-authentication.md) and WEBSITE sessions: authenticate a session (with CSRF token for state-changing requests) or a token; the CLI login: authorization request, consent, code exchange, refresh ([security.md](security.md#cli-login)); revoke tokens, logout, own user and token (`GET /api/v1/me`) | sessions, tokens, refresh_credentials, auth_codes, users, project_roles, central audit log |
 | WorkItems | `IWorkItemService` | [work-items.md](../functional-spec/work-items.md), [closing-rules.md](../functional-spec/closing-rules.md): CRUD, creation with tags (FR-WI-039), the filtered list (FR-VIEW-035…046), hierarchy, close and reopen, blocking links, tag application, assignee ([web-api.md](web-api.md#work-item-assignee)) | work_items, blockings, work_item_tags, sprints, releases, project_settings, board_columns, board_cards, comments, project audit log; users and project_roles for the assignee's eligibility and name to display |
 | Comments | `ICommentService` | [comments.md](../functional-spec/comments.md) | comments, work_items, project audit log |
@@ -572,7 +575,7 @@ Enforcement by local gates (LA17):
 | Permission check in writes | business | internal component |
 | Board card maintenance | business | internal component |
 | Cycle detection FR-WI-023 | data computes reachability, business refuses | R4 |
-| Pagination parameters | presentation parses, business validates the functional bounds, data refuses `limit` = 0 and executes | R1; the project listing: business sorts by name and pages in memory, validating the name cursor ([web-api.md](web-api.md#project-listing)) |
+| Pagination parameters | presentation passes `limit`, `offset` and `order` as text (WEBSITE: computes them from the page), business parses and validates, data refuses `limit` = 0 and executes | R1; the project listing: business sorts by name and takes the interval in memory ([web-api.md](web-api.md#project-listing)) |
 | User search `more` flag | data returns up to 21 rows, business returns 20 and `more` | [web-api.md](web-api.md#user-search) |
 | Project provisioning, deletion, recovery | business orchestrates, data executes DDL | LA12 |
 | Migrations, instance guard | data executes, Maintenance unit orders the steps | LA12 |

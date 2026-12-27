@@ -1,7 +1,7 @@
 ---
 title: Technical open questions
 status: draft
-last-reviewed: 2026-12-10
+last-reviewed: 2026-12-27
 related: [README.md, business-outputs.md, web-api.md, security.md, cli.md, database-schema.md, testing.md, layered-architecture.md, architecture.md, domain-model.md, ../functional-spec/open-questions.md]
 ---
 
@@ -67,4 +67,15 @@ Verification (rmp #230, 2026-12-10). Each claim was checked by a local test; non
 | Unfiltered count from `ix_board_cards_order` | Confirmed on MariaDB 11.8.9: with 604 cards, `EXPLAIN` of the unfiltered `COUNT(*) … WHERE column_id IN (…) GROUP BY column_id` gives `type` `range`, `key` `ix_board_cards_order`, `Extra` `Using where; Using index` (index only) | `planner-data-mariadb/tests/repo_work_item_query.rs` `fr_kbn_034_035_column_counts_and_card_pages_under_a_query` |
 | Migration 4 and the runtime grant | Confirmed on MariaDB 11.8.9: both steps load, a resumption after each step is a no-op, the runtime account sets, reads and clears `wip_limit` (65,535 included) with no `columns_priv` row, and `ck_board_columns_wip` refuses `open`, `closed` and 0 | `planner-data-mariadb/tests/migration_wip_limit.rs`; `schema.rs` `ck_board_columns_wip` |
 | Esc under `forceFallback` | Confirmed in Chromium (Playwright 1.65.1): a card dragged into another column and a tag-column header dragged over others, then Esc, return to their places; the network log holds no write request | Browser check of rmp #230 (screenshot `esc-card-drag-in-progress.png`) |
-| `revealed` in a scrolling column | Confirmed in Chromium (Playwright 1.65.1): with the pager of a 60-card column below the column's own scroll area, scrolling that list (not the window) loads the next page once (`…/cards?after=…`, 50 → 60 cards). Not checked in Firefox or Safari | Browser check of rmp #230 (screenshot `revealed-column-page.png`) |
+| `revealed` in a scrolling column | Confirmed in Chromium (Playwright 1.65.1): with the pager of a 60-card column below the column's own scroll area, scrolling that list (not the window) loads the next page once (50 → 60 cards; the test predates the `offset` parameter). Not checked in Firefox or Safari | Browser check of rmp #230 (screenshot `revealed-column-page.png`) |
+
+### TOQ-057: Unverified claims of rmp #232
+
+Claims on pagination that are not confirmed in the official documentation; each needs a local test.
+
+| Claim | Where | Check |
+|-------|-------|-------|
+| The `COUNT(*)` of the project audit log at 500,000 entries, on every full page, leaves NFR-PERF-003 met for the simple operations running beside it | [web-api.md](web-api.md#cost-of-an-offset) | Performance test at full volume with the `audit_list` step; if it fails, the target or FR-PLT-025 for the audit log is a decision for the user |
+| MariaDB 11.8 counts an unfiltered `audit_log` or `work_items` from a secondary index, not from the whole rows | same | `EXPLAIN` in the repository test |
+| MariaDB 11.8 accepts an `OFFSET` of 2⁶⁴ − 1 bound as an unsigned 64-bit parameter ([S171] states no range) | [web-api.md](web-api.md#pagination) | Repository test ([testing.md](testing.md#pagination-tests), Data) |
+| The offset rule of a board column repeats and skips no card after drags, `Move to end` and drawer edits | [architecture.md](architecture.md#board-page) | Browser check ([testing.md](testing.md#pagination-tests)) |
