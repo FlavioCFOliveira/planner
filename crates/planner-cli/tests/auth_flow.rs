@@ -1068,7 +1068,7 @@ fn f1_f8_commands_on_the_wire() {
         ("PLANNER_DEVICE_ID", SETUP_DEVICE),
     ];
 
-    let page = json!({"items": [], "next": null});
+    let page = json!({"items": [], "total": 0, "limit": 50, "offset": 0});
     fake.push(200, &page);
     let out = sandbox.run(
         &[
@@ -1094,8 +1094,7 @@ fn f1_f8_commands_on_the_wire() {
     assert_eq!(
         seen[0].target,
         // `--title` is sent as `search` (W21; cli.md Filter options).
-        "/api/v1/projects/p1/workitems?kind=task&kind=defect&state=closed&search=login+form\
-         &limit=50&order=asc"
+        "/api/v1/projects/p1/workitems?kind=task&kind=defect&state=closed&search=login+form"
     );
 
     let done = json!({"changed": [5], "unchanged": [4]});
@@ -1242,11 +1241,11 @@ fn fr_cli_014_015_tag_written_forms_are_resolved_from_the_listing() {
         ("PLANNER_DEVICE_ID", SETUP_DEVICE),
     ];
 
-    // One page holds the match: the listing stops there although `next` is not null.
+    // One page holds the match: the listing stops there although more follow.
     fake.push(
         200,
         &json!({"items": [tag(3, "bug", None), tag(12, "prioridade", Some("1-critica"))],
-                "next": 12}),
+                "total": 450, "limit": 200, "offset": 0}),
     );
     let detail = json!({"id": 5, "tags": []});
     fake.push(200, &detail);
@@ -1292,10 +1291,14 @@ fn fr_cli_014_015_tag_written_forms_are_resolved_from_the_listing() {
     assert_eq!(seen[0].target, "/api/v1/projects/p1/workitems/5/tags/12");
 
     // Two pages; ids and written forms mixed keep their order.
-    fake.push(200, &json!({"items": [tag(1, "bug", None)], "next": 200}));
     fake.push(
         200,
-        &json!({"items": [tag(9, "status", Some("doing"))], "next": null}),
+        &json!({"items": [tag(1, "bug", None)], "total": 201, "limit": 200, "offset": 0}),
+    );
+    fake.push(
+        200,
+        &json!({"items": [tag(9, "status", Some("doing"))], "total": 201, "limit": 200,
+                "offset": 200}),
     );
     let board = json!({"id": 2, "name": "Flow", "columns": []});
     fake.push(201, &board);
@@ -1327,15 +1330,19 @@ fn fr_cli_014_015_tag_written_forms_are_resolved_from_the_listing() {
     assert_eq!(seen[0].target, "/api/v1/projects/p1/tags?limit=200");
     assert_eq!(
         seen[1].target,
-        "/api/v1/projects/p1/tags?limit=200&after=200"
+        "/api/v1/projects/p1/tags?limit=200&offset=200"
     );
     assert_eq!(
         serde_json::from_str::<Value>(&seen[2].body).unwrap(),
         json!({"name": "Flow", "tags": [1, 4, 9]})
     );
 
-    // No match: local NOT_FOUND, exit 5, no status, the command not sent.
-    fake.push(200, &json!({"items": [tag(3, "bug", None)], "next": null}));
+    // No match: local NOT_FOUND, exit 5, no status, the command not sent. A total of exactly one
+    // page (`offset` + 200 ≥ `total`) ends the listing.
+    fake.push(
+        200,
+        &json!({"items": [tag(3, "bug", None)], "total": 200, "limit": 200, "offset": 0}),
+    );
     let out = sandbox.run(
         &[
             "wi",
@@ -1368,7 +1375,7 @@ fn fr_cli_014_015_tag_written_forms_are_resolved_from_the_listing() {
     fake.push(
         200,
         &json!({"items": [tag(4, "ht2prio", Some("low")), tag(5, "ht2prio", Some("high")),
-                          tag(6, "other", None)], "next": null}),
+                          tag(6, "other", None)], "total": 3, "limit": 200, "offset": 0}),
     );
     let out = sandbox.run(
         &["wi", "tag", "--project", "p1", "5", "--tag", "ht2prio"],

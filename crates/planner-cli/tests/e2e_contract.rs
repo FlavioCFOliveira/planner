@@ -201,13 +201,26 @@ mod local {
         let doc = out.success();
         assert_eq!(doc["name"], "planner");
         assert_eq!(doc["version"], env!("CARGO_PKG_VERSION"));
-        let parsed = walk();
+        let mut parsed = walk();
         let described = schema_commands(&doc);
         assert_eq!(
             parsed.keys().collect::<Vec<_>>(),
             described.keys().collect::<Vec<_>>(),
             "command paths"
         );
+        // The CLI sends only the paging options given, so clap holds no default for them and the
+        // schema states the server's (cli.md, Command map; web-api.md W3).
+        for (path, args) in &mut parsed {
+            if !args.contains_key("--offset") {
+                continue;
+            }
+            for (name, default) in [("--limit", "50"), ("--offset", "0"), ("--order", "asc")] {
+                if let Some(arg) = args.get_mut(name) {
+                    assert_eq!(arg.default, None, "{path:?} {name}");
+                    arg.default = Some(default.to_owned());
+                }
+            }
+        }
         assert_eq!(parsed, described);
 
         // Every exit code and local code is described.
@@ -353,6 +366,12 @@ mod local {
                 "201",
             ],
             &["project", "list", "--limit", "201"],
+            // FR-CLI-022, FR-PLT-024: no cursor option; --offset is digits only.
+            &["project", "list", "--after", "1"],
+            &["wi", "list", "--project", "p", "--after", "1"],
+            &["wi", "list", "--project", "p", "--offset", "-1"],
+            &["wi", "list", "--project", "p", "--offset", "x"],
+            &["wi", "list", "--project", "p", "--offset", "1.5"],
             &[
                 "wi",
                 "create",
@@ -731,13 +750,13 @@ mod local {
     /// `DEVICE-ID` (FR-CLI-004, FR-AUTH-014) and asks `/api/v1`.
     #[test]
     fn success_prints_the_body_unchanged_and_sends_credentials() {
-        let body = r#"{"items":[{"name":"p","role":"owner"}],"next":null}"#;
+        let body = r#"{"items":[{"name":"p","role":"owner"}],"total":6,"limit":5,"offset":5}"#;
         let Some((sandbox, server)) = against(Canned::new("200 OK", "application/json", body))
         else {
             return;
         };
         let device = sandbox.device_id();
-        let out = sandbox.run(&["project", "list", "--limit", "5"]);
+        let out = sandbox.run(&["project", "list", "--limit", "5", "--offset", "5"]);
         out.success();
         assert_eq!(out.stdout, format!("{body}\n"));
         let received = server.received();
@@ -745,7 +764,7 @@ mod local {
         let request = &received[0];
         assert_eq!(
             request.request_line,
-            "GET /api/v1/projects?limit=5&order=asc HTTP/1.1"
+            "GET /api/v1/projects?limit=5&offset=5 HTTP/1.1"
         );
         assert_eq!(
             request.header("authorization"),
@@ -1036,7 +1055,7 @@ mod local {
     /// address and `--no-assignee=true` reach the list, board and card page queries.
     #[test]
     fn assignee_commands_send_their_requests() {
-        let body = r#"{"items":[],"next":null}"#;
+        let body = r#"{"items":[],"total":0,"limit":50,"offset":0}"#;
         let Some((sandbox, server)) = against(Canned::new("200 OK", "application/json", body))
         else {
             return;

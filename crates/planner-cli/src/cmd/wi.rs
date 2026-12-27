@@ -376,12 +376,10 @@ pub const META: &[Meta] = &[
         verb: "list",
         output: "Page<WorkItem>",
         sends: Sends::Get,
-        // A --after cursor beyond 16777215, the range of a Work Item id, is refused (field
-        // after, W3; database-schema.md D2); the filter's field codes are reachable through
-        // special values, repeated single-valued options and the limits (C24).
+        // The filter's field codes are reachable through special values, repeated single-valued
+        // options and the limits (C24).
         codes: &["ACC_USER_AMBIGUOUS", "VALIDATION_FAILED"],
         field_codes: &[
-            "OUT_OF_RANGE",
             "OPERATOR_NOT_ALLOWED",
             "MALFORMED",
             "SINGLE_VALUE",
@@ -731,17 +729,34 @@ mod tests {
             target(&request),
             // `--title` sends `search` (cli.md Filter options; FR-VIEW-041), after `--state`.
             "/api/v1/projects/p1/workitems?sprint=3&kind=userstory&kind=defect&kind=userstory\
-             &state=open&search=+Password+reset%26x+&limit=50&order=asc"
+             &state=open&search=+Password+reset%26x+"
         );
         let request = wi_request(&["wi", "list", "--project", "p1", "--state", "closed"]);
         assert_eq!(
             target(&request),
-            "/api/v1/projects/p1/workitems?state=closed&limit=50&order=asc"
+            "/api/v1/projects/p1/workitems?state=closed"
         );
         let request = wi_request(&["wi", "list", "--project", "p1"]);
+        assert_eq!(target(&request), "/api/v1/projects/p1/workitems");
+        // FR-CLI-022: the page parameters given, after the filter; an offset of any size.
+        let request = wi_request(&[
+            "wi",
+            "list",
+            "--project",
+            "p1",
+            "--state",
+            "closed",
+            "--order",
+            "desc",
+            "--offset",
+            "100000000000000000000",
+            "--limit",
+            "200",
+        ]);
         assert_eq!(
             target(&request),
-            "/api/v1/projects/p1/workitems?limit=50&order=asc"
+            "/api/v1/projects/p1/workitems?state=closed&limit=200\
+             &offset=100000000000000000000&order=desc"
         );
     }
 

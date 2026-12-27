@@ -224,9 +224,9 @@ fn unknown_option_never_suggests_double_dash() {
 fn negative_numbers_get_the_argument_message() {
     for (args, expected) in [
         (
-            &["wi", "list", "--project", "p1", "--after", "-1"][..],
-            "invalid value '-1' for '--after <ID>': expected an id cursor: a whole number from 0 \
-             to 4294967295",
+            &["wi", "list", "--project", "p1", "--offset", "-1"][..],
+            "invalid value '-1' for '--offset <N>': expected an offset: a whole number of at \
+             least 0 (default 0)",
         ),
         (
             &["wi", "list", "--project", "p1", "--limit", "-1"],
@@ -246,10 +246,10 @@ fn negative_numbers_get_the_argument_message() {
                 "p1",
                 "--column",
                 "2",
-                "--after",
+                "--offset",
                 "-3",
             ],
-            "invalid value '-3' for '--after <ID>': expected a Work Item id",
+            "invalid value '-3' for '--offset <N>': expected an offset",
         ),
         (
             &["wi", "show", "-1", "--project", "p1"],
@@ -337,6 +337,39 @@ fn negative_limit_gets_the_page_size_message() {
         );
         assert!(!detail.contains("unexpected argument"), "{detail}");
     }
+}
+
+/// FR-CLI-022 (cli.md, Command map): the cursor option does not exist, on any paged list; the
+/// help of each states `--limit` and `--offset` with their defaults.
+#[test]
+fn fr_cli_022_after_is_an_unknown_option_and_the_help_states_the_interval() {
+    for path in [
+        &["project", "list"][..],
+        &["member", "list"],
+        &["wi", "list"],
+        &["comment", "list"],
+        &["tag", "list"],
+        &["sprint", "list"],
+        &["release", "list"],
+        &["board", "list"],
+        &["board", "cards"],
+        &["audit", "list"],
+    ] {
+        let mut args = path.to_vec();
+        args.extend(["--after", "1"]);
+        let detail = usage_detail(&args);
+        assert!(
+            detail.starts_with("unexpected argument '--after'"),
+            "{path:?}: {detail}"
+        );
+        let text = help(path);
+        for part in ["--limit <N>", "(default 50)", "--offset <N>", "(default 0)"] {
+            assert!(text.contains(part), "{path:?}: {part}: {text}");
+        }
+        assert!(!text.contains("--after"), "{path:?}: {text}");
+    }
+    let cards = help(&["board", "cards"]);
+    assert!(!cards.contains("--order"), "{cards}");
 }
 
 /// The help texts the agent-driven test asked for (FR-SPR-009, FR-REL-005, FR-CLS-002/003/006,

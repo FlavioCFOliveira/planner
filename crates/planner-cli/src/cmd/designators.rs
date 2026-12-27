@@ -100,17 +100,6 @@ pub fn user_id(value: &str) -> Result<u32, String> {
     )
 }
 
-/// The `--after` cursor of a list ordered by id: the `next` of the previous page, which may be
-/// 0 (before the first id).
-pub fn page_cursor(value: &str) -> Result<u32, String> {
-    parse_number(
-        value,
-        "an id cursor",
-        0,
-        "the `next` member of the previous page",
-    )
-}
-
 /// One value of a repeatable `--wi` (`sprint`/`release` `assign`/`unassign`, `board
 /// reorder`): a Work Item id, as [`work_item_id`]. Several ids in one value (`39,31`, `"39
 /// 31"`) name the form to write instead: `repeat --wi for each Work Item: --wi 39 --wi 31`.
@@ -134,7 +123,7 @@ impl PageLimit {
     pub const MIN: u32 = 1;
     /// The largest page size the server accepts.
     pub const MAX: u32 = 200;
-    /// The page size when `--limit` is not given.
+    /// The page size the server applies when `--limit` is not given.
     pub const DEFAULT: Self = Self(50);
 }
 
@@ -156,6 +145,38 @@ pub fn page_limit(value: &str) -> Result<PageLimit, String> {
             PageLimit::MAX,
             PageLimit::DEFAULT
         )),
+    }
+}
+
+/// The offset of `--offset` (web-api.md W3, Pagination; FR-PLT-024): the digits as given, of
+/// any size, since the server sets no upper limit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PageOffset(String);
+
+impl PageOffset {
+    /// The smallest offset.
+    pub const MIN: u64 = 0;
+    /// The offset the server applies when `--offset` is not given.
+    pub const DEFAULT: u64 = 0;
+}
+
+impl fmt::Display for PageOffset {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// Parses `--offset`: digits only, kept as given; anything else is a usage failure naming the
+/// rule, before any request.
+pub fn page_offset(value: &str) -> Result<PageOffset, String> {
+    if !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) {
+        Ok(PageOffset(value.to_owned()))
+    } else {
+        Err(format!(
+            "expected an offset: a whole number of at least {} (default {})",
+            PageOffset::MIN,
+            PageOffset::DEFAULT
+        ))
     }
 }
 
@@ -446,8 +467,7 @@ mod tests {
         );
     }
 
-    /// NFR-USE-003: an entity id is never 0, so its range starts at 1; the `--after` cursor
-    /// may be 0. Command names are written plain, as in every failure detail.
+    /// NFR-USE-003: an entity id is never 0, so its range starts at 1. Command names are written plain, as in every failure detail.
     #[test]
     fn nfr_use_003_id_ranges_start_at_1_and_name_commands_plain() {
         assert_eq!(
@@ -470,12 +490,6 @@ mod tests {
             assert!(!err.contains('`'), "{err}");
         }
         assert!(sprint_id("x").unwrap_err().contains("from 1 to 65535"));
-        assert!(
-            page_cursor("x")
-                .unwrap_err()
-                .contains("from 0 to 4294967295")
-        );
-        assert_eq!(page_cursor("0"), Ok(0));
     }
 
     /// NFR-USE-003: a repeatable `--wi` takes one Work Item id per occurrence; several ids in one
@@ -505,6 +519,21 @@ mod tests {
         for bad in ["0", "201", "4294967296", "-1", "many", ""] {
             let err = page_limit(bad).expect_err(bad);
             assert!(err.contains("from 1 to 200"), "{bad}: {err}");
+        }
+    }
+
+    /// FR-PLT-024, cli.md Local validation: `--offset` is digits only, any size, kept as given.
+    #[test]
+    fn fr_plt_024_page_offset_is_digits_of_any_size() {
+        for good in ["0", "50", "007", "100000000000000000000000000000"] {
+            assert_eq!(page_offset(good).expect(good).to_string(), good);
+        }
+        for bad in ["-1", "+1", "1.5", "x", " 1", ""] {
+            assert_eq!(
+                page_offset(bad).expect_err(bad),
+                "expected an offset: a whole number of at least 0 (default 0)",
+                "{bad}"
+            );
         }
     }
 
