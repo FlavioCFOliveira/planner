@@ -118,7 +118,7 @@ Every gate runs locally on this machine, Linux or macOS; there is no hosted CI. 
 
 The test binaries and the server run natively on both systems; Docker runs only the containers the tests start (MariaDB and the identity provider). On macOS, with an engine that does not listen on `/var/run/docker.sock`, set `DOCKER_HOST`, for example `unix://$HOME/.colima/default/docker.sock`. With `CARGO_TARGET_DIR` set, the Make targets take the server binary from there; the commands of the table assume `target/`.
 
-On macOS the CLI tests differ from Linux in three points, because the CLI itself supports Linux only and does less there: it reaches the end-to-end test server through a plain-HTTP loopback port, not over `https`; the browser of a login is played without an opener; and the test of a wrong `SSL_CERT_FILE` or `SSL_CERT_DIR` is not compiled.
+On macOS the CLI tests differ from Linux in one point: the CLI opens no browser there, so the browser of a login is played without an opener.
 
 Builds never need a database: [`.cargo/config.toml`](.cargo/config.toml) sets `SQLX_OFFLINE=true`. The two `sqlx` targets and the two `tpl-context` targets need a running MariaDB and `DATABASE_URL`, for example `export DATABASE_URL=mysql://root:dev-root@127.0.0.1:3307/planner`.
 

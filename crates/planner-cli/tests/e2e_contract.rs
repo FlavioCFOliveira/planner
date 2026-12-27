@@ -1185,9 +1185,12 @@ mod local {
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod e2e {
+    use std::path::Path;
+
     use super::*;
     use crate::support::UNKNOWN_SETUP;
     use crate::support::server::{PROJECT, TestServer};
+    use crate::support::tls::unrelated_ca;
 
     /// Stores a fixture `login` token of `user` bound to `sandbox`'s DEVICE-ID.
     fn logged_in(server: &mut TestServer, sandbox: &Sandbox, user: u32) -> (String, String) {
@@ -1196,6 +1199,78 @@ mod e2e {
         let refresh = token.refresh.expect("refresh credential");
         sandbox.store_login(&server.url(), &token.secret, FUTURE, &refresh, FUTURE);
         (token.secret, refresh)
+    }
+
+    /// FR-CLI-021, FR-CLI-016 (cli.md, Server certificate, Server certificate failures; TOQ-055):
+    /// a server certificate is accepted only when a trusted root signed it for the host of the
+    /// server URL. Untrusted: exit 7, `NETWORK`, no `status`, `detail` naming `planner --help`.
+    /// With `SSL_CERT_FILE` or `SSL_CERT_DIR` set the roots are those of the locations named, both
+    /// variables together, a certificate that cannot be used among them being skipped.
+    #[test]
+    fn fr_cli_021_only_the_trusted_roots_verify_the_server() {
+        #[track_caller]
+        fn refused(out: &Outcome) {
+            let problem = out.local(7, "NETWORK");
+            let detail = problem["detail"].as_str().expect("detail");
+            assert!(
+                detail.starts_with("The server certificate could not be verified;")
+                    && detail.ends_with("see Private CA in planner --help."),
+                "{detail}"
+            );
+        }
+        let mut server = TestServer::start();
+        let device = "SetupDeviceOfTheTlsCases";
+        let setup = server.insert_setup_token(server.owner_id, device);
+        let url = server.url();
+        // No variable set: the system trust, which does not hold the harness's CA.
+        let sandbox = Sandbox::new().expect("sandbox");
+        let run = |url: &str, trust: &[(&str, &Path)]| {
+            let mut env = setup_env(&setup.secret, device).to_vec();
+            env.push(("PLANNER_SERVER_URL", url));
+            env.extend(
+                trust
+                    .iter()
+                    .map(|(name, path)| (*name, path.to_str().expect("a UTF-8 path"))),
+            );
+            sandbox.run_with(&["project", "list"], &env, None)
+        };
+        refused(&run(&url, &[]));
+
+        let ca = server.ca_file();
+        let other = sandbox.scratch().join("other.pem");
+        std::fs::write(&other, unrelated_ca()).expect("write the other CA");
+        let dir_of = |name: &str, source: &Path| {
+            let dir = sandbox.scratch().join(name);
+            std::fs::create_dir(&dir).expect("create a certificate directory");
+            std::fs::copy(source, dir.join("root.pem")).expect("copy a CA");
+            dir
+        };
+        let (ca_dir, other_dir) = (dir_of("ca", ca), dir_of("other", &other));
+
+        // The locations hold the CA: accepted.
+        run(&url, &[("SSL_CERT_FILE", ca)]).success();
+        run(&url, &[("SSL_CERT_DIR", &ca_dir)]).success();
+        run(
+            &url,
+            &[("SSL_CERT_FILE", &other), ("SSL_CERT_DIR", &ca_dir)],
+        )
+        .success();
+        let mixed = sandbox.scratch().join("mixed.pem");
+        let pem = std::fs::read_to_string(ca).expect("read the CA");
+        std::fs::write(
+            &mixed,
+            format!("-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n{pem}"),
+        )
+        .expect("write the mixed bundle");
+        run(&url, &[("SSL_CERT_FILE", &mixed)]).success();
+
+        // The locations hold another CA only: refused.
+        refused(&run(&url, &[("SSL_CERT_FILE", &other)]));
+        refused(&run(&url, &[("SSL_CERT_DIR", &other_dir)]));
+        // The CA is trusted, but its certificate names 127.0.0.1 and no other host.
+        let localhost = url.replace("127.0.0.1", "localhost");
+        refused(&run(&localhost, &[("SSL_CERT_FILE", ca)]));
+        drop(server);
     }
 
     /// Against the real server: device binding (FR-AUTH-010), the setup-token and server URL
@@ -1274,8 +1349,7 @@ mod e2e {
             .run_with(&["project", "list"], &with_url, None)
             .success();
         // Plain http on a host that is not loopback.
-        let (_, port) = url.rsplit_once(':').expect("a port");
-        let insecure = format!("http://planner.example.org:{port}");
+        let insecure = url.replace("https://127.0.0.1", "http://planner.example.org");
         let with_insecure = [env[0], env[1], ("PLANNER_SERVER_URL", insecure.as_str())];
         overridden
             .run_with(&["project", "list"], &with_insecure, None)

@@ -720,11 +720,6 @@ fn auth_status_device_id_missing_and_server_token_invalid() {
 /// server certificate root loads; the `IO_ERROR` (exit 8) names the variable, the path, what is
 /// wrong and the Private CA help, instead of the TLS stack's "No CA certificates were loaded
 /// from the system".
-///
-/// Linux only: the TLS stack reads these variables there and nowhere else. On macOS it asks the
-/// Security framework, and how the CLI trusts a private CA there is not specified (cli.md,
-/// Server certificate).
-#[cfg(target_os = "linux")]
 #[test]
 fn bad_ssl_cert_file_names_the_variable_and_the_path() {
     let fake = Fake::start();

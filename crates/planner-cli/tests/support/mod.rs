@@ -147,9 +147,8 @@ impl Sandbox {
     }
 
     /// This sandbox with `ca` (a PEM bundle) as the CLI's whole trust store: `SSL_CERT_FILE`
-    /// set and `SSL_CERT_DIR` removed. On Linux the TLS stack of the CLI (reqwest with
-    /// rustls-platform-verifier, which reads the system roots through `rustls-native-certs`)
-    /// then loads its roots from that file only, as for any user of a private CA.
+    /// set and `SSL_CERT_DIR` removed. The CLI then loads its roots from that file only (cli.md,
+    /// Server certificate), as for any user of a private CA.
     #[must_use]
     pub fn trusting(mut self, ca: &Path) -> Self {
         self.env.push(("SSL_CERT_FILE", ca.as_os_str().to_owned()));

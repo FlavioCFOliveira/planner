@@ -34,6 +34,11 @@ serde_json.workspace = true
 sha2.workspace = true
 toml.workspace = true
 
+# The roots of SSL_CERT_FILE and SSL_CERT_DIR on macOS (cli.md, Server certificate), read by the
+# crate that reads them on Linux, where rustls-platform-verifier calls it; already in Cargo.lock.
+[target.'cfg(target_os = "macos")'.dependencies]
+rustls-native-certs = "=0.8.5"
+
 # Owner-only protected DACL of the configuration (cli.md C10, Protection).
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = [

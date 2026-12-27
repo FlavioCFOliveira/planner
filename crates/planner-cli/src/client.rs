@@ -272,14 +272,15 @@ impl ApiClient {
             )
         })?;
         let base = check_server_url(raw)?;
-        let http = Client::builder()
+        let builder = Client::builder()
             .timeout(TIMEOUT)
             // A redirect is never part of `/api/v1`; following one could carry the token to
             // another origin or downgrade it to plain http.
             .redirect(Policy::none())
-            .user_agent(concat!("planner-cli/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .map_err(|e| client_build_error(&e))?;
+            .user_agent(concat!("planner-cli/", env!("CARGO_PKG_VERSION")));
+        #[cfg(target_os = "macos")]
+        let builder = trust_environment_roots(builder)?;
+        let http = builder.build().map_err(|e| client_build_error(&e))?;
         Ok(Self { http, base })
     }
 
@@ -555,9 +556,50 @@ fn has_rustls_error(
     false
 }
 
+/// `builder` with the server certificate roots of `SSL_CERT_FILE` and `SSL_CERT_DIR` and no
+/// other, when either is set; unchanged, so with the system trust, when neither is (cli.md,
+/// Server certificate).
+///
+/// On Linux `rustls-platform-verifier` does this itself. On macOS it asks the Security framework,
+/// which reads neither variable, so the same steps are taken here: `rustls-native-certs` reads
+/// the variables and the files, certificates `rustls` cannot use as a root are skipped, and the
+/// rest are the whole trust store of rustls's `WebPKI` verifier, which checks chain, validity,
+/// purpose and host name as on Linux.
+///
+/// Errors: no root loaded (exit 8, `IO_ERROR`, [`certificate_roots_detail`]).
+#[cfg(target_os = "macos")]
+fn trust_environment_roots(
+    builder: reqwest::blocking::ClientBuilder,
+) -> Result<reqwest::blocking::ClientBuilder, CliError> {
+    let (file, dirs) = (
+        std::env::var_os("SSL_CERT_FILE"),
+        std::env::var_os("SSL_CERT_DIR"),
+    );
+    // `load_native_certs` reads the system store unless a file or a non-empty directory path is
+    // named; the system store is the platform verifier's.
+    let names_a_dir = dirs
+        .as_deref()
+        .is_some_and(|dirs| std::env::split_paths(dirs).any(|dir| !dir.as_os_str().is_empty()));
+    if file.is_none() && !names_a_dir {
+        return Ok(builder);
+    }
+    let roots: Vec<reqwest::Certificate> = rustls_native_certs::load_native_certs()
+        .certs
+        .into_iter()
+        .filter(|root| rustls::RootCertStore::empty().add(root.clone()).is_ok())
+        .filter_map(|root| reqwest::Certificate::from_der(&root).ok())
+        .collect();
+    if roots.is_empty()
+        && let Some(detail) = certificate_roots_detail(file.as_deref(), dirs.as_deref())
+    {
+        return Err(CliError::new(ErrorCode::IoError, detail));
+    }
+    Ok(builder.tls_certs_only(roots))
+}
+
 /// The failure of building the HTTP client (`IO_ERROR`, exit 8). With `SSL_CERT_FILE` or
 /// `SSL_CERT_DIR` set, the server certificate roots come only from them (cli.md, Configuration
-/// and credentials, Server certificate): when none loads, `rustls-platform-verifier` 0.7.1
+/// and credentials, Server certificate): when none loads, on Linux `rustls-platform-verifier` 0.7.1
 /// fails the build with a `rustls::Error` ("No CA certificates were loaded from the system"),
 /// and the `detail` names the variable, its path and what is wrong with it
 /// ([`certificate_roots_detail`]).
