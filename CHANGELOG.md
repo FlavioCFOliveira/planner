@@ -30,6 +30,9 @@ reported by `planner --version` and `planner-server --version`.
   `errors` entry with the `value` given and the requirement FR-PLT-024.
 - **Breaking (CLI):** every command that returns a paged list takes `--limit` and `--offset`, and
   outputs `items`, `total`, `limit` and `offset` (FR-CLI-022).
+- Dependencies updated to their newest versions, except `tokio` (1.54.2; 1.55.0 has an open
+  regression), `testcontainers` (0.28.0, tests only; a licence of 0.29 is not allowed) and `rsa`
+  (0.9.10, required by `openidconnect` 4.1.0).
 
 ### Removed
 
@@ -40,6 +43,11 @@ reported by `planner --version` and `planner-server --version`.
 
 - WEBSITE: confirmation dialogs opened in the board drawer can be used by mouse and touch, and Esc
   closes only the dialog.
+
+### Security
+
+- WEBSITE: a cookie named `%5F%5FHost-planner_session`, which a sibling subdomain can set, is no
+  longer read as the session cookie `__Host-planner_session` (`cookie` 0.18.4).
 
 ## [0.1.0] - 2026-12-09
 

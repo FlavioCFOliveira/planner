@@ -88,3 +88,14 @@ Verification (rmp #233, 2026-12-27), on the `mariadb:11.8` image; neither confir
 | Unfiltered counts from a secondary index | Confirmed at 5,000 rows per table: `EXPLAIN` reads only a secondary index, `uq_work_items_id_kind` for `work_items`, `ix_audit_log_entity` for the project and central `audit_log` | `planner-data-mariadb/tests/repo_pagination.rs` `toq_057_the_unfiltered_counts_read_a_secondary_index` |
 | Count of the audit log at 500,000 entries | Open: not measured | — |
 | Offset rule of a board column | Open: browser check not done | — |
+
+### TOQ-059: Random source of the server's secrets
+
+Which generator must the server draw its secrets from? For the user to decide (found in rmp #242).
+
+[architecture.md](architecture.md#decisions) A20 stated `OsRng` for every generated secret. The CLI does so (`SysRng`). The server does not, and did not before rmp #242: `random_32` (`planner-business` `internal/secrets.rs`: session ids, CSRF tokens, CLI credentials, `state`, `nonce`, PKCE verifier) and the photo keys (`identity.rs`) use `rand::fill`, the thread-local generator. [security.md](security.md) asks for "CSPRNG bytes" and names no source.
+
+| Option | Consequence |
+|--------|-------------|
+| a) `SysRng` for every secret | The code changes to match the earlier text; each secret costs a system call, and a failure of the source becomes an error to handle |
+| b) The thread-local generator on the server | The specification changes to match the code; `rand` describes it as cryptographic, not reseeded after a virtual machine snapshot is restored, and leaves its fitness to the user [S174] |
