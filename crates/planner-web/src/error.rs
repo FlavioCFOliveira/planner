@@ -119,6 +119,7 @@ pub const fn status_of_code(code: Code) -> Option<StatusCode> {
         | Code::KbnDuplicateColumn
         | Code::KbnNameTaken
         | Code::KbnTooManyColumns
+        | Code::KbnBoardChanged
         | Code::KbnPositionExhausted
         | Code::AccAlreadyMember
         | Code::AccLastOwner

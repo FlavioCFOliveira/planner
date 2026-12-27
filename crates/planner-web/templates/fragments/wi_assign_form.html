@@ -4,8 +4,7 @@
 <h2 class="card-title">Assign #{{ detail.item.id.get() +}} {{+ detail.item.title.as_str() }}</h2>
 </div>
 <div class="card-body">
-<input type="hidden" name="csrf_token" value="{{ csrf_token }}">{% if drawer %}<input type="hidden" name="drawer" value="1">{% endif %}
-<div class="mb-3">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}"><div class="mb-3">
 <label class="form-label" for="wi-assign-assignee">Assignee</label>
 <select class="form-select" id="wi-assign-assignee" name="assignee">
 <option value=""{% if detail.assignee.is_none() +%} selected{% endif %}>No assignee</option>

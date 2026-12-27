@@ -101,9 +101,13 @@ An identifier of the origin of a request. The CLI generates a random one the fir
 
 The planner-only profile field `displayname`, distinct from the `name` copied from the Identity Provider. When set, it is shown instead of `name`. See [users-and-identity.md](users-and-identity.md#user-profile).
 
+### Draft
+
+Text that a user entered in the drawer of a Work Item and did not save, kept by the browser and shown again to that user when the drawer next shows that Work Item. See [kanban-boards.md](kanban-boards.md#board-page-on-the-website) (FR-KBN-078).
+
 ### Drawer
 
-On a WEBSITE board page, the panel that opens on the right side of the board when the user chooses a card, showing that card's Work Item with the content and editing controls of its item page while the board stays usable. See [kanban-boards.md](kanban-boards.md#board-page-on-the-website).
+On a WEBSITE board page, the panel that opens on the right side of the board when the user chooses a card, showing that card's Work Item while the board stays usable. It shows and edits the main fields and the comments of the Work Item; the item page holds the whole content. See [kanban-boards.md](kanban-boards.md#board-page-on-the-website).
 
 ### Epic
 

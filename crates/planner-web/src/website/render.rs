@@ -128,7 +128,14 @@ pub fn fragment_with<T: Template + RenderSize>(
         Err(error) => return render_failed(std::any::type_name::<T>(), &error),
     };
     buffer.push_str(extra);
-    let mut response = response(status, Body::from(buffer));
+    rendered(status, buffer)
+}
+
+/// An htmx response of `markup`, already rendered: the out-of-band card bodies alone, the answer to
+/// a value saved from the drawer that re-renders nothing in it (FR-KBN-076).
+#[must_use]
+pub fn rendered(status: StatusCode, markup: String) -> Response {
+    let mut response = response(status, Body::from(markup));
     response
         .headers_mut()
         .insert(header::CONTENT_TYPE, HeaderValue::from_static(TEXT_HTML));
@@ -219,11 +226,7 @@ fn html<T: Template + RenderSize>(status: StatusCode, template: &T) -> Response 
         Ok(buffer) => buffer,
         Err(error) => return render_failed(std::any::type_name::<T>(), &error),
     };
-    let mut response = response(status, Body::from(buffer));
-    response
-        .headers_mut()
-        .insert(header::CONTENT_TYPE, HeaderValue::from_static(TEXT_HTML));
-    response
+    rendered(status, buffer)
 }
 
 /// Logs a failed render of `template` at ERROR and builds the static 500 response.

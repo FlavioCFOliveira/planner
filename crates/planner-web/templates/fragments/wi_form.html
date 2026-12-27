@@ -1,51 +1,17 @@
 {%- import "macros.html" as m -%}
-{%- let ids = self.ids() %}
+{%- let ids = "wi" %}
 {%- if let Some(wi) = item %}
 <form novalidate class="card mb-3 wi-summary wi-form" data-restore hx-patch="/projects/{{ project.name.as_str() }}/workitems/{{ wi.id.get() }}" hx-target="this" hx-swap="outerHTML">
 <div class="card-header">
 <h2 class="card-title">Edit #{{ wi.id.get() +}} {{+ wi.kind().as_db_str() }}</h2>
 </div>
 <div class="card-body">
-{%- if drawer %}
-<input type="hidden" name="drawer" value="1">
-{%- endif %}
-{%- else %}
-{%- if let Some(target) = column %}
-{#- Created from a board column (FR-KBN-042): the column's tag, `context=board`; the server answers
-    with `HX-Redirect` to the board as shown. -#}
-<form novalidate class="card mb-2 wi-form" hx-post="/projects/{{ project.name.as_str() }}/workitems" hx-swap="none">
-<input type="hidden" name="context" value="board">
-{%- if let Some(t) = target.tag %}
-<input type="hidden" name="tag" value="{{ t.id.get() }}">
-{%- endif %}
-<div class="card-header">
-<h2 class="card-title">New Work Item{% if let Some(t) = target.tag %} {%+ call m::tag(t) %}{% endcall %}{% endif %}</h2>
-</div>
 {%- else %}
 <form novalidate class="card mb-3 wi-form" hx-post="/projects/{{ project.name.as_str() }}/workitems" hx-swap="none">
 <div class="card-header">
 <h2 class="card-title">New Work Item</h2>
-</div>
-{%- endif %}
-<div class="card-body">
-<div class="mb-3">
-<label class="form-label" for="{{ ids }}-kind">Kind</label>
-<select class="form-select" id="{{ ids }}-kind" name="kind" required>
-<option value="">Choose a kind</option>
-{%- for (kind, _) in crate::templates::work_items::WORK_ITEM_KINDS %}
-<option value="{{ kind.as_db_str() }}">{{ kind.as_db_str() }}</option>
-{%- endfor %}
-</select>
-<details class="form-hint mt-2">
-<summary>Kinds</summary>
-<dl class="mb-0">
-{%- for (kind, definition) in crate::templates::work_items::WORK_ITEM_KINDS %}
-<dt>{{ kind.as_db_str() }}</dt>
-<dd>{{ definition }}</dd>
-{%- endfor %}
-</dl>
-</details>
-</div>
+</div><div class="card-body">
+{%+ call m::kind_field(ids, false) %}{% endcall %}
 {%- endif %}
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 <div class="mb-3">

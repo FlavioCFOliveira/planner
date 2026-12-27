@@ -1,14 +1,13 @@
 {%- import "macros.html" as m -%}
 {#- The body of a card (FR-KBN-040; architecture.md, Board page, Card): title linking to the item
-    page; tags, each a link adding its `tag` token to the filter (FR-KBN-041); kind icon and
+    page; tags, each a link adding its `tag` token to the filter (FR-KBN-041), the tag of the
+    card's own column hidden, and the row with it when no other tag remains; kind icon and
     `#id`, Sprint, Release, `planend` (red and stated when overdue), open blockers, children
     progress and the assignee. With `oob`, the out-of-band swap of a drawer write. -#}
 {%- let wid = card.item.id.get() %}
 <div class="card-body planner-card-body" data-wiid="{{ wid }}"{% if oob +%} hx-swap-oob="outerHTML:.planner-card-body[data-wiid='{{ wid }}']"{% endif %}>
 <h3 class="board-card-title"{% if let Some(c) = body_column +%} id="card-{{ c }}-{{ wid }}-title"{% endif +%} data-card-title><a href="/projects/{{ project.name.as_str() }}/workitems/{{ wid }}">{{ card.item.title.as_str() }}</a></h3>
-{%- if !card.tags.is_empty() %}
-<div class="board-card-tags">{% for t in card.tags %}<a href="{{ crate::templates::boards::tag_link(project.name, board_id, filter, t) }}" class="text-reset">{% call m::tag(t) %}{% endcall %}</a>{% endfor %}</div>
-{%- endif %}
+<div class="board-card-tags"{% if column_tag.hides_all(card.tags) +%} hidden{% endif %}>{% for t in card.tags %}{% call m::card_tag(t, crate::templates::boards::tag_link(project.name, board_id, filter, t), column_tag.is(t)) %}{% endcall %}{% endfor %}</div>
 <div class="board-card-meta">
 <span class="board-card-meta-item">{% call m::icon(crate::templates::boards::kind_icon(card.item.kind()), "") %}{% endcall %}<span class="visually-hidden">{{ card.item.kind().as_db_str() }}</span>#{{ wid }}</span>
 {%- if let Some(s) = card.sprint %}

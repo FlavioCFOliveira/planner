@@ -209,6 +209,33 @@ pub struct WorkItemDetail {
     pub can_block: bool,
 }
 
+/// What the board drawer shows of one Work Item besides its comments (FR-KBN-073 to
+/// FR-KBN-075): its detail, with the names of what it refers to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkItemPanelView {
+    /// The Work Item with its assignee, tags, blocking links and flags.
+    pub detail: WorkItemDetail,
+    /// The parent; `None` without one (FR-KBN-074).
+    pub parent: Option<ParentTitle>,
+    /// The Sprint; `None` without one (FR-KBN-074).
+    pub sprint: Option<SprintOption>,
+    /// The Release; `None` without one (FR-KBN-074).
+    pub release: Option<ReleaseOption>,
+    /// The number of open Issues that block it (FR-KBN-074, FR-WI-009).
+    pub open_blockers: u32,
+    /// The child progress `(closed, total)`; `None` without children (FR-KBN-073, FR-KBN-040).
+    pub children: Option<(u32, u32)>,
+}
+
+/// The parent of a Work Item, by its `title` together with its `id` (FR-KBN-074).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParentTitle {
+    /// The parent's id.
+    pub id: WorkItemId,
+    /// The parent's title.
+    pub title: Title,
+}
+
 /// Item of the comment list of one Work Item, `ResultPage<CommentView>`
 /// (FR-CMT-002).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1538,7 +1565,7 @@ pub struct NewBoardInput {
 }
 
 /// `PATCH /projects/{p}/boards/{id}` (`name`, ordered column tags) (FR-KBN-003, FR-KBN-016,
-/// FR-KBN-022, FR-KBN-023).
+/// FR-KBN-022, FR-KBN-023, FR-KBN-068).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BoardPatch {
     /// The name (FR-KBN-022).
@@ -1546,6 +1573,38 @@ pub struct BoardPatch {
     /// The tag ids of the intermediate columns, in the new column order (FR-KBN-003,
     /// FR-KBN-020, FR-KBN-023, FR-KBN-024).
     pub tags: Option<Vec<u16>>,
+    /// The board as the WEBSITE's configuration form was opened with it: the change is refused
+    /// with `KBN_BOARD_CHANGED` when the board differs (FR-KBN-068). `None`, always so from the
+    /// WEB API: no check (FR-KBN-071).
+    pub base: Option<BoardBase>,
+}
+
+/// The configuration of a board that a change starts from (FR-KBN-068).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BoardBase {
+    /// The name.
+    pub name: String,
+    /// The tag ids of the tag columns, in column order.
+    pub tags: Vec<u16>,
+}
+
+/// `POST /projects/{p}/boards/{id}/columns` (`tag`; WEBSITE): the tag column that `Create list`
+/// adds (FR-KBN-048, FR-KBN-070).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NewColumnInput {
+    /// The tag id; absent is refused with `REQUIRED` on `tags`.
+    pub tag: Option<u16>,
+}
+
+/// `PUT /projects/{p}/boards/{id}/columns/{column_id}/place` (`anchor`, `place`; WEBSITE): the
+/// new place of a tag column (FR-KBN-047, FR-KBN-070). Both members are required.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ColumnPlaceInput {
+    /// The neighbour, by column id; one that is no tag column of the board sends the column
+    /// after the last one.
+    pub anchor: Option<u16>,
+    /// `before` or `after` the `anchor`.
+    pub place: Option<String>,
 }
 
 /// `POST /projects/{p}/boards/{id}/moves` (`wiid`, `to` column id; optional `from` column id,

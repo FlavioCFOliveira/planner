@@ -219,6 +219,9 @@ codes! {
     KbnNameTaken => "KBN_NAME_TAKEN",
     /// FR-KBN-024.
     KbnTooManyColumns => "KBN_TOO_MANY_COLUMNS",
+    /// FR-KBN-068 (`Save` of a configuration form opened before the board changed; WEBSITE
+    /// only).
+    KbnBoardChanged => "KBN_BOARD_CHANGED",
     /// FR-KBN-021 (position bound).
     KbnPositionExhausted => "KBN_POSITION_EXHAUSTED",
     /// FR-ACC-025, FR-ACC-002 (already a member), with `current_role` when the service raises

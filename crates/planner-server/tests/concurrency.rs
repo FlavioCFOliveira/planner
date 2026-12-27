@@ -35,8 +35,9 @@ use std::time::{Duration, Instant};
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::BoardSummary;
 use planner_business_contracts::dto::{
-    CardMoveInput, MemberPatch, NewBoardInput, NewMemberInput, NewReleaseInput, NewSprintInput,
-    NewTagInput, NewWorkItemInput, PageInput, WorkItemListInput, WorkItemPatch,
+    BoardBase, BoardPatch, CardMoveInput, MemberPatch, NewBoardInput, NewColumnInput,
+    NewMemberInput, NewReleaseInput, NewSprintInput, NewTagInput, NewWorkItemInput, PageInput,
+    WorkItemListInput, WorkItemPatch,
 };
 use planner_business_contracts::error::{BusinessError, ErrorExtension, ErrorKind};
 use planner_business_contracts::services::access::IAccessService;
@@ -869,6 +870,92 @@ async fn two_card_moves_race() {
         assert!(violations.is_empty(), "#{i}: {violations:#?}");
     }
     tally.report("two_card_moves", counts.finish());
+    direct.close().await;
+    world.server.stop().await;
+}
+
+/// FR-KBN-070: a `Create list` and a `Remove list` of one board at once both apply, whatever
+/// the order, and the third column stays; the cards match the board contents. FR-KBN-068: of
+/// two saves of forms opened on the same configuration, one applies and the other is refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn board_column_changes_race() {
+    let world = World::start().await;
+    let direct = Direct::open(&world.server).await;
+    let kept = world.tag("kept").await;
+    let (mut on, mut off) = (world.tag("a").await, world.tag("b").await);
+    let mut board = world.board("flow", &[on, kept]).await;
+    let id = board.id.get();
+    let wiid = world.task("card").await;
+    world
+        .server
+        .services()
+        .work_items()
+        .apply_tag(&world.owner_caller, P, wiid, on)
+        .await
+        .expect("apply tag");
+    let boards = world.server.services().boards();
+    let owner = &world.owner_caller;
+    let counts = Counts::start();
+    let mut tally = Tally::default();
+    for i in 0..N {
+        let add = NewColumnInput { tag: Some(off) };
+        let leaving = column(&board, BoardColumnKind::Tag(TagId::new(on)));
+        let (a, b) = race(
+            i,
+            boards.add_column(owner, P, id, &add),
+            boards.remove_column(owner, P, id, leaving),
+        )
+        .await;
+        assert_no_failure("Create list", &a);
+        assert_no_failure("Remove list", &b);
+        let pair = (outcome(&a), outcome(&b));
+        assert_one_of("one column each", i, pair, &[("ok", "ok")]);
+        tally.add(pair.0, pair.1);
+        board = boards
+            .board_summary(owner, P, id)
+            .await
+            .expect("read board");
+        let kinds: Vec<BoardColumnKind> = board.columns.iter().map(|c| c.kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                BoardColumnKind::Open,
+                BoardColumnKind::Tag(TagId::new(kept)),
+                BoardColumnKind::Tag(TagId::new(off)),
+                BoardColumnKind::Closed,
+            ],
+            "#{i}"
+        );
+        let violations = world.card_violations(&direct).await;
+        assert!(violations.is_empty(), "#{i}: {violations:#?}");
+        std::mem::swap(&mut on, &mut off);
+
+        let base = BoardBase {
+            name: board.name.as_str().to_owned(),
+            tags: vec![kept, on],
+        };
+        let save = |name: &str| BoardPatch {
+            name: Some(format!("{name}{i}")),
+            tags: Some(vec![kept, on]),
+            base: Some(base.clone()),
+        };
+        let (first, second) = (save("first"), save("second"));
+        let (a, b) = race(
+            i,
+            boards.update_board(owner, P, id, &first),
+            boards.update_board(owner, P, id, &second),
+        )
+        .await;
+        assert_no_failure("first save", &a);
+        assert_no_failure("second save", &b);
+        assert_one_of(
+            "two saves",
+            i,
+            (outcome(&a), outcome(&b)),
+            &[("ok", "KBN_BOARD_CHANGED"), ("KBN_BOARD_CHANGED", "ok")],
+        );
+    }
+    tally.report("board_column_changes", counts.finish());
     direct.close().await;
     world.server.stop().await;
 }

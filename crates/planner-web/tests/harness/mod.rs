@@ -556,6 +556,7 @@ pub fn script_all(s: &FakeServices, w: &World) {
             filter: planner_business_contracts::dto::AppliedFilter::default(),
         }));
     wi.get_work_item.set_default(Ok(w.detail.clone()));
+    wi.work_item_panel.set_default(Ok(w.panel.clone()));
     wi.create_work_item
         .set_default(Ok(w.work_item_view.clone()));
     wi.update_work_item.set_default(Ok(w.detail.clone()));
@@ -614,6 +615,9 @@ pub fn script_all(s: &FakeServices, w: &World) {
     b.column_cards.set_default(Ok(w.column_cards.clone()));
     b.update_board.set_default(Ok(w.board.clone()));
     b.delete_board.set_default(Ok(()));
+    b.add_column.set_default(Ok(()));
+    b.remove_column.set_default(Ok(()));
+    b.place_column.set_default(Ok(()));
     b.move_card.set_default(Ok(w.detail.clone()));
     b.reorder_column.set_default(Ok(()));
     b.set_wip_limit.set_default(Ok(w.board.clone()));

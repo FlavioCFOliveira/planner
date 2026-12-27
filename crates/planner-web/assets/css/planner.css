@@ -31,7 +31,7 @@
    GitLab's issue board arranged on Tabler 1.8.0 (written from scratch, no GitLab code): grey
    400 px lists that scroll vertically on their own, a 4 px tag-colour top border (typed style
    attribute), a header with collapse chevron, title, count and actions, a 2.5rem collapsed
-   strip, Tabler cards, a 400 px drawer that the board makes room for, and focus mode. Every
+   strip, Tabler cards, a drawer that the board makes room for, and focus mode. Every
    colour is a Tabler custom property, so the dark colour mode applies (A16). DOM contract:
    classes and data-* attributes read by planner.js, documented with the templates. */
 
@@ -162,8 +162,11 @@
 }
 
 /* Board area: the lists side by side, scrolled sideways; planner.js sets --board-top, the
-   board's distance from the top of the page, so the lists end at the bottom of the window. */
+   board's distance from the top of the page, so the lists end at the bottom of the window.
+   Positioned, so that the visually hidden texts of the lists are clipped with them and do not
+   widen the page on a phone. */
 .board {
+  position: relative;
   align-items: stretch;
   height: max(20rem, calc(100vh - var(--board-top, 14rem) - 1rem));
   padding-bottom: 0.5rem;
@@ -189,16 +192,20 @@
   border-start-end-radius: inherit;
 }
 
-.board[data-columns-url] > .board-column[data-tag-id] > .board-column-header {
+.board-column[data-place-url] > .board-column-header {
   cursor: grab;
 }
 
+/* Above the card titles (0.875rem, bold too) in the hierarchy by size: Tabler's h3 size, 1rem. */
 .board-column-title {
   flex: 1 1 auto;
   min-width: 0;
   margin: 0;
   overflow: hidden;
-  font-size: var(--tblr-font-size-h4, 0.875rem);
+  font-size: var(--tblr-font-size-h3);
+  font-weight: var(--tblr-font-weight-bold);
+  line-height: var(--tblr-line-height-h3);
+  color: var(--tblr-body-color);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -220,16 +227,6 @@
   display: flex;
   flex: 0 0 auto;
   align-items: center;
-}
-
-/* The create form of FR-KBN-042 opens here, above the cards. */
-.board-new-slot {
-  flex: 0 0 auto;
-  padding: 0 0.5rem 0.5rem;
-}
-
-.board-new-slot:empty {
-  display: none;
 }
 
 .board-cards {
@@ -282,7 +279,7 @@
   margin: 0;
   padding-inline-end: 1.75rem;
   font-size: 0.875rem;
-  font-weight: var(--tblr-font-weight-medium);
+  font-weight: var(--tblr-font-weight-bold);
   line-height: 1.25rem;
   overflow-wrap: anywhere;
 }
@@ -366,7 +363,6 @@
 }
 
 .board-column.is-collapsed .board-column-actions,
-.board-column.is-collapsed > .board-new-slot,
 .board-column.is-collapsed > .board-cards {
   display: none;
 }
@@ -390,11 +386,24 @@ body.is-drag-cancelled .sortable-fallback {
   visibility: hidden;
 }
 
-/* Drawer (FR-KBN-044): Tabler's offcanvas, 400 px (--tblr-offcanvas-width of tabler.min.css
-   1.8.0); the whole width below 576 px. While it is open the board keeps a right margin of
-   its width, so it covers no list. */
-.wi-panel .offcanvas-body {
-  padding-top: 0;
+/* Drawer (FR-KBN-044, FR-KBN-073 to FR-KBN-082): Tabler's offcanvas, whose width follows the
+   window (FR-KBN-080). While it is open the whole page narrows by that width, as GitLab narrows
+   its board area, so no list, filter control or menu sits under the drawer; the board keeps its
+   own horizontal scrolling. Below 576 px the drawer covers the window.
+   The upper limit leaves three whole columns beside it in a window of 1920 px. */
+:root {
+  --wi-panel-width: clamp(400px, calc(33vw + 120px), 672px);
+}
+
+.wi-panel {
+  --tblr-offcanvas-width: var(--wi-panel-width);
+  --tblr-offcanvas-padding-y: 1rem;
+}
+
+@media (min-width: 576px) {
+  .wi-panel-open > .page {
+    margin-inline-end: var(--wi-panel-width);
+  }
 }
 
 @media (max-width: 575.98px) {
@@ -408,14 +417,176 @@ body.is-drag-cancelled .sortable-fallback {
   }
 }
 
-/* The open drawer (FR-KBN-044) covers the right 400 px of the window, Tabler's
-   --tblr-offcanvas-width: the whole page narrows by that width, as GitLab narrows its board
-   area, so no list, filter control or menu sits under the drawer; the board keeps its own
-   horizontal scrolling and stays usable. Below 576 px the drawer covers the window. */
-@media (min-width: 576px) {
-  .wi-panel-open > .page {
-    margin-inline-end: 400px;
-  }
+/* The drawer itself takes the focus when it opens. */
+.wi-panel:focus-visible {
+  outline: var(--tblr-focus-ring-width) solid var(--tblr-focus-ring-color);
+  outline-offset: calc(-1 * var(--tblr-focus-ring-width));
+}
+
+/* As high while it loads, with the id alone, as with its controls: the content does not jump. */
+.wi-panel > .offcanvas-header {
+  min-height: calc(4rem + var(--tblr-border-width));
+}
+
+/* A target of at least 24 px: its padding follows the smaller padding of this header. */
+.wi-panel > .offcanvas-header > .btn-close {
+  min-height: 1.5rem;
+}
+
+/* In line with the content below it, and never squeezed by it. */
+.wi-panel > [data-error-box] {
+  flex: none;
+  margin-inline: var(--tblr-offcanvas-padding-x) !important;
+}
+
+.wi-panel > [data-error-box]:not(:empty) {
+  max-height: 40vh;
+  padding-top: 1rem;
+  overflow-y: auto;
+}
+
+/* Positioned: it clips the visually hidden texts of its content. */
+.wi-panel > .offcanvas-body {
+  position: relative;
+}
+
+.wi-panel-content {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+#wi-panel-parent-link:empty {
+  display: none;
+}
+
+/* The description ends before the fields begin. */
+.wi-panel-section {
+  margin-bottom: 0.5rem;
+}
+
+.wi-panel-section > h3 {
+  margin-bottom: 0.5rem;
+  font-size: var(--tblr-font-size-h2);
+  line-height: var(--tblr-line-height-h2);
+}
+
+/* One field: its label and its value on one baseline. */
+.wi-panel-field {
+  display: grid;
+  grid-template-columns: 6rem minmax(0, 1fr);
+  gap: 0.25rem 0.5rem;
+  align-items: baseline;
+}
+
+.wi-panel-label {
+  color: var(--tblr-secondary);
+}
+
+.wi-panel-value {
+  min-width: 0;
+}
+
+/* A value with its Edit button at the end of the row. */
+.wi-panel-value:has(> [hx-get]) {
+  display: flex;
+  gap: 0.5rem;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+/* A long name of a Sprint or a Release: the list shows it whole. */
+.wi-panel-value > .form-select {
+  text-overflow: ellipsis;
+}
+
+.wi-panel-value > [hx-get] {
+  flex: 0 0 auto;
+}
+
+.wi-panel [data-autosave].htmx-request {
+  cursor: progress;
+}
+
+.wi-panel-more {
+  padding-block: 0.5rem;
+  border-block: var(--tblr-border-width) solid var(--tblr-border-color);
+}
+
+.wi-panel-more > summary {
+  padding-block: 0.25rem;
+  font-weight: var(--tblr-font-weight-medium);
+  cursor: pointer;
+}
+
+.wi-panel-more > .wi-panel-field {
+  margin-top: 0.75rem;
+}
+
+/* The list of tags opens in the flow of the drawer and scrolls on its own. */
+.wi-panel-tags-list {
+  position: relative;
+  max-height: 18rem;
+  padding: 0.5rem;
+  overflow-y: auto;
+  border: var(--tblr-border-width) solid var(--tblr-border-color);
+  border-radius: var(--tblr-border-radius);
+}
+
+.wi-panel-tags-list > .form-check {
+  display: flex;
+  align-items: center;
+  width: auto;
+  min-height: 1.5rem;
+  margin-bottom: 0.25rem;
+}
+
+.wi-panel-tags-list > .form-check > .form-check-input {
+  margin-block: 0;
+  margin-inline-end: 0.75rem;
+}
+
+.wi-panel-tags-list > [hidden] {
+  display: none !important;
+}
+
+.wi-panel-skeleton {
+  display: grid;
+  gap: 0.75rem;
+}
+
+/* The comments, a card on the item page, are a plain section here. */
+.wi-panel .comments.card {
+  --tblr-card-spacer-x: 0;
+  --tblr-card-cap-padding-x: 0;
+  --tblr-card-cap-padding-y: 0.75rem;
+  margin-bottom: 0 !important;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.wi-panel .comments .list-group-item {
+  padding-inline: 0;
+}
+
+/* The button, the form and the pages end where the other fields of the drawer do. */
+.wi-panel .comments .card-actions {
+  margin-inline-end: 0;
+}
+
+.wi-panel .comments > [data-form-slot] {
+  padding-inline: 0 !important;
+}
+
+.wi-panel .comments > .card-footer {
+  background: none;
+}
+
+.wi-panel .comments [data-form-slot]:empty {
+  display: none;
 }
 
 /* A dialog of the drawer: Bootstrap puts its backdrop (z-index 1050) at the end of the body, above
@@ -433,6 +604,88 @@ body.is-drag-cancelled .sortable-fallback {
   z-index: 1050;
   background-color: light-dark(var(--tblr-gray-800), var(--tblr-black));
   opacity: 0.32;
+}
+
+/* The column list of a board form dialog: a row is dragged from anywhere but its Remove button. */
+.board-config-columns > li,
+.board-config-columns [data-col-handle] {
+  cursor: grab;
+}
+
+.board-config-columns > li {
+  background-color: var(--tblr-modal-bg);
+  user-select: none;
+}
+
+.board-config-columns > li:hover {
+  background-image: linear-gradient(var(--tblr-bg-surface-tertiary), var(--tblr-bg-surface-tertiary));
+}
+
+/* Tag picker (FR-KBN-072; macro tag_picker): Tabler's form-select on a button and its dropdown menu
+   as a popover, which planner.js places through the --picker-* properties. */
+.tag-picker {
+  text-align: start;
+}
+
+.tag-picker[aria-disabled="true"] {
+  color: var(--tblr-control-disabled-color);
+  background-color: var(--tblr-control-disabled-bg);
+}
+
+/* Tabler draws the text of a focused select in Firefox as a shadow, which a pill would inherit. */
+.tag-picker:-moz-focusring {
+  color: var(--tblr-control-fg);
+  text-shadow: none;
+}
+
+.tag-picker-list:popover-open {
+  position: fixed;
+  inset: var(--picker-top) auto auto var(--picker-left);
+  display: block;
+  width: max-content;
+  min-width: var(--picker-min-width);
+  max-width: var(--picker-max-width);
+  max-height: var(--picker-max-height);
+  border: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+}
+
+.tag-picker-list > .dropdown-item {
+  min-width: 0;
+  cursor: pointer;
+}
+
+/* The active option has an outline too: its pill can have any colour, its background is faint. */
+.tag-picker-list > .dropdown-item.active {
+  outline: 2px solid var(--tblr-primary);
+  outline-offset: -2px;
+}
+
+/* In the board dialogs and the drawer a tag of up to 102 characters is read whole: it wraps inside its pill, whose
+   radius is half the height of one line, so that the corners cut no text of the others. */
+.board-config-columns .planner-tag,
+.wi-panel-value .planner-tag,
+.tag-picker .planner-tag,
+.tag-picker-list .planner-tag,
+.modal-title .planner-tag {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  vertical-align: middle;
+  border-radius: 0.625rem;
+}
+
+/* The deletion step of the board dialog, which is full screen on phones for its column list: a
+   question and two buttons, so as high as its content, like the other confirm dialogs. The
+   breakpoint is that of .modal-fullscreen-sm-down. */
+@media (max-width: 575.98px) {
+  .modal-fullscreen-sm-down > .modal-content[data-dialog-step="delete"] {
+    height: auto;
+    margin-inline: var(--tblr-modal-margin);
+    border: var(--tblr-modal-border-width) solid var(--tblr-modal-border-color);
+    border-radius: var(--tblr-modal-border-radius);
+  }
 }
 
 /* Focus mode (FR-KBN-046): the navigation, the project menu ([data-focus-hide] in layout.html)
@@ -671,6 +924,36 @@ body.is-drag-cancelled .sortable-fallback {
   mask-size: contain;
 }
 
+/* Forced colours replace every background colour, which is what paints these icons: they keep
+   their own, a system colour. The card shown in the drawer loses its shadow there, so it takes an
+   outline. */
+@media (forced-colors: active) {
+  .ti,
+  .nav-overflow-icon {
+    forced-color-adjust: none;
+    background-color: CanvasText;
+  }
+
+  a .ti,
+  a .nav-overflow-icon {
+    background-color: LinkText;
+  }
+
+  button .ti,
+  button .nav-overflow-icon {
+    background-color: ButtonText;
+  }
+
+  button:disabled .ti {
+    background-color: GrayText;
+  }
+
+  .board-card.is-active {
+    outline: 3px solid Highlight;
+    outline-offset: -3px;
+  }
+}
+
 .ti-alert-circle {
   mask-image: url("vendor/tabler-icons/icon-alert-circle.svg");
 }
@@ -745,6 +1028,10 @@ body.is-drag-cancelled .sortable-fallback {
 
 .ti-folders {
   mask-image: url("vendor/tabler-icons/icon-folders.svg");
+}
+
+.ti-grip-vertical {
+  mask-image: url("vendor/tabler-icons/icon-grip-vertical.svg");
 }
 
 .ti-history {

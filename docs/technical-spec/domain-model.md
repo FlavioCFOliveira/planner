@@ -1,7 +1,7 @@
 ---
 title: Domain model
 status: draft
-last-reviewed: 2026-12-10
+last-reviewed: 2026-12-27
 related: [layered-architecture.md, database-schema.md, data-integrity-and-concurrency.md, security.md, web-api.md, ../functional-spec/work-items.md, ../functional-spec/audit-log.md, ../functional-spec/glossary.md]
 ---
 
@@ -305,6 +305,8 @@ pub struct NewBoardColumn { board: BoardId, kind: BoardColumnKind, position: Opt
 | `NewBoard::columns(board)` | After `create` returns the board's id: the `NewBoardColumn` values `open` (no position), each tag at positions 1…n in order, `closed` (no position). The business layer creates each one. | FR-KBN-002, FR-KBN-023 |
 | `add_tag_column(tag, index)` | Returns `NewBoardColumn`, the tag column to create at `index`, with position `index` + 1, and the existing columns whose position changed (id, new position). `index` counts from 0 among the tag columns and accepts `0..=n`, where n is the number of tag columns; n appends after the last one. The tag columns from `index` on move up one position; the business layer updates each returned column through `IBoardColumnRepository::update`. Refuses a tag that already defines a column of the board, a board that already has 50 tag columns, and `index` > n. | FR-KBN-003, FR-KBN-020, FR-KBN-023, FR-KBN-024 |
 | `remove_tag_column(column)` | Removes a tag column; the tag columns after it move down one position. Returns the existing columns whose position changed (id, new position); the business layer deletes the column and updates each returned one. Refuses `open` and `closed` (FR-KBN-002). A column not on the board is not found: `NOT_FOUND`, 404 ([web-api.md](web-api.md#status-mapping)); no requirement applies. (U, 2026-11-30) | FR-KBN-002, FR-KBN-003 |
+| `move_tag_column(column, anchor, place: Place)` | Moves a tag column immediately before or after (`Place::Before`, `Place::After`) the tag column `anchor`, or after the last one when `anchor` is not a tag column of the board; beside itself it keeps its place. The others keep their order; positions become 1…n. Returns the columns whose position changed. Refuses `column` as `remove_tag_column`. (U, 2026-12-27) | FR-KBN-047, FR-KBN-070 |
+| `tags()` | The tags of the tag columns, in column order. | FR-KBN-023 |
 | `reorder_tag_columns(order)` | Sets the order of the tag columns and their positions 1…n. Returns the columns whose position changed (id, new position); the business layer updates each one. Refuses any `order` that is not a permutation of the board's tag column ids. | FR-KBN-002, FR-KBN-023 |
 | `set_wip_limit(column, limit: Option<WipLimit>)` | Sets or clears the WIP limit of a tag column. Returns the column and its previous value; equal values return `None`, so no write and no audit entry follow (FR-WI-034 principle, TOQ-052). Refuses `open` and `closed` (FR-KBN-036): field error `NOT_SETTABLE` on `wip_limit` ([web-api.md](web-api.md#board-column-pages)). A column not on the board: `NOT_FOUND`, as `remove_tag_column`. (P, rmp #223) | FR-KBN-036, FR-KBN-039 |
 | `BoardColumn::restore(id, board, kind, position, wip_limit)` | Rebuilds a stored column; the data layer's rebuild path for `BoardColumn` (DM4). (U, 2026-11-30) | LA8 |
@@ -319,7 +321,7 @@ The removal of a column whose tag is deleted is a database cascade, not a `Board
 | No tag twice | FR-KBN-020 | T, D |
 | At most 50 tag columns | FR-KBN-024 | T (`NewBoard::new`, `add_tag_column`, on the board as read) |
 | WIP limit only on tag columns, ≥ 1 | FR-KBN-036 | T (`WipLimit`, `set_wip_limit`), D (`ck_board_columns_wip`) |
-| Order of the intermediate columns | FR-KBN-023 | T (`add_tag_column`, `remove_tag_column`, `reorder_tag_columns`: positions 1…n in order), D (`position`) |
+| Order of the intermediate columns | FR-KBN-023 | T (`add_tag_column`, `remove_tag_column`, `move_tag_column`, `reorder_tag_columns`: positions 1…n in order), D (`position`) |
 | Column contents follow FR-KBN-004…006; persisted order; append at bottom | FR-KBN-015, FR-KBN-021 | S ([board card maintenance](data-integrity-and-concurrency.md#board-card-maintenance)) |
 
 ### ProjectSettings

@@ -33,6 +33,54 @@ reported by `planner --version` and `planner-server --version`.
   `errors` entry with the `value` given and the requirement FR-PLT-024.
 - **Breaking (CLI):** every command that returns a paged list takes `--limit` and `--offset`, and
   outputs `items`, `total`, `limit` and `offset` (FR-CLI-022).
+- WEBSITE: on a Kanban board, the column titles are larger and bolder and start with a capital
+  letter, and the Work Item titles on the cards are bold. The title of a tag column is plain text,
+  no longer a coloured label: the tag's `value` when it has one, else its `name` (FR-KBN-065). A
+  card in a tag column no longer shows the tag of that column, only its other tags (FR-KBN-040).
+- WEBSITE: `Configure`, `Create list` and the form that creates a board open in a dialog, on the
+  board page and on the board list. Cancel, the close button and Esc close it; a click outside does
+  not. An error is shown in the dialog, which keeps what was entered. The columns are ordered by
+  drag and drop, or with the arrow keys on their handle, in the place of the `Up` and `Down`
+  buttons. Deleting the board is confirmed in the same dialog. After `Save` the board is shown as
+  saved, with its filter and its horizontal position; after `Create list` the new column is in view
+  (FR-KBN-066, FR-KBN-067, FR-KBN-069).
+- WEBSITE: the `+` at the top of a board column opens the form that creates a Work Item in a
+  dialog over the page, no longer inside the column, with the mandatory fields only: kind, title
+  and description. The other fields are set afterwards, by editing the Work Item. The dialog
+  closes and shows errors as the other board dialogs do (FR-KBN-042, FR-KBN-066, FR-KBN-067).
+- WEBSITE: the board dialogs show every tag as a coloured label, as on the cards: the tags offered
+  and the tag chosen in `Create list`, `Configure` and the form that creates a board, and the tag
+  of the column in the title of the dialog that creates a Work Item (FR-KBN-072).
+- WEBSITE: on a Kanban board, choosing the card whose Work Item is shown in the drawer, by click or
+  with Enter, closes the drawer. Another card still replaces its content (FR-KBN-044, FR-KBN-052).
+- WEBSITE: the board drawer shows what is needed to follow a Work Item from the board, in a fixed
+  order and with names in the place of ids: its parent, title, state, description, progress,
+  assignee, tags, planned end, Sprint, Release and comments, and a notice when an open Issue blocks
+  it. The planned start, the start date-time and the choice of the parent are under `More details`.
+  Blocking links and the list of children stay on the item page, one click away (FR-KBN-073 to
+  FR-KBN-075).
+- WEBSITE: in the board drawer, the assignee, the Sprint, the Release and the tags are saved as soon
+  as they are chosen, and several tags can be chosen in a row from a list with a search. The title
+  and description, the dates and the parent are edited in place, with `Save` and `Cancel`. Only what
+  you changed is saved, so a new title does not undo a description that someone else saved in the
+  meantime (FR-KBN-076, FR-KBN-077).
+- WEBSITE: text typed in the board drawer and not saved is no longer lost when the drawer closes,
+  shows another card or the page is left: it is kept as a draft in the browser and shown again with
+  the Work Item. Signing out removes your drafts from that browser. If the browser cannot keep a
+  draft, planner asks before it discards the text (FR-KBN-078).
+- WEBSITE: when the board drawer closes, the cards move to the columns that match the changes made
+  in it, and the counts follow, with no need to reload the board. The filter is kept (FR-KBN-079).
+- WEBSITE: the board drawer grows with the window, from 400 to 672 pixels, and fills it on a phone.
+  It opens at once and says that it is loading; a load that fails can be tried again in place
+  (FR-KBN-080, FR-KBN-081).
+- WEBSITE: the board drawer can be used with the keyboard alone: the focus enters it when it opens,
+  Shift+Tab goes back to the card with the drawer still open, and closing it returns the focus to
+  the card (FR-KBN-082).
+- WEBSITE: the form that adds a comment opens with the type `NOTE` chosen, on the item page and in
+  the board drawer, so a plain comment needs only its text (FR-CMT-015).
+- WEBSITE: dragging a column, `Create list` and `Remove list` change only that column, so a change
+  made to the other columns in the meantime is kept (FR-KBN-070). `Save` in the configuration of
+  a board that has changed since the form was opened is refused (FR-KBN-068).
 - Dependencies updated to their newest versions, except `tokio` (1.54.2; 1.55.0 has an open
   regression), `testcontainers` (0.28.0, tests only; a licence of 0.29 is not allowed) and `rsa`
   (0.9.10, required by `openidconnect` 4.1.0).
@@ -46,8 +94,28 @@ reported by `planner --version` and `planner-server --version`.
 
 - WEBSITE: confirmation dialogs opened in the board drawer can be used by mouse and touch, and Esc
   closes only the dialog.
+- WEBSITE: an error of a change made in the board drawer is shown in the drawer, no longer at the
+  top of the page, where it could go unseen.
+- WEBSITE: a double click on `Add comment`, on the item page or in the board drawer, no longer stores
+  the comment twice. The confirm button of every form that saves without a page load now waits for
+  the answer.
+- WEBSITE: a start date-time on the exact minute, such as 09:15, is accepted. It was refused, and
+  blocked every later save in the edit form of that Work Item.
+- WEBSITE: a Kanban board no longer makes the page scroll sideways on a phone.
+- WEBSITE: icons are visible on every page when the system uses a high-contrast (forced colours)
+  theme.
 - WEBSITE: on the pages of a Sprint and of a Release, the table no longer makes the page scroll
   sideways on a phone, and a long name without spaces wraps in the heading.
+- WEBSITE: on a Kanban board, the lists keep filling the window when an alert above them opens or
+  closes; a refused drag shows its error instead of a whole page inside the board page; a WIP
+  limit set or cleared changes the colour of its column at once; the focus returns to the control
+  that opened a dialog; and the configuration offers only the tags that have no column yet, with
+  buttons named after their tag for screen readers.
+- WEBSITE: a double click on the confirm button of a dialog sends one request; dropping a card on a
+  column that is no longer on the board says so; the focus returns to the user menu when the sign
+  out dialog is dismissed, and to the card or the column when the alert of a refused drag is
+  closed. The `NOT_FOUND` of a column that is not on the board cites a requirement on card moves
+  and column orders, in the WEB API too (UC-KBN-001, FR-KBN-025).
 
 ### Security
 

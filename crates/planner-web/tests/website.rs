@@ -230,13 +230,25 @@ const GET_ROUTES: &[(&str, Shape, &str, bool)] = &[
     (
         "/projects/demo/boards/1/columns/2/new",
         Shape::Fragment,
-        "name=\"context\" value=\"board\"",
+        "New Work Item in <span class=\"badge badge-pill planner-tag\"",
         false,
     ),
     (
         "/projects/demo/workitems/10/panel",
         Shape::Fragment,
         "Sign-in with the identity provider",
+        false,
+    ),
+    (
+        "/projects/demo/workitems/10/panel/main",
+        Shape::Fragment,
+        "id=\"wi-panel-name\"",
+        false,
+    ),
+    (
+        "/projects/demo/workitems/10/panel/planend?edit=1",
+        Shape::Fragment,
+        "id=\"wi-panel-planend-value\"",
         false,
     ),
     (
@@ -1033,6 +1045,22 @@ async fn the_drawer_pages_the_comments_in_place() {
         )
         .await;
     assert!(form.text().contains("name=\"drawer\" value=\"1\""));
+    // FR-PLT-031: without comments, a text in the place of the list and its block.
+    let app = App::scripted();
+    app.services
+        .comments()
+        .list_comments
+        .push_ok(common::whole(Vec::new()));
+    let empty = app
+        .send(
+            Req::get("/projects/demo/workitems/10/comments")
+                .session()
+                .htmx(),
+        )
+        .await;
+    assert_html(&empty, StatusCode::OK, "no comments");
+    assert!(empty.text().contains("No comments yet"), "{}", empty.text());
+    assert_eq!(block_count(empty.text()), 0);
 }
 
 /// FR-KBN-050, FR-PLT-033 (testing.md Pagination tests, WEBSITE, column): a load of a column of
@@ -1432,10 +1460,37 @@ fn write_routes() -> Vec<Write> {
         w(
             Method::PATCH,
             "/projects/demo/boards/1",
-            "name=Delivery&tag=2&tag=1",
-            Fragment("Delivery"),
+            "name=Delivery&tag=2&tag=1&context=board&base=1&base_name=Delivery&base_tag=1&base_tag=2",
+            Redirect("/projects/demo/boards/1"),
             |s, e| {
                 s.boards().update_board.push_err(e);
+            },
+        ),
+        w(
+            Method::POST,
+            "/projects/demo/boards/1/columns",
+            "tag=3",
+            Redirect("/projects/demo/boards/1"),
+            |s, e| {
+                s.boards().add_column.push_err(e);
+            },
+        ),
+        w(
+            Method::DELETE,
+            "/projects/demo/boards/1/columns/2",
+            "",
+            Redirect("/projects/demo/boards/1"),
+            |s, e| {
+                s.boards().remove_column.push_err(e);
+            },
+        ),
+        w(
+            Method::PUT,
+            "/projects/demo/boards/1/columns/2/place",
+            "anchor=3&place=after",
+            NoContent,
+            |s, e| {
+                s.boards().place_column.push_err(e);
             },
         ),
         w(
@@ -1789,6 +1844,18 @@ const FIELD_BOUND: &[(Code, Method, &str, &str)] = &[
         Code::KbnDuplicateColumn,
         Method::PATCH,
         "/projects/demo/boards/1",
+        "tags",
+    ),
+    (
+        Code::KbnDuplicateColumn,
+        Method::POST,
+        "/projects/demo/boards/1/columns",
+        "tags",
+    ),
+    (
+        Code::KbnTooManyColumns,
+        Method::POST,
+        "/projects/demo/boards/1/columns",
         "tags",
     ),
     (
@@ -2968,6 +3035,24 @@ async fn website_form_numbers_that_do_not_parse_are_field_errors() {
             vec![malformed("tags", "FR-KBN-003")],
         ),
         (
+            Method::PATCH,
+            "/projects/demo/boards/1",
+            "name=B&tag=1&base=1&base_name=B&base_tag=x",
+            vec![malformed("tags", "FR-KBN-068")],
+        ),
+        (
+            Method::POST,
+            "/projects/demo/boards/1/columns",
+            "tag=x",
+            vec![malformed("tags", "FR-KBN-048")],
+        ),
+        (
+            Method::PUT,
+            "/projects/demo/boards/1/columns/2/place",
+            "anchor=x&place=after",
+            vec![malformed("anchor", "FR-KBN-070")],
+        ),
+        (
             Method::POST,
             "/projects/demo/boards/1/moves",
             "wiid=ten&from=one&to=2.5&anchor=x&place=before",
@@ -3373,6 +3458,7 @@ const NOT_PAGE_ROUTES: &[&str] = &[
     "/projects/{p}/boards/{id}/columns/new",
     "/projects/{p}/boards/{id}/columns/{column_id}/new",
     "/projects/{p}/workitems/{id}/panel",
+    "/projects/{p}/workitems/{id}/panel/{section}",
     "/projects/{p}/filter-values",
     "/users/{id}",
     "/users/{id}/photo",
@@ -4904,30 +4990,65 @@ async fn fr_view_047_the_filter_values_fragment() {
     }
 }
 
-/// FR-KBN-044 (web-api.md WEBSITE routes, Write responses, Drawer context): the panel is the
-/// item page's content with every control carrying `drawer=1`; a write from the drawer on a
-/// board page appends the out-of-band card body of the Work Item, read under `search=#<id>`;
-/// the same write elsewhere appends none.
+/// The start of the out-of-band card body of Work Item 10.
+const CARD_OOB: &str = r#"hx-swap-oob="outerHTML:.planner-card-body[data-wiid='10']""#;
+
+/// A write from the drawer of Work Item 10, open on board 1.
+fn drawer_write(method: Method, path: &str) -> Req {
+    Req::new(method, &format!("/projects/demo/workitems/10{path}"))
+        .web_write()
+        .header("x-csrf-token", CSRF)
+        .header(
+            "hx-current-url",
+            &format!("{ORIGIN}/projects/demo/boards/1"),
+        )
+}
+
+/// The user of the typical fixture as a `viewer`.
+fn viewer(app: &App) {
+    let mut project = common::World::new(common::Variant::Typical).project;
+    project.can_write = false;
+    app.services.projects().project_context.push_ok(project);
+}
+
+/// FR-KBN-044, FR-KBN-073, FR-KBN-079 (web-api.md WEBSITE routes, Write responses, Drawer
+/// context): the panel comes from the one read of the drawer, with the choices of a caller who may
+/// write only; a write from the drawer on a board page appends the out-of-band card body of the
+/// Work Item, read under `search=#<id>`; the same write elsewhere appends none.
 #[tokio::test]
 async fn fr_kbn_044_the_drawer_panel_and_its_card_updates() {
-    let app = App::scripted();
-    let response = app
-        .send(
-            Req::get("/projects/demo/workitems/10/panel")
-                .session()
-                .htmx(),
-        )
-        .await;
-    assert_html(&response, StatusCode::OK, "panel");
-    assert!(!response.is_page());
-    assert!(
-        response
-            .text()
-            .contains(r#"<input type="hidden" name="drawer" value="1">"#),
-        "{}",
-        response.text()
-    );
-    let oob = r#"hx-swap-oob="outerHTML:.planner-card-body[data-wiid='10']""#;
+    for can_write in [true, false] {
+        let app = App::scripted();
+        if !can_write {
+            viewer(&app);
+        }
+        let response = app
+            .send(
+                Req::get("/projects/demo/workitems/10/panel")
+                    .session()
+                    .htmx(),
+            )
+            .await;
+        assert_html(&response, StatusCode::OK, "panel");
+        assert!(!response.is_page());
+        let text = response.text();
+        assert!(
+            text.contains(r#"<div id="wi-panel-head" hx-swap-oob="innerHTML">"#),
+            "{text}"
+        );
+        assert_eq!(text.contains("data-autosave"), can_write, "{text}");
+        assert_eq!(app.services.work_items().work_item_panel.calls()[0].2, 10);
+        assert_eq!(app.services.work_items().get_work_item.call_count(), 0);
+        let views = app.services.views();
+        for reads in [
+            views.assignee_options.call_count(),
+            views.filter_options.call_count(),
+            views.tag_options.call_count(),
+        ] {
+            assert_eq!(reads, usize::from(can_write));
+        }
+    }
+    let oob = CARD_OOB;
     let app = App::scripted();
     let response = app
         .send(
@@ -4942,6 +5063,14 @@ async fn fr_kbn_044_the_drawer_panel_and_its_card_updates() {
         .await;
     assert_eq!(response.status, StatusCode::OK, "{}", response.text());
     assert!(response.text().contains(oob), "{}", response.text());
+    // One body for the cards of every column, so it shows every tag (FR-KBN-040).
+    let body = &response.text()[response.text().find(oob).expect("the card body")..];
+    for link in [
+        r#"class="text-reset" data-card-tag="1"><"#,
+        r#"class="text-reset" data-card-tag="2"><"#,
+    ] {
+        assert!(body.contains(link), "{link}: {body}");
+    }
     let read = app.services.boards().get_board.calls();
     assert_eq!(read[0].2, 1);
     assert_eq!(
@@ -4973,8 +5102,240 @@ async fn fr_kbn_044_the_drawer_panel_and_its_card_updates() {
     }
 }
 
-/// FR-KBN-042, FR-WI-039 (web-api.md WEBSITE routes, Board page context): the column create
-/// form posts the column's tag and `context=board`; the creation passes the tags and answers
+/// FR-KBN-076, FR-KBN-077: each section of the drawer is read on its own; `edit=1` gives its form
+/// with the level of the `PATCH`; an unknown section, or `edit=1` on one without a form, is 404
+/// before any read.
+#[tokio::test]
+async fn fr_kbn_077_each_section_of_the_drawer() {
+    let path = |section: &str| format!("/projects/demo/workitems/10/panel/{section}");
+    let forms = ["main", "planend", "planstart", "starteddt", "parent"];
+    let choices = ["assignee", "tags", "sprint", "release"];
+    for section in forms.iter().chain(&choices) {
+        let app = App::scripted();
+        let response = app.send(Req::get(&path(section)).session().htmx()).await;
+        assert_html(&response, StatusCode::OK, section);
+        let text = response.text();
+        assert!(
+            text.contains(&format!("id=\"wi-panel-{section}\"")),
+            "{section}: {text}"
+        );
+        assert!(!text.contains("data-restore"), "{section}: {text}");
+        assert!(!text.contains("hx-swap-oob"), "{section}: {text}");
+        assert_eq!(
+            app.services.views().tag_options.call_count(),
+            usize::from(choices.contains(section)),
+            "{section}: the choices are read only for a section that shows them"
+        );
+    }
+    for section in forms {
+        let edit = format!("{}?edit=1", path(section));
+        let app = App::scripted();
+        let response = app.send(Req::get(&edit).session().htmx()).await;
+        assert_html(&response, StatusCode::OK, &edit);
+        let field = format!(r#"<input type="hidden" name="section" value="{section}">"#);
+        assert!(response.text().contains(&field), "{}", response.text());
+        assert_eq!(app.services.projects().write_context.call_count(), 1);
+        // A viewer reads the section but gets no form.
+        let app = App::scripted();
+        app.services
+            .projects()
+            .write_context
+            .push_err(error(ErrorKind::Forbidden, Code::Forbidden).with_requirement("FR-ACC-024"));
+        let response = app.send(Req::get(&edit).session().htmx()).await;
+        assert_eq!(response.status, StatusCode::FORBIDDEN, "{edit}");
+        assert!(!response.text().contains("data-restore"), "{edit}");
+    }
+    let unknown = ["title", "Main", "blocks"].map(path);
+    let formless = choices.map(|section| format!("{}?edit=1", path(section)));
+    for missing in unknown.iter().chain(&formless) {
+        let app = App::scripted();
+        let response = app.send(Req::get(missing).session().htmx()).await;
+        assert_eq!(response.status, StatusCode::NOT_FOUND, "{missing}");
+        assert_no_operation(&app.services, missing);
+    }
+    // An unknown Work Item is the refusal of the read.
+    let app = App::scripted();
+    app.services
+        .work_items()
+        .work_item_panel
+        .push_err(error(ErrorKind::NotFound, Code::NotFound));
+    let response = app.send(Req::get(&path("main")).session().htmx()).await;
+    assert_eq!(response.status, StatusCode::NOT_FOUND);
+}
+
+/// FR-KBN-076, FR-KBN-077: a save of the drawer passes its own field only; the answer is the
+/// section named, as now stored, or nothing but the cards for a value saved on the choice; a
+/// parent also refreshes the link at the top of the drawer.
+#[tokio::test]
+#[allow(clippy::too_many_lines, reason = "one case per field of the drawer")]
+async fn fr_kbn_076_077_a_save_changes_its_field_only() {
+    use planner_business_contracts::dto::WorkItemPatch;
+    let date = || Some(Some("2026-12-31".to_owned()));
+    let cases: [(&str, Option<&str>, WorkItemPatch); 9] = [
+        (
+            "title=T",
+            Some("main"),
+            WorkItemPatch {
+                title: Some("T".to_owned()),
+                ..WorkItemPatch::default()
+            },
+        ),
+        (
+            "desc=D",
+            Some("main"),
+            WorkItemPatch {
+                desc: Some("D".to_owned()),
+                ..WorkItemPatch::default()
+            },
+        ),
+        (
+            "planend=2026-12-31",
+            Some("planend"),
+            WorkItemPatch {
+                planend: date(),
+                ..WorkItemPatch::default()
+            },
+        ),
+        (
+            "planstart=2026-12-31",
+            Some("planstart"),
+            WorkItemPatch {
+                planstart: date(),
+                ..WorkItemPatch::default()
+            },
+        ),
+        (
+            "starteddt=&starteddt_stored=",
+            Some("starteddt"),
+            WorkItemPatch {
+                starteddt: Some(Some(String::new())),
+                ..WorkItemPatch::default()
+            },
+        ),
+        (
+            "parent=2",
+            Some("parent"),
+            WorkItemPatch {
+                parent: Some(Some(2)),
+                ..WorkItemPatch::default()
+            },
+        ),
+        (
+            "assignee=3",
+            None,
+            WorkItemPatch {
+                assignee: Some(Some(3)),
+                ..WorkItemPatch::default()
+            },
+        ),
+        (
+            "sprint=",
+            None,
+            WorkItemPatch {
+                sprint: Some(None),
+                ..WorkItemPatch::default()
+            },
+        ),
+        (
+            "release=2",
+            None,
+            WorkItemPatch {
+                release: Some(Some(2)),
+                ..WorkItemPatch::default()
+            },
+        ),
+    ];
+    for (field, section, patch) in cases {
+        let app = App::scripted();
+        let form = section.map_or_else(
+            || format!("{field}&drawer=1"),
+            |section| format!("{field}&drawer=1&section={section}"),
+        );
+        let response = app.send(drawer_write(Method::PATCH, "").form(form)).await;
+        assert_html(&response, StatusCode::OK, field);
+        assert_eq!(
+            app.services.work_items().update_work_item.calls()[0].3,
+            patch,
+            "{field}"
+        );
+        let text = response.text();
+        assert!(text.contains(CARD_OOB), "{field}: {text}");
+        assert!(!text.contains("wi-summary"), "{field}: {text}");
+        match section {
+            Some(section) => assert!(
+                text.contains(&format!("id=\"wi-panel-{section}\""))
+                    && !text.contains("data-restore"),
+                "{field}: {text}"
+            ),
+            None => assert!(
+                text.trim_start()
+                    .starts_with("<div class=\"card-body planner-card-body\""),
+                "{field}: {text}"
+            ),
+        }
+        assert_eq!(
+            text.contains(r#"<div id="wi-panel-parent-link" hx-swap-oob="innerHTML">"#),
+            section == Some("parent"),
+            "{field}: {text}"
+        );
+    }
+    // A section that is unknown or has no form changes nothing.
+    for section in ["", "title", "sprint", "tags"] {
+        let app = App::scripted();
+        let response = app
+            .send(
+                drawer_write(Method::PATCH, "").form(format!("title=T&drawer=1&section={section}")),
+            )
+            .await;
+        assert_eq!(response.status, StatusCode::BAD_REQUEST, "{section:?}");
+        assert!(response.text().contains("INVALID_REQUEST"), "{section:?}");
+        assert_no_operation(&app.services, section);
+    }
+}
+
+/// FR-KBN-076, FR-KBN-079: a tag applied or removed in the drawer answers with the tags shown and
+/// the cards; closing and reopening answer with the section `main` and the cards; a deletion
+/// answers nothing.
+#[tokio::test]
+async fn fr_kbn_076_079_the_other_writes_of_the_drawer() {
+    for method in [Method::PUT, Method::DELETE] {
+        let app = App::scripted();
+        let mut request = drawer_write(method.clone(), "/tags/1?drawer=1");
+        if method == Method::PUT {
+            request = request.form("");
+        }
+        let response = app.send(request).await;
+        assert_html(&response, StatusCode::OK, method.as_str());
+        let text = response.text();
+        assert!(
+            text.trim_start()
+                .starts_with(r#"<span data-panel-tag="1">"#),
+            "{text}"
+        );
+        assert!(text.contains(CARD_OOB), "{text}");
+        assert!(!text.contains("wi-tags"), "{text}");
+        assert_eq!(app.services.views().tag_options.call_count(), 0);
+    }
+    for action in ["close", "reopen"] {
+        let app = App::scripted();
+        let response = app
+            .send(drawer_write(Method::POST, &format!("/{action}")).form("drawer=1"))
+            .await;
+        assert_html(&response, StatusCode::OK, action);
+        let text = response.text();
+        assert!(text.contains(r#"id="wi-panel-main""#), "{action}: {text}");
+        assert!(text.contains(CARD_OOB), "{action}: {text}");
+    }
+    let app = App::scripted();
+    let response = app.send(drawer_write(Method::DELETE, "?drawer=1")).await;
+    assert_eq!(response.status, StatusCode::OK);
+    assert_eq!(response.text(), "");
+    assert_eq!(response.header("hx-refresh"), None);
+}
+
+/// FR-KBN-042, FR-WI-039 (web-api.md WEBSITE routes, Board page context): the dialog of a
+/// column, read without the options of the other fields, posts the column's tag and
+/// `context=board`; the creation passes the tags and answers
 /// 200 with `HX-Redirect` to the board as shown (`HX-Current-URL`, same origin, the filter
 /// kept), or to the plain board address otherwise. `closed`, or a column of no board, gives no
 /// form (404).
@@ -4989,7 +5350,11 @@ async fn fr_kbn_042_create_from_a_column() {
         )
         .await;
     assert_html(&response, StatusCode::OK, "column form");
+    let views = app.services.views();
+    assert_eq!(views.filter_options.calls().len(), 0);
+    assert_eq!(views.assignee_options.calls().len(), 0);
     let text = response.text();
+    assert!(text.contains(r#"id="board-dialog""#), "a dialog: {text}");
     assert!(text.contains(r#"name="context" value="board""#), "{text}");
     assert!(
         text.contains(r#"name="tag" value="1""#),
@@ -5052,11 +5417,9 @@ async fn fr_kbn_042_create_from_a_column() {
 
 /// FR-KBN-036, FR-KBN-037 (W22; web-api.md WEBSITE routes): the WIP limit form passes the
 /// value as given, empty clearing it, and answers the column header, read under the filter of
-/// the board shown; `Move to start` / `Move to end` pass `wiid` and `place` (FR-KBN-043); the
-/// column drag (`context=board`, no htmx) is 204 and `Create list` / `Remove list` redirect to
-/// the board as shown (FR-KBN-047…049).
+/// the board shown; `Move to start` / `Move to end` pass `wiid` and `place` (FR-KBN-043).
 #[tokio::test]
-async fn fr_kbn_036_043_047_the_column_controls() {
+async fn fr_kbn_036_043_the_column_controls() {
     for (form, want) in [
         ("wip_limit=5&context=board", Some(Some("5".to_owned()))),
         (
@@ -5086,6 +5449,10 @@ async fn fr_kbn_036_043_047_the_column_controls() {
             response.text()
         );
         assert!(response.text().contains(r#"id="col-2-header""#), "{form}");
+        assert!(
+            response.text().contains(r#"id="col-2-title">Bug</h2>"#),
+            "{form}: the capitalised name of the tag (FR-KBN-065)"
+        );
         assert_eq!(
             app.services.boards().set_wip_limit.calls()[0].4.wip_limit,
             want,
@@ -5114,38 +5481,85 @@ async fn fr_kbn_036_043_047_the_column_controls() {
         assert_eq!((call.wiid, call.place.as_deref()), (wiid, place), "{form}");
         assert_eq!(call.wiids, Vec::<u32>::new());
     }
-    // The column drag of `planner.js`: no htmx, 204.
+}
+
+/// FR-KBN-066, FR-KBN-068 (web-api.md WEBSITE routes): `Save` of the configuration form passes
+/// the new configuration and, with `base=1`, the one the form was opened with, a board without
+/// tag columns included; it answers 200 with `HX-Redirect` to the board as shown. A stale form
+/// is the 409 error fragment asking to reload.
+#[tokio::test]
+async fn fr_kbn_068_the_configuration_form_states_its_base() {
+    use planner_business_contracts::dto::BoardBase;
+    let base = |name: &str, tags: &[u16]| {
+        Some(BoardBase {
+            name: name.to_owned(),
+            tags: tags.to_vec(),
+        })
+    };
+    let save = |form: &str| {
+        Req::new(Method::PATCH, "/projects/demo/boards/1")
+            .web_write()
+            .header(
+                "hx-current-url",
+                &format!("{ORIGIN}/projects/demo/boards/1?sprint=3"),
+            )
+            .form(form)
+    };
+    for (form, tags, want) in [
+        (
+            "name=B&tag=2&tag=1&context=board&base=1&base_name=A&base_tag=1&base_tag=2",
+            vec![2, 1],
+            base("A", &[1, 2]),
+        ),
+        (
+            "name=B&context=board&base=1&base_name=A",
+            vec![],
+            base("A", &[]),
+        ),
+        ("name=B&tag=1&context=board", vec![1], None),
+    ] {
+        let app = App::scripted();
+        let response = app.send(save(form)).await;
+        assert_eq!(response.status, StatusCode::OK, "{form}");
+        assert_eq!(
+            response.header("hx-redirect"),
+            Some("/projects/demo/boards/1?sprint=3"),
+            "{form}"
+        );
+        let calls = app.services.boards().update_board.calls();
+        let patch = &calls[0].3;
+        assert_eq!(patch.name.as_deref(), Some("B"), "{form}");
+        assert_eq!(patch.tags, Some(tags), "{form}");
+        assert_eq!(patch.base, want, "{form}");
+    }
     let app = App::scripted();
+    app.services
+        .boards()
+        .update_board
+        .push_err(error(ErrorKind::Conflict, Code::KbnBoardChanged).with_requirement("FR-KBN-068"));
     let response = app
-        .send(
-            Req::new(Method::PATCH, "/projects/demo/boards/1")
-                .session()
-                .origin()
-                .header("x-csrf-token", CSRF)
-                .form("tag=2&tag=1&context=board"),
-        )
+        .send(save("name=B&context=board&base=1&base_name=A"))
         .await;
-    assert_eq!(
-        response.status,
-        StatusCode::NO_CONTENT,
-        "{}",
-        response.text()
-    );
-    assert_eq!(
-        app.services.boards().update_board.calls()[0].3.tags,
-        Some(vec![2, 1])
-    );
-    // `Create list` from htmx: back to the board as shown.
+    assert_html(&response, StatusCode::CONFLICT, "stale");
+    assert_eq!(response.header("hx-retarget"), Some("#errors"));
+    let text = response.text();
+    assert!(text.contains("KBN_BOARD_CHANGED"), "{text}");
+    assert!(text.contains("Reload the page"), "{text}");
+}
+
+/// FR-KBN-047…049, FR-KBN-070 (web-api.md WEBSITE routes): `Create list` and `Remove list` name
+/// their own column and answer 200 with `HX-Redirect` to the board as shown; the drag names the
+/// column and its neighbour and answers 204, with and without `HX-Request`.
+#[tokio::test]
+async fn fr_kbn_070_each_column_write_names_its_own_column() {
+    let shown = format!("{ORIGIN}/projects/demo/boards/1?sprint=3");
     let app = App::scripted();
     let response = app
         .send(
-            Req::new(Method::PATCH, "/projects/demo/boards/1")
+            Req::new(Method::POST, "/projects/demo/boards/1/columns")
                 .web_write()
-                .header(
-                    "hx-current-url",
-                    &format!("{ORIGIN}/projects/demo/boards/1?sprint=3"),
-                )
-                .form("tag=1&tag=2&tag=3&context=board"),
+                .header("hx-current-url", &shown)
+                .form("tag=3"),
         )
         .await;
     assert_eq!(response.status, StatusCode::OK);
@@ -5153,4 +5567,129 @@ async fn fr_kbn_036_043_047_the_column_controls() {
         response.header("hx-redirect"),
         Some("/projects/demo/boards/1?sprint=3")
     );
+    let calls = app.services.boards().add_column.calls();
+    assert_eq!((calls[0].2, calls[0].3.tag), (1, Some(3)));
+    // An empty choice reaches the business layer as absent: its `REQUIRED` on `tags`.
+    for form in ["", "tag="] {
+        let app = App::scripted();
+        app.services
+            .boards()
+            .add_column
+            .push_err(BusinessError::validation(
+                "One or more fields are invalid.",
+                vec![FieldError::new("tags", FieldCode::Required, "FR-KBN-048")],
+            ));
+        let response = app
+            .send(
+                Req::new(Method::POST, "/projects/demo/boards/1/columns")
+                    .web_write()
+                    .form(form),
+            )
+            .await;
+        assert_html(&response, StatusCode::BAD_REQUEST, form);
+        assert_eq!(app.services.boards().add_column.calls()[0].3.tag, None);
+        assert_eq!(
+            field_entries(response.text()),
+            [(
+                "tags".to_owned(),
+                "REQUIRED".to_owned(),
+                "FR-KBN-048".to_owned()
+            )]
+        );
+    }
+
+    let app = App::scripted();
+    let response = app
+        .send(
+            Req::new(Method::DELETE, "/projects/demo/boards/1/columns/2")
+                .web_write()
+                .header("x-csrf-token", CSRF)
+                .header("hx-current-url", &shown),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::OK);
+    assert_eq!(
+        response.header("hx-redirect"),
+        Some("/projects/demo/boards/1?sprint=3")
+    );
+    let calls = app.services.boards().remove_column.calls();
+    assert_eq!((calls[0].2, calls[0].3), (1, 2));
+
+    for htmx in [false, true] {
+        let app = App::scripted();
+        let mut request = Req::new(Method::PUT, "/projects/demo/boards/1/columns/2/place")
+            .session()
+            .origin()
+            .header("x-csrf-token", CSRF)
+            .form("anchor=3&place=before");
+        if htmx {
+            request = request.htmx();
+        }
+        let response = app.send(request).await;
+        assert_eq!(response.status, StatusCode::NO_CONTENT, "htmx {htmx}");
+        let calls = app.services.boards().place_column.calls();
+        let (_, _, board, column, input) = &calls[0];
+        assert_eq!((*board, *column), (1, 2));
+        assert_eq!(
+            (input.anchor, input.place.as_deref()),
+            (Some(3), Some("before"))
+        );
+    }
+}
+
+/// FR-KBN-070, FR-PLT-010: the refusal of a drag or a removal whose column is gone says so.
+#[tokio::test]
+async fn fr_kbn_070_a_missing_column_is_named_in_the_refusal() {
+    let gone = || error(ErrorKind::NotFound, Code::NotFound).with_requirement("FR-KBN-070");
+    let app = App::scripted();
+    app.services.boards().remove_column.push_err(gone());
+    app.services.boards().place_column.push_err(gone());
+    for request in [
+        Req::new(Method::DELETE, "/projects/demo/boards/1/columns/9"),
+        Req::new(Method::PUT, "/projects/demo/boards/1/columns/9/place")
+            .form("anchor=3&place=before"),
+    ] {
+        let response = app
+            .send(request.web_write().header("x-csrf-token", CSRF))
+            .await;
+        assert_html(&response, StatusCode::NOT_FOUND, "gone");
+        assert!(!response.is_page());
+        assert!(
+            response.text().contains("no longer on the board"),
+            "{}",
+            response.text()
+        );
+    }
+}
+
+/// The card move and the card order answer 204 with `HX-Request` and without it, so
+/// `planner.js` may send the header to get the error fragment of a refusal.
+#[tokio::test]
+async fn card_writes_answer_204_with_and_without_htmx() {
+    for (method, path, form) in [
+        (
+            Method::POST,
+            "/projects/demo/boards/1/moves",
+            "wiid=10&from=1&to=2",
+        ),
+        (
+            Method::PUT,
+            "/projects/demo/boards/1/columns/1/order",
+            "wiid=11&wiid=10",
+        ),
+    ] {
+        for htmx in [false, true] {
+            let app = App::scripted();
+            let mut request = Req::new(method.clone(), path)
+                .session()
+                .origin()
+                .header("x-csrf-token", CSRF)
+                .form(form);
+            if htmx {
+                request = request.htmx();
+            }
+            let response = app.send(request).await;
+            assert_eq!(response.status, StatusCode::NO_CONTENT, "{path} {htmx}");
+        }
+    }
 }

@@ -93,21 +93,94 @@
 {%- endif -%}
 {%- endmacro -%}
 
-{#- The move and remove buttons of one tag column in a board form; `planner.js` acts on
-    `data-col` (W7 Request bodies). -#}
-{%- macro tag_col_buttons() -%}
-<span class="btn-list ms-auto"><button type="button" class="btn btn-sm" data-col="up">Up</button><button type="button" class="btn btn-sm" data-col="down">Down</button><button type="button" class="btn btn-sm btn-ghost-danger" data-col="del">Remove</button></span>
+{#- A tag of a card: the pill as a link `href` (FR-KBN-041). `data-card-tag` is the tag id, by
+    which `planner.js` hides the tag of the card's own column; `own` renders it hidden
+    (FR-KBN-040; architecture.md, Board page, Card tags). -#}
+{%- macro card_tag(t, href, own) -%}
+<a href="{{ href }}" class="text-reset" data-card-tag="{{ t.id.get() }}"{% if own +%} hidden{% endif %}>{% call tag(t) %}{% endcall %}</a>
 {%- endmacro -%}
 
-{#- The "add a tag column" control of a board form: a select over the project `tags` (not
-    submitted: no `name`; options are plain `name::value` text) and, per tag, the `<template>`
-    of its new column item with the pill the `tag` macro renders, which `planner.js` clones
-    into the `data-tag-cols` list (architecture.md A17, One macro). -#}
-{%- macro tag_col_add(tags) -%}
-<div class="input-group mb-3"><select class="form-select" data-tag-add data-error-for="tags" aria-label="Tag of the new column"><option value="">Choose a tag</option>
-{%- for t in tags %}<option value="{{ t.id.get() }}">{{ t.name.as_str() }}{% if let Some(value) = t.value %}::{{ value.as_str() }}{% endif %}</option>{% endfor -%}
-</select><button type="button" class="btn" data-col="add">Add column</button></div>
-{%- for t in tags %}<template data-tag-tpl="{{ t.id.get() }}"><li class="list-group-item d-flex align-items-center gap-2"><input type="hidden" name="tag" value="{{ t.id.get() }}">{% call tag(t) %}{% endcall %}{% call tag_col_buttons() %}{% endcall %}</li></template>{% endfor -%}
+{#- The written form of a tag, `name` or `name::value`, as plain text (BR-TAG-002). -#}
+{%- macro tag_name(t) -%}
+{{ t.name.as_str() }}{% if let Some(value) = t.value %}::{{ value.as_str() }}{% endif %}
+{%- endmacro -%}
+
+{#- One tag column in the list of a board form: the hidden `tag` field, a handle, the pill and
+    `Remove`. `planner.js` reorders the rows by drag, from anywhere but `Remove`, and by the Up and
+    Down arrow keys on the handle, which `#board-columns-hint` describes; the order of the fields
+    is what the form sends. The buttons are the same in every row, so their names add the tag. -#}
+{%- macro tag_col_item(t) -%}
+<li class="list-group-item d-flex flex-wrap align-items-center gap-2" data-tag-name="{% call tag_name(t) %}{% endcall %}"><input type="hidden" name="tag" value="{{ t.id.get() }}"><button type="button" class="btn btn-action btn-sm" data-col-handle aria-label="Reorder {%+ call tag_name(t) %}{% endcall %}" aria-describedby="board-columns-hint">{% call icon("grip-vertical", "") %}{% endcall %}</button>{% call tag(t) %}{% endcall %}<button type="button" class="btn btn-sm btn-ghost-danger ms-auto" data-col="del" aria-label="Remove {%+ call tag_name(t) %}{% endcall %}">Remove</button></li>
+{%- endmacro -%}
+
+{#- What stands before the list of tag columns in a board form: how to order it, and the live
+    region in which `planner.js` states the place of a row moved with the keyboard. -#}
+{%- macro tag_col_hint() -%}
+<div class="form-hint mb-2" id="board-columns-hint">Drag to reorder, or use the Up and Down arrow keys on a handle.</div>
+<div class="visually-hidden" role="status" aria-live="polite" data-col-status></div>
+{%- endmacro -%}
+
+{#- A tag picker (FR-KBN-072; architecture.md, Board page, Tag picker): a select-only combobox
+    (WAI-ARIA APG) that shows its tags as pills, which a `<select>` cannot. The button `id` is the
+    control: it keeps the focus and holds the id of the chosen tag in its `value`. Its list has
+    one option per tag of `tags`, in their order; those that define one of `columns` are hidden,
+    since a board form does not offer them (FR-KBN-066). `planner.js` opens and closes the list
+    and shows the pill of the chosen option in the button, a copy of the one rendered here
+    (architecture.md A17, One macro). The written form of a tag is the accessible name of its
+    option, and part of that of the button, after `label`. With a `field`, the choice is required
+    and sent as that field, empty when there is none. The errors of the field `tags` go to the
+    button. The parts are siblings, so that the button can be a part of an `.input-group`. -#}
+{%- macro tag_picker(id, label, field, tags, columns) -%}
+{%- let any = crate::templates::boards::any_offered(columns, tags) -%}
+{%- let prompt = "Choose a tag" -%}
+{%- let none = "No tags available" -%}
+<button type="button" class="form-select tag-picker" id="{{ id }}" value="" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-controls="{{ id }}-list" aria-label="{{ label }}, {%+ if any %}{{ prompt }}{% else %}{{ none }}{% endif %}" aria-disabled="{% if any %}false{% else %}true{% endif %}"{% if !field.is_empty() +%} aria-required="true" data-dialog-focus{% endif +%} data-error-for="tags" data-tag-picker data-label="{{ label }}" data-prompt="{{ prompt }}" data-none="{{ none }}">{% if any %}{{ prompt }}{% else %}{{ none }}{% endif %}</button>
+{%- if !field.is_empty() -%}
+<input type="hidden" id="{{ id }}-value" name="{{ field }}" value="">
+{%- endif -%}
+<div class="dropdown-menu tag-picker-list" id="{{ id }}-list" popover="manual" role="listbox" aria-label="{{ label }}">
+{%- for t in tags %}<div class="dropdown-item" id="{{ id }}-{{ t.id.get() }}" role="option" aria-selected="false" aria-label="{% call tag_name(t) %}{% endcall %}" data-tag-option="{{ t.id.get() }}"{% if crate::templates::boards::on_board(columns, t) +%} hidden{% endif %}>{% call tag(t) %}{% endcall %}</div>{% endfor -%}
+</div>
+{%- endmacro -%}
+
+{#- The "add a tag column" control of a board form: the tag picker, whose choice is not sent, and,
+    per tag of `tags`, the `<template>` of its column item, pill included, which `planner.js`
+    clones into the `data-tag-cols` list (architecture.md A17, One macro). It offers the tag of a
+    removed column again. `data-add-message` is what it shows on the picker when "Add column" is
+    chosen without a tag. -#}
+{%- macro tag_col_add(tags, columns) -%}
+<div class="input-group mb-3">{% call tag_picker("board-column-tag", "Tag of the new column", "", tags, columns) %}{% endcall %}<button type="button" class="btn" data-col="add" data-add-message="Choose a tag to add.">Add column</button></div>
+{%- for t in tags %}<template data-tag-tpl="{{ t.id.get() }}">{% call tag_col_item(t) %}{% endcall %}</template>{% endfor -%}
+{%- endmacro -%}
+
+{#- The kind of a new Work Item, with the definitions of the kinds (FR-WI-001): the select
+    `<prefix>-kind`, which takes the focus of the dialog that holds it with `focus`. -#}
+{%- macro kind_field(prefix, focus) -%}
+<div class="mb-3">
+<label class="form-label" for="{{ prefix }}-kind">Kind</label>
+<select class="form-select" id="{{ prefix }}-kind" name="kind" required{% if focus +%} data-dialog-focus{% endif %}>
+<option value="">Choose a kind</option>
+{%- for (kind, _) in crate::templates::work_items::WORK_ITEM_KINDS %}
+<option value="{{ kind.as_db_str() }}">{{ kind.as_db_str() }}</option>
+{%- endfor %}
+</select>
+<details class="form-hint mt-2">
+<summary>Kinds</summary>
+<dl class="mb-0">
+{%- for (kind, definition) in crate::templates::work_items::WORK_ITEM_KINDS %}
+<dt>{{ kind.as_db_str() }}</dt>
+<dd>{{ definition }}</dd>
+{%- endfor %}
+</dl>
+</details>
+</div>
+{%- endmacro -%}
+
+{#- The alert a form dialog shows when its request got no answer (FR-KBN-067), in a `<template>`
+    that `planner.js` clones into the error box of the dialog: the markup of
+    `fragments/error.html`, which only the server can render. -#}
+{%- macro no_answer() -%}
+<template data-no-answer><div class="alert alert-danger alert-dismissible" role="alert"><div class="alert-icon">{% call icon("alert-circle", "alert-icon") %}{% endcall %}</div><div><h3 class="alert-heading">No answer from the server</h3><div class="alert-description">The change may not have been saved. Check your connection and try again.</div></div><button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="close"></button></div></template>
 {%- endmacro -%}
 
 {#- A confirmation of a destructive action (Tabler danger modal, preview `modals.html`

@@ -80,6 +80,7 @@ const FIELD_MESSAGES: &[FieldMessage] = &[
     on("REQUIRED", "role", "Choose a role."),
     on("REQUIRED", "user", "Choose a user."),
     on("REQUIRED", "owners", "Choose at least one owner."),
+    on("REQUIRED", "tags", "Choose a tag."),
     on("REQUIRED", "anchor", DROP_POSITION),
     on("REQUIRED", "place", DROP_POSITION),
     generic("TOO_LONG", "The value is too long."),
@@ -137,6 +138,7 @@ const FIELD_MESSAGES: &[FieldMessage] = &[
     on("MALFORMED", "parent", WORK_ITEM_ID),
     on("MALFORMED", "wiid", WORK_ITEM_ID),
     on("MALFORMED", "anchor", WORK_ITEM_ID),
+    cited("MALFORMED", "anchor", "FR-KBN-070", COLUMN_ID),
     on("MALFORMED", "from", COLUMN_ID),
     on("MALFORMED", "to", COLUMN_ID),
     on("MALFORMED", "limit", PAGE_LIMIT),
@@ -295,6 +297,21 @@ const ERROR_MESSAGES: &[(&str, Option<&str>, &str)] = &[
         "NOT_FOUND",
         None,
         "This item was not found. It may have been deleted, or you may not have access to it.",
+    ),
+    (
+        "NOT_FOUND",
+        Some("FR-KBN-070"),
+        "This column is no longer on the board. Reload the page to see the board as it is now.",
+    ),
+    (
+        "NOT_FOUND",
+        Some("UC-KBN-001"),
+        "This column is no longer on the board. Reload the page to see the board as it is now.",
+    ),
+    (
+        "NOT_FOUND",
+        Some("FR-KBN-025"),
+        "This column is no longer on the board. Reload the page to see the board as it is now.",
     ),
     (
         "DUPLICATE",
@@ -532,6 +549,11 @@ const ERROR_MESSAGES: &[(&str, Option<&str>, &str)] = &[
         "A tag can be a column of a board only once.",
     ),
     (
+        "KBN_BOARD_CHANGED",
+        None,
+        "This board has changed since you opened this form, so nothing was saved. Reload the page, then make your changes again.",
+    ),
+    (
         "KBN_NAME_TAKEN",
         None,
         "Another board in this project already has this name. Letter case and accents are ignored.",
@@ -690,6 +712,13 @@ const FIELD_BOUND: &[(&str, &str, &str, &str, Option<&str>)] = &[
         None,
     ),
     (
+        "KBN_DUPLICATE_COLUMN",
+        "POST",
+        "/projects/{p}/boards/{id}/columns",
+        "tags",
+        None,
+    ),
+    (
         "KBN_TOO_MANY_COLUMNS",
         "POST",
         "/projects/{p}/boards",
@@ -700,6 +729,13 @@ const FIELD_BOUND: &[(&str, &str, &str, &str, Option<&str>)] = &[
         "KBN_TOO_MANY_COLUMNS",
         "PATCH",
         "/projects/{p}/boards/{id}",
+        "tags",
+        None,
+    ),
+    (
+        "KBN_TOO_MANY_COLUMNS",
+        "POST",
+        "/projects/{p}/boards/{id}/columns",
         "tags",
         None,
     ),
@@ -875,6 +911,13 @@ mod tests {
             "owners",
             Some("FR-ACC-015"),
             "Choose at least one owner.",
+        ),
+        ("REQUIRED", "tags", Some("FR-KBN-048"), "Choose a tag."),
+        (
+            "MALFORMED",
+            "anchor",
+            Some("FR-KBN-070"),
+            "Enter a column id (a whole number above 0).",
         ),
         (
             "REQUIRED",
@@ -1363,6 +1406,24 @@ mod tests {
             "This item was not found. It may have been deleted, or you may not have access to it.",
         ),
         (
+            "NOT_FOUND",
+            Some("FR-KBN-070"),
+            404,
+            "This column is no longer on the board. Reload the page to see the board as it is now.",
+        ),
+        (
+            "NOT_FOUND",
+            Some("UC-KBN-001"),
+            404,
+            "This column is no longer on the board. Reload the page to see the board as it is now.",
+        ),
+        (
+            "NOT_FOUND",
+            Some("FR-KBN-025"),
+            404,
+            "This column is no longer on the board. Reload the page to see the board as it is now.",
+        ),
+        (
             "DUPLICATE",
             None,
             409,
@@ -1661,6 +1722,12 @@ mod tests {
             "A tag can be a column of a board only once.",
         ),
         (
+            "KBN_BOARD_CHANGED",
+            None,
+            409,
+            "This board has changed since you opened this form, so nothing was saved. Reload the page, then make your changes again.",
+        ),
+        (
             "KBN_NAME_TAKEN",
             None,
             409,
@@ -1800,6 +1867,12 @@ mod tests {
             "tags",
         ),
         (
+            "KBN_DUPLICATE_COLUMN",
+            "POST",
+            "/projects/{p}/boards/{id}/columns",
+            "tags",
+        ),
+        (
             "ACC_ALREADY_MEMBER",
             "POST",
             "/projects/{p}/members",
@@ -1912,6 +1985,12 @@ mod tests {
             "KBN_TOO_MANY_COLUMNS",
             "PATCH",
             "/projects/{p}/boards/{id}",
+            "tags",
+        ),
+        (
+            "KBN_TOO_MANY_COLUMNS",
+            "POST",
+            "/projects/{p}/boards/{id}/columns",
             "tags",
         ),
         (

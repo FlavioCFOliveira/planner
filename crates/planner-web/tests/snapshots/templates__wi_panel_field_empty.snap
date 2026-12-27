@@ -1,0 +1,6 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<div class="wi-panel-field" id="wi-panel-parent" data-panel-section="parent"><div class="wi-panel-label">Parent</div>
+<div class="wi-panel-value"><span class="text-secondary">None</span></div></div><div id="wi-panel-parent-link" hx-swap-oob="innerHTML"></div>

@@ -239,7 +239,8 @@ pub struct CommentForm<'a> {
     pub project: &'a ProjectContext,
     /// The Work Item the comment is for.
     pub wiid: WorkItemId,
-    /// Rendered in the board drawer: the form carries `drawer=1`.
+    /// Rendered in the board drawer: the form carries `drawer=1` and keeps a draft
+    /// (FR-KBN-078).
     pub drawer: bool,
     /// The session's synchronizer token.
     pub csrf_token: &'a str,

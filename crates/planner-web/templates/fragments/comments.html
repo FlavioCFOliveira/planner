@@ -4,10 +4,18 @@
 <h2 class="card-title">Comments</h2>
 {%- if project.can_write %}
 <div class="card-actions">
-<button type="button" class="btn btn-sm btn-primary" hx-get="/projects/{{ project.name.as_str() }}/workitems/{{ wiid.get() }}/comments/new{% if at.drawer %}?drawer=1{% endif %}" hx-target="#comment-form-slot" hx-swap="innerHTML">{% call m::icon("message-plus", "") %}{% endcall %}New comment</button>
+<button type="button" class="btn btn-sm btn-primary" data-comment-new hx-get="/projects/{{ project.name.as_str() }}/workitems/{{ wiid.get() }}/comments/new{% if at.drawer %}?drawer=1{% endif %}" hx-target="#comment-form-slot" hx-swap="innerHTML">{% call m::icon("message-plus", "") %}{% endcall %}New comment</button>
 </div>
 {%- endif %}
 </div>
+{#- In the drawer the form opens above the comments, and a Work Item without comments shows a
+    text in the place of the list and its block (FR-KBN-073, FR-PLT-031). -#}
+{%- if at.drawer && project.can_write %}
+<div class="px-3" id="comment-form-slot" data-form-slot></div>
+{%- endif %}
+{%- if at.drawer && page.total == 0 %}
+<p class="card-body text-secondary mb-0">No comments yet</p>
+{%- else +%}
 <ol class="list-group list-group-flush comments" id="comment-list">
 {%- for view in page.items %}
 {% include "fragments/comment.html" %}
@@ -15,7 +23,8 @@
 </ol>
 {%- let block = crate::templates::comments::block(project.name, wiid, page.total, at) %}
 {% call m::pagination(block) %}{% endcall %}
-{%- if project.can_write %}
+{%- endif %}
+{%- if !at.drawer && project.can_write %}
 <div class="card-body" id="comment-form-slot" data-form-slot></div>
 {%- endif %}
 </section>

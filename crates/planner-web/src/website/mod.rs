@@ -34,6 +34,7 @@
 //! | `/projects/{p}/workitems/{id}/edit` | GET | [`work_items`] |
 //! | `/projects/{p}/workitems/{id}/assign` | GET | [`work_items`] |
 //! | `/projects/{p}/workitems/{id}/panel` | GET | [`work_items`] |
+//! | `/projects/{p}/workitems/{id}/panel/{section}` | GET | [`work_items`] |
 //! | `/projects/{p}/workitems/{id}/close` | POST | [`work_items`] |
 //! | `/projects/{p}/workitems/{id}/reopen` | POST | [`work_items`] |
 //! | `/projects/{p}/workitems/{id}/tags/{tag_id}` | PUT, DELETE | [`work_items`] |

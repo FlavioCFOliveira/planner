@@ -10,6 +10,15 @@
 
  // Error display (architecture.md A18): field messages move next to their controls
  function errs() { return d.getElementById("errors"); }
+ // The error area of a request: that of the step of the form dialog that holds its source
+ // (FR-KBN-067), that of the open drawer that holds it, else #errors
+ function box(n) {
+  var p = n && n.closest && n.closest("[data-dialog-step]"), w = panel();
+  p = p && p.querySelector("[data-error-box]");
+  if (p) return p;
+  return (w && n && !closing && w.contains(n) && w.querySelector(":scope > [data-error-box]")) || errs();
+ }
+ function main(e) { return [].find.call((e.detail && e.detail.tasks) || [], function (i) { return i.type === "main"; }); }
  function formOf(s) { return s ? (s.tagName === "FORM" ? s : s.form || null) : null; }
  function scopeOf(e) { return e ? e.closest("[data-error-scope]") || e : null; }
  function val(c) { return c.type === "checkbox" || c.type === "radio" ? c.checked : c.value; }
@@ -45,9 +54,9 @@
   else c.after(m);
   marks.set(c, { m: m, v: val(c) });
  }
- function clear(f) {
-  var x = errs(), s = scopeOf(f);
-  if (x) x.replaceChildren();
+ function clear(f, src) {
+  var s = scopeOf(f);
+  [errs(), box(f || src)].forEach(function (x) { if (x) x.replaceChildren(); });
   if (s) [].forEach.call(s.querySelectorAll(".is-invalid"), unmark);
   if (f) [].forEach.call(f.elements, unmark);
  }
@@ -62,8 +71,11 @@
   return src && src.name === n && src.matches("input, select, textarea") ? src : null;
  }
  function place(f, src, back) {
-  var x = errs(), a = x && x.querySelector(".alert"), s = scopeOf(f || src), l, t;
+  var x = box(f || src), a = x && x.querySelector(".alert"), s, l, t;
   if (!x) return;
+  // The drawer closes: its controls go with it, so every entry stays in #errors
+  if (x === errs() && panel() && panel().contains(f || src)) f = src = back = null;
+  s = scopeOf(f || src);
   if (a && s) {
    l = a.querySelectorAll("li[data-field]");
    [].forEach.call(l, function (i) {
@@ -75,55 +87,127 @@
    if (l.length && !a.querySelector("li[data-field]")) a.remove();
   }
   last = { s: s, b: back || src };
-  t = x.firstElementChild || x.textContent.trim() ? x : s && s.querySelector(".is-invalid");
+  // Without a form the scope is the control itself, as with the selects of the drawer
+  t = x.firstElementChild || x.textContent.trim() ? x : s && (s.matches(".is-invalid") ? s : s.querySelector(".is-invalid"));
   go(t || x);
  }
+ // The value of a datetime-local control leaves out seconds that are zero, and the server asks for
+ // them (FR-WI-012)
+ d.addEventListener("htmx:config:request", function (e) {
+  var c = e.detail && e.detail.ctx, f = c && formOf(c.sourceElement);
+  if (!f || c.request.method === "GET") return;
+  [].forEach.call(f.elements, function (i) {
+   if (i.type === "datetime-local" && i.name && /T\d\d:\d\d$/.test(i.value)) c.request.body.set(i.name, i.value + ":00");
+  });
+ });
+ // A refusal of a form dialog goes to the error area of the dialog, which stays open with what
+ // was entered in it (FR-KBN-067), and one of the drawer to that of the drawer (FR-KBN-076)
+ d.addEventListener("htmx:before:swap", function (e) {
+  var c = e.detail && e.detail.ctx, x = c && box(c.sourceElement), k;
+  if (!x || x === errs() || !c.response || c.response.status < 400) return;
+  k = main(e);
+  if (k) k.target = x;
+ });
+ // An alert outside the dialog m would be covered by it: the dialog closes, then the alert x takes
+ // the focus
+ function uncover(m, x) {
+  if (!m || m.contains(x) || !m.classList.contains("show") || !(x.firstElementChild || x.textContent.trim())) return;
+  m.addEventListener("hidden.bs.modal", function () { go(x); }, { once: true });
+  hide(m);
+ }
+ // So does a request of a form dialog or of the drawer that got no answer: htmx then swaps nothing
+ d.addEventListener("htmx:error", function (e) {
+  var c = e.detail && e.detail.ctx, src = c && c.sourceElement, x = src && box(src), m, t;
+  if (!x || c.card || c.text !== undefined || (x === errs() && !sent.has(c))) return;
+  m = modalOf(src);
+  t = (m && m.querySelector("[data-no-answer]")) || (panel() && panel().querySelector(":scope > [data-no-answer]"));
+  if (!t) return;
+  t = t.content.cloneNode(true);
+  if (c.request.method === "GET") t.querySelector(".alert-description").textContent = "Check your connection and try again.";
+  x.replaceChildren(t);
+  if (c.quiet) return;
+  place(formOf(src), src, c.sourceEvent && c.sourceEvent.submitter);
+  uncover(m, x);
+ });
  d.addEventListener("htmx:after:swap", function (e) {
-  var c = e.detail && e.detail.ctx, t, src, m, x;
+  var c = e.detail && e.detail.ctx, t, src;
   if (!c || !c.response || c.response.status < 400) return;
   t = typeof c.target === "string" ? d.querySelector(c.target) : c.target;
-  if (!t || t !== errs()) return;
+  if (!t || t !== errs() || c.quiet) return;
   src = c.sourceElement;
   place(formOf(src), src, c.sourceEvent && c.sourceEvent.submitter);
   // FR-PLT-018: a field message stays in the open confirm dialog; an alert the dialog would
-  // cover closes it, then takes the focus
-  m = modalOf(src); x = errs();
-  if (m && m.classList.contains("show") && (x.firstElementChild || x.textContent.trim())) {
-   m.addEventListener("hidden.bs.modal", function () { go(errs()); }, { once: true });
-   hide(m);
-  }
+  // cover closes it, then takes the focus. A form dialog holds its own alert and stays
+  uncover(modalOf(src), box(src));
  });
  d.addEventListener("htmx:before:request", function (e) {
-  var c = e.detail && e.detail.ctx, m = c && c.request && c.request.method;
+  var c = e.detail && e.detail.ctx, m = c && c.request && c.request.method, k;
   if (!m || m.toUpperCase() === "GET") return;
-  clear(formOf(c.sourceElement));
+  rev++;
+  clear(formOf(c.sourceElement), c.sourceElement);
   // a write of the drawer can change the columns that hold its Work Item
-  if (act && panel().contains(c.sourceElement)) unsure(act.dataset.wiid);
+  k = sent.get(c);
+  if (k) live.add(c);
+  if (k && k.w) unsure(k.w);
+  lock(c);
  });
+ // The confirm control of a form or a dialog is disabled while its write runs, so a double click or
+ // Enter sends one request, and enabled again when the write is refused or gets no answer; it stays
+ // disabled while the page of an HX-Redirect loads. hx-disable would need a selector per form,
+ // since the button can sit outside its form (form="..."), which form.elements covers. The text of
+ // a form with a draft is read-only meanwhile: nothing is typed that the answer would replace
+ // (FR-KBN-078), and unlike a disabled field it keeps the focus and stays readable
+ var busy = new Map();
+ function lock(c) {
+  var s = c.sourceElement, l;
+  if (!modalOf(s) && !s.matches("form")) return;
+  l = s.matches("form") ? [].filter.call(s.elements, function (b) { return b.type === "submit" && !b.disabled; }) : [s];
+  busy.set(c, dkey(s) ? l.concat(texts(s).filter(function (i) { return !i.options && !i.readOnly; })) : l);
+  l.forEach(function (b) {
+   // Bootstrap closes the dialog later in this same click, and not for a disabled button
+   if (b.hasAttribute("data-bs-dismiss")) setTimeout(function () { b.disabled = busy.has(c); });
+   else b.disabled = true;
+  });
+  busy.get(c).slice(l.length).forEach(function (i) { i.readOnly = true; });
+ }
+ function unlock(c) {
+  (busy.get(c) || []).forEach(function (b) { if (b.readOnly) b.readOnly = false; else b.disabled = false; });
+  busy.delete(c);
+ }
+ d.addEventListener("htmx:finally:request", function (e) {
+  var c = e.detail && e.detail.ctx;
+  if (c && !c.keepIndicators) unlock(c);
+ });
+ // A page that the browser keeps to come back to does not keep the button disabled
+ window.addEventListener("pagehide", function () { Array.from(busy.keys()).forEach(unlock); });
  function edited(e) {
   var c = e.target, k = marks.get(c);
   if (k && val(c) !== k.v && c.validity.valid) unmark(c);
  }
  d.addEventListener("input", edited);
  d.addEventListener("change", edited);
- // Closing the alert: back to the first invalid control, else the sender, else #errors
+ // Closing the alert: back to the first invalid control, else the sender, else its error area
  d.addEventListener("close.bs.alert", function (e) {
-  var x = errs(), t = last && last.s && last.s.isConnected && last.s.querySelector(".is-invalid"),
+  var x = e.target.closest("#errors, [data-error-box]"), t = last && last.s && last.s.isConnected && last.s.querySelector(".is-invalid"),
    b = last && last.b;
-  if (!x || !x.contains(e.target)) return;
+  if (!x) return;
   if (t) return go(t);
   if (b && b.isConnected && !b.disabled) { b.focus(); if (d.activeElement === b) return; }
   x.focus();
  });
 
  // ---- Board page (architecture.md, Board page; FR-KBN-040…058). DOM contract:
- // board-dom-contract.md. div.board[data-project][data-board-id] (data-columns-url: owner);
- // section.board-column[data-column-id] (data-tag-id on tag columns) holding
+ // board-dom-contract.md. div.board[data-project][data-board-id];
+ // section.board-column[data-column-id] (data-tag-id on tag columns, data-place-url: owner) holding
  // header.board-column-header and ul.board-cards; a card is a direct child li[data-wiid] of
  // ul.board-cards (its inner .planner-card-body also carries data-wiid, the out-of-band target
  // of drawer edits, so every card query below is ":scope >" or CARD).
  var CARD = ".board-cards > [data-wiid]", FOCUS = "planner.board.focus", drag = null, dropAt = 0,
-  mem = {}, act = null;
+  mem = {}, act = null, closing = false;
+ // Writes of the drawer (FR-KBN-079). sent: the Work Item w of each, by its htmx context; live:
+ // those running; dirty: the Work Items changed since the board was last brought up to date; rev:
+ // counts the writes of the page; moving: the board's own requests that run
+ var sent = new WeakMap(), live = new Set(), dirty = new Set(), rev = 0, moving = 0;
  // Storage failures: localStorage may throw (SecurityError) or refuse a write
  // (QuotaExceededError); the state is then kept for the page only (FR-KBN-045, FR-KBN-046)
  function sget(k) {
@@ -137,18 +221,37 @@
    delete mem[k];
   } catch (x) { /* kept in mem */ }
  }
+ // The headers htmx sends: a refusal is then the error fragment, not a page, and a session that
+ // ended is answered with HX-Redirect to the address shown (web-api.md W7)
  function send(u, m, b) {
+  var h = hdr();
+  h["HX-Request"] = "true";
+  h["HX-Current-URL"] = location.href;
   clear(null);
-  return fetch(u, { method: m, body: b, headers: hdr(), credentials: "same-origin" });
- }
- // W7 Refusals; every entry stays in the alert (no form)
- function refused(r) {
-  return r.text().then(function (h) {
-   var x = errs();
-   if (x) { x.innerHTML = h; place(null, null, null); }
+  rev++;
+  moving++;
+  return fetch(u, { method: m, body: b, headers: h, credentials: "same-origin" }).finally(function () {
+   moving--;
+   setTimeout(refresh);
   });
  }
- // One drag at a time, card or column: {item, from, next, x: cancelled by Esc}
+ // A read for the script itself, answered as to htmx; good: neither refused nor sent to the login
+ function get(u) {
+  return fetch(u, { headers: { "HX-Request": "true", "HX-Current-URL": location.href }, credentials: "same-origin", cache: "no-store" });
+ }
+ function good(r) { return r.ok && !r.headers.get("HX-Redirect"); }
+ function parse(h) { return new DOMParser().parseFromString(h, "text/html"); }
+ // W7 Refusals; every entry stays in the alert (no form). b: the control that takes the focus when
+ // the alert is closed
+ function refused(r, b) {
+  var u = r.headers.get("HX-Redirect");
+  if (u) { location.href = u; return; }
+  return r.text().then(function (h) {
+   var x = errs();
+   if (x) { x.innerHTML = h; place(null, null, b); }
+  });
+ }
+ // One drag at a time, card, column or row of a board form: {item, from, next, x: cancelled by Esc}
  function dragStart(e) {
   drag = { item: e.item, from: e.from, next: e.item.nextElementSibling, x: false };
   d.body.classList.add("is-dragging");
@@ -158,6 +261,7 @@
   drag = null;
   dropAt = Date.now();
   d.body.classList.remove("is-dragging", "is-drag-cancelled");
+  setTimeout(refresh); // one may have waited for the end of the drag
   return x;
  }
  function moved() { return !(drag && drag.x); }
@@ -189,6 +293,49 @@
    return c.matches("[data-wiid]:not([data-unsure], .sortable-fallback)") && !(drag && drag.item === c);
   }).length;
  }
+ // Tags of a card (FR-KBN-040; architecture.md, Board page, Card tags): a card in a tag column
+ // hides the tag of that column. A column load and the out-of-band body of a drawer write come
+ // with every tag shown, and are completed here before their swap
+ function tagOf(n) {
+  var c = n && n.closest(".board-column");
+  return (c && c.dataset.tagId) || "";
+ }
+ // The list a card belongs to: the one it came from while it is held in a drag
+ function home(c) { return drag && drag.item === c ? drag.from : c; }
+ function showTags(r, own) {
+  r.querySelectorAll(".board-card-tags").forEach(function (g) {
+   var any = false;
+   g.querySelectorAll("[data-card-tag]").forEach(function (a) {
+    a.hidden = a.dataset.cardTag === own;
+    if (!a.hidden) any = true;
+   });
+   g.hidden = !any;
+  });
+ }
+ // The Work Item w moved from the list f to the list t: every card of it on the board loses the
+ // tag of f and gains the tag of t (FR-KBN-008 to FR-KBN-012), a copy of the link the server
+ // rendered in t's column, at its place in the order of the tag ids
+ function retag(w, f, t) {
+  var x = tagOf(f), y = tagOf(t), p = y && t.closest(".board-column").querySelector(":scope > template[data-tag-link]");
+  d.querySelectorAll(CARD + '[data-wiid="' + CSS.escape(w) + '"]').forEach(function (c) {
+   var g = c.querySelector(".board-card-tags"), l;
+   if (!g) return;
+   l = [].slice.call(g.querySelectorAll("[data-card-tag]")).filter(function (a) {
+    if (a.dataset.cardTag !== x) return true;
+    a.remove();
+    return false;
+   });
+   if (p && !l.some(function (a) { return a.dataset.cardTag === y; }))
+    g.insertBefore(p.content.cloneNode(true), l.find(function (a) { return Number(a.dataset.cardTag) > Number(y); }) || null);
+   showTags(c, tagOf(home(c)));
+  });
+ }
+ d.addEventListener("htmx:before:swap", function (e) {
+  (e.detail && e.detail.tasks || []).forEach(function (k) {
+   var c = k.type === "oob" && k.target.closest ? k.target.closest(CARD) : null;
+   if (c) showTags(k.fragment, tagOf(home(c)));
+  });
+ });
  // Leaves out of the loaded fragment r the cards that the list l already holds, which the server
  // thereby confirms. A load that neither adds nor confirms a card marks its new pager item
  // data-static: that one keeps the offset the server gave, so a column always advances
@@ -217,11 +364,15 @@
  d.addEventListener("htmx:before:swap", function (e) {
   var c = e.detail && e.detail.ctx, p = pagerOf(c && c.sourceElement), k;
   if (!p || !c.response || c.response.status >= 400) return;
-  k = [].find.call(e.detail.tasks || [], function (i) { return i.type === "main"; });
-  if (k) merge(p.parentElement, k.fragment);
+  k = main(e);
+  if (!k) return;
+  merge(p.parentElement, k.fragment);
+  showTags(k.fragment, tagOf(p));
  });
  function end(e) {
   var s = drag, f = e.from, t = e.to, b = new URLSearchParams(), u, m = "POST", w, l, i, had;
+  // Not moved: the card is back in f, with the tags of f if a drawer write changed it meanwhile
+  function undo() { back(s); showTags(s.item, tagOf(s.item)); }
   if (dragDone() || !s) return; // FR-KBN-051: a drag cancelled by Esc sends nothing
   if (f === t) {
    if (e.oldIndex === e.newIndex) return;
@@ -254,41 +405,28 @@
     });
     count(f, -1);
     if (!had) count(t, 1);
+    retag(w, f, t);
     return;
    }
-   back(s);
-   return refused(r);
-  }, function () { back(s); });
+   undo();
+   return refused(r, s.item);
+  }, undo);
  }
- // Column reorder (FR-KBN-047): the owner's PATCH of the tag ids in their new DOM order
+ // Column drag (FR-KBN-047, FR-KBN-070): the owner's PUT of the place of the dragged column alone,
+ // immediately before the tag column on its right, else after the one on its left
  function colEnd(e) {
-  var s = drag, b = e.to, f = new URLSearchParams(), ids;
+  var s = drag, c = e.item, n = c.nextElementSibling, p = c.previousElementSibling, f = new URLSearchParams();
   if (dragDone() || !s || e.oldIndex === e.newIndex) return;
-  ids = [].map.call(b.querySelectorAll(":scope > .board-column[data-tag-id]"), function (c) { return c.dataset.tagId; });
-  ids.forEach(function (i) { f.append("tag", i); });
-  f.append("context", "board");
-  send(b.dataset.columnsUrl, "PATCH", f).then(function (r) {
-   if (r.status === 204) return tags(ids);
+  if (n && n.matches("[data-place-url]")) { f.append("anchor", n.dataset.columnId); f.append("place", "before"); }
+  else if (p && p.matches("[data-place-url]")) { f.append("anchor", p.dataset.columnId); f.append("place", "after"); }
+  else return back(s);
+  send(c.dataset.placeUrl, "PUT", f).then(function (r) {
+   if (r.status === 204) return;
    back(s);
-   return refused(r);
+   return refused(r, c.querySelector('.board-column-header [data-bs-toggle="dropdown"]'));
   }, function () { back(s); });
  }
- // The hidden tag fields of the forms that send the board's columns (Remove list, Create list)
- // follow the new order; data-exclude-tag leaves out the column the form removes
- function tags(ids) {
-  d.querySelectorAll("[data-board-tags]").forEach(function (c) {
-   var x = c.dataset.excludeTag;
-   c.querySelectorAll('input[name="tag"]').forEach(function (i) { i.remove(); });
-   ids.forEach(function (id) {
-    var i;
-    if (id === x) return;
-    i = d.createElement("input");
-    i.type = "hidden"; i.name = "tag"; i.value = id;
-    c.appendChild(i);
-   });
-  });
- }
- // data-move-url only when can_move (LA29); data-columns-url only for the owner (FR-KBN-047)
+ // data-move-url only when can_move (LA29); data-place-url only for the owner (FR-KBN-047)
  function bind(r) {
   var l, b;
   if (!r.querySelectorAll || !window.Sortable) return;
@@ -300,24 +438,58 @@
     fallbackTolerance: 3, delay: 100, delayOnTouchOnly: true, animation: 200, ghostClass: "is-ghost",
     onStart: dragStart, onMove: moved, onEnd: end });
   });
-  b = r.matches && r.matches(".board[data-columns-url]") ? r : r.querySelector(".board[data-columns-url]");
-  if (b && !Sortable.get(b)) Sortable.create(b, { draggable: ".board-column[data-tag-id]",
+  b = r.matches && r.matches(".board") ? r : r.querySelector(".board");
+  if (b && b.querySelector(":scope > [data-place-url]") && !Sortable.get(b)) Sortable.create(b, { draggable: ".board-column[data-place-url]",
    handle: ".board-column-header", filter: "button, a, input", preventOnFilter: false,
    forceFallback: true, delay: 100, delayOnTouchOnly: true, animation: 200, ghostClass: "is-ghost",
    onStart: dragStart,
    // open and closed never move, and nothing is placed before open or after closed
    onMove: function (e) {
-    return moved() && (!e.related || e.related === e.to || e.related.matches(".board-column[data-tag-id]"));
+    return moved() && (!e.related || e.related === e.to || e.related.matches(".board-column[data-place-url]"));
    },
    onEnd: colEnd });
+  // The column list of a board form: it changes the order of the fields and sends nothing. The
+  // whole row is the handle, but for Remove; Sortable scrolls the dialog near its edges
+  r.querySelectorAll("[data-tag-cols]").forEach(function (l) {
+   if (!Sortable.get(l)) Sortable.create(l, { draggable: "li", filter: '[data-col="del"]',
+    preventOnFilter: false, forceFallback: true, fallbackTolerance: 3, delay: 100,
+    delayOnTouchOnly: true, animation: 200, ghostClass: "is-ghost",
+    onStart: rowStart, onMove: moved, onEnd: rowEnd });
+  });
  }
+ // The drag image is a copy of the row inside the list: its field is not one of the form
+ function rowStart(e) {
+  var i = e.from.querySelector(":scope > .sortable-fallback input");
+  if (i) i.disabled = true;
+  dragStart(e);
+ }
+ // A row that moves loses the focus, and without it in the dialog Esc would not close it
+ function rowEnd(e) {
+  dragDone();
+  e.item.querySelector("[data-col-handle]").focus({ preventScroll: true });
+ }
+ // The same order with the keyboard: Up and Down on the handle of a row, its new place announced
+ d.addEventListener("keydown", function (e) {
+  var h = e.target.closest && e.target.closest("[data-col-handle]"), up = e.key === "ArrowUp", i, l, n;
+  if (!h || (!up && e.key !== "ArrowDown") || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  e.preventDefault();
+  i = h.closest("li"); l = i.parentElement; n = up ? i.previousElementSibling : i.nextElementSibling;
+  if (drag || !n) return;
+  if (up) n.before(i); else n.after(i);
+  h.focus({ preventScroll: true });
+  i.scrollIntoView({ block: "nearest" });
+  h.form.querySelector("[data-col-status]").textContent =
+   i.dataset.tagName + ", position " + ([].indexOf.call(l.children, i) + 1) + " of " + l.children.length;
+ });
  // Esc during a drag (FR-KBN-051): forceFallback drags with pointer events, so keydown reaches
  // the page; the element goes back, the drag image hides, onMove refuses every place until the
- // drag ends, and onEnd sends nothing
+ // drag ends, and onEnd sends nothing. Taken on its way down, so that neither the drawer nor the
+ // dialog that holds the list closes, also when Esc is pressed again before the button is released
  d.addEventListener("keydown", function (e) {
-  if (e.key !== "Escape" || !drag || drag.x) return;
+  if (e.key !== "Escape" || !drag) return;
   e.preventDefault();
   e.stopPropagation();
+  if (drag.x) return;
   drag.x = true;
   back(drag);
   d.body.classList.add("is-drag-cancelled");
@@ -331,8 +503,49 @@
  }
  // The board fills the window below its top: --board-top is its distance from the page top
  function fit() {
-  var b = d.querySelector(".board");
-  if (b) b.style.setProperty("--board-top", Math.max(0, Math.round(b.getBoundingClientRect().top + window.scrollY)) + "px");
+  var b = d.querySelector(".board"), v;
+  if (!b) return;
+  v = Math.max(0, Math.round(b.getBoundingClientRect().top + window.scrollY)) + "px";
+  if (b.style.getPropertyValue("--board-top") !== v) b.style.setProperty("--board-top", v);
+ }
+ // That distance follows every element above the board: an alert that opens or closes, the filter
+ // bar that wraps, the navigation that focus mode hides. Only the elements before the board and
+ // before its ancestors are observed: their size does not depend on the board's, so no loop
+ function watchTop(b) {
+  var o = new ResizeObserver(fit), n, p;
+  for (n = b; n && n !== d.body; n = n.parentElement)
+   for (p = n.previousElementSibling; p; p = p.previousElementSibling) o.observe(p);
+ }
+ // The horizontal place of the board across the reload that follows a change of its columns, in
+ // sessionStorage, read once: planner.board.<project>.<board id>.scroll = the offset, or "end"
+ // for the last tag column, which Create list has just added. The focus, lost with the page,
+ // goes to Configure, or to the menu of the new column; an offset followed by a Work Item (a board
+ // refresh, FR-KBN-079) gives it to the card of that Work Item
+ function rkey(b) {
+  return b && b.dataset.project && b.dataset.boardId ?
+   "planner.board." + b.dataset.project + "." + b.dataset.boardId + ".scroll" : null;
+ }
+ d.addEventListener("htmx:after:request", function (e) {
+  var c = e.detail && e.detail.ctx, s = c && c.sourceElement, w = s && s.dataset && s.dataset.boardReload,
+   b = d.querySelector(".board"), k = rkey(b);
+  if (!w || !k || !c.hx || !c.hx.redirect) return;
+  try { sessionStorage.setItem(k, w === "end" ? w : String(Math.round(b.scrollLeft))); } catch (x) { /* the board starts at its first column */ }
+ });
+ function rescroll(b) {
+  var k = rkey(b), v = null, l, x, t, w;
+  if (!k) return;
+  try { v = sessionStorage.getItem(k); sessionStorage.removeItem(k); } catch (y) { /* as above */ }
+  if (v === null) return;
+  w = v.split(" ")[1];
+  v = v.split(" ")[0];
+  l = v === "end" ? [].slice.call(b.querySelectorAll(":scope > [data-tag-id]")).pop() : null;
+  if (l) {
+   x = l.getBoundingClientRect().right - b.getBoundingClientRect().right;
+   if (x > 0) b.scrollLeft += Math.ceil(x);
+  } else if (Number(v) > 0) b.scrollLeft = Number(v);
+  if (w) { sit(seat({ w: w, col: "", i: 0 })); return; }
+  t = l ? l.querySelector('.board-column-header [data-bs-toggle="dropdown"]') : d.querySelector("[data-board-configure]");
+  if (t) t.focus({ preventScroll: true });
  }
  // Collapse (FR-KBN-045): planner.board.<project>.<board id>.<column id>.collapsed = "1"
  function ckey(c) {
@@ -355,6 +568,7 @@
   fit();
  }
  function boardInit() {
+  var b = d.querySelector(".board");
   d.querySelectorAll(".board > .board-column[data-column-id]").forEach(function (c) {
    var k = ckey(c);
    if (k && sget(k) === "1") collapse(c, true);
@@ -362,9 +576,17 @@
   if (d.querySelector("[data-board-focus]")) focusMode(sget(FOCUS) === "1");
   d.querySelectorAll("[data-filter-bar]").forEach(fs);
   fit();
+  if (b) { watchTop(b); rescroll(b); }
  }
  window.addEventListener("resize", fit);
- d.addEventListener("htmx:after:settle", fit);
+ // FR-KBN-037: the colour of the column follows the header that a WIP limit change swaps in
+ d.addEventListener("htmx:after:swap", function (e) {
+  var c = e.detail && e.detail.ctx, s = c && c.sourceElement, l = s && s.closest && s.closest(".board-column");
+  if (!l || !c.response || c.response.status >= 400) return;
+  l.classList.toggle("is-wip-exceeded", !!l.querySelector("[data-column-count].text-danger"));
+  // The form stays in its dialog: the value just saved is the one its Cancel gives back
+  if (s.matches("form")) l.querySelectorAll('[name="wip_limit"]').forEach(function (i) { i.defaultValue = i.value; });
+ });
 
  // Move to start / Move to end (FR-KBN-043): on 204 the card goes to the top of the loaded list,
  // after its last loaded card when the column has no next page, else out of the loaded cards
@@ -377,7 +599,7 @@
   f.append("place", p);
   send(l.dataset.orderUrl, "PUT", f).then(function (r) {
    var a;
-   if (r.status !== 204) return refused(r);
+   if (r.status !== 204) return refused(r, c);
    if (p === "start") l.insertBefore(c, l.querySelector(":scope > [data-wiid]"));
    else if (l.querySelector(":scope > .pager")) c.remove();
    else { a = l.querySelectorAll(":scope > [data-wiid]"); if (a[a.length - 1] !== c) a[a.length - 1].after(c); }
@@ -400,47 +622,159 @@
   } else moveTo(b);
  });
 
- // Drawer (FR-KBN-044): #wi-panel, Bootstrap offcanvas without backdrop or focus trap; the card's
- // data-panel-url is loaded into [data-panel-body]
+ // Drawer (FR-KBN-044, FR-KBN-073 to FR-KBN-082): #wi-panel, Bootstrap offcanvas without backdrop
+ // or focus trap; the card's data-panel-url is loaded into [data-panel-body], and the address of
+ // one section is that one followed by its name. act is the card shown, until the end of the
+ // closing transition; the card shown, chosen again, closes the drawer, and one chosen while it
+ // closes opens it again. at: the place of act, for the focus once the card is gone. held: what
+ // had the focus when the drawer began to close
+ var at = null, held = null, narrow = window.matchMedia("(max-width: 575.98px)");
  function panel() { return d.getElementById("wi-panel"); }
- function openPanel(c) {
-  var p = panel(), O = window.tabler && window.tabler.Offcanvas, u = c.dataset.panelUrl, b, t, h;
-  if (!p || !O || !u || !window.htmx) return;
-  b = p.querySelector("[data-panel-body]"); t = p.querySelector("[data-panel-title]");
-  h = c.querySelector("[data-card-title]");
+ function drawer() { var O = window.tabler && window.tabler.Offcanvas; return O && panel() ? O.getOrCreateInstance(panel()) : null; }
+ function dialogOpen() { return !!d.querySelector(".modal:not([aria-hidden])"); }
+ function cardsOf(w) { return [].slice.call(d.querySelectorAll(CARD + '[data-wiid="' + CSS.escape(w) + '"]')); }
+ function inStrip(c) { return !!c.closest(".board-column.is-collapsed"); }
+ function where(c) {
+  var l = c.closest(".board-column");
+  return { w: c.dataset.wiid, col: l.dataset.columnId, i: [].indexOf.call(l.querySelectorAll(CARD), c) };
+ }
+ // Where the focus goes for the place o of a card (FR-KBN-082): a card of the Work Item, first in
+ // the same column; else the card at that place of the column; else the board
+ function seat(o) {
+  var b = d.querySelector(".board"), l = cardsOf(o.w).filter(function (c) { return !inStrip(c); }), c, k;
+  c = l.find(function (x) { return where(x).col === o.col; }) || l[0];
+  if (c) return c;
+  k = b.querySelector(':scope > [data-column-id="' + CSS.escape(o.col) + '"]');
+  l = k ? shownCards(k) : [];
+  if (l.length) return l[Math.min(o.i, l.length - 1)];
+  b.tabIndex = -1;
+  return b;
+ }
+ function sit(t) { t.focus({ preventScroll: true }); t.scrollIntoView({ block: "nearest", inline: "nearest" }); }
+ // Below 576 px the drawer covers the page, which then takes no focus. A dialog of the page itself,
+ // open while the window becomes narrow, stays usable
+ function wall() {
+  var p = panel(), on = !!act && narrow.matches && !d.querySelector(".page .modal:not([aria-hidden])");
+  if (on && !p.contains(d.activeElement) && !dialogOpen()) p.focus({ preventScroll: true });
+  d.querySelectorAll(".page, .skip-link").forEach(function (n) { n.inert = on; });
+ }
+ narrow.addEventListener("change", function () { if (act) wall(); });
+ function togglePanel(c) {
+  var p = panel(), o = drawer();
+  if (!o || !c.dataset.panelUrl || !window.htmx) return;
+  if (c === act && !closing) { o.hide(); return; }
+  if (ask(function () { togglePanel(c); })) return;
+  closing = false;
   if (act) act.classList.remove("is-active");
   act = c;
+  at = where(c);
   c.classList.add("is-active");
-  if (t) t.textContent = "#" + c.dataset.wiid + (h ? " " + h.textContent.trim() : "");
-  b.replaceChildren();
-  htmx.ajax("GET", u, { target: b, swap: "innerHTML" });
-  O.getOrCreateInstance(p).show();
+  loadPanel(c);
+  o.show();
+  p.removeAttribute("aria-modal"); // set by show(), but the drawer is not modal
+  p.focus({ preventScroll: true });
+  wall();
  }
- // A click on the card outside its links, buttons, forms and menus opens the drawer
+ function loadPanel(c) {
+  var p = panel(), t = c.querySelector("[data-card-title]"), h = d.createElement("h2"), s = d.createElement("div"),
+   l = p.querySelector("template[data-panel-loading]"), b = p.querySelector("[data-panel-body]");
+  p.setAttribute("aria-label", "#" + c.dataset.wiid + (t ? " " + t.textContent.trim() : ""));
+  h.className = "offcanvas-title";
+  h.textContent = "#" + c.dataset.wiid;
+  p.querySelector("[data-panel-head]").replaceChildren(h);
+  p.querySelector(":scope > [data-error-box]").replaceChildren();
+  if (l) s.appendChild(l.content.cloneNode(true));
+  asked.clear();
+  // Each request replaces its own element: htmx neither queues it behind the previous one nor swaps
+  // its response once another card or the closing has removed that element
+  b.replaceChildren(s);
+  b.scrollTop = 0;
+  htmx.ajax("GET", c.dataset.panelUrl, { source: s, target: s, swap: "outerHTML", card: c });
+ }
+ // FR-KBN-081: the load failed. h: the answer, if any, whose message is shown
+ function failed(s, h) {
+  var t = panel().querySelector("template[data-panel-failed]"), n, m;
+  if (!t || !s.isConnected) return;
+  n = t.content.cloneNode(true);
+  if (h !== undefined) {
+   m = parse(h).querySelector(".alert-description > p");
+   n.querySelector("[data-panel-failed-text]").textContent = m ? m.textContent : "The server could not show it. Try again.";
+  }
+  s.replaceChildren(n);
+ }
+ d.addEventListener("htmx:before:swap", function (e) {
+  var c = e.detail && e.detail.ctx;
+  if (!c || !c.card || !c.response || c.response.status < 400) return;
+  e.preventDefault();
+  failed(c.sourceElement, c.text);
+  if (c.response.status === 404) vanished(c.card.dataset.wiid);
+ });
+ d.addEventListener("htmx:error", function (e) {
+  var c = e.detail && e.detail.ctx;
+  if (c && c.card && c.text === undefined) failed(c.sourceElement);
+ });
+ // The comments of the drawer could not be loaded: their "Try again" shows
+ function comments(on) {
+  var x = panel().querySelector("#comments[hx-get]"), b = x && x.querySelector("[data-comments-retry]");
+  if (!b) return;
+  b.hidden = !on;
+  b.previousSibling.textContent = on ? "The comments could not be loaded. " : "Loading comments… ";
+ }
+ d.addEventListener("click", function (e) {
+  var b = e.target.closest ? e.target.closest("[data-panel-retry], [data-comments-retry]") : null, x;
+  if (!b || !act) return;
+  if (b.hasAttribute("data-panel-retry")) {
+   loadPanel(act);
+   panel().focus({ preventScroll: true });
+   return;
+  }
+  x = b.closest("#comments");
+  comments(false);
+  x.tabIndex = -1;
+  x.focus({ preventScroll: true });
+  htmx.ajax("GET", x.getAttribute("hx-get"), { source: x, target: x, swap: "outerHTML", again: true });
+ });
+ // A click on the card outside its links, buttons, forms and menus opens or closes the drawer
  d.addEventListener("click", function (e) {
   var c = e.target.closest ? e.target.closest(CARD) : null, x;
   if (!c || Date.now() - dropAt < 250) return;
   x = e.target.closest("a, button, input, select, textarea, label, summary, form, .dropdown-menu, [data-no-panel]");
   if (x && c.contains(x)) return;
-  openPanel(c);
+  togglePanel(c);
  });
  d.addEventListener("shown.bs.offcanvas", function (e) {
-  if (e.target === panel()) d.body.classList.add("wi-panel-open");
+  if (e.target !== panel()) return;
+  d.body.classList.add("wi-panel-open");
+  // The end of a hide that show() interrupted takes the role away
+  e.target.setAttribute("role", "dialog");
+  e.target.removeAttribute("aria-modal");
  });
  d.addEventListener("hidden.bs.offcanvas", function (e) {
-  var p = panel(), a = d.activeElement, c = act, b;
-  if (e.target !== p) return;
+  var p = panel(), a = d.activeElement, c = act;
+  // Bootstrap fires it at the end of the transition even when the drawer was opened again meanwhile
+  if (e.target !== p || !closing) return;
   d.body.classList.remove("wi-panel-open");
   act = null;
+  wall();
   if (c) c.classList.remove("is-active");
-  if (c && c.isConnected && (!a || a === d.body || p.contains(a))) c.focus({ preventScroll: true });
-  b = p.querySelector("[data-panel-body]");
-  if (b) b.replaceChildren();
+  // Not when the user moved the focus while the drawer was closing
+  if (c && (!a || a === d.body || a === held || p.contains(a))) {
+   if (c.isConnected && !inStrip(c)) c.focus({ preventScroll: true });
+   else sit(seat(c.isConnected ? where(c) : at));
+  }
+  held = null;
+  p.querySelector("[data-panel-body]").replaceChildren();
+  p.querySelector("[data-panel-head]").replaceChildren();
+  p.querySelector(":scope > [data-error-box]").replaceChildren();
+  refresh();
  });
  // The drawer stays while a dialog is shown (without aria-hidden, until the end of its fade): the
  // Escape or the swipe that reaches the drawer from the dialog belongs to the dialog
  d.addEventListener("hide.bs.offcanvas", function (e) {
-  if (e.target === panel() && d.querySelector(".modal:not([aria-hidden])")) e.preventDefault();
+  if (e.target !== panel()) return;
+  if (dialogOpen() || ask(function () { drawer().hide(); })) { e.preventDefault(); return; }
+  closing = true;
+  held = d.activeElement;
  });
  // Bootstrap's own Escape handler listens on the drawer only: Esc anywhere closes it, unless a
  // drag is in progress, a dialog is open (above) or another handler (a dropdown, the filter bar)
@@ -451,13 +785,486 @@
   i = O && O.getInstance(p);
   if (i) i.hide();
  });
+ // FR-KBN-082: Shift+Tab from the start of the drawer goes to the card shown; the drawer stays open
+ d.addEventListener("keydown", function (e) {
+  var p = panel(), f;
+  if (e.key !== "Tab" || !e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || !act || closing || narrow.matches || !p.contains(e.target)) return;
+  f = [].find.call(p.querySelectorAll("a[href], button, input, select, textarea, summary, [tabindex]"), function (n) {
+   return !n.disabled && n.tabIndex >= 0 && n.getClientRects().length && !n.closest(".modal");
+  });
+  if (e.target !== p && e.target !== f) return;
+  e.preventDefault();
+  sit(act.isConnected && !inStrip(act) ? act : seat(act.isConnected ? where(act) : at));
+ });
+
+ // Requests of the drawer. Marks on the htmx context: card, a load of the drawer; quiet, a request
+ // the user did not ask for, which leaves the focus alone; tag, on: the checkbox of a tag and its
+ // new state. newest: the last request of each control saved on its choice (FR-KBN-076)
+ var auto = new WeakSet(), newest = new WeakMap();
+ // The Work Item whose cards a write to the address u can change, else null
+ function itemOf(u) {
+  var m = /^(.*\/workitems\/(\d+))(?:\/(?!comments)|\?|$)/.exec(u);
+  return m ? { w: m[2], u: m[1] + "/panel" } : { w: null };
+ }
+ d.addEventListener("htmx:config:request", function (e) {
+  var c = e.detail && e.detail.ctx, s = c && c.sourceElement, p = panel(), b, n, k;
+  if (!s || !p || !p.contains(s)) return;
+  b = c.request.body;
+  if (auto.delete(s)) c.quiet = true;
+  if (c.request.method === "GET") {
+   if (s.id !== "comments") return;
+   c.quiet = true;
+   n = draftPage();
+   if (n > 1) b.set("page", String(n));
+   return;
+  }
+  k = itemOf(c.request.action);
+  sent.set(c, k);
+  // The text sent, by field, and the key of its draft
+  if (dkey(s)) { k.f = dkey(s); k.t = {}; texts(s).forEach(function (i) { k.t[i.name] = norm(i.value); }); }
+  // FR-KBN-077: only the fields changed are sent, so a save does not undo another user's change
+  if (s.matches("form[data-changed-only]")) texts(s).forEach(function (i) {
+   if (norm(i.value) === stored(i)) { b.delete(i.name); if (k.t) delete k.t[i.name]; }
+  });
+  if (c.tag || s.matches("[data-autosave]")) newest.set(c.tag || s, c);
+ });
+ d.addEventListener("htmx:after:request", function (e) {
+  var c = e.detail && e.detail.ctx, k = c && sent.get(c), s, ok;
+  if (!k || (c.hx && c.hx.redirect)) return;
+  s = c.sourceElement;
+  ok = c.response.status < 400;
+  if (ok) {
+   if (k.w) dirty.add(k.w);
+   if (k.f) settle(c, k);
+   if (s.matches("[data-panel-delete]")) deleted(k.w, s);
+   // The section has gone (the drawer closed, or shows another card): htmx would drop the whole
+   // response, and with it the bodies of the cards
+   if (c.target && c.target.nodeType && !c.target.isConnected) { c.target = panel(); c.swap = "none"; }
+  } else if (c.response.status === 404 && k.w) {
+   get(k.u).then(function (r) { if (r.status === 404) vanished(k.w); }, function () { /* the next load of the drawer tells */ });
+  }
+  chosen(c, ok);
+ });
+ // No answer: the server may have saved the change, so the board is read again on closing
+ d.addEventListener("htmx:error", function (e) {
+  var c = e.detail && e.detail.ctx, k = c && sent.get(c);
+  if (c && c.quiet && c.text === undefined && c.sourceElement.id === "comments") comments(true);
+  if (!k || c.text !== undefined) return;
+  if (k.w) dirty.add(k.w);
+  chosen(c, false);
+ });
+ d.addEventListener("htmx:finally:request", function (e) {
+  // htmx sends the next request of a queue right after this event
+  if (e.detail && live.delete(e.detail.ctx)) setTimeout(refresh);
+ });
+ // FR-KBN-076: the outcome of a choice. A later choice of the same control has the last word; a
+ // choice refused gives way to the last value known to be stored, then to the one read again
+ function chosen(c, ok) {
+  var s = c.tag || c.sourceElement;
+  if (!s.isConnected || !(c.tag || s.matches("[data-autosave]"))) return;
+  if (ok && !c.tag) s.dataset.saved = c.request.body.get(s.name) || "";
+  if (newest.get(s) !== c) return;
+  newest.delete(s);
+  if (!c.tag) s.value = s.dataset.saved;
+  else if (!ok) s.checked = !c.on;
+  if (!ok) reread(c.tag ? "tags" : s.name);
+ }
+ function reread(n) {
+  var r = d.getElementById("wi-panel-" + n), q = "[data-autosave], [data-tags-toggle]";
+  if (!r || !act || closing) return;
+  get(act.dataset.panelUrl + "/" + n).then(function (a) { return good(a) ? a.text() : null; }).then(function (h) {
+   var x = h && parse(h).getElementById(r.id), o = r.querySelector(q), z = x && x.querySelector(q);
+   if (!x || !r.isConnected) return;
+   if (!o || !z) { r.replaceWith(x); htmx.process(x); return; } // the user may no longer write
+   if (n === "tags") {
+    r.querySelector("#wi-panel-tags-shown").replaceChildren.apply(r.querySelector("#wi-panel-tags-shown"),
+     [].slice.call(x.querySelector("#wi-panel-tags-shown").childNodes));
+    r.querySelectorAll("[data-tag-url]").forEach(function (i) {
+     var y = x.querySelector('[data-tag-url][value="' + CSS.escape(i.value) + '"]');
+     if (!newest.has(i)) i.checked = !!y && y.checked;
+    });
+   } else if (!newest.has(o)) {
+    o.replaceChildren.apply(o, [].slice.call(z.children));
+    o.dataset.saved = z.dataset.saved;
+    o.value = z.dataset.saved;
+   }
+  }).catch(function () { /* the last value known stays */ });
+ }
+ // The list of tags: one request per tag chosen or cleared, in the order of the choices (the
+ // section carries hx-sync)
+ d.addEventListener("change", function (e) {
+  var i = e.target, r = i.matches && i.matches("[data-tag-url]") ? i.closest("[data-panel-section]") : null;
+  if (!r) return;
+  htmx.ajax(i.checked ? "PUT" : "DELETE", i.dataset.tagUrl, { source: r, target: r.querySelector("#wi-panel-tags-shown"),
+   swap: "innerHTML", values: { drawer: "1" }, tag: i, on: i.checked });
+ });
+ function tagSearch(l) {
+  var q = l.querySelector("[data-tags-search]").value.trim().toLowerCase(), any = false, z = l.querySelector("[data-tags-empty]");
+  l.querySelectorAll("[data-tag-name]").forEach(function (t) {
+   t.hidden = t.dataset.tagName.toLowerCase().indexOf(q) < 0;
+   if (!t.hidden) any = true;
+  });
+  if (z) z.hidden = any;
+ }
+ function tagList(l, on) {
+  var b = panel().querySelector("[data-tags-toggle]"), i = l.querySelector("[data-tags-search]"), a = l.contains(d.activeElement);
+  l.hidden = !on;
+  b.setAttribute("aria-expanded", on ? "true" : "false");
+  if (on) i.focus();
+  else {
+   i.value = "";
+   tagSearch(l);
+   if (a) b.focus();
+  }
+ }
+ d.addEventListener("click", function (e) {
+  var b = e.target.closest ? e.target.closest("[data-tags-toggle]") : null, l = b && d.getElementById(b.getAttribute("aria-controls"));
+  if (l) tagList(l, l.hidden);
+ });
+ d.addEventListener("input", function (e) {
+  if (e.target.matches && e.target.matches("[data-tags-search]")) tagSearch(e.target.closest(".wi-panel-tags-list"));
+ });
+ // Esc closes the list first, wherever the focus is; taken on its way down, before Bootstrap's
+ // handler on the drawer. A dialog or a menu that is open comes before the list
+ d.addEventListener("keydown", function (e) {
+  var l = e.key === "Escape" && !e.isComposing && !drag && act && !closing && panel().querySelector(".wi-panel-tags-list:not([hidden])");
+  if (!l || dialogOpen() || d.querySelector(".dropdown-menu.show")) return;
+  e.preventDefault();
+  e.stopPropagation();
+  tagList(l, false);
+ }, true);
+
+ // After a swap in the drawer: its name follows the title, the forms that arrive get their draft,
+ // and a form the user opened gets the focus on its first field (FR-KBN-082)
+ d.addEventListener("htmx:after:swap", function (e) {
+  var c = e.detail && e.detail.ctx, p = panel(), x, r, t;
+  if (!act || closing || !c || !c.response) return;
+  if (c.response.status >= 400) {
+   if (c.quiet && c.sourceElement.id === "comments") comments(true);
+   return;
+  }
+  t = p.querySelector("#wi-panel-name");
+  if (t) p.setAttribute("aria-label", "#" + act.dataset.wiid + " " + t.textContent.trim());
+  p.querySelectorAll("form[data-draft]").forEach(function (f) { if (!filled.has(f)) fill(f); });
+  if (c.card) reopen(p.querySelector('#wi-panel-main [hx-get*="/panel/main?"]'), "main");
+  x = p.querySelector("#comments:not([hx-get])");
+  if (x && !filled.has(x)) { filled.add(x); openComments(x); }
+  if (c.again && x) { x.tabIndex = -1; x.focus({ preventScroll: true }); }
+  if (c.quiet || c.card || c.request.method !== "GET") return;
+  r = c.target && c.target.isConnected ? c.target : c.sourceElement;
+  t = r && p.contains(r) && r.querySelector("[data-edit-focus]");
+  if (t) t.focus();
+ });
+
+ // Drafts (FR-KBN-078; architecture.md, Drafts): planner.draft.<user>.<project>.<wiid>.<form> in
+ // localStorage = {"<field>": [value, stored text when the edit began]}, with page for a comment
+ // being edited. lost: the drafts the browser refused to store, {j: JSON, c: the control}, kept
+ // for the page. mute: the user signed out, here or in another tab. filled: the forms and comments
+ // sections already seen; asked: the comments looked for since the drawer loaded
+ var lost = new Map(), mute = false, filled = new WeakSet(), asked = new Set(), SIGNOUT = "planner.signout";
+ function mine() { return "planner.draft." + (d.body.dataset.user || "") + "."; }
+ function dkey(f) { return f && f.dataset && f.dataset.draft && d.body.dataset.user ? mine() + f.dataset.draft : null; }
+ function prefix(w) { return mine() + d.querySelector(".board").dataset.project + "." + w + "."; }
+ function dkeys(p) {
+  var l = Array.from(lost.keys()), i;
+  try { for (i = 0; i < localStorage.length; i++) l.push(localStorage.key(i)); } catch (x) { /* those of the page */ }
+  return l.filter(function (k) { return k.indexOf(p) === 0; });
+ }
+ function dread(k) {
+  var o = null;
+  try { o = JSON.parse(lost.has(k) ? lost.get(k).j : localStorage.getItem(k)); } catch (x) { /* no draft */ }
+  return o && typeof o === "object" ? o : null;
+ }
+ function ddrop(k) {
+  lost.delete(k);
+  try { localStorage.removeItem(k); } catch (x) { /* nothing stored */ }
+  guard();
+ }
+ // The browser asks before the page is left only while it holds text it could not store
+ function leave(e) { e.preventDefault(); e.returnValue = ""; }
+ function guard() {
+  if (lost.size) window.addEventListener("beforeunload", leave);
+  else window.removeEventListener("beforeunload", leave);
+ }
+ function norm(t) { return t.replace(/\r\n?/g, "\n"); }
+ function texts(f) {
+  return [].filter.call(f.elements, function (c) { return c.name && c.matches("textarea, select, input:not([type=hidden])"); });
+ }
+ // The value a control was rendered with
+ function stored(c) {
+  var o = c.options;
+  if (!o) return norm(c.defaultValue);
+  o = [].find.call(o, function (x) { return x.defaultSelected; }) || o[0];
+  return o ? o.value : "";
+ }
+ // o: the draft; c: its control, for the focus when the browser refuses to store it
+ function dwrite(k, o, c) {
+  var j = JSON.stringify(o);
+  try { localStorage.setItem(k, j); lost.delete(k); } catch (x) { lost.set(k, { j: j, c: c }); }
+  guard();
+ }
+ function keep(f, c) {
+  var k = dkey(f), o, n = {}, any = false, l, y;
+  if (!k || mute) return;
+  // A save of this text that runs, from a form since closed: the text it replaces is a change too
+  live.forEach(function (x) { if (sent.get(x).f === k) y = sent.get(x).t; });
+  o = dread(k) || {};
+  texts(f).forEach(function (i) {
+   var v = norm(i.value), s = stored(i);
+   if (v === s && !(y && i.name in y && y[i.name] !== v)) return;
+   n[i.name] = [v, Array.isArray(o[i.name]) ? o[i.name][1] : s];
+   if (!i.options) any = true; // the type of a comment without text is no draft
+  });
+  if (!any) { ddrop(k); return; }
+  if (/\.comment-\d+$/.test(k)) {
+   l = d.querySelector('#comments .page-link[aria-current="page"]');
+   n.page = (l && Number(l.textContent)) || 1;
+  }
+  dwrite(k, n, c);
+ }
+ // FR-KBN-078: the text k.t was saved. What the draft holds beyond it was typed after the submit, in
+ // the same Work Item opened again, and stays a draft whose base is the text now stored
+ function settle(c, k) {
+  var fresh = /\.comment$/.test(k.f), o = dread(k.f), p = panel(), rest, x, f, y, h;
+  if (o && fresh) rest = !!o.text && o.text[0] !== k.t.text;
+  else if (o) {
+   Object.keys(k.t).forEach(function (n) {
+    if (!o[n]) return;
+    if (o[n][0] === k.t[n]) delete o[n]; else o[n][1] = k.t[n].trim(); // the server trims (FR-PLT-006)
+   });
+   rest = Object.keys(o).some(function (n) { return n !== "page"; });
+  }
+  if (rest) dwrite(k.f, o, (lost.get(k.f) || {}).c); else ddrop(k.f);
+  // The drawer opened again shows the text from before the save: the answer goes to what stands
+  // there now, or, under text typed since, to what that form was rendered with
+  if (c.sourceElement.isConnected || !act || closing || k.f.indexOf(prefix(act.dataset.wiid)) !== 0) return;
+  x = d.getElementById(fresh ? "comments" : /\.main$/.test(k.f) ? "wi-panel-main" : /comment-\d+$/.exec(k.f)[0]);
+  if (!x || !p.contains(x) || x.matches("[hx-get]")) return;
+  f = rest && [].find.call(p.querySelectorAll("form[data-draft]"), function (g) { return dkey(g) === k.f; });
+  if (!f) { c.target = x; return; }
+  c.target = p; c.swap = "none";
+  y = parse(c.text).getElementById(x.id);
+  if (!y) return;
+  if (fresh) {
+   [x, y].forEach(function (z, i) {
+    [].slice.call(z.children).forEach(function (n) {
+     if (!n.matches(".card-header, [data-form-slot]")) { if (i) x.appendChild(n); else n.remove(); }
+    });
+   });
+   htmx.process(x);
+   openEdits();
+   return;
+  }
+  texts(f).forEach(function (i) {
+   if (!(i.name in k.t)) return;
+   h = norm(i.value) === k.t[i.name];
+   i.defaultValue = k.t[i.name].trim();
+   if (h) i.value = i.defaultValue;
+  });
+  f.querySelector("[data-draft-changed]").hidden = true;
+  h = stash.get(f.closest("[data-restore]"));
+  if (h) h.h = y.outerHTML; // what Cancel brings back
+ }
+ function edit(e) { if (e.target.form && dkey(e.target.form)) keep(e.target.form, e.target); }
+ d.addEventListener("input", edit);
+ d.addEventListener("change", edit);
+ function fill(f) {
+  var k = dkey(f), o = k && dread(k), any = null, changed = false, n;
+  filled.add(f);
+  if (!o) return;
+  texts(f).forEach(function (i) {
+   var v = o[i.name], s = stored(i);
+   if (!Array.isArray(v) || v[0] === s) return;
+   i.value = v[0];
+   if (i.options && i.selectedIndex < 0) { i.value = s; return; }
+   if (!any || any.options) any = i;
+   if (v[1] !== s) changed = true;
+  });
+  if (!any) { ddrop(k); return; }
+  if (lost.has(k)) lost.get(k).c = any;
+  n = f.querySelector("[data-draft-note]");
+  if (!n) return;
+  n.hidden = false;
+  n.querySelector("[data-draft-changed]").hidden = !changed;
+ }
+ // Opens the form of a draft through its own button b, which the server renders only for a user who
+ // may make the change
+ function reopen(b, form) {
+  if (!b || !dread(prefix(act.dataset.wiid) + form)) return;
+  auto.add(b);
+  b.click();
+ }
+ function commentDrafts() {
+  var p = prefix(act.dataset.wiid) + "comment-";
+  return dkeys(p).map(function (k) { return { k: k, id: k.slice(p.length) }; });
+ }
+ function draftPage() {
+  return commentDrafts().reduce(function (n, c) {
+   var p = Number((dread(c.k) || {}).page) || 1;
+   return n ? Math.min(n, p) : p;
+  }, 0);
+ }
+ function openComments(x) {
+  reopen(x.querySelector("[data-comment-new]"), "comment");
+  openEdits();
+ }
+ function openEdits() {
+  commentDrafts().forEach(function (c) {
+   var l = d.getElementById("comment-" + c.id);
+   if (l) { reopen(l.querySelector('[hx-get*="/comments/' + CSS.escape(c.id) + '/edit"]'), "comment-" + c.id); return; }
+   if (asked.has(c.id)) return;
+   asked.add(c.id);
+   // On another page, or deleted: the drawer has just loaded, so 404 means the comment is gone
+   get(act.dataset.panelUrl.replace(/\/workitems\/.*$/, "/comments/" + c.id)).then(function (r) {
+    if (r.status === 404) ddrop(c.k);
+   }, function () { /* the draft stays */ });
+  });
+ }
+ // The Work Item w was answered 404. So is a project that is no longer active: the drafts go only
+ // when the board, of the same project, still answers. Its cards go with the next refresh
+ function vanished(w) {
+  dirty.add(w);
+  if (dkeys(prefix(w)).length) get(location.href).then(function (r) {
+   if (good(r)) dkeys(prefix(w)).forEach(ddrop);
+  }, function () { /* the drafts stay */ });
+  refresh();
+ }
+ // Sign-out removes every draft of the user in this browser. The other tabs, told by the storage
+ // event, stop writing too
+ function silence() {
+  mute = true;
+  lost.clear();
+  dkeys(mine()).forEach(ddrop);
+  guard();
+ }
+ d.addEventListener("submit", function (e) {
+  if (e.target.id !== "confirm-signout-session-form" || !d.body.dataset.user) return;
+  try {
+   localStorage.setItem(SIGNOUT, d.body.dataset.user + "." + Date.now());
+   localStorage.removeItem(SIGNOUT);
+  } catch (x) { /* no draft was stored either */ }
+  silence();
+ });
+ window.addEventListener("storage", function (e) {
+  if (e.key === SIGNOUT && e.newValue && e.newValue.split(".")[0] === d.body.dataset.user) silence();
+ });
+ // The one confirmation: closing the drawer or showing another card would lose text that the
+ // browser could not store. next: what the user asked for; sure: the same, once confirmed
+ var next = null, sure = null;
+ function ask(f) {
+  var m = d.querySelector("[data-panel-discard]"), M = window.tabler && window.tabler.Modal;
+  if (!lost.size || !act || closing || !m || !M) return false;
+  next = f;
+  M.getOrCreateInstance(m).show();
+  return true;
+ }
+ d.addEventListener("click", function (e) {
+  var b = e.target.closest ? e.target.closest("[data-panel-discard-confirm]") : null;
+  if (!b) return;
+  sure = next;
+  hide(modalOf(b));
+ });
+ d.addEventListener("hidden.bs.modal", function (e) {
+  var f = sure, l;
+  if (!e.target.matches("[data-panel-discard]")) return;
+  next = sure = null;
+  l = Array.from(lost.values()).pop();
+  if (f) { Array.from(lost.keys()).forEach(ddrop); f(); }
+  else if (l && l.c.isConnected) l.c.focus();
+ });
+
+ // The Work Item w was deleted in the drawer (FR-KBN-079): its cards and drafts go at once, and the
+ // drawer closes once the dialog, which keeps it open, is hidden
+ function deleted(w, s) {
+  var m = modalOf(s);
+  function bye() { if (act && act.dataset.wiid === w) drawer().hide(); }
+  dkeys(prefix(w)).forEach(ddrop);
+  if (act && act.dataset.wiid === w && act.isConnected) at = where(act);
+  cardsOf(w).forEach(function (c) {
+   var l = c.parentElement;
+   if (drag && drag.item === c) return;
+   c.remove();
+   count(l, -1);
+  });
+  if (m && m.isConnected && !m.hasAttribute("aria-hidden")) {
+   m.addEventListener("hidden.bs.modal", bye, { once: true });
+   hide(m);
+  } else bye();
+ }
+ // Board refresh (FR-KBN-079; architecture.md, Board refresh): with the drawer closed and no write
+ // or drag in progress, the page's own address, filter included, is read again, and the columns
+ // that the Work Items of dirty entered or left take the server's markup
+ var reading = false;
+ function refresh() {
+  var ids, n;
+  if (act || reading || !dirty.size || live.size || moving || drag || !d.querySelector(".board")) return;
+  ids = dirty; dirty = new Set(); n = rev; reading = true;
+  function again() { ids.forEach(function (w) { dirty.add(w); }); }
+  get(location.href).then(function (r) {
+   var u = r.headers.get("HX-Redirect");
+   if (u) location.href = u;
+   return good(r) ? r.text() : null;
+  }).then(function (h) {
+   reading = false;
+   if (h === null) again();
+   else if (rev !== n || drag) { again(); refresh(); }
+   else if (!renew(ids, parse(h).querySelector(".board"))) again();
+   else refresh();
+  }, function () { reading = false; again(); });
+ }
+ // False when the columns themselves changed and the page cannot be loaded again now, with the
+ // drawer or a dialog open: the next closing tries again
+ function renew(ids, y) {
+  var b = d.querySelector(".board"), f = d.activeElement, spot = null, key = null, cs, ns, k;
+  function cols(x) { return x ? [].slice.call(x.querySelectorAll(":scope > .board-column")) : []; }
+  function name(c) { return c.dataset.columnId; }
+  function total(c) { return c.querySelector("[data-column-count]").dataset.count; }
+  function has(l, w) { return !!l.querySelector(':scope > [data-wiid="' + CSS.escape(w) + '"]'); }
+  cs = cols(b); ns = cols(y);
+  if (cs.map(name).join() !== ns.map(name).join()) {
+   if (act || dialogOpen()) return false;
+   try { sessionStorage.setItem(rkey(b), Math.round(b.scrollLeft) + (at ? " " + at.w : "")); } catch (x) { /* the board starts at its first column */ }
+   location.reload();
+   return true;
+  }
+  cs.forEach(function (c, i) {
+   var n = ns[i], q = ":scope > .board-cards", g = ":scope > .board-column-header", l = c.querySelector(q), m = n.querySelector(q),
+    h = c.querySelector(g), j = n.querySelector(g), same = total(c) === total(n), more = !!m.querySelector(":scope > .pager"), top = l.scrollTop, t = !same;
+   // Gone from a response that has more cards, with the same count: it is beyond the cards read
+   ids.forEach(function (w) { if (has(l, w) !== has(m, w) && !(has(l, w) && same && more)) t = true; });
+   if (!t) {
+    l.querySelectorAll(":scope > [data-unsure]").forEach(function (x) { if (has(m, x.dataset.wiid)) x.removeAttribute("data-unsure"); });
+    return;
+   }
+   if (l.contains(f)) spot = f.closest(CARD) ? where(f.closest(CARD)) : { w: "", col: name(c), i: Infinity };
+   if (h.contains(f)) key = [j, [].indexOf.call(h.querySelectorAll("button"), f)];
+   if (window.Sortable && Sortable.get(l)) Sortable.get(l).destroy();
+   h.replaceWith(j);
+   l.replaceWith(m);
+   c.classList.toggle("is-wip-exceeded", n.classList.contains("is-wip-exceeded"));
+   collapse(c, c.classList.contains("is-collapsed"));
+   m.scrollTop = top;
+   htmx.process(j);
+   htmx.process(m); // bind() follows
+  });
+  // Opened again meanwhile: the card shown is now another element
+  if (act && !act.isConnected) {
+   k = cardsOf(act.dataset.wiid);
+   k = k.find(function (c) { return where(c).col === at.col; }) || k[0];
+   if (k) { act = k; at = where(k); k.classList.add("is-active"); }
+  }
+  k = key && key[0].querySelectorAll("button")[key[1]];
+  if (spot) sit(seat(spot)); else if (k) k.focus({ preventScroll: true });
+  return true;
+ }
  // Keyboard (FR-KBN-052): Up/Down in the column; Left/Right to the nearest column showing cards,
- // same index or its last card; Enter opens the drawer. Only while a card itself has the focus
+ // same index or its last card; Enter does what a click on the card does. Only while a card itself
+ // has the focus
  function shownCards(c) { return c.classList.contains("is-collapsed") ? [] : [].slice.call(c.querySelectorAll(CARD)); }
  d.addEventListener("keydown", function (e) {
   var c = e.target, k = e.key, l, i, cs, j, s, n, t;
   if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !c.matches || !c.matches(CARD)) return;
-  if (k === "Enter") { e.preventDefault(); openPanel(c); return; }
+  if (k === "Enter") { e.preventDefault(); togglePanel(c); return; }
   l = shownCards(c.closest(".board-column")); i = l.indexOf(c);
   if (k === "ArrowUp") t = l[i - 1];
   else if (k === "ArrowDown") t = l[i + 1];
@@ -706,20 +1513,169 @@
  });
  d.addEventListener("DOMContentLoaded", function () { bind(d); boardInit(); });
  d.addEventListener("htmx:after:process", function (e) { bind(e.target); });
- // Board tag columns (W7): reorder, add, remove; submitted as repeated "tag"
+ // Tag picker (FR-KBN-072; architecture.md, Board page, Tag picker; macro tag_picker): a select-only
+ // combobox (WAI-ARIA APG). The button [data-tag-picker] keeps the focus and holds the value; its
+ // list is a popover, in the top layer, so the dialog does not clip it. pk: the open picker, with
+ // hi the active option, q the text typed and t the time of its last key
+ var pk = null;
+ function plist(b) { return d.getElementById(b.getAttribute("aria-controls")); }
+ function popts(b) { return [].filter.call(plist(b).children, function (o) { return !o.hidden; }); }
+ function pname(o) { return o.getAttribute("aria-label"); }
+ // Chooses the offered tag v, else none
+ function pset(b, v) {
+  var l = popts(b), o = l.find(function (x) { return x.dataset.tagOption === v; }), i = d.getElementById(b.id + "-value"),
+   t = o ? pname(o) : l.length ? b.dataset.prompt : b.dataset.none;
+  b.value = o ? v : "";
+  if (i) i.value = b.value;
+  [].forEach.call(plist(b).children, function (x) { x.setAttribute("aria-selected", x === o ? "true" : "false"); });
+  // The pill of the option, as the server rendered it (A17)
+  b.replaceChildren(o ? o.firstElementChild.cloneNode(true) : t);
+  b.setAttribute("aria-label", b.dataset.label + ", " + t);
+  b.setAttribute("aria-disabled", l.length ? "false" : "true");
+ }
+ // Below the button, or above it when there is more room there; no wider than the dialog
+ function pplace() {
+  var m = pk.m, r = pk.b.getBoundingClientRect(), x = pk.b.closest(".modal-content").getBoundingClientRect(), h, up, room;
+  function set(k, v) { m.style.setProperty("--picker-" + k, v + "px"); }
+  set("left", r.left);
+  set("min-width", r.width);
+  set("max-width", x.right - r.left - 8);
+  h = Math.min(m.scrollHeight, 320);
+  room = window.innerHeight - r.bottom - 12;
+  up = h > room && r.top - 12 > room;
+  if (up) room = r.top - 12;
+  set("max-height", Math.min(room, 320));
+  set("top", up ? r.top - 4 - Math.min(h, room) : r.bottom + 4);
+ }
+ function phi(o) {
+  if (pk.hi) pk.hi.classList.remove("active");
+  pk.hi = o;
+  o.classList.add("active");
+  pk.b.setAttribute("aria-activedescendant", o.id);
+  o.scrollIntoView({ block: "nearest" });
+ }
+ function popen(b, o) {
+  var l = popts(b);
+  if (!l.length) return;
+  pk = { b: b, m: plist(b), hi: null, q: "", t: 0 };
+  pk.m.showPopover();
+  pplace();
+  b.setAttribute("aria-expanded", "true");
+  phi(o || l.find(function (x) { return x.dataset.tagOption === b.value; }) || l[0]);
+ }
+ function pclose() {
+  var p = pk;
+  pk = null;
+  p.hi.classList.remove("active");
+  p.b.removeAttribute("aria-activedescendant");
+  p.b.setAttribute("aria-expanded", "false");
+  if (p.m.isConnected) p.m.hidePopover();
+ }
+ function ppick(o) {
+  var b = pk.b, v = o.dataset.tagOption;
+  pclose();
+  if (v === b.value) return;
+  pset(b, v);
+  b.dispatchEvent(new Event("change", { bubbles: true }));
+ }
+ // Type-ahead on the written form: the text typed within half a second; one letter, also when
+ // repeated, goes on to the next tag that starts with it
+ function ptype(c) {
+  var l = popts(pk.b), i = l.indexOf(pk.hi), n = Date.now(), o;
+  function from(k, q) {
+   return l.slice(k).concat(l.slice(0, k)).find(function (x) { return pname(x).toLowerCase().indexOf(q) === 0; });
+  }
+  pk.q = n - pk.t > 500 ? c : pk.q + c;
+  pk.t = n;
+  if (pk.q.length > 1) o = from(i, pk.q);
+  if (!o && pk.q === c.repeat(pk.q.length)) o = from(i + 1, c);
+  if (o) phi(o);
+ }
+ // Taken on its way down, so that Esc closes the list and not the dialog (FR-KBN-067)
+ d.addEventListener("keydown", function (e) {
+  var b = e.target.closest && e.target.closest("[data-tag-picker]"), k = e.key, on, l, i;
+  if (!b || e.ctrlKey || e.metaKey) return;
+  on = !!pk && pk.b === b;
+  if (k === "Tab") { if (on) ppick(pk.hi); return; }
+  if (k === "Escape") {
+   if (!on) return;
+   e.preventDefault();
+   e.stopPropagation();
+   pclose();
+   return;
+  }
+  l = popts(b);
+  i = on ? l.indexOf(pk.hi) : -1;
+  if (k === "Enter" || k === " ") {
+   e.preventDefault();
+   if (e.repeat) return;
+   if (on) ppick(pk.hi); else popen(b);
+  } else if (k === "ArrowDown" || k === "ArrowUp") {
+   e.preventDefault();
+   if (!on) popen(b);
+   else if (e.altKey) { if (k === "ArrowUp") ppick(pk.hi); }
+   else phi(l[Math.max(0, Math.min(l.length - 1, i + (k === "ArrowDown" ? 1 : -1)))]);
+  } else if (k === "Home" || k === "End") {
+   e.preventDefault();
+   i = k === "Home" ? 0 : l.length - 1;
+   if (on) phi(l[i]); else popen(b, l[i]);
+  } else if (k.length === 1 && !e.altKey) {
+   e.preventDefault();
+   if (!on) popen(b);
+   if (pk) ptype(k.toLowerCase());
+  }
+ }, true);
+ // The key that opened or chose is not also a click of the button
+ d.addEventListener("keyup", function (e) {
+  if (e.key === " " && e.target.closest && e.target.closest("[data-tag-picker]")) e.preventDefault();
+ });
+ // The focus stays on the button while the list is used, and the list closes when it leaves
+ d.addEventListener("mousedown", function (e) { if (pk && pk.m.contains(e.target)) e.preventDefault(); });
+ d.addEventListener("focusout", function (e) { if (pk && e.target === pk.b) pclose(); });
  d.addEventListener("click", function (e) {
-  var b = e.target.closest && e.target.closest("[data-col]"), a, f, l, i, s, o, n;
+  var b = e.target.closest && e.target.closest("[data-tag-picker]"), o = e.target.closest && e.target.closest("[data-tag-option]");
+  if (b) {
+   b.focus({ preventScroll: true }); // Safari does not focus a button that is clicked
+   if (pk) pclose(); else popen(b);
+  } else if (o && pk) ppick(o);
+ });
+ // The list follows its button, and closes when the button scrolls out of the dialog's view
+ function pfollow(e) {
+  var r, v;
+  if (!pk || e.target === pk.m) return;
+  r = pk.b.getBoundingClientRect();
+  v = pk.b.closest(".modal-body").getBoundingClientRect();
+  if (r.bottom < v.top || r.top > v.bottom) pclose(); else pplace();
+ }
+ window.addEventListener("resize", pfollow);
+ d.addEventListener("scroll", pfollow, true);
+ // Board tag columns (W7): add, remove; submitted as repeated "tag", in the order of the rows. The
+ // picker offers the tags with no column in the list, in the order of the project (FR-KBN-066)
+ function offer(f) {
+  var s = f.querySelector("[data-tag-picker]"), used = new Set();
+  f.querySelectorAll('[data-tag-cols] input[name="tag"]').forEach(function (i) { used.add(i.value); });
+  [].forEach.call(plist(s).children, function (o) { o.hidden = used.has(o.dataset.tagOption); });
+  pset(s, s.value);
+ }
+ d.addEventListener("click", function (e) {
+  var b = e.target.closest && e.target.closest("[data-col]"), a, f, l, i, s, n;
   if (!b || !b.form) return;
   a = b.dataset.col; f = b.form; l = f.querySelector("[data-tag-cols]"); i = b.closest("li");
-  if (a === "up" && i.previousElementSibling) l.insertBefore(i, i.previousElementSibling);
-  else if (a === "down" && i.nextElementSibling) l.insertBefore(i.nextElementSibling, i);
-  else if (a === "del") i.remove();
-  else if (a === "add") {
-   s = f.querySelector("[data-tag-add]"); o = s.options[s.selectedIndex];
-   if (!o || !o.value) return;
+  s = f.querySelector("[data-tag-picker]");
+  if (a === "del") {
+   n = i.nextElementSibling || i.previousElementSibling;
+   i.remove();
+   offer(f);
+   (n ? n.querySelector('[data-col="del"]') : s).focus();
+  } else if (a === "add") {
+   if (!s.value) { mark(s, b.dataset.addMessage, "REQUIRED"); s.focus(); return; }
    // The column item of the chosen tag, pill included, as the server rendered it (A17)
-   n = f.querySelector('[data-tag-tpl="' + CSS.escape(o.value) + '"]');
-   if (n) l.appendChild(n.content.firstElementChild.cloneNode(true));
+   n = f.querySelector('[data-tag-tpl="' + CSS.escape(s.value) + '"]');
+   if (!n) return;
+   l.appendChild(n.content.firstElementChild.cloneNode(true));
+   unmark(s);
+   offer(f);
+   l.lastElementChild.scrollIntoView({ block: "nearest" });
   }
  });
  // Blocking link (W7): typed id -> {id} if shown item is blocked, else {blocked_id}; an id
@@ -753,35 +1709,91 @@
  // values (the empty release date) and its field messages go. Not when hide() closed it: the
  // response replaces its content, or the alert of a refusal takes over
  d.addEventListener("show.bs.modal", function (e) { own.delete(e.target); });
+ // The control that opened a dialog, or the button of the menu that holds it: a menu item is
+ // hidden again by the time the dialog closes
+ function opener(n) {
+  var g = n && n.closest(".dropdown-menu") && n.closest(".dropdown");
+  return (g && g.querySelector('[data-bs-toggle="dropdown"]')) || n;
+ }
  d.addEventListener("hidden.bs.modal", function (e) {
-  var m = e.target, p, b;
-  if (own.delete(m)) return;
-  [].forEach.call(m.querySelectorAll("form"), function (f) { f.reset(); });
-  [].forEach.call(m.querySelectorAll(".is-invalid"), unmark);
-  // A dialog of the drawer opened from a menu (the tags): Bootstrap returns the focus to the menu
-  // item, by then hidden, so the button of the menu takes it
-  p = panel();
-  b = p && p.contains(m) && p.querySelector('.dropdown-menu [data-bs-target="#' + CSS.escape(m.id) + '"]');
-  b = b && b.closest(".dropdown").querySelector('[data-bs-toggle="dropdown"]');
-  if (b) b.focus({ preventScroll: true });
+  var m = e.target, mine = own.delete(m), a = d.activeElement, b;
+  if (!mine) {
+   [].forEach.call(m.querySelectorAll("form"), function (f) { f.reset(); });
+   [].forEach.call(m.querySelectorAll(".is-invalid"), unmark);
+  }
+  // A dialog opened from a menu (the user's, a column's, the tags of the drawer): Bootstrap
+  // returns the focus to no hidden item, so the button of the menu takes it. For a column also
+  // after the operation, unless the alert of a refusal has the focus
+  if (mine && (!m.closest(".board-column") || (a && a !== d.body && !m.contains(a)))) return;
+  b = d.querySelector('.dropdown-menu [data-bs-target="#' + CSS.escape(m.id) + '"]');
+  if (b) opener(b).focus({ preventScroll: true });
+ });
+ // Form dialogs (FR-KBN-066 to FR-KBN-069; architecture.md, Board page): the response to the GET
+ // of a [data-dialog-slot] is a dialog, shown once swapped in and taken out of the page when it
+ // closes, so each opening starts from the server's state. by: the control that takes the focus
+ var by = null;
+ function slotOf(m) { return m && m.parentElement && m.parentElement.matches("[data-dialog-slot]") ? m.parentElement : null; }
+ // A second answer (a double click) does not replace the dialog already open
+ d.addEventListener("htmx:before:swap", function (e) {
+  var k = main(e), t = k && (typeof k.target === "string" ? d.querySelector(k.target) : k.target);
+  if (t && t.matches("[data-dialog-slot]") && t.firstElementChild) e.preventDefault();
+ });
+ d.addEventListener("htmx:after:swap", function (e) {
+  var c = e.detail && e.detail.ctx, M = window.tabler && window.tabler.Modal, t, m;
+  if (!M || !c || !c.response || c.response.status >= 400) return;
+  t = typeof c.target === "string" ? d.querySelector(c.target) : c.target;
+  m = t && t.matches && t.matches("[data-dialog-slot]") && t.querySelector(":scope > .modal");
+  if (!m) return;
+  by = opener(c.sourceElement);
+  M.getOrCreateInstance(m).show();
+ });
+ d.addEventListener("shown.bs.modal", function (e) {
+  var t = slotOf(e.target) && e.target.querySelector("[data-dialog-focus]");
+  if (t) t.focus();
+ });
+ d.addEventListener("hidden.bs.modal", function (e) {
+  var s = slotOf(e.target), b = by, l = s && window.Sortable && s.querySelector("[data-tag-cols]");
+  if (!s) return;
+  if (l && Sortable.get(l)) Sortable.get(l).destroy();
+  window.tabler.Modal.getInstance(e.target).dispose();
+  s.replaceChildren();
+  by = null;
+  if (b && b.isConnected) b.focus({ preventScroll: true });
+ });
+ // The steps of a form dialog, one shown at a time (FR-KBN-069: the confirmation of a deletion,
+ // whose Cancel comes back to the form as it was left); the focus goes to the control that leads
+ // back, never to the one that deletes
+ d.addEventListener("click", function (e) {
+  var b = e.target.closest ? e.target.closest("[data-dialog-show]") : null, m = modalOf(b);
+  if (!m) return;
+  m.querySelectorAll("[data-dialog-step]").forEach(function (s) {
+   s.hidden = s.dataset.dialogStep !== b.dataset.dialogShow;
+   if (s.hidden) return;
+   m.setAttribute("aria-labelledby", s.querySelector("[data-dialog-title]").id);
+   s.querySelector("[data-dialog-show]").focus();
+  });
  });
  // FR-PLT-014: an inline edit form (data-restore on its root) keeps the markup of the
  // read-only view it replaced, taken before the swap of the GET that opened it
  // cs: the swap replaces the comments section, asked for from inside it (a page link of the
  // drawer, a creation, a deletion)
- // ds: the section of the drawer that the confirmed operation of one of its dialogs replaces
- var stash = new WeakMap(), pend = null, cs = false, ds = null;
+ // ret: what takes the focus once a write of the drawer has replaced the section it came from
+ // (FR-KBN-082): the control that opened the form saved, or the section of a confirmed operation
+ var stash = new WeakMap(), pend = null, cs = false, ret = null;
  d.addEventListener("htmx:before:swap", function (e) {
   var c = e.detail && e.detail.ctx, s = c && c.response && c.response.status, k, t, src;
-  pend = null; cs = false; ds = null;
+  pend = null; cs = false; ret = null;
   if (!s || s >= 400) return;
   src = c.sourceElement;
   hide(modalOf(src)); // a confirm dialog closes as the response replaces its content
-  k = [].find.call(e.detail.tasks || [], function (i) { return i.type === "main"; });
+  k = main(e);
   t = k && (typeof k.target === "string" ? d.querySelector(k.target) : k.target);
   cs = !!t && t.id === "comments" && src !== t;
-  if (t && modalOf(src) && panel() && panel().contains(src))
-   ds = [".wi-summary", ".wi-tags"].find(function (q) { return t.matches(q); }) || null;
+  if (t && sent.has(c) && t !== panel() && panel().contains(t)) {
+   s = stash.get(src.closest("[data-restore]"));
+   if (s && s.g) ret = '[hx-get="' + CSS.escape(s.g) + '"]';
+   else if (modalOf(src) && t.id === "wi-panel-main") ret = "#wi-panel-main";
+  }
   if (t && k.swapSpec && k.swapSpec.style === "outerHTML" && c.request &&
    String(c.request.method).toUpperCase() === "GET")
    pend = { h: t.outerHTML, g: src && src.getAttribute && src.getAttribute("hx-get") };
@@ -789,8 +1801,9 @@
  // The new comments section: the page links of the children follow the page of the comments that
  // the address now states (HX-Replace-Url, FR-PLT-030), and a focus lost with the old section
  // goes to the current page link, else to "New comment", else to the section
- d.addEventListener("htmx:after:swap", function () {
-  var x = d.getElementById("comments"), a = d.activeElement, p, t;
+ d.addEventListener("htmx:after:swap", function (e) {
+  var x = d.getElementById("comments"), a = d.activeElement, c = e.detail && e.detail.ctx,
+   made = c && c.request && c.request.method === "POST", p, t;
   if (!cs || !x) return;
   cs = false;
   p = new URLSearchParams(location.search).get("comments_page");
@@ -801,18 +1814,18 @@
   });
   if (a && a !== d.body) return;
   t = x.querySelector('.page-link[aria-current="page"]') || x.querySelector(".card-actions button");
+  // In the drawer, a comment created gives it back to "New comment" (FR-KBN-082)
+  if (made && panel() && panel().contains(x)) t = x.querySelector("[data-comment-new]") || t;
   if (!t) { t = x; t.tabIndex = -1; }
   t.focus({ preventScroll: true });
   t.scrollIntoView({ block: "nearest", inline: "nearest" });
  });
- // A focus lost with the dialog and the section of the drawer it was in goes to the first control
- // of the new section, else (a deleted Work Item) to the close button of the drawer
  d.addEventListener("htmx:after:swap", function () {
-  var p = panel(), a = d.activeElement, t;
-  if (!ds || !p) return;
-  t = p.querySelector(ds + " .card-actions button") || p.querySelector('[data-bs-dismiss="offcanvas"]');
-  ds = null;
-  if (t && (!a || a === d.body)) t.focus({ preventScroll: true });
+  var p = panel(), a = d.activeElement, t = ret && p && p.querySelector(ret);
+  ret = null;
+  if (!t || (a && a !== d.body)) return;
+  if (t.id) t.tabIndex = -1;
+  sit(t);
  });
  d.addEventListener("htmx:after:settle", function (e) {
   var r = e.target;
@@ -831,6 +1844,7 @@
   var b = e.target.closest ? e.target.closest("[data-cancel]") : null, a, s, r, k, n, t;
   if (!b) return;
   a = b.dataset.cancel;
+  if (dkey(b.form)) ddrop(dkey(b.form)); // FR-KBN-078
   if (a === "slot") {
    // FR-PLT-015: the create form closes and its slot is left empty; the focus goes back to
    // the "New ..." control of the slot

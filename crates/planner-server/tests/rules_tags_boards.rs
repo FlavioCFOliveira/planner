@@ -27,9 +27,10 @@ mod support;
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::MemberPatch;
 use planner_business_contracts::dto::{
-    BoardPatch, BoardReadInput, BoardView, CardMoveInput, CardPageInput, ColumnOrderInput,
-    CommentPatch, CommentView, FilterInput, NewBoardInput, NewCommentInput, NewSprintInput,
-    NewTagInput, TagPatch, WorkItemPatch,
+    BoardBase, BoardPatch, BoardReadInput, BoardView, CardMoveInput, CardPageInput,
+    ColumnOrderInput, ColumnPatch, ColumnPlaceInput, CommentPatch, CommentView, FilterInput,
+    NewBoardInput, NewColumnInput, NewCommentInput, NewSprintInput, NewTagInput, TagPatch,
+    WorkItemPatch,
 };
 use planner_business_contracts::error::{BusinessError, Code, FieldCode};
 use planner_business_contracts::services::access::IAccessService;
@@ -900,6 +901,271 @@ async fn fr_kbn_020_023_024_column_configuration() {
     assert_code(
         boards.update_board(owner, PROJECT, wide, &add).await,
         Code::KbnTooManyColumns,
+    );
+
+    env.stop().await;
+}
+
+/// FR-KBN-068, FR-KBN-071 / `KBN_BOARD_CHANGED`: the configuration form opened before `qa` was
+/// added is refused and changes nothing; after a WIP limit or a card move it is applied; a
+/// change without a base replaces the whole list.
+#[tokio::test(flavor = "multi_thread")]
+async fn fr_kbn_068_071_a_stale_configuration_is_refused() {
+    let env = Env::start().await;
+    let boards = env.services().boards();
+    let owner = &env.owner.caller;
+    let doing = tag(&env, "doing").await;
+    let review = tag(&env, "review").await;
+    let qa = tag(&env, "qa").await;
+    let b = board(&env, "Delivery", &[doing]).await;
+    let wi = env.wi("task", None).await;
+    let save = |name: &str, base: &[u16], tags: &[u16]| BoardPatch {
+        name: Some(name.to_owned()),
+        tags: Some(tags.to_vec()),
+        base: Some(BoardBase {
+            name: "Delivery".to_owned(),
+            tags: base.to_vec(),
+        }),
+    };
+    boards
+        .add_column(owner, PROJECT, b, &NewColumnInput { tag: Some(qa) })
+        .await
+        .expect("another tab");
+    let since = env.audit().await.len();
+    let error = assert_code(
+        boards
+            .update_board(owner, PROJECT, b, &save("Mine", &[doing], &[doing, review]))
+            .await,
+        Code::KbnBoardChanged,
+    );
+    assert_eq!(error.requirement(), Some("FR-KBN-068"));
+    assert_eq!(
+        columns(&env, b).await,
+        [OPEN, tag_column(doing), tag_column(qa), CLOSED]
+    );
+    assert_eq!(
+        view(&env, b, &FilterInput::default()).await.name.as_str(),
+        "Delivery"
+    );
+    assert_eq!(
+        env.audit_after(since).await,
+        Vec::<rules_support::Entry>::new()
+    );
+
+    let doing_col = column(&env, b, tag_column(doing)).await;
+    let limit = ColumnPatch {
+        wip_limit: Some(Some("2".to_owned())),
+    };
+    boards
+        .set_wip_limit(owner, PROJECT, b, doing_col, &limit)
+        .await
+        .expect("limit");
+    let open_col = column(&env, b, OPEN).await;
+    move_card(&env, &env.member.caller, b, wi, open_col, doing_col)
+        .await
+        .expect("card move");
+    boards
+        .update_board(
+            owner,
+            PROJECT,
+            b,
+            &save("Mine", &[doing, qa], &[review, doing]),
+        )
+        .await
+        .expect("no change of the board");
+    assert_eq!(
+        columns(&env, b).await,
+        [OPEN, tag_column(review), tag_column(doing), CLOSED]
+    );
+    let whole = BoardPatch {
+        tags: Some(vec![qa]),
+        ..BoardPatch::default()
+    };
+    boards
+        .update_board(owner, PROJECT, b, &whole)
+        .await
+        .expect("no base");
+    assert_eq!(columns(&env, b).await, [OPEN, tag_column(qa), CLOSED]);
+
+    env.stop().await;
+}
+
+/// FR-KBN-047…049, FR-KBN-070: a drag, `Create list` and `Remove list` keep the changes made to
+/// the other columns, their ids, card order and WIP limits; a missing neighbour sends the column
+/// last; a missing column is refused; the position gap a tag deletion leaves is closed. One
+/// `modify` `board` entry per change, none for a refusal. FR-KBN-016: `owner` or administrator.
+#[tokio::test(flavor = "multi_thread")]
+async fn fr_kbn_047_048_049_070_one_column_at_a_time() {
+    let env = Env::start().await;
+    let boards = env.services().boards();
+    let owner = &env.owner.caller;
+    let gap = tag(&env, "gap").await;
+    let doing = tag(&env, "doing").await;
+    let review = tag(&env, "review").await;
+    let qa = tag(&env, "qa").await;
+    let b = board(&env, "Delivery", &[gap, doing, review]).await;
+    let first = env.wi("task", None).await;
+    let second = env.wi("task", None).await;
+    apply(&env, first, doing).await;
+    apply(&env, second, doing).await;
+    let doing_col = column(&env, b, tag_column(doing)).await;
+    let review_col = column(&env, b, tag_column(review)).await;
+    reorder(&env, b, doing_col, &[second, first])
+        .await
+        .expect("card order");
+    let limit = ColumnPatch {
+        wip_limit: Some(Some("2".to_owned())),
+    };
+    boards
+        .set_wip_limit(owner, PROJECT, b, doing_col, &limit)
+        .await
+        .expect("limit");
+    env.services()
+        .tags()
+        .delete_tag(owner, PROJECT, gap)
+        .await
+        .expect("delete tag");
+    let add = |tag: u16| NewColumnInput { tag: Some(tag) };
+    let place = |anchor: u16, place: &str| ColumnPlaceInput {
+        anchor: Some(anchor),
+        place: Some(place.to_owned()),
+    };
+
+    let since = env.audit().await.len();
+    boards
+        .add_column(owner, PROJECT, b, &add(qa))
+        .await
+        .expect("Create list");
+    assert_eq!(
+        columns(&env, b).await,
+        [
+            OPEN,
+            tag_column(doing),
+            tag_column(review),
+            tag_column(qa),
+            CLOSED
+        ],
+        "after the last tag column, whatever the gap"
+    );
+    // A page that does not show `qa` drags `review` before `doing`.
+    boards
+        .place_column(owner, PROJECT, b, review_col, &place(doing_col, "before"))
+        .await
+        .expect("drag");
+    assert_eq!(
+        columns(&env, b).await,
+        [
+            OPEN,
+            tag_column(review),
+            tag_column(doing),
+            tag_column(qa),
+            CLOSED
+        ]
+    );
+    let shown = view(&env, b, &FilterInput::default()).await;
+    let kept = shown
+        .columns
+        .iter()
+        .find(|c| c.kind == tag_column(doing))
+        .expect("doing");
+    assert_eq!(kept.id.get(), doing_col);
+    assert_eq!(
+        kept.wip_limit.map(planner_domain::values::WipLimit::get),
+        Some(2)
+    );
+    assert_eq!(cards_in(&env, b, tag_column(doing)).await, [second, first]);
+    boards
+        .remove_column(&env.admin.caller, PROJECT, b, doing_col)
+        .await
+        .expect("Remove list");
+    assert_eq!(
+        columns(&env, b).await,
+        [OPEN, tag_column(review), tag_column(qa), CLOSED]
+    );
+    assert_eq!(cards_in(&env, b, OPEN).await, [first, second]);
+    assert_eq!(tags_of(&env, first).await, [doing], "FR-KBN-049");
+    // The neighbour is gone: last.
+    boards
+        .place_column(owner, PROJECT, b, review_col, &place(doing_col, "before"))
+        .await
+        .expect("last");
+    let last = [OPEN, tag_column(qa), tag_column(review), CLOSED];
+    assert_eq!(columns(&env, b).await, last);
+    assert_eq!(
+        keys(&env.audit_after(since).await),
+        [("modify", "board", u32::from(b)); 4]
+    );
+
+    let since = env.audit().await.len();
+    for refused in [
+        boards.remove_column(owner, PROJECT, b, doing_col).await,
+        boards
+            .place_column(owner, PROJECT, b, doing_col, &place(review_col, "after"))
+            .await,
+    ] {
+        let error = assert_code(refused, Code::NotFound);
+        assert_eq!(error.requirement(), Some("FR-KBN-070"));
+        assert_eq!(error.detail(), "The column is no longer on the board.");
+    }
+    for fixed in [OPEN, CLOSED] {
+        let fixed = column(&env, b, fixed).await;
+        assert_field(
+            boards.remove_column(owner, PROJECT, b, fixed).await,
+            "column",
+            FieldCode::NotSettable,
+        );
+    }
+    assert_code(
+        boards.add_column(owner, PROJECT, b, &add(qa)).await,
+        Code::KbnDuplicateColumn,
+    );
+    assert_code(
+        boards.add_column(owner, PROJECT, b, &add(gap)).await,
+        Code::ReferenceNotFound,
+    );
+    assert_field(
+        boards
+            .add_column(owner, PROJECT, b, &NewColumnInput::default())
+            .await,
+        "tags",
+        FieldCode::Required,
+    );
+    for refused in [
+        boards
+            .add_column(&env.member.caller, PROJECT, b, &add(doing))
+            .await,
+        boards
+            .remove_column(&env.member.caller, PROJECT, b, review_col)
+            .await,
+        boards
+            .place_column(
+                &env.member.caller,
+                PROJECT,
+                b,
+                review_col,
+                &place(review_col, "after"),
+            )
+            .await,
+    ] {
+        assert_code(refused, Code::Forbidden);
+    }
+    let mut many = Vec::new();
+    for i in 0..50 {
+        many.push(tag(&env, &format!("t{i:02}")).await);
+    }
+    let wide = board(&env, "Wide", &many).await;
+    let error = assert_code(
+        boards.add_column(owner, PROJECT, wide, &add(qa)).await,
+        Code::KbnTooManyColumns,
+    );
+    assert_eq!(error.requirement(), Some("FR-KBN-024"));
+    assert_eq!(columns(&env, b).await, last);
+    assert!(
+        env.audit_after(since)
+            .await
+            .iter()
+            .all(|e| e.action == "create"),
+        "no entry for a refusal"
     );
 
     env.stop().await;

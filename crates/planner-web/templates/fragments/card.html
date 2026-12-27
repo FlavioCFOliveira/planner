@@ -1,6 +1,6 @@
 {%- import "macros.html" as m -%}
 {#- One card (FR-KBN-040…044; board-dom-contract.md §6): focusable, its body the out-of-band target of
-    drawer writes; a click outside its links and buttons opens the drawer (`data-panel-url`).
+    drawer writes; a click outside its links and buttons opens or closes the drawer (`data-panel-url`).
     The move menu sits outside the body, so an out-of-band swap keeps it. -#}
 {%- let w = card.item.id.get() %}
 <li class="card board-card" data-wiid="{{ w }}" tabindex="0" data-panel-url="/projects/{{ project.name.as_str() }}/workitems/{{ w }}/panel" aria-labelledby="card-{{ column_id }}-{{ w }}-title">

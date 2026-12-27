@@ -457,12 +457,20 @@ fn form_actions_rule(dom: &Dom, out: &mut Vec<String>) {
 }
 
 /// FR-PLT-018, FR-PLT-019: every dialog (an element of class `modal`) holds a `Cancel` that
-/// dismisses it (`data-bs-dismiss="modal"`) and sends no request.
+/// dismisses it (`data-bs-dismiss="modal"`) and sends no request. The question about unsaved text
+/// of the drawer (FR-KBN-078, `data-panel-discard`) performs no operation of the server, and its
+/// control that dismisses it is labelled `Keep editing`.
 fn dialog_rule(dom: &Dom, out: &mut Vec<String>) {
     for modal in with_class(dom, "modal") {
         let mut dismissing = 0;
+        let discard = attr(&modal, "data-panel-discard").is_some();
         walk(&modal, &mut |n| {
-            if is_cancel(n) && attr(n, "data-bs-dismiss").as_deref() == Some("modal") {
+            let cancel = if discard {
+                tag(n).as_deref() == Some("button") && text(n).trim() == "Keep editing"
+            } else {
+                is_cancel(n)
+            };
+            if cancel && attr(n, "data-bs-dismiss").as_deref() == Some("modal") {
                 dismissing += 1;
                 if is_submit(n) || WRITE_ATTRS.iter().any(|a| attr(n, a).is_some()) {
                     out.push(format!("dialog Cancel {:?} would send a request", attrs(n)));

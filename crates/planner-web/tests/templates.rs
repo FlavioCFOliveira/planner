@@ -17,14 +17,15 @@ use askama::Template;
 use common::{CSRF, REQUEST_ID, Variant, World, XSS, at};
 use html::{Dom, attr, elements, strings, text, with_attr, with_class};
 use planner_business_contracts::dto::{
-    GanttRow, GanttView, PlanningItems, PlanningTarget, ProjectContext, ResultPage, UserCard,
-    WorkItemTree, WorkItemView,
+    BoardColumnSummary, GanttRow, GanttView, PlanningItems, PlanningTarget, ProjectContext,
+    ResultPage, UserCard, WorkItemTree, WorkItemView,
 };
+use planner_domain::entities::Tag;
 use planner_domain::enums::BoardColumnKind;
 use planner_web::templates as t;
 use planner_web::templates::admin::{AdminProjectForm, AdminUserRow};
 use planner_web::templates::audit::PlatformAuditPage;
-use planner_web::templates::boards::{BoardConfig, BoardNew, BoardPage, BoardsPage};
+use planner_web::templates::boards::{BoardConfig, BoardNew, BoardPage, BoardsPage, ColumnTag};
 use planner_web::templates::comments::{CommentFragment, Comments, CommentsAt};
 use planner_web::templates::gantt::{GanttFilters, GanttPage, LABEL_WIDTH, PX_PER_DAY};
 use planner_web::templates::identity::{
@@ -40,7 +41,8 @@ use planner_web::templates::projects::{MemberRow, Members, ProjectDesc, ProjectP
 use planner_web::templates::tags::{TagForm, TagsPage};
 use planner_web::templates::tokens::TokenRow;
 use planner_web::templates::work_items::{
-    WorkItemBlocks, WorkItemDetailPage, WorkItemForm, WorkItemList, WorkItemSummary, WorkItemTags,
+    PanelSection, WorkItemBlocks, WorkItemDetailPage, WorkItemForm, WorkItemList, WorkItemPanel,
+    WorkItemPanelField, WorkItemPanelMain, WorkItemPanelTags, WorkItemSummary, WorkItemTags,
 };
 use planner_web::website::render::{RenderSize, render_buffer};
 
@@ -131,7 +133,7 @@ const CONTROL_ATTRS: [&str; 9] = [
     "data-move-url",
     "data-order-url",
     "data-block-url",
-    "data-columns-url",
+    "data-place-url",
 ];
 
 /// Every control of `dom`, as `<attribute> <url>`.
@@ -295,7 +297,6 @@ fn work_item_flags_drive_the_controls() {
                     project: &project,
                     detail: &detail,
                     csrf_token: CSRF,
-                    drawer: false,
                 },
             ))
         },
@@ -363,8 +364,8 @@ fn strs(v: &[String]) -> Vec<&str> {
 /// LA29 on the board page (FR-KBN-036, FR-KBN-042, FR-KBN-043, FR-KBN-047…049, FR-KBN-056):
 /// `can_move` adds the move and order URLs and `Move to start` / `Move to end` on each card;
 /// `can_manage_settings` (the owner, FR-KBN-016) adds Configure, `Create list`, `Create new
-/// board`, the column drag URL and, on each tag column, the WIP limit form and the `Remove
-/// list` confirmation; `can_write` adds the "+" of every column but `closed`.
+/// board` and, on each tag column, the drag URL, the WIP limit form and the `Remove list`
+/// confirmation, which names that column only (FR-KBN-070); `can_write` adds the "+" of every column but `closed`.
 #[test]
 fn board_flags_drive_the_controls() {
     let w = world(Variant::Typical);
@@ -380,15 +381,20 @@ fn board_flags_drive_the_controls() {
         format!("hx-get {base}/edit"),
         format!("hx-get {base}/columns/new"),
         "hx-get /projects/demo/boards/new".to_owned(),
-        format!("data-columns-url {base}"),
-        format!("hx-patch {base}"),
     ];
     owner.extend(
         w.board_view
             .columns
             .iter()
             .filter(|c| c.tag.is_some())
-            .map(|c| format!("hx-patch {base}/columns/{}", c.id.get())),
+            .flat_map(|c| {
+                let column = format!("{base}/columns/{}", c.id.get());
+                [
+                    format!("hx-patch {column}"),
+                    format!("hx-delete {column}"),
+                    format!("data-place-url {column}/place"),
+                ]
+            }),
     );
     let writer: Vec<String> = w
         .board_view
@@ -559,7 +565,6 @@ fn can_write_drives_the_project_controls() {
                     tags: &w.detail.tags,
                     tag_options: &w.tag_options,
                     csrf_token: CSRF,
-                    drawer: false,
                 },
             ))
         },
@@ -580,7 +585,6 @@ fn can_write_drives_the_project_controls() {
                     blocks: &w.detail.blocks,
                     can_block: false,
                     csrf_token: CSRF,
-                    drawer: false,
                 },
             ))
         },
@@ -613,7 +617,6 @@ fn can_block_drives_the_blocks_form() {
                     blocks: &w.detail.blocks,
                     can_block,
                     csrf_token: CSRF,
-                    drawer: false,
                 },
             ))
         },
@@ -908,8 +911,6 @@ fn dates_and_date_times_follow_fr_plt_008() {
             options: &w.options,
             assignees: None,
             csrf_token: CSRF,
-            column: None,
-            drawer: false,
         },
     );
     assert_eq!(
@@ -1536,7 +1537,6 @@ fn tag_options_feed_apply_a_tag_and_the_board_forms() {
             tags: &[],
             tag_options: options,
             csrf_token: CSRF,
-            drawer: false,
         },
     );
     let puts = controls(&dom)
@@ -1546,10 +1546,10 @@ fn tag_options_feed_apply_a_tag_and_the_board_forms() {
     assert_eq!(puts, 50);
 
     let ids = |dom: &Dom| -> Vec<String> {
-        elements(dom, "option")
+        with_any_attr(dom, "data-tag-option")
             .iter()
-            .filter_map(|o| attr(o, "value"))
-            .filter(|v| !v.is_empty())
+            .filter(|o| attr(o, "hidden").is_none())
+            .filter_map(|o| attr(o, "data-tag-option"))
             .collect()
     };
     let want: Vec<String> = options
@@ -1575,7 +1575,16 @@ fn tag_options_feed_apply_a_tag_and_the_board_forms() {
             csrf_token: CSRF,
         },
     );
-    assert_eq!(ids(&dom), want);
+    // The configuration offers the tags that define no column of the board (FR-KBN-066).
+    let used: Vec<String> = w
+        .board
+        .columns
+        .iter()
+        .filter_map(|c| c.kind.tag_id())
+        .map(|t| t.get().to_string())
+        .collect();
+    let free: Vec<String> = want.into_iter().filter(|t| !used.contains(t)).collect();
+    assert_eq!(ids(&dom), free);
 }
 
 /// Tags render as GitLab-style scoped-label pills from the one `tag` macro (architecture.md
@@ -1651,7 +1660,6 @@ fn tag_pills_follow_a17() {
             tags: &w.detail.tags,
             tag_options: &w.tag_options,
             csrf_token: CSRF,
-            drawer: false,
         },
     );
     assert_eq!(
@@ -1664,7 +1672,8 @@ fn tag_pills_follow_a17() {
             "bug"
         ]
     );
-    // The board-form select keeps plain `name::value` options.
+    // The same pills in the tag picker of a board form (FR-KBN-072), each option before the
+    // templates of the rows.
     let dom = render(
         "board_new",
         &BoardNew {
@@ -1673,11 +1682,8 @@ fn tag_pills_follow_a17() {
             csrf_token: CSRF,
         },
     );
-    let options: Vec<String> = elements(&dom, "option").iter().map(text).collect();
-    assert!(
-        options.contains(&"priority::high".to_owned()),
-        "{options:?}"
-    );
+    let all = ["bug", "priority::high", "frontend"];
+    assert_eq!(pill_texts(&dom), [all, all].concat());
 }
 
 /// The links of the pagination blocks of `dom`, one block per element: its name, its summary,
@@ -1885,6 +1891,8 @@ fn fr_plt_027_every_paged_list_has_one_block() {
                 let found = blocks(&dom);
                 let want = match name {
                     "wi_detail" => 2,
+                    // The drawer of a Work Item without comments shows a text (FR-PLT-031).
+                    "comments_drawer" if $w.comments.total == 0 => 0,
                     _ => usize::from(paged.contains(name)),
                 };
                 assert_eq!(found.len(), want, "{name} ({})", variant.name());
@@ -2356,6 +2364,14 @@ fn the_checks_reject_what_they_must() {
     assert!(rejected(
         r#"<div class="modal"><form method="get" id="f"></form><button type="button">Cancel</button><button form="f">Go</button></div>"#
     ));
+    // The question about unsaved text of the drawer (FR-KBN-078) is dismissed by `Keep editing`.
+    let discard = |label: &str| {
+        format!(
+            r#"<div class="modal" data-panel-discard><button type="button" data-bs-dismiss="modal">{label}</button></div>"#
+        )
+    };
+    assert!(!rejected(&discard("Keep editing")));
+    assert!(rejected(&discard("No")));
     assert!(rejected("<p><script>alert(1)</script></p>"));
     assert!(rejected(r#"<p onclick="x()">x</p>"#));
     // SE7 (2026-12-03): a `style` attribute takes only typed values: a number or percentage, a
@@ -3091,8 +3107,6 @@ fn work_items_and_their_actions_resolve_their_fields() {
                     None
                 },
                 csrf_token: CSRF,
-                column: None,
-                drawer: false,
             },
         );
         let create = w.edited.is_none();
@@ -3134,7 +3148,6 @@ fn work_items_and_their_actions_resolve_their_fields() {
             blocks: &w.detail.blocks,
             can_block: w.detail.can_block,
             csrf_token: CSRF,
-            drawer: false,
         },
     );
     family(
@@ -3330,12 +3343,15 @@ fn boards_resolve_name_and_the_tags_anchor() {
             "board_new",
             &dom,
             ("hx-post", "/boards"),
-            &[("name", Some("#board-new-name")), ("tags", Some("name="))],
+            &[
+                ("name", Some("#board-new-name")),
+                ("tags", Some("#board-column-tag")),
+            ],
             &[("#board-new-name", &["required"])],
         );
         let anchors = with_attr(&dom, "data-error-for", "tags");
         assert_eq!(anchors.len(), 1);
-        assert!(attr(&anchors[0], "data-tag-add").is_some());
+        assert!(attr(&anchors[0], "data-tag-picker").is_some());
         let dom = render(
             "board_config",
             &BoardConfig {
@@ -3351,10 +3367,37 @@ fn boards_resolve_name_and_the_tags_anchor() {
             ("hx-patch", "/boards/"),
             &[
                 ("name", Some("#board-config-name-")),
-                ("tags", Some("name=")),
+                ("tags", Some("#board-column-tag")),
             ],
             &[("#board-config-name-", &["required"])],
         );
+        family(
+            "column_new",
+            &column_new_dom(w),
+            ("hx-post", "/columns"),
+            &[("tags", Some("#column-new-tag"))],
+            // A button takes no constraint attribute: `aria-required` states the rule.
+            &[],
+        );
+        for column in w.board.columns.iter().filter(|c| takes_items(c)) {
+            family(
+                "column_item_new",
+                &column_item_new_dom(w, column),
+                ("hx-post", "/workitems"),
+                &[
+                    ("kind", Some("#column-item-kind")),
+                    ("title", Some("#column-item-title")),
+                    ("desc", Some("#column-item-desc")),
+                    // A hidden field: its refusal stays in the alert.
+                    ("tag", None),
+                ],
+                &[
+                    ("#column-item-kind", &["required"]),
+                    ("#column-item-title", &["required"]),
+                    ("#column-item-desc", &["required"]),
+                ],
+            );
+        }
     }
 }
 
@@ -3629,7 +3672,6 @@ fn fr_wi_037_fr_kbn_040_the_assignee_shows_on_rows_cards_and_the_item_page() {
             project: &w.project,
             detail: &w.detail,
             csrf_token: CSRF,
-            drawer: false,
         },
     );
     assert_eq!(user_texts(&summary), ["Ana Silva"]);
@@ -3657,6 +3699,7 @@ fn fr_wi_037_fr_kbn_040_the_assignee_shows_on_rows_cards_and_the_item_page() {
             project: &w.project,
             board_id: w.board_view.id.get(),
             column_id: w.board_view.columns[0].id.get(),
+            column_tag: ColumnTag::of(&w.board_view.columns[0]),
             page: &w.column_cards,
             filter: &w.board_view.filter,
             following: false,
@@ -3676,6 +3719,7 @@ fn fr_wi_037_fr_kbn_040_the_assignee_shows_on_rows_cards_and_the_item_page() {
             card: &m.card,
             board_id: m.board_view.id.get(),
             column_id: m.board_view.columns[0].id.get(),
+            column_tag: ColumnTag::of(&m.board_view.columns[0]),
             filter: &m.board_view.filter,
             can_move: m.board_view.can_move,
         },
@@ -3687,7 +3731,6 @@ fn fr_wi_037_fr_kbn_040_the_assignee_shows_on_rows_cards_and_the_item_page() {
             project: &m.project,
             detail: &m.detail,
             csrf_token: CSRF,
-            drawer: false,
         },
     );
     assert_eq!(user_texts(&summary), ["User #9"]);
@@ -3698,7 +3741,6 @@ fn fr_wi_037_fr_kbn_040_the_assignee_shows_on_rows_cards_and_the_item_page() {
             project: &e.project,
             detail: &e.detail,
             csrf_token: CSRF,
-            drawer: false,
         },
     );
     assert!(user_texts(&summary).is_empty(), "no user named");
@@ -3716,7 +3758,6 @@ fn assign_form_dom(w: &World) -> Dom {
             detail: &w.detail,
             options: &w.assignee_options,
             csrf_token: CSRF,
-            drawer: false,
         },
     )
 }
@@ -3792,8 +3833,6 @@ fn fr_wi_038_the_create_form_has_the_assignee_select_and_the_edit_form_none() {
             options: &empty.options,
             assignees: Some(&empty.assignee_options),
             csrf_token: CSRF,
-            column: None,
-            drawer: false,
         },
     );
     assert_eq!(
@@ -3809,8 +3848,6 @@ fn fr_wi_038_the_create_form_has_the_assignee_select_and_the_edit_form_none() {
             options: &typical.options,
             assignees: None,
             csrf_token: CSRF,
-            column: None,
-            drawer: false,
         },
     );
     assert!(
@@ -3964,8 +4001,6 @@ fn fr_plt_014_015_edit_forms_restore_and_create_forms_close_their_slot() {
                 options: &w.options,
                 assignees: None,
                 csrf_token: CSRF,
-                column: None,
-                drawer: false,
             },
         );
         assert_form_cancel(&name("wi_form"), &dom, w.edited.is_some());
@@ -4006,25 +4041,6 @@ fn fr_plt_014_015_edit_forms_restore_and_create_forms_close_their_slot() {
         }
         let creates = [
             render(
-                "board_new",
-                &BoardNew {
-                    project: &w.project,
-                    tags: &w.tag_options,
-                    csrf_token: CSRF,
-                },
-            ),
-            // The board configuration opens into its slot from "Configure": its read-only
-            // view is the empty slot.
-            render(
-                "board_config",
-                &BoardConfig {
-                    project: &w.project,
-                    board: &w.board,
-                    tags: &w.tag_options,
-                    csrf_token: CSRF,
-                },
-            ),
-            render(
                 "comment_form",
                 &t::comments::CommentForm {
                     drawer: false,
@@ -4041,8 +4057,9 @@ fn fr_plt_014_015_edit_forms_restore_and_create_forms_close_their_slot() {
     }
 }
 
-/// FR-PLT-015: every slot a "New ..." or "Configure" control opens a form into is marked for
-/// the slot Cancel (`data-form-slot`), and that control targets it.
+/// FR-PLT-015: every slot a "New ..." control opens a form into is marked for the slot Cancel
+/// (`data-form-slot`), and that control targets it; the slots of the form dialogs are marked for
+/// `planner.js` to show the dialog loaded into them (`data-dialog-slot`, FR-KBN-066).
 #[test]
 #[allow(
     clippy::too_many_lines,
@@ -4156,11 +4173,485 @@ fn fr_plt_015_every_form_slot_is_marked() {
     ];
     for (slot, dom) in &pages {
         let node = by_id(dom, slot);
-        assert!(attr(&node, "data-form-slot").is_some(), "{slot}");
+        let dialog = matches!(*slot, "board-form-slot" | "board-config-slot");
+        assert_eq!(attr(&node, "data-dialog-slot").is_some(), dialog, "{slot}");
+        assert_eq!(attr(&node, "data-form-slot").is_some(), !dialog, "{slot}");
         assert!(
             !with_attr(dom, "hx-target", &format!("#{slot}")).is_empty(),
             "{slot}: opened by a control"
         );
+    }
+}
+
+fn column_new_dom(w: &World) -> Dom {
+    render(
+        "column_new",
+        &t::boards::ColumnNew {
+            project: &w.project,
+            board: &w.board,
+            tags: &w.tag_options,
+            csrf_token: CSRF,
+        },
+    )
+}
+
+/// True for a column that offers the create control: all but `closed` (FR-KBN-042).
+fn takes_items(column: &BoardColumnSummary) -> bool {
+    column.kind != BoardColumnKind::Closed
+}
+
+fn column_item_new_dom(w: &World, column: &BoardColumnSummary) -> Dom {
+    render(
+        "column_item_new",
+        &t::boards::ColumnItemNew {
+            project: &w.project,
+            column,
+            csrf_token: CSRF,
+        },
+    )
+}
+
+/// FR-KBN-042, FR-WI-005: the dialog of a column has the mandatory fields only, `kind`, `title`
+/// and `desc`; hidden, it sends `context=board` and the tag of a tag column, none for `open`.
+/// FR-KBN-072: its title shows the tag of a tag column as a pill and names `open` as plain text.
+#[test]
+fn fr_kbn_042_the_dialog_of_a_column_has_the_mandatory_fields_only() {
+    for variant in Variant::ALL {
+        let w = world(variant);
+        for column in w.board.columns.iter().filter(|c| takes_items(c)) {
+            let dom = column_item_new_dom(w, column);
+            let (mut visible, mut hidden) = (Vec::new(), Vec::new());
+            html::walk(&elements(&dom, "form")[0], &mut |n| {
+                let Some(name) = attr(n, "name") else { return };
+                if attr(n, "type").as_deref() == Some("hidden") {
+                    hidden.push((name, attr(n, "value").unwrap_or_default()));
+                } else {
+                    visible.push(name);
+                }
+            });
+            assert_eq!(visible, ["kind", "title", "desc"]);
+            let mut want = vec![
+                ("csrf_token".to_owned(), CSRF.to_owned()),
+                ("context".to_owned(), "board".to_owned()),
+            ];
+            want.extend(
+                column
+                    .tag
+                    .iter()
+                    .map(|t| ("tag".to_owned(), t.id.get().to_string())),
+            );
+            assert_eq!(hidden, want);
+            let title = by_id(&dom, "board-dialog-title");
+            let shown = column.tag.as_ref().map_or("Open".to_owned(), written_form);
+            assert_eq!(text(&title), format!("New Work Item in {shown}"));
+            let pills = with_class(&dom, "planner-tag");
+            assert_eq!(pills.len(), usize::from(column.tag.is_some()));
+            for pill in &pills {
+                assert!(inside(pill, &title));
+                assert_eq!(text(pill), shown);
+            }
+        }
+    }
+}
+
+/// FR-KBN-042, FR-KBN-066: the "+" of a column loads its form into the dialog slot of the page,
+/// which a `member`, who configures no board, has too; a `viewer` has neither, and no column
+/// holds a slot for a form.
+#[test]
+fn fr_kbn_042_the_create_control_of_a_column_opens_the_dialog_slot() {
+    let w = world(Variant::Typical);
+    for (role, can_manage_settings, can_write) in [
+        ("owner", true, true),
+        ("member", false, true),
+        ("viewer", false, false),
+    ] {
+        let mut project = w.project.clone();
+        project.can_manage_settings = can_manage_settings;
+        project.can_write = can_write;
+        let dom = render(
+            "board",
+            &BoardPage {
+                caller: &w.caller,
+                project: &project,
+                board: &w.board_view,
+            },
+        );
+        let slots = with_any_attr(&dom, "data-dialog-slot");
+        assert_eq!(slots.len(), usize::from(can_write), "{role}: the slot");
+        let create: Vec<Node> = with_any_attr(&dom, "hx-get")
+            .into_iter()
+            .filter(|n| {
+                attr(n, "aria-label").is_some_and(|label| label.starts_with("New Work Item in "))
+            })
+            .collect();
+        let takers = w.board.columns.iter().filter(|c| takes_items(c)).count();
+        assert_eq!(create.len(), if can_write { takers } else { 0 }, "{role}");
+        for control in &create {
+            assert_eq!(
+                attr(control, "hx-target").as_deref(),
+                Some("#board-config-slot"),
+                "{role}"
+            );
+        }
+        assert!(
+            with_any_attr(&dom, "data-form-slot").is_empty(),
+            "{role}: no slot in a column"
+        );
+    }
+}
+
+/// The written form of a tag, `name` or `name::value` (BR-TAG-002).
+fn written_form(tag: &Tag) -> String {
+    tag.value.as_ref().map_or_else(
+        || tag.name.as_str().to_owned(),
+        |value| format!("{}::{}", tag.name.as_str(), value.as_str()),
+    )
+}
+
+/// FR-KBN-072, FR-KBN-066: the board dialogs offer their tags in a tag picker, a combobox whose
+/// options are pills named after the written form of the tag; those of the tags that define a
+/// column are there, hidden, for `planner.js` to offer again. No dialog has a `<select>` of tags.
+#[test]
+fn fr_kbn_072_the_board_dialogs_offer_tags_as_pills() {
+    for variant in Variant::ALL {
+        let w = world(variant);
+        let new = render(
+            "board_new",
+            &BoardNew {
+                project: &w.project,
+                tags: &w.tag_options,
+                csrf_token: CSRF,
+            },
+        );
+        let columns = w.board.columns.as_slice();
+        for (name, dom, id, label, columns, required) in [
+            (
+                "column_new",
+                column_new_dom(w),
+                "column-new-tag",
+                "Tag of the new list",
+                columns,
+                true,
+            ),
+            (
+                "board_config",
+                board_config_dom(w),
+                "board-column-tag",
+                "Tag of the new column",
+                columns,
+                false,
+            ),
+            (
+                "board_new",
+                new,
+                "board-column-tag",
+                "Tag of the new column",
+                t::boards::NO_COLUMNS,
+                false,
+            ),
+        ] {
+            assert!(elements(&dom, "select").is_empty(), "{name}");
+            let picker = by_id(&dom, id);
+            assert_eq!(with_any_attr(&dom, "data-tag-picker").len(), 1, "{name}");
+            for (key, want) in [
+                ("type", "button"),
+                ("role", "combobox"),
+                ("value", ""),
+                ("aria-expanded", "false"),
+                ("aria-haspopup", "listbox"),
+                ("data-error-for", "tags"),
+            ] {
+                assert_eq!(attr(&picker, key).as_deref(), Some(want), "{name}: {key}");
+            }
+            let any = w
+                .tag_options
+                .tags
+                .iter()
+                .any(|tag| !t::boards::on_board(columns, tag));
+            let shown = if any {
+                "Choose a tag"
+            } else {
+                "No tags available"
+            };
+            assert_eq!(text(&picker), shown, "{name}");
+            assert_eq!(
+                attr(&picker, "aria-label"),
+                Some(format!("{label}, {shown}"))
+            );
+            assert_eq!(
+                attr(&picker, "aria-disabled"),
+                Some((!any).to_string()),
+                "{name}"
+            );
+            // Required, focused and sent, empty at first, in `Create list` only.
+            assert_eq!(attr(&picker, "aria-required").is_some(), required, "{name}");
+            assert_eq!(
+                attr(&picker, "data-dialog-focus").is_some(),
+                required,
+                "{name}"
+            );
+            let sent = with_attr(&dom, "id", &format!("{id}-value"));
+            assert_eq!(sent.len(), usize::from(required), "{name}");
+            for field in &sent {
+                assert_eq!(attr(field, "type").as_deref(), Some("hidden"));
+                assert_eq!(attr(field, "name").as_deref(), Some("tag"));
+                assert_eq!(attr(field, "value").as_deref(), Some(""));
+            }
+
+            let list = by_id(&dom, &attr(&picker, "aria-controls").expect("a list"));
+            assert_eq!(attr(&list, "role").as_deref(), Some("listbox"), "{name}");
+            assert_eq!(attr(&list, "popover").as_deref(), Some("manual"), "{name}");
+            options_are_pills(name, &dom, &list, &w.tag_options.tags, columns);
+        }
+    }
+}
+
+/// Asserts that `list` has one option per tag of `tags`, in order: a pill, named after the written
+/// form of the tag, and hidden when the tag defines one of `columns`.
+fn options_are_pills(
+    name: &str,
+    dom: &Dom,
+    list: &Node,
+    tags: &[Tag],
+    columns: &[BoardColumnSummary],
+) {
+    let options = with_attr_in(list, "data-tag-option");
+    assert_eq!(options.len(), tags.len(), "{name}");
+    for (option, tag) in options.iter().zip(tags) {
+        let written = written_form(tag);
+        for (key, want) in [
+            ("role", "option"),
+            ("aria-selected", "false"),
+            ("aria-label", written.as_str()),
+            ("data-tag-option", &tag.id.get().to_string()),
+        ] {
+            assert_eq!(attr(option, key).as_deref(), Some(want), "{name}: {key}");
+        }
+        assert_eq!(
+            attr(option, "hidden").is_some(),
+            t::boards::on_board(columns, tag),
+            "{name}: {written}"
+        );
+        let pills: Vec<Node> = with_class(dom, "planner-tag")
+            .into_iter()
+            .filter(|pill| inside(pill, option))
+            .collect();
+        assert_eq!(pills.len(), 1, "{name}: {written}");
+        assert_eq!(text(&pills[0]), written, "{name}");
+    }
+}
+
+/// FR-KBN-066, FR-KBN-072: with every tag of the project on the board, the picker says so and
+/// offers nothing.
+#[test]
+fn fr_kbn_072_the_picker_states_that_no_tag_is_left() {
+    let w = world(Variant::Typical);
+    let mut tags = w.tag_options.clone();
+    tags.tags
+        .retain(|tag| t::boards::on_board(&w.board.columns, tag));
+    assert!(!tags.tags.is_empty(), "the board has tag columns");
+    let dom = render(
+        "column_new",
+        &t::boards::ColumnNew {
+            project: &w.project,
+            board: &w.board,
+            tags: &tags,
+            csrf_token: CSRF,
+        },
+    );
+    let picker = by_id(&dom, "column-new-tag");
+    assert_eq!(text(&picker), "No tags available");
+    assert_eq!(
+        attr(&picker, "aria-label").as_deref(),
+        Some("Tag of the new list, No tags available")
+    );
+    assert_eq!(attr(&picker, "aria-disabled").as_deref(), Some("true"));
+}
+
+fn board_config_dom(w: &World) -> Dom {
+    render(
+        "board_config",
+        &BoardConfig {
+            project: &w.project,
+            board: &w.board,
+            tags: &w.tag_options,
+            csrf_token: CSRF,
+        },
+    )
+}
+
+/// FR-KBN-066, FR-KBN-067: the forms that configure a board, create a list, create a board and
+/// create a Work Item from a column are each a dialog that a click outside does not close (`data-bs-backdrop="static"`) and Esc does
+/// (no `data-bs-keyboard`), with a Cancel and a close button that dismiss it, a place for its
+/// errors and the alert of a request without an answer.
+#[test]
+fn fr_kbn_066_067_the_board_forms_are_dialogs() {
+    for variant in Variant::ALL {
+        let w = world(variant);
+        let new = render(
+            "board_new",
+            &BoardNew {
+                project: &w.project,
+                tags: &w.tag_options,
+                csrf_token: CSRF,
+            },
+        );
+        for (name, dom, attribute) in [
+            ("board_new", new, "hx-post"),
+            ("board_config", board_config_dom(w), "hx-patch"),
+            ("column_new", column_new_dom(w), "hx-post"),
+            (
+                "column_item_new",
+                column_item_new_dom(w, &w.board.columns[0]),
+                "hx-post",
+            ),
+        ] {
+            let modals = with_class(&dom, "modal");
+            assert_eq!(modals.len(), 1, "{name}");
+            let modal = &modals[0];
+            assert_eq!(attr(modal, "data-bs-backdrop").as_deref(), Some("static"));
+            assert_eq!(attr(modal, "data-bs-keyboard"), None, "{name}");
+            let title = by_id(&dom, &attr(modal, "aria-labelledby").expect("a label"));
+            assert!(inside(&title, modal), "{name}");
+            let forms = elements(&dom, "form");
+            assert_eq!(forms.len(), 1, "{name}");
+            assert!(attr(&forms[0], attribute).is_some(), "{name}");
+            assert_eq!(attr(&forms[0], "hx-swap").as_deref(), Some("none"));
+            assert_eq!(attr(&forms[0], "data-dialog-step").as_deref(), Some("form"));
+            let cancel: Vec<Node> = cancels(&dom)
+                .into_iter()
+                .filter(|c| inside(c, &forms[0]))
+                .collect();
+            assert_eq!(cancel.len(), 1, "{name}");
+            assert_eq!(
+                attr(&cancel[0], "data-bs-dismiss").as_deref(),
+                Some("modal")
+            );
+            // One error area per step, and one alert to clone.
+            let steps = with_any_attr(&dom, "data-dialog-step");
+            assert_eq!(with_any_attr(&dom, "data-error-box").len(), steps.len());
+            for step in &steps {
+                assert_eq!(with_attr_in(step, "data-error-box").len(), 1, "{name}");
+            }
+            assert_eq!(with_any_attr(&dom, "data-no-answer").len(), 1, "{name}");
+        }
+    }
+}
+
+/// FR-KBN-068: the configuration form carries the board it was opened with: `base`, its name and
+/// the tags of its columns in order, apart from the `name` and `tag` fields that the user edits.
+#[test]
+fn fr_kbn_068_the_configuration_form_carries_its_base() {
+    for variant in Variant::ALL {
+        let w = world(variant);
+        let dom = board_config_dom(w);
+        let form = &elements(&dom, "form")[0];
+        let values = |name: &str| -> Vec<String> {
+            let mut out = Vec::new();
+            html::walk(form, &mut |n| {
+                if attr(n, "name").as_deref() == Some(name) && !in_template(n) {
+                    out.push(attr(n, "value").unwrap_or_default());
+                }
+            });
+            out
+        };
+        let tags: Vec<String> = w
+            .board
+            .columns
+            .iter()
+            .filter_map(|c| c.kind.tag_id())
+            .map(|t| t.get().to_string())
+            .collect();
+        assert_eq!(values("context"), ["board"]);
+        assert_eq!(values("base"), ["1"]);
+        assert_eq!(values("base_name"), [w.board.name.as_str()]);
+        assert_eq!(values("base_tag"), tags);
+        assert_eq!(values("tag"), tags);
+    }
+}
+
+/// True when `node` is in the content of a `<template>` that offers a column.
+fn in_template(node: &Node) -> bool {
+    self_and_ancestors(node)
+        .iter()
+        .any(|n| html::tag(n).as_deref() == Some("li"))
+        && !self_and_ancestors(node)
+            .iter()
+            .any(|n| attr(n, "data-tag-cols").is_some())
+}
+
+/// FR-KBN-069, FR-PLT-019: the deletion is confirmed in a second step of the same dialog, hidden
+/// at first; its Cancel leads back to the form and dismisses nothing.
+#[test]
+fn fr_kbn_069_the_deletion_is_confirmed_inside_the_dialog() {
+    let w = world(Variant::Typical);
+    let dom = board_config_dom(w);
+    let step = &with_attr(&dom, "data-dialog-step", "delete")[0];
+    assert!(attr(step, "hidden").is_some());
+    let open = with_attr(&dom, "data-dialog-show", "delete");
+    assert_eq!(open.len(), 1);
+    assert_eq!(text(&open[0]), "Delete this board");
+    assert!(!inside(&open[0], step));
+    let back = with_attr(&dom, "data-dialog-show", "form");
+    assert_eq!(back.len(), 1);
+    assert_eq!(text(&back[0]), "Cancel");
+    assert_eq!(attr(&back[0], "data-bs-dismiss"), None);
+    assert!(inside(&back[0], step));
+    let delete = with_any_attr(&dom, "hx-delete");
+    assert_eq!(delete.len(), 1);
+    assert!(inside(&delete[0], step));
+    assert_eq!(
+        attr(&delete[0], "hx-delete").as_deref(),
+        Some("/projects/demo/boards/1")
+    );
+}
+
+/// FR-KBN-023 (architecture.md, Board page, Board configuration): each row of the column list, in
+/// the form and in the template of an added column, holds its field, a handle and `Remove`, both
+/// named after the tag (WCAG 2.2 SC 2.4.6, 4.1.2); no `Up` or `Down` button. The handle is
+/// described by the hint of the list, and the dialog holds the live region of the places.
+#[test]
+fn the_rows_of_the_board_columns_have_a_handle_and_remove() {
+    let w = world(Variant::Typical);
+    let new = render(
+        "board_new",
+        &BoardNew {
+            project: &w.project,
+            tags: &w.tag_options,
+            csrf_token: CSRF,
+        },
+    );
+    for (name, dom) in [("board_config", board_config_dom(w)), ("board_new", new)] {
+        let hint = by_id(&dom, "board-columns-hint");
+        assert!(text(&hint).contains("arrow keys"), "{name}");
+        let status = with_any_attr(&dom, "data-col-status");
+        assert_eq!(status.len(), 1, "{name}");
+        assert_eq!(attr(&status[0], "aria-live").as_deref(), Some("polite"));
+        let mut tags = BTreeSet::new();
+        for row in elements(&dom, "li") {
+            let tag = attr(&row, "data-tag-name").expect("the tag of the row");
+            let handles = with_attr_in(&row, "data-col-handle");
+            assert_eq!(handles.len(), 1, "{name}: {tag}");
+            assert_eq!(attr(&handles[0], "type").as_deref(), Some("button"));
+            assert_eq!(
+                attr(&handles[0], "aria-label"),
+                Some(format!("Reorder {tag}"))
+            );
+            assert_eq!(
+                attr(&handles[0], "aria-describedby").as_deref(),
+                Some("board-columns-hint")
+            );
+            let actions = with_attr_in(&row, "data-col");
+            assert_eq!(actions.len(), 1, "{name}: {tag}");
+            assert_eq!(attr(&actions[0], "data-col").as_deref(), Some("del"));
+            assert_eq!(
+                attr(&actions[0], "aria-label"),
+                Some(format!("Remove {tag}"))
+            );
+            assert_eq!(with_attr_in(&row, "name").len(), 1, "{name}: {tag}");
+            tags.insert(tag);
+        }
+        assert_eq!(tags, set(&["bug", "priority::high", "frontend"]), "{name}");
     }
 }
 
@@ -4219,7 +4710,6 @@ fn fr_plt_016_020_add_and_role_forms_reset() {
             blocks: &w.detail.blocks,
             can_block: true,
             csrf_token: CSRF,
-            drawer: false,
         },
     );
     resets("wi_blocks", &dom, 2);
@@ -4413,7 +4903,6 @@ fn fr_plt_018_single_actions_go_through_a_confirm_dialog() {
             project: &w.project,
             detail: &detail,
             csrf_token: CSRF,
-            drawer: false,
         },
     );
     assert_confirm_step(
@@ -4520,7 +5009,6 @@ fn fr_plt_018_single_actions_go_through_a_confirm_dialog() {
             tags: &w.detail.tags,
             tag_options: &w.tag_options,
             csrf_token: CSRF,
-            drawer: false,
         },
     );
     for tag in ["2", "3"] {
@@ -4629,6 +5117,7 @@ fn fr_kbn_040_card_contents() {
             card: &m.card,
             board_id: m.board_view.id.get(),
             column_id: m.board_view.columns[0].id.get(),
+            column_tag: ColumnTag::of(&m.board_view.columns[0]),
             filter: &m.board_view.filter,
             can_move: m.board_view.can_move,
         },
@@ -4663,6 +5152,7 @@ fn fr_kbn_040_card_contents() {
             card: &e.card,
             board_id: e.board_view.id.get(),
             column_id: e.board_view.columns[0].id.get(),
+            column_tag: ColumnTag::of(&e.board_view.columns[0]),
             filter: &e.board_view.filter,
             can_move: e.board_view.can_move,
         },
@@ -4682,11 +5172,215 @@ fn fr_kbn_040_card_contents() {
     assert_eq!(with_class(&card, "avatar").len(), 0);
 }
 
+/// The columns of the board page `dom`, in board order: `(column, title element)`.
+fn board_columns(dom: &Dom) -> Vec<(Node, Node)> {
+    with_class(dom, "board-column")
+        .into_iter()
+        .map(|column| {
+            let mut title = None;
+            html::walk(&column, &mut |n| {
+                if attr(n, "class").as_deref() == Some("board-column-title") {
+                    title = Some(n.clone());
+                }
+            });
+            (column, title.expect("a column title"))
+        })
+        .collect()
+}
+
+/// FR-KBN-065: the titles are `Open`, the `name` of a simple tag or the `value` of a scoped one,
+/// and `Closed`, each with a capital first letter when it has one, and each the text of the title
+/// alone, without a pill; the header fragment (the response to a WIP limit change) gives the
+/// same; the coloured top border stays.
+#[test]
+fn fr_kbn_065_column_titles_are_plain_text() {
+    let w = world(Variant::Typical);
+    let dom = board_dom(w);
+    let columns = board_columns(&dom);
+    let titles: Vec<String> = columns.iter().map(|(_, title)| text(title)).collect();
+    assert_eq!(titles, ["Open", "Bug", "High", "Closed"]);
+    for (_, title) in &columns {
+        assert!(element_children(title).is_empty(), "{}", text(title));
+    }
+    let borders: Vec<bool> = columns
+        .iter()
+        .map(|(column, _)| {
+            attr(column, "style").is_some_and(|s| s.starts_with("border-top:4px solid #"))
+        })
+        .collect();
+    assert_eq!(borders, [false, true, true, false]);
+    for (column, want) in w.board_view.columns.iter().zip(&titles) {
+        let header = render(
+            "column_header",
+            &t::boards::ColumnHeader {
+                project: &w.project,
+                board_id: w.board_view.id.get(),
+                column,
+            },
+        );
+        let title = with_class(&header, "board-column-title");
+        assert_eq!(text(&title[0]), *want);
+        assert!(element_children(&title[0]).is_empty(), "{want}");
+        assert!(with_class(&header, "planner-tag").is_empty(), "{want}");
+    }
+    // The first character alone changes, and only a letter.
+    for (name, value, want) in [
+        ("in-progress", None, "In-progress"),
+        ("2nd-line", None, "2nd-line"),
+        ("_triage", None, "_triage"),
+        ("priority", Some("1-critical"), "1-critical"),
+        ("status", Some("review"), "Review"),
+        ("type", Some("review"), "Review"),
+    ] {
+        let mut column = w.board_view.columns[1].clone();
+        column.tag = Some(common::tag(1, name, value, None, None));
+        let header = render(
+            "column_header",
+            &t::boards::ColumnHeader {
+                project: &w.project,
+                board_id: w.board_view.id.get(),
+                column: &column,
+            },
+        );
+        assert_eq!(text(&with_class(&header, "board-column-title")[0]), want);
+    }
+}
+
+/// The tags row of each card in `node`: `(row shown, tags shown, tags hidden)`.
+fn card_tags(node: &Node) -> Vec<(bool, Vec<String>, Vec<String>)> {
+    let mut out = Vec::new();
+    html::walk(node, &mut |n| {
+        if attr(n, "class").as_deref() == Some("board-card-tags") {
+            let (hidden, shown): (Vec<Node>, Vec<Node>) = with_attr_in(n, "data-card-tag")
+                .into_iter()
+                .partition(|a| attr(a, "hidden").is_some());
+            out.push((
+                attr(n, "hidden").is_none(),
+                shown.iter().map(text).collect(),
+                hidden.iter().map(text).collect(),
+            ));
+        }
+    });
+    out
+}
+
+/// FR-KBN-040: on the board page, a card in a tag column hides the tag of that column and shows
+/// the others, those of other columns included; a card with no other tag hides the row; the
+/// cards of `open` and `closed` show every tag. The out-of-band body of a drawer write, one for
+/// every column, shows every tag.
+#[test]
+fn fr_kbn_040_a_card_hides_the_tag_of_its_own_column() {
+    let w = world(Variant::Typical);
+    let tags = &w.tag_options.tags;
+    let mut view = w.board_view.clone();
+    for column in &mut view.columns {
+        // Every tag, the tag `bug` alone, none.
+        let mut cards = vec![w.card.clone(), w.card.clone(), w.card.clone()];
+        cards[0].tags.clone_from(tags);
+        cards[1].tags = vec![tags[0].clone()];
+        cards[2].tags = Vec::new();
+        column.cards.items = cards;
+    }
+    let dom = render(
+        "board",
+        &BoardPage {
+            caller: &w.caller,
+            project: &w.project,
+            board: &view,
+        },
+    );
+    let list = |l: &[&str]| -> Vec<String> { l.iter().map(|s| (*s).to_owned()).collect() };
+    let (bug, high, front) = ("bug", "priority::high", "frontend");
+    let every = vec![
+        (true, list(&[bug, high, front]), list(&[])),
+        (true, list(&[bug]), list(&[])),
+        (false, list(&[]), list(&[])),
+    ];
+    let got: Vec<_> = board_columns(&dom)
+        .iter()
+        .map(|(column, _)| card_tags(column))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            every.clone(),
+            vec![
+                (true, list(&[high, front]), list(&[bug])),
+                (false, list(&[]), list(&[bug])),
+                (false, list(&[]), list(&[])),
+            ],
+            vec![
+                (true, list(&[bug, front]), list(&[high])),
+                (true, list(&[bug]), list(&[])),
+                (false, list(&[]), list(&[])),
+            ],
+            every,
+        ]
+    );
+    let body = render(
+        "card_body",
+        &t::boards::CardBody {
+            project: &w.project,
+            board_id: view.id.get(),
+            body_column: None,
+            column_tag: ColumnTag::default(),
+            card: &view.columns[1].cards.items[0],
+            filter: &view.filter,
+            oob: true,
+        },
+    );
+    assert_eq!(
+        card_tags(body.root()),
+        [(true, list(&[bug, high, front]), list(&[]))]
+    );
+}
+
+/// FR-KBN-040, FR-KBN-008 (architecture.md, Board page, Card tags): a tag column holds the link
+/// of its tag, as its cards render it but shown, for `planner.js` to add to the cards of a Work
+/// Item moved there; `open` and `closed` hold none, nor does any column without `can_move`.
+#[test]
+fn fr_kbn_040_a_tag_column_holds_the_link_of_its_tag_for_a_move() {
+    let w = world(Variant::Typical);
+    let link = |a: &Node| (attr(a, "data-card-tag"), attr(a, "href"), text(a));
+    for (column, _) in board_columns(&board_dom(w)) {
+        let templates = with_attr_in(&column, "data-tag-link");
+        let Some(tag_id) = attr(&column, "data-tag-id") else {
+            assert!(templates.is_empty());
+            continue;
+        };
+        assert_eq!(templates.len(), 1);
+        assert_eq!(html::tag(&templates[0]).as_deref(), Some("template"));
+        let links = with_attr_in(&templates[0], "data-card-tag");
+        assert_eq!(links.len(), 1);
+        assert!(attr(&links[0], "hidden").is_none());
+        assert_eq!(attr(&links[0], "data-card-tag"), Some(tag_id.clone()));
+        let on_card = with_attr_in(&column, "data-card-tag")
+            .into_iter()
+            .find(|a| {
+                attr(a, "data-card-tag") == Some(tag_id.clone()) && attr(a, "hidden").is_some()
+            })
+            .expect("a card's own tag");
+        assert_eq!(link(&links[0]), link(&on_card));
+    }
+    let mut view = w.board_view.clone();
+    view.can_move = false;
+    let dom = render(
+        "board",
+        &BoardPage {
+            caller: &w.caller,
+            project: &w.project,
+            board: &view,
+        },
+    );
+    assert!(with_any_attr(&dom, "data-tag-link").is_empty());
+}
+
 /// FR-KBN-050 (architecture.md, Board page): a column page that more cards follow ends with
 /// a pager that loads them, by offset, on click and when revealed, its button kept; the last page
 /// has none. The drawer
 /// container of the layout is an offcanvas without backdrop and with page scrolling
-/// (FR-KBN-044).
+/// (FR-KBN-044), named by its own label, with its error box and what it shows while a Work Item
+/// loads or when it cannot be loaded (FR-KBN-081).
 #[test]
 fn fr_kbn_044_050_pager_and_drawer_container() {
     let w = world(Variant::Typical);
@@ -4697,6 +5391,7 @@ fn fr_kbn_044_050_pager_and_drawer_container() {
                 project: &w.project,
                 board_id: w.board_view.id.get(),
                 column_id: w.board_view.columns[0].id.get(),
+                column_tag: ColumnTag::of(&w.board_view.columns[0]),
                 page,
                 filter: &w.board_view.filter,
                 following: false,
@@ -4736,4 +5431,703 @@ fn fr_kbn_044_050_pager_and_drawer_container() {
         Some("false")
     );
     assert!(attr(&drawer[0], "class").is_some_and(|c| c.contains("offcanvas-end")));
+    assert_eq!(attr(&drawer[0], "aria-label").as_deref(), Some("Work Item"));
+    assert_eq!(attr(&drawer[0], "aria-labelledby"), None);
+    for name in [
+        "data-panel-head",
+        "data-error-box",
+        "data-panel-body",
+        "data-panel-loading",
+        "data-panel-failed",
+        "data-panel-failed-text",
+        "data-panel-retry",
+        "data-no-answer",
+    ] {
+        assert_eq!(with_any_attr(&layout, name).len(), 1, "{name}");
+    }
+    for name in ["data-panel-loading", "data-panel-failed", "data-no-answer"] {
+        let template = &with_any_attr(&layout, name)[0];
+        assert_eq!(html::tag(template).as_deref(), Some("template"), "{name}");
+        assert!(inside(template, &drawer[0]), "{name}");
+    }
+    assert_eq!(
+        text(&with_any_attr(&layout, "data-panel-retry")[0]),
+        "Try again"
+    );
+    // The drafts are kept per user (FR-KBN-078).
+    assert_eq!(
+        attr(&elements(&layout, "body")[0], "data-user"),
+        Some(w.caller.user.id.get().to_string())
+    );
+}
+
+/// FR-KBN-078: the question asked before text that cannot be kept as a draft is lost is a dialog
+/// outside the drawer; one control dismisses it, the other goes on, and neither sends a request.
+#[test]
+fn fr_kbn_078_the_discard_question() {
+    let w = world(Variant::Typical);
+    let dom = render("layout", &Layout { caller: &w.caller });
+    let modal = by_id(&dom, "confirm-panel-discard");
+    assert!(attr(&modal, "data-panel-discard").is_some());
+    assert!(!inside(&modal, &by_id(&dom, "wi-panel")));
+    let shown = text(&modal);
+    for want in [
+        "Discard unsaved text?",
+        "This browser could not keep a draft. The text you did not save will be lost.",
+    ] {
+        assert!(shown.contains(want), "{want}: {shown}");
+    }
+    let confirm = with_any_attr(&dom, "data-panel-discard-confirm");
+    assert_eq!(confirm.len(), 1);
+    assert_eq!(text(&confirm[0]), "Discard");
+    assert_eq!(attr(&confirm[0], "type").as_deref(), Some("button"));
+    let mut keep = 0;
+    html::walk(&modal, &mut |n| {
+        assert_ne!(html::tag(n).as_deref(), Some("form"));
+        keep += usize::from(
+            text(n) == "Keep editing" && attr(n, "data-bs-dismiss").as_deref() == Some("modal"),
+        );
+    });
+    assert_eq!(keep, 1);
+}
+
+// ---------------------------------------------------------------------------------------------
+// The board drawer (FR-KBN-073 to FR-KBN-078, FR-CMT-015, FR-PLT-031)
+// ---------------------------------------------------------------------------------------------
+
+/// The fields of the drawer, in the order of FR-KBN-073 and FR-KBN-075.
+fn panel_fields() -> impl Iterator<Item = PanelSection> {
+    PanelSection::FIELDS
+        .into_iter()
+        .chain(PanelSection::DETAILS)
+}
+
+fn panel_dom(w: &World) -> Dom {
+    render(
+        "wi_panel",
+        &WorkItemPanel {
+            project: &w.project,
+            view: &w.panel,
+            choices: common::panel_choices(w),
+            csrf_token: CSRF,
+        },
+    )
+}
+
+fn panel_main_dom(w: &World, edit: bool) -> Dom {
+    render(
+        "wi_panel_main",
+        &WorkItemPanelMain {
+            project: &w.project,
+            view: &w.panel,
+            edit,
+            csrf_token: CSRF,
+        },
+    )
+}
+
+fn panel_field_dom(w: &World, section: PanelSection, edit: bool) -> Dom {
+    render(
+        "wi_panel_field",
+        &WorkItemPanelField {
+            project: &w.project,
+            view: &w.panel,
+            section,
+            edit,
+            oob_parent: false,
+            choices: common::panel_choices(w),
+            csrf_token: CSRF,
+        },
+    )
+}
+
+/// The text of the value of the field `section`, white space collapsed.
+fn panel_value(dom: &Dom, section: PanelSection) -> String {
+    let row = by_id(dom, &format!("wi-panel-{}", section.as_str()));
+    let value = with_class(dom, "wi-panel-value")
+        .into_iter()
+        .find(|n| inside(n, &row))
+        .expect("the value of the field");
+    words(&value)
+}
+
+/// FR-KBN-073: the content in its order, the title once, the header out of band; "More details" is
+/// closed and holds the planned start, the start and the parent (FR-KBN-075).
+#[test]
+fn fr_kbn_073_075_the_content_of_the_drawer() {
+    let w = world(Variant::Typical);
+    let dom = panel_dom(w);
+    let ids: Vec<String> = live_elements(&dom)
+        .iter()
+        .filter_map(|n| attr(n, "id"))
+        .filter(|id| {
+            matches!(
+                id.as_str(),
+                "wi-panel-head"
+                    | "wi-panel-parent-link"
+                    | "wi-panel-main"
+                    | "wi-panel-name"
+                    | "comments"
+            ) || panel_fields().any(|s| *id == format!("wi-panel-{}", s.as_str()))
+        })
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            "wi-panel-head",
+            "wi-panel-parent-link",
+            "wi-panel-main",
+            "wi-panel-name",
+            "wi-panel-assignee",
+            "wi-panel-tags",
+            "wi-panel-planend",
+            "wi-panel-sprint",
+            "wi-panel-release",
+            "wi-panel-planstart",
+            "wi-panel-starteddt",
+            "wi-panel-parent",
+            "comments",
+        ]
+    );
+    let title = w.detail.item.title.as_str();
+    assert_eq!(
+        strings(&dom).iter().filter(|s| s.contains(title)).count(),
+        1
+    );
+    assert_eq!(text(&by_id(&dom, "wi-panel-name")), title);
+    let head = by_id(&dom, "wi-panel-head");
+    assert_eq!(attr(&head, "hx-swap-oob").as_deref(), Some("innerHTML"));
+    assert!(
+        words(&head).starts_with("feature #10 Open the item page"),
+        "{}",
+        words(&head)
+    );
+    let parent = by_id(&dom, "wi-panel-parent-link");
+    assert_eq!(words(&parent), "Identity and access #2");
+    let details = elements(&dom, "details");
+    assert_eq!(details.len(), 1);
+    assert_eq!(attr(&details[0], "open"), None);
+    for section in panel_fields() {
+        let row = by_id(&dom, &format!("wi-panel-{}", section.as_str()));
+        assert_eq!(
+            inside(&row, &details[0]),
+            PanelSection::DETAILS.contains(&section),
+            "{section:?}"
+        );
+    }
+    // The child progress is one link to the item page (FR-KBN-073).
+    let item = with_attr(&dom, "href", "/projects/demo/workitems/10");
+    assert!(item.iter().any(|a| text(a) == "1/3 children closed"));
+    // The open item: Close, no Reopen; Delete in the menu, asked in a dialog without a token.
+    assert_eq!(
+        words(&by_id(&dom, "wi-panel-main"))
+            .matches("Reopen")
+            .count(),
+        0
+    );
+    let delete = by_id(&dom, "confirm-workitem-delete-10-form");
+    assert_eq!(
+        attr(&delete, "hx-delete").as_deref(),
+        Some("/projects/demo/workitems/10?drawer=1")
+    );
+    assert_eq!(attr(&delete, "hx-swap").as_deref(), Some("none"));
+    assert!(attr(&delete, "data-panel-delete").is_some());
+    assert_confirm_step(
+        "drawer close",
+        &panel_main_dom(w, false),
+        "workitem-close-10",
+        ("hx-post", "/projects/demo/workitems/10/close"),
+        "Close",
+    );
+    // No control of the blocking links (FR-KBN-074).
+    assert!(!controls(&dom).iter().any(|c| c.contains("/blocks/")));
+}
+
+/// FR-KBN-074: names, never an id alone; `None` for a field without a value; the parent, the
+/// notice and the child progress are absent when there is nothing to show.
+#[test]
+fn fr_kbn_074_names_none_and_the_notice() {
+    let e = world(Variant::Empty);
+    let dom = panel_dom(e);
+    for section in panel_fields() {
+        assert_eq!(panel_value(&dom, section), "None", "{section:?}");
+    }
+    assert_eq!(text(&by_id(&dom, "wi-panel-parent-link")), "");
+    assert!(with_class(&dom, "alert").is_empty());
+    assert!(!text(dom.root()).contains("children closed"));
+    // A viewer gets the names as text.
+    let w = world(Variant::Typical);
+    let mut project = w.project.clone();
+    project.can_write = false;
+    let field = |section| {
+        let dom = render(
+            "wi_panel_field",
+            &WorkItemPanelField {
+                project: &project,
+                view: &w.panel,
+                section,
+                edit: false,
+                oob_parent: false,
+                choices: None,
+                csrf_token: CSRF,
+            },
+        );
+        panel_value(&dom, section)
+    };
+    assert_eq!(
+        panel_fields().map(field).collect::<Vec<_>>(),
+        [
+            "Ana Silva",
+            "bug",
+            "2026-12-12",
+            "None",
+            "1.0.0",
+            "2026-12-01",
+            "2026-12-01 09:00:00 UTC",
+            "Identity and access #2",
+        ]
+    );
+    // The notice, in the read view and in the edit form, links to the item page.
+    let mut view = w.panel.clone();
+    for (open, want) in [
+        (0, None),
+        (1, Some("Blocked by 1 open Issue")),
+        (2, Some("Blocked by 2 open Issues")),
+    ] {
+        view.open_blockers = open;
+        for edit in [false, true] {
+            let dom = render(
+                "wi_panel_main",
+                &WorkItemPanelMain {
+                    project: &w.project,
+                    view: &view,
+                    edit,
+                    csrf_token: CSRF,
+                },
+            );
+            let notice = with_class(&dom, "alert-link");
+            assert_eq!(notice.first().map(text).as_deref(), want, "{open} {edit}");
+            if let Some(link) = notice.first() {
+                assert_eq!(
+                    attr(link, "href").as_deref(),
+                    Some("/projects/demo/workitems/10")
+                );
+            }
+        }
+    }
+}
+
+/// FR-KBN-073: a viewer is offered no control: no form, no request but the load of the comments,
+/// no menu, no list of choices.
+#[test]
+fn fr_kbn_073_a_viewer_gets_no_control() {
+    let w = world(Variant::Typical);
+    let mut project = w.project.clone();
+    project.can_write = false;
+    let mut view = w.panel.clone();
+    view.detail.can_close = false;
+    let dom = render(
+        "wi_panel",
+        &WorkItemPanel {
+            project: &project,
+            view: &view,
+            choices: None,
+            csrf_token: CSRF,
+        },
+    );
+    assert_eq!(
+        controls(&dom),
+        set(&["hx-get /projects/demo/workitems/10/comments"])
+    );
+    for name in ["form", "select", "input"] {
+        assert!(elements(&dom, name).is_empty(), "{name}");
+    }
+    for class in ["dropdown", "modal"] {
+        assert!(with_class(&dom, class).is_empty(), "{class}");
+    }
+    assert!(with_any_attr(&dom, "data-tags-toggle").is_empty());
+}
+
+/// FR-KBN-076: the assignee, the Sprint and the Release are selects that send themselves alone,
+/// `None` first, with the stored value selected and in `data-saved`; an assignee who is no longer
+/// assignable stays as an option.
+#[test]
+fn fr_kbn_076_the_selects_saved_on_the_choice() {
+    let w = world(Variant::Typical);
+    let dom = panel_dom(w);
+    for (name, saved, options) in [
+        (
+            "assignee",
+            "2",
+            vec![
+                opt("", "None", false),
+                opt("2", "Ana Silva", true),
+                opt("3", "Rui Costa", false),
+            ],
+        ),
+        (
+            "sprint",
+            "",
+            vec![
+                opt("", "None", true),
+                opt("3", "Sprint 3", false),
+                opt("2", "Sprint 2", false),
+            ],
+        ),
+        (
+            "release",
+            "1",
+            vec![
+                opt("", "None", false),
+                opt("1", "1.0.0", true),
+                opt("2", "0.9.0", false),
+            ],
+        ),
+    ] {
+        let id = format!("wi-panel-{name}-value");
+        assert_eq!(select_options(&dom, &id), options, "{name}");
+        let select = by_id(&dom, &id);
+        for (key, want) in [
+            ("name", name),
+            ("data-autosave", ""),
+            ("data-saved", saved),
+            ("hx-patch", "/projects/demo/workitems/10"),
+            ("hx-swap", "none"),
+            ("hx-sync", "queue last"),
+            ("hx-vals", r#"{"drawer":"1"}"#),
+        ] {
+            assert_eq!(attr(&select, key).as_deref(), Some(want), "{name}: {key}");
+        }
+        assert_eq!(with_attr(&dom, "for", &id).len(), 1, "{name}: its label");
+        assert!(form_owner(&dom, &select).is_none(), "{name}: in no form");
+    }
+    let m = world(Variant::Maximal);
+    assert_eq!(
+        select_options(&panel_dom(m), "wi-panel-assignee-value"),
+        [
+            opt("", "None", false),
+            opt("1", XSS, false),
+            opt("9", "User #9 (not assignable)", true),
+        ]
+    );
+}
+
+/// FR-KBN-076: the list of tags offers every tag of the project as a pill with a checkbox, those
+/// applied checked; it is closed, has a search, and no tag asks for a confirmation (FR-PLT-018).
+#[test]
+fn fr_kbn_076_the_list_of_tags() {
+    let w = world(Variant::Typical);
+    let dom = panel_field_dom(w, PanelSection::Tags, false);
+    let root = by_id(&dom, "wi-panel-tags");
+    assert_eq!(attr(&root, "hx-sync").as_deref(), Some("queue all"));
+    assert_eq!(words(&by_id(&dom, "wi-panel-tags-shown")), "bug");
+    let toggle = with_any_attr(&dom, "data-tags-toggle");
+    assert_eq!(attr(&toggle[0], "aria-expanded").as_deref(), Some("false"));
+    assert_eq!(
+        attr(&toggle[0], "aria-controls").as_deref(),
+        Some("wi-panel-tags-list")
+    );
+    let list = by_id(&dom, "wi-panel-tags-list");
+    assert!(attr(&list, "hidden").is_some());
+    let search = with_any_attr(&dom, "data-tags-search");
+    assert_eq!(attr(&search[0], "type").as_deref(), Some("search"));
+    assert!(attr(&with_any_attr(&dom, "data-tags-empty")[0], "hidden").is_some());
+    let rows: Vec<(String, String, String, bool)> = with_any_attr(&dom, "data-tag-name")
+        .iter()
+        .map(|label| {
+            let input = with_any_attr(&dom, "data-tag-url")
+                .into_iter()
+                .find(|i| inside(i, label))
+                .expect("a checkbox");
+            assert_eq!(attr(&input, "type").as_deref(), Some("checkbox"));
+            assert_eq!(attr(&input, "name"), None);
+            assert_eq!(attr(label, "data-tag-name"), Some(text(label)));
+            (
+                text(label),
+                attr(&input, "value").expect("value"),
+                attr(&input, "data-tag-url").expect("url"),
+                attr(&input, "checked").is_some(),
+            )
+        })
+        .collect();
+    let row = |name: &str, id: &str, on: bool| {
+        (
+            name.to_owned(),
+            id.to_owned(),
+            format!("/projects/demo/workitems/10/tags/{id}"),
+            on,
+        )
+    };
+    assert_eq!(
+        rows,
+        [
+            row("bug", "1", true),
+            row("priority::high", "2", false),
+            row("frontend", "3", false),
+        ]
+    );
+    assert!(with_class(&dom, "modal").is_empty());
+    let shown = render(
+        "wi_panel_tags",
+        &WorkItemPanelTags {
+            tags: &w.tag_options.tags,
+        },
+    );
+    let ids: Vec<String> = with_any_attr(&shown, "data-panel-tag")
+        .iter()
+        .filter_map(|n| attr(n, "data-panel-tag"))
+        .collect();
+    assert_eq!(ids, ["1", "2", "3"]);
+}
+
+/// A form of the drawer: its section, its render, and each field with the key of its control.
+type PanelForm = (PanelSection, Dom, Vec<(&'static str, &'static str)>);
+
+/// FR-KBN-077, FR-PLT-012, FR-PLT-014: each form edited in place replaces its section, sends its
+/// own field alone, and its Cancel restores what it replaced; a refusal resolves to its control
+/// (A18, Field to control), and the first field takes the focus (FR-KBN-082).
+#[test]
+fn fr_kbn_077_the_forms_edited_in_place() {
+    for variant in Variant::ALL {
+        let w = world(variant);
+        let mut forms: Vec<PanelForm> = vec![(
+            PanelSection::Main,
+            panel_main_dom(w, true),
+            vec![
+                ("title", "#wi-panel-edit-title"),
+                ("desc", "#wi-panel-edit-desc"),
+            ],
+        )];
+        for (section, field, id) in [
+            (PanelSection::PlanEnd, "planend", "#wi-panel-planend-value"),
+            (
+                PanelSection::PlanStart,
+                "planstart",
+                "#wi-panel-planstart-value",
+            ),
+            (
+                PanelSection::Started,
+                "starteddt",
+                "#wi-panel-starteddt-value",
+            ),
+            (PanelSection::Parent, "parent", "#wi-panel-parent-value"),
+        ] {
+            forms.push((
+                section,
+                panel_field_dom(w, section, true),
+                vec![(field, id)],
+            ));
+        }
+        for (section, dom, fields) in &forms {
+            let name = format!("{section:?} {}", variant.name());
+            assert_form_cancel(&name, dom, true);
+            let cases: Vec<(&str, Option<&str>)> = fields
+                .iter()
+                .map(|(field, id)| (*field, Some(*id)))
+                .collect();
+            family(
+                &name,
+                dom,
+                ("hx-patch", "/workitems/"),
+                &cases,
+                &[("#wi-panel-edit-title", &["required"])],
+            );
+            let form = by_id(dom, &format!("wi-panel-{}", section.as_str()));
+            assert_eq!(html::tag(&form).as_deref(), Some("form"), "{name}");
+            assert_eq!(attr(&form, "hx-target").as_deref(), Some("this"), "{name}");
+            assert_eq!(
+                attr(&form, "hx-swap").as_deref(),
+                Some("outerHTML"),
+                "{name}"
+            );
+            let mut want: BTreeSet<String> = fields.iter().map(|(f, _)| (*f).to_owned()).collect();
+            want.extend(set(&["csrf_token", "drawer", "section"]));
+            if *section == PanelSection::Started {
+                want.insert("starteddt_stored".to_owned());
+            }
+            let names: BTreeSet<String> = with_any_attr(dom, "name")
+                .iter()
+                .filter_map(|n| attr(n, "name"))
+                .collect();
+            assert_eq!(names, want, "{name}");
+            let value = |field: &str| attr(&with_attr(dom, "name", field)[0], "value");
+            assert_eq!(value("drawer").as_deref(), Some("1"), "{name}");
+            assert_eq!(
+                value("section").as_deref(),
+                Some(section.as_str()),
+                "{name}"
+            );
+            let focus = with_any_attr(dom, "data-edit-focus");
+            assert_eq!(focus.len(), 1, "{name}");
+            assert_eq!(control_key(&focus[0]), fields[0].1, "{name}");
+        }
+        // The form of the texts sends what changed and keeps a draft; the others do neither.
+        let main = by_id(&forms[0].1, "wi-panel-main");
+        assert!(attr(&main, "data-changed-only").is_some());
+        assert_eq!(
+            attr(&main, "data-draft"),
+            Some(format!(
+                "{}.{}.main",
+                w.project.name.as_str(),
+                w.panel.detail.item.id.get()
+            ))
+        );
+        assert!(with_attr(&forms[0].1, "data-bs-toggle", "modal").is_empty());
+        for (section, dom, _) in &forms[1..] {
+            assert!(with_any_attr(dom, "data-draft").is_empty(), "{section:?}");
+        }
+    }
+    // The read view of each has the button that loads its form in its place.
+    let urls = controls(&panel_dom(world(Variant::Typical)));
+    for section in ["main", "planend", "planstart", "starteddt", "parent"] {
+        let url = format!("hx-get /projects/demo/workitems/10/panel/{section}?edit=1");
+        assert!(urls.contains(&url), "{url}: {urls:?}");
+    }
+}
+
+/// The drawer is part of a page that has the layout: no id of a panel fragment is on it, but that
+/// of the header, which is swapped out of band; and no id is twice in one fragment.
+#[test]
+fn the_ids_of_the_drawer_are_unique_on_the_page() {
+    for variant in Variant::ALL {
+        let w = world(variant);
+        let ids = |dom: &Dom| -> Vec<String> {
+            let mut out: Vec<String> = with_any_attr(dom, "id")
+                .iter()
+                .filter_map(|n| attr(n, "id"))
+                .collect();
+            let all = out.len();
+            out.sort();
+            out.dedup();
+            assert_eq!(out.len(), all, "{}: {out:?}", variant.name());
+            out
+        };
+        let layout = ids(&render("layout", &Layout { caller: &w.caller }));
+        let mut doms = vec![
+            panel_dom(w),
+            panel_main_dom(w, false),
+            panel_main_dom(w, true),
+        ];
+        for section in panel_fields() {
+            doms.push(panel_field_dom(w, section, false));
+            if section.has_form() {
+                doms.push(panel_field_dom(w, section, true));
+            }
+        }
+        for dom in &doms {
+            for id in ids(dom) {
+                assert!(id == "wi-panel-head" || !layout.contains(&id), "#{id}");
+            }
+        }
+    }
+}
+
+/// FR-CMT-015: the form that creates a comment opens with `NOTE` chosen and offers no empty type, on
+/// the item page and in the drawer; only the forms of the drawer keep a draft (FR-KBN-078).
+#[test]
+fn fr_cmt_015_note_is_chosen_and_the_drawer_keeps_drafts() {
+    let w = world(Variant::Typical);
+    for drawer in [false, true] {
+        let form = render(
+            "comment_form",
+            &t::comments::CommentForm {
+                project: &w.project,
+                wiid: w.detail.item.id,
+                drawer,
+                csrf_token: CSRF,
+            },
+        );
+        let options = select_options(&form, "comment-kind");
+        assert_eq!(options.len(), 15);
+        let chosen: Vec<&str> = options
+            .iter()
+            .filter(|o| o.2)
+            .map(|o| o.0.as_str())
+            .collect();
+        assert_eq!(chosen, ["NOTE"], "drawer {drawer}");
+        let edit = render(
+            "comment_edit",
+            &t::comments::CommentEdit {
+                project: &w.project,
+                comment: &w.comment_view.comment,
+                at: CommentsAt {
+                    page: 1,
+                    children_page: 1,
+                    drawer,
+                },
+                csrf_token: CSRF,
+            },
+        );
+        for (dom, key, focus) in [
+            (&form, "demo.10.comment", "#comment-kind"),
+            (&edit, "demo.10.comment-1", "#comment-edit-1"),
+        ] {
+            let drafts: Vec<String> = elements(dom, "form")
+                .iter()
+                .filter_map(|f| attr(f, "data-draft"))
+                .collect();
+            let want: &[&str] = if drawer { &[key] } else { &[] };
+            assert_eq!(drafts, want, "drawer {drawer}");
+            let notes = with_any_attr(dom, "data-draft-note");
+            assert_eq!(notes.len(), usize::from(drawer), "{key}");
+            for note in &notes {
+                assert!(attr(note, "hidden").is_some());
+                assert!(text(note).starts_with("Unsaved draft"));
+                let changed = &with_any_attr(dom, "data-draft-changed")[0];
+                assert!(inside(changed, note) && attr(changed, "hidden").is_some());
+            }
+            assert_eq!(
+                control_key(&with_any_attr(dom, "data-edit-focus")[0]),
+                focus
+            );
+        }
+    }
+}
+
+/// FR-PLT-031, FR-KBN-073: the drawer of a Work Item without comments shows `No comments yet` and
+/// no block, the item page keeps the block; in the drawer the form opens above the comments, on
+/// the item page below them.
+#[test]
+fn fr_plt_031_the_comments_of_the_drawer() {
+    let w = world(Variant::Typical);
+    let empty = common::whole(Vec::new());
+    let section = |page, drawer| {
+        render(
+            "comments",
+            &Comments {
+                project: &w.project,
+                wiid: w.detail.item.id,
+                page,
+                at: CommentsAt {
+                    page: 1,
+                    children_page: 1,
+                    drawer,
+                },
+            },
+        )
+    };
+    for drawer in [false, true] {
+        let dom = section(&empty, drawer);
+        assert_eq!(blocks(&dom).len(), usize::from(!drawer), "{drawer}");
+        assert_eq!(
+            text(dom.root()).contains("No comments yet"),
+            drawer,
+            "{drawer}"
+        );
+        assert_eq!(with_any_attr(&dom, "data-comment-new").len(), 1);
+        let dom = section(&w.comments, drawer);
+        assert_eq!(blocks(&dom).len(), 1, "{drawer}");
+        assert!(!text(dom.root()).contains("No comments yet"));
+        let order: Vec<String> = live_elements(&dom)
+            .iter()
+            .filter_map(|n| attr(n, "id"))
+            .filter(|id| id == "comment-form-slot" || id == "comment-list")
+            .collect();
+        let want = if drawer {
+            ["comment-form-slot", "comment-list"]
+        } else {
+            ["comment-list", "comment-form-slot"]
+        };
+        assert_eq!(order, want);
+    }
 }

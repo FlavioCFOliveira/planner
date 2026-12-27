@@ -69,6 +69,10 @@ pub struct WorkItemView   { pub item: WorkItem, pub assignee: Option<UserRef> }
 pub struct WorkItemDetail { pub item: WorkItem, pub assignee: Option<UserRef>, pub tags: Vec<Tag>,
                             pub blocked_by: Vec<WorkItemId>, pub blocks: Vec<WorkItemId>,
                             pub can_close: bool, pub can_reopen: bool, pub can_block: bool }
+pub struct WorkItemPanelView { pub detail: WorkItemDetail, pub parent: Option<ParentTitle>,
+                               pub sprint: Option<SprintOption>, pub release: Option<ReleaseOption>,
+                               pub open_blockers: u32, pub children: Option<(u32, u32)> }
+pub struct ParentTitle    { pub id: WorkItemId, pub title: Title }
 pub struct CommentView    { pub comment: Comment, pub author: UserRef,
                             pub can_edit: bool, pub can_delete: bool }
 ```
@@ -82,6 +86,11 @@ pub struct CommentView    { pub comment: Comment, pub author: UserRef,
 | `tags` | Every tag applied to it. | FR-TAG-005 |
 | `blocked_by`, `blocks` | The Issues that block it; the Work Items it blocks (only when it is an Issue). | FR-WI-009, FR-WI-017 |
 | `can_close`, `can_reopen`, `can_block` | Flags ([below](#rights-and-state-flags)); the Blocks form appears only with `can_block`. | LA29 |
+| `WorkItemPanelView` | The Work Item as the board drawer shows it: `IWorkItemService::work_item_panel(caller, project, id)`, level **R**, WEBSITE only. Plain reads, no new repository method. (P, rmp #278) | FR-KBN-073…075 |
+| `WorkItemPanelView::detail` | As `get_work_item` returns it. | FR-KBN-073 |
+| `parent`, `sprint`, `release` | The `title` or `name` with the `id`; `None` without one, or when it was deleted between two of the reads. | FR-KBN-074 |
+| `open_blockers` | The number of open Issues that block it, as on its card; 0 without one. | FR-KBN-074, FR-WI-009 |
+| `children` | (closed children, children), as on its card; `None` without children. | FR-KBN-073, FR-KBN-040 |
 | Comment list | `ResultPage<CommentView>` of one Work Item. | FR-CMT-002 |
 | `CommentView::author` | The author as `UserRef`. | FR-CMT-011, FR-CMT-013, FR-IDN-026 |
 | `can_edit`, `can_delete` | Flags ([below](#rights-and-state-flags)). | LA29 |
@@ -113,11 +122,11 @@ pub struct SprintOption  { pub id: SprintId, pub name: Name200 }
 pub struct ReleaseOption { pub id: ReleaseId, pub name: Name200 }
 ```
 
-`FilterOptions` holds every Sprint and every Release of the project, unpaged, for the Sprint and Release filters of the Gantt chart, the `sprint` and `release` suggestions of the filter bar ([Work Item filter](#work-item-filter)) and the Sprint and Release selects of the Work Item create and edit forms (FR-VIEW-006, FR-VIEW-047, FR-WI-018, FR-WI-019). (U, 2026-12-01; filter bar: P, rmp #223)
+`FilterOptions` holds every Sprint and every Release of the project, unpaged, for the Sprint and Release filters of the Gantt chart, the `sprint` and `release` suggestions of the filter bar ([Work Item filter](#work-item-filter)) and the Sprint and Release selects of the Work Item create and edit forms and of the board drawer (FR-VIEW-006, FR-VIEW-047, FR-WI-018, FR-WI-019, FR-KBN-076). (U, 2026-12-01; filter bar: P, rmp #223)
 
-`FilterOptions::assignees` holds every user who is the `assignee` of at least one Work Item of the project, whatever their current role or state, former members included (FR-VIEW-040, FR-WI-033), for the `assignee` suggestions of the filter bar (U, 2026-12-09): `IWorkItemRepository::list_assignees` ([layered-architecture.md](layered-architecture.md#repository-catalogue)), then the `UserRef` of each. `AssigneeOptions::members` holds the project's members whose role is `owner` or `member`, the users FR-WI-030 lets be assigned, for the assignee form and the create form ([web-api.md](web-api.md#website-routes), Assignee controls): every `project_roles` row of the project (`list_all`, [layered-architecture.md](layered-architecture.md#capability-traits) R8), kept when `owner` or `member`. Both are ordered by name to display compared after `str::to_lowercase` [S158], a user without one as `User #<id>`, ties by user `id`. `IViewService::assignee_options(caller, project)`, level **R**. (P, rmp #217)
+`FilterOptions::assignees` holds every user who is the `assignee` of at least one Work Item of the project, whatever their current role or state, former members included (FR-VIEW-040, FR-WI-033), for the `assignee` suggestions of the filter bar (U, 2026-12-09): `IWorkItemRepository::list_assignees` ([layered-architecture.md](layered-architecture.md#repository-catalogue)), then the `UserRef` of each. `AssigneeOptions::members` holds the project's members whose role is `owner` or `member`, the users FR-WI-030 lets be assigned, for the assignee form, the create form and the board drawer ([web-api.md](web-api.md#website-routes), Assignee controls): every `project_roles` row of the project (`list_all`, [layered-architecture.md](layered-architecture.md#capability-traits) R8), kept when `owner` or `member`. Both are ordered by name to display compared after `str::to_lowercase` [S158], a user without one as `User #<id>`, ties by user `id`. `IViewService::assignee_options(caller, project)`, level **R**. (P, rmp #217)
 
-`TagOptions` holds every tag of the project, unpaged, for the "Apply a tag" control of the Work Item detail, the tag columns of the board create and configuration forms and of `Create list`, and the `tag` suggestions of the filter bar (FR-TAG-005, FR-KBN-003, FR-KBN-023, FR-KBN-048, FR-VIEW-047). The tag and board list pages are paged (`ResultPage<Tag>`, `ResultPage<BoardSummary>`). (U, 2026-12-01)
+`TagOptions` holds every tag of the project, unpaged, for the "Apply a tag" control of the Work Item detail, the tag list of the board drawer, the tag columns of the board create and configuration forms and of `Create list`, and the `tag` suggestions of the filter bar (FR-TAG-005, FR-KBN-003, FR-KBN-023, FR-KBN-048, FR-KBN-076, FR-VIEW-047). The tag and board list pages are paged (`ResultPage<Tag>`, `ResultPage<BoardSummary>`). (U, 2026-12-01)
 
 ## Board read
 
