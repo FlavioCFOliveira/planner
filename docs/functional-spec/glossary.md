@@ -247,7 +247,7 @@ A fixed set of permissions a user holds in a project: `owner`, `member` or `view
 
 ### Scoped tag
 
-A tag with a name and a sub-value, written `name::value`.
+A tag with a name and a sub-value, written `name::value`. A Work Item has at most one tag of each name, scoped or simple. See [tags.md](tags.md#one-tag-of-each-name-on-a-work-item).
 
 ### Setup token
 
@@ -255,7 +255,7 @@ A token of kind `setup-token`, created by `planner auth setup-token` through the
 
 ### Simple tag
 
-A tag with a name only.
+A tag with a name only. On a Work Item, it cannot be together with a scoped tag of the same name. See [tags.md](tags.md#one-tag-of-each-name-on-a-work-item).
 
 ### Spike
 
