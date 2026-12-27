@@ -45,14 +45,25 @@ pub trait IReadRepository<B: IDataBackend>: IRepository {
         id: &Self::Id,
     ) -> impl Future<Output = Result<bool, DataError>> + Send;
 
-    /// A keyset page of the rows matching `filter` (R1). Refuses `limit` = 0 (LA19).
+    /// A page of the rows matching `filter`, in primary-key order (`page.order`), and their
+    /// total, both read in one snapshot: that of `tx`, or of a read-only transaction of their
+    /// own (R1). Refuses `limit` = 0 (LA19).
     fn list(
         &self,
         tx: Option<&mut B::Tx<'_>>,
         scope: &Self::Scope,
         filter: &Self::Filter,
-        page: &PageRequest<Self::Id>,
-    ) -> impl Future<Output = Result<Page<Self::Entity, Self::Id>, DataError>> + Send;
+        page: &PageRequest,
+    ) -> impl Future<Output = Result<Page<Self::Entity>, DataError>> + Send;
+
+    /// Every row matching `filter`, in ascending primary key, unpaged, in one statement (R8):
+    /// the server's own whole-table reads.
+    fn list_all(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        scope: &Self::Scope,
+        filter: &Self::Filter,
+    ) -> impl Future<Output = Result<Vec<Self::Entity>, DataError>> + Send;
 
     /// The row with this id, read with a `mode` lock (L1, R5).
     fn get_locked(

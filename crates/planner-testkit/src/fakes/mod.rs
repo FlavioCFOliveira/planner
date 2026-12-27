@@ -15,11 +15,11 @@
 //!
 //! What the fakes honour:
 //!
-//! * The capability semantics of `planner-data`: keyset pagination with `after`, `limit`,
-//!   `order` and `next` (R1), `limit` = 0 refused with `InvalidInput` (LA19), `Option` returns,
-//!   `exists`, `update`/`delete` returning false when no row has the id, locking reads and
-//!   specific lists in ascending primary key (R5), `update` writing only the mutable columns of
-//!   the entity it is given (R6, LA27).
+//! * The capability semantics of `planner-data`: pagination by `offset`, `limit` and `order`
+//!   with the `total` (R1), `list_all` (R8), `limit` = 0 refused with `InvalidInput` (LA19),
+//!   `Option` returns, `exists`, `update`/`delete` returning false when no row has the id,
+//!   locking reads and specific lists in ascending primary key (R5), `update` writing only the
+//!   mutable columns of the entity it is given (R6, LA27).
 //! * The constraints of database-schema.md that a business test can trip: `PRIMARY` and
 //!   `UNIQUE` keys (`UniqueViolation`), foreign keys (`ForeignKeyViolation` with
 //!   [`ForeignKeyKind::Missing`] on a write, [`ForeignKeyKind::Referenced`] on a `RESTRICT`

@@ -7,7 +7,6 @@ use planner_business_contracts::dto::{
 };
 use planner_business_contracts::error::BusinessError;
 use planner_business_contracts::services::releases::IReleaseService;
-use planner_domain::ids::ReleaseId;
 
 use super::fake_service;
 
@@ -17,8 +16,8 @@ fake_service! {
         fn list_releases(
             caller: &Caller => Caller,
             project: &str => String,
-            page: &PageInput<u16> => PageInput<u16>,
-        ) -> ResultPage<ReleaseView, ReleaseId>;
+            page: &PageInput => PageInput,
+        ) -> ResultPage<ReleaseView>;
         fn create_release(
             caller: &Caller => Caller,
             project: &str => String,

@@ -2,8 +2,6 @@
 //!
 //! functional-spec/sprints.md.
 
-use planner_domain::ids::SprintId;
-
 use crate::caller::Caller;
 use crate::dto::{
     BulkAssignmentInput, BulkAssignmentResult, NewSprintInput, PageInput, ResultPage, SprintPatch,
@@ -22,8 +20,8 @@ pub trait ISprintService: Send + Sync {
         &self,
         caller: &Caller,
         project: &str,
-        page: &PageInput<u16>,
-    ) -> impl Future<Output = Result<ResultPage<SprintView, SprintId>, BusinessError>> + Send;
+        page: &PageInput,
+    ) -> impl Future<Output = Result<ResultPage<SprintView>, BusinessError>> + Send;
 
     /// Creates a `planned` Sprint (FR-SPR-003, FR-SPR-006, FR-SPR-015…018, FR-SPR-024).
     /// `POST /projects/{p}/sprints`.

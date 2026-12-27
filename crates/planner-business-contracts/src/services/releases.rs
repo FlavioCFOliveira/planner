@@ -2,8 +2,6 @@
 //!
 //! functional-spec/releases.md.
 
-use planner_domain::ids::ReleaseId;
-
 use crate::caller::Caller;
 use crate::dto::{
     BulkAssignmentInput, BulkAssignmentResult, NewReleaseInput, PageInput, ReleaseInput,
@@ -22,8 +20,8 @@ pub trait IReleaseService: Send + Sync {
         &self,
         caller: &Caller,
         project: &str,
-        page: &PageInput<u16>,
-    ) -> impl Future<Output = Result<ResultPage<ReleaseView, ReleaseId>, BusinessError>> + Send;
+        page: &PageInput,
+    ) -> impl Future<Output = Result<ResultPage<ReleaseView>, BusinessError>> + Send;
 
     /// Creates an unreleased Release (FR-REL-010…012, FR-REL-017, FR-REL-021).
     /// `POST /projects/{p}/releases`.

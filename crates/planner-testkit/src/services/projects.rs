@@ -8,7 +8,6 @@ use planner_business_contracts::dto::{
 use planner_business_contracts::error::BusinessError;
 use planner_business_contracts::services::projects::IProjectService;
 use planner_domain::entities::ProjectSettings;
-use planner_domain::values::ProjectName;
 
 use super::fake_service;
 
@@ -17,8 +16,8 @@ fake_service! {
     FakeProjectService: IProjectService {
         fn list_projects(
             caller: &Caller => Caller,
-            page: &PageInput<String> => PageInput<String>,
-        ) -> ResultPage<ReadableProject, ProjectName>;
+            page: &PageInput => PageInput,
+        ) -> ResultPage<ReadableProject>;
         fn project_switcher(
             caller: &Caller => Caller,
             remembered: Option<&str> => Option<String>,

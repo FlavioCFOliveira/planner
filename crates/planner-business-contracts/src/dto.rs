@@ -19,17 +19,25 @@ use planner_domain::values::{CliDeviceId, Name200, ProjectName, Title, WipLimit}
 // Common types
 // ---------------------------------------------------------------------------------------------
 
-/// One keyset page of a list output (web-api.md W3).
+/// One page of a list output, with the number of elements of the whole list (web-api.md W3;
+/// FR-PLT-025).
 ///
 /// Distinct from `planner_data::Page`, which the presentation layer cannot name
-/// (layered-architecture.md, Dependency rules). Every list output is a `ResultPage`, except the
-/// board read, the Gantt view model, the user searches, the filter options and the tag options.
+/// (layered-architecture.md, Dependency rules). Every list output, present or future, is a
+/// `ResultPage`, except the board read, the Gantt view model, the Work Item tree, the user
+/// searches, the filter options, the tag options and the switchers.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ResultPage<T, K> {
-    /// The items of the page, in the order of the list (web-api.md W3).
+pub struct ResultPage<T> {
+    /// The items of the page, in the order of the list; empty when `offset` is at or beyond
+    /// `total` (web-api.md W3).
     pub items: Vec<T>,
-    /// The last key of a full page; `None` on a shorter page (web-api.md W3).
-    pub next: Option<K>,
+    /// The elements of the whole list under its filter that the caller may consult, whatever
+    /// the interval (FR-PLT-025).
+    pub total: u32,
+    /// The limit applied, the default included (web-api.md W3).
+    pub limit: u16,
+    /// The offset applied, the default included (web-api.md W3).
+    pub offset: u64,
 }
 
 /// A user as it appears in an output (FR-IDN-025, FR-IDN-026, FR-IDN-027).
@@ -104,7 +112,7 @@ pub struct ProjectContext {
 /// A project the caller can read (security.md, Authorisation); for an administrator, every
 /// project.
 ///
-/// Paged by name by `list_projects` as `ResultPage<ReadableProject, ProjectName>`, for
+/// Paged by name by `list_projects` as `ResultPage<ReadableProject>`, for
 /// `/api/v1/projects` and the administrator project page (web-api.md Project listing); listed
 /// unpaged by [`ProjectSwitcher`] (FR-PRJ-001, FR-PRJ-011, FR-ACC-006, FR-ACC-007).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -139,7 +147,7 @@ impl ProjectSwitcher {
     }
 }
 
-/// Item of the member list, `ResultPage<ProjectMember, ProjectRoleId>`, and the result of the
+/// Item of the member list, `ResultPage<ProjectMember>`, and the result of the
 /// membership writes (FR-ACC-001, FR-ACC-009, FR-ACC-027, FR-IDN-026).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectMember {
@@ -156,7 +164,7 @@ pub struct ProjectMember {
 // ---------------------------------------------------------------------------------------------
 
 /// A Work Item with its assignee: the item of the Work Item list, a
-/// `ResultPage<WorkItemView, WorkItemId>` whose children are the list filtered by `parent`
+/// `ResultPage<WorkItemView>` whose children are the list filtered by `parent`
 /// (FR-VIEW-002, FR-VIEW-035, FR-WI-015; DM7), and the result of `create_work_item`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkItemView {
@@ -173,7 +181,7 @@ pub struct WorkItemView {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkItemListView {
     /// The page of Work Items, in id order (web-api.md W3).
-    pub page: ResultPage<WorkItemView, WorkItemId>,
+    pub page: ResultPage<WorkItemView>,
     /// The filter as applied (FR-VIEW-047, FR-VIEW-048).
     pub filter: AppliedFilter,
 }
@@ -201,7 +209,7 @@ pub struct WorkItemDetail {
     pub can_block: bool,
 }
 
-/// Item of the comment list of one Work Item, `ResultPage<CommentView, CommentId>`
+/// Item of the comment list of one Work Item, `ResultPage<CommentView>`
 /// (FR-CMT-002).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommentView {
@@ -221,7 +229,7 @@ pub struct CommentView {
 // Sprints and Releases
 // ---------------------------------------------------------------------------------------------
 
-/// Item of the Sprint list, `ResultPage<SprintView, SprintId>` (FR-SPR-002).
+/// Item of the Sprint list, `ResultPage<SprintView>` (FR-SPR-002).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[allow(
     clippy::struct_excessive_bools,
@@ -240,7 +248,7 @@ pub struct SprintView {
     pub can_delete: bool,
 }
 
-/// Item of the Release list, `ResultPage<ReleaseView, ReleaseId>` (FR-REL-002).
+/// Item of the Release list, `ResultPage<ReleaseView>` (FR-REL-002).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReleaseView {
     /// The Release (FR-REL-002).
@@ -345,10 +353,10 @@ pub struct BoardColumnView {
     pub wip_limit: Option<WipLimit>,
     /// `count` > `wip_limit`; `false` without a limit (FR-KBN-037).
     pub wip_exceeded: bool,
-    /// The column's first page in card order, under the filter; `next` is the `wiid` cursor. A
-    /// following page is a `ResultPage<BoardCardView, WorkItemId>` alone (FR-KBN-004…006,
-    /// FR-KBN-015, FR-KBN-034; web-api.md Board column pages).
-    pub cards: ResultPage<BoardCardView, WorkItemId>,
+    /// The column's first page in card order, under the filter; `total` = `count`. A
+    /// following page is a `ResultPage<BoardCardView>` alone (FR-KBN-004…006, FR-KBN-015,
+    /// FR-KBN-034; web-api.md Board column pages).
+    pub cards: ResultPage<BoardCardView>,
 }
 
 /// The board switcher of a board page (FR-KBN-053, FR-KBN-054, FR-KBN-058;
@@ -904,8 +912,8 @@ pub struct TaskProgress {
 // Audit entries
 // ---------------------------------------------------------------------------------------------
 
-/// Item of an audit list: `ResultPage<AuditEntryView<ProjectAuditEntity>, AuditEntryId>`
-/// (FR-AUD-010) or `ResultPage<AuditEntryView<PlatformAuditEntity>, AuditEntryId>`
+/// Item of an audit list: `ResultPage<AuditEntryView<ProjectAuditEntity>>`
+/// (FR-AUD-010) or `ResultPage<AuditEntryView<PlatformAuditEntity>>`
 /// (FR-AUD-011). Structured fields only; the readable description is presentation (LA30).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuditEntryView<E> {
@@ -919,7 +927,7 @@ pub struct AuditEntryView<E> {
 // Tokens
 // ---------------------------------------------------------------------------------------------
 
-/// Item of the caller's token list, `ResultPage<TokenView, TokenId>`: the caller's active
+/// Item of the caller's token list, `ResultPage<TokenView>`: the caller's active
 /// tokens only; no credential or hash (FR-AUTH-005, FR-AUTH-041, FR-AUTH-044).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TokenView {
@@ -1078,7 +1086,7 @@ pub struct MeView {
 // Administration
 // ---------------------------------------------------------------------------------------------
 
-/// Item of the administrator user list, `ResultPage<AdminUserView, UserId>`
+/// Item of the administrator user list, `ResultPage<AdminUserView>`
 /// (FR-ACC-007, FR-ACC-013, FR-IDN-010, FR-IDN-015).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[allow(
@@ -1186,28 +1194,22 @@ pub struct LoginSession {
 // the request carries; the business layer parses them (web-api.md WEBSITE routes, Request
 // bodies). Path parameters are passed to the operations as primitives, not as DTOs.
 
-/// A page request of a keyset list: `after`, `limit`, `order` (web-api.md W3, Pagination).
+/// The page parameters of a list as the request carries them, as text: `limit`, `offset`,
+/// `order` (web-api.md W3, Pagination; LA10). `None` when absent; an empty value is `Some("")`.
 ///
-/// `limit` defaults to 50; above 200 the business layer refuses it with `VALIDATION_FAILED`,
-/// field `limit`, `OUT_OF_RANGE`, requirement W3. `order` is `asc` (default) or `desc`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PageInput<K> {
-    /// The key after which the page starts, exclusive (web-api.md Pagination).
-    pub after: Option<K>,
-    /// The number of items asked for (web-api.md Pagination).
-    pub limit: Option<u32>,
+/// The business layer parses them and refuses with `VALIDATION_FAILED`, one entry per parameter
+/// refused, all together. `limit` is a whole number from 1 to 200, default 50, and `offset` one
+/// of at least 0, default 0, without an upper limit: anything else is `MALFORMED` (not a whole
+/// number) or `OUT_OF_RANGE`, with `value` and requirement FR-PLT-024. `order` is `asc`
+/// (default) or `desc`, else `MALFORMED`, requirement W3.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PageInput {
+    /// The greatest number of items to return (FR-PLT-024).
+    pub limit: Option<String>,
+    /// The number of items to skip from the start of the list (FR-PLT-024).
+    pub offset: Option<String>,
     /// `asc` or `desc` (web-api.md Pagination).
     pub order: Option<String>,
-}
-
-impl<K> Default for PageInput<K> {
-    fn default() -> Self {
-        Self {
-            after: None,
-            limit: None,
-            order: None,
-        }
-    }
 }
 
 /// The Sprint and Release filters of the Gantt chart (FR-VIEW-006; the `sprint` and `release`
@@ -1221,9 +1223,10 @@ pub struct GanttFilterInput {
 }
 
 /// The filter of a Work Item list or board read as the request carries it: every query pair
-/// other than `after`, `limit` and `order`, percent-decoded, in request order (web-api.md W21;
-/// LA10). The business layer parses and validates it, deprecated aliases included
-/// (FR-VIEW-046). An `/api/v1` `email` is resolved to a user id before the call.
+/// other than the page parameters of the route, percent-decoded, in request order (web-api.md
+/// W21 and Work Item filter, Keys; LA10). The business layer parses and validates it,
+/// deprecated aliases included (FR-VIEW-046). An `/api/v1` `email` is resolved to a user id
+/// before the call.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FilterInput {
     /// `(key, value)`, decoded, in request order.
@@ -1237,7 +1240,7 @@ pub struct WorkItemListInput {
     /// The filter (FR-VIEW-035).
     pub filter: FilterInput,
     /// The page (web-api.md Pagination).
-    pub page: PageInput<u32>,
+    pub page: PageInput,
 }
 
 /// The board read request: the filter and the recent boards of the switcher (FR-KBN-034,
@@ -1251,16 +1254,18 @@ pub struct BoardReadInput {
     pub recent: Vec<u16>,
 }
 
-/// The next card page of a board column: the filter, `after` (a `wiid`), `limit` (FR-KBN-015,
-/// FR-KBN-034; web-api.md Board column pages).
+/// A card page of a board column: the filter, `limit` and `offset`, as text and with the rules
+/// of [`PageInput`]; the cards have one order (FR-KBN-015, FR-KBN-034, FR-PLT-033; web-api.md
+/// Board column pages).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CardPageInput {
     /// The filter, without `state` (FR-KBN-034).
     pub filter: FilterInput,
-    /// The `wiid` of the card after which the page starts (web-api.md Board column pages).
-    pub after: Option<u32>,
-    /// The number of cards asked for (web-api.md Pagination).
-    pub limit: Option<u32>,
+    /// The greatest number of cards to return (FR-PLT-024).
+    pub limit: Option<String>,
+    /// The number of cards to skip in card order, those the filter excludes not counted
+    /// (FR-PLT-024, FR-KBN-034).
+    pub offset: Option<String>,
 }
 
 /// `PATCH /projects/{p}` (`desc`): the project settings (FR-PRJ-010, FR-ACC-008).

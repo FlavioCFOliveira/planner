@@ -1,5 +1,5 @@
-//! The read capability shared by every fake repository: `get`, `exists`, keyset `list` (R1),
-//! and the locking reads (R5) as plain reads.
+//! The read capability shared by every fake repository: `get`, `exists`, paged `list`
+//! (R1), `list_all` (R8) and the locking reads (R5) as plain reads.
 
 use planner_data::capabilities::IRepository;
 use planner_data::error::DataError;
@@ -20,9 +20,6 @@ pub(crate) trait View: IRepository {
 
     /// The storage key of `id`.
     fn key(id: &Self::Id) -> Self::Key;
-
-    /// The id of the storage key `key`.
-    fn id(key: &Self::Key) -> Self::Id;
 
     /// Every row of the table in `scope`, as entities, in ascending key.
     fn rows(state: &State, scope: &Self::Scope) -> Result<Rows<Self>, DataError>
@@ -76,39 +73,40 @@ pub(crate) fn filtered<V: View>(
         .collect())
 }
 
-/// A keyset page of the rows meeting `filter` (R1; web-api.md Pagination): at most `limit`
-/// rows after `after` in `order`; `next` is the key of the last row of a full page.
+/// At most `limit` of `rows` after skipping `offset`; an `offset` beyond the address space is
+/// beyond any list.
+pub(crate) fn interval<T>(rows: Vec<T>, offset: u64, limit: u16) -> Vec<T> {
+    rows.into_iter()
+        .skip(usize::try_from(offset).unwrap_or(usize::MAX))
+        .take(usize::from(limit))
+        .collect()
+}
+
+/// The page of `rows`, the whole list in ascending key (R1; web-api.md Pagination).
+pub(crate) fn page_of<T>(mut rows: Vec<T>, page: &PageRequest) -> Page<T> {
+    let total = u32::try_from(rows.len()).unwrap_or(u32::MAX);
+    if page.order == Order::Desc {
+        rows.reverse();
+    }
+    Page {
+        items: interval(rows, page.offset, page.limit),
+        total,
+    }
+}
+
+/// A page of the rows meeting `filter`, and their total (R1; web-api.md Pagination).
 pub(crate) fn list<V: View>(
     state: &State,
     scope: &V::Scope,
     filter: &V::Filter,
-    page: &PageRequest<V::Id>,
-) -> Result<Page<V::Entity, V::Id>, DataError> {
+    page: &PageRequest,
+) -> Result<Page<V::Entity>, DataError> {
     check_limit(V::TABLE, page.limit)?;
-    let mut rows = filtered::<V>(state, scope, filter)?;
-    if page.order == Order::Desc {
-        rows.reverse();
-    }
-    let after = page.after.as_ref().map(V::key);
-    let limit = usize::from(page.limit);
-    let selected: Rows<V> = rows
+    let rows = filtered::<V>(state, scope, filter)?
         .into_iter()
-        .filter(|(key, _)| match (&after, page.order) {
-            (None, _) => true,
-            (Some(after), Order::Asc) => key > after,
-            (Some(after), Order::Desc) => key < after,
-        })
-        .take(limit)
+        .map(|(_, entity)| entity)
         .collect();
-    let next = if selected.len() == limit {
-        selected.last().map(|(key, _)| V::id(key))
-    } else {
-        None
-    };
-    Ok(Page {
-        items: selected.into_iter().map(|(_, entity)| entity).collect(),
-        next,
-    })
+    Ok(page_of(rows, page))
 }
 
 /// Implements `IReadRepository<FakeBackend>` for a fake repository through its [`View`].
@@ -145,14 +143,27 @@ macro_rules! impl_read {
                 tx: Option<&mut $crate::fakes::Tx<'_>>,
                 scope: &Self::Scope,
                 filter: &Self::Filter,
-                page: &planner_data::page::PageRequest<Self::Id>,
-            ) -> Result<
-                planner_data::page::Page<Self::Entity, Self::Id>,
-                planner_data::error::DataError,
-            > {
+                page: &planner_data::page::PageRequest,
+            ) -> Result<planner_data::page::Page<Self::Entity>, planner_data::error::DataError>
+            {
                 self.faults.check()?;
                 self.data.read(tx, |state| {
                     $crate::fakes::view::list::<Self>(state, scope, filter, page)
+                })
+            }
+
+            async fn list_all(
+                &self,
+                tx: Option<&mut $crate::fakes::Tx<'_>>,
+                scope: &Self::Scope,
+                filter: &Self::Filter,
+            ) -> Result<Vec<Self::Entity>, planner_data::error::DataError> {
+                self.faults.check()?;
+                self.data.read(tx, |state| {
+                    Ok($crate::fakes::view::filtered::<Self>(state, scope, filter)?
+                        .into_iter()
+                        .map(|(_, entity)| entity)
+                        .collect())
                 })
             }
 

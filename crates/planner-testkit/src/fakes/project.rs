@@ -8,7 +8,7 @@ use planner_data::capabilities::{
     ICreateRepository, IDeleteRepository, IReadRepository, IRepository, IUpdateRepository,
 };
 use planner_data::error::DataError;
-use planner_data::page::{LockMode, Order, Page, PageRequest};
+use planner_data::page::{LockMode, Page, PageRequest};
 use planner_data::query::{Condition, ReleaseState, Search, WorkItemQuery};
 use planner_data::repositories::{
     BlockingFilter, BoardCardFilter, BoardColumnFilter, BoardFilter, ChildProgress, CommentFilter,
@@ -34,7 +34,7 @@ use super::state::{
     BoardRow, ProjectDb, State, check_work_item_references, delete_board, delete_board_column,
     delete_tag, delete_work_item, is_issue, require, restrict, same_name, small, unique,
 };
-use super::view::{View, check_limit, impl_read};
+use super::view::{View, check_limit, impl_read, interval, page_of};
 use super::{FakeBackend, FakeData, Faults, Tx, fake_common, other};
 
 /// Declares a fake project repository struct with its `new` and `fail_next`.
@@ -71,8 +71,6 @@ impl View for FakeProjectSettingsRepository {
     const TABLE: &'static str = "project_settings";
 
     fn key((): &()) {}
-
-    fn id((): &()) {}
 
     fn rows(state: &State, scope: &ProjectName) -> Result<Vec<((), ProjectSettings)>, DataError> {
         Ok(state
@@ -134,10 +132,6 @@ impl View for FakeSprintRepository {
 
     fn key(id: &SprintId) -> SprintId {
         *id
-    }
-
-    fn id(key: &SprintId) -> SprintId {
-        *key
     }
 
     fn rows(state: &State, scope: &ProjectName) -> Result<Vec<(SprintId, Sprint)>, DataError> {
@@ -282,23 +276,6 @@ impl ISprintRepository<FakeBackend> for FakeSprintRepository {
                 .map(|s| s.id))
         })
     }
-
-    async fn list_all(
-        &self,
-        tx: Option<&mut Tx<'_>>,
-        project: &ProjectName,
-    ) -> Result<Vec<Sprint>, DataError> {
-        self.faults.check()?;
-        self.data.read(tx, |state| {
-            Ok(state
-                .project(project)?
-                .sprints
-                .rows
-                .values()
-                .cloned()
-                .collect())
-        })
-    }
 }
 
 // --- releases --------------------------------------------------------------------------------
@@ -321,10 +298,6 @@ impl View for FakeReleaseRepository {
 
     fn key(id: &ReleaseId) -> ReleaseId {
         *id
-    }
-
-    fn id(key: &ReleaseId) -> ReleaseId {
-        *key
     }
 
     fn rows(state: &State, scope: &ProjectName) -> Result<Vec<(ReleaseId, Release)>, DataError> {
@@ -427,24 +400,7 @@ impl IDeleteRepository<FakeBackend> for FakeReleaseRepository {
     }
 }
 
-impl IReleaseRepository<FakeBackend> for FakeReleaseRepository {
-    async fn list_all(
-        &self,
-        tx: Option<&mut Tx<'_>>,
-        project: &ProjectName,
-    ) -> Result<Vec<Release>, DataError> {
-        self.faults.check()?;
-        self.data.read(tx, |state| {
-            Ok(state
-                .project(project)?
-                .releases
-                .rows
-                .values()
-                .cloned()
-                .collect())
-        })
-    }
-}
+impl IReleaseRepository<FakeBackend> for FakeReleaseRepository {}
 
 // --- work_items ------------------------------------------------------------------------------
 
@@ -561,10 +517,6 @@ impl View for FakeWorkItemRepository {
 
     fn key(id: &WorkItemId) -> WorkItemId {
         *id
-    }
-
-    fn id(key: &WorkItemId) -> WorkItemId {
-        *key
     }
 
     fn rows(state: &State, scope: &ProjectName) -> Result<Vec<(WorkItemId, WorkItem)>, DataError> {
@@ -718,25 +670,6 @@ impl IWorkItemRepository<FakeBackend> for FakeWorkItemRepository {
         })
     }
 
-    async fn list_all(
-        &self,
-        tx: Option<&mut Tx<'_>>,
-        project: &ProjectName,
-        filter: &WorkItemFilter,
-    ) -> Result<Vec<WorkItem>, DataError> {
-        self.faults.check()?;
-        self.data.read(tx, |state| {
-            Ok(state
-                .project(project)?
-                .work_items
-                .rows
-                .values()
-                .filter(|w| work_item_matches(w, filter))
-                .cloned()
-                .collect())
-        })
-    }
-
     async fn list_outline(
         &self,
         tx: Option<&mut Tx<'_>>,
@@ -769,35 +702,21 @@ impl IWorkItemRepository<FakeBackend> for FakeWorkItemRepository {
         tx: Option<&mut Tx<'_>>,
         project: &ProjectName,
         query: &WorkItemQuery,
-        page: &PageRequest<WorkItemId>,
-    ) -> Result<Page<WorkItem, WorkItemId>, DataError> {
+        page: &PageRequest,
+    ) -> Result<Page<WorkItem>, DataError> {
         self.faults.check()?;
         check_limit(Self::TABLE, page.limit)?;
         check_query(query)?;
         self.data.read(tx, |state| {
             let db = state.project(project)?;
-            let mut items: Vec<WorkItem> = db
+            let items = db
                 .work_items
                 .rows
                 .values()
-                .filter(|w| match (page.after, page.order) {
-                    (None, _) => true,
-                    (Some(after), Order::Asc) => w.id > after,
-                    (Some(after), Order::Desc) => w.id < after,
-                })
                 .filter(|w| query_matches(db, w, query))
                 .cloned()
                 .collect();
-            if page.order == Order::Desc {
-                items.reverse();
-            }
-            items.truncate(usize::from(page.limit));
-            let next = if items.len() == usize::from(page.limit) {
-                items.last().map(|w| w.id)
-            } else {
-                None
-            };
-            Ok(Page { items, next })
+            Ok(page_of(items, page))
         })
     }
 
@@ -893,13 +812,6 @@ impl View for FakeBlockingRepository {
 
     fn key(id: &BlockingKey) -> (WorkItemId, WorkItemId) {
         (id.blocker, id.blocked)
-    }
-
-    fn id(key: &(WorkItemId, WorkItemId)) -> BlockingKey {
-        BlockingKey {
-            blocker: key.0,
-            blocked: key.1,
-        }
     }
 
     fn rows(
@@ -1093,10 +1005,6 @@ impl View for FakeTagRepository {
         *id
     }
 
-    fn id(key: &TagId) -> TagId {
-        *key
-    }
-
     fn rows(state: &State, scope: &ProjectName) -> Result<Vec<(TagId, Tag)>, DataError> {
         Ok(clone_rows(&state.project(scope)?.tags.rows))
     }
@@ -1231,13 +1139,6 @@ impl View for FakeWorkItemTagRepository {
 
     fn key(id: &WorkItemTagKey) -> (WorkItemId, TagId) {
         (id.wiid, id.tag)
-    }
-
-    fn id(key: &(WorkItemId, TagId)) -> WorkItemTagKey {
-        WorkItemTagKey {
-            wiid: key.0,
-            tag: key.1,
-        }
     }
 
     fn rows(
@@ -1402,10 +1303,6 @@ impl View for FakeCommentRepository {
         *id
     }
 
-    fn id(key: &CommentId) -> CommentId {
-        *key
-    }
-
     fn rows(state: &State, scope: &ProjectName) -> Result<Vec<(CommentId, Comment)>, DataError> {
         Ok(clone_rows(&state.project(scope)?.comments.rows))
     }
@@ -1552,10 +1449,6 @@ impl View for FakeBoardRepository {
         *id
     }
 
-    fn id(key: &BoardId) -> BoardId {
-        *key
-    }
-
     fn rows(state: &State, scope: &ProjectName) -> Result<Vec<(BoardId, Board)>, DataError> {
         let db = state.project(scope)?;
         db.boards
@@ -1696,10 +1589,6 @@ impl View for FakeBoardColumnRepository {
 
     fn key(id: &BoardColumnId) -> BoardColumnId {
         *id
-    }
-
-    fn id(key: &BoardColumnId) -> BoardColumnId {
-        *key
     }
 
     fn rows(
@@ -1867,13 +1756,6 @@ impl View for FakeBoardCardRepository {
         (id.column, id.wiid)
     }
 
-    fn id(key: &(BoardColumnId, WorkItemId)) -> BoardCardKey {
-        BoardCardKey {
-            column: key.0,
-            wiid: key.1,
-        }
-    }
-
     fn rows(
         state: &State,
         scope: &ProjectName,
@@ -2023,51 +1905,32 @@ impl IBoardCardRepository<FakeBackend> for FakeBoardCardRepository {
         })
     }
 
-    async fn page_after(
+    async fn page(
         &self,
         tx: Option<&mut Tx<'_>>,
         project: &ProjectName,
         column: BoardColumnId,
         query: &WorkItemQuery,
-        after: Option<WorkItemId>,
+        offset: u64,
         limit: u16,
-    ) -> Result<Page<(BoardCard, WorkItem), WorkItemId>, DataError> {
+    ) -> Result<Vec<(BoardCard, WorkItem)>, DataError> {
         self.faults.check()?;
         check_limit(Self::TABLE, limit)?;
         check_query(query)?;
         self.data.read(tx, |state| {
             let db = state.project(project)?;
-            let cursor = match after {
-                Some(wiid) => {
-                    let card = db
-                        .board_cards
-                        .rows
-                        .get(&(column, wiid))
-                        .ok_or(DataError::NotFound)?;
-                    Some((card.position(), wiid))
-                }
-                None => None,
-            };
             let mut cards: Vec<BoardCard> = db
                 .board_cards
                 .rows
                 .values()
                 .filter(|c| c.column() == column && card_query_matches(db, c, query))
-                .filter(|c| cursor.is_none_or(|cur| (c.position(), c.wiid()) > cur))
                 .copied()
                 .collect();
             cards.sort_by_key(|c| (c.position(), c.wiid()));
-            cards.truncate(usize::from(limit));
-            let next = if cards.len() == usize::from(limit) {
-                cards.last().map(BoardCard::wiid)
-            } else {
-                None
-            };
-            let items = cards
+            Ok(interval(cards, offset, limit)
                 .into_iter()
                 .filter_map(|c| db.work_items.rows.get(&c.wiid()).map(|w| (c, w.clone())))
-                .collect();
-            Ok(Page { items, next })
+                .collect())
         })
     }
 
@@ -2147,10 +2010,6 @@ impl View for FakeProjectAuditLogRepository {
 
     fn key(id: &AuditEntryId) -> AuditEntryId {
         *id
-    }
-
-    fn id(key: &AuditEntryId) -> AuditEntryId {
-        *key
     }
 
     fn rows(

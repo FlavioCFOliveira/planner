@@ -8,7 +8,6 @@ use planner_business_contracts::dto::{
 };
 use planner_business_contracts::error::BusinessError;
 use planner_business_contracts::services::boards::IBoardService;
-use planner_domain::ids::{BoardId, WorkItemId};
 
 use super::fake_service;
 
@@ -18,8 +17,8 @@ fake_service! {
         fn list_boards(
             caller: &Caller => Caller,
             project: &str => String,
-            page: &PageInput<u16> => PageInput<u16>,
-        ) -> ResultPage<BoardSummary, BoardId>;
+            page: &PageInput => PageInput,
+        ) -> ResultPage<BoardSummary>;
         fn create_board(
             caller: &Caller => Caller,
             project: &str => String,
@@ -31,6 +30,11 @@ fake_service! {
             id: u16 => u16,
             input: &BoardReadInput => BoardReadInput,
         ) -> BoardView;
+        fn board_summary(
+            caller: &Caller => Caller,
+            project: &str => String,
+            id: u16 => u16,
+        ) -> BoardSummary;
         fn board_configuration(
             caller: &Caller => Caller,
             project: &str => String,
@@ -42,7 +46,7 @@ fake_service! {
             id: u16 => u16,
             column_id: u16 => u16,
             input: &CardPageInput => CardPageInput,
-        ) -> ResultPage<BoardCardView, WorkItemId>;
+        ) -> ResultPage<BoardCardView>;
         fn update_board(
             caller: &Caller => Caller,
             project: &str => String,

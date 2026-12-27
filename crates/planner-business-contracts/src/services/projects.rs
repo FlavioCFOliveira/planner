@@ -4,7 +4,6 @@
 //! the project switcher and `ProjectContext` (business-outputs.md, Caller and projects).
 
 use planner_domain::entities::ProjectSettings;
-use planner_domain::values::ProjectName;
 
 use crate::caller::Caller;
 use crate::dto::{
@@ -21,15 +20,13 @@ pub trait IProjectService: Send + Sync {
     /// The projects the caller can read: for an administrator every project, otherwise those
     /// where the caller holds a role; for a token, further limited to its grants (FR-PRJ-001,
     /// FR-ACC-006, FR-ACC-007; security.md, Authorisation). Ordered by project name, ascending
-    /// (`order=desc` reverses it), and paged by name: `after` is a project name, exclusive,
-    /// that need not name an existing project; one that does not match FR-PRJ-005 is refused
-    /// with `VALIDATION_FAILED`, field `after`, `MALFORMED`, requirement W3 (FR-PRJ-011;
-    /// web-api.md Project listing). Serves `/api/v1/projects` and `/admin/projects`.
+    /// (`order=desc` reverses it); `total` counts the projects of that list only (FR-PRJ-011,
+    /// FR-PLT-025; web-api.md Project listing). Serves `/api/v1/projects` and `/admin/projects`.
     fn list_projects(
         &self,
         caller: &Caller,
-        page: &PageInput<String>,
-    ) -> impl Future<Output = Result<ResultPage<ReadableProject, ProjectName>, BusinessError>> + Send;
+        page: &PageInput,
+    ) -> impl Future<Output = Result<ResultPage<ReadableProject>, BusinessError>> + Send;
 
     /// The WEBSITE project switcher: the caller's project list, unpaged, in the order of
     /// [`IProjectService::list_projects`], and the current project: `remembered` when it parses

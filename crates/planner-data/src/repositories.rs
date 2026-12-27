@@ -221,15 +221,16 @@ pub trait ITokenRepository<B: IDataBackend>:
         access_hash: &CredentialHash,
     ) -> impl Future<Output = Result<Option<Token>, DataError>> + Send;
 
-    /// A keyset page of the active tokens of `user` at `now`: not revoked, `expiresdt` after
-    /// `now` (the token list, FR-AUTH-044). Refuses `limit` = 0 (LA19).
+    /// A page of the active tokens of `user` at `now` (not revoked, `expiresdt` after `now`),
+    /// in id order (`page.order`), and their total, as `list` (R1; the token list,
+    /// FR-AUTH-044). Refuses `limit` = 0 (LA19).
     fn list_active_of_user(
         &self,
         tx: Option<&mut B::Tx<'_>>,
         user: UserId,
         now: UtcDateTime,
-        page: &PageRequest<TokenId>,
-    ) -> impl Future<Output = Result<Page<Token, TokenId>, DataError>> + Send;
+        page: &PageRequest,
+    ) -> impl Future<Output = Result<Page<Token>, DataError>> + Send;
 
     /// The active tokens of kind `login` of `user` bound to `deviceid` at `now`, locked X, in
     /// ascending id (FR-AUTH-048; security.md, Code exchange, step 3). The locking read goes
@@ -453,14 +454,6 @@ pub trait ISprintRepository<B: IDataBackend>:
         project: &ProjectName,
         mode: LockMode,
     ) -> impl Future<Output = Result<Option<SprintId>, DataError>> + Send;
-
-    /// Every Sprint, in ascending id, unpaginated: the Gantt view needs every element
-    /// (web-api.md Pagination; FR-VIEW-003…010).
-    fn list_all(
-        &self,
-        tx: Option<&mut B::Tx<'_>>,
-        project: &ProjectName,
-    ) -> impl Future<Output = Result<Vec<Sprint>, DataError>> + Send;
 }
 
 // --- releases --------------------------------------------------------------------------------
@@ -477,13 +470,6 @@ pub trait IReleaseRepository<B: IDataBackend>:
     + IUpdateRepository<B>
     + IDeleteRepository<B>
 {
-    /// Every Release, in ascending id, unpaginated: the Gantt view needs every element
-    /// (web-api.md Pagination; FR-VIEW-003…010).
-    fn list_all(
-        &self,
-        tx: Option<&mut B::Tx<'_>>,
-        project: &ProjectName,
-    ) -> impl Future<Output = Result<Vec<Release>, DataError>> + Send;
 }
 
 // --- work_items ------------------------------------------------------------------------------
@@ -570,15 +556,6 @@ pub trait IWorkItemRepository<B: IDataBackend>:
         mode: LockMode,
     ) -> impl Future<Output = Result<Vec<WorkItemId>, DataError>> + Send;
 
-    /// Every Work Item matching `filter`, in ascending id, unpaginated: the Gantt view needs
-    /// every element (web-api.md Pagination; FR-VIEW-003…010).
-    fn list_all(
-        &self,
-        tx: Option<&mut B::Tx<'_>>,
-        project: &ProjectName,
-        filter: &WorkItemFilter,
-    ) -> impl Future<Output = Result<Vec<WorkItem>, DataError>> + Send;
-
     /// The outline of every non-Issue Work Item, open and closed, in ascending id, unpaginated:
     /// one primary-key scan for the Work Item tree (layered-architecture.md Work Item outline;
     /// FR-VIEW-021…025). The title is read for open rows only.
@@ -588,18 +565,17 @@ pub trait IWorkItemRepository<B: IDataBackend>:
         project: &ProjectName,
     ) -> impl Future<Output = Result<Vec<WorkItemOutline>, DataError>> + Send;
 
-    /// A keyset page of the Work Items matching `query`, in id order (`page.order`), at most
-    /// `page.limit` after `page.after`; `next` is the id of the last item of a full page (the
-    /// filtered Work Item list, layered-architecture.md Work Item query; FR-VIEW-002,
-    /// FR-VIEW-035…046). Refuses `limit` = 0, an empty list in a condition and an id beyond its
-    /// column (LA19).
+    /// A page of the Work Items matching `query`, in id order (`page.order`), and their total,
+    /// as `list` (R1; the filtered Work Item list, layered-architecture.md Work Item query;
+    /// FR-VIEW-002, FR-VIEW-035…046). Refuses `limit` = 0, an empty list in a condition and an
+    /// id beyond its column (LA19).
     fn list_view(
         &self,
         tx: Option<&mut B::Tx<'_>>,
         project: &ProjectName,
         query: &WorkItemQuery,
-        page: &PageRequest<WorkItemId>,
-    ) -> impl Future<Output = Result<Page<WorkItem, WorkItemId>, DataError>> + Send;
+        page: &PageRequest,
+    ) -> impl Future<Output = Result<Page<WorkItem>, DataError>> + Send;
 
     /// For each Work Item of `parents` that has at least one child, its children's total and
     /// closed count, in ascending parent id: one `GROUP BY parent_id` statement through
@@ -883,7 +859,7 @@ pub trait IBoardColumnRepository<B: IDataBackend>:
 // --- board_cards -----------------------------------------------------------------------------
 
 /// Conditions of a `board_cards` list. The filter of a card page is the [`WorkItemQuery`] of
-/// [`IBoardCardRepository::page_after`].
+/// [`IBoardCardRepository::page`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BoardCardFilter {
     /// Only cards of this column.
@@ -937,22 +913,21 @@ pub trait IBoardCardRepository<B: IDataBackend>:
         wiids: &[WorkItemId],
     ) -> impl Future<Output = Result<(), DataError>> + Send;
 
-    /// At most `limit` cards of `column` whose Work Item matches `query`, after the card of
-    /// `after`, in `(position, work_item_id)` order (`ix_board_cards_order`; web-api.md Board
-    /// column pages), each with its Work Item: `board_cards` joined with `work_items` in one
-    /// statement, the cursor card included and looked up without the query
-    /// (business-outputs.md Board read, card page read; FR-KBN-034). `next` is the Work Item of
-    /// the last card of a full page. Returns [`DataError::NotFound`] when the card of `after`
-    /// is not in the column. Refuses `limit` = 0 and an invalid query (LA19).
-    fn page_after(
+    /// At most `limit` cards of `column` whose Work Item matches `query`, after skipping
+    /// `offset` of them, in `(position, work_item_id)` order (`ix_board_cards_order`; web-api.md
+    /// Board column pages), each with its Work Item: `board_cards` joined with `work_items` in
+    /// one statement (business-outputs.md Board read, card page read; FR-KBN-034). Without a
+    /// total: the business layer takes it from [`IBoardCardRepository::count_by_column`] in the
+    /// same transaction. Refuses `limit` = 0 and an invalid query (LA19).
+    fn page(
         &self,
         tx: Option<&mut B::Tx<'_>>,
         project: &ProjectName,
         column: BoardColumnId,
         query: &WorkItemQuery,
-        after: Option<WorkItemId>,
+        offset: u64,
         limit: u16,
-    ) -> impl Future<Output = Result<Page<(BoardCard, WorkItem), WorkItemId>, DataError>> + Send;
+    ) -> impl Future<Output = Result<Vec<(BoardCard, WorkItem)>, DataError>> + Send;
 
     /// The number of cards of each of `columns`, under `query` when given (the cards whose Work
     /// Item matches it), in ascending column id, a column without such cards absent: one
