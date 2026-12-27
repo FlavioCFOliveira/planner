@@ -107,7 +107,7 @@ Text that a user entered in the drawer of a Work Item and did not save, kept by 
 
 ### Drawer
 
-On a WEBSITE board page, the panel that opens on the right side of the board when the user chooses a card, showing that card's Work Item while the board stays usable. It shows and edits the main fields and the comments of the Work Item; the item page holds the whole content. See [kanban-boards.md](kanban-boards.md#board-page-on-the-website).
+On a WEBSITE board page and on the Work Item list of the WEBSITE, the panel that opens on the right side when the user chooses a card or a row, showing its Work Item while the board or the list stays usable. It shows and edits the main fields and the comments of the Work Item; the item page holds the whole content. See [kanban-boards.md](kanban-boards.md#board-page-on-the-website) and [project-views.md](project-views.md#drawer-and-keyboard).
 
 ### Epic
 
