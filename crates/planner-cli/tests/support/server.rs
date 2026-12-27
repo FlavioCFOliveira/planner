@@ -1,5 +1,5 @@
 //! The real `planner-server` binary over a fresh `planner-testkit` database set (testing.md,
-//! End-to-end CLI tests; T3, T8: Linux only).
+//! End-to-end CLI tests; T3, T8).
 //!
 //! The binary is built before the tests (`cargo build -p planner-server`) and named by
 //! `PLANNER_E2E_SERVER_BIN`; a test fails when the variable is absent. The server listens on
@@ -8,7 +8,9 @@
 //! and the CLI's server URL are the front's `https://127.0.0.1:<port>`, so the pasted-code
 //! redirect URI `<server URL>/oauth/code` is the one the server accepts (security.md,
 //! Authorization request). The CLI trusts the CA through `SSL_CERT_FILE`
-//! ([`TestServer::sandbox`]); the harness's HTTP client through its root certificates. Users, WEBSITE sessions and fixture tokens are rows inserted through
+//! ([`TestServer::sandbox`]), or on macOS, where no variable changes its trust, uses the front's
+//! plain-HTTP loopback port as its server URL ([`super::tls`]); the harness's HTTP client trusts
+//! the CA through its root certificates. Users, WEBSITE sessions and fixture tokens are rows inserted through
 //! `planner-testkit`; a real CLI login is driven by [`TestServer::consent`], which plays the
 //! browser with a session row (testing.md, Logging in). Projects are created through the server
 //! by an administrator session (`POST /admin/projects`), so the server provisions their
@@ -133,11 +135,52 @@ impl TestServer {
         server
     }
 
-    /// `https://127.0.0.1:<port>` of the TLS front: `PLANNER_PUBLIC_URL` and the CLI's server
-    /// URL.
+    /// The CLI's server URL: the public origin ([`TestServer::public_url`]).
+    #[cfg(not(target_os = "macos"))]
     #[must_use]
     pub fn url(&self) -> String {
+        self.public_url()
+    }
+
+    /// The CLI's server URL: the plain-HTTP loopback port of the front ([`super::tls`]).
+    #[cfg(target_os = "macos")]
+    #[must_use]
+    pub fn url(&self) -> String {
+        format!("http://127.0.0.1:{}", self.front.plain_port())
+    }
+
+    /// `https://127.0.0.1:<port>` of the TLS front: `PLANNER_PUBLIC_URL`, the origin the browser
+    /// played by the test uses.
+    #[must_use]
+    pub fn public_url(&self) -> String {
         format!("https://127.0.0.1:{}", self.front.port())
+    }
+
+    /// `authorize_url`, printed or opened by the CLI, as an address of the public origin: its
+    /// own origin and that of a pasted-code redirect URI replaced where they are the CLI's
+    /// server URL. The same URL where the two are one ([`TestServer::url`]).
+    fn on_public_origin(&self, authorize_url: &str) -> reqwest::Url {
+        let (cli, public) = (self.url(), self.public_url());
+        if cli == public {
+            return reqwest::Url::parse(authorize_url).expect("authorize URL");
+        }
+        let path = authorize_url
+            .strip_prefix(&cli)
+            .unwrap_or_else(|| panic!("{authorize_url} is an address of {cli}"));
+        let mut url = reqwest::Url::parse(&format!("{public}{path}")).expect("authorize URL");
+        let paste = format!("{cli}/oauth/code");
+        let pairs: Vec<(String, String)> = url
+            .query_pairs()
+            .map(|(name, value)| {
+                if name == "redirect_uri" && value == paste.as_str() {
+                    (name.into_owned(), format!("{public}/oauth/code"))
+                } else {
+                    (name.into_owned(), value.into_owned())
+                }
+            })
+            .collect();
+        url.query_pairs_mut().clear().extend_pairs(pairs);
+        url
     }
 
     /// The CA certificate file of the TLS front (PEM).
@@ -322,7 +365,7 @@ impl TestServer {
     pub fn tokens_page(&self, session: &SessionFixture) -> String {
         let response = self
             .http
-            .get(format!("{}/tokens", self.url()))
+            .get(format!("{}/tokens", self.public_url()))
             .header("Cookie", format!("{SESSION_COOKIE}={}", session.cookie))
             .send()
             .expect("GET /tokens");
@@ -336,7 +379,7 @@ impl TestServer {
     /// `Origin` equal to the public origin and `decision` (`approve` or `deny`). Returns the
     /// answer: the hand-back page (loopback) or the code page (pasted code).
     pub fn consent(&self, session: &SessionFixture, authorize_url: &str, decision: &str) -> String {
-        let url = reqwest::Url::parse(authorize_url).expect("authorize URL");
+        let url = self.on_public_origin(authorize_url);
         let device = url
             .query_pairs()
             .find(|(k, _)| k == "device_id")
@@ -379,8 +422,7 @@ impl TestServer {
         decision: &str,
     ) -> (Outcome, String, String) {
         let run = LoginRun::start(sandbox, args, &[], true, false);
-        assert_eq!(run.event["browser_opened"], true, "{}", run.event);
-        let opened = sandbox.opened_url().expect("the browser received the URL");
+        let opened = run.browser_url(sandbox);
         let page = self.consent(session, &opened, decision);
         let target = hand_back_target(&page);
         let (status, location) = follow(&target);
@@ -420,10 +462,10 @@ impl TestServer {
         body: String,
     ) -> reqwest::blocking::Response {
         self.http
-            .post(format!("{}{path}", self.url()))
+            .post(format!("{}{path}", self.public_url()))
             .header("Cookie", format!("{SESSION_COOKIE}={}", session.cookie))
             .header("X-CSRF-Token", &session.csrf_token)
-            .header("Origin", self.url())
+            .header("Origin", self.public_url())
             .header("Content-Type", "application/x-www-form-urlencoded")
             .body(body)
             .send()
@@ -439,7 +481,7 @@ impl TestServer {
     ) -> (u16, serde_json::Value) {
         let response = self
             .http
-            .post(format!("{}/api/v1/oauth/token", self.url()))
+            .post(format!("{}/api/v1/oauth/token", self.public_url()))
             .header("X-Device-Id", device_id)
             .header("Content-Type", "application/x-www-form-urlencoded")
             .body(form(fields))

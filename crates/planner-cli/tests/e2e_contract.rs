@@ -3,8 +3,8 @@
 //!
 //! * `local`: needs no server and no database; runs on Linux, macOS and Windows (T8). A loopback
 //!   [`FakeServer`] answers canned statuses, so every exit code 0, 2–8 is produced here.
-//! * `e2e`: against the real `planner-server` (Linux only, T8); skipped on macOS and Windows by
-//!   the CI filter `--skip e2e::` and compiled on Linux only.
+//! * `e2e`: against the real `planner-server` (Linux and macOS, T8); skipped by the filter
+//!   `--skip e2e::`.
 
 mod support;
 
@@ -1183,7 +1183,7 @@ mod local {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod e2e {
     use super::*;
     use crate::support::UNKNOWN_SETUP;
@@ -1274,7 +1274,8 @@ mod e2e {
             .run_with(&["project", "list"], &with_url, None)
             .success();
         // Plain http on a host that is not loopback.
-        let insecure = url.replace("https://127.0.0.1", "http://planner.example.org");
+        let (_, port) = url.rsplit_once(':').expect("a port");
+        let insecure = format!("http://planner.example.org:{port}");
         let with_insecure = [env[0], env[1], ("PLANNER_SERVER_URL", insecure.as_str())];
         overridden
             .run_with(&["project", "list"], &with_insecure, None)

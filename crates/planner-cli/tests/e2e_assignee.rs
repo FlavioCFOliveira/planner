@@ -3,12 +3,12 @@
 //! of FR-CLI-018, FR-CLI-019, FR-ACC-027 and FR-WI-028 that name the CLI, and the assignee
 //! filters of `wi list`, `board show` and `board cards` (FR-VIEW-039, FR-VIEW-045, FR-KBN-034).
 //!
-//! Linux only (T8): the whole file sits in the module `e2e`, skipped on macOS and Windows by
-//! the filter `--skip e2e::` and compiled on Linux only.
+//! Linux and macOS (T8): the whole file sits in the module `e2e`, skipped by the filter
+//! `--skip e2e::`.
 
 mod support;
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod e2e {
     use serde_json::{Value, json};
 

@@ -6,7 +6,7 @@
 //! * [`FakeServer`]: a loopback HTTP server that answers canned responses, for the exit codes
 //!   and streams of statuses a real server is not asked to produce. Needs no database, so it
 //!   runs on every platform.
-//! * `server` (Linux only, T8): the real `planner-server` binary over a `planner-testkit`
+//! * `server` (Linux and macOS, T8): the real `planner-server` binary over a `planner-testkit`
 //!   database set.
 //!
 //! Isolation of the configuration directory (`ProjectDirs::config_dir`, cli.md C9): Linux
@@ -18,9 +18,11 @@
 
 #![allow(dead_code, reason = "each test binary uses a part of the support")]
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub mod loopback;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod server;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod tls;
 
 use std::ffi::OsString;
@@ -210,6 +212,8 @@ impl Sandbox {
     /// Makes `command` see a usable browser (cli.md, Browser opening; testing.md, Loopback):
     /// `DISPLAY` set, no `SSH_CONNECTION` or `SSH_TTY`, and `PATH` starting with a directory
     /// whose `xdg-open` writes its argument to [`Sandbox::opened_url`] and exits 0.
+    /// The CLI opens no browser on macOS (cli.md, Browser opening: future scope), so there the
+    /// script is never run and [`LoginRun::browser_url`] supplies the URL.
     #[cfg(unix)]
     pub fn with_browser(&self, command: &mut std::process::Command) {
         use std::os::unix::fs::PermissionsExt;
@@ -760,6 +764,26 @@ impl LoginRun {
             args: args.iter().map(|s| (*s).to_owned()).collect(),
             event,
         }
+    }
+
+    /// The URL of this run's browser, started with `browser`: what the fake `xdg-open` received,
+    /// `browser_opened` being `true`.
+    #[cfg(target_os = "linux")]
+    #[must_use]
+    pub fn browser_url(&self, sandbox: &Sandbox) -> String {
+        assert_eq!(self.event["browser_opened"], true, "{}", self.event);
+        sandbox.opened_url().expect("the browser received the URL")
+    }
+
+    /// The URL a browser on this device would be opened on. The CLI opens none on macOS (cli.md,
+    /// Browser opening: future scope), but its loopback listener runs as on Linux: the URL is
+    /// built from the printed one and the port the process listens on ([`loopback`]).
+    #[cfg(target_os = "macos")]
+    #[must_use]
+    pub fn browser_url(&self, sandbox: &Sandbox) -> String {
+        assert_eq!(self.event["browser_opened"], false, "{}", self.event);
+        assert_eq!(sandbox.opened_url(), None, "no opener is run on macOS");
+        loopback::browser_url(self.child.id(), &self.printed_url())
     }
 
     /// The printed URL of the event (the pasted-code URL, cli.md, Login).

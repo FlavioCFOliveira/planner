@@ -1,12 +1,12 @@
 //! Every command of the command map against the real server (testing.md T3, End-to-end CLI
 //! tests; cli.md, Command map; FR-CLI-001, FR-CLI-003, BR-CLI-001).
 //!
-//! Linux only (T8): the whole file sits in the module `e2e`, skipped on macOS and Windows by
-//! the CI filter `--skip e2e::` and compiled on Linux only.
+//! Linux and macOS (T8): the whole file sits in the module `e2e`, skipped by the filter
+//! `--skip e2e::`.
 
 mod support;
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod e2e {
     use std::collections::BTreeSet;
 

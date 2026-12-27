@@ -1,5 +1,4 @@
-//! The https front of the end-to-end test server (testing.md, End-to-end CLI tests; Linux
-//! only, T8).
+//! The https front of the end-to-end test server (testing.md, End-to-end CLI tests; T8).
 //!
 //! `PLANNER_PUBLIC_URL` is an `https` origin (security.md SE1, SE3) and `planner-server`
 //! serves plain HTTP behind a TLS-terminating reverse proxy (operations.md, Caddy). The harness
@@ -17,6 +16,15 @@
 //! `SSL_CERT_FILE`, which rustls-platform-verifier honours on Linux by way of
 //! `rustls-native-certs` ([`TlsFront::ca_file`]); the harness's own HTTP client through
 //! `reqwest`'s root certificates ([`TlsFront::ca_pem`]).
+//!
+//! On macOS rustls-platform-verifier asks the Security framework, which reads neither variable
+//! and trusts a new CA only through the machine's trust settings, which a test must not change.
+//! There the CLI talks to the same front through a second, plain-HTTP loopback port
+//! ([`TlsFront::plain_port`]), the only other server URL the CLI accepts (cli.md, `INSECURE_URL`).
+//! The front stays the `https` public origin for the server and for the browser the test plays.
+//! The CLI derives its pasted-code redirect URI from its server URL, so in a token request the
+//! plain port replaces that one value, and only when it is exactly its own, with the public
+//! origin's; every other byte is forwarded as on the TLS port.
 
 use std::fmt::Write as _;
 use std::io;
@@ -28,7 +36,7 @@ use rcgen::{
     BasicConstraints, CertificateParams, CertifiedIssuer, DnType, ExtendedKeyUsagePurpose, IsCa,
     KeyPair, KeyUsagePurpose,
 };
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::runtime::Runtime;
 use tokio_rustls::TlsAcceptor;
@@ -54,6 +62,8 @@ const OWNED: [&str; 7] = [
 /// A TLS-terminating reverse proxy on `127.0.0.1` in front of a plain-HTTP backend.
 pub struct TlsFront {
     port: u16,
+    #[cfg(target_os = "macos")]
+    plain_port: u16,
     ca_pem: String,
     ca_file: PathBuf,
 }
@@ -82,11 +92,7 @@ impl TlsFront {
         // HTTP/1.1 only: the front rewrites request heads.
         config.alpn_protocols = vec![b"http/1.1".to_vec()];
         let acceptor = TlsAcceptor::from(Arc::new(config));
-        let listener = StdListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("bind loopback");
-        let port = listener.local_addr().expect("local address").port();
-        listener
-            .set_nonblocking(true)
-            .expect("non-blocking listener");
+        let (listener, port) = bind_loopback();
         rt.spawn(async move {
             let listener = TcpListener::from_std(listener).expect("tokio listener");
             loop {
@@ -97,12 +103,16 @@ impl TlsFront {
                 let host = format!("127.0.0.1:{port}");
                 tokio::spawn(async move {
                     // A client that drops the connection is not the front's failure.
-                    let _ = forward(acceptor, stream, peer, &host, backend).await;
+                    if let Ok(client) = acceptor.accept(stream).await {
+                        let _ = forward(client, peer, &host, backend, None).await;
+                    }
                 });
             }
         });
         Self {
             port,
+            #[cfg(target_os = "macos")]
+            plain_port: serve_plain(rt, port, backend),
             ca_pem,
             ca_file,
         }
@@ -112,6 +122,13 @@ impl TlsFront {
     #[must_use]
     pub fn port(&self) -> u16 {
         self.port
+    }
+
+    /// The plain-HTTP loopback port of the front, for the CLI on macOS (module documentation).
+    #[cfg(target_os = "macos")]
+    #[must_use]
+    pub fn plain_port(&self) -> u16 {
+        self.plain_port
     }
 
     /// The CA certificate (PEM).
@@ -124,6 +141,67 @@ impl TlsFront {
     #[must_use]
     pub fn ca_file(&self) -> &Path {
         &self.ca_file
+    }
+}
+
+/// A non-blocking listener on a free loopback port, and the port.
+fn bind_loopback() -> (StdListener, u16) {
+    let listener = StdListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("bind loopback");
+    let port = listener.local_addr().expect("local address").port();
+    listener
+        .set_nonblocking(true)
+        .expect("non-blocking listener");
+    (listener, port)
+}
+
+/// Serves the plain-HTTP port of the front whose TLS port is `public` (module documentation);
+/// returns the port.
+#[cfg(target_os = "macos")]
+fn serve_plain(rt: &Runtime, public: u16, backend: u16) -> u16 {
+    let (listener, port) = bind_loopback();
+    let host = format!("127.0.0.1:{public}");
+    let redirect = Redirect {
+        from: format!("http://127.0.0.1:{port}/oauth/code"),
+        to: format!("https://{host}/oauth/code"),
+    };
+    rt.spawn(async move {
+        let listener = TcpListener::from_std(listener).expect("tokio listener");
+        loop {
+            let Ok((stream, peer)) = listener.accept().await else {
+                continue;
+            };
+            let (host, redirect) = (host.clone(), redirect.clone());
+            tokio::spawn(async move {
+                let _ = forward(stream, peer, &host, backend, Some(&redirect)).await;
+            });
+        }
+    });
+    port
+}
+
+/// The pasted-code redirect URI of the plain port and the public one that replaces it in a
+/// token request (module documentation).
+#[derive(Debug, Clone)]
+struct Redirect {
+    from: String,
+    to: String,
+}
+
+impl Redirect {
+    /// `body`, a form, with a `redirect_uri` equal to `from` replaced by `to`.
+    fn apply(&self, body: &[u8]) -> io::Result<Vec<u8>> {
+        let body = std::str::from_utf8(body).map_err(io::Error::other)?;
+        let sent = reqwest::Url::parse(&format!("form:?{body}")).map_err(io::Error::other)?;
+        let mut form = reqwest::Url::parse("form:").map_err(io::Error::other)?;
+        form.query_pairs_mut()
+            .extend_pairs(sent.query_pairs().map(|(name, value)| {
+                if name == "redirect_uri" && value == self.from.as_str() {
+                    (name, self.to.as_str().into())
+                } else {
+                    (name, value)
+                }
+            }));
+        Ok(form.query().unwrap_or_default().as_bytes().to_vec())
     }
 }
 
@@ -147,16 +225,15 @@ fn certificates() -> (String, Vec<CertificateDer<'static>>, PrivateKeyDer<'stati
     (ca.pem(), vec![cert.der().clone()], key)
 }
 
-/// Serves one connection: TLS handshake, the first request head rewritten, then the bytes
-/// copied both ways until each side ends.
-async fn forward(
-    acceptor: TlsAcceptor,
-    stream: TcpStream,
+/// Serves one accepted connection: the first request head rewritten, then the bytes copied both
+/// ways until each side ends. With `redirect`, the body of a token request is rewritten too.
+async fn forward<S: AsyncRead + AsyncWrite + Unpin>(
+    mut client: S,
     peer: SocketAddr,
     host: &str,
     backend: u16,
+    redirect: Option<&Redirect>,
 ) -> io::Result<()> {
-    let mut client = acceptor.accept(stream).await?;
     let mut buffer = Vec::with_capacity(4096);
     let end = loop {
         if let Some(at) = buffer.windows(4).position(|w| w == b"\r\n\r\n") {
@@ -176,13 +253,29 @@ async fn forward(
         .map_err(|_| io::Error::other("request head is not UTF-8"))?;
     let mut lines = head.split("\r\n");
     let request_line = lines.next().unwrap_or_default();
+    let redirect = redirect.filter(|_| request_line.starts_with("POST /api/v1/oauth/token "));
+    let mut length = 0;
     let mut out = format!("{request_line}\r\n");
     for line in lines {
-        let name = line.split_once(':').map_or(line, |(n, _)| n).trim();
-        if !OWNED.iter().any(|owned| name.eq_ignore_ascii_case(owned)) {
+        let (name, value) = line.split_once(':').unwrap_or((line, ""));
+        let name = name.trim();
+        if redirect.is_some() && name.eq_ignore_ascii_case("content-length") {
+            // Set again below, from the rewritten body.
+            length = value.trim().parse().map_err(io::Error::other)?;
+        } else if !OWNED.iter().any(|owned| name.eq_ignore_ascii_case(owned)) {
             out.push_str(line);
             out.push_str("\r\n");
         }
+    }
+    let mut body = buffer[end + 4..].to_vec();
+    if let Some(redirect) = redirect {
+        let read = body.len();
+        if read < length {
+            body.resize(length, 0);
+            client.read_exact(&mut body[read..]).await?;
+        }
+        body = redirect.apply(&body)?;
+        let _ = write!(out, "Content-Length: {}\r\n", body.len());
     }
     let _ = write!(
         out,
@@ -192,8 +285,8 @@ async fn forward(
     );
     let mut server = TcpStream::connect((Ipv4Addr::LOCALHOST, backend)).await?;
     server.write_all(out.as_bytes()).await?;
-    // The body bytes read with the head.
-    server.write_all(&buffer[end + 4..]).await?;
+    // The body bytes read with the head, or the whole rewritten body.
+    server.write_all(&body).await?;
     tokio::io::copy_bidirectional(&mut client, &mut server).await?;
     Ok(())
 }

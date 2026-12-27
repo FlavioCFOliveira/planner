@@ -3,7 +3,7 @@
 //! this server, and the run is recorded in `docs/benchmarks/cli-agent-run.md`.
 //!
 //! Not a test: an environment started by hand, ignored by every normal run, inside the module
-//! `e2e` (skipped by the CI filter `--skip e2e::`, compiled on Linux only):
+//! `e2e` (skipped by the filter `--skip e2e::`; Linux and macOS):
 //!
 //! ```text
 //! PLANNER_E2E_SERVER_BIN=$PWD/target/debug/planner-server \
@@ -18,7 +18,8 @@
 //! * `home/`, `xdg/`: the CLI's isolated home and configuration (its DEVICE-ID and server);
 //! * `ca.pem`: the CA of the server's TLS front, generated at run time (the e2e harness);
 //! * `env.sh`: exports `HOME`, `XDG_CONFIG_HOME`, `PLANNER_SERVER_URL` (the front's `https`
-//!   origin), `SSL_CERT_FILE` (`ca.pem`, the CLI's trust store), and the owner's setup
+//!   origin; its plain-HTTP port on macOS, `support/tls.rs`), `SSL_CERT_FILE` (`ca.pem`, the
+//!   CLI's trust store; without effect on macOS), and the owner's setup
 //!   token as `PLANNER_TOKEN` with its DEVICE-ID as `PLANNER_DEVICE_ID` (cli.md, Overrides;
 //!   FR-AUTH-061), and prepends `bin/` to `PATH`;
 //! * `schema.json`: the output of `planner schema`;
@@ -31,7 +32,7 @@
 
 mod support;
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod e2e {
     use std::path::{Path, PathBuf};
     use std::process::{Command, Stdio};

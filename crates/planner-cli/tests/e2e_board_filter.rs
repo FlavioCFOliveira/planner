@@ -4,12 +4,12 @@
 //! that name the CLI in project-views.md (FR-VIEW-035…046), kanban-boards.md (FR-KBN-034…043)
 //! and work-items.md (FR-WI-039).
 //!
-//! Linux only (T8): the whole file sits in the module `e2e`, skipped on macOS and Windows by
-//! the filter `--skip e2e::` and compiled on Linux only.
+//! Linux and macOS (T8): the whole file sits in the module `e2e`, skipped by the filter
+//! `--skip e2e::`.
 
 mod support;
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod e2e {
     use serde_json::Value;
 
