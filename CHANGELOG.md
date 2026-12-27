@@ -9,6 +9,30 @@ reported by `planner --version` and `planner-server --version`.
 
 ## [Unreleased]
 
+### Added
+
+- WEBSITE: a numbered pagination block at the end of every paged list, with the total number of
+  records and of pages, the page numbers and the previous and next controls. The page shown is
+  part of the list's address, with its filter. Kanban board columns have no block and keep
+  loading cards on scroll (FR-PLT-027 to FR-PLT-033).
+
+### Changed
+
+- **Breaking (WEB API):** every paged list, the cards of a board column included, is read by
+  `limit` (1 to 200, default 50) and `offset` (default 0), and answers
+  `{"items", "total", "limit", "offset"}`. An `offset` at or beyond `total` gives no items and
+  the correct `total` (FR-PLT-023 to FR-PLT-026).
+- **Breaking (WEB API):** a `limit` that is not a whole number is refused with
+  `VALIDATION_FAILED` instead of `INVALID_REQUEST`. Every refused `limit` or `offset` is an
+  `errors` entry with the `value` given and the requirement FR-PLT-024.
+- **Breaking (CLI):** every command that returns a paged list takes `--limit` and `--offset`, and
+  outputs `items`, `total`, `limit` and `offset` (FR-CLI-022).
+
+### Removed
+
+- **Breaking (WEB API and CLI):** keyset pagination: the `after` parameter, the `next` member, the
+  `--after` option and the error code `BOARD_CURSOR_STALE`.
+
 ## [0.1.0] - 2026-12-09
 
 First release of planner: a server (WEB API and WEBSITE) and an AI-agent-oriented CLI for agile

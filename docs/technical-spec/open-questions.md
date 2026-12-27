@@ -76,6 +76,15 @@ Claims on pagination that are not confirmed in the official documentation; each 
 | Claim | Where | Check |
 |-------|-------|-------|
 | The `COUNT(*)` of the project audit log at 500,000 entries, on every full page, leaves NFR-PERF-003 met for the simple operations running beside it | [web-api.md](web-api.md#cost-of-an-offset) | Performance test at full volume with the `audit_list` step; if it fails, the target or FR-PLT-025 for the audit log is a decision for the user |
-| MariaDB 11.8 counts an unfiltered `audit_log` or `work_items` from a secondary index, not from the whole rows | same | `EXPLAIN` in the repository test |
+| MariaDB 11.8 counts an unfiltered `audit_log` or `work_items` from a secondary index, not from the whole rows | [web-api.md](web-api.md#index-coverage) | `EXPLAIN` in the repository test |
 | MariaDB 11.8 accepts an `OFFSET` of 2⁶⁴ − 1 bound as an unsigned 64-bit parameter ([S171] states no range) | [web-api.md](web-api.md#pagination) | Repository test ([testing.md](testing.md#pagination-tests), Data) |
 | The offset rule of a board column repeats and skips no card after drags, `Move to end` and drawer edits | [architecture.md](architecture.md#board-page) | Browser check ([testing.md](testing.md#pagination-tests)) |
+
+Verification (rmp #233, 2026-12-27), on the `mariadb:11.8` image; neither confirmed claim is in the official documentation, so both stand on these tests:
+
+| Claim | Result | Evidence |
+|-------|--------|----------|
+| `OFFSET` 2⁶⁴ − 1 | Confirmed: accepted as a bound unsigned 64-bit parameter; no items and the correct total, in both orders | `planner-data-mariadb/tests/repo_pagination.rs` `assert_intervals` |
+| Unfiltered counts from a secondary index | Confirmed at 5,000 rows per table: `EXPLAIN` reads only a secondary index, `uq_work_items_id_kind` for `work_items`, `ix_audit_log_entity` for the project and central `audit_log` | `planner-data-mariadb/tests/repo_pagination.rs` `toq_057_the_unfiltered_counts_read_a_secondary_index` |
+| Count of the audit log at 500,000 entries | Open: not measured | — |
+| Offset rule of a board column | Open: browser check not done | — |
