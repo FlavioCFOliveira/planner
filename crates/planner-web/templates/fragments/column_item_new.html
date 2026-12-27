@@ -1,7 +1,8 @@
 {%- import "macros.html" as m -%}
 {#- The dialog that creates a Work Item from a board column (FR-KBN-042, FR-KBN-066, FR-KBN-067;
     architecture.md, Board page, Form dialogs), loaded into a `[data-dialog-slot]` and shown by
-    `planner.js`: the mandatory fields only (FR-WI-005). It posts the column's tag, none for
+    `planner.js`: the mandatory fields only (FR-WI-005). Its title shows the tag of the column as a
+    pill, or names `Open` (FR-KBN-072). It posts the column's tag, none for
     `open`, and `context=board`, answered with `HX-Redirect` to the board as shown. -#}
 <div class="modal modal-blur fade" id="board-dialog" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="board-dialog-title" aria-hidden="true" data-bs-backdrop="static">
 <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
@@ -12,7 +13,7 @@
 <input type="hidden" name="tag" value="{{ t.id.get() }}">
 {%- endif %}
 <div class="modal-header">
-<h2 class="modal-title text-break" id="board-dialog-title" data-dialog-title>New Work Item in {{+ self.column_title() }}</h2>
+<h2 class="modal-title text-break" id="board-dialog-title" data-dialog-title>New Work Item in {%+ if let Some(t) = column.tag %}{% call m::tag(t) %}{% endcall %}{% else %}Open{% endif %}</h2>
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 </div>
 <div class="modal-body">

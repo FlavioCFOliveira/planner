@@ -230,7 +230,7 @@ const GET_ROUTES: &[(&str, Shape, &str, bool)] = &[
     (
         "/projects/demo/boards/1/columns/2/new",
         Shape::Fragment,
-        "New Work Item in Bug",
+        "New Work Item in <span class=\"badge badge-pill planner-tag\"",
         false,
     ),
     (

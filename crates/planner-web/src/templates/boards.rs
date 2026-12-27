@@ -19,7 +19,7 @@ use planner_business_contracts::dto::{
     BoardView, FilterView, ProjectContext, ResultPage, TagOptions,
 };
 use planner_domain::entities::Tag;
-use planner_domain::enums::{BoardColumnKind, WorkItemKind};
+use planner_domain::enums::WorkItemKind;
 use planner_domain::ids::TagId;
 use planner_domain::values::ProjectName;
 
@@ -114,12 +114,7 @@ impl fmt::Display for Capitalised<'_> {
 /// `open` or `closed`, capitalised.
 #[must_use]
 pub fn column_title(column: &BoardColumnView) -> Capitalised<'_> {
-    title(column.kind, column.tag.as_ref())
-}
-
-/// [`column_title`] of the column of kind `kind` defined by `tag`.
-fn title(kind: BoardColumnKind, tag: Option<&Tag>) -> Capitalised<'_> {
-    Capitalised(tag.map_or(kind.as_db_str(), |tag| {
+    Capitalised(column.tag.as_ref().map_or(column.kind.as_db_str(), |tag| {
         tag.value
             .as_ref()
             .map_or(tag.name.as_str(), |value| value.as_str())
@@ -134,6 +129,12 @@ pub const NO_COLUMNS: &[BoardColumnSummary] = &[];
 #[must_use]
 pub fn on_board(columns: &[BoardColumnSummary], tag: &Tag) -> bool {
     columns.iter().any(|c| c.kind.tag_id() == Some(tag.id))
+}
+
+/// True when a board form has a tag of `tags` to offer: one that defines none of `columns`.
+#[must_use]
+pub fn any_offered(columns: &[BoardColumnSummary], tags: &[Tag]) -> bool {
+    tags.iter().any(|tag| !on_board(columns, tag))
 }
 
 /// `/projects/{p}/boards/{id}/columns/{column_id}/cards?<canonical filter>`: the URL of a
@@ -358,8 +359,9 @@ pub struct ColumnHeader<'a> {
 }
 
 /// `fragments/column_new.html`: the `Create list` dialog of `GET …/boards/{id}/columns/new`: a
-/// select of the project's tags that define no column of the board, posted to
-/// `…/boards/{id}/columns` (FR-KBN-048, FR-KBN-066, FR-KBN-070; web-api.md WEBSITE routes).
+/// picker of the project's tags that define no column of the board, posted to
+/// `…/boards/{id}/columns` (FR-KBN-048, FR-KBN-066, FR-KBN-070, FR-KBN-072; web-api.md WEBSITE
+/// routes).
 #[derive(Debug, Template)]
 #[template(path = "fragments/column_new.html")]
 pub struct ColumnNew<'a> {
@@ -376,7 +378,8 @@ pub struct ColumnNew<'a> {
 /// `fragments/column_item_new.html`: the dialog of `GET …/boards/{id}/columns/{column_id}/new`,
 /// which creates a Work Item from a column with the mandatory fields only (`kind`, `title`,
 /// `desc`), posted to `/projects/{p}/workitems` with `context=board` and, in a tag column, the
-/// column's tag (FR-KBN-042, FR-KBN-066, FR-KBN-067, FR-WI-005, FR-WI-039).
+/// column's tag, shown in its title (FR-KBN-042, FR-KBN-066, FR-KBN-067, FR-KBN-072, FR-WI-005,
+/// FR-WI-039).
 #[derive(Debug, Template)]
 #[template(path = "fragments/column_item_new.html")]
 pub struct ColumnItemNew<'a> {
@@ -386,14 +389,6 @@ pub struct ColumnItemNew<'a> {
     pub column: &'a BoardColumnSummary,
     /// The session's synchronizer token.
     pub csrf_token: &'a str,
-}
-
-impl ColumnItemNew<'_> {
-    /// The title of the column, as on the board (FR-KBN-065).
-    #[must_use]
-    pub fn column_title(&self) -> Capitalised<'_> {
-        title(self.column.kind, self.column.tag.as_ref())
-    }
 }
 
 /// `fragments/board_new.html`: the dialog with the create form of `/projects/{p}/boards/new`: the name and the

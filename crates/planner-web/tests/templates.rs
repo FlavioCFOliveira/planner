@@ -20,6 +20,7 @@ use planner_business_contracts::dto::{
     BoardColumnSummary, GanttRow, GanttView, PlanningItems, PlanningTarget, ProjectContext,
     ResultPage, UserCard, WorkItemTree, WorkItemView,
 };
+use planner_domain::entities::Tag;
 use planner_domain::enums::BoardColumnKind;
 use planner_web::templates as t;
 use planner_web::templates::admin::{AdminProjectForm, AdminUserRow};
@@ -1550,10 +1551,10 @@ fn tag_options_feed_apply_a_tag_and_the_board_forms() {
     assert_eq!(puts, 50);
 
     let ids = |dom: &Dom| -> Vec<String> {
-        elements(dom, "option")
+        with_any_attr(dom, "data-tag-option")
             .iter()
-            .filter_map(|o| attr(o, "value"))
-            .filter(|v| !v.is_empty())
+            .filter(|o| attr(o, "hidden").is_none())
+            .filter_map(|o| attr(o, "data-tag-option"))
             .collect()
     };
     let want: Vec<String> = options
@@ -1677,7 +1678,8 @@ fn tag_pills_follow_a17() {
             "bug"
         ]
     );
-    // The board-form select keeps plain `name::value` options.
+    // The same pills in the tag picker of a board form (FR-KBN-072), each option before the
+    // templates of the rows.
     let dom = render(
         "board_new",
         &BoardNew {
@@ -1686,11 +1688,8 @@ fn tag_pills_follow_a17() {
             csrf_token: CSRF,
         },
     );
-    let options: Vec<String> = elements(&dom, "option").iter().map(text).collect();
-    assert!(
-        options.contains(&"priority::high".to_owned()),
-        "{options:?}"
-    );
+    let all = ["bug", "priority::high", "frontend"];
+    assert_eq!(pill_texts(&dom), [all, all].concat());
 }
 
 /// The links of the pagination blocks of `dom`, one block per element: its name, its summary,
@@ -3342,12 +3341,15 @@ fn boards_resolve_name_and_the_tags_anchor() {
             "board_new",
             &dom,
             ("hx-post", "/boards"),
-            &[("name", Some("#board-new-name")), ("tags", Some("name="))],
+            &[
+                ("name", Some("#board-new-name")),
+                ("tags", Some("#board-column-tag")),
+            ],
             &[("#board-new-name", &["required"])],
         );
         let anchors = with_attr(&dom, "data-error-for", "tags");
         assert_eq!(anchors.len(), 1);
-        assert!(attr(&anchors[0], "data-tag-add").is_some());
+        assert!(attr(&anchors[0], "data-tag-picker").is_some());
         let dom = render(
             "board_config",
             &BoardConfig {
@@ -3363,7 +3365,7 @@ fn boards_resolve_name_and_the_tags_anchor() {
             ("hx-patch", "/boards/"),
             &[
                 ("name", Some("#board-config-name-")),
-                ("tags", Some("name=")),
+                ("tags", Some("#board-column-tag")),
             ],
             &[("#board-config-name-", &["required"])],
         );
@@ -3371,8 +3373,9 @@ fn boards_resolve_name_and_the_tags_anchor() {
             "column_new",
             &column_new_dom(w),
             ("hx-post", "/columns"),
-            &[("tags", Some("#column-new-tag-"))],
-            &[("#column-new-tag-", &["required"])],
+            &[("tags", Some("#column-new-tag"))],
+            // A button takes no constraint attribute: `aria-required` states the rule.
+            &[],
         );
         for column in w.board.columns.iter().filter(|c| takes_items(c)) {
             family(
@@ -4214,17 +4217,13 @@ fn column_item_new_dom(w: &World, column: &BoardColumnSummary) -> Dom {
 }
 
 /// FR-KBN-042, FR-WI-005: the dialog of a column has the mandatory fields only, `kind`, `title`
-/// and `desc`, and names the column as the board does (FR-KBN-065); hidden, it sends
-/// `context=board` and the tag of a tag column, none for `open`.
+/// and `desc`; hidden, it sends `context=board` and the tag of a tag column, none for `open`.
+/// FR-KBN-072: its title shows the tag of a tag column as a pill and names `open` as plain text.
 #[test]
 fn fr_kbn_042_the_dialog_of_a_column_has_the_mandatory_fields_only() {
     for variant in Variant::ALL {
         let w = world(variant);
-        for (column, shown) in w.board.columns.iter().zip(&w.board_view.columns) {
-            if !takes_items(column) {
-                continue;
-            }
-            assert_eq!(column.id, shown.id, "the same board in both fixtures");
+        for column in w.board.columns.iter().filter(|c| takes_items(c)) {
             let dom = column_item_new_dom(w, column);
             let (mut visible, mut hidden) = (Vec::new(), Vec::new());
             html::walk(&elements(&dom, "form")[0], &mut |n| {
@@ -4247,10 +4246,15 @@ fn fr_kbn_042_the_dialog_of_a_column_has_the_mandatory_fields_only() {
                     .map(|t| ("tag".to_owned(), t.id.get().to_string())),
             );
             assert_eq!(hidden, want);
-            assert_eq!(
-                text(&by_id(&dom, "board-dialog-title")),
-                format!("New Work Item in {}", t::boards::column_title(shown))
-            );
+            let title = by_id(&dom, "board-dialog-title");
+            let shown = column.tag.as_ref().map_or("Open".to_owned(), written_form);
+            assert_eq!(text(&title), format!("New Work Item in {shown}"));
+            let pills = with_class(&dom, "planner-tag");
+            assert_eq!(pills.len(), usize::from(column.tag.is_some()));
+            for pill in &pills {
+                assert!(inside(pill, &title));
+                assert_eq!(text(pill), shown);
+            }
         }
     }
 }
@@ -4299,6 +4303,174 @@ fn fr_kbn_042_the_create_control_of_a_column_opens_the_dialog_slot() {
             "{role}: no slot in a column"
         );
     }
+}
+
+/// The written form of a tag, `name` or `name::value` (BR-TAG-002).
+fn written_form(tag: &Tag) -> String {
+    tag.value.as_ref().map_or_else(
+        || tag.name.as_str().to_owned(),
+        |value| format!("{}::{}", tag.name.as_str(), value.as_str()),
+    )
+}
+
+/// FR-KBN-072, FR-KBN-066: the board dialogs offer their tags in a tag picker, a combobox whose
+/// options are pills named after the written form of the tag; those of the tags that define a
+/// column are there, hidden, for `planner.js` to offer again. No dialog has a `<select>` of tags.
+#[test]
+fn fr_kbn_072_the_board_dialogs_offer_tags_as_pills() {
+    for variant in Variant::ALL {
+        let w = world(variant);
+        let new = render(
+            "board_new",
+            &BoardNew {
+                project: &w.project,
+                tags: &w.tag_options,
+                csrf_token: CSRF,
+            },
+        );
+        let columns = w.board.columns.as_slice();
+        for (name, dom, id, label, columns, required) in [
+            (
+                "column_new",
+                column_new_dom(w),
+                "column-new-tag",
+                "Tag of the new list",
+                columns,
+                true,
+            ),
+            (
+                "board_config",
+                board_config_dom(w),
+                "board-column-tag",
+                "Tag of the new column",
+                columns,
+                false,
+            ),
+            (
+                "board_new",
+                new,
+                "board-column-tag",
+                "Tag of the new column",
+                t::boards::NO_COLUMNS,
+                false,
+            ),
+        ] {
+            assert!(elements(&dom, "select").is_empty(), "{name}");
+            let picker = by_id(&dom, id);
+            assert_eq!(with_any_attr(&dom, "data-tag-picker").len(), 1, "{name}");
+            for (key, want) in [
+                ("type", "button"),
+                ("role", "combobox"),
+                ("value", ""),
+                ("aria-expanded", "false"),
+                ("aria-haspopup", "listbox"),
+                ("data-error-for", "tags"),
+            ] {
+                assert_eq!(attr(&picker, key).as_deref(), Some(want), "{name}: {key}");
+            }
+            let any = w
+                .tag_options
+                .tags
+                .iter()
+                .any(|tag| !t::boards::on_board(columns, tag));
+            let shown = if any {
+                "Choose a tag"
+            } else {
+                "No tags available"
+            };
+            assert_eq!(text(&picker), shown, "{name}");
+            assert_eq!(
+                attr(&picker, "aria-label"),
+                Some(format!("{label}, {shown}"))
+            );
+            assert_eq!(
+                attr(&picker, "aria-disabled"),
+                Some((!any).to_string()),
+                "{name}"
+            );
+            // Required, focused and sent, empty at first, in `Create list` only.
+            assert_eq!(attr(&picker, "aria-required").is_some(), required, "{name}");
+            assert_eq!(
+                attr(&picker, "data-dialog-focus").is_some(),
+                required,
+                "{name}"
+            );
+            let sent = with_attr(&dom, "id", &format!("{id}-value"));
+            assert_eq!(sent.len(), usize::from(required), "{name}");
+            for field in &sent {
+                assert_eq!(attr(field, "type").as_deref(), Some("hidden"));
+                assert_eq!(attr(field, "name").as_deref(), Some("tag"));
+                assert_eq!(attr(field, "value").as_deref(), Some(""));
+            }
+
+            let list = by_id(&dom, &attr(&picker, "aria-controls").expect("a list"));
+            assert_eq!(attr(&list, "role").as_deref(), Some("listbox"), "{name}");
+            assert_eq!(attr(&list, "popover").as_deref(), Some("manual"), "{name}");
+            options_are_pills(name, &dom, &list, &w.tag_options.tags, columns);
+        }
+    }
+}
+
+/// Asserts that `list` has one option per tag of `tags`, in order: a pill, named after the written
+/// form of the tag, and hidden when the tag defines one of `columns`.
+fn options_are_pills(
+    name: &str,
+    dom: &Dom,
+    list: &Node,
+    tags: &[Tag],
+    columns: &[BoardColumnSummary],
+) {
+    let options = with_attr_in(list, "data-tag-option");
+    assert_eq!(options.len(), tags.len(), "{name}");
+    for (option, tag) in options.iter().zip(tags) {
+        let written = written_form(tag);
+        for (key, want) in [
+            ("role", "option"),
+            ("aria-selected", "false"),
+            ("aria-label", written.as_str()),
+            ("data-tag-option", &tag.id.get().to_string()),
+        ] {
+            assert_eq!(attr(option, key).as_deref(), Some(want), "{name}: {key}");
+        }
+        assert_eq!(
+            attr(option, "hidden").is_some(),
+            t::boards::on_board(columns, tag),
+            "{name}: {written}"
+        );
+        let pills: Vec<Node> = with_class(dom, "planner-tag")
+            .into_iter()
+            .filter(|pill| inside(pill, option))
+            .collect();
+        assert_eq!(pills.len(), 1, "{name}: {written}");
+        assert_eq!(text(&pills[0]), written, "{name}");
+    }
+}
+
+/// FR-KBN-066, FR-KBN-072: with every tag of the project on the board, the picker says so and
+/// offers nothing.
+#[test]
+fn fr_kbn_072_the_picker_states_that_no_tag_is_left() {
+    let w = world(Variant::Typical);
+    let mut tags = w.tag_options.clone();
+    tags.tags
+        .retain(|tag| t::boards::on_board(&w.board.columns, tag));
+    assert!(!tags.tags.is_empty(), "the board has tag columns");
+    let dom = render(
+        "column_new",
+        &t::boards::ColumnNew {
+            project: &w.project,
+            board: &w.board,
+            tags: &tags,
+            csrf_token: CSRF,
+        },
+    );
+    let picker = by_id(&dom, "column-new-tag");
+    assert_eq!(text(&picker), "No tags available");
+    assert_eq!(
+        attr(&picker, "aria-label").as_deref(),
+        Some("Tag of the new list, No tags available")
+    );
+    assert_eq!(attr(&picker, "aria-disabled").as_deref(), Some("true"));
 }
 
 fn board_config_dom(w: &World) -> Dom {

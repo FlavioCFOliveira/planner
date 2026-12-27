@@ -428,8 +428,7 @@ body.is-drag-cancelled .sortable-fallback {
   opacity: 0.32;
 }
 
-/* The column list of a board form dialog: a row is dragged from anywhere but its Remove button.
-   A tag of up to 102 characters stays in its row. */
+/* The column list of a board form dialog: a row is dragged from anywhere but its Remove button. */
 .board-config-columns > li,
 .board-config-columns [data-col-handle] {
   cursor: grab;
@@ -444,8 +443,58 @@ body.is-drag-cancelled .sortable-fallback {
   background-image: linear-gradient(var(--tblr-bg-surface-tertiary), var(--tblr-bg-surface-tertiary));
 }
 
-.board-config-columns .planner-tag {
+/* Tag picker (FR-KBN-072; macro tag_picker): Tabler's form-select on a button and its dropdown menu
+   as a popover, which planner.js places through the --picker-* properties. */
+.tag-picker {
+  text-align: start;
+}
+
+.tag-picker[aria-disabled="true"] {
+  color: var(--tblr-control-disabled-color);
+  background-color: var(--tblr-control-disabled-bg);
+}
+
+/* Tabler draws the text of a focused select in Firefox as a shadow, which a pill would inherit. */
+.tag-picker:-moz-focusring {
+  color: var(--tblr-control-fg);
+  text-shadow: none;
+}
+
+.tag-picker-list:popover-open {
+  position: fixed;
+  inset: var(--picker-top) auto auto var(--picker-left);
+  display: block;
+  width: max-content;
+  min-width: var(--picker-min-width);
+  max-width: var(--picker-max-width);
+  max-height: var(--picker-max-height);
+  border: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+}
+
+.tag-picker-list > .dropdown-item {
+  min-width: 0;
+  cursor: pointer;
+}
+
+/* The active option has an outline too: its pill can have any colour, its background is faint. */
+.tag-picker-list > .dropdown-item.active {
+  outline: 2px solid var(--tblr-primary);
+  outline-offset: -2px;
+}
+
+/* In the board dialogs a tag of up to 102 characters is read whole: it wraps inside its pill, whose
+   radius is half the height of one line, so that the corners cut no text of the others. */
+.board-config-columns .planner-tag,
+.tag-picker .planner-tag,
+.tag-picker-list .planner-tag,
+.modal-title .planner-tag {
   max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  vertical-align: middle;
+  border-radius: 0.625rem;
 }
 
 /* The deletion step of the board dialog, which is full screen on phones for its column list: a

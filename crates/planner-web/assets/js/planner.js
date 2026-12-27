@@ -879,29 +879,162 @@
  });
  d.addEventListener("DOMContentLoaded", function () { bind(d); boardInit(); });
  d.addEventListener("htmx:after:process", function (e) { bind(e.target); });
- // Board tag columns (W7): add, remove; submitted as repeated "tag", in the order of the rows. The select offers
- // the tags with no column in the list, in the order of the templates (FR-KBN-066)
+ // Tag picker (FR-KBN-072; architecture.md, Board page, Tag picker; macro tag_picker): a select-only
+ // combobox (WAI-ARIA APG). The button [data-tag-picker] keeps the focus and holds the value; its
+ // list is a popover, in the top layer, so the dialog does not clip it. pk: the open picker, with
+ // hi the active option, q the text typed and t the time of its last key
+ var pk = null;
+ function plist(b) { return d.getElementById(b.getAttribute("aria-controls")); }
+ function popts(b) { return [].filter.call(plist(b).children, function (o) { return !o.hidden; }); }
+ function pname(o) { return o.getAttribute("aria-label"); }
+ // Chooses the offered tag v, else none
+ function pset(b, v) {
+  var l = popts(b), o = l.find(function (x) { return x.dataset.tagOption === v; }), i = d.getElementById(b.id + "-value"),
+   t = o ? pname(o) : l.length ? b.dataset.prompt : b.dataset.none;
+  b.value = o ? v : "";
+  if (i) i.value = b.value;
+  [].forEach.call(plist(b).children, function (x) { x.setAttribute("aria-selected", x === o ? "true" : "false"); });
+  // The pill of the option, as the server rendered it (A17)
+  b.replaceChildren(o ? o.firstElementChild.cloneNode(true) : t);
+  b.setAttribute("aria-label", b.dataset.label + ", " + t);
+  b.setAttribute("aria-disabled", l.length ? "false" : "true");
+ }
+ // Below the button, or above it when there is more room there; no wider than the dialog
+ function pplace() {
+  var m = pk.m, r = pk.b.getBoundingClientRect(), x = pk.b.closest(".modal-content").getBoundingClientRect(), h, up, room;
+  function set(k, v) { m.style.setProperty("--picker-" + k, v + "px"); }
+  set("left", r.left);
+  set("min-width", r.width);
+  set("max-width", x.right - r.left - 8);
+  h = Math.min(m.scrollHeight, 320);
+  room = window.innerHeight - r.bottom - 12;
+  up = h > room && r.top - 12 > room;
+  if (up) room = r.top - 12;
+  set("max-height", Math.min(room, 320));
+  set("top", up ? r.top - 4 - Math.min(h, room) : r.bottom + 4);
+ }
+ function phi(o) {
+  if (pk.hi) pk.hi.classList.remove("active");
+  pk.hi = o;
+  o.classList.add("active");
+  pk.b.setAttribute("aria-activedescendant", o.id);
+  o.scrollIntoView({ block: "nearest" });
+ }
+ function popen(b, o) {
+  var l = popts(b);
+  if (!l.length) return;
+  pk = { b: b, m: plist(b), hi: null, q: "", t: 0 };
+  pk.m.showPopover();
+  pplace();
+  b.setAttribute("aria-expanded", "true");
+  phi(o || l.find(function (x) { return x.dataset.tagOption === b.value; }) || l[0]);
+ }
+ function pclose() {
+  var p = pk;
+  pk = null;
+  p.hi.classList.remove("active");
+  p.b.removeAttribute("aria-activedescendant");
+  p.b.setAttribute("aria-expanded", "false");
+  if (p.m.isConnected) p.m.hidePopover();
+ }
+ function ppick(o) {
+  var b = pk.b, v = o.dataset.tagOption;
+  pclose();
+  if (v === b.value) return;
+  pset(b, v);
+  b.dispatchEvent(new Event("change", { bubbles: true }));
+ }
+ // Type-ahead on the written form: the text typed within half a second; one letter, also when
+ // repeated, goes on to the next tag that starts with it
+ function ptype(c) {
+  var l = popts(pk.b), i = l.indexOf(pk.hi), n = Date.now(), o;
+  function from(k, q) {
+   return l.slice(k).concat(l.slice(0, k)).find(function (x) { return pname(x).toLowerCase().indexOf(q) === 0; });
+  }
+  pk.q = n - pk.t > 500 ? c : pk.q + c;
+  pk.t = n;
+  if (pk.q.length > 1) o = from(i, pk.q);
+  if (!o && pk.q === c.repeat(pk.q.length)) o = from(i + 1, c);
+  if (o) phi(o);
+ }
+ // Taken on its way down, so that Esc closes the list and not the dialog (FR-KBN-067)
+ d.addEventListener("keydown", function (e) {
+  var b = e.target.closest && e.target.closest("[data-tag-picker]"), k = e.key, on, l, i;
+  if (!b || e.ctrlKey || e.metaKey) return;
+  on = !!pk && pk.b === b;
+  if (k === "Tab") { if (on) ppick(pk.hi); return; }
+  if (k === "Escape") {
+   if (!on) return;
+   e.preventDefault();
+   e.stopPropagation();
+   pclose();
+   return;
+  }
+  l = popts(b);
+  i = on ? l.indexOf(pk.hi) : -1;
+  if (k === "Enter" || k === " ") {
+   e.preventDefault();
+   if (e.repeat) return;
+   if (on) ppick(pk.hi); else popen(b);
+  } else if (k === "ArrowDown" || k === "ArrowUp") {
+   e.preventDefault();
+   if (!on) popen(b);
+   else if (e.altKey) { if (k === "ArrowUp") ppick(pk.hi); }
+   else phi(l[Math.max(0, Math.min(l.length - 1, i + (k === "ArrowDown" ? 1 : -1)))]);
+  } else if (k === "Home" || k === "End") {
+   e.preventDefault();
+   i = k === "Home" ? 0 : l.length - 1;
+   if (on) phi(l[i]); else popen(b, l[i]);
+  } else if (k.length === 1 && !e.altKey) {
+   e.preventDefault();
+   if (!on) popen(b);
+   if (pk) ptype(k.toLowerCase());
+  }
+ }, true);
+ // The key that opened or chose is not also a click of the button
+ d.addEventListener("keyup", function (e) {
+  if (e.key === " " && e.target.closest && e.target.closest("[data-tag-picker]")) e.preventDefault();
+ });
+ // The focus stays on the button while the list is used, and the list closes when it leaves
+ d.addEventListener("mousedown", function (e) { if (pk && pk.m.contains(e.target)) e.preventDefault(); });
+ d.addEventListener("focusout", function (e) { if (pk && e.target === pk.b) pclose(); });
+ d.addEventListener("click", function (e) {
+  var b = e.target.closest && e.target.closest("[data-tag-picker]"), o = e.target.closest && e.target.closest("[data-tag-option]");
+  if (b) {
+   b.focus({ preventScroll: true }); // Safari does not focus a button that is clicked
+   if (pk) pclose(); else popen(b);
+  } else if (o && pk) ppick(o);
+ });
+ // The list follows its button, and closes when the button scrolls out of the dialog's view
+ function pfollow(e) {
+  var r, v;
+  if (!pk || e.target === pk.m) return;
+  r = pk.b.getBoundingClientRect();
+  v = pk.b.closest(".modal-body").getBoundingClientRect();
+  if (r.bottom < v.top || r.top > v.bottom) pclose(); else pplace();
+ }
+ window.addEventListener("resize", pfollow);
+ d.addEventListener("scroll", pfollow, true);
+ // Board tag columns (W7): add, remove; submitted as repeated "tag", in the order of the rows. The
+ // picker offers the tags with no column in the list, in the order of the project (FR-KBN-066)
  function offer(f) {
-  var s = f.querySelector("[data-tag-add]"), v = s.value, used = new Set();
+  var s = f.querySelector("[data-tag-picker]"), used = new Set();
   f.querySelectorAll('[data-tag-cols] input[name="tag"]').forEach(function (i) { used.add(i.value); });
-  while (s.options.length > 1) s.remove(1);
-  f.querySelectorAll("[data-tag-tpl]").forEach(function (t) {
-   if (!used.has(t.dataset.tagTpl)) s.add(new Option(t.dataset.tagName, t.dataset.tagTpl));
-  });
-  s.value = used.has(v) ? "" : v;
+  [].forEach.call(plist(s).children, function (o) { o.hidden = used.has(o.dataset.tagOption); });
+  pset(s, s.value);
  }
  d.addEventListener("click", function (e) {
   var b = e.target.closest && e.target.closest("[data-col]"), a, f, l, i, s, n;
   if (!b || !b.form) return;
   a = b.dataset.col; f = b.form; l = f.querySelector("[data-tag-cols]"); i = b.closest("li");
-  s = f.querySelector("[data-tag-add]");
+  s = f.querySelector("[data-tag-picker]");
   if (a === "del") {
    n = i.nextElementSibling || i.previousElementSibling;
    i.remove();
    offer(f);
    (n ? n.querySelector('[data-col="del"]') : s).focus();
   } else if (a === "add") {
-   if (!s.value) { mark(s, s.dataset.addMessage, "REQUIRED"); s.focus(); return; }
+   if (!s.value) { mark(s, b.dataset.addMessage, "REQUIRED"); s.focus(); return; }
    // The column item of the chosen tag, pill included, as the server rendered it (A17)
    n = f.querySelector('[data-tag-tpl="' + CSS.escape(s.value) + '"]');
    if (!n) return;

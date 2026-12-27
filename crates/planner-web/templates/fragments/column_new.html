@@ -12,16 +12,9 @@
 </div>
 <div class="modal-body">
 <div data-error-box tabindex="-1"></div>
-<label class="form-label" for="column-new-tag-{{ board.id.get() }}">Tag of the new list</label>
-<select class="form-select" id="column-new-tag-{{ board.id.get() }}" name="tag" required data-error-for="tags" data-dialog-focus>
-<option value="">Choose a tag</option>
-{%- for t in tags.tags %}
-{%- if !crate::templates::boards::on_board(board.columns, t) %}
-<option value="{{ t.id.get() }}">{% call m::tag_name(t) %}{% endcall %}</option>
-{%- endif %}
-{%- endfor %}
-</select>
-<div class="form-hint">The list is added after the last list of the board.</div>
+<label class="form-label" for="column-new-tag">Tag of the new list</label>
+{% call m::tag_picker("column-new-tag", "Tag of the new list", "tag", tags.tags, board.columns) %}{% endcall %}
+<div class="form-hint mt-2">The list is added after the last list of the board.</div>
 </div>
 <div class="modal-footer">
 <button type="button" class="btn" data-bs-dismiss="modal">Cancel</button>

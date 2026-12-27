@@ -12,10 +12,7 @@ expression: "html::normalise(&out)"
 </div>
 <div class="modal-body">
 <div data-error-box tabindex="-1"></div>
-<label class="form-label" for="column-new-tag-1">Tag of the new list</label>
-<select class="form-select" id="column-new-tag-1" name="tag" required data-error-for="tags" data-dialog-focus>
-<option value="">Choose a tag</option><option value="3">frontend</option></select>
-<div class="form-hint">The list is added after the last list of the board.</div>
+<label class="form-label" for="column-new-tag">Tag of the new list</label><button type="button" class="form-select tag-picker" id="column-new-tag" value="" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-controls="column-new-tag-list" aria-label="Tag of the new list, Choose a tag" aria-disabled="false" aria-required="true" data-dialog-focus data-error-for="tags" data-tag-picker data-label="Tag of the new list" data-prompt="Choose a tag" data-none="No tags available">Choose a tag</button><input type="hidden" id="column-new-tag-value" name="tag" value=""><div class="dropdown-menu tag-picker-list" id="column-new-tag-list" popover="manual" role="listbox" aria-label="Tag of the new list"><div class="dropdown-item" id="column-new-tag-1" role="option" aria-selected="false" aria-label="bug" data-tag-option="1" hidden><span class="badge badge-pill planner-tag" style="background-color:#D63A2F;border-color:#D63A2F;color:#ffffff">bug</span></div><div class="dropdown-item" id="column-new-tag-2" role="option" aria-selected="false" aria-label="priority::high" data-tag-option="2" hidden><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#007ACC;border-color:#007ACC"><span class="planner-tag-name" style="background-color:#007ACC;color:#000000">priority</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#e5e5e5">high</span></span></div><div class="dropdown-item" id="column-new-tag-3" role="option" aria-selected="false" aria-label="frontend" data-tag-option="3"><span class="badge badge-pill planner-tag" style="background-color:#737373;border-color:#737373;color:#ffffff">frontend</span></div></div><div class="form-hint mt-2">The list is added after the last list of the board.</div>
 </div>
 <div class="modal-footer">
 <button type="button" class="btn" data-bs-dismiss="modal">Cancel</button>
